@@ -6,7 +6,7 @@ Pair programming always had a cost: two people moving at one person's pace. With
 
 ## Quickstart
 
-You need Claude Code 2.1 or later, Node 20 or later, and read access to this repo.
+You need Claude Code 2.1 or later, Node 18 or later, and read access to this repo.
 
 **1. Install the plugin** (once). In Claude Code:
 

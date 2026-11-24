@@ -1,10 +1,13 @@
 // End-to-end encryption for room messages: AES-256-GCM with a key that lives
 // only in the invite. The relay stores and forwards ciphertext it can't read.
 
-const { subtle } = globalThis.crypto;
+// node:crypto's webcrypto works on Node 18+, unlike the global `crypto` (19+).
+import { webcrypto } from "node:crypto";
+
+const { subtle } = webcrypto;
 
 export function newKey() {
-  return Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+  return Buffer.from(webcrypto.getRandomValues(new Uint8Array(32))).toString("base64url");
 }
 
 async function importKey(key) {
@@ -16,7 +19,7 @@ async function importKey(key) {
 // `context` (the room id) is bound as AES-GCM additional data, so ciphertext
 // from one room can't be replayed into another.
 export async function encrypt(key, message, context = "") {
-  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const iv = webcrypto.getRandomValues(new Uint8Array(12));
   const plain = new TextEncoder().encode(JSON.stringify(message));
   const params = { name: "AES-GCM", iv, additionalData: new TextEncoder().encode(context) };
   const cipher = new Uint8Array(await subtle.encrypt(params, await importKey(key), plain));

@@ -3,6 +3,11 @@
 // resends anything still unconfirmed. The relay de-duplicates by message id.
 
 import { randomUUID } from "node:crypto";
+import { WebSocket as WsWebSocket } from "ws";
+
+// Node has a global WebSocket only from 22. Use it when present, otherwise
+// the bundled `ws` client, so the plugin runs on Node 18 and later.
+const WebSocketImpl = globalThis.WebSocket ?? WsWebSocket;
 import { decrypt, encrypt } from "./crypto.mjs";
 import { KINDS, isPlainName } from "./store.mjs";
 
@@ -37,7 +42,7 @@ export class RelayConnection {
 
   connect() {
     if (this.closed) return;
-    const ws = new WebSocket(this.url());
+    const ws = new WebSocketImpl(this.url());
     this.ws = ws;
 
     ws.onopen = () => {
@@ -135,7 +140,7 @@ export class RelayConnection {
           resolve(seq);
         },
       });
-      if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(frame));
+      if (this.ws?.readyState === 1 /* OPEN */) this.ws.send(JSON.stringify(frame));
     });
   }
 
