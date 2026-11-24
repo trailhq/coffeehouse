@@ -14,7 +14,10 @@
 //   { type: "error", error }
 
 export const MAX_PAYLOAD_CHARS = 64 * 1024;
-export const MAX_NAME_CHARS = 64;
+export const MAX_NAME_CHARS = 32;
+// Letters (any script), digits, space, dot, apostrophe, hyphen, underscore.
+// Names reach the reading Claude's context, so keep them to plain names.
+const NAME = /^[\p{L}\p{N} .'_-]{1,32}$/u;
 export const MAX_ID_CHARS = 64;
 export const MAX_MESSAGES_PER_ROOM = 10_000;
 
@@ -56,8 +59,8 @@ export function parseClientFrame(raw) {
 export function validateName(name) {
   if (typeof name !== "string") throw new ProtocolError("name is required");
   const trimmed = name.trim();
-  if (trimmed.length === 0 || trimmed.length > MAX_NAME_CHARS) {
-    throw new ProtocolError(`name must be 1 to ${MAX_NAME_CHARS} characters`);
+  if (!NAME.test(trimmed)) {
+    throw new ProtocolError(`name must be 1 to ${MAX_NAME_CHARS} letters, digits, spaces or . ' _ -`);
   }
   return trimmed;
 }

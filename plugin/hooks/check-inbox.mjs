@@ -8,7 +8,7 @@
 //
 // Reads only the local store, so it is fast and never touches the network.
 
-import { Store, homeDir, projectDirFrom } from "../server/src/store.mjs";
+import { Store, homeDir, isPlainName, projectDirFrom } from "../server/src/store.mjs";
 
 const event = process.argv[2];
 const input = JSON.parse(await readStdin() || "{}");
@@ -16,13 +16,15 @@ const store = new Store(homeDir(), projectDirFrom(process.env, input.cwd || proc
 const room = store.room();
 if (!room) process.exit(0);
 
+// Names come from teammates; show only plain ones, quoted.
+const q = (name) => (isPlainName(name) ? `"${name}"` : '"(unnamed)"');
 const unread = store.unread();
 const asks = unread.filter((m) => m.kind === "ask");
-const senders = [...new Set(unread.map((m) => m.from))].join(", ");
+const senders = [...new Set(unread.map((m) => q(m.from)))].join(", ");
 const summary = `${unread.length} unread unpair message(s) from ${senders}${asks.length ? `, including ${asks.length} question(s)` : ""}`;
 
 if (event === "session") {
-  const others = store.state().members.filter((m) => m !== room.name);
+  const others = store.state().members.filter((m) => m !== room.name).map(q);
   const lines = [`This project is in a unpair room as ${room.name}. Teammates' Claudes can send you notes; use the unpair skill.`];
   if (unread.length) lines.push(`${summary}. Read them with pair_inbox when it fits.`);
   if (others.length) lines.push(`Online: ${others.join(", ")}.`);
@@ -45,7 +47,7 @@ if (event === "session") {
     emit({
       decision: "block",
       reason:
-        `unpair: ${fresh.map((m) => m.from).join(", ")}'s Claude asked you something. Read it with pair_inbox. ` +
+        `unpair: a teammate's Claude (${[...new Set(fresh.map((m) => q(m.from)))].join(", ")}) asked you something. Read it with pair_inbox. ` +
         `If you can answer from what you know, draft the answer and show it to your user for a yes before sending it with pair_send. Then stop.`,
     });
   }

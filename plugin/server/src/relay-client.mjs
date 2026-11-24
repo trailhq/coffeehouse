@@ -4,6 +4,7 @@
 
 import { randomUUID } from "node:crypto";
 import { decrypt, encrypt } from "./crypto.mjs";
+import { KINDS, isPlainName } from "./store.mjs";
 
 const MAX_BACKOFF_MS = 30_000;
 
@@ -65,7 +66,8 @@ export class RelayConnection {
   async handle(raw) {
     const frame = JSON.parse(raw);
     if (frame.type === "presence") {
-      this.store.updateState({ members: frame.members });
+      const members = Array.isArray(frame.members) ? frame.members.filter(isPlainName) : [];
+      this.store.updateState({ members });
       return;
     }
     if (frame.type === "error") {
@@ -75,20 +77,27 @@ export class RelayConnection {
     }
     if (frame.type !== "msg") return;
 
+    // Trust only what's sealed inside the ciphertext. The relay's `from` and
+    // `id` must match it, or the message is dropped.
     let body;
     try {
-      body = await decrypt(this.room.key, frame.payload);
+      body = await decrypt(this.room.key, frame.payload, this.room.room);
     } catch {
-      body = { kind: "tell", body: "[a message this invite's key can't decrypt]" };
+      this.log(`unpair: dropped message #${frame.seq}: it doesn't decrypt with this room's key`);
+      return;
+    }
+    if (body.from !== frame.from || body.id !== frame.id || !isPlainName(body.from) || !KINDS.includes(body.kind)) {
+      this.log(`unpair: dropped message #${frame.seq}: its sealed sender or id doesn't match the relay's`);
+      return;
     }
     this.store.appendMessage({
       seq: frame.seq,
-      from: frame.from,
+      from: body.from,
       ts: frame.ts,
-      id: frame.id,
+      id: body.id,
       kind: body.kind,
-      body: body.body,
-      reply_to: body.reply_to ?? null,
+      body: String(body.body),
+      reply_to: Number.isInteger(body.reply_to) ? body.reply_to : null,
     });
     // My own messages count as read.
     if (frame.from === this.room.name) this.store.markRead(frame.seq);
@@ -104,7 +113,11 @@ export class RelayConnection {
   // (the message stays queued and goes out on the next reconnect).
   async send({ kind, body, reply_to = null }, timeoutMs = 10_000) {
     const id = randomUUID();
-    const payload = await encrypt(this.room.key, { v: 1, kind, body, reply_to });
+    const payload = await encrypt(
+      this.room.key,
+      { v: 1, from: this.room.name, id, kind, body, reply_to },
+      this.room.room,
+    );
     const frame = { type: "send", id, payload };
     return new Promise((resolve) => {
       const timer = setTimeout(() => resolve(null), timeoutMs);

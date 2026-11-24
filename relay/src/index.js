@@ -86,6 +86,11 @@ export class Room extends DurableObject {
       return new Response(err.message, { status: 400 });
     }
 
+    // One live connection per name: a reconnect replaces the stale socket.
+    for (const old of this.ctx.getWebSockets()) {
+      if (old.deserializeAttachment()?.name === name) old.close(4000, "replaced by a newer connection");
+    }
+
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({ name });

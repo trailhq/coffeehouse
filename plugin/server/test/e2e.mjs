@@ -73,7 +73,7 @@ console.log("join ok:", joined);
 
 assert.equal(hook("prompt", dirA), null, "A has nothing unread");
 const promptB = hook("prompt", dirB);
-assert.match(promptB.hookSpecificOutput.additionalContext, /1 unread unpair message\(s\) from Prathamesh/);
+assert.match(promptB.hookSpecificOutput.additionalContext, /1 unread unpair message\(s\) from "Prathamesh"/);
 
 const inboxB = await b.call("pair_inbox");
 assert.match(inboxB, /TELL from Prathamesh's Claude/);
@@ -88,7 +88,7 @@ await wait(300);
 // The Stop hook keeps A going once for a new ask, then never loops.
 const stop1 = hook("stop", dirA);
 assert.equal(stop1.decision, "block");
-assert.match(stop1.reason, /Shrish's Claude asked you something/);
+assert.match(stop1.reason, /teammate's Claude \("Shrish"\) asked you something/);
 assert.equal(hook("stop", dirA, { stop_hook_active: true }), null);
 assert.equal(hook("stop", dirA), null, "same ask doesn't block twice");
 

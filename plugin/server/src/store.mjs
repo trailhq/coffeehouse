@@ -14,6 +14,16 @@ import path from "node:path";
 
 export const KINDS = ["tell", "ask", "answer"];
 
+// Same rule as the relay's: names end up in Claude's context.
+const PLAIN_NAME = /^[\p{L}\p{N} .'_-]{1,32}$/u;
+export function isPlainName(name) {
+  return typeof name === "string" && PLAIN_NAME.test(name);
+}
+
+// Room files hold the room key and decrypted messages: owner-only.
+const DIR_MODE = 0o700;
+const FILE_MODE = 0o600;
+
 export function homeDir(env = process.env) {
   return env.UNPAIR_HOME || env.CLAUDE_PLUGIN_DATA || path.join(os.homedir(), ".unpair");
 }
@@ -48,10 +58,15 @@ export class Store {
     }
   }
 
+  ensureDir() {
+    fs.mkdirSync(this.dir, { recursive: true, mode: DIR_MODE });
+    fs.chmodSync(this.dir, DIR_MODE);
+  }
+
   writeJson(name, value) {
-    fs.mkdirSync(this.dir, { recursive: true });
+    this.ensureDir();
     const tmp = this.file(`${name}.${process.pid}.tmp`);
-    fs.writeFileSync(tmp, JSON.stringify(value, null, 2));
+    fs.writeFileSync(tmp, JSON.stringify(value, null, 2), { mode: FILE_MODE });
     fs.renameSync(tmp, this.file(name));
   }
 
@@ -95,12 +110,14 @@ export class Store {
       .map((line) => JSON.parse(line));
   }
 
-  // Appends a message once; returns false if that seq is already stored.
+  // Appends a message once; returns false if that seq or message id is
+  // already stored (a replayed message gets a new seq but keeps its id).
   appendMessage(message) {
     const { lastSeq } = this.state();
     if (message.seq <= lastSeq) return false;
-    fs.mkdirSync(this.dir, { recursive: true });
-    fs.appendFileSync(this.file("messages.jsonl"), JSON.stringify(message) + "\n");
+    if (message.id && this.messages().some((m) => m.id === message.id)) return false;
+    this.ensureDir();
+    fs.appendFileSync(this.file("messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
     this.updateState({ lastSeq: message.seq });
     return true;
   }

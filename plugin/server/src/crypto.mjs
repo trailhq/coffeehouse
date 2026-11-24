@@ -13,18 +13,21 @@ async function importKey(key) {
   return subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
 }
 
-export async function encrypt(key, message) {
+// `context` (the room id) is bound as AES-GCM additional data, so ciphertext
+// from one room can't be replayed into another.
+export async function encrypt(key, message, context = "") {
   const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
   const plain = new TextEncoder().encode(JSON.stringify(message));
-  const cipher = new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv }, await importKey(key), plain));
+  const params = { name: "AES-GCM", iv, additionalData: new TextEncoder().encode(context) };
+  const cipher = new Uint8Array(await subtle.encrypt(params, await importKey(key), plain));
   return Buffer.concat([iv, cipher]).toString("base64url");
 }
 
-export async function decrypt(key, payload) {
+export async function decrypt(key, payload, context = "") {
   const bytes = Buffer.from(payload, "base64url");
   if (bytes.length < 13) throw new Error("ciphertext too short");
   const plain = await subtle.decrypt(
-    { name: "AES-GCM", iv: bytes.subarray(0, 12) },
+    { name: "AES-GCM", iv: bytes.subarray(0, 12), additionalData: new TextEncoder().encode(context) },
     await importKey(key),
     bytes.subarray(12),
   );
