@@ -112,8 +112,22 @@ const status = await b.call("pair_status");
 assert.match(status, /You are Shrish/);
 assert.match(status, /Teammates online: Prathamesh/);
 
-// Session start context after a restart of B's server.
+// A plugin reload: B's new server connects while the old one is still
+// running, then the old one exits. B must still show as connected, with A online.
+const bNew = await session(dirB);
+await wait(1500);
 await b.client.close();
+await wait(800);
+const afterReload = JSON.parse(
+  execFileSync(process.execPath, [hookJs, "status"], {
+    env: { ...process.env, UNPAIR_HOME: home, UNPAIR_PROJECT_DIR: dirB },
+  }).toString(),
+);
+assert.equal(afterReload.connected, true, "the old server's exit must not mark B offline");
+assert.deepEqual(afterReload.others, ["Prathamesh"], "A still shows online after B's reload");
+await bNew.client.close();
+
+// Session start context after a restart of B's server.
 await wait(300);
 const offline = JSON.parse(
   execFileSync(process.execPath, [hookJs, "status"], {

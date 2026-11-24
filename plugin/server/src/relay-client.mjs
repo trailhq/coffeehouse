@@ -29,6 +29,15 @@ export class RelayConnection {
     this.backoff = 1000;
     this.closed = false;
     this.lastError = null;
+    // Several of this member's processes can share one project's state (a
+    // plugin reload, a second session). Only the one holding the connection
+    // may write presence, so a process that is replaced or exiting can't
+    // overwrite the live one's state with "offline".
+    this.instance = randomUUID();
+  }
+
+  ownsState() {
+    return this.store.state().owner === this.instance;
   }
 
   url() {
@@ -48,7 +57,7 @@ export class RelayConnection {
     ws.onopen = () => {
       this.backoff = 1000;
       this.lastError = null;
-      this.store.updateState({ connected: true });
+      this.store.updateState({ connected: true, owner: this.instance });
       ws.send(JSON.stringify({ type: "sync", since: this.store.state().lastSeq }));
       for (const { frame } of this.pending.values()) ws.send(JSON.stringify(frame));
     };
@@ -62,7 +71,7 @@ export class RelayConnection {
     };
 
     ws.onclose = (event) => {
-      this.store.updateState({ connected: false, members: [] });
+      if (this.ownsState()) this.store.updateState({ connected: false, members: [] });
       if (event.code === 4000) {
         // A newer session of this same member took over; don't fight it.
         this.closed = true;
@@ -79,7 +88,7 @@ export class RelayConnection {
     const frame = JSON.parse(raw);
     if (frame.type === "presence") {
       const members = Array.isArray(frame.members) ? frame.members.filter(isPlainName) : [];
-      this.store.updateState({ members });
+      if (this.ownsState()) this.store.updateState({ members });
       return;
     }
     if (frame.type === "error") {
