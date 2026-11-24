@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  MAX_PAYLOAD_CHARS,
+  ProtocolError,
+  parseClientFrame,
+  randomRoomId,
+  safeEqual,
+  sha256,
+  validateName,
+  validateRoomId,
+} from "../src/protocol.js";
+
+test("accepts a well-formed send frame", () => {
+  const frame = parseClientFrame(JSON.stringify({ type: "send", id: "abc", payload: "cipher" }));
+  assert.deepEqual(frame, { type: "send", id: "abc", payload: "cipher" });
+});
+
+test("drops unknown fields from a send frame", () => {
+  const frame = parseClientFrame(JSON.stringify({ type: "send", id: "a", payload: "p", from: "spoofed" }));
+  assert.equal(frame.from, undefined);
+});
+
+test("rejects a payload over the size limit", () => {
+  const raw = JSON.stringify({ type: "send", id: "a", payload: "x".repeat(MAX_PAYLOAD_CHARS + 1) });
+  assert.throws(() => parseClientFrame(raw), ProtocolError);
+});
+
+test("rejects send without an id", () => {
+  assert.throws(() => parseClientFrame(JSON.stringify({ type: "send", payload: "p" })), /id/);
+});
+
+test("accepts sync from zero and rejects a negative since", () => {
+  assert.deepEqual(parseClientFrame('{"type":"sync","since":0}'), { type: "sync", since: 0 });
+  assert.throws(() => parseClientFrame('{"type":"sync","since":-1}'), ProtocolError);
+});
+
+test("rejects non-JSON and unknown frame types", () => {
+  assert.throws(() => parseClientFrame("not json"), /JSON/);
+  assert.throws(() => parseClientFrame('{"type":"delete"}'), /unknown frame type/);
+});
+
+test("names are trimmed and length-limited", () => {
+  assert.equal(validateName("  Shrish "), "Shrish");
+  assert.throws(() => validateName("   "), ProtocolError);
+  assert.throws(() => validateName("x".repeat(65)), ProtocolError);
+});
+
+test("room ids are lowercase hex-like and generated ones pass", () => {
+  assert.equal(validateRoomId(randomRoomId()).length, 24);
+  assert.throws(() => validateRoomId("../etc"), ProtocolError);
+});
+
+test("token hashes compare equal only for the same token", async () => {
+  const a = await sha256("token-one");
+  assert.ok(safeEqual(a, await sha256("token-one")));
+  assert.ok(!safeEqual(a, await sha256("token-two")));
+});

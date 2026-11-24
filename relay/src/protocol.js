@@ -1,0 +1,101 @@
+// Wire protocol between unpair clients and the relay.
+//
+// The relay never sees message contents: `payload` is ciphertext made by the
+// clients with a key the relay never receives. The relay only checks shapes,
+// sizes and the room token, stores frames in order, and fans them out.
+//
+// Client -> relay frames:
+//   { type: "send", id, payload }   id: client message id (for de-dup), payload: ciphertext string
+//   { type: "sync", since }         ask for every stored message with seq > since
+//
+// Relay -> client frames:
+//   { type: "msg", seq, from, ts, id, payload }
+//   { type: "presence", members }   names of everyone connected right now
+//   { type: "error", error }
+
+export const MAX_PAYLOAD_CHARS = 64 * 1024;
+export const MAX_NAME_CHARS = 64;
+export const MAX_ID_CHARS = 64;
+export const MAX_MESSAGES_PER_ROOM = 10_000;
+
+export class ProtocolError extends Error {}
+
+export function parseClientFrame(raw) {
+  if (typeof raw !== "string") throw new ProtocolError("frames must be text");
+  let frame;
+  try {
+    frame = JSON.parse(raw);
+  } catch {
+    throw new ProtocolError("frame is not valid JSON");
+  }
+  if (frame === null || typeof frame !== "object") throw new ProtocolError("frame must be an object");
+
+  if (frame.type === "send") {
+    if (typeof frame.payload !== "string" || frame.payload.length === 0) {
+      throw new ProtocolError("send needs a non-empty string payload");
+    }
+    if (frame.payload.length > MAX_PAYLOAD_CHARS) {
+      throw new ProtocolError(`payload is over ${MAX_PAYLOAD_CHARS} characters`);
+    }
+    if (typeof frame.id !== "string" || frame.id.length === 0 || frame.id.length > MAX_ID_CHARS) {
+      throw new ProtocolError("send needs a string id of 1 to 64 characters");
+    }
+    return { type: "send", id: frame.id, payload: frame.payload };
+  }
+
+  if (frame.type === "sync") {
+    if (!Number.isInteger(frame.since) || frame.since < 0) {
+      throw new ProtocolError("sync needs a non-negative integer since");
+    }
+    return { type: "sync", since: frame.since };
+  }
+
+  throw new ProtocolError(`unknown frame type ${JSON.stringify(frame.type)}`);
+}
+
+export function validateName(name) {
+  if (typeof name !== "string") throw new ProtocolError("name is required");
+  const trimmed = name.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_NAME_CHARS) {
+    throw new ProtocolError(`name must be 1 to ${MAX_NAME_CHARS} characters`);
+  }
+  return trimmed;
+}
+
+const ROOM_ID = /^[a-z0-9]{16,64}$/;
+
+export function validateRoomId(id) {
+  if (typeof id !== "string" || !ROOM_ID.test(id)) throw new ProtocolError("bad room id");
+  return id;
+}
+
+export function randomToken(bytes = 32) {
+  const buf = new Uint8Array(bytes);
+  crypto.getRandomValues(buf);
+  return base64url(buf);
+}
+
+export function randomRoomId() {
+  const buf = new Uint8Array(12);
+  crypto.getRandomValues(buf);
+  return Array.from(buf, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export async function sha256(text) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return base64url(new Uint8Array(digest));
+}
+
+// Compare two strings without leaking where they differ through timing.
+export function safeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function base64url(bytes) {
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}

@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "unpair": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/server/dist/server.mjs"],
+      "env": {
+        "UNPAIR_HOME": "${CLAUDE_PLUGIN_DATA}",
+        "UNPAIR_PROJECT_DIR": "${CLAUDE_PROJECT_DIR}"
+      }
+    }
+  }
+}

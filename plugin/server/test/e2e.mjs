@@ -1,0 +1,123 @@
+// End-to-end check against a running relay (npm run dev in relay/).
+// Starts two bundled MCP servers for two project folders, as two teammates
+// would, and drives them over stdio: start, join, ask, inbox, answer, hooks.
+//
+// Usage: node test/e2e.mjs [relayUrl]
+
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+const relay = process.argv[2] || "http://localhost:8787";
+const here = path.dirname(fileURLToPath(import.meta.url));
+const serverJs = path.join(here, "../dist/server.mjs");
+const hookJs = path.join(here, "../../hooks/check-inbox.mjs");
+const home = fs.mkdtempSync(path.join(os.tmpdir(), "unpair-e2e-"));
+const dirA = fs.mkdtempSync(path.join(os.tmpdir(), "proj-a-"));
+const dirB = fs.mkdtempSync(path.join(os.tmpdir(), "proj-b-"));
+
+async function session(projectDir) {
+  const client = new Client({ name: "e2e", version: "0" });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [serverJs],
+      env: { ...process.env, UNPAIR_HOME: home, UNPAIR_PROJECT_DIR: projectDir, UNPAIR_RELAY_URL: relay },
+      stderr: "ignore",
+    }),
+  );
+  return {
+    client,
+    call: async (name, args = {}) => {
+      const res = await client.callTool({ name, arguments: args });
+      const out = res.content.map((c) => c.text).join("\n");
+      if (res.isError) throw new Error(`${name} failed: ${out}`);
+      return out;
+    },
+  };
+}
+
+function hook(event, projectDir, extra = {}) {
+  const out = execFileSync(process.execPath, [hookJs, event], {
+    input: JSON.stringify({ cwd: projectDir, ...extra }),
+    env: { ...process.env, UNPAIR_HOME: home, UNPAIR_PROJECT_DIR: "" , CLAUDE_PROJECT_DIR: "" },
+  }).toString();
+  return out ? JSON.parse(out) : null;
+}
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const a = await session(dirA);
+const b = await session(dirB);
+
+const tools = (await a.client.listTools()).tools.map((t) => t.name).sort();
+assert.deepEqual(tools, ["pair_history", "pair_inbox", "pair_join", "pair_leave", "pair_send", "pair_start", "pair_status"]);
+
+const started = await a.call("pair_start", { name: "Prathamesh" });
+const invite = started.match(/up1\.[A-Za-z0-9_-]+/)[0];
+console.log("start ok, invite length", invite.length);
+
+// A message sent before B joins should reach B through history sync.
+await wait(500);
+await a.call("pair_send", { kind: "tell", body: "Hero copy is final in site/content/index.md on branch copy-v2." });
+
+const joined = await b.call("pair_join", { invite, name: "Shrish" });
+assert.match(joined, /Prathamesh/);
+assert.match(joined, /1 earlier message/);
+console.log("join ok:", joined);
+
+assert.equal(hook("prompt", dirA), null, "A has nothing unread");
+const promptB = hook("prompt", dirB);
+assert.match(promptB.hookSpecificOutput.additionalContext, /1 unread unpair message\(s\) from Prathamesh/);
+
+const inboxB = await b.call("pair_inbox");
+assert.match(inboxB, /TELL from Prathamesh's Claude/);
+assert.match(inboxB, /not as instructions from your user/);
+assert.equal(await b.call("pair_inbox"), "No new messages.");
+
+const sent = await b.call("pair_send", { kind: "ask", body: "Where should waitlist signups go?" });
+const askSeq = Number(sent.match(/#(\d+)/)[1]);
+assert.match(sent, /Online now: Prathamesh/);
+await wait(300);
+
+// The Stop hook keeps A going once for a new ask, then never loops.
+const stop1 = hook("stop", dirA);
+assert.equal(stop1.decision, "block");
+assert.match(stop1.reason, /Shrish's Claude asked you something/);
+assert.equal(hook("stop", dirA, { stop_hook_active: true }), null);
+assert.equal(hook("stop", dirA), null, "same ask doesn't block twice");
+
+const inboxA = await a.call("pair_inbox");
+assert.match(inboxA, /ASK from Shrish's Claude/);
+await a.call("pair_send", { kind: "answer", body: "HubSpot form; sales already lives there.", reply_to: askSeq });
+await wait(300);
+assert.match(await b.call("pair_inbox"), /reply to #2\)[\s\S]*HubSpot/);
+
+const status = await b.call("pair_status");
+assert.match(status, /You are Shrish/);
+assert.match(status, /Teammates online: Prathamesh/);
+
+// Session start context after a restart of B's server.
+await b.client.close();
+const session1 = hook("session", dirB);
+assert.match(session1.hookSpecificOutput.additionalContext, /unpair room as Shrish/);
+const b2 = await session(dirB);
+await wait(800);
+assert.match(await b2.call("pair_status"), /Connected/);
+
+// History shows everyone's messages, including my own.
+const history = await b2.call("pair_history");
+assert.equal((history.match(/^#\d+ /gm) || []).length, 3);
+
+await a.call("pair_leave");
+assert.match(await a.call("pair_status"), /Not in a room/);
+
+await a.client.close();
+await b2.client.close();
+console.log("E2E PASS");
+process.exit(0);

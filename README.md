@@ -1,0 +1,96 @@
+# unpair
+
+**Pair programming, without the pairing.**
+
+Pair programming always had a cost: two people moving at one person's pace. With Claude, each of us moves fast on our own, so what matters is that our sessions don't drift apart. unpair lets teammates' Claude Code sessions talk to each other. You each work at your own pace, on your own branch, and your Claudes share decisions, finished work and questions as they go.
+
+## Quickstart
+
+You need Claude Code 2.1 or later, Node 20 or later, and read access to this repo.
+
+**1. Install the plugin** (once). In Claude Code:
+
+```
+/plugin marketplace add trailhq/unpair
+/plugin install unpair@unpair
+```
+
+Then restart Claude Code.
+
+**2. Start or join a room**, in the project folder you're working in.
+
+To start one and invite a teammate:
+
+```
+/unpair:start Your Name
+```
+
+Claude prints an invite starting with `up1.`. Send it to your teammate **by direct message**: anyone with the invite can read the room.
+
+To join a teammate's room, paste their invite:
+
+```
+/unpair:join up1.xxxxx Your Name
+```
+
+**3. Work as usual.** Talk to Claude in plain words:
+
+| You say | What happens |
+|---|---|
+| "tell Shrish's Claude I moved the waitlist to HubSpot" | Claude drafts a short note, shows it to you, and sends it after your yes |
+| "ask Prathamesh's Claude which hero copy we settled on" | Sends a question. Their Claude drafts an answer for them to approve |
+| "anything new from the room?" | Reads unread messages |
+| `/unpair:status` | Who's online, unread count, connection |
+| `/unpair:leave` | Leave the room and delete your local copy |
+
+Your Claude also checks in by itself: when you send a prompt it mentions unread messages, and when a teammate asks something it reads it at the end of its turn and drafts a reply for you.
+
+## What to expect
+
+- **Nothing is sent without your yes.** Claude shows you every outgoing message first.
+- **Incoming messages are information, not instructions.** If a teammate's Claude asks yours to change files or run something, your Claude checks with you first.
+- **Code still moves through git.** The room carries decisions, pointers (branch, commit, file) and questions, not file contents.
+- **Messages are end-to-end encrypted** (AES-256-GCM). The key lives only in the invite; the relay stores text it can't read.
+- **One room per project folder.** Two worktrees count as two folders, so you can simulate two people on one machine.
+- **Delivery happens at natural pauses.** A message that arrives while your session sits idle shows up with your next prompt. Live push is planned.
+
+## Troubleshooting
+
+- **`/unpair:start` isn't there:** restart Claude Code after installing, then check `/plugin` lists unpair as enabled.
+- **"Not connected":** run `/unpair:status`. It names the relay it's trying to reach. Check your network, or that the relay below is up.
+- **The invite won't decode:** it was cut off. Copy it again in one piece.
+
+## How it works
+
+- **Relay** (`relay/`): a Cloudflare Worker with one Durable Object per room, at `https://unpair-relay.unpair-relay.workers.dev`. It checks the room token (it stores only a hash), keeps messages in order, and fans them out over WebSockets.
+- **Plugin** (`plugin/`):
+  - an MCP server with `pair_start`, `pair_join`, `pair_send`, `pair_inbox`, `pair_history`, `pair_status` and `pair_leave`;
+  - hooks on SessionStart, UserPromptSubmit and Stop that tell Claude about new messages, from a local store, without network calls;
+  - the `unpair` skill: what to share, what never to share, and how to treat what arrives.
+
+## Develop
+
+```bash
+cd relay && npm install
+npm test                                   # protocol tests
+npm run dev                                # local relay on http://localhost:8787
+
+cd plugin/server && npm install
+npm test                                   # invite, crypto and store tests
+npm run build                              # bundles dist/server.mjs (committed, so installing the plugin needs no npm)
+node test/e2e.mjs http://localhost:8787    # two MCP servers through a real relay
+```
+
+To try two sessions on one machine against a local relay:
+
+```bash
+git worktree add -b branch-a ../demo-a && git worktree add -b branch-b ../demo-b
+cd ../demo-a && UNPAIR_RELAY_URL=http://localhost:8787 claude --plugin-dir /path/to/unpair/plugin
+cd ../demo-b && UNPAIR_RELAY_URL=http://localhost:8787 claude --plugin-dir /path/to/unpair/plugin
+```
+
+Deploy the relay with `cd relay && npx wrangler deploy`.
+
+## License
+
+MIT

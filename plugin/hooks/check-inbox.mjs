@@ -1,0 +1,63 @@
+#!/usr/bin/env node
+// Tells Claude about new unpair messages at natural pauses.
+//
+//   session  -> at session start, say which room this project is in
+//   prompt   -> when the user sends a prompt, mention unread messages
+//   stop     -> when Claude finishes a turn, if a teammate asked something
+//               new, keep going once so Claude can read it and draft a reply
+//
+// Reads only the local store, so it is fast and never touches the network.
+
+import { Store, homeDir, projectDirFrom } from "../server/src/store.mjs";
+
+const event = process.argv[2];
+const input = JSON.parse(await readStdin() || "{}");
+const store = new Store(homeDir(), projectDirFrom(process.env, input.cwd || process.cwd()));
+const room = store.room();
+if (!room) process.exit(0);
+
+const unread = store.unread();
+const asks = unread.filter((m) => m.kind === "ask");
+const senders = [...new Set(unread.map((m) => m.from))].join(", ");
+const summary = `${unread.length} unread unpair message(s) from ${senders}${asks.length ? `, including ${asks.length} question(s)` : ""}`;
+
+if (event === "session") {
+  const others = store.state().members.filter((m) => m !== room.name);
+  const lines = [`This project is in a unpair room as ${room.name}. Teammates' Claudes can send you notes; use the unpair skill.`];
+  if (unread.length) lines.push(`${summary}. Read them with pair_inbox when it fits.`);
+  if (others.length) lines.push(`Online: ${others.join(", ")}.`);
+  emit({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join(" ") } });
+} else if (event === "prompt") {
+  if (unread.length) {
+    emit({
+      hookSpecificOutput: {
+        hookEventName: "UserPromptSubmit",
+        additionalContext: `${summary}. Read them with pair_inbox if they could bear on this request; otherwise mention them in a line.`,
+      },
+    });
+  }
+} else if (event === "stop") {
+  const { notifiedSeq } = store.hookState();
+  const fresh = asks.filter((m) => m.seq > notifiedSeq);
+  // stop_hook_active means we already kept Claude going once; never loop.
+  if (fresh.length && !input.stop_hook_active) {
+    store.updateHookState({ notifiedSeq: fresh.at(-1).seq });
+    emit({
+      decision: "block",
+      reason:
+        `unpair: ${fresh.map((m) => m.from).join(", ")}'s Claude asked you something. Read it with pair_inbox. ` +
+        `If you can answer from what you know, draft the answer and show it to your user for a yes before sending it with pair_send. Then stop.`,
+    });
+  }
+}
+
+function emit(obj) {
+  process.stdout.write(JSON.stringify(obj));
+}
+
+async function readStdin() {
+  if (process.stdin.isTTY) return "";
+  let data = "";
+  for await (const chunk of process.stdin) data += chunk;
+  return data;
+}

@@ -1,0 +1,123 @@
+// Local, per-project state on disk. Only Node built-ins, so the hooks can
+// import it without the bundled server.
+//
+// <home>/projects/<project-key>/
+//   room.json         the room this project is in: invite, my name
+//   messages.jsonl    every decrypted message, in seq order
+//   state.json        lastSeq, readSeq, members, connected   (written by the server)
+//   hook-state.json   notifiedSeq                             (written by the hooks)
+
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+export const KINDS = ["tell", "ask", "answer"];
+
+export function homeDir(env = process.env) {
+  return env.UNPAIR_HOME || env.CLAUDE_PLUGIN_DATA || path.join(os.homedir(), ".unpair");
+}
+
+export function projectDirFrom(env = process.env, fallback = process.cwd()) {
+  return env.UNPAIR_PROJECT_DIR || env.CLAUDE_PROJECT_DIR || fallback;
+}
+
+export class Store {
+  constructor(home, projectDir) {
+    let real = projectDir;
+    try {
+      real = fs.realpathSync(projectDir);
+    } catch {
+      // The directory may not exist in tests; hash the path as given.
+    }
+    const key = createHash("sha256").update(real).digest("hex").slice(0, 16);
+    this.dir = path.join(home, "projects", key);
+    this.projectDir = real;
+  }
+
+  file(name) {
+    return path.join(this.dir, name);
+  }
+
+  readJson(name, fallback) {
+    try {
+      return JSON.parse(fs.readFileSync(this.file(name), "utf8"));
+    } catch (err) {
+      if (err.code === "ENOENT") return fallback;
+      throw new Error(`unpair: ${this.file(name)} is unreadable: ${err.message}`);
+    }
+  }
+
+  writeJson(name, value) {
+    fs.mkdirSync(this.dir, { recursive: true });
+    const tmp = this.file(`${name}.${process.pid}.tmp`);
+    fs.writeFileSync(tmp, JSON.stringify(value, null, 2));
+    fs.renameSync(tmp, this.file(name));
+  }
+
+  room() {
+    return this.readJson("room.json", null);
+  }
+
+  saveRoom(room) {
+    this.writeJson("room.json", { ...room, projectDir: this.projectDir });
+  }
+
+  state() {
+    return { lastSeq: 0, readSeq: 0, members: [], connected: false, ...this.readJson("state.json", {}) };
+  }
+
+  updateState(patch) {
+    const next = { ...this.state(), ...patch, updatedAt: Date.now() };
+    this.writeJson("state.json", next);
+    return next;
+  }
+
+  hookState() {
+    return { notifiedSeq: 0, ...this.readJson("hook-state.json", {}) };
+  }
+
+  updateHookState(patch) {
+    this.writeJson("hook-state.json", { ...this.hookState(), ...patch });
+  }
+
+  messages() {
+    let text;
+    try {
+      text = fs.readFileSync(this.file("messages.jsonl"), "utf8");
+    } catch (err) {
+      if (err.code === "ENOENT") return [];
+      throw err;
+    }
+    return text
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+  }
+
+  // Appends a message once; returns false if that seq is already stored.
+  appendMessage(message) {
+    const { lastSeq } = this.state();
+    if (message.seq <= lastSeq) return false;
+    fs.mkdirSync(this.dir, { recursive: true });
+    fs.appendFileSync(this.file("messages.jsonl"), JSON.stringify(message) + "\n");
+    this.updateState({ lastSeq: message.seq });
+    return true;
+  }
+
+  // Messages from other people that I haven't read yet.
+  unread() {
+    const room = this.room();
+    if (!room) return [];
+    const { readSeq } = this.state();
+    return this.messages().filter((m) => m.seq > readSeq && m.from !== room.name);
+  }
+
+  markRead(seq) {
+    if (seq > this.state().readSeq) this.updateState({ readSeq: seq });
+  }
+
+  leave() {
+    fs.rmSync(this.dir, { recursive: true, force: true });
+  }
+}
