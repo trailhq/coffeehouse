@@ -64,6 +64,24 @@ export class Room extends DurableObject {
       payload TEXT NOT NULL
     )`);
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+    ctx.blockConcurrencyWhile(async () => this.migrate());
+  }
+
+  // Schema versions, recorded in meta so each step runs once per room.
+  //   2: members are keyed by name skeleton instead of the name as typed.
+  //      Rows are rewritten in insertion order; when two old names share a
+  //      skeleton, the first owner keeps it.
+  migrate() {
+    const row = this.sql.exec(`SELECT value FROM meta WHERE key = 'schema'`).toArray();
+    const version = row.length ? Number(row[0].value) : 1;
+    if (version < 2) {
+      const members = this.sql.exec(`SELECT name, secret_hash FROM members ORDER BY rowid`).toArray();
+      this.sql.exec(`DELETE FROM members`);
+      for (const m of members) {
+        this.sql.exec(`INSERT OR IGNORE INTO members (name, secret_hash) VALUES (?, ?)`, nameSkeleton(m.name), m.secret_hash);
+      }
+      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '2')`);
+    }
   }
 
   async init(tokenHash) {
