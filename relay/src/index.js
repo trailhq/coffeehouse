@@ -13,6 +13,7 @@ import {
   randomRoomId,
   randomToken,
   safeEqual,
+  nameSkeleton,
   sha256,
   validateMemberSecret,
   validateName,
@@ -89,12 +90,14 @@ export class Room extends DurableObject {
       return new Response(err.message, { status: 400 });
     }
 
-    // A name belongs to the first member secret that used it.
-    const owner = this.sql.exec(`SELECT secret_hash FROM members WHERE name = ?`, name).toArray();
+    // A name belongs to the first member secret that used it, compared by
+    // skeleton so lookalikes ("Shrish" vs "ShrIsh") count as the same name.
+    const skeleton = nameSkeleton(name);
+    const owner = this.sql.exec(`SELECT secret_hash FROM members WHERE name = ?`, skeleton).toArray();
     if (owner.length === 0) {
-      this.sql.exec(`INSERT INTO members (name, secret_hash) VALUES (?, ?)`, name, secretHash);
+      this.sql.exec(`INSERT INTO members (name, secret_hash) VALUES (?, ?)`, skeleton, secretHash);
     } else if (!safeEqual(owner[0].secret_hash, secretHash)) {
-      return new Response(`the name "${name}" is taken in this room; pick another`, { status: 409 });
+      return new Response(`the name "${name}" is taken in this room (or looks too much like one that is); pick another`, { status: 409 });
     }
 
     // Same member reconnecting (or a newer session of theirs): replace the

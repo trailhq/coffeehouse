@@ -15,7 +15,7 @@ import path from "node:path";
 export const KINDS = ["tell", "ask", "answer"];
 
 // Same rule as the relay's: names end up in Claude's context.
-const PLAIN_NAME = /^[\p{L}\p{N} .'_-]{1,32}$/u;
+const PLAIN_NAME = /^[A-Za-z0-9 .'_-]{1,32}$/;
 export function isPlainName(name) {
   return typeof name === "string" && PLAIN_NAME.test(name);
 }

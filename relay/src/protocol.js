@@ -15,9 +15,23 @@
 
 export const MAX_PAYLOAD_CHARS = 64 * 1024;
 export const MAX_NAME_CHARS = 32;
-// Letters (any script), digits, space, dot, apostrophe, hyphen, underscore.
-// Names reach the reading Claude's context, so keep them to plain names.
-const NAME = /^[\p{L}\p{N} .'_-]{1,32}$/u;
+// ASCII letters, digits, space, dot, apostrophe, hyphen, underscore. Names
+// reach the reading Claude's context, and ASCII-only rules out lookalikes
+// from other scripts (a Cyrillic "а" in place of a Latin "a").
+const NAME = /^[A-Za-z0-9 .'_-]{1,32}$/;
+
+// The key a name is owned under. Two names with the same skeleton, such as
+// "Shrish", "shrish", "Shr1sh" and "ShrIsh", count as the same name.
+export function nameSkeleton(name) {
+  return name
+    .toLowerCase()
+    .replace(/[ .'_-]/g, "")
+    .replace(/rn/g, "m")
+    .replace(/vv/g, "w")
+    .replace(/[1i|]/g, "l")
+    .replace(/0/g, "o")
+    .replace(/5/g, "s");
+}
 export const MAX_ID_CHARS = 64;
 export const MAX_MESSAGES_PER_ROOM = 10_000;
 
@@ -60,7 +74,7 @@ export function validateName(name) {
   if (typeof name !== "string") throw new ProtocolError("name is required");
   const trimmed = name.trim();
   if (!NAME.test(trimmed)) {
-    throw new ProtocolError(`name must be 1 to ${MAX_NAME_CHARS} letters, digits, spaces or . ' _ -`);
+    throw new ProtocolError(`name must be 1 to ${MAX_NAME_CHARS} plain letters (A to Z), digits, spaces or . ' _ -`);
   }
   return trimmed;
 }
