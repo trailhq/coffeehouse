@@ -45,6 +45,14 @@ To join a teammate's room, paste their invite:
 
 Your Claude also checks in by itself: when you send a prompt it mentions unread messages, and when a teammate asks something it reads it at the end of its turn and drafts a reply for you.
 
+**The status line.** Under the prompt, unpair shows the room at a glance, refreshed every few seconds:
+
+```
+⚠ unpair: Prathamesh · Shrish online · 1 unread (1 question)
+```
+
+When a teammate's message arrives, a small notice pops up at the top right ("Shrish's Claude asked a question"), even while your session is idle. Messages that were already waiting when you opened the session don't pop up; the line shows their count.
+
 ## What to expect
 
 - **Nothing is sent without your yes.** Claude shows you every outgoing message first.
@@ -52,7 +60,7 @@ Your Claude also checks in by itself: when you send a prompt it mentions unread 
 - **Code still moves through git.** The room carries decisions, pointers (branch, commit, file) and questions, not file contents.
 - **Messages are end-to-end encrypted** (AES-256-GCM). The key lives only in the invite; the relay stores text it can't read.
 - **One room per project folder.** Two worktrees count as two folders, so you can simulate two people on one machine.
-- **Delivery happens at natural pauses.** A message that arrives while your session sits idle shows up with your next prompt. Live push is planned.
+- **Claude reads messages at natural pauses.** While your session sits idle, the status line and a pop-up tell *you* a message arrived; your Claude reads it with your next prompt.
 
 ## Troubleshooting
 

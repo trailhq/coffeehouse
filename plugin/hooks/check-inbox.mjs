@@ -5,15 +5,20 @@
 //   prompt   -> when the user sends a prompt, mention unread messages
 //   stop     -> when Claude finishes a turn, if a teammate asked something
 //               new, keep going once so Claude can read it and draft a reply
+//   status   -> print the room's state as JSON, for the status line mod
 //
 // Reads only the local store, so it is fast and never touches the network.
 
 import { Store, homeDir, isPlainName, projectDirFrom } from "../server/src/store.mjs";
 
 const event = process.argv[2];
-const input = JSON.parse(await readStdin() || "{}");
+const input = event === "status" ? {} : JSON.parse((await readStdin()) || "{}");
 const store = new Store(homeDir(), projectDirFrom(process.env, input.cwd || process.cwd()));
 const room = store.room();
+if (event === "status") {
+  printStatus();
+  process.exit(0);
+}
 if (!room) process.exit(0);
 
 // Names come from teammates; show only plain ones, quoted.
@@ -51,6 +56,25 @@ if (event === "session") {
         `If you can answer from what you know, draft the answer and show it to your user for a yes before sending it with pair_send. Then stop.`,
     });
   }
+}
+
+function printStatus() {
+  if (!room) {
+    emit({ inRoom: false });
+    return;
+  }
+  const s = store.state();
+  const unread = store.unread();
+  const latest = unread.at(-1);
+  emit({
+    inRoom: true,
+    name: room.name,
+    connected: Boolean(s.connected),
+    others: (s.members || []).filter((m) => m !== room.name && isPlainName(m)),
+    unread: unread.length,
+    asks: unread.filter((m) => m.kind === "ask").length,
+    latest: latest ? { seq: latest.seq, from: isPlainName(latest.from) ? latest.from : "a teammate", kind: latest.kind } : null,
+  });
 }
 
 function emit(obj) {

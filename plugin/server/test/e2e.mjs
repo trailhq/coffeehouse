@@ -111,6 +111,13 @@ assert.match(status, /Teammates online: Prathamesh/);
 
 // Session start context after a restart of B's server.
 await b.client.close();
+await wait(300);
+const offline = JSON.parse(
+  execFileSync(process.execPath, [hookJs, "status"], {
+    env: { ...process.env, UNPAIR_HOME: home, UNPAIR_PROJECT_DIR: dirB },
+  }).toString(),
+);
+assert.equal(offline.connected, false, "a closed session is recorded as offline");
 const session1 = hook("session", dirB);
 assert.match(session1.hookSpecificOutput.additionalContext, /unpair room as Shrish/);
 const b2 = await session(dirB);
