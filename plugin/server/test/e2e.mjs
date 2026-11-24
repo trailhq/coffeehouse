@@ -71,7 +71,10 @@ assert.match(joined, /Prathamesh/);
 assert.match(joined, /1 earlier message/);
 console.log("join ok:", joined);
 
-assert.equal(hook("prompt", dirA), null, "A has nothing unread");
+// A hears who came online, once, with its first prompt after the change.
+const firstA = hook("prompt", dirA);
+assert.match(firstA.hookSpecificOutput.additionalContext, /"Shrish" came online/);
+assert.equal(hook("prompt", dirA), null, "no change, nothing unread: nothing to say");
 const promptB = hook("prompt", dirB);
 assert.match(promptB.hookSpecificOutput.additionalContext, /1 unread unpair message\(s\) from "Prathamesh"/);
 

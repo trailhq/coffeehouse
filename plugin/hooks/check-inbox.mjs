@@ -35,13 +35,29 @@ if (event === "session") {
   if (others.length) lines.push(`Online: ${others.join(", ")}.`);
   emit({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join(" ") } });
 } else if (event === "prompt") {
+  const lines = [];
+  // Who joined or left since Claude was last told. The status line already
+  // shows the person; without this, Claude's picture of the room lags theirs.
+  const online = store.state().members.filter((m) => m !== room.name && isPlainName(m)).sort();
+  const { lastOnline } = store.hookState();
+  if (lastOnline === undefined || online.join("\n") !== lastOnline.join("\n")) {
+    const before = new Set(lastOnline ?? []);
+    const now = new Set(online);
+    const joined = online.filter((m) => !before.has(m)).map(q);
+    const left = (lastOnline ?? []).filter((m) => !now.has(m)).map(q);
+    const changes = [];
+    if (joined.length) changes.push(`${joined.join(", ")} came online`);
+    if (left.length) changes.push(`${left.join(", ")} went offline`);
+    if (changes.length) {
+      lines.push(`unpair room update: ${changes.join("; ")}. Online now: ${online.map(q).join(", ") || "no teammates"}.`);
+    }
+    store.updateHookState({ lastOnline: online });
+  }
   if (unread.length) {
-    emit({
-      hookSpecificOutput: {
-        hookEventName: "UserPromptSubmit",
-        additionalContext: `${summary}. Read them with pair_inbox if they could bear on this request; otherwise mention them in a line.`,
-      },
-    });
+    lines.push(`${summary}. Read them with pair_inbox if they could bear on this request; otherwise mention them in a line.`);
+  }
+  if (lines.length) {
+    emit({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: lines.join(" ") } });
   }
 } else if (event === "stop") {
   const { notifiedSeq } = store.hookState();
