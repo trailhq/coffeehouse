@@ -14,6 +14,7 @@ import {
   randomToken,
   safeEqual,
   sha256,
+  validateMemberSecret,
   validateName,
   validateRoomId,
 } from "./protocol.js";
@@ -53,6 +54,7 @@ export class Room extends DurableObject {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     this.sql.exec(`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS members (name TEXT PRIMARY KEY, secret_hash TEXT NOT NULL)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS messages (
       seq INTEGER PRIMARY KEY AUTOINCREMENT,
       sender TEXT NOT NULL,
@@ -79,16 +81,26 @@ export class Room extends DurableObject {
       return new Response("wrong room token", { status: 403 });
     }
 
-    let name;
+    let name, secretHash;
     try {
       name = validateName(url.searchParams.get("name"));
+      secretHash = await sha256(validateMemberSecret(url.searchParams.get("member")));
     } catch (err) {
       return new Response(err.message, { status: 400 });
     }
 
-    // One live connection per name: a reconnect replaces the stale socket.
+    // A name belongs to the first member secret that used it.
+    const owner = this.sql.exec(`SELECT secret_hash FROM members WHERE name = ?`, name).toArray();
+    if (owner.length === 0) {
+      this.sql.exec(`INSERT INTO members (name, secret_hash) VALUES (?, ?)`, name, secretHash);
+    } else if (!safeEqual(owner[0].secret_hash, secretHash)) {
+      return new Response(`the name "${name}" is taken in this room; pick another`, { status: 409 });
+    }
+
+    // Same member reconnecting (or a newer session of theirs): replace the
+    // old socket. Code 4000 tells the old client not to reconnect.
     for (const old of this.ctx.getWebSockets()) {
-      if (old.deserializeAttachment()?.name === name) old.close(4000, "replaced by a newer connection");
+      if (old.deserializeAttachment()?.name === name) old.close(4000, "replaced by a newer session");
     }
 
     const [client, server] = Object.values(new WebSocketPair());

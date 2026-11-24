@@ -65,6 +65,18 @@ export function validateName(name) {
   return trimmed;
 }
 
+// Each member's client makes a random secret and keeps it. The relay binds a
+// name to the first secret it sees, so nobody else in the room can use or
+// take over that name.
+const MEMBER_SECRET = /^[A-Za-z0-9_-]{32,128}$/;
+
+export function validateMemberSecret(secret) {
+  if (typeof secret !== "string" || !MEMBER_SECRET.test(secret)) {
+    throw new ProtocolError("member secret missing or malformed; update the unpair plugin");
+  }
+  return secret;
+}
+
 const ROOM_ID = /^[a-z0-9]{16,64}$/;
 
 export function validateRoomId(id) {

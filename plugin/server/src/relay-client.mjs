@@ -31,6 +31,7 @@ export class RelayConnection {
     u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
     u.searchParams.set("token", this.room.token);
     u.searchParams.set("name", this.room.name);
+    u.searchParams.set("member", this.room.member);
     return u.toString();
   }
 
@@ -52,11 +53,17 @@ export class RelayConnection {
     };
 
     ws.onerror = () => {
-      this.lastError = `can't reach the relay at ${this.room.relayUrl}`;
+      this.lastError = `can't connect to the relay at ${this.room.relayUrl} (the network may be down, or the name "${this.room.name}" may already be taken in this room)`;
     };
 
-    ws.onclose = () => {
+    ws.onclose = (event) => {
       this.store.updateState({ connected: false, members: [] });
+      if (event.code === 4000) {
+        // A newer session of this same member took over; don't fight it.
+        this.closed = true;
+        this.lastError = "another Claude session for this project took over the connection";
+        return;
+      }
       if (this.closed) return;
       setTimeout(() => this.connect(), this.backoff);
       this.backoff = Math.min(this.backoff * 2, MAX_BACKOFF_MS);

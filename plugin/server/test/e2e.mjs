@@ -98,6 +98,13 @@ await a.call("pair_send", { kind: "answer", body: "HubSpot form; sales already l
 await wait(300);
 assert.match(await b.call("pair_inbox"), /reply to #2\)[\s\S]*HubSpot/);
 
+// Someone else in the room can't take over Shrish's name.
+const dirC = fs.mkdtempSync(path.join(os.tmpdir(), "proj-c-"));
+const c = await session(dirC);
+const impostor = await c.call("pair_join", { invite, name: "Shrish" });
+assert.match(impostor, /couldn't reach the relay|may already be taken/);
+await c.client.close();
+
 const status = await b.call("pair_status");
 assert.match(status, /You are Shrish/);
 assert.match(status, /Teammates online: Prathamesh/);

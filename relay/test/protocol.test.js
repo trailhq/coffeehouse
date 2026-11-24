@@ -7,6 +7,7 @@ import {
   randomRoomId,
   safeEqual,
   sha256,
+  validateMemberSecret,
   validateName,
   validateRoomId,
 } from "../src/protocol.js";
@@ -58,4 +59,11 @@ test("token hashes compare equal only for the same token", async () => {
   const a = await sha256("token-one");
   assert.ok(safeEqual(a, await sha256("token-one")));
   assert.ok(!safeEqual(a, await sha256("token-two")));
+});
+
+test("member secrets must be long random-looking strings", () => {
+  assert.equal(validateMemberSecret("a".repeat(43)), "a".repeat(43));
+  assert.throws(() => validateMemberSecret("short"), ProtocolError);
+  assert.throws(() => validateMemberSecret(null), ProtocolError);
+  assert.throws(() => validateMemberSecret("x".repeat(40) + "&name=other"), ProtocolError);
 });
