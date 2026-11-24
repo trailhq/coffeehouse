@@ -118,11 +118,9 @@ export class Room extends DurableObject {
       return new Response(`the name "${name}" is taken in this room (or looks too much like one that is); pick another`, { status: 409 });
     }
 
-    // Same member reconnecting (or a newer session of theirs): replace the
-    // old socket. Code 4000 tells the old client not to reconnect.
-    for (const old of this.ctx.getWebSockets()) {
-      if (old.deserializeAttachment()?.name === name) old.close(4000, "replaced by a newer session");
-    }
+    // The same member may hold several connections at once (two Claude
+    // sessions in one folder, or a reconnect before the old socket is gone).
+    // They all stay; presence lists the name once.
 
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server);
@@ -186,7 +184,7 @@ export class Room extends DurableObject {
 
   broadcastPresence(leaving) {
     const sockets = this.ctx.getWebSockets().filter((s) => s !== leaving);
-    const members = sockets.map((s) => s.deserializeAttachment().name);
+    const members = [...new Set(sockets.map((s) => s.deserializeAttachment().name))];
     const wire = JSON.stringify({ type: "presence", members });
     for (const s of sockets) {
       try {

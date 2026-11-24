@@ -137,15 +137,15 @@ test("presence keeps only plain names", async () => {
   assert.deepEqual(store.state().members, ["Shrish"]);
 });
 
-test("a process that no longer holds the connection can't overwrite presence", async () => {
+test("the latest presence frame wins and takes ownership of the state", async () => {
   const store = new Store(tmpHome(), "/projects/demo");
   const room = { relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" };
   store.saveRoom(room);
-  const old = new RelayConnection({ store, room });
-  const live = new RelayConnection({ store, room });
-  store.updateState({ connected: true, owner: live.instance, members: ["Me", "Shrish"] });
-  await old.handle(JSON.stringify({ type: "presence", members: [] }));
+  const a = new RelayConnection({ store, room });
+  const b = new RelayConnection({ store, room });
+  await a.handle(JSON.stringify({ type: "presence", members: ["Me"] }));
+  await b.handle(JSON.stringify({ type: "presence", members: ["Me", "Shrish"] }));
   assert.deepEqual(store.state().members, ["Me", "Shrish"]);
-  assert.equal(old.ownsState(), false);
-  assert.equal(live.ownsState(), true);
+  assert.equal(b.ownsState(), true);
+  assert.equal(a.ownsState(), false);
 });

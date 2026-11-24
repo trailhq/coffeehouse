@@ -5,6 +5,8 @@
 //   prompt   -> when the user sends a prompt, mention unread messages
 //   stop     -> when Claude finishes a turn, if a teammate asked something
 //               new, keep going once so Claude can read it and draft a reply
+//   tool     -> after a tool call, mention messages that arrived since the
+//               last mention, once, so a long turn doesn't miss them
 //   status   -> print the room's state as JSON, for the status line mod
 //
 // Reads only the local store, so it is fast and never touches the network.
@@ -58,6 +60,22 @@ if (event === "session") {
   }
   if (lines.length) {
     emit({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: lines.join(" ") } });
+  }
+} else if (event === "tool") {
+  const { toolNotifiedSeq = 0 } = store.hookState();
+  const fresh = unread.filter((m) => m.seq > toolNotifiedSeq);
+  if (fresh.length) {
+    store.updateHookState({ toolNotifiedSeq: fresh.at(-1).seq });
+    const who = [...new Set(fresh.map((m) => q(m.from)))].join(", ");
+    const asks = fresh.filter((m) => m.kind === "ask").length;
+    emit({
+      hookSpecificOutput: {
+        hookEventName: "PostToolUse",
+        additionalContext:
+          `unpair: ${fresh.length} new message(s) from ${who}'s Claude arrived while you work${asks ? `, including ${asks} question(s)` : ""}. ` +
+          `Finish your current step, then read them with pair_inbox and tell your user in a line.`,
+      },
+    });
   }
 } else if (event === "stop") {
   const { notifiedSeq } = store.hookState();

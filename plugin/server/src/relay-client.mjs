@@ -72,12 +72,6 @@ export class RelayConnection {
 
     ws.onclose = (event) => {
       if (this.ownsState()) this.store.updateState({ connected: false, members: [] });
-      if (event.code === 4000) {
-        // A newer session of this same member took over; don't fight it.
-        this.closed = true;
-        this.lastError = "another Claude session for this project took over the connection";
-        return;
-      }
       if (this.closed) return;
       setTimeout(() => this.connect(), this.backoff);
       this.backoff = Math.min(this.backoff * 2, MAX_BACKOFF_MS);
@@ -87,8 +81,12 @@ export class RelayConnection {
   async handle(raw) {
     const frame = JSON.parse(raw);
     if (frame.type === "presence") {
+      // A presence frame comes from a live connection, so it's the truth:
+      // whichever process gets one takes over the shared state. When the
+      // owning process exits, the relay's next presence frame reaches the
+      // others and one of them takes over.
       const members = Array.isArray(frame.members) ? frame.members.filter(isPlainName) : [];
-      if (this.ownsState()) this.store.updateState({ members });
+      this.store.updateState({ members, connected: true, owner: this.instance });
       return;
     }
     if (frame.type === "error") {

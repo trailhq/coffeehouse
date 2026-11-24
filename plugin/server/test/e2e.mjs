@@ -125,6 +125,27 @@ const afterReload = JSON.parse(
 );
 assert.equal(afterReload.connected, true, "the old server's exit must not mark B offline");
 assert.deepEqual(afterReload.others, ["Prathamesh"], "A still shows online after B's reload");
+// Two sessions of B in the same folder stay connected together. When the
+// newer one closes, the older one keeps receiving.
+const bOther = await session(dirB);
+await wait(1500);
+await bOther.client.close();
+await wait(1000);
+await a.call("pair_send", { kind: "tell", body: "Still there after your second session closed?" });
+await wait(1000);
+const afterSecond = JSON.parse(
+  execFileSync(process.execPath, [hookJs, "status"], {
+    env: { ...process.env, UNPAIR_HOME: home, UNPAIR_PROJECT_DIR: dirB },
+  }).toString(),
+);
+assert.equal(afterSecond.connected, true, "the older session stays connected");
+assert.equal(afterSecond.latest?.kind, "tell", "the older session still receives messages");
+
+// Mid-turn: after a tool call, a new message is mentioned once.
+const tool1 = hook("tool", dirB);
+assert.match(tool1.hookSpecificOutput.additionalContext, /new message\(s\) from "Prathamesh"'s Claude arrived while you work/);
+assert.equal(hook("tool", dirB), null, "the same message isn't mentioned twice");
+await bNew.call("pair_inbox");
 await bNew.client.close();
 
 // Session start context after a restart of B's server.
@@ -143,7 +164,7 @@ assert.match(await b2.call("pair_status"), /Connected/);
 
 // History shows everyone's messages, including my own.
 const history = await b2.call("pair_history");
-assert.equal((history.match(/^#\d+ /gm) || []).length, 3);
+assert.equal((history.match(/^#\d+ /gm) || []).length, 4);
 
 await a.call("pair_leave");
 assert.match(await a.call("pair_status"), /Not in a room/);
