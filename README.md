@@ -43,7 +43,7 @@ To join a teammate's room, paste their invite:
 | `/unpair:status` | Who's online, unread count, connection |
 | `/unpair:leave` | Leave the room and delete your local copy |
 
-Your Claude also checks in by itself: when you send a prompt it mentions unread messages, and when a teammate asks something it reads it at the end of its turn and drafts a reply for you.
+Your Claude also checks in by itself: when you send a prompt it mentions unread messages, mid-turn it picks up messages that arrive as it works, and while your session sits idle a new message starts a turn so it can read it and tell you.
 
 **The status line.** Under the prompt, unpair shows the room at a glance, refreshed every few seconds:
 
@@ -60,7 +60,7 @@ When a teammate's message arrives, a small notice pops up at the top right ("Shr
 - **Code still moves through git.** The room carries decisions, pointers (branch, commit, file) and questions, not file contents.
 - **Messages are end-to-end encrypted** (AES-256-GCM). The key lives only in the invite; the relay stores text it can't read.
 - **One room per project folder.** Two worktrees count as two folders, so you can simulate two people on one machine.
-- **Claude reads messages at natural pauses.** While your session sits idle, the status line and a pop-up tell *you* a message arrived; your Claude reads it with your next prompt.
+- **An idle session wakes up for new messages.** When a teammate's message arrives while your session sits idle, your Claude starts a turn by itself, reads it and tells you, drafting a reply for your yes if it was asked something. It waits while you're typing a prompt or while a turn is running (then it reads the message at the next pause), and messages already waiting when you open a session don't wake it. With several sessions in one folder, only one wakes.
 
 ## Troubleshooting
 

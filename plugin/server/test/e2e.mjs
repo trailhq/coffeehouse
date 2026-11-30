@@ -145,6 +145,17 @@ assert.equal(afterSecond.latest?.kind, "tell", "the older session still receives
 const tool1 = hook("tool", dirB);
 assert.match(tool1.hookSpecificOutput.additionalContext, /new message\(s\) from "Prathamesh"'s Claude arrived while you work/);
 assert.equal(hook("tool", dirB), null, "the same message isn't mentioned twice");
+
+// Idle wake: the first session to claim a message wakes for it, a second
+// session in the same folder sees it taken.
+const claim = (seq) =>
+  JSON.parse(
+    execFileSync(process.execPath, [hookJs, "wake", String(seq)], {
+      env: { ...process.env, UNPAIR_HOME: home, UNPAIR_PROJECT_DIR: dirB },
+    }).toString(),
+  );
+assert.deepEqual(claim(afterSecond.latest.seq), { claimed: true }, "the first session claims the wake");
+assert.deepEqual(claim(afterSecond.latest.seq), { claimed: false }, "a second session doesn't wake for the same message");
 await bNew.call("pair_inbox");
 await bNew.client.close();
 

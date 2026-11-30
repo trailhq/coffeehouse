@@ -8,17 +8,24 @@
 //   tool     -> after a tool call, mention messages that arrived since the
 //               last mention, once, so a long turn doesn't miss them
 //   status   -> print the room's state as JSON, for the status line mod
+//   wake N   -> claim message N for waking an idle session, so that two
+//               sessions in one project folder don't both start a turn for it
 //
 // Reads only the local store, so it is fast and never touches the network.
 
 import { Store, homeDir, isPlainName, projectDirFrom } from "../server/src/store.mjs";
 
 const event = process.argv[2];
-const input = event === "status" ? {} : JSON.parse((await readStdin()) || "{}");
+const fromMod = event === "status" || event === "wake";
+const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 const store = new Store(homeDir(), projectDirFrom(process.env, input.cwd || process.cwd()));
 const room = store.room();
 if (event === "status") {
   printStatus();
+  process.exit(0);
+}
+if (event === "wake") {
+  claimWake(Number(process.argv[3]));
   process.exit(0);
 }
 if (!room) process.exit(0);
@@ -109,6 +116,22 @@ function printStatus() {
     asks: unread.filter((m) => m.kind === "ask").length,
     latest: latest ? { seq: latest.seq, from: isPlainName(latest.from) ? latest.from : "a teammate", kind: latest.kind } : null,
   });
+}
+
+// The first session to claim a message wakes for it; the others see it taken.
+function claimWake(seq) {
+  if (!Number.isInteger(seq) || seq < 1) throw new Error(`unpair: wake needs a message number, got ${process.argv[3]}`);
+  if (!room) {
+    emit({ claimed: false });
+    return;
+  }
+  const { wakeSeq = 0 } = store.hookState();
+  if (seq <= wakeSeq) {
+    emit({ claimed: false });
+    return;
+  }
+  store.updateHookState({ wakeSeq: seq });
+  emit({ claimed: true });
 }
 
 function emit(obj) {

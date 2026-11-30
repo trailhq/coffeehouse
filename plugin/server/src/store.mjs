@@ -5,7 +5,7 @@
 //   room.json         the room this project is in: invite, my name
 //   messages.jsonl    every decrypted message, in seq order
 //   state.json        lastSeq, readSeq, members, connected   (written by the server)
-//   hook-state.json   notifiedSeq                             (written by the hooks)
+//   hook-state.json   notifiedSeq, wakeSeq, ...               (written by the hooks)
 
 import { createHash } from "node:crypto";
 import fs from "node:fs";

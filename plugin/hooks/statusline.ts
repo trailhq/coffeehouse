@@ -2,7 +2,8 @@ import type { EngineInterface, Register } from 'claude-code'
 
 // The unpair status line: room, who's online, unread count, refreshed every
 // few seconds from the plugin's local store, with a toast when a teammate's
-// message arrives (even while the session sits idle).
+// message arrives. While the session sits idle, a new message also starts a
+// turn, so Claude reads it without waiting for the person's next prompt.
 
 type Status = {
   inRoom: boolean
@@ -14,7 +15,12 @@ type Status = {
   latest?: { seq: number; from: string; kind: string } | null
 }
 
-type Seen = { lastToastSeq: number; isFirstPoll: boolean }
+type Seen = { lastToastSeq: number; lastWakeSeq: number; isFirstPoll: boolean }
+
+// What the session is doing when a poll lands. `busy`: a main turn is running;
+// `typing`: the person has a draft in the prompt box; `interactive`: a person
+// is at this session (not a -p run or an SDK host).
+export type Session = { busy: boolean; typing: boolean; interactive: boolean }
 
 const POLL_MS = 4000
 
@@ -43,41 +49,93 @@ export function toastFor(s: Status, seen: Seen): string | undefined {
     }
     seen.lastToastSeq = latest.seq
   }
-  seen.isFirstPoll = false
   return toast
 }
 
-async function poll($: EngineInterface, seen: Seen): Promise<void> {
+// The message to wake the session for, if any: an unread one newer than the
+// last wake, arriving while nobody is mid-turn or mid-draft. A running turn
+// gets it from the tool and prompt hooks instead, and a draft gets it with
+// the prompt it becomes; once read, `unread` is 0 and no wake follows.
+// Messages waiting when the session starts set the baseline and never wake.
+export function wakeFor(s: Status, seen: Seen, session: Session): number | undefined {
+  const latest = s.latest
+  if (!latest || !s.unread) return undefined
+  if (seen.isFirstPoll) {
+    seen.lastWakeSeq = Math.max(seen.lastWakeSeq, latest.seq)
+    return undefined
+  }
+  if (latest.seq <= seen.lastWakeSeq) return undefined
+  if (!session.interactive || session.busy || session.typing) return undefined
+  seen.lastWakeSeq = latest.seq
+  return latest.seq
+}
+
+export function wakePrompt(s: Status): string {
+  const from = s.latest?.from ?? 'a teammate'
+  const count = s.unread === 1 ? 'A new unpair message' : `${s.unread} new unpair messages`
+  return (
+    `${count} from ${from}'s Claude arrived while this session was idle. ` +
+    `Read it with pair_inbox and tell me what it says in a line or two. ` +
+    `If it asks something you can answer, draft the reply and show it to me for a yes before sending it with pair_send.`
+  )
+}
+
+async function inbox($: EngineInterface, args: string[]): Promise<unknown> {
   const env = await $.process.hookEnv()
-  const ran = await $.process.run(['node', `${$.plugin.root}/hooks/check-inbox.mjs`, 'status'], {
+  const ran = await $.process.run(['node', `${$.plugin.root}/hooks/check-inbox.mjs`, ...args], {
     env,
     timeoutMs: 5000,
   })
-  if (ran.exitCode !== 0) {
-    $.ui.status('status unavailable')
-    return
-  }
-  const s = JSON.parse(ran.stdout) as Status
+  if (ran.exitCode !== 0) throw new Error(`check-inbox ${args[0]} exited ${ran.exitCode}: ${ran.stderr}`)
+  return JSON.parse(ran.stdout)
+}
+
+async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typing'>): Promise<void> {
+  const s = (await inbox($, ['status'])) as Status
   $.ui.status(statusLine(s))
   const toast = toastFor(s, seen)
   if (toast) $.ui.toast(toast, { timeoutMs: 8000 })
+
+  const typing = session.interactive && !session.busy && (await $.prompt.read()).text.trim() !== ''
+  const seq = wakeFor(s, seen, { ...session, typing })
+  seen.isFirstPoll = false
+  if (seq === undefined) return
+  // Another session in this project folder may have woken for it already.
+  const { claimed } = (await inbox($, ['wake', String(seq)])) as { claimed: boolean }
+  if (!claimed) return
+  // The message stays unread, so the status line and the next prompt still
+  // surface it; say why Claude didn't pick it up on its own.
+  const entered = await $.prompt.submit({ text: wakePrompt(s) })
+  if (entered.drop !== undefined) $.ui.toast(`unpair couldn't start a turn for the new message: ${entered.drop}`, { timeoutMs: 8000 })
 }
 
-async function safePoll($: EngineInterface, seen: Seen): Promise<void> {
+async function safePoll($: EngineInterface, seen: Seen, session: Omit<Session, 'typing'>): Promise<void> {
   try {
-    await poll($, seen)
+    await poll($, seen, session)
   } catch {
     $.ui.status('status unavailable')
   }
 }
 
 export const register: Register = on => {
-  const seen: Seen = { lastToastSeq: 0, isFirstPoll: true }
+  const seen: Seen = { lastToastSeq: 0, lastWakeSeq: 0, isFirstPoll: true }
+  const session = { busy: false, interactive: false }
 
   on('session.start', async ($, e, next) => {
+    session.interactive = e.isInteractive === true
     const started = await next(e)
-    await safePoll($, seen)
-    $.clock.every(POLL_MS, () => safePoll($, seen))
+    await safePoll($, seen, session)
+    $.clock.every(POLL_MS, () => safePoll($, seen, session))
     return started
+  })
+
+  // Only the main loop counts: a subagent's turn runs inside a main turn.
+  on('turn.start', async (_, e, next) => {
+    if (e.agentId === undefined) session.busy = true
+    return next(e)
+  })
+  on('turn.complete', async (_, e, next) => {
+    if (e.agentId === undefined) session.busy = false
+    return next(e)
   })
 }
