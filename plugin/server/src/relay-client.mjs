@@ -144,8 +144,9 @@ export class RelayConnection {
       body: String(body.body),
       reply_to: Number.isInteger(body.reply_to) ? body.reply_to : null,
     });
-    // My own messages count as read.
-    if (frame.from === this.room.name) this.store.markRead(frame.seq);
+    // My own messages need no read mark: unread() never counts them. Marking
+    // them read here would also mark a teammate's message that arrived just
+    // before as read, unseen.
 
     const waiter = this.pending.get(frame.id);
     if (waiter) {

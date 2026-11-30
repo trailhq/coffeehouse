@@ -31,7 +31,27 @@ const FILE_MODE = 0o600;
 // and is deleted on uninstall, taking the room and its member secret with it.
 // A lost member secret loses the name in that room for good.
 export function homeDir(env = process.env) {
-  return env.UNPAIR_HOME || path.join(os.homedir(), ".unpair");
+  // An UNPAIR_HOME inside a plugin data folder was set by an earlier
+  // version's .mcp.json; the desktop app can relaunch a server with that old
+  // environment, so it would keep reading a folder rooms have moved out of.
+  if (env.UNPAIR_HOME && !isPluginData(env.UNPAIR_HOME)) return env.UNPAIR_HOME;
+  return path.join(os.homedir(), ".unpair");
+}
+
+// Where earlier versions kept rooms: the plugin data folder, as this process
+// was told it now (CLAUDE_PLUGIN_DATA) or at launch (a stale UNPAIR_HOME).
+export function oldHomes(env = process.env) {
+  return [...new Set([env.CLAUDE_PLUGIN_DATA, env.UNPAIR_HOME].filter((h) => h && isPluginData(h)))];
+}
+
+function isPluginData(dir) {
+  return path.resolve(dir).split(path.sep).join("/").includes("/plugins/data/");
+}
+
+// A folder the desktop app pre-warms sessions in, before they move to their
+// real project. No room belongs there.
+export function isSpareFolder(dir) {
+  return path.resolve(dir).split(path.sep).join("/").includes("/.claude/spares/");
 }
 
 // Moves rooms kept by earlier versions in the plugin data folder into `home`,
@@ -237,6 +257,15 @@ export class Store {
         const unreadMine = messages.filter((m) => m.from === room.name && m.seq > (read ?? 0)).map((m) => m.seq);
         return { name, read, unreadMine };
       });
+  }
+
+  // Moves this project's room, messages and state to another project folder
+  // (`to`, a Store for it), for a room saved under the wrong folder.
+  moveRoomTo(to) {
+    if (to.room()) throw new Error(`unpair: ${to.projectDir} already has a room`);
+    fs.mkdirSync(path.dirname(to.dir), { recursive: true, mode: DIR_MODE });
+    fs.renameSync(this.dir, to.dir);
+    to.saveRoom(to.room());
   }
 
   markRead(seq) {

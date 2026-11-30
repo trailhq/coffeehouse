@@ -25379,7 +25379,17 @@ function isPlainName(name) {
 var DIR_MODE = 448;
 var FILE_MODE = 384;
 function homeDir(env = process.env) {
-  return env.UNPAIR_HOME || path.join(os.homedir(), ".unpair");
+  if (env.UNPAIR_HOME && !isPluginData(env.UNPAIR_HOME)) return env.UNPAIR_HOME;
+  return path.join(os.homedir(), ".unpair");
+}
+function oldHomes(env = process.env) {
+  return [...new Set([env.CLAUDE_PLUGIN_DATA, env.UNPAIR_HOME].filter((h) => h && isPluginData(h)))];
+}
+function isPluginData(dir) {
+  return path.resolve(dir).split(path.sep).join("/").includes("/plugins/data/");
+}
+function isSpareFolder(dir) {
+  return path.resolve(dir).split(path.sep).join("/").includes("/.claude/spares/");
 }
 function adoptRooms(home2, oldHome) {
   if (!oldHome || path.resolve(oldHome) === path.resolve(home2)) return [];
@@ -25540,6 +25550,14 @@ var Store = class {
       return { name, read, unreadMine };
     });
   }
+  // Moves this project's room, messages and state to another project folder
+  // (`to`, a Store for it), for a room saved under the wrong folder.
+  moveRoomTo(to) {
+    if (to.room()) throw new Error(`unpair: ${to.projectDir} already has a room`);
+    fs.mkdirSync(path.dirname(to.dir), { recursive: true, mode: DIR_MODE });
+    fs.renameSync(this.dir, to.dir);
+    to.saveRoom(to.room());
+  }
   markRead(seq) {
     if (seq > this.state().readSeq) this.updateState({ readSeq: seq });
   }
@@ -25654,7 +25672,6 @@ var RelayConnection = class {
       body: String(body.body),
       reply_to: Number.isInteger(body.reply_to) ? body.reply_to : null
     });
-    if (frame.from === this.room.name) this.store.markRead(frame.seq);
     const waiter = this.pending.get(frame.id);
     if (waiter) {
       this.pending.delete(frame.id);
@@ -25700,7 +25717,9 @@ var RelayConnection = class {
 var DEFAULT_RELAY = process.env.UNPAIR_RELAY_URL || "https://unpair-relay.unpair-relay.workers.dev";
 var log = (line) => process.stderr.write(line + "\n");
 var home = homeDir();
-for (const key of adoptRooms(home, process.env.CLAUDE_PLUGIN_DATA)) log(`unpair: moved project ${key}'s room into ${home}`);
+for (const oldHome of oldHomes()) {
+  for (const key of adoptRooms(home, oldHome)) log(`unpair: moved project ${key}'s room from ${oldHome} into ${home}`);
+}
 var store = new Store(home, currentProjectDir());
 var connection = null;
 function currentProjectDir() {
@@ -25725,6 +25744,10 @@ function followProject() {
   markOffline();
   connection?.close();
   connection = null;
+  if (!next.room() && store.room() && isSpareFolder(store.projectDir)) {
+    store.moveRoomTo(next);
+    log(`unpair: moved the room joined in ${store.projectDir} to ${next.projectDir}`);
+  }
   store = next;
   const room = store.room();
   if (room) connect(room);

@@ -9,13 +9,15 @@ import { randomBytes } from "node:crypto";
 import { newKey } from "./crypto.mjs";
 import { decodeInvite, encodeInvite } from "./invite.mjs";
 import { RelayConnection, createRoom } from "./relay-client.mjs";
-import { KINDS, Store, adoptRooms, boundProjectDir, homeDir, projectDirFrom, pruneSessions } from "./store.mjs";
+import { KINDS, Store, adoptRooms, boundProjectDir, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions } from "./store.mjs";
 
 const DEFAULT_RELAY = process.env.UNPAIR_RELAY_URL || "https://unpair-relay.unpair-relay.workers.dev";
 const log = (line) => process.stderr.write(line + "\n");
 
 const home = homeDir();
-for (const key of adoptRooms(home, process.env.CLAUDE_PLUGIN_DATA)) log(`unpair: moved project ${key}'s room into ${home}`);
+for (const oldHome of oldHomes()) {
+  for (const key of adoptRooms(home, oldHome)) log(`unpair: moved project ${key}'s room from ${oldHome} into ${home}`);
+}
 let store = new Store(home, currentProjectDir());
 let connection = null;
 
@@ -49,6 +51,12 @@ function followProject() {
   markOffline();
   connection?.close();
   connection = null;
+  // A room joined while the session sat in a pre-warmed spare folder belongs
+  // to the folder it moved to.
+  if (!next.room() && store.room() && isSpareFolder(store.projectDir)) {
+    store.moveRoomTo(next);
+    log(`unpair: moved the room joined in ${store.projectDir} to ${next.projectDir}`);
+  }
   store = next;
   const room = store.room();
   if (room) connect(room);

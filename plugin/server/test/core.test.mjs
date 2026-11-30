@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { decrypt, encrypt, newKey } from "../src/crypto.mjs";
 import { decodeInvite, encodeInvite } from "../src/invite.mjs";
 import { RelayConnection } from "../src/relay-client.mjs";
-import { Store, adoptRooms, bindSession, boundProjectDir, homeDir, isPlainName, pruneSessions } from "../src/store.mjs";
+import { Store, adoptRooms, bindSession, boundProjectDir, homeDir, isPlainName, isSpareFolder, oldHomes, pruneSessions } from "../src/store.mjs";
 
 const tmpHome = () => fs.mkdtempSync(path.join(os.tmpdir(), "unpair-test-"));
 
@@ -228,4 +228,43 @@ test("a read mark is remembered to resend on reconnect, and never goes back", ()
   conn.sendRead(4);
   conn.sendRead(2);
   assert.equal(store.state().receiptSeq, 4);
+});
+
+test("an UNPAIR_HOME left over in a plugin data folder is ignored, and its rooms adopted", () => {
+  const stale = path.join(os.homedir(), ".claude", "plugins", "data", "unpair-inline");
+  assert.equal(homeDir({ UNPAIR_HOME: stale }), path.join(os.homedir(), ".unpair"));
+  const current = path.join(os.homedir(), ".claude", "plugins", "data", "unpair-claudeai-organization-library");
+  assert.deepEqual(oldHomes({ UNPAIR_HOME: stale, CLAUDE_PLUGIN_DATA: current }), [current, stale]);
+  assert.deepEqual(oldHomes({ UNPAIR_HOME: "/custom" }), [], "a chosen home is not an old one");
+});
+
+test("spare folders are told apart from project folders", () => {
+  assert.ok(isSpareFolder(path.join(os.homedir(), ".claude", "spares", "spare-sXAUvy")));
+  assert.ok(!isSpareFolder(path.join(os.homedir(), "work", "todos")));
+});
+
+test("a room saved under the wrong folder moves to the right one", () => {
+  const home = tmpHome();
+  const spare = new Store(home, "/home/x/.claude/spares/spare-1");
+  spare.saveRoom({ name: "Rushabh", member: "secret" });
+  spare.updateState({ readSeq: 4 });
+  const real = new Store(home, "/work/todos");
+  spare.moveRoomTo(real);
+  assert.equal(real.room().member, "secret");
+  assert.equal(real.room().projectDir, real.projectDir);
+  assert.equal(real.state().readSeq, 4);
+  assert.equal(spare.room(), null);
+  assert.throws(() => new Store(home, "/other").moveRoomTo(real), /already has a room/);
+});
+
+test("my own message doesn't mark a teammate's earlier message read", async () => {
+  const { store, conn } = roomWith("Me");
+  const room = store.room();
+  const frame = async (seq, from) => {
+    const payload = await encrypt(room.key, { v: 1, kind: "tell", body: "x", from, id: `m${seq}` }, "r1");
+    await conn.handle(JSON.stringify({ type: "msg", seq, ts: 0, from, id: `m${seq}`, payload }));
+  };
+  await frame(1, "Rushabh");
+  await frame(2, "Me");
+  assert.deepEqual(store.unread().map((m) => m.seq), [1]);
 });

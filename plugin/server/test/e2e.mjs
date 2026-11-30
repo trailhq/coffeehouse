@@ -201,5 +201,20 @@ bindSession(home, process.pid, fs.realpathSync(dirB));
 await wait(2500);
 assert.match(await prewarmed.call("pair_status"), /You are Shrish/, "the server follows the session to its real folder");
 await prewarmed.client.close();
+
+// A room joined while still in a spare folder moves with the session to its
+// real folder, where the hooks look for it.
+const spareRoot = fs.mkdtempSync(path.join(os.tmpdir(), "home-"));
+const spare2 = path.join(spareRoot, ".claude", "spares", "spare-x");
+fs.mkdirSync(spare2, { recursive: true });
+const dirD = fs.mkdtempSync(path.join(os.tmpdir(), "proj-d-"));
+fs.rmSync(path.join(home, "sessions", `${process.pid}.json`)); // forget the binding from the step above
+const early = await session(spare2);
+await early.call("pair_join", { invite, name: "Early" });
+bindSession(home, process.pid, fs.realpathSync(dirD));
+await wait(2500);
+assert.match(await early.call("pair_status"), /You are Early/, "the room followed the session");
+assert.equal(hook("session", dirD).hookSpecificOutput.additionalContext.includes("as Early"), true, "the hooks find it in the real folder");
+await early.client.close();
 console.log("E2E PASS");
 process.exit(0);
