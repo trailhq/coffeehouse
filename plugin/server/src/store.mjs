@@ -32,6 +32,59 @@ export function projectDirFrom(env = process.env, fallback = process.cwd()) {
   return env.UNPAIR_PROJECT_DIR || env.CLAUDE_PROJECT_DIR || fallback;
 }
 
+// Which project folder each Claude Code process is in, as its hooks see it:
+// <home>/sessions/<pid>.json. The MCP server can start before its session has
+// a folder (the desktop app pre-warms sessions in a spare folder, and the
+// server's CLAUDE_PROJECT_DIR stays the spare one), so it looks its folder up
+// here by its parent's pid, which hooks get as CLAUDE_PID.
+function sessionFile(home, pid) {
+  return path.join(home, "sessions", `${pid}.json`);
+}
+
+export function bindSession(home, pid, projectDir) {
+  if (!/^\d+$/.test(String(pid))) throw new Error(`unpair: CLAUDE_PID is not a process id: ${pid}`);
+  if (boundProjectDir(home, pid) === projectDir) return;
+  const file = sessionFile(home, pid);
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: DIR_MODE });
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify({ projectDir }), { mode: FILE_MODE });
+  fs.renameSync(tmp, file);
+}
+
+export function boundProjectDir(home, pid) {
+  try {
+    return JSON.parse(fs.readFileSync(sessionFile(home, pid), "utf8")).projectDir ?? null;
+  } catch (err) {
+    if (err.code === "ENOENT") return null;
+    throw new Error(`unpair: ${sessionFile(home, pid)} is unreadable: ${err.message}`);
+  }
+}
+
+// Drops the folders recorded for Claude Code processes that have exited.
+export function pruneSessions(home) {
+  let names;
+  try {
+    names = fs.readdirSync(path.join(home, "sessions"));
+  } catch (err) {
+    if (err.code === "ENOENT") return;
+    throw err;
+  }
+  for (const name of names) {
+    const pid = Number(name.replace(/\.json$/, ""));
+    if (!Number.isInteger(pid) || isAlive(pid)) continue;
+    fs.rmSync(path.join(home, "sessions", name), { force: true });
+  }
+}
+
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === "EPERM";
+  }
+}
+
 export class Store {
   constructor(home, projectDir) {
     let real = projectDir;

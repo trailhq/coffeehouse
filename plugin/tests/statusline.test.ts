@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 const ME = { inRoom: true, name: 'Prathamesh', connected: true }
 
-type Options = { exitCode?: number; draft?: string; claimed?: boolean }
+type Options = { exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string }
 
 // Stands in for the engine: answers each status poll with the next output,
 // lets `ticks` timer periods run, then refuses the next (ending the interval),
@@ -14,13 +14,14 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
   let period = 0
   on('process.hookEnv', () => ({ value: {} }))
   on('process.run', (_: unknown, e: { argv: readonly string[] }) => {
+    if (opts.denyRun) return { deny: opts.denyRun }
     if (e.argv.at(-2) === 'wake') {
       shown.claims.push(e.argv.at(-1) as string)
       return { value: { exitCode: 0, stdout: JSON.stringify({ claimed }), stderr: '' } }
     }
     expect(e.argv.at(-1)).toBe('status')
     const out = outputs[Math.min(poll++, outputs.length - 1)]
-    return { value: { exitCode, stdout: exitCode === 0 ? JSON.stringify(out) : '', stderr: '' } }
+    return { value: { exitCode, stdout: exitCode === 0 ? JSON.stringify(out) : '', stderr: exitCode === 0 ? '' : 'node: command not found' } }
   })
   on('clock.every', () => (period++ < ticks ? { value: undefined } : { deny: 'test over' }))
   on('ui.status', (_: unknown, e: { text: string | undefined }) => {
@@ -84,7 +85,7 @@ test('says so when the status script fails', async ($, on) => {
   const shown = engine(on, [{}], 0, { exitCode: 1 })
   await start($)
 
-  expect(shown.status[0]).toBe('status unavailable')
+  expect(shown.status[0]).toBe('status unavailable: check-inbox status exited 1: node: command not found')
 })
 
 const NONE = { ...ME, others: ['Rushabh'], unread: 0, asks: 0, latest: null }
@@ -159,4 +160,12 @@ test('wakes for a message once the running turn ends', async ($, on) => {
   await start($)
 
   expect(shown.prompts.length).toBe(1)
+})
+
+test("says why when the engine can't run the status script", async ($, on) => {
+  const shown = engine(on, [{}], 0, { denyRun: 'process is CLI only' })
+  await start($)
+
+  expect(shown.status[0]).toContain('status unavailable: ')
+  expect(shown.status[0]).toContain('process is CLI only')
 })

@@ -67,6 +67,7 @@ When a teammate's message arrives, a small notice pops up at the top right ("Shr
 - **`/unpair:start` isn't there:** restart Claude Code after installing, then check `/plugin` lists unpair as enabled.
 - **"Not connected":** run `/unpair:status`. It names the relay it's trying to reach. Check your network, or that the relay below is up.
 - **The invite won't decode:** it was cut off. Copy it again in one piece.
+- **The status line says `status unavailable: …`:** the text after the colon says what failed, for example `node` not being on the PATH Claude Code runs with.
 
 ## How it works
 

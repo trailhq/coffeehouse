@@ -13,12 +13,15 @@
 //
 // Reads only the local store, so it is fast and never touches the network.
 
-import { Store, homeDir, isPlainName, projectDirFrom } from "../server/src/store.mjs";
+import { Store, bindSession, homeDir, isPlainName, projectDirFrom } from "../server/src/store.mjs";
 
 const event = process.argv[2];
 const fromMod = event === "status" || event === "wake";
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 const store = new Store(homeDir(), projectDirFrom(process.env, input.cwd || process.cwd()));
+// Hooks always get the session's real folder; record it for the MCP server,
+// which may have been started in another one (see bindSession).
+if (process.env.CLAUDE_PID) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir);
 const room = store.room();
 if (event === "status") {
   printStatus();

@@ -89,7 +89,7 @@ async function inbox($: EngineInterface, args: string[]): Promise<unknown> {
     env,
     timeoutMs: 5000,
   })
-  if (ran.exitCode !== 0) throw new Error(`check-inbox ${args[0]} exited ${ran.exitCode}: ${ran.stderr}`)
+  if (ran.exitCode !== 0) throw new Error(`check-inbox ${args[0]} exited ${ran.exitCode}: ${ran.stderr.trim() || 'no output'}`)
   return JSON.parse(ran.stdout)
 }
 
@@ -112,11 +112,18 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
   if (entered.drop !== undefined) $.ui.toast(`unpair couldn't start a turn for the new message: ${entered.drop}`, { timeoutMs: 8000 })
 }
 
+// Says why, so a broken setup (no `node` on the PATH, a store it can't read)
+// can be told apart from a quiet room.
+export function unavailable(err: unknown): string {
+  const why = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim()
+  return `status unavailable: ${why.length > 100 ? `${why.slice(0, 99)}…` : why || 'unknown error'}`
+}
+
 async function safePoll($: EngineInterface, seen: Seen, session: Omit<Session, 'typing'>): Promise<void> {
   try {
     await poll($, seen, session)
-  } catch {
-    $.ui.status('status unavailable')
+  } catch (err) {
+    $.ui.status(unavailable(err))
   }
 }
 

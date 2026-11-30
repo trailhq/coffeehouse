@@ -12,6 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { bindSession } from "../src/store.mjs";
 
 const relay = process.argv[2] || "http://localhost:8787";
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -45,7 +46,7 @@ async function session(projectDir) {
 function hook(event, projectDir, extra = {}) {
   const out = execFileSync(process.execPath, [hookJs, event], {
     input: JSON.stringify({ cwd: projectDir, ...extra }),
-    env: { ...process.env, UNPAIR_HOME: home, UNPAIR_PROJECT_DIR: "" , CLAUDE_PROJECT_DIR: "" },
+    env: { ...process.env, UNPAIR_HOME: home, UNPAIR_PROJECT_DIR: "", CLAUDE_PROJECT_DIR: "", CLAUDE_PID: "" },
   }).toString();
   return out ? JSON.parse(out) : null;
 }
@@ -182,5 +183,16 @@ assert.match(await a.call("pair_status"), /Not in a room/);
 
 await a.client.close();
 await b2.client.close();
+
+// A pre-warmed session: the server starts in a spare folder, then its hooks
+// record the real one for its parent process (here, this test), and the
+// server moves to that folder's room.
+const spare = fs.mkdtempSync(path.join(os.tmpdir(), "spare-"));
+const prewarmed = await session(spare);
+assert.match(await prewarmed.call("pair_status"), /Not in a room/);
+bindSession(home, process.pid, fs.realpathSync(dirB));
+await wait(2500);
+assert.match(await prewarmed.call("pair_status"), /You are Shrish/, "the server follows the session to its real folder");
+await prewarmed.client.close();
 console.log("E2E PASS");
 process.exit(0);

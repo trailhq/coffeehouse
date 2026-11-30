@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { decrypt, encrypt, newKey } from "../src/crypto.mjs";
 import { decodeInvite, encodeInvite } from "../src/invite.mjs";
 import { RelayConnection } from "../src/relay-client.mjs";
-import { Store, isPlainName } from "../src/store.mjs";
+import { Store, bindSession, boundProjectDir, isPlainName, pruneSessions } from "../src/store.mjs";
 
 const tmpHome = () => fs.mkdtempSync(path.join(os.tmpdir(), "unpair-test-"));
 
@@ -148,4 +148,27 @@ test("the latest presence frame wins and takes ownership of the state", async ()
   assert.deepEqual(store.state().members, ["Me", "Shrish"]);
   assert.equal(b.ownsState(), true);
   assert.equal(a.ownsState(), false);
+});
+
+test("a session's recorded folder is read back by its process id", () => {
+  const home = tmpHome();
+  assert.equal(boundProjectDir(home, 4242), null);
+  bindSession(home, 4242, "/work/todos");
+  assert.equal(boundProjectDir(home, 4242), "/work/todos");
+  bindSession(home, 4242, "/work/other");
+  assert.equal(boundProjectDir(home, 4242), "/work/other");
+  assert.equal(fs.statSync(path.join(home, "sessions", "4242.json")).mode & 0o777, 0o600);
+});
+
+test("a process id that isn't a number is refused", () => {
+  assert.throws(() => bindSession(tmpHome(), "../x", "/work"), /not a process id/);
+});
+
+test("folders of exited processes are pruned, live ones kept", () => {
+  const home = tmpHome();
+  bindSession(home, process.pid, "/work/live");
+  bindSession(home, 2147483646, "/work/gone");
+  pruneSessions(home);
+  assert.equal(boundProjectDir(home, process.pid), "/work/live");
+  assert.equal(boundProjectDir(home, 2147483646), null);
 });
