@@ -5,9 +5,10 @@
 import { randomUUID } from "node:crypto";
 import { WebSocket as WsWebSocket } from "ws";
 
-// Node has a global WebSocket only from 22. Use it when present, otherwise
-// the bundled `ws` client, so the plugin runs on Node 18 and later.
-const WebSocketImpl = globalThis.WebSocket ?? WsWebSocket;
+// The bundled `ws` client, not Node's global WebSocket (22 and later only):
+// it runs on Node 18, and its error for a refused upgrade carries the HTTP
+// status, which tells "name taken" apart from a network failure.
+const WebSocketImpl = WsWebSocket;
 import { decrypt, encrypt } from "./crypto.mjs";
 import { KINDS, isPlainName } from "./store.mjs";
 
@@ -29,6 +30,9 @@ export class RelayConnection {
     this.backoff = 1000;
     this.closed = false;
     this.lastError = null;
+    // Set when the relay refuses this member for good (its name belongs to
+    // another member secret): retrying can't help, so the connection stops.
+    this.refused = null;
     // Several of this member's processes can share one project's state (a
     // plugin reload, a second session). Only the one holding the connection
     // may write presence, so a process that is replaced or exiting can't
@@ -66,13 +70,21 @@ export class RelayConnection {
       this.handle(String(event.data)).catch((err) => this.log(`unpair: dropped a frame: ${err.message}`));
     };
 
-    ws.onerror = () => {
-      this.lastError = `can't connect to the relay at ${this.room.relayUrl} (the network may be down, or the name "${this.room.name}" may already be taken in this room)`;
+    ws.onerror = (event) => {
+      const status = /Unexpected server response: (\d+)/.exec(event?.message ?? "")?.[1];
+      if (status === "409") {
+        this.refused = `the name "${this.room.name}" is already taken in this room by another member (or looks too much like one that is)`;
+        this.lastError = this.refused;
+        return;
+      }
+      this.lastError = status
+        ? `the relay at ${this.room.relayUrl} refused the connection (HTTP ${status})`
+        : `can't connect to the relay at ${this.room.relayUrl} (the network may be down)`;
     };
 
     ws.onclose = (event) => {
       if (this.ownsState()) this.store.updateState({ connected: false, members: [] });
-      if (this.closed) return;
+      if (this.closed || this.refused) return;
       setTimeout(() => this.connect(), this.backoff);
       this.backoff = Math.min(this.backoff * 2, MAX_BACKOFF_MS);
     };

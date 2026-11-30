@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { decrypt, encrypt, newKey } from "../src/crypto.mjs";
 import { decodeInvite, encodeInvite } from "../src/invite.mjs";
 import { RelayConnection } from "../src/relay-client.mjs";
-import { Store, bindSession, boundProjectDir, isPlainName, pruneSessions } from "../src/store.mjs";
+import { Store, adoptRooms, bindSession, boundProjectDir, homeDir, isPlainName, pruneSessions } from "../src/store.mjs";
 
 const tmpHome = () => fs.mkdtempSync(path.join(os.tmpdir(), "unpair-test-"));
 
@@ -171,4 +171,25 @@ test("folders of exited processes are pruned, live ones kept", () => {
   pruneSessions(home);
   assert.equal(boundProjectDir(home, process.pid), "/work/live");
   assert.equal(boundProjectDir(home, 2147483646), null);
+});
+
+test("rooms live in ~/.unpair, not in the plugin data folder", () => {
+  assert.equal(homeDir({ CLAUDE_PLUGIN_DATA: "/plugin/data" }), path.join(os.homedir(), ".unpair"));
+  assert.equal(homeDir({ UNPAIR_HOME: "/custom" }), "/custom");
+});
+
+test("rooms kept in the old plugin data folder move to the new home once", () => {
+  const oldHome = tmpHome();
+  const home = tmpHome();
+  const old = new Store(oldHome, "/work/todos");
+  old.saveRoom({ name: "Rushabh", member: "secret" });
+  const kept = new Store(oldHome, "/work/other");
+  kept.saveRoom({ name: "Old" });
+  new Store(home, "/work/other").saveRoom({ name: "New" });
+
+  assert.deepEqual(adoptRooms(home, oldHome), [path.basename(old.dir)]);
+  assert.equal(new Store(home, "/work/todos").room().member, "secret");
+  assert.equal(new Store(home, "/work/other").room().name, "New", "a project already in the new home keeps its room");
+  assert.deepEqual(adoptRooms(home, oldHome), [], "nothing left to move");
+  assert.deepEqual(adoptRooms(home, undefined), []);
 });

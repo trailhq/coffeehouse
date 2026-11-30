@@ -19,6 +19,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const serverJs = path.join(here, "../dist/server.mjs");
 const hookJs = path.join(here, "../../hooks/check-inbox.mjs");
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "unpair-e2e-"));
+// Never let the servers or hooks under test adopt rooms from a real install.
+delete process.env.CLAUDE_PLUGIN_DATA;
 const dirA = fs.mkdtempSync(path.join(os.tmpdir(), "proj-a-"));
 const dirB = fs.mkdtempSync(path.join(os.tmpdir(), "proj-b-"));
 
@@ -105,8 +107,8 @@ assert.match(await b.call("pair_inbox"), /reply to #2\)[\s\S]*HubSpot/);
 // Someone else in the room can't take over Shrish's name.
 const dirC = fs.mkdtempSync(path.join(os.tmpdir(), "proj-c-"));
 const c = await session(dirC);
-const impostor = await c.call("pair_join", { invite, name: "ShrIsh" });
-assert.match(impostor, /couldn't reach the relay|may already be taken/);
+await assert.rejects(c.call("pair_join", { invite, name: "ShrIsh" }), /Couldn't join: the name "ShrIsh" is already taken/);
+assert.match(await c.call("pair_status"), /Not in a room/, "a refused join leaves no room behind");
 await c.client.close();
 
 const status = await b.call("pair_status");

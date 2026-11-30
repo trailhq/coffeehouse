@@ -1,7 +1,7 @@
 // Local, per-project state on disk. Only Node built-ins, so the hooks can
 // import it without the bundled server.
 //
-// <home>/projects/<project-key>/
+// <home>/projects/<project-key>/   (home is ~/.unpair, see homeDir)
 //   room.json         the room this project is in: invite, my name
 //   messages.jsonl    every decrypted message, in seq order
 //   state.json        lastSeq, readSeq, members, connected   (written by the server)
@@ -24,8 +24,42 @@ export function isPlainName(name) {
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
 
+// Rooms live in ~/.unpair, not in Claude Code's plugin data folder: that
+// folder is per install source (unpair@unpair, the org library's copy, ...)
+// and is deleted on uninstall, taking the room and its member secret with it.
+// A lost member secret loses the name in that room for good.
 export function homeDir(env = process.env) {
-  return env.UNPAIR_HOME || env.CLAUDE_PLUGIN_DATA || path.join(os.homedir(), ".unpair");
+  return env.UNPAIR_HOME || path.join(os.homedir(), ".unpair");
+}
+
+// Moves rooms kept by earlier versions in the plugin data folder into `home`,
+// once per project; a project already in `home` keeps what it has.
+export function adoptRooms(home, oldHome) {
+  if (!oldHome || path.resolve(oldHome) === path.resolve(home)) return [];
+  let keys;
+  try {
+    keys = fs.readdirSync(path.join(oldHome, "projects"));
+  } catch (err) {
+    if (err.code === "ENOENT") return [];
+    throw err;
+  }
+  const moved = [];
+  fs.mkdirSync(path.join(home, "projects"), { recursive: true, mode: DIR_MODE });
+  for (const key of keys) {
+    const from = path.join(oldHome, "projects", key);
+    const to = path.join(home, "projects", key);
+    if (fs.existsSync(to)) continue;
+    try {
+      fs.renameSync(from, to);
+    } catch (err) {
+      if (err.code === "ENOENT") continue; // another process moved it first
+      if (err.code !== "EXDEV") throw err;
+      fs.cpSync(from, to, { recursive: true });
+      fs.rmSync(from, { recursive: true, force: true });
+    }
+    moved.push(key);
+  }
+  return moved;
 }
 
 export function projectDirFrom(env = process.env, fallback = process.cwd()) {
