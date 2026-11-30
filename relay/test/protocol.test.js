@@ -80,3 +80,10 @@ test("lookalike names share a skeleton", () => {
   assert.notEqual(nameSkeleton("Shrish"), nameSkeleton("Prathamesh"));
   assert.equal(nameSkeleton("Modern"), nameSkeleton("Modem"));
 });
+
+test("accepts a read mark and rejects a bad one", () => {
+  assert.deepEqual(parseClientFrame(JSON.stringify({ type: "read", seq: 10, name: "Someone else" })), { type: "read", seq: 10 });
+  assert.throws(() => parseClientFrame(JSON.stringify({ type: "read", seq: -1 })), ProtocolError);
+  assert.throws(() => parseClientFrame(JSON.stringify({ type: "read", seq: 1.5 })), ProtocolError);
+  assert.throws(() => parseClientFrame(JSON.stringify({ type: "read" })), ProtocolError);
+});

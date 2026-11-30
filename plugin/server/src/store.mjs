@@ -4,7 +4,9 @@
 // <home>/projects/<project-key>/   (home is ~/.unpair, see homeDir)
 //   room.json         the room this project is in: invite, my name
 //   messages.jsonl    every decrypted message, in seq order
-//   state.json        lastSeq, readSeq, members, connected   (written by the server)
+//   state.json        lastSeq, readSeq, members, connected,
+//                     receiptSeq (my read mark sent to the room),
+//                     reads (teammate name -> how far they've read)  (written by the server)
 //   hook-state.json   notifiedSeq, wakeSeq, ...               (written by the hooks)
 
 import { createHash } from "node:crypto";
@@ -166,7 +168,7 @@ export class Store {
   }
 
   state() {
-    return { lastSeq: 0, readSeq: 0, members: [], connected: false, ...this.readJson("state.json", {}) };
+    return { lastSeq: 0, readSeq: 0, receiptSeq: 0, reads: {}, members: [], connected: false, ...this.readJson("state.json", {}) };
   }
 
   updateState(patch) {
@@ -215,6 +217,26 @@ export class Store {
     if (!room) return [];
     const { readSeq } = this.state();
     return this.messages().filter((m) => m.seq > readSeq && m.from !== room.name);
+  }
+
+  // For each teammate who has sent or been seen in the room: how far they've
+  // read (null if no read receipt from them yet) and which of my messages
+  // after that they haven't read.
+  readReceipts() {
+    const room = this.room();
+    if (!room) return [];
+    const s = this.state();
+    const messages = this.messages();
+    const names = new Set([...Object.keys(s.reads), ...s.members, ...messages.map((m) => m.from)]);
+    names.delete(room.name);
+    return [...names]
+      .filter(isPlainName)
+      .sort()
+      .map((name) => {
+        const read = s.reads[name] ?? null;
+        const unreadMine = messages.filter((m) => m.from === room.name && m.seq > (read ?? 0)).map((m) => m.seq);
+        return { name, read, unreadMine };
+      });
   }
 
   markRead(seq) {

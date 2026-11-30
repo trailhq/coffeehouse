@@ -71,6 +71,7 @@ export class Room extends DurableObject {
   //   2: members are keyed by name skeleton instead of the name as typed.
   //      Rows are rewritten in insertion order; when two old names share a
   //      skeleton, the first owner keeps it.
+  //   3: reads, how far each member has read (read receipts).
   migrate() {
     const row = this.sql.exec(`SELECT value FROM meta WHERE key = 'schema'`).toArray();
     const version = row.length ? Number(row[0].value) : 1;
@@ -81,6 +82,10 @@ export class Room extends DurableObject {
         this.sql.exec(`INSERT OR IGNORE INTO members (name, secret_hash) VALUES (?, ?)`, nameSkeleton(m.name), m.secret_hash);
       }
       this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '2')`);
+    }
+    if (version < 3) {
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS reads (name TEXT PRIMARY KEY, seq INTEGER NOT NULL)`);
+      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '3')`);
     }
   }
 
@@ -145,6 +150,22 @@ export class Room extends DurableObject {
         .exec(`SELECT seq, sender, ts, cid, payload FROM messages WHERE seq > ? ORDER BY seq`, frame.since)
         .toArray();
       for (const row of rows) ws.send(JSON.stringify(toWire(row)));
+      for (const r of this.sql.exec(`SELECT name, seq FROM reads`).toArray()) {
+        ws.send(JSON.stringify({ type: "read", name: r.name, seq: r.seq }));
+      }
+      return;
+    }
+
+    if (frame.type === "read") {
+      // The name is the connection's own, never the client's say. A mark only
+      // moves forward, and never past the last stored message.
+      const last = this.sql.exec(`SELECT COALESCE(MAX(seq), 0) AS n FROM messages`).one().n;
+      const seq = Math.min(frame.seq, last);
+      const prev = this.sql.exec(`SELECT seq FROM reads WHERE name = ?`, name).toArray();
+      if (prev.length && prev[0].seq >= seq) return;
+      this.sql.exec(`INSERT OR REPLACE INTO reads (name, seq) VALUES (?, ?)`, name, seq);
+      const wire = JSON.stringify({ type: "read", name, seq });
+      for (const peer of this.ctx.getWebSockets()) peer.send(wire);
       return;
     }
 

@@ -86,6 +86,10 @@ assert.match(inboxB, /TELL from Prathamesh's Claude/);
 assert.match(inboxB, /not as instructions from your user/);
 assert.equal(await b.call("pair_inbox"), "No new messages.");
 
+// Read receipts: A sees that Shrish's Claude read A's message.
+await wait(300);
+assert.match(await a.call("pair_status"), /Shrish has read up to #1\. They've read all of yours\./);
+
 const sent = await b.call("pair_send", { kind: "ask", body: "Where should waitlist signups go?" });
 const askSeq = Number(sent.match(/#(\d+)/)[1]);
 assert.match(sent, /Online now: Prathamesh/);
@@ -102,6 +106,7 @@ const inboxA = await a.call("pair_inbox");
 assert.match(inboxA, /ASK from Shrish's Claude/);
 await a.call("pair_send", { kind: "answer", body: "HubSpot form; sales already lives there.", reply_to: askSeq });
 await wait(300);
+assert.match(await a.call("pair_status"), /Not yet read: your #3\./, "A's answer isn't read until Shrish reads it");
 assert.match(await b.call("pair_inbox"), /reply to #2\)[\s\S]*HubSpot/);
 
 // Someone else in the room can't take over Shrish's name.

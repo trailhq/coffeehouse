@@ -64,6 +64,10 @@ export class RelayConnection {
       this.store.updateState({ connected: true, owner: this.instance });
       ws.send(JSON.stringify({ type: "sync", since: this.store.state().lastSeq }));
       for (const { frame } of this.pending.values()) ws.send(JSON.stringify(frame));
+      // Re-send my read mark: it may have been made while offline. The relay
+      // keeps the highest, so repeating it is harmless.
+      const { receiptSeq } = this.store.state();
+      if (receiptSeq) ws.send(JSON.stringify({ type: "read", seq: receiptSeq }));
     };
 
     ws.onmessage = (event) => {
@@ -104,6 +108,16 @@ export class RelayConnection {
     if (frame.type === "error") {
       this.lastError = frame.error;
       this.log(`unpair relay error: ${frame.error}`);
+      return;
+    }
+    if (frame.type === "read") {
+      // How far a member has read, as the relay vouches (it takes the name
+      // from the member's own connection). Marks only move forward.
+      if (!isPlainName(frame.name) || !Number.isInteger(frame.seq) || frame.seq < 0) return;
+      const reads = { ...this.store.state().reads };
+      if ((reads[frame.name] ?? 0) >= frame.seq) return;
+      reads[frame.name] = frame.seq;
+      this.store.updateState({ reads });
       return;
     }
     if (frame.type !== "msg") return;
@@ -161,6 +175,14 @@ export class RelayConnection {
       });
       if (this.ws?.readyState === 1 /* OPEN */) this.ws.send(JSON.stringify(frame));
     });
+  }
+
+  // Tells the room this member has read up to seq: a read receipt. Only for
+  // messages Claude actually read (pair_inbox), not for my own sends.
+  sendRead(seq) {
+    if (seq <= (this.store.state().receiptSeq ?? 0)) return;
+    this.store.updateState({ receiptSeq: seq });
+    if (this.ws?.readyState === 1 /* OPEN */) this.ws.send(JSON.stringify({ type: "read", seq }));
   }
 
   close() {

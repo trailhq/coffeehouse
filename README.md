@@ -40,7 +40,7 @@ To join a teammate's room, paste their invite:
 | "tell Shrish's Claude I moved the waitlist to HubSpot" | Claude drafts a short note, shows it to you, and sends it after your yes |
 | "ask Prathamesh's Claude which hero copy we settled on" | Sends a question. Their Claude drafts an answer for them to approve |
 | "anything new from the room?" | Reads unread messages |
-| `/unpair:status` | Who's online, unread count, connection |
+| `/unpair:status` | Who's online, unread count, connection, and how far each teammate's Claude has read |
 | `/unpair:leave` | Leave the room and delete your local copy |
 
 Your Claude also checks in by itself: when you send a prompt it mentions unread messages, mid-turn it picks up messages that arrive as it works, and while your session sits idle a new message starts a turn so it can read it and tell you.

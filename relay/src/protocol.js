@@ -7,10 +7,13 @@
 // Client -> relay frames:
 //   { type: "send", id, payload }   id: client message id (for de-dup), payload: ciphertext string
 //   { type: "sync", since }         ask for every stored message with seq > since
+//   { type: "read", seq }           I have read every message up to seq
 //
 // Relay -> client frames:
 //   { type: "msg", seq, from, ts, id, payload }
 //   { type: "presence", members }   names of everyone connected right now
+//   { type: "read", name, seq }     name has read every message up to seq
+//                                   (after each sync, one per member who has)
 //   { type: "error", error }
 
 export const MAX_PAYLOAD_CHARS = 64 * 1024;
@@ -65,6 +68,13 @@ export function parseClientFrame(raw) {
       throw new ProtocolError("sync needs a non-negative integer since");
     }
     return { type: "sync", since: frame.since };
+  }
+
+  if (frame.type === "read") {
+    if (!Number.isInteger(frame.seq) || frame.seq < 0) {
+      throw new ProtocolError("read needs a non-negative integer seq");
+    }
+    return { type: "read", seq: frame.seq };
   }
 
   throw new ProtocolError(`unknown frame type ${JSON.stringify(frame.type)}`);
