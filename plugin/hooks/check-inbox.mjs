@@ -94,6 +94,8 @@ if (event === "session") {
       store.updateHookState({ knownNames: [...known, ...seen.filter((n) => !known.has(n))] });
     }
   }
+  const mine = store.away()[room.name];
+  if (mine) lines.push(`unpair: your user is marked away in the room ("${mine.note}"). If they're back, offer /unpair:back.`);
   if (unread.length) {
     lines.push(`${summary}. Read them with pair_inbox if they could bear on this request; otherwise mention them in a line.`);
   }
@@ -183,6 +185,7 @@ function printStatus() {
     unseen: receipts.map((r) => ({ name: r.name, count: r.unreadMine.length })),
     // Who sent messages that don't decrypt here (a damaged invite).
     unreadableFrom: [...new Set(store.unreadable().map((u) => u.from))],
+    away: Object.keys(store.away()).filter(isPlainName),
     latest: latest ? { seq: latest.seq, from: isPlainName(latest.from) ? latest.from : "a teammate", kind: latest.kind } : null,
   });
 }

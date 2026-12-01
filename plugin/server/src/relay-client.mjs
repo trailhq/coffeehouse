@@ -165,6 +165,8 @@ export class RelayConnection {
       reply_to: Number.isInteger(body.reply_to) ? body.reply_to : null,
       // Who it's for, sealed with the message; absent means everyone.
       to: Array.isArray(body.to) ? body.to.filter(isPlainName) : null,
+      // "away" or "back": the sender's presence note (the body is the note).
+      status: body.status === "away" || body.status === "back" ? body.status : null,
     });
     // My own messages need no read mark: unread() never counts them. Marking
     // them read here would also mark a teammate's message that arrived just
@@ -179,11 +181,11 @@ export class RelayConnection {
 
   // Resolves with the relay's seq once stored, or with null after timeoutMs
   // (the message stays queued and goes out on the next reconnect).
-  async send({ kind, body, reply_to = null, to = null }, timeoutMs = 10_000) {
+  async send({ kind, body, reply_to = null, to = null, status = null }, timeoutMs = 10_000) {
     const id = randomUUID();
     const payload = await encrypt(
       this.room.key,
-      { v: 1, from: this.room.name, id, kind, body, reply_to, ...(to?.length && { to }) },
+      { v: 1, from: this.room.name, id, kind, body, reply_to, ...(to?.length && { to }), ...(status && { status }) },
       this.room.room,
     );
     const frame = { type: "send", id, payload };

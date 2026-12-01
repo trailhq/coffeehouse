@@ -61,7 +61,7 @@ const a = await session(dirA);
 const b = await session(dirB);
 
 const tools = (await a.client.listTools()).tools.map((t) => t.name).sort();
-assert.deepEqual(tools, ["pair_auto_answer", "pair_follow", "pair_history", "pair_inbox", "pair_join", "pair_leave", "pair_send", "pair_start", "pair_status"]);
+assert.deepEqual(tools, ["pair_auto_answer", "pair_away", "pair_follow", "pair_history", "pair_inbox", "pair_join", "pair_leave", "pair_send", "pair_start", "pair_status"]);
 
 const started = await a.call("pair_start", { name: "Prathamesh" });
 const invite = started.match(/up1\.[A-Za-z0-9_-]+/)[0];
@@ -119,6 +119,19 @@ await a.call("pair_send", { kind: "answer", body: "HubSpot form; sales already l
 await wait(300);
 assert.match(await a.call("pair_status"), /Not yet read: your #4\./, "A's answer isn't read until Shrish reads it");
 assert.match(await b.call("pair_inbox"), new RegExp(`reply to #${askSeq}\\)[\\s\\S]*HubSpot`));
+
+// Away: someone messaging an away teammate is told at once.
+assert.match(await a.call("pair_away", { away: true, note: "Back tomorrow; ask Shrish meanwhile." }), /Marked away/);
+await wait(300);
+const toAway = await b.call("pair_send", { kind: "tell", body: "@Prathamesh the waitlist form is broken" });
+assert.match(toAway, /Prathamesh is away: "Back tomorrow; ask Shrish meanwhile\."/);
+assert.match(await b.call("pair_status"), /Prathamesh is away: "Back tomorrow/);
+assert.match(await a.call("pair_status"), /You're marked away/);
+await a.call("pair_away", { away: false });
+await wait(300);
+assert.doesNotMatch(await b.call("pair_send", { kind: "tell", body: "@Prathamesh fixed it" }), /is away/);
+await b.call("pair_inbox");
+await a.call("pair_inbox");
 
 // An invite whose key was changed in copying is refused at join, and the
 // room shows its sender's message as unreadable rather than dropping it.
@@ -203,7 +216,7 @@ assert.match(await b2.call("pair_status"), /Connected/);
 
 // History shows everyone's messages, including my own.
 const history = await b2.call("pair_history");
-assert.equal((history.match(/^#\d+ /gm) || []).length, 5);
+assert.equal((history.match(/^#\d+ /gm) || []).length, 9);
 
 await a.call("pair_leave");
 assert.match(await a.call("pair_status"), /Not in a room/);

@@ -367,6 +367,15 @@ export class Store {
     return this.state().unreadable ?? [];
   }
 
+  // Who is away, by their latest status message: name -> { note, since }.
+  away() {
+    const latest = new Map();
+    for (const m of this.messages()) if (m.status) latest.set(m.from, m);
+    const out = {};
+    for (const [name, m] of latest) if (m.status === "away") out[name] = { note: m.body, since: m.ts };
+    return out;
+  }
+
   markRead(seq) {
     if (seq > this.state().readSeq) this.updateState({ readSeq: seq });
   }

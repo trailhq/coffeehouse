@@ -33,6 +33,7 @@ type Status = {
   awaitingFirst?: number | null
   unseen?: { name: string; count: number }[]
   unreadableFrom?: string[]
+  away?: string[]
   latest?: { seq: number; from: string; kind: string } | null
   // The part of `unread` meant for me (addressed to me, answering my
   // question, or @mentioning me): only this pops up and wakes the session.
@@ -110,7 +111,7 @@ export function headline(s: Status): Headline | undefined {
   if (!top) {
     const others = s.others ?? []
     return others.length
-      ? { icon: '●', text: `${others.join(', ')} online · all caught up`, tone: 'quiet' }
+      ? { icon: '●', text: `${others.map(n => (s.away?.includes(n) ? `${n} (away)` : n)).join(', ')} online · all caught up`, tone: 'quiet' }
       : { icon: '○', text: 'No one else online · all caught up', tone: 'quiet' }
   }
   return rest.length ? { ...top.main, more: rest.map(r => r.short).join(' · ') } : top.main

@@ -441,3 +441,13 @@ test("following the whole room makes every teammate's message mine", () => {
   fs.writeFileSync(path.join(home, "settings.json"), JSON.stringify({ followAll: true }));
   assert.deepEqual(store.unreadForMe().map((m) => m.seq), [1]);
 });
+
+test("the latest status message says who's away", () => {
+  const { store } = roomWith("Me");
+  const msg = (seq, from, status, body) => store.appendMessage({ seq, from, ts: seq, id: `m${seq}`, kind: "tell", body, reply_to: null, to: null, status });
+  msg(1, "Rushabh", "away", "Back Monday");
+  msg(2, "Aarsh", "away", "Lunch");
+  msg(3, "Aarsh", null, "an ordinary note");
+  msg(4, "Aarsh", "back", "Back.");
+  assert.deepEqual(store.away(), { Rushabh: { note: "Back Monday", since: 1 } });
+});
