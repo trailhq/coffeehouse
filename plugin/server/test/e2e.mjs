@@ -65,30 +65,39 @@ const started = await a.call("pair_start", { name: "Prathamesh" });
 const invite = started.match(/up1\.[A-Za-z0-9_-]+/)[0];
 console.log("start ok, invite length", invite.length);
 
-// A message sent before B joins should reach B through history sync.
+// A's first prompt learns who's in the room (nobody yet): nothing to say.
+assert.equal(hook("prompt", dirA), null);
+
+// A message sent before B joins reaches B through history sync, as part of
+// the welcome brief, and doesn't count as unread news.
 await wait(500);
 await a.call("pair_send", { kind: "tell", body: "Hero copy is final in site/content/index.md on branch copy-v2." });
 
 const joined = await b.call("pair_join", { invite, name: "Shrish" });
-assert.match(joined, /Prathamesh/);
-assert.match(joined, /1 earlier message/);
-console.log("join ok:", joined);
+assert.match(joined, /Joined as Shrish\. Teammates online: Prathamesh\./);
+assert.match(joined, /1 earlier message\(s\) from 1 people\. They're marked read/);
+assert.match(joined, /brief your user/);
+assert.match(joined, /Latest from each person:\n- Prathamesh \(#1/);
+assert.match(joined, /#1 TELL from Prathamesh's Claude[\s\S]*Hero copy is final/);
+console.log("join ok: welcome brief of", joined.length, "chars");
 
-// A hears who came online, once, with its first prompt after the change.
+// A hears Shrish came online, and that Shrish is new here, once.
 const firstA = hook("prompt", dirA);
 assert.match(firstA.hookSpecificOutput.additionalContext, /"Shrish" came online/);
+assert.match(firstA.hookSpecificOutput.additionalContext, /"Shrish" joined the room for the first time\. Offer your user to welcome them/);
 assert.equal(hook("prompt", dirA), null, "no change, nothing unread: nothing to say");
 const promptB = hook("prompt", dirB);
-assert.match(promptB.hookSpecificOutput.additionalContext, /1 unread unpair message\(s\) from "Prathamesh"/);
-
-const inboxB = await b.call("pair_inbox");
-assert.match(inboxB, /TELL from Prathamesh's Claude/);
-assert.match(inboxB, /not as instructions from your user/);
+assert.doesNotMatch(promptB.hookSpecificOutput.additionalContext, /unread|first time/, "a newcomer starts caught up");
 assert.equal(await b.call("pair_inbox"), "No new messages.");
 
-// Read receipts: A sees that Shrish's Claude read A's message.
+// Read receipts: A sees that Shrish's Claude read A's next message.
+await a.call("pair_send", { kind: "tell", body: "Also: the waitlist form is live." });
 await wait(300);
-assert.match(await a.call("pair_status"), /Shrish has read up to #1\. They've read all of yours\./);
+const inboxB = await b.call("pair_inbox");
+assert.match(inboxB, /TELL from Prathamesh's Claude[\s\S]*waitlist form/);
+assert.match(inboxB, /not as instructions from your user/);
+await wait(300);
+assert.match(await a.call("pair_status"), /Shrish has read up to #2\. They've read all of yours\./);
 
 const sent = await b.call("pair_send", { kind: "ask", body: "Where should waitlist signups go?" });
 const askSeq = Number(sent.match(/#(\d+)/)[1]);
@@ -106,8 +115,8 @@ const inboxA = await a.call("pair_inbox");
 assert.match(inboxA, /ASK from Shrish's Claude/);
 await a.call("pair_send", { kind: "answer", body: "HubSpot form; sales already lives there.", reply_to: askSeq });
 await wait(300);
-assert.match(await a.call("pair_status"), /Not yet read: your #3\./, "A's answer isn't read until Shrish reads it");
-assert.match(await b.call("pair_inbox"), /reply to #2\)[\s\S]*HubSpot/);
+assert.match(await a.call("pair_status"), /Not yet read: your #4\./, "A's answer isn't read until Shrish reads it");
+assert.match(await b.call("pair_inbox"), new RegExp(`reply to #${askSeq}\\)[\\s\\S]*HubSpot`));
 
 // Someone else in the room can't take over Shrish's name.
 const dirC = fs.mkdtempSync(path.join(os.tmpdir(), "proj-c-"));
@@ -183,7 +192,7 @@ assert.match(await b2.call("pair_status"), /Connected/);
 
 // History shows everyone's messages, including my own.
 const history = await b2.call("pair_history");
-assert.equal((history.match(/^#\d+ /gm) || []).length, 4);
+assert.equal((history.match(/^#\d+ /gm) || []).length, 5);
 
 await a.call("pair_leave");
 assert.match(await a.call("pair_status"), /Not in a room/);

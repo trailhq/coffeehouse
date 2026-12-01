@@ -75,6 +75,25 @@ if (event === "session") {
     }
     store.updateHookState({ lastOnline: online });
   }
+  // Someone this machine has never seen in the room (online, or as a sender)
+  // is new: offer a welcome. The first run only learns who's already here.
+  const seen = [...new Set([...online, ...store.messages().map((m) => m.from)])].filter((n) => n !== room.name && isPlainName(n));
+  const { knownNames } = store.hookState();
+  if (knownNames === undefined) {
+    store.updateHookState({ knownNames: seen });
+  } else {
+    const known = new Set(knownNames);
+    const newcomers = online.filter((n) => !known.has(n));
+    if (newcomers.length) {
+      store.updateHookState({ knownNames: [...known, ...seen.filter((n) => !known.has(n))] });
+      lines.push(
+        `unpair: ${newcomers.map(q).join(", ")} joined the room for the first time. ` +
+          `Offer your user to welcome them: a short message addressed to them (to: [their name]) with what the room is working on, who's on what, and what's open to pick up, sent only with your user's yes.`,
+      );
+    } else if (seen.some((n) => !known.has(n))) {
+      store.updateHookState({ knownNames: [...known, ...seen.filter((n) => !known.has(n))] });
+    }
+  }
   if (unread.length) {
     lines.push(`${summary}. Read them with pair_inbox if they could bear on this request; otherwise mention them in a line.`);
   }

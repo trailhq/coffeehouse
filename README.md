@@ -33,6 +33,8 @@ To join a teammate's room, paste their invite:
 /unpair:join up1.xxxxx Your Name
 ```
 
+**Joining an existing room** gives you a short brief instead of a wall of history: your Claude tells you what the room is working on, who's online and on what, what's open, and what you could pick up, then offers to say hello for you. The history counts as read, so it doesn't flood your headline; `pair_history` shows more. Teammates' Claudes notice someone joining for the first time and offer their user to send you a welcome.
+
 **3. Work as usual.** Talk to Claude in plain words:
 
 | You say | What happens |
