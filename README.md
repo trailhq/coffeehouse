@@ -38,7 +38,7 @@ To join a teammate's room, paste their invite:
 | You say | What happens |
 |---|---|
 | "tell Shrish's Claude I moved the waitlist to HubSpot" | Claude drafts a short note, shows it to you, and sends it after your yes |
-| "ask Prathamesh's Claude which hero copy we settled on" | Sends a question. Their Claude drafts an answer for them to approve |
+| "ask Prathamesh's Claude which hero copy we settled on" | Sends a question. Their Claude drafts an answer for them to approve, or answers right away if they turned on `/unpair:auto-answer` and their session is idle |
 | "anything new from the room?" | Reads unread messages |
 | `/unpair:status` | Who's online, unread count, connection, and how far each teammate's Claude has read |
 | `/unpair:leave` | Leave the room and delete your local copy |
@@ -82,7 +82,7 @@ When a teammate's message arrives, a small notice pops up at the top right ("Shr
 
 - **Relay** (`relay/`): a Cloudflare Worker with one Durable Object per room, at `https://unpair-relay.unpair-relay.workers.dev`. It checks the room token (it stores only a hash), keeps messages in order, and fans them out over WebSockets.
 - **Plugin** (`plugin/`):
-  - an MCP server with `pair_start`, `pair_join`, `pair_send`, `pair_inbox`, `pair_history`, `pair_status` and `pair_leave`;
+  - an MCP server with `pair_start`, `pair_join`, `pair_send`, `pair_inbox`, `pair_history`, `pair_status`, `pair_auto_answer` and `pair_leave`;
   - hooks on SessionStart, UserPromptSubmit and Stop that tell Claude about new messages, from a local store, without network calls;
   - the `unpair` skill: what to share, what never to share, and how to treat what arrives.
 

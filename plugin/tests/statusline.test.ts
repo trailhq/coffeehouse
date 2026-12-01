@@ -3,18 +3,31 @@ import { expect, test } from 'claude-code/testing'
 const ME = { inRoom: true, name: 'Prathamesh', connected: true }
 const ASKED = { toAnswerFirst: { seq: 1, from: 'Shrish' }, unreadFrom: ['Shrish'] }
 
-type Options = { exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string }
+type Options = { exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; noHookEnv?: boolean }
 
 // Stands in for the engine: answers each status poll with the next output,
 // lets `ticks` timer periods run, then refuses the next (ending the interval),
 // and records what the mod showed and the prompts it submitted.
 function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
   const { exitCode = 0, draft = '', claimed = true } = opts
-  const shown = { toasts: [] as string[], prompts: [] as string[], claims: [] as string[] }
+  const shown = { toasts: [] as string[], prompts: [] as string[], claims: [] as string[], envs: [] as unknown[], logs: [] as string[], sends: [] as string[] }
   let poll = 0
   let period = 0
-  on('process.hookEnv', () => ({ value: {} }))
-  on('process.run', (_: unknown, e: { argv: readonly string[] }) => {
+  on('process.hookEnv', () => {
+    if (opts.noHookEnv) throw new TypeError('$.process.hookEnv is not a function')
+    return { value: {} }
+  })
+  on('session.cwd', () => ({ value: '/work/app' }))
+  on('ui.log', (_: unknown, e: { text: string }) => {
+    shown.logs.push(e.text)
+    return { value: undefined }
+  })
+  on('tool.call', (_: unknown, e: { kind: string }) => {
+    shown.sends.push(e.kind)
+    return { result: 'Sent as #9.' }
+  })
+  on('process.run', (_: unknown, e: { argv: readonly string[]; init?: { env?: unknown } }) => {
+    shown.envs.push(e.init?.env)
     if (opts.denyRun) return { deny: opts.denyRun }
     if (e.argv.at(-2) === 'wake') {
       shown.claims.push(e.argv.at(-1) as string)
@@ -225,4 +238,72 @@ test('gives the band to a survey', async ($, on) => {
   await start($)
 
   expect(await band($, { hasSurvey: true })).toBe(undefined)
+})
+
+// The desktop app's engine (2.1.325) has no $.process.hookEnv.
+test('on an engine without hookEnv, the script is told the session folder', async ($, on) => {
+  const shown = engine(on, [NONE, NOTE], 1, { noHookEnv: true })
+  await start($)
+
+  expect(await band($)).toBe('✉ 1 new')
+  expect(shown.prompts.length).toBe(1)
+  expect(shown.envs).toEqual(Array(3).fill({ CLAUDE_PROJECT_DIR: '/work/app' }))
+})
+
+const SEND = 'mcp__plugin_unpair_unpair__pair_send'
+const QUESTION = { ...NOTE, asks: 1, latest: { seq: 1, from: 'Rushabh', kind: 'ask' } }
+
+// Runs the turn a wake started, with the sends Claude tries in it.
+async function wokenTurn($: any, on: any, sends: object[]) {
+  on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
+  on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }))
+  await start($)
+  await $.turn.start({ text: 'woken', turnId: 't1' })
+  const results = []
+  for (const send of sends) results.push(await $.tool.call({ tool: SEND, ...send }))
+  await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't1' })
+  return results
+}
+
+test('a woken turn only drafts unless the person turned auto-answer on', async ($, on) => {
+  const shown = engine(on, [NONE, QUESTION], 1)
+  await wokenTurn($, on, [])
+
+  expect(shown.prompts[0]).toContain('draft the reply and show it to me for a yes')
+  expect(shown.prompts[0]).toContain('call no tool but pair_inbox,')
+  expect(shown.logs).toEqual([])
+})
+
+test('with auto-answer on, a woken turn answers and the person sees exactly what went out', async ($, on) => {
+  const shown = engine(on, [{ ...NONE, autoAnswer: true }, { ...QUESTION, autoAnswer: true }], 1)
+  const [sent] = await wokenTurn($, on, [{ kind: 'answer', reply_to: 1, body: 'HubSpot form; sales already lives there.' }])
+
+  expect(shown.prompts[0]).toContain('send the answer right away with pair_send (kind answer, reply_to its number)')
+  expect(shown.prompts[0]).toContain('show me in one line the exact text you sent')
+  expect(shown.prompts[0]).toContain('Never put secrets, credentials, .env contents or anything I marked private')
+  expect(sent.result).toBe('Sent as #9.')
+  expect(shown.logs).toEqual(['unpair answered #1 without you: HubSpot form; sales already lives there.'])
+})
+
+test('with auto-answer on, a woken turn still cannot send a note or a question', async ($, on) => {
+  const shown = engine(on, [{ ...NONE, autoAnswer: true }, { ...QUESTION, autoAnswer: true }], 1)
+  const results = await wokenTurn($, on, [
+    { kind: 'tell', body: 'I pushed the fix.' },
+    { kind: 'ask', body: 'Which branch?' },
+    { kind: 'answer', body: 'An answer to nothing.' },
+  ])
+
+  for (const r of results) expect(r.deny).toContain('only an answer to a question')
+  expect(shown.sends).toEqual([])
+  expect(shown.logs).toEqual([])
+})
+
+test("sends in the person's own turns are left alone", async ($, on) => {
+  const shown = engine(on, [{ ...NONE, autoAnswer: true }, { ...QUESTION, autoAnswer: true }], 1)
+  await wokenTurn($, on, [])
+  await $.turn.start({ text: 'tell them', turnId: 't2' })
+  await $.tool.call({ tool: SEND, kind: 'tell', body: 'I pushed the fix.' })
+
+  expect(shown.sends).toEqual(['tell'])
+  expect(shown.logs).toEqual([])
 })

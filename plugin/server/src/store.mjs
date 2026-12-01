@@ -87,6 +87,29 @@ export function adoptRooms(home, oldHome) {
   return moved;
 }
 
+// One person's choices, for all their rooms: <home>/settings.json.
+//   autoAnswer   answer a teammate's question without the person, from a
+//                turn started while the session sat idle. Off unless true.
+export function settings(home) {
+  const file = path.join(home, "settings.json");
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (err) {
+    if (err.code === "ENOENT") return {};
+    throw new Error(`unpair: ${file} is unreadable: ${err.message}`);
+  }
+}
+
+export function updateSettings(home, patch) {
+  const file = path.join(home, "settings.json");
+  const next = { ...settings(home), ...patch };
+  fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { mode: FILE_MODE });
+  fs.renameSync(tmp, file);
+  return next;
+}
+
 export function projectDirFrom(env = process.env, fallback = process.cwd()) {
   return env.UNPAIR_PROJECT_DIR || env.CLAUDE_PROJECT_DIR || fallback;
 }

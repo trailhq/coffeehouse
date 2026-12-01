@@ -13,7 +13,7 @@
 //
 // Reads only the local store, so it is fast and never touches the network.
 
-import { Store, adoptRooms, bindSession, homeDir, isPlainName, oldHomes, projectDirFrom } from "../server/src/store.mjs";
+import { Store, adoptRooms, bindSession, homeDir, isPlainName, oldHomes, projectDirFrom, settings } from "../server/src/store.mjs";
 
 const event = process.argv[2];
 const fromMod = event === "status" || event === "wake";
@@ -118,6 +118,7 @@ function printStatus() {
   const receipts = store.readReceipts().filter((r) => r.read !== null && r.unreadMine.length);
   emit({
     inRoom: true,
+    autoAnswer: settings(homeDir()).autoAnswer === true,
     name: room.name,
     connected: Boolean(s.connected),
     others: (s.members || []).filter((m) => m !== room.name && isPlainName(m)),
