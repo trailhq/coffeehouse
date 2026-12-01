@@ -8,13 +8,21 @@
 //   { type: "send", id, payload }   id: client message id (for de-dup), payload: ciphertext string
 //   { type: "sync", since }         ask for every stored message with seq > since
 //   { type: "read", seq }           I have read every message up to seq
+//   { type: "require_sign_in" }     owner only: from now on, only GitHub-signed-in
+//                                   members may connect
+//   { type: "remove", name }        owner only: drop a member and their account
 //
 // Relay -> client frames:
-//   { type: "msg", seq, from, ts, id, payload }
-//   { type: "presence", members }   names of everyone connected right now
+//   { type: "msg", seq, from, ts, id, payload, login? }
+//                                   login: the sender's GitHub account, when
+//                                   they were signed in
+//   { type: "presence", members, signedIn, requireSignIn }
+//                                   names of everyone connected right now;
+//                                   signedIn maps a name to its GitHub login
 //   { type: "read", name, seq }     name has read every message up to seq
 //                                   (after each sync, one per member who has)
 //   { type: "error", error }
+//   { type: "notice", text }        the outcome of require_sign_in or remove
 
 export const MAX_PAYLOAD_CHARS = 64 * 1024;
 export const MAX_NAME_CHARS = 32;
@@ -76,6 +84,10 @@ export function parseClientFrame(raw) {
     }
     return { type: "read", seq: frame.seq };
   }
+
+  if (frame.type === "require_sign_in") return { type: "require_sign_in" };
+
+  if (frame.type === "remove") return { type: "remove", name: validateName(frame.name) };
 
   throw new ProtocolError(`unknown frame type ${JSON.stringify(frame.type)}`);
 }

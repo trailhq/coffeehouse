@@ -10,6 +10,7 @@ import { WebSocket as WsWebSocket } from "ws";
 // status, which tells "name taken" apart from a network failure.
 const WebSocketImpl = WsWebSocket;
 import { decrypt, encrypt } from "./crypto.mjs";
+import { signInToRelay } from "./github.mjs";
 import { KINDS, isPlainName, isVersion } from "./store.mjs";
 
 const MAX_BACKOFF_MS = 30_000;
@@ -20,14 +21,24 @@ const MAX_BACKOFF_MS = 30_000;
 const HEARTBEAT_MS = 20_000;
 const DEAD_AFTER = 2;
 
-export async function createRoom(relayUrl) {
-  const res = await fetch(new URL("/rooms", relayUrl), { method: "POST" });
+// `creator`: the SHA-256 of the creator's member secret (base64url, as the
+// relay hashes it). Their first GitHub sign-in from this device makes them
+// the room's owner.
+export async function createRoom(relayUrl, creator) {
+  const res = await fetch(new URL("/rooms", relayUrl), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(creator ? { creator } : {}),
+  });
   if (!res.ok) throw new Error(`relay at ${relayUrl} refused to create a room: ${res.status} ${await res.text()}`);
   return res.json();
 }
 
 export class RelayConnection {
-  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null }) {
+  // githubToken: async () => the token to renew a sign-in with, or null.
+  // Defaults to the one kept in this room's file.
+  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null, githubToken = null }) {
+    this.githubToken = githubToken ?? (async () => this.store.room()?.github?.token ?? null);
     this.version = version; // this plugin's version, sealed into each message
     this.heartbeatMs = heartbeatMs;
     this.members = null; // who was online in this connection's last presence frame
@@ -44,6 +55,13 @@ export class RelayConnection {
     // Set when the relay refuses this member for good (its name belongs to
     // another member secret): retrying can't help, so the connection stops.
     this.refused = null;
+    // Set when the room requires GitHub sign-in and this device can't renew
+    // it by itself (no token kept, or GitHub no longer accepts it). Like
+    // `refused`, it stops reconnecting until the user signs in.
+    this.needsSignIn = null;
+    this.authFailed = false;
+    this.renewing = null;
+    this.waiters = []; // pending owner actions, answered by the next notice or error
     // Several of this member's processes can share one project's state (a
     // plugin reload, a second session). Only the one holding the connection
     // may write presence, so a process that is replaced or exiting can't
@@ -94,6 +112,12 @@ export class RelayConnection {
 
     ws.onerror = (event) => {
       const status = /Unexpected server response: (\d+)/.exec(event?.message ?? "")?.[1];
+      if (status === "401") {
+        // The room requires sign-in and this device's is missing or a day old.
+        this.authFailed = true;
+        this.lastError = "this room requires GitHub sign-in";
+        return;
+      }
       if (status === "409") {
         this.refused = `the name "${this.room.name}" is already taken in this room by another member (or looks too much like one that is)`;
         this.lastError = this.refused;
@@ -107,7 +131,19 @@ export class RelayConnection {
     ws.onclose = (event) => {
       if (this.ws === ws) this.stopWatching();
       if (this.ownsState()) this.store.updateState({ connected: false, members: [] });
-      if (this.closed || this.refused) return;
+      // 4003: the room's owner removed this member. 4001: the room now
+      // requires sign-in (or this account signed in under another name).
+      if (event?.code === 4003) this.refused = event.reason || "removed from this room by its owner";
+      if (event?.code === 4001) {
+        this.authFailed = true;
+        this.lastError = event.reason || "this room requires GitHub sign-in";
+      }
+      if (this.closed || this.refused || this.needsSignIn) return;
+      if (this.authFailed) {
+        this.authFailed = false;
+        this.renewSignIn();
+        return;
+      }
       setTimeout(() => this.connect(), this.backoff);
       this.backoff = Math.min(this.backoff * 2, MAX_BACKOFF_MS);
     };
@@ -122,12 +158,23 @@ export class RelayConnection {
       // others and one of them takes over.
       const members = Array.isArray(frame.members) ? frame.members.filter(isPlainName) : [];
       this.members = members;
-      this.store.updateState({ members, connected: true, owner: this.instance });
+      // Which names GitHub vouches for, as the relay says. Only for display:
+      // a sender is still who the sealed message says.
+      const signedIn = Object.fromEntries(
+        Object.entries(frame.signedIn ?? {}).filter(([n, login]) => isPlainName(n) && /^[A-Za-z0-9-]{1,39}$/.test(String(login))),
+      );
+      this.store.updateState({ members, signedIn, requireSignIn: frame.requireSignIn === true, connected: true, owner: this.instance });
       return;
     }
     if (frame.type === "error") {
       this.lastError = frame.error;
       this.log(`unpair relay error: ${frame.error}`);
+      this.waiters.shift()?.reject(new Error(frame.error));
+      return;
+    }
+    if (frame.type === "notice") {
+      this.log(`unpair: ${frame.text}`);
+      this.waiters.shift()?.resolve(String(frame.text));
       return;
     }
     if (frame.type === "read") {
@@ -164,6 +211,8 @@ export class RelayConnection {
       kind: body.kind,
       body: String(body.body),
       reply_to: Number.isInteger(body.reply_to) ? body.reply_to : null,
+      // The sender's GitHub account, as the relay vouches, when signed in.
+      login: typeof frame.login === "string" && /^[A-Za-z0-9-]{1,39}$/.test(frame.login) ? frame.login : null,
       // Who it's for, sealed with the message; absent means everyone.
       to: Array.isArray(body.to) ? body.to.filter(isPlainName) : null,
       // "away" or "back": the sender's presence note (the body is the note).
@@ -239,6 +288,75 @@ export class RelayConnection {
   stopWatching() {
     clearInterval(this.heartbeat);
     this.heartbeat = null;
+  }
+
+  // Signs in again with a GitHub token already kept (this room's, or the
+  // one shared by all your rooms), so the daily check, and joining a room
+  // that requires sign-in, need nobody at the keyboard. Without a token, or
+  // when GitHub no longer accepts it, waits for the user (needsSignIn).
+  renewSignIn() {
+    if (this.renewing) return this.renewing;
+    this.renewing = this.githubToken()
+      .catch(() => null)
+      .then((token) => {
+        if (!token) {
+          this.needsSignIn = "this room requires GitHub sign-in; sign in with /unpair:verify";
+          this.lastError = this.needsSignIn;
+          return false;
+        }
+        return this.renewWith(token);
+      })
+      .finally(() => {
+        this.renewing = null;
+      });
+    return this.renewing;
+  }
+
+  renewWith(token) {
+    return signInToRelay(this.room, token)
+      .then(({ login, owner }) => {
+        this.log("unpair: renewed GitHub sign-in");
+        this.store.saveRoom({ ...this.store.room(), github: { token, login, owner: owner === true, checkedAt: Date.now() } });
+        this.connect();
+        return true;
+      })
+      .catch((err) => {
+        if (err.status === 401 || err.status === 403 || err.status === 409) {
+          // GitHub dropped the token, the account lost access or was removed.
+          this.needsSignIn = `GitHub sign-in needed again: ${err.message}`;
+          this.lastError = this.needsSignIn;
+          return false;
+        }
+        // The relay or GitHub is unreachable: try again later.
+        this.lastError = `couldn't renew GitHub sign-in: ${err.message}`;
+        setTimeout(() => this.connect(), this.backoff);
+        this.backoff = Math.min(this.backoff * 2, MAX_BACKOFF_MS);
+        return false;
+      });
+  }
+
+  // After the user signs in: clear the wait and connect again.
+  signedIn() {
+    this.needsSignIn = null;
+    this.authFailed = false;
+    this.refused = null;
+    this.backoff = 1000;
+    if (this.ws && this.ws.readyState <= 1) this.ws.close();
+    else this.connect();
+  }
+
+  // Owner actions (require_sign_in, remove): resolves with the relay's notice,
+  // rejects with its error.
+  admin(frame, timeoutMs = 10_000) {
+    if (this.ws?.readyState !== 1 /* OPEN */) return Promise.reject(new Error(this.lastError ?? "not connected to the relay"));
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("the relay didn't answer")), timeoutMs);
+      this.waiters.push({
+        resolve: (v) => (clearTimeout(timer), resolve(v)),
+        reject: (e) => (clearTimeout(timer), reject(e)),
+      });
+      this.ws.send(JSON.stringify(frame));
+    });
   }
 
   // Tells the room this member has read up to seq: a read receipt. Only for
