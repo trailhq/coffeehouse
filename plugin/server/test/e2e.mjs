@@ -225,6 +225,7 @@ assert.equal((recent.match(/^#\d+ /gm) || []).length, 3);
 assert.match(recent, /summarise this for your user/);
 assert.match(recent, /Latest from each teammate:/);
 assert.equal((await b2.call("pair_status")).match(/Unread: (\d+)/)[1], unreadBefore, "pair_recent marks nothing read");
+assert.match(await b2.call("pair_recent", { unread: true }), /No unread messages|unread, #/);
 
 await a.call("pair_leave");
 assert.match(await a.call("pair_status"), /Not in a room/);

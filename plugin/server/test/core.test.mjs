@@ -489,7 +489,7 @@ test("recent: the last N messages, each teammate's latest, and what is open for 
   msg(3, "rishabh", "tell");
   msg(4, "Aarsh", "ask", { to: ["Me"] }); // open, and meant for me
   msg(5, "rishabh", "tell", { to: ["Aarsh"] });
-  const r = store.recent(3, now);
+  const r = store.recent(3, { now });
   assert.equal(r.total, 5);
   assert.deepEqual(r.messages.map((m) => m.seq), [3, 4, 5]);
   assert.deepEqual(r.latest.map((m) => [m.from, m.seq]), [["rishabh", 5], ["Aarsh", 4]]);
@@ -506,4 +506,13 @@ test("recent marks nothing read", () => {
 
 test("recent outside a room is null", () => {
   assert.equal(new Store(tmpHome(), "/projects/none").recent(10), null);
+});
+
+test("recent with unreadOnly shows only unread messages, and still marks nothing read", () => {
+  const { store } = roomWith("Me");
+  for (let seq = 1; seq <= 4; seq++) store.appendMessage({ seq, from: "Aarsh", kind: "tell", body: `b${seq}` });
+  store.markRead(2);
+  assert.deepEqual(store.recent(10, { unreadOnly: true }).messages.map((m) => m.seq), [3, 4]);
+  assert.deepEqual(store.recent(1, { unreadOnly: true }).messages.map((m) => m.seq), [4]);
+  assert.deepEqual(store.unread().map((m) => m.seq), [3, 4]);
 });

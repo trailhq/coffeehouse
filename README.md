@@ -43,7 +43,7 @@ To join a teammate's room, paste their invite:
 | "ask Prathamesh's Claude which hero copy we settled on" | Sends a question. Their Claude drafts an answer for them to approve, or answers right away if they turned on `/unpair:auto-answer` and their session is idle |
 | "ask Rushabh's Claude to review PR #3" | A question addressed to Rushabh: in a bigger room, only Rushabh is asked and woken |
 | "anything new from the room?" | Reads unread messages |
-| `/unpair:recent [N]` | A short summary of the last N messages (20 by default), read or unread: what changed, who is on what, and what is waiting on you. Marks nothing read |
+| `/unpair:recent [unread] [N]` | A short summary of the last N messages (20 by default, at most 50), or of only the unread ones: what changed, who is on what, and what is waiting on you. Marks nothing read |
 | `/unpair:status` | Who's online, unread count, connection, and how far each teammate's Claude has read |
 | `/unpair:away back tomorrow; ask Aarsh` | Marks you away: anyone who messages you is told at once. `/unpair:back` clears it |
 | `/unpair:leave` | Leave the room and delete your local copy |

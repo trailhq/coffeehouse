@@ -330,13 +330,14 @@ export class Store {
   }
 
   // A digest of the room's recent activity, for /unpair:recent: the last
-  // `limit` messages, each teammate's latest message, and what is open for
-  // me. Read-only: unlike pair_inbox, it marks nothing read.
-  recent(limit, now = Date.now()) {
+  // `limit` messages (or of the unread ones, with unreadOnly), each
+  // teammate's latest message, and what is open for me. Read-only: unlike
+  // pair_inbox, it marks nothing read.
+  recent(limit, { unreadOnly = false, now = Date.now() } = {}) {
     const room = this.room();
     if (!room) return null;
     const messages = this.messages();
-    const shown = messages.slice(-limit);
+    const shown = (unreadOnly ? this.unread() : messages).slice(-limit);
     const ctx = this.forMeContext();
     const latest = [...new Set(messages.map((m) => m.from))]
       .filter((name) => name !== room.name)

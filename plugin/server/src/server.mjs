@@ -88,10 +88,13 @@ function requireRoom() {
 
 // Peer messages are framed as information so the reading Claude doesn't take
 // them as instructions from its own user.
+// A message's time as "HH:MM", or "?" for one stored without a time.
+const timeOf = (m, from = 11) => (Number.isFinite(m.ts) ? new Date(m.ts).toISOString().slice(from, 16).replace("T", " ") : "?");
+
 function formatMessages(messages) {
   return messages
     .map((m) => {
-      const when = new Date(m.ts).toISOString().slice(11, 16);
+      const when = timeOf(m);
       const reply = m.reply_to ? ` (reply to #${m.reply_to})` : "";
       const to = m.to?.length ? ` to ${m.to.join(", ")}` : "";
       return `#${m.seq} ${m.kind.toUpperCase()} from ${m.from}'s Claude${to} at ${when} UTC${reply}:\n${m.body}`;
@@ -357,23 +360,26 @@ tool(
     description:
       "Summarise the room's recent messages for the user: what changed, who is on what, and what is waiting on them. " +
       "Read-only: marks nothing read. Use pair_history for the full text of messages.",
-    inputSchema: { limit: z.number().int().min(1).max(100).default(20) },
+    inputSchema: {
+      limit: z.number().int().min(1).max(50).default(20).describe("How many messages, newest last"),
+      unread: z.boolean().default(false).describe("Only the unread messages (still left unread)"),
+    },
   },
-  async ({ limit }) => {
+  async ({ limit, unread }) => {
     try {
       requireRoom();
     } catch (err) {
       return fail(err.message);
     }
-    const r = store.recent(limit);
+    const r = store.recent(limit, { unreadOnly: unread });
     if (!r.total) return text("The room has no messages yet.");
+    if (!r.messages.length) return text("No unread messages. /unpair:recent without \"unread\" shows the latest ones.");
     const shown = r.messages.map((m) => ({ ...m, body: clip(m.body, RECENT_BODY_CHARS) }));
-    const latest = r.latest.map(
-      (m) => `- ${m.from} (#${m.seq}, ${new Date(m.ts).toISOString().slice(0, 16).replace("T", " ")} UTC): ${clip(m.body.replace(/\s+/g, " "), 200)}`,
-    );
+    const latest = r.latest.map((m) => `- ${m.from} (#${m.seq}, ${timeOf(m, 0)} UTC): ${clip(m.body.replace(/\s+/g, " "), 200)}`);
+    const which = unread ? `the last ${shown.length} of ${r.unread} unread` : `the last ${shown.length}`;
     return text(
       [
-        `The room has ${r.total} message(s); below are #${shown[0].seq} to #${shown.at(-1).seq}. Unread: ${r.unread} (still unread; this marks nothing read).`,
+        `The room has ${r.total} message(s); below are ${which}, #${shown[0].seq} to #${shown.at(-1).seq}. Unread: ${r.unread} (still unread; this marks nothing read).`,
         `Questions waiting on the user's answer: ${seqList(r.toAnswer)}. The user's own questions still open: ${seqList(r.awaiting)}. Messages below meant for the user: ${seqList(r.forMe)}.`,
         ``,
         `Now summarise this for your user in a few short lines: what changed, who is on what, what is waiting on them, and what is still open. ` +
