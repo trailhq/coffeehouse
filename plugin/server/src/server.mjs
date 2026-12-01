@@ -107,6 +107,9 @@ function signInText(s) {
 // this itself (renewSignIn); in an open room it shows your login and, for
 // a room you just created, makes you its owner.
 function quietSignIn(room) {
+  // The connection is already signing in with the same token (a room that
+  // requires sign-in): doing it twice only costs a request and a reconnect.
+  if (connection?.renewing) return;
   signInWithSaved(room)
     .then((m) => m && log(`unpair: ${m}`))
     .catch((err) => log(`unpair: couldn't sign in with your saved GitHub sign-in: ${err.message}`));
@@ -123,19 +126,19 @@ function githubOf(relayUrl) {
   return relayConfigs.get(relayUrl);
 }
 
-// A token to sign in to this room with: the room's own, else the one shared
-// by all your rooms on relays with the same OAuth app.
+// A token to sign in to this room with: the room's own, else the one you
+// signed in with on this same relay. Never one from another relay.
 async function tokenFor(room) {
   if (room?.github?.token) return room.github.token;
   const gh = await githubOf(room.relayUrl);
-  return gh ? (githubSignIn(home, gh.clientId)?.token ?? null) : null;
+  return gh ? (githubSignIn(home, room.relayUrl, gh.clientId)?.token ?? null) : null;
 }
 
 // Binds this room to the account a token belongs to, then reconnects.
 async function finishSignIn(token, clientId) {
   const current = store.room();
   const { login, owner } = await signInToRelay(current, token);
-  saveGithubSignIn(home, clientId, { token, login });
+  saveGithubSignIn(home, current.relayUrl, clientId, { token, login });
   // Left (or moved rooms) meanwhile: don't write the old room back.
   if (store.room()?.room !== current.room) return `Signed in with GitHub as ${login}.`;
   store.saveRoom({ ...current, github: { token, login, owner: owner === true, checkedAt: Date.now() } });
@@ -151,13 +154,13 @@ async function finishSignIn(token, clientId) {
 // to use (no relay sign-in, no saved token, or GitHub no longer takes it).
 async function signInWithSaved(room) {
   const gh = await githubOf(room.relayUrl);
-  const saved = gh && githubSignIn(home, gh.clientId);
+  const saved = gh && githubSignIn(home, room.relayUrl, gh.clientId);
   if (!saved) return null;
   try {
     return await finishSignIn(saved.token, gh.clientId);
   } catch (err) {
     if (err.status === 401) {
-      saveGithubSignIn(home, gh.clientId, null); // GitHub dropped it: forget it
+      saveGithubSignIn(home, room.relayUrl, gh.clientId, null); // GitHub dropped it: forget it
       return null;
     }
     throw err; // removed, name taken, not allowed: a new code won't help

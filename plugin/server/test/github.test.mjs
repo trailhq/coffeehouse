@@ -135,17 +135,31 @@ test("a member the owner removed stops reconnecting and says why", async () => {
   assert.equal(relay.seen.upgrades, 1);
 });
 
-test("one GitHub sign-in is kept per OAuth app for all rooms, private to the user, and can be forgotten", async () => {
+test("a GitHub sign-in is kept per relay and OAuth app, private to the user, and can be forgotten", async () => {
   const { githubSignIn, saveGithubSignIn } = await import("../src/store.mjs");
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "unpair-ghhome-"));
-  assert.equal(githubSignIn(home, "app"), null);
-  saveGithubSignIn(home, "app", { token: "gho_a", login: "aarsh" });
-  saveGithubSignIn(home, "other-app", { token: "gho_b", login: "aarsh" });
-  assert.equal(githubSignIn(home, "app").token, "gho_a");
+  const live = "https://relay.example";
+  const staging = "https://staging.example";
+  assert.equal(githubSignIn(home, live, "app"), null);
+  saveGithubSignIn(home, live, "app", { token: "gho_a", login: "aarsh" });
+  saveGithubSignIn(home, staging, "app", { token: "gho_b", login: "aarsh" });
+  assert.equal(githubSignIn(home, `${live}/rooms/x/ws`, "app").token, "gho_a", "any URL on the same origin");
+  assert.equal(githubSignIn(home, staging, "app").token, "gho_b");
   assert.equal(fs.statSync(path.join(home, "github.json")).mode & 0o777, 0o600);
-  saveGithubSignIn(home, "app", null);
-  assert.equal(githubSignIn(home, "app"), null);
-  assert.equal(githubSignIn(home, "other-app").token, "gho_b");
+  saveGithubSignIn(home, live, "app", null);
+  assert.equal(githubSignIn(home, live, "app"), null);
+  assert.equal(githubSignIn(home, staging, "app").token, "gho_b");
+});
+
+test("a sign-in is never handed to another relay that claims the same OAuth app", async () => {
+  const { githubSignIn, saveGithubSignIn } = await import("../src/store.mjs");
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "unpair-ghhome-"));
+  saveGithubSignIn(home, "https://unpair-relay.example", "Ov23li3ef8YVyzMtNKAp", { token: "gho_real", login: "pj" });
+  assert.equal(githubSignIn(home, "https://evil.example", "Ov23li3ef8YVyzMtNKAp"), null);
+  assert.equal(githubSignIn(home, "http://unpair-relay.example", "Ov23li3ef8YVyzMtNKAp"), null, "another scheme is another origin");
+  // An entry from before, keyed by client id alone, is never reused.
+  fs.writeFileSync(path.join(home, "github.json"), JSON.stringify({ Ov23li3ef8YVyzMtNKAp: { token: "gho_old", login: "pj" } }));
+  assert.equal(githubSignIn(home, "https://evil.example", "Ov23li3ef8YVyzMtNKAp"), null);
 });
 
 test("renewing uses the token the session hands it, such as the one shared by all rooms", async () => {

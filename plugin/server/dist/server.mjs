@@ -40589,23 +40589,26 @@ function settings(home2) {
   }
 }
 var GITHUB_FILE = "github.json";
-function githubSignIn(home2, clientId) {
+function signInKey(relayUrl, clientId) {
+  return `${new URL(relayUrl).origin} ${clientId}`;
+}
+function readSignIns(home2) {
   try {
-    const all = JSON.parse(fs.readFileSync(path.join(home2, GITHUB_FILE), "utf8"));
-    const entry = all?.[clientId];
-    return typeof entry?.token === "string" ? entry : null;
-  } catch {
-    return null;
+    return JSON.parse(fs.readFileSync(path.join(home2, GITHUB_FILE), "utf8")) ?? {};
+  } catch (err) {
+    if (err.code === "ENOENT") return {};
+    throw new Error(`unpair: ${path.join(home2, GITHUB_FILE)} is unreadable: ${err.message}`);
   }
 }
-function saveGithubSignIn(home2, clientId, entry) {
-  let all = {};
-  try {
-    all = JSON.parse(fs.readFileSync(path.join(home2, GITHUB_FILE), "utf8")) ?? {};
-  } catch {
-  }
-  if (entry) all[clientId] = entry;
-  else delete all[clientId];
+function githubSignIn(home2, relayUrl, clientId) {
+  const entry = readSignIns(home2)[signInKey(relayUrl, clientId)];
+  return typeof entry?.token === "string" ? entry : null;
+}
+function saveGithubSignIn(home2, relayUrl, clientId, entry) {
+  const all = readSignIns(home2);
+  delete all[clientId];
+  if (entry) all[signInKey(relayUrl, clientId)] = entry;
+  else delete all[signInKey(relayUrl, clientId)];
   fs.mkdirSync(home2, { recursive: true, mode: DIR_MODE });
   const tmp = path.join(home2, `${GITHUB_FILE}.${process.pid}.tmp`);
   fs.writeFileSync(tmp, JSON.stringify(all, null, 2), { mode: FILE_MODE });
@@ -41236,6 +41239,7 @@ function signInText(s) {
   return s.message;
 }
 function quietSignIn(room) {
+  if (connection?.renewing) return;
   signInWithSaved(room).then((m) => m && log(`unpair: ${m}`)).catch((err) => log(`unpair: couldn't sign in with your saved GitHub sign-in: ${err.message}`));
 }
 var relayConfigs = /* @__PURE__ */ new Map();
@@ -41248,12 +41252,12 @@ function githubOf(relayUrl) {
 async function tokenFor(room) {
   if (room?.github?.token) return room.github.token;
   const gh = await githubOf(room.relayUrl);
-  return gh ? githubSignIn(home, gh.clientId)?.token ?? null : null;
+  return gh ? githubSignIn(home, room.relayUrl, gh.clientId)?.token ?? null : null;
 }
 async function finishSignIn(token, clientId) {
   const current = store.room();
   const { login, owner } = await signInToRelay(current, token);
-  saveGithubSignIn(home, clientId, { token, login });
+  saveGithubSignIn(home, current.relayUrl, clientId, { token, login });
   if (store.room()?.room !== current.room) return `Signed in with GitHub as ${login}.`;
   store.saveRoom({ ...current, github: { token, login, owner: owner === true, checkedAt: Date.now() } });
   if (connection) {
@@ -41264,13 +41268,13 @@ async function finishSignIn(token, clientId) {
 }
 async function signInWithSaved(room) {
   const gh = await githubOf(room.relayUrl);
-  const saved = gh && githubSignIn(home, gh.clientId);
+  const saved = gh && githubSignIn(home, room.relayUrl, gh.clientId);
   if (!saved) return null;
   try {
     return await finishSignIn(saved.token, gh.clientId);
   } catch (err) {
     if (err.status === 401) {
-      saveGithubSignIn(home, gh.clientId, null);
+      saveGithubSignIn(home, room.relayUrl, gh.clientId, null);
       return null;
     }
     throw err;

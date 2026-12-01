@@ -100,32 +100,40 @@ export function settings(home) {
   }
 }
 
-// One GitHub sign-in for all your rooms: the token from the device flow,
-// kept per OAuth app (a relay's client id), next to the rooms in ~/.unpair
-// and with the same file mode as their keys. Each room still checks it with
-// its relay, so a removed or no-longer-allowed account is still refused.
+// Your GitHub sign-in, kept per relay: the token from the device flow,
+// filed under the relay's exact origin plus its OAuth app's client id, next
+// to the rooms in ~/.unpair with the same file mode as their keys.
+//
+// It is reused, without a code, only on the relay it was issued for. A client
+// id is public, so any server can claim ours: keying by client id alone would
+// hand the token to whatever relay an invite points at. Entries from before
+// (keyed by client id only) are ignored, which just means one more sign-in.
 const GITHUB_FILE = "github.json";
 
-export function githubSignIn(home, clientId) {
+export function signInKey(relayUrl, clientId) {
+  return `${new URL(relayUrl).origin} ${clientId}`;
+}
+
+function readSignIns(home) {
   try {
-    const all = JSON.parse(fs.readFileSync(path.join(home, GITHUB_FILE), "utf8"));
-    const entry = all?.[clientId];
-    return typeof entry?.token === "string" ? entry : null;
-  } catch {
-    return null;
+    return JSON.parse(fs.readFileSync(path.join(home, GITHUB_FILE), "utf8")) ?? {};
+  } catch (err) {
+    if (err.code === "ENOENT") return {};
+    throw new Error(`unpair: ${path.join(home, GITHUB_FILE)} is unreadable: ${err.message}`);
   }
 }
 
-// Saves (or, with null, forgets) the sign-in for one OAuth app.
-export function saveGithubSignIn(home, clientId, entry) {
-  let all = {};
-  try {
-    all = JSON.parse(fs.readFileSync(path.join(home, GITHUB_FILE), "utf8")) ?? {};
-  } catch {
-    // None yet.
-  }
-  if (entry) all[clientId] = entry;
-  else delete all[clientId];
+export function githubSignIn(home, relayUrl, clientId) {
+  const entry = readSignIns(home)[signInKey(relayUrl, clientId)];
+  return typeof entry?.token === "string" ? entry : null;
+}
+
+// Saves (or, with null, forgets) the sign-in for one relay and OAuth app.
+export function saveGithubSignIn(home, relayUrl, clientId, entry) {
+  const all = readSignIns(home);
+  delete all[clientId]; // an old entry keyed by client id alone is never reused
+  if (entry) all[signInKey(relayUrl, clientId)] = entry;
+  else delete all[signInKey(relayUrl, clientId)];
   fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
   const tmp = path.join(home, `${GITHUB_FILE}.${process.pid}.tmp`);
   fs.writeFileSync(tmp, JSON.stringify(all, null, 2), { mode: FILE_MODE });
