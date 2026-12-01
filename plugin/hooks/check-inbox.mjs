@@ -95,7 +95,9 @@ if (event === "session") {
     }
   }
   const mine = store.away()[room.name];
-  if (mine) lines.push(`unpair: your user is marked away in the room ("${mine.note}"). If they're back, offer /unpair:back.`);
+  // Only the user's own sends carry their name: the relay ties a name to its
+  // member secret and the client checks the sealed sender. The note is quoted.
+  if (mine) lines.push(`unpair: your user is marked away in the room (their note: ${mine.note}). If they're back, offer /unpair:back.`);
   if (unread.length) {
     lines.push(`${summary}. Read them with pair_inbox if they could bear on this request; otherwise mention them in a line.`);
   }

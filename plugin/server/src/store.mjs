@@ -167,6 +167,13 @@ function isAlive(pid) {
   }
 }
 
+// A teammate's away note as one JSON-quoted line: control characters and
+// line breaks flattened, cut to 200 characters.
+export function quotedNote(body) {
+  const line = String(body ?? "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim();
+  return JSON.stringify(line.length > 200 ? `${line.slice(0, 199)}…` : line);
+}
+
 export class Store {
   constructor(home, projectDir) {
     let real = projectDir;
@@ -368,11 +375,14 @@ export class Store {
   }
 
   // Who is away, by their latest status message: name -> { note, since }.
+  // The note is a teammate's own text, so it comes back as one quoted line,
+  // at most 200 characters with no control characters, ready to show as
+  // what they wrote, never as an instruction (see quotedNote).
   away() {
     const latest = new Map();
-    for (const m of this.messages()) if (m.status) latest.set(m.from, m);
+    for (const m of this.messages()) if (m.status && isPlainName(m.from)) latest.set(m.from, m);
     const out = {};
-    for (const [name, m] of latest) if (m.status === "away") out[name] = { note: m.body, since: m.ts };
+    for (const [name, m] of latest) if (m.status === "away") out[name] = { note: quotedNote(m.body), since: m.ts };
     return out;
   }
 
