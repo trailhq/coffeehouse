@@ -34,6 +34,7 @@ type Status = {
   unseen?: { name: string; count: number }[]
   unreadableFrom?: string[]
   away?: string[]
+  update?: string | null
   latest?: { seq: number; from: string; kind: string } | null
   // The part of `unread` meant for me (addressed to me, answering my
   // question, or @mentioning me): only this pops up and wakes the session.
@@ -99,6 +100,10 @@ export function headline(s: Status): Headline | undefined {
   for (const u of s.unseen ?? []) {
     const text = `${u.name} hasn't seen your last ${u.count === 1 ? 'message' : u.count}`
     items.push({ main: { icon: '◌', text, tone: 'quiet' }, short: `${u.count} unseen` })
+  }
+
+  if (s.update) {
+    items.push({ main: { icon: '⬆', text: `unpair ${s.update} is out: update in /plugin, then restart`, tone: 'news' }, short: `⬆ ${s.update}` })
   }
 
   const broken = s.unreadableFrom ?? []

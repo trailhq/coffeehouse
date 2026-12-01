@@ -488,3 +488,10 @@ test("says when a teammate's messages can't be read", async ($, on) => {
 
   expect(await band($)).toBe("○ Can't read messages from revanth: their invite looks damaged")
 })
+
+test('says when a newer unpair is out', async ($, on) => {
+  engine(on, [{ ...ME, others: ['Rushabh'], unread: 0, latest: null, update: '0.1.29' }], 0)
+  await start($)
+
+  expect(await band($)).toBe('⬆ unpair 0.1.29 is out: update in /plugin, then restart')
+})

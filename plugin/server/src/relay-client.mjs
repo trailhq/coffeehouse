@@ -10,7 +10,7 @@ import { WebSocket as WsWebSocket } from "ws";
 // status, which tells "name taken" apart from a network failure.
 const WebSocketImpl = WsWebSocket;
 import { decrypt, encrypt } from "./crypto.mjs";
-import { KINDS, isPlainName } from "./store.mjs";
+import { KINDS, isPlainName, isVersion } from "./store.mjs";
 
 const MAX_BACKOFF_MS = 30_000;
 // A connection can die without closing (a laptop asleep, a network change):
@@ -27,7 +27,8 @@ export async function createRoom(relayUrl) {
 }
 
 export class RelayConnection {
-  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS }) {
+  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null }) {
+    this.version = version; // this plugin's version, sealed into each message
     this.heartbeatMs = heartbeatMs;
     this.members = null; // who was online in this connection's last presence frame
     this.heartbeat = null;
@@ -167,6 +168,8 @@ export class RelayConnection {
       to: Array.isArray(body.to) ? body.to.filter(isPlainName) : null,
       // "away" or "back": the sender's presence note (the body is the note).
       status: body.status === "away" || body.status === "back" ? body.status : null,
+      // The plugin version it was sent from, so the room learns of updates.
+      version: isVersion(body.version) ? body.version : null,
     });
     // My own messages need no read mark: unread() never counts them. Marking
     // them read here would also mark a teammate's message that arrived just
@@ -185,7 +188,7 @@ export class RelayConnection {
     const id = randomUUID();
     const payload = await encrypt(
       this.room.key,
-      { v: 1, from: this.room.name, id, kind, body, reply_to, ...(to?.length && { to }), ...(status && { status }) },
+      { v: 1, from: this.room.name, id, kind, body, reply_to, ...(to?.length && { to }), ...(status && { status }), ...(this.version && { version: this.version }) },
       this.room.room,
     );
     const frame = { type: "send", id, payload };

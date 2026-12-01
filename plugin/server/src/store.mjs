@@ -167,6 +167,30 @@ function isAlive(pid) {
   }
 }
 
+// Plugin versions ("0.1.28"): what a message's sender ran, and compare.
+const VERSION = /^\d{1,4}(\.\d{1,4}){1,3}$/;
+export function isVersion(v) {
+  return typeof v === "string" && VERSION.test(v);
+}
+export function newerVersion(a, b) {
+  const x = a.split(".").map(Number);
+  const y = b.split(".").map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+  }
+  return false;
+}
+
+// This plugin's own version, from its manifest; null if it can't be read.
+export function pluginVersion(pluginRoot) {
+  try {
+    const v = JSON.parse(fs.readFileSync(path.join(pluginRoot, ".claude-plugin", "plugin.json"), "utf8")).version;
+    return isVersion(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 // A teammate's away note as one JSON-quoted line: control characters and
 // line breaks flattened, cut to 200 characters.
 export function quotedNote(body) {
@@ -372,6 +396,13 @@ export class Store {
 
   unreadable() {
     return this.state().unreadable ?? [];
+  }
+
+  // The newest plugin version any teammate's message was sent from.
+  latestVersion() {
+    let best = null;
+    for (const m of this.messages()) if (isVersion(m.version) && (!best || newerVersion(m.version, best))) best = m.version;
+    return best;
   }
 
   // Who is away, by their latest status message: name -> { note, since }.

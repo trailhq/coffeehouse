@@ -13,7 +13,13 @@
 //
 // Reads only the local store, so it is fast and never touches the network.
 
-import { Store, adoptRooms, bindSession, homeDir, isPlainName, oldHomes, projectDirFrom, settings } from "../server/src/store.mjs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { Store, adoptRooms, bindSession, homeDir, isPlainName, newerVersion, oldHomes, pluginVersion, projectDirFrom, settings } from "../server/src/store.mjs";
+
+// This session's plugin version, and a newer one a teammate is running.
+const MINE = pluginVersion(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
+const UPDATE_STEPS = "/plugin marketplace update claudeai-organization-library, update unpair in /plugin, then restart Claude Code";
 
 // How many waiting questions the band can open, and how much of each.
 const MAX_QUESTIONS = 5;
@@ -93,6 +99,11 @@ if (event === "session") {
     } else if (seen.some((n) => !known.has(n))) {
       store.updateHookState({ knownNames: [...known, ...seen.filter((n) => !known.has(n))] });
     }
+  }
+  const update = newerAvailable();
+  if (update && store.hookState().updateNotified !== update) {
+    store.updateHookState({ updateNotified: update });
+    lines.push(`unpair ${update} is out: a teammate is running it, and this session runs ${MINE}. Tell your user in a line to update: ${UPDATE_STEPS}.`);
   }
   const mine = store.away()[room.name];
   // Only the user's own sends carry their name: the relay ties a name to its
@@ -188,6 +199,7 @@ function printStatus() {
     // Who sent messages that don't decrypt here (a damaged invite).
     unreadableFrom: [...new Set(store.unreadable().map((u) => u.from))],
     away: Object.keys(store.away()).filter(isPlainName),
+    update: newerAvailable(),
     latest: latest ? { seq: latest.seq, from: isPlainName(latest.from) ? latest.from : "a teammate", kind: latest.kind } : null,
   });
 }
@@ -206,6 +218,12 @@ function claimWake(seq) {
   }
   store.updateHookState({ wakeSeq: seq });
   emit({ claimed: true });
+}
+
+// A version newer than this session's that a teammate sent from, if any.
+function newerAvailable() {
+  const latest = store.latestVersion();
+  return MINE && latest && newerVersion(latest, MINE) ? latest : null;
 }
 
 function emit(obj) {
