@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { decrypt, encrypt, newKey } from "../src/crypto.mjs";
 import { decodeInvite, encodeInvite } from "../src/invite.mjs";
 import { RelayConnection } from "../src/relay-client.mjs";
-import { Store, adoptRooms, bindSession, boundProjectDir, homeDir, isPlainName, isSpareFolder, oldHomes, pruneSessions } from "../src/store.mjs";
+import { Store, adoptRooms, bindSession, boundProjectDir, homeDir, isPlainName, isSpareFolder, oldHomes, pruneSessions, settings, updateSettings } from "../src/store.mjs";
 
 const tmpHome = () => fs.mkdtempSync(path.join(os.tmpdir(), "unpair-test-"));
 
@@ -289,4 +289,15 @@ test("a question answered only by its asker is still open", () => {
   store.appendMessage({ seq: 1, from: "Me", ts: Date.now(), id: "a", kind: "ask", body: "x", reply_to: null });
   store.appendMessage({ seq: 2, from: "Me", ts: Date.now(), id: "b", kind: "answer", body: "x", reply_to: 1 });
   assert.deepEqual(store.pending().awaiting, [1]);
+});
+
+test("answering without the person is off until they turn it on, and is theirs alone", () => {
+  const home = tmpHome();
+  assert.equal(settings(home).autoAnswer, undefined);
+  updateSettings(home, { autoAnswer: true });
+  assert.equal(settings(home).autoAnswer, true);
+  assert.equal(fs.statSync(path.join(home, "settings.json")).mode & 0o777, 0o600);
+  updateSettings(home, { autoAnswer: false });
+  assert.equal(settings(home).autoAnswer, false);
+  assert.equal(settings(tmpHome()).autoAnswer, undefined);
 });
