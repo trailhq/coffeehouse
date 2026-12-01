@@ -19,6 +19,11 @@ export const KINDS = ["tell", "ask", "answer"];
 // How long an unanswered question counts as pending: a working day.
 const PENDING_MS = 8 * 60 * 60 * 1000;
 
+// Appending a message takes well under a millisecond; these bound a wait
+// on a lock held by a process that hung or died.
+const LOCK_WAIT_MS = 2000;
+const LOCK_STALE_MS = 5000;
+
 // Same rule as the relay's: names end up in Claude's context.
 const PLAIN_NAME = /^[A-Za-z0-9 .'_-]{1,32}$/;
 export function isPlainName(name) {
@@ -320,22 +325,57 @@ export class Store {
       if (err.code === "ENOENT") return [];
       throw err;
     }
+    // A seq stored twice (two servers racing, before appends took a lock)
+    // is one message: keep the first copy.
+    const seen = new Set();
     return text
       .split("\n")
       .filter(Boolean)
-      .map((line) => JSON.parse(line));
+      .map((line) => JSON.parse(line))
+      .filter((m) => !seen.has(m.seq) && seen.add(m.seq));
   }
 
   // Appends a message once; returns false if that seq or message id is
   // already stored (a replayed message gets a new seq but keeps its id).
+  // Every session in this folder runs a server that stores every message,
+  // so the check and the append happen under a lock.
   appendMessage(message) {
-    const { lastSeq } = this.state();
-    if (message.seq <= lastSeq) return false;
-    if (message.id && this.messages().some((m) => m.id === message.id)) return false;
     this.ensureDir();
-    fs.appendFileSync(this.file("messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
-    this.updateState({ lastSeq: message.seq });
-    return true;
+    return this.withLock("append.lock", () => {
+      const { lastSeq } = this.state();
+      if (message.seq <= lastSeq) return false;
+      if (message.id && this.messages().some((m) => m.id === message.id)) return false;
+      fs.appendFileSync(this.file("messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
+      this.updateState({ lastSeq: message.seq });
+      return true;
+    });
+  }
+
+  // Runs fn while holding a lock file shared by this folder's processes. A
+  // lock older than LOCK_STALE_MS was left by a process that died.
+  withLock(name, fn) {
+    const lock = this.file(name);
+    const deadline = Date.now() + LOCK_WAIT_MS;
+    for (;;) {
+      try {
+        fs.closeSync(fs.openSync(lock, "wx", FILE_MODE));
+        break;
+      } catch (err) {
+        if (err.code !== "EEXIST") throw err;
+        try {
+          if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) fs.rmSync(lock, { force: true });
+        } catch {
+          // Released meanwhile; try again.
+        }
+        if (Date.now() > deadline) throw new Error(`unpair: timed out waiting for ${lock}`);
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+      }
+    }
+    try {
+      return fn();
+    } finally {
+      fs.rmSync(lock, { force: true });
+    }
   }
 
   // Messages from other people that I haven't read yet.
@@ -379,6 +419,13 @@ export class Store {
     return this.unread().filter((m) => this.forMe(m, ctx));
   }
 
+  // Whether a teammate's question is mine to answer. Following the room
+  // (followAll) shows me every message, but a question still belongs to
+  // the people it is addressed to.
+  askedOfMe(m, ctx = this.forMeContext()) {
+    return m.kind === "ask" && Boolean(ctx) && this.forMe(m, { ...ctx, followAll: false });
+  }
+
   // Questions still open, from the last working day: `toAnswer`, asks meant
   // for me (see forMe) that nobody has answered; `awaiting`, my asks no
   // teammate has answered. Any member's answer counts, so an ask answered from
@@ -401,14 +448,15 @@ export class Store {
     const open = (ask) => !answered(ask) && !movedPast(ask);
     const ctx = this.forMeContext();
     return {
-      toAnswer: recent.filter((m) => this.forMe(m, ctx) && open(m)).map((m) => m.seq),
+      toAnswer: recent.filter((m) => this.askedOfMe(m, ctx) && open(m)).map((m) => m.seq),
       awaiting: recent.filter((m) => m.from === room.name && open(m)).map((m) => m.seq),
     };
   }
 
   // For each teammate who has sent or been seen in the room: how far they've
   // read (null if no read receipt from them yet) and which of my messages
-  // after that they haven't read.
+  // after that they haven't read. A message I addressed to other people is
+  // not theirs to read, so it never counts against them.
   readReceipts() {
     const room = this.room();
     if (!room) return [];
@@ -421,7 +469,8 @@ export class Store {
       .sort()
       .map((name) => {
         const read = s.reads[name] ?? null;
-        const unreadMine = messages.filter((m) => m.from === room.name && m.seq > (read ?? 0)).map((m) => m.seq);
+        const theirs = (m) => !m.to?.length || m.to.includes(name);
+        const unreadMine = messages.filter((m) => m.from === room.name && m.seq > (read ?? 0) && theirs(m)).map((m) => m.seq);
         return { name, read, unreadMine };
       });
   }
@@ -438,14 +487,23 @@ export class Store {
   // Messages that arrived but don't decrypt with this room's key: someone
   // joined with a damaged invite (right room token, wrong key). Kept so the
   // room can say so instead of dropping them silently; newest 50, by seq.
-  noteUnreadable({ seq, from }) {
+  noteUnreadable({ seq, from, ts }) {
     const list = this.state().unreadable ?? [];
     if (list.some((u) => u.seq === seq)) return;
-    this.updateState({ unreadable: [...list, { seq, from }].sort((a, b) => a.seq - b.seq).slice(-50) });
+    this.updateState({ unreadable: [...list, { seq, from, ts }].sort((a, b) => a.seq - b.seq).slice(-50) });
   }
 
   unreadable() {
     return this.state().unreadable ?? [];
+  }
+
+  // The ones worth telling the person about: sent within the last working
+  // day. A teammate who rejoined with a good invite, often under a new name,
+  // leaves the old failures behind, and nothing links the two names; without
+  // a time limit the warning would stay up for good. Ones noted before
+  // failures carried a time count as old.
+  recentlyUnreadable(now = Date.now()) {
+    return this.unreadable().filter((u) => typeof u.ts === "number" && now - u.ts < PENDING_MS);
   }
 
   // The newest plugin version any teammate's message was sent from.

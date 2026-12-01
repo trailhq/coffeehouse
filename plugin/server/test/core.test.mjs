@@ -224,6 +224,20 @@ test("receipts say which of my messages a teammate hasn't read", async () => {
   ]);
 });
 
+test("a message I sent to someone else is not unseen by the rest of the room", () => {
+  const { store } = roomWith();
+  const msg = (seq, to) => store.appendMessage({ seq, from: "Me", ts: 0, id: `m${seq}`, kind: "tell", body: "x", reply_to: null, to });
+  msg(1, ["Shrish"]);
+  msg(2, ["Shrish", "Rushabh"]);
+  msg(3);
+  store.updateState({ reads: { Rushabh: 0, Shrish: 0, Aarsh: 0 } });
+  assert.deepEqual(store.readReceipts(), [
+    { name: "Aarsh", read: 0, unreadMine: [3] },
+    { name: "Rushabh", read: 0, unreadMine: [2, 3] },
+    { name: "Shrish", read: 0, unreadMine: [1, 2, 3] },
+  ]);
+});
+
 test("a read mark is remembered to resend on reconnect, and never goes back", () => {
   const { store, conn } = roomWith();
   conn.sendRead(4);
@@ -428,7 +442,17 @@ test("a message that doesn't decrypt is remembered once, not dropped silently", 
   await conn.handle(frame);
   await conn.handle(frame); // replayed by a later sync
   assert.deepEqual(store.messages(), []);
-  assert.deepEqual(store.unreadable(), [{ seq: 7, from: "revanth" }]);
+  assert.deepEqual(store.unreadable(), [{ seq: 7, from: "revanth", ts: 0 }]);
+});
+
+test("an unreadable message stops being reported after a working day", () => {
+  const { store } = roomWith("Me");
+  const now = 1_000_000_000_000;
+  store.noteUnreadable({ seq: 1, from: "old" }); // noted before failures carried a time
+  store.noteUnreadable({ seq: 2, from: "revanth", ts: now - 9 * 60 * 60 * 1000 });
+  store.noteUnreadable({ seq: 3, from: "Shrish", ts: now - 60_000 });
+  assert.deepEqual(store.recentlyUnreadable(now).map((u) => u.from), ["Shrish"]);
+  assert.equal(store.unreadable().length, 3); // a join still sees them all
 });
 
 test("following the whole room makes every teammate's message mine", () => {
@@ -548,4 +572,50 @@ test("a brief goes out marked as one, inside the encrypted message", async () =>
   assert.equal(brief.kind, "tell");
   assert.equal("brief" in note, false);
   assert.doesNotMatch(JSON.stringify(frames), /where we are/, "the relay never sees the brief's text");
+});
+
+test("following the room shows me every question, but only mine wait on my answer", () => {
+  const home = tmpHome();
+  const store = new Store(home, "/projects/demo");
+  store.saveRoom({ name: "Me" });
+  store.updateState({ members: ["Me", "Aarsh", "rishabh"] });
+  updateSettings(home, { followAll: true });
+  const now = 1_000_000_000;
+  const ask = (seq, to) => store.appendMessage({ seq, from: "Aarsh", ts: now - 60_000, id: `m${seq}`, kind: "ask", body: "x", reply_to: null, to });
+  ask(1, ["rishabh"]); // someone else's question
+  ask(2, ["Me"]); // mine
+  ask(3, []); // to the whole room
+  assert.deepEqual(store.unreadForMe().map((m) => m.seq), [1, 2, 3], "following shows every message");
+  assert.deepEqual(store.pending(now).toAnswer, [2], "only a question asked of me waits on me");
+  updateSettings(home, { followAll: false });
+  assert.deepEqual(store.pending(now).toAnswer, [2], "the same without following");
+});
+
+test("a seq stored twice reads back as one message", () => {
+  const store = new Store(tmpHome(), "/projects/demo");
+  store.appendMessage({ seq: 1, from: "a", id: "x1", body: "first" });
+  fs.appendFileSync(store.file("messages.jsonl"), JSON.stringify({ seq: 1, from: "a", id: "x1", body: "first" }) + "\n");
+  store.appendMessage({ seq: 2, from: "a", id: "x2", body: "second" });
+  assert.deepEqual(store.messages().map((m) => m.seq), [1, 2]);
+});
+
+test("two processes storing the same messages at once keep one copy of each", async () => {
+  const { spawn } = await import("node:child_process");
+  const home = tmpHome();
+  const storeUrl = new URL("../src/store.mjs", import.meta.url).href;
+  const script = `
+    import { Store } from ${JSON.stringify(storeUrl)};
+    const store = new Store(${JSON.stringify(home)}, "/projects/demo");
+    for (let seq = 1; seq <= 200; seq++) store.appendMessage({ seq, from: "a", id: "m" + seq, body: "x" });
+  `;
+  const run = () =>
+    new Promise((resolve, reject) => {
+      const p = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: "inherit" });
+      p.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`exit ${code}`))));
+    });
+  await Promise.all([run(), run(), run()]);
+  const store = new Store(home, "/projects/demo");
+  const lines = fs.readFileSync(store.file("messages.jsonl"), "utf8").split("\n").filter(Boolean);
+  assert.equal(lines.length, 200, "no message written twice");
+  assert.equal(fs.existsSync(store.file("append.lock")), false, "the lock is released");
 });
