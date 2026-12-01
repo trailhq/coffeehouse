@@ -1,11 +1,15 @@
 import type { EngineInterface, Register } from 'claude-code'
 
-// The unpair status line: room, who's online, unread count, refreshed every
-// few seconds from the plugin's local store, with a toast when a teammate's
-// message arrives. While the session sits idle, a new message also starts a
-// turn, so Claude reads it without waiting for the person's next prompt. That
-// turn may run with nobody watching, so its prompt limits it to reading the
-// inbox and drafting replies; acting on a message waits for the person.
+// The unpair headline: one colored row above the prompt that says the single
+// thing that matters most in the room (someone waiting on your answer, new
+// messages, your open question, all caught up), refreshed every few seconds
+// from the plugin's local store, with a toast when a teammate's message
+// arrives. It draws in the AbovePrompt band rather than the status line,
+// which Claude Code marks with a warning sign. While the session sits idle, a
+// new message also starts a turn, so Claude reads it without waiting for the
+// person's next prompt. That turn may run with nobody watching, so its prompt
+// limits it to reading the inbox and drafting replies; acting on a message
+// waits for the person.
 
 type Status = {
   inRoom: boolean
@@ -17,8 +21,19 @@ type Status = {
   toAnswer?: number
   awaiting?: number
   sentUnread?: number
+  toAnswerFirst?: { seq: number; from: string } | null
+  unreadFrom?: string[]
+  awaitingFirst?: number | null
+  unseen?: { name: string; count: number }[]
   latest?: { seq: number; from: string; kind: string } | null
 }
+
+// `attention`: someone is waiting on you; `news`: new messages; `quiet`:
+// nothing for you to do; `trouble`: the room can't be read or reached.
+type Tone = 'attention' | 'news' | 'quiet' | 'trouble'
+export type Headline = { icon: string; text: string; tone: Tone; more?: string }
+
+const COLORS: Record<Tone, string> = { attention: 'error', news: 'suggestion', quiet: 'subtle', trouble: 'inactive' }
 
 type Seen = { lastToastSeq: number; lastWakeSeq: number; isFirstPoll: boolean }
 
@@ -29,18 +44,43 @@ export type Session = { busy: boolean; typing: boolean; interactive: boolean }
 
 const POLL_MS = 4000
 
-export function statusLine(s: Status): string | undefined {
+// The one thing to say, most pressing first, and a short dim note of what
+// else is waiting. Undefined outside a room.
+export function headline(s: Status): Headline | undefined {
   if (!s.inRoom) return undefined
-  // Claude Code already puts the plugin's name before the line.
-  const parts = [`${s.name}`]
-  if (!s.connected) parts.push('offline')
-  else parts.push(s.others && s.others.length ? `${s.others.join(', ')} online` : 'no one else online')
-  // What's waiting, most pressing first; each part only when non-zero.
-  if (s.unread) parts.push(`${s.unread} unread`)
-  if (s.toAnswer) parts.push(`${s.toAnswer} to answer`)
-  if (s.awaiting) parts.push(`waiting on ${s.awaiting} answer${s.awaiting > 1 ? 's' : ''}`)
-  if (s.sentUnread) parts.push(`${s.sentUnread} of yours unread`)
-  return parts.join(' · ')
+  if (!s.connected) return { icon: '○', text: 'unpair offline · reconnecting', tone: 'trouble' }
+
+  const items: { main: Headline; short: string }[] = []
+  const toAnswer = s.toAnswer ?? 0
+  if (toAnswer) {
+    const first = s.toAnswerFirst
+    const text = toAnswer === 1 && first ? `${first.from} is waiting on your answer (#${first.seq})` : `${toAnswer} questions waiting on your answer`
+    items.push({ main: { icon: '↩', text, tone: 'attention' }, short: `${toAnswer} to answer` })
+  }
+  // Unread questions already count as "to answer"; don't say them twice.
+  const news = toAnswer ? (s.unread ?? 0) - (s.asks ?? 0) : (s.unread ?? 0)
+  if (news > 0) {
+    const from = s.unreadFrom?.length ? ` from ${s.unreadFrom.join(', ')}` : ''
+    items.push({ main: { icon: '✉', text: `${news} new${from}`, tone: 'news' }, short: `+${news} new` })
+  }
+  const awaiting = s.awaiting ?? 0
+  if (awaiting) {
+    const text = awaiting === 1 && s.awaitingFirst ? `Waiting on an answer to your #${s.awaitingFirst}` : `Waiting on ${awaiting} answers`
+    items.push({ main: { icon: '⏳', text, tone: 'quiet' }, short: `${awaiting} open` })
+  }
+  for (const u of s.unseen ?? []) {
+    const text = `${u.name} hasn't seen your last ${u.count === 1 ? 'message' : u.count}`
+    items.push({ main: { icon: '◌', text, tone: 'quiet' }, short: `${u.count} unseen` })
+  }
+
+  const [top, ...rest] = items
+  if (!top) {
+    const others = s.others ?? []
+    return others.length
+      ? { icon: '●', text: `${others.join(', ')} online · all caught up`, tone: 'quiet' }
+      : { icon: '○', text: 'No one else online · all caught up', tone: 'quiet' }
+  }
+  return rest.length ? { ...top.main, more: rest.map(r => r.short).join(' · ') } : top.main
 }
 
 // A toast for a message newer than the last one toasted. The first poll of a
@@ -97,9 +137,19 @@ async function inbox($: EngineInterface, args: string[]): Promise<unknown> {
   return JSON.parse(ran.stdout)
 }
 
-async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typing'>): Promise<void> {
+// What the band shows; the render hook reads `current`.
+type Shown = { current: Headline | undefined }
+
+// Redraws the band only when the headline changed.
+function show($: EngineInterface, shown: Shown, next: Headline | undefined): void {
+  if (JSON.stringify(next) === JSON.stringify(shown.current)) return
+  shown.current = next
+  $.ui.invalidate('ui.render')
+}
+
+async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typing'>, shown: Shown): Promise<void> {
   const s = (await inbox($, ['status'])) as Status
-  $.ui.status(statusLine(s))
+  show($, shown, headline(s))
   const toast = toastFor(s, seen)
   if (toast) $.ui.toast(toast, { timeoutMs: 8000 })
 
@@ -118,29 +168,44 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
 
 // Says why, so a broken setup (no `node` on the PATH, a store it can't read)
 // can be told apart from a quiet room.
-export function unavailable(err: unknown): string {
+export function unavailable(err: unknown): Headline {
   const why = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim()
-  return `status unavailable: ${why.length > 100 ? `${why.slice(0, 99)}…` : why || 'unknown error'}`
+  return { icon: '○', text: `unpair can't read the room: ${why.length > 100 ? `${why.slice(0, 99)}…` : why || 'unknown error'}`, tone: 'trouble' }
 }
 
-async function safePoll($: EngineInterface, seen: Seen, session: Omit<Session, 'typing'>): Promise<void> {
+async function safePoll($: EngineInterface, seen: Seen, session: Omit<Session, 'typing'>, shown: Shown): Promise<void> {
   try {
-    await poll($, seen, session)
+    await poll($, seen, session, shown)
   } catch (err) {
-    $.ui.status(unavailable(err))
+    show($, shown, unavailable(err))
   }
 }
 
 export const register: Register = on => {
   const seen: Seen = { lastToastSeq: 0, lastWakeSeq: 0, isFirstPoll: true }
   const session = { busy: false, interactive: false }
+  const shown: Shown = { current: undefined }
 
   on('session.start', async ($, e, next) => {
     session.interactive = e.isInteractive === true
     const started = await next(e)
-    await safePoll($, seen, session)
-    $.clock.every(POLL_MS, () => safePoll($, seen, session))
+    await safePoll($, seen, session, shown)
+    $.clock.every(POLL_MS, () => safePoll($, seen, session, shown))
     return started
+  })
+
+  // unpair's row of the band above the prompt: the headline in its tone's
+  // color, then what else is waiting, dim. A survey has the band to itself.
+  on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => {
+    const line = shown.current
+    if (e.plugin !== $.plugin.name || e.props.hasSurvey || !line) return next(e)
+    const { Text } = $.ui.resolve(e)
+    return h(
+      Text,
+      { wrap: 'truncate-end' },
+      h(Text, { color: COLORS[line.tone], bold: line.tone === 'attention' }, `${line.icon} ${line.text}`),
+      line.more ? h(Text, { dimColor: true }, `  · ${line.more}`) : null,
+    )
   })
 
   // Only the main loop counts: a subagent's turn runs inside a main turn.

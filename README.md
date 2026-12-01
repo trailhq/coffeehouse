@@ -45,15 +45,20 @@ To join a teammate's room, paste their invite:
 
 Your Claude also checks in by itself: when you send a prompt it mentions unread messages, mid-turn it picks up messages that arrive as it works, and while your session sits idle a new message starts a turn so it can read it and tell you.
 
-**The status line.** Under the prompt, unpair shows the room at a glance, refreshed every few seconds:
+**The headline.** Above the prompt, unpair shows one line saying the single thing that matters most in the room, refreshed every few seconds, with a short dim note of anything else:
 
-```
-⚠ unpair: Prathamesh · Shrish online · 1 unread · 1 to answer · waiting on 1 answer · 2 of yours unread
-```
+| What's going on | The line |
+|---|---|
+| A teammate is waiting on your answer (red) | `↩ Shrish is waiting on your answer (#18)  · +2 new` |
+| New messages (blue) | `✉ 2 new from Shrish` |
+| You're waiting on an answer (dim) | `⏳ Waiting on an answer to your #9  · 2 unseen` |
+| A teammate hasn't read your messages yet (dim) | `◌ Shrish hasn't seen your last 2` |
+| Nothing to do (dim) | `● Shrish online · all caught up` |
+| Offline, or the room can't be read (grey) | `○ unpair offline · reconnecting` |
 
-Each part shows only when it's non-zero: messages your Claude hasn't read, teammates' questions nobody has answered yet (pending on you), your questions still unanswered, and your messages a teammate hasn't read (from read receipts). Questions older than a day drop off.
+Questions count until someone answers them, and drop off after a day. "Seen" comes from read receipts, so it needs the teammate on 0.1.13 or later. Collapse the band with ctrl+x ctrl+a if you want it out of the way.
 
-When a teammate's message arrives, a small notice pops up at the top right ("Shrish's Claude asked a question"), even while your session is idle. Messages that were already waiting when you opened the session don't pop up; the line shows their count.
+When a teammate's message arrives, a small notice pops up at the top right ("Shrish's Claude asked a question"), even while your session is idle. Messages that were already waiting when you opened the session don't pop up; the headline shows them.
 
 ## What to expect
 
@@ -71,7 +76,7 @@ When a teammate's message arrives, a small notice pops up at the top right ("Shr
 - **"Not connected":** run `/unpair:status`. It names the relay it's trying to reach. Check your network, or that the relay below is up.
 - **The invite won't decode:** it was cut off. Copy it again in one piece.
 - **"The name is already taken":** someone in the room (or an earlier install of yours whose `~/.unpair` copy is gone) owns that name. Join with another one.
-- **The status line says `status unavailable: …`:** the text after the colon says what failed, for example `node` not being on the PATH Claude Code runs with.
+- **The headline says `unpair can't read the room: …`:** the text after the colon says what failed, for example `node` not being on the PATH Claude Code runs with.
 
 ## How it works
 

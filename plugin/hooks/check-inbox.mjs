@@ -112,6 +112,10 @@ function printStatus() {
   const unread = store.unread();
   const latest = unread.at(-1);
   const pending = store.pending();
+  const plain = (name) => (isPlainName(name) ? name : "a teammate");
+  const bySeq = new Map(store.messages().map((m) => [m.seq, m]));
+  const firstAsk = bySeq.get(pending.toAnswer[0]);
+  const receipts = store.readReceipts().filter((r) => r.read !== null && r.unreadMine.length);
   emit({
     inRoom: true,
     name: room.name,
@@ -122,7 +126,11 @@ function printStatus() {
     toAnswer: pending.toAnswer.length,
     awaiting: pending.awaiting.length,
     // My messages some teammate with read receipts hasn't read yet.
-    sentUnread: new Set(store.readReceipts().filter((r) => r.read !== null).flatMap((r) => r.unreadMine)).size,
+    sentUnread: new Set(receipts.flatMap((r) => r.unreadMine)).size,
+    toAnswerFirst: firstAsk ? { seq: firstAsk.seq, from: plain(firstAsk.from) } : null,
+    unreadFrom: [...new Set(unread.map((m) => plain(m.from)))],
+    awaitingFirst: pending.awaiting[0] ?? null,
+    unseen: receipts.map((r) => ({ name: r.name, count: r.unreadMine.length })),
     latest: latest ? { seq: latest.seq, from: isPlainName(latest.from) ? latest.from : "a teammate", kind: latest.kind } : null,
   });
 }

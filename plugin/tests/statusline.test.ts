@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 const ME = { inRoom: true, name: 'Prathamesh', connected: true }
+const ASKED = { toAnswerFirst: { seq: 1, from: 'Shrish' }, unreadFrom: ['Shrish'] }
 
 type Options = { exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string }
 
@@ -9,7 +10,7 @@ type Options = { exitCode?: number; draft?: string; claimed?: boolean; denyRun?:
 // and records what the mod showed and the prompts it submitted.
 function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
   const { exitCode = 0, draft = '', claimed = true } = opts
-  const shown = { status: [] as (string | undefined)[], toasts: [] as string[], prompts: [] as string[], claims: [] as string[] }
+  const shown = { toasts: [] as string[], prompts: [] as string[], claims: [] as string[] }
   let poll = 0
   let period = 0
   on('process.hookEnv', () => ({ value: {} }))
@@ -24,10 +25,6 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     return { value: { exitCode, stdout: exitCode === 0 ? JSON.stringify(out) : '', stderr: exitCode === 0 ? '' : 'node: command not found' } }
   })
   on('clock.every', () => (period++ < ticks ? { value: undefined } : { deny: 'test over' }))
-  on('ui.status', (_: unknown, e: { text: string | undefined }) => {
-    shown.status.push(e.text)
-    return { value: undefined }
-  })
   on('ui.toast', (_: unknown, e: { text: string }) => {
     shown.toasts.push(e.text)
     return { value: undefined }
@@ -41,6 +38,24 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
   return shown
 }
 
+const BAND = {
+  hasSurvey: false,
+  isCollapsed: false,
+  isWorking: false,
+  maxRows: 5,
+  bodyColumns: 160,
+  scroll: { offset: 0, bodyRows: 4 },
+  view: {},
+}
+
+// What unpair's row of the band above the prompt says, as one string.
+async function band($: any, props: object = {}): Promise<string | undefined> {
+  const ui = await $.ui.mount({ plugin: 'unpair', surface: 'terminal', component: 'AbovePrompt', props: { ...BAND, ...props } })
+  const text = (await ui.find({ type: 'Text' }))?.text
+  await ui.unmount()
+  return text
+}
+
 async function start($: any, isInteractive = true) {
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive })
   // Timer periods run after session.start resolves; let them finish.
@@ -48,44 +63,43 @@ async function start($: any, isInteractive = true) {
 }
 
 test('shows the room, then toasts a new question once', async ($, on) => {
-  const ask = { ...ME, others: ['Shrish'], unread: 1, asks: 1, toAnswer: 1, latest: { seq: 1, from: 'Shrish', kind: 'ask' } }
+  const ask = { ...ME, ...ASKED, others: ['Shrish'], unread: 1, asks: 1, toAnswer: 1, latest: { seq: 1, from: 'Shrish', kind: 'ask' } }
   const shown = engine(on, [{ ...ME, others: [], unread: 0, latest: null }, ask, ask], 2)
   await start($)
 
-  expect(shown.status[0]).toBe('Prathamesh · no one else online')
-  expect(shown.status).toContain('Prathamesh · Shrish online · 1 unread · 1 to answer')
+  expect(await band($)).toBe('↩ Shrish is waiting on your answer (#1)')
   expect(shown.toasts).toEqual(["Shrish's Claude asked a question"])
 })
 
 test("messages already waiting when the session starts don't pop up", async ($, on) => {
-  const waiting = { ...ME, others: [], unread: 2, asks: 0, latest: { seq: 5, from: 'Shrish', kind: 'tell' } }
+  const waiting = { ...ME, others: [], unread: 2, asks: 0, unreadFrom: ['Shrish'], latest: { seq: 5, from: 'Shrish', kind: 'tell' } }
   const shown = engine(on, [waiting, waiting], 1)
   await start($)
 
-  expect(shown.status[0]).toBe('Prathamesh · no one else online · 2 unread')
+  expect(await band($)).toBe('✉ 2 new from Shrish')
   expect(shown.toasts).toEqual([])
 })
 
 test('says offline when the room is not connected', async ($, on) => {
-  const shown = engine(on, [{ ...ME, connected: false, others: [], unread: 0, latest: null }], 0)
+  engine(on, [{ ...ME, connected: false, others: [], unread: 0, latest: null }], 0)
   await start($)
 
-  expect(shown.status[0]).toBe('Prathamesh · offline')
+  expect(await band($)).toBe('○ unpair offline · reconnecting')
 })
 
 test('shows nothing in a folder that is not in a room', async ($, on) => {
   const shown = engine(on, [{ inRoom: false }], 0)
   await start($)
 
-  expect(shown.status[0]).toBe(undefined)
+  expect(await band($)).toBe(undefined)
   expect(shown.toasts).toEqual([])
 })
 
 test('says so when the status script fails', async ($, on) => {
-  const shown = engine(on, [{}], 0, { exitCode: 1 })
+  engine(on, [{}], 0, { exitCode: 1 })
   await start($)
 
-  expect(shown.status[0]).toBe('status unavailable: check-inbox status exited 1: node: command not found')
+  expect(await band($)).toBe("○ unpair can't read the room: check-inbox status exited 1: node: command not found")
 })
 
 const NONE = { ...ME, others: ['Rushabh'], unread: 0, asks: 0, latest: null }
@@ -163,25 +177,52 @@ test('wakes for a message once the running turn ends', async ($, on) => {
 })
 
 test("says why when the engine can't run the status script", async ($, on) => {
-  const shown = engine(on, [{}], 0, { denyRun: 'process is CLI only' })
+  engine(on, [{}], 0, { denyRun: 'process is CLI only' })
   await start($)
 
-  expect(shown.status[0]).toContain('status unavailable: ')
-  expect(shown.status[0]).toContain('process is CLI only')
+  const line = await band($)
+  expect(line).toContain("○ unpair can't read the room: ")
+  expect(line).toContain('process is CLI only')
 })
 
-test("shows what's pending on you, what you're waiting on, and your unread sends", async ($, on) => {
-  const busy = { ...ME, others: ['Rushabh'], unread: 0, toAnswer: 1, awaiting: 2, sentUnread: 3, latest: null }
-  const shown = engine(on, [busy], 0)
+test('the most pressing thing leads, and the rest follows short', async ($, on) => {
+  const busy = {
+    ...ME,
+    others: ['Rushabh'],
+    unread: 3,
+    asks: 1,
+    toAnswer: 1,
+    toAnswerFirst: { seq: 18, from: 'Rushabh' },
+    unreadFrom: ['Rushabh'],
+    awaiting: 1,
+    awaitingFirst: 9,
+    unseen: [{ name: 'Rushabh', count: 2 }],
+    latest: null,
+  }
+  engine(on, [busy], 0)
   await start($)
 
-  expect(shown.status[0]).toBe('Prathamesh · Rushabh online · 1 to answer · waiting on 2 answers · 3 of yours unread')
+  expect(await band($)).toBe('↩ Rushabh is waiting on your answer (#18)  · +2 new · 1 open · 2 unseen')
 })
 
-test('stays short when nothing is waiting', async ($, on) => {
-  const quiet = { ...ME, others: ['Rushabh'], unread: 0, toAnswer: 0, awaiting: 0, sentUnread: 0, latest: null }
-  const shown = engine(on, [quiet], 0)
+test('with nothing for you to do, it says what you are waiting on', async ($, on) => {
+  const waiting = { ...ME, others: ['Rushabh'], unread: 0, awaiting: 1, awaitingFirst: 9, unseen: [{ name: 'Rushabh', count: 1 }], latest: null }
+  engine(on, [waiting], 0)
   await start($)
 
-  expect(shown.status[0]).toBe('Prathamesh · Rushabh online')
+  expect(await band($)).toBe('⏳ Waiting on an answer to your #9  · 1 unseen')
+})
+
+test('says all caught up when nothing is waiting', async ($, on) => {
+  engine(on, [{ ...ME, others: ['Rushabh'], unread: 0, latest: null }], 0)
+  await start($)
+
+  expect(await band($)).toBe('● Rushabh online · all caught up')
+})
+
+test('gives the band to a survey', async ($, on) => {
+  engine(on, [{ ...ME, others: ['Rushabh'], unread: 0, latest: null }], 0)
+  await start($)
+
+  expect(await band($, { hasSurvey: true })).toBe(undefined)
 })
