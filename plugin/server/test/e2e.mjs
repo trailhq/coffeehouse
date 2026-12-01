@@ -13,6 +13,8 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { bindSession } from "../src/store.mjs";
+import { decodeInvite, encodeInvite } from "../src/invite.mjs";
+import { newKey } from "../src/crypto.mjs";
 
 const relay = process.argv[2] || "http://localhost:8787";
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -59,7 +61,7 @@ const a = await session(dirA);
 const b = await session(dirB);
 
 const tools = (await a.client.listTools()).tools.map((t) => t.name).sort();
-assert.deepEqual(tools, ["pair_auto_answer", "pair_history", "pair_inbox", "pair_join", "pair_leave", "pair_send", "pair_start", "pair_status"]);
+assert.deepEqual(tools, ["pair_auto_answer", "pair_follow", "pair_history", "pair_inbox", "pair_join", "pair_leave", "pair_send", "pair_start", "pair_status"]);
 
 const started = await a.call("pair_start", { name: "Prathamesh" });
 const invite = started.match(/up1\.[A-Za-z0-9_-]+/)[0];
@@ -117,6 +119,15 @@ await a.call("pair_send", { kind: "answer", body: "HubSpot form; sales already l
 await wait(300);
 assert.match(await a.call("pair_status"), /Not yet read: your #4\./, "A's answer isn't read until Shrish reads it");
 assert.match(await b.call("pair_inbox"), new RegExp(`reply to #${askSeq}\\)[\\s\\S]*HubSpot`));
+
+// An invite whose key was changed in copying is refused at join, and the
+// room shows its sender's message as unreadable rather than dropping it.
+const broken = encodeInvite({ ...decodeInvite(invite), key: newKey() });
+const dirE = fs.mkdtempSync(path.join(os.tmpdir(), "proj-e-"));
+const e = await session(dirE);
+await assert.rejects(e.call("pair_join", { invite: broken, name: "Damaged" }), /this invite's key doesn't match the room/);
+assert.match(await e.call("pair_status"), /Not in a room/);
+await e.client.close();
 
 // Someone else in the room can't take over Shrish's name.
 const dirC = fs.mkdtempSync(path.join(os.tmpdir(), "proj-c-"));

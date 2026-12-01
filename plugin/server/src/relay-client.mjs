@@ -147,7 +147,8 @@ export class RelayConnection {
     try {
       body = await decrypt(this.room.key, frame.payload, this.room.room);
     } catch {
-      this.log(`unpair: dropped message #${frame.seq}: it doesn't decrypt with this room's key`);
+      this.log(`unpair: message #${frame.seq} from ${frame.from} doesn't decrypt with this room's key`);
+      this.store.noteUnreadable({ seq: frame.seq, from: isPlainName(frame.from) ? frame.from : "a teammate" });
       return;
     }
     if (body.from !== frame.from || body.id !== frame.id || !isPlainName(body.from) || !KINDS.includes(body.kind)) {

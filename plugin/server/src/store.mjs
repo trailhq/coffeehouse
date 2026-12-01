@@ -272,6 +272,7 @@ export class Store {
   // it is plainly for me, in a team room it is for no one in particular.
   forMe(m, ctx = this.forMeContext()) {
     if (!ctx || m.from === ctx.me) return false;
+    if (ctx.followAll) return true;
     if (m.to?.length) return m.to.includes(ctx.me);
     if (m.kind === "answer" && ctx.mine.has(m.reply_to)) return true;
     if (ctx.mention.test(m.body ?? "")) return true;
@@ -287,6 +288,8 @@ export class Store {
       mine: new Set(this.messages().filter((m) => m.from === room.name).map((m) => m.seq)),
       mention: new RegExp(`@${escaped}(?![A-Za-z0-9_])`, "i"),
       othersOnline: this.state().members.filter((n) => n !== room.name).length,
+      // The person chose to follow the whole room (/unpair:follow).
+      followAll: settings(path.dirname(path.dirname(this.dir))).followAll === true,
     };
   }
 
@@ -349,6 +352,19 @@ export class Store {
     fs.mkdirSync(path.dirname(to.dir), { recursive: true, mode: DIR_MODE });
     fs.renameSync(this.dir, to.dir);
     to.saveRoom(to.room());
+  }
+
+  // Messages that arrived but don't decrypt with this room's key: someone
+  // joined with a damaged invite (right room token, wrong key). Kept so the
+  // room can say so instead of dropping them silently; newest 50, by seq.
+  noteUnreadable({ seq, from }) {
+    const list = this.state().unreadable ?? [];
+    if (list.some((u) => u.seq === seq)) return;
+    this.updateState({ unreadable: [...list, { seq, from }].sort((a, b) => a.seq - b.seq).slice(-50) });
+  }
+
+  unreadable() {
+    return this.state().unreadable ?? [];
   }
 
   markRead(seq) {

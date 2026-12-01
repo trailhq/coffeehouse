@@ -420,3 +420,24 @@ test("a live connection puts the room back online after another session marked i
   assert.deepEqual(store.state().members, ["Me", "Rushabh"]);
   assert.equal(conn.ownsState(), true);
 });
+
+test("a message that doesn't decrypt is remembered once, not dropped silently", async () => {
+  const { store, conn } = roomWith("Me");
+  const payload = await encrypt(newKey(), { v: 1, kind: "tell", body: "x", from: "revanth", id: "m1" }, "r1");
+  const frame = JSON.stringify({ type: "msg", seq: 7, ts: 0, from: "revanth", id: "m1", payload });
+  await conn.handle(frame);
+  await conn.handle(frame); // replayed by a later sync
+  assert.deepEqual(store.messages(), []);
+  assert.deepEqual(store.unreadable(), [{ seq: 7, from: "revanth" }]);
+});
+
+test("following the whole room makes every teammate's message mine", () => {
+  const home = tmpHome();
+  const store = new Store(home, "/projects/demo");
+  store.saveRoom({ relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" });
+  store.updateState({ members: ["Me", "Rushabh", "Shrish"] });
+  store.appendMessage({ seq: 1, from: "Shrish", ts: Date.now(), id: "a", kind: "tell", body: "x", reply_to: null, to: ["Rushabh"] });
+  assert.deepEqual(store.unreadForMe(), []);
+  fs.writeFileSync(path.join(home, "settings.json"), JSON.stringify({ followAll: true }));
+  assert.deepEqual(store.unreadForMe().map((m) => m.seq), [1]);
+});

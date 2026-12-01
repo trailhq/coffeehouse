@@ -181,6 +181,8 @@ function printStatus() {
     unreadFrom: [...new Set(unread.map((m) => plain(m.from)))],
     awaitingFirst: pending.awaiting[0] ?? null,
     unseen: receipts.map((r) => ({ name: r.name, count: r.unreadMine.length })),
+    // Who sent messages that don't decrypt here (a damaged invite).
+    unreadableFrom: [...new Set(store.unreadable().map((u) => u.from))],
     latest: latest ? { seq: latest.seq, from: isPlainName(latest.from) ? latest.from : "a teammate", kind: latest.kind } : null,
   });
 }

@@ -481,3 +481,10 @@ test('with no wake pending, a turn with no text keeps every tool', async ($, on)
   expect((await $.tool.call(BASH)).deny).toBe(undefined)
   await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't1' })
 })
+
+test("says when a teammate's messages can't be read", async ($, on) => {
+  engine(on, [{ ...ME, others: ['Rushabh', 'revanth'], unread: 0, latest: null, unreadableFrom: ['revanth'] }], 0)
+  await start($)
+
+  expect(await band($)).toBe("○ Can't read messages from revanth: their invite looks damaged")
+})
