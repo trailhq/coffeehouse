@@ -48,8 +48,10 @@ Your Claude also checks in by itself: when you send a prompt it mentions unread 
 **The status line.** Under the prompt, unpair shows the room at a glance, refreshed every few seconds:
 
 ```
-⚠ unpair: Prathamesh · Shrish online · 1 unread (1 question)
+⚠ unpair: Prathamesh · Shrish online · 1 unread · 1 to answer · waiting on 1 answer · 2 of yours unread
 ```
+
+Each part shows only when it's non-zero: messages your Claude hasn't read, teammates' questions nobody has answered yet (pending on you), your questions still unanswered, and your messages a teammate hasn't read (from read receipts). Questions older than a day drop off.
 
 When a teammate's message arrives, a small notice pops up at the top right ("Shrish's Claude asked a question"), even while your session is idle. Messages that were already waiting when you opened the session don't pop up; the line shows their count.
 

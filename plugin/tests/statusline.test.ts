@@ -48,12 +48,12 @@ async function start($: any, isInteractive = true) {
 }
 
 test('shows the room, then toasts a new question once', async ($, on) => {
-  const ask = { ...ME, others: ['Shrish'], unread: 1, asks: 1, latest: { seq: 1, from: 'Shrish', kind: 'ask' } }
+  const ask = { ...ME, others: ['Shrish'], unread: 1, asks: 1, toAnswer: 1, latest: { seq: 1, from: 'Shrish', kind: 'ask' } }
   const shown = engine(on, [{ ...ME, others: [], unread: 0, latest: null }, ask, ask], 2)
   await start($)
 
   expect(shown.status[0]).toBe('Prathamesh · no one else online')
-  expect(shown.status).toContain('Prathamesh · Shrish online · 1 unread (1 question)')
+  expect(shown.status).toContain('Prathamesh · Shrish online · 1 unread · 1 to answer')
   expect(shown.toasts).toEqual(["Shrish's Claude asked a question"])
 })
 
@@ -168,4 +168,20 @@ test("says why when the engine can't run the status script", async ($, on) => {
 
   expect(shown.status[0]).toContain('status unavailable: ')
   expect(shown.status[0]).toContain('process is CLI only')
+})
+
+test("shows what's pending on you, what you're waiting on, and your unread sends", async ($, on) => {
+  const busy = { ...ME, others: ['Rushabh'], unread: 0, toAnswer: 1, awaiting: 2, sentUnread: 3, latest: null }
+  const shown = engine(on, [busy], 0)
+  await start($)
+
+  expect(shown.status[0]).toBe('Prathamesh · Rushabh online · 1 to answer · waiting on 2 answers · 3 of yours unread')
+})
+
+test('stays short when nothing is waiting', async ($, on) => {
+  const quiet = { ...ME, others: ['Rushabh'], unread: 0, toAnswer: 0, awaiting: 0, sentUnread: 0, latest: null }
+  const shown = engine(on, [quiet], 0)
+  await start($)
+
+  expect(shown.status[0]).toBe('Prathamesh · Rushabh online')
 })

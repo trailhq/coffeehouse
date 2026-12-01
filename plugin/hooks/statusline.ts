@@ -14,6 +14,9 @@ type Status = {
   others?: string[]
   unread?: number
   asks?: number
+  toAnswer?: number
+  awaiting?: number
+  sentUnread?: number
   latest?: { seq: number; from: string; kind: string } | null
 }
 
@@ -32,10 +35,11 @@ export function statusLine(s: Status): string | undefined {
   const parts = [`${s.name}`]
   if (!s.connected) parts.push('offline')
   else parts.push(s.others && s.others.length ? `${s.others.join(', ')} online` : 'no one else online')
-  if (s.unread) {
-    const asks = s.asks ? ` (${s.asks} question${s.asks > 1 ? 's' : ''})` : ''
-    parts.push(`${s.unread} unread${asks}`)
-  }
+  // What's waiting, most pressing first; each part only when non-zero.
+  if (s.unread) parts.push(`${s.unread} unread`)
+  if (s.toAnswer) parts.push(`${s.toAnswer} to answer`)
+  if (s.awaiting) parts.push(`waiting on ${s.awaiting} answer${s.awaiting > 1 ? 's' : ''}`)
+  if (s.sentUnread) parts.push(`${s.sentUnread} of yours unread`)
   return parts.join(' · ')
 }
 

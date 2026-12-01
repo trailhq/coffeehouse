@@ -268,3 +268,25 @@ test("my own message doesn't mark a teammate's earlier message read", async () =
   await frame(2, "Me");
   assert.deepEqual(store.unread().map((m) => m.seq), [1]);
 });
+
+test("pending: teammates' open questions and mine, answered by anyone, from the last day", () => {
+  const { store } = roomWith("Me");
+  const now = 1_000_000_000;
+  const msg = (seq, from, kind, extra = {}) =>
+    store.appendMessage({ seq, from, ts: now - 60_000, id: `m${seq}`, kind, body: "x", reply_to: null, ...extra });
+  msg(1, "Rushabh", "ask"); // open: pending on me
+  msg(2, "Rushabh", "ask");
+  msg(3, "Prathamesh", "answer", { reply_to: 2 }); // answered under my old name
+  msg(4, "Me", "ask"); // open: I'm waiting
+  msg(5, "Me", "ask");
+  msg(6, "Rushabh", "answer", { reply_to: 5 });
+  msg(7, "Rushabh", "ask", { ts: now - 2 * 24 * 60 * 60 * 1000 }); // too old to count
+  assert.deepEqual(store.pending(now), { toAnswer: [1], awaiting: [4] });
+});
+
+test("a question answered only by its asker is still open", () => {
+  const { store } = roomWith("Me");
+  store.appendMessage({ seq: 1, from: "Me", ts: Date.now(), id: "a", kind: "ask", body: "x", reply_to: null });
+  store.appendMessage({ seq: 2, from: "Me", ts: Date.now(), id: "b", kind: "answer", body: "x", reply_to: 1 });
+  assert.deepEqual(store.pending().awaiting, [1]);
+});

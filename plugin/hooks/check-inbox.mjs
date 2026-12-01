@@ -111,6 +111,7 @@ function printStatus() {
   const s = store.state();
   const unread = store.unread();
   const latest = unread.at(-1);
+  const pending = store.pending();
   emit({
     inRoom: true,
     name: room.name,
@@ -118,6 +119,10 @@ function printStatus() {
     others: (s.members || []).filter((m) => m !== room.name && isPlainName(m)),
     unread: unread.length,
     asks: unread.filter((m) => m.kind === "ask").length,
+    toAnswer: pending.toAnswer.length,
+    awaiting: pending.awaiting.length,
+    // My messages some teammate with read receipts hasn't read yet.
+    sentUnread: new Set(store.readReceipts().filter((r) => r.read !== null).flatMap((r) => r.unreadMine)).size,
     latest: latest ? { seq: latest.seq, from: isPlainName(latest.from) ? latest.from : "a teammate", kind: latest.kind } : null,
   });
 }
