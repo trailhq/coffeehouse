@@ -2,7 +2,7 @@
 // import it without the bundled server.
 //
 // <home>/projects/<project-key>/   (home is ~/.unpair, see homeDir)
-//   room.json         the room this project is in: invite, my name
+//   room.json         the room this project is in: invite, my name, topic
 //   messages.jsonl    every decrypted message, in seq order
 //   state.json        lastSeq, readSeq, members, connected,
 //                     receiptSeq (my read mark sent to the room),
@@ -23,6 +23,14 @@ const PENDING_MS = 8 * 60 * 60 * 1000;
 const PLAIN_NAME = /^[A-Za-z0-9 .'_-]{1,32}$/;
 export function isPlainName(name) {
   return typeof name === "string" && PLAIN_NAME.test(name);
+}
+
+// A room's topic: a few plain words saying what the room is for ("naming").
+// It travels in the invite and ends up in Claude's context, so it is held to
+// the same plain characters as a name.
+const PLAIN_TOPIC = /^[A-Za-z0-9 .'_-]{1,48}$/;
+export function isTopic(topic) {
+  return typeof topic === "string" && PLAIN_TOPIC.test(topic);
 }
 
 // Room files hold the room key and decrypted messages: owner-only.
@@ -90,6 +98,8 @@ export function adoptRooms(home, oldHome) {
 // One person's choices, for all their rooms: <home>/settings.json.
 //   autoAnswer   answer a teammate's question without the person, from a
 //                turn started while the session sat idle. Off unless true.
+//   name         the name last used to start or join a room, offered again
+//                so a new room doesn't have to ask for it.
 export function settings(home) {
   const file = path.join(home, "settings.json");
   try {
@@ -455,6 +465,12 @@ export class Store {
     const out = {};
     for (const [name, m] of latest) if (m.status === "away") out[name] = { note: quotedNote(m.body), since: m.ts };
     return out;
+  }
+
+  // The room's brief: the newest message posted as one (pair_brief), a
+  // person-approved summary of where the work stands. Null if there is none.
+  brief() {
+    return this.messages().filter((m) => m.brief === true).at(-1) ?? null;
   }
 
   markRead(seq) {

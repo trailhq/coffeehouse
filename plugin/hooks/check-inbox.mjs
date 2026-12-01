@@ -15,7 +15,7 @@
 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Store, adoptRooms, bindSession, homeDir, isPlainName, newerVersion, oldHomes, pluginVersion, projectDirFrom, settings } from "../server/src/store.mjs";
+import { Store, adoptRooms, bindSession, homeDir, isPlainName, isTopic, newerVersion, oldHomes, pluginVersion, projectDirFrom, settings } from "../server/src/store.mjs";
 
 // This session's plugin version, and a newer one a teammate is running.
 const MINE = pluginVersion(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
@@ -58,7 +58,8 @@ const summary =
 
 if (event === "session") {
   const others = store.state().members.filter((m) => m !== room.name).map(q);
-  const lines = [`This project is in a unpair room as ${room.name}. Teammates' Claudes can send you notes; use the unpair skill.`];
+  const about = isTopic(room.topic) ? ` about "${room.topic}"` : "";
+  const lines = [`This project is in a unpair room${about} as ${room.name}. Teammates' Claudes can send you notes; use the unpair skill.`];
   if (unread.length) lines.push(`${summary}. Read them with pair_inbox when it fits.`);
   if (others.length) lines.push(`Online: ${others.join(", ")}.`);
   emit({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join(" ") } });

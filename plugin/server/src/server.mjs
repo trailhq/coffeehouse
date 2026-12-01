@@ -12,7 +12,7 @@ import { newKey } from "./crypto.mjs";
 import { decodeInvite, encodeInvite } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
 import { RelayConnection, createRoom } from "./relay-client.mjs";
-import { KINDS, Store, githubSignIn, saveGithubSignIn, pluginVersion, adoptRooms, boundProjectDir, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
+import { KINDS, Store, githubSignIn, isPlainName, isTopic, saveGithubSignIn, pluginVersion, adoptRooms, boundProjectDir, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 
 const DEFAULT_RELAY = process.env.UNPAIR_RELAY_URL || "https://unpair-relay.unpair-relay.workers.dev";
 const log = (line) => process.stderr.write(line + "\n");
@@ -207,9 +207,10 @@ function formatMessages(messages) {
     .map((m) => {
       const when = new Date(m.ts).toISOString().slice(11, 16);
       const reply = m.reply_to ? ` (reply to #${m.reply_to})` : "";
+      const kind = m.brief ? "BRIEF" : m.kind.toUpperCase();
       const to = m.to?.length ? ` to ${m.to.join(", ")}` : "";
       const gh = m.login ? ` (GitHub ${m.login})` : "";
-      return `#${m.seq} ${m.kind.toUpperCase()} from ${m.from}'s Claude${gh}${to} at ${when} UTC${reply}:\n${m.body}`;
+      return `#${m.seq} ${kind} from ${m.from}'s Claude${gh}${to} at ${when} UTC${reply}:\n${m.body}`;
     })
     .join("\n\n");
 }
@@ -240,14 +241,27 @@ tool(
   {
     description:
       "Create a new unpair room for this project and return an invite for the user to send a teammate by direct message. " +
-      "Use only when the user asks to start pairing.",
+      "A room can have a topic: the piece of work it is for. Use only when the user asks to start pairing.",
     inputSchema: {
-      name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").describe("The user's name, as teammates should see it"),
+      name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe("The user's name, as teammates should see it. Leave out to reuse the name from their last room"),
+      topic: z
+        .string()
+        .trim()
+        .regex(/^[A-Za-z0-9 .'_-]{1,48}$/, "use 1 to 48 plain letters (A to Z), digits, spaces or . ' _ -")
+        .optional()
+        .describe('What the room is for, in a few plain words, e.g. "naming"'),
       relay_url: z.string().url().optional().describe("Relay to use; defaults to the configured relay"),
     },
   },
-  async ({ name, relay_url }) => {
-    if (store.room()) return fail("This project is already in a room. Use pair_status, or pair_leave first.");
+  async ({ name, topic, relay_url }) => {
+    if (store.room()) {
+      return fail(
+        "This project folder is already in a room, and a folder holds one room for now. " +
+          "To keep that room and start another, start it from a session in another folder (a git worktree counts as one). Otherwise use pair_status, or pair_leave first.",
+      );
+    }
+    name = name ?? savedName();
+    if (!name) return fail("Ask the user what name teammates should see, then call pair_start again with it.");
     const relayUrl = relay_url || DEFAULT_RELAY;
     const member = newMemberSecret();
     let created;
@@ -256,17 +270,20 @@ tool(
     } catch (err) {
       return fail(`Couldn't create a room: ${err.message}`);
     }
-    const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member };
+    const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member, ...(topic && { topic }) };
     store.saveRoom(room);
+    updateSettings(home, { name: room.name });
     connect(room);
     quietSignIn(room);
     const invite = encodeInvite(room);
     return text(
-      `Room created. Give the user this text to send their teammate by direct message ` +
+      `Room created${topic ? ` for "${topic}"` : ""}, as ${room.name}. Give the user this text to send their teammate by direct message ` +
         `(the invite lets anyone who has it read the room, so don't post it in a public channel):\n\n` +
-        `Join my unpair room so our Claudes can share notes as we work.\n` +
+        `Join my unpair room${topic ? ` "${topic}"` : ""} so our Claudes can share notes as we work.\n` +
         `1. Load the unpair plugin in Claude Code.\n` +
-        `2. Run: /unpair:join ${invite}`,
+        `2. Run: /unpair:join ${invite}\n\n` +
+        `The room is empty, so whoever joins learns nothing yet. If this session has already worked on what the room is for, ` +
+        `offer to post a brief: ${BRIEF_HOW}`,
     );
   },
 );
@@ -277,7 +294,7 @@ tool(
     description: "Join a teammate's unpair room from an invite the user pasted. Use only when the user asks to join.",
     inputSchema: {
       invite: z.string().describe("The invite, starting with up1."),
-      name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").describe("The user's name, as teammates should see it"),
+      name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe("The user's name, as teammates should see it. Leave out to reuse the name from their last room"),
     },
   },
   async ({ invite, name }) => {
@@ -288,6 +305,8 @@ tool(
     } catch (err) {
       return fail(err.message);
     }
+    name = name ?? savedName();
+    if (!name) return fail("Ask the user what name teammates should see, then call pair_join again with it.");
     const room = { ...parts, name: name.trim(), member: newMemberSecret() };
     store.saveRoom(room);
     connect(room);
@@ -325,12 +344,13 @@ tool(
       store.leave();
       return fail(
         `Couldn't join: this invite's key doesn't match the room (none of its ${n} message(s) could be read), so it was likely changed when copied. ` +
-          `Ask the person who sent it for a fresh copy, sent in one piece. The name "${name.trim()}" may now be taken; join with a slightly different one.`,
+          `Ask the person who sent it for a fresh copy, sent in one piece. The name "${room.name}" may now be taken; join with a slightly different one.`,
       );
     }
     // A newcomer starts caught up: the history is context, not news, so it
     // doesn't fill the headline or wake the session. The brief covers it.
     store.markRead(store.state().lastSeq);
+    updateSettings(home, { name: room.name });
     return text(welcomeBrief(room.name));
   },
 );
@@ -351,6 +371,22 @@ async function historySettled(quietMs = 600, maxMs = 6000) {
   }
 }
 
+// The name the person last started or joined a room with, if any.
+function savedName() {
+  const { name } = settings(home);
+  return isPlainName(name) ? name : null;
+}
+
+// How Claude writes a room's brief. Said wherever a brief is offered, so the
+// rule travels with the offer: a summary the person approves, never the raw
+// session.
+const BRIEF_HOW =
+  "draft a short summary of where this work stands (the goal, what has been tried, the options on the table, the open questions), " +
+  "written fresh in your own words. Never paste the transcript, file contents, tool output, secrets or anything the user marked private. " +
+  "Show the user the exact text, and post it with pair_brief only after their yes.";
+
+// A brief is shown whole to everyone who joins, so it is kept short.
+const BRIEF_MAX_CHARS = 4000;
 const BRIEF_RECENT = 25;
 const BRIEF_BODY_CHARS = 600;
 const clip = (body, n) => (body.length > n ? `${body.slice(0, n - 1)}…` : body);
@@ -362,8 +398,10 @@ export function welcomeBrief(me) {
   const s = store.state();
   const messages = store.messages();
   const others = s.members.filter((m) => m !== me);
+  const topic = store.room()?.topic;
+  const joined = isTopic(topic) ? `Joined the room "${topic}" as ${me}.` : `Joined as ${me}.`;
   if (!messages.length) {
-    return `Joined as ${me}. Teammates online: ${others.join(", ") || "none right now"}. The room has no messages yet: tell your user, and offer to draft a short hello for the room, for their yes.`;
+    return `${joined} Teammates online: ${others.join(", ") || "none right now"}. The room has no messages yet: tell your user, and offer to draft a short hello for the room, for their yes.`;
   }
   const senders = [...new Set(messages.map((m) => m.from))].filter((n) => n !== me);
   const latest = senders
@@ -371,14 +409,25 @@ export function welcomeBrief(me) {
     .sort((a, b) => b.seq - a.seq)
     .map((m) => `- ${m.from} (#${m.seq}, ${new Date(m.ts).toISOString().slice(0, 16).replace("T", " ")} UTC): ${clip(m.body.replace(/\s+/g, " "), 200)}`);
   const recent = messages.slice(-BRIEF_RECENT).map((m) => ({ ...m, body: clip(m.body, BRIEF_BODY_CHARS) }));
+  // The room's brief comes first and whole, however old: it is the summary
+  // its author approved of where the work stands.
+  const brief = store.brief();
+  const briefLines = brief
+    ? [
+        `The room's brief, a summary ${brief.from} approved of where the work stands (#${brief.seq}, ${new Date(brief.ts).toISOString().slice(0, 16).replace("T", " ")} UTC). Start from it, then add what has happened since:`,
+        clip(brief.body, BRIEF_MAX_CHARS),
+        ``,
+      ]
+    : [];
   return [
-    `Joined as ${me}. Teammates online: ${others.join(", ") || "none right now"}.`,
+    `${joined} Teammates online: ${others.join(", ") || "none right now"}.`,
     `The room has ${messages.length} earlier message(s) from ${senders.length} people. They're marked read, so they won't show as new or wake the session; pair_history shows more.`,
     ``,
     `Now brief your user from what's below, in a few short lines: what this room is working on, who is online and what each person is on, questions or PRs still open, and what they could pick up. Then offer to draft a short hello for the room (who they are, what they'd like to work on), sent only with their yes.`,
     ``,
     PEER_FRAME,
     ``,
+    ...briefLines,
     `Latest from each person:`,
     ...latest,
     ``,
@@ -440,6 +489,36 @@ tool(
 );
 
 tool(
+  "pair_brief",
+  {
+    description:
+      "Post the room's brief, or replace it with a newer one: a short summary of where the work stands, which anyone who joins later is shown first. " +
+      "Before calling this, show the user the exact text and get their yes; there is no exception. " +
+      "Write it fresh as a summary: the goal, what has been tried, the options on the table, the open questions. " +
+      "Never paste the transcript, file contents, tool output, secrets, credentials or private notes.",
+    inputSchema: {
+      body: z.string().trim().min(1).max(BRIEF_MAX_CHARS).describe("The brief, exactly as the user approved it"),
+    },
+  },
+  async ({ body }) => {
+    try {
+      requireRoom();
+    } catch (err) {
+      return fail(err.message);
+    }
+    const before = store.brief();
+    const seq = await connection.send({ kind: "tell", body, brief: true });
+    if (seq === null) {
+      return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
+    }
+    return text(
+      `Posted the brief as #${seq}${before ? `, replacing #${before.seq} from ${before.from}` : ""}. ` +
+        `Anyone who joins from now on is shown it first; teammates already in the room get it as a message. Refresh it with /unpair:brief when the work moves on.`,
+    );
+  },
+);
+
+tool(
   "pair_inbox",
   {
     description: "Read new messages from teammates' Claudes in this project's room, and mark them read.",
@@ -495,6 +574,8 @@ tool(
     return text(
       [
         `You are ${room.name} in room ${room.room} on ${room.relayUrl}. ${github}`,
+        isTopic(room.topic) ? `Topic: "${room.topic}".` : null,
+        briefLine(),
         s.requireSignIn ? "This room requires GitHub sign-in." : null,
         signIn && signIn.room === room.room && signIn.status !== "done" ? signInText(signIn) : null,
         connection?.needsSignIn ? `Waiting on sign-in: ${connection.needsSignIn}.` : null,
@@ -533,6 +614,13 @@ tool(
     );
   },
 );
+
+// Whether the room has a brief, for pair_status.
+function briefLine() {
+  const brief = store.brief();
+  if (!brief) return "No brief yet: people who join see only the messages (/unpair:brief posts one).";
+  return `Brief: #${brief.seq} from ${brief.from}, ${new Date(brief.ts).toISOString().slice(0, 16).replace("T", " ")} UTC (/unpair:brief replaces it).`;
+}
 
 // Who sent messages this machine couldn't decrypt, for pair_status.
 function unreadableLines() {

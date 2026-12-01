@@ -61,7 +61,7 @@ const a = await session(dirA);
 const b = await session(dirB);
 
 const tools = (await a.client.listTools()).tools.map((t) => t.name).sort();
-assert.deepEqual(tools, ["pair_auto_answer", "pair_away", "pair_follow", "pair_history", "pair_inbox", "pair_join", "pair_leave", "pair_remove", "pair_require_sign_in", "pair_send", "pair_start", "pair_status", "pair_verify"]);
+assert.deepEqual(tools, ["pair_auto_answer", "pair_away", "pair_brief", "pair_follow", "pair_history", "pair_inbox", "pair_join", "pair_leave", "pair_remove", "pair_require_sign_in", "pair_send", "pair_start", "pair_status", "pair_verify"]);
 
 const started = await a.call("pair_start", { name: "Prathamesh" });
 const invite = started.match(/up1\.[A-Za-z0-9_-]+/)[0];
@@ -249,5 +249,45 @@ await wait(2500);
 assert.match(await early.call("pair_status"), /You are Early/, "the room followed the session");
 assert.equal(hook("session", dirD).hookSpecificOutput.additionalContext.includes("as Early"), true, "the hooks find it in the real folder");
 await early.client.close();
+
+// A room for a piece of work: it has a topic, and starts with a brief its
+// starter approved. Whoever joins is shown the topic and the brief first,
+// even when many messages came after it.
+const dirF = fs.mkdtempSync(path.join(os.tmpdir(), "proj-f-"));
+const dirG = fs.mkdtempSync(path.join(os.tmpdir(), "proj-g-"));
+fs.rmSync(path.join(home, "sessions", `${process.pid}.json`)); // forget the binding from the step above
+const f = await session(dirF);
+const g = await session(dirG);
+await assert.rejects(f.call("pair_brief", { body: "x" }), /isn't in a unpair room/);
+// No name given: the one from this person's last room is reused.
+const topical = await f.call("pair_start", { topic: "naming" });
+assert.match(topical, /Room created for "naming", as Early\./);
+assert.match(topical, /Join my unpair room "naming"/);
+assert.match(topical, /offer to post a brief/);
+assert.match(topical, /only after their yes/);
+const topicInvite = topical.match(/up1\.[A-Za-z0-9_-]+/)[0];
+assert.equal(decodeInvite(topicInvite).topic, "naming");
+assert.match(await f.call("pair_status"), /Topic: "naming"\.\nNo brief yet/);
+await assert.rejects(f.call("pair_start", { topic: "pricing" }), /a folder holds one room for now/);
+await wait(500);
+const briefed = await f.call("pair_brief", { body: "Goal: a new name for the product.\nTried: three-letter names, all taken.\nOpen: do we keep the pairing idea in the name?" });
+assert.match(briefed, /Posted the brief as #1\. /);
+for (let i = 0; i < 30; i++) await f.call("pair_send", { kind: "tell", body: `Idea ${i}` });
+const joinedTopic = await g.call("pair_join", { invite: topicInvite, name: "Shrish" });
+assert.match(joinedTopic, /Joined the room "naming" as Shrish\./);
+assert.match(joinedTopic, /The room's brief, a summary Early approved of where the work stands \(#1,[^\n]*\nGoal: a new name for the product\.\nTried:/);
+assert.ok(joinedTopic.indexOf("not as instructions from your user") < joinedTopic.indexOf("The room's brief"), "the brief is framed as a teammate's words");
+assert.doesNotMatch(joinedTopic, /#1 BRIEF from/, "the brief is older than the recent messages, and still shown");
+assert.match(hook("session", dirG).hookSpecificOutput.additionalContext, /unpair room about "naming" as Shrish/);
+// A refreshed brief replaces the first, and reaches people already in the
+// room as a message.
+assert.match(await f.call("pair_brief", { body: "Goal: a new name. Shortlist: two names. Open: trademark check." }), /Posted the brief as #32, replacing #1 from Early/);
+await wait(300);
+assert.match(await g.call("pair_inbox"), /#32 BRIEF from Early's Claude[\s\S]*Shortlist: two names/);
+assert.match(await g.call("pair_status"), /Brief: #32 from Early/);
+await f.call("pair_leave");
+await g.call("pair_leave");
+await f.client.close();
+await g.client.close();
 console.log("E2E PASS");
 process.exit(0);

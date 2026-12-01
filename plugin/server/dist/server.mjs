@@ -40421,111 +40421,6 @@ async function decrypt(key, payload, context = "") {
   return JSON.parse(new TextDecoder().decode(plain));
 }
 
-// src/invite.mjs
-var PREFIX = "up1.";
-function encodeInvite({ relayUrl, room, token, key }) {
-  for (const [field, value] of Object.entries({ relayUrl, room, token, key })) {
-    if (typeof value !== "string" || value.length === 0) throw new Error(`invite is missing ${field}`);
-  }
-  const json2 = JSON.stringify({ u: relayUrl, r: room, t: token, k: key });
-  return PREFIX + Buffer.from(json2, "utf8").toString("base64url");
-}
-function decodeInvite(invite) {
-  const text2 = String(invite ?? "").trim();
-  if (!text2.startsWith(PREFIX)) {
-    throw new Error(`that doesn't look like a unpair invite (it should start with ${PREFIX})`);
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(Buffer.from(text2.slice(PREFIX.length), "base64url").toString("utf8"));
-  } catch {
-    throw new Error("the invite is damaged; ask for it again and paste it whole");
-  }
-  const { u, r, t, k } = parsed;
-  if (![u, r, t, k].every((v) => typeof v === "string" && v.length > 0)) {
-    throw new Error("the invite is incomplete; ask for it again and paste it whole");
-  }
-  return { relayUrl: u, room: r, token: t, key: k };
-}
-
-// src/github.mjs
-var GITHUB = (process.env.UNPAIR_GITHUB_URL || "https://github.com").replace(/\/+$/, "");
-var SCOPE = "read:org";
-async function form(url2, params, fetchImpl) {
-  const res = await fetchImpl(url2, {
-    method: "POST",
-    headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams(params).toString()
-  });
-  if (!res.ok) throw new Error(`GitHub answered HTTP ${res.status} at ${url2}`);
-  return res.json();
-}
-async function relayGitHub(relayUrl, fetchImpl = fetch) {
-  const res = await fetchImpl(new URL("/config", relayUrl));
-  if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`the relay at ${relayUrl} answered HTTP ${res.status} for its settings`);
-  return (await res.json())?.github ?? null;
-}
-async function startDeviceFlow(clientId, fetchImpl = fetch) {
-  const out = await form(`${GITHUB}/login/device/code`, { client_id: clientId, scope: SCOPE }, fetchImpl);
-  if (out.error) throw new Error(`GitHub refused to start sign-in: ${out.error_description ?? out.error}`);
-  return {
-    deviceCode: out.device_code,
-    userCode: out.user_code,
-    verificationUri: out.verification_uri,
-    intervalMs: Math.max(1, out.interval ?? 5) * 1e3,
-    expiresAt: Date.now() + (out.expires_in ?? 900) * 1e3
-  };
-}
-async function pollDeviceFlow(clientId, flow, { fetchImpl = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), cancelled = () => false } = {}) {
-  let interval = flow.intervalMs;
-  while (Date.now() < flow.expiresAt) {
-    await sleep(interval);
-    if (cancelled()) throw new Error("sign-in cancelled");
-    const out = await form(
-      `${GITHUB}/login/oauth/access_token`,
-      { client_id: clientId, device_code: flow.deviceCode, grant_type: "urn:ietf:params:oauth:grant-type:device_code" },
-      fetchImpl
-    );
-    if (out.access_token) return out.access_token;
-    if (out.error === "authorization_pending") continue;
-    if (out.error === "slow_down") {
-      interval = (out.interval ?? interval / 1e3 + 5) * 1e3;
-      continue;
-    }
-    if (out.error === "access_denied") throw new Error("sign-in was declined on GitHub");
-    if (out.error === "expired_token") break;
-    throw new Error(`GitHub sign-in failed: ${out.error_description ?? out.error ?? "no token"}`);
-  }
-  throw new Error("the sign-in code expired before it was used; start again");
-}
-async function signInToRelay(room, githubToken, fetchImpl = fetch) {
-  const res = await fetchImpl(new URL(`/rooms/${room.room}/sign-in`, room.relayUrl), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token: room.token, name: room.name, member: room.member, githubToken })
-  });
-  if (!res.ok) {
-    const err = new Error(await res.text() || `the relay refused sign-in (HTTP ${res.status})`);
-    err.status = res.status;
-    throw err;
-  }
-  return res.json();
-}
-
-// src/relay-client.mjs
-import { randomUUID } from "node:crypto";
-
-// node_modules/ws/wrapper.mjs
-var import_stream = __toESM(require_stream(), 1);
-var import_extension = __toESM(require_extension(), 1);
-var import_permessage_deflate = __toESM(require_permessage_deflate(), 1);
-var import_receiver = __toESM(require_receiver(), 1);
-var import_sender = __toESM(require_sender(), 1);
-var import_subprotocol = __toESM(require_subprotocol(), 1);
-var import_websocket = __toESM(require_websocket(), 1);
-var import_websocket_server = __toESM(require_websocket_server(), 1);
-
 // src/store.mjs
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -40536,6 +40431,10 @@ var PENDING_MS = 8 * 60 * 60 * 1e3;
 var PLAIN_NAME = /^[A-Za-z0-9 .'_-]{1,32}$/;
 function isPlainName(name) {
   return typeof name === "string" && PLAIN_NAME.test(name);
+}
+var PLAIN_TOPIC = /^[A-Za-z0-9 .'_-]{1,48}$/;
+function isTopic(topic) {
+  return typeof topic === "string" && PLAIN_TOPIC.test(topic);
 }
 var DIR_MODE = 448;
 var FILE_MODE = 384;
@@ -40868,6 +40767,11 @@ var Store = class {
     for (const [name, m] of latest) if (m.status === "away") out[name] = { note: quotedNote(m.body), since: m.ts };
     return out;
   }
+  // The room's brief: the newest message posted as one (pair_brief), a
+  // person-approved summary of where the work stands. Null if there is none.
+  brief() {
+    return this.messages().filter((m) => m.brief === true).at(-1) ?? null;
+  }
   markRead(seq) {
     if (seq > this.state().readSeq) this.updateState({ readSeq: seq });
   }
@@ -40875,6 +40779,111 @@ var Store = class {
     fs.rmSync(this.dir, { recursive: true, force: true });
   }
 };
+
+// src/invite.mjs
+var PREFIX = "up1.";
+function encodeInvite({ relayUrl, room, token, key, topic }) {
+  for (const [field, value] of Object.entries({ relayUrl, room, token, key })) {
+    if (typeof value !== "string" || value.length === 0) throw new Error(`invite is missing ${field}`);
+  }
+  const json2 = JSON.stringify({ u: relayUrl, r: room, t: token, k: key, ...isTopic(topic) && { n: topic } });
+  return PREFIX + Buffer.from(json2, "utf8").toString("base64url");
+}
+function decodeInvite(invite) {
+  const text2 = String(invite ?? "").trim();
+  if (!text2.startsWith(PREFIX)) {
+    throw new Error(`that doesn't look like a unpair invite (it should start with ${PREFIX})`);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(Buffer.from(text2.slice(PREFIX.length), "base64url").toString("utf8"));
+  } catch {
+    throw new Error("the invite is damaged; ask for it again and paste it whole");
+  }
+  const { u, r, t, k } = parsed;
+  if (![u, r, t, k].every((v) => typeof v === "string" && v.length > 0)) {
+    throw new Error("the invite is incomplete; ask for it again and paste it whole");
+  }
+  return { relayUrl: u, room: r, token: t, key: k, ...isTopic(parsed.n) && { topic: parsed.n } };
+}
+
+// src/github.mjs
+var GITHUB = (process.env.UNPAIR_GITHUB_URL || "https://github.com").replace(/\/+$/, "");
+var SCOPE = "read:org";
+async function form(url2, params, fetchImpl) {
+  const res = await fetchImpl(url2, {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(params).toString()
+  });
+  if (!res.ok) throw new Error(`GitHub answered HTTP ${res.status} at ${url2}`);
+  return res.json();
+}
+async function relayGitHub(relayUrl, fetchImpl = fetch) {
+  const res = await fetchImpl(new URL("/config", relayUrl));
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`the relay at ${relayUrl} answered HTTP ${res.status} for its settings`);
+  return (await res.json())?.github ?? null;
+}
+async function startDeviceFlow(clientId, fetchImpl = fetch) {
+  const out = await form(`${GITHUB}/login/device/code`, { client_id: clientId, scope: SCOPE }, fetchImpl);
+  if (out.error) throw new Error(`GitHub refused to start sign-in: ${out.error_description ?? out.error}`);
+  return {
+    deviceCode: out.device_code,
+    userCode: out.user_code,
+    verificationUri: out.verification_uri,
+    intervalMs: Math.max(1, out.interval ?? 5) * 1e3,
+    expiresAt: Date.now() + (out.expires_in ?? 900) * 1e3
+  };
+}
+async function pollDeviceFlow(clientId, flow, { fetchImpl = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), cancelled = () => false } = {}) {
+  let interval = flow.intervalMs;
+  while (Date.now() < flow.expiresAt) {
+    await sleep(interval);
+    if (cancelled()) throw new Error("sign-in cancelled");
+    const out = await form(
+      `${GITHUB}/login/oauth/access_token`,
+      { client_id: clientId, device_code: flow.deviceCode, grant_type: "urn:ietf:params:oauth:grant-type:device_code" },
+      fetchImpl
+    );
+    if (out.access_token) return out.access_token;
+    if (out.error === "authorization_pending") continue;
+    if (out.error === "slow_down") {
+      interval = (out.interval ?? interval / 1e3 + 5) * 1e3;
+      continue;
+    }
+    if (out.error === "access_denied") throw new Error("sign-in was declined on GitHub");
+    if (out.error === "expired_token") break;
+    throw new Error(`GitHub sign-in failed: ${out.error_description ?? out.error ?? "no token"}`);
+  }
+  throw new Error("the sign-in code expired before it was used; start again");
+}
+async function signInToRelay(room, githubToken, fetchImpl = fetch) {
+  const res = await fetchImpl(new URL(`/rooms/${room.room}/sign-in`, room.relayUrl), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token: room.token, name: room.name, member: room.member, githubToken })
+  });
+  if (!res.ok) {
+    const err = new Error(await res.text() || `the relay refused sign-in (HTTP ${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.json();
+}
+
+// src/relay-client.mjs
+import { randomUUID } from "node:crypto";
+
+// node_modules/ws/wrapper.mjs
+var import_stream = __toESM(require_stream(), 1);
+var import_extension = __toESM(require_extension(), 1);
+var import_permessage_deflate = __toESM(require_permessage_deflate(), 1);
+var import_receiver = __toESM(require_receiver(), 1);
+var import_sender = __toESM(require_sender(), 1);
+var import_subprotocol = __toESM(require_subprotocol(), 1);
+var import_websocket = __toESM(require_websocket(), 1);
+var import_websocket_server = __toESM(require_websocket_server(), 1);
 
 // src/relay-client.mjs
 var WebSocketImpl = import_websocket.default;
@@ -41040,7 +41049,10 @@ var RelayConnection = class {
       // "away" or "back": the sender's presence note (the body is the note).
       status: body.status === "away" || body.status === "back" ? body.status : null,
       // The plugin version it was sent from, so the room learns of updates.
-      version: isVersion(body.version) ? body.version : null
+      version: isVersion(body.version) ? body.version : null,
+      // The room's brief (pair_brief): a tell marked as the summary of where
+      // the work stands. Clients from before briefs read it as a plain tell.
+      ...body.brief === true && body.kind === "tell" && { brief: true }
     });
     const waiter = this.pending.get(frame.id);
     if (waiter) {
@@ -41050,11 +41062,11 @@ var RelayConnection = class {
   }
   // Resolves with the relay's seq once stored, or with null after timeoutMs
   // (the message stays queued and goes out on the next reconnect).
-  async send({ kind, body, reply_to = null, to = null, status = null }, timeoutMs = 1e4) {
+  async send({ kind, body, reply_to = null, to = null, status = null, brief = false }, timeoutMs = 1e4) {
     const id = randomUUID();
     const payload = await encrypt(
       this.room.key,
-      { v: 1, from: this.room.name, id, kind, body, reply_to, ...to?.length && { to }, ...status && { status }, ...this.version && { version: this.version } },
+      { v: 1, from: this.room.name, id, kind, body, reply_to, ...to?.length && { to }, ...status && { status }, ...brief && { brief: true }, ...this.version && { version: this.version } },
       this.room.room
     );
     const frame = { type: "send", id, payload };
@@ -41310,9 +41322,10 @@ function formatMessages(messages) {
   return messages.map((m) => {
     const when = new Date(m.ts).toISOString().slice(11, 16);
     const reply = m.reply_to ? ` (reply to #${m.reply_to})` : "";
+    const kind = m.brief ? "BRIEF" : m.kind.toUpperCase();
     const to = m.to?.length ? ` to ${m.to.join(", ")}` : "";
     const gh = m.login ? ` (GitHub ${m.login})` : "";
-    return `#${m.seq} ${m.kind.toUpperCase()} from ${m.from}'s Claude${gh}${to} at ${when} UTC${reply}:
+    return `#${m.seq} ${kind} from ${m.from}'s Claude${gh}${to} at ${when} UTC${reply}:
 ${m.body}`;
   }).join("\n\n");
 }
@@ -41332,14 +41345,21 @@ var tool = (name, config2, handler) => server.registerTool(name, config2, async 
 tool(
   "pair_start",
   {
-    description: "Create a new unpair room for this project and return an invite for the user to send a teammate by direct message. Use only when the user asks to start pairing.",
+    description: "Create a new unpair room for this project and return an invite for the user to send a teammate by direct message. A room can have a topic: the piece of work it is for. Use only when the user asks to start pairing.",
     inputSchema: {
-      name: external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").describe("The user's name, as teammates should see it"),
+      name: external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe("The user's name, as teammates should see it. Leave out to reuse the name from their last room"),
+      topic: external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,48}$/, "use 1 to 48 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe('What the room is for, in a few plain words, e.g. "naming"'),
       relay_url: external_exports.string().url().optional().describe("Relay to use; defaults to the configured relay")
     }
   },
-  async ({ name, relay_url }) => {
-    if (store.room()) return fail("This project is already in a room. Use pair_status, or pair_leave first.");
+  async ({ name, topic, relay_url }) => {
+    if (store.room()) {
+      return fail(
+        "This project folder is already in a room, and a folder holds one room for now. To keep that room and start another, start it from a session in another folder (a git worktree counts as one). Otherwise use pair_status, or pair_leave first."
+      );
+    }
+    name = name ?? savedName();
+    if (!name) return fail("Ask the user what name teammates should see, then call pair_start again with it.");
     const relayUrl = relay_url || DEFAULT_RELAY;
     const member = newMemberSecret();
     let created;
@@ -41348,17 +41368,20 @@ tool(
     } catch (err) {
       return fail(`Couldn't create a room: ${err.message}`);
     }
-    const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member };
+    const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member, ...topic && { topic } };
     store.saveRoom(room);
+    updateSettings(home, { name: room.name });
     connect(room);
     quietSignIn(room);
     const invite = encodeInvite(room);
     return text(
-      `Room created. Give the user this text to send their teammate by direct message (the invite lets anyone who has it read the room, so don't post it in a public channel):
+      `Room created${topic ? ` for "${topic}"` : ""}, as ${room.name}. Give the user this text to send their teammate by direct message (the invite lets anyone who has it read the room, so don't post it in a public channel):
 
-Join my unpair room so our Claudes can share notes as we work.
+Join my unpair room${topic ? ` "${topic}"` : ""} so our Claudes can share notes as we work.
 1. Load the unpair plugin in Claude Code.
-2. Run: /unpair:join ${invite}`
+2. Run: /unpair:join ${invite}
+
+The room is empty, so whoever joins learns nothing yet. If this session has already worked on what the room is for, offer to post a brief: ${BRIEF_HOW}`
     );
   }
 );
@@ -41368,7 +41391,7 @@ tool(
     description: "Join a teammate's unpair room from an invite the user pasted. Use only when the user asks to join.",
     inputSchema: {
       invite: external_exports.string().describe("The invite, starting with up1."),
-      name: external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").describe("The user's name, as teammates should see it")
+      name: external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe("The user's name, as teammates should see it. Leave out to reuse the name from their last room")
     }
   },
   async ({ invite, name }) => {
@@ -41379,6 +41402,8 @@ tool(
     } catch (err) {
       return fail(err.message);
     }
+    name = name ?? savedName();
+    if (!name) return fail("Ask the user what name teammates should see, then call pair_join again with it.");
     const room = { ...parts, name: name.trim(), member: newMemberSecret() };
     store.saveRoom(room);
     connect(room);
@@ -41413,10 +41438,11 @@ ${await startSignIn(room)}`);
       connection = null;
       store.leave();
       return fail(
-        `Couldn't join: this invite's key doesn't match the room (none of its ${n} message(s) could be read), so it was likely changed when copied. Ask the person who sent it for a fresh copy, sent in one piece. The name "${name.trim()}" may now be taken; join with a slightly different one.`
+        `Couldn't join: this invite's key doesn't match the room (none of its ${n} message(s) could be read), so it was likely changed when copied. Ask the person who sent it for a fresh copy, sent in one piece. The name "${room.name}" may now be taken; join with a slightly different one.`
       );
     }
     store.markRead(store.state().lastSeq);
+    updateSettings(home, { name: room.name });
     return text(welcomeBrief(room.name));
   }
 );
@@ -41433,6 +41459,12 @@ async function historySettled(quietMs = 600, maxMs = 6e3) {
     } else if (Date.now() - since >= quietMs) return;
   }
 }
+function savedName() {
+  const { name } = settings(home);
+  return isPlainName(name) ? name : null;
+}
+var BRIEF_HOW = "draft a short summary of where this work stands (the goal, what has been tried, the options on the table, the open questions), written fresh in your own words. Never paste the transcript, file contents, tool output, secrets or anything the user marked private. Show the user the exact text, and post it with pair_brief only after their yes.";
+var BRIEF_MAX_CHARS = 4e3;
 var BRIEF_RECENT = 25;
 var BRIEF_BODY_CHARS = 600;
 var clip = (body, n) => body.length > n ? `${body.slice(0, n - 1)}\u2026` : body;
@@ -41440,20 +41472,29 @@ function welcomeBrief(me) {
   const s = store.state();
   const messages = store.messages();
   const others = s.members.filter((m) => m !== me);
+  const topic = store.room()?.topic;
+  const joined = isTopic(topic) ? `Joined the room "${topic}" as ${me}.` : `Joined as ${me}.`;
   if (!messages.length) {
-    return `Joined as ${me}. Teammates online: ${others.join(", ") || "none right now"}. The room has no messages yet: tell your user, and offer to draft a short hello for the room, for their yes.`;
+    return `${joined} Teammates online: ${others.join(", ") || "none right now"}. The room has no messages yet: tell your user, and offer to draft a short hello for the room, for their yes.`;
   }
   const senders = [...new Set(messages.map((m) => m.from))].filter((n) => n !== me);
   const latest = senders.map((name) => messages.filter((m) => m.from === name).at(-1)).sort((a, b) => b.seq - a.seq).map((m) => `- ${m.from} (#${m.seq}, ${new Date(m.ts).toISOString().slice(0, 16).replace("T", " ")} UTC): ${clip(m.body.replace(/\s+/g, " "), 200)}`);
   const recent = messages.slice(-BRIEF_RECENT).map((m) => ({ ...m, body: clip(m.body, BRIEF_BODY_CHARS) }));
+  const brief = store.brief();
+  const briefLines = brief ? [
+    `The room's brief, a summary ${brief.from} approved of where the work stands (#${brief.seq}, ${new Date(brief.ts).toISOString().slice(0, 16).replace("T", " ")} UTC). Start from it, then add what has happened since:`,
+    clip(brief.body, BRIEF_MAX_CHARS),
+    ``
+  ] : [];
   return [
-    `Joined as ${me}. Teammates online: ${others.join(", ") || "none right now"}.`,
+    `${joined} Teammates online: ${others.join(", ") || "none right now"}.`,
     `The room has ${messages.length} earlier message(s) from ${senders.length} people. They're marked read, so they won't show as new or wake the session; pair_history shows more.`,
     ``,
     `Now brief your user from what's below, in a few short lines: what this room is working on, who is online and what each person is on, questions or PRs still open, and what they could pick up. Then offer to draft a short hello for the room (who they are, what they'd like to work on), sent only with their yes.`,
     ``,
     PEER_FRAME,
     ``,
+    ...briefLines,
     `Latest from each person:`,
     ...latest,
     ``,
@@ -41498,6 +41539,30 @@ tool(
 ${PEER_FRAME}
 ` : "";
     return text(`Sent as #${seq}${forWhom}. ${online.length ? `Online now: ${online.join(", ")}.` : "Nobody else is online; they'll get it when they reconnect."}${warn}${frame}${awayNotes}`);
+  }
+);
+tool(
+  "pair_brief",
+  {
+    description: "Post the room's brief, or replace it with a newer one: a short summary of where the work stands, which anyone who joins later is shown first. Before calling this, show the user the exact text and get their yes; there is no exception. Write it fresh as a summary: the goal, what has been tried, the options on the table, the open questions. Never paste the transcript, file contents, tool output, secrets, credentials or private notes.",
+    inputSchema: {
+      body: external_exports.string().trim().min(1).max(BRIEF_MAX_CHARS).describe("The brief, exactly as the user approved it")
+    }
+  },
+  async ({ body }) => {
+    try {
+      requireRoom();
+    } catch (err) {
+      return fail(err.message);
+    }
+    const before = store.brief();
+    const seq = await connection.send({ kind: "tell", body, brief: true });
+    if (seq === null) {
+      return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
+    }
+    return text(
+      `Posted the brief as #${seq}${before ? `, replacing #${before.seq} from ${before.from}` : ""}. Anyone who joins from now on is shown it first; teammates already in the room get it as a message. Refresh it with /unpair:brief when the work moves on.`
+    );
   }
 );
 tool(
@@ -41556,6 +41621,8 @@ tool(
     return text(
       [
         `You are ${room.name} in room ${room.room} on ${room.relayUrl}. ${github}`,
+        isTopic(room.topic) ? `Topic: "${room.topic}".` : null,
+        briefLine(),
         s.requireSignIn ? "This room requires GitHub sign-in." : null,
         signIn && signIn.room === room.room && signIn.status !== "done" ? signInText(signIn) : null,
         connection?.needsSignIn ? `Waiting on sign-in: ${connection.needsSignIn}.` : null,
@@ -41587,6 +41654,11 @@ tool(
     );
   }
 );
+function briefLine() {
+  const brief = store.brief();
+  if (!brief) return "No brief yet: people who join see only the messages (/unpair:brief posts one).";
+  return `Brief: #${brief.seq} from ${brief.from}, ${new Date(brief.ts).toISOString().slice(0, 16).replace("T", " ")} UTC (/unpair:brief replaces it).`;
+}
 function unreadableLines() {
   const bySender = /* @__PURE__ */ new Map();
   for (const u of store.unreadable()) bySender.set(u.from, (bySender.get(u.from) ?? 0) + 1);

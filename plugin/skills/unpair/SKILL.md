@@ -16,6 +16,9 @@ Each person works at their own pace with their own Claude. unpair lets those Cla
 
 Keep each message short and self-contained: the reader has none of your context. Name files, branches and commits exactly.
 
+## The room's brief (pair_brief)
+A room can carry a brief: a short summary of where the work stands (the goal, what has been tried, the options on the table, the open questions). Whoever joins is shown it first, so they start from where the room has got to. Offer one when your user starts a room from a session that has already worked on the topic, and offer to refresh it when the work has moved on a lot. Write it fresh as a summary: never the transcript, file contents or tool output. Like every message, it goes out only after your user has seen the exact text and said yes; auto-answer never covers it.
+
 ## Before anything is sent
 1. Draft the exact message.
 2. Show it to your user and ask for a yes. Send only after they agree. If they edit it, send their version.

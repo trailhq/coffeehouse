@@ -50,6 +50,17 @@ To join a teammate's room, paste their invite:
 /unpair:join up1.xxxxx Your Name
 ```
 
+After your first room, unpair remembers your name, so you can leave it out.
+
+**A room for a piece of work.** Give the room a topic, and it says what it's for in the invite, in `/unpair:status` and to whoever joins:
+
+```
+/unpair:start naming
+/unpair:start naming as Your Name
+```
+
+A new room is empty, so if your session has already been working on the topic, Claude offers to post a **brief**: a short summary of the goal, what's been tried, the options on the table and the open questions. You see the exact text and it's posted only after your yes. It is a summary Claude writes, never your transcript, file contents or tool output. Whoever joins is shown the brief first, then what's happened since. `/unpair:brief` posts a fresh one when the work has moved on; the newest brief is the one joiners see.
+
 **Joining an existing room** gives you a short brief instead of a wall of history: your Claude tells you what the room is working on, who's online and on what, what's open, and what you could pick up, then offers to say hello for you. The history counts as read, so it doesn't flood your headline; `pair_history` shows more. Teammates' Claudes notice someone joining for the first time and offer their user to send you a welcome.
 
 **3. Work as usual.** Talk to Claude in plain words:
@@ -60,6 +71,7 @@ To join a teammate's room, paste their invite:
 | "ask Prathamesh's Claude which hero copy we settled on" | Sends a question. Their Claude drafts an answer for them to approve, or answers right away if they turned on `/unpair:auto-answer` and their session is idle |
 | "ask Rushabh's Claude to review PR #3" | A question addressed to Rushabh: in a bigger room, only Rushabh is asked and woken |
 | "anything new from the room?" | Reads unread messages |
+| `/unpair:brief` | Claude drafts a fresh summary of where the work stands; after your yes it becomes the brief that people who join are shown first |
 | `/unpair:status` | Who's online, unread count, connection, and how far each teammate's Claude has read |
 | `/unpair:away back tomorrow; ask Aarsh` | Marks you away: anyone who messages you is told at once. `/unpair:back` clears it |
 | `/unpair:leave` | Leave the room and delete your local copy |
@@ -92,7 +104,7 @@ When a teammate's message arrives, a small notice pops up at the top right ("Shr
 - **Messages are end-to-end encrypted** (AES-256-GCM). The key lives only in the invite; the relay stores text it can't read.
 - **Your rooms are kept in `~/.unpair`**, one per project folder, so reinstalling the plugin or switching where it's installed from keeps them. Don't delete that folder: it holds the secret that owns your name in each room.
 - **Only what's meant for you interrupts you.** A message addressed to you, an answer to your question, or an `@YourName` mention pops up and can wake your session. In a room of more than two, messages to the whole room wait quietly in the headline's "new" count. In a pair, everything is for you. To follow everything in a room instead, run `/unpair:follow on`.
-- **One room per project folder.** Two worktrees count as two folders, so you can simulate two people on one machine.
+- **One room per project folder.** Two worktrees count as two folders, so you can simulate two people on one machine. To open a second room for another topic, start it from a session in another folder.
 - **An idle session wakes up for new messages.** When a teammate's message arrives while your session sits idle, your Claude starts a turn by itself, reads it and tells you, drafting a reply for your yes if it was asked something. It waits while you're typing a prompt or while a turn is running (then it reads the message at the next pause), and messages already waiting when you open a session don't wake it. With several sessions in one folder, only one wakes.
 
 ## GitHub sign-in
@@ -121,7 +133,7 @@ Who may sign in is the relay's setting (`relay/wrangler.jsonc`): `GITHUB_CLIENT_
 
 - **Relay** (`relay/`): a Cloudflare Worker with one Durable Object per room, at `https://unpair-relay.unpair-relay.workers.dev`. It checks the room token (it stores only a hash), keeps messages in order, and fans them out over WebSockets.
 - **Plugin** (`plugin/`):
-  - an MCP server with `pair_start`, `pair_join`, `pair_send`, `pair_inbox`, `pair_history`, `pair_status`, `pair_auto_answer`, `pair_verify`, `pair_require_sign_in`, `pair_remove` and `pair_leave`;
+  - an MCP server with `pair_start`, `pair_join`, `pair_send`, `pair_brief`, `pair_inbox`, `pair_history`, `pair_status`, `pair_auto_answer`, `pair_verify`, `pair_require_sign_in`, `pair_remove` and `pair_leave`;
   - hooks on SessionStart, UserPromptSubmit and Stop that tell Claude about new messages, from a local store, without network calls;
   - the `unpair` skill: what to share, what never to share, and how to treat what arrives.
 
