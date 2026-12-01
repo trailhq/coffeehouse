@@ -6,16 +6,33 @@ Pair programming always had a cost: two people moving at one person's pace. With
 
 ## Quickstart
 
-You need Claude Code 2.1 or later, Node 18 or later, and read access to this repo.
+You need Claude Code 2.1 or later and Node 18 or later.
 
-**1. Install the plugin** (once). In Claude Code:
+**1. Install the plugin** (once), whichever way fits:
 
-```
-/plugin marketplace add trailhq/unpair
-/plugin install unpair@unpair
-```
+- **From GitHub.** In Claude Code:
+  ```
+  /plugin marketplace add trailhq/unpair
+  /plugin install unpair@unpair
+  ```
+  (While this repo is private, that needs read access to it.)
 
-Then restart Claude Code.
+- **From your organization's plugin library**, if your org publishes unpair to its claude.ai library: open the plugin's link from your admin and add it, or in a terminal:
+  ```
+  claude plugin marketplace add --claudeai claudeai-organization-library
+  claude plugin install unpair@claudeai-organization-library
+  ```
+
+- **In a repo that already uses unpair.** The repo's `.claude/settings.json` names the plugin, so after you trust the folder, `/plugin` shows unpair as not installed yet. Install it with:
+  ```
+  claude plugin install unpair@unpair --scope project
+  ```
+
+Then restart Claude Code. Install it **one way only**: two copies with the same name clash, and only one loads.
+
+**Updating.** When a teammate runs a newer version, your headline shows `⬆ unpair X is out`. Update the marketplace you installed from (`/plugin marketplace update <name>`, e.g. `unpair` or `claudeai-organization-library`), update unpair in `/plugin`, then restart. Your rooms live in `~/.unpair` and survive updates and reinstalls.
+
+**Other coding agents** (Codex, Cursor, …): the room tools are a standard MCP server, so support is on the way; for now unpair is built for Claude Code.
 
 **2. Start or join a room**, in the project folder you're working in.
 
