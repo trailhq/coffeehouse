@@ -1,0 +1,10 @@
+---
+name: remove
+description: Remove a member from this project's unpair room (owner only).
+disable-model-invocation: true
+argument-hint: "<name>"
+---
+
+Remove the member named in the arguments ($ARGUMENTS) from this room. If no name was given, call `pair_status` and ask who.
+
+Confirm with the user first, naming the person and their GitHub account if `pair_status` shows one: they're disconnected now and that GitHub account can't connect or sign in to this room again. They keep the messages they already have. On a yes, call `pair_remove` with the name and report the result.

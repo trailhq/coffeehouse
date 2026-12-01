@@ -100,6 +100,38 @@ export function settings(home) {
   }
 }
 
+// One GitHub sign-in for all your rooms: the token from the device flow,
+// kept per OAuth app (a relay's client id), next to the rooms in ~/.unpair
+// and with the same file mode as their keys. Each room still checks it with
+// its relay, so a removed or no-longer-allowed account is still refused.
+const GITHUB_FILE = "github.json";
+
+export function githubSignIn(home, clientId) {
+  try {
+    const all = JSON.parse(fs.readFileSync(path.join(home, GITHUB_FILE), "utf8"));
+    const entry = all?.[clientId];
+    return typeof entry?.token === "string" ? entry : null;
+  } catch {
+    return null;
+  }
+}
+
+// Saves (or, with null, forgets) the sign-in for one OAuth app.
+export function saveGithubSignIn(home, clientId, entry) {
+  let all = {};
+  try {
+    all = JSON.parse(fs.readFileSync(path.join(home, GITHUB_FILE), "utf8")) ?? {};
+  } catch {
+    // None yet.
+  }
+  if (entry) all[clientId] = entry;
+  else delete all[clientId];
+  fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
+  const tmp = path.join(home, `${GITHUB_FILE}.${process.pid}.tmp`);
+  fs.writeFileSync(tmp, JSON.stringify(all, null, 2), { mode: FILE_MODE });
+  fs.renameSync(tmp, path.join(home, GITHUB_FILE));
+}
+
 export function updateSettings(home, patch) {
   const file = path.join(home, "settings.json");
   const next = { ...settings(home), ...patch };

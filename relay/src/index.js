@@ -2,10 +2,13 @@
 //
 //   POST /rooms                                 -> { room, token }
 //   GET  /rooms/:room/ws?token=...&name=...     -> WebSocket (see protocol.js)
+//   GET  /config                                -> { github } (sign-in settings)
+//   POST /rooms/:room/sign-in                   -> { login } (see github.js)
 //
 // The room token is checked on every connection; only its SHA-256 is stored.
 
 import { DurableObject } from "cloudflare:workers";
+import { SignInError, admit, checkGitHubUser, claim, githubConfig, isOwner, publicConfig } from "./github.js";
 import {
   MAX_MESSAGES_PER_ROOM,
   ProtocolError,
@@ -28,8 +31,31 @@ export default {
       const room = randomRoomId();
       const token = randomToken();
       const stub = env.ROOMS.getByName(room);
-      await stub.init(await sha256(token));
+      // The creator's member-secret hash, if the client sent it: their first
+      // GitHub sign-in from that device makes them the room's owner.
+      let creator = null;
+      try {
+        const body = await request.json();
+        if (typeof body?.creator === "string" && /^[A-Za-z0-9_-]{43}$/.test(body.creator)) creator = body.creator;
+      } catch {
+        // No body: a client from before sign-in.
+      }
+      await stub.init(await sha256(token), creator);
       return Response.json({ room, token });
+    }
+
+    if (request.method === "GET" && url.pathname === "/config") {
+      return Response.json(publicConfig(githubConfig(env)));
+    }
+
+    const signIn = url.pathname.match(/^\/rooms\/([^/]+)\/sign-in$/);
+    if (signIn && request.method === "POST") {
+      try {
+        validateRoomId(signIn[1]);
+      } catch (err) {
+        return new Response(err.message, { status: 400 });
+      }
+      return env.ROOMS.getByName(signIn[1]).fetch(request);
     }
 
     const match = url.pathname.match(/^\/rooms\/([^/]+)\/ws$/);
@@ -87,16 +113,154 @@ export class Room extends DurableObject {
       this.sql.exec(`CREATE TABLE IF NOT EXISTS reads (name TEXT PRIMARY KEY, seq INTEGER NOT NULL)`);
       this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '3')`);
     }
+    if (version < 4) {
+      // GitHub sign-in: the account a name belongs to, the devices (member
+      // secrets) that account signed in from and when, and accounts the
+      // owner removed.
+      this.sql.exec(`ALTER TABLE members ADD COLUMN github_id INTEGER`);
+      this.sql.exec(`ALTER TABLE members ADD COLUMN login TEXT`);
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS devices (
+        secret_hash TEXT PRIMARY KEY,
+        github_id INTEGER NOT NULL,
+        checked_at INTEGER NOT NULL
+      )`);
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS removed (
+        github_id INTEGER PRIMARY KEY,
+        login TEXT NOT NULL,
+        by_login TEXT NOT NULL,
+        ts INTEGER NOT NULL
+      )`);
+      // Who GitHub said sent each message, when the sender was signed in.
+      this.sql.exec(`ALTER TABLE messages ADD COLUMN sender_login TEXT`);
+      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '4')`);
+    }
   }
 
-  async init(tokenHash) {
+  meta(key) {
+    const row = this.sql.exec(`SELECT value FROM meta WHERE key = ?`, key).toArray();
+    return row.length ? row[0].value : null;
+  }
+
+  requireSignIn() {
+    return this.meta("require_sign_in") === "1";
+  }
+
+  owners() {
+    return JSON.parse(this.meta("owners") ?? "[]");
+  }
+
+  isOwner(githubId, login) {
+    return isOwner({ githubId, login, owners: this.owners(), admins: githubConfig(this.env).admins });
+  }
+
+  memberRow(skeleton) {
+    return this.sql.exec(`SELECT secret_hash, github_id, login FROM members WHERE name = ?`, skeleton).toArray()[0] ?? null;
+  }
+
+  deviceRow(secretHash) {
+    return this.sql.exec(`SELECT github_id, checked_at FROM devices WHERE secret_hash = ?`, secretHash).toArray()[0] ?? null;
+  }
+
+  // Closes every connection of the members matching `which`, with a reason
+  // the client shows its user. 4001: sign in needed. 4003: removed.
+  closeWhere(which, code, reason) {
+    for (const ws of this.ctx.getWebSockets()) {
+      if (!which(ws.deserializeAttachment())) continue;
+      try {
+        ws.close(code, reason);
+      } catch {
+        // Already closing.
+      }
+    }
+  }
+
+  // POST /rooms/:room/sign-in { token, name, member, githubToken }
+  // Checks the GitHub token once, binds the name to that account and this
+  // device, and forgets the token.
+  async signIn(request) {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return new Response("expected a JSON body", { status: 400 });
+    }
+    const stored = this.meta("token_hash");
+    if (!stored) return new Response("no such room", { status: 404 });
+    if (!safeEqual(await sha256(String(body?.token ?? "")), stored)) {
+      return new Response("wrong room token", { status: 403 });
+    }
+    let name, secretHash;
+    try {
+      name = validateName(body.name);
+      secretHash = await sha256(validateMemberSecret(body.member));
+    } catch (err) {
+      return new Response(err.message, { status: 400 });
+    }
+
+    let who;
+    try {
+      who = await checkGitHubUser(githubConfig(this.env), body.githubToken);
+    } catch (err) {
+      if (err instanceof SignInError) return new Response(err.message, { status: err.status });
+      throw err;
+    }
+    const removed = this.sql.exec(`SELECT by_login FROM removed WHERE github_id = ?`, who.id).toArray();
+    if (removed.length) {
+      return new Response(`${who.login} was removed from this room by ${removed[0].by_login}`, { status: 403 });
+    }
+
+    const skeleton = nameSkeleton(name);
+    const row = this.memberRow(skeleton);
+    const verdict = claim({ row, secretHash, githubId: who.id, requireSignIn: this.requireSignIn() }, safeEqual);
+    if (!verdict.ok) {
+      return new Response(`the name "${name}" is ${verdict.reason.replace(/^name /, "")} in this room; pick another`, { status: 409 });
+    }
+
+    // One name per account: signing in under a new name gives up the old one.
+    const old = this.sql
+      .exec(`SELECT name FROM members WHERE github_id = ? AND name != ?`, who.id, skeleton)
+      .toArray()
+      .map((r) => r.name);
+    if (old.length) {
+      this.sql.exec(`DELETE FROM members WHERE github_id = ? AND name != ?`, who.id, skeleton);
+      this.closeWhere((a) => old.includes(nameSkeleton(a.name)), 4001, `${who.login} signed in as ${name}`);
+    }
+    // A name taken over from an unsigned holder: drop their connections.
+    if (row && row.github_id == null && !safeEqual(row.secret_hash, secretHash)) {
+      this.closeWhere((a) => nameSkeleton(a.name) === skeleton, 4001, `${who.login} signed in as ${name}`);
+    }
+    this.sql.exec(
+      `INSERT OR REPLACE INTO members (name, secret_hash, github_id, login) VALUES (?, ?, ?, ?)`,
+      skeleton,
+      secretHash,
+      who.id,
+      who.login,
+    );
+    this.sql.exec(
+      `INSERT OR REPLACE INTO devices (secret_hash, github_id, checked_at) VALUES (?, ?, ?)`,
+      secretHash,
+      who.id,
+      Date.now(),
+    );
+    // The room's creator, signing in from the device that made the room,
+    // becomes its owner. Once only: a later sign-in can't move ownership.
+    const creator = this.meta("creator_hash");
+    if (creator && safeEqual(creator, secretHash) && this.owners().length === 0) {
+      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('owners', ?)`, JSON.stringify([who.id]));
+    }
+    return Response.json({ login: who.login, via: who.via, owner: this.isOwner(who.id, who.login) });
+  }
+
+  async init(tokenHash, creatorHash = null) {
     const existing = this.sql.exec(`SELECT value FROM meta WHERE key = 'token_hash'`).toArray();
     if (existing.length > 0) throw new Error("room already exists");
     this.sql.exec(`INSERT INTO meta (key, value) VALUES ('token_hash', ?)`, tokenHash);
+    if (creatorHash) this.sql.exec(`INSERT INTO meta (key, value) VALUES ('creator_hash', ?)`, creatorHash);
   }
 
   async fetch(request) {
     const url = new URL(request.url);
+    if (request.method === "POST" && url.pathname.endsWith("/sign-in")) return this.signIn(request);
     const stored = this.sql.exec(`SELECT value FROM meta WHERE key = 'token_hash'`).toArray();
     if (stored.length === 0) return new Response("no such room", { status: 404 });
 
@@ -113,15 +277,26 @@ export class Room extends DurableObject {
       return new Response(err.message, { status: 400 });
     }
 
-    // A name belongs to the first member secret that used it, compared by
-    // skeleton so lookalikes ("Shrish" vs "ShrIsh") count as the same name.
+    // A name belongs to the first member secret that used it, or, once
+    // signed in, to a GitHub account and the devices it signed in from.
+    // Compared by skeleton so lookalikes ("Shrish" vs "ShrIsh") count as
+    // the same name.
     const skeleton = nameSkeleton(name);
-    const owner = this.sql.exec(`SELECT secret_hash FROM members WHERE name = ?`, skeleton).toArray();
-    if (owner.length === 0) {
-      this.sql.exec(`INSERT INTO members (name, secret_hash) VALUES (?, ?)`, skeleton, secretHash);
-    } else if (!safeEqual(owner[0].secret_hash, secretHash)) {
-      return new Response(`the name "${name}" is taken in this room (or looks too much like one that is); pick another`, { status: 409 });
+    const row = this.memberRow(skeleton);
+    const verdict = admit(
+      { requireSignIn: this.requireSignIn(), row, secretHash, device: this.deviceRow(secretHash) },
+      safeEqual,
+    );
+    if (!verdict.ok) {
+      const reason =
+        verdict.status === 409
+          ? `the name "${name}" is taken in this room (or looks too much like one that is); pick another`
+          : verdict.reason;
+      return new Response(reason, { status: verdict.status });
     }
+    if (verdict.claim) this.sql.exec(`INSERT INTO members (name, secret_hash) VALUES (?, ?)`, skeleton, secretHash);
+    const login = verdict.signedIn ? row.login : null;
+    const githubId = verdict.signedIn ? row.github_id : null;
 
     // The same member may hold several connections at once (two Claude
     // sessions in one folder, or a reconnect before the old socket is gone).
@@ -129,13 +304,13 @@ export class Room extends DurableObject {
 
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ name });
+    server.serializeAttachment({ name, login, githubId });
     this.broadcastPresence();
     return new Response(null, { status: 101, webSocket: client });
   }
 
   async webSocketMessage(ws, raw) {
-    const { name } = ws.deserializeAttachment();
+    const { name, login, githubId } = ws.deserializeAttachment();
     let frame;
     try {
       frame = parseClientFrame(raw);
@@ -147,7 +322,7 @@ export class Room extends DurableObject {
 
     if (frame.type === "sync") {
       const rows = this.sql
-        .exec(`SELECT seq, sender, ts, cid, payload FROM messages WHERE seq > ? ORDER BY seq`, frame.since)
+        .exec(`SELECT seq, sender, sender_login, ts, cid, payload FROM messages WHERE seq > ? ORDER BY seq`, frame.since)
         .toArray();
       for (const row of rows) ws.send(JSON.stringify(toWire(row)));
       for (const r of this.sql.exec(`SELECT name, seq FROM reads`).toArray()) {
@@ -169,8 +344,74 @@ export class Room extends DurableObject {
       return;
     }
 
+    if (frame.type === "require_sign_in") {
+      if (githubId == null) {
+        ws.send(JSON.stringify({ type: "error", error: "sign in with GitHub first (/unpair:verify); then you can require it" }));
+        return;
+      }
+      if (!this.isOwner(githubId, login)) {
+        ws.send(JSON.stringify({ type: "error", error: "only the room's owner (its creator) or a relay admin can require sign-in" }));
+        return;
+      }
+      if (this.requireSignIn()) {
+        ws.send(JSON.stringify({ type: "notice", text: "This room already requires GitHub sign-in." }));
+        return;
+      }
+      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('require_sign_in', '1')`);
+      this.closeWhere((a) => a.githubId == null, 4001, "this room now requires GitHub sign-in; sign in with /unpair:verify");
+      ws.send(JSON.stringify({ type: "notice", text: `This room now requires GitHub sign-in. Members who haven't signed in are disconnected until they do.` }));
+      this.broadcastPresence();
+      return;
+    }
+
+    if (frame.type === "remove") {
+      if (!this.requireSignIn()) {
+        ws.send(JSON.stringify({ type: "error", error: "removing someone only holds in a room that requires GitHub sign-in; require it first" }));
+        return;
+      }
+      if (!this.isOwner(githubId, login)) {
+        ws.send(JSON.stringify({ type: "error", error: "only the room's owner (its creator) or a relay admin can remove members" }));
+        return;
+      }
+      const skeleton = nameSkeleton(frame.name);
+      const target = this.memberRow(skeleton);
+      if (!target) {
+        ws.send(JSON.stringify({ type: "error", error: `nobody named "${frame.name}" in this room` }));
+        return;
+      }
+      if (target.github_id === githubId) {
+        ws.send(JSON.stringify({ type: "error", error: "you can't remove yourself" }));
+        return;
+      }
+      if (this.isOwner(target.github_id, target.login)) {
+        ws.send(JSON.stringify({ type: "error", error: `${frame.name} is an owner of this room and can't be removed` }));
+        return;
+      }
+      if (target.github_id != null) {
+        this.sql.exec(
+          `INSERT OR REPLACE INTO removed (github_id, login, by_login, ts) VALUES (?, ?, ?, ?)`,
+          target.github_id,
+          target.login,
+          login,
+          Date.now(),
+        );
+        this.sql.exec(`DELETE FROM devices WHERE github_id = ?`, target.github_id);
+        this.sql.exec(`DELETE FROM members WHERE github_id = ?`, target.github_id);
+      }
+      this.sql.exec(`DELETE FROM members WHERE name = ?`, skeleton);
+      this.closeWhere(
+        (a) => nameSkeleton(a.name) === skeleton || (target.github_id != null && a.githubId === target.github_id),
+        4003,
+        `removed from this room by ${login}`,
+      );
+      const who = target.login ? `${frame.name} (GitHub ${target.login})` : frame.name;
+      ws.send(JSON.stringify({ type: "notice", text: `Removed ${who}. They can't connect or sign in to this room again.` }));
+      this.broadcastPresence();
+      return;
+    }
+
     // frame.type === "send"
-    const dup = this.sql.exec(`SELECT seq, sender, ts, cid, payload FROM messages WHERE cid = ?`, frame.id).toArray();
+    const dup = this.sql.exec(`SELECT seq, sender, sender_login, ts, cid, payload FROM messages WHERE cid = ?`, frame.id).toArray();
     if (dup.length > 0) {
       // A resend after a reconnect: echo the stored copy so the sender learns its seq.
       ws.send(JSON.stringify(toWire(dup[0])));
@@ -183,8 +424,9 @@ export class Room extends DurableObject {
     }
     const row = this.sql
       .exec(
-        `INSERT INTO messages (sender, ts, cid, payload) VALUES (?, ?, ?, ?) RETURNING seq, sender, ts, cid, payload`,
+        `INSERT INTO messages (sender, sender_login, ts, cid, payload) VALUES (?, ?, ?, ?, ?) RETURNING seq, sender, sender_login, ts, cid, payload`,
         name,
+        login ?? null,
         Date.now(),
         frame.id,
         frame.payload,
@@ -205,8 +447,10 @@ export class Room extends DurableObject {
 
   broadcastPresence(leaving) {
     const sockets = this.ctx.getWebSockets().filter((s) => s !== leaving);
-    const members = [...new Set(sockets.map((s) => s.deserializeAttachment().name))];
-    const wire = JSON.stringify({ type: "presence", members });
+    const attachments = sockets.map((s) => s.deserializeAttachment());
+    const members = [...new Set(attachments.map((a) => a.name))];
+    const signedIn = Object.fromEntries(attachments.filter((a) => a.login).map((a) => [a.name, a.login]));
+    const wire = JSON.stringify({ type: "presence", members, signedIn, requireSignIn: this.requireSignIn() });
     for (const s of sockets) {
       try {
         s.send(wire);
@@ -218,5 +462,9 @@ export class Room extends DurableObject {
 }
 
 function toWire(row) {
-  return { type: "msg", seq: row.seq, from: row.sender, ts: row.ts, id: row.cid, payload: row.payload };
+  const wire = { type: "msg", seq: row.seq, from: row.sender, ts: row.ts, id: row.cid, payload: row.payload };
+  // The sender's GitHub login when they were signed in: the relay vouches
+  // for it, the ciphertext can't.
+  if (row.sender_login) wire.login = row.sender_login;
+  return wire;
 }
