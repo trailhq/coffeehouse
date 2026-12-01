@@ -10,11 +10,15 @@
 //   status   -> print the room's state as JSON, for the status line mod
 //   wake N   -> claim message N for waking an idle session, so that two
 //               sessions in one project folder don't both start a turn for it
+//   answered N -> note that question N was answered with nobody at the
+//               keyboard (auto-answer), for the headline and the inbox
+//   seen     -> the person is back at the keyboard: drop those notes
 //
 // Reads only the local store, so it is fast and never touches the network.
 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { clearAnswered, headlineItems, noteAnswered } from "../server/src/inbox.mjs";
 import { repoInvite } from "../server/src/invite.mjs";
 import { Store, adoptRooms, bindSession, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, settings } from "../server/src/store.mjs";
 
@@ -27,7 +31,7 @@ const MAX_QUESTIONS = 5;
 const MAX_QUESTION_CHARS = 2000;
 
 const event = process.argv[2];
-const fromMod = event === "status" || event === "wake";
+const fromMod = ["status", "wake", "answered", "seen"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 const store = new Store(homeDir(), projectDirFrom(process.env, input.cwd || process.cwd()));
@@ -41,6 +45,12 @@ if (event === "status") {
 }
 if (event === "wake") {
   claimWake(Number(process.argv[3]));
+  process.exit(0);
+}
+if (event === "answered" || event === "seen") {
+  if (room && event === "answered") noteAnswered(store, Number(process.argv[3]));
+  if (room && event === "seen") clearAnswered(store);
+  emit({ ok: Boolean(room) });
   process.exit(0);
 }
 if (!room) {
@@ -175,8 +185,6 @@ function printStatus() {
   const pending = store.pending();
   const plain = (name) => (isPlainName(name) ? name : "a teammate");
   const bySeq = new Map(store.messages().map((m) => [m.seq, m]));
-  const firstAsk = bySeq.get(pending.toAnswer[0]);
-  const receipts = store.readReceipts().filter((r) => r.read !== null && r.unreadMine.length);
   emit({
     inRoom: true,
     autoAnswer: settings(homeDir()).autoAnswer === true,
@@ -187,23 +195,17 @@ function printStatus() {
     // What's meant for me: only this pops up and wakes the session.
     unreadForMe: forMe.length,
     latestForMe: forMe.length ? { seq: forMe.at(-1).seq, from: plain(forMe.at(-1).from), kind: forMe.at(-1).kind } : null,
-    asks: unread.filter((m) => m.kind === "ask").length,
     toAnswer: pending.toAnswer.length,
     awaiting: pending.awaiting.length,
-    // My messages some teammate with read receipts hasn't read yet.
-    sentUnread: new Set(receipts.flatMap((r) => r.unreadMine)).size,
-    toAnswerFirst: firstAsk ? { seq: firstAsk.seq, from: plain(firstAsk.from) } : null,
+    // Who is waiting on me, who answered me, what was answered for me and
+    // who I'm waiting on: a name and the first words of each, for the headline.
+    ...headlineItems(store),
     // The questions themselves, oldest first, for the person to read in the band.
     questions: pending.toAnswer
       .map((seq) => bySeq.get(seq))
       .filter(Boolean)
       .slice(0, MAX_QUESTIONS)
       .map((m) => ({ seq: m.seq, from: plain(m.from), body: readable(m.body) })),
-    unreadFrom: [...new Set(unread.map((m) => plain(m.from)))],
-    awaitingFirst: pending.awaiting[0] ?? null,
-    unseen: receipts.map((r) => ({ name: r.name, count: r.unreadMine.length })),
-    // Who sent messages that don't decrypt here (a damaged invite).
-    unreadableFrom: [...new Set(store.recentlyUnreadable().map((u) => u.from))],
     away: Object.keys(store.away()).filter(isPlainName),
     update: newerAvailable(),
     latest: latest ? { seq: latest.seq, from: isPlainName(latest.from) ? latest.from : "a teammate", kind: latest.kind } : null,

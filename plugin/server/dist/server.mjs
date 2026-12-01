@@ -40421,118 +40421,11 @@ async function decrypt(key, payload, context = "") {
   return JSON.parse(new TextDecoder().decode(plain));
 }
 
-// src/invite.mjs
-import path from "node:path";
-var PREFIX = "up1.";
-var REPO_INVITE_FILE = path.join(".claude", "unpair.json");
-function encodeInvite({ relayUrl, room, token, key }) {
-  for (const [field, value] of Object.entries({ relayUrl, room, token, key })) {
-    if (typeof value !== "string" || value.length === 0) throw new Error(`invite is missing ${field}`);
-  }
-  const json2 = JSON.stringify({ u: relayUrl, r: room, t: token, k: key });
-  return PREFIX + Buffer.from(json2, "utf8").toString("base64url");
-}
-function decodeInvite(invite) {
-  const text2 = String(invite ?? "").trim();
-  if (!text2.startsWith(PREFIX)) {
-    throw new Error(`that doesn't look like a unpair invite (it should start with ${PREFIX})`);
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(Buffer.from(text2.slice(PREFIX.length), "base64url").toString("utf8"));
-  } catch {
-    throw new Error("the invite is damaged; ask for it again and paste it whole");
-  }
-  const { u, r, t, k } = parsed;
-  if (![u, r, t, k].every((v) => typeof v === "string" && v.length > 0)) {
-    throw new Error("the invite is incomplete; ask for it again and paste it whole");
-  }
-  return { relayUrl: u, room: r, token: t, key: k };
-}
-
-// src/github.mjs
-var GITHUB = (process.env.UNPAIR_GITHUB_URL || "https://github.com").replace(/\/+$/, "");
-var SCOPE = "read:org";
-async function form(url2, params, fetchImpl) {
-  const res = await fetchImpl(url2, {
-    method: "POST",
-    headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams(params).toString()
-  });
-  if (!res.ok) throw new Error(`GitHub answered HTTP ${res.status} at ${url2}`);
-  return res.json();
-}
-async function relayGitHub(relayUrl, fetchImpl = fetch) {
-  const res = await fetchImpl(new URL("/config", relayUrl));
-  if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`the relay at ${relayUrl} answered HTTP ${res.status} for its settings`);
-  return (await res.json())?.github ?? null;
-}
-async function startDeviceFlow(clientId, fetchImpl = fetch) {
-  const out = await form(`${GITHUB}/login/device/code`, { client_id: clientId, scope: SCOPE }, fetchImpl);
-  if (out.error) throw new Error(`GitHub refused to start sign-in: ${out.error_description ?? out.error}`);
-  return {
-    deviceCode: out.device_code,
-    userCode: out.user_code,
-    verificationUri: out.verification_uri,
-    intervalMs: Math.max(1, out.interval ?? 5) * 1e3,
-    expiresAt: Date.now() + (out.expires_in ?? 900) * 1e3
-  };
-}
-async function pollDeviceFlow(clientId, flow, { fetchImpl = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), cancelled = () => false } = {}) {
-  let interval = flow.intervalMs;
-  while (Date.now() < flow.expiresAt) {
-    await sleep(interval);
-    if (cancelled()) throw new Error("sign-in cancelled");
-    const out = await form(
-      `${GITHUB}/login/oauth/access_token`,
-      { client_id: clientId, device_code: flow.deviceCode, grant_type: "urn:ietf:params:oauth:grant-type:device_code" },
-      fetchImpl
-    );
-    if (out.access_token) return out.access_token;
-    if (out.error === "authorization_pending") continue;
-    if (out.error === "slow_down") {
-      interval = (out.interval ?? interval / 1e3 + 5) * 1e3;
-      continue;
-    }
-    if (out.error === "access_denied") throw new Error("sign-in was declined on GitHub");
-    if (out.error === "expired_token") break;
-    throw new Error(`GitHub sign-in failed: ${out.error_description ?? out.error ?? "no token"}`);
-  }
-  throw new Error("the sign-in code expired before it was used; start again");
-}
-async function signInToRelay(room, githubToken, fetchImpl = fetch) {
-  const res = await fetchImpl(new URL(`/rooms/${room.room}/sign-in`, room.relayUrl), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token: room.token, name: room.name, member: room.member, githubToken })
-  });
-  if (!res.ok) {
-    const err = new Error(await res.text() || `the relay refused sign-in (HTTP ${res.status})`);
-    err.status = res.status;
-    throw err;
-  }
-  return res.json();
-}
-
-// src/relay-client.mjs
-import { randomUUID } from "node:crypto";
-
-// node_modules/ws/wrapper.mjs
-var import_stream = __toESM(require_stream(), 1);
-var import_extension = __toESM(require_extension(), 1);
-var import_permessage_deflate = __toESM(require_permessage_deflate(), 1);
-var import_receiver = __toESM(require_receiver(), 1);
-var import_sender = __toESM(require_sender(), 1);
-var import_subprotocol = __toESM(require_subprotocol(), 1);
-var import_websocket = __toESM(require_websocket(), 1);
-var import_websocket_server = __toESM(require_websocket_server(), 1);
-
 // src/store.mjs
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
-import path2 from "node:path";
+import path from "node:path";
 var KINDS = ["tell", "ask", "answer"];
 var PENDING_MS = 8 * 60 * 60 * 1e3;
 var LOCK_WAIT_MS = 2e3;
@@ -40545,31 +40438,31 @@ var DIR_MODE = 448;
 var FILE_MODE = 384;
 function homeDir(env = process.env) {
   if (env.UNPAIR_HOME && !isPluginData(env.UNPAIR_HOME)) return env.UNPAIR_HOME;
-  return path2.join(os.homedir(), ".unpair");
+  return path.join(os.homedir(), ".unpair");
 }
 function oldHomes(env = process.env) {
   return [...new Set([env.CLAUDE_PLUGIN_DATA, env.UNPAIR_HOME].filter((h) => h && isPluginData(h)))];
 }
 function isPluginData(dir) {
-  return path2.resolve(dir).split(path2.sep).join("/").includes("/plugins/data/");
+  return path.resolve(dir).split(path.sep).join("/").includes("/plugins/data/");
 }
 function isSpareFolder(dir) {
-  return path2.resolve(dir).split(path2.sep).join("/").includes("/.claude/spares/");
+  return path.resolve(dir).split(path.sep).join("/").includes("/.claude/spares/");
 }
 function adoptRooms(home2, oldHome) {
-  if (!oldHome || path2.resolve(oldHome) === path2.resolve(home2)) return [];
+  if (!oldHome || path.resolve(oldHome) === path.resolve(home2)) return [];
   let keys;
   try {
-    keys = fs.readdirSync(path2.join(oldHome, "projects"));
+    keys = fs.readdirSync(path.join(oldHome, "projects"));
   } catch (err) {
     if (err.code === "ENOENT") return [];
     throw err;
   }
   const moved = [];
-  fs.mkdirSync(path2.join(home2, "projects"), { recursive: true, mode: DIR_MODE });
+  fs.mkdirSync(path.join(home2, "projects"), { recursive: true, mode: DIR_MODE });
   for (const key of keys) {
-    const from = path2.join(oldHome, "projects", key);
-    const to = path2.join(home2, "projects", key);
+    const from = path.join(oldHome, "projects", key);
+    const to = path.join(home2, "projects", key);
     if (fs.existsSync(to)) continue;
     try {
       fs.renameSync(from, to);
@@ -40584,7 +40477,7 @@ function adoptRooms(home2, oldHome) {
   return moved;
 }
 function settings(home2) {
-  const file2 = path2.join(home2, "settings.json");
+  const file2 = path.join(home2, "settings.json");
   try {
     return JSON.parse(fs.readFileSync(file2, "utf8"));
   } catch (err) {
@@ -40598,10 +40491,10 @@ function signInKey(relayUrl, clientId) {
 }
 function readSignIns(home2) {
   try {
-    return JSON.parse(fs.readFileSync(path2.join(home2, GITHUB_FILE), "utf8")) ?? {};
+    return JSON.parse(fs.readFileSync(path.join(home2, GITHUB_FILE), "utf8")) ?? {};
   } catch (err) {
     if (err.code === "ENOENT") return {};
-    throw new Error(`unpair: ${path2.join(home2, GITHUB_FILE)} is unreadable: ${err.message}`);
+    throw new Error(`unpair: ${path.join(home2, GITHUB_FILE)} is unreadable: ${err.message}`);
   }
 }
 function githubSignIn(home2, relayUrl, clientId) {
@@ -40614,12 +40507,12 @@ function saveGithubSignIn(home2, relayUrl, clientId, entry) {
   if (entry) all[signInKey(relayUrl, clientId)] = entry;
   else delete all[signInKey(relayUrl, clientId)];
   fs.mkdirSync(home2, { recursive: true, mode: DIR_MODE });
-  const tmp = path2.join(home2, `${GITHUB_FILE}.${process.pid}.tmp`);
+  const tmp = path.join(home2, `${GITHUB_FILE}.${process.pid}.tmp`);
   fs.writeFileSync(tmp, JSON.stringify(all, null, 2), { mode: FILE_MODE });
-  fs.renameSync(tmp, path2.join(home2, GITHUB_FILE));
+  fs.renameSync(tmp, path.join(home2, GITHUB_FILE));
 }
 function updateSettings(home2, patch) {
-  const file2 = path2.join(home2, "settings.json");
+  const file2 = path.join(home2, "settings.json");
   const next = { ...settings(home2), ...patch };
   fs.mkdirSync(home2, { recursive: true, mode: DIR_MODE });
   const tmp = `${file2}.${process.pid}.tmp`;
@@ -40631,7 +40524,7 @@ function projectDirFrom(env = process.env, fallback = process.cwd()) {
   return env.UNPAIR_PROJECT_DIR || env.CLAUDE_PROJECT_DIR || fallback;
 }
 function sessionFile(home2, pid) {
-  return path2.join(home2, "sessions", `${pid}.json`);
+  return path.join(home2, "sessions", `${pid}.json`);
 }
 function boundProjectDir(home2, pid) {
   try {
@@ -40644,7 +40537,7 @@ function boundProjectDir(home2, pid) {
 function pruneSessions(home2) {
   let names;
   try {
-    names = fs.readdirSync(path2.join(home2, "sessions"));
+    names = fs.readdirSync(path.join(home2, "sessions"));
   } catch (err) {
     if (err.code === "ENOENT") return;
     throw err;
@@ -40652,7 +40545,7 @@ function pruneSessions(home2) {
   for (const name of names) {
     const pid = Number(name.replace(/\.json$/, ""));
     if (!Number.isInteger(pid) || isAlive(pid)) continue;
-    fs.rmSync(path2.join(home2, "sessions", name), { force: true });
+    fs.rmSync(path.join(home2, "sessions", name), { force: true });
   }
 }
 function isAlive(pid) {
@@ -40677,18 +40570,21 @@ function newerVersion(a, b) {
 }
 function pluginVersion(pluginRoot) {
   try {
-    const v = JSON.parse(fs.readFileSync(path2.join(pluginRoot, ".claude-plugin", "plugin.json"), "utf8")).version;
+    const v = JSON.parse(fs.readFileSync(path.join(pluginRoot, ".claude-plugin", "plugin.json"), "utf8")).version;
     return isVersion(v) ? v : null;
   } catch {
     return null;
   }
 }
+function oneLine(body) {
+  return String(body ?? "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim();
+}
 function quotedNote(body) {
-  const line = String(body ?? "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim();
+  const line = oneLine(body);
   return JSON.stringify(line.length > 200 ? `${line.slice(0, 199)}\u2026` : line);
 }
 function membershipElsewhere(home2, relayUrl, roomId) {
-  const projects = path2.join(home2, "projects");
+  const projects = path.join(home2, "projects");
   let dirs;
   try {
     dirs = fs.readdirSync(projects);
@@ -40700,7 +40596,7 @@ function membershipElsewhere(home2, relayUrl, roomId) {
   for (const dir of dirs) {
     let room;
     try {
-      room = JSON.parse(fs.readFileSync(path2.join(projects, dir, "room.json"), "utf8"));
+      room = JSON.parse(fs.readFileSync(path.join(projects, dir, "room.json"), "utf8"));
     } catch {
       continue;
     }
@@ -40722,11 +40618,11 @@ var Store = class {
     } catch {
     }
     const key = createHash("sha256").update(real).digest("hex").slice(0, 16);
-    this.dir = path2.join(home2, "projects", key);
+    this.dir = path.join(home2, "projects", key);
     this.projectDir = real;
   }
   file(name) {
-    return path2.join(this.dir, name);
+    return path.join(this.dir, name);
   }
   readJson(name, fallback) {
     try {
@@ -40847,7 +40743,7 @@ var Store = class {
       mention: new RegExp(`@${escaped}(?![A-Za-z0-9_])`, "i"),
       othersOnline: this.state().members.filter((n) => n !== room.name).length,
       // The person chose to follow the whole room (/unpair:follow).
-      followAll: settings(path2.dirname(path2.dirname(this.dir))).followAll === true
+      followAll: settings(path.dirname(path.dirname(this.dir))).followAll === true
     };
   }
   unreadForMe() {
@@ -40905,7 +40801,7 @@ var Store = class {
   // (`to`, a Store for it), for a room saved under the wrong folder.
   moveRoomTo(to) {
     if (to.room()) throw new Error(`unpair: ${to.projectDir} already has a room`);
-    fs.mkdirSync(path2.dirname(to.dir), { recursive: true, mode: DIR_MODE });
+    fs.mkdirSync(path.dirname(to.dir), { recursive: true, mode: DIR_MODE });
     fs.renameSync(this.dir, to.dir);
     to.saveRoom(to.room());
   }
@@ -40952,6 +40848,142 @@ var Store = class {
     fs.rmSync(this.dir, { recursive: true, force: true });
   }
 };
+
+// src/inbox.mjs
+var ANSWERED_MS = 8 * 60 * 60 * 1e3;
+var ANSWERED_FILE = "answered.json";
+function clearAnswered(store2) {
+  if (store2.readJson(ANSWERED_FILE, []).length) store2.writeJson(ANSWERED_FILE, []);
+}
+function answeredForMe(store2, now = Date.now()) {
+  const room = store2.room();
+  if (!room) return [];
+  const noted = store2.readJson(ANSWERED_FILE, []).filter((a) => now - a.ts < ANSWERED_MS);
+  if (!noted.length) return [];
+  const messages = store2.messages();
+  return noted.map(({ replyTo }) => ({
+    ask: messages.find((m) => m.seq === replyTo),
+    answer: messages.filter((m) => m.from === room.name && m.kind === "answer" && m.reply_to === replyTo).at(-1)
+  })).filter((a) => a.ask && a.answer);
+}
+function inboxSections(store2, now = Date.now()) {
+  const room = store2.room();
+  if (!room) return null;
+  const ctx = store2.forMeContext();
+  const unread = store2.unread();
+  const open2 = new Set(store2.pending(now).toAnswer);
+  const waitingOnYou = open2.size ? store2.messages().filter((m) => open2.has(m.seq)) : [];
+  const replies = unread.filter((m) => m.kind === "answer" && ctx.mine.has(m.reply_to));
+  const taken = new Set([...waitingOnYou, ...replies].map((m) => m.seq));
+  return { waitingOnYou, replies, answeredForYou: answeredForMe(store2, now), rest: unread.filter((m) => !taken.has(m.seq)) };
+}
+
+// src/invite.mjs
+import path2 from "node:path";
+var PREFIX = "up1.";
+var REPO_INVITE_FILE = path2.join(".claude", "unpair.json");
+function encodeInvite({ relayUrl, room, token, key }) {
+  for (const [field, value] of Object.entries({ relayUrl, room, token, key })) {
+    if (typeof value !== "string" || value.length === 0) throw new Error(`invite is missing ${field}`);
+  }
+  const json2 = JSON.stringify({ u: relayUrl, r: room, t: token, k: key });
+  return PREFIX + Buffer.from(json2, "utf8").toString("base64url");
+}
+function decodeInvite(invite) {
+  const text2 = String(invite ?? "").trim();
+  if (!text2.startsWith(PREFIX)) {
+    throw new Error(`that doesn't look like a unpair invite (it should start with ${PREFIX})`);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(Buffer.from(text2.slice(PREFIX.length), "base64url").toString("utf8"));
+  } catch {
+    throw new Error("the invite is damaged; ask for it again and paste it whole");
+  }
+  const { u, r, t, k } = parsed;
+  if (![u, r, t, k].every((v) => typeof v === "string" && v.length > 0)) {
+    throw new Error("the invite is incomplete; ask for it again and paste it whole");
+  }
+  return { relayUrl: u, room: r, token: t, key: k };
+}
+
+// src/github.mjs
+var GITHUB = (process.env.UNPAIR_GITHUB_URL || "https://github.com").replace(/\/+$/, "");
+var SCOPE = "read:org";
+async function form(url2, params, fetchImpl) {
+  const res = await fetchImpl(url2, {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(params).toString()
+  });
+  if (!res.ok) throw new Error(`GitHub answered HTTP ${res.status} at ${url2}`);
+  return res.json();
+}
+async function relayGitHub(relayUrl, fetchImpl = fetch) {
+  const res = await fetchImpl(new URL("/config", relayUrl));
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`the relay at ${relayUrl} answered HTTP ${res.status} for its settings`);
+  return (await res.json())?.github ?? null;
+}
+async function startDeviceFlow(clientId, fetchImpl = fetch) {
+  const out = await form(`${GITHUB}/login/device/code`, { client_id: clientId, scope: SCOPE }, fetchImpl);
+  if (out.error) throw new Error(`GitHub refused to start sign-in: ${out.error_description ?? out.error}`);
+  return {
+    deviceCode: out.device_code,
+    userCode: out.user_code,
+    verificationUri: out.verification_uri,
+    intervalMs: Math.max(1, out.interval ?? 5) * 1e3,
+    expiresAt: Date.now() + (out.expires_in ?? 900) * 1e3
+  };
+}
+async function pollDeviceFlow(clientId, flow, { fetchImpl = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), cancelled = () => false } = {}) {
+  let interval = flow.intervalMs;
+  while (Date.now() < flow.expiresAt) {
+    await sleep(interval);
+    if (cancelled()) throw new Error("sign-in cancelled");
+    const out = await form(
+      `${GITHUB}/login/oauth/access_token`,
+      { client_id: clientId, device_code: flow.deviceCode, grant_type: "urn:ietf:params:oauth:grant-type:device_code" },
+      fetchImpl
+    );
+    if (out.access_token) return out.access_token;
+    if (out.error === "authorization_pending") continue;
+    if (out.error === "slow_down") {
+      interval = (out.interval ?? interval / 1e3 + 5) * 1e3;
+      continue;
+    }
+    if (out.error === "access_denied") throw new Error("sign-in was declined on GitHub");
+    if (out.error === "expired_token") break;
+    throw new Error(`GitHub sign-in failed: ${out.error_description ?? out.error ?? "no token"}`);
+  }
+  throw new Error("the sign-in code expired before it was used; start again");
+}
+async function signInToRelay(room, githubToken, fetchImpl = fetch) {
+  const res = await fetchImpl(new URL(`/rooms/${room.room}/sign-in`, room.relayUrl), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token: room.token, name: room.name, member: room.member, githubToken })
+  });
+  if (!res.ok) {
+    const err = new Error(await res.text() || `the relay refused sign-in (HTTP ${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.json();
+}
+
+// src/relay-client.mjs
+import { randomUUID } from "node:crypto";
+
+// node_modules/ws/wrapper.mjs
+var import_stream = __toESM(require_stream(), 1);
+var import_extension = __toESM(require_extension(), 1);
+var import_permessage_deflate = __toESM(require_permessage_deflate(), 1);
+var import_receiver = __toESM(require_receiver(), 1);
+var import_sender = __toESM(require_sender(), 1);
+var import_subprotocol = __toESM(require_subprotocol(), 1);
+var import_websocket = __toESM(require_websocket(), 1);
+var import_websocket_server = __toESM(require_websocket_server(), 1);
 
 // src/relay-client.mjs
 var WebSocketImpl = import_websocket.default;
@@ -41582,16 +41614,27 @@ ${PEER_FRAME}
 tool(
   "pair_inbox",
   {
-    description: "Read new messages from teammates' Claudes in this project's room, and mark them read.",
-    inputSchema: {}
+    description: "Read new messages from teammates' Claudes in this project's room, and mark them read. grouped: true (for /unpair:inbox, when the user asks to see their inbox) returns them sorted into what's waiting on the user, replies to them, what was answered for them, and everything else.",
+    inputSchema: {
+      grouped: external_exports.boolean().optional().describe("true to get the messages sorted into sections, for /unpair:inbox; leave out for the plain list")
+    }
   },
-  async () => {
+  async ({ grouped }) => {
     try {
       requireRoom();
     } catch (err) {
       return fail(err.message);
     }
     const unread = store.unread();
+    if (grouped) {
+      const sections = inboxSections(store);
+      clearAnswered(store);
+      if (unread.length) {
+        store.markRead(unread.at(-1).seq);
+        connection.sendRead(unread.at(-1).seq);
+      }
+      return text(formatSections(sections));
+    }
     if (unread.length === 0) return text("No new messages.");
     store.markRead(unread.at(-1).seq);
     connection.sendRead(unread.at(-1).seq);
@@ -41600,6 +41643,26 @@ tool(
 ${formatMessages(unread)}`);
   }
 );
+function formatSections({ waitingOnYou, replies, answeredForYou, rest }) {
+  if (!waitingOnYou.length && !replies.length && !answeredForYou.length && !rest.length) {
+    return "Nothing new: no question is waiting on your user, and there are no replies, no answers sent for them, and no other unread messages.";
+  }
+  const section = (title, how, messages) => `== ${title} (${messages.length}) ==
+${messages.length ? `${how}
+
+${formatMessages(messages)}` : "None."}`;
+  return [
+    PEER_FRAME,
+    section("Waiting on you", "Questions asked of your user that nobody has answered yet, oldest first. Show each in full, never summarized.", waitingOnYou),
+    section("Replies to you", "Answers to your user's own messages. Show each in full.", replies),
+    section(
+      "Answered for you",
+      "What this user's own Claude sent in their name while they were away (auto-answer). Show each word for word, with who it went to.",
+      answeredForYou.map((a) => a.answer)
+    ),
+    section("Everything else", "The other unread messages. Sum these up in a few lines, grouped by topic; say first if any is addressed to your user by name.", rest)
+  ].join("\n\n");
+}
 tool(
   "pair_history",
   {

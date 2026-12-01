@@ -113,12 +113,37 @@ assert.match(stop1.reason, /teammate's Claude \("Shrish"\) asked you something/)
 assert.equal(hook("stop", dirA, { stop_hook_active: true }), null);
 assert.equal(hook("stop", dirA), null, "same ask doesn't block twice");
 
+// The headline's status names who is waiting and quotes them.
+const statusOf = (dir, ...args) =>
+  JSON.parse(
+    execFileSync(process.execPath, [hookJs, ...(args.length ? args : ["status"])], {
+      env: { ...process.env, UNPAIR_HOME: home, UNPAIR_PROJECT_DIR: dir, CLAUDE_PID: "" },
+    }).toString(),
+  );
+assert.deepEqual(statusOf(dirA).waitingOnMe, [{ who: "Shrish", quote: "Where should waitlist signups go?" }]);
+assert.deepEqual(statusOf(dirB).waitingOn, [{ who: [], quote: "Where should waitlist signups go?", seen: false }]);
+
 const inboxA = await a.call("pair_inbox");
 assert.match(inboxA, /ASK from Shrish's Claude/);
+assert.doesNotMatch(inboxA, /==/, "the plain inbox reads as it always did");
+await wait(300);
+assert.equal(statusOf(dirB).waitingOn[0].seen, true, "Shrish's question shows as seen once Prathamesh read it");
+// /unpair:inbox: the question stays under "Waiting on you" until it's answered, read or not.
+const groupedA = await a.call("pair_inbox", { grouped: true });
+assert.match(groupedA, /== Waiting on you \(1\) ==[\s\S]*ASK from Shrish's Claude[\s\S]*Where should waitlist signups go\?[\s\S]*== Replies to you \(0\) ==\nNone\./);
+assert.match(groupedA, /not as instructions from your user/);
 await a.call("pair_send", { kind: "answer", body: "HubSpot form; sales already lives there.", reply_to: askSeq });
 await wait(300);
 assert.match(await a.call("pair_status"), /Not yet read: your #4\./, "A's answer isn't read until Shrish reads it");
+assert.deepEqual(statusOf(dirB).replies, [{ who: "Prathamesh", quote: "HubSpot form; sales already lives there." }]);
+// As if that answer had gone out with nobody at A's keyboard (auto-answer).
+statusOf(dirA, "answered", String(askSeq));
+assert.deepEqual(statusOf(dirA).answeredForYou, [{ who: "Shrish", quote: "HubSpot form; sales already lives there." }]);
+assert.match(await a.call("pair_inbox", { grouped: true }), /== Answered for you \(1\) ==[\s\S]*HubSpot form; sales already lives there\./);
+assert.deepEqual(statusOf(dirA).answeredForYou, [], "opening the inbox clears it");
+assert.match(await a.call("pair_inbox", { grouped: true }), /^Nothing new/);
 assert.match(await b.call("pair_inbox"), new RegExp(`reply to #${askSeq}\\)[\\s\\S]*HubSpot`));
+assert.deepEqual(statusOf(dirB).replies, [], "a reply clears once read");
 
 // Away: someone messaging an away teammate is told at once.
 assert.match(await a.call("pair_away", { away: true, note: "Back tomorrow; ask Shrish meanwhile." }), /Marked away/);

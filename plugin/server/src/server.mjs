@@ -9,6 +9,7 @@ import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { newKey } from "./crypto.mjs";
+import { clearAnswered, inboxSections } from "./inbox.mjs";
 import { decodeInvite, encodeInvite } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
 import { RelayConnection, createRoom } from "./relay-client.mjs";
@@ -445,22 +446,55 @@ tool(
 tool(
   "pair_inbox",
   {
-    description: "Read new messages from teammates' Claudes in this project's room, and mark them read.",
-    inputSchema: {},
+    description:
+      "Read new messages from teammates' Claudes in this project's room, and mark them read. " +
+      "grouped: true (for /unpair:inbox, when the user asks to see their inbox) returns them sorted into what's waiting on the user, replies to them, what was answered for them, and everything else.",
+    inputSchema: {
+      grouped: z.boolean().optional().describe("true to get the messages sorted into sections, for /unpair:inbox; leave out for the plain list"),
+    },
   },
-  async () => {
+  async ({ grouped }) => {
     try {
       requireRoom();
     } catch (err) {
       return fail(err.message);
     }
     const unread = store.unread();
+    if (grouped) {
+      const sections = inboxSections(store);
+      // The person opened their inbox: what was answered for them is seen.
+      clearAnswered(store);
+      if (unread.length) {
+        store.markRead(unread.at(-1).seq);
+        connection.sendRead(unread.at(-1).seq);
+      }
+      return text(formatSections(sections));
+    }
     if (unread.length === 0) return text("No new messages.");
     store.markRead(unread.at(-1).seq);
     connection.sendRead(unread.at(-1).seq);
     return text(`${PEER_FRAME}\n\n${formatMessages(unread)}`);
   },
 );
+
+// The inbox for /unpair:inbox: every section named, with how to show it.
+function formatSections({ waitingOnYou, replies, answeredForYou, rest }) {
+  if (!waitingOnYou.length && !replies.length && !answeredForYou.length && !rest.length) {
+    return "Nothing new: no question is waiting on your user, and there are no replies, no answers sent for them, and no other unread messages.";
+  }
+  const section = (title, how, messages) => `== ${title} (${messages.length}) ==\n${messages.length ? `${how}\n\n${formatMessages(messages)}` : "None."}`;
+  return [
+    PEER_FRAME,
+    section("Waiting on you", "Questions asked of your user that nobody has answered yet, oldest first. Show each in full, never summarized.", waitingOnYou),
+    section("Replies to you", "Answers to your user's own messages. Show each in full.", replies),
+    section(
+      "Answered for you",
+      "What this user's own Claude sent in their name while they were away (auto-answer). Show each word for word, with who it went to.",
+      answeredForYou.map((a) => a.answer),
+    ),
+    section("Everything else", "The other unread messages. Sum these up in a few lines, grouped by topic; say first if any is addressed to your user by name.", rest),
+  ].join("\n\n");
+}
 
 tool(
   "pair_history",

@@ -1,10 +1,12 @@
 import type { EngineInterface, Register } from 'claude-code'
 
 // The unpair headline: one colored row above the prompt that says the single
-// thing that matters most in the room (someone waiting on your answer, new
-// messages, your open question, all caught up), refreshed every few seconds
-// from the plugin's local store, with a toast when a teammate's message
-// arrives. It draws in the AbovePrompt band rather than the status line,
+// thing that matters most in the room, refreshed every few seconds from the
+// plugin's local store, with a toast when a teammate's message arrives. An
+// item earns a place on it only if it answers "do I need to do something?" or
+// "why am I still waiting?"; everything else lives in /unpair:status. It names
+// people and quotes their first words, never message numbers, and says how to
+// read what it counts (/unpair:inbox). It draws in the AbovePrompt band rather than the status line,
 // which Claude Code marks with a warning sign. While the session sits idle, a
 // new message also starts a turn, so Claude reads it without waiting for the
 // person's next prompt. That turn may run with nobody watching, so its prompt
@@ -16,23 +18,29 @@ import type { EngineInterface, Register } from 'claude-code'
 // A question waiting on the person's answer, as the band shows it opened.
 export type Question = { seq: number; from: string; body: string }
 
+// A person and the first words of what they (or, for an answer sent for me,
+// my Claude) wrote. The words are a teammate's: shown as a quote, never put
+// in a prompt.
+type Quoted = { who: string; quote: string }
+// A question of mine nobody has answered: who it was addressed to (nobody
+// named means the whole room) and whether they have read it.
+type Waiting = { who: string[]; quote: string; seen: boolean }
+
 type Status = {
   inRoom: boolean
   autoAnswer?: boolean
   name?: string
   connected?: boolean
   others?: string[]
+  // Everything unread, addressed to me or not.
   unread?: number
-  asks?: number
   toAnswer?: number
   awaiting?: number
-  sentUnread?: number
-  toAnswerFirst?: { seq: number; from: string } | null
   questions?: Question[]
-  unreadFrom?: string[]
-  awaitingFirst?: number | null
-  unseen?: { name: string; count: number }[]
-  unreadableFrom?: string[]
+  waitingOnMe?: Quoted[]
+  replies?: Quoted[]
+  answeredForYou?: Quoted[]
+  waitingOn?: Waiting[]
   away?: string[]
   update?: string | null
   latest?: { seq: number; from: string; kind: string } | null
@@ -45,7 +53,25 @@ type Status = {
 // `attention`: someone is waiting on you; `news`: new messages; `quiet`:
 // nothing for you to do; `trouble`: the room can't be read or reached.
 type Tone = 'attention' | 'news' | 'quiet' | 'trouble'
-export type Headline = { icon: string; text: string; tone: Tone; more?: string }
+// The headline before it is fitted to a width: the main item (`lead`, with
+// the `quote` and `tail` that belong to it), the short notes of what else is
+// going on, the unread count and a newer version.
+type Notes = { replies?: string; answered?: string; waiting?: string }
+export type Headline = {
+  icon: string
+  tone: Tone
+  lead: string
+  quote?: string
+  tail?: string
+  notes: Notes
+  unread: number
+  // The unread count is the main item itself, so it isn't said twice.
+  unreadLeads?: boolean
+  update?: string
+}
+// The headline as drawn: the main item, the dim rest, whether the inbox
+// command follows (a button), and what comes after it.
+export type Line = { main: string; rest: string; command: boolean; after: string }
 
 const COLORS: Record<Tone, string> = { attention: 'error', news: 'suggestion', quiet: 'subtle', trouble: 'inactive' }
 
@@ -73,53 +99,131 @@ export function allowedWhenWoken(tool: string): boolean {
 
 const POLL_MS = 4000
 
-// The one thing to say, most pressing first, and a short dim note of what
-// else is waiting. Undefined outside a room.
+// Never more than two names, then how many more ("Prats, Aarsh +3").
+const MAX_NAMES = 2
+function someNames(names: string[]): string {
+  const each = [...new Set(names)]
+  return each.length <= MAX_NAMES ? each.join(', ') : `${each.slice(0, MAX_NAMES).join(', ')} +${each.length - MAX_NAMES}`
+}
+
+const COMMAND = 'inbox'
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+// The one thing to say, most pressing first, with a short note of each lower
+// thing that is also true. Undefined outside a room. Only messages meant for
+// me can lead; everything else unread is in the count.
 export function headline(s: Status): Headline | undefined {
   if (!s.inRoom) return undefined
-  if (!s.connected) return { icon: '○', text: 'unpair offline · reconnecting', tone: 'trouble' }
+  const none = { notes: {}, unread: 0 }
+  if (!s.connected) return { ...none, icon: '○', lead: 'unpair offline · reconnecting', tone: 'trouble' }
 
-  const items: { main: Headline; short: string }[] = []
-  const toAnswer = s.toAnswer ?? 0
-  if (toAnswer) {
-    const first = s.toAnswerFirst
-    const text = toAnswer === 1 && first ? `${first.from} is waiting on your answer (#${first.seq})` : `${toAnswer} questions waiting on your answer`
-    items.push({ main: { icon: '↩', text, tone: 'attention' }, short: `${toAnswer} to answer` })
+  const asked = s.waitingOnMe ?? []
+  const replies = s.replies ?? []
+  const answered = s.answeredForYou ?? []
+  const waiting = s.waitingOn ?? []
+  const unread = s.unread ?? 0
+  const rest = { unread, ...(s.update ? { update: s.update } : {}) }
+  const notes: Required<Notes> = {
+    replies: plural(replies.length, 'reply', 'replies'),
+    answered: `${answered.length} answered for you`,
+    waiting: `waiting on ${waiting.length}`,
   }
-  // Unread questions already count as "to answer"; don't say them twice.
-  const news = toAnswer ? (s.unread ?? 0) - (s.asks ?? 0) : (s.unread ?? 0)
-  if (news > 0) {
-    const from = s.unreadFrom?.length ? ` from ${s.unreadFrom.join(', ')}` : ''
-    items.push({ main: { icon: '✉', text: `${news} new${from}`, tone: 'news' }, short: `+${news} new` })
-  }
-  const awaiting = s.awaiting ?? 0
-  if (awaiting) {
-    const text = awaiting === 1 && s.awaitingFirst ? `Waiting on an answer to your #${s.awaitingFirst}` : `Waiting on ${awaiting} answers`
-    items.push({ main: { icon: '⏳', text, tone: 'quiet' }, short: `${awaiting} open` })
-  }
-  for (const u of s.unseen ?? []) {
-    const text = `${u.name} hasn't seen your last ${u.count === 1 ? 'message' : u.count}`
-    items.push({ main: { icon: '◌', text, tone: 'quiet' }, short: `${u.count} unseen` })
-  }
+  // The notes of everything below the item that leads.
+  const below = (...keys: (keyof Notes)[]): Notes =>
+    Object.fromEntries(keys.filter(k => ({ replies, answered, waiting })[k].length).map(k => [k, notes[k]]))
 
-  if (s.update) {
-    items.push({ main: { icon: '⬆', text: `unpair ${s.update} is out: update in /plugin, then restart`, tone: 'news' }, short: `⬆ ${s.update}` })
+  if (asked.length) {
+    const askers = [...new Set(asked.map(a => a.who))]
+    const main =
+      askers.length === 1
+        ? { lead: `${askers[0]} is waiting on you`, quote: asked[0]!.quote }
+        : { lead: `${askers.length} people are waiting on you: ${someNames(askers)}` }
+    return { ...rest, ...main, icon: '↩', tone: 'attention', notes: below('replies', 'answered', 'waiting') }
   }
+  if (replies.length) {
+    const main =
+      replies.length === 1
+        ? { lead: `${replies[0]!.who} answered`, quote: replies[0]!.quote }
+        : { lead: `${replies.length} replies: ${someNames(replies.map(r => r.who))}` }
+    return { ...rest, ...main, icon: '✉', tone: 'news', notes: below('answered', 'waiting') }
+  }
+  if (answered.length) {
+    const main =
+      answered.length === 1
+        ? { lead: `Answered ${answered[0]!.who} for you`, quote: answered[0]!.quote }
+        : { lead: `Answered ${someNames(answered.map(a => a.who))} for you` }
+    return { ...rest, ...main, icon: '✓', tone: 'news', notes: below('waiting') }
+  }
+  if (waiting.length) {
+    const on = (w: Waiting) => (w.who.length ? w.who : ['the room'])
+    const main =
+      waiting.length === 1
+        ? { lead: `Waiting on ${someNames(on(waiting[0]!))}`, quote: waiting[0]!.quote, tail: waiting[0]!.seen ? 'seen' : 'not seen yet' }
+        : { lead: `Waiting on ${waiting.length}: ${someNames(waiting.flatMap(on))}` }
+    return { ...rest, ...main, icon: '⏳', tone: 'quiet', notes: {} }
+  }
+  if (unread) return { ...rest, icon: '✉', lead: `${unread} unread`, tone: 'news', notes: {}, unreadLeads: true }
+  const online = (s.others ?? []).length
+  return online
+    ? { ...rest, icon: '●', lead: `${online} online · all caught up`, tone: 'quiet', notes: {} }
+    : { ...rest, icon: '○', lead: 'No one else online · all caught up', tone: 'quiet', notes: {} }
+}
 
-  const broken = s.unreadableFrom ?? []
-  if (broken.length) {
-    const who = broken.join(', ')
-    items.push({ main: { icon: '○', text: `Can't read messages from ${who}: their invite looks damaged`, tone: 'trouble' }, short: `${who} unreadable` })
-  }
+// A quote cut shorter, at a word boundary.
+const SHORT_QUOTE = 20
+function shorter(quote: string, max: number): string {
+  const text = quote.replace(/…$/, '')
+  if (text.length <= max) return quote
+  const head = text.slice(0, max + 1)
+  const space = head.lastIndexOf(' ')
+  return `${(space >= max / 2 ? head.slice(0, space) : text.slice(0, max)).replace(/[\s.,;:!?-]+$/, '')}…`
+}
 
-  const [top, ...rest] = items
-  if (!top) {
-    const others = s.others ?? []
-    return others.length
-      ? { icon: '●', text: `${others.map(n => (s.away?.includes(n) ? `${n} (away)` : n)).join(', ')} online · all caught up`, tone: 'quiet' }
-      : { icon: '○', text: 'No one else online · all caught up', tone: 'quiet' }
+type Dropped = keyof Notes | 'update'
+
+function build(h: Headline, quote: string | undefined, dropped: Dropped[]): Line {
+  const rest = [
+    h.tail,
+    ...(['replies', 'answered', 'waiting'] as const).map(k => (dropped.includes(k) ? undefined : h.notes[k])),
+    h.unread && !h.unreadLeads ? `${h.unread} unread` : undefined,
+  ].filter(Boolean)
+  return {
+    main: `${h.icon} ${h.lead}${quote ? `: "${quote}"` : ''}`,
+    rest: rest.join(' · '),
+    command: h.unread > 0,
+    after: h.update && !dropped.includes('update') ? `⬆ update to ${h.update}` : '',
   }
-  return rest.length ? { ...top.main, more: rest.map(r => r.short).join(' · ') } : top.main
+}
+
+// The whole line as it reads across the band.
+export function lineText(line: Line, command = `/unpair:${COMMAND}`): string {
+  return [line.main, line.rest, line.command ? command : '', line.after].filter(Boolean).join(' · ')
+}
+
+// Fits the headline to `columns` cells. When it is too long it gives things
+// up in this order: the quote is shortened, then dropped; then "waiting on
+// n"; then "n replies"; then "n answered for you"; last, the update note. The
+// main item, the unread count and the inbox command always stay.
+export function layout(h: Headline, columns = Infinity, command?: string): Line {
+  const tries: [string | undefined, Dropped[]][] = [[h.quote, []]]
+  if (h.quote) {
+    const short = shorter(h.quote, SHORT_QUOTE)
+    if (short !== h.quote) tries.push([short, []])
+    tries.push([undefined, []])
+  }
+  const dropped: Dropped[] = []
+  for (const k of ['waiting', 'replies', 'answered', 'update'] as const) {
+    if (k === 'update' ? !h.update : !h.notes[k]) continue
+    dropped.push(k)
+    tries.push([undefined, [...dropped]])
+  }
+  let line = build(h, h.quote, [])
+  for (const [quote, drop] of tries) {
+    line = build(h, quote, drop)
+    // The icons are drawn two cells wide on some terminals.
+    if ([...lineText(line, command)].length + 1 <= columns) break
+  }
+  return line
 }
 
 // A toast for a message meant for me, newer than the last one toasted. The first poll of a
@@ -232,7 +336,7 @@ export function preview(body: string, columns: number): { lines: string[]; hidde
 // ones waiting on the person, and `view` how much of them they opened:
 // nothing, the start of each, or all of each.
 type View = 'closed' | 'preview' | 'full'
-type Shown = { current: Headline | undefined; questions: Question[]; view: View }
+type Shown = { current: Headline | undefined; questions: Question[]; view: View; answered: number }
 
 // Redraws the band only when the headline or the waiting questions changed.
 function show($: EngineInterface, shown: Shown, next: Headline | undefined, questions: Question[] = []): void {
@@ -245,6 +349,7 @@ function show($: EngineInterface, shown: Shown, next: Headline | undefined, ques
 
 async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typing'>, shown: Shown, unattended: Unattended): Promise<void> {
   const s = (await inbox($, ['status'])) as Status
+  shown.answered = s.inRoom ? (s.answeredForYou ?? []).length : 0
   show($, shown, headline(s), s.inRoom && s.connected ? (s.questions ?? []) : [])
   const toast = toastFor(s, seen)
   if (toast) $.ui.toast(toast, { timeoutMs: 8000 })
@@ -268,7 +373,7 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
 // can be told apart from a quiet room.
 export function unavailable(err: unknown): Headline {
   const why = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim()
-  return { icon: '○', text: `unpair can't read the room: ${why.length > 100 ? `${why.slice(0, 99)}…` : why || 'unknown error'}`, tone: 'trouble' }
+  return { icon: '○', lead: `unpair can't read the room: ${why.length > 100 ? `${why.slice(0, 99)}…` : why || 'unknown error'}`, tone: 'trouble', notes: {}, unread: 0 }
 }
 
 async function safePoll($: EngineInterface, seen: Seen, session: Omit<Session, 'typing'>, shown: Shown, unattended: Unattended): Promise<void> {
@@ -282,7 +387,7 @@ async function safePoll($: EngineInterface, seen: Seen, session: Omit<Session, '
 export const register: Register = on => {
   const seen: Seen = { lastToastSeq: 0, lastWakeSeq: 0, isFirstPoll: true }
   const session = { busy: false, interactive: false }
-  const shown: Shown = { current: undefined, questions: [], view: 'closed' }
+  const shown: Shown = { current: undefined, questions: [], view: 'closed', answered: 0 }
   const unattended: Unattended = { next: null, now: null }
 
   on('session.start', async ($, e, next) => {
@@ -293,42 +398,66 @@ export const register: Register = on => {
     return started
   })
 
-  // unpair's row of the band above the prompt: the headline in its tone's
-  // color, then what else is waiting, dim. A survey has the band to itself.
+  // unpair's row of the band above the prompt: the main item in its tone's
+  // color, then the rest, dim, fitted to the band's width. The inbox command
+  // is a button that runs it. A survey has the band to itself.
   on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => {
-    const line = shown.current
-    if (e.plugin !== $.plugin.name || e.props.hasSurvey || !line) return next(e)
+    const headline = shown.current
+    if (e.plugin !== $.plugin.name || e.props.hasSurvey || !headline) return next(e)
     const { Box, Button, Text } = $.ui.resolve(e)
-    const row = h(
-      Text,
-      { wrap: 'truncate-end' },
-      h(Text, { color: COLORS[line.tone], bold: line.tone === 'attention' }, `${line.icon} ${line.text}`),
-      line.more ? h(Text, { dimColor: true }, `  · ${line.more}`) : null,
-    )
     const questions = shown.questions
-    if (!questions.length) return row
-    // Pressing the button opens the start of each question under the
-    // headline; pressing again opens the rest, if any was left out.
     const full = shown.view === 'full'
     const opened =
       shown.view === 'closed'
         ? []
         : questions.map(q => ({ q, ...(full ? { lines: q.body.split('\n'), hidden: 0, cut: false } : preview(q.body, e.props.bodyColumns)) }))
     const more = opened.some(o => o.cut)
+    const label = shown.view === 'closed' ? (questions.length === 1 ? 'read it' : 'read them') : more ? 'show all' : 'hide'
+    // A button is drawn as `[ label ]`, one cell after the line.
+    const command = `/${$.plugin.name}:${COMMAND}`
+    const line = layout(headline, e.props.bodyColumns - (questions.length ? label.length + 5 : 0), command)
+    const dim = (text: string) => (text ? h(Text, { dimColor: true }, text) : null)
+    const main = h(Text, { color: COLORS[headline.tone], bold: headline.tone === 'attention' }, line.main)
+    const row = line.command
+      ? h(
+          Box,
+          { flexDirection: 'row', gap: 1 },
+          h(Text, { wrap: 'truncate-end' }, main, dim(line.rest ? ` · ${line.rest} ·` : ' ·')),
+          h(Button, {
+            key: 'inbox',
+            label: command,
+            plain: true,
+            dimColor: true,
+            // Pressed by the person, so it runs as if they typed it. An engine
+            // that can't run a command puts it in the prompt box instead.
+            onPress: async () => {
+              try {
+                await $.command.run({ command: `${$.plugin.name}:${COMMAND}`, args: '' })
+              } catch {
+                await $.prompt.fill({ text: command })
+              }
+            },
+          }),
+          line.after ? h(Text, { dimColor: true }, `· ${line.after}`) : null,
+        )
+      : h(Text, { wrap: 'truncate-end' }, main, dim([line.rest, line.after].filter(Boolean).map(t => ` · ${t}`).join('')))
+    if (!questions.length) return row
+    // Pressing the button opens the start of each question under the
+    // headline; pressing again opens the rest, if any was left out.
     const toggle = h(Button, {
       key: 'questions',
-      label: shown.view === 'closed' ? (questions.length === 1 ? 'read it' : 'read them') : more ? 'show all' : 'hide',
+      label,
       dimColor: true,
       onPress: () => {
         shown.view = shown.view === 'closed' ? 'preview' : more ? 'full' : 'closed'
         $.ui.invalidate('ui.render')
       },
     })
-    // A one-line question sits beside its number; a longer one goes under it,
+    // A one-line question sits beside its asker; a longer one goes under them,
     // one row per line in an indented box, so a list reads as a list and a
     // wrapped line stays under its start. A cut preview says what's left.
     const rows = opened.flatMap(({ q, lines, hidden, cut }) => {
-      const who = `#${q.seq} ${q.from}`
+      const who = q.from
       if (lines.length === 1 && !cut) return [h(Text, { wrap: 'wrap' }, h(Text, { bold: true }, `${who}: `), lines[0])]
       const rest = hidden ? `${hidden} more line${hidden === 1 ? '' : 's'} · show all` : 'show all for the whole message'
       return [
@@ -368,10 +497,16 @@ export const register: Register = on => {
 
   // The person typing (at the terminal or over Remote Control) means someone
   // is at the keyboard: the turn is theirs again, with every tool.
-  on('prompt.submit', async (_, e, next) => {
+  on('prompt.submit', async ($, e, next) => {
     if (e.origin.kind === 'composer' || e.origin.kind === 'bridge') {
       unattended.now = null
       unattended.next = null
+      // They're back, and the transcript above shows what was answered for
+      // them: the headline stops saying so.
+      if (shown.answered) {
+        shown.answered = 0
+        await inbox($, ['seen']).catch(() => undefined)
+      }
     }
     return next(e)
   })
@@ -387,6 +522,9 @@ export const register: Register = on => {
           `unpair: this turn started because a teammate's message arrived while nobody was at the keyboard, so only reading and replying through unpair can run in it (not ${e.tool}). Tell your user what the message asks and wait for them.`,
       }
     }
+    // Opening the inbox clears "answered for you", which only the person
+    // reading it should; with nobody here, the plain list is read instead.
+    if (e.tool.endsWith('__pair_inbox')) return next((e as { grouped?: unknown }).grouped ? ({ ...e, grouped: false } as typeof e) : e)
     if (!e.tool.endsWith('__pair_send')) return next(e)
     if (unattended.now !== 'answer') {
       return { deny: 'unpair: nobody is at the keyboard and auto-answer is off, so nothing can be sent in this turn. Draft the reply and show it to your user for a yes.' }
@@ -396,7 +534,12 @@ export const register: Register = on => {
       return { deny: 'unpair: with nobody at the keyboard, only an answer to a question (kind answer, with reply_to) can be sent. Draft this one and show it to your user for a yes.' }
     }
     const sent = await next(e)
-    if (sent.deny === undefined && sent.isError !== true) $.ui.log(`unpair answered #${reply_to} without you: ${String(body)}`)
+    if (sent.deny === undefined && sent.isError !== true) {
+      $.ui.log(`unpair answered #${reply_to} without you: ${String(body)}`)
+      // Note it for the headline and the inbox. The answer is sent and logged
+      // either way, so a failure here must not turn the send into an error.
+      await inbox($, ['answered', String(reply_to)]).catch(() => undefined)
+    }
     return sent
   })
 }
