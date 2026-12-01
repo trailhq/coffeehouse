@@ -50,7 +50,9 @@ const unread = store.unread();
 // Only messages meant for me (store.forMe) interrupt: the tool and stop hooks
 // and the wake. The rest wait for a prompt, where the summary counts them.
 const forMe = store.unreadForMe();
-const asks = forMe.filter((m) => m.kind === "ask");
+// Questions I'm asked, not every question I see while following the room.
+const askCtx = store.forMeContext();
+const asks = forMe.filter((m) => store.askedOfMe(m, askCtx));
 const senders = [...new Set(unread.map((m) => q(m.from)))].join(", ");
 const summary =
   `${unread.length} unread unpair message(s) from ${senders}` +

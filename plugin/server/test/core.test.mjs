@@ -477,3 +477,49 @@ test("plugin versions compare by number, and the newest a teammate sent from is 
   assert.equal(store.latestVersion(), "0.1.30");
   assert.equal(store.messages()[3].version, null);
 });
+
+test("following the room shows me every question, but only mine wait on my answer", () => {
+  const home = tmpHome();
+  const store = new Store(home, "/projects/demo");
+  store.saveRoom({ name: "Me" });
+  store.updateState({ members: ["Me", "Aarsh", "rishabh"] });
+  updateSettings(home, { followAll: true });
+  const now = 1_000_000_000;
+  const ask = (seq, to) => store.appendMessage({ seq, from: "Aarsh", ts: now - 60_000, id: `m${seq}`, kind: "ask", body: "x", reply_to: null, to });
+  ask(1, ["rishabh"]); // someone else's question
+  ask(2, ["Me"]); // mine
+  ask(3, []); // to the whole room
+  assert.deepEqual(store.unreadForMe().map((m) => m.seq), [1, 2, 3], "following shows every message");
+  assert.deepEqual(store.pending(now).toAnswer, [2], "only a question asked of me waits on me");
+  updateSettings(home, { followAll: false });
+  assert.deepEqual(store.pending(now).toAnswer, [2], "the same without following");
+});
+
+test("a seq stored twice reads back as one message", () => {
+  const store = new Store(tmpHome(), "/projects/demo");
+  store.appendMessage({ seq: 1, from: "a", id: "x1", body: "first" });
+  fs.appendFileSync(store.file("messages.jsonl"), JSON.stringify({ seq: 1, from: "a", id: "x1", body: "first" }) + "\n");
+  store.appendMessage({ seq: 2, from: "a", id: "x2", body: "second" });
+  assert.deepEqual(store.messages().map((m) => m.seq), [1, 2]);
+});
+
+test("two processes storing the same messages at once keep one copy of each", async () => {
+  const { spawn } = await import("node:child_process");
+  const home = tmpHome();
+  const storeUrl = new URL("../src/store.mjs", import.meta.url).href;
+  const script = `
+    import { Store } from ${JSON.stringify(storeUrl)};
+    const store = new Store(${JSON.stringify(home)}, "/projects/demo");
+    for (let seq = 1; seq <= 200; seq++) store.appendMessage({ seq, from: "a", id: "m" + seq, body: "x" });
+  `;
+  const run = () =>
+    new Promise((resolve, reject) => {
+      const p = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: "inherit" });
+      p.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`exit ${code}`))));
+    });
+  await Promise.all([run(), run(), run()]);
+  const store = new Store(home, "/projects/demo");
+  const lines = fs.readFileSync(store.file("messages.jsonl"), "utf8").split("\n").filter(Boolean);
+  assert.equal(lines.length, 200, "no message written twice");
+  assert.equal(fs.existsSync(store.file("append.lock")), false, "the lock is released");
+});
