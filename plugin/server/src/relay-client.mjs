@@ -29,6 +29,7 @@ export async function createRoom(relayUrl) {
 export class RelayConnection {
   constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS }) {
     this.heartbeatMs = heartbeatMs;
+    this.members = null; // who was online in this connection's last presence frame
     this.heartbeat = null;
     this.lastPong = 0;
     this.store = store;
@@ -84,6 +85,7 @@ export class RelayConnection {
       const raw = String(event.data);
       if (raw === "pong") {
         this.lastPong = Date.now();
+        this.reassert();
         return;
       }
       this.handle(raw).catch((err) => this.log(`unpair: dropped a frame: ${err.message}`));
@@ -118,6 +120,7 @@ export class RelayConnection {
       // owning process exits, the relay's next presence frame reaches the
       // others and one of them takes over.
       const members = Array.isArray(frame.members) ? frame.members.filter(isPlainName) : [];
+      this.members = members;
       this.store.updateState({ members, connected: true, owner: this.instance });
       return;
     }
@@ -194,6 +197,17 @@ export class RelayConnection {
       });
       if (this.ws?.readyState === 1 /* OPEN */) this.ws.send(JSON.stringify(frame));
     });
+  }
+
+  // A pong proves this connection is live. If the shared state says the room
+  // is offline (another session in this folder exited and recorded that
+  // after the relay's last presence frame), put back what this connection
+  // knows, so the status doesn't stay wrong until someone joins or leaves.
+  reassert() {
+    if (!this.members) return;
+    const s = this.store.state();
+    if (s.connected && s.members.length) return;
+    this.store.updateState({ members: this.members, connected: true, owner: this.instance });
   }
 
   // Pings the relay while the connection is open, and drops it when the

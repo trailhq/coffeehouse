@@ -410,3 +410,13 @@ test("a connection the relay keeps answering stays up", async () => {
   relay.close();
   assert.equal(relay.seen.connections, 1);
 });
+
+test("a live connection puts the room back online after another session marked it offline", async () => {
+  const { store, conn } = roomWith("Me");
+  await conn.handle(JSON.stringify({ type: "presence", members: ["Me", "Rushabh"] }));
+  store.updateState({ connected: false, members: [], owner: "another-session" }); // it exited after
+  conn.reassert(); // as a pong does
+  assert.equal(store.state().connected, true);
+  assert.deepEqual(store.state().members, ["Me", "Rushabh"]);
+  assert.equal(conn.ownsState(), true);
+});
