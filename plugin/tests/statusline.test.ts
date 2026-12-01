@@ -346,3 +346,30 @@ test('with auto-answer off, a woken turn sends nothing at all', async ($, on) =>
   for (const r of results) expect(r.deny).toContain('auto-answer is off')
   expect(shown.sends).toEqual([])
 })
+
+test('a press opens the waiting question to read, and another closes it', async ($, on) => {
+  const questions = [{ seq: 1, from: 'Shrish', body: 'Which branch are you on?' }]
+  const ask = { ...ME, ...ASKED, others: ['Shrish'], unread: 1, asks: 1, toAnswer: 1, questions, latest: null }
+  engine(on, [ask], 0)
+  await start($)
+
+  const ui = await $.ui.mount({ plugin: 'unpair', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  expect((await ui.find({ type: 'Text' }))?.text).toBe('↩ Shrish is waiting on your answer (#1)')
+  expect(await ui.find({ type: 'Text', text: /Which branch/ })).toBeUndefined()
+
+  await ui.press({ key: 'questions' })
+  expect((await ui.find({ type: 'Text', text: /Which branch/ }))?.text).toBe('#1 Shrish: Which branch are you on?')
+
+  await ui.press({ key: 'questions' })
+  expect(await ui.find({ type: 'Text', text: /Which branch/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('with no question waiting there is nothing to open', async ($, on) => {
+  engine(on, [{ ...ME, others: ['Shrish'], unread: 0, latest: null }], 0)
+  await start($)
+
+  const ui = await $.ui.mount({ plugin: 'unpair', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  expect(await ui.findAll({ type: 'Button' })).toHaveLength(0)
+  await ui.unmount()
+})
