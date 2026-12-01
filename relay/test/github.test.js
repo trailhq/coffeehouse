@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { SignInError, VERIFY_TTL_MS, admit, checkGitHubUser, claim, githubConfig, publicConfig } from "../src/github.js";
+import { SignInError, VERIFY_TTL_MS, admit, checkGitHubUser, claim, githubConfig, isOwner, publicConfig } from "../src/github.js";
 import { safeEqual } from "../src/protocol.js";
 
 const TOKEN = "gho_" + "a".repeat(36);
@@ -113,4 +113,14 @@ test("signing in can't take another account's name, or an open room's unsigned n
 
 test("once a room requires sign-in, an unsigned name is free to claim (a lost secret)", () => {
   assert.equal(c({ row: unsigned, secretHash: "B", requireSignIn: true }).ok, true);
+});
+
+test("only the room's owner or a relay admin owns a room, never whoever asks first", () => {
+  const admins = githubConfig({ RELAY_ADMINS: "PJNanonets, other" }).admins;
+  assert.deepEqual(admins, ["pjnanonets", "other"]);
+  assert.equal(isOwner({ githubId: 1, login: "alice", owners: [1], admins }), true);
+  assert.equal(isOwner({ githubId: 9, login: "pjnanonets", owners: [1], admins }), true);
+  assert.equal(isOwner({ githubId: 2, login: "bob", owners: [1], admins }), false);
+  assert.equal(isOwner({ githubId: 2, login: "bob", owners: [], admins: [] }), false);
+  assert.equal(isOwner({ githubId: null, login: "pjnanonets", owners: [], admins }), false); // not signed in
 });

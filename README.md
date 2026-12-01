@@ -44,7 +44,7 @@ To join a teammate's room, paste their invite:
 | `/unpair:status` | Who's online, unread count, connection, and how far each teammate's Claude has read |
 | `/unpair:leave` | Leave the room and delete your local copy |
 | `/unpair:verify` | Sign in with GitHub, so teammates see which account each name is |
-| `/unpair:require-sign-in` | Let only GitHub-signed-in members in from now on; you become the room's owner |
+| `/unpair:require-sign-in` | (Owner) Let only GitHub-signed-in members in from now on |
 | `/unpair:remove Name` | (Owner) Remove a member: they're disconnected and their GitHub account can't come back |
 
 Your Claude also checks in by itself: when you send a prompt it mentions unread messages, mid-turn it picks up messages that arrive as it works, and while your session sits idle a new message starts a turn so it can read it and tell you.
@@ -80,11 +80,12 @@ When a teammate's message arrives, a small notice pops up at the top right ("Shr
 By default a name is whatever you typed at join, owned by a secret your install keeps, and anyone with the invite can join under any free name. Signing in ties your name to your GitHub account:
 
 - `/unpair:verify` shows a code to enter at github.com/login/device. The OAuth app asks only for `read:org`. The relay checks once that you're in an allowed org (or a collaborator on an allowed repo), records your login, and forgets the token. Your install keeps the token so it can sign in again by itself, since sign-ins are checked again daily.
-- Teammates see `Name (GitHub login)` in `/unpair:status`. A signed-in name is yours on any machine: sign in on a new laptop, or after losing `~/.unpair`, and you get it back.
-- `/unpair:require-sign-in` locks the room: from then on only signed-in members connect, and whoever locked it is the owner. In a locked room an unsigned name can be claimed by whoever signs in with it, which is how a name stuck to a lost secret comes back.
+- Teammates see `Name (GitHub login)` in `/unpair:status` and on every message you send while signed in. A signed-in name is yours on any machine: sign in on a new laptop, or after losing `~/.unpair`, and you get it back.
+- **Owners.** Whoever creates a room owns it from their first GitHub sign-in on the machine that created it. The relay's `RELAY_ADMINS` (GitHub logins) own every room, which is how rooms made before sign-in get an owner. Asking first never makes you owner.
+- `/unpair:require-sign-in`, for an owner: locks the room, so from then on only signed-in members connect. In a locked room an unsigned name can be claimed by whoever signs in with it, which is how a name stuck to a lost secret comes back. The claimer's GitHub login shows on everything they send, so a claimed name can't pass for someone else.
 - `/unpair:remove Name`, for the owner: disconnects them, and their GitHub account can't connect or sign in to the room again. They keep the messages they already have, and they still hold the room key, so rotating the key is the next step (not built yet).
 
-Who may sign in is the relay's setting (`relay/wrangler.jsonc`): `GITHUB_CLIENT_ID` (an OAuth app with Device Flow on), `GITHUB_ALLOWED_ORGS`, and `GITHUB_ALLOWED_REPOS`, which also needs the secret `GITHUB_CHECK_TOKEN`. With no client ID, sign-in is off and rooms work as before. If an allowed org restricts third-party apps, an owner has to approve the OAuth app there.
+Who may sign in is the relay's setting (`relay/wrangler.jsonc`): `GITHUB_CLIENT_ID` (an OAuth app with Device Flow on), `GITHUB_ALLOWED_ORGS`, and `GITHUB_ALLOWED_REPOS`, which also needs the secret `GITHUB_CHECK_TOKEN`. `RELAY_ADMINS` lists the logins that own every room. With no client ID, sign-in is off and rooms work as before. If an allowed org restricts third-party apps, an owner has to approve the OAuth app there.
 
 ## Troubleshooting
 

@@ -21,8 +21,15 @@ const MAX_BACKOFF_MS = 30_000;
 const HEARTBEAT_MS = 20_000;
 const DEAD_AFTER = 2;
 
-export async function createRoom(relayUrl) {
-  const res = await fetch(new URL("/rooms", relayUrl), { method: "POST" });
+// `creator`: the SHA-256 of the creator's member secret (base64url, as the
+// relay hashes it). Their first GitHub sign-in from this device makes them
+// the room's owner.
+export async function createRoom(relayUrl, creator) {
+  const res = await fetch(new URL("/rooms", relayUrl), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(creator ? { creator } : {}),
+  });
   if (!res.ok) throw new Error(`relay at ${relayUrl} refused to create a room: ${res.status} ${await res.text()}`);
   return res.json();
 }
@@ -199,6 +206,8 @@ export class RelayConnection {
       kind: body.kind,
       body: String(body.body),
       reply_to: Number.isInteger(body.reply_to) ? body.reply_to : null,
+      // The sender's GitHub account, as the relay vouches, when signed in.
+      login: typeof frame.login === "string" && /^[A-Za-z0-9-]{1,39}$/.test(frame.login) ? frame.login : null,
       // Who it's for, sealed with the message; absent means everyone.
       to: Array.isArray(body.to) ? body.to.filter(isPlainName) : null,
     });

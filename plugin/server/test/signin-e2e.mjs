@@ -65,7 +65,7 @@ const relay = spawn(
   "npx",
   ["wrangler", "dev", "--port", String(port), "--persist-to", persist,
     "--var", "GITHUB_CLIENT_ID:test-client", "--var", "GITHUB_ALLOWED_ORGS:trailhq",
-    "--var", "GITHUB_ALLOWED_REPOS:", "--var", `GITHUB_API_URL:${githubUrl}`],
+    "--var", "GITHUB_ALLOWED_REPOS:", "--var", "RELAY_ADMINS:", "--var", `GITHUB_API_URL:${githubUrl}`],
   { cwd: relayDir, stdio: ["ignore", "pipe", "pipe"] },
 );
 let relayLog = "";
@@ -126,14 +126,30 @@ try {
   const code = await a.call("pair_verify");
   assert.ok(code.ok, code.text);
   assert.match(code.text, /WDJB-MJHT/);
-  await until(async () => /Signed in with GitHub as alice/.test((await a.call("pair_status")).text), "alice signed in");
+  await until(async () => /Signed in with GitHub as alice, and you own this room/.test((await a.call("pair_status")).text), "alice signed in as owner");
   await until(async () => /Bob/.test((await a.call("pair_status")).text), "alice reconnected");
   console.log("alice signed in:", (await a.call("pair_status")).text.split("\n")[0]);
+
+  // Signing in first doesn't make you owner: carol, who didn't create the
+  // room, signs in and can't lock it.
+  const c = await session("carol");
+  await c.call("pair_join", { invite, name: "Carol" });
+  await c.call("pair_verify");
+  await until(async () => /Signed in with GitHub as carol\./.test((await c.call("pair_status")).text), "carol signed in, not owner");
+  await until(async () => /Connected/.test((await c.call("pair_status")).text), "carol reconnected");
+  const raced = await c.call("pair_require_sign_in");
+  assert.match(raced.text, /only the room's owner/);
+  console.log("carol can't lock:", raced.text);
+
+  // Messages from a signed-in sender carry their GitHub login.
+  await c.call("pair_send", { kind: "tell", body: "hello from carol" });
+  await until(async () => /from Carol's Claude \(GitHub carol\)/.test((await a.call("pair_inbox")).text), "login on carol's message");
+  console.log("alice sees: from Carol's Claude (GitHub carol)");
 
   // Requiring sign-in disconnects Bob, who isn't signed in.
   const locked = await a.call("pair_require_sign_in");
   assert.ok(locked.ok, locked.text);
-  assert.match(locked.text, /now requires GitHub sign-in, and alice owns it/);
+  assert.match(locked.text, /now requires GitHub sign-in/);
   await until(async () => /Waiting on sign-in/.test((await b.call("pair_status")).text), "bob pushed out");
   assert.match((await b.call("pair_send", { kind: "tell", body: "hi" })).text, /Queued but not delivered/);
   console.log("room locked; bob's status:", (await b.call("pair_status")).text.split("\n").find((l) => /Waiting/.test(l)));
@@ -176,7 +192,7 @@ try {
   await until(async () => /"Alice" is taken by another GitHub account/.test((await m.call("pair_status")).text), "name taker refused");
   console.log("carol can't take Alice:", (await m.call("pair_status")).text.split("\n").find((l) => /failed/.test(l)));
 
-  for (const s of [a, b, o, a2, m]) await s.client.close();
+  for (const s of [a, b, c, o, a2, m]) await s.client.close();
   console.log("\nsign-in e2e: all passed");
 } catch (err) {
   failed = true;

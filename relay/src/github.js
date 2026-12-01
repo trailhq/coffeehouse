@@ -13,6 +13,10 @@
 //                         in. Outside collaborators can't be seen with a
 //                         read:org token, so this needs GITHUB_CHECK_TOKEN, the
 //                         relay's own token with access to those repos.
+//   RELAY_ADMINS          comma-separated GitHub logins that own every room
+//                         on this relay: they can lock it and remove members.
+//                         Rooms made before sign-in have no creator, so this is
+//                         how they get an owner.
 // Without a client id and at least one org or repo, sign-in is off.
 
 export const VERIFY_TTL_MS = 24 * 60 * 60 * 1000;
@@ -38,6 +42,7 @@ export function githubConfig(env = {}) {
   // A repo can only be checked with the relay's own token.
   const usableRepos = checkToken ? repos : [];
   return {
+    admins: list(env.RELAY_ADMINS).map((l) => l.toLowerCase()),
     enabled: Boolean(clientId && (orgs.length || usableRepos.length)),
     clientId,
     orgs,
@@ -128,6 +133,14 @@ export function admit({ requireSignIn, row, secretHash, device, now = Date.now()
     return { ok: false, status: 401, reason: "GitHub sign-in expired (it's checked daily); sign in again" };
   }
   return { ok: true, claim: false, signedIn: true };
+}
+
+// Whether a signed-in connection may lock the room and remove members: the
+// room's owner (its creator, from their first sign-in on the device that
+// made it) or one of the relay's admins. Never whoever asks first.
+export function isOwner({ githubId, login, owners, admins }) {
+  if (githubId == null) return false;
+  return owners.includes(githubId) || (typeof login === "string" && admins.includes(login.toLowerCase()));
 }
 
 // Decides who gets a name when someone signs in with it.

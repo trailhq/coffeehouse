@@ -8,12 +8,14 @@
 //   { type: "send", id, payload }   id: client message id (for de-dup), payload: ciphertext string
 //   { type: "sync", since }         ask for every stored message with seq > since
 //   { type: "read", seq }           I have read every message up to seq
-//   { type: "require_sign_in" }     from now on, only GitHub-signed-in members
-//                                   may connect; the sender becomes the owner
+//   { type: "require_sign_in" }     owner only: from now on, only GitHub-signed-in
+//                                   members may connect
 //   { type: "remove", name }        owner only: drop a member and their account
 //
 // Relay -> client frames:
-//   { type: "msg", seq, from, ts, id, payload }
+//   { type: "msg", seq, from, ts, id, payload, login? }
+//                                   login: the sender's GitHub account, when
+//                                   they were signed in
 //   { type: "presence", members, signedIn, requireSignIn }
 //                                   names of everyone connected right now;
 //                                   signedIn maps a name to its GitHub login
