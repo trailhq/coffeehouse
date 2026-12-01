@@ -243,6 +243,37 @@ export function quotedNote(body) {
   return JSON.stringify(line.length > 200 ? `${line.slice(0, 199)}…` : line);
 }
 
+// This person's membership of a room, joined from another project folder (a
+// worktree or second clone of the same repo): its name and member secret, so
+// joining again keeps the name instead of being refused as taken.
+export function membershipElsewhere(home, relayUrl, roomId) {
+  const projects = path.join(home, "projects");
+  let dirs;
+  try {
+    dirs = fs.readdirSync(projects);
+  } catch (err) {
+    if (err.code === "ENOENT") return null;
+    throw err;
+  }
+  const origin = new URL(relayUrl).origin;
+  for (const dir of dirs) {
+    let room;
+    try {
+      room = JSON.parse(fs.readFileSync(path.join(projects, dir, "room.json"), "utf8"));
+    } catch {
+      continue;
+    }
+    if (room?.room !== roomId || typeof room.member !== "string" || !isPlainName(room.name)) continue;
+    try {
+      if (new URL(room.relayUrl).origin !== origin) continue;
+    } catch {
+      continue;
+    }
+    return { name: room.name, member: room.member };
+  }
+  return null;
+}
+
 export class Store {
   constructor(home, projectDir) {
     let real = projectDir;

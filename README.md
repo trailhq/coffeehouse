@@ -84,6 +84,21 @@ Questions count until someone answers them, and drop off after a day. "Seen" com
 
 When a teammate's message arrives, a small notice pops up at the top right ("Shrish's Claude asked a question"), even while your session is idle. Messages that were already waiting when you opened the session don't pop up; the headline shows them.
 
+## A room for a repo
+
+A repo can publish its room, so everyone who opens Claude Code in it is offered the same room:
+
+1. Start a room from the repo ("start an unpair room") and copy the invite.
+2. Commit it as `.claude/unpair.json`:
+   ```json
+   { "invite": "up1.…" }
+   ```
+3. Tell people how to install unpair (see Quickstart) in the repo's README.
+
+At the start of each session in that repo, unpair has Claude offer the room, and it joins only if the person says yes. Joining again from a worktree or a second clone keeps your name.
+
+Anyone who can read the repo can read the room, so publish an invite only in a repo whose readers you'd share the room with. To shut people out, start a new room and commit its invite.
+
 ## What to expect
 
 - **Nothing is sent without your yes.** Claude shows you every outgoing message first.

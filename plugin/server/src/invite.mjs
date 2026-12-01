@@ -3,7 +3,16 @@
 // message key (lets you read). The relay only ever sees the token's hash and
 // never the key, so share invites only by direct message.
 
+import fs from "node:fs";
+import path from "node:path";
+
 const PREFIX = "up1.";
+
+// Where a repo publishes its room's invite, so that everyone working in it
+// is offered the same room. Committing it shares the room with everyone who
+// can read the repo, which is the point; keep it out of repos you wouldn't
+// share the room with.
+export const REPO_INVITE_FILE = path.join(".claude", "unpair.json");
 
 export function encodeInvite({ relayUrl, room, token, key }) {
   for (const [field, value] of Object.entries({ relayUrl, room, token, key })) {
@@ -29,4 +38,23 @@ export function decodeInvite(invite) {
     throw new Error("the invite is incomplete; ask for it again and paste it whole");
   }
   return { relayUrl: u, room: r, token: t, key: k };
+}
+
+// The invite a repo publishes in .claude/unpair.json ({ "invite": "up1..." }),
+// or null when there is none or it isn't a well-formed invite. The file comes
+// from the repo, so only a decodable invite is passed on, never other text.
+export function repoInvite(projectDir) {
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(path.join(projectDir, REPO_INVITE_FILE), "utf8"));
+  } catch {
+    return null;
+  }
+  const invite = typeof parsed?.invite === "string" ? parsed.invite.trim() : "";
+  if (!/^up1\.[A-Za-z0-9_-]+$/.test(invite)) return null;
+  try {
+    return { invite, ...decodeInvite(invite) };
+  } catch {
+    return null;
+  }
 }

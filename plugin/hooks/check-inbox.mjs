@@ -15,7 +15,8 @@
 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Store, adoptRooms, bindSession, homeDir, isPlainName, newerVersion, oldHomes, pluginVersion, projectDirFrom, settings } from "../server/src/store.mjs";
+import { repoInvite } from "../server/src/invite.mjs";
+import { Store, adoptRooms, bindSession, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, settings } from "../server/src/store.mjs";
 
 // This session's plugin version, and a newer one a teammate is running.
 const MINE = pluginVersion(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
@@ -42,7 +43,10 @@ if (event === "wake") {
   claimWake(Number(process.argv[3]));
   process.exit(0);
 }
-if (!room) process.exit(0);
+if (!room) {
+  if (event === "session") offerRepoRoom();
+  process.exit(0);
+}
 
 // Names come from teammates; show only plain ones, quoted.
 const q = (name) => (isPlainName(name) ? `"${name}"` : '"(unnamed)"');
@@ -226,6 +230,24 @@ function claimWake(seq) {
 function newerAvailable() {
   const latest = store.latestVersion();
   return MINE && latest && newerVersion(latest, MINE) ? latest : null;
+}
+
+// A repo that publishes its room (.claude/unpair.json) gets it offered once,
+// at session start. Joining still waits for the person's yes.
+function offerRepoRoom() {
+  const repo = repoInvite(store.projectDir);
+  if (!repo) return;
+  const mine = membershipElsewhere(homeDir(), repo.relayUrl, repo.room);
+  const name = mine ? ` They joined it before as "${mine.name}"; offer that name.` : " Ask what name teammates should see.";
+  emit({
+    hookSpecificOutput: {
+      hookEventName: "SessionStart",
+      additionalContext:
+        "This repo has a unpair room for the people working on it: teammates' Claude sessions share decisions and questions there. " +
+        "When the user first writes, mention it in one line and ask whether to join; don't join unless they say yes. " +
+        `To join, call pair_join with the invite from .claude/unpair.json.${name}`,
+    },
+  });
 }
 
 function emit(obj) {
