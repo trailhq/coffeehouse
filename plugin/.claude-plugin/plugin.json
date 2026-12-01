@@ -1,7 +1,7 @@
 {
   "name": "unpair",
   "displayName": "unpair",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "description": "Pair programming, without the pairing. Let teammates' Claude Code sessions share decisions and ask each other questions while each person works at their own pace.",
   "license": "MIT",
   "keywords": ["collaboration", "pairing", "messaging"]

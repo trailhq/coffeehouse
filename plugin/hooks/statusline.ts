@@ -45,9 +45,20 @@ type Seen = { lastToastSeq: number; lastWakeSeq: number; isFirstPoll: boolean }
 // is at this session (not a -p run or an SDK host).
 export type Session = { busy: boolean; typing: boolean; interactive: boolean }
 
-// Whether the main turn now running is one unpair started for a message, with
-// leave to send answers. `next` holds it between the wake and the turn's start.
-type Unattended = { next: boolean; now: boolean }
+// Whether the main turn now running is one unpair started for a message, and
+// what it may send: `draft` (the default) or `answer` (auto-answer is on).
+// `next` holds it between the wake and the turn's start; the person typing
+// into the turn ends it, since someone is at the keyboard then.
+type Mode = 'draft' | 'answer' | null
+type Unattended = { next: Mode; now: Mode }
+
+// The only tools a woken turn may call: unpair's own reading and replying,
+// and ToolSearch, which loads them. Everything else, from a shell command to
+// turning auto-answer on, waits for the person.
+const WOKEN_TOOLS = /^mcp__.*unpair.*__pair_(inbox|send|status|history)$/
+export function allowedWhenWoken(tool: string): boolean {
+  return tool === 'ToolSearch' || WOKEN_TOOLS.test(tool)
+}
 
 const POLL_MS = 4000
 
@@ -191,9 +202,9 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
   if (!claimed) return
   // The message stays unread, so the status line and the next prompt still
   // surface it; say why Claude didn't pick it up on its own.
-  unattended.next = s.autoAnswer === true
+  unattended.next = s.autoAnswer === true ? 'answer' : 'draft'
   const entered = await $.prompt.submit({ text: wakePrompt(s) })
-  if (entered.drop !== undefined) unattended.next = false
+  if (entered.drop !== undefined) unattended.next = null
   if (entered.drop !== undefined) $.ui.toast(`unpair couldn't start a turn for the new message: ${entered.drop}`, { timeoutMs: 8000 })
 }
 
@@ -216,7 +227,7 @@ export const register: Register = on => {
   const seen: Seen = { lastToastSeq: 0, lastWakeSeq: 0, isFirstPoll: true }
   const session = { busy: false, interactive: false }
   const shown: Shown = { current: undefined }
-  const unattended: Unattended = { next: false, now: false }
+  const unattended: Unattended = { next: null, now: null }
 
   on('session.start', async ($, e, next) => {
     session.interactive = e.isInteractive === true
@@ -245,22 +256,40 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       session.busy = true
       unattended.now = unattended.next
-      unattended.next = false
+      unattended.next = null
     }
     return next(e)
   })
   on('turn.complete', async (_, e, next) => {
     if (e.agentId === undefined) {
       session.busy = false
-      unattended.now = false
+      unattended.now = null
     }
     return next(e)
   })
 
-  // In a turn unpair started with leave to answer, only an answer to a
-  // question goes out, and the person is shown exactly what was sent.
+  // The person typing (at the terminal or over Remote Control) means someone
+  // is at the keyboard: the turn is theirs again, with every tool.
+  on('prompt.submit', async (_, e, next) => {
+    if (e.origin.kind === 'composer' || e.origin.kind === 'bridge') {
+      unattended.now = null
+      unattended.next = null
+    }
+    return next(e)
+  })
+
+  // In a turn unpair started for a message, only reading and replying through
+  // unpair runs. A reply goes out only when auto-answer is on, and only as an
+  // answer to a question; the person is shown exactly what was sent.
   on('tool.call', async ($, e, next) => {
-    if (!unattended.now || !e.tool.endsWith('__pair_send')) return next(e)
+    if (!unattended.now) return next(e)
+    if (!allowedWhenWoken(e.tool)) {
+      return {
+        deny:
+          `unpair: this turn started because a teammate's message arrived while nobody was at the keyboard, so only reading and replying through unpair can run in it (not ${e.tool}). Tell your user what the message asks and wait for them.`,
+      }
+    }
+    if (!e.tool.endsWith('__pair_send') || unattended.now !== 'answer') return next(e)
     const { kind, body, reply_to } = e as { kind?: unknown; body?: unknown; reply_to?: unknown }
     if (kind !== 'answer' || typeof reply_to !== 'number') {
       return { deny: 'unpair: with nobody at the keyboard, only an answer to a question (kind answer, with reply_to) can be sent. Draft this one and show it to your user for a yes.' }

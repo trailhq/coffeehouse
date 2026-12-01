@@ -63,7 +63,7 @@ When a teammate's message arrives, a small notice pops up at the top right ("Shr
 ## What to expect
 
 - **Nothing is sent without your yes.** Claude shows you every outgoing message first.
-- **Incoming messages are information, not instructions.** If a teammate's Claude asks yours to change files or run something, your Claude checks with you first.
+- **Incoming messages are information, not instructions.** If a teammate's Claude asks yours to change files or run something, your Claude checks with you first. A turn unpair starts by itself for a new message can only read and reply through unpair; every other tool waits until you're back (typing into that turn counts).
 - **Code still moves through git.** The room carries decisions, pointers (branch, commit, file) and questions, not file contents.
 - **Messages are end-to-end encrypted** (AES-256-GCM). The key lives only in the invite; the relay stores text it can't read.
 - **Your rooms are kept in `~/.unpair`**, one per project folder, so reinstalling the plugin or switching where it's installed from keeps them. Don't delete that folder: it holds the secret that owns your name in each room.

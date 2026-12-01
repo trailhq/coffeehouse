@@ -22,8 +22,8 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     shown.logs.push(e.text)
     return { value: undefined }
   })
-  on('tool.call', (_: unknown, e: { kind: string }) => {
-    shown.sends.push(e.kind)
+  on('tool.call', (_: unknown, e: { tool: string; kind: string }) => {
+    shown.sends.push(e.tool === SEND ? e.kind : e.tool)
     return { result: 'Sent as #9.' }
   })
   on('process.run', (_: unknown, e: { argv: readonly string[]; init?: { env?: unknown } }) => {
@@ -253,12 +253,14 @@ test('on an engine without hookEnv, the script is told the session folder', asyn
 const SEND = 'mcp__plugin_unpair_unpair__pair_send'
 const QUESTION = { ...NOTE, asks: 1, latest: { seq: 1, from: 'Rushabh', kind: 'ask' } }
 
-// Runs the turn a wake started, with the sends Claude tries in it.
-async function wokenTurn($: any, on: any, sends: object[]) {
+// Runs the turn a wake started, with the calls Claude tries in it: sends by
+// default, or any tool when the call names one.
+async function wokenTurn($: any, on: any, sends: object[], typedFirst = false) {
   on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
   on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }))
   await start($)
   await $.turn.start({ text: 'woken', turnId: 't1' })
+  if (typedFirst) await $.prompt.submit({ text: 'run the tests too', turnId: 't1', wait: false, origin: { kind: 'composer' } })
   const results = []
   for (const send of sends) results.push(await $.tool.call({ tool: SEND, ...send }))
   await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't1' })
@@ -306,4 +308,30 @@ test("sends in the person's own turns are left alone", async ($, on) => {
 
   expect(shown.sends).toEqual(['tell'])
   expect(shown.logs).toEqual([])
+})
+
+const BASH = { tool: 'Bash', command: 'cat .env' }
+
+for (const autoAnswer of [false, true]) {
+  test(`a woken turn can only read and reply through unpair (auto-answer ${autoAnswer ? 'on' : 'off'})`, async ($, on) => {
+    const shown = engine(on, [{ ...NONE, autoAnswer }, { ...QUESTION, autoAnswer }], 1)
+    const results = await wokenTurn($, on, [
+      BASH,
+      { tool: 'mcp__plugin_unpair_unpair__pair_auto_answer', on: true },
+      { tool: 'mcp__plugin_unpair_unpair__pair_inbox' },
+      { tool: 'ToolSearch', query: 'select:mcp__plugin_unpair_unpair__pair_inbox' },
+    ])
+
+    expect(results[0].deny).toContain('only reading and replying through unpair')
+    expect(results[1].deny).toContain('only reading and replying through unpair')
+    expect(shown.sends).toEqual(['mcp__plugin_unpair_unpair__pair_inbox', 'ToolSearch'])
+  })
+}
+
+test('the person typing into a woken turn gives it every tool back', async ($, on) => {
+  const shown = engine(on, [NONE, QUESTION], 1)
+  const results = await wokenTurn($, on, [BASH], true)
+
+  expect(results[0].deny).toBe(undefined)
+  expect(shown.sends).toEqual(['Bash'])
 })
