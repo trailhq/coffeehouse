@@ -188,13 +188,18 @@ async function inbox($: EngineInterface, args: string[]): Promise<unknown> {
 // How much of a waiting question the band shows first: a few lines, each cut
 // to fit one row. `show all` opens the rest.
 const PREVIEW_LINES = 3
-const PREVIEW_CHARS = 140
+// How far a question's text sits in from the band's edge, so wrapped text
+// lines up under its first line instead of the left edge.
+const INDENT = 2
 
-// The start of a question, and whether any of it was left out.
-export function preview(body: string): { lines: string[]; cut: boolean } {
+// The start of a question: its first lines, each cut to fit one row of the
+// band (`columns` wide, less the indent), and how many lines were left out.
+export function preview(body: string, columns: number): { lines: string[]; hidden: number; cut: boolean } {
+  const width = Math.max(20, columns - INDENT)
   const all = body.split('\n')
-  const lines = all.slice(0, PREVIEW_LINES).map(l => (l.length > PREVIEW_CHARS ? `${l.slice(0, PREVIEW_CHARS - 1)}…` : l))
-  return { lines, cut: all.length > PREVIEW_LINES || lines.some((l, i) => l !== all[i]) }
+  const lines = all.slice(0, PREVIEW_LINES).map(l => (l.length > width ? `${l.slice(0, width - 1)}…` : l))
+  const hidden = Math.max(0, all.length - PREVIEW_LINES)
+  return { lines, hidden, cut: hidden > 0 || lines.some((l, n) => l !== all[n]) }
 }
 
 // What the band shows; the render hook reads `current`. `questions` are the
@@ -279,7 +284,10 @@ export const register: Register = on => {
     // Pressing the button opens the start of each question under the
     // headline; pressing again opens the rest, if any was left out.
     const full = shown.view === 'full'
-    const opened = shown.view === 'closed' ? [] : questions.map(q => ({ q, ...(full ? { lines: q.body.split('\n'), cut: false } : preview(q.body)) }))
+    const opened =
+      shown.view === 'closed'
+        ? []
+        : questions.map(q => ({ q, ...(full ? { lines: q.body.split('\n'), hidden: 0, cut: false } : preview(q.body, e.props.bodyColumns)) }))
     const more = opened.some(o => o.cut)
     const toggle = h(Button, {
       key: 'questions',
@@ -291,14 +299,20 @@ export const register: Register = on => {
       },
     })
     // A one-line question sits beside its number; a longer one goes under it,
-    // one row per line, so a list reads as a list.
-    const rows = opened.flatMap(({ q, lines, cut }) => {
+    // one row per line in an indented box, so a list reads as a list and a
+    // wrapped line stays under its start. A cut preview says what's left.
+    const rows = opened.flatMap(({ q, lines, hidden, cut }) => {
       const who = `#${q.seq} ${q.from}`
       if (lines.length === 1 && !cut) return [h(Text, { wrap: 'wrap' }, h(Text, { bold: true }, `${who}: `), lines[0])]
+      const rest = hidden ? `${hidden} more line${hidden === 1 ? '' : 's'} · show all` : 'show all for the whole message'
       return [
         h(Text, { bold: true }, who),
-        ...lines.map(l => h(Text, { wrap: 'wrap' }, `  ${l}`)),
-        ...(cut ? [h(Text, { dimColor: true }, '  …')] : []),
+        h(
+          Box,
+          { flexDirection: 'column', paddingLeft: INDENT },
+          ...lines.map(l => h(Text, { wrap: 'wrap' }, l)),
+          ...(cut ? [h(Text, { dimColor: true }, `… ${rest}`)] : []),
+        ),
       ]
     })
     return h(Box, { flexDirection: 'column' }, h(Box, { flexDirection: 'row', gap: 1 }, row, toggle), ...rows)

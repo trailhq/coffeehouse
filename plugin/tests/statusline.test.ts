@@ -376,12 +376,13 @@ test('a long question opens as its first lines, then in full, then closes', asyn
 
   const ui = await $.ui.mount({ plugin: 'unpair', surface: 'terminal', component: 'AbovePrompt', props: BAND })
   await ui.press({ key: 'questions' })
-  expect((await ui.find({ type: 'Text', text: /Update the plugin/ }))?.text).toBe('  1. Update the plugin')
+  expect((await ui.find({ type: 'Text', text: /Update the plugin/ }))?.text).toBe('1. Update the plugin')
   expect(await ui.find({ type: 'Text', text: /Leave it idle/ })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /more lines/ }))?.text).toBe('… 2 more lines · show all')
   expect((await ui.find({ type: 'Button' }))?.props.label).toBe('show all')
 
   await ui.press({ key: 'questions' })
-  expect((await ui.find({ type: 'Text', text: /Send me a question/ }))?.text).toBe('  4. Send me a question')
+  expect((await ui.find({ type: 'Text', text: /Send me a question/ }))?.text).toBe('4. Send me a question')
   expect((await ui.find({ type: 'Button' }))?.props.label).toBe('hide')
 
   await ui.press({ key: 'questions' })
@@ -418,4 +419,20 @@ test('in a team room, a question addressed to me pops up and wakes', async ($, o
   expect(shown.toasts).toEqual(["Rushabh's Claude asked a question"])
   expect(shown.prompts.length).toBe(1)
   expect(shown.prompts[0]).toContain("A new unpair message from Rushabh's Claude")
+})
+
+test("a preview cuts each line to the band's width, not a fixed length", async ($, on) => {
+  const long = 'Rushabh asks Prathamesh to review, merge and publish PR #4 (https://github.com/trailhq/unpair/pull/4, branch panel-preview)'
+  const body = [long, 'Short line.'].join('\n')
+  const ask = { ...ME, ...ASKED, others: ['Shrish'], unread: 1, asks: 1, toAnswer: 1, questions: [{ seq: 1, from: 'Shrish', body }], latest: null }
+  engine(on, [ask], 0)
+  await start($)
+
+  const ui = await $.ui.mount({ plugin: 'unpair', surface: 'terminal', component: 'AbovePrompt', props: { ...BAND, bodyColumns: 60 } })
+  await ui.press({ key: 'questions' })
+  const first = (await ui.find({ type: 'Text', text: /^Rushabh asks/ }))?.text ?? ''
+  expect(first.length).toBe(58)
+  expect(first.endsWith('…')).toBe(true)
+  expect((await ui.find({ type: 'Text', text: /show all for the whole/ }))?.text).toBe('… show all for the whole message')
+  await ui.unmount()
 })
