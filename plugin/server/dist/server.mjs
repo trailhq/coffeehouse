@@ -40588,6 +40588,29 @@ function settings(home2) {
     throw new Error(`unpair: ${file2} is unreadable: ${err.message}`);
   }
 }
+var GITHUB_FILE = "github.json";
+function githubSignIn(home2, clientId) {
+  try {
+    const all = JSON.parse(fs.readFileSync(path.join(home2, GITHUB_FILE), "utf8"));
+    const entry = all?.[clientId];
+    return typeof entry?.token === "string" ? entry : null;
+  } catch {
+    return null;
+  }
+}
+function saveGithubSignIn(home2, clientId, entry) {
+  let all = {};
+  try {
+    all = JSON.parse(fs.readFileSync(path.join(home2, GITHUB_FILE), "utf8")) ?? {};
+  } catch {
+  }
+  if (entry) all[clientId] = entry;
+  else delete all[clientId];
+  fs.mkdirSync(home2, { recursive: true, mode: DIR_MODE });
+  const tmp = path.join(home2, `${GITHUB_FILE}.${process.pid}.tmp`);
+  fs.writeFileSync(tmp, JSON.stringify(all, null, 2), { mode: FILE_MODE });
+  fs.renameSync(tmp, path.join(home2, GITHUB_FILE));
+}
 function updateSettings(home2, patch) {
   const file2 = path.join(home2, "settings.json");
   const next = { ...settings(home2), ...patch };
@@ -40865,8 +40888,11 @@ async function createRoom(relayUrl, creator) {
   return res.json();
 }
 var RelayConnection = class {
+  // githubToken: async () => the token to renew a sign-in with, or null.
+  // Defaults to the one kept in this room's file.
   constructor({ store: store2, room, log: log2 = () => {
-  }, heartbeatMs = HEARTBEAT_MS, version: version2 = null }) {
+  }, heartbeatMs = HEARTBEAT_MS, version: version2 = null, githubToken = null }) {
+    this.githubToken = githubToken ?? (async () => this.store.room()?.github?.token ?? null);
     this.version = version2;
     this.heartbeatMs = heartbeatMs;
     this.members = null;
@@ -41074,20 +41100,28 @@ var RelayConnection = class {
     clearInterval(this.heartbeat);
     this.heartbeat = null;
   }
-  // Signs in again with the GitHub token kept from the last sign-in, so the
-  // daily check needs nobody at the keyboard. Without a token, or when
-  // GitHub no longer accepts it, waits for the user (needsSignIn).
+  // Signs in again with a GitHub token already kept (this room's, or the
+  // one shared by all your rooms), so the daily check, and joining a room
+  // that requires sign-in, need nobody at the keyboard. Without a token, or
+  // when GitHub no longer accepts it, waits for the user (needsSignIn).
   renewSignIn() {
     if (this.renewing) return this.renewing;
-    const token = this.store.room()?.github?.token;
-    if (!token) {
-      this.needsSignIn = "this room requires GitHub sign-in; sign in with /unpair:verify";
-      this.lastError = this.needsSignIn;
-      return Promise.resolve(false);
-    }
-    this.renewing = signInToRelay(this.room, token).then(() => {
+    this.renewing = this.githubToken().catch(() => null).then((token) => {
+      if (!token) {
+        this.needsSignIn = "this room requires GitHub sign-in; sign in with /unpair:verify";
+        this.lastError = this.needsSignIn;
+        return false;
+      }
+      return this.renewWith(token);
+    }).finally(() => {
+      this.renewing = null;
+    });
+    return this.renewing;
+  }
+  renewWith(token) {
+    return signInToRelay(this.room, token).then(({ login, owner }) => {
       this.log("unpair: renewed GitHub sign-in");
-      this.store.saveRoom({ ...this.store.room(), github: { ...this.store.room().github, checkedAt: Date.now() } });
+      this.store.saveRoom({ ...this.store.room(), github: { token, login, owner: owner === true, checkedAt: Date.now() } });
       this.connect();
       return true;
     }).catch((err) => {
@@ -41100,10 +41134,7 @@ var RelayConnection = class {
       setTimeout(() => this.connect(), this.backoff);
       this.backoff = Math.min(this.backoff * 2, MAX_BACKOFF_MS);
       return false;
-    }).finally(() => {
-      this.renewing = null;
     });
-    return this.renewing;
   }
   // After the user signs in: clear the wait and connect again.
   signedIn() {
@@ -41161,7 +41192,7 @@ function connect(room) {
     store.saveRoom(room);
   }
   connection?.close();
-  connection = new RelayConnection({ store, room, log, version: VERSION2 });
+  connection = new RelayConnection({ store, room, log, version: VERSION2, githubToken: () => tokenFor(store.room() ?? room) });
   connection.connect();
 }
 var existing = store.room();
@@ -41204,25 +41235,66 @@ function signInText(s) {
   }
   return s.message;
 }
+function quietSignIn(room) {
+  signInWithSaved(room).then((m) => m && log(`unpair: ${m}`)).catch((err) => log(`unpair: couldn't sign in with your saved GitHub sign-in: ${err.message}`));
+}
+var relayConfigs = /* @__PURE__ */ new Map();
+function githubOf(relayUrl) {
+  if (!relayConfigs.has(relayUrl)) {
+    relayConfigs.set(relayUrl, relayGitHub(relayUrl).catch((err) => (relayConfigs.delete(relayUrl), Promise.reject(err))));
+  }
+  return relayConfigs.get(relayUrl);
+}
+async function tokenFor(room) {
+  if (room?.github?.token) return room.github.token;
+  const gh = await githubOf(room.relayUrl);
+  return gh ? githubSignIn(home, gh.clientId)?.token ?? null : null;
+}
+async function finishSignIn(token, clientId) {
+  const current = store.room();
+  const { login, owner } = await signInToRelay(current, token);
+  saveGithubSignIn(home, clientId, { token, login });
+  if (store.room()?.room !== current.room) return `Signed in with GitHub as ${login}.`;
+  store.saveRoom({ ...current, github: { token, login, owner: owner === true, checkedAt: Date.now() } });
+  if (connection) {
+    connection.room = store.room();
+    connection.signedIn();
+  } else connect(store.room());
+  return `Signed in to the room as ${current.name}, GitHub account ${login}.${owner ? " You own this room: you can require sign-in and remove members." : ""}`;
+}
+async function signInWithSaved(room) {
+  const gh = await githubOf(room.relayUrl);
+  const saved = gh && githubSignIn(home, gh.clientId);
+  if (!saved) return null;
+  try {
+    return await finishSignIn(saved.token, gh.clientId);
+  } catch (err) {
+    if (err.status === 401) {
+      saveGithubSignIn(home, gh.clientId, null);
+      return null;
+    }
+    throw err;
+  }
+}
 async function startSignIn(room) {
   if (signIn?.status === "waiting" && signIn.room === room.room) return signInText(signIn);
-  const gh = await relayGitHub(room.relayUrl);
+  const gh = await githubOf(room.relayUrl);
   if (!gh) throw new Error(`the relay at ${room.relayUrl} doesn't have GitHub sign-in set up yet`);
+  try {
+    const done = await signInWithSaved(room);
+    if (done) return `${done} (Used your existing GitHub sign-in.)`;
+  } catch (err) {
+    signIn = { room: room.room, status: "failed", message: `GitHub sign-in failed: ${err.message}` };
+    return signIn.message;
+  }
   const flow = await startDeviceFlow(gh.clientId);
   const mine = { room: room.room, userCode: flow.userCode, verificationUri: flow.verificationUri, status: "waiting" };
   signIn = mine;
   const cancelled = () => signIn !== mine || store.room()?.room !== room.room;
-  pollDeviceFlow(gh.clientId, flow, { cancelled }).then(async (token) => {
-    const current = store.room();
-    const { login, owner } = await signInToRelay(current, token);
-    store.saveRoom({ ...current, github: { token, login, owner: owner === true, checkedAt: Date.now() } });
+  pollDeviceFlow(gh.clientId, flow, { cancelled }).then((token) => finishSignIn(token, gh.clientId)).then((message) => {
     mine.status = "done";
-    mine.message = `Signed in to the room as ${current.name}, GitHub account ${login}.${owner ? " You own this room: you can require sign-in and remove members." : ""}`;
-    log(`unpair: ${mine.message}`);
-    if (connection) {
-      connection.room = store.room();
-      connection.signedIn();
-    } else connect(store.room());
+    mine.message = message;
+    log(`unpair: ${message}`);
   }).catch((err) => {
     mine.status = "failed";
     mine.message = `GitHub sign-in failed: ${err.message}`;
@@ -41275,6 +41347,7 @@ tool(
     const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member };
     store.saveRoom(room);
     connect(room);
+    quietSignIn(room);
     const invite = encodeInvite(room);
     return text(
       `Room created. Give the user this text to send their teammate by direct message (the invite lets anyone who has it read the room, so don't post it in a public channel):
@@ -41305,6 +41378,7 @@ tool(
     const room = { ...parts, name: name.trim(), member: newMemberSecret() };
     store.saveRoom(room);
     connect(room);
+    quietSignIn(room);
     await new Promise((r) => setTimeout(r, 1500));
     if (connection.refused) {
       const reason = connection.refused;
@@ -41313,7 +41387,10 @@ tool(
       store.leave();
       return fail(`Couldn't join: ${reason}. Ask the user for another name and join again with it.`);
     }
-    if (connection.needsSignIn || connection.renewing || connection.authFailed) {
+    if (connection.renewing) await connection.renewing;
+    if (connection.authFailed && !connection.needsSignIn) await new Promise((r) => setTimeout(r, 500));
+    if (connection.renewing) await connection.renewing;
+    if (connection.needsSignIn) {
       try {
         return text(`Saved the room. It asks you to sign in with GitHub (the room requires it, or the name belongs to a GitHub account) before you can read or send.
 

@@ -134,3 +134,31 @@ test("a member the owner removed stops reconnecting and says why", async () => {
   assert.equal(conn.refused, "removed from this room by pjnanonets");
   assert.equal(relay.seen.upgrades, 1);
 });
+
+test("one GitHub sign-in is kept per OAuth app for all rooms, private to the user, and can be forgotten", async () => {
+  const { githubSignIn, saveGithubSignIn } = await import("../src/store.mjs");
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "unpair-ghhome-"));
+  assert.equal(githubSignIn(home, "app"), null);
+  saveGithubSignIn(home, "app", { token: "gho_a", login: "aarsh" });
+  saveGithubSignIn(home, "other-app", { token: "gho_b", login: "aarsh" });
+  assert.equal(githubSignIn(home, "app").token, "gho_a");
+  assert.equal(fs.statSync(path.join(home, "github.json")).mode & 0o777, 0o600);
+  saveGithubSignIn(home, "app", null);
+  assert.equal(githubSignIn(home, "app"), null);
+  assert.equal(githubSignIn(home, "other-app").token, "gho_b");
+});
+
+test("renewing uses the token the session hands it, such as the one shared by all rooms", async () => {
+  const relay = await signInRelay();
+  const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "unpair-gh-")), "/projects/demo");
+  const room = { relayUrl: relay.url, room: "r1", token: "t", key: newKey(), name: "Aarsh", member: "m".repeat(43) };
+  store.saveRoom(room);
+  const conn = new RelayConnection({ store, room, githubToken: async () => "gho_shared" });
+  conn.connect();
+  await wait(400);
+  conn.close();
+  relay.close();
+  assert.equal(relay.seen.signIns[0]?.githubToken, "gho_shared");
+  assert.equal(store.room().github.login, "aarsh");
+  assert.equal(relay.seen.accepted, 1);
+});

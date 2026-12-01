@@ -79,7 +79,9 @@ for (let i = 0; ; i++) {
   await wait(500);
 }
 
-const home = fs.mkdtempSync(path.join(os.tmpdir(), "unpair-signin-"));
+// Each person has their own ~/.unpair, where their GitHub sign-in is kept.
+const homes = {};
+const homeOf = (login) => (homes[login] ??= fs.mkdtempSync(path.join(os.tmpdir(), `unpair-home-${login}-`)));
 delete process.env.CLAUDE_PLUGIN_DATA;
 
 async function session(login, opts = {}) {
@@ -89,10 +91,14 @@ async function session(login, opts = {}) {
     new StdioClientTransport({
       command: process.execPath,
       args: [serverJs],
-      env: { ...process.env, UNPAIR_HOME: opts.home ?? home, UNPAIR_PROJECT_DIR: projectDir, UNPAIR_RELAY_URL: relayUrl, UNPAIR_GITHUB_URL: `${githubUrl}/as/${login}` },
-      stderr: "ignore",
+      env: { ...process.env, UNPAIR_HOME: opts.home ?? homeOf(login), UNPAIR_PROJECT_DIR: projectDir, UNPAIR_RELAY_URL: relayUrl, UNPAIR_GITHUB_URL: `${githubUrl}/as/${login}` },
+      stderr: process.env.E2E_LOGS ? "pipe" : "ignore",
     }),
   );
+  if (process.env.E2E_LOGS) {
+    const tag = `${login}@${path.basename(projectDir)}`;
+    client.transport?.stderr?.on("data", (d) => fs.appendFileSync(process.env.E2E_LOGS, String(d).replace(/^/gm, `[${Date.now() % 100000} ${tag}] `)));
+  }
   const call = async (name, args = {}) => {
     const res = await client.callTool({ name, arguments: args });
     return { ok: !res.isError, text: res.content.map((c) => c.text).join("\n") };
@@ -201,7 +207,33 @@ try {
   await until(async () => /"Alice" is taken by another GitHub account/.test((await m.call("pair_status")).text), "name taker refused");
   console.log("carol can't take Alice:", (await m.call("pair_status")).text.split("\n").find((l) => /failed/.test(l)));
 
-  for (const s of [a, b, c, o, a2, m]) await s.client.close();
+  // One sign-in for all your rooms: Alice starts a second room in another
+  // folder and is signed in, and its owner, without entering a code.
+  const alicePolls = polls.get("alice");
+  const a3 = await session("alice");
+  const second = (await a3.call("pair_start", { name: "Alice" })).text;
+  const invite2 = second.match(/up1\.[A-Za-z0-9_-]+/)[0];
+  await until(async () => /Signed in with GitHub as alice, and you own this room/.test((await a3.call("pair_status")).text), "alice signed in to room 2 by herself");
+  assert.equal(polls.get("alice"), alicePolls, "no new device-flow code for alice");
+  console.log("room 2, no code:", (await a3.call("pair_status")).text.split("\n")[0]);
+  await reaching(() => a3.call("pair_require_sign_in"));
+
+  // Carol, signed in once in room 1, joins the locked room 2 with no code.
+  const c2 = await session("carol");
+  const joined2 = await c2.call("pair_join", { invite: invite2, name: "Carol" });
+  assert.match(joined2.text, /Joined/, joined2.text);
+  await until(async () => /Signed in with GitHub as carol/.test((await c2.call("pair_status")).text), "carol in room 2");
+  console.log("carol joined locked room 2 with no code:", joined2.text.split(".")[0]);
+
+  // A sign-in GitHub no longer accepts is forgotten, and the next asks for a code.
+  fs.writeFileSync(path.join(homeOf("carol"), "github.json"), JSON.stringify({ "test-client": { token: "gho_revoked_" + "y".repeat(20), login: "carol" } }));
+  const c3 = await session("carol");
+  await c3.call("pair_start", { name: "Carol" });
+  const v = await c3.call("pair_verify");
+  assert.match(v.text, /WDJB-MJHT/, "asked for a fresh code");
+  console.log("revoked sign-in forgotten; asked for a code again");
+
+  for (const s of [a, b, c, o, a2, m, a3, c2, c3]) await s.client.close();
   console.log("\nsign-in e2e: all passed");
 } catch (err) {
   failed = true;

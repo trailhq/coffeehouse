@@ -35,7 +35,10 @@ export async function createRoom(relayUrl, creator) {
 }
 
 export class RelayConnection {
-  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null }) {
+  // githubToken: async () => the token to renew a sign-in with, or null.
+  // Defaults to the one kept in this room's file.
+  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null, githubToken = null }) {
+    this.githubToken = githubToken ?? (async () => this.store.room()?.github?.token ?? null);
     this.version = version; // this plugin's version, sealed into each message
     this.heartbeatMs = heartbeatMs;
     this.members = null; // who was online in this connection's last presence frame
@@ -287,21 +290,33 @@ export class RelayConnection {
     this.heartbeat = null;
   }
 
-  // Signs in again with the GitHub token kept from the last sign-in, so the
-  // daily check needs nobody at the keyboard. Without a token, or when
-  // GitHub no longer accepts it, waits for the user (needsSignIn).
+  // Signs in again with a GitHub token already kept (this room's, or the
+  // one shared by all your rooms), so the daily check, and joining a room
+  // that requires sign-in, need nobody at the keyboard. Without a token, or
+  // when GitHub no longer accepts it, waits for the user (needsSignIn).
   renewSignIn() {
     if (this.renewing) return this.renewing;
-    const token = this.store.room()?.github?.token;
-    if (!token) {
-      this.needsSignIn = "this room requires GitHub sign-in; sign in with /unpair:verify";
-      this.lastError = this.needsSignIn;
-      return Promise.resolve(false);
-    }
-    this.renewing = signInToRelay(this.room, token)
-      .then(() => {
+    this.renewing = this.githubToken()
+      .catch(() => null)
+      .then((token) => {
+        if (!token) {
+          this.needsSignIn = "this room requires GitHub sign-in; sign in with /unpair:verify";
+          this.lastError = this.needsSignIn;
+          return false;
+        }
+        return this.renewWith(token);
+      })
+      .finally(() => {
+        this.renewing = null;
+      });
+    return this.renewing;
+  }
+
+  renewWith(token) {
+    return signInToRelay(this.room, token)
+      .then(({ login, owner }) => {
         this.log("unpair: renewed GitHub sign-in");
-        this.store.saveRoom({ ...this.store.room(), github: { ...this.store.room().github, checkedAt: Date.now() } });
+        this.store.saveRoom({ ...this.store.room(), github: { token, login, owner: owner === true, checkedAt: Date.now() } });
         this.connect();
         return true;
       })
@@ -317,11 +332,7 @@ export class RelayConnection {
         setTimeout(() => this.connect(), this.backoff);
         this.backoff = Math.min(this.backoff * 2, MAX_BACKOFF_MS);
         return false;
-      })
-      .finally(() => {
-        this.renewing = null;
       });
-    return this.renewing;
   }
 
   // After the user signs in: clear the wait and connect again.
