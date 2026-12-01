@@ -15,6 +15,10 @@
 
 import { Store, adoptRooms, bindSession, homeDir, isPlainName, oldHomes, projectDirFrom, settings } from "../server/src/store.mjs";
 
+// How many waiting questions the band can open, and how much of each.
+const MAX_QUESTIONS = 5;
+const MAX_QUESTION_CHARS = 600;
+
 const event = process.argv[2];
 const fromMod = event === "status" || event === "wake";
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
@@ -103,6 +107,12 @@ if (event === "session") {
   }
 }
 
+// A teammate's text as one plain line: no control characters, no line breaks.
+function readable(body) {
+  const line = String(body ?? "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim();
+  return line.length > MAX_QUESTION_CHARS ? `${line.slice(0, MAX_QUESTION_CHARS - 1)}…` : line;
+}
+
 function printStatus() {
   if (!room) {
     emit({ inRoom: false });
@@ -129,6 +139,12 @@ function printStatus() {
     // My messages some teammate with read receipts hasn't read yet.
     sentUnread: new Set(receipts.flatMap((r) => r.unreadMine)).size,
     toAnswerFirst: firstAsk ? { seq: firstAsk.seq, from: plain(firstAsk.from) } : null,
+    // The questions themselves, oldest first, for the person to read in the band.
+    questions: pending.toAnswer
+      .map((seq) => bySeq.get(seq))
+      .filter(Boolean)
+      .slice(0, MAX_QUESTIONS)
+      .map((m) => ({ seq: m.seq, from: plain(m.from), body: readable(m.body) })),
     unreadFrom: [...new Set(unread.map((m) => plain(m.from)))],
     awaitingFirst: pending.awaiting[0] ?? null,
     unseen: receipts.map((r) => ({ name: r.name, count: r.unreadMine.length })),

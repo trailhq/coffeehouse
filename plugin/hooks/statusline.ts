@@ -13,6 +13,9 @@ import type { EngineInterface, Register } from 'claude-code'
 // also lets that turn send answers to questions; nothing else goes out, and
 // each answer sent is logged to the transcript word for word.
 
+// A question waiting on the person's answer, as the band shows it opened.
+export type Question = { seq: number; from: string; body: string }
+
 type Status = {
   inRoom: boolean
   autoAnswer?: boolean
@@ -25,6 +28,7 @@ type Status = {
   awaiting?: number
   sentUnread?: number
   toAnswerFirst?: { seq: number; from: string } | null
+  questions?: Question[]
   unreadFrom?: string[]
   awaitingFirst?: number | null
   unseen?: { name: string; count: number }[]
@@ -177,19 +181,22 @@ async function inbox($: EngineInterface, args: string[]): Promise<unknown> {
   return JSON.parse(ran.stdout)
 }
 
-// What the band shows; the render hook reads `current`.
-type Shown = { current: Headline | undefined }
+// What the band shows; the render hook reads `current`. `questions` are the
+// ones waiting on the person, and `open` whether they pressed to read them.
+type Shown = { current: Headline | undefined; questions: Question[]; open: boolean }
 
-// Redraws the band only when the headline changed.
-function show($: EngineInterface, shown: Shown, next: Headline | undefined): void {
-  if (JSON.stringify(next) === JSON.stringify(shown.current)) return
+// Redraws the band only when the headline or the waiting questions changed.
+function show($: EngineInterface, shown: Shown, next: Headline | undefined, questions: Question[] = []): void {
+  if (JSON.stringify([next, questions]) === JSON.stringify([shown.current, shown.questions])) return
   shown.current = next
+  shown.questions = questions
+  if (!questions.length) shown.open = false
   $.ui.invalidate('ui.render')
 }
 
 async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typing'>, shown: Shown, unattended: Unattended): Promise<void> {
   const s = (await inbox($, ['status'])) as Status
-  show($, shown, headline(s))
+  show($, shown, headline(s), s.inRoom && s.connected ? (s.questions ?? []) : [])
   const toast = toastFor(s, seen)
   if (toast) $.ui.toast(toast, { timeoutMs: 8000 })
 
@@ -226,7 +233,7 @@ async function safePoll($: EngineInterface, seen: Seen, session: Omit<Session, '
 export const register: Register = on => {
   const seen: Seen = { lastToastSeq: 0, lastWakeSeq: 0, isFirstPoll: true }
   const session = { busy: false, interactive: false }
-  const shown: Shown = { current: undefined }
+  const shown: Shown = { current: undefined, questions: [], open: false }
   const unattended: Unattended = { next: null, now: null }
 
   on('session.start', async ($, e, next) => {
@@ -242,12 +249,30 @@ export const register: Register = on => {
   on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => {
     const line = shown.current
     if (e.plugin !== $.plugin.name || e.props.hasSurvey || !line) return next(e)
-    const { Text } = $.ui.resolve(e)
-    return h(
+    const { Box, Button, Text } = $.ui.resolve(e)
+    const row = h(
       Text,
       { wrap: 'truncate-end' },
       h(Text, { color: COLORS[line.tone], bold: line.tone === 'attention' }, `${line.icon} ${line.text}`),
       line.more ? h(Text, { dimColor: true }, `  · ${line.more}`) : null,
+    )
+    const questions = shown.questions
+    if (!questions.length) return row
+    // Pressing the button opens the questions under the headline, in full.
+    const toggle = h(Button, {
+      key: 'questions',
+      label: shown.open ? 'hide' : questions.length === 1 ? 'read it' : 'read them',
+      dimColor: true,
+      onPress: () => {
+        shown.open = !shown.open
+        $.ui.invalidate('ui.render')
+      },
+    })
+    return h(
+      Box,
+      { flexDirection: 'column' },
+      h(Box, { flexDirection: 'row', gap: 1 }, row, toggle),
+      ...(shown.open ? questions.map(q => h(Text, { wrap: 'wrap' }, h(Text, { bold: true }, `#${q.seq} ${q.from}: `), q.body)) : []),
     )
   })
 
