@@ -335,3 +335,14 @@ test('the person typing into a woken turn gives it every tool back', async ($, o
   expect(results[0].deny).toBe(undefined)
   expect(shown.sends).toEqual(['Bash'])
 })
+
+test('with auto-answer off, a woken turn sends nothing at all', async ($, on) => {
+  const shown = engine(on, [NONE, QUESTION], 1)
+  const results = await wokenTurn($, on, [
+    { kind: 'answer', body: 'HubSpot form.', reply_to: 1 },
+    { kind: 'tell', body: 'I pushed the fix.' },
+  ])
+
+  for (const r of results) expect(r.deny).toContain('auto-answer is off')
+  expect(shown.sends).toEqual([])
+})

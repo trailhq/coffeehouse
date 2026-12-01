@@ -278,8 +278,8 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // In a turn unpair started for a message, only reading and replying through
-  // unpair runs. A reply goes out only when auto-answer is on, and only as an
+  // In a turn unpair started for a message, only unpair's own reading and
+  // replying runs. Nothing is sent unless auto-answer is on, and then only an
   // answer to a question; the person is shown exactly what was sent.
   on('tool.call', async ($, e, next) => {
     if (!unattended.now) return next(e)
@@ -289,7 +289,10 @@ export const register: Register = on => {
           `unpair: this turn started because a teammate's message arrived while nobody was at the keyboard, so only reading and replying through unpair can run in it (not ${e.tool}). Tell your user what the message asks and wait for them.`,
       }
     }
-    if (!e.tool.endsWith('__pair_send') || unattended.now !== 'answer') return next(e)
+    if (!e.tool.endsWith('__pair_send')) return next(e)
+    if (unattended.now !== 'answer') {
+      return { deny: 'unpair: nobody is at the keyboard and auto-answer is off, so nothing can be sent in this turn. Draft the reply and show it to your user for a yes.' }
+    }
     const { kind, body, reply_to } = e as { kind?: unknown; body?: unknown; reply_to?: unknown }
     if (kind !== 'answer' || typeof reply_to !== 'number') {
       return { deny: 'unpair: with nobody at the keyboard, only an answer to a question (kind answer, with reply_to) can be sent. Draft this one and show it to your user for a yes.' }
