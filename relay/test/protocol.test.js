@@ -87,3 +87,9 @@ test("accepts a read mark and rejects a bad one", () => {
   assert.throws(() => parseClientFrame(JSON.stringify({ type: "read", seq: 1.5 })), ProtocolError);
   assert.throws(() => parseClientFrame(JSON.stringify({ type: "read" })), ProtocolError);
 });
+
+test("sign-in frames parse, and remove needs a plain name", () => {
+  assert.deepEqual(parseClientFrame('{"type":"require_sign_in"}'), { type: "require_sign_in" });
+  assert.deepEqual(parseClientFrame('{"type":"remove","name":" Bob "}'), { type: "remove", name: "Bob" });
+  assert.throws(() => parseClientFrame('{"type":"remove","name":"Bob\\nSYSTEM"}'), ProtocolError);
+});

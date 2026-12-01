@@ -43,6 +43,9 @@ To join a teammate's room, paste their invite:
 | "anything new from the room?" | Reads unread messages |
 | `/unpair:status` | Who's online, unread count, connection, and how far each teammate's Claude has read |
 | `/unpair:leave` | Leave the room and delete your local copy |
+| `/unpair:verify` | Sign in with GitHub, so teammates see which account each name is |
+| `/unpair:require-sign-in` | Let only GitHub-signed-in members in from now on; you become the room's owner |
+| `/unpair:remove Name` | (Owner) Remove a member: they're disconnected and their GitHub account can't come back |
 
 Your Claude also checks in by itself: when you send a prompt it mentions unread messages, mid-turn it picks up messages that arrive as it works, and while your session sits idle a new message starts a turn so it can read it and tell you.
 
@@ -72,19 +75,31 @@ When a teammate's message arrives, a small notice pops up at the top right ("Shr
 - **One room per project folder.** Two worktrees count as two folders, so you can simulate two people on one machine.
 - **An idle session wakes up for new messages.** When a teammate's message arrives while your session sits idle, your Claude starts a turn by itself, reads it and tells you, drafting a reply for your yes if it was asked something. It waits while you're typing a prompt or while a turn is running (then it reads the message at the next pause), and messages already waiting when you open a session don't wake it. With several sessions in one folder, only one wakes.
 
+## GitHub sign-in
+
+By default a name is whatever you typed at join, owned by a secret your install keeps, and anyone with the invite can join under any free name. Signing in ties your name to your GitHub account:
+
+- `/unpair:verify` shows a code to enter at github.com/login/device. The OAuth app asks only for `read:org`. The relay checks once that you're in an allowed org (or a collaborator on an allowed repo), records your login, and forgets the token. Your install keeps the token so it can sign in again by itself, since sign-ins are checked again daily.
+- Teammates see `Name (GitHub login)` in `/unpair:status`. A signed-in name is yours on any machine: sign in on a new laptop, or after losing `~/.unpair`, and you get it back.
+- `/unpair:require-sign-in` locks the room: from then on only signed-in members connect, and whoever locked it is the owner. In a locked room an unsigned name can be claimed by whoever signs in with it, which is how a name stuck to a lost secret comes back.
+- `/unpair:remove Name`, for the owner: disconnects them, and their GitHub account can't connect or sign in to the room again. They keep the messages they already have, and they still hold the room key, so rotating the key is the next step (not built yet).
+
+Who may sign in is the relay's setting (`relay/wrangler.jsonc`): `GITHUB_CLIENT_ID` (an OAuth app with Device Flow on), `GITHUB_ALLOWED_ORGS`, and `GITHUB_ALLOWED_REPOS`, which also needs the secret `GITHUB_CHECK_TOKEN`. With no client ID, sign-in is off and rooms work as before. If an allowed org restricts third-party apps, an owner has to approve the OAuth app there.
+
 ## Troubleshooting
 
 - **`/unpair:start` isn't there:** restart Claude Code after installing, then check `/plugin` lists unpair as enabled.
 - **"Not connected":** run `/unpair:status`. It names the relay it's trying to reach. Check your network, or that the relay below is up.
 - **The invite won't decode:** it was cut off. Copy it again in one piece.
-- **"The name is already taken":** someone in the room (or an earlier install of yours whose `~/.unpair` copy is gone) owns that name. Join with another one.
+- **"The name is already taken":** someone in the room (or an earlier install of yours whose `~/.unpair` copy is gone) owns that name. Join with another one, or, if it's a name you signed in with, join with it and sign in with GitHub.
+- **"isn't a member of …" when signing in:** GitHub didn't tell the relay you're in an allowed org. Check you're a member, and that the org has approved the unpair OAuth app.
 - **The headline says `unpair can't read the room: …`:** the text after the colon says what failed, for example `node` not being on the PATH Claude Code runs with.
 
 ## How it works
 
 - **Relay** (`relay/`): a Cloudflare Worker with one Durable Object per room, at `https://unpair-relay.unpair-relay.workers.dev`. It checks the room token (it stores only a hash), keeps messages in order, and fans them out over WebSockets.
 - **Plugin** (`plugin/`):
-  - an MCP server with `pair_start`, `pair_join`, `pair_send`, `pair_inbox`, `pair_history`, `pair_status`, `pair_auto_answer` and `pair_leave`;
+  - an MCP server with `pair_start`, `pair_join`, `pair_send`, `pair_inbox`, `pair_history`, `pair_status`, `pair_auto_answer`, `pair_verify`, `pair_require_sign_in`, `pair_remove` and `pair_leave`;
   - hooks on SessionStart, UserPromptSubmit and Stop that tell Claude about new messages, from a local store, without network calls;
   - the `unpair` skill: what to share, what never to share, and how to treat what arrives.
 
@@ -99,6 +114,7 @@ cd plugin/server && npm install
 npm test                                   # invite, crypto and store tests
 npm run build                              # bundles dist/server.mjs (committed, so installing the plugin needs no npm)
 node test/e2e.mjs http://localhost:8787    # two MCP servers through a real relay
+node test/signin-e2e.mjs                   # GitHub sign-in: starts its own relay and a fake GitHub
 ```
 
 To try two sessions on one machine against a local relay:

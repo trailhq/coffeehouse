@@ -3,6 +3,14 @@
   "name": "unpair-relay",
   "main": "src/index.js",
   "compatibility_date": "2026-10-01",
+  // GitHub sign-in (see src/github.js). Off until GITHUB_CLIENT_ID is set.
+  // GITHUB_CHECK_TOKEN, needed for GITHUB_ALLOWED_REPOS, is a secret:
+  // npx wrangler secret put GITHUB_CHECK_TOKEN
+  "vars": {
+    "GITHUB_CLIENT_ID": "",
+    "GITHUB_ALLOWED_ORGS": "trailhq,NanoNets",
+    "GITHUB_ALLOWED_REPOS": "trailhq/unpair"
+  },
   "durable_objects": {
     "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
   },
