@@ -329,6 +329,29 @@ export class Store {
     return this.unread().filter((m) => this.forMe(m, ctx));
   }
 
+  // A digest of the room's recent activity, for /unpair:recent: the last
+  // `limit` messages, each teammate's latest message, and what is open for
+  // me. Read-only: unlike pair_inbox, it marks nothing read.
+  recent(limit, now = Date.now()) {
+    const room = this.room();
+    if (!room) return null;
+    const messages = this.messages();
+    const shown = messages.slice(-limit);
+    const ctx = this.forMeContext();
+    const latest = [...new Set(messages.map((m) => m.from))]
+      .filter((name) => name !== room.name)
+      .map((name) => messages.findLast((m) => m.from === name))
+      .sort((a, b) => b.seq - a.seq);
+    return {
+      total: messages.length,
+      messages: shown,
+      latest,
+      forMe: shown.filter((m) => this.forMe(m, ctx)).map((m) => m.seq),
+      unread: this.unread().length,
+      ...this.pending(now),
+    };
+  }
+
   // Questions still open, from the last working day: `toAnswer`, asks meant
   // for me (see forMe) that nobody has answered; `awaiting`, my asks no
   // teammate has answered. Any member's answer counts, so an ask answered from

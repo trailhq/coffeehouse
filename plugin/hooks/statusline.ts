@@ -66,7 +66,7 @@ type Unattended = { next: Mode; now: Mode }
 // The only tools a woken turn may call: unpair's own reading and replying,
 // and ToolSearch, which loads them. Everything else, from a shell command to
 // turning auto-answer on, waits for the person.
-const WOKEN_TOOLS = /^mcp__.*unpair.*__pair_(inbox|send|status|history)$/
+const WOKEN_TOOLS = /^mcp__.*unpair.*__pair_(inbox|send|status|history|recent)$/
 export function allowedWhenWoken(tool: string): boolean {
   return tool === 'ToolSearch' || WOKEN_TOOLS.test(tool)
 }

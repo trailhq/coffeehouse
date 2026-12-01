@@ -348,6 +348,49 @@ tool(
   },
 );
 
+const RECENT_BODY_CHARS = 600;
+const seqList = (seqs) => (seqs.length ? seqs.map((n) => `#${n}`).join(", ") : "none");
+
+tool(
+  "pair_recent",
+  {
+    description:
+      "Summarise the room's recent messages for the user: what changed, who is on what, and what is waiting on them. " +
+      "Read-only: marks nothing read. Use pair_history for the full text of messages.",
+    inputSchema: { limit: z.number().int().min(1).max(100).default(20) },
+  },
+  async ({ limit }) => {
+    try {
+      requireRoom();
+    } catch (err) {
+      return fail(err.message);
+    }
+    const r = store.recent(limit);
+    if (!r.total) return text("The room has no messages yet.");
+    const shown = r.messages.map((m) => ({ ...m, body: clip(m.body, RECENT_BODY_CHARS) }));
+    const latest = r.latest.map(
+      (m) => `- ${m.from} (#${m.seq}, ${new Date(m.ts).toISOString().slice(0, 16).replace("T", " ")} UTC): ${clip(m.body.replace(/\s+/g, " "), 200)}`,
+    );
+    return text(
+      [
+        `The room has ${r.total} message(s); below are #${shown[0].seq} to #${shown.at(-1).seq}. Unread: ${r.unread} (still unread; this marks nothing read).`,
+        `Questions waiting on the user's answer: ${seqList(r.toAnswer)}. The user's own questions still open: ${seqList(r.awaiting)}. Messages below meant for the user: ${seqList(r.forMe)}.`,
+        ``,
+        `Now summarise this for your user in a few short lines: what changed, who is on what, what is waiting on them, and what is still open. ` +
+          `Name messages by # and sender, and don't paste them in full. If something is waiting on the user, say so first.`,
+        ``,
+        PEER_FRAME,
+        ``,
+        `Latest from each teammate:`,
+        ...latest,
+        ``,
+        `Recent messages:`,
+        formatMessages(shown),
+      ].join("\n"),
+    );
+  },
+);
+
 tool(
   "pair_status",
   {

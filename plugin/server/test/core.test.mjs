@@ -477,3 +477,33 @@ test("plugin versions compare by number, and the newest a teammate sent from is 
   assert.equal(store.latestVersion(), "0.1.30");
   assert.equal(store.messages()[3].version, null);
 });
+
+test("recent: the last N messages, each teammate's latest, and what is open for me", () => {
+  const { store } = roomWith("Me");
+  store.updateState({ members: ["Me", "Aarsh", "rishabh"] }); // a team room: room-wide notes aren't mine
+  const now = 1_000_000_000;
+  const msg = (seq, from, kind, extra = {}) =>
+    store.appendMessage({ seq, from, ts: now - 60_000, id: `m${seq}`, kind, body: `b${seq}`, reply_to: null, ...extra });
+  msg(1, "Aarsh", "tell");
+  msg(2, "Me", "ask");
+  msg(3, "rishabh", "tell");
+  msg(4, "Aarsh", "ask", { to: ["Me"] }); // open, and meant for me
+  msg(5, "rishabh", "tell", { to: ["Aarsh"] });
+  const r = store.recent(3, now);
+  assert.equal(r.total, 5);
+  assert.deepEqual(r.messages.map((m) => m.seq), [3, 4, 5]);
+  assert.deepEqual(r.latest.map((m) => [m.from, m.seq]), [["rishabh", 5], ["Aarsh", 4]]);
+  assert.deepEqual(r.forMe, [4]);
+  assert.deepEqual([r.toAnswer, r.awaiting], [[4], [2]]);
+});
+
+test("recent marks nothing read", () => {
+  const { store } = roomWith("Me");
+  store.appendMessage({ seq: 1, from: "Aarsh", kind: "tell", body: "x" });
+  assert.equal(store.recent(10).unread, 1);
+  assert.equal(store.unread().length, 1);
+});
+
+test("recent outside a room is null", () => {
+  assert.equal(new Store(tmpHome(), "/projects/none").recent(10), null);
+});

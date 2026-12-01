@@ -61,7 +61,7 @@ const a = await session(dirA);
 const b = await session(dirB);
 
 const tools = (await a.client.listTools()).tools.map((t) => t.name).sort();
-assert.deepEqual(tools, ["pair_auto_answer", "pair_away", "pair_follow", "pair_history", "pair_inbox", "pair_join", "pair_leave", "pair_send", "pair_start", "pair_status"]);
+assert.deepEqual(tools, ["pair_auto_answer", "pair_away", "pair_follow", "pair_history", "pair_inbox", "pair_join", "pair_leave", "pair_recent", "pair_send", "pair_start", "pair_status"]);
 
 const started = await a.call("pair_start", { name: "Prathamesh" });
 const invite = started.match(/up1\.[A-Za-z0-9_-]+/)[0];
@@ -217,6 +217,14 @@ assert.match(await b2.call("pair_status"), /Connected/);
 // History shows everyone's messages, including my own.
 const history = await b2.call("pair_history");
 assert.equal((history.match(/^#\d+ /gm) || []).length, 9);
+
+// Recent gives the last N with a summary request, and marks nothing read.
+const unreadBefore = (await b2.call("pair_status")).match(/Unread: (\d+)/)[1];
+const recent = await b2.call("pair_recent", { limit: 3 });
+assert.equal((recent.match(/^#\d+ /gm) || []).length, 3);
+assert.match(recent, /summarise this for your user/);
+assert.match(recent, /Latest from each teammate:/);
+assert.equal((await b2.call("pair_status")).match(/Unread: (\d+)/)[1], unreadBefore, "pair_recent marks nothing read");
 
 await a.call("pair_leave");
 assert.match(await a.call("pair_status"), /Not in a room/);

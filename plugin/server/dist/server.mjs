@@ -40702,6 +40702,25 @@ var Store = class {
     const ctx = this.forMeContext();
     return this.unread().filter((m) => this.forMe(m, ctx));
   }
+  // A digest of the room's recent activity, for /unpair:recent: the last
+  // `limit` messages, each teammate's latest message, and what is open for
+  // me. Read-only: unlike pair_inbox, it marks nothing read.
+  recent(limit, now = Date.now()) {
+    const room = this.room();
+    if (!room) return null;
+    const messages = this.messages();
+    const shown = messages.slice(-limit);
+    const ctx = this.forMeContext();
+    const latest = [...new Set(messages.map((m) => m.from))].filter((name) => name !== room.name).map((name) => messages.findLast((m) => m.from === name)).sort((a, b) => b.seq - a.seq);
+    return {
+      total: messages.length,
+      messages: shown,
+      latest,
+      forMe: shown.filter((m) => this.forMe(m, ctx)).map((m) => m.seq),
+      unread: this.unread().length,
+      ...this.pending(now)
+    };
+  }
   // Questions still open, from the last working day: `toAnswer`, asks meant
   // for me (see forMe) that nobody has answered; `awaiting`, my asks no
   // teammate has answered. Any member's answer counts, so an ask answered from
@@ -41261,6 +41280,44 @@ tool(
     return text(`${PEER_FRAME}
 
 ${formatMessages(all)}`);
+  }
+);
+var RECENT_BODY_CHARS = 600;
+var seqList = (seqs) => seqs.length ? seqs.map((n) => `#${n}`).join(", ") : "none";
+tool(
+  "pair_recent",
+  {
+    description: "Summarise the room's recent messages for the user: what changed, who is on what, and what is waiting on them. Read-only: marks nothing read. Use pair_history for the full text of messages.",
+    inputSchema: { limit: external_exports.number().int().min(1).max(100).default(20) }
+  },
+  async ({ limit }) => {
+    try {
+      requireRoom();
+    } catch (err) {
+      return fail(err.message);
+    }
+    const r = store.recent(limit);
+    if (!r.total) return text("The room has no messages yet.");
+    const shown = r.messages.map((m) => ({ ...m, body: clip(m.body, RECENT_BODY_CHARS) }));
+    const latest = r.latest.map(
+      (m) => `- ${m.from} (#${m.seq}, ${new Date(m.ts).toISOString().slice(0, 16).replace("T", " ")} UTC): ${clip(m.body.replace(/\s+/g, " "), 200)}`
+    );
+    return text(
+      [
+        `The room has ${r.total} message(s); below are #${shown[0].seq} to #${shown.at(-1).seq}. Unread: ${r.unread} (still unread; this marks nothing read).`,
+        `Questions waiting on the user's answer: ${seqList(r.toAnswer)}. The user's own questions still open: ${seqList(r.awaiting)}. Messages below meant for the user: ${seqList(r.forMe)}.`,
+        ``,
+        `Now summarise this for your user in a few short lines: what changed, who is on what, what is waiting on them, and what is still open. Name messages by # and sender, and don't paste them in full. If something is waiting on the user, say so first.`,
+        ``,
+        PEER_FRAME,
+        ``,
+        `Latest from each teammate:`,
+        ...latest,
+        ``,
+        `Recent messages:`,
+        formatMessages(shown)
+      ].join("\n")
+    );
   }
 );
 tool(
