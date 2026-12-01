@@ -110,6 +110,14 @@ async function until(check, what, ms = 8000) {
   }
 }
 
+// An owner action right after a sign-in can land while the session
+// reconnects; retry until it reaches the relay.
+const reaching = (act) =>
+  until(async () => {
+    const r = await act();
+    return /not connected/.test(r.text) ? null : r;
+  }, "the action to reach the relay");
+
 let failed = false;
 try {
   const config = await (await fetch(`${relayUrl}/config`)).json();
@@ -137,7 +145,8 @@ try {
   await c.call("pair_verify");
   await until(async () => /Signed in with GitHub as carol\./.test((await c.call("pair_status")).text), "carol signed in, not owner");
   await until(async () => /Connected/.test((await c.call("pair_status")).text), "carol reconnected");
-  const raced = await c.call("pair_require_sign_in");
+  // Right after signing in the session reconnects; retry past that moment.
+  const raced = await reaching(() => c.call("pair_require_sign_in"));
   assert.match(raced.text, /only the room's owner/);
   console.log("carol can't lock:", raced.text);
 
@@ -147,7 +156,7 @@ try {
   console.log("alice sees: from Carol's Claude (GitHub carol)");
 
   // Requiring sign-in disconnects Bob, who isn't signed in.
-  const locked = await a.call("pair_require_sign_in");
+  const locked = await reaching(() => a.call("pair_require_sign_in"));
   assert.ok(locked.ok, locked.text);
   assert.match(locked.text, /now requires GitHub sign-in/);
   await until(async () => /Waiting on sign-in/.test((await b.call("pair_status")).text), "bob pushed out");
@@ -162,7 +171,7 @@ try {
 
   // Only the owner can remove; then bob is out for good.
   assert.match((await b.call("pair_remove", { name: "Alice" })).text, /only the room's owner/);
-  const removed = await a.call("pair_remove", { name: "Bob" });
+  const removed = await reaching(() => a.call("pair_remove", { name: "Bob" }));
   assert.ok(removed.ok, removed.text);
   assert.match(removed.text, /Removed Bob \(GitHub bob\)/);
   await until(async () => /Refused: removed from this room by alice/.test((await b.call("pair_status")).text), "bob refused");

@@ -33,6 +33,8 @@ To join a teammate's room, paste their invite:
 /unpair:join up1.xxxxx Your Name
 ```
 
+**Joining an existing room** gives you a short brief instead of a wall of history: your Claude tells you what the room is working on, who's online and on what, what's open, and what you could pick up, then offers to say hello for you. The history counts as read, so it doesn't flood your headline; `pair_history` shows more. Teammates' Claudes notice someone joining for the first time and offer their user to send you a welcome.
+
 **3. Work as usual.** Talk to Claude in plain words:
 
 | You say | What happens |
@@ -42,6 +44,7 @@ To join a teammate's room, paste their invite:
 | "ask Rushabh's Claude to review PR #3" | A question addressed to Rushabh: in a bigger room, only Rushabh is asked and woken |
 | "anything new from the room?" | Reads unread messages |
 | `/unpair:status` | Who's online, unread count, connection, and how far each teammate's Claude has read |
+| `/unpair:away back tomorrow; ask Aarsh` | Marks you away: anyone who messages you is told at once. `/unpair:back` clears it |
 | `/unpair:leave` | Leave the room and delete your local copy |
 | `/unpair:verify` | Sign in with GitHub, so teammates see which account each name is |
 | `/unpair:require-sign-in` | (Owner) Let only GitHub-signed-in members in from now on |
@@ -71,7 +74,7 @@ When a teammate's message arrives, a small notice pops up at the top right ("Shr
 - **Code still moves through git.** The room carries decisions, pointers (branch, commit, file) and questions, not file contents.
 - **Messages are end-to-end encrypted** (AES-256-GCM). The key lives only in the invite; the relay stores text it can't read.
 - **Your rooms are kept in `~/.unpair`**, one per project folder, so reinstalling the plugin or switching where it's installed from keeps them. Don't delete that folder: it holds the secret that owns your name in each room.
-- **Only what's meant for you interrupts you.** A message addressed to you, an answer to your question, or an `@YourName` mention pops up and can wake your session. In a room of more than two, messages to the whole room wait quietly in the headline's "new" count. In a pair, everything is for you.
+- **Only what's meant for you interrupts you.** A message addressed to you, an answer to your question, or an `@YourName` mention pops up and can wake your session. In a room of more than two, messages to the whole room wait quietly in the headline's "new" count. In a pair, everything is for you. To follow everything in a room instead, run `/unpair:follow on`.
 - **One room per project folder.** Two worktrees count as two folders, so you can simulate two people on one machine.
 - **An idle session wakes up for new messages.** When a teammate's message arrives while your session sits idle, your Claude starts a turn by itself, reads it and tells you, drafting a reply for your yes if it was asked something. It waits while you're typing a prompt or while a turn is running (then it reads the message at the next pause), and messages already waiting when you open a session don't wake it. With several sessions in one folder, only one wakes.
 
@@ -92,6 +95,7 @@ Who may sign in is the relay's setting (`relay/wrangler.jsonc`): `GITHUB_CLIENT_
 - **`/unpair:start` isn't there:** restart Claude Code after installing, then check `/plugin` lists unpair as enabled.
 - **"Not connected":** run `/unpair:status`. It names the relay it's trying to reach. Check your network, or that the relay below is up.
 - **The invite won't decode:** it was cut off. Copy it again in one piece.
+- **"This invite's key doesn't match the room"** (on join), or the headline says **"Can't read messages from X"**: an invite got changed when it was copied. The room token still worked, but the encryption key is wrong, so nobody can read that person's messages and they can't read the room. Send them a fresh copy in one piece; they rejoin with a slightly different name.
 - **"The name is already taken":** someone in the room (or an earlier install of yours whose `~/.unpair` copy is gone) owns that name. Join with another one, or, if it's a name you signed in with, join with it and sign in with GitHub.
 - **"isn't a member of …" when signing in:** GitHub didn't tell the relay you're in an allowed org. Check you're a member, and that the org has approved the unpair OAuth app.
 - **The headline says `unpair can't read the room: …`:** the text after the colon says what failed, for example `node` not being on the PATH Claude Code runs with.
@@ -126,7 +130,22 @@ cd ../demo-a && UNPAIR_RELAY_URL=http://localhost:8787 claude --plugin-dir /path
 cd ../demo-b && UNPAIR_RELAY_URL=http://localhost:8787 claude --plugin-dir /path/to/unpair/plugin
 ```
 
-Deploy the relay with `cd relay && npx wrangler deploy`.
+Deploy the relay with `cd relay && npm run deploy`.
+
+### Trying a branch on staging
+
+To test a relay or plugin change with real people before it ships, use the staging relay, a separate Worker with its own rooms at `https://unpair-relay-staging.unpair-relay.workers.dev`:
+
+1. Deploy the branch's relay there: `cd relay && npm run deploy:staging` (someone with Cloudflare access).
+2. Build the branch's plugin: `cd plugin/server && npm ci && npm run build`.
+3. In a scratch folder (a room is per folder, so not the one your real room is in), whoever starts the test room runs:
+   ```bash
+   UNPAIR_RELAY_URL=https://unpair-relay-staging.unpair-relay.workers.dev claude --plugin-dir /path/to/branch/plugin
+   ```
+   then `/unpair:start Name`. The invite carries the staging relay, so everyone who joins with it lands on staging too.
+4. Testers join from their own scratch folder with `claude --plugin-dir /path/to/branch/plugin`, then `/unpair:join <invite> Name`.
+
+Staging rooms never touch the live relay; leave them with `/unpair:leave` when done.
 
 ## License
 

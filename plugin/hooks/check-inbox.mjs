@@ -13,7 +13,13 @@
 //
 // Reads only the local store, so it is fast and never touches the network.
 
-import { Store, adoptRooms, bindSession, homeDir, isPlainName, oldHomes, projectDirFrom, settings } from "../server/src/store.mjs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { Store, adoptRooms, bindSession, homeDir, isPlainName, newerVersion, oldHomes, pluginVersion, projectDirFrom, settings } from "../server/src/store.mjs";
+
+// This session's plugin version, and a newer one a teammate is running.
+const MINE = pluginVersion(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
+const UPDATE_STEPS = "/plugin marketplace update claudeai-organization-library, update unpair in /plugin, then restart Claude Code";
 
 // How many waiting questions the band can open, and how much of each.
 const MAX_QUESTIONS = 5;
@@ -75,6 +81,34 @@ if (event === "session") {
     }
     store.updateHookState({ lastOnline: online });
   }
+  // Someone this machine has never seen in the room (online, or as a sender)
+  // is new: offer a welcome. The first run only learns who's already here.
+  const seen = [...new Set([...online, ...store.messages().map((m) => m.from)])].filter((n) => n !== room.name && isPlainName(n));
+  const { knownNames } = store.hookState();
+  if (knownNames === undefined) {
+    store.updateHookState({ knownNames: seen });
+  } else {
+    const known = new Set(knownNames);
+    const newcomers = online.filter((n) => !known.has(n));
+    if (newcomers.length) {
+      store.updateHookState({ knownNames: [...known, ...seen.filter((n) => !known.has(n))] });
+      lines.push(
+        `unpair: ${newcomers.map(q).join(", ")} joined the room for the first time. ` +
+          `Offer your user to welcome them: a short message addressed to them (to: [their name]) with what the room is working on, who's on what, and what's open to pick up, sent only with your user's yes.`,
+      );
+    } else if (seen.some((n) => !known.has(n))) {
+      store.updateHookState({ knownNames: [...known, ...seen.filter((n) => !known.has(n))] });
+    }
+  }
+  const update = newerAvailable();
+  if (update && store.hookState().updateNotified !== update) {
+    store.updateHookState({ updateNotified: update });
+    lines.push(`unpair ${update} is out: a teammate is running it, and this session runs ${MINE}. Tell your user in a line to update: ${UPDATE_STEPS}.`);
+  }
+  const mine = store.away()[room.name];
+  // Only the user's own sends carry their name: the relay ties a name to its
+  // member secret and the client checks the sealed sender. The note is quoted.
+  if (mine) lines.push(`unpair: your user is marked away in the room (their note: ${mine.note}). If they're back, offer /unpair:back.`);
   if (unread.length) {
     lines.push(`${summary}. Read them with pair_inbox if they could bear on this request; otherwise mention them in a line.`);
   }
@@ -162,6 +196,10 @@ function printStatus() {
     unreadFrom: [...new Set(unread.map((m) => plain(m.from)))],
     awaitingFirst: pending.awaiting[0] ?? null,
     unseen: receipts.map((r) => ({ name: r.name, count: r.unreadMine.length })),
+    // Who sent messages that don't decrypt here (a damaged invite).
+    unreadableFrom: [...new Set(store.unreadable().map((u) => u.from))],
+    away: Object.keys(store.away()).filter(isPlainName),
+    update: newerAvailable(),
     latest: latest ? { seq: latest.seq, from: isPlainName(latest.from) ? latest.from : "a teammate", kind: latest.kind } : null,
   });
 }
@@ -180,6 +218,12 @@ function claimWake(seq) {
   }
   store.updateHookState({ wakeSeq: seq });
   emit({ claimed: true });
+}
+
+// A version newer than this session's that a teammate sent from, if any.
+function newerAvailable() {
+  const latest = store.latestVersion();
+  return MINE && latest && newerVersion(latest, MINE) ? latest : null;
 }
 
 function emit(obj) {

@@ -167,6 +167,37 @@ function isAlive(pid) {
   }
 }
 
+// Plugin versions ("0.1.28"): what a message's sender ran, and compare.
+const VERSION = /^\d{1,4}(\.\d{1,4}){1,3}$/;
+export function isVersion(v) {
+  return typeof v === "string" && VERSION.test(v);
+}
+export function newerVersion(a, b) {
+  const x = a.split(".").map(Number);
+  const y = b.split(".").map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+  }
+  return false;
+}
+
+// This plugin's own version, from its manifest; null if it can't be read.
+export function pluginVersion(pluginRoot) {
+  try {
+    const v = JSON.parse(fs.readFileSync(path.join(pluginRoot, ".claude-plugin", "plugin.json"), "utf8")).version;
+    return isVersion(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+// A teammate's away note as one JSON-quoted line: control characters and
+// line breaks flattened, cut to 200 characters.
+export function quotedNote(body) {
+  const line = String(body ?? "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim();
+  return JSON.stringify(line.length > 200 ? `${line.slice(0, 199)}…` : line);
+}
+
 export class Store {
   constructor(home, projectDir) {
     let real = projectDir;
@@ -272,6 +303,7 @@ export class Store {
   // it is plainly for me, in a team room it is for no one in particular.
   forMe(m, ctx = this.forMeContext()) {
     if (!ctx || m.from === ctx.me) return false;
+    if (ctx.followAll) return true;
     if (m.to?.length) return m.to.includes(ctx.me);
     if (m.kind === "answer" && ctx.mine.has(m.reply_to)) return true;
     if (ctx.mention.test(m.body ?? "")) return true;
@@ -287,6 +319,8 @@ export class Store {
       mine: new Set(this.messages().filter((m) => m.from === room.name).map((m) => m.seq)),
       mention: new RegExp(`@${escaped}(?![A-Za-z0-9_])`, "i"),
       othersOnline: this.state().members.filter((n) => n !== room.name).length,
+      // The person chose to follow the whole room (/unpair:follow).
+      followAll: settings(path.dirname(path.dirname(this.dir))).followAll === true,
     };
   }
 
@@ -349,6 +383,38 @@ export class Store {
     fs.mkdirSync(path.dirname(to.dir), { recursive: true, mode: DIR_MODE });
     fs.renameSync(this.dir, to.dir);
     to.saveRoom(to.room());
+  }
+
+  // Messages that arrived but don't decrypt with this room's key: someone
+  // joined with a damaged invite (right room token, wrong key). Kept so the
+  // room can say so instead of dropping them silently; newest 50, by seq.
+  noteUnreadable({ seq, from }) {
+    const list = this.state().unreadable ?? [];
+    if (list.some((u) => u.seq === seq)) return;
+    this.updateState({ unreadable: [...list, { seq, from }].sort((a, b) => a.seq - b.seq).slice(-50) });
+  }
+
+  unreadable() {
+    return this.state().unreadable ?? [];
+  }
+
+  // The newest plugin version any teammate's message was sent from.
+  latestVersion() {
+    let best = null;
+    for (const m of this.messages()) if (isVersion(m.version) && (!best || newerVersion(m.version, best))) best = m.version;
+    return best;
+  }
+
+  // Who is away, by their latest status message: name -> { note, since }.
+  // The note is a teammate's own text, so it comes back as one quoted line,
+  // at most 200 characters with no control characters, ready to show as
+  // what they wrote, never as an instruction (see quotedNote).
+  away() {
+    const latest = new Map();
+    for (const m of this.messages()) if (m.status && isPlainName(m.from)) latest.set(m.from, m);
+    const out = {};
+    for (const [name, m] of latest) if (m.status === "away") out[name] = { note: quotedNote(m.body), since: m.ts };
+    return out;
   }
 
   markRead(seq) {

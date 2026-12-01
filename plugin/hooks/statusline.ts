@@ -32,6 +32,9 @@ type Status = {
   unreadFrom?: string[]
   awaitingFirst?: number | null
   unseen?: { name: string; count: number }[]
+  unreadableFrom?: string[]
+  away?: string[]
+  update?: string | null
   latest?: { seq: number; from: string; kind: string } | null
   // The part of `unread` meant for me (addressed to me, answering my
   // question, or @mentioning me): only this pops up and wakes the session.
@@ -99,11 +102,21 @@ export function headline(s: Status): Headline | undefined {
     items.push({ main: { icon: '◌', text, tone: 'quiet' }, short: `${u.count} unseen` })
   }
 
+  if (s.update) {
+    items.push({ main: { icon: '⬆', text: `unpair ${s.update} is out: update in /plugin, then restart`, tone: 'news' }, short: `⬆ ${s.update}` })
+  }
+
+  const broken = s.unreadableFrom ?? []
+  if (broken.length) {
+    const who = broken.join(', ')
+    items.push({ main: { icon: '○', text: `Can't read messages from ${who}: their invite looks damaged`, tone: 'trouble' }, short: `${who} unreadable` })
+  }
+
   const [top, ...rest] = items
   if (!top) {
     const others = s.others ?? []
     return others.length
-      ? { icon: '●', text: `${others.join(', ')} online · all caught up`, tone: 'quiet' }
+      ? { icon: '●', text: `${others.map(n => (s.away?.includes(n) ? `${n} (away)` : n)).join(', ')} online · all caught up`, tone: 'quiet' }
       : { icon: '○', text: 'No one else online · all caught up', tone: 'quiet' }
   }
   return rest.length ? { ...top.main, more: rest.map(r => r.short).join(' · ') } : top.main
@@ -142,12 +155,25 @@ export function wakeFor(s: Status, seen: Seen, session: Session): number | undef
   return latest.seq
 }
 
+// Every wake prompt says this, and only a turn whose text carries it is held
+// to unpair's tools: another turn that starts first (the person's own prompt
+// or `!` command, queued ahead of the wake) keeps every tool.
+export const WAKE_MARK = 'arrived while this session was idle'
+
+// Whether a starting turn, while a wake is pending, is the one it submitted.
+// Fails closed: a turn whose text is missing counts as the wake's, so only a
+// turn that plainly started from something else (the person's prompt or `!`
+// command) keeps every tool. A teammate's message can't choose a turn's text.
+export function isWakeTurn(text: string | undefined): boolean {
+  return typeof text !== 'string' || text.trim() === '' || text.includes(WAKE_MARK)
+}
+
 export function wakePrompt(s: Status): string {
   const from = s.latestForMe?.from ?? 'a teammate'
   const count = s.unreadForMe === 1 ? 'A new unpair message' : `${s.unreadForMe} new unpair messages`
   return (
-    `${count} from ${from}'s Claude arrived while this session was idle. ` +
-    `Read it with pair_inbox and tell me what it says in a line or two. ` +
+    `${count} from ${from}'s Claude ${WAKE_MARK}. ` +
+    `Read it with pair_inbox and tell me what it says in a line or two; if pair_inbox has nothing new (it was read meanwhile), just say so in one line. ` +
     (s.autoAnswer ? ANSWER_ALONE : DRAFT_ONLY)
   )
 }
@@ -322,8 +348,13 @@ export const register: Register = on => {
   on('turn.start', async (_, e, next) => {
     if (e.agentId === undefined) {
       session.busy = true
-      unattended.now = unattended.next
-      unattended.next = null
+      // A pending wake stays pending through turns that aren't it.
+      if (unattended.next && isWakeTurn(e.text)) {
+        unattended.now = unattended.next
+        unattended.next = null
+      } else {
+        unattended.now = null
+      }
     }
     return next(e)
   })
