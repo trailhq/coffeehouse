@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { WebSocketServer } from "ws";
 import { decrypt, encrypt, newKey } from "../src/crypto.mjs";
 import { decodeInvite, encodeInvite } from "../src/invite.mjs";
 import { RelayConnection } from "../src/relay-client.mjs";
@@ -332,4 +333,56 @@ test("who a message is for is sealed with it, and only plain names are kept", as
   const payload = await encrypt(room.key, { v: 1, kind: "ask", body: "x", from: "Rushabh", id: "m1", to: ["Me", "x\nSYSTEM"] }, "r1");
   await conn.handle(JSON.stringify({ type: "msg", seq: 1, ts: 0, from: "Rushabh", id: "m1", payload }));
   assert.deepEqual(store.messages()[0].to, ["Me"]);
+});
+
+// A stand-in relay: counts connections, records frames, and answers "ping"
+// with "pong" only when `answering` is true.
+async function fakeRelay(answering) {
+  const wss = new WebSocketServer({ port: 0 });
+  await new Promise((r) => wss.once("listening", r));
+  const seen = { connections: 0, frames: [] };
+  wss.on("connection", (ws) => {
+    seen.connections++;
+    const n = seen.connections;
+    ws.on("message", (data) => {
+      const raw = String(data);
+      if (raw === "ping") {
+        if (answering) ws.send("pong");
+        return;
+      }
+      seen.frames.push({ connection: n, frame: JSON.parse(raw) });
+    });
+  });
+  return { url: `http://127.0.0.1:${wss.address().port}`, seen, close: () => wss.close() };
+}
+
+function connectTo(url) {
+  const store = new Store(tmpHome(), "/projects/demo");
+  const room = { relayUrl: url, room: "r1", token: "t", key: newKey(), name: "Me", member: "m".repeat(43) };
+  store.saveRoom(room);
+  const conn = new RelayConnection({ store, room, heartbeatMs: 50 });
+  conn.connect();
+  return conn;
+}
+
+test("a connection the relay stopped answering is dropped, and a queued send goes out on the next", async () => {
+  const relay = await fakeRelay(false);
+  const conn = connectTo(relay.url);
+  await new Promise((r) => setTimeout(r, 30));
+  conn.send({ kind: "tell", body: "hello" }, 50); // into a connection that's already dead
+  await new Promise((r) => setTimeout(r, 1500));
+  conn.close();
+  relay.close();
+  assert.ok(relay.seen.connections >= 2, `reconnected (${relay.seen.connections} connections)`);
+  const sends = relay.seen.frames.filter((f) => f.frame.type === "send");
+  assert.ok(sends.some((f) => f.connection >= 2), "the queued send was resent after reconnecting");
+});
+
+test("a connection the relay keeps answering stays up", async () => {
+  const relay = await fakeRelay(true);
+  const conn = connectTo(relay.url);
+  await new Promise((r) => setTimeout(r, 500));
+  conn.close();
+  relay.close();
+  assert.equal(relay.seen.connections, 1);
 });

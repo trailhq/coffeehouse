@@ -13,6 +13,12 @@ import { decrypt, encrypt } from "./crypto.mjs";
 import { KINDS, isPlainName } from "./store.mjs";
 
 const MAX_BACKOFF_MS = 30_000;
+// A connection can die without closing (a laptop asleep, a network change):
+// the socket still looks open and sends go nowhere. Ping the relay this often
+// (it answers "pong" itself), and drop a connection that hasn't answered in
+// DEAD_AFTER, so the reconnect resends whatever is queued.
+const HEARTBEAT_MS = 20_000;
+const DEAD_AFTER = 2;
 
 export async function createRoom(relayUrl) {
   const res = await fetch(new URL("/rooms", relayUrl), { method: "POST" });
@@ -21,7 +27,10 @@ export async function createRoom(relayUrl) {
 }
 
 export class RelayConnection {
-  constructor({ store, room, log = () => {} }) {
+  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS }) {
+    this.heartbeatMs = heartbeatMs;
+    this.heartbeat = null;
+    this.lastPong = 0;
     this.store = store;
     this.room = room; // { relayUrl, room, token, key, name }
     this.log = log;
@@ -68,10 +77,16 @@ export class RelayConnection {
       // keeps the highest, so repeating it is harmless.
       const { receiptSeq } = this.store.state();
       if (receiptSeq) ws.send(JSON.stringify({ type: "read", seq: receiptSeq }));
+      this.watch(ws);
     };
 
     ws.onmessage = (event) => {
-      this.handle(String(event.data)).catch((err) => this.log(`unpair: dropped a frame: ${err.message}`));
+      const raw = String(event.data);
+      if (raw === "pong") {
+        this.lastPong = Date.now();
+        return;
+      }
+      this.handle(raw).catch((err) => this.log(`unpair: dropped a frame: ${err.message}`));
     };
 
     ws.onerror = (event) => {
@@ -87,6 +102,7 @@ export class RelayConnection {
     };
 
     ws.onclose = (event) => {
+      if (this.ws === ws) this.stopWatching();
       if (this.ownsState()) this.store.updateState({ connected: false, members: [] });
       if (this.closed || this.refused) return;
       setTimeout(() => this.connect(), this.backoff);
@@ -180,6 +196,31 @@ export class RelayConnection {
     });
   }
 
+  // Pings the relay while the connection is open, and drops it when the
+  // relay stops answering, which closes it and so reconnects.
+  watch(ws) {
+    this.stopWatching();
+    this.lastPong = Date.now();
+    this.heartbeat = setInterval(() => {
+      if (ws.readyState !== 1 /* OPEN */) return;
+      if (Date.now() - this.lastPong > this.heartbeatMs * DEAD_AFTER) {
+        this.lastError = `the relay at ${this.room.relayUrl} stopped answering; reconnecting`;
+        this.log(`unpair: ${this.lastError}`);
+        this.stopWatching();
+        if (typeof ws.terminate === "function") ws.terminate();
+        else ws.close();
+        return;
+      }
+      ws.send("ping");
+    }, this.heartbeatMs);
+    this.heartbeat.unref?.();
+  }
+
+  stopWatching() {
+    clearInterval(this.heartbeat);
+    this.heartbeat = null;
+  }
+
   // Tells the room this member has read up to seq: a read receipt. Only for
   // messages Claude actually read (pair_inbox), not for my own sends.
   sendRead(seq) {
@@ -190,6 +231,7 @@ export class RelayConnection {
 
   close() {
     this.closed = true;
+    this.stopWatching();
     this.ws?.close();
   }
 }
