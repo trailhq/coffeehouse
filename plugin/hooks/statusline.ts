@@ -147,9 +147,12 @@ export function wakeFor(s: Status, seen: Seen, session: Session): number | undef
 // or `!` command, queued ahead of the wake) keeps every tool.
 export const WAKE_MARK = 'arrived while this session was idle'
 
-// Whether a starting turn is the one a wake submitted.
+// Whether a starting turn, while a wake is pending, is the one it submitted.
+// Fails closed: a turn whose text is missing counts as the wake's, so only a
+// turn that plainly started from something else (the person's prompt or `!`
+// command) keeps every tool. A teammate's message can't choose a turn's text.
 export function isWakeTurn(text: string | undefined): boolean {
-  return typeof text === 'string' && text.includes(WAKE_MARK)
+  return typeof text !== 'string' || text.trim() === '' || text.includes(WAKE_MARK)
 }
 
 export function wakePrompt(s: Status): string {

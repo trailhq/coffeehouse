@@ -459,3 +459,25 @@ test("the person's own turn that starts before a queued wake keeps every tool", 
   expect((await $.tool.call(BASH)).deny).toContain('only reading and replying through unpair')
   await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't2' })
 })
+
+test('while a wake is pending, a turn with no text is held to unpair (fails closed)', async ($, on) => {
+  on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
+  on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }))
+  engine(on, [NONE, QUESTION], 1)
+  await start($)
+
+  await $.turn.start({ text: '', turnId: 't1' })
+  expect((await $.tool.call(BASH)).deny).toContain('only reading and replying through unpair')
+  await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't1' })
+})
+
+test('with no wake pending, a turn with no text keeps every tool', async ($, on) => {
+  on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
+  on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }))
+  engine(on, [NONE], 0)
+  await start($)
+
+  await $.turn.start({ text: '', turnId: 't1' })
+  expect((await $.tool.call(BASH)).deny).toBe(undefined)
+  await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't1' })
+})
