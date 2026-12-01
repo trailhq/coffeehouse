@@ -109,7 +109,22 @@ cd ../demo-a && UNPAIR_RELAY_URL=http://localhost:8787 claude --plugin-dir /path
 cd ../demo-b && UNPAIR_RELAY_URL=http://localhost:8787 claude --plugin-dir /path/to/unpair/plugin
 ```
 
-Deploy the relay with `cd relay && npx wrangler deploy`.
+Deploy the relay with `cd relay && npm run deploy`.
+
+### Trying a branch on staging
+
+To test a relay or plugin change with real people before it ships, use the staging relay, a separate Worker with its own rooms at `https://unpair-relay-staging.unpair-relay.workers.dev`:
+
+1. Deploy the branch's relay there: `cd relay && npm run deploy:staging` (someone with Cloudflare access).
+2. Build the branch's plugin: `cd plugin/server && npm ci && npm run build`.
+3. In a scratch folder (a room is per folder, so not the one your real room is in), whoever starts the test room runs:
+   ```bash
+   UNPAIR_RELAY_URL=https://unpair-relay-staging.unpair-relay.workers.dev claude --plugin-dir /path/to/branch/plugin
+   ```
+   then `/unpair:start Name`. The invite carries the staging relay, so everyone who joins with it lands on staging too.
+4. Testers join from their own scratch folder with `claude --plugin-dir /path/to/branch/plugin`, then `/unpair:join <invite> Name`.
+
+Staging rooms never touch the live relay; leave them with `/unpair:leave` when done.
 
 ## License
 

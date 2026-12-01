@@ -6,5 +6,17 @@
   "durable_objects": {
     "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }]
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  // Staging: `npm run deploy:staging` deploys a separate Worker,
+  // unpair-relay-staging, with its own Durable Objects, so a branch can be
+  // tried by real people without touching the live relay or its rooms.
+  // Bindings and vars aren't inherited by an environment: repeat them here.
+  "env": {
+    "staging": {
+      "durable_objects": {
+        "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+      },
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }]
+    }
+  }
 }
