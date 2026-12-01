@@ -142,12 +142,22 @@ export function wakeFor(s: Status, seen: Seen, session: Session): number | undef
   return latest.seq
 }
 
+// Every wake prompt says this, and only a turn whose text carries it is held
+// to unpair's tools: another turn that starts first (the person's own prompt
+// or `!` command, queued ahead of the wake) keeps every tool.
+export const WAKE_MARK = 'arrived while this session was idle'
+
+// Whether a starting turn is the one a wake submitted.
+export function isWakeTurn(text: string | undefined): boolean {
+  return typeof text === 'string' && text.includes(WAKE_MARK)
+}
+
 export function wakePrompt(s: Status): string {
   const from = s.latestForMe?.from ?? 'a teammate'
   const count = s.unreadForMe === 1 ? 'A new unpair message' : `${s.unreadForMe} new unpair messages`
   return (
-    `${count} from ${from}'s Claude arrived while this session was idle. ` +
-    `Read it with pair_inbox and tell me what it says in a line or two. ` +
+    `${count} from ${from}'s Claude ${WAKE_MARK}. ` +
+    `Read it with pair_inbox and tell me what it says in a line or two; if pair_inbox has nothing new (it was read meanwhile), just say so in one line. ` +
     (s.autoAnswer ? ANSWER_ALONE : DRAFT_ONLY)
   )
 }
@@ -322,8 +332,13 @@ export const register: Register = on => {
   on('turn.start', async (_, e, next) => {
     if (e.agentId === undefined) {
       session.busy = true
-      unattended.now = unattended.next
-      unattended.next = null
+      // A pending wake stays pending through turns that aren't it.
+      if (unattended.next && isWakeTurn(e.text)) {
+        unattended.now = unattended.next
+        unattended.next = null
+      } else {
+        unattended.now = null
+      }
     }
     return next(e)
   })

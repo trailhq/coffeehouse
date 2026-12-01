@@ -48,6 +48,7 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
   on('prompt.read', () => ({ value: { text: draft, cursor: draft.length } }))
   on('prompt.submit', (_: unknown, e: { text: string }) => {
     shown.prompts.push(e.text)
+    lastPrompt = e.text
     return { text: e.text }
   })
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
@@ -258,11 +259,15 @@ const QUESTION = { ...NOTE, asks: 1, latest: { seq: 1, from: 'Rushabh', kind: 'a
 
 // Runs the turn a wake started, with the calls Claude tries in it: sends by
 // default, or any tool when the call names one.
+// The text of the wake prompt the mod submitted, as its turn starts with it.
+let lastPrompt = ''
+const shownPrompt = () => lastPrompt
+
 async function wokenTurn($: any, on: any, sends: object[], typedFirst = false) {
   on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
   on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }))
   await start($)
-  await $.turn.start({ text: 'woken', turnId: 't1' })
+  await $.turn.start({ text: shownPrompt(), turnId: 't1' })
   if (typedFirst) await $.prompt.submit({ text: 'run the tests too', turnId: 't1', wait: false, origin: { kind: 'composer' } })
   const results = []
   for (const send of sends) results.push(await $.tool.call({ tool: SEND, ...send }))
@@ -435,4 +440,22 @@ test("a preview cuts each line to the band's width, not a fixed length", async (
   expect(first.endsWith('…')).toBe(true)
   expect((await ui.find({ type: 'Text', text: /show all for the whole/ }))?.text).toBe('… show all for the whole message')
   await ui.unmount()
+})
+
+test("the person's own turn that starts before a queued wake keeps every tool", async ($, on) => {
+  on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
+  on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }))
+  const shown = engine(on, [NONE, QUESTION], 1)
+  await start($)
+  expect(shown.prompts.length).toBe(1) // the wake is queued
+
+  // A `!` command's turn starts first: not the wake.
+  await $.turn.start({ text: 'cd relay && npm run deploy:staging', turnId: 't1' })
+  expect((await $.tool.call(BASH)).deny).toBe(undefined)
+  await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't1' })
+
+  // Then the wake's own turn: held to unpair's tools.
+  await $.turn.start({ text: shown.prompts[0], turnId: 't2' })
+  expect((await $.tool.call(BASH)).deny).toContain('only reading and replying through unpair')
+  await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't2' })
 })
