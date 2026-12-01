@@ -368,6 +368,27 @@ test('a press opens the waiting question to read, and another closes it', async 
   await ui.unmount()
 })
 
+test('a long question opens as its first lines, then in full, then closes', async ($, on) => {
+  const body = ['Could you test this?', '1. Update the plugin', '2. Check the status', '3. Leave it idle', '4. Send me a question'].join('\n')
+  const ask = { ...ME, ...ASKED, others: ['Shrish'], unread: 1, asks: 1, toAnswer: 1, questions: [{ seq: 1, from: 'Shrish', body }], latest: null }
+  engine(on, [ask], 0)
+  await start($)
+
+  const ui = await $.ui.mount({ plugin: 'unpair', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  await ui.press({ key: 'questions' })
+  expect((await ui.find({ type: 'Text', text: /Update the plugin/ }))?.text).toBe('  1. Update the plugin')
+  expect(await ui.find({ type: 'Text', text: /Leave it idle/ })).toBeUndefined()
+  expect((await ui.find({ type: 'Button' }))?.props.label).toBe('show all')
+
+  await ui.press({ key: 'questions' })
+  expect((await ui.find({ type: 'Text', text: /Send me a question/ }))?.text).toBe('  4. Send me a question')
+  expect((await ui.find({ type: 'Button' }))?.props.label).toBe('hide')
+
+  await ui.press({ key: 'questions' })
+  expect(await ui.find({ type: 'Text', text: /Update the plugin/ })).toBeUndefined()
+  await ui.unmount()
+})
+
 test('with no question waiting there is nothing to open', async ($, on) => {
   engine(on, [{ ...ME, others: ['Shrish'], unread: 0, latest: null }], 0)
   await start($)

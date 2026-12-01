@@ -285,6 +285,30 @@ test("pending: teammates' open questions and mine, answered by anyone, from the 
   assert.deepEqual(store.pending(now), { toAnswer: [1], awaiting: [4] });
 });
 
+test("pending: a question the conversation moved past is closed", () => {
+  const { store } = roomWith("Me");
+  const now = 1_000_000_000;
+  const msg = (seq, from, kind, extra = {}) =>
+    store.appendMessage({ seq, from, ts: now - 60_000, id: `m${seq}`, kind, body: "x", reply_to: null, ...extra });
+  msg(1, "Rushabh", "ask"); // replied to with a plain note, never "answered"
+  msg(2, "Me", "tell");
+  msg(3, "Rushabh", "ask");
+  msg(4, "Me", "answer", { reply_to: 3 });
+  msg(5, "Rushabh", "ask"); // new and open
+  assert.deepEqual(store.pending(now).toAnswer, [5]);
+});
+
+test("pending: two questions in a row both stay open when only the second is answered", () => {
+  const { store } = roomWith("Me");
+  const now = 1_000_000_000;
+  const msg = (seq, from, kind, extra = {}) =>
+    store.appendMessage({ seq, from, ts: now - 60_000, id: `m${seq}`, kind, body: "x", reply_to: null, ...extra });
+  msg(1, "Rushabh", "ask");
+  msg(2, "Rushabh", "ask");
+  msg(3, "Me", "answer", { reply_to: 2 });
+  assert.deepEqual(store.pending(now).toAnswer, [1]);
+});
+
 test("a question answered only by its asker is still open", () => {
   const { store } = roomWith("Me");
   store.appendMessage({ seq: 1, from: "Me", ts: Date.now(), id: "a", kind: "ask", body: "x", reply_to: null });

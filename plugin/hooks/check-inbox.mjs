@@ -17,7 +17,7 @@ import { Store, adoptRooms, bindSession, homeDir, isPlainName, oldHomes, project
 
 // How many waiting questions the band can open, and how much of each.
 const MAX_QUESTIONS = 5;
-const MAX_QUESTION_CHARS = 600;
+const MAX_QUESTION_CHARS = 2000;
 
 const event = process.argv[2];
 const fromMod = event === "status" || event === "wake";
@@ -112,10 +112,15 @@ if (event === "session") {
   }
 }
 
-// A teammate's text as one plain line: no control characters, no line breaks.
+// A teammate's text as plain lines: its own line breaks kept (a numbered list
+// stays a list), blank lines dropped, no other control characters.
 function readable(body) {
-  const line = String(body ?? "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim();
-  return line.length > MAX_QUESTION_CHARS ? `${line.slice(0, MAX_QUESTION_CHARS - 1)}…` : line;
+  const text = String(body ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .join("\n");
+  return text.length > MAX_QUESTION_CHARS ? `${text.slice(0, MAX_QUESTION_CHARS - 1)}…` : text;
 }
 
 function printStatus() {

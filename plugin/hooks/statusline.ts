@@ -185,16 +185,30 @@ async function inbox($: EngineInterface, args: string[]): Promise<unknown> {
   return JSON.parse(ran.stdout)
 }
 
+// How much of a waiting question the band shows first: a few lines, each cut
+// to fit one row. `show all` opens the rest.
+const PREVIEW_LINES = 3
+const PREVIEW_CHARS = 140
+
+// The start of a question, and whether any of it was left out.
+export function preview(body: string): { lines: string[]; cut: boolean } {
+  const all = body.split('\n')
+  const lines = all.slice(0, PREVIEW_LINES).map(l => (l.length > PREVIEW_CHARS ? `${l.slice(0, PREVIEW_CHARS - 1)}…` : l))
+  return { lines, cut: all.length > PREVIEW_LINES || lines.some((l, i) => l !== all[i]) }
+}
+
 // What the band shows; the render hook reads `current`. `questions` are the
-// ones waiting on the person, and `open` whether they pressed to read them.
-type Shown = { current: Headline | undefined; questions: Question[]; open: boolean }
+// ones waiting on the person, and `view` how much of them they opened:
+// nothing, the start of each, or all of each.
+type View = 'closed' | 'preview' | 'full'
+type Shown = { current: Headline | undefined; questions: Question[]; view: View }
 
 // Redraws the band only when the headline or the waiting questions changed.
 function show($: EngineInterface, shown: Shown, next: Headline | undefined, questions: Question[] = []): void {
   if (JSON.stringify([next, questions]) === JSON.stringify([shown.current, shown.questions])) return
   shown.current = next
   shown.questions = questions
-  if (!questions.length) shown.open = false
+  if (!questions.length) shown.view = 'closed'
   $.ui.invalidate('ui.render')
 }
 
@@ -237,7 +251,7 @@ async function safePoll($: EngineInterface, seen: Seen, session: Omit<Session, '
 export const register: Register = on => {
   const seen: Seen = { lastToastSeq: 0, lastWakeSeq: 0, isFirstPoll: true }
   const session = { busy: false, interactive: false }
-  const shown: Shown = { current: undefined, questions: [], open: false }
+  const shown: Shown = { current: undefined, questions: [], view: 'closed' }
   const unattended: Unattended = { next: null, now: null }
 
   on('session.start', async ($, e, next) => {
@@ -262,22 +276,32 @@ export const register: Register = on => {
     )
     const questions = shown.questions
     if (!questions.length) return row
-    // Pressing the button opens the questions under the headline, in full.
+    // Pressing the button opens the start of each question under the
+    // headline; pressing again opens the rest, if any was left out.
+    const full = shown.view === 'full'
+    const opened = shown.view === 'closed' ? [] : questions.map(q => ({ q, ...(full ? { lines: q.body.split('\n'), cut: false } : preview(q.body)) }))
+    const more = opened.some(o => o.cut)
     const toggle = h(Button, {
       key: 'questions',
-      label: shown.open ? 'hide' : questions.length === 1 ? 'read it' : 'read them',
+      label: shown.view === 'closed' ? (questions.length === 1 ? 'read it' : 'read them') : more ? 'show all' : 'hide',
       dimColor: true,
       onPress: () => {
-        shown.open = !shown.open
+        shown.view = shown.view === 'closed' ? 'preview' : more ? 'full' : 'closed'
         $.ui.invalidate('ui.render')
       },
     })
-    return h(
-      Box,
-      { flexDirection: 'column' },
-      h(Box, { flexDirection: 'row', gap: 1 }, row, toggle),
-      ...(shown.open ? questions.map(q => h(Text, { wrap: 'wrap' }, h(Text, { bold: true }, `#${q.seq} ${q.from}: `), q.body)) : []),
-    )
+    // A one-line question sits beside its number; a longer one goes under it,
+    // one row per line, so a list reads as a list.
+    const rows = opened.flatMap(({ q, lines, cut }) => {
+      const who = `#${q.seq} ${q.from}`
+      if (lines.length === 1 && !cut) return [h(Text, { wrap: 'wrap' }, h(Text, { bold: true }, `${who}: `), lines[0])]
+      return [
+        h(Text, { bold: true }, who),
+        ...lines.map(l => h(Text, { wrap: 'wrap' }, `  ${l}`)),
+        ...(cut ? [h(Text, { dimColor: true }, '  …')] : []),
+      ]
+    })
+    return h(Box, { flexDirection: 'column' }, h(Box, { flexDirection: 'row', gap: 1 }, row, toggle), ...rows)
   })
 
   // Only the main loop counts: a subagent's turn runs inside a main turn.

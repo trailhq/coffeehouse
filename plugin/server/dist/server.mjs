@@ -40676,17 +40676,24 @@ var Store = class {
   // Questions still open, from the last working day: `toAnswer`, asks meant
   // for me (see forMe) that nobody has answered; `awaiting`, my asks no
   // teammate has answered. Any member's answer counts, so an ask answered from
-  // another of my sessions, or under a name I used before, is not pending.
+  // another of my sessions, or under a name I used before, is not pending. An
+  // ask the conversation has moved past is not pending either (see movedPast).
   pending(now = Date.now()) {
     const room = this.room();
     if (!room) return { toAnswer: [], awaiting: [] };
     const messages = this.messages();
     const recent = messages.filter((m) => m.kind === "ask" && now - m.ts < PENDING_MS);
     const answered = (ask) => messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from);
+    const movedPast = (ask) => {
+      const heardBack = messages.find((m) => m.seq > ask.seq && m.from !== ask.from);
+      if (!heardBack) return false;
+      return messages.some((m) => m.kind === "ask" && m.from === ask.from && m.seq > heardBack.seq && answered(m));
+    };
+    const open2 = (ask) => !answered(ask) && !movedPast(ask);
     const ctx = this.forMeContext();
     return {
-      toAnswer: recent.filter((m) => this.forMe(m, ctx) && !answered(m)).map((m) => m.seq),
-      awaiting: recent.filter((m) => m.from === room.name && !answered(m)).map((m) => m.seq)
+      toAnswer: recent.filter((m) => this.forMe(m, ctx) && open2(m)).map((m) => m.seq),
+      awaiting: recent.filter((m) => m.from === room.name && open2(m)).map((m) => m.seq)
     };
   }
   // For each teammate who has sent or been seen in the room: how far they've
