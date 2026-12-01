@@ -268,16 +268,26 @@ export class Store {
   // Questions still open, from the last day: `toAnswer`, teammates' asks
   // nobody has answered (pending on me); `awaiting`, my asks no teammate has
   // answered. Any member's answer counts, so an ask answered from another of
-  // my sessions, or under a name I used before, is not pending.
+  // my sessions, or under a name I used before, is not pending. An ask the
+  // conversation has moved past is not pending either (see `movedPast`).
   pending(now = Date.now()) {
     const room = this.room();
     if (!room) return { toAnswer: [], awaiting: [] };
     const messages = this.messages();
     const recent = messages.filter((m) => m.kind === "ask" && now - m.ts < PENDING_MS);
     const answered = (ask) => messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from);
+    // Replies often come as a plain message, not as an answer pointing at the
+    // ask. So an ask is also closed once someone else has written after it
+    // and its asker has since asked something new that did get answered.
+    const movedPast = (ask) => {
+      const heardBack = messages.find((m) => m.seq > ask.seq && m.from !== ask.from);
+      if (!heardBack) return false;
+      return messages.some((m) => m.kind === "ask" && m.from === ask.from && m.seq > heardBack.seq && answered(m));
+    };
+    const open = (ask) => !answered(ask) && !movedPast(ask);
     return {
-      toAnswer: recent.filter((m) => m.from !== room.name && !answered(m)).map((m) => m.seq),
-      awaiting: recent.filter((m) => m.from === room.name && !answered(m)).map((m) => m.seq),
+      toAnswer: recent.filter((m) => m.from !== room.name && open(m)).map((m) => m.seq),
+      awaiting: recent.filter((m) => m.from === room.name && open(m)).map((m) => m.seq),
     };
   }
 
