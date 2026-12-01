@@ -537,7 +537,7 @@ tool(
 // Who sent messages this machine couldn't decrypt, for pair_status.
 function unreadableLines() {
   const bySender = new Map();
-  for (const u of store.unreadable()) bySender.set(u.from, (bySender.get(u.from) ?? 0) + 1);
+  for (const u of store.recentlyUnreadable()) bySender.set(u.from, (bySender.get(u.from) ?? 0) + 1);
   return [...bySender].map(
     ([from, n]) =>
       `${n} message(s) from ${from} couldn't be read: their invite's key looks damaged, so they can't read the room either. Tell your user; ${from} needs a fresh invite.`,

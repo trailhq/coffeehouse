@@ -40856,7 +40856,8 @@ var Store = class {
   }
   // For each teammate who has sent or been seen in the room: how far they've
   // read (null if no read receipt from them yet) and which of my messages
-  // after that they haven't read.
+  // after that they haven't read. A message I addressed to other people is
+  // not theirs to read, so it never counts against them.
   readReceipts() {
     const room = this.room();
     if (!room) return [];
@@ -40866,7 +40867,8 @@ var Store = class {
     names.delete(room.name);
     return [...names].filter(isPlainName).sort().map((name) => {
       const read = s.reads[name] ?? null;
-      const unreadMine = messages.filter((m) => m.from === room.name && m.seq > (read ?? 0)).map((m) => m.seq);
+      const theirs = (m) => !m.to?.length || m.to.includes(name);
+      const unreadMine = messages.filter((m) => m.from === room.name && m.seq > (read ?? 0) && theirs(m)).map((m) => m.seq);
       return { name, read, unreadMine };
     });
   }
@@ -40881,13 +40883,21 @@ var Store = class {
   // Messages that arrived but don't decrypt with this room's key: someone
   // joined with a damaged invite (right room token, wrong key). Kept so the
   // room can say so instead of dropping them silently; newest 50, by seq.
-  noteUnreadable({ seq, from }) {
+  noteUnreadable({ seq, from, ts }) {
     const list = this.state().unreadable ?? [];
     if (list.some((u) => u.seq === seq)) return;
-    this.updateState({ unreadable: [...list, { seq, from }].sort((a, b) => a.seq - b.seq).slice(-50) });
+    this.updateState({ unreadable: [...list, { seq, from, ts }].sort((a, b) => a.seq - b.seq).slice(-50) });
   }
   unreadable() {
     return this.state().unreadable ?? [];
+  }
+  // The ones worth telling the person about: sent within the last working
+  // day. A teammate who rejoined with a good invite, often under a new name,
+  // leaves the old failures behind, and nothing links the two names; without
+  // a time limit the warning would stay up for good. Ones noted before
+  // failures carried a time count as old.
+  recentlyUnreadable(now = Date.now()) {
+    return this.unreadable().filter((u) => typeof u.ts === "number" && now - u.ts < PENDING_MS);
   }
   // The newest plugin version any teammate's message was sent from.
   latestVersion() {
@@ -41056,7 +41066,7 @@ var RelayConnection = class {
       body = await decrypt(this.room.key, frame.payload, this.room.room);
     } catch {
       this.log(`unpair: message #${frame.seq} from ${frame.from} doesn't decrypt with this room's key`);
-      this.store.noteUnreadable({ seq: frame.seq, from: isPlainName(frame.from) ? frame.from : "a teammate" });
+      this.store.noteUnreadable({ seq: frame.seq, from: isPlainName(frame.from) ? frame.from : "a teammate", ts: frame.ts });
       return;
     }
     if (body.from !== frame.from || body.id !== frame.id || !isPlainName(body.from) || !KINDS.includes(body.kind)) {
@@ -41627,7 +41637,7 @@ tool(
 );
 function unreadableLines() {
   const bySender = /* @__PURE__ */ new Map();
-  for (const u of store.unreadable()) bySender.set(u.from, (bySender.get(u.from) ?? 0) + 1);
+  for (const u of store.recentlyUnreadable()) bySender.set(u.from, (bySender.get(u.from) ?? 0) + 1);
   return [...bySender].map(
     ([from, n]) => `${n} message(s) from ${from} couldn't be read: their invite's key looks damaged, so they can't read the room either. Tell your user; ${from} needs a fresh invite.`
   );

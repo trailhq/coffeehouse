@@ -199,7 +199,7 @@ function printStatus() {
     awaitingFirst: pending.awaiting[0] ?? null,
     unseen: receipts.map((r) => ({ name: r.name, count: r.unreadMine.length })),
     // Who sent messages that don't decrypt here (a damaged invite).
-    unreadableFrom: [...new Set(store.unreadable().map((u) => u.from))],
+    unreadableFrom: [...new Set(store.recentlyUnreadable().map((u) => u.from))],
     away: Object.keys(store.away()).filter(isPlainName),
     update: newerAvailable(),
     latest: latest ? { seq: latest.seq, from: isPlainName(latest.from) ? latest.from : "a teammate", kind: latest.kind } : null,

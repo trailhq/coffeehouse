@@ -224,6 +224,20 @@ test("receipts say which of my messages a teammate hasn't read", async () => {
   ]);
 });
 
+test("a message I sent to someone else is not unseen by the rest of the room", () => {
+  const { store } = roomWith();
+  const msg = (seq, to) => store.appendMessage({ seq, from: "Me", ts: 0, id: `m${seq}`, kind: "tell", body: "x", reply_to: null, to });
+  msg(1, ["Shrish"]);
+  msg(2, ["Shrish", "Rushabh"]);
+  msg(3);
+  store.updateState({ reads: { Rushabh: 0, Shrish: 0, Aarsh: 0 } });
+  assert.deepEqual(store.readReceipts(), [
+    { name: "Aarsh", read: 0, unreadMine: [3] },
+    { name: "Rushabh", read: 0, unreadMine: [2, 3] },
+    { name: "Shrish", read: 0, unreadMine: [1, 2, 3] },
+  ]);
+});
+
 test("a read mark is remembered to resend on reconnect, and never goes back", () => {
   const { store, conn } = roomWith();
   conn.sendRead(4);
@@ -428,7 +442,17 @@ test("a message that doesn't decrypt is remembered once, not dropped silently", 
   await conn.handle(frame);
   await conn.handle(frame); // replayed by a later sync
   assert.deepEqual(store.messages(), []);
-  assert.deepEqual(store.unreadable(), [{ seq: 7, from: "revanth" }]);
+  assert.deepEqual(store.unreadable(), [{ seq: 7, from: "revanth", ts: 0 }]);
+});
+
+test("an unreadable message stops being reported after a working day", () => {
+  const { store } = roomWith("Me");
+  const now = 1_000_000_000_000;
+  store.noteUnreadable({ seq: 1, from: "old" }); // noted before failures carried a time
+  store.noteUnreadable({ seq: 2, from: "revanth", ts: now - 9 * 60 * 60 * 1000 });
+  store.noteUnreadable({ seq: 3, from: "Shrish", ts: now - 60_000 });
+  assert.deepEqual(store.recentlyUnreadable(now).map((u) => u.from), ["Shrish"]);
+  assert.equal(store.unreadable().length, 3); // a join still sees them all
 });
 
 test("following the whole room makes every teammate's message mine", () => {
