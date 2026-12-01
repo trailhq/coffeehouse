@@ -70,6 +70,22 @@ export function allowedWhenWoken(tool: string): boolean {
 
 const POLL_MS = 4000
 
+// How many names the headline spells out before it counts instead, so a big
+// room still fits on one line.
+const MAX_NAMES = 3
+
+// Who's online: a few names, then how many more ("Aarsh, Prats +13").
+function someNames(names: string[]): string {
+  if (names.length <= MAX_NAMES) return names.join(', ')
+  const shown = names.slice(0, MAX_NAMES - 1)
+  return `${shown.join(', ')} +${names.length - shown.length}`
+}
+
+// Who sent or missed something: the names, or just how many people.
+function who(names: string[]): string {
+  return names.length <= MAX_NAMES ? names.join(', ') : `${names.length} people`
+}
+
 // The one thing to say, most pressing first, and a short dim note of what
 // else is waiting. Undefined outside a room.
 export function headline(s: Status): Headline | undefined {
@@ -86,7 +102,7 @@ export function headline(s: Status): Headline | undefined {
   // Unread questions already count as "to answer"; don't say them twice.
   const news = toAnswer ? (s.unread ?? 0) - (s.asks ?? 0) : (s.unread ?? 0)
   if (news > 0) {
-    const from = s.unreadFrom?.length ? ` from ${s.unreadFrom.join(', ')}` : ''
+    const from = s.unreadFrom?.length ? ` from ${who(s.unreadFrom)}` : ''
     items.push({ main: { icon: '✉', text: `${news} new${from}`, tone: 'news' }, short: `+${news} new` })
   }
   const awaiting = s.awaiting ?? 0
@@ -94,16 +110,24 @@ export function headline(s: Status): Headline | undefined {
     const text = awaiting === 1 && s.awaitingFirst ? `Waiting on an answer to your #${s.awaitingFirst}` : `Waiting on ${awaiting} answers`
     items.push({ main: { icon: '⏳', text, tone: 'quiet' }, short: `${awaiting} open` })
   }
-  for (const u of s.unseen ?? []) {
+  // One teammate behind gets named; several share one item rather than one
+  // each, which in a big room would trail a dozen "unseen" notes.
+  const unseen = s.unseen ?? []
+  if (unseen.length === 1) {
+    const [u] = unseen
     const text = `${u.name} hasn't seen your last ${u.count === 1 ? 'message' : u.count}`
     items.push({ main: { icon: '◌', text, tone: 'quiet' }, short: `${u.count} unseen` })
+  } else if (unseen.length > 1) {
+    const count = s.sentUnread || Math.max(...unseen.map(u => u.count))
+    const text = `${count === 1 ? 'Your last message' : `${count} of yours`} not seen by ${who(unseen.map(u => u.name))}`
+    items.push({ main: { icon: '◌', text, tone: 'quiet' }, short: `${count} unseen` })
   }
 
   const [top, ...rest] = items
   if (!top) {
     const others = s.others ?? []
     return others.length
-      ? { icon: '●', text: `${others.join(', ')} online · all caught up`, tone: 'quiet' }
+      ? { icon: '●', text: `${someNames(others)} online · all caught up`, tone: 'quiet' }
       : { icon: '○', text: 'No one else online · all caught up', tone: 'quiet' }
   }
   return rest.length ? { ...top.main, more: rest.map(r => r.short).join(' · ') } : top.main

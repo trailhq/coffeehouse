@@ -237,6 +237,54 @@ test('says all caught up when nothing is waiting', async ($, on) => {
   expect(await band($)).toBe('● Rushabh online · all caught up')
 })
 
+test('a big room counts the names it cannot fit', async ($, on) => {
+  const others = ['Aarsh', 'Prats', 'Rushabh', 'Shrish', 'Srinivas']
+  engine(on, [{ ...ME, others, unread: 0, latest: null }], 0)
+  await start($)
+
+  expect(await band($)).toBe('● Aarsh, Prats +3 online · all caught up')
+})
+
+test('a few names still show in full', async ($, on) => {
+  engine(on, [{ ...ME, others: ['Aarsh', 'Prats', 'Rushabh'], unread: 0, latest: null }], 0)
+  await start($)
+
+  expect(await band($)).toBe('● Aarsh, Prats, Rushabh online · all caught up')
+})
+
+test('new messages from many people say how many people', async ($, on) => {
+  const unreadFrom = ['Aarsh', 'Prats', 'Rushabh', 'Shrish']
+  engine(on, [{ ...ME, others: unreadFrom, unread: 5, asks: 0, unreadFrom, latest: null }], 0)
+  await start($)
+
+  expect(await band($)).toBe('✉ 5 new from 4 people')
+})
+
+test('teammates behind on your messages share one item', async ($, on) => {
+  const unseen = [
+    { name: 'Aarsh', count: 2 },
+    { name: 'Prats', count: 1 },
+    { name: 'Rushabh', count: 2 },
+    { name: 'Shrish', count: 1 },
+  ]
+  const waiting = { ...ME, others: [], unread: 0, awaiting: 1, awaitingFirst: 9, sentUnread: 2, unseen, latest: null }
+  engine(on, [waiting], 0)
+  await start($)
+
+  expect(await band($)).toBe('⏳ Waiting on an answer to your #9  · 2 unseen')
+})
+
+test('names the few teammates behind on your messages', async ($, on) => {
+  const unseen = [
+    { name: 'Aarsh', count: 1 },
+    { name: 'Prats', count: 1 },
+  ]
+  engine(on, [{ ...ME, others: ['Aarsh', 'Prats'], unread: 0, sentUnread: 1, unseen, latest: null }], 0)
+  await start($)
+
+  expect(await band($)).toBe('◌ Your last message not seen by Aarsh, Prats')
+})
+
 test('gives the band to a survey', async ($, on) => {
   engine(on, [{ ...ME, others: ['Rushabh'], unread: 0, latest: null }], 0)
   await start($)
