@@ -16,8 +16,8 @@ import path from "node:path";
 
 export const KINDS = ["tell", "ask", "answer"];
 
-// How long an unanswered question counts as pending.
-const PENDING_MS = 24 * 60 * 60 * 1000;
+// How long an unanswered question counts as pending: a working day.
+const PENDING_MS = 8 * 60 * 60 * 1000;
 
 // Same rule as the relay's: names end up in Claude's context.
 const PLAIN_NAME = /^[A-Za-z0-9 .'_-]{1,32}$/;
@@ -265,18 +265,49 @@ export class Store {
     return this.messages().filter((m) => m.seq > readSeq && m.from !== room.name);
   }
 
-  // Questions still open, from the last day: `toAnswer`, teammates' asks
-  // nobody has answered (pending on me); `awaiting`, my asks no teammate has
-  // answered. Any member's answer counts, so an ask answered from another of
-  // my sessions, or under a name I used before, is not pending.
+  // Whether a teammate's message is meant for me, which decides what wakes my
+  // session, pops up, and waits on my answer. It is when it names me in `to`,
+  // answers one of my questions, or @mentions me. A message to the whole room
+  // counts as mine only while at most one other person is online: in a pair
+  // it is plainly for me, in a team room it is for no one in particular.
+  forMe(m, ctx = this.forMeContext()) {
+    if (!ctx || m.from === ctx.me) return false;
+    if (m.to?.length) return m.to.includes(ctx.me);
+    if (m.kind === "answer" && ctx.mine.has(m.reply_to)) return true;
+    if (ctx.mention.test(m.body ?? "")) return true;
+    return ctx.othersOnline <= 1;
+  }
+
+  forMeContext() {
+    const room = this.room();
+    if (!room) return null;
+    const escaped = room.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return {
+      me: room.name,
+      mine: new Set(this.messages().filter((m) => m.from === room.name).map((m) => m.seq)),
+      mention: new RegExp(`@${escaped}(?![A-Za-z0-9_])`, "i"),
+      othersOnline: this.state().members.filter((n) => n !== room.name).length,
+    };
+  }
+
+  unreadForMe() {
+    const ctx = this.forMeContext();
+    return this.unread().filter((m) => this.forMe(m, ctx));
+  }
+
+  // Questions still open, from the last working day: `toAnswer`, asks meant
+  // for me (see forMe) that nobody has answered; `awaiting`, my asks no
+  // teammate has answered. Any member's answer counts, so an ask answered from
+  // another of my sessions, or under a name I used before, is not pending.
   pending(now = Date.now()) {
     const room = this.room();
     if (!room) return { toAnswer: [], awaiting: [] };
     const messages = this.messages();
     const recent = messages.filter((m) => m.kind === "ask" && now - m.ts < PENDING_MS);
     const answered = (ask) => messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from);
+    const ctx = this.forMeContext();
     return {
-      toAnswer: recent.filter((m) => m.from !== room.name && !answered(m)).map((m) => m.seq),
+      toAnswer: recent.filter((m) => this.forMe(m, ctx) && !answered(m)).map((m) => m.seq),
       awaiting: recent.filter((m) => m.from === room.name && !answered(m)).map((m) => m.seq),
     };
   }

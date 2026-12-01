@@ -34,7 +34,10 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
       return { value: { exitCode: 0, stdout: JSON.stringify({ claimed }), stderr: '' } }
     }
     expect(e.argv.at(-1)).toBe('status')
-    const out = outputs[Math.min(poll++, outputs.length - 1)]
+    const given: any = outputs[Math.min(poll++, outputs.length - 1)]
+    // Most tests describe a pair, where every message is for me; a test of
+    // a team room sets the for-me fields itself.
+    const out = given && given.latestForMe === undefined ? { ...given, latestForMe: given.latest ?? null, unreadForMe: given.unread ?? 0 } : given
     return { value: { exitCode, stdout: exitCode === 0 ? JSON.stringify(out) : '', stderr: exitCode === 0 ? '' : 'node: command not found' } }
   })
   on('clock.every', () => (period++ < ticks ? { value: undefined } : { deny: 'test over' }))
@@ -372,4 +375,26 @@ test('with no question waiting there is nothing to open', async ($, on) => {
   const ui = await $.ui.mount({ plugin: 'unpair', surface: 'terminal', component: 'AbovePrompt', props: BAND })
   expect(await ui.findAll({ type: 'Button' })).toHaveLength(0)
   await ui.unmount()
+})
+
+// A team room: a note to the room arrives, then a question addressed to me.
+const ROOM_NOTE = { ...ME, others: ['Rushabh', 'Shrish'], unread: 1, asks: 0, latest: { seq: 1, from: 'Shrish', kind: 'tell' }, unreadForMe: 0, latestForMe: null }
+const ASKED_ME = { ...ROOM_NOTE, unread: 2, asks: 1, latest: { seq: 2, from: 'Rushabh', kind: 'ask' }, unreadForMe: 1, latestForMe: { seq: 2, from: 'Rushabh', kind: 'ask' } }
+
+test("in a team room, a message for everyone neither pops up nor wakes", async ($, on) => {
+  const shown = engine(on, [{ ...ROOM_NOTE, unread: 0, latest: null }, ROOM_NOTE, ROOM_NOTE], 2)
+  await start($)
+
+  expect(shown.toasts).toEqual([])
+  expect(shown.prompts).toEqual([])
+  expect(await band($)).toBe('✉ 1 new')
+})
+
+test('in a team room, a question addressed to me pops up and wakes', async ($, on) => {
+  const shown = engine(on, [{ ...ROOM_NOTE, unread: 0, latest: null }, ROOM_NOTE, ASKED_ME], 2)
+  await start($)
+
+  expect(shown.toasts).toEqual(["Rushabh's Claude asked a question"])
+  expect(shown.prompts.length).toBe(1)
+  expect(shown.prompts[0]).toContain("A new unpair message from Rushabh's Claude")
 })

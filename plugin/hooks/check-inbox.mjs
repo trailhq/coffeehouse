@@ -41,9 +41,14 @@ if (!room) process.exit(0);
 // Names come from teammates; show only plain ones, quoted.
 const q = (name) => (isPlainName(name) ? `"${name}"` : '"(unnamed)"');
 const unread = store.unread();
-const asks = unread.filter((m) => m.kind === "ask");
+// Only messages meant for me (store.forMe) interrupt: the tool and stop hooks
+// and the wake. The rest wait for a prompt, where the summary counts them.
+const forMe = store.unreadForMe();
+const asks = forMe.filter((m) => m.kind === "ask");
 const senders = [...new Set(unread.map((m) => q(m.from)))].join(", ");
-const summary = `${unread.length} unread unpair message(s) from ${senders}${asks.length ? `, including ${asks.length} question(s)` : ""}`;
+const summary =
+  `${unread.length} unread unpair message(s) from ${senders}` +
+  (forMe.length ? `, ${forMe.length} of them for you${asks.length ? `, including ${asks.length} question(s)` : ""}` : ", none addressed to you");
 
 if (event === "session") {
   const others = store.state().members.filter((m) => m !== room.name).map(q);
@@ -78,7 +83,7 @@ if (event === "session") {
   }
 } else if (event === "tool") {
   const { toolNotifiedSeq = 0 } = store.hookState();
-  const fresh = unread.filter((m) => m.seq > toolNotifiedSeq);
+  const fresh = forMe.filter((m) => m.seq > toolNotifiedSeq);
   if (fresh.length) {
     store.updateHookState({ toolNotifiedSeq: fresh.at(-1).seq });
     const who = [...new Set(fresh.map((m) => q(m.from)))].join(", ");
@@ -120,6 +125,7 @@ function printStatus() {
   }
   const s = store.state();
   const unread = store.unread();
+  const forMe = store.unreadForMe();
   const latest = unread.at(-1);
   const pending = store.pending();
   const plain = (name) => (isPlainName(name) ? name : "a teammate");
@@ -133,6 +139,9 @@ function printStatus() {
     connected: Boolean(s.connected),
     others: (s.members || []).filter((m) => m !== room.name && isPlainName(m)),
     unread: unread.length,
+    // What's meant for me: only this pops up and wakes the session.
+    unreadForMe: forMe.length,
+    latestForMe: forMe.length ? { seq: forMe.at(-1).seq, from: plain(forMe.at(-1).from), kind: forMe.at(-1).kind } : null,
     asks: unread.filter((m) => m.kind === "ask").length,
     toAnswer: pending.toAnswer.length,
     awaiting: pending.awaiting.length,

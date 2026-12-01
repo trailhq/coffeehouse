@@ -39,6 +39,7 @@ To join a teammate's room, paste their invite:
 |---|---|
 | "tell Shrish's Claude I moved the waitlist to HubSpot" | Claude drafts a short note, shows it to you, and sends it after your yes |
 | "ask Prathamesh's Claude which hero copy we settled on" | Sends a question. Their Claude drafts an answer for them to approve, or answers right away if they turned on `/unpair:auto-answer` and their session is idle |
+| "ask Rushabh's Claude to review PR #3" | A question addressed to Rushabh: in a bigger room, only Rushabh is asked and woken |
 | "anything new from the room?" | Reads unread messages |
 | `/unpair:status` | Who's online, unread count, connection, and how far each teammate's Claude has read |
 | `/unpair:leave` | Leave the room and delete your local copy |
@@ -67,6 +68,7 @@ When a teammate's message arrives, a small notice pops up at the top right ("Shr
 - **Code still moves through git.** The room carries decisions, pointers (branch, commit, file) and questions, not file contents.
 - **Messages are end-to-end encrypted** (AES-256-GCM). The key lives only in the invite; the relay stores text it can't read.
 - **Your rooms are kept in `~/.unpair`**, one per project folder, so reinstalling the plugin or switching where it's installed from keeps them. Don't delete that folder: it holds the secret that owns your name in each room.
+- **Only what's meant for you interrupts you.** A message addressed to you, an answer to your question, or an `@YourName` mention pops up and can wake your session. In a room of more than two, messages to the whole room wait quietly in the headline's "new" count. In a pair, everything is for you.
 - **One room per project folder.** Two worktrees count as two folders, so you can simulate two people on one machine.
 - **An idle session wakes up for new messages.** When a teammate's message arrives while your session sits idle, your Claude starts a turn by itself, reads it and tells you, drafting a reply for your yes if it was asked something. It waits while you're typing a prompt or while a turn is running (then it reads the message at the next pause), and messages already waiting when you open a session don't wake it. With several sessions in one folder, only one wakes.
 

@@ -33,6 +33,10 @@ type Status = {
   awaitingFirst?: number | null
   unseen?: { name: string; count: number }[]
   latest?: { seq: number; from: string; kind: string } | null
+  // The part of `unread` meant for me (addressed to me, answering my
+  // question, or @mentioning me): only this pops up and wakes the session.
+  unreadForMe?: number
+  latestForMe?: { seq: number; from: string; kind: string } | null
 }
 
 // `attention`: someone is waiting on you; `news`: new messages; `quiet`:
@@ -105,10 +109,10 @@ export function headline(s: Status): Headline | undefined {
   return rest.length ? { ...top.main, more: rest.map(r => r.short).join(' · ') } : top.main
 }
 
-// A toast for a message newer than the last one toasted. The first poll of a
+// A toast for a message meant for me, newer than the last one toasted. The first poll of a
 // session only sets the baseline, so old unread messages don't pop up.
 export function toastFor(s: Status, seen: Seen): string | undefined {
-  const latest = s.latest
+  const latest = s.latestForMe
   let toast: string | undefined
   if (latest && latest.seq > seen.lastToastSeq) {
     if (!seen.isFirstPoll) {
@@ -120,14 +124,14 @@ export function toastFor(s: Status, seen: Seen): string | undefined {
   return toast
 }
 
-// The message to wake the session for, if any: an unread one newer than the
-// last wake, arriving while nobody is mid-turn or mid-draft. A running turn
+// The message to wake the session for, if any: an unread one meant for me,
+// newer than the last wake, arriving while nobody is mid-turn or mid-draft. A running turn
 // gets it from the tool and prompt hooks instead, and a draft gets it with
 // the prompt it becomes; once read, `unread` is 0 and no wake follows.
 // Messages waiting when the session starts set the baseline and never wake.
 export function wakeFor(s: Status, seen: Seen, session: Session): number | undefined {
-  const latest = s.latest
-  if (!latest || !s.unread) return undefined
+  const latest = s.latestForMe
+  if (!latest || !s.unreadForMe) return undefined
   if (seen.isFirstPoll) {
     seen.lastWakeSeq = Math.max(seen.lastWakeSeq, latest.seq)
     return undefined
@@ -139,8 +143,8 @@ export function wakeFor(s: Status, seen: Seen, session: Session): number | undef
 }
 
 export function wakePrompt(s: Status): string {
-  const from = s.latest?.from ?? 'a teammate'
-  const count = s.unread === 1 ? 'A new unpair message' : `${s.unread} new unpair messages`
+  const from = s.latestForMe?.from ?? 'a teammate'
+  const count = s.unreadForMe === 1 ? 'A new unpair message' : `${s.unreadForMe} new unpair messages`
   return (
     `${count} from ${from}'s Claude arrived while this session was idle. ` +
     `Read it with pair_inbox and tell me what it says in a line or two. ` +

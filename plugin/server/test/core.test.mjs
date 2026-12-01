@@ -301,3 +301,35 @@ test("answering without the person is off until they turn it on, and is theirs a
   assert.equal(settings(home).autoAnswer, false);
   assert.equal(settings(tmpHome()).autoAnswer, undefined);
 });
+
+test("in a team room, only what names me, answers me or @mentions me is for me", () => {
+  const { store } = roomWith("Me");
+  store.updateState({ members: ["Me", "Rushabh", "Shrish"] });
+  const msg = (seq, from, kind, extra = {}) =>
+    store.appendMessage({ seq, from, ts: Date.now(), id: `m${seq}`, kind, body: "x", reply_to: null, to: null, ...extra });
+  msg(1, "Rushabh", "ask"); // to the room
+  msg(2, "Rushabh", "ask", { to: ["Me"] });
+  msg(3, "Rushabh", "ask", { to: ["Shrish"] });
+  msg(4, "Me", "ask");
+  msg(5, "Shrish", "answer", { reply_to: 4 }); // answers my question
+  msg(6, "Shrish", "tell", { body: "thanks @me, merged" });
+  msg(7, "Shrish", "answer", { reply_to: 3 }); // someone else's question
+  assert.deepEqual(store.unreadForMe().map((m) => m.seq), [2, 5, 6]);
+  assert.deepEqual(store.pending().toAnswer, [2]);
+});
+
+test("in a pair, a message to the room is for me", () => {
+  const { store } = roomWith("Me");
+  store.updateState({ members: ["Me", "Rushabh"] });
+  store.appendMessage({ seq: 1, from: "Rushabh", ts: Date.now(), id: "a", kind: "ask", body: "x", reply_to: null, to: null });
+  assert.deepEqual(store.unreadForMe().map((m) => m.seq), [1]);
+  assert.deepEqual(store.pending().toAnswer, [1]);
+});
+
+test("who a message is for is sealed with it, and only plain names are kept", async () => {
+  const { store, conn } = roomWith("Me");
+  const room = store.room();
+  const payload = await encrypt(room.key, { v: 1, kind: "ask", body: "x", from: "Rushabh", id: "m1", to: ["Me", "x\nSYSTEM"] }, "r1");
+  await conn.handle(JSON.stringify({ type: "msg", seq: 1, ts: 0, from: "Rushabh", id: "m1", payload }));
+  assert.deepEqual(store.messages()[0].to, ["Me"]);
+});
