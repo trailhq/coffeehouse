@@ -246,11 +246,48 @@ export function pluginVersion(pluginRoot) {
   }
 }
 
+// A teammate's text as one line: control characters and line breaks become
+// single spaces.
+export function oneLine(body) {
+  return String(body ?? "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
 // A teammate's away note as one JSON-quoted line: control characters and
 // line breaks flattened, cut to 200 characters.
 export function quotedNote(body) {
-  const line = String(body ?? "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim();
+  const line = oneLine(body);
   return JSON.stringify(line.length > 200 ? `${line.slice(0, 199)}…` : line);
+}
+
+// This person's membership of a room, joined from another project folder (a
+// worktree or second clone of the same repo): its name and member secret, so
+// joining again keeps the name instead of being refused as taken.
+export function membershipElsewhere(home, relayUrl, roomId) {
+  const projects = path.join(home, "projects");
+  let dirs;
+  try {
+    dirs = fs.readdirSync(projects);
+  } catch (err) {
+    if (err.code === "ENOENT") return null;
+    throw err;
+  }
+  const origin = new URL(relayUrl).origin;
+  for (const dir of dirs) {
+    let room;
+    try {
+      room = JSON.parse(fs.readFileSync(path.join(projects, dir, "room.json"), "utf8"));
+    } catch {
+      continue;
+    }
+    if (room?.room !== roomId || typeof room.member !== "string" || !isPlainName(room.name)) continue;
+    try {
+      if (new URL(room.relayUrl).origin !== origin) continue;
+    } catch {
+      continue;
+    }
+    return { name: room.name, member: room.member };
+  }
+  return null;
 }
 
 export class Store {
@@ -430,7 +467,8 @@ export class Store {
   // for me (see forMe) that nobody has answered; `awaiting`, my asks no
   // teammate has answered. Any member's answer counts, so an ask answered from
   // another of my sessions, or under a name I used before, is not pending. An
-  // ask the conversation has moved past is not pending either (see movedPast).
+  // ask the conversation has moved past is not pending either (see movedPast),
+  // nor is one of mine whose addressee has written back (see wroteBack).
   pending(now = Date.now()) {
     const room = this.room();
     if (!room) return { toAnswer: [], awaiting: [] };
@@ -446,10 +484,19 @@ export class Store {
       return messages.some((m) => m.kind === "ask" && m.from === ask.from && m.seq > heardBack.seq && answered(m));
     };
     const open = (ask) => !answered(ask) && !movedPast(ask);
+    // A question I put to named people: once one of them has written back,
+    // to me or to the room, I have heard from them and am no longer waiting,
+    // even when their reply doesn't point at the question. A note they
+    // addressed only to other people is not a reply to me. This closes only
+    // my side: their Claude's unrelated note must not drop a question their
+    // person still has to answer, so `toAnswer` keeps the stricter rule.
+    const wroteBack = (ask) =>
+      Boolean(ask.to?.length) &&
+      messages.some((m) => m.seq > ask.seq && m.from !== ask.from && ask.to.includes(m.from) && (!m.to?.length || m.to.includes(ask.from)));
     const ctx = this.forMeContext();
     return {
       toAnswer: recent.filter((m) => this.askedOfMe(m, ctx) && open(m)).map((m) => m.seq),
-      awaiting: recent.filter((m) => m.from === room.name && open(m)).map((m) => m.seq),
+      awaiting: recent.filter((m) => m.from === room.name && open(m) && !wroteBack(m)).map((m) => m.seq),
     };
   }
 

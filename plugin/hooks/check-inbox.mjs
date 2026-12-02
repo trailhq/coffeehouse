@@ -10,12 +10,17 @@
 //   status   -> print the room's state as JSON, for the status line mod
 //   wake N   -> claim message N for waking an idle session, so that two
 //               sessions in one project folder don't both start a turn for it
+//   answered N -> note that question N was answered with nobody at the
+//               keyboard (auto-answer), for the headline and the inbox
+//   seen     -> the person is back at the keyboard: drop those notes
 //
 // Reads only the local store, so it is fast and never touches the network.
 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Store, adoptRooms, bindSession, homeDir, isPlainName, isTopic, newerVersion, oldHomes, pluginVersion, projectDirFrom, settings } from "../server/src/store.mjs";
+import { clearAnswered, headlineItems, noteAnswered } from "../server/src/inbox.mjs";
+import { repoInvite } from "../server/src/invite.mjs";
+import { Store, adoptRooms, bindSession, homeDir, isPlainName, isTopic, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, settings } from "../server/src/store.mjs";
 
 // This session's plugin version, and a newer one a teammate is running.
 const MINE = pluginVersion(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
@@ -26,7 +31,7 @@ const MAX_QUESTIONS = 5;
 const MAX_QUESTION_CHARS = 2000;
 
 const event = process.argv[2];
-const fromMod = event === "status" || event === "wake";
+const fromMod = ["status", "wake", "answered", "seen"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 const store = new Store(homeDir(), projectDirFrom(process.env, input.cwd || process.cwd()));
@@ -42,7 +47,16 @@ if (event === "wake") {
   claimWake(Number(process.argv[3]));
   process.exit(0);
 }
-if (!room) process.exit(0);
+if (event === "answered" || event === "seen") {
+  if (room && event === "answered") noteAnswered(store, Number(process.argv[3]));
+  if (room && event === "seen") clearAnswered(store);
+  emit({ ok: Boolean(room) });
+  process.exit(0);
+}
+if (!room) {
+  if (event === "session") offerRepoRoom();
+  process.exit(0);
+}
 
 // Names come from teammates; show only plain ones, quoted.
 const q = (name) => (isPlainName(name) ? `"${name}"` : '"(unnamed)"');
@@ -172,8 +186,6 @@ function printStatus() {
   const pending = store.pending();
   const plain = (name) => (isPlainName(name) ? name : "a teammate");
   const bySeq = new Map(store.messages().map((m) => [m.seq, m]));
-  const firstAsk = bySeq.get(pending.toAnswer[0]);
-  const receipts = store.readReceipts().filter((r) => r.read !== null && r.unreadMine.length);
   emit({
     inRoom: true,
     autoAnswer: settings(homeDir()).autoAnswer === true,
@@ -184,23 +196,17 @@ function printStatus() {
     // What's meant for me: only this pops up and wakes the session.
     unreadForMe: forMe.length,
     latestForMe: forMe.length ? { seq: forMe.at(-1).seq, from: plain(forMe.at(-1).from), kind: forMe.at(-1).kind } : null,
-    asks: unread.filter((m) => m.kind === "ask").length,
     toAnswer: pending.toAnswer.length,
     awaiting: pending.awaiting.length,
-    // My messages some teammate with read receipts hasn't read yet.
-    sentUnread: new Set(receipts.flatMap((r) => r.unreadMine)).size,
-    toAnswerFirst: firstAsk ? { seq: firstAsk.seq, from: plain(firstAsk.from) } : null,
+    // Who is waiting on me, who answered me, what was answered for me and
+    // who I'm waiting on: a name and the first words of each, for the headline.
+    ...headlineItems(store),
     // The questions themselves, oldest first, for the person to read in the band.
     questions: pending.toAnswer
       .map((seq) => bySeq.get(seq))
       .filter(Boolean)
       .slice(0, MAX_QUESTIONS)
       .map((m) => ({ seq: m.seq, from: plain(m.from), body: readable(m.body) })),
-    unreadFrom: [...new Set(unread.map((m) => plain(m.from)))],
-    awaitingFirst: pending.awaiting[0] ?? null,
-    unseen: receipts.map((r) => ({ name: r.name, count: r.unreadMine.length })),
-    // Who sent messages that don't decrypt here (a damaged invite).
-    unreadableFrom: [...new Set(store.recentlyUnreadable().map((u) => u.from))],
     away: Object.keys(store.away()).filter(isPlainName),
     update: newerAvailable(),
     latest: latest ? { seq: latest.seq, from: isPlainName(latest.from) ? latest.from : "a teammate", kind: latest.kind } : null,
@@ -227,6 +233,24 @@ function claimWake(seq) {
 function newerAvailable() {
   const latest = store.latestVersion();
   return MINE && latest && newerVersion(latest, MINE) ? latest : null;
+}
+
+// A repo that publishes its room (.claude/unpair.json) gets it offered once,
+// at session start. Joining still waits for the person's yes.
+function offerRepoRoom() {
+  const repo = repoInvite(store.projectDir);
+  if (!repo) return;
+  const mine = membershipElsewhere(homeDir(), repo.relayUrl, repo.room);
+  const name = mine ? ` They joined it before as "${mine.name}"; offer that name.` : " Ask what name teammates should see.";
+  emit({
+    hookSpecificOutput: {
+      hookEventName: "SessionStart",
+      additionalContext:
+        "This repo has a unpair room for the people working on it: teammates' Claude sessions share decisions and questions there. " +
+        "When the user first writes, mention it in one line and ask whether to join; don't join unless they say yes. " +
+        `To join, call pair_join with the invite from .claude/unpair.json.${name}`,
+    },
+  });
 }
 
 function emit(obj) {

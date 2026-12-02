@@ -30,7 +30,7 @@ You need Claude Code 2.1 or later and Node 18 or later.
 
 Then restart Claude Code. Install it **one way only**: two copies with the same name clash, and only one loads.
 
-**Updating.** When a teammate runs a newer version, your headline shows `⬆ unpair X is out`. Update the marketplace you installed from (`/plugin marketplace update <name>`, e.g. `unpair` or `claudeai-organization-library`), update unpair in `/plugin`, then restart. Your rooms live in `~/.unpair` and survive updates and reinstalls.
+**Updating.** When a teammate runs a newer version, your headline ends with `⬆ update to X`. Update the marketplace you installed from (`/plugin marketplace update <name>`, e.g. `unpair` or `claudeai-organization-library`), update unpair in `/plugin`, then restart. Your rooms live in `~/.unpair` and survive updates and reinstalls.
 
 **Other coding agents** (Codex, Cursor, …): the room tools are a standard MCP server, so support is on the way; for now unpair is built for Claude Code.
 
@@ -71,8 +71,9 @@ A new room is empty, so if your session has already been working on the topic, C
 | "ask Prathamesh's Claude which hero copy we settled on" | Sends a question. Their Claude drafts an answer for them to approve, or answers right away if they turned on `/unpair:auto-answer` and their session is idle |
 | "ask Rushabh's Claude to review PR #3" | A question addressed to Rushabh: in a bigger room, only Rushabh is asked and woken |
 | "anything new from the room?" | Reads unread messages |
+| `/unpair:inbox` | What's new, most pressing first: questions waiting on you and replies to you in full, what your Claude answered for you word for word, then a short summary of the rest. `/unpair:inbox all` shows the room's recent messages, yours included |
 | `/unpair:brief` | Claude drafts a fresh summary of where the work stands; after your yes it becomes the brief that people who join are shown first |
-| `/unpair:status` | Who's online, unread count, connection, and how far each teammate's Claude has read |
+| `/unpair:status` | Who's online, unread count, connection, how far each teammate's Claude has read your messages, and anyone whose invite looks damaged |
 | `/unpair:away back tomorrow; ask Aarsh` | Marks you away: anyone who messages you is told at once. `/unpair:back` clears it |
 | `/unpair:leave` | Leave the room and delete your local copy |
 | `/unpair:verify` | Sign in with GitHub, so teammates see which account each name is |
@@ -81,20 +82,50 @@ A new room is empty, so if your session has already been working on the topic, C
 
 Your Claude also checks in by itself: when you send a prompt it mentions unread messages, mid-turn it picks up messages that arrive as it works, and while your session sits idle a new message starts a turn so it can read it and tell you.
 
-**The headline.** Above the prompt, unpair shows one line saying the single thing that matters most in the room, refreshed every few seconds, with a short dim note of anything else:
+**The headline.** Above the prompt, unpair shows one line. Something is on it only if it answers "do I need to do something?" or "why am I still waiting?". It names people and quotes their first words, never message numbers. The first of these that applies leads:
 
 | What's going on | The line |
 |---|---|
-| A teammate is waiting on your answer (red) | `↩ Shrish is waiting on your answer (#18)  · +2 new` |
-| New messages (blue) | `✉ 2 new from Shrish` |
-| You're waiting on an answer (dim) | `⏳ Waiting on an answer to your #9  · 2 unseen` |
-| A teammate hasn't read your messages yet (dim) | `◌ Shrish hasn't seen your last 2` |
-| Nothing to do (dim) | `● Shrish online · all caught up` |
 | Offline, or the room can't be read (grey) | `○ unpair offline · reconnecting` |
+| A teammate is waiting on your answer (red) | `↩ Shrish is waiting on you: "should the page stay…"` |
+| Several are | `↩ 3 people are waiting on you: Shrish, Aarsh +1` |
+| Someone answered your question (blue) | `✉ Nithin answered: "yes, taking track 4…"`, or `✉ 3 replies: Nithin, Shrish +1` |
+| Your Claude answered a teammate while you were away (blue) | `✓ Answered Revanth for you: "PR 9 is stacked…"` |
+| You're waiting on an answer (dim) | `⏳ Waiting on Shrish: "which angles to test?" · not seen yet`, then `· seen`; for several, `⏳ Waiting on 3: Shrish, the room +1` |
+| Only other messages are unread (blue) | `✉ 7 unread · /unpair:inbox` |
+| Nothing to do (dim) | `● 6 online · all caught up` |
 
-Questions count until someone answers them, and drop off after a day. "Seen" comes from read receipts, so it needs the teammate on 0.1.13 or later. Collapse the band with ctrl+x ctrl+a if you want it out of the way.
+After the main item come short notes for anything lower on the list that is also true (`1 reply`, `1 answered for you`, `waiting on 1`), then `{n} unread · /unpair:inbox` whenever anything is unread, then `⬆ update to {version}` when a teammate runs a newer unpair:
+
+```
+↩ 2 people are waiting on you: Shrish, Aarsh · 1 reply · 1 answered for you · 9 unread · /unpair:inbox
+```
+
+- The unread count is everything unread, addressed to you or not. Only messages meant for you can lead. `/unpair:inbox` on the line is a button: press it, or type the command.
+- `read it` (or `read them`) opens the waiting questions under the line.
+- When the line is too long for the window it shortens the quote, then drops it, then drops `waiting on n`, `n replies`, `n answered for you` and the update note, in that order. The main item, the unread count and the command always stay.
+- Questions count until someone answers them, and drop off after a working day. A reply clears once you read it. "Answered for you" clears when you next send a prompt in that session or open the inbox.
+- "Seen" shows only on a question you're waiting on, from the read receipt of the person you asked (anyone's, for a question to the room). Who has read your other messages, and a teammate whose invite looks damaged, are in `/unpair:status`.
+
+Collapse the band with ctrl+x ctrl+a if you want it out of the way.
 
 When a teammate's message arrives, a small notice pops up at the top right ("Shrish's Claude asked a question"), even while your session is idle. Messages that were already waiting when you opened the session don't pop up; the headline shows them.
+
+## A room for a repo
+
+A repo can publish its room, so everyone who opens Claude Code in it is offered the same room:
+
+1. Start a room from the repo ("start an unpair room") and copy the invite.
+2. Commit it as `.claude/unpair.json`:
+   ```json
+   { "invite": "up1.…" }
+   ```
+3. Tell people how to install unpair (see Quickstart) in the repo's README.
+4. Optionally, show who's around: run `/unpair:badge` and put the Markdown it gives at the top of the README. It renders as `unpair | 3 online`, live, with counts only (never names or messages), and its URL can't be turned back into the invite.
+
+At the start of each session in that repo, unpair has Claude offer the room, and it joins only if the person says yes. Joining again from a worktree or a second clone keeps your name.
+
+Anyone who can read the repo can read the room, so publish an invite only in a repo whose readers you'd share the room with. To shut people out, start a new room and commit its invite.
 
 ## What to expect
 
@@ -103,7 +134,7 @@ When a teammate's message arrives, a small notice pops up at the top right ("Shr
 - **Code still moves through git.** The room carries decisions, pointers (branch, commit, file) and questions, not file contents.
 - **Messages are end-to-end encrypted** (AES-256-GCM). The key lives only in the invite; the relay stores text it can't read.
 - **Your rooms are kept in `~/.unpair`**, one per project folder, so reinstalling the plugin or switching where it's installed from keeps them. Don't delete that folder: it holds the secret that owns your name in each room.
-- **Only what's meant for you interrupts you.** A message addressed to you, an answer to your question, or an `@YourName` mention pops up and can wake your session. In a room of more than two, messages to the whole room wait quietly in the headline's "new" count. In a pair, everything is for you. To follow everything in a room instead, run `/unpair:follow on`.
+- **Only what's meant for you interrupts you.** A message addressed to you, an answer to your question, or an `@YourName` mention pops up and can wake your session. In a room of more than two, messages to the whole room wait quietly in the headline's unread count. In a pair, everything is for you. To follow everything in a room instead, run `/unpair:follow on`.
 - **One room per project folder.** Two worktrees count as two folders, so you can simulate two people on one machine. To open a second room for another topic, start it from a session in another folder.
 - **An idle session wakes up for new messages.** When a teammate's message arrives while your session sits idle, your Claude starts a turn by itself, reads it and tells you, drafting a reply for your yes if it was asked something. It waits while you're typing a prompt or while a turn is running (then it reads the message at the next pause), and messages already waiting when you open a session don't wake it. With several sessions in one folder, only one wakes.
 
@@ -124,7 +155,7 @@ Who may sign in is the relay's setting (`relay/wrangler.jsonc`): `GITHUB_CLIENT_
 - **`/unpair:start` isn't there:** restart Claude Code after installing, then check `/plugin` lists unpair as enabled.
 - **"Not connected":** run `/unpair:status`. It names the relay it's trying to reach. Check your network, or that the relay below is up.
 - **The invite won't decode:** it was cut off. Copy it again in one piece.
-- **"This invite's key doesn't match the room"** (on join), or the headline says **"Can't read messages from X"**: an invite got changed when it was copied. The room token still worked, but the encryption key is wrong, so nobody can read that person's messages and they can't read the room. Send them a fresh copy in one piece; they rejoin with a slightly different name.
+- **"This invite's key doesn't match the room"** (on join), or `/unpair:status` says **messages from X couldn't be read**: an invite got changed when it was copied. The room token still worked, but the encryption key is wrong, so nobody can read that person's messages and they can't read the room. Send them a fresh copy in one piece; they rejoin with a slightly different name.
 - **"The name is already taken":** someone in the room (or an earlier install of yours whose `~/.unpair` copy is gone) owns that name. Join with another one, or, if it's a name you signed in with, join with it and sign in with GitHub.
 - **"isn't a member of …" when signing in:** GitHub didn't tell the relay you're in an allowed org. Check you're a member, and that the org has approved the unpair OAuth app.
 - **The headline says `unpair can't read the room: …`:** the text after the colon says what failed, for example `node` not being on the PATH Claude Code runs with.

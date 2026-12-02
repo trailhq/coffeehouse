@@ -8,7 +8,17 @@
 
 import { isTopic } from "./store.mjs";
 
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+
 const PREFIX = "up1.";
+
+// Where a repo publishes its room's invite, so that everyone working in it
+// is offered the same room. Committing it shares the room with everyone who
+// can read the repo, which is the point; keep it out of repos you wouldn't
+// share the room with.
+export const REPO_INVITE_FILE = path.join(".claude", "unpair.json");
 
 export function encodeInvite({ relayUrl, room, token, key, topic }) {
   for (const [field, value] of Object.entries({ relayUrl, room, token, key })) {
@@ -36,4 +46,31 @@ export function decodeInvite(invite) {
   // A topic that isn't plain words is left out, not shown: it's someone
   // else's text. The invite still works without it.
   return { relayUrl: u, room: r, token: t, key: k, ...(isTopic(parsed.n) && { topic: parsed.n }) };
+}
+
+// The invite a repo publishes in .claude/unpair.json ({ "invite": "up1..." }),
+// or null when there is none or it isn't a well-formed invite. The file comes
+// from the repo, so only a decodable invite is passed on, never other text.
+export function repoInvite(projectDir) {
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(path.join(projectDir, REPO_INVITE_FILE), "utf8"));
+  } catch {
+    return null;
+  }
+  const invite = typeof parsed?.invite === "string" ? parsed.invite.trim() : "";
+  if (!/^up1\.[A-Za-z0-9_-]+$/.test(invite)) return null;
+  try {
+    return { invite, ...decodeInvite(invite) };
+  } catch {
+    return null;
+  }
+}
+
+// The URL of a room's "N online" badge (relay/src/badge.js). Derived from the
+// room token's hash, so it can be published without giving away the invite.
+export function badgeUrl({ relayUrl, room, token }) {
+  const hash = (text) => createHash("sha256").update(text).digest("base64url");
+  const key = hash(`unpair-badge:${hash(token)}`).slice(0, 22);
+  return `${relayUrl.replace(/\/+$/, "")}/rooms/${room}/badge/${key}`;
 }
