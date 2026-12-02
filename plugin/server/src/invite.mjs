@@ -3,6 +3,7 @@
 // message key (lets you read). The relay only ever sees the token's hash and
 // never the key, so share invites only by direct message.
 
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -57,4 +58,12 @@ export function repoInvite(projectDir) {
   } catch {
     return null;
   }
+}
+
+// The URL of a room's "N online" badge (relay/src/badge.js). Derived from the
+// room token's hash, so it can be published without giving away the invite.
+export function badgeUrl({ relayUrl, room, token }) {
+  const hash = (text) => createHash("sha256").update(text).digest("base64url");
+  const key = hash(`unpair-badge:${hash(token)}`).slice(0, 22);
+  return `${relayUrl.replace(/\/+$/, "")}/rooms/${room}/badge/${key}`;
 }

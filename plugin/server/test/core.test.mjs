@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { WebSocketServer } from "ws";
 import { decrypt, encrypt, newKey } from "../src/crypto.mjs";
-import { decodeInvite, encodeInvite, repoInvite } from "../src/invite.mjs";
+import { badgeUrl, decodeInvite, encodeInvite, repoInvite } from "../src/invite.mjs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { answeredForMe, clearAnswered, firstWords, headlineItems, inboxSections, noteAnswered } from "../src/inbox.mjs";
@@ -725,4 +725,11 @@ test("the status the headline reads names people and quotes them, and carries no
 
   assert.deepEqual(statusHook(home, dir, "seen"), { ok: true });
   assert.deepEqual(statusHook(home, dir).answeredForYou, []);
+});
+
+test("the badge URL matches the relay's key, and gives nothing of the invite away", () => {
+  // Same vector as relay/test/badge.test.js.
+  const url = badgeUrl({ relayUrl: "https://relay.example/", room: "abc123", token: "example-token" });
+  assert.equal(url, "https://relay.example/rooms/abc123/badge/U9HEtf4LNWgP1uvzTllvf9");
+  assert.doesNotMatch(url, /example-token/);
 });

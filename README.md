@@ -109,6 +109,7 @@ A repo can publish its room, so everyone who opens Claude Code in it is offered 
    { "invite": "up1.…" }
    ```
 3. Tell people how to install unpair (see Quickstart) in the repo's README.
+4. Optionally, show who's around: run `/unpair:badge` and put the Markdown it gives at the top of the README. It renders as `unpair | 3 online`, live, with counts only (never names or messages), and its URL can't be turned back into the invite.
 
 At the start of each session in that repo, unpair has Claude offer the room, and it joins only if the person says yes. Joining again from a worktree or a second clone keeps your name.
 

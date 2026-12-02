@@ -4,10 +4,12 @@
 //   GET  /rooms/:room/ws?token=...&name=...     -> WebSocket (see protocol.js)
 //   GET  /config                                -> { github } (sign-in settings)
 //   POST /rooms/:room/sign-in                   -> { login } (see github.js)
+//   GET  /rooms/:room/badge/:key[.json]         -> "unpair | N online" (see badge.js)
 //
 // The room token is checked on every connection; only its SHA-256 is stored.
 
 import { DurableObject } from "cloudflare:workers";
+import { BADGE_HEADERS, badgeJson, badgeKey, badgeSvg, isBadgeKey } from "./badge.js";
 import { SignInError, admit, checkGitHubUser, claim, githubConfig, isOwner, publicConfig } from "./github.js";
 import {
   MAX_MESSAGES_PER_ROOM,
@@ -56,6 +58,17 @@ export default {
         return new Response(err.message, { status: 400 });
       }
       return env.ROOMS.getByName(signIn[1]).fetch(request);
+    }
+
+    const badge = url.pathname.match(/^\/rooms\/([^/]+)\/badge\/([^/.]+)(\.json|\.svg)?$/);
+    if (badge && request.method === "GET") {
+      try {
+        validateRoomId(badge[1]);
+      } catch {
+        return new Response("no such badge", { status: 404 });
+      }
+      if (!isBadgeKey(badge[2])) return new Response("no such badge", { status: 404 });
+      return env.ROOMS.getByName(badge[1]).fetch(request);
     }
 
     const match = url.pathname.match(/^\/rooms\/([^/]+)\/ws$/);
@@ -251,6 +264,19 @@ export class Room extends DurableObject {
     return Response.json({ login: who.login, via: who.via, owner: this.isOwner(who.id, who.login) });
   }
 
+  // The README badge: how many people are connected, nothing else. Same
+  // answer for a wrong key and a missing room, so it reveals neither.
+  async badge(url) {
+    const [, key, ext] = url.pathname.match(/\/badge\/([^/.]+)(\.json|\.svg)?$/) ?? [];
+    const tokenHash = this.meta("token_hash");
+    if (!tokenHash || !key || !safeEqual(key, await badgeKey(tokenHash))) {
+      return new Response("no such badge", { status: 404, headers: BADGE_HEADERS });
+    }
+    const online = new Set(this.ctx.getWebSockets().map((ws) => ws.deserializeAttachment()?.name).filter(Boolean)).size;
+    if (ext === ".json") return Response.json(badgeJson(online), { headers: BADGE_HEADERS });
+    return new Response(badgeSvg(online), { headers: { ...BADGE_HEADERS, "Content-Type": "image/svg+xml; charset=utf-8" } });
+  }
+
   async init(tokenHash, creatorHash = null) {
     const existing = this.sql.exec(`SELECT value FROM meta WHERE key = 'token_hash'`).toArray();
     if (existing.length > 0) throw new Error("room already exists");
@@ -261,6 +287,7 @@ export class Room extends DurableObject {
   async fetch(request) {
     const url = new URL(request.url);
     if (request.method === "POST" && url.pathname.endsWith("/sign-in")) return this.signIn(request);
+    if (request.method === "GET" && url.pathname.includes("/badge/")) return this.badge(url);
     const stored = this.sql.exec(`SELECT value FROM meta WHERE key = 'token_hash'`).toArray();
     if (stored.length === 0) return new Response("no such room", { status: 404 });
 
