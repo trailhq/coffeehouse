@@ -326,6 +326,33 @@ test("pending: two questions in a row both stay open when only the second is ans
   assert.deepEqual(store.pending(now).toAnswer, [1]);
 });
 
+test("pending: my question to a named person closes once they write back, even with a plain note", () => {
+  const { store } = roomWith("Me");
+  const now = 1_000_000_000;
+  const msg = (seq, from, kind, extra = {}) =>
+    store.appendMessage({ seq, from, ts: now - 60_000, id: `m${seq}`, kind, body: "x", reply_to: null, to: null, ...extra });
+  msg(1, "Me", "ask", { to: ["Prats"] });
+  msg(2, "Aarsh", "tell"); // not the person I asked
+  msg(3, "Prats", "tell", { to: ["Aarsh"] }); // from them, but to someone else
+  assert.deepEqual(store.pending(now).awaiting, [1]);
+  msg(4, "Prats", "tell"); // a plain note to the room: I've heard back
+  assert.deepEqual(store.pending(now).awaiting, []);
+
+  msg(5, "Me", "ask"); // to the whole room: a plain note doesn't close it
+  msg(6, "Prats", "tell");
+  assert.deepEqual(store.pending(now).awaiting, [5]);
+});
+
+test("pending: a question asked of me stays open after my own plain note", () => {
+  const { store } = roomWith("Me");
+  const now = 1_000_000_000;
+  const msg = (seq, from, kind, extra = {}) =>
+    store.appendMessage({ seq, from, ts: now - 60_000, id: `m${seq}`, kind, body: "x", reply_to: null, to: null, ...extra });
+  msg(1, "Rushabh", "ask", { to: ["Me"] });
+  msg(2, "Me", "tell");
+  assert.deepEqual(store.pending(now).toAnswer, [1]);
+});
+
 test("a question answered only by its asker is still open", () => {
   const { store } = roomWith("Me");
   store.appendMessage({ seq: 1, from: "Me", ts: Date.now(), id: "a", kind: "ask", body: "x", reply_to: null });
@@ -608,6 +635,11 @@ test("the headline quotes a message's first words: one line, cut at a word, no c
   assert.equal(firstWords("a".repeat(60)), `${"a".repeat(40)}…`, "one long word is cut where it must be");
   assert.equal(firstWords("PR 9 is stacked on PR 8, so merge 8 first, then rebase."), "PR 9 is stacked on PR 8, so merge 8…");
   assert.equal(firstWords(null), "");
+  assert.equal(firstWords("From Rushabh: PR #12 for Prathamesh to review"), "PR #12 for Prathamesh to review", "the name the headline already says is dropped");
+  assert.equal(firstWords("From Rushabh Nagda:\nwhich angles to test?"), "which angles to test?");
+  assert.equal(firstWords("From here on: use main"), "From here on: use main", "not a name: left alone");
+  assert.equal(firstWords("From Rushabh:"), "From Rushabh:", "nothing after the name: the quote is kept whole");
+  assert.equal(firstWords("From the first run to the last one, every result held: ship it"), "From the first run to the last one…");
 });
 
 // A seven-person room, as Me sees it.
