@@ -252,7 +252,7 @@ export function quotedNote(body) {
 // This person's membership of a room, joined from another project folder (a
 // worktree or second clone of the same repo): its name and member secret, so
 // joining again keeps the name instead of being refused as taken.
-export function membershipElsewhere(home, relayUrl, roomId) {
+export function membershipElsewhere(home, relayUrl, roomId, exceptDir = null) {
   const projects = path.join(home, "projects");
   let dirs;
   try {
@@ -263,6 +263,7 @@ export function membershipElsewhere(home, relayUrl, roomId) {
   }
   const origin = new URL(relayUrl).origin;
   for (const dir of dirs) {
+    if (exceptDir && path.join(projects, dir) === exceptDir) continue;
     let room;
     try {
       room = JSON.parse(fs.readFileSync(path.join(projects, dir, "room.json"), "utf8"));

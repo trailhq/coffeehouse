@@ -34,6 +34,22 @@ export async function createRoom(relayUrl, creator) {
   return res.json();
 }
 
+// Gives this member's name back to the room, so it can be used again. Sent
+// only to the room's own relay, with the room token and this member's secret.
+// Resolves with { freed }; a relay from before leaving existed answers 404.
+export async function leaveRoom(room, fetchImpl = fetch) {
+  const res = await fetchImpl(new URL(`/rooms/${room.room}/leave`, room.relayUrl), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token: room.token, name: room.name, member: room.member }),
+  });
+  if (res.status === 404 && !(await res.clone().text()).includes("no such room")) {
+    throw new Error("this relay doesn't support giving a name back yet");
+  }
+  if (!res.ok) throw new Error((await res.text()) || `the relay refused (HTTP ${res.status})`);
+  return res.json();
+}
+
 export class RelayConnection {
   // githubToken: async () => the token to renew a sign-in with, or null.
   // Defaults to the one kept in this room's file.
@@ -116,6 +132,13 @@ export class RelayConnection {
         // The room requires sign-in and this device's is missing or a day old.
         this.authFailed = true;
         this.lastError = "this room requires GitHub sign-in";
+        return;
+      }
+      if (status === "403") {
+        // Removed by the room's owner, or the invite no longer works: trying
+        // again won't change either.
+        this.refused = "the relay refused this member: removed from this room by its owner, or the invite no longer works";
+        this.lastError = this.refused;
         return;
       }
       if (status === "409") {

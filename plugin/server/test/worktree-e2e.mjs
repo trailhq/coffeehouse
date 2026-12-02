@@ -43,6 +43,18 @@ const refused = await impostor.call("pair_join", { invite, name: "Prats" });
 assert.ok(!refused.ok && /already taken/.test(refused.out), "someone else still can't take the name");
 const sent = await worktree.call("pair_send", { kind: "tell", body: "From the worktree." });
 assert.ok(sent.ok, sent.out);
+// Leaving from the worktree keeps the name: the clone is still in the room with it.
+const leftWorktree = await worktree.call("pair_leave");
+assert.match(leftWorktree.out, /stays yours: another folder/, leftWorktree.out);
+const stillTaken = await impostor.call("pair_join", { invite, name: "Prats" });
+assert.ok(!stillTaken.ok && /already taken/.test(stillTaken.out), "the clone keeps the name");
+const sentAfter = await clone.call("pair_send", { kind: "tell", body: "From the clone, after the worktree left." });
+assert.ok(sentAfter.ok, sentAfter.out);
+// Leaving from the last folder gives it back.
+const leftClone = await clone.call("pair_leave");
+assert.match(leftClone.out, /is free again/, leftClone.out);
+const taken = await impostor.call("pair_join", { invite, name: "Prats" });
+assert.ok(taken.ok, `the name is free after the last folder leaves: ${taken.out}`);
 for (const s of [clone, worktree, impostor]) await s.client.close();
 console.log("WORKTREE PASS");
 process.exit(0);

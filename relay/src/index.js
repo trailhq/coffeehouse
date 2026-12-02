@@ -4,6 +4,7 @@
 //   GET  /rooms/:room/ws?token=...&name=...     -> WebSocket (see protocol.js)
 //   GET  /config                                -> { github } (sign-in settings)
 //   POST /rooms/:room/sign-in                   -> { login } (see github.js)
+//   POST /rooms/:room/leave                     -> { freed } (see members.js)
 //   GET  /rooms/:room/badge/:key[.json]         -> "unpair | N online" (see badge.js)
 //
 // The room token is checked on every connection; only its SHA-256 is stored.
@@ -11,6 +12,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { BADGE_HEADERS, badgeJson, badgeKey, badgeSvg, isBadgeKey } from "./badge.js";
 import { SignInError, admit, checkGitHubUser, claim, githubConfig, isOwner, publicConfig } from "./github.js";
+import { leave } from "./members.js";
 import {
   MAX_MESSAGES_PER_ROOM,
   ProtocolError,
@@ -50,7 +52,7 @@ export default {
       return Response.json(publicConfig(githubConfig(env)));
     }
 
-    const signIn = url.pathname.match(/^\/rooms\/([^/]+)\/sign-in$/);
+    const signIn = url.pathname.match(/^\/rooms\/([^/]+)\/(?:sign-in|leave)$/);
     if (signIn && request.method === "POST") {
       try {
         validateRoomId(signIn[1]);
@@ -147,6 +149,64 @@ export class Room extends DurableObject {
       this.sql.exec(`ALTER TABLE messages ADD COLUMN sender_login TEXT`);
       this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '4')`);
     }
+    if (version < 5) {
+      // Member secrets an owner removed from a room anyone with the invite
+      // can join. Not a ban on the person (the invite gets them back under a
+      // new secret), but that device can't reconnect and its name is free.
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS removed_secrets (
+        secret_hash TEXT PRIMARY KEY,
+        by_login TEXT NOT NULL,
+        ts INTEGER NOT NULL
+      )`);
+      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '5')`);
+    }
+  }
+
+  removedSecret(secretHash) {
+    return this.sql.exec(`SELECT by_login FROM removed_secrets WHERE secret_hash = ?`, secretHash).toArray()[0] ?? null;
+  }
+
+  // POST /rooms/:room/leave { token, name, member }
+  // Gives the name back to the room, so whoever leaves can come back under
+  // it (or someone else can take it). Only the name's own holder can: its
+  // secret, or one of its account's devices. A signed-in name stays with the
+  // account while another of its devices still uses it.
+  async leave(request) {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return new Response("expected a JSON body", { status: 400 });
+    }
+    const stored = this.meta("token_hash");
+    if (!stored) return new Response("no such room", { status: 404 });
+    if (!safeEqual(await sha256(String(body?.token ?? "")), stored)) {
+      return new Response("wrong room token", { status: 403 });
+    }
+    let name, secretHash;
+    try {
+      name = validateName(body.name);
+      secretHash = await sha256(validateMemberSecret(body.member));
+    } catch (err) {
+      return new Response(err.message, { status: 400 });
+    }
+    const skeleton = nameSkeleton(name);
+    const row = this.memberRow(skeleton);
+    const device = this.deviceRow(secretHash);
+    const otherDevices =
+      row?.github_id != null
+        ? this.sql.exec(`SELECT COUNT(*) AS n FROM devices WHERE github_id = ? AND secret_hash != ?`, row.github_id, secretHash).one().n
+        : 0;
+    const verdict = leave({ row, secretHash, device, otherDevices }, safeEqual);
+    if (!verdict.ok) return new Response(verdict.reason, { status: verdict.status });
+    if (verdict.dropDevice) this.sql.exec(`DELETE FROM devices WHERE secret_hash = ?`, secretHash);
+    if (verdict.freeName) {
+      this.sql.exec(`DELETE FROM members WHERE name = ?`, skeleton);
+      this.sql.exec(`DELETE FROM reads WHERE name = ?`, name);
+    }
+    this.closeWhere((a) => a.secretHash === secretHash, 1000, "left the room");
+    this.broadcastPresence();
+    return Response.json({ freed: verdict.freeName });
   }
 
   meta(key) {
@@ -217,6 +277,8 @@ export class Room extends DurableObject {
       if (err instanceof SignInError) return new Response(err.message, { status: err.status });
       throw err;
     }
+    const removedBy = this.removedSecret(secretHash)?.by_login;
+    if (removedBy) return new Response(`removed from this room by ${removedBy}`, { status: 403 });
     const removed = this.sql.exec(`SELECT by_login FROM removed WHERE github_id = ?`, who.id).toArray();
     if (removed.length) {
       return new Response(`${who.login} was removed from this room by ${removed[0].by_login}`, { status: 403 });
@@ -287,6 +349,7 @@ export class Room extends DurableObject {
   async fetch(request) {
     const url = new URL(request.url);
     if (request.method === "POST" && url.pathname.endsWith("/sign-in")) return this.signIn(request);
+    if (request.method === "POST" && url.pathname.endsWith("/leave")) return this.leave(request);
     if (request.method === "GET" && url.pathname.includes("/badge/")) return this.badge(url);
     const stored = this.sql.exec(`SELECT value FROM meta WHERE key = 'token_hash'`).toArray();
     if (stored.length === 0) return new Response("no such room", { status: 404 });
@@ -308,6 +371,9 @@ export class Room extends DurableObject {
     // signed in, to a GitHub account and the devices it signed in from.
     // Compared by skeleton so lookalikes ("Shrish" vs "ShrIsh") count as
     // the same name.
+    const removedBy = this.removedSecret(secretHash)?.by_login;
+    if (removedBy) return new Response(`removed from this room by ${removedBy}`, { status: 403 });
+
     const skeleton = nameSkeleton(name);
     const row = this.memberRow(skeleton);
     const verdict = admit(
@@ -331,7 +397,7 @@ export class Room extends DurableObject {
 
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ name, login, githubId });
+    server.serializeAttachment({ name, login, githubId, secretHash });
     this.broadcastPresence();
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -392,10 +458,6 @@ export class Room extends DurableObject {
     }
 
     if (frame.type === "remove") {
-      if (!this.requireSignIn()) {
-        ws.send(JSON.stringify({ type: "error", error: "removing someone only holds in a room that requires GitHub sign-in; require it first" }));
-        return;
-      }
       if (!this.isOwner(githubId, login)) {
         ws.send(JSON.stringify({ type: "error", error: "only the room's owner (its creator) or a relay admin can remove members" }));
         return;
@@ -424,6 +486,15 @@ export class Room extends DurableObject {
         );
         this.sql.exec(`DELETE FROM devices WHERE github_id = ?`, target.github_id);
         this.sql.exec(`DELETE FROM members WHERE github_id = ?`, target.github_id);
+      } else {
+        // An unsigned member: refuse its secret from now on. In a room anyone
+        // with the invite can join, that's all removal can do.
+        this.sql.exec(
+          `INSERT OR REPLACE INTO removed_secrets (secret_hash, by_login, ts) VALUES (?, ?, ?)`,
+          target.secret_hash,
+          login,
+          Date.now(),
+        );
       }
       this.sql.exec(`DELETE FROM members WHERE name = ?`, skeleton);
       this.closeWhere(
@@ -432,7 +503,10 @@ export class Room extends DurableObject {
         `removed from this room by ${login}`,
       );
       const who = target.login ? `${frame.name} (GitHub ${target.login})` : frame.name;
-      ws.send(JSON.stringify({ type: "notice", text: `Removed ${who}. They can't connect or sign in to this room again.` }));
+      const text = this.requireSignIn()
+        ? `Removed ${who}. They can't connect or sign in to this room again.`
+        : `Removed ${who}: disconnected, and their name is free. Anyone with the invite can still join under a new name; for a removal that holds, require sign-in.`;
+      ws.send(JSON.stringify({ type: "notice", text }));
       this.broadcastPresence();
       return;
     }

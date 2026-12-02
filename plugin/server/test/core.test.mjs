@@ -796,3 +796,27 @@ test("room stats count questions, time to first answer and who answers whom", as
   assert.match(text, /2 of 3 answered/);
   assert.match(text, /\(unnamed\)/, "names that aren't plain are not shown");
 });
+
+test("leaving looks for the same membership only in other folders, never its own", () => {
+  const home = tmpHome();
+  const here = new Store(home, "/work/unpair");
+  here.saveRoom({ relayUrl: "https://relay.example", room: "abc123", token: "t", key: "k", name: "Aarsh", member: "secret" });
+  assert.equal(membershipElsewhere(home, "https://relay.example", "abc123", here.dir), null, "its own folder doesn't count");
+  new Store(home, "/work/unpair-wt").saveRoom({ relayUrl: "https://relay.example", room: "abc123", token: "t", key: "k", name: "Aarsh", member: "secret" });
+  assert.deepEqual(membershipElsewhere(home, "https://relay.example", "abc123", here.dir), { name: "Aarsh", member: "secret" });
+});
+
+test("giving a name back goes to the room's own relay with its token and member secret", async () => {
+  const { leaveRoom } = await import("../src/relay-client.mjs");
+  const room = { relayUrl: "https://relay.example", room: "abc123", token: "t", key: "k", name: "Aarsh", member: "secret" };
+  const calls = [];
+  const ok = async (url, init) => (calls.push({ url: String(url), body: JSON.parse(init.body) }), Response.json({ freed: true }));
+  assert.deepEqual(await leaveRoom(room, ok), { freed: true });
+  assert.equal(calls[0].url, "https://relay.example/rooms/abc123/leave");
+  assert.deepEqual(calls[0].body, { token: "t", name: "Aarsh", member: "secret" }, "never the room key");
+  // A relay from before /leave answers with its catch-all 404.
+  const old = async () => new Response("unpair relay. POST /rooms, then GET /rooms/:room/ws", { status: 404 });
+  await assert.rejects(leaveRoom(room, old), /doesn't support giving a name back/);
+  const taken = async () => new Response("this name belongs to another member", { status: 409 });
+  await assert.rejects(leaveRoom(room, taken), /belongs to another member/);
+});

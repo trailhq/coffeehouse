@@ -161,6 +161,32 @@ try {
   await until(async () => /from Carol's Claude \(GitHub carol\)/.test((await a.call("pair_inbox")).text), "login on carol's message");
   console.log("alice sees: from Carol's Claude (GitHub carol)");
 
+  // Leaving gives the name back: Dave leaves and joins again as Dave from a
+  // fresh folder, under a new member secret.
+  const d = await session("dave");
+  assert.match((await d.call("pair_join", { invite, name: "Dave" })).text, /Joined/);
+  const left = (await d.call("pair_leave")).text;
+  assert.match(left, /Your name "Dave" is free again/, left);
+  const d2 = await session("dave");
+  const rejoined = (await d2.call("pair_join", { invite, name: "Dave" })).text;
+  assert.match(rejoined, /Joined as Dave/, rejoined);
+  console.log("dave left and rejoined under the same name");
+
+  // In a room anyone with the invite can join, the owner can still remove an
+  // unsigned member: disconnected, name freed, that secret refused.
+  const kicked = await reaching(() => a.call("pair_remove", { name: "Dave" }));
+  assert.ok(kicked.ok, kicked.text);
+  assert.match(kicked.text, /their name is free. Anyone with the invite can still join/);
+  await until(async () => /Refused/.test((await d2.call("pair_status")).text), "dave's device refused");
+  // Same computer: the removed member secret is reused, and refused.
+  const same = await session("dave");
+  assert.match((await same.call("pair_join", { invite, name: "Dave" })).text, /refused this member/);
+  // Someone else (another ~/.unpair) can take the freed name.
+  const d3 = await session("dave", { home: fs.mkdtempSync(path.join(os.tmpdir(), "unpair-home-dave2-")) });
+  assert.match((await d3.call("pair_join", { invite, name: "Dave" })).text, /Joined as Dave/, "the name is free after removal");
+  await d3.call("pair_leave");
+  console.log("open room: alice removed dave; the name is free, his old device refused");
+
   // Requiring sign-in disconnects Bob, who isn't signed in.
   const locked = await reaching(() => a.call("pair_require_sign_in"));
   assert.ok(locked.ok, locked.text);

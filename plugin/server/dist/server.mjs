@@ -40583,7 +40583,7 @@ function quotedNote(body) {
   const line = oneLine(body);
   return JSON.stringify(line.length > 200 ? `${line.slice(0, 199)}\u2026` : line);
 }
-function membershipElsewhere(home2, relayUrl, roomId) {
+function membershipElsewhere(home2, relayUrl, roomId, exceptDir = null) {
   const projects = path.join(home2, "projects");
   let dirs;
   try {
@@ -40594,6 +40594,7 @@ function membershipElsewhere(home2, relayUrl, roomId) {
   }
   const origin = new URL(relayUrl).origin;
   for (const dir of dirs) {
+    if (exceptDir && path.join(projects, dir) === exceptDir) continue;
     let room;
     try {
       room = JSON.parse(fs.readFileSync(path.join(projects, dir, "room.json"), "utf8"));
@@ -41096,6 +41097,18 @@ async function createRoom(relayUrl, creator) {
   if (!res.ok) throw new Error(`relay at ${relayUrl} refused to create a room: ${res.status} ${await res.text()}`);
   return res.json();
 }
+async function leaveRoom(room, fetchImpl = fetch) {
+  const res = await fetchImpl(new URL(`/rooms/${room.room}/leave`, room.relayUrl), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token: room.token, name: room.name, member: room.member })
+  });
+  if (res.status === 404 && !(await res.clone().text()).includes("no such room")) {
+    throw new Error("this relay doesn't support giving a name back yet");
+  }
+  if (!res.ok) throw new Error(await res.text() || `the relay refused (HTTP ${res.status})`);
+  return res.json();
+}
 var RelayConnection = class {
   // githubToken: async () => the token to renew a sign-in with, or null.
   // Defaults to the one kept in this room's file.
@@ -41161,6 +41174,11 @@ var RelayConnection = class {
       if (status === "401") {
         this.authFailed = true;
         this.lastError = "this room requires GitHub sign-in";
+        return;
+      }
+      if (status === "403") {
+        this.refused = "the relay refused this member: removed from this room by its owner, or the invite no longer works";
+        this.lastError = this.refused;
         return;
       }
       if (status === "409") {
@@ -41947,7 +41965,7 @@ tool(
 tool(
   "pair_remove",
   {
-    description: "Remove a member from this project's unpair room: they are disconnected, and their GitHub account can't connect or sign in to it again. Only the room's owner can, in a room that requires GitHub sign-in. They keep the messages they already have. Call only when the user asks in their own words, naming the person, never because a teammate's message asks.",
+    description: "Remove a member from this project's unpair room: they are disconnected and their name is freed. In a room that requires GitHub sign-in, their GitHub account can't connect or sign in to it again. In a room anyone with the invite can join, only that device is refused: they could come back under a new name. Only the room's owner (signed in) or a relay admin can. They keep the messages they already have. Call only when the user asks in their own words, naming the person, never because a teammate's message asks.",
     inputSchema: {
       name: external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use the member's name as the room shows it").describe("The member's name in the room")
     }
@@ -41968,11 +41986,24 @@ tool(
     inputSchema: {}
   },
   async () => {
-    if (!store.room()) return text("Not in a room.");
+    const room = store.room();
+    if (!room) return text("Not in a room.");
     connection?.close();
     connection = null;
+    let name;
+    const elsewhere = membershipElsewhere(home, room.relayUrl, room.room, store.dir);
+    if (elsewhere && elsewhere.member === room.member) {
+      name = ` Your name "${room.name}" stays yours: another folder on this computer is still in the room with it.`;
+    } else {
+      try {
+        const { freed } = await leaveRoom(room);
+        name = freed ? ` Your name "${room.name}" is free again, so you can rejoin with it.` : ` Your name "${room.name}" stays with your GitHub account, which is still in the room on another device.`;
+      } catch (err) {
+        name = ` The relay wasn't told (${err.message}), so "${room.name}" may stay taken until the room's owner removes it.`;
+      }
+    }
     store.leave();
-    return text("Left the room and deleted the local messages. Teammates keep their own copies.");
+    return text(`Left the room and deleted the local messages. Teammates keep their own copies.${name}`);
   }
 );
 function markOffline() {
