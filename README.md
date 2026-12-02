@@ -59,9 +59,9 @@ After your first room, unpair remembers your name. Starting a room uses it; join
 /unpair:start naming as Your Name
 ```
 
-If your folder is already in a room, the same command starts the topic inside that room instead. There's no new room and no invite, because your teammates are already there. This is how a room shared by a whole repo holds many pieces of work. From then on, messages from that folder carry the topic, a reply stays in the topic of the message it answers, and every message shows its topic. A folder is on one topic at a time; run the command again with another topic to move.
+If your folder is already in a room, the same command starts the topic inside that room instead. There's no new room and no invite, because your teammates are already there. This is how a room shared by a whole repo holds many pieces of work. From then on, messages from that session carry the topic, a reply stays in the topic of the message it answers, and every message shows its topic. A session is on one topic at a time, so two sessions in one folder can be on two topics; run the command again with another topic to move.
 
-A new Claude Code session in a folder that's on a topic is also named after it ("naming · unpair"), so your list of sessions shows which one is on which piece of work. A session you resume keeps the name it has, so a name you set with `/rename` stays.
+A session on a topic is also named after it ("naming · unpair"), so your list of sessions shows which one is on which piece of work. It is named once, when it starts on the topic, so a name you set with `/rename` afterwards stays.
 
 A new room or topic is empty, so if your session has already been working on it, Claude offers to post a **brief**: a short summary of the goal, what's been tried, the options on the table and the open questions. You see the exact text and it's posted only after your yes. It is a summary Claude writes, never your transcript, file contents or tool output. Each topic has its own brief. Whoever joins is shown the brief for the topic they were invited to, then shorter versions of the room's other briefs, then what's happened since. `/unpair:brief` posts a fresh one when the work has moved on; it replaces only that topic's brief.
 
@@ -79,7 +79,8 @@ A new room or topic is empty, so if your session has already been working on it,
 | `/unpair:brief` | Claude drafts a fresh summary of where your topic stands; after your yes it becomes that topic's brief, which people who join are shown first |
 | `/unpair:status` | Who's online, unread count, connection, how far each teammate's Claude has read your messages, and anyone whose invite looks damaged |
 | `/unpair:away back tomorrow; ask Aarsh` | Marks you away: anyone who messages you is told at once. `/unpair:back` clears it |
-| `/unpair:leave` | Leave the room and delete your local copy |
+| `/unpair:join` | With no invite: bring this session into the room its folder is already in |
+| `/unpair:leave` | Step this session out of the room (`session`, the default), step every session in the folder out (`folder`), or leave for good and delete your local copy (`room`) |
 | `/unpair:verify` | Sign in with GitHub, so teammates see which account each name is |
 | `/unpair:require-sign-in` | (Owner) Let only GitHub-signed-in members in from now on |
 | `/unpair:remove Name` | (Owner) Remove a member: they're disconnected and their GitHub account can't come back |
@@ -139,7 +140,7 @@ Anyone who can read the repo can read the room, so publish an invite only in a r
 - **Messages are end-to-end encrypted** (AES-256-GCM). The key lives only in the invite; the relay stores text it can't read.
 - **Your rooms are kept in `~/.unpair`**, one per project folder, so reinstalling the plugin or switching where it's installed from keeps them. Don't delete that folder: it holds the secret that owns your name in each room.
 - **Only what's meant for you interrupts you.** A message addressed to you, an answer to your question, or an `@YourName` mention pops up and can wake your session. In a room of more than two, messages to the whole room wait quietly in the headline's unread count. In a pair, everything is for you. To follow everything in a room instead, run `/unpair:follow on`.
-- **One room per project folder.** Two worktrees count as two folders, so you can simulate two people on one machine. For another piece of work with the same people, start a topic in the room you have; for a separate room, start it from a session in another folder.
+- **One room per project folder, entered per session.** The session that starts or joins a room is in it. A new session in the same folder starts outside it, so a room doesn't follow you into unrelated work: `/unpair:join` with no invite brings a session in, and `/unpair:leave` steps one out. A session that's out hears nothing from the room, shows nothing on its bottom bar and isn't counted as online. Two exceptions: a room the repo publishes is for everyone working there, so every session is in it; and a room you joined before sessions chose keeps every session in until you step the folder out (`/unpair:leave folder`). Two worktrees count as two folders, so you can simulate two people on one machine. For another piece of work with the same people, start a topic in the room you have; for a separate room, start it from a session in another folder.
 - **An idle session wakes up for new messages.** When a teammate's message arrives while your session sits idle, your Claude starts a turn by itself, reads it and tells you, drafting a reply for your yes if it was asked something. It waits while you're typing a prompt or while a turn is running (then it reads the message at the next pause), and messages already waiting when you open a session don't wake it. With several sessions in one folder, only one wakes.
 
 ## GitHub sign-in

@@ -20,7 +20,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { clearAnswered, headlineItems, noteAnswered } from "../server/src/inbox.mjs";
 import { isTopic, repoInvite } from "../server/src/invite.mjs";
-import { Store, adoptRooms, bindSession, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, settings } from "../server/src/store.mjs";
+import { Store, adoptRooms, bindSession, boundSession, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, sessionKey, settings } from "../server/src/store.mjs";
 
 // This session's plugin version, and a newer one a teammate is running.
 const MINE = pluginVersion(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
@@ -37,8 +37,19 @@ for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 const store = new Store(homeDir(), projectDirFrom(process.env, input.cwd || process.cwd()));
 // Hooks always get the session's real folder; record it for the MCP server,
 // which may have been started in another one (see bindSession).
-if (process.env.CLAUDE_PID) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir);
-const room = store.room();
+//
+// Which session this is: a hook is told on stdin, the status line mod passes
+// it in the environment, and failing both it is what an earlier hook of this
+// process recorded. Unknown on an engine that gives none of them; such a
+// session is in its folder's room, as every session was before they chose.
+const pid = process.env.CLAUDE_PID;
+const sessionId = sessionKey(input.session_id) ?? sessionKey(process.env.UNPAIR_SESSION_ID) ?? (pid ? boundSession(homeDir(), pid)?.sessionId : null) ?? null;
+if (pid) bindSession(homeDir(), pid, store.projectDir, sessionId);
+// A folder's room reaches only the sessions that are in it. To a session
+// that is out, the folder has no room: nothing is said, shown or woken.
+const folderRoom = store.room();
+const room = folderRoom && store.sessionIn(sessionId) ? folderRoom : null;
+const topic = room ? store.topicFor(sessionId) : null;
 if (event === "status") {
   printStatus();
   process.exit(0);
@@ -54,7 +65,8 @@ if (event === "answered" || event === "seen") {
   process.exit(0);
 }
 if (!room) {
-  if (event === "session") offerRepoRoom();
+  if (event === "session" && folderRoom) notInRoom();
+  else if (event === "session") offerRepoRoom();
   process.exit(0);
 }
 
@@ -74,7 +86,7 @@ const summary =
 
 if (event === "session") {
   const others = store.state().members.filter((m) => m !== room.name).map(q);
-  const about = isTopic(room.topic) ? ` about "${room.topic}"` : "";
+  const about = isTopic(topic) ? ` about "${topic}"` : "";
   const lines = [`This project is in a unpair room${about} as ${room.name}. Teammates' Claudes can send you notes; use the unpair skill.`];
   if (unread.length) lines.push(`${summary}. Read them with pair_inbox when it fits.`);
   if (others.length) lines.push(`Online: ${others.join(", ")}.`);
@@ -83,7 +95,8 @@ if (event === "session") {
   // that is resumed or compacted keeps the name it has, which the person may
   // have chosen with /rename. An engine from before session titles ignores it.
   const fresh = input.source !== "resume" && input.source !== "compact";
-  const sessionTitle = fresh && isTopic(room.topic) ? `${room.topic} · unpair` : undefined;
+  const sessionTitle = fresh && isTopic(topic) ? `${topic} · unpair` : undefined;
+  if (sessionTitle) store.setSession(sessionId, { titled: topic });
   emit({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join(" "), ...(sessionTitle && { sessionTitle }) } });
 } else if (event === "prompt") {
   const lines = [];
@@ -135,8 +148,13 @@ if (event === "session") {
   if (unread.length) {
     lines.push(`${summary}. Read them with pair_inbox if they could bear on this request; otherwise mention them in a line.`);
   }
-  if (lines.length) {
-    emit({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: lines.join(" ") } });
+  // A session that started or moved to a topic since it was last named takes
+  // the topic's name, once: the next prompt after /unpair:start <topic>.
+  const titled = sessionId ? store.sessions()[sessionId]?.titled : null;
+  const sessionTitle = sessionId && isTopic(topic) && titled !== topic ? `${topic} · unpair` : undefined;
+  if (sessionTitle) store.setSession(sessionId, { titled: topic });
+  if (lines.length || sessionTitle) {
+    emit({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", ...(lines.length && { additionalContext: lines.join(" ") }), ...(sessionTitle && { sessionTitle }) } });
   }
 } else if (event === "tool") {
   const { toolNotifiedSeq = 0 } = store.hookState();
@@ -239,6 +257,19 @@ function claimWake(seq) {
 function newerAvailable() {
   const latest = store.latestVersion();
   return MINE && latest && newerVersion(latest, MINE) ? latest : null;
+}
+
+// The folder has a room this session isn't in. Claude is told once, quietly,
+// so it can bring the session in if the person asks; nothing else reaches it.
+function notInRoom() {
+  emit({
+    hookSpecificOutput: {
+      hookEventName: "SessionStart",
+      additionalContext:
+        `This folder has a unpair room (the user is ${isPlainName(folderRoom.name) ? `"${folderRoom.name}"` : "a member"} there), but this session is not in it, so none of its messages reach this session. ` +
+        "Don't bring it up. If the user asks about the room or wants this session in it, call pair_join without an invite.",
+    },
+  });
 }
 
 // A repo that publishes its room (.claude/unpair.json) gets it offered once,

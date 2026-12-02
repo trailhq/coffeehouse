@@ -243,7 +243,7 @@ assert.match(await b2.call("pair_status"), /Connected/);
 const history = await b2.call("pair_history");
 assert.equal((history.match(/^#\d+ /gm) || []).length, 9);
 
-await a.call("pair_leave");
+await a.call("pair_leave", { scope: "room" });
 assert.match(await a.call("pair_status"), /Not in a room/);
 
 await a.client.close();
@@ -345,10 +345,10 @@ const h = await session(dirH);
 const joinedLate = await h.call("pair_join", { invite: topicInvite, name: "Late" });
 assert.match(joinedLate, /The brief for "naming", a summary Early approved[^\n]*\(#32,[^\n]*\nGoal: a new name\. Shortlist/);
 assert.match(joinedLate, /This room has other work under way\. The latest brief for each:\n"pricing", from Early \(#33,[^\n]*\nGoal: one price page/);
-await h.call("pair_leave");
+await h.call("pair_leave", { scope: "room" });
 await h.client.close();
-await f.call("pair_leave");
-await g.call("pair_leave");
+await f.call("pair_leave", { scope: "room" });
+await g.call("pair_leave", { scope: "room" });
 await f.client.close();
 await g.client.close();
 console.log("E2E PASS");

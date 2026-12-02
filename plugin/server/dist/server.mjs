@@ -7248,12 +7248,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs2, exportName) {
+    function addFormats(ajv, list, fs3, exportName) {
       var _a3;
       var _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 ? _a3 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs2[f]);
+        ajv.addFormat(f, fs3[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -30139,8 +30139,8 @@ function describe(description) {
   const ch = new $ZodCheck({ check: "describe" });
   ch._zod.onattach = [
     (inst) => {
-      const existing2 = globalRegistry.get(inst) ?? {};
-      globalRegistry.add(inst, { ...existing2, description });
+      const existing = globalRegistry.get(inst) ?? {};
+      globalRegistry.add(inst, { ...existing, description });
     }
   ];
   ch._zod.check = () => {
@@ -30152,8 +30152,8 @@ function meta(metadata) {
   const ch = new $ZodCheck({ check: "meta" });
   ch._zod.onattach = [
     (inst) => {
-      const existing2 = globalRegistry.get(inst) ?? {};
-      globalRegistry.add(inst, { ...existing2, ...metadata });
+      const existing = globalRegistry.get(inst) ?? {};
+      globalRegistry.add(inst, { ...existing, ...metadata });
     }
   ];
   ch._zod.check = () => {
@@ -30345,8 +30345,8 @@ function extractDefs(ctx, schema) {
   for (const entry of ctx.seen.entries()) {
     const id = ctx.metadataRegistry.get(entry[0])?.id;
     if (id) {
-      const existing2 = idToSchema.get(id);
-      if (existing2 && existing2 !== entry[0]) {
+      const existing = idToSchema.get(id);
+      if (existing && existing !== entry[0]) {
         throw new Error(`Duplicate schema id "${id}" detected during JSON Schema conversion. Two different schemas cannot share the same id when converted together.`);
       }
       idToSchema.set(id, entry[0]);
@@ -30620,9 +30620,9 @@ function finalize(ctx, schema) {
           const allOf = json2?.allOf;
           if (!Array.isArray(allOf))
             continue;
-          const existing2 = carriers.get(allOf);
-          if (existing2)
-            existing2.push(json2);
+          const existing = carriers.get(allOf);
+          if (existing)
+            existing.push(json2);
           else
             carriers.set(allOf, [json2]);
         }
@@ -40526,14 +40526,24 @@ function projectDirFrom(env = process.env, fallback = process.cwd()) {
 function sessionFile(home2, pid) {
   return path.join(home2, "sessions", `${pid}.json`);
 }
-function boundProjectDir(home2, pid) {
+function boundSession(home2, pid) {
   try {
-    return JSON.parse(fs.readFileSync(sessionFile(home2, pid), "utf8")).projectDir ?? null;
+    const { projectDir, sessionId } = JSON.parse(fs.readFileSync(sessionFile(home2, pid), "utf8"));
+    return { projectDir: projectDir ?? null, sessionId: sessionKey(sessionId) };
   } catch (err) {
     if (err.code === "ENOENT") return null;
     throw new Error(`unpair: ${sessionFile(home2, pid)} is unreadable: ${err.message}`);
   }
 }
+function boundProjectDir(home2, pid) {
+  return boundSession(home2, pid)?.projectDir ?? null;
+}
+function sessionKey(id) {
+  if (typeof id !== "string") return null;
+  const key = path.basename(id).replace(/\.jsonl$/, "");
+  return /^[A-Za-z0-9_-]{1,80}$/.test(key) ? key : null;
+}
+var SESSIONS_KEPT = 200;
 function pruneSessions(home2) {
   let names;
   try {
@@ -40647,6 +40657,52 @@ var Store = class {
   }
   saveRoom(room) {
     this.writeJson("room.json", { ...room, projectDir: this.projectDir });
+  }
+  // A room belongs to a folder, but each Claude Code session chooses whether
+  // it is in it. A session that is out hears nothing from the room: no notes,
+  // no headline, no wake. sessions.json holds each session's choice.
+  sessions() {
+    return this.readJson("sessions.json", {});
+  }
+  // Whether a session is in this folder's room. A session that has chosen
+  // (joined, started or stepped out) keeps its choice. One that hasn't
+  // follows the folder: room.newSessions is "out" for a room joined by hand,
+  // so a new session starts outside it, and "in" for a room the repo
+  // publishes. A room from before sessions chose has no newSessions, so
+  // every session is in it, as it always was. A session whose id isn't known
+  // can't choose for itself and always follows the folder.
+  sessionIn(sessionId) {
+    const room = this.room();
+    if (!room) return false;
+    const mine = sessionId ? this.sessions()[sessionId] : null;
+    if (typeof mine?.in === "boolean") return mine.in;
+    return room.newSessions !== "out";
+  }
+  setSession(sessionId, patch) {
+    if (!sessionId) return;
+    const all = this.sessions();
+    all[sessionId] = { ...all[sessionId], ...patch, at: Date.now() };
+    const kept = Object.entries(all).sort((a, b) => (b[1].at ?? 0) - (a[1].at ?? 0)).slice(0, SESSIONS_KEPT);
+    this.writeJson("sessions.json", Object.fromEntries(kept));
+  }
+  // The topic a session is on: the one it started or moved to, else the one
+  // the room's invite named. A session whose id isn't known shares the room's.
+  topicFor(sessionId) {
+    const mine = sessionId ? this.sessions()[sessionId]?.topic : null;
+    return mine ?? this.room()?.topic ?? null;
+  }
+  // Puts a session on a topic. Without a session id the folder's own topic
+  // changes instead, as it did before sessions had their own.
+  setTopic(sessionId, topic) {
+    if (sessionId) this.setSession(sessionId, { topic });
+    else this.saveRoom({ ...this.room(), topic });
+  }
+  // Every session in this folder steps out, and new ones start outside the
+  // room. A session that later joins by itself is in again.
+  everySessionOut() {
+    const out = Object.fromEntries(Object.entries(this.sessions()).map(([id, s]) => [id, { ...s, in: false }]));
+    this.writeJson("sessions.json", out);
+    this.saveRoom({ ...this.room(), newSessions: "out" });
   }
   state() {
     return { lastSeq: 0, readSeq: 0, receiptSeq: 0, reads: {}, members: [], connected: false, ...this.readJson("state.json", {}) };
@@ -40983,6 +41039,7 @@ function formatStats(s, isPlainName2 = () => true) {
 
 // src/invite.mjs
 import { createHash as createHash2 } from "node:crypto";
+import fs2 from "node:fs";
 import path2 from "node:path";
 var PREFIX = "up1.";
 var PLAIN_TOPIC = /^[A-Za-z0-9 .'_-]{1,48}$/;
@@ -41013,6 +41070,21 @@ function decodeInvite(invite) {
     throw new Error("the invite is incomplete; ask for it again and paste it whole");
   }
   return { relayUrl: u, room: r, token: t, key: k, ...isTopic(parsed.n) && { topic: parsed.n } };
+}
+function repoInvite(projectDir) {
+  let parsed;
+  try {
+    parsed = JSON.parse(fs2.readFileSync(path2.join(projectDir, REPO_INVITE_FILE), "utf8"));
+  } catch {
+    return null;
+  }
+  const invite = typeof parsed?.invite === "string" ? parsed.invite.trim() : "";
+  if (!/^up1\.[A-Za-z0-9_-]+$/.test(invite)) return null;
+  try {
+    return { invite, ...decodeInvite(invite) };
+  } catch {
+    return null;
+  }
 }
 function badgeUrl({ relayUrl, room, token }) {
   const hash2 = (text2) => createHash2("sha256").update(text2).digest("base64url");
@@ -41426,8 +41498,31 @@ function connect(room) {
   connection = new RelayConnection({ store, room, log, version: VERSION2, githubToken: () => tokenFor(store.room() ?? room) });
   connection.connect();
 }
-var existing = store.room();
-if (existing) connect(existing);
+function mySession() {
+  return boundSession(home, process.ppid)?.sessionId ?? null;
+}
+function inRoom() {
+  return store.sessionIn(mySession());
+}
+function syncConnection() {
+  const room = store.room();
+  if (room && inRoom()) {
+    if (!connection) connect(room);
+  } else if (connection) {
+    markOffline();
+    connection.close();
+    connection = null;
+  }
+}
+if (boundSession(home, process.ppid) || store.room()?.newSessions !== "out") syncConnection();
+else setTimeout(() => safeSync(), 3e3).unref();
+function safeSync() {
+  try {
+    syncConnection();
+  } catch (err) {
+    log(`unpair: couldn't check whether this session is in the room: ${err.message}`);
+  }
+}
 function followProject() {
   const next = new Store(home, currentProjectDir());
   if (next.dir === store.dir) return;
@@ -41440,8 +41535,7 @@ function followProject() {
     log(`unpair: moved the room joined in ${store.projectDir} to ${next.projectDir}`);
   }
   store = next;
-  const room = store.room();
-  if (room) connect(room);
+  syncConnection();
 }
 function safeFollow() {
   try {
@@ -41450,13 +41544,20 @@ function safeFollow() {
     log(`unpair: couldn't follow the session's folder: ${err.message}`);
   }
 }
-setInterval(safeFollow, 2e3).unref();
+var started = Date.now();
+setInterval(() => {
+  safeFollow();
+  if (Date.now() - started > 3e3) safeSync();
+}, 2e3).unref();
 pruneSessions(home);
+var NOT_IN = "This folder has a unpair room, but this session isn't in it, so it neither sends to it nor hears from it. If the user wants this session in the room, call pair_join without an invite.";
 var text = (s) => ({ content: [{ type: "text", text: s }] });
 var fail = (s) => ({ content: [{ type: "text", text: s }], isError: true });
 function requireRoom() {
   const room = store.room();
-  if (!room || !connection) throw new Error("This project isn't in a unpair room. Start one with /unpair:start or join with /unpair:join.");
+  if (!room) throw new Error("This project isn't in a unpair room. Start one with /unpair:start or join with /unpair:join.");
+  if (!inRoom()) throw new Error(NOT_IN);
+  if (!connection) connect(room);
   return room;
 }
 var signIn = null;
@@ -41587,8 +41688,10 @@ tool(
     } catch (err) {
       return fail(`Couldn't create a room: ${err.message}`);
     }
-    const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member, ...topic && { topic } };
+    const session = mySession();
+    const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member, ...topic && { topic }, newSessions: session ? "out" : "in" };
     store.saveRoom(room);
+    store.setSession(session, { in: true });
     updateSettings(home, { name: room.name });
     connect(room);
     quietSignIn(room);
@@ -41607,14 +41710,24 @@ The room is empty, so whoever joins learns nothing yet. If this session has alre
 tool(
   "pair_join",
   {
-    description: "Join a teammate's unpair room from an invite the user pasted. Use only when the user asks to join.",
+    description: "Join a teammate's unpair room from an invite the user pasted. Or, without an invite, bring this session into the room its folder is already in: a room is entered per session, and a new session in a folder starts outside a room that was joined by hand. Use only when the user asks to join.",
     inputSchema: {
-      invite: external_exports.string().describe("The invite, starting with up1."),
+      invite: external_exports.string().optional().describe("The invite, starting with up1. Leave out to bring this session into the room this folder is already in"),
+      every_session: external_exports.boolean().optional().describe("Without an invite: true also puts every session opened in this folder in the room from now on. Only when the user asks for that"),
       name: external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe("The user's name, as teammates should see it, confirmed by them. Leave out to learn the name from their last room, which you then offer them")
     }
   },
-  async ({ invite, name }) => {
-    if (store.room()) return fail("This project is already in a room. Use pair_leave first.");
+  async ({ invite, name, every_session }) => {
+    const here = store.room();
+    if (!invite) {
+      if (!here) return fail("This folder isn't in a room, so there is none to bring this session into. Ask the user for an invite (it starts with up1.), or start a room with pair_start.");
+      return text(enterRoom(here, every_session === true));
+    }
+    if (here) {
+      return fail(
+        inRoom() ? 'This project is already in a room. Use pair_leave with scope "room" first.' : `This folder is already in a room, which this session isn't in. To bring this session into it, call pair_join without an invite. To join a different room here, the folder must leave that one first (pair_leave with scope "room").`
+      );
+    }
     let parts;
     try {
       parts = decodeInvite(invite);
@@ -41629,8 +41742,11 @@ tool(
     }
     const mine = membershipElsewhere(home, parts.relayUrl, parts.room);
     const member = mine && mine.name === name.trim() ? mine.member : newMemberSecret();
-    const room = { ...parts, name: name.trim(), member };
+    const session = mySession();
+    const repoRoom = repoInvite(store.projectDir)?.room === parts.room;
+    const room = { ...parts, name: name.trim(), member, newSessions: repoRoom || !session ? "in" : "out" };
     store.saveRoom(room);
+    store.setSession(session, { in: true });
     connect(room);
     quietSignIn(room);
     await new Promise((r) => setTimeout(r, 1500));
@@ -41684,15 +41800,38 @@ async function historySettled(quietMs = 600, maxMs = 6e3) {
     } else if (Date.now() - since >= quietMs) return;
   }
 }
+function enterRoom(room, everySession) {
+  const session = mySession();
+  const was = inRoom();
+  if (everySession || !session) store.saveRoom({ ...room, newSessions: "in" });
+  store.setSession(session, { in: true });
+  if (!connection) connect(room);
+  const unread = store.unread().length;
+  const topic = store.topicFor(session);
+  return [
+    was ? `This session was already in the room as ${room.name}.` : `This session is now in the room as ${room.name}${isTopic(topic) ? `, on the topic "${topic}"` : ""}.`,
+    everySession ? "Every session opened in this folder is in the room from now on." : null,
+    !session ? "This Claude Code doesn't say which session is which, so every session in this folder is in the room." : null,
+    unread ? `${unread} unread message(s): read them with pair_inbox and tell your user what matters.` : "Nothing unread."
+  ].filter(Boolean).join(" ");
+}
 function startTopic(room, topic) {
-  if (room.topic === topic) return `This folder is already on the topic "${topic}". ${topicBriefLine(topic)}`;
-  const was = isTopic(room.topic) ? ` (it was on "${room.topic}")` : "";
-  store.saveRoom({ ...room, topic });
+  const session = mySession();
+  const entered = inRoom() ? "" : " This session is now in the room.";
+  if (entered) store.setSession(session, { in: true });
+  if (!connection) connect(room);
+  const before = store.topicFor(session);
+  if (before === topic) return `This session is already on the topic "${topic}". ${topicBriefLine(topic)}${entered}`;
+  const was = isTopic(before) ? ` (it was on "${before}")` : "";
+  store.setTopic(session, topic);
+  return startedTopic(topic, was) + entered;
+}
+function startedTopic(topic, was) {
   const brief = store.brief(topic);
   if (brief) {
-    return `This folder is now on the topic "${topic}"${was}, which is already under way in this room. Messages sent from here carry it. Read its brief (#${brief.seq} from ${brief.from}) with pair_history and tell your user where the topic stands.`;
+    return `This session is now on the topic "${topic}"${was}, which is already under way in this room. Messages sent from it carry it. Read its brief (#${brief.seq} from ${brief.from}) with pair_history and tell your user where the topic stands.`;
   }
-  return `Started the topic "${topic}" in this room${was}: no new room, and no invite to send. Messages sent from here now carry it. Nobody in the room has seen it yet. Offer to post its first brief: ${BRIEF_HOW}`;
+  return `Started the topic "${topic}" in this room${was}: no new room, and no invite to send. Messages sent from this session now carry it. Nobody in the room has seen it yet. Offer to post its first brief: ${BRIEF_HOW}`;
 }
 function topicBriefLine(topic) {
   const brief = store.brief(topic);
@@ -41714,7 +41853,7 @@ function welcomeBrief(me) {
   const s = store.state();
   const messages = store.messages();
   const others = s.members.filter((m) => m !== me);
-  const topic = store.room()?.topic;
+  const topic = store.topicFor(mySession());
   const joined = isTopic(topic) ? `Joined the room "${topic}" as ${me}.` : `Joined as ${me}.`;
   if (!messages.length) {
     return `${joined} Teammates online: ${others.join(", ") || "none right now"}. The room has no messages yet: tell your user, and offer to draft a short hello for the room, for their yes.`;
@@ -41772,7 +41911,7 @@ tool(
     const recipients = [...new Set(to?.length ? to : kind === "answer" && asked && asked.from !== me ? [asked.from] : [])].filter((n) => n !== me);
     const known = /* @__PURE__ */ new Set([...store.state().members, ...store.messages().map((m) => m.from)]);
     const unknown2 = recipients.filter((n) => !known.has(n));
-    const topic = asked ? asked.topic : store.room().topic;
+    const topic = asked ? asked.topic : store.topicFor(mySession());
     const seq = await connection.send({ kind, body, reply_to, to: recipients, topic });
     if (seq === null) {
       return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
@@ -41804,7 +41943,7 @@ tool(
     } catch (err) {
       return fail(err.message);
     }
-    const { topic } = store.room();
+    const topic = store.topicFor(mySession());
     const before = store.brief(topic);
     const seq = await connection.send({ kind: "tell", body, brief: true, topic });
     if (seq === null) {
@@ -41895,6 +42034,12 @@ tool(
   async () => {
     const room = store.room();
     if (!room) return text("Not in a room. Start one with /unpair:start or join with /unpair:join.");
+    if (!inRoom()) {
+      return text(
+        `This folder is in room ${room.room} on ${room.relayUrl} as ${room.name}, but this session is not in it: it neither sends to the room nor hears from it. /unpair:join brings this session in. New sessions in this folder start ${room.newSessions === "out" ? "outside the room" : "in the room"}.`
+      );
+    }
+    const topic = store.topicFor(mySession());
     const s = store.state();
     const who = (m) => s.signedIn?.[m] ? `${m} (GitHub ${s.signedIn[m]})` : m;
     const others = s.members.filter((m) => m !== room.name).map(who);
@@ -41902,8 +42047,9 @@ tool(
     return text(
       [
         `You are ${room.name} in room ${room.room} on ${room.relayUrl}. ${github}`,
-        isTopic(room.topic) ? `Topic: "${room.topic}".` : null,
-        ...briefLines(room.topic),
+        isTopic(topic) ? `Topic: "${topic}".` : null,
+        ...briefLines(topic),
+        mySession() ? `This session is in the room. New sessions in this folder start ${room.newSessions === "out" ? "outside it (/unpair:join brings one in)" : "in it"}.` : null,
         s.requireSignIn ? "This room requires GitHub sign-in." : null,
         signIn && signIn.room === room.room && signIn.status !== "done" ? signInText(signIn) : null,
         connection?.needsSignIn ? `Waiting on sign-in: ${connection.needsSignIn}.` : null,
@@ -42082,15 +42228,32 @@ tool(
 tool(
   "pair_leave",
   {
-    description: "Leave this project's unpair room and delete its local copy of the messages. Use only when the user asks.",
-    inputSchema: {}
+    description: `Step out of this folder's unpair room, or leave it for good. Use only when the user asks, and with the scope they chose. scope "session" (the default): only this session steps out; it stops hearing from the room and sending to it, and can come back with pair_join. scope "folder": every session in this folder steps out, and new ones start outside the room. Both keep the user's place in the room: their name, the messages and the room itself. scope "room": leave for good and delete the local copy of the messages; the name may be taken by someone else, and coming back needs an invite.`,
+    inputSchema: {
+      scope: external_exports.enum(["session", "folder", "room"]).optional().describe("How far to step out; session if left out")
+    }
   },
-  async () => {
-    if (!store.room()) return text("Not in a room.");
-    connection?.close();
-    connection = null;
-    store.leave();
-    return text("Left the room and deleted the local messages. Teammates keep their own copies.");
+  async ({ scope = "session" }) => {
+    const room = store.room();
+    if (!room) return text("Not in a room.");
+    const session = mySession();
+    if (scope === "room") {
+      connection?.close();
+      connection = null;
+      store.leave();
+      return text("Left the room and deleted the local messages. Teammates keep their own copies.");
+    }
+    if (scope === "session" && !session) {
+      return fail(`This Claude Code doesn't say which session is which, so one session can't step out by itself. Ask the user whether every session in this folder should step out (scope "folder") or the room should be left for good (scope "room").`);
+    }
+    if (scope === "session" && !inRoom()) return text("This session isn't in the room already.");
+    if (scope === "folder") store.everySessionOut();
+    store.setSession(session, { in: false });
+    syncConnection();
+    const keeps = `The user is still ${room.name} in the room, and its messages are kept; /unpair:join brings a session back in.`;
+    return text(
+      scope === "folder" ? `Every session in this folder is out of the room, and new ones start outside it. ${keeps}` : `This session is out of the room: nothing from it will reach this session. ${keeps} New sessions in this folder start ${room.newSessions === "out" ? "outside the room too" : 'in the room; if the user wants them outside it, call pair_leave with scope "folder"'}.`
+    );
   }
 );
 function markOffline() {

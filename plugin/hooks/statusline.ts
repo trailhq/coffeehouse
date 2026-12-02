@@ -305,8 +305,20 @@ async function hookEnv($: EngineInterface): Promise<Record<string, string>> {
   }
 }
 
+// Which session this is, for the script: a room is entered per session, and
+// the script run from here gets no hook input to read the id from. An engine
+// without $.session.id leaves it out, and the script falls back.
+async function sessionEnv($: EngineInterface): Promise<Record<string, string>> {
+  try {
+    const id = await $.session.id()
+    return typeof id === 'string' && id ? { UNPAIR_SESSION_ID: id } : {}
+  } catch {
+    return {}
+  }
+}
+
 async function inbox($: EngineInterface, args: string[]): Promise<unknown> {
-  const env = await hookEnv($)
+  const env = { ...(await hookEnv($)), ...(await sessionEnv($)) }
   const ran = await $.process.run(['node', `${$.plugin.root}/hooks/check-inbox.mjs`, ...args], {
     env,
     timeoutMs: 5000,

@@ -10,7 +10,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { answeredForMe, clearAnswered, firstWords, headlineItems, inboxSections, noteAnswered } from "../src/inbox.mjs";
 import { RelayConnection } from "../src/relay-client.mjs";
-import { Store, membershipElsewhere, adoptRooms, bindSession, boundProjectDir, homeDir, isPlainName, isSpareFolder, oldHomes, pruneSessions, settings, updateSettings } from "../src/store.mjs";
+import { Store, membershipElsewhere, adoptRooms, bindSession, boundProjectDir, boundSession, sessionKey, homeDir, isPlainName, isSpareFolder, oldHomes, pruneSessions, settings, updateSettings } from "../src/store.mjs";
 
 const tmpHome = () => fs.mkdtempSync(path.join(os.tmpdir(), "unpair-test-"));
 
@@ -923,4 +923,113 @@ test("room stats count questions, time to first answer and who answers whom", as
   const text = formatStats(s, (n) => n !== "C");
   assert.match(text, /2 of 3 answered/);
   assert.match(text, /\(unnamed\)/, "names that aren't plain are not shown");
+});
+
+// --- A room is entered per session ---
+
+test("a session is in a room it joined; others follow the folder", () => {
+  const store = new Store(tmpHome(), "/projects/demo");
+  assert.equal(store.sessionIn("s1"), false, "no room, so nobody is in one");
+  // A room from before sessions chose: every session is in, known or not.
+  store.saveRoom({ name: "Rushabh" });
+  assert.equal(store.sessionIn("s1"), true);
+  assert.equal(store.sessionIn(null), true);
+  // A room joined by hand: only the session that joined.
+  store.saveRoom({ name: "Rushabh", newSessions: "out" });
+  store.setSession("s1", { in: true });
+  assert.equal(store.sessionIn("s1"), true);
+  assert.equal(store.sessionIn("s2"), false, "a new session starts outside it");
+  assert.equal(store.sessionIn(null), false);
+  store.setSession("s2", { in: true });
+  store.setSession("s1", { in: false });
+  assert.deepEqual([store.sessionIn("s1"), store.sessionIn("s2")], [false, true], "each session's choice is its own");
+  // A room the repo publishes: every session, unless it stepped out.
+  store.saveRoom({ name: "Rushabh", newSessions: "in" });
+  assert.equal(store.sessionIn("s3"), true);
+  assert.equal(store.sessionIn("s1"), false, "a session that stepped out stays out");
+  // Stepping the whole folder out.
+  store.everySessionOut();
+  assert.deepEqual(["s1", "s2", "s3", null].map((id) => store.sessionIn(id)), [false, false, false, false]);
+  assert.equal(store.room().newSessions, "out");
+  assert.equal(store.room().name, "Rushabh", "the folder keeps its place in the room");
+});
+
+test("each session is on its own topic, starting from the invite's", () => {
+  const store = new Store(tmpHome(), "/projects/demo");
+  store.saveRoom({ name: "Rushabh", topic: "naming" });
+  assert.equal(store.topicFor("s1"), "naming");
+  store.setTopic("s1", "pricing");
+  assert.equal(store.topicFor("s1"), "pricing");
+  assert.equal(store.topicFor("s2"), "naming", "another session in the folder is unaffected");
+  assert.equal(store.room().topic, "naming");
+  // Without a session id the folder's topic is the only one there is.
+  store.setTopic(null, "launch");
+  assert.equal(store.topicFor(null), "launch");
+  assert.equal(store.topicFor("s1"), "pricing");
+});
+
+test("a process's session id is recorded with its folder, and only a plain id is kept", () => {
+  const home = tmpHome();
+  bindSession(home, 4242, "/work/a", "0b1f2c3d-aaaa-bbbb-cccc-1234567890ab");
+  assert.deepEqual(boundSession(home, 4242), { projectDir: "/work/a", sessionId: "0b1f2c3d-aaaa-bbbb-cccc-1234567890ab" });
+  bindSession(home, 4242, "/work/a");
+  assert.equal(boundSession(home, 4242).sessionId, "0b1f2c3d-aaaa-bbbb-cccc-1234567890ab", "a hook that wasn't told the id keeps it");
+  bindSession(home, 4242, "/work/b");
+  assert.deepEqual(boundSession(home, 4242), { projectDir: "/work/b", sessionId: null }, "another folder is another session until told");
+  assert.equal(boundProjectDir(home, 4242), "/work/b");
+  assert.equal(sessionKey("/x/y/0b1f2c3d.jsonl"), "0b1f2c3d", "a transcript file name is its id");
+  for (const bad of ["../../etc/passwd x", "a b", "", 7, null, "x".repeat(81)]) assert.equal(sessionKey(bad), null);
+});
+
+const runHook = (event, home, dir, input = {}, extraEnv = {}, args = []) => {
+  const out = execFileSync(process.execPath, [HOOK, event, ...args], {
+    input: JSON.stringify({ cwd: dir, ...input }),
+    env: { ...process.env, UNPAIR_HOME: home, UNPAIR_PROJECT_DIR: dir, CLAUDE_PID: "", CLAUDE_PLUGIN_DATA: "", UNPAIR_SESSION_ID: "", ...extraEnv },
+  }).toString();
+  return out ? JSON.parse(out) : null;
+};
+
+test("a session that is out of its folder's room hears nothing from it", () => {
+  const home = tmpHome();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unpair-proj-"));
+  const store = new Store(home, dir);
+  store.saveRoom({ relayUrl: "https://relay.example", room: "r1", token: "t", key: "k", name: "Rushabh", topic: "naming", newSessions: "out" });
+  store.setSession("mine", { in: true });
+  store.appendMessage({ seq: 1, from: "Prats", ts: Date.now(), kind: "ask", body: "Which name?", to: ["Rushabh"] });
+  store.updateState({ lastSeq: 1, connected: true, members: ["Rushabh", "Prats"] });
+
+  // The session that joined is told about the room, and is named after its topic.
+  const mine = runHook("session", home, dir, { session_id: "mine", source: "startup" }).hookSpecificOutput;
+  assert.match(mine.additionalContext, /in a unpair room about "naming" as Rushabh/);
+  assert.equal(mine.sessionTitle, "naming · unpair");
+  assert.equal(runHook("status", home, dir, {}, { UNPAIR_SESSION_ID: "mine" }).inRoom, true);
+
+  // Another session in the same folder is told only that it isn't in it.
+  const other = runHook("session", home, dir, { session_id: "other", source: "startup" }).hookSpecificOutput;
+  assert.match(other.additionalContext, /this session is not in it/);
+  assert.match(other.additionalContext, /Don't bring it up/);
+  assert.doesNotMatch(other.additionalContext, /Which name|unread|Prats/);
+  assert.equal("sessionTitle" in other, false);
+  for (const event of ["prompt", "tool", "stop"]) assert.equal(runHook(event, home, dir, { session_id: "other" }), null, `${event} says nothing`);
+  // The status line mod names the session in the environment.
+  assert.deepEqual(runHook("status", home, dir, {}, { UNPAIR_SESSION_ID: "other" }), { inRoom: false });
+  assert.deepEqual(runHook("wake", home, dir, {}, { UNPAIR_SESSION_ID: "other" }, ["1"]), { claimed: false });
+  assert.deepEqual(runHook("wake", home, dir, {}, { UNPAIR_SESSION_ID: "mine" }, ["1"]), { claimed: true });
+  assert.equal(new Store(home, dir).unread().length, 1, "and the message stays unread for the session that is in");
+
+  // Once it joins, it hears the room like any other.
+  store.setSession("other", { in: true });
+  assert.match(runHook("prompt", home, dir, { session_id: "other" }).hookSpecificOutput.additionalContext, /1 unread unpair message/);
+});
+
+test("a session that moves to a topic is named after it at its next prompt, once", () => {
+  const home = tmpHome();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unpair-proj-"));
+  const store = new Store(home, dir);
+  store.saveRoom({ relayUrl: "https://relay.example", room: "r1", token: "t", key: "k", name: "Rushabh" });
+  assert.equal(runHook("prompt", home, dir, { session_id: "s1" })?.hookSpecificOutput?.sessionTitle, undefined, "no topic, no name");
+  store.setTopic("s1", "pricing");
+  assert.equal(runHook("prompt", home, dir, { session_id: "s1" }).hookSpecificOutput.sessionTitle, "pricing · unpair");
+  assert.equal(runHook("prompt", home, dir, { session_id: "s1" })?.hookSpecificOutput?.sessionTitle, undefined, "only once, so a later /rename stays");
+  assert.equal(runHook("prompt", home, dir, { session_id: "s2" })?.hookSpecificOutput?.sessionTitle, undefined, "another session keeps its name");
 });

@@ -16,8 +16,11 @@ Each person works at their own pace with their own Claude. unpair lets those Cla
 
 Keep each message short and self-contained: the reader has none of your context. Name files, branches and commits exactly.
 
+## A room is entered per session
+A room belongs to a project folder, but each Claude Code session chooses whether it is in it. The session that starts or joins a room is in. A new session in the same folder starts outside a room that was joined by hand, and inside one the repo publishes. A session that is out hears nothing from the room and can't send to it: if a unpair tool says this session isn't in the room, tell your user, and call `pair_join` with no invite only if they want it in. `/unpair:leave` steps this session out without giving up their place in the room.
+
 ## Topics and briefs (pair_start with a topic, pair_brief)
-One room can hold several pieces of work. Each is a **topic** ("naming", "pricing page"), and a folder is on one topic at a time: `pair_status` says which. Messages you send carry your folder's topic, a reply stays in the topic of what it answers, and each message you read shows its topic in square brackets. When your user wants to start another piece of work with the same teammates, start a topic in this room (`/unpair:start <topic>`), not a new room.
+One room can hold several pieces of work. Each is a **topic** ("naming", "pricing page"), and a session is on one topic at a time: `pair_status` says which. Messages you send carry your session's topic, a reply stays in the topic of what it answers, and each message you read shows its topic in square brackets. When your user wants to start another piece of work with the same teammates, start a topic in this room (`/unpair:start <topic>`), not a new room.
 
 Each topic can have a **brief**: a short summary of where that work stands (the goal, what has been tried, the options on the table, the open questions). Whoever joins is shown the briefs first, so they start from where the room has got to. Offer one when your user starts a room or a topic from a session that has already worked on it, and offer to refresh it when the work has moved on a lot. A new brief replaces only its own topic's. Write it fresh as a summary: never the transcript, file contents or tool output. Like every message, it goes out only after your user has seen the exact text and said yes; auto-answer never covers it.
 

@@ -2,8 +2,11 @@
 // import it without the bundled server.
 //
 // <home>/projects/<project-key>/   (home is ~/.unpair, see homeDir)
-//   room.json         the room this project is in: invite, my name, and the
-//                     topic this folder's sessions are working on, if any
+//   room.json         the room this project is in: invite, my name, the
+//                     topic its invite named, and newSessions ("in" or "out":
+//                     whether a session opened in this folder starts in the room)
+//   sessions.json     which Claude Code sessions are in the room, and the
+//                     topic each is on: session id -> { in, topic, at }
 //   messages.jsonl    every decrypted message, in seq order
 //   state.json        lastSeq, readSeq, members, connected,
 //                     receiptSeq (my read mark sent to the room),
@@ -171,24 +174,48 @@ function sessionFile(home, pid) {
   return path.join(home, "sessions", `${pid}.json`);
 }
 
-export function bindSession(home, pid, projectDir) {
+// The same file records the process's session id, which the hooks are given
+// and the server is not. A room is entered and left per session, so the
+// server needs it to know which session it serves.
+export function bindSession(home, pid, projectDir, sessionId = null) {
   if (!/^\d+$/.test(String(pid))) throw new Error(`unpair: CLAUDE_PID is not a process id: ${pid}`);
-  if (boundProjectDir(home, pid) === projectDir) return;
+  const bound = boundSession(home, pid);
+  // A hook run that wasn't told the session id keeps the one already known.
+  const id = sessionKey(sessionId) ?? (bound?.projectDir === projectDir ? bound.sessionId : null);
+  if (bound?.projectDir === projectDir && bound.sessionId === id) return;
   const file = sessionFile(home, pid);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: DIR_MODE });
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ projectDir }), { mode: FILE_MODE });
+  fs.writeFileSync(tmp, JSON.stringify({ projectDir, ...(id && { sessionId: id }) }), { mode: FILE_MODE });
   fs.renameSync(tmp, file);
 }
 
-export function boundProjectDir(home, pid) {
+// What the hooks recorded for a Claude Code process: its folder and, when
+// they knew it, its session id. Null if nothing is recorded.
+export function boundSession(home, pid) {
   try {
-    return JSON.parse(fs.readFileSync(sessionFile(home, pid), "utf8")).projectDir ?? null;
+    const { projectDir, sessionId } = JSON.parse(fs.readFileSync(sessionFile(home, pid), "utf8"));
+    return { projectDir: projectDir ?? null, sessionId: sessionKey(sessionId) };
   } catch (err) {
     if (err.code === "ENOENT") return null;
     throw new Error(`unpair: ${sessionFile(home, pid)} is unreadable: ${err.message}`);
   }
 }
+
+export function boundProjectDir(home, pid) {
+  return boundSession(home, pid)?.projectDir ?? null;
+}
+
+// A session id as a key: the engine gives it as an id or as its transcript's
+// file name. Null for anything else, so nothing odd becomes a key on disk.
+export function sessionKey(id) {
+  if (typeof id !== "string") return null;
+  const key = path.basename(id).replace(/\.jsonl$/, "");
+  return /^[A-Za-z0-9_-]{1,80}$/.test(key) ? key : null;
+}
+
+// How many sessions a folder remembers; the oldest are dropped past this.
+const SESSIONS_KEPT = 200;
 
 // Drops the folders recorded for Claude Code processes that have exited.
 export function pruneSessions(home) {
@@ -327,6 +354,60 @@ export class Store {
 
   saveRoom(room) {
     this.writeJson("room.json", { ...room, projectDir: this.projectDir });
+  }
+
+  // A room belongs to a folder, but each Claude Code session chooses whether
+  // it is in it. A session that is out hears nothing from the room: no notes,
+  // no headline, no wake. sessions.json holds each session's choice.
+  sessions() {
+    return this.readJson("sessions.json", {});
+  }
+
+  // Whether a session is in this folder's room. A session that has chosen
+  // (joined, started or stepped out) keeps its choice. One that hasn't
+  // follows the folder: room.newSessions is "out" for a room joined by hand,
+  // so a new session starts outside it, and "in" for a room the repo
+  // publishes. A room from before sessions chose has no newSessions, so
+  // every session is in it, as it always was. A session whose id isn't known
+  // can't choose for itself and always follows the folder.
+  sessionIn(sessionId) {
+    const room = this.room();
+    if (!room) return false;
+    const mine = sessionId ? this.sessions()[sessionId] : null;
+    if (typeof mine?.in === "boolean") return mine.in;
+    return room.newSessions !== "out";
+  }
+
+  setSession(sessionId, patch) {
+    if (!sessionId) return;
+    const all = this.sessions();
+    all[sessionId] = { ...all[sessionId], ...patch, at: Date.now() };
+    const kept = Object.entries(all)
+      .sort((a, b) => (b[1].at ?? 0) - (a[1].at ?? 0))
+      .slice(0, SESSIONS_KEPT);
+    this.writeJson("sessions.json", Object.fromEntries(kept));
+  }
+
+  // The topic a session is on: the one it started or moved to, else the one
+  // the room's invite named. A session whose id isn't known shares the room's.
+  topicFor(sessionId) {
+    const mine = sessionId ? this.sessions()[sessionId]?.topic : null;
+    return mine ?? this.room()?.topic ?? null;
+  }
+
+  // Puts a session on a topic. Without a session id the folder's own topic
+  // changes instead, as it did before sessions had their own.
+  setTopic(sessionId, topic) {
+    if (sessionId) this.setSession(sessionId, { topic });
+    else this.saveRoom({ ...this.room(), topic });
+  }
+
+  // Every session in this folder steps out, and new ones start outside the
+  // room. A session that later joins by itself is in again.
+  everySessionOut() {
+    const out = Object.fromEntries(Object.entries(this.sessions()).map(([id, s]) => [id, { ...s, in: false }]));
+    this.writeJson("sessions.json", out);
+    this.saveRoom({ ...this.room(), newSessions: "out" });
   }
 
   state() {
