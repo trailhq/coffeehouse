@@ -236,10 +236,16 @@ export function pluginVersion(pluginRoot) {
   }
 }
 
+// A teammate's text as one line: control characters and line breaks become
+// single spaces.
+export function oneLine(body) {
+  return String(body ?? "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
 // A teammate's away note as one JSON-quoted line: control characters and
 // line breaks flattened, cut to 200 characters.
 export function quotedNote(body) {
-  const line = String(body ?? "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim();
+  const line = oneLine(body);
   return JSON.stringify(line.length > 200 ? `${line.slice(0, 199)}…` : line);
 }
 
