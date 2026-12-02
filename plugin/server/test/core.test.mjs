@@ -765,3 +765,34 @@ test("the badge URL matches the relay's key, and gives nothing of the invite awa
   assert.equal(url, "https://relay.example/rooms/abc123/badge/U9HEtf4LNWgP1uvzTllvf9");
   assert.doesNotMatch(url, /example-token/);
 });
+
+test("room stats count questions, time to first answer and who answers whom", async () => {
+  const { roomStats, formatStats } = await import("../src/stats.mjs");
+  const t0 = Date.parse("2026-12-01T10:00:00Z");
+  const min = 60 * 1000;
+  const history = [
+    { seq: 1, from: "A", ts: t0, kind: "ask", reply_to: null, to: ["B"] },
+    { seq: 2, from: "B", ts: t0 + 4 * min, kind: "answer", reply_to: 1 },
+    { seq: 3, from: "C", ts: t0 + 9 * min, kind: "answer", reply_to: 1 }, // second answer: not the first
+    { seq: 4, from: "B", ts: t0 + 10 * min, kind: "ask", reply_to: null },
+    { seq: 5, from: "B", ts: t0 + 11 * min, kind: "answer", reply_to: 4 }, // answering yourself doesn't count
+    { seq: 6, from: "C", ts: t0 + 70 * min, kind: "answer", reply_to: 4 },
+    { seq: 7, from: "A", ts: t0 + 80 * min, kind: "ask", reply_to: null },
+    { seq: 8, from: "C", ts: t0 + 90 * min, kind: "tell", reply_to: null },
+  ];
+  const s = roomStats(history, { days: 1, now: t0 + 100 * min });
+  assert.deepEqual(s.kinds, { tell: 1, ask: 3, answer: 4 });
+  assert.deepEqual(
+    { asked: s.questions.asked, answered: s.questions.answered, open: s.questions.open, median: s.questions.medianMinutes },
+    { asked: 3, answered: 2, open: 1, median: 60 },
+  );
+  assert.equal(s.questions.within15Minutes, 1);
+  assert.equal(s.addressed, 1);
+  assert.deepEqual(s.pairs[0], { who: "A & B", answers: 1 });
+  assert.equal(s.people.find((p) => p.name === "B").answered, 1, "an answer to your own question isn't counted");
+  // Outside the window: nothing.
+  assert.equal(roomStats(history, { days: 1, now: t0 + 3 * 24 * 60 * min }).messages, 0);
+  const text = formatStats(s, (n) => n !== "C");
+  assert.match(text, /2 of 3 answered/);
+  assert.match(text, /\(unnamed\)/, "names that aren't plain are not shown");
+});
