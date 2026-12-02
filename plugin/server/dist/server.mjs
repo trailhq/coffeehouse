@@ -40760,7 +40760,8 @@ var Store = class {
   // for me (see forMe) that nobody has answered; `awaiting`, my asks no
   // teammate has answered. Any member's answer counts, so an ask answered from
   // another of my sessions, or under a name I used before, is not pending. An
-  // ask the conversation has moved past is not pending either (see movedPast).
+  // ask the conversation has moved past is not pending either (see movedPast),
+  // nor is one of mine whose addressee has written back (see wroteBack).
   pending(now = Date.now()) {
     const room = this.room();
     if (!room) return { toAnswer: [], awaiting: [] };
@@ -40773,10 +40774,11 @@ var Store = class {
       return messages.some((m) => m.kind === "ask" && m.from === ask.from && m.seq > heardBack.seq && answered(m));
     };
     const open2 = (ask) => !answered(ask) && !movedPast(ask);
+    const wroteBack = (ask) => Boolean(ask.to?.length) && messages.some((m) => m.seq > ask.seq && m.from !== ask.from && ask.to.includes(m.from) && (!m.to?.length || m.to.includes(ask.from)));
     const ctx = this.forMeContext();
     return {
       toAnswer: recent.filter((m) => this.askedOfMe(m, ctx) && open2(m)).map((m) => m.seq),
-      awaiting: recent.filter((m) => m.from === room.name && open2(m)).map((m) => m.seq)
+      awaiting: recent.filter((m) => m.from === room.name && open2(m) && !wroteBack(m)).map((m) => m.seq)
     };
   }
   // For each teammate who has sent or been seen in the room: how far they've
