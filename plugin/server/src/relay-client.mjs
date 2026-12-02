@@ -95,7 +95,9 @@ export class RelayConnection {
     ws.onopen = () => {
       this.backoff = 1000;
       this.lastError = null;
-      this.store.updateState({ connected: true, owner: this.instance });
+      // Who is online is unknown until this connection's first presence frame.
+      this.members = null;
+      this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance });
       ws.send(JSON.stringify({ type: "sync", since: this.store.state().lastSeq }));
       for (const { frame } of this.pending.values()) ws.send(JSON.stringify(frame));
       // Re-send my read mark: it may have been made while offline. The relay
@@ -135,7 +137,7 @@ export class RelayConnection {
 
     ws.onclose = (event) => {
       if (this.ws === ws) this.stopWatching();
-      if (this.ownsState()) this.store.updateState({ connected: false, members: [] });
+      if (this.ownsState()) this.store.updateState({ connected: false, members: [], presenceKnown: false });
       // 4003: the room's owner removed this member. 4001: the room now
       // requires sign-in (or this account signed in under another name).
       if (event?.code === 4003) this.refused = event.reason || "removed from this room by its owner";
@@ -168,7 +170,7 @@ export class RelayConnection {
       const signedIn = Object.fromEntries(
         Object.entries(frame.signedIn ?? {}).filter(([n, login]) => isPlainName(n) && /^[A-Za-z0-9-]{1,39}$/.test(String(login))),
       );
-      this.store.updateState({ members, signedIn, requireSignIn: frame.requireSignIn === true, connected: true, owner: this.instance });
+      this.store.updateState({ members, presenceKnown: true, signedIn, requireSignIn: frame.requireSignIn === true, connected: true, owner: this.instance });
       return;
     }
     if (frame.type === "error") {
@@ -266,8 +268,8 @@ export class RelayConnection {
   reassert() {
     if (!this.members) return;
     const s = this.store.state();
-    if (s.connected && s.members.length) return;
-    this.store.updateState({ members: this.members, connected: true, owner: this.instance });
+    if (s.connected && s.members.length && s.presenceKnown !== false) return;
+    this.store.updateState({ members: this.members, presenceKnown: true, connected: true, owner: this.instance });
   }
 
   // Pings the relay while the connection is open, and drops it when the

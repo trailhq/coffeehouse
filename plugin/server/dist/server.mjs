@@ -40728,6 +40728,8 @@ var Store = class {
   // answers one of my questions, or @mentions me. A message to the whole room
   // counts as mine only while at most one other person is online: in a pair
   // it is plainly for me, in a team room it is for no one in particular.
+  // Until the relay says who is online (right after a reconnect), the room
+  // counts as busy, so room-wide notes don't wake anyone in the meantime.
   forMe(m, ctx = this.forMeContext()) {
     if (!ctx || m.from === ctx.me) return false;
     if (ctx.followAll) return true;
@@ -40740,11 +40742,12 @@ var Store = class {
     const room = this.room();
     if (!room) return null;
     const escaped = room.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const state = this.state();
     return {
       me: room.name,
       mine: new Set(this.messages().filter((m) => m.from === room.name).map((m) => m.seq)),
       mention: new RegExp(`@${escaped}(?![A-Za-z0-9_])`, "i"),
-      othersOnline: this.state().members.filter((n) => n !== room.name).length,
+      othersOnline: state.presenceKnown === false ? Infinity : state.members.filter((n) => n !== room.name).length,
       // The person chose to follow the whole room (/coffeehouse:follow).
       followAll: settings(path.dirname(path.dirname(this.dir))).followAll === true
     };
@@ -41280,7 +41283,8 @@ var RelayConnection = class {
     ws.onopen = () => {
       this.backoff = 1e3;
       this.lastError = null;
-      this.store.updateState({ connected: true, owner: this.instance });
+      this.members = null;
+      this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance });
       ws.send(JSON.stringify({ type: "sync", since: this.store.state().lastSeq }));
       for (const { frame } of this.pending.values()) ws.send(JSON.stringify(frame));
       const { receiptSeq } = this.store.state();
@@ -41312,7 +41316,7 @@ var RelayConnection = class {
     };
     ws.onclose = (event) => {
       if (this.ws === ws) this.stopWatching();
-      if (this.ownsState()) this.store.updateState({ connected: false, members: [] });
+      if (this.ownsState()) this.store.updateState({ connected: false, members: [], presenceKnown: false });
       if (event?.code === 4003) this.refused = event.reason || "removed from this room by its owner";
       if (event?.code === 4001) {
         this.authFailed = true;
@@ -41336,7 +41340,7 @@ var RelayConnection = class {
       const signedIn = Object.fromEntries(
         Object.entries(frame.signedIn ?? {}).filter(([n, login]) => isPlainName(n) && /^[A-Za-z0-9-]{1,39}$/.test(String(login)))
       );
-      this.store.updateState({ members: members2, signedIn, requireSignIn: frame.requireSignIn === true, connected: true, owner: this.instance });
+      this.store.updateState({ members: members2, presenceKnown: true, signedIn, requireSignIn: frame.requireSignIn === true, connected: true, owner: this.instance });
       return;
     }
     if (frame.type === "error") {
@@ -41423,8 +41427,8 @@ var RelayConnection = class {
   reassert() {
     if (!this.members) return;
     const s = this.store.state();
-    if (s.connected && s.members.length) return;
-    this.store.updateState({ members: this.members, connected: true, owner: this.instance });
+    if (s.connected && s.members.length && s.presenceKnown !== false) return;
+    this.store.updateState({ members: this.members, presenceKnown: true, connected: true, owner: this.instance });
   }
   // Pings the relay while the connection is open, and drops it when the
   // relay stops answering, which closes it and so reconnects.

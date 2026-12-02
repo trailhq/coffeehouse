@@ -421,6 +421,26 @@ test("in a pair, a message to the room is for me", () => {
   assert.deepEqual(store.pending().toAnswer, [1]);
 });
 
+test("until the relay says who is online, a message to the room is for no one", () => {
+  const { store } = roomWith("Me");
+  store.updateState({ connected: true, members: [], presenceKnown: false }); // just reconnected
+  const msg = (seq, extra = {}) =>
+    store.appendMessage({ seq, from: "Rushabh", ts: Date.now(), id: `m${seq}`, kind: "ask", body: "x", reply_to: null, to: null, ...extra });
+  msg(1); // to the room
+  msg(2, { to: ["Me"] });
+  assert.deepEqual(store.unreadForMe().map((m) => m.seq), [2]);
+  assert.deepEqual(store.pending().toAnswer, [2]);
+  store.updateState({ members: ["Me", "Rushabh"], presenceKnown: true }); // presence: a pair
+  assert.deepEqual(store.unreadForMe().map((m) => m.seq), [1, 2]);
+});
+
+test("a state file from before presenceKnown keeps the pair rule", () => {
+  const { store } = roomWith("Me");
+  store.updateState({ members: [] });
+  store.appendMessage({ seq: 1, from: "Rushabh", ts: Date.now(), id: "a", kind: "tell", body: "x", reply_to: null, to: null });
+  assert.deepEqual(store.unreadForMe().map((m) => m.seq), [1]);
+});
+
 test("who a message is for is sealed with it, and only plain names are kept", async () => {
   const { store, conn } = roomWith("Me");
   const room = store.room();
@@ -470,6 +490,25 @@ test("a connection the relay stopped answering is dropped, and a queued send goe
   assert.ok(relay.seen.connections >= 2, `reconnected (${relay.seen.connections} connections)`);
   const sends = relay.seen.frames.filter((f) => f.frame.type === "send");
   assert.ok(sends.some((f) => f.connection >= 2), "the queued send was resent after reconnecting");
+});
+
+test("a reconnect marks who is online unknown until the relay's presence frame", async () => {
+  const relay = await fakeRelay(true); // sends no presence
+  const conn = connectTo(relay.url);
+  const store = conn.store;
+  store.updateState({ members: ["Me", "Rushabh"], presenceKnown: true }); // from before the drop
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(store.state().connected, true);
+  assert.equal(store.state().presenceKnown, false);
+  store.appendMessage({ seq: 1, from: "Shrish", ts: Date.now(), id: "a", kind: "tell", body: "x", reply_to: null, to: null });
+  assert.deepEqual(store.unreadForMe(), []);
+  conn.reassert(); // a pong before presence restores nothing
+  assert.equal(store.state().presenceKnown, false);
+  await conn.handle(JSON.stringify({ type: "presence", members: ["Me", "Shrish"] }));
+  assert.equal(store.state().presenceKnown, true);
+  assert.deepEqual(store.unreadForMe().map((m) => m.seq), [1]);
+  conn.close();
+  relay.close();
 });
 
 test("a connection the relay keeps answering stays up", async () => {
