@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Sign in to this project's unpair room with GitHub.
+description: Sign in to this project's wireroom with GitHub.
 disable-model-invocation: true
 ---
 

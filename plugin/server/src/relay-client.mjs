@@ -107,7 +107,7 @@ export class RelayConnection {
         this.reassert();
         return;
       }
-      this.handle(raw).catch((err) => this.log(`unpair: dropped a frame: ${err.message}`));
+      this.handle(raw).catch((err) => this.log(`wireroom: dropped a frame: ${err.message}`));
     };
 
     ws.onerror = (event) => {
@@ -168,12 +168,12 @@ export class RelayConnection {
     }
     if (frame.type === "error") {
       this.lastError = frame.error;
-      this.log(`unpair relay error: ${frame.error}`);
+      this.log(`Wireroom relay error: ${frame.error}`);
       this.waiters.shift()?.reject(new Error(frame.error));
       return;
     }
     if (frame.type === "notice") {
-      this.log(`unpair: ${frame.text}`);
+      this.log(`wireroom: ${frame.text}`);
       this.waiters.shift()?.resolve(String(frame.text));
       return;
     }
@@ -195,12 +195,12 @@ export class RelayConnection {
     try {
       body = await decrypt(this.room.key, frame.payload, this.room.room);
     } catch {
-      this.log(`unpair: message #${frame.seq} from ${frame.from} doesn't decrypt with this room's key`);
+      this.log(`wireroom: message #${frame.seq} from ${frame.from} doesn't decrypt with this room's key`);
       this.store.noteUnreadable({ seq: frame.seq, from: isPlainName(frame.from) ? frame.from : "a teammate", ts: frame.ts });
       return;
     }
     if (body.from !== frame.from || body.id !== frame.id || !isPlainName(body.from) || !KINDS.includes(body.kind)) {
-      this.log(`unpair: dropped message #${frame.seq}: its sealed sender or id doesn't match the relay's`);
+      this.log(`wireroom: dropped message #${frame.seq}: its sealed sender or id doesn't match the relay's`);
       return;
     }
     this.store.appendMessage({
@@ -274,7 +274,7 @@ export class RelayConnection {
       if (ws.readyState !== 1 /* OPEN */) return;
       if (Date.now() - this.lastPong > this.heartbeatMs * DEAD_AFTER) {
         this.lastError = `the relay at ${this.room.relayUrl} stopped answering; reconnecting`;
-        this.log(`unpair: ${this.lastError}`);
+        this.log(`wireroom: ${this.lastError}`);
         this.stopWatching();
         if (typeof ws.terminate === "function") ws.terminate();
         else ws.close();
@@ -300,7 +300,7 @@ export class RelayConnection {
       .catch(() => null)
       .then((token) => {
         if (!token) {
-          this.needsSignIn = "this room requires GitHub sign-in; sign in with /unpair:verify";
+          this.needsSignIn = "this room requires GitHub sign-in; sign in with /wireroom:verify";
           this.lastError = this.needsSignIn;
           return false;
         }
@@ -315,7 +315,7 @@ export class RelayConnection {
   renewWith(token) {
     return signInToRelay(this.room, token)
       .then(({ login, owner }) => {
-        this.log("unpair: renewed GitHub sign-in");
+        this.log("wireroom: renewed GitHub sign-in");
         this.store.saveRoom({ ...this.store.room(), github: { token, login, owner: owner === true, checkedAt: Date.now() } });
         this.connect();
         return true;

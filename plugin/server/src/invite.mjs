@@ -13,7 +13,10 @@ const PREFIX = "up1.";
 // is offered the same room. Committing it shares the room with everyone who
 // can read the repo, which is the point; keep it out of repos you wouldn't
 // share the room with.
-export const REPO_INVITE_FILE = path.join(".claude", "unpair.json");
+export const REPO_INVITE_FILE = path.join(".claude", "wireroom.json");
+// What the file was called when Wireroom was unpair. Still read, so a repo
+// that published its room then keeps offering it.
+const OLD_REPO_INVITE_FILE = path.join(".claude", "unpair.json");
 
 export function encodeInvite({ relayUrl, room, token, key }) {
   for (const [field, value] of Object.entries({ relayUrl, room, token, key })) {
@@ -26,7 +29,7 @@ export function encodeInvite({ relayUrl, room, token, key }) {
 export function decodeInvite(invite) {
   const text = String(invite ?? "").trim();
   if (!text.startsWith(PREFIX)) {
-    throw new Error(`that doesn't look like a unpair invite (it should start with ${PREFIX})`);
+    throw new Error(`that doesn't look like a Wireroom invite (it should start with ${PREFIX})`);
   }
   let parsed;
   try {
@@ -41,20 +44,25 @@ export function decodeInvite(invite) {
   return { relayUrl: u, room: r, token: t, key: k };
 }
 
-// The invite a repo publishes in .claude/unpair.json ({ "invite": "up1..." }),
+// The invite a repo publishes in .claude/wireroom.json ({ "invite": "up1..." }),
 // or null when there is none or it isn't a well-formed invite. The file comes
 // from the repo, so only a decodable invite is passed on, never other text.
 export function repoInvite(projectDir) {
   let parsed;
-  try {
-    parsed = JSON.parse(fs.readFileSync(path.join(projectDir, REPO_INVITE_FILE), "utf8"));
-  } catch {
-    return null;
+  let from;
+  for (const file of [REPO_INVITE_FILE, OLD_REPO_INVITE_FILE]) {
+    try {
+      parsed = JSON.parse(fs.readFileSync(path.join(projectDir, file), "utf8"));
+      from = file;
+      break;
+    } catch {
+      // not there, or not JSON: try the next name
+    }
   }
   const invite = typeof parsed?.invite === "string" ? parsed.invite.trim() : "";
   if (!/^up1\.[A-Za-z0-9_-]+$/.test(invite)) return null;
   try {
-    return { invite, ...decodeInvite(invite) };
+    return { invite, file: from, ...decodeInvite(invite) };
   } catch {
     return null;
   }

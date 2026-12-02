@@ -1,6 +1,6 @@
 ---
 name: stats
-description: How this room is being used, and whether unpair is saving time: questions, time to answer, who works with whom.
+description: How this room is being used, and whether Wireroom is saving time: questions, time to answer, who works with whom.
 disable-model-invocation: true
 ---
 

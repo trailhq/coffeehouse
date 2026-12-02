@@ -6,7 +6,7 @@
 // key, so the daily re-check needs no one at the keyboard; it is sent only to
 // the relay's sign-in endpoint, never to teammates.
 
-const GITHUB = (process.env.UNPAIR_GITHUB_URL || "https://github.com").replace(/\/+$/, "");
+const GITHUB = (process.env.WIREROOM_GITHUB_URL || process.env.UNPAIR_GITHUB_URL || "https://github.com").replace(/\/+$/, "");
 export const SCOPE = "read:org";
 
 async function form(url, params, fetchImpl) {

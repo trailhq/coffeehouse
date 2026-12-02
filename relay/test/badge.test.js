@@ -15,9 +15,9 @@ test("the badge key comes from the room token's hash, the same way the plugin ma
 
 test("the badge shows a count and nothing else", () => {
   const svg = badgeSvg(3);
-  assert.match(svg, /unpair: 3 online/);
+  assert.match(svg, /wireroom: 3 online/);
   assert.match(svg, /#2ea44f/, "green when someone is online");
   assert.match(badgeSvg(0), /0 online/);
   assert.match(badgeSvg(0), /#9f9f9f/, "grey when nobody is");
-  assert.deepEqual(badgeJson(2), { schemaVersion: 1, label: "unpair", message: "2 online", color: "2ea44f" });
+  assert.deepEqual(badgeJson(2), { schemaVersion: 1, label: "wireroom", message: "2 online", color: "2ea44f" });
 });

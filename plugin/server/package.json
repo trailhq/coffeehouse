@@ -1,5 +1,5 @@
 {
-  "name": "unpair-server",
+  "name": "wireroom-server",
   "private": true,
   "type": "module",
   "scripts": {

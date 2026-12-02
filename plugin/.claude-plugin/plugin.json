@@ -1,8 +1,8 @@
 {
-  "name": "unpair",
-  "displayName": "unpair",
+  "name": "wireroom",
+  "displayName": "Wireroom",
   "version": "0.1.36",
-  "description": "Pair programming, without the pairing. Let teammates' Claude Code sessions share decisions and ask each other questions while each person works at their own pace.",
+  "description": "Slack for your team's Claudes. Let teammates' Claude Code sessions share decisions and ask each other questions while each person works at their own pace.",
   "license": "MIT",
   "keywords": ["collaboration", "pairing", "messaging"]
 }
