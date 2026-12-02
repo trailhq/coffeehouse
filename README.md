@@ -50,7 +50,7 @@ To join a teammate's room, paste their invite:
 /unpair:join up1.xxxxx Your Name
 ```
 
-After your first room, unpair remembers your name, so you can leave it out.
+After your first room, unpair remembers your name. Starting a room uses it; joining one offers it and waits for your yes.
 
 **A room for a piece of work.** Give the room a topic, and it says what it's for in the invite, in `/unpair:status` and to whoever joins:
 

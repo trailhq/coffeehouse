@@ -5,12 +5,12 @@ import path from "node:path";
 import { test } from "node:test";
 import { WebSocketServer } from "ws";
 import { decrypt, encrypt, newKey } from "../src/crypto.mjs";
-import { badgeUrl, decodeInvite, encodeInvite, repoInvite } from "../src/invite.mjs";
+import { badgeUrl, decodeInvite, encodeInvite, isTopic, repoInvite } from "../src/invite.mjs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { answeredForMe, clearAnswered, firstWords, headlineItems, inboxSections, noteAnswered } from "../src/inbox.mjs";
 import { RelayConnection } from "../src/relay-client.mjs";
-import { Store, membershipElsewhere, adoptRooms, bindSession, boundProjectDir, homeDir, isPlainName, isSpareFolder, isTopic, oldHomes, pruneSessions, settings, updateSettings } from "../src/store.mjs";
+import { Store, membershipElsewhere, adoptRooms, bindSession, boundProjectDir, homeDir, isPlainName, isSpareFolder, oldHomes, pruneSessions, settings, updateSettings } from "../src/store.mjs";
 
 const tmpHome = () => fs.mkdtempSync(path.join(os.tmpdir(), "unpair-test-"));
 

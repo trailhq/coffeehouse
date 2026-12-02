@@ -19,8 +19,8 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { clearAnswered, headlineItems, noteAnswered } from "../server/src/inbox.mjs";
-import { repoInvite } from "../server/src/invite.mjs";
-import { Store, adoptRooms, bindSession, homeDir, isPlainName, isTopic, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, settings } from "../server/src/store.mjs";
+import { isTopic, repoInvite } from "../server/src/invite.mjs";
+import { Store, adoptRooms, bindSession, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, settings } from "../server/src/store.mjs";
 
 // This session's plugin version, and a newer one a teammate is running.
 const MINE = pluginVersion(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));

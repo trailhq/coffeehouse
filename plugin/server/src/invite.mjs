@@ -6,13 +6,19 @@
 // It can also carry the room's topic ("naming"), so whoever joins knows what
 // the room is for. Clients from before topics ignore the extra field.
 
-import { isTopic } from "./store.mjs";
-
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 const PREFIX = "up1.";
+
+// A room's topic: a few plain words saying what the room is for ("naming").
+// It travels in the invite and ends up in Claude's context, so it is held to
+// the same plain characters as a name.
+const PLAIN_TOPIC = /^[A-Za-z0-9 .'_-]{1,48}$/;
+export function isTopic(topic) {
+  return typeof topic === "string" && PLAIN_TOPIC.test(topic);
+}
 
 // Where a repo publishes its room's invite, so that everyone working in it
 // is offered the same room. Committing it shares the room with everyone who

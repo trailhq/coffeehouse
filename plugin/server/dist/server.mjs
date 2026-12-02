@@ -40434,10 +40434,6 @@ var PLAIN_NAME = /^[A-Za-z0-9 .'_-]{1,32}$/;
 function isPlainName(name) {
   return typeof name === "string" && PLAIN_NAME.test(name);
 }
-var PLAIN_TOPIC = /^[A-Za-z0-9 .'_-]{1,48}$/;
-function isTopic(topic) {
-  return typeof topic === "string" && PLAIN_TOPIC.test(topic);
-}
 var DIR_MODE = 448;
 var FILE_MODE = 384;
 function homeDir(env = process.env) {
@@ -40982,6 +40978,10 @@ function formatStats(s, isPlainName2 = () => true) {
 import { createHash as createHash2 } from "node:crypto";
 import path2 from "node:path";
 var PREFIX = "up1.";
+var PLAIN_TOPIC = /^[A-Za-z0-9 .'_-]{1,48}$/;
+function isTopic(topic) {
+  return typeof topic === "string" && PLAIN_TOPIC.test(topic);
+}
 var REPO_INVITE_FILE = path2.join(".claude", "unpair.json");
 function encodeInvite({ relayUrl, room, token, key, topic }) {
   for (const [field, value] of Object.entries({ relayUrl, room, token, key })) {
@@ -41597,7 +41597,7 @@ tool(
     description: "Join a teammate's unpair room from an invite the user pasted. Use only when the user asks to join.",
     inputSchema: {
       invite: external_exports.string().describe("The invite, starting with up1."),
-      name: external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe("The user's name, as teammates should see it. Leave out to reuse the name from their last room")
+      name: external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe("The user's name, as teammates should see it, confirmed by them. Leave out to learn the name from their last room, which you then offer them")
     }
   },
   async ({ invite, name }) => {
@@ -41608,8 +41608,12 @@ tool(
     } catch (err) {
       return fail(err.message);
     }
-    name = name ?? savedName();
-    if (!name) return fail("Ask the user what name teammates should see, then call pair_join again with it.");
+    if (!name) {
+      const last = savedName();
+      return fail(
+        last ? `The user went by "${last}" in their last room. Ask them "Join as ${last}?", then call pair_join again with the name they choose.` : "Ask the user what name teammates should see, then call pair_join again with it."
+      );
+    }
     const mine = membershipElsewhere(home, parts.relayUrl, parts.room);
     const member = mine && mine.name === name.trim() ? mine.member : newMemberSecret();
     const room = { ...parts, name: name.trim(), member };

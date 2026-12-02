@@ -298,6 +298,8 @@ await wait(500);
 const briefed = await f.call("pair_brief", { body: "Goal: a new name for the product.\nTried: three-letter names, all taken.\nOpen: do we keep the pairing idea in the name?" });
 assert.match(briefed, /Posted the brief as #1\. /);
 for (let i = 0; i < 30; i++) await f.call("pair_send", { kind: "tell", body: `Idea ${i}` });
+// Joining never reuses the remembered name unasked: it is offered first.
+await assert.rejects(g.call("pair_join", { invite: topicInvite }), /went by "Early" in their last room\. Ask them "Join as Early\?"/);
 const joinedTopic = await g.call("pair_join", { invite: topicInvite, name: "Shrish" });
 assert.match(joinedTopic, /Joined the room "naming" as Shrish\./);
 assert.match(joinedTopic, /The room's brief, a summary Early approved of where the work stands \(#1,[^\n]*\nGoal: a new name for the product\.\nTried:/);

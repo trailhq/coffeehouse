@@ -11,10 +11,10 @@ import { fileURLToPath } from "node:url";
 import { newKey } from "./crypto.mjs";
 import { clearAnswered, inboxSections } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
-import { badgeUrl, decodeInvite, encodeInvite } from "./invite.mjs";
+import { badgeUrl, decodeInvite, encodeInvite, isTopic } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
 import { RelayConnection, createRoom } from "./relay-client.mjs";
-import { KINDS, Store, githubSignIn, isPlainName, isTopic, membershipElsewhere, saveGithubSignIn, pluginVersion, adoptRooms, boundProjectDir, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
+import { KINDS, Store, githubSignIn, isPlainName, membershipElsewhere, saveGithubSignIn, pluginVersion, adoptRooms, boundProjectDir, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 
 const DEFAULT_RELAY = process.env.UNPAIR_RELAY_URL || "https://unpair-relay.unpair-relay.workers.dev";
 const log = (line) => process.stderr.write(line + "\n");
@@ -296,7 +296,7 @@ tool(
     description: "Join a teammate's unpair room from an invite the user pasted. Use only when the user asks to join.",
     inputSchema: {
       invite: z.string().describe("The invite, starting with up1."),
-      name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe("The user's name, as teammates should see it. Leave out to reuse the name from their last room"),
+      name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe("The user's name, as teammates should see it, confirmed by them. Leave out to learn the name from their last room, which you then offer them"),
     },
   },
   async ({ invite, name }) => {
@@ -307,8 +307,16 @@ tool(
     } catch (err) {
       return fail(err.message);
     }
-    name = name ?? savedName();
-    if (!name) return fail("Ask the user what name teammates should see, then call pair_join again with it.");
+    // Joining puts a name in front of other people, so a remembered one is
+    // offered to the person, never used unasked.
+    if (!name) {
+      const last = savedName();
+      return fail(
+        last
+          ? `The user went by "${last}" in their last room. Ask them "Join as ${last}?", then call pair_join again with the name they choose.`
+          : "Ask the user what name teammates should see, then call pair_join again with it.",
+      );
+    }
     // The same person joining from another folder (a worktree) keeps their name.
     const mine = membershipElsewhere(home, parts.relayUrl, parts.room);
     const member = mine && mine.name === name.trim() ? mine.member : newMemberSecret();

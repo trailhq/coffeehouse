@@ -30,14 +30,6 @@ export function isPlainName(name) {
   return typeof name === "string" && PLAIN_NAME.test(name);
 }
 
-// A room's topic: a few plain words saying what the room is for ("naming").
-// It travels in the invite and ends up in Claude's context, so it is held to
-// the same plain characters as a name.
-const PLAIN_TOPIC = /^[A-Za-z0-9 .'_-]{1,48}$/;
-export function isTopic(topic) {
-  return typeof topic === "string" && PLAIN_TOPIC.test(topic);
-}
-
 // Room files hold the room key and decrypted messages: owner-only.
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
