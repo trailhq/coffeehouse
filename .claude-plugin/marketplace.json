@@ -1,6 +1,6 @@
 {
-  "name": "wireroom",
-  "owner": { "name": "wireroom" },
+  "name": "coffeehouse",
+  "owner": { "name": "coffeehouse" },
   "metadata": { "description": "Slack for your team's Claudes." },
-  "plugins": [{ "name": "wireroom", "source": "./plugin", "description": "Let teammates' Claude Code sessions share decisions and ask each other questions." }]
+  "plugins": [{ "name": "coffeehouse", "source": "./plugin", "description": "Let teammates' Claude Code sessions share decisions and ask each other questions." }]
 }

@@ -1,10 +1,10 @@
-// Wireroom relay: one Durable Object per room.
+// Coffeehouse relay: one Durable Object per room.
 //
 //   POST /rooms                                 -> { room, token }
 //   GET  /rooms/:room/ws?token=...&name=...     -> WebSocket (see protocol.js)
 //   GET  /config                                -> { github } (sign-in settings)
 //   POST /rooms/:room/sign-in                   -> { login } (see github.js)
-//   GET  /rooms/:room/badge/:key[.json]         -> "wireroom | N online" (see badge.js)
+//   GET  /rooms/:room/badge/:key[.json]         -> "coffeehouse | N online" (see badge.js)
 //
 // The room token is checked on every connection; only its SHA-256 is stored.
 
@@ -85,7 +85,7 @@ export default {
       return env.ROOMS.getByName(room).fetch(request);
     }
 
-    return new Response("Wireroom relay. POST /rooms, then GET /rooms/:room/ws", { status: 404 });
+    return new Response("Coffeehouse relay. POST /rooms, then GET /rooms/:room/ws", { status: 404 });
   },
 };
 

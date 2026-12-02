@@ -1,6 +1,6 @@
 ---
 name: leave
-description: Leave this project's wireroom.
+description: Leave this project's coffeehouse.
 disable-model-invocation: true
 ---
 

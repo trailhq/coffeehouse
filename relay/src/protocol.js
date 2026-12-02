@@ -1,4 +1,4 @@
-// Wire protocol between Wireroom clients and the relay.
+// Wire protocol between Coffeehouse clients and the relay.
 //
 // The relay never sees message contents: `payload` is ciphertext made by the
 // clients with a key the relay never receives. The relay only checks shapes,
@@ -108,7 +108,7 @@ const MEMBER_SECRET = /^[A-Za-z0-9_-]{32,128}$/;
 
 export function validateMemberSecret(secret) {
   if (typeof secret !== "string" || !MEMBER_SECRET.test(secret)) {
-    throw new ProtocolError("member secret missing or malformed; update the Wireroom plugin (it was called unpair)");
+    throw new ProtocolError("member secret missing or malformed; update the Coffeehouse plugin (it was called unpair)");
   }
   return secret;
 }

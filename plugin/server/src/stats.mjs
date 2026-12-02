@@ -1,5 +1,5 @@
 // How the room is being used, worked out from the history already on this
-// machine: nothing is collected or sent anywhere. It answers "is Wireroom
+// machine: nothing is collected or sent anywhere. It answers "is Coffeehouse
 // saving us time?": how many questions went between people's Claudes, how
 // fast they were answered, and who works with whom.
 

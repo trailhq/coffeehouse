@@ -1,6 +1,6 @@
 ---
 name: status
-description: Show who is in this project's wireroom and what's unread.
+description: Show who is in this project's coffeehouse and what's unread.
 disable-model-invocation: true
 ---
 

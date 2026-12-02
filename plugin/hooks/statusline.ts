@@ -1,17 +1,17 @@
 import type { EngineInterface, Register } from 'claude-code'
 
-// The Wireroom headline: one colored row above the prompt that says the single
+// The Coffeehouse headline: one colored row above the prompt that says the single
 // thing that matters most in the room, refreshed every few seconds from the
 // plugin's local store, with a toast when a teammate's message arrives. An
 // item earns a place on it only if it answers "do I need to do something?" or
-// "why am I still waiting?"; everything else lives in /wireroom:status. It names
+// "why am I still waiting?"; everything else lives in /coffeehouse:status. It names
 // people and quotes their first words, never message numbers, and says how to
-// read what it counts (/wireroom:inbox). It draws in the AbovePrompt band rather than the status line,
+// read what it counts (/coffeehouse:inbox). It draws in the AbovePrompt band rather than the status line,
 // which Claude Code marks with a warning sign. While the session sits idle, a
 // new message also starts a turn, so Claude reads it without waiting for the
 // person's next prompt. That turn may run with nobody watching, so its prompt
 // limits it to reading the inbox and drafting replies; acting on a message
-// waits for the person. A person who turned on auto-answer (/wireroom:auto-answer)
+// waits for the person. A person who turned on auto-answer (/coffeehouse:auto-answer)
 // also lets that turn send answers to questions; nothing else goes out, and
 // each answer sent is logged to the transcript word for word.
 
@@ -82,17 +82,17 @@ type Seen = { lastToastSeq: number; lastWakeSeq: number; isFirstPoll: boolean }
 // is at this session (not a -p run or an SDK host).
 export type Session = { busy: boolean; typing: boolean; interactive: boolean }
 
-// Whether the main turn now running is one Wireroom started for a message, and
+// Whether the main turn now running is one Coffeehouse started for a message, and
 // what it may send: `draft` (the default) or `answer` (auto-answer is on).
 // `next` holds it between the wake and the turn's start; the person typing
 // into the turn ends it, since someone is at the keyboard then.
 type Mode = 'draft' | 'answer' | null
 type Unattended = { next: Mode; now: Mode }
 
-// The only tools a woken turn may call: Wireroom's own reading and replying,
+// The only tools a woken turn may call: Coffeehouse's own reading and replying,
 // and ToolSearch, which loads them. Everything else, from a shell command to
 // turning auto-answer on, waits for the person.
-const WOKEN_TOOLS = /^mcp__.*wireroom.*__pair_(inbox|send|status|history)$/
+const WOKEN_TOOLS = /^mcp__.*coffeehouse.*__pair_(inbox|send|status|history)$/
 export function allowedWhenWoken(tool: string): boolean {
   return tool === 'ToolSearch' || WOKEN_TOOLS.test(tool)
 }
@@ -115,7 +115,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 export function headline(s: Status): Headline | undefined {
   if (!s.inRoom) return undefined
   const none = { notes: {}, unread: 0 }
-  if (!s.connected) return { ...none, icon: '○', lead: 'Wireroom offline · reconnecting', tone: 'trouble' }
+  if (!s.connected) return { ...none, icon: '○', lead: 'Coffeehouse offline · reconnecting', tone: 'trouble' }
 
   const asked = s.waitingOnMe ?? []
   const replies = s.replies ?? []
@@ -196,7 +196,7 @@ function build(h: Headline, quote: string | undefined, dropped: Dropped[]): Line
 }
 
 // The whole line as it reads across the band.
-export function lineText(line: Line, command = `/wireroom:${COMMAND}`): string {
+export function lineText(line: Line, command = `/coffeehouse:${COMMAND}`): string {
   return [line.main, line.rest, line.command ? command : '', line.after].filter(Boolean).join(' · ')
 }
 
@@ -260,7 +260,7 @@ export function wakeFor(s: Status, seen: Seen, session: Session): number | undef
 }
 
 // Every wake prompt says this, and only a turn whose text carries it is held
-// to Wireroom's tools: another turn that starts first (the person's own prompt
+// to Coffeehouse's tools: another turn that starts first (the person's own prompt
 // or `!` command, queued ahead of the wake) keeps every tool.
 export const WAKE_MARK = 'arrived while this session was idle'
 
@@ -274,7 +274,7 @@ export function isWakeTurn(text: string | undefined): boolean {
 
 export function wakePrompt(s: Status): string {
   const from = s.latestForMe?.from ?? 'a teammate'
-  const count = s.unreadForMe === 1 ? 'A new Wireroom message' : `${s.unreadForMe} new Wireroom messages`
+  const count = s.unreadForMe === 1 ? 'A new Coffeehouse message' : `${s.unreadForMe} new Coffeehouse messages`
   return (
     `${count} from ${from}'s Claude ${WAKE_MARK}. ` +
     `Read it with pair_inbox and tell me what it says in a line or two; if pair_inbox has nothing new (it was read meanwhile), just say so in one line. ` +
@@ -366,14 +366,14 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
   unattended.next = s.autoAnswer === true ? 'answer' : 'draft'
   const entered = await $.prompt.submit({ text: wakePrompt(s) })
   if (entered.drop !== undefined) unattended.next = null
-  if (entered.drop !== undefined) $.ui.toast(`Wireroom couldn't start a turn for the new message: ${entered.drop}`, { timeoutMs: 8000 })
+  if (entered.drop !== undefined) $.ui.toast(`Coffeehouse couldn't start a turn for the new message: ${entered.drop}`, { timeoutMs: 8000 })
 }
 
 // Says why, so a broken setup (no `node` on the PATH, a store it can't read)
 // can be told apart from a quiet room.
 export function unavailable(err: unknown): Headline {
   const why = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim()
-  return { icon: '○', lead: `Wireroom can't read the room: ${why.length > 100 ? `${why.slice(0, 99)}…` : why || 'unknown error'}`, tone: 'trouble', notes: {}, unread: 0 }
+  return { icon: '○', lead: `Coffeehouse can't read the room: ${why.length > 100 ? `${why.slice(0, 99)}…` : why || 'unknown error'}`, tone: 'trouble', notes: {}, unread: 0 }
 }
 
 async function safePoll($: EngineInterface, seen: Seen, session: Omit<Session, 'typing'>, shown: Shown, unattended: Unattended): Promise<void> {
@@ -398,7 +398,7 @@ export const register: Register = on => {
     return started
   })
 
-  // Wireroom's row of the band above the prompt: the main item in its tone's
+  // Coffeehouse's row of the band above the prompt: the main item in its tone's
   // color, then the rest, dim, fitted to the band's width. The inbox command
   // is a button that runs it. A survey has the band to itself.
   on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => {
@@ -511,7 +511,7 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // In a turn Wireroom started for a message, only Wireroom's own reading and
+  // In a turn Coffeehouse started for a message, only Coffeehouse's own reading and
   // replying runs. Nothing is sent unless auto-answer is on, and then only an
   // answer to a question; the person is shown exactly what was sent.
   on('tool.call', async ($, e, next) => {
@@ -519,7 +519,7 @@ export const register: Register = on => {
     if (!allowedWhenWoken(e.tool)) {
       return {
         deny:
-          `wireroom: this turn started because a teammate's message arrived while nobody was at the keyboard, so only reading and replying through Wireroom can run in it (not ${e.tool}). Tell your user what the message asks and wait for them.`,
+          `coffeehouse: this turn started because a teammate's message arrived while nobody was at the keyboard, so only reading and replying through Coffeehouse can run in it (not ${e.tool}). Tell your user what the message asks and wait for them.`,
       }
     }
     // Opening the inbox clears "answered for you", which only the person
@@ -527,15 +527,15 @@ export const register: Register = on => {
     if (e.tool.endsWith('__pair_inbox')) return next((e as { grouped?: unknown }).grouped ? ({ ...e, grouped: false } as typeof e) : e)
     if (!e.tool.endsWith('__pair_send')) return next(e)
     if (unattended.now !== 'answer') {
-      return { deny: 'wireroom: nobody is at the keyboard and auto-answer is off, so nothing can be sent in this turn. Draft the reply and show it to your user for a yes.' }
+      return { deny: 'coffeehouse: nobody is at the keyboard and auto-answer is off, so nothing can be sent in this turn. Draft the reply and show it to your user for a yes.' }
     }
     const { kind, body, reply_to } = e as { kind?: unknown; body?: unknown; reply_to?: unknown }
     if (kind !== 'answer' || typeof reply_to !== 'number') {
-      return { deny: 'wireroom: with nobody at the keyboard, only an answer to a question (kind answer, with reply_to) can be sent. Draft this one and show it to your user for a yes.' }
+      return { deny: 'coffeehouse: with nobody at the keyboard, only an answer to a question (kind answer, with reply_to) can be sent. Draft this one and show it to your user for a yes.' }
     }
     const sent = await next(e)
     if (sent.deny === undefined && sent.isError !== true) {
-      $.ui.log(`Wireroom answered #${reply_to} without you: ${String(body)}`)
+      $.ui.log(`Coffeehouse answered #${reply_to} without you: ${String(body)}`)
       // Note it for the headline and the inbox. The answer is sent and logged
       // either way, so a failure here must not turn the send into an error.
       await inbox($, ['answered', String(reply_to)]).catch(() => undefined)

@@ -13,8 +13,8 @@ const PREFIX = "up1.";
 // is offered the same room. Committing it shares the room with everyone who
 // can read the repo, which is the point; keep it out of repos you wouldn't
 // share the room with.
-export const REPO_INVITE_FILE = path.join(".claude", "wireroom.json");
-// What the file was called when Wireroom was unpair. Still read, so a repo
+export const REPO_INVITE_FILE = path.join(".claude", "coffeehouse.json");
+// What the file was called when Coffeehouse was unpair. Still read, so a repo
 // that published its room then keeps offering it.
 const OLD_REPO_INVITE_FILE = path.join(".claude", "unpair.json");
 
@@ -29,7 +29,7 @@ export function encodeInvite({ relayUrl, room, token, key }) {
 export function decodeInvite(invite) {
   const text = String(invite ?? "").trim();
   if (!text.startsWith(PREFIX)) {
-    throw new Error(`that doesn't look like a Wireroom invite (it should start with ${PREFIX})`);
+    throw new Error(`that doesn't look like a Coffeehouse invite (it should start with ${PREFIX})`);
   }
   let parsed;
   try {
@@ -44,7 +44,7 @@ export function decodeInvite(invite) {
   return { relayUrl: u, room: r, token: t, key: k };
 }
 
-// The invite a repo publishes in .claude/wireroom.json ({ "invite": "up1..." }),
+// The invite a repo publishes in .claude/coffeehouse.json ({ "invite": "up1..." }),
 // or null when there is none or it isn't a well-formed invite. The file comes
 // from the repo, so only a decodable invite is passed on, never other text.
 export function repoInvite(projectDir) {
