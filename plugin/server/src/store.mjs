@@ -2,7 +2,8 @@
 // import it without the bundled server.
 //
 // <home>/projects/<project-key>/   (home is ~/.unpair, see homeDir)
-//   room.json         the room this project is in: invite, my name, topic
+//   room.json         the room this project is in: invite, my name, and the
+//                     topic this folder's sessions are working on, if any
 //   messages.jsonl    every decrypted message, in seq order
 //   state.json        lastSeq, readSeq, members, connected,
 //                     receiptSeq (my read mark sent to the room),
@@ -564,10 +565,18 @@ export class Store {
     return out;
   }
 
-  // The room's brief: the newest message posted as one (pair_brief), a
-  // person-approved summary of where the work stands. Null if there is none.
-  brief() {
-    return this.messages().filter((m) => m.brief === true).at(-1) ?? null;
+  // The room's briefs, newest first: for each topic, the newest message
+  // posted as its brief (pair_brief), a person-approved summary of where that
+  // work stands. A brief with no topic is the brief of the room as a whole.
+  briefs() {
+    const latest = new Map();
+    for (const m of this.messages()) if (m.brief === true) latest.set(m.topic ?? "", m);
+    return [...latest.values()].sort((a, b) => b.seq - a.seq);
+  }
+
+  // One topic's brief (no topic: the room's own). Null if there is none.
+  brief(topic) {
+    return this.briefs().find((m) => (m.topic ?? "") === (topic ?? "")) ?? null;
   }
 
   markRead(seq) {

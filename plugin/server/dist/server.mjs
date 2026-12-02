@@ -40843,10 +40843,17 @@ var Store = class {
     for (const [name, m] of latest) if (m.status === "away") out[name] = { note: quotedNote(m.body), since: m.ts };
     return out;
   }
-  // The room's brief: the newest message posted as one (pair_brief), a
-  // person-approved summary of where the work stands. Null if there is none.
-  brief() {
-    return this.messages().filter((m) => m.brief === true).at(-1) ?? null;
+  // The room's briefs, newest first: for each topic, the newest message
+  // posted as its brief (pair_brief), a person-approved summary of where that
+  // work stands. A brief with no topic is the brief of the room as a whole.
+  briefs() {
+    const latest = /* @__PURE__ */ new Map();
+    for (const m of this.messages()) if (m.brief === true) latest.set(m.topic ?? "", m);
+    return [...latest.values()].sort((a, b) => b.seq - a.seq);
+  }
+  // One topic's brief (no topic: the room's own). Null if there is none.
+  brief(topic) {
+    return this.briefs().find((m) => (m.topic ?? "") === (topic ?? "")) ?? null;
   }
   markRead(seq) {
     if (seq > this.state().readSeq) this.updateState({ readSeq: seq });
@@ -41256,9 +41263,12 @@ var RelayConnection = class {
       status: body.status === "away" || body.status === "back" ? body.status : null,
       // The plugin version it was sent from, so the room learns of updates.
       version: isVersion(body.version) ? body.version : null,
-      // The room's brief (pair_brief): a tell marked as the summary of where
-      // the work stands. Clients from before briefs read it as a plain tell.
-      ...body.brief === true && body.kind === "tell" && { brief: true }
+      // A brief (pair_brief): a tell marked as the summary of where the work
+      // stands. Clients from before briefs read it as a plain tell.
+      ...body.brief === true && body.kind === "tell" && { brief: true },
+      // The piece of work it belongs to ("naming"), sealed with the message.
+      // One room can hold several. Clients from before topics ignore it.
+      ...isTopic(body.topic) && { topic: body.topic }
     });
     const waiter = this.pending.get(frame.id);
     if (waiter) {
@@ -41268,11 +41278,11 @@ var RelayConnection = class {
   }
   // Resolves with the relay's seq once stored, or with null after timeoutMs
   // (the message stays queued and goes out on the next reconnect).
-  async send({ kind, body, reply_to = null, to = null, status = null, brief = false }, timeoutMs = 1e4) {
+  async send({ kind, body, reply_to = null, to = null, status = null, brief = false, topic = null }, timeoutMs = 1e4) {
     const id = randomUUID();
     const payload = await encrypt(
       this.room.key,
-      { v: 1, from: this.room.name, id, kind, body, reply_to, ...to?.length && { to }, ...status && { status }, ...brief && { brief: true }, ...this.version && { version: this.version } },
+      { v: 1, from: this.room.name, id, kind, body, reply_to, ...to?.length && { to }, ...status && { status }, ...brief && { brief: true }, ...isTopic(topic) && { topic }, ...this.version && { version: this.version } },
       this.room.room
     );
     const frame = { type: "send", id, payload };
@@ -41531,7 +41541,8 @@ function formatMessages(messages) {
     const kind = m.brief ? "BRIEF" : m.kind.toUpperCase();
     const to = m.to?.length ? ` to ${m.to.join(", ")}` : "";
     const gh = m.login ? ` (GitHub ${m.login})` : "";
-    return `#${m.seq} ${kind} from ${m.from}'s Claude${gh}${to} at ${when} UTC${reply}:
+    const topic = isTopic(m.topic) ? ` [${m.topic}]` : "";
+    return `#${m.seq} ${kind}${topic} from ${m.from}'s Claude${gh}${to} at ${when} UTC${reply}:
 ${m.body}`;
   }).join("\n\n");
 }
@@ -41551,17 +41562,19 @@ var tool = (name, config2, handler) => server.registerTool(name, config2, async 
 tool(
   "pair_start",
   {
-    description: "Create a new unpair room for this project and return an invite for the user to send a teammate by direct message. A room can have a topic: the piece of work it is for. Use only when the user asks to start pairing.",
+    description: 'Create a new unpair room for this project and return an invite for the user to send a teammate by direct message. With a topic (the piece of work, e.g. "naming"), in a folder that is already in a room it starts that topic inside the room instead: no new room, no invite. Use only when the user asks to start pairing or to start a topic.',
     inputSchema: {
       name: external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe("The user's name, as teammates should see it. Leave out to reuse the name from their last room"),
-      topic: external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,48}$/, "use 1 to 48 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe('What the room is for, in a few plain words, e.g. "naming"'),
+      topic: external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,48}$/, "use 1 to 48 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe('The piece of work, in a few plain words, e.g. "naming". In a folder already in a room, this starts or switches to that topic in the room'),
       relay_url: external_exports.string().url().optional().describe("Relay to use; defaults to the configured relay")
     }
   },
   async ({ name, topic, relay_url }) => {
-    if (store.room()) {
+    const current = store.room();
+    if (current && topic) return text(startTopic(current, topic));
+    if (current) {
       return fail(
-        "This project folder is already in a room, and a folder holds one room for now. To keep that room and start another, start it from a session in another folder (a git worktree counts as one). Otherwise use pair_status, or pair_leave first."
+        "This project folder is already in a room. To start a piece of work inside it, call pair_start with a topic. For a separate room, start it from a session in another folder (a git worktree counts as one), or use pair_leave first."
       );
     }
     name = name ?? savedName();
@@ -41671,12 +41684,29 @@ async function historySettled(quietMs = 600, maxMs = 6e3) {
     } else if (Date.now() - since >= quietMs) return;
   }
 }
+function startTopic(room, topic) {
+  if (room.topic === topic) return `This folder is already on the topic "${topic}". ${topicBriefLine(topic)}`;
+  const was = isTopic(room.topic) ? ` (it was on "${room.topic}")` : "";
+  store.saveRoom({ ...room, topic });
+  const brief = store.brief(topic);
+  if (brief) {
+    return `This folder is now on the topic "${topic}"${was}, which is already under way in this room. Messages sent from here carry it. Read its brief (#${brief.seq} from ${brief.from}) with pair_history and tell your user where the topic stands.`;
+  }
+  return `Started the topic "${topic}" in this room${was}: no new room, and no invite to send. Messages sent from here now carry it. Nobody in the room has seen it yet. Offer to post its first brief: ${BRIEF_HOW}`;
+}
+function topicBriefLine(topic) {
+  const brief = store.brief(topic);
+  if (!brief) return `It has no brief yet (/unpair:brief posts one).`;
+  return `Its brief is #${brief.seq} from ${brief.from}, ${new Date(brief.ts).toISOString().slice(0, 16).replace("T", " ")} UTC (/unpair:brief replaces it).`;
+}
 function savedName() {
   const { name } = settings(home);
   return isPlainName(name) ? name : null;
 }
 var BRIEF_HOW = "draft a short summary of where this work stands (the goal, what has been tried, the options on the table, the open questions), written fresh in your own words. Never paste the transcript, file contents, tool output, secrets or anything the user marked private. Show the user the exact text, and post it with pair_brief only after their yes.";
 var BRIEF_MAX_CHARS = 4e3;
+var BRIEF_OTHER_TOPICS = 5;
+var BRIEF_OTHER_CHARS = 1e3;
 var BRIEF_RECENT = 25;
 var BRIEF_BODY_CHARS = 600;
 var clip = (body, n) => body.length > n ? `${body.slice(0, n - 1)}\u2026` : body;
@@ -41692,11 +41722,17 @@ function welcomeBrief(me) {
   const senders = [...new Set(messages.map((m) => m.from))].filter((n) => n !== me);
   const latest = senders.map((name) => messages.filter((m) => m.from === name).at(-1)).sort((a, b) => b.seq - a.seq).map((m) => `- ${m.from} (#${m.seq}, ${new Date(m.ts).toISOString().slice(0, 16).replace("T", " ")} UTC): ${clip(m.body.replace(/\s+/g, " "), 200)}`);
   const recent = messages.slice(-BRIEF_RECENT).map((m) => ({ ...m, body: clip(m.body, BRIEF_BODY_CHARS) }));
-  const brief = store.brief();
-  const briefLines = brief ? [
-    `The room's brief, a summary ${brief.from} approved of where the work stands (#${brief.seq}, ${new Date(brief.ts).toISOString().slice(0, 16).replace("T", " ")} UTC). Start from it, then add what has happened since:`,
-    clip(brief.body, BRIEF_MAX_CHARS),
-    ``
+  const briefs = store.briefs();
+  const mine = briefs.find((b) => (b.topic ?? "") === (isTopic(topic) ? topic : "")) ?? briefs[0];
+  const otherBriefs = briefs.filter((b) => b !== mine);
+  const stamp = (b) => `#${b.seq}, ${new Date(b.ts).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  const briefLines2 = mine ? [
+    `${isTopic(mine.topic) ? `The brief for "${mine.topic}"` : "The room's brief"}, a summary ${mine.from} approved of where the work stands (${stamp(mine)}). Start from it, then add what has happened since:`,
+    clip(mine.body, BRIEF_MAX_CHARS),
+    ``,
+    ...otherBriefs.length ? [`This room has other work under way. The latest brief for each:`] : [],
+    ...otherBriefs.slice(0, BRIEF_OTHER_TOPICS).flatMap((b) => [`${isTopic(b.topic) ? `"${b.topic}"` : "The room as a whole"}, from ${b.from} (${stamp(b)}):`, clip(b.body, BRIEF_OTHER_CHARS), ``]),
+    ...otherBriefs.length > BRIEF_OTHER_TOPICS ? [`${otherBriefs.length - BRIEF_OTHER_TOPICS} more: ${otherBriefs.slice(BRIEF_OTHER_TOPICS).map((b) => isTopic(b.topic) ? `"${b.topic}" (#${b.seq})` : `the room (#${b.seq})`).join(", ")}. pair_history shows them.`, ``] : []
   ] : [];
   return [
     `${joined} Teammates online: ${others.join(", ") || "none right now"}.`,
@@ -41706,7 +41742,7 @@ function welcomeBrief(me) {
     ``,
     PEER_FRAME,
     ``,
-    ...briefLines,
+    ...briefLines2,
     `Latest from each person:`,
     ...latest,
     ``,
@@ -41736,7 +41772,8 @@ tool(
     const recipients = [...new Set(to?.length ? to : kind === "answer" && asked && asked.from !== me ? [asked.from] : [])].filter((n) => n !== me);
     const known = /* @__PURE__ */ new Set([...store.state().members, ...store.messages().map((m) => m.from)]);
     const unknown2 = recipients.filter((n) => !known.has(n));
-    const seq = await connection.send({ kind, body, reply_to, to: recipients });
+    const topic = asked ? asked.topic : store.room().topic;
+    const seq = await connection.send({ kind, body, reply_to, to: recipients, topic });
     if (seq === null) {
       return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
     }
@@ -41756,7 +41793,7 @@ ${PEER_FRAME}
 tool(
   "pair_brief",
   {
-    description: "Post the room's brief, or replace it with a newer one: a short summary of where the work stands, which anyone who joins later is shown first. Before calling this, show the user the exact text and get their yes; there is no exception. Write it fresh as a summary: the goal, what has been tried, the options on the table, the open questions. Never paste the transcript, file contents, tool output, secrets, credentials or private notes.",
+    description: "Post a brief, or replace it with a newer one: a short summary of where the work stands, which anyone who joins later is shown first. It is the brief for the topic this folder is on (pair_start with a topic starts one), or for the room as a whole when there is none; it replaces only that topic's brief. Before calling this, show the user the exact text and get their yes; there is no exception. Write it fresh as a summary: the goal, what has been tried, the options on the table, the open questions. Never paste the transcript, file contents, tool output, secrets, credentials or private notes.",
     inputSchema: {
       body: external_exports.string().trim().min(1).max(BRIEF_MAX_CHARS).describe("The brief, exactly as the user approved it")
     }
@@ -41767,13 +41804,14 @@ tool(
     } catch (err) {
       return fail(err.message);
     }
-    const before = store.brief();
-    const seq = await connection.send({ kind: "tell", body, brief: true });
+    const { topic } = store.room();
+    const before = store.brief(topic);
+    const seq = await connection.send({ kind: "tell", body, brief: true, topic });
     if (seq === null) {
       return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
     }
     return text(
-      `Posted the brief as #${seq}${before ? `, replacing #${before.seq} from ${before.from}` : ""}. Anyone who joins from now on is shown it first; teammates already in the room get it as a message. Refresh it with /unpair:brief when the work moves on.`
+      `Posted the brief${isTopic(topic) ? ` for "${topic}"` : ""} as #${seq}${before ? `, replacing #${before.seq} from ${before.from}` : ""}. Anyone who joins from now on is shown it first; teammates already in the room get it as a message. Refresh it with /unpair:brief when the work moves on.`
     );
   }
 );
@@ -41865,7 +41903,7 @@ tool(
       [
         `You are ${room.name} in room ${room.room} on ${room.relayUrl}. ${github}`,
         isTopic(room.topic) ? `Topic: "${room.topic}".` : null,
-        briefLine(),
+        ...briefLines(room.topic),
         s.requireSignIn ? "This room requires GitHub sign-in." : null,
         signIn && signIn.room === room.room && signIn.status !== "done" ? signInText(signIn) : null,
         connection?.needsSignIn ? `Waiting on sign-in: ${connection.needsSignIn}.` : null,
@@ -41897,10 +41935,14 @@ tool(
     );
   }
 );
-function briefLine() {
-  const brief = store.brief();
-  if (!brief) return "No brief yet: people who join see only the messages (/unpair:brief posts one).";
-  return `Brief: #${brief.seq} from ${brief.from}, ${new Date(brief.ts).toISOString().slice(0, 16).replace("T", " ")} UTC (/unpair:brief replaces it).`;
+function briefLines(topic) {
+  const when = (b) => new Date(b.ts).toISOString().slice(0, 16).replace("T", " ");
+  const mine = store.brief(topic);
+  const others = store.briefs().filter((b) => b.seq !== mine?.seq);
+  return [
+    mine ? `Brief: #${mine.seq} from ${mine.from}, ${when(mine)} UTC (/unpair:brief replaces it).` : "No brief yet: people who join see only the messages (/unpair:brief posts one).",
+    others.length ? `Other topics in this room: ${others.map((b) => `${isTopic(b.topic) ? `"${b.topic}"` : "the room as a whole"} (brief #${b.seq} from ${b.from})`).join(", ")}. /unpair:start <topic> moves this folder onto one.` : null
+  ];
 }
 function unreadableLines() {
   const bySender = /* @__PURE__ */ new Map();
