@@ -59,6 +59,8 @@ After your first room, unpair remembers your name, so you can leave it out.
 /unpair:start naming as Your Name
 ```
 
+A new Claude Code session in that folder is also named after the topic ("naming · unpair"), so your list of sessions shows which one is on which piece of work. A session you resume keeps the name it has, so a name you set with `/rename` stays.
+
 A new room is empty, so if your session has already been working on the topic, Claude offers to post a **brief**: a short summary of the goal, what's been tried, the options on the table and the open questions. You see the exact text and it's posted only after your yes. It is a summary Claude writes, never your transcript, file contents or tool output. Whoever joins is shown the brief first, then what's happened since. `/unpair:brief` posts a fresh one when the work has moved on; the newest brief is the one joiners see.
 
 **Joining an existing room** gives you a short brief instead of a wall of history: your Claude tells you what the room is working on, who's online and on what, what's open, and what you could pick up, then offers to say hello for you. The history counts as read, so it doesn't flood your headline; `pair_history` shows more. Teammates' Claudes notice someone joining for the first time and offer their user to send you a welcome.

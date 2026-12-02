@@ -78,7 +78,13 @@ if (event === "session") {
   const lines = [`This project is in a unpair room${about} as ${room.name}. Teammates' Claudes can send you notes; use the unpair skill.`];
   if (unread.length) lines.push(`${summary}. Read them with pair_inbox when it fits.`);
   if (others.length) lines.push(`Online: ${others.join(", ")}.`);
-  emit({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join(" ") } });
+  // A room with a topic names the session after it, so a list of sessions
+  // shows which is on which work stream. Only a new session is named: one
+  // that is resumed or compacted keeps the name it has, which the person may
+  // have chosen with /rename. An engine from before session titles ignores it.
+  const fresh = input.source !== "resume" && input.source !== "compact";
+  const sessionTitle = fresh && isTopic(room.topic) ? `${room.topic} · unpair` : undefined;
+  emit({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join(" "), ...(sessionTitle && { sessionTitle }) } });
 } else if (event === "prompt") {
   const lines = [];
   // Who joined or left since Claude was last told. The status line already
