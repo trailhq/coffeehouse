@@ -17,6 +17,12 @@
     "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  // Usage counts (src/metrics.js) are off unless a D1 database is bound as
+  // METRICS. To turn them on for a deployment:
+  //   npx wrangler d1 create <name>          (add its binding here, with
+  //                                           "migrations_dir": "migrations")
+  //   npx wrangler d1 migrations apply <name> --remote
+  //   npx wrangler secret put METRICS_TOKEN  (reads GET /metrics)
   // Staging: `npm run deploy:staging` deploys a separate Worker,
   // unpair-relay-staging, with its own Durable Objects, so a branch can be
   // tried by real people without touching the live relay or its rooms.

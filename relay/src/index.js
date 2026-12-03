@@ -5,11 +5,13 @@
 //   GET  /config                                -> { github } (sign-in settings)
 //   POST /rooms/:room/sign-in                   -> { login } (see github.js)
 //   GET  /rooms/:room/badge/:key[.json]         -> "coffeehouse | N online" (see badge.js)
+//   GET  /metrics                               -> usage counts, when enabled (see metrics.js)
 //
 // The room token is checked on every connection; only its SHA-256 is stored.
 
 import { DurableObject } from "cloudflare:workers";
 import { BADGE_HEADERS, badgeJson, badgeKey, badgeSvg, isBadgeKey } from "./badge.js";
+import { Metrics, metricsResponse } from "./metrics.js";
 import { SignInError, admit, checkGitHubUser, claim, githubConfig, isOwner, publicConfig } from "./github.js";
 import {
   MAX_MESSAGES_PER_ROOM,
@@ -26,7 +28,7 @@ import {
 } from "./protocol.js";
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
     if (request.method === "POST" && url.pathname === "/rooms") {
@@ -43,7 +45,12 @@ export default {
         // No body: a client from before sign-in.
       }
       await stub.init(await sha256(token), creator);
+      ctx.waitUntil(record(new Metrics(env.METRICS).roomCreated(room)));
       return Response.json({ room, token });
+    }
+
+    if (request.method === "GET" && url.pathname === "/metrics") {
+      return metricsResponse(request, env);
     }
 
     if (request.method === "GET" && url.pathname === "/config") {
@@ -102,6 +109,7 @@ export class Room extends DurableObject {
       cid TEXT NOT NULL UNIQUE,
       payload TEXT NOT NULL
     )`);
+    this.metrics = new Metrics(env.METRICS);
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     ctx.blockConcurrencyWhile(async () => this.migrate());
   }
@@ -273,6 +281,8 @@ export class Room extends DurableObject {
       return new Response("no such badge", { status: 404, headers: BADGE_HEADERS });
     }
     const online = new Set(this.ctx.getWebSockets().map((ws) => ws.deserializeAttachment()?.name).filter(Boolean)).size;
+    const room = url.pathname.match(/^\/rooms\/([^/]+)\//)?.[1];
+    if (room) void record(this.metrics.badgeViewed(room));
     if (ext === ".json") return Response.json(badgeJson(online), { headers: BADGE_HEADERS });
     return new Response(badgeSvg(online), { headers: { ...BADGE_HEADERS, "Content-Type": "image/svg+xml; charset=utf-8" } });
   }
@@ -331,13 +341,17 @@ export class Room extends DurableObject {
 
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ name, login, githubId });
+    // The room id rides on the socket so sent messages can be counted
+    // against it; the Durable Object isn't told its own name.
+    const room = url.pathname.match(/^\/rooms\/([^/]+)\/ws$/)?.[1] ?? null;
+    server.serializeAttachment({ name, login, githubId, room });
+    if (room) void record(this.metrics.seatActive(room, skeleton));
     this.broadcastPresence();
     return new Response(null, { status: 101, webSocket: client });
   }
 
   async webSocketMessage(ws, raw) {
-    const { name, login, githubId } = ws.deserializeAttachment();
+    const { name, login, githubId, room } = ws.deserializeAttachment();
     let frame;
     try {
       frame = parseClientFrame(raw);
@@ -461,6 +475,8 @@ export class Room extends DurableObject {
       .one();
     const wire = JSON.stringify(toWire(row));
     for (const peer of this.ctx.getWebSockets()) peer.send(wire);
+    // Sockets from before metrics carry no room; they're counted once they reconnect.
+    if (room) void record(this.metrics.seatActive(room, nameSkeleton(name), { messages: 1 }));
   }
 
   async webSocketClose(ws) {
@@ -486,6 +502,12 @@ export class Room extends DurableObject {
       }
     }
   }
+}
+
+// Counting must never hold up or break the room: a failed write is logged
+// (visible in `wrangler tail`) and the message still goes through.
+function record(promise) {
+  return promise.catch((err) => console.error("metrics write failed:", err?.message ?? err));
 }
 
 function toWire(row) {
