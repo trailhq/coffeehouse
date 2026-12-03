@@ -250,7 +250,9 @@ await wait(800);
 const report = await a.call("pair_feedback", { title: "Headline froze", body: "The line above the prompt stopped updating after a note arrived." });
 assert.match(report, /Nothing has been sent/);
 assert.match(report, /Room: connected, 2 online, \d+ messages/);
-assert.match(report, /Relay: a custom one/);
+// The built-in relay is the one the plugin ships with; any other (local, staging) is custom.
+const builtIn = new URL(relay).origin === "https://unpair-relay.unpair-relay.workers.dev";
+assert.match(report, builtIn ? /Relay: the default one/ : /Relay: a custom one/);
 assert.ok(!report.includes("Prathamesh") && !report.includes("Shrish") && !report.includes(relay), "no names and no relay address in a report");
 await assert.rejects(
   a.call("pair_feedback", { title: "Headline froze", body: "It froze after: the pricing page copy changes are waiting on legal, so don't ship them yet." }),
