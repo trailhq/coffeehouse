@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Tells Claude about new unpair messages at natural pauses.
+// Tells Claude about new Coffeehouse messages at natural pauses.
 //
 //   session  -> at session start, say which room this project is in
 //   prompt   -> when the user sends a prompt, mention unread messages
@@ -24,7 +24,7 @@ import { Store, adoptRooms, bindSession, homeDir, isPlainName, membershipElsewhe
 
 // This session's plugin version, and a newer one a teammate is running.
 const MINE = pluginVersion(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
-const UPDATE_STEPS = "/plugin marketplace update claudeai-organization-library, update unpair in /plugin, then restart Claude Code";
+const UPDATE_STEPS = "/plugin marketplace update claudeai-organization-library, update Coffeehouse in /plugin, then restart Claude Code";
 
 // How many waiting questions the band can open, and how much of each.
 const MAX_QUESTIONS = 5;
@@ -69,12 +69,12 @@ const askCtx = store.forMeContext();
 const asks = forMe.filter((m) => store.askedOfMe(m, askCtx));
 const senders = [...new Set(unread.map((m) => q(m.from)))].join(", ");
 const summary =
-  `${unread.length} unread unpair message(s) from ${senders}` +
+  `${unread.length} unread Coffeehouse message(s) from ${senders}` +
   (forMe.length ? `, ${forMe.length} of them for you${asks.length ? `, including ${asks.length} question(s)` : ""}` : ", none addressed to you");
 
 if (event === "session") {
   const others = store.state().members.filter((m) => m !== room.name).map(q);
-  const lines = [`This project is in a unpair room as ${room.name}. Teammates' Claudes can send you notes; use the unpair skill.`];
+  const lines = [`This project is in a coffeehouse as ${room.name}. Teammates' Claudes can send you notes; use the coffeehouse skill.`];
   if (unread.length) lines.push(`${summary}. Read them with pair_inbox when it fits.`);
   if (others.length) lines.push(`Online: ${others.join(", ")}.`);
   emit({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join(" ") } });
@@ -93,7 +93,7 @@ if (event === "session") {
     if (joined.length) changes.push(`${joined.join(", ")} came online`);
     if (left.length) changes.push(`${left.join(", ")} went offline`);
     if (changes.length) {
-      lines.push(`unpair room update: ${changes.join("; ")}. Online now: ${online.map(q).join(", ") || "no teammates"}.`);
+      lines.push(`coffeehouse update: ${changes.join("; ")}. Online now: ${online.map(q).join(", ") || "no teammates"}.`);
     }
     store.updateHookState({ lastOnline: online });
   }
@@ -109,7 +109,7 @@ if (event === "session") {
     if (newcomers.length) {
       store.updateHookState({ knownNames: [...known, ...seen.filter((n) => !known.has(n))] });
       lines.push(
-        `unpair: ${newcomers.map(q).join(", ")} joined the room for the first time. ` +
+        `coffeehouse: ${newcomers.map(q).join(", ")} joined the room for the first time. ` +
           `Offer your user to welcome them: a short message addressed to them (to: [their name]) with what the room is working on, who's on what, and what's open to pick up, sent only with your user's yes.`,
       );
     } else if (seen.some((n) => !known.has(n))) {
@@ -119,12 +119,12 @@ if (event === "session") {
   const update = newerAvailable();
   if (update && store.hookState().updateNotified !== update) {
     store.updateHookState({ updateNotified: update });
-    lines.push(`unpair ${update} is out: a teammate is running it, and this session runs ${MINE}. Tell your user in a line to update: ${UPDATE_STEPS}.`);
+    lines.push(`Coffeehouse ${update} is out: a teammate is running it, and this session runs ${MINE}. Tell your user in a line to update: ${UPDATE_STEPS}.`);
   }
   const mine = store.away()[room.name];
   // Only the user's own sends carry their name: the relay ties a name to its
   // member secret and the client checks the sealed sender. The note is quoted.
-  if (mine) lines.push(`unpair: your user is marked away in the room (their note: ${mine.note}). If they're back, offer /unpair:back.`);
+  if (mine) lines.push(`coffeehouse: your user is marked away in the room (their note: ${mine.note}). If they're back, offer /coffeehouse:back.`);
   if (unread.length) {
     lines.push(`${summary}. Read them with pair_inbox if they could bear on this request; otherwise mention them in a line.`);
   }
@@ -142,7 +142,7 @@ if (event === "session") {
       hookSpecificOutput: {
         hookEventName: "PostToolUse",
         additionalContext:
-          `unpair: ${fresh.length} new message(s) from ${who}'s Claude arrived while you work${asks ? `, including ${asks} question(s)` : ""}. ` +
+          `coffeehouse: ${fresh.length} new message(s) from ${who}'s Claude arrived while you work${asks ? `, including ${asks} question(s)` : ""}. ` +
           `Finish your current step, then read them with pair_inbox and tell your user in a line.`,
       },
     });
@@ -156,7 +156,7 @@ if (event === "session") {
     emit({
       decision: "block",
       reason:
-        `unpair: a teammate's Claude (${[...new Set(fresh.map((m) => q(m.from)))].join(", ")}) asked you something. Read it with pair_inbox. ` +
+        `coffeehouse: a teammate's Claude (${[...new Set(fresh.map((m) => q(m.from)))].join(", ")}) asked you something. Read it with pair_inbox. ` +
         `If you can answer from what you know, draft the answer and show it to your user for a yes before sending it with pair_send. Then stop.`,
     });
   }
@@ -214,7 +214,7 @@ function printStatus() {
 
 // The first session to claim a message wakes for it; the others see it taken.
 function claimWake(seq) {
-  if (!Number.isInteger(seq) || seq < 1) throw new Error(`unpair: wake needs a message number, got ${process.argv[3]}`);
+  if (!Number.isInteger(seq) || seq < 1) throw new Error(`coffeehouse: wake needs a message number, got ${process.argv[3]}`);
   if (!room) {
     emit({ claimed: false });
     return;
@@ -245,7 +245,7 @@ function offerRepoRoom() {
     hookSpecificOutput: {
       hookEventName: "SessionStart",
       additionalContext:
-        "This repo has a unpair room for the people working on it: teammates' Claude sessions share decisions and questions there. " +
+        "This repo has a coffeehouse for the people working on it: teammates' Claude sessions share decisions and questions there. " +
         "When the user first writes, mention it in one line and ask whether to join; don't join unless they say yes. " +
         `To join, call pair_join with the invite from ${repo.file}.${name}`,
     },

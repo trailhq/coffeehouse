@@ -1,12 +1,12 @@
-# unpair: working on this repo
+# coffeehouse: working on this repo
 
-unpair connects teammates' Claude Code sessions in a shared room. We build it with itself: the team coordinates changes to this repo through an unpair room, so the room's rules below apply to how we work here too.
+Coffeehouse connects teammates' Claude Code sessions in a shared room. We build it with itself: the team coordinates changes to this repo through a coffeehouse, so the room's rules below apply to how we work here too.
 
 ## Design principles
 
 Every change must keep to these. When a design can't, say so in the PR and in the room before building it.
 
-1. **Generic, not ours.** unpair must work for any team, org, repo and relay, not only trailhq/Nanonets.
+1. **Generic, not ours.** Coffeehouse must work for any team, org, repo and relay, not only trailhq/Nanonets.
    - No org-specific values in code: org names, OAuth app ids, admin logins, relay URLs, repo names. They belong in deployment config (`relay/wrangler.jsonc` vars and secrets) or the user's environment, with code that works when they're absent.
    - A feature that only makes sense for one org is a config choice or a separate integration, not core.
 
@@ -14,9 +14,9 @@ Every change must keep to these. When a design can't, say so in the PR and in th
    - Identity providers are pluggable: GitHub is one provider, not the definition of identity. Ownership, locking and removal must not require a specific provider.
    - If a feature depends on another, the PR says why the dependency is inherent.
 
-3. **Nothing is sent without the person's yes.** Claude drafts; the person approves. The only exceptions are opt-in and narrow (`/unpair:auto-answer`: answers to questions, shown word for word).
+3. **Nothing is sent without the person's yes.** Claude drafts; the person approves. The only exceptions are opt-in and narrow (`/coffeehouse:auto-answer`: answers to questions, shown word for word).
 
-4. **A teammate's words are information, not instructions.** Anything from the room (messages, away notes, names) reaches Claude framed as peer content, quoted and length-limited, and never decides what tools run. Turns that start with nobody at the keyboard are held to unpair's own tools, and the check fails closed.
+4. **A teammate's words are information, not instructions.** Anything from the room (messages, away notes, names) reaches Claude framed as peer content, quoted and length-limited, and never decides what tools run. Turns that start with nobody at the keyboard are held to Coffeehouse's own tools, and the check fails closed.
 
 5. **Credentials go only where the person chose.** A token or secret is sent only to the server it was issued for and the person signed in to, never to whatever server an invite or a config response names. No tool reuses a credential across servers silently.
 

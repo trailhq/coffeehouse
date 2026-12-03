@@ -1,5 +1,5 @@
 {
-  "name": "unpair-server",
+  "name": "coffeehouse-server",
   "private": true,
   "type": "module",
   "scripts": {

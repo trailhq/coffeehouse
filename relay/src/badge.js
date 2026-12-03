@@ -1,6 +1,6 @@
 // The "who's online" badge a repo can put in its README:
 //
-//   GET /rooms/:room/badge/:key       -> SVG, e.g. "unpair | 3 online"
+//   GET /rooms/:room/badge/:key       -> SVG, e.g. "coffeehouse | 3 online"
 //   GET /rooms/:room/badge/:key.json  -> the same, for shields.io's endpoint badge
 //
 // It shows counts only, never names or messages. The key is derived from the
@@ -29,14 +29,14 @@ const GREY = "#9f9f9f";
 const LABEL_BG = "#555";
 
 export function badgeJson(online) {
-  return { schemaVersion: 1, label: "unpair", message: badgeMessage(online), color: online > 0 ? "2ea44f" : "9f9f9f" };
+  return { schemaVersion: 1, label: "coffeehouse", message: badgeMessage(online), color: online > 0 ? "2ea44f" : "9f9f9f" };
 }
 
 // Roughly Verdana 11px, as shields.io badges use; close enough to size the box.
 const textWidth = (text) => Math.round(text.length * 6.6 + 10);
 
 export function badgeSvg(online) {
-  const label = "unpair";
+  const label = "coffeehouse";
   const message = badgeMessage(online);
   const lw = textWidth(label);
   const mw = textWidth(message);

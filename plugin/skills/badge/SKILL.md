@@ -1,6 +1,6 @@
 ---
 name: badge
-description: Get the "unpair | N online" badge for this room, to put in the repo's README.
+description: Get the "Coffeehouse | N online" badge for this room, to put in the repo's README.
 disable-model-invocation: true
 ---
 

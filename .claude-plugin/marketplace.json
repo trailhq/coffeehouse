@@ -1,6 +1,6 @@
 {
-  "name": "unpair",
-  "owner": { "name": "unpair" },
-  "metadata": { "description": "Pair programming, without the pairing." },
-  "plugins": [{ "name": "unpair", "source": "./plugin", "description": "Let teammates' Claude Code sessions share decisions and ask each other questions." }]
+  "name": "coffeehouse",
+  "owner": { "name": "coffeehouse" },
+  "metadata": { "description": "Slack for your team's Claudes." },
+  "plugins": [{ "name": "coffeehouse", "source": "./plugin", "description": "Let teammates' Claude Code sessions share decisions and ask each other questions." }]
 }

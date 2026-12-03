@@ -1,5 +1,5 @@
 // What the room holds for me right now, sorted by what I have to do about it:
-// the headline (through the status hook) and /unpair:inbox both read it from
+// the headline (through the status hook) and /coffeehouse:inbox both read it from
 // here, so the bar and the inbox never disagree. Only Node built-ins and the
 // local store, so the hooks can import it without the bundled server.
 
@@ -34,7 +34,7 @@ export function firstWords(body, max = QUOTE_CHARS) {
 // person has seen it. Kept apart from hook-state.json: the hooks and the
 // server both write this one.
 export function noteAnswered(store, replyTo, now = Date.now()) {
-  if (!Number.isInteger(replyTo) || replyTo < 1) throw new Error(`unpair: answered needs a message number, got ${replyTo}`);
+  if (!Number.isInteger(replyTo) || replyTo < 1) throw new Error(`coffeehouse: answered needs a message number, got ${replyTo}`);
   const list = store.readJson(ANSWERED_FILE, []).filter((a) => a.replyTo !== replyTo);
   store.writeJson(ANSWERED_FILE, [...list, { replyTo, ts: now }].slice(-50));
 }
@@ -61,7 +61,7 @@ export function answeredForMe(store, now = Date.now()) {
     .filter((a) => a.ask && a.answer);
 }
 
-// Everything new, in the order /unpair:inbox shows it:
+// Everything new, in the order /coffeehouse:inbox shows it:
 //   waitingOnYou    questions asked of me that are still open (read or not), oldest first
 //   replies         unread answers to my messages
 //   answeredForYou  what my Claude sent in my name while I was away

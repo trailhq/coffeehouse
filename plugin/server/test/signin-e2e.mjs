@@ -8,7 +8,7 @@
 // removing a member, and a lost-secret name claimed back by its GitHub account.
 //
 // The fake GitHub decides who is signing in from the URL the plugin is given
-// (UNPAIR_GITHUB_URL=http://fake/as/<login>), approves every code on the
+// (COFFEEHOUSE_GITHUB_URL=http://fake/as/<login>), approves every code on the
 // second poll, and treats only `outsider` as outside the allowed org.
 
 import assert from "node:assert/strict";
@@ -79,9 +79,9 @@ for (let i = 0; ; i++) {
   await wait(500);
 }
 
-// Each person has their own ~/.unpair, where their GitHub sign-in is kept.
+// Each person has their own ~/.coffeehouse, where their GitHub sign-in is kept.
 const homes = {};
-const homeOf = (login) => (homes[login] ??= fs.mkdtempSync(path.join(os.tmpdir(), `unpair-home-${login}-`)));
+const homeOf = (login) => (homes[login] ??= fs.mkdtempSync(path.join(os.tmpdir(), `coffeehouse-home-${login}-`)));
 delete process.env.CLAUDE_PLUGIN_DATA;
 
 async function session(login, opts = {}) {
@@ -91,7 +91,7 @@ async function session(login, opts = {}) {
     new StdioClientTransport({
       command: process.execPath,
       args: [serverJs],
-      env: { ...process.env, UNPAIR_HOME: opts.home ?? homeOf(login), UNPAIR_PROJECT_DIR: projectDir, UNPAIR_RELAY_URL: relayUrl, UNPAIR_GITHUB_URL: `${githubUrl}/as/${login}` },
+      env: { ...process.env, COFFEEHOUSE_HOME: opts.home ?? homeOf(login), COFFEEHOUSE_PROJECT_DIR: projectDir, COFFEEHOUSE_RELAY_URL: relayUrl, COFFEEHOUSE_GITHUB_URL: `${githubUrl}/as/${login}` },
       stderr: process.env.E2E_LOGS ? "pipe" : "ignore",
     }),
   );
@@ -194,7 +194,7 @@ try {
 
   // Alice loses her machine's state (a reinstall): a fresh install signs in
   // as Alice and gets the name back, because it's her GitHub account.
-  const a2 = await session("alice", { home: fs.mkdtempSync(path.join(os.tmpdir(), "unpair-reinstall-")) });
+  const a2 = await session("alice", { home: fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-reinstall-")) });
   const rejoin = await a2.call("pair_join", { invite, name: "Alice" });
   assert.match(rejoin.text, /sign in with GitHub/);
   await until(async () => /Signed in with GitHub as alice/.test((await a2.call("pair_status")).text), "alice reclaimed on a new device");
@@ -202,7 +202,7 @@ try {
   console.log("alice on a new device:", (await a2.call("pair_status")).text.split("\n")[0]);
 
   // Someone else can't take a signed name by signing in with their account.
-  const m = await session("carol", { home: fs.mkdtempSync(path.join(os.tmpdir(), "unpair-taker-")) });
+  const m = await session("carol", { home: fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-taker-")) });
   await m.call("pair_join", { invite, name: "Alice" });
   await until(async () => /"Alice" is taken by another GitHub account/.test((await m.call("pair_status")).text), "name taker refused");
   console.log("carol can't take Alice:", (await m.call("pair_status")).text.split("\n").find((l) => /failed/.test(l)));

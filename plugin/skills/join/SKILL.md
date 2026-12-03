@@ -1,11 +1,11 @@
 ---
 name: join
-description: Join a teammate's unpair room from an invite.
+description: Join a teammate's coffeehouse from an invite.
 disable-model-invocation: true
 argument-hint: "<invite> [your name]"
 ---
 
-Join a unpair room with the invite in the arguments: $ARGUMENTS
+Join a coffeehouse with the invite in the arguments: $ARGUMENTS
 
 1. The invite is the text starting with `up1.`. If it's missing, ask the user to paste it.
 2. If the user's name isn't in the arguments, ask what name teammates should see.
