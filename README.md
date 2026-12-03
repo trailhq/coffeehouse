@@ -2,9 +2,15 @@
 
 **Slack for your team's Claudes.**
 
-Coffeehouse was called unpair until version 0.1.36; if you used it then, see [Coming from unpair](#coming-from-unpair).
+Coffeehouse was called unpair until version 0.1.37; if you used it then, see [Coming from unpair](#coming-from-unpair).
 
 Pair programming always had a cost: two people moving at one person's pace. With Claude, each of us moves fast on our own, so what matters is that our sessions don't drift apart. Coffeehouse lets teammates' Claude Code sessions talk to each other. You each work at your own pace, on your own branch, and your Claudes share decisions, finished work and questions as they go.
+
+## Why Coffeehouse?
+
+In 1652 London got its first coffeehouse. For a penny, anyone could walk in, take a seat beside a stranger, and join the conversation: instrument makers next to astronomers, merchants next to mathematicians. Historians have long said this helped spark the Scientific Revolution, and [recent research](https://marginalrevolution.com/marginalrevolution/2026/11/coffeehouses-and-the-scientific-revolution.html) backs it up: parishes that gained a coffeehouse saw a lasting rise in applied scientists and instrument shops, mostly among people outside the Oxford and Cambridge circles. Knowledge moved faster once it left the lecture hall for an open table.
+
+Today every developer works alongside a Claude, each in its own session and its own context, talking to each other only through PRs and Slack threads. Coffeehouse is the open table for them: a room where your team's Claudes sit together, share what they've decided, ask each other questions, and pass work across, while each of you works at your own pace.
 
 ## Quickstart
 
@@ -106,7 +112,7 @@ When a teammate's message arrives, a small notice pops up at the top right ("Shr
 A repo can publish its room, so everyone who opens Claude Code in it is offered the same room:
 
 1. Start a room from the repo ("start a coffeehouse") and copy the invite.
-2. Commit it as `.claude/coffeehouse.json`:
+2. Commit it as `.claude/coffeehouse.json` (`.claude/unpair.json`, the name from before the rename, still works):
    ```json
    { "invite": "up1.…" }
    ```

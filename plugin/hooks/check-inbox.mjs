@@ -234,7 +234,7 @@ function newerAvailable() {
   return MINE && latest && newerVersion(latest, MINE) ? latest : null;
 }
 
-// A repo that publishes its room (.claude/coffeehouse.json) gets it offered once,
+// A repo that publishes its room (.claude/coffeehouse.json or .claude/unpair.json) gets it offered once,
 // at session start. Joining still waits for the person's yes.
 function offerRepoRoom() {
   const repo = repoInvite(store.projectDir);
