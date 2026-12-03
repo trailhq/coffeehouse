@@ -600,6 +600,17 @@ test("a repo's published invite is read, and anything else in its place is ignor
   assert.equal(repoInvite(fs.mkdtempSync(path.join(os.tmpdir(), "unpair-repo-"))), null);
 });
 
+test("a repo's invite is read from .claude/coffeehouse.json first, and .claude/unpair.json still works", () => {
+  const old = encodeInvite({ relayUrl: "https://relay.example", room: "old111", token: "t", key: "k" });
+  const repo = repoWithInvite({ invite: old });
+  assert.equal(repoInvite(repo).room, "old111");
+  assert.equal(repoInvite(repo).file, path.join(".claude", "unpair.json"));
+  const fresh = encodeInvite({ relayUrl: "https://relay.example", room: "new222", token: "t", key: "k" });
+  fs.writeFileSync(path.join(repo, ".claude", "coffeehouse.json"), JSON.stringify({ invite: fresh }));
+  assert.equal(repoInvite(repo).room, "new222");
+  assert.equal(repoInvite(repo).file, path.join(".claude", "coffeehouse.json"));
+});
+
 test("a session in a repo that publishes its room is offered it, and asked before joining", () => {
   const home = tmpHome();
   const invite = encodeInvite({ relayUrl: "https://relay.example", room: "abc123", token: "t", key: "k" });

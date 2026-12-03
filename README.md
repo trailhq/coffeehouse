@@ -104,7 +104,7 @@ When a teammate's message arrives, a small notice pops up at the top right ("Shr
 A repo can publish its room, so everyone who opens Claude Code in it is offered the same room:
 
 1. Start a room from the repo ("start an unpair room") and copy the invite.
-2. Commit it as `.claude/unpair.json`:
+2. Commit it as `.claude/coffeehouse.json` (unpair is being renamed Coffeehouse; `.claude/unpair.json` still works):
    ```json
    { "invite": "up1.…" }
    ```

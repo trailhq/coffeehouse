@@ -234,7 +234,7 @@ function newerAvailable() {
   return MINE && latest && newerVersion(latest, MINE) ? latest : null;
 }
 
-// A repo that publishes its room (.claude/unpair.json) gets it offered once,
+// A repo that publishes its room (.claude/coffeehouse.json or .claude/unpair.json) gets it offered once,
 // at session start. Joining still waits for the person's yes.
 function offerRepoRoom() {
   const repo = repoInvite(store.projectDir);
@@ -247,7 +247,7 @@ function offerRepoRoom() {
       additionalContext:
         "This repo has a unpair room for the people working on it: teammates' Claude sessions share decisions and questions there. " +
         "When the user first writes, mention it in one line and ask whether to join; don't join unless they say yes. " +
-        `To join, call pair_join with the invite from .claude/unpair.json.${name}`,
+        `To join, call pair_join with the invite from ${repo.file}.${name}`,
     },
   });
 }
