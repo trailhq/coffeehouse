@@ -17,6 +17,10 @@ import path from "node:path";
 
 export const KINDS = ["tell", "ask", "answer"];
 
+// What a newer plugin seals with a message and an older one drops when it
+// stores it: the message's topic, and whether it is a brief.
+const LABELS = ["topic", "brief"];
+
 // How long an unanswered question counts as pending: a working day.
 const PENDING_MS = 8 * 60 * 60 * 1000;
 
@@ -355,14 +359,17 @@ export class Store {
       if (err.code === "ENOENT") return [];
       throw err;
     }
-    // A seq stored twice (two servers racing, before appends took a lock)
-    // is one message: keep the first copy.
-    const seen = new Set();
-    return text
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line))
-      .filter((m) => !seen.has(m.seq) && seen.add(m.seq));
+    // A seq stored twice is one message: keep the first copy. A later copy
+    // only adds the labels the first lacks (see appendMessage).
+    const bySeq = new Map();
+    for (const line of text.split("\n")) {
+      if (!line) continue;
+      const m = JSON.parse(line);
+      const first = bySeq.get(m.seq);
+      if (!first) bySeq.set(m.seq, m);
+      else if (first.id === m.id) for (const label of LABELS) if (first[label] === undefined && m[label] !== undefined) first[label] = m[label];
+    }
+    return [...bySeq.values()];
   }
 
   // Appends a message once; returns false if that seq or message id is
@@ -373,7 +380,17 @@ export class Store {
     this.ensureDir();
     return this.withLock("append.lock", () => {
       const { lastSeq } = this.state();
-      if (message.seq <= lastSeq) return false;
+      if (message.seq <= lastSeq) {
+        // Already stored, perhaps by a session in this folder still running
+        // a plugin from before topics and briefs, which drops those labels.
+        // Store this copy after it, so the labels aren't lost. Nothing is
+        // rewritten: an older plugin reading the file keeps the first copy.
+        const stored = this.messages().find((m) => m.seq === message.seq);
+        if (stored && stored.id === message.id && LABELS.some((l) => stored[l] === undefined && message[l] !== undefined)) {
+          fs.appendFileSync(this.file("messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
+        }
+        return false;
+      }
       if (message.id && this.messages().some((m) => m.id === message.id)) return false;
       fs.appendFileSync(this.file("messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
       this.updateState({ lastSeq: message.seq });

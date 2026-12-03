@@ -585,6 +585,28 @@ test("each topic keeps its own brief, and a new one replaces only its topic's", 
   assert.deepEqual(store.briefs().map((b) => b.seq), [5, 3, 1], "newest first, one per topic");
 });
 
+test("labels an older plugin dropped when it stored a message first are added back", () => {
+  const store = new Store(tmpHome(), "/projects/demo");
+  store.saveRoom({ name: "Rushabh" });
+  // A session on a plugin from before topics stores the message without them.
+  const old = { seq: 1, id: "m1", from: "Prats", ts: 1, kind: "tell", body: "where metrics stands" };
+  assert.equal(store.appendMessage(old), true);
+  assert.equal(store.brief("metrics"), null);
+  // The same message reaches a session on this plugin, labels and all.
+  assert.equal(store.appendMessage({ ...old, topic: "metrics", brief: true }), false, "it is not a new message");
+  assert.equal(store.messages().length, 1);
+  assert.deepEqual([store.messages()[0].topic, store.messages()[0].brief], ["metrics", true]);
+  assert.equal(store.brief("metrics").seq, 1);
+  assert.equal(store.unread().length, 1, "and it is not counted twice");
+  // Arriving again changes nothing, and a different message can't relabel it.
+  const size = () => fs.statSync(store.file("messages.jsonl")).size;
+  const before = size();
+  store.appendMessage({ ...old, topic: "metrics", brief: true });
+  store.appendMessage({ ...old, id: "other", topic: "pricing" });
+  assert.equal(size(), before);
+  assert.equal(store.messages()[0].topic, "metrics");
+});
+
 test("a message's topic is sealed with it, and one that isn't plain words is dropped", async () => {
   const { store, conn } = roomWith("Me");
   const room = store.room();

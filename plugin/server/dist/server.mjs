@@ -40427,6 +40427,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 var KINDS = ["tell", "ask", "answer"];
+var LABELS = ["topic", "brief"];
 var PENDING_MS = 8 * 60 * 60 * 1e3;
 var LOCK_WAIT_MS = 2e3;
 var LOCK_STALE_MS = 5e3;
@@ -40670,8 +40671,17 @@ var Store = class {
       if (err.code === "ENOENT") return [];
       throw err;
     }
-    const seen = /* @__PURE__ */ new Set();
-    return text2.split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((m) => !seen.has(m.seq) && seen.add(m.seq));
+    const bySeq = /* @__PURE__ */ new Map();
+    for (const line of text2.split("\n")) {
+      if (!line) continue;
+      const m = JSON.parse(line);
+      const first = bySeq.get(m.seq);
+      if (!first) bySeq.set(m.seq, m);
+      else if (first.id === m.id) {
+        for (const label of LABELS) if (first[label] === void 0 && m[label] !== void 0) first[label] = m[label];
+      }
+    }
+    return [...bySeq.values()];
   }
   // Appends a message once; returns false if that seq or message id is
   // already stored (a replayed message gets a new seq but keeps its id).
@@ -40681,7 +40691,13 @@ var Store = class {
     this.ensureDir();
     return this.withLock("append.lock", () => {
       const { lastSeq } = this.state();
-      if (message.seq <= lastSeq) return false;
+      if (message.seq <= lastSeq) {
+        const stored = this.messages().find((m) => m.seq === message.seq);
+        if (stored && stored.id === message.id && LABELS.some((l) => stored[l] === void 0 && message[l] !== void 0)) {
+          fs.appendFileSync(this.file("messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
+        }
+        return false;
+      }
       if (message.id && this.messages().some((m) => m.id === message.id)) return false;
       fs.appendFileSync(this.file("messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
       this.updateState({ lastSeq: message.seq });
