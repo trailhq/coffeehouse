@@ -16,12 +16,12 @@ delete process.env.CLAUDE_PLUGIN_DATA;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function session(label) {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), `unpair-${label}-`));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), `Coffeehouse-${label}-`));
   const client = new Client({ name: "badge", version: "0" });
   await client.connect(new StdioClientTransport({
     command: process.execPath,
     args: [serverJs],
-    env: { ...process.env, UNPAIR_HOME: home, UNPAIR_PROJECT_DIR: home, UNPAIR_RELAY_URL: relay, CLAUDE_PID: "" },
+    env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: home, COFFEEHOUSE_RELAY_URL: relay, CLAUDE_PID: "" },
     stderr: "ignore",
   }));
   const call = async (tool, args = {}) => {
@@ -52,14 +52,14 @@ const host = await session("host");
 const invite = (await host.call("pair_start", { name: "Host" })).match(/up1\.[A-Za-z0-9_-]+/)[0];
 const out = await host.call("pair_badge", { link: "https://example.com/join" });
 const url = out.match(/https?:\/\/\S+\/badge\/[A-Za-z0-9_-]{22}/)[0];
-assert.match(out, /\[!\[unpair\]\(.+\)\]\(https:\/\/example\.com\/join\)/);
+assert.match(out, /\[!\[Coffeehouse\]\(.+\)\]\(https:\/\/example\.com\/join\)/);
 assert.doesNotMatch(out, new RegExp(invite.slice(4, 30)), "the badge gives nothing of the invite away");
 await until(url, "1 online");
 
 const svg = await fetch(url);
 assert.equal(svg.status, 200);
 assert.match(svg.headers.get("content-type"), /image\/svg\+xml/);
-assert.match(await svg.text(), /unpair: 1 online/);
+assert.match(await svg.text(), /coffeehouse: 1 online/);
 
 const guest = await session("guest");
 await guest.call("pair_join", { invite, name: "Guest" });

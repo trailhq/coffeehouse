@@ -91,7 +91,7 @@ async function signInRelay({ closeWith } = {}) {
 }
 
 function connectTo(url, extra = {}) {
-  const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "unpair-gh-")), "/projects/demo");
+  const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-gh-")), "/projects/demo");
   const room = { relayUrl: url, room: "r1", token: "t", key: newKey(), name: "Aarsh", member: "m".repeat(43), ...extra };
   store.saveRoom(room);
   const conn = new RelayConnection({ store, room });
@@ -137,7 +137,7 @@ test("a member the owner removed stops reconnecting and says why", async () => {
 
 test("a GitHub sign-in is kept per relay and OAuth app, private to the user, and can be forgotten", async () => {
   const { githubSignIn, saveGithubSignIn } = await import("../src/store.mjs");
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "unpair-ghhome-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-ghhome-"));
   const live = "https://relay.example";
   const staging = "https://staging.example";
   assert.equal(githubSignIn(home, live, "app"), null);
@@ -153,7 +153,7 @@ test("a GitHub sign-in is kept per relay and OAuth app, private to the user, and
 
 test("a sign-in is never handed to another relay that claims the same OAuth app", async () => {
   const { githubSignIn, saveGithubSignIn } = await import("../src/store.mjs");
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "unpair-ghhome-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-ghhome-"));
   saveGithubSignIn(home, "https://unpair-relay.example", "Ov23li3ef8YVyzMtNKAp", { token: "gho_real", login: "pj" });
   assert.equal(githubSignIn(home, "https://evil.example", "Ov23li3ef8YVyzMtNKAp"), null);
   assert.equal(githubSignIn(home, "http://unpair-relay.example", "Ov23li3ef8YVyzMtNKAp"), null, "another scheme is another origin");
@@ -164,7 +164,7 @@ test("a sign-in is never handed to another relay that claims the same OAuth app"
 
 test("renewing uses the token the session hands it, such as the one shared by all rooms", async () => {
   const relay = await signInRelay();
-  const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "unpair-gh-")), "/projects/demo");
+  const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-gh-")), "/projects/demo");
   const room = { relayUrl: relay.url, room: "r1", token: "t", key: newKey(), name: "Aarsh", member: "m".repeat(43) };
   store.saveRoom(room);
   const conn = new RelayConnection({ store, room, githubToken: async () => "gho_shared" });

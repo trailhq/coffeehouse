@@ -1,6 +1,6 @@
 ---
 name: leave
-description: Leave the topic this folder is on, or leave the unpair room.
+description: Leave the topic this folder is on, or leave the coffeehouse.
 disable-model-invocation: true
 argument-hint: "[topic]"
 ---

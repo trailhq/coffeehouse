@@ -21,7 +21,7 @@ async function session(home, label) {
   await client.connect(new StdioClientTransport({
     command: process.execPath,
     args: [serverJs],
-    env: { ...process.env, UNPAIR_HOME: home, UNPAIR_PROJECT_DIR: dir, UNPAIR_RELAY_URL: relay, CLAUDE_PID: "" },
+    env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, COFFEEHOUSE_RELAY_URL: relay, CLAUDE_PID: "" },
     stderr: "ignore",
   }));
   const call = async (tool, args = {}) => {
@@ -31,8 +31,8 @@ async function session(home, label) {
   return { client, call };
 }
 
-const mine = fs.mkdtempSync(path.join(os.tmpdir(), "unpair-me-"));
-const theirs = fs.mkdtempSync(path.join(os.tmpdir(), "unpair-them-"));
+const mine = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-me-"));
+const theirs = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-them-"));
 const clone = await session(mine, "clone");
 const invite = (await clone.call("pair_start", { name: "Prats" })).out.match(/up1\.[A-Za-z0-9_-]+/)[0];
 const worktree = await session(mine, "worktree");

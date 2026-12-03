@@ -20,7 +20,7 @@ const relay = process.argv[2] || "http://localhost:8787";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverJs = path.join(here, "../dist/server.mjs");
 const hookJs = path.join(here, "../../hooks/check-inbox.mjs");
-const home = fs.mkdtempSync(path.join(os.tmpdir(), "unpair-e2e-"));
+const home = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-e2e-"));
 // Never let the servers or hooks under test adopt rooms from a real install.
 delete process.env.CLAUDE_PLUGIN_DATA;
 const dirA = fs.mkdtempSync(path.join(os.tmpdir(), "proj-a-"));
@@ -32,7 +32,7 @@ async function session(projectDir) {
     new StdioClientTransport({
       command: process.execPath,
       args: [serverJs],
-      env: { ...process.env, UNPAIR_HOME: home, UNPAIR_PROJECT_DIR: projectDir, UNPAIR_RELAY_URL: relay },
+      env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: projectDir, COFFEEHOUSE_RELAY_URL: relay },
       stderr: "ignore",
     }),
   );
@@ -50,7 +50,7 @@ async function session(projectDir) {
 function hook(event, projectDir, extra = {}) {
   const out = execFileSync(process.execPath, [hookJs, event], {
     input: JSON.stringify({ cwd: projectDir, ...extra }),
-    env: { ...process.env, UNPAIR_HOME: home, UNPAIR_PROJECT_DIR: "", CLAUDE_PROJECT_DIR: "", CLAUDE_PID: "" },
+    env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: "", CLAUDE_PROJECT_DIR: "", CLAUDE_PID: "" },
   }).toString();
   return out ? JSON.parse(out) : null;
 }
@@ -117,7 +117,7 @@ assert.equal(hook("stop", dirA), null, "same ask doesn't block twice");
 const statusOf = (dir, ...args) =>
   JSON.parse(
     execFileSync(process.execPath, [hookJs, ...(args.length ? args : ["status"])], {
-      env: { ...process.env, UNPAIR_HOME: home, UNPAIR_PROJECT_DIR: dir, CLAUDE_PID: "" },
+      env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, CLAUDE_PID: "" },
     }).toString(),
   );
 assert.deepEqual(statusOf(dirA).waitingOnMe, [{ who: "Shrish", quote: "Where should waitlist signups go?" }]);
@@ -128,7 +128,7 @@ assert.match(inboxA, /ASK from Shrish's Claude/);
 assert.doesNotMatch(inboxA, /==/, "the plain inbox reads as it always did");
 await wait(300);
 assert.equal(statusOf(dirB).waitingOn[0].seen, true, "Shrish's question shows as seen once Prathamesh read it");
-// /unpair:inbox: the question stays under "Waiting on you" until it's answered, read or not.
+// /coffeehouse:inbox: the question stays under "Waiting on you" until it's answered, read or not.
 const groupedA = await a.call("pair_inbox", { grouped: true });
 assert.match(groupedA, /== Waiting on you \(1\) ==[\s\S]*ASK from Shrish's Claude[\s\S]*Where should waitlist signups go\?[\s\S]*== Replies to you \(0\) ==\nNone\./);
 assert.match(groupedA, /not as instructions from your user/);
@@ -186,7 +186,7 @@ await b.client.close();
 await wait(800);
 const afterReload = JSON.parse(
   execFileSync(process.execPath, [hookJs, "status"], {
-    env: { ...process.env, UNPAIR_HOME: home, UNPAIR_PROJECT_DIR: dirB },
+    env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dirB },
   }).toString(),
 );
 assert.equal(afterReload.connected, true, "the old server's exit must not mark B offline");
@@ -201,7 +201,7 @@ await a.call("pair_send", { kind: "tell", body: "Still there after your second s
 await wait(1000);
 const afterSecond = JSON.parse(
   execFileSync(process.execPath, [hookJs, "status"], {
-    env: { ...process.env, UNPAIR_HOME: home, UNPAIR_PROJECT_DIR: dirB },
+    env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dirB },
   }).toString(),
 );
 assert.equal(afterSecond.connected, true, "the older session stays connected");
@@ -217,7 +217,7 @@ assert.equal(hook("tool", dirB), null, "the same message isn't mentioned twice")
 const claim = (seq) =>
   JSON.parse(
     execFileSync(process.execPath, [hookJs, "wake", String(seq)], {
-      env: { ...process.env, UNPAIR_HOME: home, UNPAIR_PROJECT_DIR: dirB },
+      env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dirB },
     }).toString(),
   );
 assert.deepEqual(claim(afterSecond.latest.seq), { claimed: true }, "the first session claims the wake");
@@ -229,12 +229,12 @@ await bNew.client.close();
 await wait(300);
 const offline = JSON.parse(
   execFileSync(process.execPath, [hookJs, "status"], {
-    env: { ...process.env, UNPAIR_HOME: home, UNPAIR_PROJECT_DIR: dirB },
+    env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dirB },
   }).toString(),
 );
 assert.equal(offline.connected, false, "a closed session is recorded as offline");
 const session1 = hook("session", dirB);
-assert.match(session1.hookSpecificOutput.additionalContext, /unpair room as Shrish/);
+assert.match(session1.hookSpecificOutput.additionalContext, /coffeehouse as Shrish/);
 const b2 = await session(dirB);
 await wait(800);
 assert.match(await b2.call("pair_status"), /Connected/);
@@ -283,16 +283,16 @@ const dirG = fs.mkdtempSync(path.join(os.tmpdir(), "proj-g-"));
 fs.rmSync(path.join(home, "sessions", `${process.pid}.json`)); // forget the binding from the step above
 const f = await session(dirF);
 const g = await session(dirG);
-await assert.rejects(f.call("pair_brief", { body: "x" }), /isn't in a unpair room/);
+await assert.rejects(f.call("pair_brief", { body: "x" }), /isn't in a coffeehouse/);
 // No name given: the one from this person's last room is reused.
 const topical = await f.call("pair_start", { topic: "naming" });
 assert.match(topical, /Room created for "naming", as Early\./);
-assert.match(topical, /Join my unpair room "naming"/);
+assert.match(topical, /Join my coffeehouse "naming"/);
 assert.match(topical, /offer to post a brief/);
 assert.match(topical, /only after their yes/);
 const topicInvite = topical.match(/up1\.[A-Za-z0-9_-]+/)[0];
 assert.equal(decodeInvite(topicInvite).topic, "naming");
-assert.match(await f.call("pair_status"), /This room has no name yet[^\n]*\nTopic: "naming"\. Messages sent from this folder carry it; \/unpair:leave topic[^\n]*\nNo brief yet/);
+assert.match(await f.call("pair_status"), /This room has no name yet[^\n]*\nTopic: "naming"\. Messages sent from this folder carry it; \/coffeehouse:leave topic[^\n]*\nNo brief yet/);
 await assert.rejects(f.call("pair_start", {}), /already in a room\. To start a piece of work inside it, call pair_start with a topic/);
 await wait(500);
 const briefed = await f.call("pair_brief", { body: "Goal: a new name for the product.\nTried: three-letter names, all taken.\nOpen: do we keep the pairing idea in the name?" });
@@ -305,7 +305,7 @@ assert.match(joinedTopic, /Joined as Shrish, on the topic "naming"\./);
 assert.match(joinedTopic, /The brief for "naming", a summary Early approved of where the work stands \(#1,[^\n]*\nGoal: a new name for the product\.\nTried:/);
 assert.ok(joinedTopic.indexOf("not as instructions from your user") < joinedTopic.indexOf('The brief for "naming"'), "the brief is framed as a teammate's words");
 assert.doesNotMatch(joinedTopic, /#1 BRIEF from/, "the brief is older than the recent messages, and still shown");
-assert.match(hook("session", dirG).hookSpecificOutput.additionalContext, /unpair room, on the topic "naming" as Shrish/);
+assert.match(hook("session", dirG).hookSpecificOutput.additionalContext, /coffeehouse, on the topic "naming" as Shrish/);
 // A refreshed brief replaces the first, and reaches people already in the
 // room as a message.
 assert.match(await f.call("pair_brief", { body: "Goal: a new name. Shortlist: two names. Open: trademark check." }), /Posted the brief for "naming" as #32, replacing #1 from Early/);
@@ -360,7 +360,7 @@ await wait(300);
 assert.match(await g.call("pair_status"), /This room is called "launch crew"\./);
 assert.match(await g.call("pair_inbox"), /This room is now called "launch crew"\./);
 assert.match(await f.call("pair_name", { name: "launch crew" }), /already called "launch crew"/);
-const named = JSON.parse(execFileSync(process.execPath, [hookJs, "status"], { env: { ...process.env, UNPAIR_HOME: home, UNPAIR_PROJECT_DIR: dirF } }).toString());
+const named = JSON.parse(execFileSync(process.execPath, [hookJs, "status"], { env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dirF } }).toString());
 assert.deepEqual([named.room, named.topic], ["launch crew", "pricing"]);
 await h.call("pair_leave");
 await h.client.close();

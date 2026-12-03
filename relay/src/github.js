@@ -98,7 +98,7 @@ export async function checkGitHubUser(config, userToken, fetchImpl = fetch) {
   const allowed = [...config.orgs.map((o) => `a member of ${o}`), ...config.repos.map((r) => `a collaborator on ${r}`)];
   throw new SignInError(
     `${user.login} isn't ${allowed.join(" or ")} as far as GitHub tells this relay. ` +
-      `If you are, the org may need to approve the unpair OAuth app (org settings, third-party access).`,
+      `If you are, the org may need to approve the Coffeehouse OAuth app (org settings, third-party access).`,
     403,
   );
 }
@@ -118,7 +118,7 @@ export function isFresh(checkedAt, now = Date.now()) {
 // laptops), and only those. An unsigned name accepts only its own secret.
 // Returns { ok: true, claim, signedIn } or { ok: false, status, reason }.
 export function admit({ requireSignIn, row, secretHash, device, now = Date.now() }, safeEqual) {
-  const signIn = "this room requires GitHub sign-in; sign in with /unpair:verify";
+  const signIn = "this room requires GitHub sign-in; sign in with /coffeehouse:verify";
   if (!row) return requireSignIn ? { ok: false, status: 401, reason: signIn } : { ok: true, claim: true, signedIn: false };
   if (row.github_id == null) {
     if (!safeEqual(row.secret_hash, secretHash)) return { ok: false, status: 409, reason: "name taken" };
@@ -127,7 +127,7 @@ export function admit({ requireSignIn, row, secretHash, device, now = Date.now()
   if (!device || device.github_id !== row.github_id) {
     // The account's owner on a new device, or someone else. Signing in tells
     // which: the relay's sign-in gives the name only to its own account.
-    return { ok: false, status: 401, reason: "this name belongs to a GitHub account; sign in with /unpair:verify to use it" };
+    return { ok: false, status: 401, reason: "this name belongs to a GitHub account; sign in with /coffeehouse:verify to use it" };
   }
   if (requireSignIn && !isFresh(device.checked_at, now)) {
     return { ok: false, status: 401, reason: "GitHub sign-in expired (it's checked daily); sign in again" };

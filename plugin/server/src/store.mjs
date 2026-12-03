@@ -1,7 +1,7 @@
 // Local, per-project state on disk. Only Node built-ins, so the hooks can
 // import it without the bundled server.
 //
-// <home>/projects/<project-key>/   (home is ~/.unpair, see homeDir)
+// <home>/projects/<project-key>/   (home is ~/.coffeehouse, see homeDir)
 //   room.json         the room this project is in: invite, my name, and the
 //                     topic this folder's sessions are working on, if any
 //   messages.jsonl    every decrypted message, in seq order
@@ -39,22 +39,22 @@ export function isPlainName(name) {
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
 
-// Rooms live in ~/.unpair, not in Claude Code's plugin data folder: that
-// folder is per install source (unpair@unpair, the org library's copy, ...)
+// Rooms live in ~/.coffeehouse, not in Claude Code's plugin data folder: that
+// folder is per install source (coffeehouse@coffeehouse, the org library's copy, ...)
 // and is deleted on uninstall, taking the room and its member secret with it.
 // A lost member secret loses the name in that room for good.
 export function homeDir(env = process.env) {
-  // An UNPAIR_HOME inside a plugin data folder was set by an earlier
+  // An COFFEEHOUSE_HOME inside a plugin data folder was set by an earlier
   // version's .mcp.json; the desktop app can relaunch a server with that old
   // environment, so it would keep reading a folder rooms have moved out of.
-  if (env.UNPAIR_HOME && !isPluginData(env.UNPAIR_HOME)) return env.UNPAIR_HOME;
+  if (env.COFFEEHOUSE_HOME && !isPluginData(env.COFFEEHOUSE_HOME)) return env.COFFEEHOUSE_HOME;
   return path.join(os.homedir(), ".unpair");
 }
 
 // Where earlier versions kept rooms: the plugin data folder, as this process
-// was told it now (CLAUDE_PLUGIN_DATA) or at launch (a stale UNPAIR_HOME).
+// was told it now (CLAUDE_PLUGIN_DATA) or at launch (a stale COFFEEHOUSE_HOME).
 export function oldHomes(env = process.env) {
-  return [...new Set([env.CLAUDE_PLUGIN_DATA, env.UNPAIR_HOME].filter((h) => h && isPluginData(h)))];
+  return [...new Set([env.CLAUDE_PLUGIN_DATA, env.COFFEEHOUSE_HOME].filter((h) => h && isPluginData(h)))];
 }
 
 function isPluginData(dir) {
@@ -108,13 +108,13 @@ export function settings(home) {
     return JSON.parse(fs.readFileSync(file, "utf8"));
   } catch (err) {
     if (err.code === "ENOENT") return {};
-    throw new Error(`unpair: ${file} is unreadable: ${err.message}`);
+    throw new Error(`coffeehouse: ${file} is unreadable: ${err.message}`);
   }
 }
 
 // Your GitHub sign-in, kept per relay: the token from the device flow,
 // filed under the relay's exact origin plus its OAuth app's client id, next
-// to the rooms in ~/.unpair with the same file mode as their keys.
+// to the rooms in ~/.coffeehouse with the same file mode as their keys.
 //
 // It is reused, without a code, only on the relay it was issued for. A client
 // id is public, so any server can claim ours: keying by client id alone would
@@ -131,7 +131,7 @@ function readSignIns(home) {
     return JSON.parse(fs.readFileSync(path.join(home, GITHUB_FILE), "utf8")) ?? {};
   } catch (err) {
     if (err.code === "ENOENT") return {};
-    throw new Error(`unpair: ${path.join(home, GITHUB_FILE)} is unreadable: ${err.message}`);
+    throw new Error(`coffeehouse: ${path.join(home, GITHUB_FILE)} is unreadable: ${err.message}`);
   }
 }
 
@@ -163,7 +163,7 @@ export function updateSettings(home, patch) {
 }
 
 export function projectDirFrom(env = process.env, fallback = process.cwd()) {
-  return env.UNPAIR_PROJECT_DIR || env.CLAUDE_PROJECT_DIR || fallback;
+  return env.COFFEEHOUSE_PROJECT_DIR || env.CLAUDE_PROJECT_DIR || fallback;
 }
 
 // Which project folder each Claude Code process is in, as its hooks see it:
@@ -176,7 +176,7 @@ function sessionFile(home, pid) {
 }
 
 export function bindSession(home, pid, projectDir) {
-  if (!/^\d+$/.test(String(pid))) throw new Error(`unpair: CLAUDE_PID is not a process id: ${pid}`);
+  if (!/^\d+$/.test(String(pid))) throw new Error(`coffeehouse: CLAUDE_PID is not a process id: ${pid}`);
   if (boundProjectDir(home, pid) === projectDir) return;
   const file = sessionFile(home, pid);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: DIR_MODE });
@@ -190,7 +190,7 @@ export function boundProjectDir(home, pid) {
     return JSON.parse(fs.readFileSync(sessionFile(home, pid), "utf8")).projectDir ?? null;
   } catch (err) {
     if (err.code === "ENOENT") return null;
-    throw new Error(`unpair: ${sessionFile(home, pid)} is unreadable: ${err.message}`);
+    throw new Error(`coffeehouse: ${sessionFile(home, pid)} is unreadable: ${err.message}`);
   }
 }
 
@@ -309,7 +309,7 @@ export class Store {
       return JSON.parse(fs.readFileSync(this.file(name), "utf8"));
     } catch (err) {
       if (err.code === "ENOENT") return fallback;
-      throw new Error(`unpair: ${this.file(name)} is unreadable: ${err.message}`);
+      throw new Error(`coffeehouse: ${this.file(name)} is unreadable: ${err.message}`);
     }
   }
 
@@ -414,7 +414,7 @@ export class Store {
         } catch {
           // Released meanwhile; try again.
         }
-        if (Date.now() > deadline) throw new Error(`unpair: timed out waiting for ${lock}`);
+        if (Date.now() > deadline) throw new Error(`coffeehouse: timed out waiting for ${lock}`);
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
       }
     }
@@ -456,7 +456,7 @@ export class Store {
       mine: new Set(this.messages().filter((m) => m.from === room.name).map((m) => m.seq)),
       mention: new RegExp(`@${escaped}(?![A-Za-z0-9_])`, "i"),
       othersOnline: this.state().members.filter((n) => n !== room.name).length,
-      // The person chose to follow the whole room (/unpair:follow).
+      // The person chose to follow the whole room (/coffeehouse:follow).
       followAll: settings(path.dirname(path.dirname(this.dir))).followAll === true,
     };
   }
@@ -553,7 +553,7 @@ export class Store {
   // Moves this project's room, messages and state to another project folder
   // (`to`, a Store for it), for a room saved under the wrong folder.
   moveRoomTo(to) {
-    if (to.room()) throw new Error(`unpair: ${to.projectDir} already has a room`);
+    if (to.room()) throw new Error(`coffeehouse: ${to.projectDir} already has a room`);
     fs.mkdirSync(path.dirname(to.dir), { recursive: true, mode: DIR_MODE });
     fs.renameSync(this.dir, to.dir);
     to.saveRoom(to.room());

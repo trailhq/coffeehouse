@@ -1,6 +1,6 @@
 {
-  "name": "unpair",
-  "displayName": "unpair",
+  "name": "coffeehouse",
+  "displayName": "coffeehouse",
   "version": "0.1.37",
   "description": "Pair programming, without the pairing. Let teammates' Claude Code sessions share decisions and ask each other questions while each person works at their own pace.",
   "license": "MIT",

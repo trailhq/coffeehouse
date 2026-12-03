@@ -1,10 +1,10 @@
-// unpair relay: one Durable Object per room.
+// Coffeehouse relay: one Durable Object per room.
 //
 //   POST /rooms                                 -> { room, token }
 //   GET  /rooms/:room/ws?token=...&name=...     -> WebSocket (see protocol.js)
 //   GET  /config                                -> { github } (sign-in settings)
 //   POST /rooms/:room/sign-in                   -> { login } (see github.js)
-//   GET  /rooms/:room/badge/:key[.json]         -> "unpair | N online" (see badge.js)
+//   GET  /rooms/:room/badge/:key[.json]         -> "Coffeehouse | N online" (see badge.js)
 //
 // The room token is checked on every connection; only its SHA-256 is stored.
 
@@ -85,7 +85,7 @@ export default {
       return env.ROOMS.getByName(room).fetch(request);
     }
 
-    return new Response("unpair relay. POST /rooms, then GET /rooms/:room/ws", { status: 404 });
+    return new Response("Coffeehouse relay. POST /rooms, then GET /rooms/:room/ws", { status: 404 });
   },
 };
 
@@ -373,7 +373,7 @@ export class Room extends DurableObject {
 
     if (frame.type === "require_sign_in") {
       if (githubId == null) {
-        ws.send(JSON.stringify({ type: "error", error: "sign in with GitHub first (/unpair:verify); then you can require it" }));
+        ws.send(JSON.stringify({ type: "error", error: "sign in with GitHub first (/coffeehouse:verify); then you can require it" }));
         return;
       }
       if (!this.isOwner(githubId, login)) {
@@ -385,7 +385,7 @@ export class Room extends DurableObject {
         return;
       }
       this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('require_sign_in', '1')`);
-      this.closeWhere((a) => a.githubId == null, 4001, "this room now requires GitHub sign-in; sign in with /unpair:verify");
+      this.closeWhere((a) => a.githubId == null, 4001, "this room now requires GitHub sign-in; sign in with /coffeehouse:verify");
       ws.send(JSON.stringify({ type: "notice", text: `This room now requires GitHub sign-in. Members who haven't signed in are disconnected until they do.` }));
       this.broadcastPresence();
       return;

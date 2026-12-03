@@ -50,7 +50,7 @@ await new Promise((r) => httpServer.listen(0, "127.0.0.1", r));
 const EVIL = `http://127.0.0.1:${httpServer.address().port}`;
 
 async function joinEvilRoom(savedFor) {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "unpair-scope-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-scope-"));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "proj-victim-"));
   // A sign-in saved the way the plugin saves one, for `savedFor`'s relay.
   const { saveGithubSignIn } = await import("../src/store.mjs");
@@ -65,7 +65,7 @@ async function joinEvilRoom(savedFor) {
     new StdioClientTransport({
       command: process.execPath,
       args: [serverJs],
-      env: { ...process.env, UNPAIR_HOME: home, UNPAIR_PROJECT_DIR: dir, CLAUDE_PID: "", CLAUDE_PLUGIN_DATA: "" },
+      env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, CLAUDE_PID: "", CLAUDE_PLUGIN_DATA: "" },
       stderr: "ignore",
     }),
   );

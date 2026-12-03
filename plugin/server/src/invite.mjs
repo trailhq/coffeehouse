@@ -24,7 +24,7 @@ export function isTopic(topic) {
 // is offered the same room. Committing it shares the room with everyone who
 // can read the repo, which is the point; keep it out of repos you wouldn't
 // share the room with.
-// unpair is being renamed Coffeehouse: new repos publish .claude/coffeehouse.json,
+// Coffeehouse is being renamed Coffeehouse: new repos publish .claude/coffeehouse.json,
 // and repos that published .claude/unpair.json keep working.
 export const REPO_INVITE_FILE = path.join(".claude", "coffeehouse.json");
 const OLD_REPO_INVITE_FILE = path.join(".claude", "unpair.json");
@@ -40,7 +40,7 @@ export function encodeInvite({ relayUrl, room, token, key, topic }) {
 export function decodeInvite(invite) {
   const text = String(invite ?? "").trim();
   if (!text.startsWith(PREFIX)) {
-    throw new Error(`that doesn't look like a unpair invite (it should start with ${PREFIX})`);
+    throw new Error(`that doesn't look like a Coffeehouse invite (it should start with ${PREFIX})`);
   }
   let parsed;
   try {
