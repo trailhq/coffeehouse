@@ -43,6 +43,8 @@ type Status = {
   waitingOn?: Waiting[]
   away?: string[]
   update?: string | null
+  // The topic this folder is on in the room, if any.
+  topic?: string
   latest?: { seq: number; from: string; kind: string } | null
   // The part of `unread` meant for me (addressed to me, answering my
   // question, or @mentioning me): only this pops up and wakes the session.
@@ -68,6 +70,8 @@ export type Headline = {
   // The unread count is the main item itself, so it isn't said twice.
   unreadLeads?: boolean
   update?: string
+  // The topic this folder is on in the room, if any.
+  topic?: string
 }
 // The headline as drawn: the main item, the dim rest, whether the inbox
 // command follows (a button), and what comes after it.
@@ -122,7 +126,7 @@ export function headline(s: Status): Headline | undefined {
   const answered = s.answeredForYou ?? []
   const waiting = s.waitingOn ?? []
   const unread = s.unread ?? 0
-  const rest = { unread, ...(s.update ? { update: s.update } : {}) }
+  const rest = { unread, ...(s.update ? { update: s.update } : {}), ...(s.topic ? { topic: s.topic } : {}) }
   const notes: Required<Notes> = {
     replies: plural(replies.length, 'reply', 'replies'),
     answered: `${answered.length} answered for you`,
@@ -179,7 +183,7 @@ function shorter(quote: string, max: number): string {
   return `${(space >= max / 2 ? head.slice(0, space) : text.slice(0, max)).replace(/[\s.,;:!?-]+$/, '')}…`
 }
 
-type Dropped = keyof Notes | 'update'
+type Dropped = keyof Notes | 'update' | 'topic'
 
 function build(h: Headline, quote: string | undefined, dropped: Dropped[]): Line {
   const rest = [
@@ -191,7 +195,12 @@ function build(h: Headline, quote: string | undefined, dropped: Dropped[]): Line
     main: `${h.icon} ${h.lead}${quote ? `: "${quote}"` : ''}`,
     rest: rest.join(' · '),
     command: h.unread > 0,
-    after: h.update && !dropped.includes('update') ? `⬆ update to ${h.update}` : '',
+    after: [
+      h.topic && !dropped.includes('topic') ? `topic: ${h.topic}` : '',
+      h.update && !dropped.includes('update') ? `⬆ update to ${h.update}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · '),
   }
 }
 
@@ -202,8 +211,8 @@ export function lineText(line: Line, command = `/unpair:${COMMAND}`): string {
 
 // Fits the headline to `columns` cells. When it is too long it gives things
 // up in this order: the quote is shortened, then dropped; then "waiting on
-// n"; then "n replies"; then "n answered for you"; last, the update note. The
-// main item, the unread count and the inbox command always stay.
+// n"; then "n replies"; then "n answered for you"; then the topic; last, the
+// update note. The main item, the unread count and the inbox command always stay.
 export function layout(h: Headline, columns = Infinity, command?: string): Line {
   const tries: [string | undefined, Dropped[]][] = [[h.quote, []]]
   if (h.quote) {
@@ -212,8 +221,8 @@ export function layout(h: Headline, columns = Infinity, command?: string): Line 
     tries.push([undefined, []])
   }
   const dropped: Dropped[] = []
-  for (const k of ['waiting', 'replies', 'answered', 'update'] as const) {
-    if (k === 'update' ? !h.update : !h.notes[k]) continue
+  for (const k of ['waiting', 'replies', 'answered', 'topic', 'update'] as const) {
+    if (k === 'update' ? !h.update : k === 'topic' ? !h.topic : !h.notes[k]) continue
     dropped.push(k)
     tries.push([undefined, [...dropped]])
   }

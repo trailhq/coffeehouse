@@ -99,7 +99,7 @@ Your Claude also checks in by itself: when you send a prompt it mentions unread 
 | Only other messages are unread (blue) | `✉ 7 unread · /unpair:inbox` |
 | Nothing to do (dim) | `● 6 online · all caught up` |
 
-After the main item come short notes for anything lower on the list that is also true (`1 reply`, `1 answered for you`, `waiting on 1`), then `{n} unread · /unpair:inbox` whenever anything is unread, then `⬆ update to {version}` when a teammate runs a newer unpair:
+After the main item come short notes for anything lower on the list that is also true (`1 reply`, `1 answered for you`, `waiting on 1`), then `{n} unread · /unpair:inbox` whenever anything is unread, then `topic: {topic}` when your folder is on one, then `⬆ update to {version}` when a teammate runs a newer unpair:
 
 ```
 ↩ 2 people are waiting on you: Shrish, Aarsh · 1 reply · 1 answered for you · 9 unread · /unpair:inbox

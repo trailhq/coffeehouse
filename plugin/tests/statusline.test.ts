@@ -693,6 +693,21 @@ test("who hasn't seen my messages is not on the bar", async ($, on) => {
   expect(await band($)).toBe('✉ 3 unread · /unpair:inbox')
 })
 
+test('says which topic the folder is on, and gives it up before the update note', async ($, on) => {
+  engine(on, [{ ...ME, others: ['Rushabh'], unread: 0, latest: null, topic: 'metrics', update: '0.1.29' }], 0)
+  await start($)
+
+  expect(await band($)).toBe('● 1 online · all caught up · topic: metrics · ⬆ update to 0.1.29')
+  expect(await band($, { bodyColumns: 50 })).toBe('● 1 online · all caught up · ⬆ update to 0.1.29')
+})
+
+test('with no topic the bar says nothing about one', async ($, on) => {
+  engine(on, [{ ...ME, others: ['Rushabh'], unread: 0, latest: null }], 0)
+  await start($)
+
+  expect(await band($)).toBe('● 1 online · all caught up')
+})
+
 test('says when a newer unpair is out', async ($, on) => {
   engine(on, [{ ...ME, others: ['Rushabh'], unread: 0, latest: null, update: '0.1.29' }], 0)
   await start($)

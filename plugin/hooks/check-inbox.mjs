@@ -196,6 +196,8 @@ function printStatus() {
     inRoom: true,
     autoAnswer: settings(homeDir()).autoAnswer === true,
     name: room.name,
+    // The topic this folder is on, for the headline.
+    ...(isTopic(room.topic) && { topic: room.topic }),
     connected: Boolean(s.connected),
     others: (s.members || []).filter((m) => m !== room.name && isPlainName(m)),
     unread: unread.length,
