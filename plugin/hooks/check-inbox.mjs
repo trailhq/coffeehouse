@@ -83,7 +83,7 @@ if (event === "session") {
   const others = store.state().members.filter((m) => m !== room.name).map(q);
   const about = isTopic(room.topic) ? `, on the topic "${room.topic}"` : "";
   const called = isTopic(store.roomName()) ? ` "${store.roomName()}"` : "";
-  const lines = [`This project is in a coffeehouse${called}${about} as ${room.name}. Teammates' Claudes can send you notes; use the Coffeehouse skill.`];
+  const lines = [`This project is in a coffeehouse${called}${about} as ${room.name}. Teammates' Claudes can send you notes; use the coffeehouse skill.`];
   if (unread.length) lines.push(`${summary}. Read them with pair_inbox when it fits.`);
   if (others.length) lines.push(`Online: ${others.join(", ")}.`);
   // A room with a topic names the session after it, so a list of sessions

@@ -1,6 +1,6 @@
 // The "who's online" badge a repo can put in its README:
 //
-//   GET /rooms/:room/badge/:key       -> SVG, e.g. "Coffeehouse | 3 online"
+//   GET /rooms/:room/badge/:key       -> SVG, e.g. "coffeehouse | 3 online"
 //   GET /rooms/:room/badge/:key.json  -> the same, for shields.io's endpoint badge
 //
 // It shows counts only, never names or messages. The key is derived from the

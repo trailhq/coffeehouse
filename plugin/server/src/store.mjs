@@ -43,18 +43,26 @@ const FILE_MODE = 0o600;
 // folder is per install source (coffeehouse@coffeehouse, the org library's copy, ...)
 // and is deleted on uninstall, taking the room and its member secret with it.
 // A lost member secret loses the name in that room for good.
-export function homeDir(env = process.env) {
-  // An COFFEEHOUSE_HOME inside a plugin data folder was set by an earlier
-  // version's .mcp.json; the desktop app can relaunch a server with that old
+//
+// Coffeehouse was called unpair, and kept rooms in ~/.unpair. Someone who has
+// that folder keeps using it: nothing is moved, so their rooms, names and
+// sign-in carry over, and a session still running the old plugin reads the
+// same files. The old environment variables (UNPAIR_*) still work too.
+export function homeDir(env = process.env, userHome = os.homedir()) {
+  // A home inside a plugin data folder was set by an earlier version's
+  // .mcp.json; the desktop app can relaunch a server with that old
   // environment, so it would keep reading a folder rooms have moved out of.
-  if (env.COFFEEHOUSE_HOME && !isPluginData(env.COFFEEHOUSE_HOME)) return env.COFFEEHOUSE_HOME;
-  return path.join(os.homedir(), ".unpair");
+  const chosen = [env.COFFEEHOUSE_HOME, env.UNPAIR_HOME].find((h) => h && !isPluginData(h));
+  if (chosen) return chosen;
+  const home = path.join(userHome, ".coffeehouse");
+  const before = path.join(userHome, ".unpair");
+  return !fs.existsSync(home) && fs.existsSync(before) ? before : home;
 }
 
 // Where earlier versions kept rooms: the plugin data folder, as this process
-// was told it now (CLAUDE_PLUGIN_DATA) or at launch (a stale COFFEEHOUSE_HOME).
+// was told it now (CLAUDE_PLUGIN_DATA) or at launch (a stale home variable).
 export function oldHomes(env = process.env) {
-  return [...new Set([env.CLAUDE_PLUGIN_DATA, env.COFFEEHOUSE_HOME].filter((h) => h && isPluginData(h)))];
+  return [...new Set([env.CLAUDE_PLUGIN_DATA, env.COFFEEHOUSE_HOME, env.UNPAIR_HOME].filter((h) => h && isPluginData(h)))];
 }
 
 function isPluginData(dir) {
@@ -163,7 +171,7 @@ export function updateSettings(home, patch) {
 }
 
 export function projectDirFrom(env = process.env, fallback = process.cwd()) {
-  return env.COFFEEHOUSE_PROJECT_DIR || env.CLAUDE_PROJECT_DIR || fallback;
+  return env.COFFEEHOUSE_PROJECT_DIR || env.UNPAIR_PROJECT_DIR || env.CLAUDE_PROJECT_DIR || fallback;
 }
 
 // Which project folder each Claude Code process is in, as its hooks see it:

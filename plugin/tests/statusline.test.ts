@@ -337,10 +337,10 @@ test('a narrow band gives up the quote, then the short notes, and never the rest
   const at = (bodyColumns: number) => band($, { bodyColumns })
   const tail = ' · 1 reply · 1 answered for you · waiting on 1 · 9 unread · /coffeehouse:inbox'
   expect(await at(160)).toBe(`↩ Prats is waiting on you: "should the page stay up while we move…"${tail}`)
-  expect(await at(130)).toBe(`↩ Prats is waiting on you: "should the page stay…"${tail}`)
-  expect(await at(100)).toBe(`↩ Prats is waiting on you${tail}`)
-  expect(await at(85)).toBe('↩ Prats is waiting on you · 1 reply · 1 answered for you · 9 unread · /coffeehouse:inbox')
-  expect(await at(75)).toBe('↩ Prats is waiting on you · 1 answered for you · 9 unread · /coffeehouse:inbox')
+  expect(await at(133)).toBe(`↩ Prats is waiting on you: "should the page stay…"${tail}`)
+  expect(await at(105)).toBe(`↩ Prats is waiting on you${tail}`)
+  expect(await at(90)).toBe('↩ Prats is waiting on you · 1 reply · 1 answered for you · 9 unread · /coffeehouse:inbox')
+  expect(await at(80)).toBe('↩ Prats is waiting on you · 1 answered for you · 9 unread · /coffeehouse:inbox')
   expect(await at(60)).toBe('↩ Prats is waiting on you · 9 unread · /coffeehouse:inbox')
   expect(await at(20)).toBe('↩ Prats is waiting on you · 9 unread · /coffeehouse:inbox')
 })
@@ -716,10 +716,10 @@ test('says which topic the folder is on, and gives it up before the update note'
 })
 
 test('says which room this is once it has a name, before the topic', async ($, on) => {
-  engine(on, [{ ...ME, others: ['Rushabh'], unread: 0, latest: null, room: 'Coffeehouse team', topic: 'metrics' }], 0)
+  engine(on, [{ ...ME, others: ['Rushabh'], unread: 0, latest: null, room: 'unpair team', topic: 'metrics' }], 0)
   await start($)
 
-  expect(await band($)).toBe('● 1 online · all caught up · room: Coffeehouse team · topic: metrics')
+  expect(await band($)).toBe('● 1 online · all caught up · room: unpair team · topic: metrics')
   expect(await band($, { bodyColumns: 50 })).toBe('● 1 online · all caught up · topic: metrics')
 })
 

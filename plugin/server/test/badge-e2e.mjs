@@ -16,7 +16,7 @@ delete process.env.CLAUDE_PLUGIN_DATA;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function session(label) {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), `Coffeehouse-${label}-`));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), `coffeehouse-${label}-`));
   const client = new Client({ name: "badge", version: "0" });
   await client.connect(new StdioClientTransport({
     command: process.execPath,

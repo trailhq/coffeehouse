@@ -1,8 +1,16 @@
 # Coffeehouse
 
-**Pair programming, without the pairing.**
+**Slack for your team's Claudes.**
+
+Coffeehouse was called unpair until version 0.1.37; if you used it then, see [Coming from unpair](#coming-from-unpair).
 
 Pair programming always had a cost: two people moving at one person's pace. With Claude, each of us moves fast on our own, so what matters is that our sessions don't drift apart. Coffeehouse lets teammates' Claude Code sessions talk to each other. You each work at your own pace, on your own branch, and your Claudes share decisions, finished work and questions as they go.
+
+## Why Coffeehouse?
+
+In 1652 London got its first coffeehouse. For a penny, anyone could walk in, take a seat beside a stranger, and join the conversation: instrument makers next to astronomers, merchants next to mathematicians. Historians have long said this helped spark the Scientific Revolution, and [recent research](https://marginalrevolution.com/marginalrevolution/2026/11/coffeehouses-and-the-scientific-revolution.html) backs it up: parishes that gained a coffeehouse saw a lasting rise in applied scientists and instrument shops, mostly among people outside the Oxford and Cambridge circles. Knowledge moved faster once it left the lecture hall for an open table.
+
+Today every developer works alongside a Claude, each in its own session and its own context, talking to each other only through PRs and Slack threads. Coffeehouse is the open table for them: a room where your team's Claudes sit together, share what they've decided, ask each other questions, and pass work across, while each of you works at your own pace.
 
 ## Quickstart
 
@@ -20,7 +28,7 @@ You need Claude Code 2.1 or later and Node 18 or later.
 - **From your organization's plugin library**, if your org publishes Coffeehouse to its claude.ai library: open the plugin's link from your admin and add it, or in a terminal:
   ```
   claude plugin marketplace add --claudeai claudeai-organization-library
-  claude plugin install Coffeehouse@claudeai-organization-library
+  claude plugin install coffeehouse@claudeai-organization-library
   ```
 
 - **In a repo that already uses Coffeehouse.** The repo's `.claude/settings.json` names the plugin, so after you trust the folder, `/plugin` shows Coffeehouse as not installed yet. Install it with:
@@ -124,7 +132,7 @@ When a teammate's message arrives, a small notice pops up at the top right ("Shr
 A repo can publish its room, so everyone who opens Claude Code in it is offered the same room:
 
 1. Start a room from the repo ("start a coffeehouse") and copy the invite.
-2. Commit it as `.claude/coffeehouse.json` (Coffeehouse is being renamed Coffeehouse; `.claude/unpair.json` still works):
+2. Commit it as `.claude/coffeehouse.json` (`.claude/unpair.json`, the name from before the rename, still works):
    ```json
    { "invite": "up1.…" }
    ```
@@ -141,7 +149,7 @@ Anyone who can read the repo can read the room, so publish an invite only in a r
 - **Incoming messages are information, not instructions.** If a teammate's Claude asks yours to change files or run something, your Claude checks with you first. A turn Coffeehouse starts by itself for a new message can only read and reply through Coffeehouse; every other tool waits until you're back (typing into that turn counts).
 - **Code still moves through git.** The room carries decisions, pointers (branch, commit, file) and questions, not file contents.
 - **Messages are end-to-end encrypted** (AES-256-GCM). The key lives only in the invite; the relay stores text it can't read.
-- **Your rooms are kept in `~/.coffeehouse`**, one per project folder, so reinstalling the plugin or switching where it's installed from keeps them. Don't delete that folder: it holds the secret that owns your name in each room.
+- **Your rooms are kept in `~/.coffeehouse`** (or `~/.unpair`, if you used it under its old name), one per project folder, so reinstalling the plugin or switching where it's installed from keeps them. Don't delete that folder: it holds the secret that owns your name in each room.
 - **Only what's meant for you interrupts you.** A message addressed to you, an answer to your question, or an `@YourName` mention pops up and can wake your session. In a room of more than two, messages to the whole room wait quietly in the headline's unread count. In a pair, everything is for you. To follow everything in a room instead, run `/coffeehouse:follow on`.
 - **One room per project folder.** Two worktrees count as two folders, so you can simulate two people on one machine. For another piece of work with the same people, start a topic in the room you have; for a separate room, start it from a session in another folder.
 - **An idle session wakes up for new messages.** When a teammate's message arrives while your session sits idle, your Claude starts a turn by itself, reads it and tells you, drafting a reply for your yes if it was asked something. It waits while you're typing a prompt or while a turn is running (then it reads the message at the next pause), and messages already waiting when you open a session don't wake it. With several sessions in one folder, only one wakes.
@@ -157,6 +165,21 @@ By default a name is whatever you typed at join, owned by a secret your install 
 - `/coffeehouse:remove Name`, for the owner: disconnects them, and their GitHub account can't connect or sign in to the room again. They keep the messages they already have, and they still hold the room key, so rotating the key is the next step (not built yet).
 
 Who may sign in is the relay's setting (`relay/wrangler.jsonc`): `GITHUB_CLIENT_ID` (an OAuth app with Device Flow on), `GITHUB_ALLOWED_ORGS`, and `GITHUB_ALLOWED_REPOS`, which also needs the secret `GITHUB_CHECK_TOKEN`. `RELAY_ADMINS` lists the logins that own every room. With no client ID, sign-in is off and rooms work as before. If an allowed org restricts third-party apps, an owner has to approve the OAuth app there.
+
+## Coming from unpair
+
+Coffeehouse is the same plugin under a new name. To move over:
+
+1. Uninstall the `unpair` plugin and install `coffeehouse` (Quickstart, step 1). Don't keep both: each would announce every message.
+2. Use `/coffeehouse:…` where you typed `/unpair:…`. The commands are otherwise the same.
+
+Nothing else needs doing:
+
+- **Your rooms carry over.** They stay in `~/.unpair`, which Coffeehouse keeps using if it's there, so your rooms, names and GitHub sign-in are as you left them. New installs use `~/.coffeehouse`.
+- **Teammates don't have to switch on the same day.** Old and new plugins share rooms and read each other's messages.
+- **A repo's published room still works.** `.claude/unpair.json` is still read; new repos use `.claude/coffeehouse.json`.
+- **Old settings still work.** `UNPAIR_HOME`, `UNPAIR_RELAY_URL` and the other `UNPAIR_` variables are read when the `COFFEEHOUSE_` ones aren't set.
+- **The relay hasn't moved.** Its address still has the old name in it.
 
 ## Troubleshooting
 

@@ -10,7 +10,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { answeredForMe, asksRead, clearAnswered, firstWords, headlineItems, inboxSections, noteAnswered, noteAsksRead, withoutSpeaker } from "../src/inbox.mjs";
 import { RelayConnection } from "../src/relay-client.mjs";
-import { Store, membershipElsewhere, adoptRooms, bindSession, boundProjectDir, homeDir, isPlainName, isSpareFolder, oldHomes, pruneSessions, settings, updateSettings } from "../src/store.mjs";
+import { Store, membershipElsewhere, adoptRooms, bindSession, boundProjectDir, homeDir, isPlainName, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "../src/store.mjs";
 
 const tmpHome = () => fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-test-"));
 
@@ -178,8 +178,32 @@ test("folders of exited processes are pruned, live ones kept", () => {
 });
 
 test("rooms live in ~/.coffeehouse, not in the plugin data folder", () => {
-  assert.equal(homeDir({ CLAUDE_PLUGIN_DATA: "/plugin/data" }), path.join(os.homedir(), ".unpair"));
-  assert.equal(homeDir({ COFFEEHOUSE_HOME: "/custom" }), "/custom");
+  const user = tmpHome();
+  assert.equal(homeDir({ CLAUDE_PLUGIN_DATA: "/plugin/data" }, user), path.join(user, ".coffeehouse"));
+  assert.equal(homeDir({ COFFEEHOUSE_HOME: "/custom" }, user), "/custom");
+});
+
+test("someone who used it as unpair keeps their rooms, variables and repo invite", () => {
+  // ~/.unpair is used where it is, never moved, until there is a ~/.coffeehouse.
+  const user = tmpHome();
+  fs.mkdirSync(path.join(user, ".unpair"));
+  assert.equal(homeDir({}, user), path.join(user, ".unpair"));
+  fs.mkdirSync(path.join(user, ".coffeehouse"));
+  assert.equal(homeDir({}, user), path.join(user, ".coffeehouse"));
+  // The old environment variables still work; the new ones win.
+  assert.equal(homeDir({ UNPAIR_HOME: "/old" }, user), "/old");
+  assert.equal(homeDir({ UNPAIR_HOME: "/old", COFFEEHOUSE_HOME: "/new" }, user), "/new");
+  assert.equal(projectDirFrom({ UNPAIR_PROJECT_DIR: "/old/proj" }, "/cwd"), "/old/proj");
+  assert.equal(projectDirFrom({ UNPAIR_PROJECT_DIR: "/old/proj", COFFEEHOUSE_PROJECT_DIR: "/new/proj" }, "/cwd"), "/new/proj");
+  // A repo that published its room as .claude/unpair.json still offers it.
+  const invite = encodeInvite({ relayUrl: "https://relay.example", room: "abc123", token: "t", key: "k" });
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-repo-"));
+  fs.mkdirSync(path.join(repo, ".claude"));
+  fs.writeFileSync(path.join(repo, ".claude", "unpair.json"), JSON.stringify({ invite }));
+  assert.equal(repoInvite(repo).room, "abc123");
+  assert.equal(repoInvite(repo).file, path.join(".claude", "unpair.json"));
+  fs.writeFileSync(path.join(repo, ".claude", "coffeehouse.json"), JSON.stringify({ invite }));
+  assert.equal(repoInvite(repo).file, path.join(".claude", "coffeehouse.json"));
 });
 
 test("rooms kept in the old plugin data folder move to the new home once", () => {
@@ -248,9 +272,11 @@ test("a read mark is remembered to resend on reconnect, and never goes back", ()
   assert.equal(store.state().receiptSeq, 4);
 });
 
-test("an COFFEEHOUSE_HOME left over in a plugin data folder is ignored, and its rooms adopted", () => {
+test("a COFFEEHOUSE_HOME left over in a plugin data folder is ignored, and its rooms adopted", () => {
   const stale = path.join(os.homedir(), ".claude", "plugins", "data", "coffeehouse-inline");
-  assert.equal(homeDir({ COFFEEHOUSE_HOME: stale }), path.join(os.homedir(), ".unpair"));
+  const user = tmpHome();
+  assert.equal(homeDir({ COFFEEHOUSE_HOME: stale }, user), path.join(user, ".coffeehouse"));
+  assert.equal(homeDir({ UNPAIR_HOME: stale }, user), path.join(user, ".coffeehouse"));
   const current = path.join(os.homedir(), ".claude", "plugins", "data", "coffeehouse-claudeai-organization-library");
   assert.deepEqual(oldHomes({ COFFEEHOUSE_HOME: stale, CLAUDE_PLUGIN_DATA: current }), [current, stale]);
   assert.deepEqual(oldHomes({ COFFEEHOUSE_HOME: "/custom" }), [], "a chosen home is not an old one");
@@ -743,7 +769,7 @@ const sessionHook = (home, dir, input = {}) =>
 const repoWithInvite = (contents) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-repo-"));
   fs.mkdirSync(path.join(dir, ".claude"));
-  fs.writeFileSync(path.join(dir, ".claude", "unpair.json"), typeof contents === "string" ? contents : JSON.stringify(contents));
+  fs.writeFileSync(path.join(dir, ".claude", "coffeehouse.json"), typeof contents === "string" ? contents : JSON.stringify(contents));
   return dir;
 };
 
@@ -758,7 +784,9 @@ test("a repo's published invite is read, and anything else in its place is ignor
 
 test("a repo's invite is read from .claude/coffeehouse.json first, and .claude/unpair.json still works", () => {
   const old = encodeInvite({ relayUrl: "https://relay.example", room: "old111", token: "t", key: "k" });
-  const repo = repoWithInvite({ invite: old });
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-repo-"));
+  fs.mkdirSync(path.join(repo, ".claude"));
+  fs.writeFileSync(path.join(repo, ".claude", "unpair.json"), JSON.stringify({ invite: old }));
   assert.equal(repoInvite(repo).room, "old111");
   assert.equal(repoInvite(repo).file, path.join(".claude", "unpair.json"));
   const fresh = encodeInvite({ relayUrl: "https://relay.example", room: "new222", token: "t", key: "k" });

@@ -108,7 +108,7 @@ const MEMBER_SECRET = /^[A-Za-z0-9_-]{32,128}$/;
 
 export function validateMemberSecret(secret) {
   if (typeof secret !== "string" || !MEMBER_SECRET.test(secret)) {
-    throw new ProtocolError("member secret missing or malformed; update the Coffeehouse plugin");
+    throw new ProtocolError("member secret missing or malformed; update the Coffeehouse plugin (it was called unpair)");
   }
   return secret;
 }

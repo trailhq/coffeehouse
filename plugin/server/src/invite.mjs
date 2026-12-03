@@ -24,8 +24,8 @@ export function isTopic(topic) {
 // is offered the same room. Committing it shares the room with everyone who
 // can read the repo, which is the point; keep it out of repos you wouldn't
 // share the room with.
-// Coffeehouse is being renamed Coffeehouse: new repos publish .claude/coffeehouse.json,
-// and repos that published .claude/unpair.json keep working.
+// New repos publish .claude/coffeehouse.json. The file was .claude/unpair.json
+// when Coffeehouse was called unpair; repos that published that keep working.
 export const REPO_INVITE_FILE = path.join(".claude", "coffeehouse.json");
 const OLD_REPO_INVITE_FILE = path.join(".claude", "unpair.json");
 
