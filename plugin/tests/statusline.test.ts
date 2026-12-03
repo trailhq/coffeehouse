@@ -50,7 +50,8 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     }
     // What the mod notes in the local store: an answer sent for the person
     // ("answered N"), and the person coming back ("seen").
-    if (e.argv.at(-2) === 'answered' || e.argv.at(-1) === 'seen') {
+    // and the questions the person read in the band ("read N,N").
+    if (e.argv.at(-2) === 'answered' || e.argv.at(-2) === 'read' || e.argv.at(-1) === 'seen') {
       shown.notes.push(e.argv.slice(e.argv.at(-1) === 'seen' ? -1 : -2).join(' '))
       return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
     }
@@ -552,7 +553,7 @@ test('with auto-answer off, a woken turn sends nothing at all', async ($, on) =>
 test('a press opens the waiting question to read, and another closes it', async ($, on) => {
   const questions = [{ seq: 1, from: 'Shrish', body: 'Which branch are you on?' }]
   const ask = { ...ME, ...ASKED, others: ['Shrish'], unread: 1, toAnswer: 1, questions, latest: null }
-  engine(on, [ask], 0)
+  const shown = engine(on, [ask], 0)
   await start($)
 
   const ui = await $.ui.mount({ plugin: 'unpair', surface: 'terminal', component: 'AbovePrompt', props: BAND })
@@ -565,7 +566,26 @@ test('a press opens the waiting question to read, and another closes it', async 
 
   await ui.press({ key: 'questions' })
   expect(await ui.find({ type: 'Text', text: /^Shrish: / })).toBeUndefined()
+  // Closing it is the person saying "read": the script is told which.
+  expect(shown.notes).toEqual(['read 1'])
   await ui.unmount()
+})
+
+test('a question the person has read no longer leads: it is only counted', async ($, on) => {
+  const read = { ...ME, others: ['Shrish'], unread: 0, latest: null, toAnswer: 1, toAnswerRead: 1, waitingOnMe: [], questions: [] }
+  engine(on, [read], 0)
+  await start($)
+  expect(await band($)).toBe('● 1 online · 1 to answer')
+
+  const ui = await $.ui.mount({ plugin: 'unpair', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  expect(await ui.find({ type: 'Button', key: 'questions' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a read question sits under whatever else leads', async ($, on) => {
+  engine(on, [{ ...ME, others: ['Shrish'], unread: 3, latest: null, unreadForMe: 0, latestForMe: null, toAnswerRead: 2 }], 0)
+  await start($)
+  expect(await band($)).toBe('✉ 3 unread · 2 to answer · /unpair:inbox')
 })
 
 test('a long question opens whole at the first press, then closes', async ($, on) => {

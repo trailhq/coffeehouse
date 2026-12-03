@@ -111,6 +111,7 @@ After the main item come short notes for anything lower on the list that is also
 - The unread count is everything unread, addressed to you or not. Only messages meant for you can lead. `/unpair:inbox` on the line is a button: press it, or type the command.
 - `read it` (or `read them`) opens the waiting questions under the line, each one whole and laid out to read: paragraphs apart, a list one item per line, a long paragraph one sentence per line. `hide` closes them.
 - When the line is too long for the window it shortens the quote, then drops it, then drops `waiting on n`, `n replies`, `n answered for you` and the update note, in that order. The main item, the unread count and the command always stay.
+- A question leads the line until you've read it: opened it with `read it` and closed it, or opened `/unpair:inbox`. After that it's only counted (`1 to answer`) until it's answered. It also counts as handled once you've written to the person who asked, by name or @mention, even if your message isn't a formal answer.
 - Questions count until someone answers them, and drop off after a working day. A reply clears once you read it. "Answered for you" clears when you next send a prompt in that session or open the inbox.
 - "Seen" shows only on a question you're waiting on, from the read receipt of the person you asked (anyone's, for a question to the room). Who has read your other messages, and a teammate whose invite looks damaged, are in `/unpair:status`.
 

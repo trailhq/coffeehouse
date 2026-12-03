@@ -40777,7 +40777,8 @@ var Store = class {
   // teammate has answered. Any member's answer counts, so an ask answered from
   // another of my sessions, or under a name I used before, is not pending. An
   // ask the conversation has moved past is not pending either (see movedPast),
-  // nor is one of mine whose addressee has written back (see wroteBack).
+  // nor is one of mine whose addressee has written back (see wroteBack), nor
+  // one put to me whose asker I have since written to (see wroteTo).
   pending(now = Date.now()) {
     const room = this.room();
     if (!room) return { toAnswer: [], awaiting: [] };
@@ -40791,9 +40792,12 @@ var Store = class {
     };
     const open2 = (ask) => !answered(ask) && !movedPast(ask);
     const wroteBack = (ask) => Boolean(ask.to?.length) && messages.some((m) => m.seq > ask.seq && m.from !== ask.from && ask.to.includes(m.from) && (!m.to?.length || m.to.includes(ask.from)));
+    const wroteTo = (ask) => messages.some(
+      (m) => m.seq > ask.seq && m.from === room.name && m.kind !== "ask" && (m.to?.includes(ask.from) || new RegExp(`@${ask.from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_-])`, "i").test(String(m.body)))
+    );
     const ctx = this.forMeContext();
     return {
-      toAnswer: recent.filter((m) => this.askedOfMe(m, ctx) && open2(m)).map((m) => m.seq),
+      toAnswer: recent.filter((m) => this.askedOfMe(m, ctx) && open2(m) && !wroteTo(m)).map((m) => m.seq),
       awaiting: recent.filter((m) => m.from === room.name && open2(m) && !wroteBack(m)).map((m) => m.seq)
     };
   }
@@ -40906,6 +40910,13 @@ function answeredForMe(store2, now = Date.now()) {
     ask: messages.find((m) => m.seq === replyTo),
     answer: messages.filter((m) => m.from === room.name && m.kind === "answer" && m.reply_to === replyTo).at(-1)
   })).filter((a) => a.ask && a.answer);
+}
+var READ_ASKS_FILE = "read-asks.json";
+function noteAsksRead(store2, seqs) {
+  const add = seqs.filter((n) => Number.isInteger(n) && n > 0);
+  if (!add.length) return;
+  const all = [.../* @__PURE__ */ new Set([...store2.readJson(READ_ASKS_FILE, []), ...add])];
+  store2.writeJson(READ_ASKS_FILE, all.slice(-200));
 }
 function inboxSections(store2, now = Date.now()) {
   const room = store2.room();
@@ -41887,6 +41898,7 @@ tool(
     if (grouped) {
       const sections = inboxSections(store);
       clearAnswered(store);
+      noteAsksRead(store, sections.waitingOnYou.map((m) => m.seq));
       if (unread.length) {
         store.markRead(unread.at(-1).seq);
         connection.sendRead(unread.at(-1).seq);

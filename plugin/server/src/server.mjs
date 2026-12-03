@@ -9,7 +9,7 @@ import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { newKey } from "./crypto.mjs";
-import { clearAnswered, inboxSections } from "./inbox.mjs";
+import { clearAnswered, inboxSections, noteAsksRead } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
 import { badgeUrl, decodeInvite, encodeInvite, isTopic } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
@@ -627,8 +627,10 @@ tool(
     const unread = store.unread();
     if (grouped) {
       const sections = inboxSections(store);
-      // The person opened their inbox: what was answered for them is seen.
+      // The person opened their inbox: what was answered for them is seen,
+      // and so are the questions waiting on them.
       clearAnswered(store);
+      noteAsksRead(store, sections.waitingOnYou.map((m) => m.seq));
       if (unread.length) {
         store.markRead(unread.at(-1).seq);
         connection.sendRead(unread.at(-1).seq);

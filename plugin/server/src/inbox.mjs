@@ -66,6 +66,21 @@ export function answeredForMe(store, now = Date.now()) {
     .filter((a) => a.ask && a.answer);
 }
 
+// The questions asked of me that I have read as a person: I opened them in
+// the band, or opened my inbox. A read question still needs an answer and
+// stays in the inbox, but it no longer leads the headline: I know about it.
+// My Claude reading the room by itself doesn't count; that isn't me.
+const READ_ASKS_FILE = "read-asks.json";
+export function noteAsksRead(store, seqs) {
+  const add = seqs.filter((n) => Number.isInteger(n) && n > 0);
+  if (!add.length) return;
+  const all = [...new Set([...store.readJson(READ_ASKS_FILE, []), ...add])];
+  store.writeJson(READ_ASKS_FILE, all.slice(-200));
+}
+export function asksRead(store) {
+  return new Set(store.readJson(READ_ASKS_FILE, []));
+}
+
 // Everything new, in the order /unpair:inbox shows it:
 //   waitingOnYou    questions asked of me that are still open (read or not), oldest first
 //   replies         unread answers to my messages
@@ -96,8 +111,12 @@ export function headlineItems(store, now = Date.now()) {
   const { reads } = store.state();
   const awaiting = new Set(store.pending(now).awaiting);
   const mine = awaiting.size ? store.messages().filter((m) => awaiting.has(m.seq)) : [];
+  const read = asksRead(store);
   return {
-    waitingOnMe: sections.waitingOnYou.map((m) => ({ who: plain(m.from), quote: firstWords(m.body) })),
+    // A question leads the headline until I have read it; after that it is
+    // only counted, until it is answered.
+    waitingOnMe: sections.waitingOnYou.filter((m) => !read.has(m.seq)).map((m) => ({ who: plain(m.from), quote: firstWords(m.body) })),
+    toAnswerRead: sections.waitingOnYou.filter((m) => read.has(m.seq)).length,
     replies: sections.replies.map((m) => ({ who: plain(m.from), quote: firstWords(m.body) })),
     answeredForYou: sections.answeredForYou.map(({ ask, answer }) => ({ who: plain(ask.from), quote: firstWords(answer.body) })),
     waitingOn: mine.map((m) => {

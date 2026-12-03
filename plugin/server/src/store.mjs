@@ -478,7 +478,8 @@ export class Store {
   // teammate has answered. Any member's answer counts, so an ask answered from
   // another of my sessions, or under a name I used before, is not pending. An
   // ask the conversation has moved past is not pending either (see movedPast),
-  // nor is one of mine whose addressee has written back (see wroteBack).
+  // nor is one of mine whose addressee has written back (see wroteBack), nor
+  // one put to me whose asker I have since written to (see wroteTo).
   pending(now = Date.now()) {
     const room = this.room();
     if (!room) return { toAnswer: [], awaiting: [] };
@@ -499,13 +500,23 @@ export class Store {
     // even when their reply doesn't point at the question. A note they
     // addressed only to other people is not a reply to me. This closes only
     // my side: their Claude's unrelated note must not drop a question their
-    // person still has to answer, so `toAnswer` keeps the stricter rule.
+    // person still has to answer; `toAnswer` has its own rule (wroteTo).
     const wroteBack = (ask) =>
       Boolean(ask.to?.length) &&
       messages.some((m) => m.seq > ask.seq && m.from !== ask.from && ask.to.includes(m.from) && (!m.to?.length || m.to.includes(ask.from)));
+    // The other side of it: a question put to me counts as handled once I
+    // have written to its asker after it, by name or by @mention, even when
+    // my message doesn't point at the question. What I send goes out only
+    // with my yes, so it is my reply, whatever form it took. A note of mine
+    // to the room that doesn't name them is not, and neither is a question of
+    // my own to them: asking them something isn't answering them.
+    const wroteTo = (ask) =>
+      messages.some(
+        (m) => m.seq > ask.seq && m.from === room.name && m.kind !== "ask" && (m.to?.includes(ask.from) || new RegExp(`@${ask.from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_-])`, "i").test(String(m.body))),
+      );
     const ctx = this.forMeContext();
     return {
-      toAnswer: recent.filter((m) => this.askedOfMe(m, ctx) && open(m)).map((m) => m.seq),
+      toAnswer: recent.filter((m) => this.askedOfMe(m, ctx) && open(m) && !wroteTo(m)).map((m) => m.seq),
       awaiting: recent.filter((m) => m.from === room.name && open(m) && !wroteBack(m)).map((m) => m.seq),
     };
   }

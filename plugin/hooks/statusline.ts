@@ -38,6 +38,9 @@ type Status = {
   awaiting?: number
   questions?: Question[]
   waitingOnMe?: Quoted[]
+  // Questions asked of me that I have read and not yet answered: counted,
+  // but they no longer lead.
+  toAnswerRead?: number
   replies?: Quoted[]
   answeredForYou?: Quoted[]
   waitingOn?: Waiting[]
@@ -60,7 +63,7 @@ type Tone = 'attention' | 'news' | 'quiet' | 'trouble'
 // The headline before it is fitted to a width: the main item (`lead`, with
 // the `quote` and `tail` that belong to it), the short notes of what else is
 // going on, the unread count and a newer version.
-type Notes = { replies?: string; answered?: string; waiting?: string }
+type Notes = { toAnswer?: string; replies?: string; answered?: string; waiting?: string }
 export type Headline = {
   icon: string
   tone: Tone
@@ -131,14 +134,18 @@ export function headline(s: Status): Headline | undefined {
   const waiting = s.waitingOn ?? []
   const unread = s.unread ?? 0
   const rest = { unread, ...(s.update ? { update: s.update } : {}), ...(s.topic ? { topic: s.topic } : {}), ...(s.room ? { room: s.room } : {}) }
+  const toAnswer = s.toAnswerRead ?? 0
   const notes: Required<Notes> = {
+    toAnswer: `${toAnswer} to answer`,
     replies: plural(replies.length, 'reply', 'replies'),
     answered: `${answered.length} answered for you`,
     waiting: `waiting on ${waiting.length}`,
   }
   // The notes of everything below the item that leads.
+  // A question I have read is under every other item: it never leads.
+  const counts = { toAnswer, replies: replies.length, answered: answered.length, waiting: waiting.length }
   const below = (...keys: (keyof Notes)[]): Notes =>
-    Object.fromEntries(keys.filter(k => ({ replies, answered, waiting })[k].length).map(k => [k, notes[k]]))
+    Object.fromEntries((['toAnswer', ...keys] as const).filter(k => counts[k]).map(k => [k, notes[k]]))
 
   if (asked.length) {
     const askers = [...new Set(asked.map(a => a.who))]
@@ -168,13 +175,13 @@ export function headline(s: Status): Headline | undefined {
       waiting.length === 1
         ? { lead: `Waiting on ${someNames(on(waiting[0]!))}`, quote: waiting[0]!.quote, tail: waiting[0]!.seen ? 'seen' : 'not seen yet' }
         : { lead: `Waiting on ${waiting.length}: ${someNames(waiting.flatMap(on))}` }
-    return { ...rest, ...main, icon: '⏳', tone: 'quiet', notes: {} }
+    return { ...rest, ...main, icon: '⏳', tone: 'quiet', notes: below() }
   }
-  if (unread) return { ...rest, icon: '✉', lead: `${unread} unread`, tone: 'news', notes: {}, unreadLeads: true }
+  if (unread) return { ...rest, icon: '✉', lead: `${unread} unread`, tone: 'news', notes: below(), unreadLeads: true }
   const online = (s.others ?? []).length
   return online
-    ? { ...rest, icon: '●', lead: `${online} online · all caught up`, tone: 'quiet', notes: {} }
-    : { ...rest, icon: '○', lead: 'No one else online · all caught up', tone: 'quiet', notes: {} }
+    ? { ...rest, icon: '●', lead: toAnswer ? `${online} online` : `${online} online · all caught up`, tone: 'quiet', notes: below() }
+    : { ...rest, icon: '○', lead: toAnswer ? 'No one else online' : 'No one else online · all caught up', tone: 'quiet', notes: below() }
 }
 
 // A quote cut shorter, at a word boundary.
@@ -192,7 +199,7 @@ type Dropped = keyof Notes | 'update' | 'topic' | 'room'
 function build(h: Headline, quote: string | undefined, dropped: Dropped[]): Line {
   const rest = [
     h.tail,
-    ...(['replies', 'answered', 'waiting'] as const).map(k => (dropped.includes(k) ? undefined : h.notes[k])),
+    ...(['toAnswer', 'replies', 'answered', 'waiting'] as const).map(k => (dropped.includes(k) ? undefined : h.notes[k])),
     h.unread && !h.unreadLeads ? `${h.unread} unread` : undefined,
   ].filter(Boolean)
   return {
@@ -226,7 +233,7 @@ export function layout(h: Headline, columns = Infinity, command?: string): Line 
     tries.push([undefined, []])
   }
   const dropped: Dropped[] = []
-  for (const k of ['waiting', 'replies', 'answered', 'room', 'topic', 'update'] as const) {
+  for (const k of ['waiting', 'replies', 'answered', 'room', 'topic', 'toAnswer', 'update'] as const) {
     if (k === 'update' ? !h.update : k === 'topic' ? !h.topic : k === 'room' ? !h.room : !h.notes[k]) continue
     dropped.push(k)
     tries.push([undefined, [...dropped]])
@@ -444,9 +451,16 @@ export const register: Register = on => {
       key: 'questions',
       label,
       dimColor: true,
-      onPress: () => {
-        shown.view = shown.view === 'closed' ? 'full' : 'closed'
+      onPress: async () => {
+        const closing = shown.view !== 'closed'
+        shown.view = closing ? 'closed' : 'full'
         $.ui.invalidate('ui.render')
+        // Closing them is the person saying "read": they stop leading the
+        // headline, and are only counted until answered.
+        if (closing) {
+          await inbox($, ['read', questions.map(q => q.seq).join(',')]).catch(() => undefined)
+          await safePoll($, seen, session, shown, unattended)
+        }
       },
     })
     // A one-line question sits beside its asker; a longer one goes under them,

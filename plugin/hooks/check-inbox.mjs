@@ -13,12 +13,14 @@
 //   answered N -> note that question N was answered with nobody at the
 //               keyboard (auto-answer), for the headline and the inbox
 //   seen     -> the person is back at the keyboard: drop those notes
+//   read N,N -> the person read questions N in the band: they stop leading
+//               the headline, and are only counted until answered
 //
 // Reads only the local store, so it is fast and never touches the network.
 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { clearAnswered, headlineItems, noteAnswered, withoutSpeaker } from "../server/src/inbox.mjs";
+import { asksRead, clearAnswered, headlineItems, noteAnswered, noteAsksRead, withoutSpeaker } from "../server/src/inbox.mjs";
 import { isTopic, repoInvite } from "../server/src/invite.mjs";
 import { Store, adoptRooms, bindSession, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, settings } from "../server/src/store.mjs";
 
@@ -31,7 +33,7 @@ const MAX_QUESTIONS = 5;
 const MAX_QUESTION_CHARS = 2000;
 
 const event = process.argv[2];
-const fromMod = ["status", "wake", "answered", "seen"].includes(event);
+const fromMod = ["status", "wake", "answered", "seen", "read"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 const store = new Store(homeDir(), projectDirFrom(process.env, input.cwd || process.cwd()));
@@ -45,6 +47,11 @@ if (event === "status") {
 }
 if (event === "wake") {
   claimWake(Number(process.argv[3]));
+  process.exit(0);
+}
+if (event === "read") {
+  if (room) noteAsksRead(store, String(process.argv[3] ?? "").split(",").map(Number));
+  emit({ ok: Boolean(room) });
   process.exit(0);
 }
 if (event === "answered" || event === "seen") {
@@ -85,6 +92,8 @@ if (event === "session") {
   // have chosen with /rename. An engine from before session titles ignores it.
   const fresh = input.source !== "resume" && input.source !== "compact";
   const sessionTitle = fresh && isTopic(room.topic) ? `${room.topic} · unpair` : undefined;
+  // Remembered so the prompt hook renames only when the topic changes.
+  if (isTopic(room.topic)) store.updateHookState({ titledTopic: room.topic });
   emit({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join(" "), ...(sessionTitle && { sessionTitle }) } });
 } else if (event === "prompt") {
   const lines = [];
@@ -136,8 +145,15 @@ if (event === "session") {
   if (unread.length) {
     lines.push(`${summary}. Read them with pair_inbox if they could bear on this request; otherwise mention them in a line.`);
   }
-  if (lines.length) {
-    emit({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: lines.join(" ") } });
+  // A folder that has moved to another topic since its sessions were named
+  // takes the new topic's name at the next prompt, once: the name on screen
+  // would otherwise keep saying the old topic. A name set with /rename after
+  // that stays, since nothing renames again until the topic changes.
+  const { titledTopic } = store.hookState();
+  const sessionTitle = isTopic(room.topic) && titledTopic !== room.topic ? `${room.topic} · unpair` : undefined;
+  if (sessionTitle) store.updateHookState({ titledTopic: room.topic });
+  if (lines.length || sessionTitle) {
+    emit({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", ...(lines.length && { additionalContext: lines.join(" ") }), ...(sessionTitle && { sessionTitle }) } });
   }
 } else if (event === "tool") {
   const { toolNotifiedSeq = 0 } = store.hookState();
@@ -207,6 +223,7 @@ function printStatus() {
   const pending = store.pending();
   const plain = (name) => (isPlainName(name) ? name : "a teammate");
   const bySeq = new Map(store.messages().map((m) => [m.seq, m]));
+  const read = asksRead(store);
   emit({
     inRoom: true,
     autoAnswer: settings(homeDir()).autoAnswer === true,
@@ -228,6 +245,7 @@ function printStatus() {
     ...headlineItems(store),
     // The questions themselves, oldest first, for the person to read in the band.
     questions: pending.toAnswer
+      .filter((seq) => !read.has(seq))
       .map((seq) => bySeq.get(seq))
       .filter(Boolean)
       .slice(0, MAX_QUESTIONS)

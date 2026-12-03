@@ -8,7 +8,7 @@ import { decrypt, encrypt, newKey } from "../src/crypto.mjs";
 import { badgeUrl, decodeInvite, encodeInvite, isTopic, repoInvite } from "../src/invite.mjs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { answeredForMe, clearAnswered, firstWords, headlineItems, inboxSections, noteAnswered, withoutSpeaker } from "../src/inbox.mjs";
+import { answeredForMe, asksRead, clearAnswered, firstWords, headlineItems, inboxSections, noteAnswered, noteAsksRead, withoutSpeaker } from "../src/inbox.mjs";
 import { RelayConnection } from "../src/relay-client.mjs";
 import { Store, membershipElsewhere, adoptRooms, bindSession, boundProjectDir, homeDir, isPlainName, isSpareFolder, oldHomes, pruneSessions, settings, updateSettings } from "../src/store.mjs";
 
@@ -847,6 +847,7 @@ test("the inbox sorts what's new into waiting on me, replies, answered for me an
 
   assert.deepEqual(headlineItems(store, now), {
     waitingOnMe: [{ who: "Prats", quote: "should the page stay up while we move?" }],
+    toAnswerRead: 0,
     replies: [{ who: "Nithin", quote: "yes, taking track 4 today" }],
     answeredForYou: [{ who: "Revanth", quote: "PR 9 is stacked on PR 8." }],
     waitingOn: [{ who: ["Prats"], quote: "which angles to test?", seen: false }],
@@ -997,4 +998,58 @@ test("a waiting question is laid out to be read whole, without the sender's name
   assert.equal(inline, "Does it need a tag?\n1. Is a topic a tag on each message\n2. Or a channel you go into", "a list written inline gets a line per item");
   assert.equal(sentences.split("\n").length, 5, "a long paragraph gets a line per sentence");
   assert.equal(sentences.replace(/\n/g, " "), long, "and nothing is cut or reworded");
+});
+
+test("a question I have read stops leading, and one I wrote back on is handled", () => {
+  const store = new Store(tmpHome(), "/projects/demo");
+  store.saveRoom({ name: "Rushabh" });
+  const now = Date.now();
+  store.appendMessage({ seq: 1, id: "a", from: "Prats", ts: now, kind: "ask", body: "Will you join metrics?", to: ["Rushabh"] });
+  store.appendMessage({ seq: 2, id: "b", from: "Aarsh", ts: now, kind: "ask", body: "Deploy the relay?", to: ["Rushabh"] });
+  assert.deepEqual(headlineItems(store).waitingOnMe.map((w) => w.who), ["Prats", "Aarsh"]);
+  assert.equal(headlineItems(store).toAnswerRead, 0);
+
+  // Reading one in the band: it is counted, not shown, and still in the inbox.
+  noteAsksRead(store, [1, NaN, -3]);
+  assert.deepEqual([...asksRead(store)], [1]);
+  assert.deepEqual(headlineItems(store).waitingOnMe.map((w) => w.who), ["Aarsh"]);
+  assert.equal(headlineItems(store).toAnswerRead, 1);
+  assert.deepEqual(inboxSections(store).waitingOnYou.map((m) => m.seq), [1, 2], "the inbox still lists it until it is answered");
+
+  // A note to the room that doesn't name the asker leaves the question open.
+  store.appendMessage({ seq: 3, id: "c", from: "Rushabh", ts: now, kind: "tell", body: "PR 11 is updated." });
+  assert.deepEqual(store.pending().toAnswer, [1, 2]);
+  // Writing to the asker, by name or by @mention, handles it without a formal answer.
+  store.appendMessage({ seq: 4, id: "d", from: "Rushabh", ts: now, kind: "tell", body: "I'll test it myself first.", to: ["Prats"] });
+  assert.deepEqual(store.pending().toAnswer, [2]);
+  store.appendMessage({ seq: 5, id: "e", from: "Rushabh", ts: now, kind: "tell", body: "@Aarsh not today, Prats has it." });
+  assert.deepEqual(store.pending().toAnswer, []);
+  assert.equal(headlineItems(store).toAnswerRead, 0);
+  // Something written before the question doesn't count, nor does asking
+  // the asker a question of my own.
+  store.appendMessage({ seq: 6, id: "f", from: "Prats", ts: now, kind: "ask", body: "And the dashboard?", to: ["Rushabh"] });
+  store.appendMessage({ seq: 7, id: "g", from: "Rushabh", ts: now, kind: "ask", body: "Which repos first?", to: ["Prats"] });
+  assert.deepEqual(store.pending().toAnswer, [6]);
+});
+
+test("a session takes a new topic's name at its next prompt, once", () => {
+  const home = tmpHome();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unpair-proj-"));
+  const store = new Store(home, dir);
+  const room = { relayUrl: "https://relay.example", room: "r1", token: "t", key: "k", name: "Rushabh" };
+  store.saveRoom({ ...room, topic: "metrics" });
+  const prompt = () => {
+    const out = execFileSync(process.execPath, [HOOK, "prompt"], {
+      input: JSON.stringify({ cwd: dir }),
+      env: { ...process.env, UNPAIR_HOME: home, UNPAIR_PROJECT_DIR: dir, CLAUDE_PID: "", CLAUDE_PLUGIN_DATA: "" },
+    }).toString();
+    return out ? JSON.parse(out).hookSpecificOutput.sessionTitle : undefined;
+  };
+  assert.equal(JSON.parse(sessionHook(home, dir, { source: "startup" })).hookSpecificOutput.sessionTitle, "metrics · unpair");
+  assert.equal(prompt(), undefined, "already named after this topic");
+  store.saveRoom({ ...room, topic: "new name" });
+  assert.equal(prompt(), "new name · unpair");
+  assert.equal(prompt(), undefined, "only once, so a /rename after it stays");
+  store.saveRoom(room);
+  assert.equal(prompt(), undefined, "leaving a topic renames nothing");
 });
