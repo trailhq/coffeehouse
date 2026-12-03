@@ -501,9 +501,16 @@ export class Store {
     // addressed only to other people is not a reply to me. This closes only
     // my side: their Claude's unrelated note must not drop a question their
     // person still has to answer; `toAnswer` has its own rule (wroteTo).
+    //
+    // A question I put to the whole room names nobody to wait on. I have
+    // heard back on it once anyone has written to me by name after it: the
+    // room has answered me since, whichever of my messages they pointed at.
+    // A note to the room at large is not that, so two questions to the room
+    // both stay open while replies go to everyone.
     const wroteBack = (ask) =>
-      Boolean(ask.to?.length) &&
-      messages.some((m) => m.seq > ask.seq && m.from !== ask.from && ask.to.includes(m.from) && (!m.to?.length || m.to.includes(ask.from)));
+      ask.to?.length
+        ? messages.some((m) => m.seq > ask.seq && m.from !== ask.from && ask.to.includes(m.from) && (!m.to?.length || m.to.includes(ask.from)))
+        : messages.some((m) => m.seq > ask.seq && m.from !== ask.from && Boolean(m.to?.includes(ask.from)));
     // The other side of it: a question put to me counts as handled once I
     // have written to its asker after it, by name or by @mention, even when
     // my message doesn't point at the question. What I send goes out only

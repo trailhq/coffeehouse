@@ -40791,7 +40791,7 @@ var Store = class {
       return messages.some((m) => m.kind === "ask" && m.from === ask.from && m.seq > heardBack.seq && answered(m));
     };
     const open2 = (ask) => !answered(ask) && !movedPast(ask);
-    const wroteBack = (ask) => Boolean(ask.to?.length) && messages.some((m) => m.seq > ask.seq && m.from !== ask.from && ask.to.includes(m.from) && (!m.to?.length || m.to.includes(ask.from)));
+    const wroteBack = (ask) => ask.to?.length ? messages.some((m) => m.seq > ask.seq && m.from !== ask.from && ask.to.includes(m.from) && (!m.to?.length || m.to.includes(ask.from))) : messages.some((m) => m.seq > ask.seq && m.from !== ask.from && Boolean(m.to?.includes(ask.from)));
     const wroteTo = (ask) => messages.some(
       (m) => m.seq > ask.seq && m.from === room.name && m.kind !== "ask" && (m.to?.includes(ask.from) || new RegExp(`@${ask.from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_-])`, "i").test(String(m.body)))
     );

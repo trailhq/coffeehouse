@@ -1053,3 +1053,21 @@ test("a session takes a new topic's name at its next prompt, once", () => {
   store.saveRoom(room);
   assert.equal(prompt(), undefined, "leaving a topic renames nothing");
 });
+
+test("a question to the room stops waiting once someone writes back to me by name", () => {
+  const store = new Store(tmpHome(), "/projects/demo");
+  store.saveRoom({ name: "Rushabh" });
+  const now = Date.now();
+  const add = (seq, from, kind, body, extra = {}) => store.appendMessage({ seq, id: `m${seq}`, from, ts: now, kind, body, ...extra });
+  add(1, "Rushabh", "ask", "Rename to Wireroom?");
+  add(2, "Rushabh", "ask", "Change of plan: rename to Coffeehouse?");
+  add(3, "Aarsh", "tell", "Staging is deployed.");
+  assert.deepEqual(store.pending().awaiting, [1, 2], "a note to the room at large is not a reply to me");
+  add(4, "Prats", "answer", "Go with Coffeehouse.", { reply_to: 2, to: ["Rushabh"] });
+  assert.deepEqual(store.pending().awaiting, [], "he wrote back to me, so the earlier question to the room is behind me too");
+
+  // A question put to one person still waits on that person.
+  add(5, "Rushabh", "ask", "Aarsh, deploy prod?", { to: ["Aarsh"] });
+  add(6, "Prats", "tell", "Reviewing 11 now.", { to: ["Rushabh"] });
+  assert.deepEqual(store.pending().awaiting, [5]);
+});
