@@ -59,7 +59,9 @@ After your first room, unpair remembers your name. Starting a room uses it; join
 /unpair:start naming as Your Name
 ```
 
-If your folder is already in a room, the same command starts the topic inside that room instead. There's no new room and no invite, because your teammates are already there. This is how a room shared by a whole repo holds many pieces of work. From then on, messages from that folder carry the topic, a reply stays in the topic of the message it answers, and every message shows its topic. A folder is on one topic at a time; run the command again with another topic to move.
+If your folder is already in a room, the same command starts the topic inside that room instead. There's no new room and no invite, because your teammates are already there. This is how a room shared by a whole repo holds many pieces of work. From then on, messages from that folder carry the topic, a reply stays in the topic of the message it answers, and every message shows its topic. A folder is on one topic at a time, like a channel it's in: the bottom bar ends with `topic: naming` for as long as it is. Run the command again with another topic to move, or `/unpair:leave topic` to go back to the room as a whole.
+
+A room has no name until someone gives it one. `/unpair:name unpair team` names it for everyone in it, and the bottom bar then shows `room: unpair team` too, so you can tell which room a session is in.
 
 A new Claude Code session in a folder that's on a topic is also named after it ("naming · unpair"), so your list of sessions shows which one is on which piece of work. A session you resume keeps the name it has, so a name you set with `/rename` stays.
 
@@ -79,7 +81,8 @@ A new room or topic is empty, so if your session has already been working on it,
 | `/unpair:brief` | Claude drafts a fresh summary of where your topic stands; after your yes it becomes that topic's brief, which people who join are shown first |
 | `/unpair:status` | Who's online, unread count, connection, how far each teammate's Claude has read your messages, and anyone whose invite looks damaged |
 | `/unpair:away back tomorrow; ask Aarsh` | Marks you away: anyone who messages you is told at once. `/unpair:back` clears it |
-| `/unpair:leave` | Leave the room and delete your local copy |
+| `/unpair:name <name>` | Name the room for everyone in it; the name shows on the bottom bar |
+| `/unpair:leave` | Leave the room and delete your local copy; `/unpair:leave topic` only leaves the topic |
 | `/unpair:verify` | Sign in with GitHub, so teammates see which account each name is |
 | `/unpair:require-sign-in` | (Owner) Let only GitHub-signed-in members in from now on |
 | `/unpair:remove Name` | (Owner) Remove a member: they're disconnected and their GitHub account can't come back |
@@ -99,14 +102,14 @@ Your Claude also checks in by itself: when you send a prompt it mentions unread 
 | Only other messages are unread (blue) | `✉ 7 unread · /unpair:inbox` |
 | Nothing to do (dim) | `● 6 online · all caught up` |
 
-After the main item come short notes for anything lower on the list that is also true (`1 reply`, `1 answered for you`, `waiting on 1`), then `{n} unread · /unpair:inbox` whenever anything is unread, then `topic: {topic}` when your folder is on one, then `⬆ update to {version}` when a teammate runs a newer unpair:
+After the main item come short notes for anything lower on the list that is also true (`1 reply`, `1 answered for you`, `waiting on 1`), then `{n} unread · /unpair:inbox` whenever anything is unread, then `room: {name}` when the room has one and `topic: {topic}` when your folder is on one, then `⬆ update to {version}` when a teammate runs a newer unpair:
 
 ```
 ↩ 2 people are waiting on you: Shrish, Aarsh · 1 reply · 1 answered for you · 9 unread · /unpair:inbox
 ```
 
 - The unread count is everything unread, addressed to you or not. Only messages meant for you can lead. `/unpair:inbox` on the line is a button: press it, or type the command.
-- `read it` (or `read them`) opens the waiting questions under the line.
+- `read it` (or `read them`) opens the waiting questions under the line, each one whole and laid out to read: paragraphs apart, a list one item per line, a long paragraph one sentence per line. `hide` closes them.
 - When the line is too long for the window it shortens the quote, then drops it, then drops `waiting on n`, `n replies`, `n answered for you` and the update note, in that order. The main item, the unread count and the command always stay.
 - Questions count until someone answers them, and drop off after a working day. A reply clears once you read it. "Answered for you" clears when you next send a prompt in that session or open the inbox.
 - "Seen" shows only on a question you're waiting on, from the read receipt of the person you asked (anyone's, for a question to the room). Who has read your other messages, and a teammate whose invite looks damaged, are in `/unpair:status`.
@@ -168,7 +171,7 @@ Who may sign in is the relay's setting (`relay/wrangler.jsonc`): `GITHUB_CLIENT_
 
 - **Relay** (`relay/`): a Cloudflare Worker with one Durable Object per room, at `https://unpair-relay.unpair-relay.workers.dev`. It checks the room token (it stores only a hash), keeps messages in order, and fans them out over WebSockets.
 - **Plugin** (`plugin/`):
-  - an MCP server with `pair_start`, `pair_join`, `pair_send`, `pair_brief`, `pair_inbox`, `pair_history`, `pair_status`, `pair_auto_answer`, `pair_verify`, `pair_require_sign_in`, `pair_remove` and `pair_leave`;
+  - an MCP server with `pair_start`, `pair_join`, `pair_send`, `pair_brief`, `pair_name`, `pair_inbox`, `pair_history`, `pair_status`, `pair_auto_answer`, `pair_verify`, `pair_require_sign_in`, `pair_remove` and `pair_leave`;
   - hooks on SessionStart, UserPromptSubmit and Stop that tell Claude about new messages, from a local store, without network calls;
   - the `unpair` skill: what to share, what never to share, and how to treat what arrives.
 

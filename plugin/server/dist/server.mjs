@@ -40427,7 +40427,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 var KINDS = ["tell", "ask", "answer"];
-var LABELS = ["topic", "brief"];
+var LABELS = ["topic", "brief", "roomName"];
 var PENDING_MS = 8 * 60 * 60 * 1e3;
 var LOCK_WAIT_MS = 2e3;
 var LOCK_STALE_MS = 5e3;
@@ -40859,6 +40859,17 @@ var Store = class {
     for (const [name, m] of latest) if (m.status === "away") out[name] = { note: quotedNote(m.body), since: m.ts };
     return out;
   }
+  // What the room is called: the name most recently given to it by anyone in
+  // it (pair_name). Null until someone names it; a room has no name of its own.
+  roomName() {
+    return this.messages().filter((m) => typeof m.roomName === "string").at(-1)?.roomName ?? null;
+  }
+  // Takes this folder off its topic: its messages go to the room as a whole.
+  leaveTopic() {
+    const { topic, ...room } = this.room();
+    this.saveRoom(room);
+    return topic ?? null;
+  }
   // The room's briefs, newest first: for each topic, the newest message
   // posted as its brief (pair_brief), a person-approved summary of where that
   // work stands. A brief with no topic is the brief of the room as a whole.
@@ -41284,7 +41295,10 @@ var RelayConnection = class {
       ...body.brief === true && body.kind === "tell" && { brief: true },
       // The piece of work it belongs to ("naming"), sealed with the message.
       // One room can hold several. Clients from before topics ignore it.
-      ...isTopic(body.topic) && { topic: body.topic }
+      ...isTopic(body.topic) && { topic: body.topic },
+      // The room's name, when this message gives it one (pair_name). Held to
+      // the same plain words as a topic. Older clients read a plain tell.
+      ...isTopic(body.roomName) && body.kind === "tell" && { roomName: body.roomName }
     });
     const waiter = this.pending.get(frame.id);
     if (waiter) {
@@ -41294,11 +41308,11 @@ var RelayConnection = class {
   }
   // Resolves with the relay's seq once stored, or with null after timeoutMs
   // (the message stays queued and goes out on the next reconnect).
-  async send({ kind, body, reply_to = null, to = null, status = null, brief = false, topic = null }, timeoutMs = 1e4) {
+  async send({ kind, body, reply_to = null, to = null, status = null, brief = false, topic = null, roomName = null }, timeoutMs = 1e4) {
     const id = randomUUID();
     const payload = await encrypt(
       this.room.key,
-      { v: 1, from: this.room.name, id, kind, body, reply_to, ...to?.length && { to }, ...status && { status }, ...brief && { brief: true }, ...isTopic(topic) && { topic }, ...this.version && { version: this.version } },
+      { v: 1, from: this.room.name, id, kind, body, reply_to, ...to?.length && { to }, ...status && { status }, ...brief && { brief: true }, ...isTopic(topic) && { topic }, ...isTopic(roomName) && { roomName }, ...this.version && { version: this.version } },
       this.room.room
     );
     const frame = { type: "send", id, payload };
@@ -41706,9 +41720,9 @@ function startTopic(room, topic) {
   store.saveRoom({ ...room, topic });
   const brief = store.brief(topic);
   if (brief) {
-    return `This folder is now on the topic "${topic}"${was}, which is already under way in this room. Messages sent from here carry it. Read its brief (#${brief.seq} from ${brief.from}) with pair_history and tell your user where the topic stands.`;
+    return `This folder is now on the topic "${topic}"${was}, which is already under way in this room. Messages sent from here carry it, and /unpair:leave topic goes back to the room as a whole. Read its brief (#${brief.seq} from ${brief.from}) with pair_history and tell your user where the topic stands.`;
   }
-  return `Started the topic "${topic}" in this room${was}: no new room, and no invite to send. Messages sent from here now carry it. Nobody in the room has seen it yet. Offer to post its first brief: ${BRIEF_HOW}`;
+  return `Started the topic "${topic}" in this room${was}: no new room, and no invite to send. Messages sent from here now carry it; /unpair:leave topic goes back to the room as a whole. Nobody in the room has seen it yet. Offer to post its first brief: ${BRIEF_HOW}`;
 }
 function topicBriefLine(topic) {
   const brief = store.brief(topic);
@@ -41731,7 +41745,8 @@ function welcomeBrief(me) {
   const messages = store.messages();
   const others = s.members.filter((m) => m !== me);
   const topic = store.room()?.topic;
-  const joined = isTopic(topic) ? `Joined the room "${topic}" as ${me}.` : `Joined as ${me}.`;
+  const called = store.roomName();
+  const joined = `Joined ${called ? `the room "${called}" ` : ""}as ${me}${isTopic(topic) ? `, on the topic "${topic}"` : ""}.`;
   if (!messages.length) {
     return `${joined} Teammates online: ${others.join(", ") || "none right now"}. The room has no messages yet: tell your user, and offer to draft a short hello for the room, for their yes.`;
   }
@@ -41832,6 +41847,29 @@ tool(
   }
 );
 tool(
+  "pair_name",
+  {
+    description: `Give this room a name, or change it, for everyone in it: a few plain words ("unpair team"). The name shows in each person's status and headline, so they can tell which room a session is in. It is sent to the room as a message, so show the user the name and get their yes first.`,
+    inputSchema: {
+      name: external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,48}$/, "use 1 to 48 plain letters (A to Z), digits, spaces or . ' _ -").describe("The room's name, as the user approved it")
+    }
+  },
+  async ({ name }) => {
+    try {
+      requireRoom();
+    } catch (err) {
+      return fail(err.message);
+    }
+    const before = store.roomName();
+    if (before === name) return text(`This room is already called "${name}".`);
+    const seq = await connection.send({ kind: "tell", body: `This room is now called "${name}".`, roomName: name });
+    if (seq === null) {
+      return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
+    }
+    return text(`The room is now called "${name}"${before ? ` (it was "${before}")` : ""}, for everyone in it (#${seq}).`);
+  }
+);
+tool(
   "pair_inbox",
   {
     description: "Read new messages from teammates' Claudes in this project's room, and mark them read. grouped: true (for /unpair:inbox, when the user asks to see their inbox) returns them sorted into what's waiting on the user, replies to them, what was answered for them, and everything else.",
@@ -41918,7 +41956,8 @@ tool(
     return text(
       [
         `You are ${room.name} in room ${room.room} on ${room.relayUrl}. ${github}`,
-        isTopic(room.topic) ? `Topic: "${room.topic}".` : null,
+        store.roomName() ? `This room is called "${store.roomName()}".` : "This room has no name yet (/unpair:name gives it one, for everyone in it).",
+        isTopic(room.topic) ? `Topic: "${room.topic}". Messages sent from this folder carry it; /unpair:leave topic goes back to the room as a whole.` : "No topic: messages sent from this folder go to the room as a whole (/unpair:start <topic> starts or joins one).",
         ...briefLines(room.topic),
         s.requireSignIn ? "This room requires GitHub sign-in." : null,
         signIn && signIn.room === room.room && signIn.status !== "done" ? signInText(signIn) : null,
@@ -42098,11 +42137,19 @@ tool(
 tool(
   "pair_leave",
   {
-    description: "Leave this project's unpair room and delete its local copy of the messages. Use only when the user asks.",
-    inputSchema: {}
+    description: `Leave this project's unpair room and delete its local copy of the messages, or only leave the topic this folder is on. Use only when the user asks. scope "topic": stay in the room, and go back to talking to the room as a whole; nothing is deleted. scope "room" (the default): leave the room itself.`,
+    inputSchema: {
+      scope: external_exports.enum(["topic", "room"]).optional().describe("topic to leave only the topic; room, the default, to leave the room")
+    }
   },
-  async () => {
+  async ({ scope = "room" }) => {
     if (!store.room()) return text("Not in a room.");
+    if (scope === "topic") {
+      const was = store.leaveTopic();
+      return text(
+        isTopic(was) ? `Left the topic "${was}". This folder is still in the room, and messages sent from here now go to the room as a whole, with no topic. The topic and its brief stay for the others; /unpair:start ${was} comes back to it.` : "This folder isn't on a topic: its messages already go to the room as a whole."
+      );
+    }
     connection?.close();
     connection = null;
     store.leave();

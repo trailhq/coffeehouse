@@ -226,6 +226,9 @@ export class RelayConnection {
       // The piece of work it belongs to ("naming"), sealed with the message.
       // One room can hold several. Clients from before topics ignore it.
       ...(isTopic(body.topic) && { topic: body.topic }),
+      // The room's name, when this message gives it one (pair_name). Held to
+      // the same plain words as a topic. Older clients read a plain tell.
+      ...(isTopic(body.roomName) && body.kind === "tell" && { roomName: body.roomName }),
     });
     // My own messages need no read mark: unread() never counts them. Marking
     // them read here would also mark a teammate's message that arrived just
@@ -240,11 +243,11 @@ export class RelayConnection {
 
   // Resolves with the relay's seq once stored, or with null after timeoutMs
   // (the message stays queued and goes out on the next reconnect).
-  async send({ kind, body, reply_to = null, to = null, status = null, brief = false, topic = null }, timeoutMs = 10_000) {
+  async send({ kind, body, reply_to = null, to = null, status = null, brief = false, topic = null, roomName = null }, timeoutMs = 10_000) {
     const id = randomUUID();
     const payload = await encrypt(
       this.room.key,
-      { v: 1, from: this.room.name, id, kind, body, reply_to, ...(to?.length && { to }), ...(status && { status }), ...(brief && { brief: true }), ...(isTopic(topic) && { topic }), ...(this.version && { version: this.version }) },
+      { v: 1, from: this.room.name, id, kind, body, reply_to, ...(to?.length && { to }), ...(status && { status }), ...(brief && { brief: true }), ...(isTopic(topic) && { topic }), ...(isTopic(roomName) && { roomName }), ...(this.version && { version: this.version }) },
       this.room.room,
     );
     const frame = { type: "send", id, payload };

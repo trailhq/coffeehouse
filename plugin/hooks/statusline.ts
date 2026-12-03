@@ -45,6 +45,8 @@ type Status = {
   update?: string | null
   // The topic this folder is on in the room, if any.
   topic?: string
+  // What the room is called, if anyone has named it.
+  room?: string
   latest?: { seq: number; from: string; kind: string } | null
   // The part of `unread` meant for me (addressed to me, answering my
   // question, or @mentioning me): only this pops up and wakes the session.
@@ -72,6 +74,8 @@ export type Headline = {
   update?: string
   // The topic this folder is on in the room, if any.
   topic?: string
+  // What the room is called, if anyone has named it.
+  room?: string
 }
 // The headline as drawn: the main item, the dim rest, whether the inbox
 // command follows (a button), and what comes after it.
@@ -126,7 +130,7 @@ export function headline(s: Status): Headline | undefined {
   const answered = s.answeredForYou ?? []
   const waiting = s.waitingOn ?? []
   const unread = s.unread ?? 0
-  const rest = { unread, ...(s.update ? { update: s.update } : {}), ...(s.topic ? { topic: s.topic } : {}) }
+  const rest = { unread, ...(s.update ? { update: s.update } : {}), ...(s.topic ? { topic: s.topic } : {}), ...(s.room ? { room: s.room } : {}) }
   const notes: Required<Notes> = {
     replies: plural(replies.length, 'reply', 'replies'),
     answered: `${answered.length} answered for you`,
@@ -183,7 +187,7 @@ function shorter(quote: string, max: number): string {
   return `${(space >= max / 2 ? head.slice(0, space) : text.slice(0, max)).replace(/[\s.,;:!?-]+$/, '')}…`
 }
 
-type Dropped = keyof Notes | 'update' | 'topic'
+type Dropped = keyof Notes | 'update' | 'topic' | 'room'
 
 function build(h: Headline, quote: string | undefined, dropped: Dropped[]): Line {
   const rest = [
@@ -196,6 +200,7 @@ function build(h: Headline, quote: string | undefined, dropped: Dropped[]): Line
     rest: rest.join(' · '),
     command: h.unread > 0,
     after: [
+      h.room && !dropped.includes('room') ? `room: ${h.room}` : '',
       h.topic && !dropped.includes('topic') ? `topic: ${h.topic}` : '',
       h.update && !dropped.includes('update') ? `⬆ update to ${h.update}` : '',
     ]
@@ -211,7 +216,7 @@ export function lineText(line: Line, command = `/unpair:${COMMAND}`): string {
 
 // Fits the headline to `columns` cells. When it is too long it gives things
 // up in this order: the quote is shortened, then dropped; then "waiting on
-// n"; then "n replies"; then "n answered for you"; then the topic; last, the
+// n"; then "n replies"; then "n answered for you"; then the room's name; then the topic; last, the
 // update note. The main item, the unread count and the inbox command always stay.
 export function layout(h: Headline, columns = Infinity, command?: string): Line {
   const tries: [string | undefined, Dropped[]][] = [[h.quote, []]]
@@ -221,8 +226,8 @@ export function layout(h: Headline, columns = Infinity, command?: string): Line 
     tries.push([undefined, []])
   }
   const dropped: Dropped[] = []
-  for (const k of ['waiting', 'replies', 'answered', 'topic', 'update'] as const) {
-    if (k === 'update' ? !h.update : k === 'topic' ? !h.topic : !h.notes[k]) continue
+  for (const k of ['waiting', 'replies', 'answered', 'room', 'topic', 'update'] as const) {
+    if (k === 'update' ? !h.update : k === 'topic' ? !h.topic : k === 'room' ? !h.room : !h.notes[k]) continue
     dropped.push(k)
     tries.push([undefined, [...dropped]])
   }
@@ -324,27 +329,14 @@ async function inbox($: EngineInterface, args: string[]): Promise<unknown> {
   return JSON.parse(ran.stdout)
 }
 
-// How much of a waiting question the band shows first: a few lines, each cut
-// to fit one row. `show all` opens the rest.
-const PREVIEW_LINES = 3
 // How far a question's text sits in from the band's edge, so wrapped text
 // lines up under its first line instead of the left edge.
 const INDENT = 2
 
-// The start of a question: its first lines, each cut to fit one row of the
-// band (`columns` wide, less the indent), and how many lines were left out.
-export function preview(body: string, columns: number): { lines: string[]; hidden: number; cut: boolean } {
-  const width = Math.max(20, columns - INDENT)
-  const all = body.split('\n')
-  const lines = all.slice(0, PREVIEW_LINES).map(l => (l.length > width ? `${l.slice(0, width - 1)}…` : l))
-  const hidden = Math.max(0, all.length - PREVIEW_LINES)
-  return { lines, hidden, cut: hidden > 0 || lines.some((l, n) => l !== all[n]) }
-}
-
 // What the band shows; the render hook reads `current`. `questions` are the
-// ones waiting on the person, and `view` how much of them they opened:
-// nothing, the start of each, or all of each.
-type View = 'closed' | 'preview' | 'full'
+// ones waiting on the person, and `view` whether they opened them. Opening
+// shows each one whole: a person who asked to read it gets all of it.
+type View = 'closed' | 'full'
 type Shown = { current: Headline | undefined; questions: Question[]; view: View; answered: number }
 
 // Redraws the band only when the headline or the waiting questions changed.
@@ -415,13 +407,8 @@ export const register: Register = on => {
     if (e.plugin !== $.plugin.name || e.props.hasSurvey || !headline) return next(e)
     const { Box, Button, Text } = $.ui.resolve(e)
     const questions = shown.questions
-    const full = shown.view === 'full'
-    const opened =
-      shown.view === 'closed'
-        ? []
-        : questions.map(q => ({ q, ...(full ? { lines: q.body.split('\n'), hidden: 0, cut: false } : preview(q.body, e.props.bodyColumns)) }))
-    const more = opened.some(o => o.cut)
-    const label = shown.view === 'closed' ? (questions.length === 1 ? 'read it' : 'read them') : more ? 'show all' : 'hide'
+    const opened = shown.view === 'closed' ? [] : questions.map(q => ({ q, lines: q.body.split('\n') }))
+    const label = shown.view === 'closed' ? (questions.length === 1 ? 'read it' : 'read them') : 'hide'
     // A button is drawn as `[ label ]`, one cell after the line.
     const command = `/${$.plugin.name}:${COMMAND}`
     const line = layout(headline, e.props.bodyColumns - (questions.length ? label.length + 5 : 0), command)
@@ -451,32 +438,30 @@ export const register: Register = on => {
         )
       : h(Text, { wrap: 'truncate-end' }, main, dim([line.rest, line.after].filter(Boolean).map(t => ` · ${t}`).join('')))
     if (!questions.length) return row
-    // Pressing the button opens the start of each question under the
-    // headline; pressing again opens the rest, if any was left out.
+    // Pressing the button opens every question, whole, under the headline;
+    // pressing again closes them.
     const toggle = h(Button, {
       key: 'questions',
       label,
       dimColor: true,
       onPress: () => {
-        shown.view = shown.view === 'closed' ? 'preview' : more ? 'full' : 'closed'
+        shown.view = shown.view === 'closed' ? 'full' : 'closed'
         $.ui.invalidate('ui.render')
       },
     })
     // A one-line question sits beside its asker; a longer one goes under them,
     // one row per line in an indented box, so a list reads as a list and a
-    // wrapped line stays under its start. A cut preview says what's left.
-    const rows = opened.flatMap(({ q, lines, hidden, cut }) => {
+    // wrapped line stays under its start. A blank row keeps paragraphs, and
+    // one question from the next, apart.
+    const gap = () => h(Text, null, ' ')
+    const rows = opened.flatMap(({ q, lines }, n) => {
       const who = q.from
-      if (lines.length === 1 && !cut) return [h(Text, { wrap: 'wrap' }, h(Text, { bold: true }, `${who}: `), lines[0])]
-      const rest = hidden ? `${hidden} more line${hidden === 1 ? '' : 's'} · show all` : 'show all for the whole message'
+      const before = n > 0 ? [gap()] : []
+      if (lines.length === 1) return [...before, h(Text, { wrap: 'wrap' }, h(Text, { bold: true }, `${who}: `), lines[0])]
       return [
+        ...before,
         h(Text, { bold: true }, who),
-        h(
-          Box,
-          { flexDirection: 'column', paddingLeft: INDENT },
-          ...lines.map(l => h(Text, { wrap: 'wrap' }, l)),
-          ...(cut ? [h(Text, { dimColor: true }, `… ${rest}`)] : []),
-        ),
+        h(Box, { flexDirection: 'column', paddingLeft: INDENT }, ...lines.map(l => (l ? h(Text, { wrap: 'wrap' }, l) : gap()))),
       ]
     })
     return h(Box, { flexDirection: 'column' }, h(Box, { flexDirection: 'row', gap: 1 }, row, toggle), ...rows)

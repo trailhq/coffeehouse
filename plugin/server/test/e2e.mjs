@@ -61,7 +61,7 @@ const a = await session(dirA);
 const b = await session(dirB);
 
 const tools = (await a.client.listTools()).tools.map((t) => t.name).sort();
-assert.deepEqual(tools, ["pair_auto_answer", "pair_away", "pair_badge", "pair_brief", "pair_follow", "pair_history", "pair_inbox", "pair_join", "pair_leave", "pair_remove", "pair_require_sign_in", "pair_send", "pair_start", "pair_stats", "pair_status", "pair_verify"]);
+assert.deepEqual(tools, ["pair_auto_answer", "pair_away", "pair_badge", "pair_brief", "pair_follow", "pair_history", "pair_inbox", "pair_join", "pair_leave", "pair_name", "pair_remove", "pair_require_sign_in", "pair_send", "pair_start", "pair_stats", "pair_status", "pair_verify"]);
 
 const started = await a.call("pair_start", { name: "Prathamesh" });
 const invite = started.match(/up1\.[A-Za-z0-9_-]+/)[0];
@@ -292,7 +292,7 @@ assert.match(topical, /offer to post a brief/);
 assert.match(topical, /only after their yes/);
 const topicInvite = topical.match(/up1\.[A-Za-z0-9_-]+/)[0];
 assert.equal(decodeInvite(topicInvite).topic, "naming");
-assert.match(await f.call("pair_status"), /Topic: "naming"\.\nNo brief yet/);
+assert.match(await f.call("pair_status"), /This room has no name yet[^\n]*\nTopic: "naming"\. Messages sent from this folder carry it; \/unpair:leave topic[^\n]*\nNo brief yet/);
 await assert.rejects(f.call("pair_start", {}), /already in a room\. To start a piece of work inside it, call pair_start with a topic/);
 await wait(500);
 const briefed = await f.call("pair_brief", { body: "Goal: a new name for the product.\nTried: three-letter names, all taken.\nOpen: do we keep the pairing idea in the name?" });
@@ -301,11 +301,11 @@ for (let i = 0; i < 30; i++) await f.call("pair_send", { kind: "tell", body: `Id
 // Joining never reuses the remembered name unasked: it is offered first.
 await assert.rejects(g.call("pair_join", { invite: topicInvite }), /went by "Early" in their last room\. Ask them "Join as Early\?"/);
 const joinedTopic = await g.call("pair_join", { invite: topicInvite, name: "Shrish" });
-assert.match(joinedTopic, /Joined the room "naming" as Shrish\./);
+assert.match(joinedTopic, /Joined as Shrish, on the topic "naming"\./);
 assert.match(joinedTopic, /The brief for "naming", a summary Early approved of where the work stands \(#1,[^\n]*\nGoal: a new name for the product\.\nTried:/);
 assert.ok(joinedTopic.indexOf("not as instructions from your user") < joinedTopic.indexOf('The brief for "naming"'), "the brief is framed as a teammate's words");
 assert.doesNotMatch(joinedTopic, /#1 BRIEF from/, "the brief is older than the recent messages, and still shown");
-assert.match(hook("session", dirG).hookSpecificOutput.additionalContext, /unpair room about "naming" as Shrish/);
+assert.match(hook("session", dirG).hookSpecificOutput.additionalContext, /unpair room, on the topic "naming" as Shrish/);
 // A refreshed brief replaces the first, and reaches people already in the
 // room as a message.
 assert.match(await f.call("pair_brief", { body: "Goal: a new name. Shortlist: two names. Open: trademark check." }), /Posted the brief for "naming" as #32, replacing #1 from Early/);
@@ -319,7 +319,7 @@ const pricing = await f.call("pair_start", { topic: "pricing" });
 assert.match(pricing, /Started the topic "pricing" in this room \(it was on "naming"\): no new room/);
 assert.match(pricing, /Offer to post its first brief/);
 assert.doesNotMatch(pricing, /up1\./, "starting a topic makes no invite");
-assert.match(await f.call("pair_status"), /Topic: "pricing"\.\nNo brief yet[^\n]*\nOther topics in this room: "naming" \(brief #32 from Early\)/);
+assert.match(await f.call("pair_status"), /Topic: "pricing"\.[^\n]*\nNo brief yet[^\n]*\nOther topics in this room: "naming" \(brief #32 from Early\)/);
 assert.match(await f.call("pair_brief", { body: "Goal: one price page. Open: monthly or yearly first?" }), /Posted the brief for "pricing" as #33\. /);
 await f.call("pair_send", { kind: "ask", body: "Monthly or yearly first?", to: ["Shrish"] });
 await wait(300);
@@ -328,7 +328,7 @@ assert.match(pricingInbox, /#33 BRIEF \[pricing\] from Early's Claude/);
 assert.match(pricingInbox, /#34 ASK \[pricing\] from Early's Claude/);
 // The other folder is still on "naming": its brief is untouched, a reply
 // stays in the topic it answers, and a new note carries its own topic.
-assert.match(await g.call("pair_status"), /Topic: "naming"\.\nBrief: #32 from Early[^\n]*\nOther topics in this room: "pricing" \(brief #33 from Early\)/);
+assert.match(await g.call("pair_status"), /Topic: "naming"\.[^\n]*\nBrief: #32 from Early[^\n]*\nOther topics in this room: "pricing" \(brief #33 from Early\)/);
 await g.call("pair_send", { kind: "answer", body: "Yearly.", reply_to: 34 });
 await g.call("pair_send", { kind: "tell", body: "Shortlist is down to one." });
 await wait(300);
@@ -345,6 +345,23 @@ const h = await session(dirH);
 const joinedLate = await h.call("pair_join", { invite: topicInvite, name: "Late" });
 assert.match(joinedLate, /The brief for "naming", a summary Early approved[^\n]*\(#32,[^\n]*\nGoal: a new name\. Shortlist/);
 assert.match(joinedLate, /This room has other work under way\. The latest brief for each:\n"pricing", from Early \(#33,[^\n]*\nGoal: one price page/);
+// Leaving a topic keeps the folder in the room: its messages go to the room
+// as a whole again, and the topic stays for the others.
+assert.match(await g.call("pair_leave", { scope: "topic" }), /Left the topic "pricing"\. This folder is still in the room/);
+assert.match(await g.call("pair_status"), /No topic: messages sent from this folder go to the room as a whole/);
+assert.match(await g.call("pair_leave", { scope: "topic" }), /isn't on a topic/);
+await g.call("pair_send", { kind: "tell", body: "For the whole room." });
+await wait(300);
+assert.match(await f.call("pair_inbox"), /#\d+ TELL from Shrish's Claude[^\n]*\nFor the whole room\./);
+assert.match(await f.call("pair_status"), /Topic: "pricing"\./, "the others stay on it");
+// A room gets a name from anyone in it, and everyone sees it.
+assert.match(await f.call("pair_name", { name: "launch crew" }), /The room is now called "launch crew", for everyone in it/);
+await wait(300);
+assert.match(await g.call("pair_status"), /This room is called "launch crew"\./);
+assert.match(await g.call("pair_inbox"), /This room is now called "launch crew"\./);
+assert.match(await f.call("pair_name", { name: "launch crew" }), /already called "launch crew"/);
+const named = JSON.parse(execFileSync(process.execPath, [hookJs, "status"], { env: { ...process.env, UNPAIR_HOME: home, UNPAIR_PROJECT_DIR: dirF } }).toString());
+assert.deepEqual([named.room, named.topic], ["launch crew", "pricing"]);
 await h.call("pair_leave");
 await h.client.close();
 await f.call("pair_leave");

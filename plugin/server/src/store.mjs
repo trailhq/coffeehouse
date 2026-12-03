@@ -19,7 +19,7 @@ export const KINDS = ["tell", "ask", "answer"];
 
 // What a newer plugin seals with a message and an older one drops when it
 // stores it: the message's topic, and whether it is a brief.
-const LABELS = ["topic", "brief"];
+const LABELS = ["topic", "brief", "roomName"];
 
 // How long an unanswered question counts as pending: a working day.
 const PENDING_MS = 8 * 60 * 60 * 1000;
@@ -580,6 +580,19 @@ export class Store {
     const out = {};
     for (const [name, m] of latest) if (m.status === "away") out[name] = { note: quotedNote(m.body), since: m.ts };
     return out;
+  }
+
+  // What the room is called: the name most recently given to it by anyone in
+  // it (pair_name). Null until someone names it; a room has no name of its own.
+  roomName() {
+    return this.messages().filter((m) => typeof m.roomName === "string").at(-1)?.roomName ?? null;
+  }
+
+  // Takes this folder off its topic: its messages go to the room as a whole.
+  leaveTopic() {
+    const { topic, ...room } = this.room();
+    this.saveRoom(room);
+    return topic ?? null;
   }
 
   // The room's briefs, newest first: for each topic, the newest message

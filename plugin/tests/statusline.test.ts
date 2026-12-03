@@ -568,8 +568,8 @@ test('a press opens the waiting question to read, and another closes it', async 
   await ui.unmount()
 })
 
-test('a long question opens as its first lines, then in full, then closes', async ($, on) => {
-  const body = ['Could you test this?', '1. Update the plugin', '2. Check the status', '3. Leave it idle', '4. Send me a question'].join('\n')
+test('a long question opens whole at the first press, then closes', async ($, on) => {
+  const body = ['Could you test this?', '', '1. Update the plugin', '2. Check the status', '3. Leave it idle', '4. Send me a question'].join('\n')
   const ask = { ...ME, ...ASKED, others: ['Shrish'], unread: 1, toAnswer: 1, questions: [{ seq: 1, from: 'Shrish', body }], latest: null }
   engine(on, [ask], 0)
   await start($)
@@ -577,12 +577,8 @@ test('a long question opens as its first lines, then in full, then closes', asyn
   const ui = await $.ui.mount({ plugin: 'unpair', surface: 'terminal', component: 'AbovePrompt', props: BAND })
   await ui.press({ key: 'questions' })
   expect((await ui.find({ type: 'Text', text: /Update the plugin/ }))?.text).toBe('1. Update the plugin')
-  expect(await ui.find({ type: 'Text', text: /Leave it idle/ })).toBeUndefined()
-  expect((await ui.find({ type: 'Text', text: /more lines/ }))?.text).toBe('… 2 more lines · show all')
-  expect((await ui.find({ type: 'Button', key: 'questions' }))?.props.label).toBe('show all')
-
-  await ui.press({ key: 'questions' })
   expect((await ui.find({ type: 'Text', text: /Send me a question/ }))?.text).toBe('4. Send me a question')
+  expect(await ui.find({ type: 'Text', text: /show all/ })).toBeUndefined()
   expect((await ui.find({ type: 'Button', key: 'questions' }))?.props.label).toBe('hide')
 
   await ui.press({ key: 'questions' })
@@ -621,7 +617,7 @@ test('in a team room, a question addressed to me pops up and wakes', async ($, o
   expect(shown.prompts[0]).toContain("A new unpair message from Rushabh's Claude")
 })
 
-test("a preview cuts each line to the band's width, not a fixed length", async ($, on) => {
+test('an opened question keeps its long lines whole, for the band to wrap', async ($, on) => {
   const long = 'Rushabh asks Prathamesh to review, merge and publish PR #4 (https://github.com/trailhq/unpair/pull/4, branch panel-preview)'
   const body = [long, 'Short line.'].join('\n')
   const ask = { ...ME, ...ASKED, others: ['Shrish'], unread: 1, toAnswer: 1, questions: [{ seq: 1, from: 'Shrish', body }], latest: null }
@@ -630,10 +626,8 @@ test("a preview cuts each line to the band's width, not a fixed length", async (
 
   const ui = await $.ui.mount({ plugin: 'unpair', surface: 'terminal', component: 'AbovePrompt', props: { ...BAND, bodyColumns: 60 } })
   await ui.press({ key: 'questions' })
-  const first = (await ui.find({ type: 'Text', text: /^Rushabh asks/ }))?.text ?? ''
-  expect(first.length).toBe(58)
-  expect(first.endsWith('…')).toBe(true)
-  expect((await ui.find({ type: 'Text', text: /show all for the whole/ }))?.text).toBe('… show all for the whole message')
+  expect((await ui.find({ type: 'Text', text: /^Rushabh asks/ }))?.text).toBe(long)
+  expect(await ui.find({ type: 'Text', text: /show all/ })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -699,6 +693,14 @@ test('says which topic the folder is on, and gives it up before the update note'
 
   expect(await band($)).toBe('● 1 online · all caught up · topic: metrics · ⬆ update to 0.1.29')
   expect(await band($, { bodyColumns: 50 })).toBe('● 1 online · all caught up · ⬆ update to 0.1.29')
+})
+
+test('says which room this is once it has a name, before the topic', async ($, on) => {
+  engine(on, [{ ...ME, others: ['Rushabh'], unread: 0, latest: null, room: 'unpair team', topic: 'metrics' }], 0)
+  await start($)
+
+  expect(await band($)).toBe('● 1 online · all caught up · room: unpair team · topic: metrics')
+  expect(await band($, { bodyColumns: 50 })).toBe('● 1 online · all caught up · topic: metrics')
 })
 
 test('with no topic the bar says nothing about one', async ($, on) => {

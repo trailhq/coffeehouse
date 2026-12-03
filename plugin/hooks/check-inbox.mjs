@@ -18,7 +18,7 @@
 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { clearAnswered, headlineItems, noteAnswered } from "../server/src/inbox.mjs";
+import { clearAnswered, headlineItems, noteAnswered, withoutSpeaker } from "../server/src/inbox.mjs";
 import { isTopic, repoInvite } from "../server/src/invite.mjs";
 import { Store, adoptRooms, bindSession, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, settings } from "../server/src/store.mjs";
 
@@ -74,8 +74,9 @@ const summary =
 
 if (event === "session") {
   const others = store.state().members.filter((m) => m !== room.name).map(q);
-  const about = isTopic(room.topic) ? ` about "${room.topic}"` : "";
-  const lines = [`This project is in a unpair room${about} as ${room.name}. Teammates' Claudes can send you notes; use the unpair skill.`];
+  const about = isTopic(room.topic) ? `, on the topic "${room.topic}"` : "";
+  const called = isTopic(store.roomName()) ? ` "${store.roomName()}"` : "";
+  const lines = [`This project is in a unpair room${called}${about} as ${room.name}. Teammates' Claudes can send you notes; use the unpair skill.`];
   if (unread.length) lines.push(`${summary}. Read them with pair_inbox when it fits.`);
   if (others.length) lines.push(`Online: ${others.join(", ")}.`);
   // A room with a topic names the session after it, so a list of sessions
@@ -169,14 +170,28 @@ if (event === "session") {
   }
 }
 
-// A teammate's text as plain lines: its own line breaks kept (a numbered list
-// stays a list), blank lines dropped, no other control characters.
+// A teammate's text laid out to be read in the band, which shows it whole:
+// its own line breaks kept, one blank line between paragraphs, no other
+// control characters. Text sent as one long run is opened up: a list written
+// inline ("… 1. this 2. that") gets a line per item, and a long paragraph a
+// line per sentence. The sender's name sits beside it, so an opening "From
+// Name:" is dropped.
 function readable(body) {
-  const text = String(body ?? "")
+  // Declared here, not beside the function: status runs before the rest of
+  // this file's constants exist.
+  const LONG_LINE = 200;
+  const lines = String(body ?? "")
     .split(/\r?\n/)
     .map((line) => line.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim())
-    .filter(Boolean)
-    .join("\n");
+    .flatMap((line) => (/(^| )1[.)] \S/.test(line) && / 2[.)] \S/.test(line) ? line.split(/ (?=\d{1,2}[.)] \S)/) : [line]))
+    .flatMap((line) => (line.length > LONG_LINE ? line.split(/(?<=[.?!]) (?=\p{Lu})/u) : [line]));
+  // One blank line between paragraphs, none at the ends.
+  const spaced = lines.filter((line, n) => line || (n > 0 && lines[n - 1]));
+  while (spaced.length && !spaced.at(-1)) spaced.pop();
+  // What's left after the name starts the text, so it starts with a capital.
+  const joined = spaced.join("\n");
+  const said = withoutSpeaker(joined);
+  const text = said === joined ? joined : said.charAt(0).toUpperCase() + said.slice(1);
   return text.length > MAX_QUESTION_CHARS ? `${text.slice(0, MAX_QUESTION_CHARS - 1)}…` : text;
 }
 
@@ -198,6 +213,8 @@ function printStatus() {
     name: room.name,
     // The topic this folder is on, for the headline.
     ...(isTopic(room.topic) && { topic: room.topic }),
+    // What the room is called, if anyone has named it.
+    ...(isTopic(store.roomName()) && { room: store.roomName() }),
     connected: Boolean(s.connected),
     others: (s.members || []).filter((m) => m !== room.name && isPlainName(m)),
     unread: unread.length,

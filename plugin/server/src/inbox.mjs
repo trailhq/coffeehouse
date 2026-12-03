@@ -17,11 +17,16 @@ const ANSWERED_FILE = "answered.json";
 // characters, cut at a word boundary with "…" when cut. It is a teammate's
 // text, so it is only ever shown to the person as a quote; nothing built from
 // it goes into a prompt.
+// A Claude often opens with who it speaks for ("From Rushabh: …", "From
+// Prathamesh, feedback on …"). Wherever the sender is already named beside
+// the text, it starts at what they said. Only capitalised words count as a
+// name, so "From here on: …" is left alone.
+export function withoutSpeaker(text) {
+  return String(text).replace(/^From \p{Lu}[^\s:,]*(?: \p{Lu}[^\s:,]*){0,2}[:,]\s*(?=\S)/u, "");
+}
+
 export function firstWords(body, max = QUOTE_CHARS) {
-  // A Claude often opens with who it speaks for ("From Rushabh: …"). The
-  // headline names the person already, so the quote starts at what they said. Only
-  // capitalised words count as a name, so "From here on: …" is left alone.
-  const line = oneLine(body).replace(/^From \p{Lu}[^\s:]*(?: \p{Lu}[^\s:]*){0,2}:\s*(?=\S)/u, "");
+  const line = withoutSpeaker(oneLine(body));
   if (line.length <= max) return line;
   const head = line.slice(0, max + 1);
   const space = head.lastIndexOf(" ");
