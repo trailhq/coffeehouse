@@ -23,6 +23,9 @@
   //                                           "migrations_dir": "migrations")
   //   npx wrangler d1 migrations apply <name> --remote
   //   npx wrangler secret put METRICS_TOKEN  (reads GET /metrics)
+  "d1_databases": [
+    { "binding": "METRICS", "database_name": "coffeehouse-metrics", "database_id": "d8e237f2-d8fc-42b1-8f4d-67128de98884", "migrations_dir": "migrations" }
+  ],
   // Staging: `npm run deploy:staging` deploys a separate Worker,
   // unpair-relay-staging, with its own Durable Objects, so a branch can be
   // tried by real people without touching the live relay or its rooms.
@@ -32,7 +35,10 @@
       "durable_objects": {
         "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
       },
-      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }]
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+      "d1_databases": [
+        { "binding": "METRICS", "database_name": "coffeehouse-metrics-staging", "database_id": "a414bc83-b065-4772-8409-18450411f6dc", "migrations_dir": "migrations" }
+      ]
     }
   }
 }
