@@ -123,10 +123,13 @@ export function headline(s: Status): Headline | undefined {
   const waiting = s.waitingOn ?? []
   const unread = s.unread ?? 0
   const rest = { unread, ...(s.update ? { update: s.update } : {}) }
+  // Who a question of mine waits on: the people it named, else the room.
+  const on = (w: Waiting) => (w.who.length ? w.who : ['the room'])
   const notes: Required<Notes> = {
     replies: plural(replies.length, 'reply', 'replies'),
     answered: `${answered.length} answered for you`,
-    waiting: `waiting on ${waiting.length}`,
+    // Named, so it says whose answer is awaited, not just how many.
+    waiting: `you're waiting on ${someNames(waiting.flatMap(on))}`,
   }
   // The notes of everything below the item that leads.
   const below = (...keys: (keyof Notes)[]): Notes =>
@@ -155,11 +158,10 @@ export function headline(s: Status): Headline | undefined {
     return { ...rest, ...main, icon: '✓', tone: 'news', notes: below('waiting') }
   }
   if (waiting.length) {
-    const on = (w: Waiting) => (w.who.length ? w.who : ['the room'])
     const main =
       waiting.length === 1
-        ? { lead: `Waiting on ${someNames(on(waiting[0]!))}`, quote: waiting[0]!.quote, tail: waiting[0]!.seen ? 'seen' : 'not seen yet' }
-        : { lead: `Waiting on ${waiting.length}: ${someNames(waiting.flatMap(on))}` }
+        ? { lead: `You're waiting on ${someNames(on(waiting[0]!))}`, quote: waiting[0]!.quote, tail: waiting[0]!.seen ? 'seen' : 'not seen yet' }
+        : { lead: `You're waiting on ${someNames(waiting.flatMap(on))}` }
     return { ...rest, ...main, icon: '⏳', tone: 'quiet', notes: {} }
   }
   if (unread) return { ...rest, icon: '✉', lead: `${unread} unread`, tone: 'news', notes: {}, unreadLeads: true }
@@ -201,7 +203,7 @@ export function lineText(line: Line, command = `/coffeehouse:${COMMAND}`): strin
 }
 
 // Fits the headline to `columns` cells. When it is too long it gives things
-// up in this order: the quote is shortened, then dropped; then "waiting on
+// up in this order: the quote is shortened, then dropped; then "you're waiting on
 // n"; then "n replies"; then "n answered for you"; last, the update note. The
 // main item, the unread count and the inbox command always stay.
 export function layout(h: Headline, columns = Infinity, command?: string): Line {

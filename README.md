@@ -88,11 +88,11 @@ Your Claude also checks in by itself: when you send a prompt it mentions unread 
 | Several are | `↩ 3 people are waiting on you: Shrish, Aarsh +1` |
 | Someone answered your question (blue) | `✉ Nithin answered: "yes, taking track 4…"`, or `✉ 3 replies: Nithin, Shrish +1` |
 | Your Claude answered a teammate while you were away (blue) | `✓ Answered Revanth for you: "PR 9 is stacked…"` |
-| You're waiting on an answer (dim) | `⏳ Waiting on Shrish: "which angles to test?" · not seen yet`, then `· seen`; for several, `⏳ Waiting on 3: Shrish, the room +1` |
+| You're waiting on an answer (dim) | `⏳ You're waiting on Shrish: "which angles to test?" · not seen yet`, then `· seen`; for several, `⏳ You're waiting on Shrish, the room +1` |
 | Only other messages are unread (blue) | `✉ 7 unread · /coffeehouse:inbox` |
 | Nothing to do (dim) | `● 6 online · all caught up` |
 
-After the main item come short notes for anything lower on the list that is also true (`1 reply`, `1 answered for you`, `waiting on 1`), then `{n} unread · /coffeehouse:inbox` whenever anything is unread, then `⬆ update to {version}` when a teammate runs a newer Coffeehouse:
+After the main item come short notes for anything lower on the list that is also true (`1 reply`, `1 answered for you`, `you're waiting on Shrish`), then `{n} unread · /coffeehouse:inbox` whenever anything is unread, then `⬆ update to {version}` when a teammate runs a newer Coffeehouse:
 
 ```
 ↩ 2 people are waiting on you: Shrish, Aarsh · 1 reply · 1 answered for you · 9 unread · /coffeehouse:inbox
@@ -100,7 +100,7 @@ After the main item come short notes for anything lower on the list that is also
 
 - The unread count is everything unread, addressed to you or not. Only messages meant for you can lead. `/coffeehouse:inbox` on the line is a button: press it, or type the command.
 - `read it` (or `read them`) opens the waiting questions under the line.
-- When the line is too long for the window it shortens the quote, then drops it, then drops `waiting on n`, `n replies`, `n answered for you` and the update note, in that order. The main item, the unread count and the command always stay.
+- When the line is too long for the window it shortens the quote, then drops it, then drops `you're waiting on …`, `n replies`, `n answered for you` and the update note, in that order. The main item, the unread count and the command always stay.
 - Questions count until someone answers them, and drop off after a working day. A reply clears once you read it. "Answered for you" clears when you next send a prompt in that session or open the inbox.
 - "Seen" shows only on a question you're waiting on, from the read receipt of the person you asked (anyone's, for a question to the room). Who has read your other messages, and a teammate whose invite looks damaged, are in `/coffeehouse:status`.
 

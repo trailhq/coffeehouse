@@ -255,10 +255,10 @@ const ROWS: [string, object, string][] = [
   ['4. someone answered my question', { replies: [R_NITHIN], unread: 1 }, '✉ Nithin answered: "yes, taking track 4…" · 1 unread · /coffeehouse:inbox'],
   ['4. several answered', { replies: [R_NITHIN, { who: 'Prats', quote: 'a' }, { who: 'Aarsh', quote: 'b' }], unread: 3 }, '✉ 3 replies: Nithin, Prats +1 · 3 unread · /coffeehouse:inbox'],
   ['5. my Claude answered for me', { answeredForYou: [A_REVANTH] }, '✓ Answered Revanth for you: "PR 9 is stacked…"'],
-  ['6. waiting on an answer, not seen', { waitingOn: [W_PRATS] }, '⏳ Waiting on Prats: "which angles to test?" · not seen yet'],
-  ['6. waiting on an answer, seen', { waitingOn: [{ ...W_PRATS, seen: true }] }, '⏳ Waiting on Prats: "which angles to test?" · seen'],
-  ['6. waiting on the whole room', { waitingOn: [{ who: [], quote: 'who owns the relay?', seen: true }] }, '⏳ Waiting on the room: "who owns the relay?" · seen'],
-  ['6. several open asks', { waitingOn: [W_PRATS, { who: ['Aarsh'], quote: 'a', seen: true }, { who: [], quote: 'b', seen: false }] }, '⏳ Waiting on 3: Prats, Aarsh +1'],
+  ['6. waiting on an answer, not seen', { waitingOn: [W_PRATS] }, `⏳ You're waiting on Prats: "which angles to test?" · not seen yet`],
+  ['6. waiting on an answer, seen', { waitingOn: [{ ...W_PRATS, seen: true }] }, `⏳ You're waiting on Prats: "which angles to test?" · seen`],
+  ['6. waiting on the whole room', { waitingOn: [{ who: [], quote: 'who owns the relay?', seen: true }] }, `⏳ You're waiting on the room: "who owns the relay?" · seen`],
+  ['6. several open asks', { waitingOn: [W_PRATS, { who: ['Aarsh'], quote: 'a', seen: true }, { who: [], quote: 'b', seen: false }] }, `⏳ You're waiting on Prats, Aarsh +1`],
   ['7. only other unread messages', { unread: 7 }, '✉ 7 unread · /coffeehouse:inbox'],
   ['8. nothing', {}, '● 6 online · all caught up'],
   ['8. nothing, and nobody else here', { others: [] }, '○ No one else online · all caught up'],
@@ -276,9 +276,9 @@ const EXAMPLES: [string, object, string][] = [
     { waitingOnMe: [Q_PRATS, Q_AARSH], replies: [R_NITHIN], answeredForYou: [A_REVANTH], unread: 9 },
     '↩ 2 people are waiting on you: Prats, Aarsh · 1 reply · 1 answered for you · 9 unread · /coffeehouse:inbox',
   ],
-  ['a reply while still waiting on someone else', { replies: [R_NITHIN], waitingOn: [W_PRATS], unread: 3 }, '✉ Nithin answered: "yes, taking track 4…" · waiting on 1 · 3 unread · /coffeehouse:inbox'],
+  ['a reply while still waiting on someone else', { replies: [R_NITHIN], waitingOn: [W_PRATS], unread: 3 }, `✉ Nithin answered: "yes, taking track 4…" · you're waiting on Prats · 3 unread · /coffeehouse:inbox`],
   ['an auto-answer and a busy room', { answeredForYou: [A_REVANTH], unread: 50 }, '✓ Answered Revanth for you: "PR 9 is stacked…" · 50 unread · /coffeehouse:inbox'],
-  ['waiting, with the room talking', { waitingOn: [W_PRATS], unread: 12 }, '⏳ Waiting on Prats: "which angles to test?" · not seen yet · 12 unread · /coffeehouse:inbox'],
+  ['waiting, with the room talking', { waitingOn: [W_PRATS], unread: 12 }, `⏳ You're waiting on Prats: "which angles to test?" · not seen yet · 12 unread · /coffeehouse:inbox`],
   ['a new version and nothing else', { update: '0.1.32' }, '● 6 online · all caught up · ⬆ update to 0.1.32'],
 ]
 for (const [name, status, line] of EXAMPLES) {
@@ -287,10 +287,10 @@ for (const [name, status, line] of EXAMPLES) {
   })
 }
 
-test('the short notes say how many, never who or what', async ($, on) => {
+test('the short notes say how many, and name who I am waiting on', async ($, on) => {
   const status = { waitingOnMe: [Q_PRATS], replies: [R_NITHIN, R_NITHIN], answeredForYou: [A_REVANTH, A_REVANTH], waitingOn: [W_PRATS, W_PRATS], unread: 5, update: '0.1.32' }
   expect(await says($, on, status)).toBe(
-    '↩ Prats is waiting on you: "should the page stay…" · 2 replies · 2 answered for you · waiting on 2 · 5 unread · /coffeehouse:inbox · ⬆ update to 0.1.32',
+    `↩ Prats is waiting on you · 2 replies · 2 answered for you · you're waiting on Prats · 5 unread · /coffeehouse:inbox · ⬆ update to 0.1.32`,
   )
 })
 
@@ -334,10 +334,10 @@ test('a narrow band gives up the quote, then the short notes, and never the rest
   await start($)
 
   const at = (bodyColumns: number) => band($, { bodyColumns })
-  const tail = ' · 1 reply · 1 answered for you · waiting on 1 · 9 unread · /coffeehouse:inbox'
-  expect(await at(160)).toBe(`↩ Prats is waiting on you: "should the page stay up while we move…"${tail}`)
-  expect(await at(133)).toBe(`↩ Prats is waiting on you: "should the page stay…"${tail}`)
-  expect(await at(105)).toBe(`↩ Prats is waiting on you${tail}`)
+  const tail = ` · 1 reply · 1 answered for you · you're waiting on Prats · 9 unread · /coffeehouse:inbox`
+  expect(await at(175)).toBe(`↩ Prats is waiting on you: "should the page stay up while we move…"${tail}`)
+  expect(await at(147)).toBe(`↩ Prats is waiting on you: "should the page stay…"${tail}`)
+  expect(await at(119)).toBe(`↩ Prats is waiting on you${tail}`)
   expect(await at(90)).toBe('↩ Prats is waiting on you · 1 reply · 1 answered for you · 9 unread · /coffeehouse:inbox')
   expect(await at(80)).toBe('↩ Prats is waiting on you · 1 answered for you · 9 unread · /coffeehouse:inbox')
   expect(await at(60)).toBe('↩ Prats is waiting on you · 9 unread · /coffeehouse:inbox')
@@ -348,7 +348,7 @@ test('a narrow band keeps whether my question was seen, without its quote', asyn
   engine(on, [{ ...ROOM, waitingOn: [W_PRATS], unread: 12 }], 0)
   await start($)
 
-  expect(await band($, { bodyColumns: 70 })).toBe('⏳ Waiting on Prats · not seen yet · 12 unread · /coffeehouse:inbox')
+  expect(await band($, { bodyColumns: 70 })).toBe(`⏳ You're waiting on Prats · not seen yet · 12 unread · /coffeehouse:inbox`)
 })
 
 test('the inbox command on the bar is a button that runs it', async ($, on) => {
