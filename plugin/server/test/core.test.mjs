@@ -842,3 +842,36 @@ test("someone who opted out of usage counts says so on every connection", () => 
   assert.equal(new URL(new RelayConnection({ store, room }).url()).searchParams.has("count"), false);
   assert.equal(new URL(new RelayConnection({ store, room, noCount: true }).url()).searchParams.get("count"), "0");
 });
+
+test("the status says what I and each teammate last said, me then online first, for who's on what", () => {
+  const home = tmpHome();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-"));
+  const store = new Store(home, dir);
+  store.saveRoom({ relayUrl: "https://relay.example", room: "r1", token: "t", key: "k", name: "Rushabh" });
+  const now = Date.now();
+  const add = (seq, from, body, agoMs, extra = {}) => store.appendMessage({ seq, id: `m${seq}`, from, ts: now - agoMs, kind: "tell", body, ...extra });
+  add(1, "Aarsh", "From Aarsh: sign-in fix is up as **PR 27**", 3 * 60 * 60 * 1000);
+  add(2, "Prats", "old news", 9 * 24 * 60 * 60 * 1000);
+  add(3, "Karthik", "Hello all", 2 * 60 * 60 * 1000);
+  add(4, "Karthik", "Plan for other agents is posted", 5 * 60 * 1000, { to: ["Prats"] });
+  add(5, "Rushabh", "my own note", 60 * 1000);
+  add(6, "Nithin", "back tomorrow", 60 * 1000, { status: "away" });
+  store.updateState({ lastSeq: 6, connected: true, members: ["Rushabh", "Karthik"] });
+  const status = JSON.parse(
+    execFileSync(process.execPath, [HOOK, "status"], { env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, CLAUDE_PID: "", CLAUDE_PLUGIN_DATA: "" } }).toString(),
+  );
+  assert.deepEqual(status.people, [
+    { name: "You", me: true, online: true, said: "my own note", ago: "1m ago" },
+    { name: "Karthik", online: true, said: "Plan for other agents is posted", ago: "5m ago" },
+    { name: "Aarsh", online: false, said: "sign-in fix is up as PR 27", ago: "3h ago" },
+  ]);
+
+  // Past six teammates the list stops, and says how many it left out.
+  for (let n = 0; n < 8; n++) add(10 + n, `Mate${n}`, `note ${n}`, (10 + n) * 60 * 1000);
+  const many = JSON.parse(
+    execFileSync(process.execPath, [HOOK, "status"], { env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, CLAUDE_PID: "", CLAUDE_PLUGIN_DATA: "" } }).toString(),
+  ).people;
+  assert.equal(many.length, 7, "me and six teammates");
+  assert.equal(many[0].name, "You");
+  assert.equal(many.at(-1).more, 4, "ten teammates spoke; four are counted, not listed");
+});
