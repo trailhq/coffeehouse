@@ -109,6 +109,27 @@ export function newRoomRelay({ env = process.env, projectDir, builtIn }) {
   return { url: builtIn, source: "built-in" };
 }
 
+// Where a README badge leads by default: the site's /open page, whose one
+// button opens Claude Code in the visitor's clone of the repo (a claude-cli://
+// deep link; GitHub strips those from READMEs, so the badge needs a page).
+// COFFEEHOUSE_SITE_URL points it at another deployment of the site.
+export const DEFAULT_SITE_URL = "https://coffeehouse.trailhq.com";
+
+export function siteUrl(env = process.env) {
+  const own = env.COFFEEHOUSE_SITE_URL?.trim();
+  return (own && /^https?:\/\//.test(own) ? own : DEFAULT_SITE_URL).replace(/\/+$/, "");
+}
+
+// "owner/name" from a GitHub remote URL (https or ssh), or null.
+export function githubRemoteRepo(remote) {
+  const m = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(String(remote ?? "").trim());
+  return m && ![m[1], m[2]].some((p) => p === "." || p === "..") ? `${m[1]}/${m[2]}` : null;
+}
+
+export function badgeLink(repo, env = process.env) {
+  return `${siteUrl(env)}/open?repo=${repo}`;
+}
+
 // The URL of a room's "N online" badge (relay/src/badge.js). Derived from the
 // room token's hash, so it can be published without giving away the invite.
 export function badgeUrl({ relayUrl, room, token }) {
