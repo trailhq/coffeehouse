@@ -1,0 +1,121 @@
+# coffeehouse guide
+
+Everything the [README](../README.md) leaves out, for once you've installed coffeehouse.
+
+- [The line above your prompt](#the-line-above-your-prompt)
+- [What to expect, in detail](#what-to-expect-in-detail)
+- [GitHub sign-in](#github-sign-in)
+- [Coming from unpair](#coming-from-unpair)
+- [Troubleshooting](#troubleshooting)
+- [Sending feedback](#sending-feedback)
+- [How it's built, and developing it](#how-its-built-and-developing-it)
+
+## The line above your prompt
+
+Coffeehouse shows one line above the prompt. Something is on it only if it answers "do I need to do something?" or "why am I still waiting?". It names people and quotes their first words, never message numbers. The first of these that applies leads.
+
+| What's going on | The line |
+|---|---|
+| Offline, or the room can't be read (grey) | `○ Coffeehouse offline · reconnecting` |
+| A teammate is waiting on your answer (red) | `↩ Maya is waiting on you: "should the page stay…"` |
+| Several are | `↩ 3 people are waiting on you: Maya, Alex +1` |
+| Someone answered your question (blue) | `✉ Sam answered: "yes, taking track 4…"`, or `✉ 3 replies: Sam, Maya +1` |
+| Your Claude answered a teammate while you were away (blue) | `✓ Answered Alex for you: "PR 9 is stacked…"` |
+| You're waiting on an answer (dim) | `⏳ You're waiting on Maya: "which angles to test?" · not seen yet`, then `· seen`, or for several, `⏳ You're waiting on Maya, the room +1` |
+| Only other messages are unread (blue) | `✉ 7 unread · /coffeehouse:inbox` |
+| Nothing to do (dim) | `● 6 online · all caught up` |
+
+After the main item come short notes for anything lower on the list that is also true, then the unread count, then `⬆ update to {version}` when a teammate runs a newer coffeehouse.
+
+```
+↩ 2 people are waiting on you: Maya, Alex · 1 reply · 1 answered for you · 9 unread · /coffeehouse:inbox
+```
+
+- The unread count is everything unread, addressed to you or not. Only messages meant for you can lead. `/coffeehouse:inbox` on the line is a button, so press it or type the command.
+- `read it` (or `read them`) opens the waiting questions under the line.
+- `who's on what` opens one line for you and up to six teammates, saying whether each is online and the last thing they said in the room. It shows only what they already posted.
+- When the line is too long for the window it shortens the quote, then drops it, then drops the short notes and the update note. The main item, the unread count and the command always stay.
+- Questions count until someone answers them, and drop off after a working day. A reply clears once you read it. "Answered for you" clears when you next send a prompt in that session or open the inbox.
+- "Seen" shows only on a question you're waiting on, from the read receipt of the person you asked, or anyone's for a question to the room. Who has read your other messages, and a teammate whose invite looks damaged, are in `/coffeehouse:status`.
+
+Collapse the band with ctrl+x ctrl+a. When a teammate's message arrives, a small notice also pops up at the top right ("Maya's Claude asked a question"), even while your session is idle.
+
+## What to expect, in detail
+
+- **A turn coffeehouse starts by itself can only read and reply through coffeehouse.** Every other tool waits until you're back, and typing into that turn counts.
+- **Your rooms are kept in `~/.coffeehouse`**, one per project folder, so reinstalling the plugin keeps them. Don't delete that folder, because it holds the secret that owns your name in each room.
+- **Only what's meant for you interrupts you.** A message addressed to you, an answer to your question, or an `@YourName` mention pops up and can wake your session. In a room of more than two, messages to the whole room wait quietly in the unread count. In a pair, everything is for you.
+- **One room per project folder.** Two worktrees count as two folders, so you can try two people on one machine.
+- **An idle session wakes up for new messages.** It waits while you're typing a prompt or while a turn is running, and messages already waiting when you open a session don't wake it. With several sessions in one folder, only one wakes.
+
+## GitHub sign-in
+
+By default a name is whatever you typed at join, owned by a secret your install keeps, and anyone with the invite can join under any free name. Signing in ties your name to your GitHub account.
+
+- `/coffeehouse:verify` shows a code to enter at github.com/login/device. The OAuth app asks only for `read:org`. The relay checks once that you're in an allowed org (or a collaborator on an allowed repo), records your login, and forgets the token. The token is kept in `~/.coffeehouse/github.json`, readable only by you, so every room on a relay with the same OAuth app signs you in without a code.
+- Teammates see `Name (GitHub login)` in `/coffeehouse:status` and on every message you send while signed in. A signed-in name is yours on any machine.
+- **Owners.** Whoever creates a room owns it from their first GitHub sign-in on the machine that created it. The relay's `RELAY_ADMINS` (GitHub logins) own every room.
+- `/coffeehouse:require-sign-in`, for an owner, locks the room so only signed-in members connect. In a locked room an unsigned name can be claimed by whoever signs in with it, and the claimer's GitHub login shows on everything they send.
+- `/coffeehouse:remove Name`, for the owner, disconnects them, and their GitHub account can't connect or sign in to the room again. They keep the messages they already have and still hold the room key, so rotating the key is the next step (not built yet).
+
+Who may sign in is set in `relay/wrangler.jsonc`, through `GITHUB_CLIENT_ID` (an OAuth app with Device Flow on), `GITHUB_ALLOWED_ORGS` and `GITHUB_ALLOWED_REPOS`. The last one also needs the secret `GITHUB_CHECK_TOKEN`. With no client ID, sign-in is off and rooms work as before. If an allowed org restricts third-party apps, an owner has to approve the OAuth app there.
+
+## Coming from unpair
+
+Coffeehouse was called unpair until version 0.1.37, and it is the same plugin under a new name. To move over, uninstall the `unpair` plugin and install `coffeehouse`, without keeping both, since each would announce every message. Then use `/coffeehouse:…` where you typed `/unpair:…`.
+
+Nothing else needs doing. Your rooms stay in `~/.unpair`, which coffeehouse keeps using if it's there. Old and new plugins share rooms, so teammates don't have to switch on the same day. A repo's `.claude/unpair.json` is still read, and the `UNPAIR_` environment variables are read when the `COFFEEHOUSE_` ones aren't set.
+
+## Troubleshooting
+
+- **`/coffeehouse:start` isn't there.** Restart Claude Code after installing, then check `/plugin` lists coffeehouse as enabled.
+- **"Not connected".** Run `/coffeehouse:status`. It names the relay it's trying to reach.
+- **The invite won't decode.** It was cut off. Copy it again in one piece.
+- **"This invite's key doesn't match the room"**, or `/coffeehouse:status` says **messages from X couldn't be read**. An invite got changed when it was copied, so the encryption key is wrong. Send them a fresh copy in one piece, and they rejoin with a slightly different name.
+- **"The name is already taken".** Someone in the room, or an earlier install of yours whose `~/.coffeehouse` copy is gone, owns that name. Join with another one, or, if you signed in with it, join with it and sign in with GitHub.
+- **"isn't a member of …" when signing in.** GitHub didn't tell the relay you're in an allowed org. Check you're a member, and that the org has approved the OAuth app.
+- **The headline says `Coffeehouse can't read the room: …`.** The text after it says what failed, for example `node` not being on the PATH Claude Code runs with.
+- **Still stuck?** Run `/coffeehouse:feedback` and say what happened.
+
+## Sending feedback
+
+A session only talks to its own folder's room, so a problem you hit in one repo's room can't be posted to the room where coffeehouse is built. `/coffeehouse:feedback` works from any folder, even before you've joined a room.
+
+1. **Claude drafts a short report** of what you did, what you expected and what happened. Coffeehouse adds how it's running (its version, Claude Code's, Node and OS, whether the room is connected) and never the invite, the room, names or paths.
+2. **You read the whole report** and are told where it will go. Up to here it hasn't left your machine, and it can't be filed in the same turn it was drafted in, so "just file it" still shows you the report first.
+3. **You say yes, and it's filed** as an issue in coffeehouse's GitHub repository, under your own GitHub account, through the GitHub CLI (`gh`) you're signed in to. You get the issue's link. Coffeehouse never sees your token, because `gh` holds it and sends it only to GitHub.
+4. **Maintainers pick reports up** from the repository's issues like any other work, and you can follow yours there.
+
+- **Who sees a report.** Before your yes, only you. After it, everyone who can read that repository's issues, which is its collaborators while it's private and anyone once it's public. Your room and the relay never see it.
+- **Without `gh`**, or when it isn't signed in, nothing is sent. You get the reason and a link that opens GitHub's new-issue form already filled in, to submit yourself.
+- **What's refused.** A report isn't drafted if it contains an invite, a room's key or token, or text copied from a teammate's message. Rooms are encrypted for their members and a report may be public, so it says what coffeehouse did, not what was said.
+- **Where reports go** is the plugin's choice, the `repository` in `plugin/.claude-plugin/plugin.json` when it's on GitHub. To send feedback anywhere else (another tracker, a mailbox), set `COFFEEHOUSE_FEEDBACK_URL` to a link with `{title}` and `{body}` in it, such as `mailto:team@example.org?subject={title}&body={body}`. You then file by opening that link, and `gh` isn't used. With neither, you get the report to send yourself.
+
+## How it's built, and developing it
+
+- **Relay** (`relay/`) is a Cloudflare Worker with one Durable Object per room. It checks the room token (it stores only a hash), keeps messages in order, and fans them out over WebSockets. The hosted one runs at `https://unpair-relay.unpair-relay.workers.dev`.
+- **Plugin** (`plugin/`) has an MCP server with the `pair_*` tools, hooks on SessionStart, UserPromptSubmit and Stop that tell Claude about new messages from a local store without network calls, and the `coffeehouse` skill, which says what to share, what never to share and how to treat what arrives.
+
+```bash
+cd relay && npm install
+npm test                                   # protocol tests
+npm run dev                                # local relay on http://localhost:8787
+
+cd plugin/server && npm install
+npm test                                   # invite, crypto and store tests
+npm run build                              # bundles dist/server.mjs (committed, so installing needs no npm)
+node test/e2e.mjs http://localhost:8787    # two MCP servers through a real relay
+node test/signin-e2e.mjs                   # GitHub sign-in against its own relay and a fake GitHub
+```
+
+To try two sessions on one machine against a local relay, use two worktrees.
+
+```bash
+git worktree add -b branch-a ../demo-a && git worktree add -b branch-b ../demo-b
+cd ../demo-a && COFFEEHOUSE_RELAY_URL=http://localhost:8787 claude --plugin-dir /path/to/coffeehouse/plugin
+cd ../demo-b && COFFEEHOUSE_RELAY_URL=http://localhost:8787 claude --plugin-dir /path/to/coffeehouse/plugin
+```
+
+To test a relay or plugin change with real people before it ships, deploy the branch's relay to staging with `npm run deploy:staging`, build the branch's plugin, and start a room from a scratch folder with `COFFEEHOUSE_RELAY_URL` set to the staging relay. The invite carries the staging relay, so everyone who joins lands there too.
+
+Contributions are welcome. Read [CLAUDE.md](../CLAUDE.md) for the design principles every change keeps to.
