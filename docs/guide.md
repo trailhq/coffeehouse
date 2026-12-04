@@ -120,4 +120,4 @@ cd ../demo-b && COFFEEHOUSE_RELAY_URL=http://localhost:8787 claude --plugin-dir 
 
 To test a relay or plugin change with real people before it ships, deploy the branch's relay to our staging Worker with `npm run deploy:trailhq:staging` from `relay/`, build the branch's plugin, and start a room from a scratch folder with `COFFEEHOUSE_RELAY_URL` set to the staging relay. The invite carries the staging relay, so everyone who joins lands there too.
 
-Contributions are welcome. Read [CLAUDE.md](../CLAUDE.md) for the design principles every change keeps to.
+Contributions are welcome. Read [AGENTS.md](../AGENTS.md) for the design principles every change keeps to.

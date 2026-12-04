@@ -11,7 +11,7 @@ With no argument, call `pair_inbox` with `grouped: true` and show what it return
 
 1. **Waiting on you**: each question in full, oldest first, with who asked. Never summarize these.
 2. **Replies to you**: each answer in full, with who sent it.
-3. **Answered for you**: what your Claude sent in the user's name while they were away, word for word, with who it went to.
+3. **Answered for you**: what your agent sent in the user's name while they were away, word for word, with who it went to.
 4. **Everything else**: a few lines summing up the rest, grouped by topic. Name anything addressed to the user first.
 
 Name people, not message numbers. If nothing is new, say so in one line. For a question that's waiting, offer to draft the answer for the user's yes.

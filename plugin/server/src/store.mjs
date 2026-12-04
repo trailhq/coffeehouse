@@ -228,6 +228,77 @@ function isAlive(pid) {
   }
 }
 
+// Which folder each session of an agent the server wakes (Codex) is in, as
+// its hooks see it: <home>/agent-sessions/<session id>.json, with when the
+// session was last active. Codex starts a plugin's server from a background
+// process whose folder isn't the session's, and names the session in each
+// request instead, so the server looks the folder up here. A server that
+// starts before any request takes the most recently active session no live
+// server holds (<id>.claim names the server's process).
+const AGENT_SESSIONS = "agent-sessions";
+const SESSION_ID = /^[A-Za-z0-9-]{1,80}$/;
+const agentSessionFile = (home, id, ext = "json") => path.join(home, AGENT_SESSIONS, `${id}.${ext}`);
+
+export function bindAgentSession(home, id, projectDir, now = Date.now()) {
+  if (!SESSION_ID.test(String(id))) return;
+  const file = agentSessionFile(home, id);
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: DIR_MODE });
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify({ projectDir, at: now }), { mode: FILE_MODE });
+  fs.renameSync(tmp, file);
+}
+
+export function agentSessionDir(home, id) {
+  if (!SESSION_ID.test(String(id))) return null;
+  try {
+    return JSON.parse(fs.readFileSync(agentSessionFile(home, id), "utf8")).projectDir ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function forgetAgentSession(home, id) {
+  if (!SESSION_ID.test(String(id))) return;
+  fs.rmSync(agentSessionFile(home, id), { force: true });
+  fs.rmSync(agentSessionFile(home, id, "claim"), { force: true });
+}
+
+// Takes the most recently active session that no live process holds, for
+// the claimant (a server's pid), and returns { id, projectDir }; null when
+// there is none or the claimant already holds one.
+export function claimAgentSession(home, claimant) {
+  const dir = path.join(home, AGENT_SESSIONS);
+  let names;
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return null;
+  }
+  const holder = (id) => Number(fs.existsSync(agentSessionFile(home, id, "claim")) ? fs.readFileSync(agentSessionFile(home, id, "claim"), "utf8") : NaN);
+  const sessions = names
+    .filter((n) => n.endsWith(".json"))
+    .map((n) => n.slice(0, -".json".length))
+    .filter((id) => SESSION_ID.test(id))
+    .map((id) => ({ id, ...readSession(home, id) }))
+    .filter((s) => s.projectDir);
+  if (sessions.some((s) => holder(s.id) === claimant)) return null;
+  for (const s of sessions.sort((a, b) => (b.at ?? 0) - (a.at ?? 0))) {
+    const held = holder(s.id);
+    if (Number.isInteger(held) && held !== claimant && isAlive(held)) continue;
+    fs.writeFileSync(agentSessionFile(home, s.id, "claim"), String(claimant), { mode: FILE_MODE });
+    return { id: s.id, projectDir: s.projectDir };
+  }
+  return null;
+}
+
+function readSession(home, id) {
+  try {
+    return JSON.parse(fs.readFileSync(agentSessionFile(home, id), "utf8"));
+  } catch {
+    return {};
+  }
+}
+
 // Plugin versions ("0.1.28"): what a message's sender ran, and compare.
 const VERSION = /^\d{1,4}(\.\d{1,4}){1,3}$/;
 export function isVersion(v) {

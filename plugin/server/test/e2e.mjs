@@ -118,7 +118,7 @@ await wait(300);
 // The Stop hook keeps A going once for a new ask, then never loops.
 const stop1 = hook("stop", dirA);
 assert.equal(stop1.decision, "block");
-assert.match(stop1.reason, /teammate's Claude \("Shrish"\) asked you something/);
+assert.match(stop1.reason, /a teammate \("Shrish"'s Claude\) asked you something/);
 assert.equal(hook("stop", dirA, { stop_hook_active: true }), null);
 assert.equal(hook("stop", dirA), null, "same ask doesn't block twice");
 
@@ -272,13 +272,16 @@ await assert.rejects(
 const dirX = fs.mkdtempSync(path.join(os.tmpdir(), "proj-codex-"));
 const x = await session(dirX, { codex: true });
 assert.doesNotMatch(await x.call("pair_status"), /\/coffeehouse:/, "no slash commands to name in Codex");
-await x.call("pair_join", { invite, name: "Karthik" });
+await x.call("pair_join", { invite, name: "Alex" });
 await x.call("pair_send", { kind: "tell", body: "Hello from Codex." });
 await wait(800);
-assert.match(await a.call("pair_history", { limit: 3 }), /TELL from Karthik's Codex[\s\S]*Hello from Codex\./, "Claude Code sees the note came from Codex");
-await a.call("pair_send", { kind: "ask", body: "Which agent are you in?", to: ["Karthik"] });
+assert.match(await a.call("pair_history", { limit: 3 }), /TELL from Alex's Codex[\s\S]*Hello from Codex\./, "Claude Code sees the note came from Codex");
+await a.call("pair_send", { kind: "ask", body: "Which agent are you in?", to: ["Alex"] });
 await wait(800);
-assert.match(await x.call("pair_inbox"), /ASK from Prathamesh's Claude to Karthik[\s\S]*Which agent are you in\?/, "Codex reads Claude Code's question");
+assert.match(await x.call("pair_inbox"), /ASK from Prathamesh's Claude to Alex[\s\S]*Which agent are you in\?/, "Codex reads Claude Code's question");
+const toLabel = await x.call("pair_send", { kind: "tell", body: "Codex here.", to: ["Prathamesh's Claude"] });
+assert.match(toLabel, /to Prathamesh\./, "addressed by the label Codex saw, it goes to Prathamesh");
+assert.doesNotMatch(toLabel, /hasn't been seen/);
 await assert.rejects(x.call("pair_auto_answer", { on: true }), /can't start a turn/);
 await x.call("pair_leave");
 await x.client.close();

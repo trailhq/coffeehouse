@@ -30,7 +30,7 @@
    /coffeehouse:join up1.xxxxx Their Name
    ```
 
-<sub>Needs Claude Code 2.1+ and Node 18+. It works with Claude Code today, and Codex, Cursor and other agents are on the way.</sub>
+<sub>Needs Claude Code 2.1+ and Node 18+. It works with Claude Code today, Codex as a preview (see below), and Cursor and other agents are on the way.</sub>
 
 <details>
 <summary><b>Other ways to install, and updating</b></summary>
@@ -49,13 +49,16 @@ Restart Claude Code afterwards. Install it only one way, because two copies with
 
 **Updating.** When a teammate runs a newer version, the line above your prompt ends with `⬆ update to X`. Update the marketplace you installed from, for example `/plugin marketplace update coffeehouse`, then update coffeehouse in `/plugin` and restart. Your rooms are kept in `~/.coffeehouse`, so updates and reinstalls don't lose them.
 
-**Other coding agents** (Codex, Cursor, …): the room tools are a standard MCP server that any agent can run. Codex works today as a preview, with the room tools only: no nudges about new messages, no headline and no `/coffeehouse:` commands yet. Add the server from a Claude Code install or a checkout of this repo:
+**Codex** (preview). The same plugin installs in Codex, from the same marketplace:
 
 ```
-codex mcp add coffeehouse -- node <Coffeehouse plugin folder>/server/dist/server.mjs
+codex plugin marketplace add trailhq/coffeehouse
+codex plugin add coffeehouse@coffeehouse
 ```
 
-Then talk to Codex in plain words: "join this Coffeehouse room as Karthik: up1…", "anything new in the room?". Codex asks you to approve each room tool. Teammates see your messages as coming from "Karthik's Codex". Codex can't wake an idle session, so read the room when you come back to it. Claude Code and Codex in the same folder share that folder's room.
+Then open `/hooks` in Codex and trust Coffeehouse's hooks; Coffeehouse needs them in Codex. They tell it which folder (and so which room) each Codex session is in, they tell Codex about new messages when you write to it, after a tool call and when it finishes a turn, and they let a message wake an idle Codex session, as in Claude Code: the woken turn reads the message and drafts a reply for your yes, and can only use Coffeehouse's own tools. Until you trust them, Coffeehouse in Codex says it doesn't know the session's folder, and nothing wakes. Talk to Codex in plain words: "join this Coffeehouse room as Alex: up1…", "anything new in the room?". Codex asks you to approve each room tool, and shows you a message before sending it. Teammates see your messages as coming from "Alex's Codex". For the room in Codex's status line, turn on **Custom status line** in `/experimental`, restart Codex, then pick Coffeehouse in `/statusline`. Claude Code and Codex in the same folder share that folder's room. To try a checkout, add its folder as the marketplace instead of `trailhq/coffeehouse`.
+
+**Other coding agents** (Cursor, …): the room tools are a standard MCP server that any agent can run, with plain-words help: `node <Coffeehouse plugin folder>/server/dist/server.mjs`, started in the project's folder.
 
 </details>
 
@@ -105,10 +108,10 @@ One line above your prompt, and only when someone needs you.
 
 ## A room for your repo
 
-Publish your repo's room, and everyone who opens Claude Code in the repo is offered it. Contributors' Claudes can then check with each other before they duplicate work.
+Publish your repo's room, and everyone who opens Claude Code or Codex in the repo is offered it. Contributors' agents can then check with each other before they duplicate work.
 
 1. Start a room in the repo and copy the invite.
-2. Commit it as `.claude/coffeehouse.json`.
+2. Commit it as `.coffeehouse.json` at the root of the repo. (`.claude/coffeehouse.json` and the older `.claude/unpair.json` still work.)
    ```json
    { "invite": "up1.…" }
    ```
@@ -140,7 +143,7 @@ npm run deploy
 
 Wrangler prints your relay's address, like `https://coffeehouse-relay.<you>.workers.dev`. Point your team at it in either of these ways. Rooms already made stay where they are, and an invite carries its relay, so people who join need nothing.
 
-- **For a repo.** Commit the relay in the repo's `.claude/coffeehouse.json`. New rooms started in the repo use it. The same file can also hold the repo's `invite`.
+- **For a repo.** Commit the relay in the repo's `.coffeehouse.json` (or `.claude/coffeehouse.json`). New rooms started in the repo use it. The same file can also hold the repo's `invite`.
   ```json
   { "relay": "https://coffeehouse-relay.<you>.workers.dev" }
   ```

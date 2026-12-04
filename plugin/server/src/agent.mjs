@@ -5,22 +5,25 @@
 // configuration, never by the server guessing from its name:
 //
 //   COFFEEHOUSE_CLIENT_FEATURES=commands,wake
-//     commands  it has the /coffeehouse:… slash commands, so help can name them
-//     wake      it can start a turn in an idle session when a message arrives,
-//               which answering without the person (auto-answer) and following
-//               every message both rely on
+//     commands     it has the /coffeehouse:… slash commands, so help can name them
+//     wake         an idle session can be woken when a message arrives, which
+//                  answering without the person (auto-answer) and following
+//                  every message both rely on
+//     server-wake  the server does the waking, with the agent's
+//                  COFFEEHOUSE_WAKE_COMMAND (see wake.mjs); without it the
+//                  agent wakes itself, as Claude Code's module does
 //
 // With nothing declared, the server assumes a plain MCP client: help is in
 // plain words, and nothing that needs a wake is offered.
 
-const KNOWN = ["commands", "wake"];
+const KNOWN = ["commands", "wake", "server-wake"];
 
 export function clientFeatures(env = process.env) {
   const declared = String(env?.COFFEEHOUSE_CLIENT_FEATURES ?? "")
     .split(",")
     .map((f) => f.trim())
     .filter((f) => KNOWN.includes(f));
-  return { commands: declared.includes("commands"), wake: declared.includes("wake") };
+  return { commands: declared.includes("commands"), wake: declared.includes("wake"), serverWake: declared.includes("server-wake") };
 }
 
 // "/coffeehouse:<command>" where the client has slash commands, else the
@@ -39,7 +42,7 @@ export function plainClient(client) {
   return { name: client.name, version };
 }
 
-// The agent a message came from, for "Shrish's Codex". Messages from before
+// The agent a message came from, for "Priya's Codex". Messages from before
 // senders said came from Claude Code, the only client then.
 export function agentName(client) {
   if (!client) return "Claude";
@@ -52,6 +55,18 @@ export function agentName(client) {
 
 export function messageLabel(message) {
   return `${message.from}'s ${agentName(message.client)}`;
+}
+
+// A recipient as an agent may write it: the label it sees on messages
+// ("Alex's Codex") instead of the name. It goes to that person when they
+// are known in the room and nobody has the label itself as a name; anything
+// else is left as written, so the sender is warned about an unknown name.
+const LABEL = /^(.+)'s (?:Claude|Codex|Cursor|agent)$/;
+
+export function recipientName(name, known) {
+  if (known.has(name)) return name;
+  const person = LABEL.exec(name)?.[1];
+  return person && known.has(person) ? person : name;
 }
 
 // What a teammate receives to join: install steps for whatever agent they

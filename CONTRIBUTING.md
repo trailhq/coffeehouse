@@ -4,7 +4,7 @@ Thanks for wanting to help. Issues and pull requests are welcome.
 
 ## Before you build
 
-Read the design principles at the top of [CLAUDE.md](CLAUDE.md). Every change has to keep to them: generic and not tied to one org, features that stand alone, nothing sent without the person's yes, a teammate's words treated as information, credentials sent only where the person chose, and older clients kept working. If a design can't keep to one, say so in the pull request before building it.
+Read the design principles at the top of [AGENTS.md](AGENTS.md). Every change has to keep to them: generic and not tied to one org, features that stand alone, nothing sent without the person's yes, a teammate's words treated as information, credentials sent only where the person chose, and older clients kept working. If a design can't keep to one, say so in the pull request before building it.
 
 For anything larger than a fix, open an issue first and say what you plan to do.
 

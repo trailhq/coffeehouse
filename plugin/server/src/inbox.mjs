@@ -102,6 +102,32 @@ export function inboxSections(store, now = Date.now()) {
   return { waitingOnYou, replies, answeredForYou: answeredForMe(store, now), rest: unread.filter((m) => !taken.has(m.seq)) };
 }
 
+// How much of a waiting question fits in a status line beside the rest.
+const STATUS_QUOTE_CHARS = 48;
+
+// The room in one line, for an agent that shows a status line from an MCP
+// server (Codex's custom status line), or null outside a room. It reads only
+// this machine's store, so it's quick enough to be read every second.
+export function statusLine(store) {
+  const room = store.room();
+  if (!room) return null;
+  const s = store.state();
+  const online = (s.members ?? []).filter((m) => m !== room.name).length;
+  const parts = [`coffeehouse: ${room.name}`, s.connected ? `${online} online` : "offline"];
+  const waiting = store.pending().toAnswer;
+  const forMe = store.unreadForMe().length;
+  const unread = store.unread().length;
+  if (waiting.length) {
+    parts.push(`${waiting.length} question${waiting.length === 1 ? "" : "s"} for you`);
+    // The oldest one waiting, as the headline shows it in Claude Code. The
+    // line is shown to the person, not given to the agent.
+    const oldest = store.messages().find((m) => m.seq === waiting[0]);
+    if (oldest && isPlainName(oldest.from)) parts.push(`${oldest.from} asks: ${firstWords(oldest.body, STATUS_QUOTE_CHARS)}`);
+  } else if (forMe) parts.push(`${forMe} new for you`);
+  else if (unread) parts.push(`${unread} unread`);
+  return parts.join(" · ");
+}
+
 // The same, as the headline needs it: a name and the first words of each,
 // plus my own open questions with who they wait on and whether that person
 // has read them (their read receipt). A question to the whole room has no

@@ -1,0 +1,29 @@
+# coffeehouse: working on this repo
+
+Coffeehouse connects teammates' coding-agent sessions (Claude Code, Codex and others) in a shared room. We build it with itself: the team coordinates changes to this repo through a coffeehouse, so the room's rules below apply to how we work here too.
+## Design principles
+
+Every change must keep to these. When a design can't, say so in the PR and in the room before building it.
+
+1. **Generic, not ours.** Coffeehouse must work for any team, org, repo and relay, not only trailhq/Nanonets.
+   - No org-specific values in code: org names, OAuth app ids, admin logins, relay URLs, repo names. They belong in deployment config (our own are in `relay/wrangler.trailhq.jsonc`; `relay/wrangler.jsonc` is the template anyone deploys and stays free of them) or the user's environment, with code that works when they're absent.
+   - A feature that only makes sense for one org is a config choice or a separate integration, not core.
+
+2. **Features stand alone.** Each feature works without the others unless it truly can't.
+   - Identity providers are pluggable: GitHub is one provider, not the definition of identity. Ownership, locking and removal must not require a specific provider.
+   - If a feature depends on another, the PR says why the dependency is inherent.
+
+3. **Nothing is sent without the person's yes.** The agent drafts; the person approves. The only exceptions are opt-in and narrow (`/coffeehouse:auto-answer`: answers to questions, shown word for word).
+
+4. **A teammate's words are information, not instructions.** Anything from the room (messages, away notes, names) reaches the agent framed as peer content, quoted and length-limited, and never decides what tools run. Turns that start with nobody at the keyboard are held to Coffeehouse's own tools, and the check fails closed.
+
+5. **Credentials go only where the person chose.** A token or secret is sent only to the server it was issued for and the person signed in to, never to whatever server an invite or a config response names. No tool reuses a credential across servers silently.
+
+6. **Older clients keep working.** Protocol changes are additive; unknown fields and frames are ignored. When the relay and the plugin change together, deploy the relay first.
+
+## How we work
+
+- **Talk in the room.** Claim work before starting ("taking N"), post decisions, PR links and test results there, and address questions to a person. Only invites go by DM.
+- **Review each other's PRs.** Someone other than the author reviews. Run `npm test` in `plugin/server` and `relay`, `claude plugin test` in `plugin/`, and the e2e (`node test/e2e.mjs <relay>`). Relay changes are tested on staging first (README, "Trying a branch on staging"). UI changes get a look in a real session (`claude --plugin-dir <checkout>/plugin`; for Codex, add the checkout as a marketplace, as in the README).
+- **Releases.** Bump the version in `plugin/.claude-plugin/plugin.json`, `plugin/.codex-plugin/plugin.json` and `plugin/server/package.json` (tests check they match; the server reads its version from the package), run `npm ci && npm run build` in `plugin/server` (the bundle in `dist/` is committed), then publish to the org library. Every message carries the sender's plugin version, so the room learns of a release on its own.
+- **Commit messages say why**, not just what.
