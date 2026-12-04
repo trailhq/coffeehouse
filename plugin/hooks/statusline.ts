@@ -18,7 +18,8 @@ import type { EngineInterface, Register } from 'claude-code'
 // A question waiting on the person's answer, as the band shows it opened.
 export type Question = { seq: number; from: string; body: string }
 // A teammate and the last thing they told the room, for "who's on what".
-export type Person = { name: string; online: boolean; said: string; ago: string; me?: boolean }
+// `more`, on the last person shown: how many others were left off the list.
+export type Person = { name: string; online: boolean; said: string; ago: string; me?: boolean; more?: number }
 
 // A person and the first words of what they (or, for an answer sent for me,
 // my Claude) wrote. The words are a teammate's: shown as a quote, never put
@@ -481,6 +482,8 @@ export const register: Register = on => {
           ),
         )
       : []
+    const left = shown.who ? (people.at(-1)?.more ?? 0) : 0
+    if (left) whoRows.push(h(Text, { dimColor: true }, `+${left} more in the room`))
     if (!questions.length) {
       if (!whoToggle) return row
       return h(Box, { flexDirection: 'column' }, h(Box, { flexDirection: 'row', gap: 1 }, row, whoToggle), ...whoRows)

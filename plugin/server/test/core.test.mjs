@@ -858,4 +858,13 @@ test("the status says what I and each teammate last said, me then online first, 
     { name: "Karthik", online: true, said: "Plan for other agents is posted", ago: "5m ago" },
     { name: "Aarsh", online: false, said: "sign-in fix is up as PR 27", ago: "3h ago" },
   ]);
+
+  // Past six teammates the list stops, and says how many it left out.
+  for (let n = 0; n < 8; n++) add(10 + n, `Mate${n}`, `note ${n}`, (10 + n) * 60 * 1000);
+  const many = JSON.parse(
+    execFileSync(process.execPath, [HOOK, "status"], { env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, CLAUDE_PID: "", CLAUDE_PLUGIN_DATA: "" } }).toString(),
+  ).people;
+  assert.equal(many.length, 7, "me and six teammates");
+  assert.equal(many[0].name, "You");
+  assert.equal(many.at(-1).more, 4, "ten teammates spoke; four are counted, not listed");
 });

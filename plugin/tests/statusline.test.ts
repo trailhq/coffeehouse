@@ -747,7 +747,7 @@ test("a button on the bar opens what each teammate last said, and closes it", as
   const people = [
     { name: 'You', me: true, online: true, said: 'PR 37 is ready', ago: '1m ago' },
     { name: 'Karthik', online: true, said: 'Plan for other agents is posted', ago: '5m ago' },
-    { name: 'Aarsh', online: false, said: 'sign-in fix is up as PR 27', ago: '3h ago' },
+    { name: 'Aarsh', online: false, said: 'sign-in fix is up as PR 27', ago: '3h ago', more: 4 },
   ]
   engine(on, [{ ...ME, others: ['Karthik'], unread: 0, latest: null, people }], 0)
   await start($)
@@ -761,6 +761,7 @@ test("a button on the bar opens what each teammate last said, and closes it", as
   expect((await ui.find({ type: 'Text', text: /Plan for other agents/ }))?.text).toBe('Karthik · online · 5m ago: Plan for other agents is posted')
   expect((await ui.find({ type: 'Text', text: /sign-in fix/ }))?.text).toBe('Aarsh · offline · 3h ago: sign-in fix is up as PR 27')
   expect((await ui.find({ type: 'Text', text: /PR 37 is ready/ }))?.text).toBe('You · 1m ago: PR 37 is ready')
+  expect((await ui.find({ type: 'Text', text: /more in the room/ }))?.text).toBe('+4 more in the room')
 
   await ui.press({ key: 'who' })
   expect(await ui.find({ type: 'Text', text: /Plan for other agents/ })).toBeUndefined()

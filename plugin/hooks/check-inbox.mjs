@@ -222,7 +222,8 @@ function whoIsOnWhat(online, now = Date.now()) {
   // Declared here, not beside the function: status runs before the rest of
   // this file's constants exist.
   const WHO_DAYS = 7;
-  const WHO_MAX = 12;
+  // A list longer than this stops being a glance; the rest are counted.
+  const WHO_MAX = 6;
   const WHO_CHARS = 90;
   const here = new Set(online);
   const last = new Map();
@@ -237,10 +238,12 @@ function whoIsOnWhat(online, now = Date.now()) {
   // from them is part of who's on what.
   const mine = last.get(room.name);
   last.delete(room.name);
-  const others = [...last.entries()]
+  const everyone = [...last.entries()]
     .map(([name, v]) => ({ name, online: here.has(name), said: v.said, ago: ago(now - v.ts) }))
-    .sort((a, b) => Number(b.online) - Number(a.online) || last.get(b.name).ts - last.get(a.name).ts)
-    .slice(0, WHO_MAX);
+    .sort((a, b) => Number(b.online) - Number(a.online) || last.get(b.name).ts - last.get(a.name).ts);
+  const others = everyone.slice(0, WHO_MAX);
+  // How many more were left out, carried on the last line shown.
+  if (everyone.length > WHO_MAX && others.length) others[others.length - 1].more = everyone.length - WHO_MAX;
   return [...(mine ? [{ name: "You", me: true, online: true, said: mine.said, ago: ago(now - mine.ts) }] : []), ...others];
 }
 
