@@ -386,6 +386,51 @@ test("a question answered only by its asker is still open", () => {
   assert.deepEqual(store.pending().awaiting, [1]);
 });
 
+// Two sessions running in one folder: both are live processes, as sessions are.
+const ASKER = process.pid;
+const OTHER = process.ppid;
+
+test("a reply goes back to the session that asked, even after another session in the folder read past it", () => {
+  const { store } = roomWith("Me");
+  store.updateState({ members: ["Me", "Rushabh", "Prats"], presenceKnown: true });
+  store.appendMessage({ seq: 1, from: "Me", kind: "ask", body: "lowercase or not?", to: ["Rushabh"] });
+  store.noteSent(ASKER, 1);
+  store.appendMessage({ seq: 2, from: "Rushabh", kind: "answer", reply_to: 1, to: ["Me"], body: "lowercase" });
+  store.appendMessage({ seq: 3, from: "Prats", kind: "tell", body: "PR 37 is merged" });
+  // The other session doesn't see the reply, and its read moves the folder past it.
+  assert.deepEqual(store.unread(OTHER).map((m) => m.seq), [3]);
+  assert.deepEqual(store.unread().map((m) => m.seq), [2, 3], "a caller that can't name its session sees the folder as before");
+  store.markRead(3);
+  assert.deepEqual(store.unread(OTHER), []);
+  // The session that asked still has it, as unread and as meant for me.
+  assert.deepEqual(store.unread(ASKER).map((m) => m.seq), [2]);
+  assert.deepEqual(store.unreadForMe(ASKER).map((m) => m.seq), [2]);
+  assert.deepEqual(inboxSections(store, Date.now(), ASKER).replies.map((m) => m.seq), [2]);
+  store.markShown(ASKER, 2);
+  assert.deepEqual(store.unread(ASKER), [], "shown once, then read");
+});
+
+test("a reply to a session that has ended goes to whichever session reads next", () => {
+  const { store } = roomWith("Me");
+  store.appendMessage({ seq: 1, from: "Me", kind: "ask", body: "which branch?" });
+  store.noteSent(2147483646, 1);
+  store.appendMessage({ seq: 2, from: "Rushabh", kind: "answer", reply_to: 1, body: "main" });
+  assert.deepEqual(store.unread(OTHER).map((m) => m.seq), [2]);
+  store.noteSent(ASKER, 9);
+  assert.deepEqual(Object.keys(store.sessions()), [String(ASKER)], "ended sessions are dropped on the next write");
+  assert.equal(fs.statSync(store.file("sessions.json")).mode & 0o777, 0o600);
+});
+
+test("a session with nothing sent keeps no record, and its reads go by the folder's mark alone", () => {
+  const { store } = roomWith("Me");
+  store.appendMessage({ seq: 1, from: "Rushabh", kind: "tell", body: "hi" });
+  store.markShown(OTHER, 1);
+  assert.equal(fs.existsSync(store.file("sessions.json")), false);
+  assert.deepEqual(store.unread(OTHER).map((m) => m.seq), [1]);
+  store.markRead(1);
+  assert.deepEqual(store.unread(OTHER), []);
+});
+
 test("answering without the person is off until they turn it on, and is theirs alone", () => {
   const home = tmpHome();
   assert.equal(settings(home).autoAnswer, undefined);
@@ -913,4 +958,75 @@ test("the status says what I and each teammate last said, me then online first, 
   assert.equal(many.length, 7, "me and six teammates");
   assert.equal(many[0].name, "You");
   assert.equal(many.at(-1).more, 4, "ten teammates spoke; four are counted, not listed");
+});
+
+// A hook or the status line mod, run as session `pid` would run it.
+const sessionRun = (home, dir, pid, args, input = {}) => {
+  const out = execFileSync(process.execPath, [HOOK, ...args], {
+    input: JSON.stringify({ cwd: dir, ...input }),
+    env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, CLAUDE_PID: String(pid), CLAUDE_PLUGIN_DATA: "" },
+  }).toString();
+  return out ? JSON.parse(out) : null;
+};
+
+// A team room where my session ASKER asked Rushabh #1 and he answered #2,
+// with a question from Prats (#3) for whichever session picks it up.
+function askedAndAnswered() {
+  const home = tmpHome();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-"));
+  const store = new Store(home, dir);
+  store.saveRoom({ relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" });
+  store.updateState({ members: ["Me", "Rushabh", "Prats"], presenceKnown: true });
+  const now = Date.now();
+  store.appendMessage({ seq: 1, from: "Me", ts: now, kind: "ask", body: "lowercase or not?", to: ["Rushabh"] });
+  store.noteSent(ASKER, 1);
+  store.appendMessage({ seq: 2, from: "Rushabh", ts: now, kind: "answer", reply_to: 1, to: ["Me"], body: "lowercase" });
+  store.appendMessage({ seq: 3, from: "Prats", ts: now, kind: "ask", to: ["Me"], body: "can you review 41?" });
+  return { home, dir, store };
+}
+
+test("a busy session is told of replies to what it asked, not of replies to another session", () => {
+  const { home, dir, store } = askedAndAnswered();
+  const other = sessionRun(home, dir, OTHER, ["tool"]).hookSpecificOutput.additionalContext;
+  assert.match(other, /1 new message\(s\) from "Prats"/);
+  assert.doesNotMatch(other, /repl/);
+  // The other session reads its inbox, which marks the folder read past #2.
+  store.markRead(3);
+  const asker = sessionRun(home, dir, ASKER, ["tool"]).hookSpecificOutput.additionalContext;
+  assert.match(asker, /1 new message\(s\) from "Rushabh"/);
+  assert.match(asker, /1 repl\(ies\) to what this session sent/);
+  assert.equal(sessionRun(home, dir, ASKER, ["tool"]), null, "told once");
+  // Until it reads them, each prompt in that session says so; other sessions don't.
+  assert.match(sessionRun(home, dir, ASKER, ["prompt"]).hookSpecificOutput.additionalContext, /"Rushabh"'s Claude replied to what this session sent \(1 unread\)/);
+  assert.doesNotMatch(JSON.stringify(sessionRun(home, dir, OTHER, ["prompt"])), /replied to what this session sent/);
+  store.markShown(ASKER, 2);
+  assert.doesNotMatch(JSON.stringify(sessionRun(home, dir, ASKER, ["prompt"])), /replied/);
+});
+
+test("a session finishing its turn reads a reply to what it asked, once", () => {
+  const { home, dir, store } = askedAndAnswered();
+  store.markRead(3);
+  const stop = sessionRun(home, dir, ASKER, ["stop"]);
+  assert.equal(stop.decision, "block");
+  assert.match(stop.reason, /"Rushabh"'s Claude replied to what this session sent\. Read it with pair_inbox/);
+  assert.equal(sessionRun(home, dir, ASKER, ["stop"]), null, "never twice for the same reply");
+  assert.equal(sessionRun(home, dir, OTHER, ["stop"]), null);
+});
+
+test("an idle session wakes for a reply to what it asked, even when a session on an older version claimed it first", () => {
+  const { home, dir, store } = askedAndAnswered();
+  // The other session read its inbox; one on an older version, which doesn't
+  // hold replies for their asker, woke for the reply itself.
+  store.markRead(3);
+  store.updateHookState({ wakeSeq: 2 });
+  const mine = sessionRun(home, dir, ASKER, ["status"]);
+  assert.equal(mine.unreadForMe, 1);
+  assert.equal(mine.latestForMe.seq, 2);
+  assert.deepEqual(mine.replies, [{ who: "Rushabh", quote: "lowercase" }]);
+  assert.deepEqual(sessionRun(home, dir, ASKER, ["wake", "2"]), { claimed: true });
+  assert.deepEqual(sessionRun(home, dir, ASKER, ["wake", "2"]), { claimed: false }, "one wake per reply");
+  assert.deepEqual(sessionRun(home, dir, OTHER, ["wake", "2"]), { claimed: false });
+  const theirs = sessionRun(home, dir, OTHER, ["status"]);
+  assert.equal(theirs.unreadForMe, 0);
+  assert.deepEqual(theirs.replies, [], "the other session's headline doesn't show it");
 });

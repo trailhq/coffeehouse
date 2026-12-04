@@ -8,6 +8,9 @@
 //                     receiptSeq (my read mark sent to the room),
 //                     reads (teammate name -> how far they've read)  (written by the server)
 //   hook-state.json   notifiedSeq, wakeSeq, ...               (written by the hooks)
+//   sessions.json     Claude Code process id -> what that session sent, and
+//                     how far it has seen and been told of replies to it
+//                     (see noteSent; written by the server and the hooks)
 
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -210,6 +213,11 @@ export function pruneSessions(home) {
     if (!Number.isInteger(pid) || isAlive(pid)) continue;
     fs.rmSync(path.join(home, "sessions", name), { force: true });
   }
+}
+
+// A Claude Code process id, as sessions.json keys it.
+function isSessionId(session) {
+  return /^\d+$/.test(String(session ?? "")) && Number(session) > 0;
 }
 
 function isAlive(pid) {
@@ -425,12 +433,75 @@ export class Store {
     }
   }
 
-  // Messages from other people that I haven't read yet.
-  unread() {
+  // Messages from other people that I haven't read yet, as one session sees
+  // them. Every session in this folder shares the read mark, so a reply to
+  // what another session sent is held for that session while it runs: read
+  // here, it would mark the reply read for the session that asked, which then
+  // never hears it. Replies to this session's own messages it hasn't shown
+  // yet count as unread even once another session has read past them.
+  // `session` is the Claude Code process id (see noteSent). A caller that
+  // can't tell which session it is (null) sees the folder as a whole.
+  unread(session = null) {
     const room = this.room();
     if (!room) return [];
     const { readSeq } = this.state();
-    return this.messages().filter((m) => m.seq > readSeq && m.from !== room.name);
+    const sessions = this.sessions();
+    const held = isSessionId(session) ? this.heldFor(session, sessions) : new Set();
+    const owed = new Set(this.owedTo(session, sessions).map((m) => m.seq));
+    return this.messages().filter((m) => m.from !== room.name && !held.has(m.seq) && (m.seq > readSeq || owed.has(m.seq)));
+  }
+
+  // Which session sent what: <project>/sessions.json, by Claude Code process
+  // id (the MCP server's parent, the hooks' CLAUDE_PID). Each entry has
+  //   sent   the seqs this session sent, newest 50
+  //   shown  the last reply to them that pair_inbox showed this session
+  //   told   the last reply to them its hooks told it about
+  //   woke   the last reply to them it woke for
+  // Entries of sessions that have exited are dropped on the next write.
+  sessions() {
+    return this.readJson("sessions.json", {});
+  }
+
+  updateSession(session, patch) {
+    if (!isSessionId(session)) return;
+    this.ensureDir();
+    this.withLock("sessions.lock", () => {
+      const all = this.sessions();
+      for (const pid of Object.keys(all)) if (!isAlive(Number(pid))) delete all[pid];
+      const now = { sent: [], shown: 0, told: 0, woke: 0, ...all[session] };
+      all[session] = { ...now, ...(typeof patch === "function" ? patch(now) : patch) };
+      this.writeJson("sessions.json", all);
+    });
+  }
+
+  // Records that `session` sent message `seq`, so replies to it go back there.
+  noteSent(session, seq) {
+    this.updateSession(session, (now) => ({ sent: [...now.sent.filter((s) => s !== seq), seq].slice(-50) }));
+  }
+
+  // Teammates' replies to what `session` sent, oldest first.
+  repliesTo(session, sessions = this.sessions()) {
+    const sent = new Set(sessions[session]?.sent ?? []);
+    if (!sent.size) return [];
+    const me = this.room()?.name;
+    return this.messages().filter((m) => sent.has(m.reply_to) && m.from !== me);
+  }
+
+  // Replies to `session` that its pair_inbox hasn't shown it yet.
+  owedTo(session, sessions = this.sessions()) {
+    if (!isSessionId(session)) return [];
+    const shown = sessions[session]?.shown ?? 0;
+    return this.repliesTo(session, sessions).filter((m) => m.seq > shown);
+  }
+
+  // Seqs of replies held for other sessions that are still running.
+  heldFor(session, sessions = this.sessions()) {
+    const held = new Set();
+    for (const pid of Object.keys(sessions)) {
+      if (pid === String(session) || !isAlive(Number(pid))) continue;
+      for (const m of this.repliesTo(pid, sessions)) held.add(m.seq);
+    }
+    return held;
   }
 
   // Whether a teammate's message is meant for me, which decides what wakes my
@@ -464,9 +535,9 @@ export class Store {
     };
   }
 
-  unreadForMe() {
+  unreadForMe(session = null) {
     const ctx = this.forMeContext();
-    return this.unread().filter((m) => this.forMe(m, ctx));
+    return this.unread(session).filter((m) => this.forMe(m, ctx));
   }
 
   // Whether a teammate's question is mine to answer. Following the room
@@ -587,6 +658,12 @@ export class Store {
 
   markRead(seq) {
     if (seq > this.state().readSeq) this.updateState({ readSeq: seq });
+  }
+
+  // pair_inbox showed `session` everything up to `seq`, replies to it included.
+  markShown(session, seq) {
+    if (!isSessionId(session) || !this.sessions()[session]) return;
+    this.updateSession(session, (now) => ({ shown: Math.max(now.shown, seq) }));
   }
 
   leave() {

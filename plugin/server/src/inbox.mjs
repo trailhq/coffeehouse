@@ -66,12 +66,12 @@ export function answeredForMe(store, now = Date.now()) {
 //   replies         unread answers to my messages
 //   answeredForYou  what my Claude sent in my name while I was away
 //   rest            every other unread message
-// Null outside a room.
-export function inboxSections(store, now = Date.now()) {
+// Null outside a room. `session` is whose view it is (see Store.unread).
+export function inboxSections(store, now = Date.now(), session = null) {
   const room = store.room();
   if (!room) return null;
   const ctx = store.forMeContext();
-  const unread = store.unread();
+  const unread = store.unread(session);
   const open = new Set(store.pending(now).toAnswer);
   const waitingOnYou = open.size ? store.messages().filter((m) => open.has(m.seq)) : [];
   const replies = unread.filter((m) => m.kind === "answer" && ctx.mine.has(m.reply_to));
@@ -83,8 +83,8 @@ export function inboxSections(store, now = Date.now()) {
 // plus my own open questions with who they wait on and whether that person
 // has read them (their read receipt). A question to the whole room has no
 // names, and counts as seen once anyone has read it.
-export function headlineItems(store, now = Date.now()) {
-  const sections = inboxSections(store, now);
+export function headlineItems(store, now = Date.now(), session = null) {
+  const sections = inboxSections(store, now, session);
   if (!sections) return null;
   const me = store.room().name;
   const plain = (name) => (isPlainName(name) ? name : "a teammate");
