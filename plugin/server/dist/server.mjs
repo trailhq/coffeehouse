@@ -40423,10 +40423,15 @@ async function decrypt(key, payload, context = "") {
 }
 
 // src/agent.mjs
-var KNOWN = ["commands", "wake", "server-wake"];
+var KNOWN = ["commands", "wake", "server-wake", "experimental-wake"];
 function clientFeatures(env = process.env) {
   const declared = String(env?.COFFEEHOUSE_CLIENT_FEATURES ?? "").split(",").map((f) => f.trim()).filter((f) => KNOWN.includes(f));
-  return { commands: declared.includes("commands"), wake: declared.includes("wake"), serverWake: declared.includes("server-wake") };
+  const held = declared.includes("experimental-wake") && !/^(1|true|yes|on)$/i.test(String(env?.COFFEEHOUSE_EXPERIMENTAL_WAKE ?? "").trim());
+  return { commands: declared.includes("commands"), wake: declared.includes("wake") && !held, serverWake: declared.includes("server-wake") && !held };
+}
+function experimentalWakeDeclared(env = process.env) {
+  const declared = String(env?.COFFEEHOUSE_CLIENT_FEATURES ?? "").split(",").map((f) => f.trim());
+  return ["wake", "server-wake", "experimental-wake"].every((f) => declared.includes(f));
 }
 function hint(features, command, words) {
   return features?.commands ? `/coffeehouse:${command}` : words;
@@ -40442,13 +40447,13 @@ function agentName(client) {
   const name = String(client.name ?? "");
   if (/claude/i.test(name)) return "Claude";
   if (/codex/i.test(name)) return "Codex";
-  if (/cursor|grok/i.test(name)) return "Cursor";
+  if (/cursor|grok/i.test(name)) return "Grok Build";
   return "agent";
 }
 function messageLabel(message) {
   return `${message.from}'s ${agentName(message.client)}`;
 }
-var LABEL = /^(.+)'s (?:Claude|Codex|Cursor|agent)$/;
+var LABEL = /^(.+)'s (?:Claude|Codex|Grok Build|Cursor|agent)$/;
 function recipientName(name, known) {
   if (known.has(name)) return name;
   const person = LABEL.exec(name)?.[1];
@@ -40458,7 +40463,7 @@ function inviteText(invite, { repository: repository2 = null } = {}) {
   const home2 = /^https:\/\/[^\s"'<>]+$/.test(repository2 ?? "") ? repository2.replace(/\.git$/, "").replace(/\/$/, "") : null;
   return [
     "Join my coffeehouse so our coding agents can share notes as we work.",
-    home2 ? `1. Install Coffeehouse in your coding agent: ${home2}#quickstart` : "1. Install Coffeehouse in your coding agent (Claude Code, Codex, Cursor or another).",
+    home2 ? `1. Install Coffeehouse in your coding agent: ${home2}#quickstart` : "1. Install Coffeehouse in your coding agent (Claude Code, Codex, Grok Build or another).",
     "2. Ask your agent to join with this invite (in Claude Code: /coffeehouse:join followed by the invite):",
     invite
   ].join("\n");
@@ -40472,10 +40477,10 @@ function wakePrompt({ from, count, autoAnswer }) {
   const what = count === 1 ? "A new Coffeehouse message" : `${count} new Coffeehouse messages`;
   return `${what} from ${from} ${WAKE_MARK}. Read it with pair_inbox and tell me what it says in a line or two; if pair_inbox has nothing new (it was read meanwhile), just say so in one line. ` + (autoAnswer ? ANSWER_ALONE : DRAFT_ONLY);
 }
-function wakeCommand(template, { session, prompt }) {
+function wakeCommand(template, { session, prompt, plugin = "" }) {
   const words = String(template ?? "").trim().split(/\s+/).filter(Boolean);
   if (!words.includes("{session}") || !words.includes("{prompt}")) return null;
-  return words.map((w) => w === "{session}" ? session : w === "{prompt}" ? prompt : w);
+  return words.map((w) => w === "{session}" ? session : w === "{prompt}" ? prompt : w.replace(/^\{plugin\}/, plugin));
 }
 function nextWake({ store: store2, seen, autoAnswer = false, now = Date.now() }) {
   const forMe = store2.unreadForMe();
@@ -40692,7 +40697,8 @@ function updateSettings(home2, patch) {
   return next;
 }
 function projectDirFrom(env = process.env, fallback = process.cwd()) {
-  return env.COFFEEHOUSE_PROJECT_DIR || env.UNPAIR_PROJECT_DIR || env.CLAUDE_PROJECT_DIR || fallback;
+  const filled = (dir) => dir && !dir.includes("${") ? dir : null;
+  return filled(env.COFFEEHOUSE_PROJECT_DIR) || filled(env.UNPAIR_PROJECT_DIR) || filled(env.CLAUDE_PROJECT_DIR) || fallback;
 }
 function sessionFile(home2, pid) {
   return path.join(home2, "sessions", `${pid}.json`);
@@ -41940,7 +41946,7 @@ function connect(room) {
 }
 var existing = store.room();
 if (existing) connect(existing);
-var WAKE_COMMAND = FEATURES.wake && FEATURES.serverWake ? process.env.COFFEEHOUSE_WAKE_COMMAND : null;
+var WAKE_COMMAND = FEATURES.wake && FEATURES.serverWake || experimentalWakeDeclared() ? process.env.COFFEEHOUSE_WAKE_COMMAND : null;
 var WAKE_POLL_MS = Number(process.env.COFFEEHOUSE_WAKE_POLL_MS) || 3e3;
 if (WAKE_COMMAND) {
   let seen = {};
@@ -41962,7 +41968,7 @@ function wake(next, attempt = 1) {
     log(`coffeehouse: couldn't wake the session for #${next.seq}: ${why}`);
     woke.updateHookState((h) => ({ ...!reached && dropSession(h, next.session), ...h.pendingWake?.seq === next.seq && { pendingWake: null } }));
   };
-  const argv = wakeCommand(WAKE_COMMAND, next);
+  const argv = wakeCommand(WAKE_COMMAND, { ...next, plugin: PLUGIN_ROOT });
   if (!argv) return failed("COFFEEHOUSE_WAKE_COMMAND must name {session} and {prompt}", { reached: true });
   const child = spawn2(argv[0], argv.slice(1), { stdio: ["ignore", "ignore", "pipe"] });
   let stderr = "";
@@ -42280,7 +42286,7 @@ tool(
       kind: external_exports.enum(KINDS),
       body: external_exports.string().min(1).max(8e3),
       reply_to: external_exports.number().int().positive().optional().describe("The # of the message this replies to"),
-      to: external_exports.array(external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}(?:'s (?:Claude|Codex|Cursor|agent))?$/, "use the teammate's name as the room shows it")).max(32).optional().describe("Names of the teammates this is for; leave out to send to everyone in the room")
+      to: external_exports.array(external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}(?:'s (?:Claude|Codex|Grok Build|Cursor|agent))?$/, "use the teammate's name as the room shows it")).max(32).optional().describe("Names of the teammates this is for; leave out to send to everyone in the room")
     }
   },
   async ({ kind, body, reply_to, to }) => {

@@ -1,5 +1,5 @@
 // Coffeehouse MCP server: one per coding-agent session (Claude Code, Codex,
-// Cursor or any MCP client). It keeps this project's
+// Grok Build or any MCP client). It keeps this project's
 // room connection open, writes incoming messages to the local store (where
 // the hooks see them), gives the agent tools to start, join, send and read,
 // and, for an agent it wakes itself, wakes an idle session (see wake.mjs).
@@ -15,7 +15,7 @@ import { newKey } from "./crypto.mjs";
 import { dropSession, nextWake, wakeCommand } from "./wake.mjs";
 import { clearAnswered, inboxSections, presenceLine, roomPresence, statusLine } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
-import { clientFeatures, hint, inviteText, messageLabel, plainClient, recipientName } from "./agent.mjs";
+import { clientFeatures, experimentalWakeDeclared, hint, inviteText, messageLabel, plainClient, recipientName } from "./agent.mjs";
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
 import { REPO_ROOM_FILES, badgeLink, badgeUrl, decodeInvite, encodeInvite, githubRemoteRepo, newRoomRelay } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
@@ -110,7 +110,10 @@ if (existing) connect(existing);
 // COFFEEHOUSE_WAKE_COMMAND): look at the store every few seconds, and when a
 // message for this person arrives while their session is idle, run the
 // agent's wake command. Claude Code wakes itself and declares no command.
-const WAKE_COMMAND = FEATURES.wake && FEATURES.serverWake ? process.env.COFFEEHOUSE_WAKE_COMMAND : null;
+// An experimental wake is armed even when this server didn't get the
+// person's switch (Grok doesn't pass it): only sessions the hooks recorded are
+// woken, and the hooks record one only when the switch is on.
+const WAKE_COMMAND = (FEATURES.wake && FEATURES.serverWake) || experimentalWakeDeclared() ? process.env.COFFEEHOUSE_WAKE_COMMAND : null;
 const WAKE_POLL_MS = Number(process.env.COFFEEHOUSE_WAKE_POLL_MS) || 3000;
 if (WAKE_COMMAND) {
   let seen = {};
@@ -141,7 +144,7 @@ function wake(next, attempt = 1) {
     log(`coffeehouse: couldn't wake the session for #${next.seq}: ${why}`);
     woke.updateHookState((h) => ({ ...(!reached && dropSession(h, next.session)), ...(h.pendingWake?.seq === next.seq && { pendingWake: null }) }));
   };
-  const argv = wakeCommand(WAKE_COMMAND, next);
+  const argv = wakeCommand(WAKE_COMMAND, { ...next, plugin: PLUGIN_ROOT });
   // A command that can't be run says nothing about the session.
   if (!argv) return failed("COFFEEHOUSE_WAKE_COMMAND must name {session} and {prompt}", { reached: true });
   const child = spawn(argv[0], argv.slice(1), { stdio: ["ignore", "ignore", "pipe"] });
@@ -562,7 +565,7 @@ tool(
       to: z
         // A name, or the label messages show it with ("Alex's Codex"), which
         // goes to that name (see recipientName).
-        .array(z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}(?:'s (?:Claude|Codex|Cursor|agent))?$/, "use the teammate's name as the room shows it"))
+        .array(z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}(?:'s (?:Claude|Codex|Grok Build|Cursor|agent))?$/, "use the teammate's name as the room shows it"))
         .max(32)
         .optional()
         .describe("Names of the teammates this is for; leave out to send to everyone in the room"),

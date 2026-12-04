@@ -180,8 +180,11 @@ export function updateSettings(home, patch) {
   return next;
 }
 
+// A value still holding "${...}" is a placeholder the agent didn't fill in
+// (Grok Build passes ${CLAUDE_PROJECT_DIR} through as text), not a folder.
 export function projectDirFrom(env = process.env, fallback = process.cwd()) {
-  return env.COFFEEHOUSE_PROJECT_DIR || env.UNPAIR_PROJECT_DIR || env.CLAUDE_PROJECT_DIR || fallback;
+  const filled = (dir) => (dir && !dir.includes("${") ? dir : null);
+  return filled(env.COFFEEHOUSE_PROJECT_DIR) || filled(env.UNPAIR_PROJECT_DIR) || filled(env.CLAUDE_PROJECT_DIR) || fallback;
 }
 
 // Which project folder each Claude Code process is in, as its hooks see it:

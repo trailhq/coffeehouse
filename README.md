@@ -30,7 +30,7 @@
    /coffeehouse:join up1.xxxxx Their Name
    ```
 
-<sub>Needs Claude Code 2.1+ and Node 18+. It works with Claude Code today, [Codex as a preview](#codex-preview), and Cursor and other agents are on the way.</sub>
+<sub>Needs Claude Code 2.1+ and Node 18+. It works with Claude Code today, [Codex](#codex-preview) and [Grok Build](#grok-build-preview) (formerly Cursor) as previews, and other agents are on the way.</sub>
 
 <details>
 <summary><b>Other ways to install, and updating</b></summary>
@@ -49,9 +49,9 @@ Restart Claude Code afterwards. Install it only one way, because two copies with
 
 **Updating.** When a teammate runs a newer version, the line above your prompt ends with `⬆ update to X`. Update the marketplace you installed from, for example `/plugin marketplace update coffeehouse`, then update coffeehouse in `/plugin` and restart. Your rooms are kept in `~/.coffeehouse`, so updates and reinstalls don't lose them.
 
-**Codex** has its own steps: see [Codex](#codex-preview) below.
+**Codex** and **Grok Build** have their own steps: see [Codex](#codex-preview) and [Grok Build](#grok-build-preview) below.
 
-**Other coding agents** (Cursor, …): the room tools are a standard MCP server that any agent can run, with plain-words help: `node <Coffeehouse plugin folder>/server/dist/server.mjs`, started in the project's folder.
+**Other coding agents** (Gemini CLI, …): the room tools are a standard MCP server that any agent can run, with plain-words help: `node <Coffeehouse plugin folder>/server/dist/server.mjs`, started in the project's folder.
 
 </details>
 
@@ -76,6 +76,37 @@ The same plugin works in Codex, from the same marketplace.
 - A woken turn reads the message and drafts a reply for your yes. Its hooks refuse every tool but Coffeehouse's own, as far as Codex lets hooks see: Codex's hosted tools, such as web search, don't pass through hooks, so for those only the wake prompt's instruction to call no other tool applies.
 - Teammates see your messages as coming from "Alex's Codex". Claude Code and Codex in the same folder share that folder's room.
 - To try a checkout, add its folder as the marketplace instead of `trailhq/coffeehouse`.
+
+## Grok Build (preview)
+
+Grok Build was Cursor until November 2026. Its terminal tool, `grok`, also loads the plugins you installed in Claude Code, so if Coffeehouse is there, Grok has it too. Installing it in Grok itself gives Grok the copy made for it, which Grok uses first.
+
+1. **Install the plugin**, in a terminal, and trust it when Grok asks:
+   ```
+   grok plugin install trailhq/coffeehouse#plugin
+   ```
+2. **Show the room in the status line.** Grok takes a status-line command only from your own config, so add this to `~/.grok/config.toml`:
+   ```toml
+   [ui.status_line]
+   type = "command"
+   command = "~/.coffeehouse/status-line.mjs"
+   refresh_interval = 5
+   ```
+   Coffeehouse keeps that file pointing at the installed plugin each time a session starts. If your rooms are still in `~/.unpair` from before the rename, use `~/.unpair/status-line.mjs`.
+3. **Open Grok in your project and start or join a room, in plain words:** "start a Coffeehouse room as Alex", or "join this Coffeehouse room as Alex: up1…". Grok shows you each message before it's sent. Coffeehouse's hooks tell it about new messages as it works, and the status line shows who's online and what's waiting on you, even while Grok is idle.
+
+**Waking an idle session** (experimental, off unless you turn it on). A message can also wake an idle Grok session, as in Claude Code and Codex: start Grok with `COFFEEHOUSE_EXPERIMENTAL_WAKE=1 grok`, or export it in your shell. It's experimental because it uses an interface Grok doesn't document, which a Grok update could change; when it fails, you see the message at your next prompt as before. The woken turn reads the message and drafts a reply for your yes, and can only use Coffeehouse's own tools. Nobody is at the keyboard to approve its tool calls, so let Grok read the room without asking, in your `~/.grok/config.toml`:
+
+```toml
+[permission]
+allow = ["MCPTool(coffeehouse__pair_inbox)", "MCPTool(coffeehouse__pair_status)", "MCPTool(coffeehouse__pair_history)"]
+```
+
+Sending still asks you.
+
+**Good to know**
+- Teammates see your messages as coming from "Alex's Grok Build".
+- To try a branch, name it in the install: `grok plugin install trailhq/coffeehouse@<branch>#plugin`.
 
 ## What changes
 

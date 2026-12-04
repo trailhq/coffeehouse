@@ -18,9 +18,10 @@ import { agentName } from "./agent.mjs";
 export const WAKE_MARK = "arrived while this session was idle";
 
 // The only tools a woken turn may call: Coffeehouse's own reading and replying,
-// on the server the plugin registers as "coffeehouse" (Codex names its tools
-// mcp__<server>__<tool>), and not on a server whose name merely contains it.
-export const WOKEN_TOOLS = /^mcp__coffeehouse__pair_(inbox|send|status|history)$/;
+// on the server the plugin registers as "coffeehouse", and not on a server
+// whose name merely contains it. Codex names its tools mcp__<server>__<tool>;
+// Grok Build names them <server>__<tool>.
+export const WOKEN_TOOLS = /^(?:mcp__)?coffeehouse__pair_(inbox|send|status|history)$/;
 
 const DRAFT_ONLY =
   "If it asks something you can answer from what you already know, draft the reply and show it to me for a yes before sending it with pair_send. " +
@@ -44,10 +45,11 @@ export function wakePrompt({ from, count, autoAnswer }) {
 // The agent's wake command as arguments, or null when it can't wake a named
 // session. Placeholders are whole arguments, so nothing in the prompt is ever
 // read by a shell.
-export function wakeCommand(template, { session, prompt }) {
+// {plugin} may start a word: the plugin's own folder, for a helper it ships.
+export function wakeCommand(template, { session, prompt, plugin = "" }) {
   const words = String(template ?? "").trim().split(/\s+/).filter(Boolean);
   if (!words.includes("{session}") || !words.includes("{prompt}")) return null;
-  return words.map((w) => (w === "{session}" ? session : w === "{prompt}" ? prompt : w));
+  return words.map((w) => (w === "{session}" ? session : w === "{prompt}" ? prompt : w.replace(/^\{plugin\}/, plugin)));
 }
 
 // The wake to start now, if any: the newest message meant for me, newer than
