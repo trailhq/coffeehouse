@@ -2,8 +2,9 @@
 // marketplace, through Codex's own manifest (.codex-plugin/plugin.json).
 //
 // What Codex 0.173 does with a plugin, found by trying it:
-// - it reads the repo's .claude-plugin/marketplace.json and copies the plugin
-//   folder into its cache;
+// - it reads the repo's .agents/plugins/marketplace.json (Claude Code's
+//   .claude-plugin one only when that is missing) and copies the plugin folder
+//   into its cache;
 // - it fills in no placeholder: ${CLAUDE_PLUGIN_ROOT}, ${PLUGIN_ROOT} and
 //   ${CLAUDE_PROJECT_DIR} reach the server as literal text;
 // - it starts a plugin's server in the folder its "cwd" names, relative to the
@@ -74,8 +75,20 @@ test("Codex installs the same plugin folder from the same marketplace, through i
     assert.match(manifest[key], /^\.\//, `${key} is a path inside the plugin`);
     assert.ok(fs.existsSync(path.join(pluginRoot, manifest[key])), `${manifest[key]} exists`);
   }
-  const market = readJson(path.join(repoRoot, ".claude-plugin", "marketplace.json"));
-  assert.deepEqual(market.plugins.map((p) => [p.name, p.source]), [["coffeehouse", "./plugin"]], "one entry serves both agents");
+  const market = readJson(path.join(repoRoot, ".agents", "plugins", "marketplace.json"));
+  assert.deepEqual(market.plugins.map((p) => [p.name, p.source]), [["coffeehouse", "./plugin"]], "one entry serves every agent");
+});
+
+// Codex looks for .agents/plugins/marketplace.json before Claude Code's file,
+// and any agent that follows the .agents convention can read it. Claude Code
+// reads .claude-plugin/marketplace.json unless told another path, which its
+// `plugin marketplace add` can't do, and every install already points there,
+// so that copy stays, word for word the same.
+test("the marketplace has a generic home, and Claude Code's copy says the same", () => {
+  const generic = fs.readFileSync(path.join(repoRoot, ".agents", "plugins", "marketplace.json"), "utf8");
+  const claude = fs.readFileSync(path.join(repoRoot, ".claude-plugin", "marketplace.json"), "utf8");
+  assert.equal(claude, generic, "change both marketplace files together");
+  assert.doesNotMatch(generic, /Claude(?! Code)/, "it lists the plugin for every agent, not only Claude");
 });
 
 test("Codex starts the server from the plugin folder", () => {

@@ -1,6 +1,6 @@
 {
   "name": "coffeehouse",
   "owner": { "name": "coffeehouse" },
-  "metadata": { "description": "Slack for your team's Claudes." },
-  "plugins": [{ "name": "coffeehouse", "source": "./plugin", "description": "Let teammates' Claude Code sessions share decisions and ask each other questions." }]
+  "metadata": { "description": "Slack for your team's coding agents." },
+  "plugins": [{ "name": "coffeehouse", "source": "./plugin", "description": "Let teammates' coding-agent sessions (Claude Code, Codex and others) share decisions and ask each other questions." }]
 }
