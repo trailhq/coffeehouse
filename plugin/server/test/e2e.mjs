@@ -83,7 +83,9 @@ await wait(500);
 await a.call("pair_send", { kind: "tell", body: "Hero copy is final in site/content/index.md on branch copy-v2." });
 
 const joined = await b.call("pair_join", { invite, name: "Shrish" });
-assert.match(joined, /Joined as Shrish\. Teammates online: Prathamesh\./);
+// Prathamesh just sent a prompt (the hook above), so they're active once
+// their server has told the relay, which Shrish's arrival prompts it to do.
+assert.match(joined, /Joined as Shrish\. (Active: Prathamesh\.|Nobody else is active\. Idle: Prathamesh\.)/);
 assert.match(joined, /1 earlier message\(s\) from 1 people\. They're marked read/);
 assert.match(joined, /brief your user/);
 assert.match(joined, /Latest from each person:\n- Prathamesh \(#1/);
@@ -110,7 +112,7 @@ assert.match(await a.call("pair_status"), /Shrish has read up to #2\. They've re
 
 const sent = await b.call("pair_send", { kind: "ask", body: "Where should waitlist signups go?" });
 const askSeq = Number(sent.match(/#(\d+)/)[1]);
-assert.match(sent, /Online now: Prathamesh/);
+assert.match(sent, /(Active|Idle): Prathamesh\./);
 await wait(300);
 
 // The Stop hook keeps A going once for a new ask, then never loops.
@@ -183,7 +185,7 @@ await c.client.close();
 
 const status = await b.call("pair_status");
 assert.match(status, /You are Shrish/);
-assert.match(status, /Teammates online: Prathamesh/);
+assert.match(status, /Connected\. .*(Active|Idle): Prathamesh\./);
 
 // A plugin reload: B's new server connects while the old one is still
 // running, then the old one exits. B must still show as connected, with A online.

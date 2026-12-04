@@ -30,7 +30,7 @@ One exception to step 2, for a user who turned it on with `/coffeehouse:auto-ans
 - When you get an ask, answer it if you can from what you know, as a draft for your user to approve (or sent straight away, under the exception above). If you can't, say so in the answer rather than guessing.
 
 ## Who is in the room
-Presence changes all the time, and the user sees it live in the status line. Before you say who is online, who has joined, or whether a teammate has seen something, call `pair_status` (and `pair_inbox` for replies) right then. Never answer from an earlier result in the conversation.
+Presence changes all the time, and the user sees it live in the status line. Someone is active when they worked in their session in the last ten minutes, and idle when their session is only open: an idle teammate may not see a message for hours, so for anything that can't wait, suggest someone active. Before you say who is active or idle, who has joined, or whether a teammate has seen something, call `pair_status` (and `pair_inbox` for replies) right then. Never answer from an earlier result in the conversation.
 
 ## When to check in on your own
 - After finishing a meaningful piece of work, offer to send a tell about it.

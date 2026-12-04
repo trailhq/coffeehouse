@@ -265,7 +265,10 @@ const ROWS: [string, object, string][] = [
   ['6. waiting on the whole room', { waitingOn: [{ who: [], quote: 'who owns the relay?', seen: true }] }, `⏳ You're waiting on the room: "who owns the relay?" · seen`],
   ['6. several open asks', { waitingOn: [W_PRATS, { who: ['Aarsh'], quote: 'a', seen: true }, { who: [], quote: 'b', seen: false }] }, `⏳ You're waiting on Prats, Aarsh +1`],
   ['7. only other unread messages', { unread: 7 }, '✉ 7 unread · /coffeehouse:inbox'],
-  ['8. nothing', {}, '● 6 online · all caught up'],
+  ['8. nothing, some teammates working and some sessions left open', { active: ['Prats', 'Aarsh'] }, '● 2 active · 4 idle · all caught up'],
+  ['8. nothing, everyone working', { active: ['Aarsh', 'Nithin', 'Prats', 'Revanth', 'Shrish', 'Srinivas'] }, '● 6 active · all caught up'],
+  ['8. nothing, only sessions left open', { active: [] }, '○ No one else active · 6 idle · all caught up'],
+  ["8. nothing, on a relay that doesn't tell active from idle", {}, '● 6 online · all caught up'],
   ['8. nothing, and nobody else here', { others: [] }, '○ No one else online · all caught up'],
 ]
 for (const [name, status, line] of ROWS) {
@@ -752,7 +755,10 @@ test('a report redrafted after the yes has to be shown again before it is filed'
 test("a button on the bar opens what each teammate last said, and closes it", async ($, on) => {
   const people = [
     { name: 'You', me: true, online: true, said: 'PR 37 is ready', ago: '1m ago' },
-    { name: 'Karthik', online: true, said: 'Plan for other agents is posted', ago: '5m ago' },
+    { name: 'Karthik', online: true, active: true, said: 'Plan for other agents is posted', ago: '5m ago' },
+    { name: 'Anay', online: true, active: false, said: 'left this open overnight', ago: '9h ago' },
+    // From a relay that doesn't tell active from idle.
+    { name: 'Nithin', online: true, said: 'taking track 4', ago: '2h ago' },
     { name: 'Aarsh', online: false, said: 'sign-in fix is up as PR 27', ago: '3h ago', more: 4 },
   ]
   engine(on, [{ ...ME, others: ['Karthik'], unread: 0, latest: null, people }], 0)
@@ -764,7 +770,9 @@ test("a button on the bar opens what each teammate last said, and closes it", as
 
   await ui.press({ key: 'who' })
   expect((await ui.find({ type: 'Button', key: 'who' }))?.props.label).toBe('hide')
-  expect((await ui.find({ type: 'Text', text: /Plan for other agents/ }))?.text).toBe('Karthik · online · 5m ago: Plan for other agents is posted')
+  expect((await ui.find({ type: 'Text', text: /Plan for other agents/ }))?.text).toBe('Karthik · active · 5m ago: Plan for other agents is posted')
+  expect((await ui.find({ type: 'Text', text: /left this open/ }))?.text).toBe('Anay · idle · 9h ago: left this open overnight')
+  expect((await ui.find({ type: 'Text', text: /track 4/ }))?.text).toBe('Nithin · online · 2h ago: taking track 4')
   expect((await ui.find({ type: 'Text', text: /sign-in fix/ }))?.text).toBe('Aarsh · offline · 3h ago: sign-in fix is up as PR 27')
   expect((await ui.find({ type: 'Text', text: /PR 37 is ready/ }))?.text).toBe('You · 1m ago: PR 37 is ready')
   expect((await ui.find({ type: 'Text', text: /more in the room/ }))?.text).toBe('+4 more in the room')

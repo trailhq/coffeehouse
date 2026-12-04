@@ -25,6 +25,9 @@ export type RoomView =
       connected: boolean
       // How many teammates are online.
       here: number
+      // How many of them had a turn in the last ten minutes; the rest are
+      // idle. Null when the relay doesn't tell them apart.
+      active: number | null
       asks: Ask[]
       // Online teammates at their tables, and the away ones folded into a line.
       seats: Seat[]
@@ -39,10 +42,11 @@ export type RoomView =
 // One thing a teammate told the room, as check-inbox's `person` prints it;
 // `answered`, on a question, whether anyone answered it.
 export type Said = { seq: number; kind: string; to: string[]; ago: string; minutes: number; body: string; answered?: boolean }
-// A teammate's table, opened from the room: who, whether they're online, their
+// A teammate's table, opened from the room: who, whether they're online (and
+// then `active`, a turn in the last ten minutes, or idle, when known), their
 // away note, and the last few things they said, newest first. `me` when it is
 // your own.
-export type Table = { who: string; name: string; me: boolean; online: boolean; away: string | null; messages: Said[] }
+export type Table = { who: string; name: string; me: boolean; online: boolean; active?: boolean; away: string | null; messages: Said[] }
 
 declare module 'claude-code' {
   interface PluginState {

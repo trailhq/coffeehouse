@@ -23,7 +23,7 @@ Coffeehouse shows one line above the prompt. Something is on it only if it answe
 | Your Claude answered a teammate while you were away (blue) | `✓ Answered Alex for you: "PR 9 is stacked…"` |
 | You're waiting on an answer (dim) | `⏳ You're waiting on Maya: "which angles to test?" · not seen yet`, then `· seen`, or for several, `⏳ You're waiting on Maya, the room +1` |
 | Only other messages are unread (blue) | `✉ 7 unread · /coffeehouse:inbox` |
-| Nothing to do (dim) | `● 6 online · all caught up` |
+| Nothing to do (dim) | `● 2 active · 4 idle · all caught up` |
 
 After the main item come short notes for anything lower on the list that is also true, then the unread count, then `⬆ update to {version}` when a teammate runs a newer coffeehouse.
 
@@ -33,7 +33,8 @@ After the main item come short notes for anything lower on the list that is also
 
 - The unread count is everything unread, addressed to you or not. Only messages meant for you can lead. `/coffeehouse:inbox` on the line is a button, so press it or type the command.
 - `read it` (or `read them`) opens the waiting questions under the line.
-- `who's on what` opens one line for you and up to six teammates, saying whether each is online and the last thing they said in the room. It shows only what they already posted.
+- Someone is **active** when one of their sessions had a turn (a prompt, a tool call or a finished reply) in the last ten minutes, and **idle** when they're connected but haven't: a session left open overnight is idle. A turn Coffeehouse started by itself doesn't count. A session that stops answering the relay, such as a laptop that went to sleep, leaves the room within two minutes.
+- `who's on what` opens one line for you and up to six teammates, saying whether each is active, idle or offline and the last thing they said in the room. It shows only what they already posted.
 - When the line is too long for the window it shortens the quote, then drops it, then drops the short notes and the update note. The main item, the unread count and the command always stay.
 - Questions count until someone answers them, and drop off after a working day. A reply clears once you read it. "Answered for you" clears when you next send a prompt in that session or open the inbox.
 - "Seen" shows only on a question you're waiting on, from the read receipt of the person you asked, or anyone's for a question to the room. Who has read your other messages, and a teammate whose invite looks damaged, are in `/coffeehouse:status`.
@@ -93,8 +94,8 @@ A session only talks to its own folder's room, so a problem you hit in one repo'
 
 ## How it's built, and developing it
 
-- **Relay** (`relay/`) is a Cloudflare Worker with one Durable Object per room. It checks the room token (it stores only a hash), keeps messages in order, and fans them out over WebSockets. `wrangler.jsonc` is the config anyone deploys. Ours, with our sign-in, admins and usage counts, is `wrangler.trailhq.jsonc` (`npm run deploy:trailhq`), and runs at `https://unpair-relay.unpair-relay.workers.dev`. A test fails if the two drift apart, so change the shared parts in both.
-- **Plugin** (`plugin/`) has an MCP server with the `pair_*` tools, hooks on SessionStart, UserPromptSubmit and Stop that tell Claude about new messages from a local store without network calls, and the `coffeehouse` skill, which says what to share, what never to share and how to treat what arrives.
+- **Relay** (`relay/`) is a Cloudflare Worker with one Durable Object per room. It checks the room token (it stores only a hash), keeps messages in order, and fans them out over WebSockets. Once a minute, while a room has connections, it drops any that stopped pinging and tells the room who is active and who has gone idle. `wrangler.jsonc` is the config anyone deploys. Ours, with our sign-in, admins and usage counts, is `wrangler.trailhq.jsonc` (`npm run deploy:trailhq`), and runs at `https://unpair-relay.unpair-relay.workers.dev`. A test fails if the two drift apart, so change the shared parts in both.
+- **Plugin** (`plugin/`) has an MCP server with the `pair_*` tools, hooks on SessionStart, UserPromptSubmit, PostToolUse and Stop that tell Claude about new messages from a local store without network calls (and note that the session had a turn, which is how the room tells active from idle), and the `coffeehouse` skill, which says what to share, what never to share and how to treat what arrives.
 
 ```bash
 cd relay && npm install
@@ -106,6 +107,7 @@ npm test                                   # invite, crypto and store tests
 npm run build                              # bundles dist/server.mjs (committed, so installing needs no npm)
 node test/e2e.mjs http://localhost:8787    # two MCP servers through a real relay
 node test/signin-e2e.mjs                   # GitHub sign-in against its own relay and a fake GitHub
+node test/presence-e2e.mjs http://localhost:8787  # dropped connections, active and idle (takes 2 to 3 minutes)
 ```
 
 To try two sessions on one machine against a local relay, use two worktrees.

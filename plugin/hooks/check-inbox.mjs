@@ -16,11 +16,15 @@
 //               keyboard (auto-answer), for the headline and the inbox
 //   seen     -> the person is back at the keyboard: drop those notes
 //
-// Reads only the local store, so it is fast and never touches the network.
+// Each prompt, tool call and stop also notes that this session had a turn
+// (at most once a minute), which the server reports to the relay: it is how
+// the room tells who is active from who left a session open.
+//
+// Reads and writes only the local store, so it is fast and never touches the network.
 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { clearAnswered, firstWords, headlineItems, noteAnswered } from "../server/src/inbox.mjs";
+import { clearAnswered, firstWords, headlineItems, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
 import { repoInvite } from "../server/src/invite.mjs";
 import { Store, adoptRooms, bindSession, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, settings } from "../server/src/store.mjs";
 
@@ -66,6 +70,14 @@ if (!room) {
   process.exit(0);
 }
 
+if (event === "prompt" || event === "tool" || event === "stop") {
+  try {
+    store.noteTurn({ session: typeof input.session_id === "string" ? input.session_id : null, prompt: event === "prompt" ? String(input.prompt ?? "") : null });
+  } catch {
+    // Presence is never worth failing a hook for.
+  }
+}
+
 // Names come from teammates; show only plain ones, quoted.
 const q = (name) => (isPlainName(name) ? `"${name}"` : '"(unnamed)"');
 const unread = store.unread();
@@ -81,10 +93,10 @@ const summary =
   (forMe.length ? `, ${forMe.length} of them for you${asks.length ? `, including ${asks.length} question(s)` : ""}` : ", none addressed to you");
 
 if (event === "session") {
-  const others = store.state().members.filter((m) => m !== room.name).map(q);
+  const { others } = roomPresence(store.state(), room.name);
   const lines = [`This project is in a coffeehouse as ${room.name}. Teammates' Claudes can send you notes; use the coffeehouse skill.`];
   if (unread.length) lines.push(`${summary}. Read them with pair_inbox when it fits.`);
-  if (others.length) lines.push(`Online: ${others.join(", ")}.`);
+  if (others.length) lines.push(presenceLine(store.state(), room.name, { show: q }));
   emit({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join(" ") } });
 } else if (event === "prompt") {
   const lines = [];
@@ -101,7 +113,7 @@ if (event === "session") {
     if (joined.length) changes.push(`${joined.join(", ")} came online`);
     if (left.length) changes.push(`${left.join(", ")} went offline`);
     if (changes.length) {
-      lines.push(`coffeehouse update: ${changes.join("; ")}. Online now: ${online.map(q).join(", ") || "no teammates"}.`);
+      lines.push(`coffeehouse update: ${changes.join("; ")}. ${presenceLine(store.state(), room.name, { show: q })}`);
     }
     store.updateHookState({ lastOnline: online });
   }
@@ -199,6 +211,9 @@ function printStatus() {
     name: room.name,
     connected: Boolean(s.connected),
     others: (s.members || []).filter((m) => m !== room.name && isPlainName(m)),
+    // Who of them had a turn in the last ten minutes (the rest are idle);
+    // null when the relay doesn't say.
+    active: roomPresence(s, room.name).active,
     unread: unread.length,
     // What's meant for me: only this pops up and wakes the session.
     unreadForMe: forMe.length,
@@ -220,7 +235,7 @@ function printStatus() {
     awayNotes: Object.fromEntries(Object.entries(store.away()).filter(([name]) => isPlainName(name)).map(([name, a]) => [name, a.note])),
     unreadFrom: unread.reduce((counts, m) => (isPlainName(m.from) ? { ...counts, [m.from]: (counts[m.from] ?? 0) + 1 } : counts), {}),
     // What each teammate last told the room, for "who's on what" in the band.
-    people: whoIsOnWhat(s.members || []),
+    people: whoIsOnWhat(s.members || [], Array.isArray(s.active) ? s.active : null),
     update: newerAvailable(),
     latest: latest ? { seq: latest.seq, from: isPlainName(latest.from) ? latest.from : "a teammate", kind: latest.kind } : null,
   });
@@ -229,8 +244,9 @@ function printStatus() {
 // One line per teammate heard from in the last week: the last thing they
 // said in the room, in their own words, cut short. Nothing new is asked of
 // anyone; it is what they already said. The person's own line is first, then
-// whoever is online, then whoever spoke most recently.
-function whoIsOnWhat(online, now = Date.now()) {
+// whoever is active, then whoever else is online, then whoever spoke most
+// recently. `active` is null when the relay doesn't tell active from idle.
+function whoIsOnWhat(online, active, now = Date.now()) {
   // Declared here, not beside the function: status runs before the rest of
   // this file's constants exist.
   const WHO_DAYS = 7;
@@ -238,6 +254,9 @@ function whoIsOnWhat(online, now = Date.now()) {
   const WHO_MAX = 6;
   const WHO_CHARS = 90;
   const here = new Set(online);
+  const turned = active && new Set(active);
+  // Only someone online is active or idle, and only when the relay says.
+  const activity = (name) => (turned && here.has(name) ? { active: turned.has(name) } : {});
   const last = new Map();
   for (const m of store.messages()) {
     if (!isPlainName(m.from) || m.status || now - m.ts > WHO_DAYS * 24 * 60 * 60 * 1000) continue;
@@ -254,8 +273,8 @@ function whoIsOnWhat(online, now = Date.now()) {
   // the last hour"; `ago` is the same, as words.
   const minutes = (ts) => Math.max(0, Math.round((now - ts) / 60000));
   const everyone = [...last.entries()]
-    .map(([name, v]) => ({ name, online: here.has(name), said: v.said, ago: ago(now - v.ts), minutes: minutes(v.ts) }))
-    .sort((a, b) => Number(b.online) - Number(a.online) || last.get(b.name).ts - last.get(a.name).ts);
+    .map(([name, v]) => ({ name, online: here.has(name), ...activity(name), said: v.said, ago: ago(now - v.ts), minutes: minutes(v.ts) }))
+    .sort((a, b) => Number(b.active === true) - Number(a.active === true) || Number(b.online) - Number(a.online) || last.get(b.name).ts - last.get(a.name).ts);
   const others = everyone.slice(0, WHO_MAX);
   // How many more were left out, carried on the last line shown.
   if (everyone.length > WHO_MAX && others.length) others[others.length - 1].more = everyone.length - WHO_MAX;
@@ -293,7 +312,11 @@ function printPerson(name) {
       ...(m.kind === "ask" ? { answered: all.some((a) => a.reply_to === m.seq && a.from !== m.from) } : {}),
     }));
   const away = store.away()[name];
-  emit({ name, online: name === room.name || (store.state().members || []).includes(name), away: away ? away.note : null, messages });
+  const s = store.state();
+  const online = name === room.name || (s.members || []).includes(name);
+  // Active or idle, for someone else who is online, when the relay says.
+  const activity = online && name !== room.name && Array.isArray(s.active) ? { active: s.active.includes(name) } : {};
+  emit({ name, online, ...activity, away: away ? away.note : null, messages });
 }
 
 function ago(ms) {

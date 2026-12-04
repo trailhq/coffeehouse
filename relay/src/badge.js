@@ -1,9 +1,10 @@
-// The "who's online" badge a repo can put in its README:
+// The "who's active" badge a repo can put in its README:
 //
-//   GET /rooms/:room/badge/:key       -> SVG, e.g. "coffeehouse | 3 online"
+//   GET /rooms/:room/badge/:key       -> SVG, e.g. "coffeehouse | 3 active"
 //   GET /rooms/:room/badge/:key.json  -> the same, for shields.io's endpoint badge
 //
-// It shows counts only, never names or messages. The key is derived from the
+// It counts the people with a turn in the last 10 minutes (see presence.js),
+// not everyone with a session left open. It shows counts only, never names or messages. The key is derived from the
 // room token's hash, so only someone with the invite can make the URL, and
 // publishing the URL is how a room turns its badge on. The URL can't be turned
 // back into the token or the invite.
@@ -20,28 +21,28 @@ export function isBadgeKey(key) {
   return typeof key === "string" && key.length === KEY_LENGTH && /^[A-Za-z0-9_-]+$/.test(key);
 }
 
-export function badgeMessage(online) {
-  return `${online} online`;
+export function badgeMessage(active) {
+  return `${active} active`;
 }
 
 const GREEN = "#2ea44f";
 const GREY = "#9f9f9f";
 const LABEL_BG = "#555";
 
-export function badgeJson(online) {
-  return { schemaVersion: 1, label: "coffeehouse", message: badgeMessage(online), color: online > 0 ? "2ea44f" : "9f9f9f" };
+export function badgeJson(active) {
+  return { schemaVersion: 1, label: "coffeehouse", message: badgeMessage(active), color: active > 0 ? "2ea44f" : "9f9f9f" };
 }
 
 // Roughly Verdana 11px, as shields.io badges use; close enough to size the box.
 const textWidth = (text) => Math.round(text.length * 6.6 + 10);
 
-export function badgeSvg(online) {
+export function badgeSvg(active) {
   const label = "coffeehouse";
-  const message = badgeMessage(online);
+  const message = badgeMessage(active);
   const lw = textWidth(label);
   const mw = textWidth(message);
   const w = lw + mw;
-  const color = online > 0 ? GREEN : GREY;
+  const color = active > 0 ? GREEN : GREY;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="20" role="img" aria-label="${label}: ${message}">
 <title>${label}: ${message}</title>
 <linearGradient id="s" x2="0" y2="100%"><stop offset="0" stop-color="#bbb" stop-opacity=".1"/><stop offset="1" stop-opacity=".1"/></linearGradient>

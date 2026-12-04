@@ -4,7 +4,7 @@
 //   GET  /rooms/:room/ws?token=...&name=...     -> WebSocket (see protocol.js)
 //   GET  /config                                -> { github } (sign-in settings)
 //   POST /rooms/:room/sign-in                   -> { login } (see github.js)
-//   GET  /rooms/:room/badge/:key[.json]         -> "coffeehouse | N online" (see badge.js)
+//   GET  /rooms/:room/badge/:key[.json]         -> "coffeehouse | N active" (see badge.js)
 //   GET  /metrics                               -> usage counts, when enabled (see metrics.js)
 //
 // The room token is checked on every connection; only its SHA-256 is stored.
@@ -14,6 +14,7 @@ import { BADGE_HEADERS, badgeJson, badgeKey, badgeSvg, isBadgeKey } from "./badg
 import { allowed, clientKey, tooMany } from "./limits.js";
 import { Metrics, metricsResponse } from "./metrics.js";
 import { SignInError, admit, checkGitHubUser, claim, githubConfig, isOwner, publicConfig } from "./github.js";
+import { SILENT_CLOSE, SWEEP_MS, isActive, isSilent, presenceOf, turnTime } from "./presence.js";
 import {
   MAX_MESSAGES_PER_ROOM,
   ProtocolError,
@@ -185,17 +186,66 @@ export class Room extends DurableObject {
     return this.sql.exec(`SELECT github_id, checked_at FROM devices WHERE secret_hash = ?`, secretHash).toArray()[0] ?? null;
   }
 
+  // The connections that count. A socket this relay closed can stay in
+  // getWebSockets() until its peer answers the close, which a dead peer never
+  // does, so each is marked gone first and left out from then on.
+  live(leaving) {
+    return this.ctx.getWebSockets().filter((ws) => {
+      if (ws === leaving) return false;
+      const a = ws.deserializeAttachment();
+      return a != null && a.gone !== true;
+    });
+  }
+
+  drop(ws, code, reason) {
+    try {
+      ws.serializeAttachment({ ...ws.deserializeAttachment(), gone: true });
+      ws.close(code, reason);
+    } catch {
+      // Already closing.
+    }
+  }
+
   // Closes every connection of the members matching `which`, with a reason
   // the client shows its user. 4001: sign in needed. 4003: removed.
   closeWhere(which, code, reason) {
-    for (const ws of this.ctx.getWebSockets()) {
-      if (!which(ws.deserializeAttachment())) continue;
-      try {
-        ws.close(code, reason);
-      } catch {
-        // Already closing.
-      }
+    for (const ws of this.live()) {
+      if (which(ws.deserializeAttachment())) this.drop(ws, code, reason);
     }
+  }
+
+  // A room with connections checks them every SWEEP_MS; an empty room has no
+  // alarm, so it costs nothing.
+  async scheduleSweep() {
+    if ((await this.ctx.storage.getAlarm()) == null) await this.ctx.storage.setAlarm(Date.now() + SWEEP_MS);
+  }
+
+  // The sweep. The relay answers pings without waking (the auto-response in
+  // the constructor), so nothing else would notice a client that stopped:
+  // drop every connection silent for SILENT_MS, and tell the room when that,
+  // or time passing since someone's last turn, changed who is here or active.
+  async alarm() {
+    try {
+      const now = Date.now();
+      let dropped = 0;
+      for (const ws of this.live()) {
+        const lastPing = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? null;
+        if (!isSilent({ lastPing, connectedAt: ws.deserializeAttachment().connectedAt }, now)) continue;
+        this.drop(ws, SILENT_CLOSE, "no ping for a minute; reconnect");
+        dropped++;
+      }
+      if (dropped || this.activeNow(now) !== this.meta("active_shown")) this.broadcastPresence();
+    } catch (err) {
+      // A throw would be retried a few times and then leave the room unswept.
+      console.error("sweep failed:", err?.message ?? err);
+    }
+    if (this.live().length) await this.ctx.storage.setAlarm(Date.now() + SWEEP_MS);
+  }
+
+  // Who is active right now, as one string to compare with what the room
+  // was last told.
+  activeNow(now, leaving) {
+    return JSON.stringify(presenceOf(this.live(leaving).map((ws) => ws.deserializeAttachment()), now).active.sort());
   }
 
   // POST /rooms/:room/sign-in { token, name, member, githubToken }
@@ -275,7 +325,7 @@ export class Room extends DurableObject {
     return Response.json({ login: who.login, via: who.via, owner: this.isOwner(who.id, who.login) });
   }
 
-  // The README badge: how many people are connected, nothing else. Same
+  // The README badge: how many people are active, nothing else. Same
   // answer for a wrong key and a missing room, so it reveals neither.
   async badge(url) {
     const [, key, ext] = url.pathname.match(/\/badge\/([^/.]+)(\.json|\.svg)?$/) ?? [];
@@ -283,11 +333,17 @@ export class Room extends DurableObject {
     if (!tokenHash || !key || !safeEqual(key, await badgeKey(tokenHash))) {
       return new Response("no such badge", { status: 404, headers: BADGE_HEADERS });
     }
-    const online = new Set(this.ctx.getWebSockets().map((ws) => ws.deserializeAttachment()?.name).filter(Boolean)).size;
+    const now = Date.now();
+    const active = new Set(
+      this.live()
+        .map((ws) => ws.deserializeAttachment())
+        .filter((a) => isActive(a, now))
+        .map((a) => a.name),
+    ).size;
     const room = url.pathname.match(/^\/rooms\/([^/]+)\//)?.[1];
     if (room) void record(this.metrics.badgeViewed(room));
-    if (ext === ".json") return Response.json(badgeJson(online), { headers: BADGE_HEADERS });
-    return new Response(badgeSvg(online), { headers: { ...BADGE_HEADERS, "Content-Type": "image/svg+xml; charset=utf-8" } });
+    if (ext === ".json") return Response.json(badgeJson(active), { headers: BADGE_HEADERS });
+    return new Response(badgeSvg(active), { headers: { ...BADGE_HEADERS, "Content-Type": "image/svg+xml; charset=utf-8" } });
   }
 
   async init(tokenHash, creatorHash = null) {
@@ -350,8 +406,11 @@ export class Room extends DurableObject {
     // A client can ask to be left out of the usage counts (count=0): its seat
     // is then never recorded, connecting or sending.
     const counted = url.searchParams.get("count") !== "0";
-    server.serializeAttachment({ name, login, githubId, room, counted });
+    // connectedAt: for the sweep, until the first ping. activeAt: when this
+    // session last had a turn; none yet, so a new connection starts idle.
+    server.serializeAttachment({ name, login, githubId, room, counted, connectedAt: Date.now(), activeAt: 0 });
     if (room && counted) void record(this.metrics.seatActive(room, skeleton));
+    await this.scheduleSweep();
     this.broadcastPresence();
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -387,7 +446,17 @@ export class Room extends DurableObject {
       if (prev.length && prev[0].seq >= seq) return;
       this.sql.exec(`INSERT OR REPLACE INTO reads (name, seq) VALUES (?, ?)`, name, seq);
       const wire = JSON.stringify({ type: "read", name, seq });
-      for (const peer of this.ctx.getWebSockets()) peer.send(wire);
+      this.sendAll(wire);
+      return;
+    }
+
+    if (frame.type === "active") {
+      // This session had a turn. The room is told only when that changes who
+      // is active; the sweep tells it when someone goes idle.
+      const a = ws.deserializeAttachment();
+      const now = Date.now();
+      ws.serializeAttachment({ ...a, activeAt: turnTime(a.activeAt, frame.ago, now) });
+      if (this.activeNow(now) !== this.meta("active_shown")) this.broadcastPresence();
       return;
     }
 
@@ -487,27 +556,48 @@ export class Room extends DurableObject {
       )
       .one();
     const wire = JSON.stringify(toWire(row));
-    for (const peer of this.ctx.getWebSockets()) peer.send(wire);
+    this.sendAll(wire);
     // A seat that opted out is never counted. Sockets from before the counts
     // carry no room; they're counted once they reconnect.
     if (room && counted !== false) void record(this.metrics.seatActive(room, nameSkeleton(name), { messages: 1 }));
   }
 
   async webSocketClose(ws) {
-    ws.close();
-    this.broadcastPresence(ws);
+    try {
+      ws.close();
+    } catch {
+      // Already closed, by the sweep or an owner.
+    }
+    await this.left(ws);
   }
 
   async webSocketError(ws) {
+    await this.left(ws);
+  }
+
+  async left(ws) {
     this.broadcastPresence(ws);
+    if (!this.live(ws).length) await this.ctx.storage.deleteAlarm();
+  }
+
+  sendAll(wire) {
+    for (const s of this.live()) {
+      try {
+        s.send(wire);
+      } catch {
+        // The socket is closing; its own close event will update presence.
+      }
+    }
   }
 
   broadcastPresence(leaving) {
-    const sockets = this.ctx.getWebSockets().filter((s) => s !== leaving);
-    const attachments = sockets.map((s) => s.deserializeAttachment());
-    const members = [...new Set(attachments.map((a) => a.name))];
-    const signedIn = Object.fromEntries(attachments.filter((a) => a.login).map((a) => [a.name, a.login]));
-    const wire = JSON.stringify({ type: "presence", members, signedIn, requireSignIn: this.requireSignIn() });
+    const sockets = this.live(leaving);
+    const { members, signedIn, active } = presenceOf(sockets.map((s) => s.deserializeAttachment()), Date.now());
+    // What the room was last told about who is active, so the sweep can
+    // tell when time alone has changed it. Written only when it changes.
+    const shown = JSON.stringify([...active].sort());
+    if (shown !== this.meta("active_shown")) this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('active_shown', ?)`, shown);
+    const wire = JSON.stringify({ type: "presence", members, signedIn, requireSignIn: this.requireSignIn(), active });
     for (const s of sockets) {
       try {
         s.send(wire);
