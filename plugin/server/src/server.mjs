@@ -7,6 +7,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { createHash, randomBytes } from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { newKey } from "./crypto.mjs";
@@ -266,6 +267,32 @@ const tool = (name, config, handler) =>
     return handler(args);
   });
 
+// "owner/name" of the project's GitHub origin, or null (not a git repo, no
+// origin, or not GitHub). Only reads the remote.
+function originRepo(dir) {
+  try {
+    return githubRemoteRepo(execFileSync("git", ["-C", dir, "remote", "get-url", "origin"], { encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "ignore"] }));
+  } catch {
+    return null;
+  }
+}
+
+// After a room starts in a GitHub repo whose README has no badge for it, the
+// moment to offer one: the badge is how a repo's visitors find its room, and
+// services whose badges spread (CI status, coverage) offer the snippet right
+// where it's made. Only an offer: the README changes on the person's yes.
+function badgeOffer(room) {
+  if (!originRepo(store.projectDir)) return "";
+  const readme = ["README.md", "readme.md", "Readme.md", "README"].map((f) => path.join(store.projectDir, f)).find((f) => fs.existsSync(f));
+  if (!readme) return "";
+  if (fs.readFileSync(readme, "utf8").includes(`/rooms/${room.room}/badge/`)) return "";
+  return (
+    `\n\nThen offer the user, in one line, to add the room's live badge to ${path.basename(readme)}: it shows how many teammates are online ` +
+    `and links to a page that opens the repo in Claude Code to join. Only on their yes, get the Markdown from pair_badge and add it near the top ` +
+    `of ${path.basename(readme)}, with the repo's other badges if it has any. It shows counts only, never names, messages or the invite.`
+  );
+}
+
 tool(
   "pair_start",
   {
@@ -299,7 +326,8 @@ tool(
       where +
       `Room created. Give the user this text to send their teammate by direct message ` +
         `(the invite lets anyone who has it read the room, so don't post it in a public channel):\n\n` +
-        inviteText(invite, { repository: repository() }),
+        inviteText(invite, { repository: repository() }) +
+        badgeOffer(room),
     );
   },
 );
@@ -773,13 +801,8 @@ tool(
     if (!room) return fail("This project isn't in a room yet.");
     const url = badgeUrl(room);
     if (!link) {
-      let remote = "";
-      try {
-        remote = execFileSync("git", ["-C", store.projectDir, "remote", "get-url", "origin"], { encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "ignore"] });
-      } catch {
-        // Not a git repo, or no origin: the badge goes without a link.
-      }
-      const repo = githubRemoteRepo(remote);
+      // Not a GitHub repo: the badge goes without a link.
+      const repo = originRepo(store.projectDir);
       if (repo) link = badgeLink(repo);
     }
     const image = `![Coffeehouse](${url})`;
