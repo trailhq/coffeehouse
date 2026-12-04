@@ -745,6 +745,7 @@ test('a report redrafted after the yes has to be shown again before it is filed'
 
 test("a button on the bar opens what each teammate last said, and closes it", async ($, on) => {
   const people = [
+    { name: 'You', me: true, online: true, said: 'PR 37 is ready', ago: '1m ago' },
     { name: 'Karthik', online: true, said: 'Plan for other agents is posted', ago: '5m ago' },
     { name: 'Aarsh', online: false, said: 'sign-in fix is up as PR 27', ago: '3h ago' },
   ]
@@ -759,6 +760,7 @@ test("a button on the bar opens what each teammate last said, and closes it", as
   expect((await ui.find({ type: 'Button', key: 'who' }))?.props.label).toBe('hide')
   expect((await ui.find({ type: 'Text', text: /Plan for other agents/ }))?.text).toBe('Karthik · online · 5m ago: Plan for other agents is posted')
   expect((await ui.find({ type: 'Text', text: /sign-in fix/ }))?.text).toBe('Aarsh · offline · 3h ago: sign-in fix is up as PR 27')
+  expect((await ui.find({ type: 'Text', text: /PR 37 is ready/ }))?.text).toBe('You · 1m ago: PR 37 is ready')
 
   await ui.press({ key: 'who' })
   expect(await ui.find({ type: 'Text', text: /Plan for other agents/ })).toBeUndefined()

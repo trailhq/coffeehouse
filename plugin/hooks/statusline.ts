@@ -18,7 +18,7 @@ import type { EngineInterface, Register } from 'claude-code'
 // A question waiting on the person's answer, as the band shows it opened.
 export type Question = { seq: number; from: string; body: string }
 // A teammate and the last thing they told the room, for "who's on what".
-export type Person = { name: string; online: boolean; said: string; ago: string }
+export type Person = { name: string; online: boolean; said: string; ago: string; me?: boolean }
 
 // A person and the first words of what they (or, for an answer sent for me,
 // my Claude) wrote. The words are a teammate's: shown as a quote, never put
@@ -475,7 +475,8 @@ export const register: Register = on => {
             Text,
             { wrap: 'truncate-end' },
             h(Text, { bold: true }, p.name),
-            h(Text, { dimColor: true }, ` · ${p.online ? 'online' : 'offline'} · ${p.ago}: `),
+            // Whether I am online goes without saying.
+            h(Text, { dimColor: true }, p.me ? ` · ${p.ago}: ` : ` · ${p.online ? 'online' : 'offline'} · ${p.ago}: `),
             p.said,
           ),
         )

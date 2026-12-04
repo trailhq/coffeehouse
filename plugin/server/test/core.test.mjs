@@ -836,7 +836,7 @@ test("room stats count questions, time to first answer and who answers whom", as
   assert.match(text, /\(unnamed\)/, "names that aren't plain are not shown");
 });
 
-test("the status says what each teammate last said, online first, for who's on what", () => {
+test("the status says what I and each teammate last said, me then online first, for who's on what", () => {
   const home = tmpHome();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-"));
   const store = new Store(home, dir);
@@ -854,6 +854,7 @@ test("the status says what each teammate last said, online first, for who's on w
     execFileSync(process.execPath, [HOOK, "status"], { env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, CLAUDE_PID: "", CLAUDE_PLUGIN_DATA: "" } }).toString(),
   );
   assert.deepEqual(status.people, [
+    { name: "You", me: true, online: true, said: "my own note", ago: "1m ago" },
     { name: "Karthik", online: true, said: "Plan for other agents is posted", ago: "5m ago" },
     { name: "Aarsh", online: false, said: "sign-in fix is up as PR 27", ago: "3h ago" },
   ]);

@@ -216,8 +216,8 @@ function printStatus() {
 
 // One line per teammate heard from in the last week: the last thing they
 // said in the room, in their own words, cut short. Nothing new is asked of
-// anyone; it is what they already said. Whoever is online comes first, then
-// whoever spoke most recently.
+// anyone; it is what they already said. The person's own line is first, then
+// whoever is online, then whoever spoke most recently.
 function whoIsOnWhat(online, now = Date.now()) {
   // Declared here, not beside the function: status runs before the rest of
   // this file's constants exist.
@@ -227,16 +227,21 @@ function whoIsOnWhat(online, now = Date.now()) {
   const here = new Set(online);
   const last = new Map();
   for (const m of store.messages()) {
-    if (m.from === room.name || !isPlainName(m.from) || m.status || now - m.ts > WHO_DAYS * 24 * 60 * 60 * 1000) continue;
+    if (!isPlainName(m.from) || m.status || now - m.ts > WHO_DAYS * 24 * 60 * 60 * 1000) continue;
     // Messages are in order, so the last one seen is the latest. An opening
     // "From Name," and bold markers are dropped: the name is beside it.
     const body = String(m.body).replace(/^From \p{Lu}[^\s:,]*(?: \p{Lu}[^\s:,]*){0,2}[:,]\s*/u, "").replace(/\*\*/g, "");
     last.set(m.from, { ts: m.ts, said: firstWords(body, WHO_CHARS) });
   }
-  return [...last.entries()]
+  // The person's own line comes first, as "You": what the room last heard
+  // from them is part of who's on what.
+  const mine = last.get(room.name);
+  last.delete(room.name);
+  const others = [...last.entries()]
     .map(([name, v]) => ({ name, online: here.has(name), said: v.said, ago: ago(now - v.ts) }))
     .sort((a, b) => Number(b.online) - Number(a.online) || last.get(b.name).ts - last.get(a.name).ts)
     .slice(0, WHO_MAX);
+  return [...(mine ? [{ name: "You", me: true, online: true, said: mine.said, ago: ago(now - mine.ts) }] : []), ...others];
 }
 
 function ago(ms) {
