@@ -1,0 +1,51 @@
+// A teammate at their table in the room pane: what they last told the room,
+// how long ago, whether they're online, and whether that was in the last hour.
+// `who` is the name the room knows them by (yours, for your own table);
+// `fresh`, they sent something you haven't read; `waited`, you're waiting on
+// their answer.
+export type Seat = {
+  who: string
+  name: string
+  said: string
+  ago: string
+  away: boolean
+  steam: boolean
+  fresh: boolean
+  waited: boolean
+}
+// A question waiting on the person's answer, and how long it has waited.
+export type Ask = { seq: number; from: string; body: string; ago?: string }
+
+// What the pane draws: outside a room, the room itself, or why it can't be read.
+export type RoomView =
+  | { kind: 'outside' }
+  | { kind: 'error'; why: string }
+  | {
+      kind: 'room'
+      connected: boolean
+      // How many teammates are online.
+      here: number
+      asks: Ask[]
+      // Online teammates at their tables, and the away ones folded into a line.
+      seats: Seat[]
+      away: Seat[]
+      // Online, but heard nothing from in the last week.
+      quiet: string[]
+      // Teammates left off the list.
+      more: number
+      me: Seat | null
+    }
+
+// One thing a teammate told the room, as check-inbox's `person` prints it;
+// `answered`, on a question, whether anyone answered it.
+export type Said = { seq: number; kind: string; to: string[]; ago: string; minutes: number; body: string; answered?: boolean }
+// A teammate's table, opened from the room: who, whether they're online, their
+// away note, and the last few things they said, newest first. `me` when it is
+// your own.
+export type Table = { who: string; name: string; me: boolean; online: boolean; away: string | null; messages: Said[] }
+
+declare module 'claude-code' {
+  interface PluginState {
+    coffeehouse: { room: Shaped<RoomView | null>; table: Shaped<Table | null>; home: string | null }
+  }
+}

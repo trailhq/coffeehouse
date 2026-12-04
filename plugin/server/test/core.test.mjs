@@ -932,9 +932,9 @@ test("the status says what I and each teammate last said, me then online first, 
     execFileSync(process.execPath, [HOOK, "status"], { env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, CLAUDE_PID: "", CLAUDE_PLUGIN_DATA: "" } }).toString(),
   );
   assert.deepEqual(status.people, [
-    { name: "You", me: true, online: true, said: "my own note", ago: "1m ago" },
-    { name: "Karthik", online: true, said: "Plan for other agents is posted", ago: "5m ago" },
-    { name: "Aarsh", online: false, said: "sign-in fix is up as PR 27", ago: "3h ago" },
+    { name: "You", me: true, online: true, said: "my own note", ago: "1m ago", minutes: 1 },
+    { name: "Karthik", online: true, said: "Plan for other agents is posted", ago: "5m ago", minutes: 5 },
+    { name: "Aarsh", online: false, said: "sign-in fix is up as PR 27", ago: "3h ago", minutes: 180 },
   ]);
 
   // Past six teammates the list stops, and says how many it left out.

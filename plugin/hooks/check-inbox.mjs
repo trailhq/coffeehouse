@@ -8,6 +8,8 @@
 //   tool     -> after a tool call, mention messages that arrived since the
 //               last mention, once, so a long turn doesn't miss them
 //   status   -> print the room's state as JSON, for the status line mod
+//   person NAME -> print what NAME last told the room as JSON, for the room
+//               pane's view of their table
 //   wake N   -> claim message N for waking an idle session, so that two
 //               sessions in one project folder don't both start a turn for it
 //   answered N -> note that question N was answered with nobody at the
@@ -33,7 +35,7 @@ const MAX_QUESTIONS = 5;
 const MAX_QUESTION_CHARS = 2000;
 
 const event = process.argv[2];
-const fromMod = ["status", "wake", "answered", "seen"].includes(event);
+const fromMod = ["status", "person", "wake", "answered", "seen"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 const store = new Store(homeDir(), projectDirFrom(process.env, input.cwd || process.cwd()));
@@ -43,6 +45,10 @@ if (process.env.CLAUDE_PID) bindSession(homeDir(), process.env.CLAUDE_PID, store
 const room = store.room();
 if (event === "status") {
   printStatus();
+  process.exit(0);
+}
+if (event === "person") {
+  printPerson(process.argv[3]);
   process.exit(0);
 }
 if (event === "wake") {
@@ -207,8 +213,12 @@ function printStatus() {
       .map((seq) => bySeq.get(seq))
       .filter(Boolean)
       .slice(0, MAX_QUESTIONS)
-      .map((m) => ({ seq: m.seq, from: plain(m.from), body: readable(m.body) })),
+      .map((m) => ({ seq: m.seq, from: plain(m.from), body: readable(m.body), ago: ago(Date.now() - m.ts) })),
     away: Object.keys(store.away()).filter(isPlainName),
+    // For the room pane: each away teammate's note, and how many unread
+    // messages each teammate sent, for a dot beside their name.
+    awayNotes: Object.fromEntries(Object.entries(store.away()).filter(([name]) => isPlainName(name)).map(([name, a]) => [name, a.note])),
+    unreadFrom: unread.reduce((counts, m) => (isPlainName(m.from) ? { ...counts, [m.from]: (counts[m.from] ?? 0) + 1 } : counts), {}),
     // What each teammate last told the room, for "who's on what" in the band.
     people: whoIsOnWhat(s.members || []),
     update: newerAvailable(),
@@ -240,13 +250,50 @@ function whoIsOnWhat(online, now = Date.now()) {
   // from them is part of who's on what.
   const mine = last.get(room.name);
   last.delete(room.name);
+  // `minutes` is how long ago they said it, for the room pane's "spoke in
+  // the last hour"; `ago` is the same, as words.
+  const minutes = (ts) => Math.max(0, Math.round((now - ts) / 60000));
   const everyone = [...last.entries()]
-    .map(([name, v]) => ({ name, online: here.has(name), said: v.said, ago: ago(now - v.ts) }))
+    .map(([name, v]) => ({ name, online: here.has(name), said: v.said, ago: ago(now - v.ts), minutes: minutes(v.ts) }))
     .sort((a, b) => Number(b.online) - Number(a.online) || last.get(b.name).ts - last.get(a.name).ts);
   const others = everyone.slice(0, WHO_MAX);
   // How many more were left out, carried on the last line shown.
   if (everyone.length > WHO_MAX && others.length) others[others.length - 1].more = everyone.length - WHO_MAX;
-  return [...(mine ? [{ name: "You", me: true, online: true, said: mine.said, ago: ago(now - mine.ts) }] : []), ...others];
+  return [...(mine ? [{ name: "You", me: true, online: true, said: mine.said, ago: ago(now - mine.ts), minutes: minutes(mine.ts) }] : []), ...others];
+}
+
+// The last few things one teammate told the room, newest first: their own
+// words, cut short, shown to the person in the room pane and never put in a
+// prompt. Nothing new is asked of anyone.
+function printPerson(name) {
+  // Declared here, not beside the function: this runs before the rest of
+  // this file's constants exist.
+  const PERSON_MAX = 5;
+  const PERSON_CHARS = 280;
+  if (!room || !isPlainName(name)) {
+    emit({ name: String(name ?? ""), online: false, messages: [] });
+    return;
+  }
+  const now = Date.now();
+  const cut = (text) => (text.length > PERSON_CHARS ? `${text.slice(0, PERSON_CHARS - 1)}…` : text);
+  const all = store.messages();
+  const messages = all
+    .filter((m) => m.from === name && !m.status)
+    .slice(-PERSON_MAX)
+    .reverse()
+    .map((m) => ({
+      seq: m.seq,
+      kind: m.kind,
+      to: (Array.isArray(m.to) ? m.to : []).filter(isPlainName),
+      ago: ago(now - m.ts),
+      minutes: Math.max(0, Math.round((now - m.ts) / 60000)),
+      // An opening "From Name," is dropped: the name is above it. The pane
+      // draws the rest as markdown, so its links can be opened.
+      body: cut(readable(String(m.body).replace(/^From \p{Lu}[^\s:,]*(?: \p{Lu}[^\s:,]*){0,2}[:,.]\s*/u, ""))),
+      ...(m.kind === "ask" ? { answered: all.some((a) => a.reply_to === m.seq && a.from !== m.from) } : {}),
+    }));
+  const away = store.away()[name];
+  emit({ name, online: name === room.name || (store.state().members || []).includes(name), away: away ? away.note : null, messages });
 }
 
 function ago(ms) {
