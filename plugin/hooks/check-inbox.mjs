@@ -352,7 +352,8 @@ function printStatus() {
     unread: unread.length,
     // What's meant for me: only this pops up and wakes the session.
     unreadForMe: forMe.length,
-    latestForMe: forMe.length ? { seq: forMe.at(-1).seq, from: plain(forMe.at(-1).from), kind: forMe.at(-1).kind } : null,
+    // `agent`: which agent sent it ("Codex"), one of agentName's few words.
+    latestForMe: forMe.length ? { seq: forMe.at(-1).seq, from: plain(forMe.at(-1).from), kind: forMe.at(-1).kind, agent: agentName(forMe.at(-1).client) } : null,
     toAnswer: pending.toAnswer.length,
     awaiting: pending.awaiting.length,
     // Who is waiting on me, who answered me, what was answered for me and

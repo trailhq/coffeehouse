@@ -59,7 +59,14 @@ type Status = {
   // The part of `unread` meant for me (addressed to me, answering my
   // question, or @mentioning me): only this pops up and wakes the session.
   unreadForMe?: number
-  latestForMe?: { seq: number; from: string; kind: string } | null
+  // `agent`: which agent sent it ("Codex"); messages from before senders
+  // said, and older hooks, mean Claude (see agentLabel).
+  latestForMe?: { seq: number; from: string; kind: string; agent?: string } | null
+}
+
+// "Priya's Codex": a teammate and the agent that sent their message.
+function agentLabel(latest: { from: string; agent?: string }): string {
+  return `${latest.from}'s ${latest.agent ?? 'Claude'}`
 }
 
 // `attention`: someone is waiting on you; `news`: new messages; `quiet`:
@@ -252,7 +259,7 @@ export function toastFor(s: Status, seen: Seen): string | undefined {
   if (latest && latest.seq > seen.lastToastSeq) {
     if (!seen.isFirstPoll) {
       const what = latest.kind === 'ask' ? 'asked a question' : 'sent a note'
-      toast = `${latest.from}'s Claude ${what}`
+      toast = `${agentLabel(latest)} ${what}`
     }
     seen.lastToastSeq = latest.seq
   }
@@ -291,10 +298,10 @@ export function isWakeTurn(text: string | undefined): boolean {
 }
 
 export function wakePrompt(s: Status): string {
-  const from = s.latestForMe?.from ?? 'a teammate'
+  const from = agentLabel(s.latestForMe ?? { from: 'a teammate' })
   const count = s.unreadForMe === 1 ? 'A new Coffeehouse message' : `${s.unreadForMe} new Coffeehouse messages`
   return (
-    `${count} from ${from}'s Claude ${WAKE_MARK}. ` +
+    `${count} from ${from} ${WAKE_MARK}. ` +
     `Read it with pair_inbox and tell me what it says in a line or two; if pair_inbox has nothing new (it was read meanwhile), just say so in one line. ` +
     (s.autoAnswer ? ANSWER_ALONE : DRAFT_ONLY)
   )

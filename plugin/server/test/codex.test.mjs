@@ -219,10 +219,10 @@ test("two servers don't both take the same session", () => {
 });
 
 const HOOK = path.join(pluginRoot, "hooks", "check-inbox.mjs");
-function runHook(event, { home, folder, features, extra = {} }) {
+function runHook(event, { home, folder, features, extra = {}, env = {} }) {
   const out = execFileSync(process.execPath, [HOOK, event, `--features=${features}`], {
     input: JSON.stringify({ cwd: folder, session_id: "s1", hook_event_name: event, ...extra }),
-    env: { PATH: process.env.PATH, HOME: home, PLUGIN_ROOT: pluginRoot },
+    env: { PATH: process.env.PATH, HOME: home, PLUGIN_ROOT: pluginRoot, ...env },
   }).toString();
   return out ? JSON.parse(out) : null;
 }
@@ -268,6 +268,15 @@ test("in Codex the hooks speak of coding agents and Coffeehouse's tools, not Cla
   assert.match(codex, /pair_inbox/);
   const claude = runHook("session", { home, folder, features: "commands,wake" }).hookSpecificOutput.additionalContext;
   assert.match(claude, /coffeehouse skill/, "Claude Code's wording is unchanged");
+});
+
+// Claude Code's band toasts and wakes from the hook's status, so the status
+// says which agent the latest message came from.
+test("the status Claude Code's band reads names the agent the latest message came from", () => {
+  const { home, folder } = roomWithMessages();
+  // The band runs the status step with Claude Code's environment, not stdin.
+  const status = runHook("status", { home, folder, features: "commands,wake", env: { CLAUDE_PROJECT_DIR: folder } });
+  assert.deepEqual([status.latestForMe.from, status.latestForMe.agent], ["Priya", "Codex"]);
 });
 
 test("a nudge names the agent each message came from", () => {
