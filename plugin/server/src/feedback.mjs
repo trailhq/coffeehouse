@@ -16,14 +16,20 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-// The repository the installed plugin says it comes from, or null.
-export function repositoryOf(pluginRoot) {
-  try {
-    const { repository } = JSON.parse(fs.readFileSync(path.join(pluginRoot, ".claude-plugin", "plugin.json"), "utf8"));
-    return typeof repository === "string" && repository ? repository : null;
-  } catch {
-    return null;
+// The repository a root says it comes from, or null: a Claude Code plugin's
+// manifest, or a package.json (a string, or { url } with an optional "git+").
+export function repositoryOf(root) {
+  for (const file of [path.join(".claude-plugin", "plugin.json"), "package.json"]) {
+    let repository;
+    try {
+      ({ repository } = JSON.parse(fs.readFileSync(path.join(root, file), "utf8")));
+    } catch {
+      continue;
+    }
+    const url = typeof repository === "string" ? repository : typeof repository?.url === "string" ? repository.url : null;
+    if (url) return url.replace(/^git\+/, "");
   }
+  return null;
 }
 
 const GITHUB_REPO = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/;

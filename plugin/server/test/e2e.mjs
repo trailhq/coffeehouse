@@ -26,13 +26,20 @@ delete process.env.CLAUDE_PLUGIN_DATA;
 const dirA = fs.mkdtempSync(path.join(os.tmpdir(), "proj-a-"));
 const dirB = fs.mkdtempSync(path.join(os.tmpdir(), "proj-b-"));
 
-async function session(projectDir, relayEnv = relay) {
-  const client = new Client({ name: "e2e", version: "0" });
+// A Claude Code session by default: its client name, and the features its
+// plugin declares. `codex` starts the server the way Codex does instead: no
+// Claude Code variables, no declared features, the project from its folder.
+async function session(projectDir, { codex = false, relayEnv = relay } = {}) {
+  const client = new Client(codex ? { name: "codex-mcp-client", version: "0.173.0" } : { name: "claude-code", version: "2.1.332" });
+  const plain = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE_|COFFEEHOUSE_|UNPAIR_)/.test(k)));
   await client.connect(
     new StdioClientTransport({
       command: process.execPath,
       args: [serverJs],
-      env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: projectDir, COFFEEHOUSE_RELAY_URL: relayEnv, UNPAIR_RELAY_URL: "" },
+      cwd: projectDir,
+      env: codex
+        ? { ...plain, COFFEEHOUSE_HOME: home, COFFEEHOUSE_RELAY_URL: relayEnv }
+        : { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: projectDir, COFFEEHOUSE_RELAY_URL: relayEnv, UNPAIR_RELAY_URL: "", COFFEEHOUSE_CLIENT_FEATURES: "commands,wake" },
       stderr: "ignore",
     }),
   );
@@ -259,6 +266,22 @@ await assert.rejects(
   /copied from a teammate's message/,
 );
 
+// Codex in the same room: it joins, and the two agents read each other.
+const dirX = fs.mkdtempSync(path.join(os.tmpdir(), "proj-codex-"));
+const x = await session(dirX, { codex: true });
+assert.doesNotMatch(await x.call("pair_status"), /\/coffeehouse:/, "no slash commands to name in Codex");
+await x.call("pair_join", { invite, name: "Karthik" });
+await x.call("pair_send", { kind: "tell", body: "Hello from Codex." });
+await wait(800);
+assert.match(await a.call("pair_history", { limit: 3 }), /TELL from Karthik's Codex[\s\S]*Hello from Codex\./, "Claude Code sees the note came from Codex");
+await a.call("pair_send", { kind: "ask", body: "Which agent are you in?", to: ["Karthik"] });
+await wait(800);
+assert.match(await x.call("pair_inbox"), /ASK from Prathamesh's Claude to Karthik[\s\S]*Which agent are you in\?/, "Codex reads Claude Code's question");
+await assert.rejects(x.call("pair_auto_answer", { on: true }), /can't start a turn/);
+await x.call("pair_leave");
+await x.client.close();
+console.log("codex ok: a Codex-style session and Claude Code read each other");
+
 await a.call("pair_leave");
 assert.match(await a.call("pair_status"), /Not in a room/);
 
@@ -297,7 +320,7 @@ const dirTeamRelay = fs.mkdtempSync(path.join(os.tmpdir(), "proj-repo-"));
 fs.mkdirSync(path.join(dirTeamRelay, ".claude"));
 fs.writeFileSync(path.join(dirTeamRelay, ".claude", "coffeehouse.json"), JSON.stringify({ relay }));
 fs.rmSync(path.join(home, "sessions", `${process.pid}.json`)); // forget the binding to dirD
-const teamDefault = await session(dirTeamRelay, "");
+const teamDefault = await session(dirTeamRelay, { relayEnv: "" });
 const teamStarted = await teamDefault.call("pair_start", { name: "Team" });
 assert.match(teamStarted, /the relay this repo names in \.claude.coffeehouse\.json/);
 const teamInvite = teamStarted.match(/up1\.[A-Za-z0-9_-]+/)[0];
