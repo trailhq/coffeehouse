@@ -14,7 +14,8 @@ import { clearAnswered, inboxSections, presenceLine, roomPresence } from "./inbo
 import { formatStats, roomStats } from "./stats.mjs";
 import { clientFeatures, hint, inviteText, messageLabel, plainClient } from "./agent.mjs";
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
-import { REPO_INVITE_FILE, badgeUrl, decodeInvite, encodeInvite, newRoomRelay } from "./invite.mjs";
+import { REPO_INVITE_FILE, badgeLink, badgeUrl, decodeInvite, encodeInvite, githubRemoteRepo, newRoomRelay } from "./invite.mjs";
+import { execFileSync } from "node:child_process";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
 import { RelayConnection, createRoom } from "./relay-client.mjs";
 import { KINDS, Store, githubSignIn, isPlainName, membershipElsewhere, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
@@ -774,13 +775,23 @@ tool(
       "Give the Markdown for this room's README badge, which shows how many people are active in the room (\"coffeehouse | 3 active\": those who worked in their session in the last ten minutes). Use when the user asks for the badge. " +
       "It shows counts only, never names or messages, and its URL can't be turned back into the invite.",
     inputSchema: {
-      link: z.string().url().optional().describe("Where the badge should link, e.g. the README section on how to join; omit for no link"),
+      link: z.string().url().optional().describe("Where the badge should link; omit for the default, the Coffeehouse site's page that opens this repo in Claude Code"),
     },
   },
   async ({ link }) => {
     const room = store.room();
     if (!room) return fail("This project isn't in a room yet.");
     const url = badgeUrl(room);
+    if (!link) {
+      let remote = "";
+      try {
+        remote = execFileSync("git", ["-C", store.projectDir, "remote", "get-url", "origin"], { encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "ignore"] });
+      } catch {
+        // Not a git repo, or no origin: the badge goes without a link.
+      }
+      const repo = githubRemoteRepo(remote);
+      if (repo) link = badgeLink(repo);
+    }
     const image = `![Coffeehouse](${url})`;
     return text(
       [
@@ -791,7 +802,12 @@ tool(
         link ? `[${image}](${link})` : image,
         "",
         "It shows how many people are active right now (a turn in their session in the last ten minutes), never names or messages, and it can't be turned back into the invite. Anyone who sees the README sees the count.",
-      ].join("\n"),
+        link && link.includes("/open?repo=")
+          ? `It links to ${link}, whose button opens this repo in Claude Code, where Coffeehouse offers the room if the repo publishes it (${REPO_INVITE_FILE}). Without that file, visitors are told to ask the team for an invite.`
+          : null,
+      ]
+        .filter((line) => line !== null)
+        .join("\n"),
     );
   },
 );

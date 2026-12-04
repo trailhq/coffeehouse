@@ -41254,11 +41254,26 @@ function newRoomRelay({ env = process.env, projectDir, builtIn }) {
   if (fromRepo) return { url: fromRepo, source: REPO_INVITE_FILE };
   return { url: builtIn, source: "built-in" };
 }
+var DEFAULT_SITE_URL = "https://coffeehouse.trailhq.com";
+function siteUrl(env = process.env) {
+  const own2 = env.COFFEEHOUSE_SITE_URL?.trim();
+  return (own2 && /^https?:\/\//.test(own2) ? own2 : DEFAULT_SITE_URL).replace(/\/+$/, "");
+}
+function githubRemoteRepo(remote) {
+  const m = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(String(remote ?? "").trim());
+  return m && ![m[1], m[2]].some((p) => p === "." || p === "..") ? `${m[1]}/${m[2]}` : null;
+}
+function badgeLink(repo, env = process.env) {
+  return `${siteUrl(env)}/open?repo=${repo}`;
+}
 function badgeUrl({ relayUrl, room, token }) {
   const hash2 = (text2) => createHash2("sha256").update(text2).digest("base64url");
   const key = hash2(`unpair-badge:${hash2(token)}`).slice(0, 22);
   return `${relayUrl.replace(/\/+$/, "")}/rooms/${room}/badge/${key}`;
 }
+
+// src/server.mjs
+import { execFileSync } from "node:child_process";
 
 // src/github.mjs
 var GITHUB = (process.env.COFFEEHOUSE_GITHUB_URL || process.env.UNPAIR_GITHUB_URL || "https://github.com").replace(/\/+$/, "");
@@ -42275,13 +42290,22 @@ tool(
   {
     description: `Give the Markdown for this room's README badge, which shows how many people are active in the room ("coffeehouse | 3 active": those who worked in their session in the last ten minutes). Use when the user asks for the badge. It shows counts only, never names or messages, and its URL can't be turned back into the invite.`,
     inputSchema: {
-      link: external_exports.string().url().optional().describe("Where the badge should link, e.g. the README section on how to join; omit for no link")
+      link: external_exports.string().url().optional().describe("Where the badge should link; omit for the default, the Coffeehouse site's page that opens this repo in Claude Code")
     }
   },
   async ({ link }) => {
     const room = store.room();
     if (!room) return fail("This project isn't in a room yet.");
     const url2 = badgeUrl(room);
+    if (!link) {
+      let remote = "";
+      try {
+        remote = execFileSync("git", ["-C", store.projectDir, "remote", "get-url", "origin"], { encoding: "utf8", timeout: 3e3, stdio: ["ignore", "pipe", "ignore"] });
+      } catch {
+      }
+      const repo = githubRemoteRepo(remote);
+      if (repo) link = badgeLink(repo);
+    }
     const image = `![Coffeehouse](${url2})`;
     return text(
       [
@@ -42291,8 +42315,9 @@ tool(
         "",
         link ? `[${image}](${link})` : image,
         "",
-        "It shows how many people are active right now (a turn in their session in the last ten minutes), never names or messages, and it can't be turned back into the invite. Anyone who sees the README sees the count."
-      ].join("\n")
+        "It shows how many people are active right now (a turn in their session in the last ten minutes), never names or messages, and it can't be turned back into the invite. Anyone who sees the README sees the count.",
+        link && link.includes("/open?repo=") ? `It links to ${link}, whose button opens this repo in Claude Code, where Coffeehouse offers the room if the repo publishes it (${REPO_INVITE_FILE}). Without that file, visitors are told to ask the team for an invite.` : null
+      ].filter((line) => line !== null).join("\n")
     );
   }
 );

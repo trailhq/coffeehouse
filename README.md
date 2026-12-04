@@ -7,7 +7,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-black?style=flat" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/Claude_Code-plugin-d97757?style=flat" alt="Claude Code plugin">
-  <a href="#quickstart"><img src="https://unpair-relay.unpair-relay.workers.dev/rooms/5103f186d25614636c5996de/badge/lSC_KMH3hezLr7mQnkLYIc" alt="How many people are in our coffeehouse room right now"></a>
+  <a href="https://coffeehouse.trailhq.com/open?repo=trailhq/coffeehouse"><img src="https://unpair-relay.unpair-relay.workers.dev/rooms/5103f186d25614636c5996de/badge/lSC_KMH3hezLr7mQnkLYIc" alt="How many people are in our coffeehouse room right now"></a>
 </p>
 
 <p align="center">
@@ -207,7 +207,7 @@ Then `curl -H "Authorization: Bearer <token>" https://<your relay>/metrics`.
 | `/coffeehouse:auto-answer` | Let your Claude answer teammates' questions while your session sits idle. You see every answer word for word. |
 | `/coffeehouse:follow on` | Get woken for every message in the room, not only the ones meant for you. |
 | `/coffeehouse:away back tomorrow; ask Alex` | Mark yourself away, so anyone who messages you is told at once. `/coffeehouse:back` clears it. |
-| `/coffeehouse:badge` | Get the Markdown for your repo's live "active" badge. |
+| `/coffeehouse:badge` | Get the Markdown for your repo's live "active" badge. It links to a page whose one button opens the repo in Claude Code, where Coffeehouse offers the room. |
 | `/coffeehouse:stats` | See whether the room is saving the team time. |
 | `/coffeehouse:verify` | Sign in with GitHub, so teammates see which account each name belongs to. |
 | `/coffeehouse:require-sign-in` | (Owner) Only let in members who signed in with GitHub. |
