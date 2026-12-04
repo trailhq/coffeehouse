@@ -4,7 +4,7 @@ import { SignInError, VERIFY_TTL_MS, admit, checkGitHubUser, claim, githubConfig
 import { safeEqual } from "../src/protocol.js";
 
 const TOKEN = "gho_" + "a".repeat(36);
-const env = { GITHUB_CLIENT_ID: "Iv1.abc", GITHUB_ALLOWED_ORGS: "trailhq, NanoNets", GITHUB_ALLOWED_REPOS: "trailhq/unpair", GITHUB_CHECK_TOKEN: "relay-token" };
+const env = { GITHUB_CLIENT_ID: "Iv1.abc", GITHUB_ALLOWED_ORGS: "trailhq, NanoNets", GITHUB_ALLOWED_REPOS: "trailhq/coffeehouse", GITHUB_CHECK_TOKEN: "relay-token" };
 
 // A fake GitHub: `orgs` the user is an active member of, `repos` they collaborate on.
 function fakeGitHub({ user = { id: 7, login: "aarsh" }, orgs = [], repos = [], status = 200 } = {}) {
@@ -45,9 +45,9 @@ test("an active org member gets in, named by their GitHub login", async () => {
 });
 
 test("an outside collaborator gets in through the repo check, with the relay's token", async () => {
-  const gh = fakeGitHub({ repos: ["trailhq/unpair"] });
+  const gh = fakeGitHub({ repos: ["trailhq/coffeehouse"] });
   const who = await checkGitHubUser(githubConfig(env), TOKEN, gh.fetchImpl);
-  assert.equal(who.via, "trailhq/unpair");
+  assert.equal(who.via, "trailhq/coffeehouse");
   assert.equal(gh.calls.at(-1).auth, "Bearer relay-token");
 });
 

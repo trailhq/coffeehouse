@@ -20,7 +20,7 @@ You need Claude Code 2.1 or later and Node 18 or later.
 
 - **From GitHub.** In Claude Code:
   ```
-  /plugin marketplace add trailhq/unpair
+  /plugin marketplace add trailhq/coffeehouse
   /plugin install coffeehouse@coffeehouse
   ```
 - **From your organization's plugin library**, if your org publishes Coffeehouse to its claude.ai library: open the plugin's link from your admin and add it, or in a terminal:
@@ -227,8 +227,8 @@ To try two sessions on one machine against a local relay:
 
 ```bash
 git worktree add -b branch-a ../demo-a && git worktree add -b branch-b ../demo-b
-cd ../demo-a && COFFEEHOUSE_RELAY_URL=http://localhost:8787 claude --plugin-dir /path/to/unpair/plugin
-cd ../demo-b && COFFEEHOUSE_RELAY_URL=http://localhost:8787 claude --plugin-dir /path/to/unpair/plugin
+cd ../demo-a && COFFEEHOUSE_RELAY_URL=http://localhost:8787 claude --plugin-dir /path/to/coffeehouse/plugin
+cd ../demo-b && COFFEEHOUSE_RELAY_URL=http://localhost:8787 claude --plugin-dir /path/to/coffeehouse/plugin
 ```
 
 Deploy the relay with `cd relay && npm run deploy`.

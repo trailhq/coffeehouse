@@ -10,7 +10,7 @@
   "vars": {
     "GITHUB_CLIENT_ID": "Ov23li3ef8YVyzMtNKAp",
     "GITHUB_ALLOWED_ORGS": "trailhq,NanoNets",
-    "GITHUB_ALLOWED_REPOS": "trailhq/unpair",
+    "GITHUB_ALLOWED_REPOS": "trailhq/coffeehouse",
     "RELAY_ADMINS": "pjnanonets"
   },
   "durable_objects": {
