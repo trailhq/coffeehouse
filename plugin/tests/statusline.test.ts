@@ -624,7 +624,7 @@ test('in a team room, a question addressed to me pops up and wakes', async ($, o
 })
 
 test("a preview cuts each line to the band's width, not a fixed length", async ($, on) => {
-  const long = 'Rushabh asks Prathamesh to review, merge and publish PR #4 (https://github.com/trailhq/unpair/pull/4, branch panel-preview)'
+  const long = 'Rushabh asks Prathamesh to review, merge and publish PR #4 (https://github.com/trailhq/coffeehouse/pull/4, branch panel-preview)'
   const body = [long, 'Short line.'].join('\n')
   const ask = { ...ME, ...ASKED, others: ['Shrish'], unread: 1, toAnswer: 1, questions: [{ seq: 1, from: 'Shrish', body }], latest: null }
   engine(on, [ask], 0)

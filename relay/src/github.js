@@ -150,7 +150,7 @@ export function isOwner({ githubId, login, owners, admins }) {
 // A name nobody holds is theirs. A name they already hold (any device) is
 // theirs. A name held by an unsigned member is theirs only if they also hold
 // its secret, or if the room requires sign-in, where an unsigned name can
-// never connect again (how Prathamesh gets his name back).
+// never connect again (how someone gets their name back).
 export function claim({ row, secretHash, githubId, requireSignIn }, safeEqual) {
   if (!row) return { ok: true };
   if (row.github_id != null) {

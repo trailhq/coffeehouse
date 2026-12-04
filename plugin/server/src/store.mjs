@@ -103,6 +103,7 @@ export function adoptRooms(home, oldHome) {
 // One person's choices, for all their rooms: <home>/settings.json.
 //   autoAnswer   answer a teammate's question without the person, from a
 //                turn started while the session sat idle. Off unless true.
+//   usageCounts  false asks a relay that counts usage to leave me out.
 export function settings(home) {
   const file = path.join(home, "settings.json");
   try {

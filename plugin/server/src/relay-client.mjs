@@ -37,9 +37,10 @@ export async function createRoom(relayUrl, creator) {
 export class RelayConnection {
   // githubToken: async () => the token to renew a sign-in with, or null.
   // Defaults to the one kept in this room's file.
-  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null, githubToken = null }) {
+  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null, githubToken = null, noCount = false }) {
     this.githubToken = githubToken ?? (async () => this.store.room()?.github?.token ?? null);
     this.version = version; // this plugin's version, sealed into each message
+    this.noCount = noCount === true; // the person opted out of the relay's usage counts
     this.heartbeatMs = heartbeatMs;
     this.members = null; // who was online in this connection's last presence frame
     this.heartbeat = null;
@@ -79,6 +80,10 @@ export class RelayConnection {
     u.searchParams.set("token", this.room.token);
     u.searchParams.set("name", this.room.name);
     u.searchParams.set("member", this.room.member);
+    // A relay may count usage (how many seats are active, never content).
+    // Someone who has opted out says so on every connection, and a relay
+    // that counts leaves them out. Relays from before this ignore it.
+    if (this.noCount) u.searchParams.set("count", "0");
     return u.toString();
   }
 

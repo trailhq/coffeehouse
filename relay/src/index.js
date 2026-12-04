@@ -11,6 +11,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { BADGE_HEADERS, badgeJson, badgeKey, badgeSvg, isBadgeKey } from "./badge.js";
+import { allowed, clientKey, tooMany } from "./limits.js";
 import { Metrics, metricsResponse } from "./metrics.js";
 import { SignInError, admit, checkGitHubUser, claim, githubConfig, isOwner, publicConfig } from "./github.js";
 import {
@@ -32,6 +33,7 @@ export default {
     const url = new URL(request.url);
 
     if (request.method === "POST" && url.pathname === "/rooms") {
+      if (!(await allowed(env.LIMIT_ROOMS, clientKey(request)))) return tooMany("new rooms");
       const room = randomRoomId();
       const token = randomToken();
       const stub = env.ROOMS.getByName(room);
@@ -80,6 +82,7 @@ export default {
 
     const match = url.pathname.match(/^\/rooms\/([^/]+)\/ws$/);
     if (match && request.method === "GET") {
+      if (!(await allowed(env.LIMIT_CONNECTS, clientKey(request)))) return tooMany("connections");
       if (request.headers.get("Upgrade") !== "websocket") {
         return new Response("expected a WebSocket upgrade", { status: 426 });
       }
@@ -316,7 +319,7 @@ export class Room extends DurableObject {
 
     // A name belongs to the first member secret that used it, or, once
     // signed in, to a GitHub account and the devices it signed in from.
-    // Compared by skeleton so lookalikes ("Shrish" vs "ShrIsh") count as
+    // Compared by skeleton so lookalikes ("Will" vs "WiIl") count as
     // the same name.
     const skeleton = nameSkeleton(name);
     const row = this.memberRow(skeleton);
@@ -344,14 +347,17 @@ export class Room extends DurableObject {
     // The room id rides on the socket so sent messages can be counted
     // against it; the Durable Object isn't told its own name.
     const room = url.pathname.match(/^\/rooms\/([^/]+)\/ws$/)?.[1] ?? null;
-    server.serializeAttachment({ name, login, githubId, room });
-    if (room) void record(this.metrics.seatActive(room, skeleton));
+    // A client can ask to be left out of the usage counts (count=0): its seat
+    // is then never recorded, connecting or sending.
+    const counted = url.searchParams.get("count") !== "0";
+    server.serializeAttachment({ name, login, githubId, room, counted });
+    if (room && counted) void record(this.metrics.seatActive(room, skeleton));
     this.broadcastPresence();
     return new Response(null, { status: 101, webSocket: client });
   }
 
   async webSocketMessage(ws, raw) {
-    const { name, login, githubId, room } = ws.deserializeAttachment();
+    const { name, login, githubId, room, counted } = ws.deserializeAttachment();
     let frame;
     try {
       frame = parseClientFrame(raw);
@@ -458,6 +464,13 @@ export class Room extends DurableObject {
       ws.send(JSON.stringify(toWire(dup[0])));
       return;
     }
+    // One seat sending faster than a person approves messages is a client
+    // gone wrong, or abuse. The message is refused, not dropped silently: the
+    // client keeps it and can send it again.
+    if (!(await allowed(this.env.LIMIT_SENDS, `${room ?? "room"}:${nameSkeleton(name)}`))) {
+      ws.send(JSON.stringify({ type: "error", error: "sending too fast; wait a minute and send again" }));
+      return;
+    }
     const count = this.sql.exec(`SELECT COUNT(*) AS n FROM messages`).one().n;
     if (count >= MAX_MESSAGES_PER_ROOM) {
       ws.send(JSON.stringify({ type: "error", error: "room is full; start a new room" }));
@@ -475,8 +488,9 @@ export class Room extends DurableObject {
       .one();
     const wire = JSON.stringify(toWire(row));
     for (const peer of this.ctx.getWebSockets()) peer.send(wire);
-    // Sockets from before metrics carry no room; they're counted once they reconnect.
-    if (room) void record(this.metrics.seatActive(room, nameSkeleton(name), { messages: 1 }));
+    // A seat that opted out is never counted. Sockets from before the counts
+    // carry no room; they're counted once they reconnect.
+    if (room && counted !== false) void record(this.metrics.seatActive(room, nameSkeleton(name), { messages: 1 }));
   }
 
   async webSocketClose(ws) {

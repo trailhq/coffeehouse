@@ -9,6 +9,9 @@
 // room, so one person in three rooms is three seats; the relay can't link
 // them, by design.
 //
+// A client that connects with count=0 is left out entirely (see index.js);
+// the plugin sends that for anyone who opted out.
+//
 //   GET /metrics   Authorization: Bearer <METRICS_TOKEN>   -> report()
 
 import { safeEqual, sha256 } from "./protocol.js";

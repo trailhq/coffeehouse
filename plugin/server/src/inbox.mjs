@@ -18,7 +18,7 @@ const ANSWERED_FILE = "answered.json";
 // text, so it is only ever shown to the person as a quote; nothing built from
 // it goes into a prompt.
 export function firstWords(body, max = QUOTE_CHARS) {
-  // A Claude often opens with who it speaks for ("From Rushabh: …"). The
+  // A Claude often opens with who it speaks for ("From Riley: …"). The
   // headline names the person already, so the quote starts at what they said. Only
   // capitalised words count as a name, so "From here on: …" is left alone.
   const line = oneLine(body).replace(/^From \p{Lu}[^\s:]*(?: \p{Lu}[^\s:]*){0,2}:\s*(?=\S)/u, "");

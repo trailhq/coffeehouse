@@ -836,6 +836,13 @@ test("room stats count questions, time to first answer and who answers whom", as
   assert.match(text, /\(unnamed\)/, "names that aren't plain are not shown");
 });
 
+test("someone who opted out of usage counts says so on every connection", () => {
+  const store = new Store(tmpHome(), "/projects/demo");
+  const room = { relayUrl: "https://relay.example", room: "r1", token: "t", key: "k", name: "Me", member: "m" };
+  assert.equal(new URL(new RelayConnection({ store, room }).url()).searchParams.has("count"), false);
+  assert.equal(new URL(new RelayConnection({ store, room, noCount: true }).url()).searchParams.get("count"), "0");
+});
+
 test("the status says what I and each teammate last said, me then online first, for who's on what", () => {
   const home = tmpHome();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-"));

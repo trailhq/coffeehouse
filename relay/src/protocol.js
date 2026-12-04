@@ -32,7 +32,7 @@ export const MAX_NAME_CHARS = 32;
 const NAME = /^[A-Za-z0-9 .'_-]{1,32}$/;
 
 // The key a name is owned under. Two names with the same skeleton, such as
-// "Shrish", "shrish", "Shr1sh" and "ShrIsh", count as the same name.
+// "Sam", "sam", "5am" and "SAm", count as the same name.
 export function nameSkeleton(name) {
   return name
     .toLowerCase()
