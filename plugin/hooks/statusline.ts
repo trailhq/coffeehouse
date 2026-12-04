@@ -17,6 +17,9 @@ import type { EngineInterface, Register } from 'claude-code'
 
 // A question waiting on the person's answer, as the band shows it opened.
 export type Question = { seq: number; from: string; body: string }
+// A teammate and the last thing they told the room, for "who's on what".
+// `more`, on the last person shown: how many others were left off the list.
+export type Person = { name: string; online: boolean; said: string; ago: string; me?: boolean; more?: number }
 
 // A person and the first words of what they (or, for an answer sent for me,
 // my Claude) wrote. The words are a teammate's: shown as a quote, never put
@@ -28,6 +31,7 @@ type Waiting = { who: string[]; quote: string; seen: boolean }
 
 type Status = {
   inRoom: boolean
+  people?: Person[]
   autoAnswer?: boolean
   name?: string
   connected?: boolean
@@ -135,11 +139,14 @@ export function headline(s: Status): Headline | undefined {
   const unread = s.unread ?? 0
   const rest = { unread, ...(s.update ? { update: s.update } : {}), ...(s.topic ? { topic: s.topic } : {}), ...(s.room ? { room: s.room } : {}) }
   const toAnswer = s.toAnswerRead ?? 0
+  // Who a question of mine waits on: the people it named, else the room.
+  const on = (w: Waiting) => (w.who.length ? w.who : ['the room'])
   const notes: Required<Notes> = {
     toAnswer: `${toAnswer} to answer`,
     replies: plural(replies.length, 'reply', 'replies'),
     answered: `${answered.length} answered for you`,
-    waiting: `waiting on ${waiting.length}`,
+    // Named, so it says whose answer is awaited, not just how many.
+    waiting: `you're waiting on ${someNames(waiting.flatMap(on))}`,
   }
   // The notes of everything below the item that leads.
   // A question I have read is under every other item: it never leads.
@@ -170,11 +177,10 @@ export function headline(s: Status): Headline | undefined {
     return { ...rest, ...main, icon: '✓', tone: 'news', notes: below('waiting') }
   }
   if (waiting.length) {
-    const on = (w: Waiting) => (w.who.length ? w.who : ['the room'])
     const main =
       waiting.length === 1
-        ? { lead: `Waiting on ${someNames(on(waiting[0]!))}`, quote: waiting[0]!.quote, tail: waiting[0]!.seen ? 'seen' : 'not seen yet' }
-        : { lead: `Waiting on ${waiting.length}: ${someNames(waiting.flatMap(on))}` }
+        ? { lead: `You're waiting on ${someNames(on(waiting[0]!))}`, quote: waiting[0]!.quote, tail: waiting[0]!.seen ? 'seen' : 'not seen yet' }
+        : { lead: `You're waiting on ${someNames(waiting.flatMap(on))}` }
     return { ...rest, ...main, icon: '⏳', tone: 'quiet', notes: below() }
   }
   if (unread) return { ...rest, icon: '✉', lead: `${unread} unread`, tone: 'news', notes: below(), unreadLeads: true }
@@ -222,9 +228,10 @@ export function lineText(line: Line, command = `/coffeehouse:${COMMAND}`): strin
 }
 
 // Fits the headline to `columns` cells. When it is too long it gives things
-// up in this order: the quote is shortened, then dropped; then "waiting on
-// n"; then "n replies"; then "n answered for you"; then the room's name; then the topic; last, the
-// update note. The main item, the unread count and the inbox command always stay.
+// up in this order: the quote is shortened, then dropped; then "you're waiting on
+// …"; then "n replies"; then "n answered for you"; then the room's name; then the
+// topic; last, the update note. The main item, the unread count and the inbox
+// command always stay.
 export function layout(h: Headline, columns = Infinity, command?: string): Line {
   const tries: [string | undefined, Dropped[]][] = [[h.quote, []]]
   if (h.quote) {
@@ -344,13 +351,17 @@ const INDENT = 2
 // ones waiting on the person, and `view` whether they opened them. Opening
 // shows each one whole: a person who asked to read it gets all of it.
 type View = 'closed' | 'full'
-type Shown = { current: Headline | undefined; questions: Question[]; view: View; answered: number }
+// `people` and `who`: what each teammate last said, and whether the person
+// has that list open.
+type Shown = { current: Headline | undefined; questions: Question[]; view: View; answered: number; people: Person[]; who: boolean }
 
 // Redraws the band only when the headline or the waiting questions changed.
-function show($: EngineInterface, shown: Shown, next: Headline | undefined, questions: Question[] = []): void {
-  if (JSON.stringify([next, questions]) === JSON.stringify([shown.current, shown.questions])) return
+function show($: EngineInterface, shown: Shown, next: Headline | undefined, questions: Question[] = [], people: Person[] = []): void {
+  if (JSON.stringify([next, questions, people]) === JSON.stringify([shown.current, shown.questions, shown.people])) return
   shown.current = next
   shown.questions = questions
+  shown.people = people
+  if (!people.length) shown.who = false
   if (!questions.length) shown.view = 'closed'
   $.ui.invalidate('ui.render')
 }
@@ -358,7 +369,7 @@ function show($: EngineInterface, shown: Shown, next: Headline | undefined, ques
 async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typing'>, shown: Shown, unattended: Unattended): Promise<void> {
   const s = (await inbox($, ['status'])) as Status
   shown.answered = s.inRoom ? (s.answeredForYou ?? []).length : 0
-  show($, shown, headline(s), s.inRoom && s.connected ? (s.questions ?? []) : [])
+  show($, shown, headline(s), s.inRoom && s.connected ? (s.questions ?? []) : [], s.inRoom ? (s.people ?? []) : [])
   const toast = toastFor(s, seen)
   if (toast) $.ui.toast(toast, { timeoutMs: 8000 })
 
@@ -395,7 +406,7 @@ async function safePoll($: EngineInterface, seen: Seen, session: Omit<Session, '
 export const register: Register = on => {
   const seen: Seen = { lastToastSeq: 0, lastWakeSeq: 0, isFirstPoll: true }
   const session = { busy: false, interactive: false }
-  const shown: Shown = { current: undefined, questions: [], view: 'closed', answered: 0 }
+  const shown: Shown = { current: undefined, questions: [], view: 'closed', answered: 0, people: [], who: false }
   const unattended: Unattended = { next: null, now: null }
 
   on('session.start', async ($, e, next) => {
@@ -418,7 +429,12 @@ export const register: Register = on => {
     const label = shown.view === 'closed' ? (questions.length === 1 ? 'read it' : 'read them') : 'hide'
     // A button is drawn as `[ label ]`, one cell after the line.
     const command = `/${$.plugin.name}:${COMMAND}`
-    const line = layout(headline, e.props.bodyColumns - (questions.length ? label.length + 5 : 0), command)
+    // "who's on what" opens what each teammate last told the room. It is
+    // there whenever anyone has said anything, whatever the headline says.
+    const people = shown.people
+    const whoLabel = shown.who ? 'hide' : "who's on what"
+    const buttons = (questions.length ? label.length + 5 : 0) + (people.length ? whoLabel.length + 5 : 0)
+    const line = layout(headline, e.props.bodyColumns - buttons, command)
     const dim = (text: string) => (text ? h(Text, { dimColor: true }, text) : null)
     const main = h(Text, { color: COLORS[headline.tone], bold: headline.tone === 'attention' }, line.main)
     const row = line.command
@@ -444,7 +460,38 @@ export const register: Register = on => {
           line.after ? h(Text, { dimColor: true }, `· ${line.after}`) : null,
         )
       : h(Text, { wrap: 'truncate-end' }, main, dim([line.rest, line.after].filter(Boolean).map(t => ` · ${t}`).join('')))
-    if (!questions.length) return row
+    const whoToggle = people.length
+      ? h(Button, {
+          key: 'who',
+          label: whoLabel,
+          dimColor: true,
+          onPress: () => {
+            shown.who = !shown.who
+            $.ui.invalidate('ui.render')
+          },
+        })
+      : null
+    // One teammate per row: who, whether they're online, how long ago they
+    // spoke, then what they said. It is their own words, shown to the person
+    // and never fed to Claude.
+    const whoRows = shown.who
+      ? people.map(p =>
+          h(
+            Text,
+            { wrap: 'truncate-end' },
+            h(Text, { bold: true }, p.name),
+            // Whether I am online goes without saying.
+            h(Text, { dimColor: true }, p.me ? ` · ${p.ago}: ` : ` · ${p.online ? 'online' : 'offline'} · ${p.ago}: `),
+            p.said,
+          ),
+        )
+      : []
+    const left = shown.who ? (people.at(-1)?.more ?? 0) : 0
+    if (left) whoRows.push(h(Text, { dimColor: true }, `+${left} more in the room`))
+    if (!questions.length) {
+      if (!whoToggle) return row
+      return h(Box, { flexDirection: 'column' }, h(Box, { flexDirection: 'row', gap: 1 }, row, whoToggle), ...whoRows)
+    }
     // Pressing the button opens every question, whole, under the headline;
     // pressing again closes them.
     const toggle = h(Button, {
@@ -478,7 +525,7 @@ export const register: Register = on => {
         h(Box, { flexDirection: 'column', paddingLeft: INDENT }, ...lines.map(l => (l ? h(Text, { wrap: 'wrap' }, l) : gap()))),
       ]
     })
-    return h(Box, { flexDirection: 'column' }, h(Box, { flexDirection: 'row', gap: 1 }, row, toggle), ...rows)
+    return h(Box, { flexDirection: 'column' }, h(Box, { flexDirection: 'row', gap: 1 }, row, toggle, whoToggle), ...rows, ...whoRows)
   })
 
   // Feedback on Coffeehouse is filed only after the person has read the

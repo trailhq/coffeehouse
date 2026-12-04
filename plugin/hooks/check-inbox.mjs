@@ -20,7 +20,7 @@
 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { asksRead, clearAnswered, headlineItems, noteAnswered, noteAsksRead, withoutSpeaker } from "../server/src/inbox.mjs";
+import { asksRead, clearAnswered, firstWords, headlineItems, noteAnswered, noteAsksRead, withoutSpeaker } from "../server/src/inbox.mjs";
 import { isTopic, repoInvite } from "../server/src/invite.mjs";
 import { Store, adoptRooms, bindSession, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, settings } from "../server/src/store.mjs";
 
@@ -251,9 +251,52 @@ function printStatus() {
       .slice(0, MAX_QUESTIONS)
       .map((m) => ({ seq: m.seq, from: plain(m.from), body: readable(m.body) })),
     away: Object.keys(store.away()).filter(isPlainName),
+    // What each teammate last told the room, for "who's on what" in the band.
+    people: whoIsOnWhat(s.members || []),
     update: newerAvailable(),
     latest: latest ? { seq: latest.seq, from: isPlainName(latest.from) ? latest.from : "a teammate", kind: latest.kind } : null,
   });
+}
+
+// One line per teammate heard from in the last week: the last thing they
+// said in the room, in their own words, cut short. Nothing new is asked of
+// anyone; it is what they already said. The person's own line is first, then
+// whoever is online, then whoever spoke most recently.
+function whoIsOnWhat(online, now = Date.now()) {
+  // Declared here, not beside the function: status runs before the rest of
+  // this file's constants exist.
+  const WHO_DAYS = 7;
+  // A list longer than this stops being a glance; the rest are counted.
+  const WHO_MAX = 6;
+  const WHO_CHARS = 90;
+  const here = new Set(online);
+  const last = new Map();
+  for (const m of store.messages()) {
+    if (!isPlainName(m.from) || m.status || now - m.ts > WHO_DAYS * 24 * 60 * 60 * 1000) continue;
+    // Messages are in order, so the last one seen is the latest. An opening
+    // "From Name," and bold markers are dropped: the name is beside it.
+    const body = String(m.body).replace(/^From \p{Lu}[^\s:,]*(?: \p{Lu}[^\s:,]*){0,2}[:,]\s*/u, "").replace(/\*\*/g, "");
+    last.set(m.from, { ts: m.ts, said: firstWords(body, WHO_CHARS) });
+  }
+  // The person's own line comes first, as "You": what the room last heard
+  // from them is part of who's on what.
+  const mine = last.get(room.name);
+  last.delete(room.name);
+  const everyone = [...last.entries()]
+    .map(([name, v]) => ({ name, online: here.has(name), said: v.said, ago: ago(now - v.ts) }))
+    .sort((a, b) => Number(b.online) - Number(a.online) || last.get(b.name).ts - last.get(a.name).ts);
+  const others = everyone.slice(0, WHO_MAX);
+  // How many more were left out, carried on the last line shown.
+  if (everyone.length > WHO_MAX && others.length) others[others.length - 1].more = everyone.length - WHO_MAX;
+  return [...(mine ? [{ name: "You", me: true, online: true, said: mine.said, ago: ago(now - mine.ts) }] : []), ...others];
+}
+
+function ago(ms) {
+  const minutes = Math.round(ms / 60000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 60 * 24) return `${Math.round(minutes / 60)}h ago`;
+  return `${Math.round(minutes / (60 * 24))}d ago`;
 }
 
 // The first session to claim a message wakes for it; the others see it taken.
