@@ -481,10 +481,17 @@ export const register: Register = on => {
     return h(Box, { flexDirection: 'column' }, h(Box, { flexDirection: 'row', gap: 1 }, row, toggle), ...rows)
   })
 
+  // Feedback on Coffeehouse is filed only after the person has read the
+  // report. Claude shows it at the end of the turn that drafted it, so a yes
+  // can only come in a later turn: within the same turn, filing is refused,
+  // whatever was said before the report existed.
+  let draftedThisTurn = false
+
   // Only the main loop counts: a subagent's turn runs inside a main turn.
   on('turn.start', async (_, e, next) => {
     if (e.agentId === undefined) {
       session.busy = true
+      draftedThisTurn = false
       // A pending wake stays pending through turns that aren't it.
       if (unattended.next && isWakeTurn(e.text)) {
         unattended.now = unattended.next
@@ -523,6 +530,17 @@ export const register: Register = on => {
   // replying runs. Nothing is sent unless auto-answer is on, and then only an
   // answer to a question; the person is shown exactly what was sent.
   on('tool.call', async ($, e, next) => {
+    if (!unattended.now && e.tool.endsWith('__pair_feedback')) {
+      if (!(e as { file?: unknown }).file) {
+        draftedThisTurn = true
+      } else if (draftedThisTurn) {
+        return {
+          deny:
+            "coffeehouse: this report was drafted in this same turn, so your user hasn't read it yet. Show it to them word for word, say where it goes, and end the turn. File it (file: true) only once they've said yes after that.",
+        }
+      }
+      return next(e)
+    }
     if (!unattended.now) return next(e)
     if (!allowedWhenWoken(e.tool)) {
       return {

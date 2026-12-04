@@ -3268,8 +3268,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path4) {
-      let input2 = path4;
+    function removeDotSegments(path5) {
+      let input2 = path5;
       const output2 = [];
       let nextSlash = -1;
       let len = 0;
@@ -3343,11 +3343,11 @@ var require_utils = __commonJS({
       }
       return output2.join("");
     }
-    function removeDotSegmentsRelative(path4) {
-      if (path4 === "" || path4[0] === "/") {
-        return removeDotSegments(path4);
+    function removeDotSegmentsRelative(path5) {
+      if (path5 === "" || path5[0] === "/") {
+        return removeDotSegments(path5);
       }
-      const segments = path4.split("/");
+      const segments = path5.split("/");
       const last = segments.length - 1;
       const output2 = [];
       let trailingDirectory = false;
@@ -3710,8 +3710,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path4 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path4 && path4 !== "/" ? path4 : void 0;
+        const path5 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path5 && path5 !== "/" ? path5 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -7248,12 +7248,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs2, exportName) {
+    function addFormats(ajv, list, fs3, exportName) {
       var _a3;
       var _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 ? _a3 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs2[f]);
+        ajv.addFormat(f, fs3[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -11362,8 +11362,8 @@ function getErrorMap() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path4, errorMaps, issueData } = params;
-  const fullPath = [...path4, ...issueData.path || []];
+  const { data, path: path5, errorMaps, issueData } = params;
+  const fullPath = [...path5, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -11478,11 +11478,11 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path4, key) {
+  constructor(parent, value, path5, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path4;
+    this._path = path5;
     this._key = key;
   }
   get path() {
@@ -15437,10 +15437,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path4) {
-  if (!path4)
+function getElementAtPath(obj, path5) {
+  if (!path5)
     return obj;
-  return path4.reduce((acc, key) => acc?.[key], obj);
+  return path5.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -15780,11 +15780,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path4, issues) {
+function prefixIssues(path5, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path4);
+    iss.path.unshift(path5);
     return iss;
   });
 }
@@ -16246,16 +16246,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path4 = []) => {
+  const processError = (error63, path5 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path4, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path5, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path4, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path5, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path4, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path5, ...issue2.path]);
       } else {
-        const fullpath = [...path4, ...issue2.path];
+        const fullpath = [...path5, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -16294,17 +16294,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path4 = []) => {
+  const processError = (error63, path5 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path4, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path5, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path4, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path5, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path4, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path5, ...issue2.path]);
       } else {
-        const fullpath = [...path4, ...issue2.path];
+        const fullpath = [...path5, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -16343,8 +16343,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path4 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path4) {
+  const path5 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path5) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -31664,7 +31664,7 @@ function visit(schema, fnOrHandlers) {
     return h ? h(node2, rewritten) : node2;
   };
   const cache = /* @__PURE__ */ new Map();
-  function run(s) {
+  function run2(s) {
     const cached2 = cache.get(s);
     if (cached2 === RESOLVING) {
       return new $ZodLazy({
@@ -31690,21 +31690,21 @@ function visit(schema, fnOrHandlers) {
         let changed = false;
         const newShape = {};
         for (const k of keys) {
-          const mapped = run(oldShape[k]);
+          const mapped = run2(oldShape[k]);
           if (mapped !== oldShape[k])
             changed = true;
           newShape[k] = mapped;
         }
         let newCatchall = def.catchall;
         if (def.catchall) {
-          newCatchall = run(def.catchall);
+          newCatchall = run2(def.catchall);
           if (newCatchall !== def.catchall)
             changed = true;
         }
         return changed ? clone(s, { ...def, shape: newShape, catchall: newCatchall }) : s;
       }
       case "array": {
-        const mapped = run(def.element);
+        const mapped = run2(def.element);
         return mapped === def.element ? s : clone(s, { ...def, element: mapped });
       }
       case "tuple": {
@@ -31712,14 +31712,14 @@ function visit(schema, fnOrHandlers) {
         let changed = false;
         const newItems = [];
         for (const item of oldItems) {
-          const mapped = run(item);
+          const mapped = run2(item);
           if (mapped !== item)
             changed = true;
           newItems.push(mapped);
         }
         let newRest = def.rest;
         if (def.rest) {
-          newRest = run(def.rest);
+          newRest = run2(def.rest);
           if (newRest !== def.rest)
             changed = true;
         }
@@ -31727,12 +31727,12 @@ function visit(schema, fnOrHandlers) {
       }
       case "record":
       case "map": {
-        const newKey2 = run(def.keyType);
-        const newVal = run(def.valueType);
+        const newKey2 = run2(def.keyType);
+        const newVal = run2(def.valueType);
         return newKey2 === def.keyType && newVal === def.valueType ? s : clone(s, { ...def, keyType: newKey2, valueType: newVal });
       }
       case "set": {
-        const newVal = run(def.valueType);
+        const newVal = run2(def.valueType);
         return newVal === def.valueType ? s : clone(s, { ...def, valueType: newVal });
       }
       case "union": {
@@ -31740,7 +31740,7 @@ function visit(schema, fnOrHandlers) {
         let changed = false;
         const newOptions = [];
         for (const opt of oldOptions) {
-          const mapped = run(opt);
+          const mapped = run2(opt);
           if (mapped !== opt)
             changed = true;
           newOptions.push(mapped);
@@ -31748,8 +31748,8 @@ function visit(schema, fnOrHandlers) {
         return changed ? clone(s, { ...def, options: newOptions }) : s;
       }
       case "intersection": {
-        const newLeft = run(def.left);
-        const newRight = run(def.right);
+        const newLeft = run2(def.left);
+        const newRight = run2(def.right);
         return newLeft === def.left && newRight === def.right ? s : clone(s, { ...def, left: newLeft, right: newRight });
       }
       case "optional":
@@ -31761,23 +31761,23 @@ function visit(schema, fnOrHandlers) {
       case "nonoptional":
       case "promise":
       case "success": {
-        const newInner = run(def.innerType);
+        const newInner = run2(def.innerType);
         return newInner === def.innerType ? s : clone(s, { ...def, innerType: newInner });
       }
       case "pipe": {
-        const newIn = run(def.in);
-        const newOut = run(def.out);
+        const newIn = run2(def.in);
+        const newOut = run2(def.out);
         return newIn === def.in && newOut === def.out ? s : clone(s, { ...def, in: newIn, out: newOut });
       }
       case "function": {
-        const newInput = run(def.input);
-        const newOutput = run(def.output);
+        const newInput = run2(def.input);
+        const newOutput = run2(def.output);
         return newInput === def.input && newOutput === def.output ? s : clone(s, { ...def, input: newInput, output: newOutput });
       }
       case "lazy": {
         const original = def.getter;
         const { _cachedInner, ...rest } = def;
-        return clone(s, { ...rest, getter: () => run(original()) });
+        return clone(s, { ...rest, getter: () => run2(original()) });
       }
       // A leaf by choice: `parts` are regex fragments, not data positions.
       case "template_literal":
@@ -31808,7 +31808,7 @@ function visit(schema, fnOrHandlers) {
       }
     }
   }
-  return run(schema);
+  return run2(schema);
 }
 
 // node_modules/@modelcontextprotocol/sdk/dist/esm/server/zod-compat.js
@@ -31895,11 +31895,11 @@ function normalizeObjectSchema(schema) {
   }
   return void 0;
 }
-function getDotPath(path4) {
-  if (path4.length === 0) {
+function getDotPath(path5) {
+  if (path5.length === 0) {
     return "object root";
   }
-  return path4.reduce((acc, seg, index) => {
+  return path5.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -34126,13 +34126,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path4 = ref.slice(1).split("/").filter(Boolean);
-  if (path4.length === 0) {
+  const path5 = ref.slice(1).split("/").filter(Boolean);
+  if (path5.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path4[0] === defsKey) {
-    const key = path4[1] === void 0 ? void 0 : decodeJSONPointerSegment(path4[1]);
+  if (path5[0] === defsKey) {
+    const key = path5[1] === void 0 ? void 0 : decodeJSONPointerSegment(path5[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -40389,7 +40389,7 @@ var StdioServerTransport = class {
 
 // src/server.mjs
 import { createHash as createHash3, randomBytes } from "node:crypto";
-import path3 from "node:path";
+import path4 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/crypto.mjs
@@ -41022,16 +41022,150 @@ function formatStats(s, isPlainName2 = () => true) {
   return lines.join("\n");
 }
 
+// src/feedback.mjs
+import { spawn } from "node:child_process";
+import fs2 from "node:fs";
+import path2 from "node:path";
+function repositoryOf(pluginRoot) {
+  try {
+    const { repository } = JSON.parse(fs2.readFileSync(path2.join(pluginRoot, ".claude-plugin", "plugin.json"), "utf8"));
+    return typeof repository === "string" && repository ? repository : null;
+  } catch {
+    return null;
+  }
+}
+var GITHUB_REPO = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/;
+function githubRepo(repository) {
+  const repo = GITHUB_REPO.exec(repository ?? "");
+  return repo ? `${repo[1]}/${repo[2]}` : null;
+}
+function feedbackTemplate(manifest, env = process.env) {
+  const own2 = env.COFFEEHOUSE_FEEDBACK_URL;
+  if (own2) return /^(https:\/\/|mailto:)/.test(own2) && own2.includes("{body}") ? own2 : null;
+  const repo = githubRepo(manifest?.repository);
+  return repo ? `https://github.com/${repo}/issues/new?title={title}&body={body}` : null;
+}
+var MAX_LINK = 7500;
+var encode3 = (s) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+function feedbackLink(template, { title, body }) {
+  const fill = (text2) => template.replace(/\{(title|body)\}/g, (_, part) => encode3(part === "title" ? title : text2));
+  const url2 = fill(body);
+  if (url2.length <= MAX_LINK) return { url: url2, whole: true };
+  return { url: fill("(The report was too long for a link: paste it here.)"), whole: false };
+}
+var INVITE = /(?<![A-Za-z0-9_-])up1\.[A-Za-z0-9_-]{16,}/;
+var GITHUB_TOKEN = /\bgh[opsur]_[A-Za-z0-9]{30,}/;
+var RUN = 40;
+var squash = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+function leakIn(text2, { room = null, messages = [] } = {}) {
+  if (INVITE.test(text2)) return "an invite, which lets anyone who sees it read the room";
+  if (GITHUB_TOKEN.test(text2)) return "a GitHub token";
+  if (!room) return null;
+  const secrets = { key: "this room's key", token: "this room's token", member: "the secret that owns your name in this room", room: "this room's id" };
+  for (const [field, what] of Object.entries(secrets)) {
+    if (room[field] && text2.includes(room[field])) return what;
+  }
+  const flat = squash(text2);
+  const runs = /* @__PURE__ */ new Set();
+  for (let i = 0; i + RUN <= flat.length; i++) runs.add(flat.slice(i, i + RUN));
+  for (const m of messages) {
+    if (m.from === room.name) continue;
+    const theirs = squash(m.body);
+    for (let i = 0; i + RUN <= theirs.length; i++) {
+      const run2 = theirs.slice(i, i + RUN);
+      if (runs.has(run2)) return `text copied from a teammate's message in the room ("${run2}\u2026")`;
+    }
+  }
+  return null;
+}
+function environment({ version: version2, client, node: node2, platform, arch, room, state, messages = 0, lastError, defaultRelay }) {
+  const plain = (s) => String(s ?? "").replace(/[^\w .@/+-]/g, "").slice(0, 60);
+  const lines = [`Coffeehouse ${version2 ?? "(version unknown)"}`];
+  if (client?.name) lines.push(`${plain(client.name)} ${plain(client.version)}`.trim());
+  lines.push(`Node ${node2} on ${platform} ${arch}`);
+  if (!room) return [...lines, "Room: not in one"];
+  let how;
+  if (state?.connected) {
+    how = `connected, ${state.members?.length ?? 0} online`;
+  } else {
+    let why = squash(lastError ?? "connecting");
+    for (const hide2 of [room.relayUrl, hostOf(room.relayUrl)]) if (hide2) why = why.split(hide2).join("(relay)");
+    if (room.name) why = why.split(room.name).join("(you)");
+    how = `not connected (${why.slice(0, 160)})`;
+  }
+  return [
+    ...lines,
+    `Room: ${how}, ${messages} messages`,
+    `Relay: ${originOf(room.relayUrl) === originOf(defaultRelay) ? "the default one" : "a custom one"}`
+  ];
+}
+function originOf(url2) {
+  try {
+    return new URL(url2).origin;
+  } catch {
+    return null;
+  }
+}
+function hostOf(url2) {
+  try {
+    return new URL(url2).host;
+  } catch {
+    return null;
+  }
+}
+function feedbackReport({ title, body, environment: lines }) {
+  return {
+    title: title.trim(),
+    body: `${body.trim()}
+
+**Environment** (added by Coffeehouse)
+${lines.map((l) => `- ${l}`).join("\n")}`
+  };
+}
+function run(cmd, args, input2, timeoutMs = 3e4) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" } });
+    let stdout = "";
+    let stderr = "";
+    const timer = setTimeout(() => child.kill(), timeoutMs);
+    child.stdout.on("data", (d) => stdout += d);
+    child.stderr.on("data", (d) => stderr += d);
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      resolve({ code: code ?? 1, stdout, stderr: signal ? `stopped after ${timeoutMs / 1e3}s without an answer` : stderr });
+    });
+    child.stdin.on("error", () => {
+    });
+    child.stdin.end(input2);
+  });
+}
+async function fileIssue({ repo, title, body }, runner = run) {
+  let out;
+  try {
+    out = await runner("gh", ["issue", "create", "--repo", repo, "--title", title, "--body-file", "-"], body);
+  } catch (err) {
+    if (err.code === "ENOENT") return { filed: false, why: "the GitHub CLI (gh) isn't installed" };
+    return { filed: false, why: `the GitHub CLI (gh) couldn't be run: ${squash(err.message).slice(0, 160)}` };
+  }
+  if (out.code !== 0) return { filed: false, why: `the GitHub CLI (gh) said: ${squash(out.stderr || out.stdout).slice(0, 200) || `exit ${out.code}`}` };
+  const url2 = squash(out.stdout).split(" ").find((word) => word.startsWith(`https://github.com/${repo}/issues/`) && /\/issues\/\d+$/.test(word));
+  return { filed: true, url: url2 ?? null };
+}
+
 // src/invite.mjs
 import { createHash as createHash2 } from "node:crypto";
-import path2 from "node:path";
+import path3 from "node:path";
 var PREFIX = "up1.";
 var PLAIN_TOPIC = /^[A-Za-z0-9 .'_-]{1,48}$/;
 function isTopic(topic) {
   return typeof topic === "string" && PLAIN_TOPIC.test(topic);
 }
-var REPO_INVITE_FILE = path2.join(".claude", "coffeehouse.json");
-var OLD_REPO_INVITE_FILE = path2.join(".claude", "unpair.json");
+var REPO_INVITE_FILE = path3.join(".claude", "coffeehouse.json");
+var OLD_REPO_INVITE_FILE = path3.join(".claude", "unpair.json");
 function encodeInvite({ relayUrl, room, token, key, topic }) {
   for (const [field, value] of Object.entries({ relayUrl, room, token, key })) {
     if (typeof value !== "string" || value.length === 0) throw new Error(`invite is missing ${field}`);
@@ -41449,10 +41583,12 @@ var RelayConnection = class {
 };
 
 // src/server.mjs
-var DEFAULT_RELAY = process.env.COFFEEHOUSE_RELAY_URL || process.env.UNPAIR_RELAY_URL || "https://unpair-relay.unpair-relay.workers.dev";
+var BUILT_IN_RELAY = "https://unpair-relay.unpair-relay.workers.dev";
+var DEFAULT_RELAY = process.env.COFFEEHOUSE_RELAY_URL || process.env.UNPAIR_RELAY_URL || BUILT_IN_RELAY;
 var log = (line) => process.stderr.write(line + "\n");
 var home = homeDir();
-var VERSION2 = pluginVersion(path3.resolve(path3.dirname(fileURLToPath(import.meta.url)), "..", ".."));
+var PLUGIN_ROOT = path4.resolve(path4.dirname(fileURLToPath(import.meta.url)), "..", "..");
+var VERSION2 = pluginVersion(PLUGIN_ROOT);
 for (const oldHome of oldHomes()) {
   for (const key of adoptRooms(home, oldHome)) log(`coffeehouse: moved project ${key}'s room from ${oldHome} into ${home}`);
 }
@@ -42056,6 +42192,88 @@ tool(
   async ({ days = 7 }) => {
     if (!store.room()) return fail("This project isn't in a room yet.");
     return text(formatStats(roomStats(store.messages(), { days }), isPlainName));
+  }
+);
+var byLink = (link) => link.whole ? link.url : `${link.url} (the report is too long to ride in the link, so they paste it into the form)`;
+var drafted = null;
+tool(
+  "pair_feedback",
+  {
+    description: "Report a problem with Coffeehouse itself (a bug, something confusing, an idea) to the people who maintain it. Works in any folder, in a room or not. Call only when the user asks to give feedback on Coffeehouse or report a problem with it. Two steps. First, with title and body: it drafts the report, adds how Coffeehouse is running, sends nothing, and returns the report for you to show the user word for word. Then, in a later turn, only after the user has read it and said yes, with file: true and nothing else: it files that same report. Say what happened in your own words: never quote what teammates wrote in the room, and leave out invites, names, file contents and customer data.",
+    inputSchema: {
+      title: external_exports.string().trim().min(1).max(120).optional().describe("One line naming the problem or idea"),
+      body: external_exports.string().trim().min(1).max(4e3).optional().describe("What the user did, what they expected and what happened, with the exact error Coffeehouse printed if there was one"),
+      file: external_exports.boolean().optional().describe("true to file the report just drafted, after the user has read it and said yes; leave title and body out")
+    }
+  },
+  async ({ title, body, file: file2 }) => {
+    if (file2) {
+      if (!drafted) return fail("Nothing is drafted to file. Call pair_feedback with a title and body first, and show your user the report.");
+      const { report: report2, repo: repo2, link: link2 } = drafted;
+      if (!repo2) return text(link2 ? `This report is filed by link, not from here. Give your user the link to open and submit: ${byLink(link2)}` : "This copy of Coffeehouse doesn't say where feedback goes, so there's nowhere to file it: your user sends the report themselves.");
+      const result = await fileIssue({ repo: repo2, title: report2.title, body: report2.body });
+      if (!result.filed) {
+        return text(`Not filed, and nothing was sent: ${result.why}. Tell your user, and give them this link to open and submit themselves: ${byLink(link2)}`);
+      }
+      drafted = null;
+      return text(result.url ? `Filed: ${result.url}
+Give your user the link.` : `Filed as an issue in github.com/${repo2}. Tell your user; the GitHub CLI didn't give its link.`);
+    }
+    if (!title || !body) return fail("pair_feedback needs a title and a body to draft the report.");
+    const room = store.room();
+    const messages = room ? store.messages() : [];
+    const leak = leakIn(`${title}
+${body}`, { room, messages });
+    if (leak) return fail(`Not drafted: the report contains ${leak}. Say what happened without it, then call pair_feedback again.`);
+    const report = feedbackReport({
+      title,
+      body,
+      environment: environment({
+        version: VERSION2,
+        client: server.server.getClientVersion(),
+        node: process.versions.node,
+        platform: process.platform,
+        arch: process.arch,
+        room,
+        state: room ? store.state() : null,
+        messages: messages.length,
+        lastError: connection?.lastError,
+        defaultRelay: BUILT_IN_RELAY
+      })
+    });
+    const repository = repositoryOf(PLUGIN_ROOT);
+    const template = feedbackTemplate({ repository });
+    const link = template ? feedbackLink(template, report) : null;
+    const repo = process.env.COFFEEHOUSE_FEEDBACK_URL ? null : githubRepo(repository);
+    drafted = { report, repo, link };
+    const shown = `Title: ${report.title}
+
+${report.body}`;
+    if (repo) {
+      return text(
+        [
+          `Nothing has been sent. Show your user the report below, word for word, and tell them where it goes: an issue in github.com/${repo}, under their own GitHub account, which everyone who can read that repository will see. Then ask for their yes and end your turn: a yes given before they've read the report doesn't count.`,
+          "On their yes, in a later turn, call pair_feedback with file: true and nothing else. It files this report as shown, through the GitHub CLI they're signed in to.",
+          `If they'd rather file it themselves, give them this link, which opens the form already filled in: ${byLink(link)}`,
+          "",
+          shown
+        ].join("\n")
+      );
+    }
+    if (!link) {
+      return text(
+        "Nothing has been sent. This copy of Coffeehouse doesn't say where feedback goes, so show your user the report below, word for word, to send to whoever they got Coffeehouse from. (COFFEEHOUSE_FEEDBACK_URL, a link with {title} and {body} in it, sets where.)\n\n" + shown
+      );
+    }
+    return text(
+      [
+        "Nothing has been sent. Show your user the report below, word for word, and then the link. They file it by opening the link and submitting it there.",
+        `Where it goes: ${template.split("?")[0]}`,
+        `Link: ${byLink(link)}`,
+        "",
+        shown
+      ].join("\n")
+    );
   }
 );
 tool(

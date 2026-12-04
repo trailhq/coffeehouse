@@ -521,12 +521,14 @@ for (const autoAnswer of [false, true]) {
     const results = await wokenTurn($, on, [
       BASH,
       { tool: 'mcp__plugin_coffeehouse_coffeehouse__pair_auto_answer', on: true },
+      { tool: 'mcp__plugin_coffeehouse_coffeehouse__pair_feedback', title: 'Join hangs', body: 'It hung.' },
       { tool: 'mcp__plugin_coffeehouse_coffeehouse__pair_inbox' },
       { tool: 'ToolSearch', query: 'select:mcp__plugin_coffeehouse_coffeehouse__pair_inbox' },
     ])
 
     expect(results[0].deny).toContain('only reading and replying through Coffeehouse')
     expect(results[1].deny).toContain('only reading and replying through Coffeehouse')
+    expect(results[2].deny).toContain('only reading and replying through Coffeehouse')
     expect(shown.sends).toEqual(['mcp__plugin_coffeehouse_coffeehouse__pair_inbox', 'ToolSearch'])
   })
 }
@@ -735,4 +737,45 @@ test('says when a newer Coffeehouse is out', async ($, on) => {
   await start($)
 
   expect(await band($)).toBe('● 1 online · all caught up · ⬆ update to 0.1.29')
+})
+
+const FEEDBACK = 'mcp__plugin_coffeehouse_coffeehouse__pair_feedback'
+const DRAFT = { tool: FEEDBACK, title: 'Join hangs', body: 'Ran join and it never came back.' }
+const FILE = { tool: FEEDBACK, file: true }
+
+test("a report can't be filed in the turn that drafted it, since the person hasn't read it yet", async ($, on) => {
+  on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
+  on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }))
+  const shown = engine(on, [NONE], 0)
+  await start($)
+
+  await $.turn.start({ text: '/coffeehouse:feedback join hangs, just file it', turnId: 't1' })
+  expect((await $.tool.call(DRAFT)).deny).toBe(undefined)
+  expect((await $.tool.call(FILE)).deny).toContain("hasn't read it")
+  // A yes typed while the turn runs came before the report was on screen.
+  await $.prompt.submit({ text: 'yes, file it', turnId: 't1', wait: false, origin: { kind: 'composer' } })
+  expect((await $.tool.call(FILE)).deny).toContain("hasn't read it")
+  await $.turn.complete({ answer: 'Here is the report. File it?', durationMs: 1, isAborted: false, turnId: 't1' })
+
+  // Their next turn comes after they've seen it: filing goes through.
+  await $.turn.start({ text: 'yes, file it', turnId: 't2' })
+  expect((await $.tool.call(FILE)).deny).toBe(undefined)
+  await $.turn.complete({ answer: 'Filed.', durationMs: 1, isAborted: false, turnId: 't2' })
+  expect(shown.sends).toEqual([FEEDBACK, FEEDBACK])
+})
+
+test('a report redrafted after the yes has to be shown again before it is filed', async ($, on) => {
+  on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
+  on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }))
+  engine(on, [NONE], 0)
+  await start($)
+
+  await $.turn.start({ text: '/coffeehouse:feedback join hangs', turnId: 't1' })
+  await $.tool.call(DRAFT)
+  await $.turn.complete({ answer: 'File it?', durationMs: 1, isAborted: false, turnId: 't1' })
+
+  await $.turn.start({ text: 'yes, but say it took a minute', turnId: 't2' })
+  expect((await $.tool.call({ ...DRAFT, body: 'Ran join and it took a minute.' })).deny).toBe(undefined)
+  expect((await $.tool.call(FILE)).deny).toContain("hasn't read it")
+  await $.turn.complete({ answer: 'Changed. File this one?', durationMs: 1, isAborted: false, turnId: 't2' })
 })

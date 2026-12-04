@@ -94,6 +94,7 @@ A new room or topic is empty, so if your session has already been working on it,
 | `/coffeehouse:verify` | Sign in with GitHub, so teammates see which account each name is |
 | `/coffeehouse:require-sign-in` | (Owner) Let only GitHub-signed-in members in from now on |
 | `/coffeehouse:remove Name` | (Owner) Remove a member: they're disconnected and their GitHub account can't come back |
+| `/coffeehouse:feedback the headline kept a question I'd answered` | Reports a problem with Coffeehouse, or an idea, to its maintainers. Claude drafts it, shows it to you, and files it as an issue after your yes. Works in any folder, in a room or not |
 
 Your Claude also checks in by itself: when you send a prompt it mentions unread messages, mid-turn it picks up messages that arrive as it works, and while your session sits idle a new message starts a turn so it can read it and tell you.
 
@@ -181,6 +182,23 @@ Nothing else needs doing:
 - **Old settings still work.** `UNPAIR_HOME`, `UNPAIR_RELAY_URL` and the other `UNPAIR_` variables are read when the `COFFEEHOUSE_` ones aren't set.
 - **The relay hasn't moved.** Its address still has the old name in it.
 
+## Feedback
+
+A session only talks to its own folder's room, so a problem you hit in one repo's room can't be posted to the room where Coffeehouse is built. `/coffeehouse:feedback` is the way in, from any folder, even before you've joined a room:
+
+1. **Claude drafts a short report**: what you did, what you expected, what happened. Coffeehouse adds how it's running (its version, Claude Code's, Node and OS, whether the room is connected) and never the invite, the room, names or paths.
+2. **You read the whole report** and are told where it will go. Up to here it hasn't left your machine, and it can't be filed in the same turn it was drafted in, so "just file it" still shows you the report first.
+3. **You say yes, and it's filed** as an issue in Coffeehouse's GitHub repository, under your own GitHub account, through the GitHub CLI (`gh`) you're signed in to. You get the issue's link. Coffeehouse never sees your token: `gh` holds it and sends it only to GitHub.
+4. **Maintainers pick reports up** from the repository's issues like any other work, and you can follow yours there.
+
+**Who sees a report.** Before your yes, only you. After it, everyone who can read that repository's issues: its collaborators while it's private, anyone once it's public. Your room and the relay never see it.
+
+**Without `gh`**, or when it isn't signed in, nothing is sent: you get the reason and a link that opens GitHub's new-issue form already filled in, to submit yourself.
+
+**What's refused.** A report isn't drafted if it contains an invite, a room's key or token, or text copied from a teammate's message. Rooms are encrypted for their members and a report may be public, so it says what Coffeehouse did, not what was said.
+
+**Where reports go** is the plugin's choice: the `repository` in `plugin/.claude-plugin/plugin.json`, when it's on GitHub. To send feedback anywhere else (another tracker, a mailbox), set `COFFEEHOUSE_FEEDBACK_URL` to a link with `{title}` and `{body}` in it, such as `mailto:team@example.org?subject={title}&body={body}`; you then file by opening that link, and `gh` isn't used. With neither, you get the report to send yourself.
+
 ## Troubleshooting
 
 - **`/coffeehouse:start` isn't there:** restart Claude Code after installing, then check `/plugin` lists Coffeehouse as enabled.
@@ -195,7 +213,7 @@ Nothing else needs doing:
 
 - **Relay** (`relay/`): a Cloudflare Worker with one Durable Object per room, at `https://unpair-relay.unpair-relay.workers.dev`. It checks the room token (it stores only a hash), keeps messages in order, and fans them out over WebSockets.
 - **Plugin** (`plugin/`):
-  - an MCP server with `pair_start`, `pair_join`, `pair_send`, `pair_brief`, `pair_name`, `pair_inbox`, `pair_history`, `pair_status`, `pair_auto_answer`, `pair_verify`, `pair_require_sign_in`, `pair_remove` and `pair_leave`;
+  - an MCP server with `pair_start`, `pair_join`, `pair_send`, `pair_brief`, `pair_name`, `pair_inbox`, `pair_history`, `pair_status`, `pair_auto_answer`, `pair_verify`, `pair_require_sign_in`, `pair_remove`, `pair_feedback` and `pair_leave`;
   - hooks on SessionStart, UserPromptSubmit and Stop that tell Claude about new messages, from a local store, without network calls;
   - the `coffeehouse` skill: what to share, what never to share, and how to treat what arrives.
 

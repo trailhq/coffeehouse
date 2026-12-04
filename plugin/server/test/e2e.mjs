@@ -61,7 +61,7 @@ const a = await session(dirA);
 const b = await session(dirB);
 
 const tools = (await a.client.listTools()).tools.map((t) => t.name).sort();
-assert.deepEqual(tools, ["pair_auto_answer", "pair_away", "pair_badge", "pair_brief", "pair_follow", "pair_history", "pair_inbox", "pair_join", "pair_leave", "pair_name", "pair_remove", "pair_require_sign_in", "pair_send", "pair_start", "pair_stats", "pair_status", "pair_verify"]);
+assert.deepEqual(tools, ["pair_auto_answer", "pair_away", "pair_badge", "pair_brief", "pair_feedback", "pair_follow", "pair_history", "pair_inbox", "pair_join", "pair_leave", "pair_name", "pair_remove", "pair_require_sign_in", "pair_send", "pair_start", "pair_stats", "pair_status", "pair_verify"]);
 
 const started = await a.call("pair_start", { name: "Prathamesh" });
 const invite = started.match(/up1\.[A-Za-z0-9_-]+/)[0];
@@ -242,6 +242,22 @@ assert.match(await b2.call("pair_status"), /Connected/);
 // History shows everyone's messages, including my own.
 const history = await b2.call("pair_history");
 assert.equal((history.match(/^#\d+ /gm) || []).length, 9);
+
+// Feedback on Coffeehouse from inside a room: the report says how the room is
+// running, and is refused when it carries what a teammate wrote there.
+await b2.call("pair_send", { kind: "tell", body: "The pricing page copy changes are waiting on legal, so don't ship them yet." });
+await wait(800);
+const report = await a.call("pair_feedback", { title: "Headline froze", body: "The line above the prompt stopped updating after a note arrived." });
+assert.match(report, /Nothing has been sent/);
+assert.match(report, /Room: connected, 2 online, \d+ messages/);
+// The built-in relay is the one the plugin ships with; any other (local, staging) is custom.
+const builtIn = new URL(relay).origin === "https://unpair-relay.unpair-relay.workers.dev";
+assert.match(report, builtIn ? /Relay: the default one/ : /Relay: a custom one/);
+assert.ok(!report.includes("Prathamesh") && !report.includes("Shrish") && !report.includes(relay), "no names and no relay address in a report");
+await assert.rejects(
+  a.call("pair_feedback", { title: "Headline froze", body: "It froze after: the pricing page copy changes are waiting on legal, so don't ship them yet." }),
+  /copied from a teammate's message/,
+);
 
 await a.call("pair_leave");
 assert.match(await a.call("pair_status"), /Not in a room/);
