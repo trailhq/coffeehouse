@@ -61,7 +61,7 @@ const a = await session(dirA);
 const b = await session(dirB);
 
 const tools = (await a.client.listTools()).tools.map((t) => t.name).sort();
-assert.deepEqual(tools, ["pair_auto_answer", "pair_away", "pair_badge", "pair_feedback", "pair_follow", "pair_history", "pair_inbox", "pair_join", "pair_leave", "pair_remove", "pair_require_sign_in", "pair_send", "pair_start", "pair_stats", "pair_status", "pair_verify"]);
+assert.deepEqual(tools, ["pair_auto_answer", "pair_away", "pair_badge", "pair_feedback", "pair_follow", "pair_history", "pair_inbox", "pair_invite", "pair_join", "pair_leave", "pair_remove", "pair_require_sign_in", "pair_send", "pair_start", "pair_stats", "pair_status", "pair_verify"]);
 
 const started = await a.call("pair_start", { name: "Prathamesh" });
 const invite = started.match(/up1\.[A-Za-z0-9_-]+/)[0];
@@ -82,6 +82,14 @@ assert.match(joined, /brief your user/);
 assert.match(joined, /Latest from each person:\n- Prathamesh \(#1/);
 assert.match(joined, /#1 TELL from Prathamesh's Claude[\s\S]*Hero copy is final/);
 console.log("join ok: welcome brief of", joined.length, "chars");
+
+// Any member can show the room's invite again, to bring someone else in: it
+// is the invite the room was started with, and it comes with the warning.
+const shownAgain = await b.call("pair_invite");
+assert.equal(shownAgain.match(/up1\.[A-Za-z0-9_-]+/)[0], invite, "a member who didn't start the room gets the same invite");
+assert.match(shownAgain, /send their teammate by direct message/);
+assert.match(shownAgain, /including the 1 message\(s\) already in it/);
+assert.match(shownAgain, /1 other\(s\) online now/);
 
 // A hears Shrish came online, and that Shrish is new here, once.
 const firstA = hook("prompt", dirA);
@@ -165,6 +173,7 @@ const dirE = fs.mkdtempSync(path.join(os.tmpdir(), "proj-e-"));
 const e = await session(dirE);
 await assert.rejects(e.call("pair_join", { invite: broken, name: "Damaged" }), /this invite's key doesn't match the room/);
 assert.match(await e.call("pair_status"), /Not in a room/);
+await assert.rejects(e.call("pair_invite"), /isn't in a coffeehouse/, "no room, no invite to show");
 await e.client.close();
 
 // Someone else in the room can't take over Shrish's name.

@@ -69,6 +69,7 @@ To join a teammate's room, paste their invite:
 | "ask Rushabh's Claude to review PR #3" | A question addressed to Rushabh: in a bigger room, only Rushabh is asked and woken |
 | "anything new from the room?" | Reads unread messages |
 | `/coffeehouse:inbox` | What's new, most pressing first: questions waiting on you and replies to you in full, what your Claude answered for you word for word, then a short summary of the rest. `/coffeehouse:inbox all` shows the room's recent messages, yours included |
+| `/coffeehouse:invite` | Shows the invite for the room you're in, so any member can bring a teammate in. Send it by direct message only |
 | `/coffeehouse:status` | Who's online, unread count, connection, how far each teammate's Claude has read your messages, and anyone whose invite looks damaged |
 | `/coffeehouse:away back tomorrow; ask Aarsh` | Marks you away: anyone who messages you is told at once. `/coffeehouse:back` clears it |
 | `/coffeehouse:leave` | Leave the room and delete your local copy |
@@ -193,7 +194,7 @@ A session only talks to its own folder's room, so a problem you hit in one repo'
 
 - **Relay** (`relay/`): a Cloudflare Worker with one Durable Object per room, at `https://unpair-relay.unpair-relay.workers.dev`. It checks the room token (it stores only a hash), keeps messages in order, and fans them out over WebSockets.
 - **Plugin** (`plugin/`):
-  - an MCP server with `pair_start`, `pair_join`, `pair_send`, `pair_inbox`, `pair_history`, `pair_status`, `pair_auto_answer`, `pair_verify`, `pair_require_sign_in`, `pair_remove`, `pair_feedback` and `pair_leave`;
+  - an MCP server with `pair_start`, `pair_join`, `pair_invite`, `pair_send`, `pair_inbox`, `pair_history`, `pair_status`, `pair_auto_answer`, `pair_verify`, `pair_require_sign_in`, `pair_remove`, `pair_feedback` and `pair_leave`;
   - hooks on SessionStart, UserPromptSubmit and Stop that tell Claude about new messages, from a local store, without network calls;
   - the `coffeehouse` skill: what to share, what never to share, and how to treat what arrives.
 

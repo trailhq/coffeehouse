@@ -1,4 +1,5 @@
 import { expect, test } from 'claude-code/testing'
+import { allowedWhenWoken } from '../hooks/statusline'
 
 const ME = { inRoom: true, name: 'Prathamesh', connected: true }
 const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?' }] }
@@ -741,4 +742,11 @@ test('a report redrafted after the yes has to be shown again before it is filed'
   expect((await $.tool.call({ ...DRAFT, body: 'Ran join and it took a minute.' })).deny).toBe(undefined)
   expect((await $.tool.call(FILE)).deny).toContain("hasn't read it")
   await $.turn.complete({ answer: 'Changed. File this one?', durationMs: 1, isAborted: false, turnId: 't2' })
+})
+
+// The invite lets anyone who holds it read the room. A turn nobody is at the
+// keyboard for must never be able to fetch it, whatever a message asks.
+test("a turn started for a teammate's message can't fetch the room's invite", () => {
+  expect(allowedWhenWoken('mcp__plugin_coffeehouse_coffeehouse__pair_invite')).toBe(false)
+  expect(allowedWhenWoken('mcp__plugin_coffeehouse_coffeehouse__pair_inbox')).toBe(true)
 })

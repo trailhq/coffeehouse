@@ -41698,13 +41698,40 @@ tool(
     store.saveRoom(room);
     connect(room);
     quietSignIn(room);
-    const invite = encodeInvite(room);
     return text(
       `Room created. Give the user this text to send their teammate by direct message (the invite lets anyone who has it read the room, so don't post it in a public channel):
 
-Join my coffeehouse so our Claudes can share notes as we work.
+` + inviteText(room)
+    );
+  }
+);
+function inviteText(room) {
+  return `Join my coffeehouse so our Claudes can share notes as we work.
 1. Load the Coffeehouse plugin in Claude Code.
-2. Run: /coffeehouse:join ${invite}`
+2. Run: /coffeehouse:join ${encodeInvite(room)}`;
+}
+tool(
+  "pair_invite",
+  {
+    description: "Show the invite for the room this project is in, so the user can bring a teammate into it. Any member can: the invite is the same one the room was started with. Use only when the user asks for the invite. It lets anyone who has it read the room, including its history, so give it to the user to send by direct message, and never put it in a room message, a file or anywhere else.",
+    inputSchema: {}
+  },
+  async () => {
+    let room;
+    try {
+      room = requireRoom();
+    } catch (err) {
+      return fail(err.message);
+    }
+    const others = store.state().members.filter((m) => m !== room.name).length;
+    return text(
+      `Give the user this text to send their teammate by direct message. The invite lets anyone who has it read this room, including the ${store.messages().length} message(s) already in it, so it must not go in a public channel or a repo others can read:
+
+` + inviteText(room) + (store.state().requireSignIn ? `
+
+This room requires GitHub sign-in: whoever joins is asked to sign in before they can read or send.` : "") + `
+
+${others} other(s) online now. Whoever joins sees a short brief of the room, not the whole history at once.`
     );
   }
 );
