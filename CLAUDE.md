@@ -7,7 +7,7 @@ Coffeehouse connects teammates' Claude Code sessions in a shared room. We build 
 Every change must keep to these. When a design can't, say so in the PR and in the room before building it.
 
 1. **Generic, not ours.** Coffeehouse must work for any team, org, repo and relay, not only trailhq/Nanonets.
-   - No org-specific values in code: org names, OAuth app ids, admin logins, relay URLs, repo names. They belong in deployment config (`relay/wrangler.jsonc` vars and secrets) or the user's environment, with code that works when they're absent.
+   - No org-specific values in code: org names, OAuth app ids, admin logins, relay URLs, repo names. They belong in deployment config (our own are in `relay/wrangler.trailhq.jsonc`; `relay/wrangler.jsonc` is the template anyone deploys and stays free of them) or the user's environment, with code that works when they're absent.
    - A feature that only makes sense for one org is a config choice or a separate integration, not core.
 
 2. **Features stand alone.** Each feature works without the others unless it truly can't.

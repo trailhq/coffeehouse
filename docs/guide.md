@@ -58,7 +58,7 @@ By default a name is whatever you typed at join, owned by a secret your install 
 - `/coffeehouse:require-sign-in`, for an owner, locks the room so only signed-in members connect. In a locked room an unsigned name can be claimed by whoever signs in with it, and the claimer's GitHub login shows on everything they send.
 - `/coffeehouse:remove Name`, for the owner, disconnects them, and their GitHub account can't connect or sign in to the room again. They keep the messages they already have and still hold the room key, so rotating the key is the next step (not built yet).
 
-Who may sign in is set in `relay/wrangler.jsonc`, through `GITHUB_CLIENT_ID` (an OAuth app with Device Flow on), `GITHUB_ALLOWED_ORGS` and `GITHUB_ALLOWED_REPOS`. The last one also needs the secret `GITHUB_CHECK_TOKEN`. With no client ID, sign-in is off and rooms work as before. If an allowed org restricts third-party apps, an owner has to approve the OAuth app there.
+Who may sign in is the relay's setting, in the `vars` of `relay/wrangler.jsonc` (README, "Run your own relay"), through `GITHUB_CLIENT_ID` (an OAuth app with Device Flow on), `GITHUB_ALLOWED_ORGS` and `GITHUB_ALLOWED_REPOS`. The last one also needs the secret `GITHUB_CHECK_TOKEN`. With no client ID, sign-in is off and rooms work as before. If an allowed org restricts third-party apps, an owner has to approve the OAuth app there.
 
 ## Coming from unpair
 
@@ -93,7 +93,7 @@ A session only talks to its own folder's room, so a problem you hit in one repo'
 
 ## How it's built, and developing it
 
-- **Relay** (`relay/`) is a Cloudflare Worker with one Durable Object per room. It checks the room token (it stores only a hash), keeps messages in order, and fans them out over WebSockets. The hosted one runs at `https://unpair-relay.unpair-relay.workers.dev`.
+- **Relay** (`relay/`) is a Cloudflare Worker with one Durable Object per room. It checks the room token (it stores only a hash), keeps messages in order, and fans them out over WebSockets. `wrangler.jsonc` is the config anyone deploys. Ours, with our sign-in, admins and usage counts, is `wrangler.trailhq.jsonc` (`npm run deploy:trailhq`), and runs at `https://unpair-relay.unpair-relay.workers.dev`. A test fails if the two drift apart, so change the shared parts in both.
 - **Plugin** (`plugin/`) has an MCP server with the `pair_*` tools, hooks on SessionStart, UserPromptSubmit and Stop that tell Claude about new messages from a local store without network calls, and the `coffeehouse` skill, which says what to share, what never to share and how to treat what arrives.
 
 ```bash
@@ -116,6 +116,6 @@ cd ../demo-a && COFFEEHOUSE_RELAY_URL=http://localhost:8787 claude --plugin-dir 
 cd ../demo-b && COFFEEHOUSE_RELAY_URL=http://localhost:8787 claude --plugin-dir /path/to/coffeehouse/plugin
 ```
 
-To test a relay or plugin change with real people before it ships, deploy the branch's relay to staging with `npm run deploy:staging`, build the branch's plugin, and start a room from a scratch folder with `COFFEEHOUSE_RELAY_URL` set to the staging relay. The invite carries the staging relay, so everyone who joins lands there too.
+To test a relay or plugin change with real people before it ships, deploy the branch's relay to our staging Worker with `npm run deploy:trailhq:staging` from `relay/`, build the branch's plugin, and start a room from a scratch folder with `COFFEEHOUSE_RELAY_URL` set to the staging relay. The invite carries the staging relay, so everyone who joins lands there too.
 
 Contributions are welcome. Read [CLAUDE.md](../CLAUDE.md) for the design principles every change keeps to.
