@@ -7248,12 +7248,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs4, exportName) {
+    function addFormats(ajv, list, fs5, exportName) {
       var _a3;
       var _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 ? _a3 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs4[f]);
+        ajv.addFormat(f, fs5[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -40389,6 +40389,7 @@ var StdioServerTransport = class {
 
 // src/server.mjs
 import { createHash as createHash3, randomBytes } from "node:crypto";
+import fs4 from "node:fs";
 import path4 from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -41796,6 +41797,22 @@ var tool = (name, config2, handler) => server.registerTool(name, config2, async 
   safeFollow();
   return handler(args);
 });
+function originRepo(dir) {
+  try {
+    return githubRemoteRepo(execFileSync("git", ["-C", dir, "remote", "get-url", "origin"], { encoding: "utf8", timeout: 3e3, stdio: ["ignore", "pipe", "ignore"] }));
+  } catch {
+    return null;
+  }
+}
+function badgeOffer(room) {
+  if (!originRepo(store.projectDir)) return "";
+  const readme = ["README.md", "readme.md", "Readme.md", "README"].map((f) => path4.join(store.projectDir, f)).find((f) => fs4.existsSync(f));
+  if (!readme) return "";
+  if (fs4.readFileSync(readme, "utf8").includes(`/rooms/${room.room}/badge/`)) return "";
+  return `
+
+Then offer the user, in one line, to add the room's live badge to ${path4.basename(readme)}: it shows how many teammates are online and links to a page that opens the repo in Claude Code to join. Only on their yes, get the Markdown from pair_badge and add it near the top of ${path4.basename(readme)}, with the repo's other badges if it has any. It shows counts only, never names, messages or the invite.`;
+}
 tool(
   "pair_start",
   {
@@ -41827,7 +41844,7 @@ tool(
     return text(
       where + `Room created. Give the user this text to send their teammate by direct message (the invite lets anyone who has it read the room, so don't post it in a public channel):
 
-` + inviteText(invite, { repository: repository() })
+` + inviteText(invite, { repository: repository() }) + badgeOffer(room)
     );
   }
 );
@@ -42232,12 +42249,7 @@ tool(
     if (!room) return fail("This project isn't in a room yet.");
     const url2 = badgeUrl(room);
     if (!link) {
-      let remote = "";
-      try {
-        remote = execFileSync("git", ["-C", store.projectDir, "remote", "get-url", "origin"], { encoding: "utf8", timeout: 3e3, stdio: ["ignore", "pipe", "ignore"] });
-      } catch {
-      }
-      const repo = githubRemoteRepo(remote);
+      const repo = originRepo(store.projectDir);
       if (repo) link = badgeLink(repo);
     }
     const image = `![Coffeehouse](${url2})`;
