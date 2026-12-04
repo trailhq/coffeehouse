@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 const ME = { inRoom: true, name: 'Prathamesh', connected: true }
 const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?' }] }
 
-type Options = { exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; noHookEnv?: boolean }
+type Options = { exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string }
 
 // Stands in for the engine: answers each status poll with the next output,
 // lets `ticks` timer periods run, then refuses the next (ending the interval),
@@ -23,10 +23,6 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
   }
   let poll = 0
   let period = 0
-  on('process.hookEnv', () => {
-    if (opts.noHookEnv) throw new TypeError('$.process.hookEnv is not a function')
-    return { value: {} }
-  })
   on('session.cwd', () => ({ value: '/work/app' }))
   on('ui.log', (_: unknown, e: { text: string }) => {
     shown.logs.push(e.text)
@@ -41,7 +37,16 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     shown.sends.push(e.tool === SEND ? e.kind : e.tool)
     return { result: 'Sent as #9.' }
   })
+  // The engine's own band, beneath the plugin: empty, so a band Coffeehouse
+  // passes on (outside a room, under a survey) draws nothing.
+  on('ui.render', ($: any, e: any) => {
+    const { Box } = $.ui.resolve(e)
+    return h(Box, {})
+  })
   on('process.run', (_: unknown, e: { argv: readonly string[]; init?: { env?: unknown } }) => {
+    // The room pane's own reads: outside a room for these tests, and not
+    // counted among the headline's.
+    if (e.argv.at(-1) === '--pane') return { value: { exitCode: 0, stdout: JSON.stringify({ inRoom: false }), stderr: '' } }
     shown.envs.push(e.init?.env)
     if (opts.denyRun) return { deny: opts.denyRun }
     if (e.argv.at(-2) === 'wake') {
@@ -391,9 +396,10 @@ test('gives the band to a survey', async ($, on) => {
   expect(await band($, { hasSurvey: true })).toBe(undefined)
 })
 
-// The desktop app's engine (2.1.325) has no $.process.hookEnv.
-test('on an engine without hookEnv, the script is told the session folder', async ($, on) => {
-  const shown = engine(on, [NONE, NOTE], 1, { noHookEnv: true })
+// No engine is asked for the hook environment: some have none, and 2.1.309
+// refuses a module that names it.
+test('the script is told the session folder', async ($, on) => {
+  const shown = engine(on, [NONE, NOTE], 1)
   await start($)
 
   expect(await band($)).toBe('✉ 1 unread · /coffeehouse:inbox')

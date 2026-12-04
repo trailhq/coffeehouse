@@ -1,0 +1,200 @@
+import type { Ask, RoomView, Seat } from '../types'
+
+// The room pane's pictures and seating, apart from the engine so they can be
+// tested alone. Each teammate is a Clawd at a table: the laptop is lit while
+// they're online, a cup steams if they spoke in the last hour, a pink "?"
+// floats over whoever is waiting on you, a grey "…" over whoever you're
+// waiting on, and an away teammate's seat is an outline. The words beside each picture are the teammate's own, shown to the
+// person and never put in a prompt.
+
+// The room as check-inbox.mjs's `status` prints it; only what the pane reads.
+export type Person = { name: string; online: boolean; said: string; ago: string; minutes?: number; me?: boolean; more?: number }
+export type Status = {
+  inRoom: boolean
+  name?: string
+  connected?: boolean
+  others?: string[]
+  people?: Person[]
+  questions?: Ask[]
+  // My questions nobody has answered yet, and who each is addressed to.
+  waitingOn?: { who: string[] }[]
+  // How many unread messages each teammate sent.
+  unreadFrom?: Record<string, number>
+}
+
+// How many waiting questions get a card of their own; the rest are counted.
+export const MAX_ASKS = 2
+
+// "39m ago" → "39m", "just now" → "now".
+export function shortAgo(ago: string): string {
+  return ago === 'just now' ? 'now' : ago.replace(/ ago$/, '')
+}
+
+type Marks = { fresh: Set<string>; waited: Set<string> }
+
+function seat(p: Person, marks: Marks, who = p.name): Seat {
+  return {
+    who,
+    name: p.name,
+    said: p.said,
+    ago: shortAgo(p.ago),
+    away: !p.online,
+    steam: p.online && p.minutes !== undefined && p.minutes < 60,
+    fresh: marks.fresh.has(p.name),
+    waited: marks.waited.has(p.name),
+  }
+}
+
+// A few names, then how many more: "karan, vinay, Anirudh +2".
+export function someNames(names: string[], max = 3): string {
+  return names.length <= max ? names.join(', ') : `${names.slice(0, max).join(', ')} +${names.length - max}`
+}
+
+// What a teammate's message was, as a few words: "Asked Karthik Ravi",
+// "Told the room", "Answered Shrish, Rushabh".
+export function saidHow(kind: string, to: string[]): string {
+  const verb = kind === 'ask' ? 'Asked' : kind === 'answer' ? 'Answered' : 'Told'
+  return `${verb} ${to.length ? to.join(', ') : 'the room'}`
+}
+
+// Who sits where: questions waiting on you first, as cards; then each online
+// teammate in the order the store gives (latest first), less those already
+// shown asking; then who is online but quiet this week, and who is away, each
+// folded into a line; you last.
+export function roomView(s: Status): RoomView {
+  if (!s.inRoom) return { kind: 'outside' }
+  const people = s.people ?? []
+  const asks = s.questions ?? []
+  const asking = new Set(asks.map(a => a.from))
+  const others = people.filter(p => !p.me)
+  const heard = new Set(others.map(p => p.name))
+  const me = people.find(p => p.me)
+  const marks: Marks = {
+    fresh: new Set(Object.entries(s.unreadFrom ?? {}).filter(([, n]) => n > 0).map(([name]) => name)),
+    waited: new Set((s.waitingOn ?? []).flatMap(w => w.who)),
+  }
+  const seated = others.filter(p => !asking.has(p.name))
+  return {
+    kind: 'room',
+    connected: s.connected === true,
+    here: (s.others ?? []).length,
+    asks,
+    seats: seated.filter(p => p.online).map(p => seat(p, marks)),
+    away: seated.filter(p => !p.online).map(p => seat(p, marks)),
+    quiet: (s.others ?? []).filter(n => !heard.has(n) && !asking.has(n)),
+    more: others.at(-1)?.more ?? 0,
+    me: me ? seat(me, marks, s.name ?? me.name) : null,
+  }
+}
+
+export type Pose = 'here' | 'asking' | 'waited' | 'away'
+
+// The vector picture for the desktop app, VS Code and the phone: 60 by 44.
+const CLAY = '#D77757'
+const PINK = '#FF6B80'
+export const SEAT_SIZE = { width: 60, height: 44 }
+
+export function seatSvg(pose: Pose, steam: boolean): string {
+  const away = pose === 'away'
+  const clawd = away
+    ? `<rect x="19" y="16.5" width="22" height="13.5" fill="none" stroke="#8a8a90"/><rect x="24" y="22" width="2" height="1" fill="#8a8a90"/><rect x="34" y="22" width="2" height="1" fill="#8a8a90"/>` +
+      `<text x="44" y="14" font-size="9" font-family="ui-monospace,monospace" fill="#8a8a90">z</text>`
+    : `<rect x="16" y="21" width="3" height="4" fill="${CLAY}"/><rect x="41" y="21" width="3" height="4" fill="${CLAY}"/>` +
+      `<rect x="19" y="16" width="22" height="14" fill="${CLAY}"/><rect x="24" y="19" width="2" height="4" fill="#141414"/><rect x="34" y="19" width="2" height="4" fill="#141414"/>`
+  const laptop = `<rect x="43" y="22" width="11" height="8" rx="1" fill="#3a3a40"/>` + (away ? '' : `<rect x="45" y="24" width="7" height="1" fill="#cfd6e6"/>`)
+  const cup = steam
+    ? `<rect x="8" y="26" width="5" height="4" rx="1" fill="#e6e6e6"/>` +
+      `<path d="M9.5 24 q1.5 -2 0 -4 M11.5 24 q1.5 -2 0 -4" stroke="#9a9aa0" stroke-width=".8" fill="none">` +
+      `<animate attributeName="opacity" values=".2;1;.2" dur="2.4s" repeatCount="indefinite"/></path>`
+    : ''
+  const bubble =
+    pose === 'asking'
+      ? `<rect x="19" y="0" width="22" height="13" rx="6.5" fill="${PINK}"/><path d="M28 13 l2 3 l2 -3z" fill="${PINK}"/>` +
+        `<text x="30" y="10" text-anchor="middle" font-size="10" font-weight="600" font-family="system-ui,sans-serif" fill="#2a0a10">?</text>`
+      : pose === 'waited'
+        ? `<rect x="19" y="0" width="22" height="13" rx="6.5" fill="#5f5e66"/><path d="M28 13 l2 3 l2 -3z" fill="#5f5e66"/>` +
+          `<circle cx="25" cy="6.5" r="1.3" fill="#e6e6e6"/><circle cx="30" cy="6.5" r="1.3" fill="#e6e6e6"/><circle cx="35" cy="6.5" r="1.3" fill="#e6e6e6"/>`
+        : ''
+  const table = `<rect x="4" y="30" width="52" height="3" rx="1" fill="#6b6b72"/><rect x="8" y="33" width="2" height="11" fill="#55555b"/><rect x="50" y="33" width="2" height="11" fill="#55555b"/>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 44" width="60" height="44">${bubble}${clawd}${laptop}${cup}${table}</svg>`
+}
+
+// The same picture in terminal cells: 13 columns by 3 rows, each cell two
+// square pixels stacked (an upper half block, its top in the foreground color
+// and its bottom in the background).
+export const SEAT_CELLS = { columns: 13, rows: 3 }
+const DEFAULT = 0x01000000
+const C = 0xd77757
+const K = 0x141414
+const OUT = 0x5f5e66
+const TABLE = 0x6b6b72
+const LEG = 0x55555b
+const LID = 0xcfd6e6
+const BASE = 0x3a3a40
+const CUP = 0xe6e6e6
+const STEAM = 0x8a8a90
+const PINK_CELL = 0xff6b80
+const ON_PINK = 0x2a0a10
+
+// Rows of 13 pixels: Clawd (x 2-10), laptop (x 11-12), cup (x 0), table.
+const SITTING = ['...CCCCCCC...', '...CKCCCKC...', '..CCKCCCKCC..', '...CCCCCCC...', 'TTTTTTTTTTTTT', '.L.........L.']
+const EMPTY = ['...OOOOOOO...', '...O.....O...', '...O.....O...', '...OOOOOOO...', 'TTTTTTTTTTTTT', '.L.........L.']
+
+export function seatPixels(pose: Pose, steam: boolean): number[][] {
+  const away = pose === 'away'
+  const paint: Record<string, number> = { C, K, O: OUT, T: TABLE, L: LEG }
+  const px = (away ? EMPTY : SITTING).map(row => [...row].map(ch => paint[ch] ?? DEFAULT))
+  px[2]![11] = away ? BASE : LID
+  px[2]![12] = away ? BASE : LID
+  px[3]![11] = BASE
+  px[3]![12] = BASE
+  if (steam && !away) {
+    px[3]![0] = CUP
+    px[2]![0] = STEAM
+    px[1]![1] = STEAM
+  }
+  return px
+}
+
+// Packs pixels into the Raster's cells; a pose of `asking` puts a pink "?" in
+// the top right cell, where a speech bubble would float, and `waited` a grey "…".
+export function seatCells(pose: Pose, steam: boolean): string {
+  const px = seatPixels(pose, steam)
+  const { columns, rows } = SEAT_CELLS
+  const words = new Uint32Array(columns * rows * 3)
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < columns; c++) {
+      const top = px[r * 2]![c]!
+      const bottom = px[r * 2 + 1]![c]!
+      const at = (r * columns + c) * 3
+      // An upper half block draws the top pixel; a lower one draws a bottom
+      // pixel alone, so an empty top keeps the pane's own background.
+      if (top === DEFAULT && bottom === DEFAULT) words.set([0x20, DEFAULT, DEFAULT], at)
+      else if (top === DEFAULT) words.set([0x2584, bottom, DEFAULT], at)
+      else words.set([0x2580, top, bottom], at)
+    }
+  }
+  if (pose === 'asking') {
+    words.set([0x3f, ON_PINK, PINK_CELL], (columns - 2) * 3)
+    words.set([0x20, DEFAULT, PINK_CELL], (columns - 3) * 3)
+  }
+  if (pose === 'waited') words.set([0x2026, CUP, OUT], (columns - 2) * 3)
+  return base64(new Uint8Array(words.buffer))
+}
+
+const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+
+// Standard padded base64; the module has no Buffer or btoa to lean on.
+export function base64(bytes: Uint8Array): string {
+  let out = ''
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i]!
+    const b = bytes[i + 1]
+    const c = bytes[i + 2]
+    const n = (a << 16) | ((b ?? 0) << 8) | (c ?? 0)
+    out += ALPHABET[(n >> 18) & 63]! + ALPHABET[(n >> 12) & 63]!
+    out += b === undefined ? '=' : ALPHABET[(n >> 6) & 63]!
+    out += c === undefined ? '=' : ALPHABET[n & 63]!
+  }
+  return out
+}

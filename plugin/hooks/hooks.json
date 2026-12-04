@@ -42,6 +42,6 @@
     ]
   },
   "modules": [
-    "./statusline.ts"
+    "./register.ts"
   ]
 }
