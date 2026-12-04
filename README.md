@@ -155,6 +155,8 @@ Out of the box, the plugin uses a relay we run. It is a convenience, not a requi
 
 **Opting out.** Set `COFFEEHOUSE_NO_COUNT=1` in your environment, or `"usageCounts": false` in `~/.coffeehouse/settings.json`, and your seat is left out of the counts on any relay that keeps them. A relay you run counts nothing unless you bind a database to it (`relay/wrangler.jsonc`).
 
+**Limits.** Our relay caps, per minute, how many rooms and connections one address can open and how many messages one seat can send. The caps are far above normal use; they keep one client from running up the cost for everyone. If you hit one, wait a minute.
+
 **GitHub sign-in on our relay is for our own orgs.** Signing in (below) is optional, and on our relay it admits only the orgs listed in `relay/wrangler.jsonc`. Everything else works without it. A team that wants sign-in, room locking and owners runs its own relay with its own orgs listed.
 
 ## Coming from unpair
