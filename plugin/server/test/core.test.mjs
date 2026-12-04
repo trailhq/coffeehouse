@@ -835,3 +835,26 @@ test("room stats count questions, time to first answer and who answers whom", as
   assert.match(text, /2 of 3 answered/);
   assert.match(text, /\(unnamed\)/, "names that aren't plain are not shown");
 });
+
+test("the status says what each teammate last said, online first, for who's on what", () => {
+  const home = tmpHome();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-"));
+  const store = new Store(home, dir);
+  store.saveRoom({ relayUrl: "https://relay.example", room: "r1", token: "t", key: "k", name: "Rushabh" });
+  const now = Date.now();
+  const add = (seq, from, body, agoMs, extra = {}) => store.appendMessage({ seq, id: `m${seq}`, from, ts: now - agoMs, kind: "tell", body, ...extra });
+  add(1, "Aarsh", "From Aarsh: sign-in fix is up as **PR 27**", 3 * 60 * 60 * 1000);
+  add(2, "Prats", "old news", 9 * 24 * 60 * 60 * 1000);
+  add(3, "Karthik", "Hello all", 2 * 60 * 60 * 1000);
+  add(4, "Karthik", "Plan for other agents is posted", 5 * 60 * 1000, { to: ["Prats"] });
+  add(5, "Rushabh", "my own note", 60 * 1000);
+  add(6, "Nithin", "back tomorrow", 60 * 1000, { status: "away" });
+  store.updateState({ lastSeq: 6, connected: true, members: ["Rushabh", "Karthik"] });
+  const status = JSON.parse(
+    execFileSync(process.execPath, [HOOK, "status"], { env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, CLAUDE_PID: "", CLAUDE_PLUGIN_DATA: "" } }).toString(),
+  );
+  assert.deepEqual(status.people, [
+    { name: "Karthik", online: true, said: "Plan for other agents is posted", ago: "5m ago" },
+    { name: "Aarsh", online: false, said: "sign-in fix is up as PR 27", ago: "3h ago" },
+  ]);
+});

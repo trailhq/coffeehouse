@@ -742,3 +742,34 @@ test('a report redrafted after the yes has to be shown again before it is filed'
   expect((await $.tool.call(FILE)).deny).toContain("hasn't read it")
   await $.turn.complete({ answer: 'Changed. File this one?', durationMs: 1, isAborted: false, turnId: 't2' })
 })
+
+test("a button on the bar opens what each teammate last said, and closes it", async ($, on) => {
+  const people = [
+    { name: 'Karthik', online: true, said: 'Plan for other agents is posted', ago: '5m ago' },
+    { name: 'Aarsh', online: false, said: 'sign-in fix is up as PR 27', ago: '3h ago' },
+  ]
+  engine(on, [{ ...ME, others: ['Karthik'], unread: 0, latest: null, people }], 0)
+  await start($)
+
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  expect((await ui.find({ type: 'Button', key: 'who' }))?.props.label).toBe("who's on what")
+  expect(await ui.find({ type: 'Text', text: /Plan for other agents/ })).toBeUndefined()
+
+  await ui.press({ key: 'who' })
+  expect((await ui.find({ type: 'Button', key: 'who' }))?.props.label).toBe('hide')
+  expect((await ui.find({ type: 'Text', text: /Plan for other agents/ }))?.text).toBe('Karthik · online · 5m ago: Plan for other agents is posted')
+  expect((await ui.find({ type: 'Text', text: /sign-in fix/ }))?.text).toBe('Aarsh · offline · 3h ago: sign-in fix is up as PR 27')
+
+  await ui.press({ key: 'who' })
+  expect(await ui.find({ type: 'Text', text: /Plan for other agents/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test("with nobody heard from, there is no who's-on-what button", async ($, on) => {
+  engine(on, [{ ...ME, others: [], unread: 0, latest: null, people: [] }], 0)
+  await start($)
+
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  expect(await ui.find({ type: 'Button', key: 'who' })).toBeUndefined()
+  await ui.unmount()
+})

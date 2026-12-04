@@ -17,6 +17,8 @@ import type { EngineInterface, Register } from 'claude-code'
 
 // A question waiting on the person's answer, as the band shows it opened.
 export type Question = { seq: number; from: string; body: string }
+// A teammate and the last thing they told the room, for "who's on what".
+export type Person = { name: string; online: boolean; said: string; ago: string }
 
 // A person and the first words of what they (or, for an answer sent for me,
 // my Claude) wrote. The words are a teammate's: shown as a quote, never put
@@ -28,6 +30,7 @@ type Waiting = { who: string[]; quote: string; seen: boolean }
 
 type Status = {
   inRoom: boolean
+  people?: Person[]
   autoAnswer?: boolean
   name?: string
   connected?: boolean
@@ -338,13 +341,17 @@ export function preview(body: string, columns: number): { lines: string[]; hidde
 // ones waiting on the person, and `view` how much of them they opened:
 // nothing, the start of each, or all of each.
 type View = 'closed' | 'preview' | 'full'
-type Shown = { current: Headline | undefined; questions: Question[]; view: View; answered: number }
+// `people` and `who`: what each teammate last said, and whether the person
+// has that list open.
+type Shown = { current: Headline | undefined; questions: Question[]; view: View; answered: number; people: Person[]; who: boolean }
 
 // Redraws the band only when the headline or the waiting questions changed.
-function show($: EngineInterface, shown: Shown, next: Headline | undefined, questions: Question[] = []): void {
-  if (JSON.stringify([next, questions]) === JSON.stringify([shown.current, shown.questions])) return
+function show($: EngineInterface, shown: Shown, next: Headline | undefined, questions: Question[] = [], people: Person[] = []): void {
+  if (JSON.stringify([next, questions, people]) === JSON.stringify([shown.current, shown.questions, shown.people])) return
   shown.current = next
   shown.questions = questions
+  shown.people = people
+  if (!people.length) shown.who = false
   if (!questions.length) shown.view = 'closed'
   $.ui.invalidate('ui.render')
 }
@@ -352,7 +359,7 @@ function show($: EngineInterface, shown: Shown, next: Headline | undefined, ques
 async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typing'>, shown: Shown, unattended: Unattended): Promise<void> {
   const s = (await inbox($, ['status'])) as Status
   shown.answered = s.inRoom ? (s.answeredForYou ?? []).length : 0
-  show($, shown, headline(s), s.inRoom && s.connected ? (s.questions ?? []) : [])
+  show($, shown, headline(s), s.inRoom && s.connected ? (s.questions ?? []) : [], s.inRoom ? (s.people ?? []) : [])
   const toast = toastFor(s, seen)
   if (toast) $.ui.toast(toast, { timeoutMs: 8000 })
 
@@ -389,7 +396,7 @@ async function safePoll($: EngineInterface, seen: Seen, session: Omit<Session, '
 export const register: Register = on => {
   const seen: Seen = { lastToastSeq: 0, lastWakeSeq: 0, isFirstPoll: true }
   const session = { busy: false, interactive: false }
-  const shown: Shown = { current: undefined, questions: [], view: 'closed', answered: 0 }
+  const shown: Shown = { current: undefined, questions: [], view: 'closed', answered: 0, people: [], who: false }
   const unattended: Unattended = { next: null, now: null }
 
   on('session.start', async ($, e, next) => {
@@ -417,7 +424,12 @@ export const register: Register = on => {
     const label = shown.view === 'closed' ? (questions.length === 1 ? 'read it' : 'read them') : more ? 'show all' : 'hide'
     // A button is drawn as `[ label ]`, one cell after the line.
     const command = `/${$.plugin.name}:${COMMAND}`
-    const line = layout(headline, e.props.bodyColumns - (questions.length ? label.length + 5 : 0), command)
+    // "who's on what" opens what each teammate last told the room. It is
+    // there whenever anyone has said anything, whatever the headline says.
+    const people = shown.people
+    const whoLabel = shown.who ? 'hide' : "who's on what"
+    const buttons = (questions.length ? label.length + 5 : 0) + (people.length ? whoLabel.length + 5 : 0)
+    const line = layout(headline, e.props.bodyColumns - buttons, command)
     const dim = (text: string) => (text ? h(Text, { dimColor: true }, text) : null)
     const main = h(Text, { color: COLORS[headline.tone], bold: headline.tone === 'attention' }, line.main)
     const row = line.command
@@ -443,7 +455,35 @@ export const register: Register = on => {
           line.after ? h(Text, { dimColor: true }, `· ${line.after}`) : null,
         )
       : h(Text, { wrap: 'truncate-end' }, main, dim([line.rest, line.after].filter(Boolean).map(t => ` · ${t}`).join('')))
-    if (!questions.length) return row
+    const whoToggle = people.length
+      ? h(Button, {
+          key: 'who',
+          label: whoLabel,
+          dimColor: true,
+          onPress: () => {
+            shown.who = !shown.who
+            $.ui.invalidate('ui.render')
+          },
+        })
+      : null
+    // One teammate per row: who, whether they're online, how long ago they
+    // spoke, then what they said. It is their own words, shown to the person
+    // and never fed to Claude.
+    const whoRows = shown.who
+      ? people.map(p =>
+          h(
+            Text,
+            { wrap: 'truncate-end' },
+            h(Text, { bold: true }, p.name),
+            h(Text, { dimColor: true }, ` · ${p.online ? 'online' : 'offline'} · ${p.ago}: `),
+            p.said,
+          ),
+        )
+      : []
+    if (!questions.length) {
+      if (!whoToggle) return row
+      return h(Box, { flexDirection: 'column' }, h(Box, { flexDirection: 'row', gap: 1 }, row, whoToggle), ...whoRows)
+    }
     // Pressing the button opens the start of each question under the
     // headline; pressing again opens the rest, if any was left out.
     const toggle = h(Button, {
@@ -472,7 +512,7 @@ export const register: Register = on => {
         ),
       ]
     })
-    return h(Box, { flexDirection: 'column' }, h(Box, { flexDirection: 'row', gap: 1 }, row, toggle), ...rows)
+    return h(Box, { flexDirection: 'column' }, h(Box, { flexDirection: 'row', gap: 1 }, row, toggle, whoToggle), ...rows, ...whoRows)
   })
 
   // Feedback on Coffeehouse is filed only after the person has read the
