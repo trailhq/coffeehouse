@@ -175,7 +175,7 @@ npx wrangler d1 create coffeehouse-metrics
 npx wrangler d1 migrations apply coffeehouse-metrics --remote
 npx wrangler secret put METRICS_TOKEN
 ```
-Then `curl -H "Authorization: Bearer <token>" https://<your relay>/metrics`.
+Then `curl -H "Authorization: Bearer <token>" https://<your relay>/metrics`. Sessions connect by themselves, so next to `activeSeats` (connected) the report gives `sendingSeats`: the seats that also sent a message.
 
 **Rate limits.** They're on, per minute: 30 new rooms and 600 connections per address, and 120 messages per name in a room. Change the numbers in `ratelimits`, or remove a limiter to turn that limit off.
 

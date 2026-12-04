@@ -82,19 +82,36 @@ export class Metrics {
 
   // The numbers as of `today` (a UTC YYYY-MM-DD): active seats over 1, 7 and
   // 30 days, a 30-day daily series, and weekly retention by first-seen week.
+  // Sessions connect by themselves, so "active" alone overstates use: each
+  // count of active seats has a matching count of seats that sent something.
   async report(today = utcDay(Date.now())) {
     if (!this.db) throw new Error("metrics are off: bind a D1 database as METRICS");
     const all = async (sql, ...args) => (await this.db.prepare(sql).bind(...args).all()).results;
     const distinctSince = async (what, from) =>
       (await all(`SELECT COUNT(DISTINCT ${what}) AS n FROM seat_days WHERE day >= ? AND day <= ?`, from, today))[0].n;
 
+    // Seats that sent at least one message in the window, not only connected.
+    const sendingSince = async (from) =>
+      (
+        await all(
+          `SELECT COUNT(*) AS n FROM (SELECT seat FROM seat_days WHERE day >= ? AND day <= ?
+           GROUP BY seat HAVING SUM(messages) > 0)`,
+          from,
+          today,
+        )
+      )[0].n;
+
     const dau = await distinctSince("seat", today);
     const wau = await distinctSince("seat", addDays(today, -6));
     const mau = await distinctSince("seat", addDays(today, -29));
+    const sendingDau = await sendingSince(today);
+    const sendingWau = await sendingSince(addDays(today, -6));
+    const sendingMau = await sendingSince(addDays(today, -29));
 
     const from = addDays(today, -29);
     const seatRows = await all(
-      `SELECT day, COUNT(*) AS seats, COUNT(DISTINCT room) AS rooms, SUM(messages) AS messages
+      `SELECT day, COUNT(*) AS seats, SUM(messages > 0) AS sending, COUNT(DISTINCT room) AS rooms,
+              SUM(messages) AS messages
        FROM seat_days WHERE day >= ? AND day <= ? GROUP BY day`,
       from,
       today,
@@ -112,6 +129,7 @@ export class Metrics {
       daily.push({
         day: d,
         activeSeats: s?.seats ?? 0,
+        sendingSeats: s?.sending ?? 0,
         activeRooms: s?.rooms ?? 0,
         messages: s?.messages ?? 0,
         roomsCreated: r?.created ?? 0,
@@ -144,14 +162,23 @@ export class Metrics {
       await all(
         `SELECT (SELECT COUNT(DISTINCT room) FROM (SELECT room FROM seat_days UNION SELECT room FROM room_days WHERE created = 1)) AS rooms,
                 (SELECT COUNT(DISTINCT seat) FROM seat_days) AS seats,
+                (SELECT COUNT(*) FROM (SELECT seat FROM seat_days GROUP BY seat HAVING SUM(messages) > 0)) AS sendingSeats,
                 (SELECT COALESCE(SUM(messages), 0) FROM seat_days) AS messages`,
       )
     )[0];
 
     return {
       asOf: today,
-      note: "A seat is a name in a room; one person in three rooms is three seats.",
+      note:
+        "A seat is a name in a room; one person in three rooms is three seats. " +
+        "Active seats connected (sessions connect by themselves); sending seats also sent a message.",
       activeSeats: { day: dau, week: wau, month: mau, stickiness: mau ? Math.round((dau / mau) * 100) / 100 : 0 },
+      sendingSeats: {
+        day: sendingDau,
+        week: sendingWau,
+        month: sendingMau,
+        stickiness: sendingMau ? Math.round((sendingDau / sendingMau) * 100) / 100 : 0,
+      },
       totals,
       daily,
       retention,
