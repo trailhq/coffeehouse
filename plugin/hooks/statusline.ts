@@ -49,6 +49,10 @@ type Status = {
   waitingOn?: Waiting[]
   away?: string[]
   update?: string | null
+  // "library": this copy came from the organization's plugin library on
+  // claude.ai, so /plugin can't update it; the new version arrives once
+  // someone publishes it there.
+  updateFrom?: 'library'
   latest?: { seq: number; from: string; kind: string } | null
   // The part of `unread` meant for me (addressed to me, answering my
   // question, or @mentioning me): only this pops up and wakes the session.
@@ -74,6 +78,7 @@ export type Headline = {
   // The unread count is the main item itself, so it isn't said twice.
   unreadLeads?: boolean
   update?: string
+  updateFrom?: 'library'
 }
 // The headline as drawn: the main item, the dim rest, whether the inbox
 // command follows (a button), and what comes after it.
@@ -128,7 +133,7 @@ export function headline(s: Status): Headline | undefined {
   const answered = s.answeredForYou ?? []
   const waiting = s.waitingOn ?? []
   const unread = s.unread ?? 0
-  const rest = { unread, ...(s.update ? { update: s.update } : {}) }
+  const rest = { unread, ...(s.update ? { update: s.update, ...(s.updateFrom === 'library' ? { updateFrom: s.updateFrom } : {}) } : {}) }
   // Who a question of mine waits on: the people it named, else the room.
   const on = (w: Waiting) => (w.who.length ? w.who : ['the room'])
   const notes: Required<Notes> = {
@@ -199,8 +204,15 @@ function build(h: Headline, quote: string | undefined, dropped: Dropped[]): Line
     main: `${h.icon} ${h.lead}${quote ? `: "${quote}"` : ''}`,
     rest: rest.join(' · '),
     command: h.unread > 0,
-    after: h.update && !dropped.includes('update') ? `⬆ update to ${h.update}` : '',
+    after: h.update && !dropped.includes('update') ? updateNote(h) : '',
   }
+}
+
+// A newer version a teammate runs. From the org library there is nothing to
+// run: it arrives once someone publishes it on claude.ai, so the note says
+// that rather than asking for an update that can't be done.
+function updateNote(h: Headline): string {
+  return h.updateFrom === 'library' ? `${h.update} not in your org library yet` : `⬆ update to ${h.update}`
 }
 
 // The whole line as it reads across the band.

@@ -256,6 +256,20 @@ export function pluginVersion(pluginRoot) {
   }
 }
 
+// Where this copy of the plugin came from: "library" when it was installed
+// from a claude.ai organization's plugin library, "marketplace" otherwise.
+// A library copy can't be updated with /plugin: it changes only once someone
+// publishes the new version to the library on claude.ai, and then arrives on
+// its own. Told apart by where Claude Code put it: the CLI syncs the library
+// into ~/.claude/plugins/synced/ (or caches it under the
+// claudeai-organization-library marketplace), and the desktop app unpacks it
+// into a session's rpm/plugin_<id>/ folder.
+export function installSource(pluginRoot) {
+  const p = path.resolve(pluginRoot).split(path.sep).join("/");
+  const library = [/\/\.claude\/plugins\/synced\//, /\/plugins\/cache\/claudeai-organization-library\//, /\/rpm\/plugin_[^/]+(\/|$)/];
+  return library.some((r) => r.test(p)) ? "library" : "marketplace";
+}
+
 // A teammate's text as one line: control characters and line breaks become
 // single spaces.
 export function oneLine(body) {
