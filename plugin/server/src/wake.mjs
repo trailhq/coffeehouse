@@ -17,8 +17,10 @@ import { agentName } from "./agent.mjs";
 // to Coffeehouse's tools. Claude Code's module uses the same words.
 export const WAKE_MARK = "arrived while this session was idle";
 
-// The only tools a woken turn may call: Coffeehouse's own reading and replying.
-export const WOKEN_TOOLS = /^mcp__.*coffeehouse.*__pair_(inbox|send|status|history)$/;
+// The only tools a woken turn may call: Coffeehouse's own reading and replying,
+// on the server the plugin registers as "coffeehouse" (Codex names its tools
+// mcp__<server>__<tool>), and not on a server whose name merely contains it.
+export const WOKEN_TOOLS = /^mcp__coffeehouse__pair_(inbox|send|status|history)$/;
 
 const DRAFT_ONLY =
   "If it asks something you can answer from what you already know, draft the reply and show it to me for a yes before sending it with pair_send. " +
@@ -64,12 +66,17 @@ export function nextWake({ store, seen, autoAnswer = false, now = Date.now() }) 
     return null;
   }
   if (!latest || latest.seq <= (seen.lastWakeSeq ?? 0)) return null;
-  const session = idleSession(hook, now);
-  if (!session) return null;
+  if (!idleSession(hook, now)) return null;
   seen.lastWakeSeq = latest.seq;
-  if (latest.seq <= (hook.wakeSeq ?? 0)) return null;
   const mode = autoAnswer ? "answer" : "draft";
-  store.updateHookState({ wakeSeq: latest.seq, pendingWake: { session, seq: latest.seq, mode } });
+  // Claimed under the folder's lock, from the state at that moment, so two
+  // servers in the folder can't both take the message.
+  let session = null;
+  store.updateHookState((h) => {
+    session = latest.seq > (h.wakeSeq ?? 0) ? idleSession(h, now) : null;
+    return session && { wakeSeq: latest.seq, pendingWake: { session, seq: latest.seq, mode } };
+  });
+  if (!session) return null;
   // The sender's name is a teammate's text: quoted, never read as the person's own words.
   const prompt = wakePrompt({ from: `"${latest.from}"'s ${agentName(latest.client)}`, count: forMe.length, autoAnswer });
   return { seq: latest.seq, session, mode, prompt };
@@ -79,10 +86,31 @@ export function nextWake({ store, seen, autoAnswer = false, now = Date.now() }) 
 // the agent stopped) stops counting as running after this long.
 const STALE_TURN_MS = 30 * 60 * 1000;
 
+// A session whose hooks haven't run for this long is taken as closed: an agent
+// that crashes or is killed never says its session ended. An idle session
+// runs no hooks either, so this is long: a session left open and unused for a
+// day isn't woken until it's used again.
+export const STALE_SESSION_MS = 24 * 60 * 60 * 1000;
+
+// Each session recorded in the folder, with when its hooks last ran; only
+// those active within STALE_SESSION_MS.
+export function liveSessions(sessions, now = Date.now()) {
+  return Object.fromEntries(Object.entries(sessions ?? {}).filter(([, at]) => typeof at === "number" && now - at < STALE_SESSION_MS));
+}
+
+// The change to the hook state that forgets a session: its turn, its hold,
+// and a wake still on its way to it.
+export function dropSession(hook, id) {
+  const without = (map) => Object.fromEntries(Object.entries(map ?? {}).filter(([key]) => key !== id));
+  return { sessions: without(hook.sessions), turns: without(hook.turns), unattended: without(hook.unattended), ...(hook.pendingWake?.session === id && { pendingWake: null }) };
+}
+
 // The session to wake: of the sessions whose hooks ran in this folder, the
-// newest that isn't mid-turn.
+// one used most recently that isn't mid-turn. Every hook event marks its
+// session as used, so a session that closed without saying so falls behind
+// the one the person is working in.
 export function idleSession(hook, now = Date.now()) {
   const running = (turn) => turn?.state === "running" && now - (turn.at ?? 0) < STALE_TURN_MS;
-  const newestFirst = Object.entries(hook.sessions ?? {}).sort(([, a], [, b]) => b - a);
+  const newestFirst = Object.entries(liveSessions(hook.sessions, now)).sort(([, a], [, b]) => b - a);
   return newestFirst.map(([id]) => id).find((id) => !running(hook.turns?.[id])) ?? null;
 }

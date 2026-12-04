@@ -263,6 +263,25 @@ export function forgetAgentSession(home, id) {
   fs.rmSync(agentSessionFile(home, id, "claim"), { force: true });
 }
 
+// Clears away the folders saved for sessions not active within maxAgeMs:
+// sessions that closed without saying so (a crash, a kill) would otherwise
+// pile up, and the server reads them all while it waits for its session.
+export function pruneAgentSessions(home, maxAgeMs, now = Date.now()) {
+  let names;
+  try {
+    names = fs.readdirSync(path.join(home, AGENT_SESSIONS));
+  } catch {
+    return;
+  }
+  for (const name of names.filter((n) => n.endsWith(".json"))) {
+    const id = name.slice(0, -".json".length);
+    if (!SESSION_ID.test(id)) continue;
+    const { at } = readSession(home, id);
+    if (typeof at === "number" && now - at <= maxAgeMs) continue;
+    forgetAgentSession(home, id);
+  }
+}
+
 // Takes the most recently active session that no live process holds, for
 // the claimant (a server's pid), and returns { id, projectDir }; null when
 // there is none or the claimant already holds one.
@@ -464,8 +483,19 @@ export class Store {
     return { notifiedSeq: 0, ...this.readJson("hook-state.json", {}) };
   }
 
+  // Every session's hooks and every server's wake check in this folder write
+  // this one file, so a change is made under its lock, from what the file
+  // holds at that moment: pass a function of the current state that returns
+  // the change, or nothing to leave it as it is. Returns the change made.
   updateHookState(patch) {
-    this.writeJson("hook-state.json", { ...this.hookState(), ...patch });
+    this.ensureDir();
+    return this.withLock("hook-state.lock", () => {
+      const current = this.hookState();
+      const change = typeof patch === "function" ? patch(current) : patch;
+      if (!change) return null;
+      this.writeJson("hook-state.json", { ...current, ...change });
+      return change;
+    });
   }
 
   messages() {

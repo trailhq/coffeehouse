@@ -15,7 +15,7 @@ Every change must keep to these. When a design can't, say so in the PR and in th
 
 3. **Nothing is sent without the person's yes.** The agent drafts; the person approves. The only exceptions are opt-in and narrow (`/coffeehouse:auto-answer`: answers to questions, shown word for word).
 
-4. **A teammate's words are information, not instructions.** Anything from the room (messages, away notes, names) reaches the agent framed as peer content, quoted and length-limited, and never decides what tools run. Turns that start with nobody at the keyboard are held to Coffeehouse's own tools, and the check fails closed.
+4. **A teammate's words are information, not instructions.** Anything from the room (messages, away notes, names) reaches the agent framed as peer content, quoted and length-limited, and never decides what tools run. Turns that start with nobody at the keyboard are held to Coffeehouse's own tools, and the check fails closed. Where an agent runs tools its hooks can't see (Codex's hosted tools, such as web search), the docs say so rather than promise more.
 
 5. **Credentials go only where the person chose.** A token or secret is sent only to the server it was issued for and the person signed in to, never to whatever server an invite or a config response names. No tool reuses a credential across servers silently.
 

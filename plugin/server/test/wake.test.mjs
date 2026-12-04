@@ -15,7 +15,7 @@
 // terminal session.
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -295,4 +295,162 @@ fs.writeFileSync(${JSON.stringify(woken)}, process.argv[2]);
   } finally {
     await client.close();
   }
+});
+
+// --- Keeping the wake reliable: sessions that vanish, writers that race,
+// wake commands that hang (review of #45) ---
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const DAY = 24 * 60 * 60 * 1000;
+
+test("the session the person used last is the one woken, not the one that started last", () => {
+  const { home, folder, store } = room();
+  hook("session", { home, folder, input: { session_id: "first" } });
+  hook("session", { home, folder, input: { session_id: "second" } });
+  hook("prompt", { home, folder, input: { session_id: "first", prompt: "fix the tests" } });
+  hook("stop", { home, folder, input: { session_id: "first" } });
+  const seen = {};
+  nextWake({ store, seen });
+  store.appendMessage(ask(1));
+  assert.equal(nextWake({ store, seen })?.session, "first", "second may have closed without saying so; first is the one in use");
+});
+
+test("a session nobody has used for a day isn't woken, and the folders saved for such sessions are cleared away", () => {
+  const { home, folder, store } = room();
+  const chHome = path.join(home, ".coffeehouse");
+  const old = Date.now() - DAY - 60 * 1000;
+  store.updateHookState({ sessions: { old }, turns: { old: { state: "idle", at: old } } });
+  bindAgentSession(chHome, "old", folder, old);
+  const seen = {};
+  nextWake({ store, seen });
+  store.appendMessage(ask(1));
+  assert.equal(nextWake({ store, seen }), null, "a day without a hook event: most likely closed without saying so");
+  hook("session", { home, folder, input: { session_id: "new" } });
+  assert.deepEqual(Object.keys(store.hookState().sessions), ["new"]);
+  assert.equal(store.hookState().turns.old, undefined);
+  assert.equal(fs.existsSync(path.join(chHome, "agent-sessions", "old.json")), false, "saved folders don't pile up");
+  assert.ok(fs.existsSync(path.join(chHome, "agent-sessions", "new.json")));
+});
+
+test("a session that ends takes its wake on the way with it, and leaves another session's", () => {
+  const { home, folder, store } = room();
+  hook("session", { home, folder });
+  store.updateHookState({ pendingWake: { session: "s1", seq: 2, mode: "draft" } });
+  hook("end", { home, folder });
+  assert.equal(store.hookState().pendingWake, null);
+  hook("session", { home, folder, input: { session_id: "s2" } });
+  store.updateHookState({ pendingWake: { session: "s2", seq: 3, mode: "draft" } });
+  hook("end", { home, folder });
+  assert.deepEqual(store.hookState().pendingWake, { session: "s2", seq: 3, mode: "draft" });
+});
+
+test("a session a wake can't reach is dropped, so the next message wakes one that's there", async () => {
+  const { home, folder, store } = room();
+  const chHome = path.join(home, ".coffeehouse");
+  store.updateHookState({ sessions: { live: Date.now() - 1000, gone: Date.now() } });
+  bindAgentSession(chHome, "live", folder);
+  bindAgentSession(chHome, "gone", folder);
+  const dir = tmp("coffeehouse-wake-gone-");
+  const woken = path.join(dir, "woken");
+  const agent = path.join(dir, "agent.mjs");
+  fs.writeFileSync(agent, `import fs from "node:fs";
+if (process.argv[2] === "gone") { console.error("no such session"); process.exit(1); }
+fs.appendFileSync(${JSON.stringify(woken)}, process.argv[2] + "\\n");
+`);
+  const { client } = await startServer({ home, cwd: pluginRoot, env: { COFFEEHOUSE_CLIENT_FEATURES: "wake,server-wake", COFFEEHOUSE_WAKE_COMMAND: `${process.execPath} ${agent} {session} {prompt}`, COFFEEHOUSE_WAKE_POLL_MS: "100" } });
+  try {
+    await sleep(400);
+    store.appendMessage(ask(1));
+    for (let i = 0; i < 50 && store.hookState().sessions?.gone; i++) await sleep(100);
+    assert.equal(store.hookState().sessions.gone, undefined, "three failed tries: taken as gone");
+    store.appendMessage(ask(2));
+    for (let i = 0; i < 50 && !fs.existsSync(woken); i++) await sleep(100);
+    assert.equal(fs.readFileSync(woken, "utf8"), "live\n");
+  } finally {
+    await client.close();
+  }
+});
+
+test("a wake command that hangs is stopped and tried again, and leaves no wake pending", async () => {
+  const { home, folder, store } = room();
+  store.updateHookState({ sessions: { s1: Date.now() } });
+  bindAgentSession(path.join(home, ".coffeehouse"), "s1", folder);
+  const dir = tmp("coffeehouse-wake-hang-");
+  const tries = path.join(dir, "tries");
+  const agent = path.join(dir, "agent.mjs");
+  // Hangs, but not forever, so nothing is left running if it isn't stopped.
+  fs.writeFileSync(agent, `import fs from "node:fs"; fs.appendFileSync(${JSON.stringify(tries)}, "x"); setTimeout(() => {}, 10000);\n`);
+  const { client } = await startServer({ home, cwd: pluginRoot, env: { COFFEEHOUSE_CLIENT_FEATURES: "wake,server-wake", COFFEEHOUSE_WAKE_COMMAND: `${process.execPath} ${agent} {session} {prompt}`, COFFEEHOUSE_WAKE_POLL_MS: "100", COFFEEHOUSE_WAKE_TIMEOUT_MS: "300" } });
+  try {
+    await sleep(400);
+    store.appendMessage(ask(1));
+    for (let i = 0; i < 50 && !(store.hookState().wakeSeq === 1 && store.hookState().pendingWake === null); i++) await sleep(100);
+    assert.equal(store.hookState().wakeSeq, 1, "it tried");
+    assert.equal(store.hookState().pendingWake, null, "no turn is held for a wake that never answered");
+    assert.equal(fs.readFileSync(tries, "utf8"), "xxx", "stopped and tried again, three times in all");
+  } finally {
+    await client.close();
+  }
+});
+
+test("a wake command stopped by a signal counts as a failure, and is tried again", async () => {
+  const { home, folder, store } = room();
+  store.updateHookState({ sessions: { s1: Date.now() } });
+  bindAgentSession(path.join(home, ".coffeehouse"), "s1", folder);
+  const dir = tmp("coffeehouse-wake-signal-");
+  const tries = path.join(dir, "tries");
+  const agent = path.join(dir, "agent.mjs");
+  fs.writeFileSync(agent, `import fs from "node:fs"; fs.appendFileSync(${JSON.stringify(tries)}, "x"); process.kill(process.pid, "SIGKILL");\n`);
+  const { client } = await startServer({ home, cwd: pluginRoot, env: { COFFEEHOUSE_CLIENT_FEATURES: "wake,server-wake", COFFEEHOUSE_WAKE_COMMAND: `${process.execPath} ${agent} {session} {prompt}`, COFFEEHOUSE_WAKE_POLL_MS: "100" } });
+  try {
+    await sleep(400);
+    store.appendMessage(ask(1));
+    for (let i = 0; i < 50 && !(store.hookState().wakeSeq === 1 && store.hookState().pendingWake === null); i++) await sleep(100);
+    assert.equal(store.hookState().pendingWake, null);
+    assert.equal(fs.readFileSync(tries, "utf8"), "xxx");
+  } finally {
+    await client.close();
+  }
+});
+
+function hookAsync(event, { home, folder, input = {}, features = "wake,server-wake" }) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [HOOK, event, `--features=${features}`], { env: { PATH: process.env.PATH, HOME: home } });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.on("error", reject);
+    child.on("exit", (code) => (code === 0 ? resolve(out) : reject(new Error(`the ${event} hook exited with ${code}`))));
+    child.stdin.end(JSON.stringify({ cwd: folder, session_id: "s1", ...input }));
+  });
+}
+
+test("hooks of many sessions writing at once lose none of them", async () => {
+  const { home, folder, store } = room();
+  const ids = Array.from({ length: 12 }, (_, i) => `s${i}`);
+  await Promise.all(ids.map((id) => hookAsync("session", { home, folder, input: { session_id: id } })));
+  assert.deepEqual(Object.keys(store.hookState().sessions).sort(), [...ids].sort());
+});
+
+test("the hook state changes under the folder's lock, from what it holds at that moment", async () => {
+  const { home, folder, store } = room();
+  const script = path.join(tmp("coffeehouse-hook-lock-"), "bump.mjs");
+  const storeUrl = new URL("../src/store.mjs", import.meta.url).href;
+  fs.writeFileSync(script, `import { Store } from ${JSON.stringify(storeUrl)};
+const store = new Store(process.argv[2], process.argv[3]);
+for (let i = 0; i < 50; i++) store.updateHookState((h) => ({ n: (h.n ?? 0) + 1 }));
+`);
+  const run = () => new Promise((resolve, reject) => spawn(process.execPath, [script, path.join(home, ".coffeehouse"), folder], { stdio: "inherit" }).on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`exited ${code}`)))));
+  await Promise.all([run(), run(), run(), run()]);
+  assert.equal(store.hookState().n, 200);
+});
+
+test("only Coffeehouse's own server passes the woken turn's gate, not one whose name merely contains it", () => {
+  const { home, folder, store } = room();
+  hook("session", { home, folder });
+  store.updateHookState({ pendingWake: { session: "s1", seq: 2, mode: "draft" } });
+  hook("prompt", { home, folder, input: { prompt: `A new Coffeehouse message ${WAKE_MARK}. Read it.` } });
+  const tool = (tool_name) => decision(hook("pretool", { home, folder, input: { tool_name, tool_input: {} } }));
+  assert.equal(tool("mcp__coffeehouse__pair_inbox"), "allow");
+  assert.equal(tool("mcp__not_coffeehouse__pair_inbox"), "deny");
+  assert.equal(tool("mcp__coffeehouse_lookalike__pair_inbox"), "deny");
 });

@@ -12,7 +12,7 @@ import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { newKey } from "./crypto.mjs";
-import { nextWake, wakeCommand } from "./wake.mjs";
+import { dropSession, nextWake, wakeCommand } from "./wake.mjs";
 import { clearAnswered, inboxSections, presenceLine, roomPresence, statusLine } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
 import { clientFeatures, hint, inviteText, messageLabel, plainClient, recipientName } from "./agent.mjs";
@@ -126,18 +126,23 @@ if (WAKE_COMMAND) {
 
 // How many times to run the wake command before giving up: Codex's control
 // socket can refuse a connection now and then ("Handshake not finished").
+// Each run is stopped if it hasn't finished in WAKE_TIMEOUT_MS.
 const WAKE_TRIES = 3;
+const WAKE_TIMEOUT_MS = Number(process.env.COFFEEHOUSE_WAKE_TIMEOUT_MS) || 30000;
 
 function wake(next, attempt = 1) {
   if (!next) return;
-  // A wake that didn't happen leaves no turn held for it.
+  // A wake that didn't happen leaves no turn held for it. Its session is
+  // forgotten too, as one that closed without saying so: the next message
+  // goes to another session, and this one comes back when its hooks next run.
   const woke = store;
-  const failed = (why) => {
+  const failed = (why, { reached = false } = {}) => {
     log(`coffeehouse: couldn't wake the session for #${next.seq}: ${why}`);
-    if (woke.hookState().pendingWake?.seq === next.seq) woke.updateHookState({ pendingWake: null });
+    woke.updateHookState((h) => ({ ...(!reached && dropSession(h, next.session)), ...(h.pendingWake?.seq === next.seq && { pendingWake: null }) }));
   };
   const argv = wakeCommand(WAKE_COMMAND, next);
-  if (!argv) return failed("COFFEEHOUSE_WAKE_COMMAND must name {session} and {prompt}");
+  // A command that can't be run says nothing about the session.
+  if (!argv) return failed("COFFEEHOUSE_WAKE_COMMAND must name {session} and {prompt}", { reached: true });
   const child = spawn(argv[0], argv.slice(1), { stdio: ["ignore", "ignore", "pipe"] });
   let stderr = "";
   child.stderr.on("data", (d) => (stderr += d));
@@ -145,12 +150,26 @@ function wake(next, attempt = 1) {
   const retry = (why) => {
     if (settled) return;
     settled = true;
+    clearTimeout(timer);
     if (attempt >= WAKE_TRIES) return failed(why);
     log(`coffeehouse: waking the session for #${next.seq} failed (${why}); trying again`);
     setTimeout(() => wake(next, attempt + 1), WAKE_POLL_MS).unref();
   };
+  const timer = setTimeout(() => {
+    child.kill("SIGKILL");
+    retry(`the wake command didn't finish in ${WAKE_TIMEOUT_MS} ms`);
+  }, WAKE_TIMEOUT_MS);
+  timer.unref();
+  const detail = () => (stderr.trim() ? `: ${stderr.trim().slice(0, 200)}` : "");
   child.on("error", (err) => retry(err.message));
-  child.on("exit", (code) => code !== 0 && code !== null && retry(`the wake command exited with ${code}${stderr.trim() ? `: ${stderr.trim().slice(0, 200)}` : ""}`));
+  child.on("exit", (code, signal) => {
+    if (code === 0) {
+      settled = true;
+      clearTimeout(timer);
+      return;
+    }
+    retry(signal ? `the wake command was stopped by ${signal}${detail()}` : `the wake command exited with ${code}${detail()}`);
+  });
 }
 
 // Moves to the session's real folder once the hooks have recorded it, leaving

@@ -40487,19 +40487,30 @@ function nextWake({ store: store2, seen, autoAnswer = false, now = Date.now() })
     return null;
   }
   if (!latest || latest.seq <= (seen.lastWakeSeq ?? 0)) return null;
-  const session = idleSession(hook, now);
-  if (!session) return null;
+  if (!idleSession(hook, now)) return null;
   seen.lastWakeSeq = latest.seq;
-  if (latest.seq <= (hook.wakeSeq ?? 0)) return null;
   const mode = autoAnswer ? "answer" : "draft";
-  store2.updateHookState({ wakeSeq: latest.seq, pendingWake: { session, seq: latest.seq, mode } });
+  let session = null;
+  store2.updateHookState((h) => {
+    session = latest.seq > (h.wakeSeq ?? 0) ? idleSession(h, now) : null;
+    return session && { wakeSeq: latest.seq, pendingWake: { session, seq: latest.seq, mode } };
+  });
+  if (!session) return null;
   const prompt = wakePrompt({ from: `"${latest.from}"'s ${agentName(latest.client)}`, count: forMe.length, autoAnswer });
   return { seq: latest.seq, session, mode, prompt };
 }
 var STALE_TURN_MS = 30 * 60 * 1e3;
+var STALE_SESSION_MS = 24 * 60 * 60 * 1e3;
+function liveSessions(sessions, now = Date.now()) {
+  return Object.fromEntries(Object.entries(sessions ?? {}).filter(([, at]) => typeof at === "number" && now - at < STALE_SESSION_MS));
+}
+function dropSession(hook, id) {
+  const without = (map2) => Object.fromEntries(Object.entries(map2 ?? {}).filter(([key]) => key !== id));
+  return { sessions: without(hook.sessions), turns: without(hook.turns), unattended: without(hook.unattended), ...hook.pendingWake?.session === id && { pendingWake: null } };
+}
 function idleSession(hook, now = Date.now()) {
   const running = (turn) => turn?.state === "running" && now - (turn.at ?? 0) < STALE_TURN_MS;
-  const newestFirst = Object.entries(hook.sessions ?? {}).sort(([, a], [, b]) => b - a);
+  const newestFirst = Object.entries(liveSessions(hook.sessions, now)).sort(([, a], [, b]) => b - a);
   return newestFirst.map(([id]) => id).find((id) => !running(hook.turns?.[id])) ?? null;
 }
 
@@ -40813,8 +40824,19 @@ var Store = class {
   hookState() {
     return { notifiedSeq: 0, ...this.readJson("hook-state.json", {}) };
   }
+  // Every session's hooks and every server's wake check in this folder write
+  // this one file, so a change is made under its lock, from what the file
+  // holds at that moment: pass a function of the current state that returns
+  // the change, or nothing to leave it as it is. Returns the change made.
   updateHookState(patch) {
-    this.writeJson("hook-state.json", { ...this.hookState(), ...patch });
+    this.ensureDir();
+    return this.withLock("hook-state.lock", () => {
+      const current = this.hookState();
+      const change = typeof patch === "function" ? patch(current) : patch;
+      if (!change) return null;
+      this.writeJson("hook-state.json", { ...current, ...change });
+      return change;
+    });
   }
   messages() {
     let text2;
@@ -41864,15 +41886,16 @@ if (WAKE_COMMAND) {
   }, WAKE_POLL_MS).unref();
 }
 var WAKE_TRIES = 3;
+var WAKE_TIMEOUT_MS = Number(process.env.COFFEEHOUSE_WAKE_TIMEOUT_MS) || 3e4;
 function wake(next, attempt = 1) {
   if (!next) return;
   const woke = store;
-  const failed = (why) => {
+  const failed = (why, { reached = false } = {}) => {
     log(`coffeehouse: couldn't wake the session for #${next.seq}: ${why}`);
-    if (woke.hookState().pendingWake?.seq === next.seq) woke.updateHookState({ pendingWake: null });
+    woke.updateHookState((h) => ({ ...!reached && dropSession(h, next.session), ...h.pendingWake?.seq === next.seq && { pendingWake: null } }));
   };
   const argv = wakeCommand(WAKE_COMMAND, next);
-  if (!argv) return failed("COFFEEHOUSE_WAKE_COMMAND must name {session} and {prompt}");
+  if (!argv) return failed("COFFEEHOUSE_WAKE_COMMAND must name {session} and {prompt}", { reached: true });
   const child = spawn2(argv[0], argv.slice(1), { stdio: ["ignore", "ignore", "pipe"] });
   let stderr = "";
   child.stderr.on("data", (d) => stderr += d);
@@ -41880,12 +41903,26 @@ function wake(next, attempt = 1) {
   const retry = (why) => {
     if (settled) return;
     settled = true;
+    clearTimeout(timer);
     if (attempt >= WAKE_TRIES) return failed(why);
     log(`coffeehouse: waking the session for #${next.seq} failed (${why}); trying again`);
     setTimeout(() => wake(next, attempt + 1), WAKE_POLL_MS).unref();
   };
+  const timer = setTimeout(() => {
+    child.kill("SIGKILL");
+    retry(`the wake command didn't finish in ${WAKE_TIMEOUT_MS} ms`);
+  }, WAKE_TIMEOUT_MS);
+  timer.unref();
+  const detail = () => stderr.trim() ? `: ${stderr.trim().slice(0, 200)}` : "";
   child.on("error", (err) => retry(err.message));
-  child.on("exit", (code) => code !== 0 && code !== null && retry(`the wake command exited with ${code}${stderr.trim() ? `: ${stderr.trim().slice(0, 200)}` : ""}`));
+  child.on("exit", (code, signal) => {
+    if (code === 0) {
+      settled = true;
+      clearTimeout(timer);
+      return;
+    }
+    retry(signal ? `the wake command was stopped by ${signal}${detail()}` : `the wake command exited with ${code}${detail()}`);
+  });
 }
 function followProject() {
   const next = new Store(home, currentProjectDir());

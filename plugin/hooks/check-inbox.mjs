@@ -27,7 +27,7 @@
 //
 // Each agent's hooks file says what that agent can do, as the server's
 // COFFEEHOUSE_CLIENT_FEATURES does (see server/src/agent.mjs):
-// --features=commands,wake for Claude Code, --features=none for Codex. Notes
+// --features=commands,wake for Claude Code, --features=wake,server-wake for Codex. Notes
 // name /coffeehouse:… commands and the skill only where the agent has them.
 
 import path from "node:path";
@@ -35,8 +35,8 @@ import { fileURLToPath } from "node:url";
 import { agentName, clientFeatures, hint } from "../server/src/agent.mjs";
 import { clearAnswered, firstWords, headlineItems, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
 import { repoInvite } from "../server/src/invite.mjs";
-import { WAKE_MARK, WOKEN_TOOLS } from "../server/src/wake.mjs";
-import { Store, adoptRooms, bindAgentSession, bindSession, forgetAgentSession, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, settings } from "../server/src/store.mjs";
+import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, dropSession, liveSessions } from "../server/src/wake.mjs";
+import { Store, adoptRooms, bindAgentSession, bindSession, forgetAgentSession, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings } from "../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features flag.
 const flag = process.argv.slice(2).find((a) => a.startsWith("--features="));
@@ -105,7 +105,10 @@ if (session && event === "end") {
 if (session && (event === "session" || event === "prompt")) bindAgentSession(homeDir(), session, store.projectDir);
 if (session && event === "session") startSession();
 if (session && event === "prompt") startTurn();
-if (session && event === "tool") noteWokenAnswer();
+if (session && event === "tool") {
+  touchSession();
+  noteWokenAnswer();
+}
 if (!room) {
   if (event === "session") offerRepoRoom();
   if (event === "stop") endTurn();
@@ -219,6 +222,7 @@ if (event === "session") {
   const fresh = asks.filter((m) => m.seq > notifiedSeq);
   // stop_hook_active means we already kept Claude going once; never loop.
   if (fresh.length && !input.stop_hook_active) {
+    // Kept going: the turn is still running, and still held if it was woken.
     store.updateHookState({ notifiedSeq: fresh.at(-1).seq });
     emit({
       decision: "block",
@@ -227,17 +231,30 @@ if (event === "session") {
         `If you can answer from what you know, draft the answer and show it to your user for a yes before sending it with pair_send. Then stop.`,
     });
   } else {
-    // Kept going, the turn is still running, and still held if it was woken.
     endTurn();
   }
 }
 
 // --- An agent the server wakes (see the top of this file and wake.mjs) ---
 
-// A session starts: it can be woken, and has no turn running.
+// A session starts: it can be woken, and has no turn running. Sessions not
+// used for a day (closed without saying so) are forgotten, with the folders
+// saved for them.
 function startSession() {
-  const h = store.hookState();
-  store.updateHookState({ sessions: { ...h.sessions, [session]: Date.now() }, turns: { ...h.turns, [session]: { state: "idle", at: Date.now() } } });
+  const now = Date.now();
+  store.updateHookState((h) => {
+    const sessions = { ...liveSessions(h.sessions, now), [session]: now };
+    const kept = (map) => Object.fromEntries(Object.entries(map ?? {}).filter(([id]) => id in sessions));
+    return { sessions, turns: { ...kept(h.turns), [session]: { state: "idle", at: now } }, unattended: kept(h.unattended) };
+  });
+  pruneAgentSessions(homeDir(), STALE_SESSION_MS, now);
+}
+
+// Every hook event marks its session as the one used last, so the wake goes
+// to the session the person is working in, and a session dropped after a
+// wake couldn't reach it comes back.
+function touchSession() {
+  store.updateHookState((h) => ({ sessions: { ...h.sessions, [session]: Date.now() } }));
 }
 
 // A turn starts. It is the wake's when a wake is on its way to this session
@@ -247,28 +264,34 @@ function startSession() {
 // write a turn's text, so only the person could have typed it. A woken turn
 // may send answers only if auto-answer is on now, whatever it was at the wake.
 function startTurn() {
-  const h = store.hookState();
-  const pending = h.pendingWake?.session === session ? h.pendingWake : null;
   const text = typeof input.prompt === "string" ? input.prompt : "";
-  const woken = pending ? text.trim() === "" || text.includes(WAKE_MARK) : text.includes(WAKE_MARK);
-  const answers = pending?.mode === "answer" && settings(homeDir()).autoAnswer === true;
-  store.updateHookState({
-    turns: { ...h.turns, [session]: { state: "running", at: Date.now() } },
-    unattended: { ...h.unattended, [session]: woken ? (answers ? "answer" : "draft") : "person" },
-    ...(woken && pending && { pendingWake: null }),
+  const autoAnswer = settings(homeDir()).autoAnswer === true;
+  const now = Date.now();
+  store.updateHookState((h) => {
+    const pending = h.pendingWake?.session === session ? h.pendingWake : null;
+    const woken = pending ? text.trim() === "" || text.includes(WAKE_MARK) : text.includes(WAKE_MARK);
+    const answers = pending?.mode === "answer" && autoAnswer;
+    return {
+      sessions: { ...h.sessions, [session]: now },
+      turns: { ...h.turns, [session]: { state: "running", at: now } },
+      unattended: { ...h.unattended, [session]: woken ? (answers ? "answer" : "draft") : "person" },
+      ...(woken && pending && { pendingWake: null }),
+    };
   });
 }
 
 function endTurn() {
   if (!session) return;
-  const h = store.hookState();
-  store.updateHookState({ turns: { ...h.turns, [session]: { state: "idle", at: Date.now() } }, unattended: { ...h.unattended, [session]: null } });
+  const now = Date.now();
+  store.updateHookState((h) => ({
+    sessions: { ...h.sessions, [session]: now },
+    turns: { ...h.turns, [session]: { state: "idle", at: now } },
+    unattended: { ...h.unattended, [session]: null },
+  }));
 }
 
 function forgetSession() {
-  const h = store.hookState();
-  const without = (map) => Object.fromEntries(Object.entries(map ?? {}).filter(([id]) => id !== session));
-  store.updateHookState({ sessions: without(h.sessions), turns: without(h.turns), unattended: without(h.unattended) });
+  store.updateHookState((h) => dropSession(h, session));
 }
 
 // How this turn is held: "person" (the person started it: every tool),
@@ -470,13 +493,9 @@ function claimWake(seq) {
     emit({ claimed: false });
     return;
   }
-  const { wakeSeq = 0 } = store.hookState();
-  if (seq <= wakeSeq) {
-    emit({ claimed: false });
-    return;
-  }
-  store.updateHookState({ wakeSeq: seq });
-  emit({ claimed: true });
+  // Under the folder's lock, so two sessions can't both claim it.
+  const claimed = store.updateHookState((h) => (seq > (h.wakeSeq ?? 0) ? { wakeSeq: seq } : null));
+  emit({ claimed: Boolean(claimed) });
 }
 
 // A version newer than this session's that a teammate sent from, if any.

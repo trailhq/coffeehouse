@@ -102,6 +102,14 @@ test("Codex starts the server from the plugin folder", () => {
   assert.deepEqual(clientFeatures(server.env), { commands: false, wake: true, serverWake: true }, "no /coffeehouse: commands; woken by the server (see wake.test.mjs)");
 });
 
+test("the README doesn't promise more of the woken turn's gate than Codex's hooks can see", () => {
+  const readme = fs.readFileSync(path.join(pluginRoot, "..", "README.md"), "utf8");
+  const start = readme.indexOf("**Codex**");
+  const codex = readme.slice(start, readme.indexOf("\n**", start + 1));
+  assert.match(codex, /hosted tools/i, "Codex's PreToolUse doesn't cover its hosted tools, such as web search");
+  assert.match(codex, /web search/i);
+});
+
 test("Codex gets the same nudges at pauses as Claude Code, in a hooks file it accepts", () => {
   const codex = readJson(path.join(pluginRoot, codexManifest().hooks));
   const claude = readJson(path.join(pluginRoot, claudeManifest().hooks));
