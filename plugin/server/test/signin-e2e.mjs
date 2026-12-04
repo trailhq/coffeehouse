@@ -3,9 +3,9 @@
 //   node test/signin-e2e.mjs
 //
 // Starts the fake GitHub, then a local relay (wrangler dev in ../../relay)
-// pointed at it, then three bundled MCP servers. Covers: signing in, requiring
-// sign-in, an unsigned member pushed out and signing back in, an owner
-// removing a member, and a lost-secret name claimed back by its GitHub account.
+// pointed at it, then bundled MCP servers. Covers: signing in, an unsigned
+// member staying connected and signing in later, who owns a room, an outsider
+// refused, and a name claimed back by its GitHub account on a new device.
 //
 // The fake GitHub decides who is signing in from the URL the plugin is given
 // (COFFEEHOUSE_GITHUB_URL=http://fake/as/<login>), approves every code on the
@@ -116,14 +116,6 @@ async function until(check, what, ms = 8000) {
   }
 }
 
-// An owner action right after a sign-in can land while the session
-// reconnects; retry until it reaches the relay.
-const reaching = (act) =>
-  until(async () => {
-    const r = await act();
-    return /not connected/.test(r.text) ? null : r;
-  }, "the action to reach the relay");
-
 let failed = false;
 try {
   const config = await (await fetch(`${relayUrl}/config`)).json();
@@ -145,50 +137,32 @@ try {
   console.log("alice signed in:", (await a.call("pair_status")).text.split("\n")[0]);
 
   // Signing in first doesn't make you owner: carol, who didn't create the
-  // room, signs in and can't lock it.
+  // room, signs in and isn't told she owns it.
   const c = await session("carol");
   await c.call("pair_join", { invite, name: "Carol" });
   await c.call("pair_verify");
   await until(async () => /Signed in with GitHub as carol\./.test((await c.call("pair_status")).text), "carol signed in, not owner");
   await until(async () => /Connected/.test((await c.call("pair_status")).text), "carol reconnected");
-  // Right after signing in the session reconnects; retry past that moment.
-  const raced = await reaching(() => c.call("pair_require_sign_in"));
-  assert.match(raced.text, /only the room's owner/);
-  console.log("carol can't lock:", raced.text);
 
   // Messages from a signed-in sender carry their GitHub login.
   await c.call("pair_send", { kind: "tell", body: "hello from carol" });
   await until(async () => /from Carol's Claude \(GitHub carol\)/.test((await a.call("pair_inbox")).text), "login on carol's message");
   console.log("alice sees: from Carol's Claude (GitHub carol)");
 
-  // Requiring sign-in disconnects Bob, who isn't signed in.
-  const locked = await reaching(() => a.call("pair_require_sign_in"));
-  assert.ok(locked.ok, locked.text);
-  assert.match(locked.text, /now requires GitHub sign-in/);
-  await until(async () => /Waiting on sign-in/.test((await b.call("pair_status")).text), "bob pushed out");
-  assert.match((await b.call("pair_send", { kind: "tell", body: "hi" })).text, /Queued but not delivered/);
-  console.log("room locked; bob's status:", (await b.call("pair_status")).text.split("\n").find((l) => /Waiting/.test(l)));
+  // Bob, who never signed in, stays connected: no room requires sign-in.
+  assert.match((await b.call("pair_status")).text, /Connected/);
 
-  // Bob signs in and his queued message goes out.
+  // Bob signs in when he chooses to, and the room sees his login.
   await b.call("pair_verify");
   await until(async () => /Signed in with GitHub as bob/.test((await b.call("pair_status")).text), "bob signed in");
   await until(async () => /Bob \(GitHub bob\)/.test((await a.call("pair_status")).text), "alice sees bob's login");
   console.log("bob signed back in; alice sees:", (await a.call("pair_status")).text.split("\n").find((l) => /online/.test(l)));
 
-  // Only the owner can remove; then bob is out for good.
-  assert.match((await b.call("pair_remove", { name: "Alice" })).text, /only the room's owner/);
-  const removed = await reaching(() => a.call("pair_remove", { name: "Bob" }));
-  assert.ok(removed.ok, removed.text);
-  assert.match(removed.text, /Removed Bob \(GitHub bob\)/);
-  await until(async () => /Refused: removed from this room by alice/.test((await b.call("pair_status")).text), "bob refused");
-  await b.call("pair_verify");
-  await until(async () => /bob was removed from this room by alice/.test((await b.call("pair_status")).text), "bob can't sign back in");
-  console.log("bob removed:", (await b.call("pair_status")).text.split("\n").find((l) => /removed/.test(l)));
-
-  // Someone outside the org can't sign in.
+  // Someone outside the org joins with the invite, like anyone, but can't sign in.
   const o = await session("outsider");
   const joinedO = await o.call("pair_join", { invite, name: "Mallory" });
-  assert.match(joinedO.text, /sign in with GitHub/);
+  assert.match(joinedO.text, /Joined as Mallory/);
+  await o.call("pair_verify");
   await until(async () => /isn't a member of trailhq/.test((await o.call("pair_status")).text), "outsider refused");
   console.log("outsider refused:", (await o.call("pair_status")).text.split("\n").find((l) => /isn't/.test(l)));
 
@@ -216,14 +190,13 @@ try {
   await until(async () => /Signed in with GitHub as alice, and you own this room/.test((await a3.call("pair_status")).text), "alice signed in to room 2 by herself");
   assert.equal(polls.get("alice"), alicePolls, "no new device-flow code for alice");
   console.log("room 2, no code:", (await a3.call("pair_status")).text.split("\n")[0]);
-  await reaching(() => a3.call("pair_require_sign_in"));
 
-  // Carol, signed in once in room 1, joins the locked room 2 with no code.
+  // Carol, signed in once in room 1, joins room 2 signed in, with no code.
   const c2 = await session("carol");
   const joined2 = await c2.call("pair_join", { invite: invite2, name: "Carol" });
   assert.match(joined2.text, /Joined/, joined2.text);
   await until(async () => /Signed in with GitHub as carol/.test((await c2.call("pair_status")).text), "carol in room 2");
-  console.log("carol joined locked room 2 with no code:", joined2.text.split(".")[0]);
+  console.log("carol joined room 2 signed in, with no code:", joined2.text.split(".")[0]);
 
   // A sign-in GitHub no longer accepts is forgotten, and the next asks for a code.
   fs.writeFileSync(path.join(homeOf("carol"), "github.json"), JSON.stringify({ "test-client": { token: "gho_revoked_" + "y".repeat(20), login: "carol" } }));

@@ -68,7 +68,6 @@ export class RelayConnection {
     this.needsSignIn = null;
     this.authFailed = false;
     this.renewing = null;
-    this.waiters = []; // pending owner actions, answered by the next notice or error
     // Several of this member's processes can share one project's state (a
     // plugin reload, a second session). Only the one holding the connection
     // may write presence, so a process that is replaced or exiting can't
@@ -176,18 +175,16 @@ export class RelayConnection {
       const signedIn = Object.fromEntries(
         Object.entries(frame.signedIn ?? {}).filter(([n, login]) => isPlainName(n) && /^[A-Za-z0-9-]{1,39}$/.test(String(login))),
       );
-      this.store.updateState({ members, presenceKnown: true, signedIn, requireSignIn: frame.requireSignIn === true, connected: true, owner: this.instance });
+      this.store.updateState({ members, presenceKnown: true, signedIn, connected: true, owner: this.instance });
       return;
     }
     if (frame.type === "error") {
       this.lastError = frame.error;
       this.log(`Coffeehouse relay error: ${frame.error}`);
-      this.waiters.shift()?.reject(new Error(frame.error));
       return;
     }
     if (frame.type === "notice") {
       this.log(`coffeehouse: ${frame.text}`);
-      this.waiters.shift()?.resolve(String(frame.text));
       return;
     }
     if (frame.type === "read") {
@@ -359,20 +356,6 @@ export class RelayConnection {
     this.backoff = 1000;
     if (this.ws && this.ws.readyState <= 1) this.ws.close();
     else this.connect();
-  }
-
-  // Owner actions (require_sign_in, remove): resolves with the relay's notice,
-  // rejects with its error.
-  admin(frame, timeoutMs = 10_000) {
-    if (this.ws?.readyState !== 1 /* OPEN */) return Promise.reject(new Error(this.lastError ?? "not connected to the relay"));
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("the relay didn't answer")), timeoutMs);
-      this.waiters.push({
-        resolve: (v) => (clearTimeout(timer), resolve(v)),
-        reject: (e) => (clearTimeout(timer), reject(e)),
-      });
-      this.ws.send(JSON.stringify(frame));
-    });
   }
 
   // Tells the room this member has read up to seq: a read receipt. Only for

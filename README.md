@@ -210,8 +210,6 @@ Then `curl -H "Authorization: Bearer <token>" https://<your relay>/metrics`.
 | `/coffeehouse:badge` | Get the Markdown for your repo's live "online" badge. |
 | `/coffeehouse:stats` | See whether the room is saving the team time. |
 | `/coffeehouse:verify` | Sign in with GitHub, so teammates see which account each name belongs to. |
-| `/coffeehouse:require-sign-in` | (Owner) Only let in members who signed in with GitHub. |
-| `/coffeehouse:remove Name` | (Owner) Remove a member. Their GitHub account can't come back. |
 | `/coffeehouse:feedback the headline kept a question I'd answered` | Report a bug or an idea. Claude drafts an issue, shows it to you, and files it after your yes. Works in any folder. |
 | `/coffeehouse:leave` | Leave the room and delete your local copy. |
 

@@ -8,21 +8,20 @@
 //   { type: "send", id, payload }   id: client message id (for de-dup), payload: ciphertext string
 //   { type: "sync", since }         ask for every stored message with seq > since
 //   { type: "read", seq }           I have read every message up to seq
-//   { type: "require_sign_in" }     owner only: from now on, only GitHub-signed-in
-//                                   members may connect
-//   { type: "remove", name }        owner only: drop a member and their account
+//   { type: "require_sign_in" }     no longer supported (answered with an error);
+//   { type: "remove", name }        still parsed so older plugins get a clear answer
 //
 // Relay -> client frames:
 //   { type: "msg", seq, from, ts, id, payload, login? }
 //                                   login: the sender's GitHub account, when
 //                                   they were signed in
-//   { type: "presence", members, signedIn, requireSignIn }
+//   { type: "presence", members, signedIn }
 //                                   names of everyone connected right now;
 //                                   signedIn maps a name to its GitHub login
 //   { type: "read", name, seq }     name has read every message up to seq
 //                                   (after each sync, one per member who has)
 //   { type: "error", error }
-//   { type: "notice", text }        the outcome of require_sign_in or remove
+//   { type: "notice", text }        (no longer sent; older plugins still read it)
 
 export const MAX_PAYLOAD_CHARS = 64 * 1024;
 export const MAX_NAME_CHARS = 32;

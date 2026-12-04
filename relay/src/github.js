@@ -103,12 +103,6 @@ export async function checkGitHubUser(config, userToken, fetchImpl = fetch) {
   );
 }
 
-// A sign-in is good for a day; after that the client signs in again with the
-// token it kept, so someone dropped from the org is out within a day.
-export function isFresh(checkedAt, now = Date.now()) {
-  return Number.isInteger(checkedAt) && now - checkedAt < VERIFY_TTL_MS;
-}
-
 // Decides what a connection to a room gets. Pure, so it can be tested
 // without a Durable Object.
 //   row:    the member row for the name ({ secret_hash, github_id }), or null
@@ -116,26 +110,23 @@ export function isFresh(checkedAt, now = Date.now()) {
 //           ({ github_id, checked_at }), or null
 // A signed-in name accepts any device its account signed in from (two
 // laptops), and only those. An unsigned name accepts only its own secret.
+// Every room is open to anyone with the invite.
 // Returns { ok: true, claim, signedIn } or { ok: false, status, reason }.
-export function admit({ requireSignIn, row, secretHash, device, now = Date.now() }, safeEqual) {
-  const signIn = "this room requires GitHub sign-in; sign in with the verify command";
-  if (!row) return requireSignIn ? { ok: false, status: 401, reason: signIn } : { ok: true, claim: true, signedIn: false };
+export function admit({ row, secretHash, device }, safeEqual) {
+  if (!row) return { ok: true, claim: true, signedIn: false };
   if (row.github_id == null) {
     if (!safeEqual(row.secret_hash, secretHash)) return { ok: false, status: 409, reason: "name taken" };
-    return requireSignIn ? { ok: false, status: 401, reason: signIn } : { ok: true, claim: false, signedIn: false };
+    return { ok: true, claim: false, signedIn: false };
   }
   if (!device || device.github_id !== row.github_id) {
     // The account's owner on a new device, or someone else. Signing in tells
     // which: the relay's sign-in gives the name only to its own account.
     return { ok: false, status: 401, reason: "this name belongs to a GitHub account; sign in with the verify command to use it" };
   }
-  if (requireSignIn && !isFresh(device.checked_at, now)) {
-    return { ok: false, status: 401, reason: "GitHub sign-in expired (it's checked daily); sign in again" };
-  }
   return { ok: true, claim: false, signedIn: true };
 }
 
-// Whether a signed-in connection may lock the room and remove members: the
+// Whether a signed-in connection owns the room: the
 // room's owner (its creator, from their first sign-in on the device that
 // made it) or one of the relay's admins. Never whoever asks first.
 export function isOwner({ githubId, login, owners, admins }) {
@@ -149,13 +140,12 @@ export function isOwner({ githubId, login, owners, admins }) {
 //   githubId: who GitHub says they are
 // A name nobody holds is theirs. A name they already hold (any device) is
 // theirs. A name held by an unsigned member is theirs only if they also hold
-// its secret, or if the room requires sign-in, where an unsigned name can
-// never connect again (how someone gets their name back).
-export function claim({ row, secretHash, githubId, requireSignIn }, safeEqual) {
+// its secret.
+export function claim({ row, secretHash, githubId }, safeEqual) {
   if (!row) return { ok: true };
   if (row.github_id != null) {
     return row.github_id === githubId ? { ok: true } : { ok: false, reason: "name taken by another GitHub account" };
   }
-  if (safeEqual(row.secret_hash, secretHash) || requireSignIn) return { ok: true };
+  if (safeEqual(row.secret_hash, secretHash)) return { ok: true };
   return { ok: false, reason: "name taken" };
 }

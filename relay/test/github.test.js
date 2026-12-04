@@ -74,7 +74,7 @@ const unsigned = { secret_hash: "A", github_id: null };
 const signed = { secret_hash: "A", github_id: 7 };
 const fresh = { github_id: 7, checked_at: now - 1000 };
 const stale = { github_id: 7, checked_at: now - VERIFY_TTL_MS - 1 };
-const a = (o) => admit({ now, requireSignIn: false, row: null, secretHash: "A", device: null, ...o }, safeEqual);
+const a = (o) => admit({ row: null, secretHash: "A", device: null, ...o }, safeEqual);
 
 test("an open room works as before: first secret gets the name", () => {
   assert.deepEqual(a({}), { ok: true, claim: true, signedIn: false });
@@ -87,18 +87,11 @@ test("a signed-in name accepts any device its account signed in from, and only t
   // Anyone else is asked to sign in, which gives the name only to its account.
   assert.equal(a({ row: signed, secretHash: "A", device: null }).status, 401);
   assert.equal(a({ row: signed, device: { github_id: 8, checked_at: now } }).status, 401);
-  // In an open room a stale sign-in still connects.
+  // A day-old sign-in still connects: no room requires sign-in.
   assert.equal(a({ row: signed, device: stale }).ok, true);
 });
 
-test("a room that requires sign-in turns away unsigned and day-old sign-ins", () => {
-  assert.equal(a({ requireSignIn: true }).status, 401);
-  assert.equal(a({ requireSignIn: true, row: unsigned }).status, 401);
-  assert.match(a({ requireSignIn: true, row: signed, device: stale }).reason, /expired/);
-  assert.equal(a({ requireSignIn: true, row: signed, device: fresh }).ok, true);
-});
-
-const c = (o) => claim({ row: null, secretHash: "A", githubId: 7, requireSignIn: false, ...o }, safeEqual);
+const c = (o) => claim({ row: null, secretHash: "A", githubId: 7, ...o }, safeEqual);
 
 test("signing in claims a free name, your own name, or your old unsigned name", () => {
   assert.equal(c({}).ok, true);
@@ -106,13 +99,9 @@ test("signing in claims a free name, your own name, or your old unsigned name", 
   assert.equal(c({ row: unsigned }).ok, true);
 });
 
-test("signing in can't take another account's name, or an open room's unsigned name", () => {
+test("signing in can't take another account's name, or someone else's unsigned name", () => {
   assert.equal(c({ row: { ...signed, github_id: 8 } }).ok, false);
   assert.equal(c({ row: unsigned, secretHash: "B" }).ok, false);
-});
-
-test("once a room requires sign-in, an unsigned name is free to claim (a lost secret)", () => {
-  assert.equal(c({ row: unsigned, secretHash: "B", requireSignIn: true }).ok, true);
 });
 
 test("only the room's owner or a relay admin owns a room, never whoever asks first", () => {
