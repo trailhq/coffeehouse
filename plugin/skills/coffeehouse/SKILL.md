@@ -12,7 +12,7 @@ Each person works at their own pace with their own Claude. Coffeehouse lets thos
 - **ask**: a question only a teammate's session can answer ("what copy did you settle on for the hero?"). One question per ask.
 - **answer**: a reply to an ask; set `reply_to` to its number. It goes back to whoever asked.
 
-**Who it's for (`to`).** Address an ask to the person who should answer it (`to: ["Rushabh"]`): in a room of more than two, only the people a message names are asked, popped up and woken. A tell that one person must act on goes to them too, or names them with `@Rushabh` in the text. Leave `to` out for news the whole room can read when it gets to it. Use names exactly as `pair_status` shows them.
+**Who it's for (`to`).** Address an ask to the person who should answer it (`to: ["Riley"]`): in a room of more than two, only the people a message names are asked, popped up and woken. A tell that one person must act on goes to them too, or names them with `@Riley` in the text. Leave `to` out for news the whole room can read when it gets to it. Use names exactly as `pair_status` shows them.
 
 Keep each message short and self-contained: the reader has none of your context. Name files, branches and commits exactly.
 

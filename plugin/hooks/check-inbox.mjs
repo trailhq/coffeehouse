@@ -24,7 +24,9 @@ import { Store, adoptRooms, bindSession, homeDir, isPlainName, membershipElsewhe
 
 // This session's plugin version, and a newer one a teammate is running.
 const MINE = pluginVersion(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
-const UPDATE_STEPS = "/plugin marketplace update claudeai-organization-library, update Coffeehouse in /plugin, then restart Claude Code";
+// The marketplace's name depends on where the person installed from, so it
+// isn't named here: /plugin shows it.
+const UPDATE_STEPS = "open /plugin, update the marketplace Coffeehouse was installed from and then Coffeehouse itself, and restart Claude Code";
 
 // How many waiting questions the band can open, and how much of each.
 const MAX_QUESTIONS = 5;

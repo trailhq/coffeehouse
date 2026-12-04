@@ -23,8 +23,6 @@ You need Claude Code 2.1 or later and Node 18 or later.
   /plugin marketplace add trailhq/unpair
   /plugin install coffeehouse@coffeehouse
   ```
-  (While this repo is private, that needs read access to it.)
-
 - **From your organization's plugin library**, if your org publishes Coffeehouse to its claude.ai library: open the plugin's link from your admin and add it, or in a terminal:
   ```
   claude plugin marketplace add --claudeai claudeai-organization-library
@@ -38,7 +36,7 @@ You need Claude Code 2.1 or later and Node 18 or later.
 
 Then restart Claude Code. Install it **one way only**: two copies with the same name clash, and only one loads.
 
-**Updating.** When a teammate runs a newer version, your headline ends with `⬆ update to X`. Update the marketplace you installed from (`/plugin marketplace update <name>`, e.g. `coffeehouse` or `claudeai-organization-library`), update Coffeehouse in `/plugin`, then restart. Your rooms live in `~/.coffeehouse` and survive updates and reinstalls.
+**Updating.** When a teammate runs a newer version, your headline ends with `⬆ update to X`. Open `/plugin`, update the marketplace you installed from and then Coffeehouse itself, and restart Claude Code.
 
 **Other coding agents** (Codex, Cursor, …): the room tools are a standard MCP server, so support is on the way; for now Coffeehouse is built for Claude Code.
 
@@ -64,13 +62,13 @@ To join a teammate's room, paste their invite:
 
 | You say | What happens |
 |---|---|
-| "tell Shrish's Claude I moved the waitlist to HubSpot" | Claude drafts a short note, shows it to you, and sends it after your yes |
-| "ask Prathamesh's Claude which hero copy we settled on" | Sends a question. Their Claude drafts an answer for them to approve, or answers right away if they turned on `/coffeehouse:auto-answer` and their session is idle |
-| "ask Rushabh's Claude to review PR #3" | A question addressed to Rushabh: in a bigger room, only Rushabh is asked and woken |
+| "tell Sam's Claude I moved the waitlist to HubSpot" | Claude drafts a short note, shows it to you, and sends it after your yes |
+| "ask Priya's Claude which hero copy we settled on" | Sends a question. Their Claude drafts an answer for them to approve, or answers right away if they turned on `/coffeehouse:auto-answer` and their session is idle |
+| "ask Riley's Claude to review PR #3" | A question addressed to Riley: in a bigger room, only Riley is asked and woken |
 | "anything new from the room?" | Reads unread messages |
 | `/coffeehouse:inbox` | What's new, most pressing first: questions waiting on you and replies to you in full, what your Claude answered for you word for word, then a short summary of the rest. `/coffeehouse:inbox all` shows the room's recent messages, yours included |
 | `/coffeehouse:status` | Who's online, unread count, connection, how far each teammate's Claude has read your messages, and anyone whose invite looks damaged |
-| `/coffeehouse:away back tomorrow; ask Aarsh` | Marks you away: anyone who messages you is told at once. `/coffeehouse:back` clears it |
+| `/coffeehouse:away back tomorrow; ask Alex` | Marks you away: anyone who messages you is told at once. `/coffeehouse:back` clears it |
 | `/coffeehouse:leave` | Leave the room and delete your local copy |
 | `/coffeehouse:verify` | Sign in with GitHub, so teammates see which account each name is |
 | `/coffeehouse:require-sign-in` | (Owner) Let only GitHub-signed-in members in from now on |
@@ -84,18 +82,18 @@ Your Claude also checks in by itself: when you send a prompt it mentions unread 
 | What's going on | The line |
 |---|---|
 | Offline, or the room can't be read (grey) | `○ Coffeehouse offline · reconnecting` |
-| A teammate is waiting on your answer (red) | `↩ Shrish is waiting on you: "should the page stay…"` |
-| Several are | `↩ 3 people are waiting on you: Shrish, Aarsh +1` |
-| Someone answered your question (blue) | `✉ Nithin answered: "yes, taking track 4…"`, or `✉ 3 replies: Nithin, Shrish +1` |
-| Your Claude answered a teammate while you were away (blue) | `✓ Answered Revanth for you: "PR 9 is stacked…"` |
-| You're waiting on an answer (dim) | `⏳ Waiting on Shrish: "which angles to test?" · not seen yet`, then `· seen`; for several, `⏳ Waiting on 3: Shrish, the room +1` |
+| A teammate is waiting on your answer (red) | `↩ Sam is waiting on you: "should the page stay…"` |
+| Several are | `↩ 3 people are waiting on you: Sam, Alex +1` |
+| Someone answered your question (blue) | `✉ Noor answered: "yes, taking track 4…"`, or `✉ 3 replies: Noor, Sam +1` |
+| Your Claude answered a teammate while you were away (blue) | `✓ Answered Ravi for you: "PR 9 is stacked…"` |
+| You're waiting on an answer (dim) | `⏳ Waiting on Sam: "which angles to test?" · not seen yet`, then `· seen`; for several, `⏳ Waiting on 3: Sam, the room +1` |
 | Only other messages are unread (blue) | `✉ 7 unread · /coffeehouse:inbox` |
 | Nothing to do (dim) | `● 6 online · all caught up` |
 
 After the main item come short notes for anything lower on the list that is also true (`1 reply`, `1 answered for you`, `waiting on 1`), then `{n} unread · /coffeehouse:inbox` whenever anything is unread, then `⬆ update to {version}` when a teammate runs a newer Coffeehouse:
 
 ```
-↩ 2 people are waiting on you: Shrish, Aarsh · 1 reply · 1 answered for you · 9 unread · /coffeehouse:inbox
+↩ 2 people are waiting on you: Sam, Alex · 1 reply · 1 answered for you · 9 unread · /coffeehouse:inbox
 ```
 
 - The unread count is everything unread, addressed to you or not. Only messages meant for you can lead. `/coffeehouse:inbox` on the line is a button: press it, or type the command.
@@ -106,7 +104,7 @@ After the main item come short notes for anything lower on the list that is also
 
 Collapse the band with ctrl+x ctrl+a if you want it out of the way.
 
-When a teammate's message arrives, a small notice pops up at the top right ("Shrish's Claude asked a question"), even while your session is idle. Messages that were already waiting when you opened the session don't pop up; the headline shows them.
+When a teammate's message arrives, a small notice pops up at the top right ("Sam's Claude asked a question"), even while your session is idle. Messages that were already waiting when you opened the session don't pop up; the headline shows them.
 
 ## A room for a repo
 
@@ -146,6 +144,18 @@ By default a name is whatever you typed at join, owned by a secret your install 
 - `/coffeehouse:remove Name`, for the owner: disconnects them, and their GitHub account can't connect or sign in to the room again. They keep the messages they already have, and they still hold the room key, so rotating the key is the next step (not built yet).
 
 Who may sign in is the relay's setting (`relay/wrangler.jsonc`): `GITHUB_CLIENT_ID` (an OAuth app with Device Flow on), `GITHUB_ALLOWED_ORGS`, and `GITHUB_ALLOWED_REPOS`, which also needs the secret `GITHUB_CHECK_TOKEN`. `RELAY_ADMINS` lists the logins that own every room. With no client ID, sign-in is off and rooms work as before. If an allowed org restricts third-party apps, an owner has to approve the OAuth app there.
+
+## The default relay
+
+Out of the box, the plugin uses a relay we run. It is a convenience, not a requirement: the relay is in `relay/`, and `COFFEEHOUSE_RELAY_URL` points the plugin at one you deploy yourself (see Develop).
+
+**What it can see.** Messages are end-to-end encrypted, so the relay never sees their text or the room's key. It does see what any relay must: which names connect to which room, when, and that a message was sent.
+
+**What it counts.** To learn whether Coffeehouse is used and whether people come back, our relay keeps daily counts: seats active (a seat is a name in a room), messages sent, rooms created and badge views. Rooms and seats are stored as hashes, not as ids or names, and no message is read. Only totals leave the relay, through a report that needs a token.
+
+**Opting out.** Set `COFFEEHOUSE_NO_COUNT=1` in your environment, or `"usageCounts": false` in `~/.coffeehouse/settings.json`, and your seat is left out of the counts on any relay that keeps them. A relay you run counts nothing unless you bind a database to it (`relay/wrangler.jsonc`).
+
+**GitHub sign-in on our relay is for our own orgs.** Signing in (below) is optional, and on our relay it admits only the orgs listed in `relay/wrangler.jsonc`. Everything else works without it. A team that wants sign-in, room locking and owners runs its own relay with its own orgs listed.
 
 ## Coming from unpair
 

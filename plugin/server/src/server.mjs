@@ -37,6 +37,12 @@ function currentProjectDir() {
   return boundProjectDir(home, process.ppid) ?? projectDirFrom();
 }
 
+// Whether the person opted out of the relay's usage counts: the environment
+// variable COFFEEHOUSE_NO_COUNT=1, or "usageCounts": false in settings.json.
+function countsOff() {
+  return process.env.COFFEEHOUSE_NO_COUNT === "1" || settings(home).usageCounts === false;
+}
+
 const newMemberSecret = () => randomBytes(32).toString("base64url");
 
 function connect(room) {
@@ -45,7 +51,7 @@ function connect(room) {
     store.saveRoom(room);
   }
   connection?.close();
-  connection = new RelayConnection({ store, room, log, version: VERSION, githubToken: () => tokenFor(store.room() ?? room) });
+  connection = new RelayConnection({ store, room, log, version: VERSION, noCount: countsOff(), githubToken: () => tokenFor(store.room() ?? room) });
   connection.connect();
 }
 

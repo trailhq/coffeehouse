@@ -835,3 +835,10 @@ test("room stats count questions, time to first answer and who answers whom", as
   assert.match(text, /2 of 3 answered/);
   assert.match(text, /\(unnamed\)/, "names that aren't plain are not shown");
 });
+
+test("someone who opted out of usage counts says so on every connection", () => {
+  const store = new Store(tmpHome(), "/projects/demo");
+  const room = { relayUrl: "https://relay.example", room: "r1", token: "t", key: "k", name: "Me", member: "m" };
+  assert.equal(new URL(new RelayConnection({ store, room }).url()).searchParams.has("count"), false);
+  assert.equal(new URL(new RelayConnection({ store, room, noCount: true }).url()).searchParams.get("count"), "0");
+});

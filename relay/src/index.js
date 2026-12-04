@@ -316,7 +316,7 @@ export class Room extends DurableObject {
 
     // A name belongs to the first member secret that used it, or, once
     // signed in, to a GitHub account and the devices it signed in from.
-    // Compared by skeleton so lookalikes ("Shrish" vs "ShrIsh") count as
+    // Compared by skeleton so lookalikes ("Will" vs "WiIl") count as
     // the same name.
     const skeleton = nameSkeleton(name);
     const row = this.memberRow(skeleton);
@@ -344,8 +344,11 @@ export class Room extends DurableObject {
     // The room id rides on the socket so sent messages can be counted
     // against it; the Durable Object isn't told its own name.
     const room = url.pathname.match(/^\/rooms\/([^/]+)\/ws$/)?.[1] ?? null;
-    server.serializeAttachment({ name, login, githubId, room });
-    if (room) void record(this.metrics.seatActive(room, skeleton));
+    // A client can ask to be left out of the usage counts (count=0): its seat
+    // is then never recorded, connecting or sending.
+    const counted = url.searchParams.get("count") !== "0";
+    server.serializeAttachment({ name, login, githubId, room: counted ? room : null });
+    if (room && counted) void record(this.metrics.seatActive(room, skeleton));
     this.broadcastPresence();
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -475,7 +478,8 @@ export class Room extends DurableObject {
       .one();
     const wire = JSON.stringify(toWire(row));
     for (const peer of this.ctx.getWebSockets()) peer.send(wire);
-    // Sockets from before metrics carry no room; they're counted once they reconnect.
+    // A socket carries no room when it opted out of the counts, or dates from
+    // before them (those are counted once they reconnect).
     if (room) void record(this.metrics.seatActive(room, nameSkeleton(name), { messages: 1 }));
   }
 

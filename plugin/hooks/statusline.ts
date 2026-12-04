@@ -99,7 +99,7 @@ export function allowedWhenWoken(tool: string): boolean {
 
 const POLL_MS = 4000
 
-// Never more than two names, then how many more ("Prats, Aarsh +3").
+// Never more than two names, then how many more ("Sam, Alex +3").
 const MAX_NAMES = 2
 function someNames(names: string[]): string {
   const each = [...new Set(names)]

@@ -41238,9 +41238,10 @@ var RelayConnection = class {
   // githubToken: async () => the token to renew a sign-in with, or null.
   // Defaults to the one kept in this room's file.
   constructor({ store: store2, room, log: log2 = () => {
-  }, heartbeatMs = HEARTBEAT_MS, version: version2 = null, githubToken = null }) {
+  }, heartbeatMs = HEARTBEAT_MS, version: version2 = null, githubToken = null, noCount = false }) {
     this.githubToken = githubToken ?? (async () => this.store.room()?.github?.token ?? null);
     this.version = version2;
+    this.noCount = noCount === true;
     this.heartbeatMs = heartbeatMs;
     this.members = null;
     this.heartbeat = null;
@@ -41269,6 +41270,7 @@ var RelayConnection = class {
     u.searchParams.set("token", this.room.token);
     u.searchParams.set("name", this.room.name);
     u.searchParams.set("member", this.room.member);
+    if (this.noCount) u.searchParams.set("count", "0");
     return u.toString();
   }
   connect() {
@@ -41534,6 +41536,9 @@ var connection = null;
 function currentProjectDir() {
   return boundProjectDir(home, process.ppid) ?? projectDirFrom();
 }
+function countsOff() {
+  return process.env.COFFEEHOUSE_NO_COUNT === "1" || settings(home).usageCounts === false;
+}
 var newMemberSecret = () => randomBytes(32).toString("base64url");
 function connect(room) {
   if (!room.member) {
@@ -41541,7 +41546,7 @@ function connect(room) {
     store.saveRoom(room);
   }
   connection?.close();
-  connection = new RelayConnection({ store, room, log, version: VERSION2, githubToken: () => tokenFor(store.room() ?? room) });
+  connection = new RelayConnection({ store, room, log, version: VERSION2, noCount: countsOff(), githubToken: () => tokenFor(store.room() ?? room) });
   connection.connect();
 }
 var existing = store.room();
