@@ -68,7 +68,7 @@ const a = await session(dirA);
 const b = await session(dirB);
 
 const tools = (await a.client.listTools()).tools.map((t) => t.name).sort();
-assert.deepEqual(tools, ["pair_auto_answer", "pair_away", "pair_badge", "pair_feedback", "pair_follow", "pair_history", "pair_inbox", "pair_join", "pair_leave", "pair_remove", "pair_require_sign_in", "pair_send", "pair_start", "pair_stats", "pair_status", "pair_verify"]);
+assert.deepEqual(tools, ["pair_auto_answer", "pair_away", "pair_badge", "pair_feedback", "pair_follow", "pair_history", "pair_inbox", "pair_join", "pair_leave", "pair_send", "pair_start", "pair_stats", "pair_status", "pair_verify"]);
 
 const started = await a.call("pair_start", { name: "Prathamesh" });
 const invite = started.match(/up1\.[A-Za-z0-9_-]+/)[0];

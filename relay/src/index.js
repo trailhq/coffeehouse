@@ -165,10 +165,6 @@ export class Room extends DurableObject {
     return row.length ? row[0].value : null;
   }
 
-  requireSignIn() {
-    return this.meta("require_sign_in") === "1";
-  }
-
   owners() {
     return JSON.parse(this.meta("owners") ?? "[]");
   }
@@ -228,14 +224,9 @@ export class Room extends DurableObject {
       if (err instanceof SignInError) return new Response(err.message, { status: err.status });
       throw err;
     }
-    const removed = this.sql.exec(`SELECT by_login FROM removed WHERE github_id = ?`, who.id).toArray();
-    if (removed.length) {
-      return new Response(`${who.login} was removed from this room by ${removed[0].by_login}`, { status: 403 });
-    }
-
     const skeleton = nameSkeleton(name);
     const row = this.memberRow(skeleton);
-    const verdict = claim({ row, secretHash, githubId: who.id, requireSignIn: this.requireSignIn() }, safeEqual);
+    const verdict = claim({ row, secretHash, githubId: who.id }, safeEqual);
     if (!verdict.ok) {
       return new Response(`the name "${name}" is ${verdict.reason.replace(/^name /, "")} in this room; pick another`, { status: 409 });
     }
@@ -323,10 +314,7 @@ export class Room extends DurableObject {
     // the same name.
     const skeleton = nameSkeleton(name);
     const row = this.memberRow(skeleton);
-    const verdict = admit(
-      { requireSignIn: this.requireSignIn(), row, secretHash, device: this.deviceRow(secretHash) },
-      safeEqual,
-    );
+    const verdict = admit({ row, secretHash, device: this.deviceRow(secretHash) }, safeEqual);
     if (!verdict.ok) {
       const reason =
         verdict.status === 409
@@ -391,69 +379,10 @@ export class Room extends DurableObject {
       return;
     }
 
-    if (frame.type === "require_sign_in") {
-      if (githubId == null) {
-        ws.send(JSON.stringify({ type: "error", error: "sign in with GitHub first (the verify command); then you can require it" }));
-        return;
-      }
-      if (!this.isOwner(githubId, login)) {
-        ws.send(JSON.stringify({ type: "error", error: "only the room's owner (its creator) or a relay admin can require sign-in" }));
-        return;
-      }
-      if (this.requireSignIn()) {
-        ws.send(JSON.stringify({ type: "notice", text: "This room already requires GitHub sign-in." }));
-        return;
-      }
-      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('require_sign_in', '1')`);
-      this.closeWhere((a) => a.githubId == null, 4001, "this room now requires GitHub sign-in; sign in with the verify command");
-      ws.send(JSON.stringify({ type: "notice", text: `This room now requires GitHub sign-in. Members who haven't signed in are disconnected until they do.` }));
-      this.broadcastPresence();
-      return;
-    }
-
-    if (frame.type === "remove") {
-      if (!this.requireSignIn()) {
-        ws.send(JSON.stringify({ type: "error", error: "removing someone only holds in a room that requires GitHub sign-in; require it first" }));
-        return;
-      }
-      if (!this.isOwner(githubId, login)) {
-        ws.send(JSON.stringify({ type: "error", error: "only the room's owner (its creator) or a relay admin can remove members" }));
-        return;
-      }
-      const skeleton = nameSkeleton(frame.name);
-      const target = this.memberRow(skeleton);
-      if (!target) {
-        ws.send(JSON.stringify({ type: "error", error: `nobody named "${frame.name}" in this room` }));
-        return;
-      }
-      if (target.github_id === githubId) {
-        ws.send(JSON.stringify({ type: "error", error: "you can't remove yourself" }));
-        return;
-      }
-      if (this.isOwner(target.github_id, target.login)) {
-        ws.send(JSON.stringify({ type: "error", error: `${frame.name} is an owner of this room and can't be removed` }));
-        return;
-      }
-      if (target.github_id != null) {
-        this.sql.exec(
-          `INSERT OR REPLACE INTO removed (github_id, login, by_login, ts) VALUES (?, ?, ?, ?)`,
-          target.github_id,
-          target.login,
-          login,
-          Date.now(),
-        );
-        this.sql.exec(`DELETE FROM devices WHERE github_id = ?`, target.github_id);
-        this.sql.exec(`DELETE FROM members WHERE github_id = ?`, target.github_id);
-      }
-      this.sql.exec(`DELETE FROM members WHERE name = ?`, skeleton);
-      this.closeWhere(
-        (a) => nameSkeleton(a.name) === skeleton || (target.github_id != null && a.githubId === target.github_id),
-        4003,
-        `removed from this room by ${login}`,
-      );
-      const who = target.login ? `${frame.name} (GitHub ${target.login})` : frame.name;
-      ws.send(JSON.stringify({ type: "notice", text: `Removed ${who}. They can't connect or sign in to this room again.` }));
-      this.broadcastPresence();
+    // Rooms that require sign-in, and removing members from them, were taken
+    // out until signing in is smooth. Older plugins may still ask; tell them.
+    if (frame.type === "require_sign_in" || frame.type === "remove") {
+      ws.send(JSON.stringify({ type: "error", error: "rooms that require sign-in, and removing members, are no longer supported; anyone with the invite can join" }));
       return;
     }
 
@@ -507,7 +436,7 @@ export class Room extends DurableObject {
     const attachments = sockets.map((s) => s.deserializeAttachment());
     const members = [...new Set(attachments.map((a) => a.name))];
     const signedIn = Object.fromEntries(attachments.filter((a) => a.login).map((a) => [a.name, a.login]));
-    const wire = JSON.stringify({ type: "presence", members, signedIn, requireSignIn: this.requireSignIn() });
+    const wire = JSON.stringify({ type: "presence", members, signedIn });
     for (const s of sockets) {
       try {
         s.send(wire);

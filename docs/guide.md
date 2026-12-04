@@ -55,8 +55,7 @@ By default a name is whatever you typed at join, owned by a secret your install 
 - `/coffeehouse:verify` shows a code to enter at github.com/login/device. The OAuth app asks only for `read:org`. The relay checks once that you're in an allowed org (or a collaborator on an allowed repo), records your login, and forgets the token. The token is kept in `~/.coffeehouse/github.json`, readable only by you, so every room on a relay with the same OAuth app signs you in without a code.
 - Teammates see `Name (GitHub login)` in `/coffeehouse:status` and on every message you send while signed in. A signed-in name is yours on any machine.
 - **Owners.** Whoever creates a room owns it from their first GitHub sign-in on the machine that created it. The relay's `RELAY_ADMINS` (GitHub logins) own every room.
-- `/coffeehouse:require-sign-in`, for an owner, locks the room so only signed-in members connect. In a locked room an unsigned name can be claimed by whoever signs in with it, and the claimer's GitHub login shows on everything they send.
-- `/coffeehouse:remove Name`, for the owner, disconnects them, and their GitHub account can't connect or sign in to the room again. They keep the messages they already have and still hold the room key, so rotating the key is the next step (not built yet).
+- Every room is open to anyone with the invite. Rooms that let in only signed-in members, and removing members from them, were taken out until signing in is smooth; a later version may bring them back.
 
 Who may sign in is the relay's setting, in the `vars` of `relay/wrangler.jsonc` (README, "Run your own relay"), through `GITHUB_CLIENT_ID` (an OAuth app with Device Flow on), `GITHUB_ALLOWED_ORGS` and `GITHUB_ALLOWED_REPOS`. The last one also needs the secret `GITHUB_CHECK_TOKEN`. With no client ID, sign-in is off and rooms work as before. If an allowed org restricts third-party apps, an owner has to approve the OAuth app there.
 
