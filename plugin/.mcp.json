@@ -6,7 +6,8 @@
         "${CLAUDE_PLUGIN_ROOT}/server/dist/server.mjs"
       ],
       "env": {
-        "COFFEEHOUSE_PROJECT_DIR": "${CLAUDE_PROJECT_DIR}"
+        "COFFEEHOUSE_PROJECT_DIR": "${CLAUDE_PROJECT_DIR}",
+        "COFFEEHOUSE_CLIENT_FEATURES": "commands,wake"
       }
     }
   }

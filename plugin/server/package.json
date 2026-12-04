@@ -1,5 +1,13 @@
 {
   "name": "coffeehouse-server",
+  "version": "0.1.39",
+  "description": "Coffeehouse's MCP server: the room tools any coding agent runs (Claude Code, Codex, Cursor or another).",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/trailhq/coffeehouse.git",
+    "directory": "plugin/server"
+  },
   "private": true,
   "type": "module",
   "scripts": {

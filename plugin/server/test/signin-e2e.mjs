@@ -86,7 +86,7 @@ delete process.env.CLAUDE_PLUGIN_DATA;
 
 async function session(login, opts = {}) {
   const projectDir = opts.projectDir ?? fs.mkdtempSync(path.join(os.tmpdir(), `proj-${login}-`));
-  const client = new Client({ name: "e2e", version: "0" });
+  const client = new Client({ name: "claude-code", version: "0" });
   await client.connect(
     new StdioClientTransport({
       command: process.execPath,

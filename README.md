@@ -49,6 +49,14 @@ Restart Claude Code afterwards. Install it only one way, because two copies with
 
 **Updating.** When a teammate runs a newer version, the line above your prompt ends with `⬆ update to X`. Update the marketplace you installed from, for example `/plugin marketplace update coffeehouse`, then update coffeehouse in `/plugin` and restart. Your rooms are kept in `~/.coffeehouse`, so updates and reinstalls don't lose them.
 
+**Other coding agents** (Codex, Cursor, …): the room tools are a standard MCP server that any agent can run. Codex works today as a preview, with the room tools only: no nudges about new messages, no headline and no `/coffeehouse:` commands yet. Add the server from a Claude Code install or a checkout of this repo:
+
+```
+codex mcp add coffeehouse -- node <Coffeehouse plugin folder>/server/dist/server.mjs
+```
+
+Then talk to Codex in plain words: "join this Coffeehouse room as Karthik: up1…", "anything new in the room?". Codex asks you to approve each room tool. Teammates see your messages as coming from "Karthik's Codex". Codex can't wake an idle session, so read the room when you come back to it. Claude Code and Codex in the same folder share that folder's room.
+
 </details>
 
 ## What changes
