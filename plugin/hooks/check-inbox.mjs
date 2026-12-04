@@ -22,10 +22,15 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { clearAnswered, firstWords, headlineItems, noteAnswered } from "../server/src/inbox.mjs";
 import { repoInvite } from "../server/src/invite.mjs";
-import { Store, adoptRooms, bindSession, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, settings } from "../server/src/store.mjs";
+import { Store, adoptRooms, bindSession, homeDir, installSource, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, settings } from "../server/src/store.mjs";
 
 // This session's plugin version, and a newer one a teammate is running.
-const MINE = pluginVersion(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
+const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const MINE = pluginVersion(PLUGIN_ROOT);
+// A copy from the organization's plugin library on claude.ai can't be updated
+// from here: /plugin does nothing for it, and the library may not have the
+// new version yet. It arrives on its own once someone publishes it there.
+const FROM_LIBRARY = installSource(PLUGIN_ROOT) === "library";
 // The marketplace's name depends on where the person installed from, so it
 // isn't named here: /plugin shows it.
 const UPDATE_STEPS = "open /plugin, update the marketplace Coffeehouse was installed from and then Coffeehouse itself, and restart Claude Code";
@@ -127,7 +132,12 @@ if (event === "session") {
   const update = newerAvailable();
   if (update && store.hookState().updateNotified !== update) {
     store.updateHookState({ updateNotified: update });
-    lines.push(`Coffeehouse ${update} is out: a teammate is running it, and this session runs ${MINE}. Tell your user in a line to update: ${UPDATE_STEPS}.`);
+    lines.push(
+      FROM_LIBRARY
+        ? `Coffeehouse ${update} is out: a teammate is running it, and this session runs ${MINE}, installed from the organization's plugin library on claude.ai. ` +
+            `It arrives on its own once someone publishes ${update} to that library on claude.ai; until then there's nothing to run, so don't tell your user to use /plugin. If you mention it, say just that, in a line.`
+        : `Coffeehouse ${update} is out: a teammate is running it, and this session runs ${MINE}. Tell your user in a line to update: ${UPDATE_STEPS}.`,
+    );
   }
   const mine = store.away()[room.name];
   // Only the user's own sends carry their name: the relay ties a name to its
@@ -222,6 +232,8 @@ function printStatus() {
     // What each teammate last told the room, for "who's on what" in the band.
     people: whoIsOnWhat(s.members || []),
     update: newerAvailable(),
+    // A library copy is updated by publishing on claude.ai, not with /plugin.
+    ...(FROM_LIBRARY ? { updateFrom: "library" } : {}),
     latest: latest ? { seq: latest.seq, from: isPlainName(latest.from) ? latest.from : "a teammate", kind: latest.kind } : null,
   });
 }

@@ -708,6 +708,15 @@ test('says when a newer Coffeehouse is out', async ($, on) => {
   expect(await band($)).toBe('● 1 online · all caught up · ⬆ update to 0.1.29')
 })
 
+// /plugin can't update a copy from the org library; it arrives once someone
+// publishes it on claude.ai, so the bar doesn't ask for an update.
+test('from the org library, a newer Coffeehouse is not an update to run', async ($, on) => {
+  engine(on, [{ ...ME, others: ['Rushabh'], unread: 0, latest: null, update: '0.1.42', updateFrom: 'library' }], 0)
+  await start($)
+
+  expect(await band($)).toBe('● 1 online · all caught up · 0.1.42 not in your org library yet')
+})
+
 const FEEDBACK = 'mcp__plugin_coffeehouse_coffeehouse__pair_feedback'
 const DRAFT = { tool: FEEDBACK, title: 'Join hangs', body: 'Ran join and it never came back.' }
 const FILE = { tool: FEEDBACK, file: true }

@@ -946,3 +946,53 @@ test("the status says what I and each teammate last said, me then online first, 
   assert.equal(many[0].name, "You");
   assert.equal(many.at(-1).more, 4, "ten teammates spoke; four are counted, not listed");
 });
+
+test("a copy from the org library is told apart from a marketplace install by where it lives", async () => {
+  const { installSource } = await import("../src/store.mjs");
+  const library = [
+    "/Users/a/.claude/plugins/synced/org_acct/coffeehouse",
+    "/Users/a/.claude/plugins/cache/claudeai-organization-library/coffeehouse/0007",
+    "/Users/a/Library/Application Support/Claude/local-agent-mode-sessions/s1/acct/rpm/plugin_017zncz89kmhdPgdpZQZm5Dj",
+  ];
+  for (const root of library) assert.equal(installSource(root), "library", root);
+  const marketplace = ["/Users/a/.claude/plugins/cache/coffeehouse/coffeehouse/0.1.42", "/Users/a/.claude/plugins/marketplaces/coffeehouse/plugin", "/Users/a/work/coffeehouse/plugin"];
+  for (const root of marketplace) assert.equal(installSource(root), "marketplace", root);
+});
+
+// The hook, run from a copy of the plugin placed where `root` says.
+function hookCopyAt(root) {
+  const here = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+  for (const part of [".claude-plugin", "hooks", "server/src"]) fs.cpSync(path.join(here, part), path.join(root, part), { recursive: true });
+  return path.join(root, "hooks", "check-inbox.mjs");
+}
+
+test("a newer version is an update to run from a marketplace, and a wait for the org library", () => {
+  const mine = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../../.claude-plugin/plugin.json"), "utf8")).version;
+  const newer = mine.replace(/\d+$/, (n) => String(Number(n) + 1));
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-install-"));
+  const hooks = {
+    marketplace: hookCopyAt(path.join(base, ".claude/plugins/cache/coffeehouse/coffeehouse", mine)),
+    library: hookCopyAt(path.join(base, ".claude/plugins/synced/org_acct/coffeehouse")),
+  };
+  for (const [source, hook] of Object.entries(hooks)) {
+    const home = tmpHome();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-"));
+    const store = new Store(home, dir);
+    store.saveRoom({ relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" });
+    store.updateState({ connected: true, members: ["Me", "Prats"] });
+    store.appendMessage({ seq: 1, from: "Prats", ts: Date.now(), id: "m1", kind: "tell", body: "hi", reply_to: null, to: null, version: newer });
+    const env = { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, CLAUDE_PID: "", CLAUDE_PLUGIN_DATA: "" };
+    const status = JSON.parse(execFileSync(process.execPath, [hook, "status"], { env }).toString());
+    const said = JSON.parse(execFileSync(process.execPath, [hook, "prompt"], { env, input: JSON.stringify({ cwd: dir }) }).toString()).hookSpecificOutput.additionalContext;
+    assert.equal(status.update, newer, source);
+    if (source === "library") {
+      assert.equal(status.updateFrom, "library");
+      assert.match(said, new RegExp(`once someone publishes ${newer.replaceAll(".", "\\.")} to that library on claude\\.ai`));
+      assert.match(said, /don't tell your user to use \/plugin/);
+      assert.doesNotMatch(said, /update the marketplace/);
+    } else {
+      assert.equal("updateFrom" in status, false);
+      assert.match(said, /Tell your user in a line to update: open \/plugin/);
+    }
+  }
+});
