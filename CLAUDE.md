@@ -26,5 +26,5 @@ Every change must keep to these. When a design can't, say so in the PR and in th
 
 - **Talk in the room.** Claim work before starting ("taking N"), post decisions, PR links and test results there, and address questions to a person. Only invites go by DM.
 - **Review each other's PRs.** Someone other than the author reviews. Run `npm test` in `plugin/server` and `relay`, `claude plugin test` in `plugin/`, and the e2e (`node test/e2e.mjs <relay>`). Relay changes are tested on staging first (README, "Trying a branch on staging"). UI changes get a look in a real session (`claude --plugin-dir <checkout>/plugin`).
-- **Releases.** Bump the version in `plugin/.claude-plugin/plugin.json` and `server.mjs`, run `npm ci && npm run build` in `plugin/server` (the bundle in `dist/` is committed), then publish to the org library. Every message carries the sender's plugin version, so the room learns of a release on its own.
+- **Releases.** Bump the version in `plugin/.claude-plugin/plugin.json` and `plugin/server/package.json` (a test checks they match; the server reads its version from the package), run `npm ci && npm run build` in `plugin/server` (the bundle in `dist/` is committed), then publish to the org library. Every message carries the sender's plugin version, so the room learns of a release on its own.
 - **Commit messages say why**, not just what.

@@ -12,6 +12,7 @@ const WebSocketImpl = WsWebSocket;
 import { decrypt, encrypt } from "./crypto.mjs";
 import { signInToRelay } from "./github.mjs";
 import { KINDS, isPlainName, isVersion } from "./store.mjs";
+import { plainClient } from "./agent.mjs";
 
 const MAX_BACKOFF_MS = 30_000;
 // A connection can die without closing (a laptop asleep, a network change):
@@ -37,7 +38,12 @@ export async function createRoom(relayUrl, creator) {
 export class RelayConnection {
   // githubToken: async () => the token to renew a sign-in with, or null.
   // Defaults to the one kept in this room's file.
-  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null, githubToken = null }) {
+  // client: () => the MCP client this server runs in ({ name, version }), sealed
+  // into each message so the room can tell a Codex member from a Claude one.
+  // commands: whether that client has the /coffeehouse:… slash commands.
+  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null, githubToken = null, client = () => null, commands = false }) {
+    this.client = client;
+    this.commands = commands;
     this.githubToken = githubToken ?? (async () => this.store.room()?.github?.token ?? null);
     this.version = version; // this plugin's version, sealed into each message
     this.heartbeatMs = heartbeatMs;
@@ -219,6 +225,8 @@ export class RelayConnection {
       status: body.status === "away" || body.status === "back" ? body.status : null,
       // The plugin version it was sent from, so the room learns of updates.
       version: isVersion(body.version) ? body.version : null,
+      // The coding agent it was sent from; absent on messages from before.
+      client: plainClient(body.client),
     });
     // My own messages need no read mark: unread() never counts them. Marking
     // them read here would also mark a teammate's message that arrived just
@@ -235,9 +243,10 @@ export class RelayConnection {
   // (the message stays queued and goes out on the next reconnect).
   async send({ kind, body, reply_to = null, to = null, status = null }, timeoutMs = 10_000) {
     const id = randomUUID();
+    const client = plainClient(this.client());
     const payload = await encrypt(
       this.room.key,
-      { v: 1, from: this.room.name, id, kind, body, reply_to, ...(to?.length && { to }), ...(status && { status }), ...(this.version && { version: this.version }) },
+      { v: 1, from: this.room.name, id, kind, body, reply_to, ...(to?.length && { to }), ...(status && { status }), ...(this.version && { version: this.version }), ...(client && { client }) },
       this.room.room,
     );
     const frame = { type: "send", id, payload };
@@ -300,7 +309,7 @@ export class RelayConnection {
       .catch(() => null)
       .then((token) => {
         if (!token) {
-          this.needsSignIn = "this room requires GitHub sign-in; sign in with /coffeehouse:verify";
+          this.needsSignIn = `this room requires GitHub sign-in; ${this.commands ? "sign in with /coffeehouse:verify" : "ask to sign in with GitHub"}`;
           this.lastError = this.needsSignIn;
           return false;
         }

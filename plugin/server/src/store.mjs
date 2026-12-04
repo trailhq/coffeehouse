@@ -235,6 +235,17 @@ export function newerVersion(a, b) {
 }
 
 // This plugin's own version, from its manifest; null if it can't be read.
+// The server package's own version, from its package.json: the source of
+// truth wherever the server runs, inside the Claude Code plugin or on its own.
+export function packageVersion(packageRoot) {
+  try {
+    const v = JSON.parse(fs.readFileSync(path.join(packageRoot, "package.json"), "utf8")).version;
+    return isVersion(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 export function pluginVersion(pluginRoot) {
   try {
     const v = JSON.parse(fs.readFileSync(path.join(pluginRoot, ".claude-plugin", "plugin.json"), "utf8")).version;

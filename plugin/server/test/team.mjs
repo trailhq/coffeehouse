@@ -34,7 +34,7 @@ const note = (line) => {
 
 async function teammate(name) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `proj-${name.toLowerCase()}-`));
-  const client = new Client({ name: "team", version: "0" });
+  const client = new Client({ name: "claude-code", version: "0" });
   await client.connect(
     new StdioClientTransport({
       command: process.execPath,
