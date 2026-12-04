@@ -40551,6 +40551,9 @@ function pruneSessions(home2) {
     fs.rmSync(path.join(home2, "sessions", name), { force: true });
   }
 }
+function isSessionId(session) {
+  return /^\d+$/.test(String(session ?? "")) && Number(session) > 0;
+}
 function isAlive(pid) {
   try {
     process.kill(pid, 0);
@@ -40724,12 +40727,69 @@ var Store = class {
       fs.rmSync(lock, { force: true });
     }
   }
-  // Messages from other people that I haven't read yet.
-  unread() {
+  // Messages from other people that I haven't read yet, as one session sees
+  // them. Every session in this folder shares the read mark, so a reply to
+  // what another session sent is held for that session while it runs: read
+  // here, it would mark the reply read for the session that asked, which then
+  // never hears it. Replies to this session's own messages it hasn't shown
+  // yet count as unread even once another session has read past them.
+  // `session` is the Claude Code process id (see noteSent). A caller that
+  // can't tell which session it is (null) sees the folder as a whole.
+  unread(session = null) {
     const room = this.room();
     if (!room) return [];
     const { readSeq } = this.state();
-    return this.messages().filter((m) => m.seq > readSeq && m.from !== room.name);
+    const sessions = this.sessions();
+    const held = isSessionId(session) ? this.heldFor(session, sessions) : /* @__PURE__ */ new Set();
+    const owed = new Set(this.owedTo(session, sessions).map((m) => m.seq));
+    return this.messages().filter((m) => m.from !== room.name && !held.has(m.seq) && (m.seq > readSeq || owed.has(m.seq)));
+  }
+  // Which session sent what: <project>/sessions.json, by Claude Code process
+  // id (the MCP server's parent, the hooks' CLAUDE_PID). Each entry has
+  //   sent   the seqs this session sent, newest 50
+  //   shown  the last reply to them that pair_inbox showed this session
+  //   told   the last reply to them its hooks told it about
+  //   woke   the last reply to them it woke for
+  // Entries of sessions that have exited are dropped on the next write.
+  sessions() {
+    return this.readJson("sessions.json", {});
+  }
+  updateSession(session, patch) {
+    if (!isSessionId(session)) return;
+    this.ensureDir();
+    this.withLock("sessions.lock", () => {
+      const all = this.sessions();
+      for (const pid of Object.keys(all)) if (!isAlive(Number(pid))) delete all[pid];
+      const now = { sent: [], shown: 0, told: 0, woke: 0, ...all[session] };
+      all[session] = { ...now, ...typeof patch === "function" ? patch(now) : patch };
+      this.writeJson("sessions.json", all);
+    });
+  }
+  // Records that `session` sent message `seq`, so replies to it go back there.
+  noteSent(session, seq) {
+    this.updateSession(session, (now) => ({ sent: [...now.sent.filter((s) => s !== seq), seq].slice(-50) }));
+  }
+  // Teammates' replies to what `session` sent, oldest first.
+  repliesTo(session, sessions = this.sessions()) {
+    const sent = new Set(sessions[session]?.sent ?? []);
+    if (!sent.size) return [];
+    const me = this.room()?.name;
+    return this.messages().filter((m) => sent.has(m.reply_to) && m.from !== me);
+  }
+  // Replies to `session` that its pair_inbox hasn't shown it yet.
+  owedTo(session, sessions = this.sessions()) {
+    if (!isSessionId(session)) return [];
+    const shown = sessions[session]?.shown ?? 0;
+    return this.repliesTo(session, sessions).filter((m) => m.seq > shown);
+  }
+  // Seqs of replies held for other sessions that are still running.
+  heldFor(session, sessions = this.sessions()) {
+    const held = /* @__PURE__ */ new Set();
+    for (const pid of Object.keys(sessions)) {
+      if (pid === String(session) || !isAlive(Number(pid))) continue;
+      for (const m of this.repliesTo(pid, sessions)) held.add(m.seq);
+    }
+    return held;
   }
   // Whether a teammate's message is meant for me, which decides what wakes my
   // session, pops up, and waits on my answer. It is when it names me in `to`,
@@ -40760,9 +40820,9 @@ var Store = class {
       followAll: settings(path.dirname(path.dirname(this.dir))).followAll === true
     };
   }
-  unreadForMe() {
+  unreadForMe(session = null) {
     const ctx = this.forMeContext();
-    return this.unread().filter((m) => this.forMe(m, ctx));
+    return this.unread(session).filter((m) => this.forMe(m, ctx));
   }
   // Whether a teammate's question is mine to answer. Following the room
   // (followAll) shows me every message, but a question still belongs to
@@ -40860,6 +40920,11 @@ var Store = class {
   markRead(seq) {
     if (seq > this.state().readSeq) this.updateState({ readSeq: seq });
   }
+  // pair_inbox showed `session` everything up to `seq`, replies to it included.
+  markShown(session, seq) {
+    if (!isSessionId(session) || !this.sessions()[session]) return;
+    this.updateSession(session, (now) => ({ shown: Math.max(now.shown, seq) }));
+  }
   leave() {
     fs.rmSync(this.dir, { recursive: true, force: true });
   }
@@ -40882,11 +40947,11 @@ function answeredForMe(store2, now = Date.now()) {
     answer: messages.filter((m) => m.from === room.name && m.kind === "answer" && m.reply_to === replyTo).at(-1)
   })).filter((a) => a.ask && a.answer);
 }
-function inboxSections(store2, now = Date.now()) {
+function inboxSections(store2, now = Date.now(), session = null) {
   const room = store2.room();
   if (!room) return null;
   const ctx = store2.forMeContext();
-  const unread = store2.unread();
+  const unread = store2.unread(session);
   const open2 = new Set(store2.pending(now).toAnswer);
   const waitingOnYou = open2.size ? store2.messages().filter((m) => open2.has(m.seq)) : [];
   const replies = unread.filter((m) => m.kind === "answer" && ctx.mine.has(m.reply_to));
@@ -41625,6 +41690,7 @@ for (const oldHome of oldHomes()) {
 }
 var store = new Store(home, currentProjectDir());
 var connection = null;
+var SESSION = process.ppid;
 function currentProjectDir() {
   return boundProjectDir(home, process.ppid) ?? projectDirFrom();
 }
@@ -41943,6 +42009,7 @@ tool(
     if (seq === null) {
       return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
     }
+    store.noteSent(SESSION, seq);
     const online = store.state().members.filter((m) => m !== me);
     const forWhom = recipients.length ? ` to ${recipients.join(", ")}` : " to everyone";
     const away = store.away();
@@ -41970,17 +42037,19 @@ tool(
     } catch (err) {
       return fail(err.message);
     }
-    const unread = store.unread();
+    const unread = store.unread(SESSION);
     if (grouped) {
-      const sections = inboxSections(store);
+      const sections = inboxSections(store, Date.now(), SESSION);
       clearAnswered(store);
       if (unread.length) {
+        store.markShown(SESSION, unread.at(-1).seq);
         store.markRead(unread.at(-1).seq);
         connection.sendRead(unread.at(-1).seq);
       }
       return text(formatSections(sections));
     }
     if (unread.length === 0) return text("No new messages.");
+    store.markShown(SESSION, unread.at(-1).seq);
     store.markRead(unread.at(-1).seq);
     connection.sendRead(unread.at(-1).seq);
     return text(`${PEER_FRAME}
@@ -42048,7 +42117,7 @@ tool(
         connection?.needsSignIn ? `Waiting on sign-in: ${connection.needsSignIn}.` : null,
         connection?.refused ? `Refused: ${connection.refused}.` : null,
         s.connected ? `Connected. Teammates online: ${others.join(", ") || "none"}.` : `Not connected (${connection?.lastError ?? "connecting"}).`,
-        `Unread: ${store.unread().length}. Messages in room: ${store.messages().length}.`,
+        `Unread: ${store.unread(SESSION).length}. Messages in room: ${store.messages().length}.`,
         `Answering questions without you: ${settings(homeDir()).autoAnswer === true ? "on" : "off"} (${FEATURES.wake ? hint(FEATURES, "auto-answer", "ask to change it") : "works only in an agent that can wake an idle session, such as Claude Code"}).`,
         `Interrupting you for: ${settings(homeDir()).followAll === true ? `every message (${hint(FEATURES, "follow off", "ask to stop following")} for only what's yours)` : `only what's meant for you${FEATURES.wake ? ` (${hint(FEATURES, "follow on", "ask to follow")} for everything)` : ""}`}.`,
         ...unreadableLines(),

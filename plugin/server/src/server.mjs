@@ -41,6 +41,10 @@ for (const oldHome of oldHomes()) {
 let store = new Store(home, currentProjectDir());
 let connection = null;
 
+// This session, as the store's sessions.json and the hooks' CLAUDE_PID name
+// it: our parent, the Claude Code process.
+const SESSION = process.ppid;
+
 // The folder this session is in: what its hooks last recorded for our parent
 // (the Claude Code process), else the folder we were started with.
 function currentProjectDir() {
@@ -458,6 +462,9 @@ tool(
     if (seq === null) {
       return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
     }
+    // Replies to it come back to this session, not to whichever session in
+    // this folder reads the inbox first.
+    store.noteSent(SESSION, seq);
     const online = store.state().members.filter((m) => m !== me);
     const forWhom = recipients.length ? ` to ${recipients.join(", ")}` : " to everyone";
     // Anyone it's for who marked themselves away: say so now, so the sender
@@ -490,18 +497,20 @@ tool(
     } catch (err) {
       return fail(err.message);
     }
-    const unread = store.unread();
+    const unread = store.unread(SESSION);
     if (grouped) {
-      const sections = inboxSections(store);
+      const sections = inboxSections(store, Date.now(), SESSION);
       // The person opened their inbox: what was answered for them is seen.
       clearAnswered(store);
       if (unread.length) {
+        store.markShown(SESSION, unread.at(-1).seq);
         store.markRead(unread.at(-1).seq);
         connection.sendRead(unread.at(-1).seq);
       }
       return text(formatSections(sections));
     }
     if (unread.length === 0) return text("No new messages.");
+    store.markShown(SESSION, unread.at(-1).seq);
     store.markRead(unread.at(-1).seq);
     connection.sendRead(unread.at(-1).seq);
     return text(`${PEER_FRAME}\n\n${formatMessages(unread)}`);
@@ -568,7 +577,7 @@ tool(
         connection?.needsSignIn ? `Waiting on sign-in: ${connection.needsSignIn}.` : null,
         connection?.refused ? `Refused: ${connection.refused}.` : null,
         s.connected ? `Connected. Teammates online: ${others.join(", ") || "none"}.` : `Not connected (${connection?.lastError ?? "connecting"}).`,
-        `Unread: ${store.unread().length}. Messages in room: ${store.messages().length}.`,
+        `Unread: ${store.unread(SESSION).length}. Messages in room: ${store.messages().length}.`,
         `Answering questions without you: ${settings(homeDir()).autoAnswer === true ? "on" : "off"} (${FEATURES.wake ? hint(FEATURES, "auto-answer", "ask to change it") : "works only in an agent that can wake an idle session, such as Claude Code"}).`,
         `Interrupting you for: ${settings(homeDir()).followAll === true ? `every message (${hint(FEATURES, "follow off", "ask to stop following")} for only what's yours)` : `only what's meant for you${FEATURES.wake ? ` (${hint(FEATURES, "follow on", "ask to follow")} for everything)` : ""}`}.`,
         ...unreadableLines(),

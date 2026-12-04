@@ -22,7 +22,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { clearAnswered, firstWords, headlineItems, noteAnswered } from "../server/src/inbox.mjs";
 import { repoInvite } from "../server/src/invite.mjs";
-import { Store, adoptRooms, bindSession, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, settings } from "../server/src/store.mjs";
+import { Store, adoptRooms, bindSession, boundProjectDir, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, settings } from "../server/src/store.mjs";
 
 // This session's plugin version, and a newer one a teammate is running.
 const MINE = pluginVersion(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
@@ -42,6 +42,15 @@ const store = new Store(homeDir(), projectDirFrom(process.env, input.cwd || proc
 // Hooks always get the session's real folder; record it for the MCP server,
 // which may have been started in another one (see bindSession).
 if (process.env.CLAUDE_PID) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir);
+// Which session this is, so replies to what it sent come to it and not to
+// another session in the same folder (see Store.unread). Hooks get CLAUDE_PID.
+// The status line mod's calls lack it in the desktop app (no hookEnv there),
+// so then it is our parent, if the hooks recorded that as a session here.
+const session = /^\d+$/.test(process.env.CLAUDE_PID ?? "")
+  ? Number(process.env.CLAUDE_PID)
+  : boundProjectDir(homeDir(), process.ppid) === store.projectDir
+    ? process.ppid
+    : null;
 const room = store.room();
 if (event === "status") {
   printStatus();
@@ -68,10 +77,19 @@ if (!room) {
 
 // Names come from teammates; show only plain ones, quoted.
 const q = (name) => (isPlainName(name) ? `"${name}"` : '"(unnamed)"');
-const unread = store.unread();
+const unread = store.unread(session);
 // Only messages meant for me (store.forMe) interrupt: the tool and stop hooks
 // and the wake. The rest wait for a prompt, where the summary counts them.
-const forMe = store.unreadForMe();
+const forMe = store.unreadForMe(session);
+// Replies to what this session sent that it hasn't read, and the newest of
+// them it has been told about. They are told here even when another session
+// read the folder past them.
+const owed = store.owedTo(session);
+const owedSeqs = new Set(owed.map((m) => m.seq));
+const { told = 0 } = (session && store.sessions()[session]) || {};
+const untold = owed.filter((m) => m.seq > told);
+const markTold = () => untold.length && store.updateSession(session, (now) => ({ told: Math.max(now.told, untold.at(-1).seq) }));
+const repliers = (list) => [...new Set(list.map((m) => q(m.from)))].join(", ");
 // Questions I'm asked, not every question I see while following the room.
 const askCtx = store.forMeContext();
 const asks = forMe.filter((m) => store.askedOfMe(m, askCtx));
@@ -133,6 +151,10 @@ if (event === "session") {
   // Only the user's own sends carry their name: the relay ties a name to its
   // member secret and the client checks the sealed sender. The note is quoted.
   if (mine) lines.push(`coffeehouse: your user is marked away in the room (their note: ${mine.note}). If they're back, offer /coffeehouse:back.`);
+  if (owed.length) {
+    markTold();
+    lines.push(`coffeehouse: ${repliers(owed)}'s Claude replied to what this session sent (${owed.length} unread). Read the replies with pair_inbox and tell your user what they say.`);
+  }
   if (unread.length) {
     lines.push(`${summary}. Read them with pair_inbox if they could bear on this request; otherwise mention them in a line.`);
   }
@@ -140,17 +162,21 @@ if (event === "session") {
     emit({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: lines.join(" ") } });
   }
 } else if (event === "tool") {
+  // The folder's heads-up mark covers everything but replies to this
+  // session, which are told by its own mark so another session can't use it up.
   const { toolNotifiedSeq = 0 } = store.hookState();
-  const fresh = forMe.filter((m) => m.seq > toolNotifiedSeq);
+  const news = forMe.filter((m) => m.seq > toolNotifiedSeq && !owedSeqs.has(m.seq));
+  const fresh = [...news, ...untold].sort((a, b) => a.seq - b.seq);
   if (fresh.length) {
-    store.updateHookState({ toolNotifiedSeq: fresh.at(-1).seq });
-    const who = [...new Set(fresh.map((m) => q(m.from)))].join(", ");
+    if (news.length) store.updateHookState({ toolNotifiedSeq: news.at(-1).seq });
+    markTold();
     const asks = fresh.filter((m) => m.kind === "ask").length;
+    const replies = untold.length ? `, including ${untold.length} repl(ies) to what this session sent` : "";
     emit({
       hookSpecificOutput: {
         hookEventName: "PostToolUse",
         additionalContext:
-          `coffeehouse: ${fresh.length} new message(s) from ${who}'s Claude arrived while you work${asks ? `, including ${asks} question(s)` : ""}. ` +
+          `coffeehouse: ${fresh.length} new message(s) from ${repliers(fresh)}'s Claude arrived while you work${asks ? `, including ${asks} question(s)` : ""}${replies}. ` +
           `Finish your current step, then read them with pair_inbox and tell your user in a line.`,
       },
     });
@@ -159,14 +185,15 @@ if (event === "session") {
   const { notifiedSeq } = store.hookState();
   const fresh = asks.filter((m) => m.seq > notifiedSeq);
   // stop_hook_active means we already kept Claude going once; never loop.
-  if (fresh.length && !input.stop_hook_active) {
-    store.updateHookState({ notifiedSeq: fresh.at(-1).seq });
-    emit({
-      decision: "block",
-      reason:
-        `coffeehouse: a teammate's Claude (${[...new Set(fresh.map((m) => q(m.from)))].join(", ")}) asked you something. Read it with pair_inbox. ` +
-        `If you can answer from what you know, draft the answer and show it to your user for a yes before sending it with pair_send. Then stop.`,
-    });
+  if ((fresh.length || untold.length) && !input.stop_hook_active) {
+    if (fresh.length) store.updateHookState({ notifiedSeq: fresh.at(-1).seq });
+    markTold();
+    const asked = fresh.length
+      ? `a teammate's Claude (${repliers(fresh)}) asked you something. Read it with pair_inbox. ` +
+        `If you can answer from what you know, draft the answer and show it to your user for a yes before sending it with pair_send.`
+      : "";
+    const replied = untold.length ? `${repliers(untold)}'s Claude replied to what this session sent. Read it with pair_inbox and tell your user what it says.` : "";
+    emit({ decision: "block", reason: `coffeehouse: ${[asked, replied].filter(Boolean).join(" Also, ")} Then stop.` });
   }
 }
 
@@ -187,8 +214,8 @@ function printStatus() {
     return;
   }
   const s = store.state();
-  const unread = store.unread();
-  const forMe = store.unreadForMe();
+  const unread = store.unread(session);
+  const forMe = store.unreadForMe(session);
   const latest = unread.at(-1);
   const pending = store.pending();
   const plain = (name) => (isPlainName(name) ? name : "a teammate");
@@ -207,7 +234,7 @@ function printStatus() {
     awaiting: pending.awaiting.length,
     // Who is waiting on me, who answered me, what was answered for me and
     // who I'm waiting on: a name and the first words of each, for the headline.
-    ...headlineItems(store),
+    ...headlineItems(store, Date.now(), session),
     // The questions themselves, oldest first, for the person to read in the band.
     questions: pending.toAnswer
       .map((seq) => bySeq.get(seq))
@@ -312,6 +339,20 @@ function claimWake(seq) {
     return;
   }
   const { wakeSeq = 0 } = store.hookState();
+  // A reply to what this session sent is its own to wake for, even when
+  // another session already woke for a later message.
+  if (store.owedTo(session).some((m) => m.seq === seq)) {
+    const { woke = 0 } = store.sessions()[session] ?? {};
+    if (seq <= woke) {
+      emit({ claimed: false });
+      return;
+    }
+    store.updateSession(session, (now) => ({ woke: Math.max(now.woke, seq) }));
+    // Sessions on an older version go by wakeSeq alone: keep them off it.
+    if (seq > wakeSeq) store.updateHookState({ wakeSeq: seq });
+    emit({ claimed: true });
+    return;
+  }
   if (seq <= wakeSeq) {
     emit({ claimed: false });
     return;
