@@ -56,7 +56,10 @@ export function repoInvite(projectDir) {
     } catch {
       continue;
     }
-    const invite = typeof parsed?.invite === "string" ? parsed.invite.trim() : "";
+    // A file that only names a relay (see repoRelay) doesn't hide an older
+    // file's invite.
+    if (parsed?.invite === undefined) continue;
+    const invite = typeof parsed.invite === "string" ? parsed.invite.trim() : "";
     if (!/^up1\.[A-Za-z0-9_-]+$/.test(invite)) return null;
     try {
       return { invite, file, ...decodeInvite(invite) };
@@ -65,6 +68,45 @@ export function repoInvite(projectDir) {
     }
   }
   return null;
+}
+
+// The relay a repo names for new rooms in .claude/coffeehouse.json, as
+// { "relay": "https://..." }, so a team gets its own relay without everyone
+// setting COFFEEHOUSE_RELAY_URL. Only an http(s) URL without a user name or
+// password is taken; anything else is null. It decides only where new rooms
+// are made: an invite carries its own relay, and nothing signed in for one
+// relay is sent to another.
+export function repoRelay(projectDir) {
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(path.join(projectDir, REPO_INVITE_FILE), "utf8"));
+  } catch {
+    return null;
+  }
+  return relayUrlOrNull(parsed?.relay);
+}
+
+export function relayUrlOrNull(value) {
+  if (typeof value !== "string" || value.trim().length === 0 || value.length > 2048) return null;
+  let url;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    return null;
+  }
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) return null;
+  return url.href.replace(/\/+$/, "");
+}
+
+// Where pair_start makes a new room, and why: COFFEEHOUSE_RELAY_URL (or the
+// older UNPAIR_RELAY_URL), else the repo's .claude/coffeehouse.json, else the
+// built-in relay.
+export function newRoomRelay({ env = process.env, projectDir, builtIn }) {
+  const fromEnv = env.COFFEEHOUSE_RELAY_URL || env.UNPAIR_RELAY_URL;
+  if (fromEnv) return { url: fromEnv, source: env.COFFEEHOUSE_RELAY_URL ? "COFFEEHOUSE_RELAY_URL" : "UNPAIR_RELAY_URL" };
+  const fromRepo = projectDir ? repoRelay(projectDir) : null;
+  if (fromRepo) return { url: fromRepo, source: REPO_INVITE_FILE };
+  return { url: builtIn, source: "built-in" };
 }
 
 // The URL of a room's "N online" badge (relay/src/badge.js). Derived from the

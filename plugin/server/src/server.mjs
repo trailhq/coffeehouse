@@ -12,13 +12,12 @@ import { newKey } from "./crypto.mjs";
 import { clearAnswered, inboxSections } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
-import { badgeUrl, decodeInvite, encodeInvite } from "./invite.mjs";
+import { REPO_INVITE_FILE, badgeUrl, decodeInvite, encodeInvite, newRoomRelay } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
 import { RelayConnection, createRoom } from "./relay-client.mjs";
 import { KINDS, Store, githubSignIn, isPlainName, membershipElsewhere, saveGithubSignIn, pluginVersion, adoptRooms, boundProjectDir, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 
 const BUILT_IN_RELAY = "https://unpair-relay.unpair-relay.workers.dev";
-const DEFAULT_RELAY = process.env.COFFEEHOUSE_RELAY_URL || process.env.UNPAIR_RELAY_URL || BUILT_IN_RELAY;
 const log = (line) => process.stderr.write(line + "\n");
 
 const home = homeDir();
@@ -259,7 +258,8 @@ tool(
   },
   async ({ name, relay_url }) => {
     if (store.room()) return fail("This project is already in a room. Use pair_status, or pair_leave first.");
-    const relayUrl = relay_url || DEFAULT_RELAY;
+    const chosen = relay_url ? { url: relay_url, source: "relay_url" } : newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY });
+    const relayUrl = chosen.url;
     const member = newMemberSecret();
     let created;
     try {
@@ -272,7 +272,10 @@ tool(
     connect(room);
     quietSignIn(room);
     const invite = encodeInvite(room);
+    // A repo's file chose the relay: say so, since the person didn't.
+    const where = chosen.source === REPO_INVITE_FILE ? `The room is on ${relayUrl}, the relay this repo names in ${REPO_INVITE_FILE}.\n\n` : "";
     return text(
+      where +
       `Room created. Give the user this text to send their teammate by direct message ` +
         `(the invite lets anyone who has it read the room, so don't post it in a public channel):\n\n` +
         `Join my coffeehouse so our Claudes can share notes as we work.\n` +

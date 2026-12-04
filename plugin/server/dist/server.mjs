@@ -7248,12 +7248,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs3, exportName) {
+    function addFormats(ajv, list, fs4, exportName) {
       var _a3;
       var _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 ? _a3 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs3[f]);
+        ajv.addFormat(f, fs4[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -41111,6 +41111,7 @@ async function fileIssue({ repo, title, body }, runner = run) {
 
 // src/invite.mjs
 import { createHash as createHash2 } from "node:crypto";
+import fs3 from "node:fs";
 import path3 from "node:path";
 var PREFIX = "up1.";
 var REPO_INVITE_FILE = path3.join(".claude", "coffeehouse.json");
@@ -41138,6 +41139,33 @@ function decodeInvite(invite) {
     throw new Error("the invite is incomplete; ask for it again and paste it whole");
   }
   return { relayUrl: u, room: r, token: t, key: k };
+}
+function repoRelay(projectDir) {
+  let parsed;
+  try {
+    parsed = JSON.parse(fs3.readFileSync(path3.join(projectDir, REPO_INVITE_FILE), "utf8"));
+  } catch {
+    return null;
+  }
+  return relayUrlOrNull(parsed?.relay);
+}
+function relayUrlOrNull(value) {
+  if (typeof value !== "string" || value.trim().length === 0 || value.length > 2048) return null;
+  let url2;
+  try {
+    url2 = new URL(value.trim());
+  } catch {
+    return null;
+  }
+  if (!["http:", "https:"].includes(url2.protocol) || url2.username || url2.password || url2.search || url2.hash) return null;
+  return url2.href.replace(/\/+$/, "");
+}
+function newRoomRelay({ env = process.env, projectDir, builtIn }) {
+  const fromEnv = env.COFFEEHOUSE_RELAY_URL || env.UNPAIR_RELAY_URL;
+  if (fromEnv) return { url: fromEnv, source: env.COFFEEHOUSE_RELAY_URL ? "COFFEEHOUSE_RELAY_URL" : "UNPAIR_RELAY_URL" };
+  const fromRepo = projectDir ? repoRelay(projectDir) : null;
+  if (fromRepo) return { url: fromRepo, source: REPO_INVITE_FILE };
+  return { url: builtIn, source: "built-in" };
 }
 function badgeUrl({ relayUrl, room, token }) {
   const hash2 = (text2) => createHash2("sha256").update(text2).digest("base64url");
@@ -41527,7 +41555,6 @@ var RelayConnection = class {
 
 // src/server.mjs
 var BUILT_IN_RELAY = "https://unpair-relay.unpair-relay.workers.dev";
-var DEFAULT_RELAY = process.env.COFFEEHOUSE_RELAY_URL || process.env.UNPAIR_RELAY_URL || BUILT_IN_RELAY;
 var log = (line) => process.stderr.write(line + "\n");
 var home = homeDir();
 var PLUGIN_ROOT = path4.resolve(path4.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -41695,7 +41722,8 @@ tool(
   },
   async ({ name, relay_url }) => {
     if (store.room()) return fail("This project is already in a room. Use pair_status, or pair_leave first.");
-    const relayUrl = relay_url || DEFAULT_RELAY;
+    const chosen = relay_url ? { url: relay_url, source: "relay_url" } : newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY });
+    const relayUrl = chosen.url;
     const member = newMemberSecret();
     let created;
     try {
@@ -41708,8 +41736,11 @@ tool(
     connect(room);
     quietSignIn(room);
     const invite = encodeInvite(room);
+    const where = chosen.source === REPO_INVITE_FILE ? `The room is on ${relayUrl}, the relay this repo names in ${REPO_INVITE_FILE}.
+
+` : "";
     return text(
-      `Room created. Give the user this text to send their teammate by direct message (the invite lets anyone who has it read the room, so don't post it in a public channel):
+      where + `Room created. Give the user this text to send their teammate by direct message (the invite lets anyone who has it read the room, so don't post it in a public channel):
 
 Join my coffeehouse so our Claudes can share notes as we work.
 1. Load the Coffeehouse plugin in Claude Code.

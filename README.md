@@ -122,9 +122,7 @@ We build coffeehouse with coffeehouse. Here are three moments from our first roo
 
 ## Run your own relay
 
-Rooms use our hosted relay, so there's nothing to set up. To keep everything on your own servers, deploy the relay to your Cloudflare account. It's a single Worker.
-
-First edit the `vars` in `relay/wrangler.jsonc` to point at your own GitHub OAuth app and orgs, or remove `GITHUB_CLIENT_ID` to turn sign-in off. Then deploy.
+Rooms use our hosted relay, so there's nothing to set up. To keep everything on your own servers, fork this repo and deploy the relay to your Cloudflare account. It's a single Worker, and `relay/wrangler.jsonc` works as it is: no sign-in, no usage counts, rate limits on.
 
 ```bash
 cd relay && npm install
@@ -132,7 +130,53 @@ npx wrangler login
 npm run deploy
 ```
 
-Set `COFFEEHOUSE_RELAY_URL` to your Worker's address before you start a room. The invite carries that address, so everyone who joins uses your relay too.
+Wrangler prints your relay's address, like `https://coffeehouse-relay.<you>.workers.dev`. Point your team at it in either of these ways. Rooms already made stay where they are, and an invite carries its relay, so people who join need nothing.
+
+- **For a repo.** Commit the relay in the repo's `.claude/coffeehouse.json`. New rooms started in the repo use it. The same file can also hold the repo's `invite`.
+  ```json
+  { "relay": "https://coffeehouse-relay.<you>.workers.dev" }
+  ```
+- **For a person, or a whole org.** Set `COFFEEHOUSE_RELAY_URL`, in your shell or in Claude Code's settings (a repo's `.claude/settings.json`, or your org's managed settings). It wins over the repo's file.
+  ```json
+  { "env": { "COFFEEHOUSE_RELAY_URL": "https://coffeehouse-relay.<you>.workers.dev" } }
+  ```
+
+<details>
+<summary><b>Optional extras</b>, each on its own</summary>
+
+Each one is an edit to `relay/wrangler.jsonc`, then `npm run deploy` again. Run the commands from `relay/`.
+
+**GitHub sign-in**, so names are tied to GitHub accounts and owners can lock rooms ([guide](docs/guide.md#github-sign-in)).
+1. Create a GitHub OAuth app (in your org's settings, under Developer settings) and tick "Enable Device Flow". The callback URL isn't used, so any URL will do.
+2. Add `vars` with its client ID and who may sign in. `RELAY_ADMINS` (GitHub logins that own every room) is optional.
+   ```jsonc
+   "vars": {
+     "GITHUB_CLIENT_ID": "Ov23li...",
+     "GITHUB_ALLOWED_ORGS": "your-org",
+     "GITHUB_ALLOWED_REPOS": "your-org/your-repo",
+     "RELAY_ADMINS": "your-login"
+   }
+   ```
+3. Only if you set `GITHUB_ALLOWED_REPOS`, give the relay a token that can see those repos' collaborators: `npx wrangler secret put GITHUB_CHECK_TOKEN`.
+
+**Usage counts**, read at `GET /metrics`. They're counts only, never names or messages.
+```bash
+npx wrangler d1 create coffeehouse-metrics
+# add the binding it prints to wrangler.jsonc, with "binding": "METRICS"
+# and "migrations_dir": "migrations"
+npx wrangler d1 migrations apply coffeehouse-metrics --remote
+npx wrangler secret put METRICS_TOKEN
+```
+Then `curl -H "Authorization: Bearer <token>" https://<your relay>/metrics`.
+
+**Rate limits.** They're on, per minute: 30 new rooms and 600 connections per address, and 120 messages per name in a room. Change the numbers in `ratelimits`, or remove a limiter to turn that limit off.
+
+**A custom domain**, if the domain's DNS is on Cloudflare.
+```jsonc
+"routes": [{ "pattern": "relay.example.com", "custom_domain": true }]
+```
+
+</details>
 
 ## Not the right fit if
 

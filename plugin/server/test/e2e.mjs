@@ -26,13 +26,13 @@ delete process.env.CLAUDE_PLUGIN_DATA;
 const dirA = fs.mkdtempSync(path.join(os.tmpdir(), "proj-a-"));
 const dirB = fs.mkdtempSync(path.join(os.tmpdir(), "proj-b-"));
 
-async function session(projectDir) {
+async function session(projectDir, relayEnv = relay) {
   const client = new Client({ name: "e2e", version: "0" });
   await client.connect(
     new StdioClientTransport({
       command: process.execPath,
       args: [serverJs],
-      env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: projectDir, COFFEEHOUSE_RELAY_URL: relay },
+      env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: projectDir, COFFEEHOUSE_RELAY_URL: relayEnv, UNPAIR_RELAY_URL: "" },
       stderr: "ignore",
     }),
   );
@@ -290,5 +290,19 @@ await wait(2500);
 assert.match(await early.call("pair_status"), /You are Early/, "the room followed the session");
 assert.equal(hook("session", dirD).hookSpecificOutput.additionalContext.includes("as Early"), true, "the hooks find it in the real folder");
 await early.client.close();
+
+// A repo that names its relay in .claude/coffeehouse.json gets new rooms
+// there without COFFEEHOUSE_RELAY_URL, and the person is told why.
+const dirTeamRelay = fs.mkdtempSync(path.join(os.tmpdir(), "proj-repo-"));
+fs.mkdirSync(path.join(dirTeamRelay, ".claude"));
+fs.writeFileSync(path.join(dirTeamRelay, ".claude", "coffeehouse.json"), JSON.stringify({ relay }));
+fs.rmSync(path.join(home, "sessions", `${process.pid}.json`)); // forget the binding to dirD
+const teamDefault = await session(dirTeamRelay, "");
+const teamStarted = await teamDefault.call("pair_start", { name: "Team" });
+assert.match(teamStarted, /the relay this repo names in \.claude.coffeehouse\.json/);
+const teamInvite = teamStarted.match(/up1\.[A-Za-z0-9_-]+/)[0];
+assert.equal(decodeInvite(teamInvite).relayUrl, new URL(relay).href.replace(/\/+$/, ""), "the room is on the repo's relay");
+await teamDefault.call("pair_leave");
+await teamDefault.client.close();
 console.log("E2E PASS");
 process.exit(0);

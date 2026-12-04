@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { WebSocketServer } from "ws";
 import { decrypt, encrypt, newKey } from "../src/crypto.mjs";
-import { badgeUrl, decodeInvite, encodeInvite, repoInvite } from "../src/invite.mjs";
+import { badgeUrl, decodeInvite, encodeInvite, newRoomRelay, relayUrlOrNull, repoInvite, repoRelay } from "../src/invite.mjs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { answeredForMe, clearAnswered, firstWords, headlineItems, inboxSections, noteAnswered } from "../src/inbox.mjs";
@@ -663,6 +663,38 @@ test("a repo's published invite is read, and anything else in its place is ignor
   assert.equal(repoInvite(repoWithInvite({ invite: "up1.!!" })), null);
   assert.equal(repoInvite(repoWithInvite("not json")), null);
   assert.equal(repoInvite(fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-repo-"))), null);
+});
+
+test("a repo can name the relay its new rooms use, and only an http(s) URL counts", () => {
+  assert.equal(repoRelay(repoWithInvite({ relay: "https://relay.example.org/" })), "https://relay.example.org");
+  assert.equal(repoRelay(repoWithInvite({ relay: " http://localhost:8787 " })), "http://localhost:8787");
+  assert.equal(repoRelay(repoWithInvite({ relay: "https://relay.example.org/team" })), "https://relay.example.org/team");
+  for (const bad of ["file:///etc/passwd", "javascript:alert(1)", "ws://relay.example", "https://me:pw@relay.example", "https://relay.example/?x=1", "relay.example", "", 42, null]) {
+    assert.equal(repoRelay(repoWithInvite({ relay: bad })), null, `took ${JSON.stringify(bad)}`);
+  }
+  assert.equal(repoRelay(repoWithInvite({ invite: "up1.x" })), null, "no relay named");
+  assert.equal(repoRelay(repoWithInvite("not json")), null);
+  assert.equal(repoRelay(fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-repo-"))), null);
+  assert.equal(relayUrlOrNull("https://" + "a".repeat(3000)), null, "too long");
+});
+
+test("new rooms go to the env var's relay, else the repo's, else the built-in one", () => {
+  const builtIn = "https://built-in.example";
+  const repo = repoWithInvite({ relay: "https://team.example" });
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-repo-"));
+  assert.deepEqual(newRoomRelay({ env: { COFFEEHOUSE_RELAY_URL: "https://mine.example" }, projectDir: repo, builtIn }), { url: "https://mine.example", source: "COFFEEHOUSE_RELAY_URL" });
+  assert.deepEqual(newRoomRelay({ env: { UNPAIR_RELAY_URL: "https://old.example" }, projectDir: repo, builtIn }), { url: "https://old.example", source: "UNPAIR_RELAY_URL" });
+  assert.deepEqual(newRoomRelay({ env: {}, projectDir: repo, builtIn }), { url: "https://team.example", source: path.join(".claude", "coffeehouse.json") });
+  assert.deepEqual(newRoomRelay({ env: {}, projectDir: empty, builtIn }), { url: builtIn, source: "built-in" });
+  assert.deepEqual(newRoomRelay({ env: {}, projectDir: repoWithInvite({ relay: "ftp://x" }), builtIn }), { url: builtIn, source: "built-in" });
+});
+
+test("a coffeehouse.json that only names a relay doesn't hide an older unpair.json invite", () => {
+  const invite = encodeInvite({ relayUrl: "https://relay.example", room: "abc123", token: "t", key: "k" });
+  const repo = repoWithInvite({ relay: "https://team.example" });
+  fs.writeFileSync(path.join(repo, ".claude", "unpair.json"), JSON.stringify({ invite }));
+  assert.equal(repoInvite(repo).file, path.join(".claude", "unpair.json"));
+  assert.equal(repoRelay(repo), "https://team.example");
 });
 
 test("a repo's invite is read from .claude/coffeehouse.json first, and .claude/unpair.json still works", () => {
