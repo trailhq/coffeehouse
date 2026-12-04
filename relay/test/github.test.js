@@ -56,7 +56,7 @@ test("someone in none of them is refused with a message that names the app appro
   await assert.rejects(checkGitHubUser(githubConfig(env), TOKEN, gh.fetchImpl), (err) => {
     assert.ok(err instanceof SignInError);
     assert.equal(err.status, 403);
-    assert.match(err.message, /aarsh isn't a member of trailhq or a member of NanoNets or a collaborator on trailhq\/unpair/);
+    assert.match(err.message, /aarsh isn't a member of trailhq or a member of NanoNets or a collaborator on trailhq\/coffeehouse/);
     assert.match(err.message, /approve/);
     return true;
   });
