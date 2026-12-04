@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { WebSocketServer } from "ws";
 import { decrypt, encrypt, newKey } from "../src/crypto.mjs";
-import { badgeUrl, decodeInvite, encodeInvite, newRoomRelay, relayUrlOrNull, repoInvite, repoRelay } from "../src/invite.mjs";
+import { badgeLink, badgeUrl, decodeInvite, githubRemoteRepo, siteUrl, encodeInvite, newRoomRelay, relayUrlOrNull, repoInvite, repoRelay } from "../src/invite.mjs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { answeredForMe, clearAnswered, firstWords, headlineItems, inboxSections, noteAnswered } from "../src/inbox.mjs";
@@ -945,4 +945,15 @@ test("the status says what I and each teammate last said, me then online first, 
   assert.equal(many.length, 7, "me and six teammates");
   assert.equal(many[0].name, "You");
   assert.equal(many.at(-1).more, 4, "ten teammates spoke; four are counted, not listed");
+});
+
+test("a badge links to the site's /open page for the repo its origin names", () => {
+  assert.equal(githubRemoteRepo("https://github.com/trailhq/assign.git"), "trailhq/assign");
+  assert.equal(githubRemoteRepo("git@github.com:trailhq/assign.git\n"), "trailhq/assign");
+  assert.equal(githubRemoteRepo("ssh://git@github.com/trailhq/assign"), "trailhq/assign");
+  assert.equal(githubRemoteRepo("https://gitlab.com/trailhq/assign.git"), null);
+  assert.equal(githubRemoteRepo("git@github.com:../x.git"), null);
+  assert.equal(badgeLink("trailhq/assign", {}), "https://coffeehouse.trailhq.com/open?repo=trailhq/assign");
+  assert.equal(siteUrl({ COFFEEHOUSE_SITE_URL: "https://chat.example.org/" }), "https://chat.example.org");
+  assert.equal(siteUrl({ COFFEEHOUSE_SITE_URL: "javascript:alert(1)" }), "https://coffeehouse.trailhq.com");
 });
