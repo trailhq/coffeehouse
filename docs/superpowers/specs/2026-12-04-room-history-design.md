@@ -17,7 +17,7 @@ and read it in full without leaving the pane.
   under it opens the whole message in place; `less` closes it again. A single
   long line counts by the rows it wraps to in the pane, not by `\n`, so
   that one huge paragraph is clipped too.
-- `/coffeehouse:room history` opens the pane straight at the History view.
+- `/room history` opens the pane straight at the History view.
 - What is shown goes to the person only. It is never put in Claude's prompt
   (principle 4).
 

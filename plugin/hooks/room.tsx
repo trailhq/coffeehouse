@@ -12,10 +12,10 @@ import type { Hooks } from './register'
 // waiting on you is a card at the top with a Reply button, which opens the
 // inbox: Claude drafts the answer and nothing is sent without your yes.
 // It opens by itself in an app when the session is in a room, and stays shut
-// in later sessions once the person closes it, until /coffeehouse:room.
+// in later sessions once the person closes it, until /room.
 // Pressing a name opens that teammate's table: the last few things they told
 // the room, and an Ask button that starts a question to them in the prompt.
-// History, from the header (or /coffeehouse:room history), lists the room's
+// History, from the header (or /room history), lists the room's
 // last messages from everyone. A long message, there or at a table, shows its
 // first few rows, and `more` opens it whole in place.
 // Kept to few words: what a mark can say (a dot for unread, a bubble for a
@@ -154,7 +154,7 @@ async function openInbox($: EngineInterface): Promise<void> {
 // The pane's part of the session's start. Opened unasked only in a room,
 // only where a pane docks beside the chat (an app), and not once the person
 // has closed it; the terminal, and anyone who closed it, open it with
-// /coffeehouse:room.
+// /room.
 export async function startRoom($: EngineInterface): Promise<void> {
   await $.command.register({ name: 'room', description: 'Show the Coffeehouse room in a pane beside the chat' })
   const view = await poll($)
@@ -169,8 +169,8 @@ export const roomHooks: Hooks = on => {
 
   on('command.run', { command: 'room' }, async ($, e) => {
     await $.store.delete(CLOSED)
-    // `/coffeehouse:room history` opens it at the room's History; plain
-    // `/coffeehouse:room`, at the room.
+    // `/room history` opens it at the room's History; plain
+    // `/room`, at the room.
     if (String((e as { args?: unknown }).args ?? '').trim().toLowerCase() === 'history') await openHistory($)
     else await resetView($)
     await poll($)

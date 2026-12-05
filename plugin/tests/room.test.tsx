@@ -213,7 +213,7 @@ test('marks say what words would: a dot for unread, a bubble for a wait, Ask on 
 
 // The test kit raises no ui.close of a person's, so this starts where the
 // person's close leaves the store.
-test('closed by the person, the pane stays shut next session until /coffeehouse:room', async ($, on) => {
+test('closed by the person, the pane stays shut next session until /room', async ($, on) => {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   const opened: string[] = []
   const kept = new Map<string, unknown>([['roomClosed', true]])
@@ -304,7 +304,7 @@ test("History shows everyone's messages, clipped at five rows, and more opens on
   await ui.unmount()
 })
 
-test('/coffeehouse:room history opens the pane at History', async ($, on) => {
+test('/room history opens the pane at History', async ($, on) => {
   await inRoom($, on, { history: HISTORY, person: PRATS })
   await $.command.run({ command: 'room', args: 'history' } as unknown as Parameters<typeof $.command.run>[0])
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
@@ -327,8 +327,8 @@ test("a teammate's table clips a long message and opens it whole", async ($, on)
 })
 
 // The test kit raises no ui.close, so this checks the reset a plain
-// /coffeehouse:room does; closing the pane runs the same one.
-test('a plain /coffeehouse:room opens at the room and stops reading History', async ($, on) => {
+// /room does; closing the pane runs the same one.
+test('a plain /room opens at the room and stops reading History', async ($, on) => {
   const reads: string[][] = []
   await inRoom($, on, { history: HISTORY, person: PRATS, reads })
   await $.command.run({ command: 'room', args: 'history' } as unknown as Parameters<typeof $.command.run>[0])

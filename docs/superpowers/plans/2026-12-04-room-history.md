@@ -183,7 +183,7 @@ test('History shows everyone's messages, clipped at five rows, and more opens on
   expect((await ui.find({ type: 'Text', text: /^Here/ }))?.text).toBe('Here · karan')
 })
 
-test('/coffeehouse:room history opens the pane at History', async ($, on) => {
+test('/room history opens the pane at History', async ($, on) => {
   // run command 'room' with args 'history'; mount; expect Text /^Told the room/
 })
 
@@ -192,7 +192,7 @@ test('a teammate's table clips a long message and opens it whole', async ($, on)
 })
 ```
 
-To fire the poll in the first test, capture the callback in `on('clock.every', (_, e) => { tick = e.fn ... })` if the test kit passes it; otherwise run `/coffeehouse:room` again, which polls.
+To fire the poll in the first test, capture the callback in `on('clock.every', (_, e) => { tick = e.fn ... })` if the test kit passes it; otherwise run `/room` again, which polls.
 
 - [ ] **Step 2: Run them to verify they fail**
 
@@ -207,7 +207,7 @@ Expected: FAIL, no `history` button.
 - History view, drawn when `history` is non-null (checked before `table`): a `‹ Room` `back` button that sets `history` to null, the heading "History", "Nothing said yet." when empty, then `said(m, m.from)` for each.
 - Header of the room view: a `history` `Button` labelled `History`, plain, dim, next to the presence count.
 - `expanded` is pruned to seqs still in view on each poll, so it doesn't grow without bound.
-- `docs/guide.md`: one or two sentences under the room pane: History, the 5-row clip, `more`/`less`, and `/coffeehouse:room history`.
+- `docs/guide.md`: one or two sentences under the room pane: History, the 5-row clip, `more`/`less`, and `/room history`.
 
 - [ ] **Step 4: Run all the tests**
 
@@ -216,7 +216,7 @@ Expected: all pass.
 
 - [ ] **Step 5: Try it in a real session**
 
-Run `claude --plugin-dir /Users/anay/Developer/coffeehouse/plugin` in this repo, then `/coffeehouse:room history`. Check in the terminal that a long message (Prats's relay plan, #315) shows 5 rows and `more`, that `more` opens it with its formatting, and that `‹ Room` goes back.
+Run `claude --plugin-dir /Users/anay/Developer/coffeehouse/plugin` in this repo, then `/room history`. Check in the terminal that a long message (Prats's relay plan, #315) shows 5 rows and `more`, that `more` opens it with its formatting, and that `‹ Room` goes back.
 
 - [ ] **Step 6: Commit**
 
