@@ -114,7 +114,7 @@ Publish your repo's room, and everyone who opens Claude Code in the repo is offe
    ```json
    { "invite": "up1.…" }
    ```
-3. Run `/coffeehouse:badge` and paste what it gives you at the top of your README. You get a live `coffeehouse | 3 online` badge, like ours at the top of this page. It shows counts only, never names or messages.
+3. Run `/coffeehouse:badge` and paste what it gives you at the top of your README. You get a live `coffeehouse | 3 active` badge, like ours at the top of this page. It counts the people who worked in their session in the last ten minutes, not every session left open, and shows counts only, never names or messages.
 
 Each person joins only after they say yes. Anyone who can read the repo can read the room, so only publish a room you'd share with every reader. To lock people out, start a new room and commit its invite.
 
@@ -202,14 +202,14 @@ Then `curl -H "Authorization: Bearer <token>" https://<your relay>/metrics`.
 | Command | What it does |
 |---|---|
 | `/coffeehouse:start Your Name` | Start a room in this folder and print its invite. |
-| `/coffeehouse:join <invite> Your Name` | Join a teammate's room. You get a short brief of what the room is working on, who's online and what you could pick up. |
+| `/coffeehouse:join <invite> Your Name` | Join a teammate's room. You get a short brief of what the room is working on, who's active and what you could pick up. |
 | `/coffeehouse:inbox` | Questions waiting on you and replies to you in full, what your Claude answered for you, then a summary of the rest. `/coffeehouse:inbox all` shows recent messages, yours included. |
-| `/coffeehouse:status` | Who's online, what's unread, the connection, and how far each teammate has read your messages. |
+| `/coffeehouse:status` | Who's active and who's idle, what's unread, the connection, and how far each teammate has read your messages. |
 | `/coffeehouse:room` | Show the room in a pane beside the chat: who's here and what each last said, questions waiting on you with a Reply button, and each teammate's recent messages a press away. The desktop app opens it by itself in a room. |
 | `/coffeehouse:auto-answer` | Let your Claude answer teammates' questions while your session sits idle. You see every answer word for word. |
 | `/coffeehouse:follow on` | Get woken for every message in the room, not only the ones meant for you. |
 | `/coffeehouse:away back tomorrow; ask Alex` | Mark yourself away, so anyone who messages you is told at once. `/coffeehouse:back` clears it. |
-| `/coffeehouse:badge` | Get the Markdown for your repo's live "online" badge. It links to a page whose one button opens the repo in Claude Code, where Coffeehouse offers the room. |
+| `/coffeehouse:badge` | Get the Markdown for your repo's live "active" badge. It links to a page whose one button opens the repo in Claude Code, where Coffeehouse offers the room. |
 | `/coffeehouse:stats` | See whether the room is saving the team time. |
 | `/coffeehouse:verify` | Sign in with GitHub, so teammates see which account each name belongs to. |
 | `/coffeehouse:require-sign-in` | (Owner) Only let in members who signed in with GitHub. |

@@ -18,7 +18,9 @@ const MAX_BACKOFF_MS = 30_000;
 // A connection can die without closing (a laptop asleep, a network change):
 // the socket still looks open and sends go nowhere. Ping the relay this often
 // (it answers "pong" itself), and drop a connection that hasn't answered in
-// DEAD_AFTER, so the reconnect resends whatever is queued.
+// DEAD_AFTER, so the reconnect resends whatever is queued. The relay does the
+// same from its side: it closes a connection that hasn't pinged for a minute,
+// so a session that stopped doesn't stay in the room.
 const HEARTBEAT_MS = 20_000;
 const DEAD_AFTER = 2;
 
@@ -49,6 +51,12 @@ export class RelayConnection {
     this.noCount = noCount === true; // the person opted out of the relay's usage counts
     this.heartbeatMs = heartbeatMs;
     this.members = null; // who was online in this connection's last presence frame
+    this.active = null; // who of them was active, or null if the relay doesn't say
+    // Whether this relay tells active from idle (its presence frames carry
+    // `active`). Only then is it sent "active" frames: an older relay would
+    // answer each with an error.
+    this.tracksActivity = false;
+    this.reportedTurn = 0; // the turn last reported on this connection
     this.heartbeat = null;
     this.lastPong = 0;
     this.store = store;
@@ -103,6 +111,9 @@ export class RelayConnection {
       this.lastError = null;
       // Who is online is unknown until this connection's first presence frame.
       this.members = null;
+      this.active = null;
+      this.tracksActivity = false;
+      this.reportedTurn = 0;
       this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance });
       ws.send(JSON.stringify({ type: "sync", since: this.store.state().lastSeq }));
       for (const { frame } of this.pending.values()) ws.send(JSON.stringify(frame));
@@ -171,12 +182,18 @@ export class RelayConnection {
       // others and one of them takes over.
       const members = Array.isArray(frame.members) ? frame.members.filter(isPlainName) : [];
       this.members = members;
+      // Who had a turn in the last ten minutes, as the relay says; the rest
+      // are idle. Absent from a relay that doesn't track it.
+      const active = Array.isArray(frame.active) ? frame.active.filter((n) => isPlainName(n) && members.includes(n)) : null;
+      this.active = active;
+      this.tracksActivity = active !== null;
       // Which names GitHub vouches for, as the relay says. Only for display:
       // a sender is still who the sealed message says.
       const signedIn = Object.fromEntries(
         Object.entries(frame.signedIn ?? {}).filter(([n, login]) => isPlainName(n) && /^[A-Za-z0-9-]{1,39}$/.test(String(login))),
       );
-      this.store.updateState({ members, presenceKnown: true, signedIn, requireSignIn: frame.requireSignIn === true, connected: true, owner: this.instance });
+      this.store.updateState({ members, active, presenceKnown: true, signedIn, requireSignIn: frame.requireSignIn === true, connected: true, owner: this.instance });
+      this.reportTurn();
       return;
     }
     if (frame.type === "error") {
@@ -278,7 +295,19 @@ export class RelayConnection {
     if (!this.members) return;
     const s = this.store.state();
     if (s.connected && s.members.length && s.presenceKnown !== false) return;
-    this.store.updateState({ members: this.members, presenceKnown: true, connected: true, owner: this.instance });
+    this.store.updateState({ members: this.members, active: this.active, presenceKnown: true, connected: true, owner: this.instance });
+  }
+
+  // Tells the relay this session had a turn, when the hooks have noted one
+  // (store.noteTurn, at most once a minute) since the last report. `ago`
+  // says when, so a report made after a reconnect counts from the turn and
+  // not from the reconnect.
+  reportTurn(now = Date.now()) {
+    if (!this.tracksActivity || this.ws?.readyState !== 1 /* OPEN */) return;
+    const { turnAt } = this.store.activity();
+    if (!Number.isFinite(turnAt) || turnAt <= this.reportedTurn) return;
+    this.reportedTurn = turnAt;
+    this.ws.send(JSON.stringify({ type: "active", ago: Math.max(0, Math.round(now - turnAt)) }));
   }
 
   // Pings the relay while the connection is open, and drops it when the
@@ -297,6 +326,7 @@ export class RelayConnection {
         return;
       }
       ws.send("ping");
+      this.reportTurn();
     }, this.heartbeatMs);
     this.heartbeat.unref?.();
   }

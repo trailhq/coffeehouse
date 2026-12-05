@@ -21,7 +21,9 @@ import type { Hooks } from './register'
 export type Question = { seq: number; from: string; body: string }
 // A teammate and the last thing they told the room, for "who's on what".
 // `more`, on the last person shown: how many others were left off the list.
-export type Person = { name: string; online: boolean; said: string; ago: string; me?: boolean; more?: number }
+// `active`, for someone online: whether they had a turn in the last ten
+// minutes (else they are idle); absent when the relay doesn't say.
+export type Person = { name: string; online: boolean; active?: boolean; said: string; ago: string; me?: boolean; more?: number }
 
 // A person and the first words of what they (or, for an answer sent for me,
 // my Claude) wrote. The words are a teammate's: shown as a quote, never put
@@ -38,6 +40,10 @@ type Status = {
   name?: string
   connected?: boolean
   others?: string[]
+  // Who of `others` had a turn in the last ten minutes; the rest are idle
+  // (connected, but nobody working there). Null or absent when the relay
+  // doesn't tell them apart.
+  active?: string[] | null
   // Everything unread, addressed to me or not.
   unread?: number
   toAnswer?: number
@@ -172,9 +178,13 @@ export function headline(s: Status): Headline | undefined {
   }
   if (unread) return { ...rest, icon: '✉', lead: `${unread} unread`, tone: 'news', notes: {}, unreadLeads: true }
   const online = (s.others ?? []).length
-  return online
-    ? { ...rest, icon: '●', lead: `${online} online · all caught up`, tone: 'quiet', notes: {} }
-    : { ...rest, icon: '○', lead: 'No one else online · all caught up', tone: 'quiet', notes: {} }
+  if (!online) return { ...rest, icon: '○', lead: 'No one else online · all caught up', tone: 'quiet', notes: {} }
+  if (!Array.isArray(s.active)) return { ...rest, icon: '●', lead: `${online} online · all caught up`, tone: 'quiet', notes: {} }
+  // Who is really there, not who left a session open.
+  const active = s.active.length
+  const idle = online - active
+  const here = [active ? `${active} active` : 'No one else active', ...(idle ? [`${idle} idle`] : [])].join(' · ')
+  return { ...rest, icon: active ? '●' : '○', lead: `${here} · all caught up`, tone: 'quiet', notes: {} }
 }
 
 // A quote cut shorter, at a word boundary.
@@ -478,7 +488,7 @@ export const headlineHooks: Hooks = on => {
           },
         })
       : null
-    // One teammate per row: who, whether they're online, how long ago they
+    // One teammate per row: who, whether they're active, idle or offline, how long ago they
     // spoke, then what they said. It is their own words, shown to the person
     // and never fed to Claude.
     const whoRows = shown.who
@@ -488,7 +498,7 @@ export const headlineHooks: Hooks = on => {
             { wrap: 'truncate-end' },
             h(Text, { bold: true }, p.name),
             // Whether I am online goes without saying.
-            h(Text, { dimColor: true }, p.me ? ` · ${p.ago}: ` : ` · ${p.online ? 'online' : 'offline'} · ${p.ago}: `),
+            h(Text, { dimColor: true }, p.me ? ` · ${p.ago}: ` : ` · ${!p.online ? 'offline' : p.active === undefined ? 'online' : p.active ? 'active' : 'idle'} · ${p.ago}: `),
             p.said,
           ),
         )

@@ -8,6 +8,9 @@
 //   { type: "send", id, payload }   id: client message id (for de-dup), payload: ciphertext string
 //   { type: "sync", since }         ask for every stored message with seq > since
 //   { type: "read", seq }           I have read every message up to seq
+//   { type: "active", ago? }        this session just had a turn (ago: or that
+//                                   many ms ago, after a reconnect); sent at
+//                                   most once a minute
 //   { type: "require_sign_in" }     owner only: from now on, only GitHub-signed-in
 //                                   members may connect
 //   { type: "remove", name }        owner only: drop a member and their account
@@ -16,9 +19,14 @@
 //   { type: "msg", seq, from, ts, id, payload, login? }
 //                                   login: the sender's GitHub account, when
 //                                   they were signed in
-//   { type: "presence", members, signedIn, requireSignIn }
+//   { type: "presence", members, signedIn, requireSignIn, active? }
 //                                   names of everyone connected right now;
-//                                   signedIn maps a name to its GitHub login
+//                                   signedIn maps a name to its GitHub login;
+//                                   active: the members with a turn in the
+//                                   last 10 minutes (the rest are idle). A
+//                                   relay from before activity leaves it out,
+//                                   and a client sends "active" frames only
+//                                   to a relay whose presence carries it
 //   { type: "read", name, seq }     name has read every message up to seq
 //                                   (after each sync, one per member who has)
 //   { type: "error", error }
@@ -83,6 +91,13 @@ export function parseClientFrame(raw) {
       throw new ProtocolError("read needs a non-negative integer seq");
     }
     return { type: "read", seq: frame.seq };
+  }
+
+  if (frame.type === "active") {
+    if (frame.ago !== undefined && (!Number.isInteger(frame.ago) || frame.ago < 0)) {
+      throw new ProtocolError("active takes a non-negative integer ago, in milliseconds");
+    }
+    return { type: "active", ago: frame.ago ?? 0 };
   }
 
   if (frame.type === "require_sign_in") return { type: "require_sign_in" };

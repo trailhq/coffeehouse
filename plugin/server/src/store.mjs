@@ -26,6 +26,13 @@ const LOCK_STALE_MS = 5000;
 
 // Same rule as the relay's: names end up in Claude's context.
 const PLAIN_NAME = /^[A-Za-z0-9 .'_-]{1,32}$/;
+// The words every prompt that wakes an idle session carries (the same string
+// as WAKE_MARK in hooks/statusline.ts; a test keeps them equal). A turn it
+// starts has nobody at the keyboard, so it is not a sign the person is there.
+export const WAKE_MARK = "arrived while this session was idle";
+// How often, at most, a session's turns are noted for the room.
+export const TURN_NOTE_MS = 60_000;
+
 export function isPlainName(name) {
   return typeof name === "string" && PLAIN_NAME.test(name);
 }
@@ -354,6 +361,32 @@ export class Store {
     const next = { ...this.state(), ...patch, updatedAt: Date.now() };
     this.writeJson("state.json", next);
     return next;
+  }
+
+  // When a session in this project last had a turn with someone at the
+  // keyboard, written by the hooks and reported to the relay by whichever
+  // process holds the connection: it is how the room tells active from idle.
+  // `unattended`: the session whose current turn a teammate's message
+  // started (see WAKE_MARK); nobody is there, so it doesn't count.
+  activity() {
+    return { turnAt: 0, unattended: null, ...this.readJson("activity.json", {}) };
+  }
+
+  // Called on every prompt, tool call and stop, so it writes at most once
+  // every TURN_NOTE_MS.
+  noteTurn({ session = null, prompt = null } = {}, now = Date.now()) {
+    const a = this.activity();
+    const key = session ?? "?";
+    if (typeof prompt === "string" && prompt.includes(WAKE_MARK)) {
+      if (a.unattended !== key) this.writeJson("activity.json", { ...a, unattended: key });
+      return;
+    }
+    const unattendedHere = a.unattended === key;
+    // A tool call or stop inside the turn a wake started: nobody is there.
+    if (unattendedHere && prompt === null) return;
+    // A prompt that isn't the wake's is the person's own, and ends that.
+    if (!unattendedHere && now - a.turnAt < TURN_NOTE_MS) return;
+    this.writeJson("activity.json", { turnAt: now, unattended: unattendedHere ? null : a.unattended });
   }
 
   hookState() {

@@ -173,7 +173,7 @@ try {
   await b.call("pair_verify");
   await until(async () => /Signed in with GitHub as bob/.test((await b.call("pair_status")).text), "bob signed in");
   await until(async () => /Bob \(GitHub bob\)/.test((await a.call("pair_status")).text), "alice sees bob's login");
-  console.log("bob signed back in; alice sees:", (await a.call("pair_status")).text.split("\n").find((l) => /online/.test(l)));
+  console.log("bob signed back in; alice sees:", (await a.call("pair_status")).text.split("\n").find((l) => /^Connected/.test(l)));
 
   // Only the owner can remove; then bob is out for good.
   assert.match((await b.call("pair_remove", { name: "Alice" })).text, /only the room's owner/);
