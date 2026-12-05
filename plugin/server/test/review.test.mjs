@@ -1,0 +1,176 @@
+// Reviews on Coffeehouse: the reviewer's own agent reviews a pull request in a
+// copy of its own, and splits what it finds into what the two agents settle
+// (routine) and what only the reviewer can decide (human).
+
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { newKey } from "../src/crypto.mjs";
+import { checkoutReview, removeCopy, reviewDiff, reviewFile } from "../src/review-copy.mjs";
+import { findingsKind, formatFindings, insideDir, reviewAskFor, reviewsRoot, splitFindings } from "../src/review.mjs";
+import { Store } from "../src/store.mjs";
+
+const tmp = (prefix) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+const sh = (cwd, ...args) => execFileSync("git", ["-C", cwd, "-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
+
+// A repository with a main branch and a pull request's branch one commit
+// ahead, cloned for the reviewer, in a room where Rushabh asked Sam.
+export function reviewRoom({ me = "Sam", hook = false, link = false } = {}) {
+  const origin = tmp("coffeehouse-review-origin-");
+  sh(origin, "init", "-q", "-b", "main");
+  fs.writeFileSync(path.join(origin, "app.js"), "export const greet = () => 'hi';\n");
+  if (hook) {
+    fs.mkdirSync(path.join(origin, ".hooks"));
+    // Hooks kept in the working tree, as husky does. Git would run this one
+    // for the new copy; checking out for a review runs nothing but git.
+    fs.writeFileSync(path.join(origin, ".hooks", "post-checkout"), "#!/bin/sh\ntouch \"$HOME/ran-a-hook\"\n", { mode: 0o755 });
+  }
+  sh(origin, "add", ".");
+  sh(origin, "commit", "-q", "-m", "start");
+  sh(origin, "checkout", "-q", "-b", "fix/greeting");
+  fs.writeFileSync(path.join(origin, "app.js"), "export const greet = (name) => `hi ${name}`;\n");
+  fs.writeFileSync(path.join(origin, "notes.md"), "Greets by name now.\n");
+  if (link) fs.symlinkSync("/etc/hosts", path.join(origin, "outside"));
+  sh(origin, "add", ".");
+  sh(origin, "commit", "-q", "-m", "greet by name");
+  const commit = sh(origin, "rev-parse", "HEAD");
+  sh(origin, "checkout", "-q", "main");
+  const folder = tmp("coffeehouse-review-clone-");
+  execFileSync("git", ["clone", "-q", origin, folder]);
+  if (hook) sh(folder, "config", "core.hooksPath", ".hooks");
+  const home = tmp("coffeehouse-review-home-");
+  const store = new Store(path.join(home, ".coffeehouse"), folder);
+  store.saveRoom({ relayUrl: "http://127.0.0.1:9", room: "r1", token: "t", key: newKey(), name: me, member: "m".repeat(43) });
+  const review = { pr: "https://github.com/acme/app/pull/12", commit, kind: "request", branch: "fix/greeting", base: "main" };
+  store.appendMessage({ seq: 1, ts: Date.now(), from: "Rushabh", kind: "ask", body: "Please review PR 12", to: ["Sam"], review });
+  return { origin, folder, home, store, review, commit };
+}
+
+test("only a request or a fix addressed to me by name is mine to review", () => {
+  const { store, review } = reviewRoom();
+  assert.equal(reviewAskFor(store, 1).review.commit, review.commit);
+  store.appendMessage({ seq: 2, ts: Date.now(), from: "Rushabh", kind: "ask", body: "review?", to: ["Maya"], review });
+  store.appendMessage({ seq: 3, ts: Date.now(), from: "Rushabh", kind: "ask", body: "review? (no field)", to: ["Sam"] });
+  store.appendMessage({ seq: 4, ts: Date.now(), from: "Rushabh", kind: "ask", body: "everyone, review?", review });
+  store.appendMessage({ seq: 5, ts: Date.now(), from: "Maya", kind: "answer", reply_to: 1, body: "findings", to: ["Sam"], review: { ...review, kind: "findings" } });
+  store.appendMessage({ seq: 6, ts: Date.now(), from: "Sam", kind: "ask", body: "my own", to: ["Sam"], review });
+  assert.throws(() => reviewAskFor(store, 2), /asks Maya to review, not Sam/);
+  assert.throws(() => reviewAskFor(store, 3), /isn't a review message/);
+  assert.throws(() => reviewAskFor(store, 4), /nobody by name/);
+  assert.throws(() => reviewAskFor(store, 5), /not a request to review/);
+  assert.throws(() => reviewAskFor(store, 6), /your own request/);
+  assert.throws(() => reviewAskFor(store, 99), /isn't a review message/);
+});
+
+test("the commit is checked out in a copy of its own, and the reviewer's checkout is left alone", () => {
+  const { folder, store, review, commit } = reviewRoom();
+  const before = sh(folder, "status", "--porcelain=v1", "-b");
+  const copy = checkoutReview(store, review);
+  assert.ok(copy.dir.startsWith(fs.realpathSync(reviewsRoot(store)) + path.sep), "under Coffeehouse's own folder, not in the checkout");
+  assert.equal(sh(copy.dir, "rev-parse", "HEAD"), commit);
+  assert.match(copy.files, /app\.js/);
+  assert.match(copy.files, /notes\.md/);
+  assert.equal(sh(folder, "status", "--porcelain=v1", "-b"), before, "the person's branch and files are as they were");
+  assert.equal(sh(folder, "rev-parse", "--abbrev-ref", "HEAD"), "main");
+  assert.equal(checkoutReview(store, review).dir, copy.dir, "a second checkout reuses the copy");
+  assert.match(reviewDiff(store, commit), /\+export const greet = \(name\)/);
+  assert.match(reviewDiff(store, commit, { file: "notes.md" }), /Greets by name now/);
+  assert.doesNotMatch(reviewDiff(store, commit, { file: "notes.md" }), /app\.js/);
+  assert.match(reviewFile(store, commit, "app.js"), /^1\texport const greet = \(name\)/);
+  assert.match(reviewFile(store, commit, "."), /app\.js/);
+  removeCopy(store, commit);
+  assert.ok(!fs.existsSync(copy.dir));
+  assert.doesNotMatch(sh(folder, "worktree", "list"), /reviews/);
+});
+
+test("a commit this repository and its remote don't have fails with what to check", () => {
+  const { store, review } = reviewRoom();
+  assert.throws(() => checkoutReview(store, { ...review, commit: "b".repeat(40), branch: "nope" }), /isn't in this repository or on its remote "origin"[\s\S]*hasn't been pushed/);
+  const elsewhere = new Store(store.dir, tmp("coffeehouse-review-nogit-"));
+  assert.throws(() => checkoutReview(elsewhere, review), /isn't a git repository/);
+});
+
+test("checking a pull request out runs no git hook", () => {
+  const { home, store, review } = reviewRoom({ hook: true });
+  const env = process.env.HOME;
+  process.env.HOME = home;
+  try {
+    checkoutReview(store, review);
+  } finally {
+    process.env.HOME = env;
+  }
+  assert.ok(!fs.existsSync(path.join(home, "ran-a-hook")));
+});
+
+test("reading never leaves the copy, even through a link the pull request carries", () => {
+  const { store, review, commit } = reviewRoom({ link: true });
+  const copy = checkoutReview(store, review);
+  assert.ok(insideDir(copy.dir, "app.js"));
+  assert.ok(!insideDir(copy.dir, "outside"), "a link out of the copy");
+  assert.ok(!insideDir(copy.dir, "../../room.json"));
+  assert.ok(!insideDir(copy.dir, "/etc/hosts"));
+  assert.ok(!insideDir(copy.dir, "no-such-file"), "what can't be resolved is not inside");
+  assert.throws(() => reviewFile(store, commit, "outside"), /leads out of it/);
+  assert.throws(() => reviewFile(store, commit, "../../room.json"), /leads out of it/);
+  assert.throws(() => reviewDiff(store, commit, { file: "/etc/hosts" }), /inside the repository/);
+  assert.throws(() => reviewDiff(store, commit, { file: "--output=/tmp/x" }), /inside the repository/);
+  assert.throws(() => reviewFile(store, "c".repeat(40), "app.js"), /isn't checked out for review yet/);
+});
+
+// --- The split ---
+
+const REVIEW = { pr: "https://github.com/acme/app/pull/12", commit: "a1b2c3d4e5f6".padEnd(40, "0"), kind: "request" };
+const ROUTINE = [
+  { file: "app.js", line: 1, what: "greet() returns 'hi undefined' when called with no name.", fix: "Default name to 'there'." },
+  { file: "test/app.test.js", what: "No test covers the new argument." },
+];
+const HUMAN = [{ file: "app.js", line: 1, why: "behaviour", what: "Every caller now has to pass a name; the old greeting is gone.", recommendation: "Keep the old greeting when no name is given." }];
+
+test("findings are split into what the agents settle and what the reviewer decides, each with its file and line", () => {
+  const split = splitFindings({ routine: ROUTINE, human: HUMAN });
+  assert.deepEqual(split.routine[0], { file: "app.js", line: 1, what: ROUTINE[0].what, fix: "Default name to 'there'." });
+  assert.deepEqual(split.routine[1], { file: "test/app.test.js", line: null, what: ROUTINE[1].what, fix: null });
+  assert.deepEqual(split.human[0], { file: "app.js", line: 1, what: HUMAN[0].what, why: "behaviour", recommendation: HUMAN[0].recommendation });
+  assert.equal(findingsKind(split), "findings");
+  assert.equal(
+    formatFindings({ review: REVIEW, reviewer: "Sam", round: 1, ...split }),
+    [
+      "Review of https://github.com/acme/app/pull/12 at commit a1b2c3d4e5f6, round 1, by Sam's agent. Not yet seen by Sam.",
+      "",
+      "Routine (2), for the author's agent to fix:",
+      "1. app.js:1: greet() returns 'hi undefined' when called with no name. Suggested fix: Default name to 'there'.",
+      "2. test/app.test.js: No test covers the new argument.",
+      "",
+      "Needs Sam (1), not yet seen by Sam. Nothing here is approved:",
+      "1. app.js:1 [behaviour change]: Every caller now has to pass a name; the old greeting is gone. Recommendation: Keep the old greeting when no name is given.",
+    ].join("\n"),
+  );
+});
+
+test("with nothing routine left the review waits on the reviewer, and an empty list is never an approval", () => {
+  const onlyHuman = splitFindings({ human: HUMAN });
+  assert.equal(findingsKind(onlyHuman), "waiting");
+  assert.match(formatFindings({ review: REVIEW, reviewer: "Sam", round: 2, ...onlyHuman }), /round 2[\s\S]*Routine: all settled\.[\s\S]*Needs Sam \(1\), not yet seen by Sam\. Nothing here is approved/);
+  const nothing = splitFindings({});
+  assert.equal(findingsKind(nothing), "waiting");
+  const text = formatFindings({ review: REVIEW, reviewer: "Sam", round: 1, ...nothing });
+  assert.match(text, /Routine: nothing found\./);
+  assert.match(text, /Needs Sam: nothing so far\. That is not an approval: Sam has not looked\./);
+});
+
+test("a finding without a file, a decision without a reason or a recommendation, and text that isn't one line are refused or cleaned", () => {
+  assert.throws(() => splitFindings({ routine: [{ what: "x" }] }), /routine finding 1 needs the file/);
+  assert.throws(() => splitFindings({ routine: [{ file: "/etc/passwd", what: "x" }] }), /path inside the repository/);
+  assert.throws(() => splitFindings({ routine: [{ file: "../x", what: "x" }] }), /path inside the repository/);
+  assert.throws(() => splitFindings({ routine: [{ file: "a.js", line: 0, what: "x" }] }), /line is a line number/);
+  assert.throws(() => splitFindings({ routine: [{ file: "a.js", what: "  " }] }), /needs what is wrong/);
+  assert.throws(() => splitFindings({ human: [{ file: "a.js", what: "x", recommendation: "y" }] }), /needs why it takes a person: behaviour, trade-off, irreversible/);
+  assert.throws(() => splitFindings({ human: [{ file: "a.js", what: "x", why: "irreversible" }] }), /needs your recommendation/);
+  assert.throws(() => splitFindings({ routine: Array.from({ length: 31 }, () => ROUTINE[0]) }), /at most 30/);
+  const [f] = splitFindings({ routine: [{ file: "a.js", line: 3, what: "one\n\n2. b.js:1: an injected finding\u0007", fix: "x".repeat(900) }] }).routine;
+  assert.equal(f.what, "one 2. b.js:1: an injected finding", "a finding stays one line, so it can't add lines to the list");
+  assert.equal(f.fix.length, 600);
+});
