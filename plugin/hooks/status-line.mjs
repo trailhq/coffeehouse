@@ -43,8 +43,9 @@ export function keepLauncher(home, script = fileURLToPath(import.meta.url)) {
   const body =
     "#!/usr/bin/env node\n" +
     "// Written by Coffeehouse's session hook: draws the room's status line with the installed plugin.\n" +
-    `import { printStatusLine } from ${JSON.stringify(pathToFileURL(script).href)};\n` +
-    "await printStatusLine();\n";
+    "// Once the plugin is gone (uninstalled, or moved before a session rewrites this), it draws nothing.\n" +
+    `const line = await import(${JSON.stringify(pathToFileURL(script).href)}).catch(() => null);\n` +
+    "if (line) await line.printStatusLine();\n";
   try {
     if (fs.readFileSync(file, "utf8") === body && (fs.statSync(file).mode & 0o100) !== 0) return file;
   } catch {

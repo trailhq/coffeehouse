@@ -33,6 +33,7 @@ import { agentName, clientFeatures, messageLabel, recipientName } from "../src/a
 import { newKey } from "../src/crypto.mjs";
 import { Store, projectDirFrom } from "../src/store.mjs";
 import { WAKE_MARK, wakeCommand } from "../src/wake.mjs";
+import { keepLauncher } from "../../hooks/status-line.mjs";
 import { startServer } from "./session.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -177,6 +178,17 @@ test("each session keeps a launcher at a fixed path, so the config never changes
   // Grok runs the command as a program, so the launcher runs on its own.
   const shown = execFileSync(launcher, { input: JSON.stringify({ workspace: { current_dir: folder } }), env: { PATH: process.env.PATH, HOME: home } }).toString();
   assert.match(shown, /Priya asks: which relay/);
+});
+
+// The status line stays in the person's Grok config after Coffeehouse is
+// uninstalled (or moved before a session rewrites the launcher), and Grok
+// paints a failing command as an error every few seconds. So a launcher whose
+// plugin is gone draws nothing, quietly.
+test("a launcher whose plugin is gone draws an empty line, not an error", () => {
+  const home = tmp("coffeehouse-grok-gone-home-");
+  const launcher = keepLauncher(home, path.join(tmp("coffeehouse-grok-gone-plugin-"), "hooks", "status-line.mjs"));
+  const shown = execFileSync(launcher, { input: "{}", env: { PATH: process.env.PATH, HOME: home }, stdio: ["pipe", "pipe", "pipe"] }).toString();
+  assert.equal(shown, "");
 });
 
 // The hooks, as Grok runs them: its whole environment, so the person's switch
