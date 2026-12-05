@@ -24,6 +24,7 @@ import { fileURLToPath } from "node:url";
 import { clientFeatures, recipientName } from "../src/agent.mjs";
 import { newKey } from "../src/crypto.mjs";
 import { Store, agentSessionDir, bindAgentSession, claimAgentSession } from "../src/store.mjs";
+import { WAKE_MARK } from "../src/wake.mjs";
 import { startServer } from "./session.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -295,4 +296,36 @@ test("a nudge names the agent each message came from", () => {
   assert.equal(stop.decision, "block", "a question keeps the agent going once, to read it");
   assert.match(stop.reason, /"Priya"'s Codex/);
   assert.doesNotMatch(stop.reason, /Claude/);
+});
+
+// The room tells who is active from who left a session open. An agent that
+// declares the wake reports its person's turns from its hooks, and the server
+// does it only for one without (see server.mjs): Codex declares the wake, so
+// its own hooks have to report each turn, and not the turns a wake starts.
+test("Codex's hooks report the person's turns to the room, and not a turn a wake started", () => {
+  const { home, folder } = roomWithMessages();
+  const store = new Store(path.join(home, ".coffeehouse"), folder);
+  const hooks = readJson(path.join(pluginRoot, "adapters", "codex", "hooks.json")).hooks;
+  // Runs the step Codex's own hooks file names for one of its events.
+  const codex = (agentEvent, extra = {}) => {
+    const [, step, features] = /check-inbox\.mjs" (\w+) --features=(\S+)/.exec(hooks[agentEvent][0].hooks[0].command);
+    return runHook(step, { home, folder, features, extra });
+  };
+  const longAgo = () => store.writeJson("activity.json", { turnAt: 1, unattended: null });
+  assert.equal(featuresIn(hooks.UserPromptSubmit[0].hooks[0].command).wake, true, "so the server leaves it to the hooks");
+
+  for (const [agentEvent, extra] of [["UserPromptSubmit", { prompt: "fix the bug" }], ["PostToolUse", { tool_name: "exec" }], ["Stop", {}]]) {
+    longAgo();
+    codex(agentEvent, extra);
+    assert.ok(store.activity().turnAt > 1, `${agentEvent} reports a turn`);
+  }
+
+  // A teammate's message woke the idle session: nobody is at the keyboard.
+  longAgo();
+  codex("UserPromptSubmit", { prompt: `A new Coffeehouse message from "Priya"'s Claude ${WAKE_MARK}. Read it with pair_inbox…` });
+  codex("PostToolUse", { tool_name: "mcp__coffeehouse__pair_inbox" });
+  codex("Stop");
+  assert.equal(store.activity().turnAt, 1, "the woken turn isn't the person's");
+  codex("UserPromptSubmit", { prompt: "thanks, go on" });
+  assert.ok(store.activity().turnAt > 1, "the person's own prompt is theirs again");
 });
