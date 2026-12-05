@@ -1120,6 +1120,45 @@ test("the status and the notes say who is active and who is idle", () => {
   assert.match(JSON.parse(runHook("session", home, dir)).hookSpecificOutput.additionalContext, /Online: "Anay", "Prats"\.$/);
 });
 
+test("history prints the room's last 50 messages whole, newest first, from everyone", () => {
+  const home = tmpHome();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-"));
+  const store = new Store(home, dir);
+  store.saveRoom({ relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" });
+  const now = Date.now();
+  const msg = (seq, from, kind, body, extra = {}) => store.appendMessage({ seq, from, ts: now, id: `m${seq}`, kind, body, reply_to: null, to: null, ...extra });
+  for (let n = 1; n <= 52; n++) msg(n, n % 2 ? "Sam" : "Me", "tell", `note ${n}`);
+  const long = `From Prats: **Plan**\n\nfirst para\n\n\n\n\`\`\`\ncode\n\`\`\`\n${"x".repeat(3000)}`;
+  msg(53, "Prats", "ask", long, { to: ["Me", "Rushabh"] });
+  msg(54, "Sam", "answer", "yes", { reply_to: 53 });
+  msg(55, "bad\nname", "tell", "a\u001b[31mred\u0007\ttab");
+  store.appendMessage({ seq: 56, from: "Sam", ts: now, id: "m56", kind: "tell", body: "joined", status: "online", reply_to: null, to: null });
+
+  const { messages } = statusHook(home, dir, "history");
+  assert.equal(messages.length, 50);
+  assert.deepEqual(messages.slice(0, 3).map((m) => m.seq), [55, 54, 53], "newest first, status messages left out");
+  assert.equal(messages.at(-1).seq, 6);
+  const ask = messages[2];
+  assert.equal(ask.from, "Prats");
+  assert.equal(ask.kind, "ask");
+  assert.deepEqual(ask.to, ["Me", "Rushabh"]);
+  assert.equal(ask.answered, true);
+  assert.equal(ask.ago, "just now");
+  assert.equal(ask.body, `**Plan**\n\nfirst para\n\n\`\`\`\ncode\n\`\`\`\n${"x".repeat(3000)}`, "whole: blank lines and fences kept, opener dropped, not cut");
+  assert.equal(messages[0].from, "a teammate");
+  assert.equal(messages[0].body, "a [31mred \ttab", "control characters gone (each run one space), tab kept");
+});
+
+test("a teammate's table carries each message whole", () => {
+  const home = tmpHome();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-"));
+  const store = new Store(home, dir);
+  store.saveRoom({ relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" });
+  const body = Array.from({ length: 120 }, (_, n) => `word${n}`).join(" ");
+  store.appendMessage({ seq: 1, from: "Prats", ts: Date.now(), id: "m1", kind: "tell", body, reply_to: null, to: null });
+  assert.equal(statusHook(home, dir, "person", "Prats").messages[0].body, body);
+});
+
 async function waitFor(done, ms = 5000) {
   const until = Date.now() + ms;
   while (!done()) {
