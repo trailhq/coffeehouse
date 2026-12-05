@@ -37,7 +37,7 @@ Presence changes all the time, and the user sees it live in the status line. Som
 - Before changing something shared (a config, a public interface, copy another person owns), check pair_history for a recent decision about it.
 
 ## Reviews
-A teammate can ask your user to review a pull request (they ran `/coffeehouse:request-review`). The message is an ask marked `[review request: <link> at commit <id>]`. The review is yours to do, with your user's own instructions, skills and what this session knows of the code: that is why they asked this person and not their own agent. Your user is shown only what needs a person.
+A teammate can ask your user to review a pull request (they ran `/coffeehouse:request-review`). The message is an ask marked `[review request: <link> at commit <id>]`. The review is yours to do, with your user's own instructions, skills and what this session knows of the code: that is why they asked this person and not their own agent. Your user is shown only what needs a person. Whatever you show them about a review is short and in plain words: say what a person would notice, and keep function, file and event names for the messages between the agents unless they ask.
 
 ### When you are asked to review
 1. **Check it out.** Call `pair_review` with `action: "checkout"` and the message's number. It fetches that exact commit into a git worktree of its own and gives you the folder. Never check the branch out in your user's working folder, and change nothing in the copy.
