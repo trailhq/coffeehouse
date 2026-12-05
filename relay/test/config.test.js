@@ -57,16 +57,24 @@ test("with the template's env, sign-in is off and /config says so", () => {
   assert.deepEqual(publicConfig(config), { github: null });
 });
 
-test("our config keeps the live Worker's name, so its URL doesn't change", () => {
-  assert.equal(ours.name, "unpair-relay");
+test("our live Worker is coffeehouse, so the relay's address is coffeehouse.<subdomain>.workers.dev", () => {
+  assert.equal(ours.name, "coffeehouse");
 });
+
+// Ours didn't create Room as the template does: it took Room, with every
+// room's data, over from the Worker that came before it.
+for (const [label, config, from] of [["our live config", ours, "unpair-relay"], ["our staging env", { ...ours, ...ours.env?.staging }, "unpair-relay-staging"]]) {
+  test(`${label} took the template's Durable Object classes over from ${from}`, () => {
+    const created = template.migrations.flatMap((m) => m.new_sqlite_classes ?? []);
+    assert.deepEqual(config.migrations, [{ tag: "v1", transferred_classes: created.map((c) => ({ from: c, from_script: from, to: c })) }]);
+  });
+}
 
 for (const [label, config] of [["our live config", ours], ["our staging env", { ...ours, ...ours.env?.staging }]]) {
   test(`${label} repeats the template's shared parts unchanged`, () => {
     assert.equal(config.main, template.main, "main");
     assert.equal(config.compatibility_date, template.compatibility_date, "compatibility_date");
     assert.deepEqual(config.durable_objects, template.durable_objects, "durable_objects");
-    assert.deepEqual(config.migrations, template.migrations, "migrations");
     assert.deepEqual(limits(config), limits(template), "ratelimits (names and limits)");
   });
 }
