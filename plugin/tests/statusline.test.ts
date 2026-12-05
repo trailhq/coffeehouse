@@ -929,3 +929,18 @@ test("the turn after a woken review turn is the person's own, with every tool", 
   expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).deny).toBe(undefined)
   await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't2' })
 })
+
+test("a review can't be posted on the pull request in the turn that drafted the text", async ($, on) => {
+  engine(on, [NONE], 0)
+  on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
+  on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }))
+  await start($)
+  const DRAFT_POST = { tool: REVIEW_TOOL, action: 'post', seq: 1 }
+  const POST = { ...DRAFT_POST, confirm: true }
+  await $.turn.start({ text: 'post the review on the PR', turnId: 't1' })
+  expect((await $.tool.call(DRAFT_POST)).deny).toBe(undefined)
+  expect((await $.tool.call(POST)).deny).toContain("hasn't read it")
+  await $.turn.complete({ answer: 'shown', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't1' })
+  await $.turn.start({ text: 'yes, post it', turnId: 't2' })
+  expect((await $.tool.call(POST)).deny).toBe(undefined)
+})

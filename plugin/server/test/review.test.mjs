@@ -368,3 +368,107 @@ test("the reviewer is told once, at their next prompt, that decisions wait for t
   assert.match(prompt(), /you reviewed "Rushabh"'s pull request while your user was away\. 2 decision\(s\) only they can make are waiting, and nothing in them is approved until they decide/);
   assert.doesNotMatch(prompt(), /you reviewed/, "said once");
 });
+
+// --- Checks the person named, and the pull request's own record ---
+
+import { reviewChecks, runCheck } from "../src/review-copy.mjs";
+import { postReview, reviewRecord } from "../src/review-post.mjs";
+import { updateSettings } from "../src/store.mjs";
+
+test("only checks the person named in their own settings can run, in the copy", async () => {
+  assert.deepEqual(reviewChecks({}), {});
+  assert.deepEqual(reviewChecks({ reviewChecks: ["npm test"] }), {}, "named, so a message can only pick one");
+  assert.deepEqual(reviewChecks({ reviewChecks: { test: "npm test", "bad name!": "x", empty: " ", n: 3 } }), { test: "npm test" });
+  const room = reviewRoom();
+  updateSettings(path.join(room.home, ".coffeehouse"), { reviewChecks: { files: "ls && pwd", broken: "exit 3" } });
+  const s = await reviewer(room);
+  try {
+    const out = (await s.review({ action: "checkout", seq: 1 })).text;
+    assert.match(out, /Checks your user set up to run in this copy \(action check, with name\): files, broken\./);
+    const ran = (await s.review({ action: "check", seq: 1, name: "files" })).text;
+    assert.match(ran, /Check "files" passed \(exit 0\)/);
+    assert.match(ran, /app\.js[\s\S]*reviews\/[0-9a-f]{16}/, "it ran in the copy, not in the person's checkout");
+    assert.match((await s.review({ action: "check", seq: 1, name: "broken" })).text, /Check "broken" failed \(exit 3\)/);
+    const other = await s.review({ action: "check", seq: 1, name: "rm -rf ~" });
+    assert.equal(other.isError, true);
+    assert.match(other.text, /there is no check named "rm -rf ~": your user set up files, broken/);
+  } finally {
+    await s.client.close();
+  }
+  const none = reviewRoom();
+  const t = await reviewer(none);
+  try {
+    assert.match((await t.review({ action: "checkout", seq: 1 })).text, /Your user set up no checks to run here/);
+    const refused = await t.review({ action: "check", seq: 1, name: "test" });
+    assert.equal(refused.isError, true);
+    assert.match(refused.text, /set up no checks/);
+  } finally {
+    await t.client.close();
+  }
+});
+
+test("a check that hangs is stopped", async () => {
+  const { store, review, commit } = reviewRoom();
+  checkoutReview(store, review);
+  const ran = await runCheck(store, commit, "sleep 5", { timeoutMs: 200 });
+  assert.equal(ran.ok, false);
+  assert.match(ran.how, /stopped after/);
+});
+
+function reviewedRoom() {
+  const room = reviewRoom();
+  const { store, review } = room;
+  const split = splitFindings({ routine: ROUTINE, human: HUMAN });
+  store.appendMessage({ seq: 2, ts: Date.now(), from: "Sam", kind: "answer", reply_to: 1, body: formatFindings({ review, reviewer: "Sam", round: 1, ...split }), to: ["Rushabh"], review: { ...review, kind: "findings" } });
+  holdReview(store, { review, seq: 1, author: "Rushabh", human: split.human, rounds: 1 });
+  const [entry] = heldReviews(store);
+  const decided = formatDecisions({ entry, reviewer: "Sam", decided: decideHeld(entry, [{ item: 1, verdict: "ok" }]) });
+  store.appendMessage({ seq: 3, ts: Date.now(), from: "Sam", kind: "answer", reply_to: 1, body: decided, to: ["Rushabh"], review: { ...review, kind: "decisions" } });
+  return room;
+}
+
+test("the record for the pull request is the reviewer's decisions, then what their agent found", () => {
+  const { store, review } = reviewedRoom();
+  const record = reviewRecord(store, review.pr, "Sam");
+  assert.equal(record.decided, true);
+  assert.match(record.body, /^Sam's decisions on https:\/\/github\.com\/acme\/app\/pull\/12[\s\S]*Decision: fine as it is\.[\s\S]*---[\s\S]*What Sam's agent found, round by round[\s\S]*Routine \(2\), for the author's agent to fix:[\s\S]*Reviewed through Coffeehouse\.$/);
+  assert.equal(reviewRecord(store, "https://github.com/acme/app/pull/99", "Sam"), null);
+  assert.equal(reviewRecord(store, review.pr, "Rushabh"), null, "only what this person's side sent");
+});
+
+test("posting goes through the reviewer's own gh as a comment, only to GitHub, and a dry run contacts nothing", async () => {
+  const calls = [];
+  const ok = async (cmd, args, input) => (calls.push({ cmd, args, input }), { code: 0, stdout: "", stderr: "" });
+  const pr = "https://github.com/acme/app/pull/12";
+  assert.deepEqual(await postReview({ pr, body: "the review" }, ok), { posted: true });
+  assert.deepEqual(calls, [{ cmd: "gh", args: ["pr", "review", pr, "--comment", "--body-file", "-"], input: "the review" }], "a comment: never an approval, and the text goes by stdin");
+  assert.deepEqual(await postReview({ pr, body: "x", dryRun: true }, ok), { posted: false, dryRun: true, command: `gh pr review ${pr} --comment --body-file -` });
+  assert.equal(calls.length, 1, "a dry run runs nothing");
+  assert.match((await postReview({ pr: "https://gitlab.example.com/team/app/-/merge_requests/7", body: "x" }, ok)).why, /isn't on github\.com/);
+  assert.equal(calls.length, 1);
+  const missing = async () => {
+    throw Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" });
+  };
+  assert.match((await postReview({ pr, body: "x" }, missing)).why, /isn't installed/);
+  const signedOut = async () => ({ code: 1, stdout: "", stderr: "To get started with GitHub CLI, please run: gh auth login" });
+  assert.match((await postReview({ pr, body: "x" }, signedOut)).why, /gh auth login/);
+});
+
+test("through the server: posting shows the text first, and in a dry run prints what it would post", async () => {
+  const room = reviewedRoom();
+  const s = await startServer({ home: room.home, cwd: room.folder, env: { COFFEEHOUSE_REVIEW_DRY_RUN: "1" }, client: { name: "claude-code", version: "2.1.0" } });
+  const review = (args) => s.call("pair_review", args);
+  try {
+    const early = await review({ action: "post", seq: 1, confirm: true });
+    assert.equal(early.isError, true);
+    assert.match(early.text, /nothing is drafted to post/);
+    const shown = (await review({ action: "post", seq: 1 })).text;
+    assert.match(shown, /^Nothing has been posted\. Show your user the text below, word for word[\s\S]*It is a comment, not an approval\./);
+    assert.match(shown, /Sam's decisions on/);
+    const dry = (await review({ action: "post", seq: 1, confirm: true })).text;
+    assert.match(dry, /^Dry run \(COFFEEHOUSE_REVIEW_DRY_RUN=1\): nothing was posted and GitHub was not contacted\. This would have run `gh pr review https:\/\/github\.com\/acme\/app\/pull\/12 --comment --body-file -` with this text:/);
+    assert.match(dry, /Reviewed through Coffeehouse\.$/);
+  } finally {
+    await s.client.close();
+  }
+});

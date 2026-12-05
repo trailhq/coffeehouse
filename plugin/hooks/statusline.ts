@@ -630,12 +630,14 @@ export const headlineHooks: Hooks = on => {
   // can only come in a later turn: within the same turn, filing is refused,
   // whatever was said before the report existed.
   let draftedThisTurn = false
+  let postDraftedThisTurn = false
 
   // Only the main loop counts: a subagent's turn runs inside a main turn.
   on('turn.start', async (_, e, next) => {
     if (e.agentId === undefined) {
       session.busy = true
       draftedThisTurn = false
+      postDraftedThisTurn = false
       // A pending wake stays pending through turns that aren't it.
       if (unattended.next && isWakeTurn(e.text)) {
         unattended.now = unattended.next
@@ -687,6 +689,19 @@ export const headlineHooks: Hooks = on => {
         return {
           deny:
             "coffeehouse: this report was drafted in this same turn, so your user hasn't read it yet. Show it to them word for word, say where it goes, and end the turn. File it (file: true) only once they've said yes after that.",
+        }
+      }
+      return next(e)
+    }
+    // The same for a review posted on the pull request: the text is shown
+    // first, and a yes can only come in a later turn.
+    if (!unattended.now && REVIEW_TOOL.test(e.tool) && (e as { action?: unknown }).action === 'post') {
+      if (!(e as { confirm?: unknown }).confirm) {
+        postDraftedThisTurn = true
+      } else if (postDraftedThisTurn) {
+        return {
+          deny:
+            "coffeehouse: this review was drafted for posting in this same turn, so your user hasn't read it yet. Show it to them word for word, say where it goes, and end the turn. Post it (confirm: true) only once they've said yes after that.",
         }
       }
       return next(e)

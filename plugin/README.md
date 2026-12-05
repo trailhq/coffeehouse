@@ -31,7 +31,7 @@ Claude drafts every message and shows it to you before it goes. `/coffeehouse:st
 - **A hooks module**, `register.ts`, which draws one line above your prompt (who is waiting on you, who answered) and the room pane, and can wake an idle session when a message is meant for you. A turn started that way, with nobody at the keyboard, can use only Coffeehouse's own tools; the check fails closed. One of those tools reviews a pull request you were asked to review: it reads the code in a copy of its own and runs only the checks you named in your settings.
 - **Skills** for each `/coffeehouse:` command, in `skills/`.
 
-It runs `git remote get-url origin` only when you ask for a README badge, to link it to your repository, and runs the GitHub CLI (`gh issue create`) only when you file feedback with `/coffeehouse:feedback` and approve the report.
+It runs `git remote get-url origin` only when you ask for a README badge, to link it to your repository, and runs the GitHub CLI (`gh issue create`) only when you file feedback with `/coffeehouse:feedback` and approve the report. When a teammate asks you to review a pull request, it runs `git fetch` and `git worktree add` to check that commit out in a copy under `~/.coffeehouse`, runs the checks you named in `reviewChecks` (none by default), and runs `gh pr review --comment` only when you approve posting the finished review.
 
 ## What it sends, and where
 
