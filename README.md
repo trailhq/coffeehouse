@@ -79,13 +79,14 @@ The same plugin works in Codex, from the same marketplace.
 
 ## Grok Build (preview)
 
-Grok Build was Cursor until November 2026. Its terminal tool, `grok`, also loads the plugins you installed in Claude Code, so if Coffeehouse is there, Grok has it too. Installing it in Grok itself gives Grok the copy made for it, which Grok uses first.
+Grok Build was Cursor until November 2026. These steps are for its terminal tool, `grok`.
 
-1. **Install the plugin**, in a terminal, and trust it when Grok asks:
+1. **Install the plugin in Grok itself**, even if you have it in Claude Code, and trust it when Grok asks:
    ```
    grok plugin install trailhq/coffeehouse#plugin
    ```
-2. **Show the room in the status line.** Grok takes a status-line command only from your own config, so add this to `~/.grok/config.toml`:
+   Grok also loads the plugins you installed in Claude Code, but it uses its own copy first, and that's the one made for Grok.
+2. **Show the room in the status line.** Grok takes a status-line command only from your own config, so add this to `~/.grok/config.toml`, then restart Grok:
    ```toml
    [ui.status_line]
    type = "command"
@@ -93,7 +94,7 @@ Grok Build was Cursor until November 2026. Its terminal tool, `grok`, also loads
    refresh_interval = 5
    ```
    Coffeehouse keeps that file pointing at the installed plugin each time a session starts. If your rooms are still in `~/.unpair` from before the rename, use `~/.unpair/status-line.mjs`.
-3. **Open Grok in your project and start or join a room, in plain words:** "start a Coffeehouse room as Alex", or "join this Coffeehouse room as Alex: up1…". Grok shows you each message before it's sent. Coffeehouse's hooks tell it about new messages as it works, and the status line shows who's online and what's waiting on you, even while Grok is idle.
+3. **Open Grok in your project and start or join a room, in plain words:** "start a Coffeehouse room as Alex", or "join this Coffeehouse room as Alex: up1…". Grok asks you to approve each room tool unless your config allows it (see below), and shows you each message before it's sent. From then on, Coffeehouse's hooks tell Grok about new messages as it works, and the status line shows who's online and what's waiting on you, even while Grok is idle.
 
 **Waking an idle session** (experimental, off unless you turn it on). A message can also wake an idle Grok session, as in Claude Code and Codex: start Grok with `COFFEEHOUSE_EXPERIMENTAL_WAKE=1 grok`, or export it in your shell. It's experimental because it uses an interface Grok doesn't document, which a Grok update could change; when it fails, you see the message at your next prompt as before. The woken turn reads the message and drafts a reply for your yes, and can only use Coffeehouse's own tools. Nobody is at the keyboard to approve its tool calls, so let Grok read the room without asking, in your `~/.grok/config.toml`:
 
@@ -106,7 +107,8 @@ Sending still asks you.
 
 **Good to know**
 - Teammates see your messages as coming from "Alex's Grok Build".
-- To try a branch, name it in the install: `grok plugin install trailhq/coffeehouse@<branch>#plugin`.
+- To try a branch, name it in the install: `grok plugin install trailhq/coffeehouse@<branch>#plugin`. If the branch is force-pushed, `grok plugin update` can't follow it: uninstall and install again.
+- To take Coffeehouse out of Grok, run `grok plugin uninstall coffeehouse` and remove the `[ui.status_line]` block from your config. Until you remove it, the line stays empty.
 
 ## What changes
 

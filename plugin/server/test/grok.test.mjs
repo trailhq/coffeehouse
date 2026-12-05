@@ -347,4 +347,10 @@ test("the README walks a new user through Grok Build in order, with the wake kep
   }
   assert.match(grok, /experimental/i);
   assert.equal(readme.split("grok plugin install trailhq/coffeehouse#plugin").length - 1, 1, "the steps are in one place");
+  // Grok also loads Claude Code's plugins, but a Claude Code copy from before
+  // Grok support doesn't know Grok's folders: install it in Grok itself.
+  assert.match(grok, /even if you have it in Claude Code/);
+  assert.doesNotMatch(grok, /Grok has it too/);
+  assert.match(grok, /approve/, "what Grok asks before running, so a new user expects it");
+  assert.match(grok, /grok plugin uninstall coffeehouse/, "and how to take it out, status line included");
 });
