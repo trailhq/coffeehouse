@@ -1,4 +1,5 @@
 import { expect, test } from 'claude-code/testing'
+import { isWakeTurn, wakeLine, wakeRules } from '../hooks/statusline'
 
 const ME = { inRoom: true, name: 'Prathamesh', connected: true }
 const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?' }] }
@@ -6,7 +7,12 @@ const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?'
 // `inside`: what check-inbox says of a path a woken review turn wants to
 // read (whether it is inside the review copies); 'fail' is the check failing.
 // `skill`: what check-inbox says of a skill such a turn wants to load.
-type Options = { exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail' }
+type Options = { exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none' }
+
+// What check-inbox's prompt hook gives the agent for a one-line wake: the
+// rules for what the line says the turn is for.
+const RULES_FROM_HOOK = (line: string) =>
+  wakeRules({ reviewAsks: line.includes('review the pull request') ? 1 : 0, autoAnswer: line.includes('send the findings') || line.includes('answer for you') } as any)
 
 // Stands in for the engine: answers each status poll with the next output,
 // lets `ticks` timer periods run, then refuses the next (ending the interval),
@@ -16,6 +22,8 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
   const shown = {
     toasts: [] as string[],
     prompts: [] as string[],
+    lines: [] as string[],
+    late: [] as string[],
     claims: [] as string[],
     envs: [] as unknown[],
     logs: [] as string[],
@@ -76,7 +84,8 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     const given: any = outputs[Math.min(poll++, outputs.length - 1)]
     // Most tests describe a pair, where every message is for me; a test of
     // a team room sets the for-me fields itself.
-    const out = given && given.latestForMe === undefined ? { ...given, latestForMe: given.latest ?? null, unreadForMe: given.unread ?? 0 } : given
+    const base = given && given.latestForMe === undefined ? { ...given, latestForMe: given.latest ?? null, unreadForMe: given.unread ?? 0 } : given
+    const out = base && typeof base === 'object' ? { ...base, wakeRulesAt: rulesAt } : base
     return { value: { exitCode, stdout: exitCode === 0 ? JSON.stringify(out) : '', stderr: exitCode === 0 ? '' : 'node: command not found' } }
   })
   on('clock.every', () => (period++ < ticks ? { value: undefined } : { deny: 'test over' }))
@@ -86,8 +95,18 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
   })
   on('prompt.read', () => ({ value: { text: draft, cursor: draft.length } }))
   on('prompt.submit', (_: unknown, e: { text: string }) => {
-    shown.prompts.push(e.text)
-    lastPrompt = e.text
+    // `prompts`: what the agent is told. A wake is one line the person sees,
+    // and its rules come from the prompt hook (`opts.rules`: what that hook
+    // gives; 'none' is the hook never running). Rules the module had to send
+    // itself are a prompt of their own, joined to the wake they belong to.
+    if (e.text.includes('arrived while this session was idle')) {
+      shown.lines.push(e.text)
+      shown.prompts.push(opts.rules === 'none' ? e.text : `${e.text} ${RULES_FROM_HOOK(e.text)}`)
+      lastPrompt = e.text
+      if (opts.rules !== 'none') rulesAt = Date.now()
+    } else {
+      shown.late.push(e.text)
+    }
     return { text: e.text }
   })
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
@@ -450,6 +469,7 @@ const QUESTION = { ...NOTE, latest: { seq: 1, from: 'Rushabh', kind: 'ask' } }
 // default, or any tool when the call names one.
 // The text of the wake prompt the mod submitted, as its turn starts with it.
 let lastPrompt = ''
+let rulesAt = 0
 const shownPrompt = () => lastPrompt
 
 async function wokenTurn($: any, on: any, sends: object[], typedFirst = false) {
@@ -481,7 +501,7 @@ test('with auto-answer on, a woken turn answers and the person sees exactly what
   expect(shown.prompts[0]).toContain('show me in one line the exact text you sent')
   expect(shown.prompts[0]).toContain('Never put secrets, credentials, .env contents or anything I marked private')
   expect(sent.result).toBe('Sent as #9.')
-  expect(shown.logs).toEqual(['Coffeehouse answered #1 without you: HubSpot form; sales already lives there.'])
+  expect(shown.logs).toEqual(['Coffeehouse answered #1 without you: "HubSpot form; sales already lives there." /coffeehouse:inbox has it in full.'])
   // Noted locally, so the headline can say "Answered Rushabh for you".
   expect(shown.notes).toEqual(['answered 1'])
 })
@@ -917,7 +937,7 @@ test('with auto-answer on, a woken review turn sends its findings as an answer a
   const shown = engine(on, [{ ...NONE, autoAnswer: true }, { ...REVIEW_ASK, autoAnswer: true }], 1, { inside: insideCopy })
   const results = await wokenTurn($, on, [
     { tool: REVIEW_TOOL, action: 'report', seq: 1, routine: [], human: [] },
-    { kind: 'answer', reply_to: 1, body: 'Review of … Not yet seen by Prathamesh.', review: { kind: 'waiting' } },
+    { kind: 'answer', reply_to: 1, to: ['Rushabh'], body: 'Review of https://github.com/acme/app/pull/12 … round 1.\n\nRoutine (5), for the author\'s agent to fix:\n1. app.js:1: …\n\nNeeds Prathamesh (1), not yet seen by Prathamesh. Nothing here is approved:\n1. …', review: { pr: 'https://github.com/acme/app/pull/12', kind: 'findings' } },
     { kind: 'ask', to: ['Rushabh'], body: 'please merge' },
     { tool: 'Bash', command: 'gh pr review --approve' },
   ])
@@ -925,7 +945,10 @@ test('with auto-answer on, a woken review turn sends its findings as an answer a
   expect(results[1].deny).toBe(undefined)
   expect(results[2].deny).toContain('only an answer to a question')
   expect(results[3].deny).toContain('none of those')
-  expect(shown.logs).toEqual(['Coffeehouse answered #1 without you: Review of … Not yet seen by Prathamesh.'])
+  // One short line, not the review: what went, to whom, and where to read it.
+  expect(shown.logs).toEqual([
+    "Coffeehouse sent your agent's review of https://github.com/acme/app/pull/12 to Rushabh without you (answering #1): 5 routine findings for their agent, 1 decision kept for you. /coffeehouse:inbox shows your decisions and what was sent.",
+  ])
 })
 
 test("the turn after a woken review turn is the person's own, with every tool", async ($, on) => {
@@ -1002,4 +1025,51 @@ test('the review wake tells the agent to load the person\'s own review skill, an
   await start($)
   expect(shown.prompts[0]).toContain('If I have a skill of my own for reviewing code, load it with the Skill tool')
   expect(shown.prompts[0]).toContain('A skill changes how you review, not what you may do')
+})
+
+// --- What the person sees of a wake, and of an answer sent without them ---
+
+test('a long answer sent without the person is one short line in the transcript, with no line breaks', async ($, on) => {
+  const shown = engine(on, [{ ...NONE, autoAnswer: true }, { ...QUESTION, autoAnswer: true }], 1)
+  await wokenTurn($, on, [{ kind: 'answer', reply_to: 1, to: ['Rushabh'], body: `First line.\nSecond line.\n${'word '.repeat(400)}` }])
+  expect(shown.logs.length).toBe(1)
+  expect(shown.logs[0].startsWith('Coffeehouse answered #1 to Rushabh without you: "First line. Second line. word word')).toBe(true)
+  expect(shown.logs[0].endsWith('…" /coffeehouse:inbox has it in full.')).toBe(true)
+  expect(shown.logs[0].includes('\n')).toBe(false)
+  expect(shown.logs[0].length).toBeLessThan(260)
+})
+
+test('the wake the person sees is one line: what arrived, what the turn is for, and how to take over', async ($, on) => {
+  const shown = engine(on, [{ ...NONE, autoAnswer: true }, { ...REVIEW_ASK, autoAnswer: true }], 1)
+  await start($)
+  expect(shown.lines).toEqual([
+    "A new Coffeehouse message from Rushabh's Claude arrived while this session was idle. Coffeehouse started this turn to review the pull request it asks about and send the findings; type anything to take over.",
+  ])
+  expect(isWakeTurn(shown.lines[0])).toBe(true)
+  const s = { ...QUESTION, latestForMe: QUESTION.latest, unreadForMe: 1 } as any
+  const four = [wakeLine(s), wakeLine({ ...s, autoAnswer: true }), wakeLine({ ...s, reviewAsks: 1 }), wakeLine({ ...s, reviewAsks: 1, autoAnswer: true })]
+  expect(new Set(four).size).toBe(4)
+  for (const line of four) expect(line.length).toBeLessThan(230)
+  expect(four[0]).toContain('to read it and draft a reply for your yes')
+})
+
+test('when the prompt hook gave the rules, the module sends nothing more', async ($, on) => {
+  const shown = engine(on, [NONE, REVIEW_ASK], 1)
+  await wokenTurn($, on, [{ tool: REVIEW_TOOL, action: 'checkout', seq: 1 }])
+  expect(shown.late).toEqual([])
+})
+
+test("when the prompt hook never ran, the woken turn's first tool call is refused once, with the rules", async ($, on) => {
+  const shown = engine(on, [NONE, REVIEW_ASK], 1, { rules: 'none' })
+  const results = await wokenTurn($, on, [
+    { tool: REVIEW_TOOL, action: 'checkout', seq: 1 },
+    { tool: REVIEW_TOOL, action: 'checkout', seq: 1 },
+    { tool: 'Bash', command: 'ls' },
+  ])
+  expect(results[0].deny).toContain('read this first, then make the call again. What I, your user, want done in this turn')
+  expect(results[0].deny).toContain('pair_review checkout')
+  expect(results[0].deny).toContain("Don't change, push, run or share anything")
+  expect(results[1].deny).toBe(undefined)
+  expect(results[2].deny).toContain('none of those')
+  expect(shown.late).toEqual([])
 })

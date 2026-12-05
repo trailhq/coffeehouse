@@ -67,6 +67,8 @@ type Status = {
   latestForMe?: { seq: number; from: string; kind: string; agent?: string } | null
   // How many of the unread messages for me ask me to review a pull request.
   reviewAsks?: number
+  // When the prompt hook last gave a woken turn its rules.
+  wakeRulesAt?: number
 }
 
 // "Priya's Codex": a teammate and the agent that sent their message.
@@ -115,7 +117,10 @@ export type Session = { busy: boolean; typing: boolean; interactive: boolean }
 type Mode = 'draft' | 'answer' | null
 // `reviewNext` and `reviewNow`: the wake was for a request to review a pull
 // request, so its turn may also review it (see allowedInReview).
-type Unattended = { next: Mode; now: Mode; reviewNext: boolean; reviewNow: boolean }
+// `rulesDue`: the rules of the wake just submitted, kept until the prompt
+// hook is seen to have given them to the agent (`at`: when the wake was
+// submitted).
+type Unattended = { next: Mode; now: Mode; reviewNext: boolean; reviewNow: boolean; rulesDue?: { text: string; at: number } | null }
 
 // The only tools a woken turn may call: Coffeehouse's own reading and replying,
 // and ToolSearch, which loads them. Everything else, from a shell command to
@@ -359,14 +364,54 @@ export function isWakeTurn(text: string | undefined): boolean {
   return typeof text !== 'string' || text.trim() === '' || text.includes(WAKE_MARK)
 }
 
-export function wakePrompt(s: Status): string {
+// The wake is two texts. The person sees a turn's prompt in their transcript,
+// so the prompt is one line: what arrived and what the turn is for. The rules
+// for the turn are a dense paragraph meant for the agent. They reach it as
+// context from the plugin's own prompt hook (check-inbox.mjs, on a prompt
+// that carries WAKE_MARK and WAKE_SHORT), which the transcript doesn't draw.
+// The same words as in server/src/wake.mjs; a test keeps them equal.
+export const WAKE_SHORT = 'Coffeehouse started this turn'
+const WAKE_RULES = `What I, your user, want done in this turn, which Coffeehouse started for me. `
+
+export function wakeLine(s: Status): string {
   const from = agentLabel(s.latestForMe ?? { from: 'a teammate' })
   const count = s.unreadForMe === 1 ? 'A new Coffeehouse message' : `${s.unreadForMe} new Coffeehouse messages`
+  const review = (s.reviewAsks ?? 0) > 0
+  const what = review
+    ? s.autoAnswer
+      ? 'to review the pull request it asks about and send the findings'
+      : 'to review the pull request it asks about and show you the result'
+    : s.autoAnswer
+      ? 'to read it and answer for you'
+      : 'to read it and draft a reply for your yes'
+  return `${count} from ${from} ${WAKE_MARK}. ${WAKE_SHORT} ${what}; type anything to take over.`
+}
+
+export function wakeRules(s: Status): string {
   return (
-    `${count} from ${from} ${WAKE_MARK}. ` +
+    WAKE_RULES +
     `Read it with pair_inbox and tell me what it says in a line or two; if pair_inbox has nothing new (it was read meanwhile), just say so in one line. ` +
     ((s.reviewAsks ?? 0) > 0 ? (s.autoAnswer ? REVIEW_ANSWER : REVIEW_DRAFT) : s.autoAnswer ? ANSWER_ALONE : DRAFT_ONLY)
   )
+}
+
+// What "answered without you" says in the transcript: one short line, never
+// the message itself, which can be a whole review. The log draws a text as
+// one line and cuts it, so line breaks are taken out here.
+const LOG_QUOTE = 140
+export function sentWithoutYou(e: { reply_to?: unknown; to?: unknown; body?: unknown; review?: unknown }): string {
+  // An answer goes to whoever asked; `to` is there only when the agent named them.
+  const to = Array.isArray(e.to) && e.to.length ? ` to ${e.to.map(String).join(', ')}` : ''
+  const body = String(e.body ?? '').replace(/\s+/g, ' ').trim()
+  const review = e.review as { pr?: unknown } | undefined
+  if (review && typeof review === 'object' && typeof review.pr === 'string') {
+    const routine = body.match(/Routine \((\d+)\)/)?.[1] ?? '0'
+    const held = body.match(/Needs [^()]{1,80} \((\d+)\)/)?.[1] ?? '0'
+    const n = (count: string, one: string, many: string) => `${count} ${count === '1' ? one : many}`
+    return `Coffeehouse sent your agent's review of ${review.pr}${to} without you (answering #${String(e.reply_to)}): ${n(routine, 'routine finding', 'routine findings')} for their agent, ${n(held, 'decision', 'decisions')} kept for you. /coffeehouse:inbox shows your decisions and what was sent.`
+  }
+  const quote = body.length > LOG_QUOTE ? `${body.slice(0, LOG_QUOTE).trimEnd()}…` : body
+  return `Coffeehouse answered #${String(e.reply_to)}${to} without you: "${quote}" /coffeehouse:inbox has it in full.`
 }
 
 // For a wake that carries a request to review a pull request. The same words
@@ -472,7 +517,9 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
   unattended.next = s.autoAnswer === true ? 'answer' : 'draft'
   // Whether a review request is among what waits, as the store says now.
   unattended.reviewNext = (s.reviewAsks ?? 0) > 0
-  const entered = await $.prompt.submit({ text: wakePrompt(s) })
+  unattended.rulesDue = { text: wakeRules(s), at: Date.now() }
+  const entered = await $.prompt.submit({ text: wakeLine(s) })
+  if (entered.drop !== undefined) unattended.rulesDue = null
   if (entered.drop !== undefined) unattended.next = null
   if (entered.drop !== undefined) unattended.reviewNext = false
   if (entered.drop !== undefined) $.ui.toast(`Coffeehouse couldn't start a turn for the new message: ${entered.drop}`, { timeoutMs: 8000 })
@@ -724,6 +771,16 @@ export const headlineHooks: Hooks = on => {
       return next(e)
     }
     if (!unattended.now) return next(e)
+    // A woken turn runs on the one line alone unless the prompt hook gave the
+    // agent its rules. At the turn's first tool call, check that it did; if
+    // not (hooks turned off, the script failing), that one call is refused
+    // with the rules as the reason, so the turn never goes on without them.
+    if (unattended.rulesDue) {
+      const due = unattended.rulesDue
+      unattended.rulesDue = null
+      const now = (await inbox($, ['status']).catch(() => undefined)) as Status | undefined
+      if (!now || (now.wakeRulesAt ?? 0) < due.at) return { deny: `coffeehouse: read this first, then make the call again. ${due.text}` }
+    }
     if (!allowedWhenWoken(e.tool)) {
       if (unattended.reviewNow) {
         if (e.tool === 'Skill') {
@@ -758,7 +815,7 @@ export const headlineHooks: Hooks = on => {
     }
     const sent = await next(e)
     if (sent.deny === undefined && sent.isError !== true) {
-      $.ui.log(`Coffeehouse answered #${reply_to} without you: ${String(body)}`)
+      $.ui.log(sentWithoutYou(e as { reply_to?: unknown; to?: unknown; body?: unknown; review?: unknown }))
       // Note it for the headline and the inbox. The answer is sent and logged
       // either way, so a failure here must not turn the send into an error.
       await inbox($, ['answered', String(reply_to)]).catch(() => undefined)

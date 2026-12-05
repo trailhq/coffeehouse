@@ -68,13 +68,24 @@ const REVIEW_ANSWER =
   "Never put secrets, credentials, .env contents or anything I marked private in a message. " +
   REVIEW_LIMITS;
 
+const WAKE_READ = "Read it with pair_inbox and tell me what it says in a line or two; if pair_inbox has nothing new (it was read meanwhile), just say so in one line. ";
+const rulesFor = ({ autoAnswer, review }) => (review ? (autoAnswer ? REVIEW_ANSWER : REVIEW_DRAFT) : autoAnswer ? ANSWER_ALONE : DRAFT_ONLY);
+
 export function wakePrompt({ from, count, autoAnswer, review = false }) {
   const what = count === 1 ? "A new Coffeehouse message" : `${count} new Coffeehouse messages`;
-  return (
-    `${what} from ${from} ${WAKE_MARK}. ` +
-    "Read it with pair_inbox and tell me what it says in a line or two; if pair_inbox has nothing new (it was read meanwhile), just say so in one line. " +
-    (review ? (autoAnswer ? REVIEW_ANSWER : REVIEW_DRAFT) : autoAnswer ? ANSWER_ALONE : DRAFT_ONLY)
-  );
+  return `${what} from ${from} ${WAKE_MARK}. ` + WAKE_READ + rulesFor({ autoAnswer, review });
+}
+
+// Claude Code's wake is one line, which the person sees in their transcript
+// (hooks/statusline.ts, wakeLine): it carries WAKE_MARK and these words. The
+// rules for the turn then come from the prompt hook, as context the
+// transcript doesn't draw. The same words as wakeRules in statusline.ts.
+export const WAKE_SHORT = "Coffeehouse started this turn";
+export function isShortWake(prompt) {
+  return typeof prompt === "string" && prompt.includes(WAKE_MARK) && prompt.includes(WAKE_SHORT);
+}
+export function wakeRules({ autoAnswer, review = false }) {
+  return "What I, your user, want done in this turn, which Coffeehouse started for me. " + WAKE_READ + rulesFor({ autoAnswer, review });
 }
 
 // The agent's wake command as arguments, or null when it can't wake a named

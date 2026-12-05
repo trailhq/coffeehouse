@@ -43,7 +43,7 @@ import { clearAnswered, firstWords, headlineItems, noteAnswered, presenceLine, r
 import { repoInvite } from "../server/src/invite.mjs";
 import { heldReviews, insideDir, reviewAsksWaiting, reviewsRoot } from "../server/src/review.mjs";
 import { vetSkill } from "../server/src/review-skill.mjs";
-import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, liveSessions } from "../server/src/wake.mjs";
+import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, wakeRules } from "../server/src/wake.mjs";
 import { Store, adoptRooms, bindAgentSession, bindSession, forgetAgentSession, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings } from "../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features flag.
@@ -177,6 +177,14 @@ if (event === "session") {
   emit({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join(" ") } });
 } else if (event === "prompt") {
   const lines = [];
+  // Claude Code's wake is one line, so that the person isn't shown a
+  // paragraph of rules each time. The rules for the turn are given here, and
+  // the module is told they were (it sends them itself if this never runs).
+  // They are the person's standing words; no message chooses a prompt's text.
+  if (isShortWake(input.prompt)) {
+    lines.push(wakeRules({ autoAnswer: settings(homeDir()).autoAnswer === true, review: reviewAsksWaiting(store).length > 0 }));
+    store.updateHookState({ wakeRulesAt: Date.now() });
+  }
   // Who joined or left since Claude was last told. The status line already
   // shows the person; without this, Claude's picture of the room lags theirs.
   const online = store.state().members.filter((m) => m !== room.name && isPlainName(m)).sort();
@@ -426,6 +434,8 @@ function printStatus() {
     // How many of those ask me to review a pull request (a request or fixes
     // addressed to me): a turn woken for them may review.
     reviewAsks: reviewAsksWaiting(store).length,
+    // When the prompt hook last gave a woken turn its rules.
+    wakeRulesAt: store.hookState().wakeRulesAt ?? 0,
     // `agent`: which agent sent it ("Codex"), one of agentName's few words.
     latestForMe: forMe.length ? { seq: forMe.at(-1).seq, from: plain(forMe.at(-1).from), kind: forMe.at(-1).kind, agent: agentName(forMe.at(-1).client) } : null,
     toAnswer: pending.toAnswer.length,

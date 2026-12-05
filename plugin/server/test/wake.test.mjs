@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 import { clientFeatures } from "../src/agent.mjs";
 import { newKey } from "../src/crypto.mjs";
 import { Store, bindAgentSession, updateSettings } from "../src/store.mjs";
-import { WAKE_MARK, WOKEN_REVIEW_ACTIONS, allowedInWokenReview, nextWake, wakeCommand, wakePrompt } from "../src/wake.mjs";
+import { WAKE_MARK, WAKE_SHORT, WOKEN_REVIEW_ACTIONS, allowedInWokenReview, isShortWake, nextWake, wakeCommand, wakePrompt, wakeRules } from "../src/wake.mjs";
 import { startServer } from "./session.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -612,4 +612,44 @@ test("the module's check on a skill: the person's own, the project's and this pl
   // In a folder that is in no room, nothing is being reviewed.
   const elsewhere = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "no-room-")));
   assert.deepEqual(skill("my-review", elsewhere), { ok: false, why: "this folder is in no room" });
+});
+
+// --- Claude Code's one-line wake, and the rules the prompt hook gives it ---
+
+test("the prompt hook gives a one-line wake its rules, says that it did, and leaves every other prompt alone", () => {
+  const { home, folder, store } = room();
+  const status = () => JSON.parse(execFileSync(process.execPath, [HOOK, "status", "--features=commands,wake"], { env: { PATH: process.env.PATH, HOME: home, CLAUDE_PROJECT_DIR: folder } }).toString());
+  const context = (prompt) => hook("prompt", { home, folder, features: "commands,wake", input: { prompt } })?.hookSpecificOutput?.additionalContext ?? "";
+  store.appendMessage(ask(1));
+  assert.equal(status().wakeRulesAt, 0);
+  // The person's own prompt, and a wake that already carries its rules (Codex's).
+  assert.doesNotMatch(context("fix the tests"), /want done in this turn/);
+  assert.doesNotMatch(context(wakePrompt({ from: "Priya's Codex", count: 1, autoAnswer: false })), /want done in this turn/);
+  assert.equal(status().wakeRulesAt, 0);
+
+  const line = `The coffeehouse plugin sent a message: A new Coffeehouse message from Priya's Codex ${WAKE_MARK}. ${WAKE_SHORT} to read it and draft a reply for your yes; type anything to take over.`;
+  assert.equal(isShortWake(line), true);
+  const before = Date.now();
+  const given = context(line);
+  assert.ok(given.startsWith(wakeRules({ autoAnswer: false })), "the rules come first, word for word");
+  assert.match(given, /draft the reply and show it to me for a yes/);
+  assert.doesNotMatch(given, /pair_review/, "an ordinary wake says nothing of reviews");
+  assert.ok(status().wakeRulesAt >= before, "the module can see the rules were given");
+
+  // A review request waiting, and answering without the person turned on.
+  store.appendMessage(ask(2, { review: REVIEW }));
+  fs.writeFileSync(path.join(home, ".coffeehouse", "settings.json"), JSON.stringify({ autoAnswer: true }));
+  const review = context(line);
+  assert.ok(review.startsWith(wakeRules({ autoAnswer: true, review: true })));
+  assert.match(review, /send the message report gives you right away/);
+});
+
+test("the one-line wake's words are the same in Claude Code's module and in the hook that completes it", () => {
+  const statusline = fs.readFileSync(path.join(pluginRoot, "hooks", "statusline.ts"), "utf8");
+  assert.ok(statusline.includes(`WAKE_SHORT = '${WAKE_SHORT}'`));
+  for (const options of [{ autoAnswer: false }, { autoAnswer: true }, { autoAnswer: false, review: true }, { autoAnswer: true, review: true }]) {
+    for (const sentence of wakeRules(options).split(/(?<=[.:]) /)) {
+      assert.ok(statusline.includes(sentence.trim()), `the module's fallback says: ${sentence}`);
+    }
+  }
 });
