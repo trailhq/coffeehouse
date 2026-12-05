@@ -64,6 +64,62 @@ export function someNames(names: string[], max = 3): string {
   return names.length <= max ? names.join(', ') : `${names.slice(0, max).join(', ')} +${names.length - max}`
 }
 
+// How many rows a message may take in the pane before it is clipped, with a
+// press to read the rest.
+export const CLIP_ROWS = 5
+
+// How many rows a message takes at `width` columns: each of its lines, wrapped,
+// so one long paragraph counts as the rows it fills, not as one line.
+export function rowsOf(body: string, width: number): number {
+  const w = Math.max(1, width)
+  return body.split('\n').reduce((rows, line) => rows + Math.max(1, Math.ceil([...line].length / w)), 0)
+}
+
+// A message cut to fit `rows` rows at `width` columns: whole lines while they
+// fit, the next one cut at a word and ended with "…", and a code fence left
+// open at the cut closed, so the rest doesn't draw as code. `hidden`: how many
+// rows were left out.
+export function clip(body: string, width: number, rows: number): { text: string; hidden: number } {
+  const total = rowsOf(body, width)
+  if (total <= rows) return { text: body, hidden: 0 }
+  const w = Math.max(1, width)
+  const out: string[] = []
+  let used = 0
+  for (const line of body.split('\n')) {
+    const need = rowsOf(line, w)
+    if (used + need <= rows) {
+      out.push(line)
+      used += need
+      continue
+    }
+    const left = rows - used
+    if (left > 0) {
+      const room = [...line].slice(0, left * w - 1).join('')
+      const space = room.lastIndexOf(' ')
+      out.push(`${(space > room.length / 2 ? room.slice(0, space) : room).replace(/[\s.,;:!?-]+$/, '')}…`)
+    } else if (out.length) {
+      out[out.length - 1] = `${out[out.length - 1]}…`
+    }
+    break
+  }
+  if (out.filter(l => l.trimStart().startsWith('```')).length % 2) out.push('```')
+  return { text: out.join('\n'), hidden: total - rows }
+}
+
+// Who said what to whom, as a sentence's parts: "You" for me as the sender
+// and "you" among those it went to; `forMe`, it was addressed to me.
+export function heardHow(
+  from: string,
+  kind: string,
+  to: string[],
+  me: string | undefined,
+): { who: string; verb: string; to: string; mine: boolean; forMe: boolean } {
+  const mine = me !== undefined && from === me
+  const verb = kind === 'ask' ? 'asked' : kind === 'answer' ? 'answered' : 'told'
+  const names = to.map(n => (n === me ? 'you' : n))
+  return { who: mine ? 'You' : from, verb, to: names.length ? names.join(', ') : 'the room', mine, forMe: !mine && me !== undefined && to.includes(me) }
+}
+
 // What a teammate's message was, as a few words: "Asked Karthik Ravi",
 // "Told the room", "Answered Shrish, Rushabh".
 export function saidHow(kind: string, to: string[]): string {

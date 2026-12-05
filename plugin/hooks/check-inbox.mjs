@@ -13,6 +13,8 @@
 //   status   -> print the room's state as JSON, for the status line mod
 //   person NAME -> print what NAME last told the room as JSON, for the room
 //               pane's view of their table
+//   history  -> print the room's last messages from everyone, whole, as
+//               JSON, for the room pane's History
 //   wake N   -> claim message N for waking an idle session, so that two
 //               sessions in one project folder don't both start a turn for it
 //   replies-read N -> the person marked the replies to them read, up to
@@ -61,7 +63,7 @@ const MAX_QUESTION_CHARS = 2000;
 const REPLY_MS = 8 * 60 * 60 * 1000;
 
 const event = args[0];
-const fromMod = ["status", "person", "wake", "replies-read", "answered", "seen"].includes(event);
+const fromMod = ["status", "person", "history", "wake", "replies-read", "answered", "seen"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 const store = new Store(homeDir(), projectDirFrom(process.env, input.cwd || process.cwd()));
@@ -88,6 +90,10 @@ if (event === "status") {
 }
 if (event === "person") {
   printPerson(args[1]);
+  process.exit(0);
+}
+if (event === "history") {
+  printHistory();
   process.exit(0);
 }
 if (event === "wake") {
@@ -489,13 +495,11 @@ function printPerson(name) {
   // Declared here, not beside the function: this runs before the rest of
   // this file's constants exist.
   const PERSON_MAX = 5;
-  const PERSON_CHARS = 280;
   if (!room || !isPlainName(name)) {
     emit({ name: String(name ?? ""), online: false, messages: [] });
     return;
   }
   const now = Date.now();
-  const cut = (text) => (text.length > PERSON_CHARS ? `${text.slice(0, PERSON_CHARS - 1)}…` : text);
   const all = store.messages();
   const messages = all
     .filter((m) => m.from === name && !m.status)
@@ -507,9 +511,9 @@ function printPerson(name) {
       to: (Array.isArray(m.to) ? m.to : []).filter(isPlainName),
       ago: ago(now - m.ts),
       minutes: Math.max(0, Math.round((now - m.ts) / 60000)),
-      // An opening "From Name," is dropped: the name is above it. The pane
-      // draws the rest as markdown, so its links can be opened.
-      body: cut(readable(String(m.body).replace(/^From \p{Lu}[^\s:,]*(?: \p{Lu}[^\s:,]*){0,2}[:,.]\s*/u, ""))),
+      // Whole, without its opening "From Name,": the name is above it. The
+      // pane draws it as markdown, so its links can be opened.
+      body: whole(m.body),
       ...(m.kind === "ask" ? { answered: all.some((a) => a.reply_to === m.seq && a.from !== m.from) } : {}),
     }));
   const away = store.away()[name];
@@ -518,6 +522,53 @@ function printPerson(name) {
   // Active or idle, for someone else who is online, when the relay says.
   const activity = online && name !== room.name && Array.isArray(s.active) ? { active: s.active.includes(name) } : {};
   emit({ name, online, ...activity, away: away ? away.note : null, messages });
+}
+
+// The room's last messages from everyone, newest first, each whole: shown to
+// the person in the room pane's History and never put in a prompt.
+function printHistory() {
+  // Declared here, not beside the function: this runs before the rest of
+  // this file's constants exist.
+  const HISTORY_MAX = 50;
+  if (!room) {
+    emit({ messages: [] });
+    return;
+  }
+  const now = Date.now();
+  const all = store.messages();
+  const messages = all
+    .filter((m) => !m.status)
+    .slice(-HISTORY_MAX)
+    .reverse()
+    .map((m) => ({
+      seq: m.seq,
+      from: isPlainName(m.from) ? m.from : "a teammate",
+      kind: m.kind,
+      to: (Array.isArray(m.to) ? m.to : []).filter(isPlainName),
+      ago: ago(now - m.ts),
+      minutes: Math.max(0, Math.round((now - m.ts) / 60000)),
+      body: whole(m.body),
+      ...(m.kind === "ask" ? { answered: all.some((a) => a.reply_to === m.seq && a.from !== m.from) } : {}),
+    }));
+  emit({ messages });
+}
+
+// A teammate's message whole, for the pane to draw as markdown: its blank
+// lines and fences kept (unlike readable()), no control characters but tab
+// and newline, and its opening "From Name:" dropped, since the pane names who
+// wrote it. Only past the relay's own cap is it cut.
+function whole(body) {
+  const WHOLE_CHARS = 8000;
+  const text = String(body ?? "")
+    .replace(/\r\n?/g, "\n")
+    // Terminal colour and link escapes, whole, so pasted CLI output reads clean.
+    .replace(/\u001b\[[0-?]*[ -\/]*[@-~]/g, "")
+    .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, "")
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]+/g, " ")
+    .replace(/^From \p{Lu}[^\s:,]*(?: \p{Lu}[^\s:,]*){0,2}[:,.]\s*/u, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return text.length > WHOLE_CHARS ? `${text.slice(0, WHOLE_CHARS - 1)}…` : text;
 }
 
 function ago(ms) {

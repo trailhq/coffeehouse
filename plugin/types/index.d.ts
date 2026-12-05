@@ -46,6 +46,8 @@ export type RoomView =
 // One thing a teammate told the room, as check-inbox's `person` prints it;
 // `answered`, on a question, whether anyone answered it.
 export type Said = { seq: number; kind: string; to: string[]; ago: string; minutes: number; body: string; answered?: boolean }
+// One thing anyone told the room, as check-inbox's `history` prints it.
+export type Heard = Said & { from: string }
 // A teammate's table, opened from the room: who, whether they're online (and
 // then `active`, a turn in the last ten minutes, or idle, when known), their
 // away note, and the last few things they said, newest first. `me` when it is
@@ -54,6 +56,13 @@ export type Table = { who: string; name: string; me: boolean; online: boolean; a
 
 declare module 'claude-code' {
   interface PluginState {
-    coffeehouse: { room: Shaped<RoomView | null>; table: Shaped<Table | null>; home: string | null }
+    coffeehouse: {
+      room: Shaped<RoomView | null>
+      table: Shaped<Table | null>
+      // The room's History while it is open, and which messages in the pane are opened whole.
+      history: Shaped<Heard[] | null>
+      expanded: Shaped<number[]>
+      home: string | null
+    }
   }
 }

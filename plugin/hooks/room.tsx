@@ -1,8 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
-import type { Ask, RoomView, Seat, Table } from '../types'
-import { MAX_ASKS, SEAT_CELLS, SEAT_SIZE, roomView, saidHow, seatCells, seatSvg, someNames } from './room-scene'
+import type { Ask, Heard, RoomView, Said, Seat, Table } from '../types'
+import { CLIP_ROWS, MAX_ASKS, SEAT_CELLS, SEAT_SIZE, clip, heardHow, roomView, saidHow, seatCells, seatSvg, someNames } from './room-scene'
 import type { Pose, Status } from './room-scene'
 import type { Hooks } from './register'
 import { moreLine } from './room-scene'
@@ -16,9 +16,12 @@ import { moreLine } from './room-scene'
 // mark it read. The line above the prompt points here: it says who is active
 // and what waits on you, and its one button opens this pane.
 // It opens by itself in an app when the session is in a room, and stays shut
-// in later sessions once the person closes it, until /coffeehouse:room.
+// in later sessions once the person closes it, until /room.
 // Pressing a name opens that teammate's table: the last few things they told
 // the room, and an Ask button that starts a question to them in the prompt.
+// History, from the header (or /room history), lists the room's last
+// messages from everyone, newest first. A long message, there or at a table, shows its first few rows, and `more`
+// opens it whole in place.
 // Kept to few words: what a mark can say (a dot for unread, a bubble for a
 // wait) is not written out, and each line is one row, the rest a press away.
 
@@ -33,6 +36,9 @@ const CLOSED = 'roomClosed'
 // version stored, which outlives a reload.
 const room = atom({ plugin: 'coffeehouse', key: 'room' } as const, null, { shape: 'room-4' })
 const table = atom({ plugin: 'coffeehouse', key: 'table' } as const, null, { shape: 'table-2' })
+// The room's History while it is open, and which messages are opened whole.
+const history = atom({ plugin: 'coffeehouse', key: 'history' } as const, null, { shape: 'history-3' })
+const expanded = atom({ plugin: 'coffeehouse', key: 'expanded' } as const, [], { shape: 'expanded-1' })
 // The folder the room was found from. The session's folder moves when Claude
 // changes into a subfolder or another checkout; the room stays where it was.
 const home = atom({ plugin: 'coffeehouse', key: 'home' } as const, null)
@@ -68,6 +74,11 @@ async function readTable($: EngineInterface, seat: Pick<Seat, 'who' | 'name'>, m
   return { who: seat.who, name: seat.name, me, online: got.online === true, ...(typeof got.active === 'boolean' ? { active: got.active } : {}), away: got.away ?? null, messages: got.messages ?? [] }
 }
 
+async function readHistory($: EngineInterface): Promise<Heard[]> {
+  const got = (await checkInbox($, ['history'], await projectDir($))) as { messages?: Heard[] }
+  return got.messages ?? []
+}
+
 // The pane reads the room every few seconds only once it has found one, so
 // a session outside a room runs nothing for it. Reset as the module
 // registers: a reload starts a new timer, as it re-runs session.start.
@@ -86,6 +97,15 @@ async function poll($: EngineInterface): Promise<RoomView> {
     const fresh = await readTable($, open, open.me).catch(() => open)
     if (JSON.stringify(fresh) !== JSON.stringify(open)) await update($, table, () => fresh)
   }
+  const heard = await read($, history)
+  if (heard) {
+    const fresh = await readHistory($).catch(() => heard)
+    if (JSON.stringify(fresh) !== JSON.stringify(heard)) await update($, history, () => fresh)
+  }
+  // Only messages still on view stay opened, so the list can't grow forever.
+  const onView = new Set([...((await read($, history)) ?? []), ...((await read($, table))?.messages ?? [])].map(m => m.seq))
+  const opened = await read($, expanded)
+  if (opened.some(seq => !onView.has(seq))) await update($, expanded, () => opened.filter(seq => onView.has(seq)))
   return next
 }
 
@@ -96,6 +116,29 @@ async function openTable($: EngineInterface, seat: Seat, me: boolean): Promise<v
   } catch (err) {
     $.ui.toast(`Coffeehouse couldn't open ${seat.name}'s table: ${err instanceof Error ? err.message : String(err)}`)
   }
+}
+
+async function openHistory($: EngineInterface): Promise<void> {
+  try {
+    const got = await readHistory($)
+    await update($, table, () => null)
+    await update($, history, () => got)
+  } catch (err) {
+    $.ui.toast(`Coffeehouse couldn't read the room's history: ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
+// Back to the room view: no table or History open, nothing opened whole, so
+// a pane that isn't showing them doesn't keep reading them.
+async function resetView($: EngineInterface): Promise<void> {
+  await update($, table, () => null)
+  await update($, history, () => null)
+  await update($, expanded, () => [])
+}
+
+// Opens a long message whole, or clips it again.
+async function toggleOpen($: EngineInterface, seq: number): Promise<void> {
+  await update($, expanded, opened => (opened.includes(seq) ? opened.filter(s => s !== seq) : [...opened, seq]))
 }
 
 // Starts a question to a teammate in the prompt box; the person finishes it
@@ -142,7 +185,7 @@ async function markRepliesRead($: EngineInterface, upTo: number): Promise<void> 
 // The pane's part of the session's start. Opened unasked only in a room,
 // only where a pane docks beside the chat (an app), and not once the person
 // has closed it; the terminal, and anyone who closed it, open it with
-// /coffeehouse:room.
+// /room.
 export async function startRoom($: EngineInterface): Promise<void> {
   const registered = await $.command.register({ name: 'room', description: 'Show the Coffeehouse room in a pane beside the chat' })
   command = registered.command
@@ -159,8 +202,12 @@ export const roomHooks: Hooks = on => {
   ticking = false
   command = null
 
-  on('command.run', { command: 'room' }, async $ => {
+  on('command.run', { command: 'room' }, async ($, e) => {
     await $.store.delete(CLOSED)
+    // `/room history` opens it at the room's History; plain
+    // `/room`, at the room.
+    if (String((e as { args?: unknown }).args ?? '').trim().toLowerCase() === 'history') await openHistory($)
+    else await resetView($)
     await poll($)
     await $.ui.open({ id: PANE, title: TITLE })
     return { text: 'Coffeehouse room opened.' }
@@ -169,6 +216,7 @@ export const roomHooks: Hooks = on => {
   // The person closing the pane keeps it shut in later sessions.
   on('ui.close', async ($, e, next) => {
     if (e.id === PANE && e.origin.kind === 'person') await $.store.set(CLOSED, true)
+    if (e.id === PANE) await resetView($)
     return next(e)
   })
 
@@ -176,6 +224,8 @@ export const roomHooks: Hooks = on => {
     const { Box, Text, Button, Markdown } = $.ui.resolve(e)
     const view = await read($, room)
     const open = await read($, table)
+    const heard = await read($, history)
+    const opened = await read($, expanded)
     const columns = e.props.bodyColumns
     const graphic = e.surface !== 'terminal'
 
@@ -215,6 +265,63 @@ export const roomHooks: Hooks = on => {
     }
     const pose = (seat: Seat): Pose => (seat.away ? 'away' : seat.waited ? 'waited' : 'here')
 
+    // One message: what it was and when, then its words as markdown, so a
+    // link opens. One taller than CLIP_ROWS shows its first rows, still as
+    // markdown, and `▸ n more lines`, which opens it whole in place; `▾ less`
+    // clips it again. A teammate's own words, never put in a prompt. With
+    // `sentence`, its header is a sentence (History); else what it was (a table).
+    const said = (m: Said | Heard, sentence = false) => {
+      const cut = clip(m.body, columns, CLIP_ROWS)
+      const whole = cut.hidden === 0 || opened.includes(m.seq)
+      const how = 'from' in m && sentence ? heardHow(m.from, m.kind, m.to, view.me?.who) : null
+      return (
+        <Box key={`said-${m.seq}`} flexDirection="column">
+          <Box flexDirection="row" justifyContent="space-between" gap={1}>
+            {how ? (
+              <Text dimColor size="footnote" wrap="truncate-end">
+                <Text weight="semibold">{how.who}</Text>
+                {` ${how.verb} `}
+                {how.forMe ? <Text color="claude">{how.to}</Text> : how.to}
+                {m.answered ? ' ✓' : ''}
+              </Text>
+            ) : (
+              <Text dimColor size="footnote" wrap="truncate-end">
+                {saidHow(m.kind, m.to)}
+                {m.answered ? ' ✓' : ''}
+              </Text>
+            )}
+            <Text dimColor size="footnote">{m.ago}</Text>
+          </Box>
+          <Markdown text={whole ? m.body : cut.text} />
+          {cut.hidden > 0 && (
+            <Box flexDirection="row">
+              <Button
+                key={`more-${m.seq}`}
+                label={whole ? '▾ less' : `▸ ${cut.hidden} more line${cut.hidden === 1 ? '' : 's'}`}
+                plain
+                dimColor
+                onPress={() => toggleOpen($, m.seq)}
+              />
+            </Box>
+          )}
+        </Box>
+      )
+    }
+
+    // The room's History: its last messages from everyone, newest first.
+    if (heard) {
+      return (
+        <Box flexDirection="column" gap={1}>
+          <Box flexDirection="row" gap={1}>
+            <Button key="back" label="‹ Room" plain dimColor onPress={() => update($, history, () => null)} />
+            <Text weight="semibold">History</Text>
+          </Box>
+          {heard.length === 0 && <Text dimColor>Nothing said yet.</Text>}
+          {heard.map(m => said(m, true))}
+        </Box>
+      )
+    }
+
     // A teammate's table, opened: the picture larger, their state in a few
     // words, an Ask button, then what they last told the room, newest first.
     // Their own words, drawn as markdown so a link opens, never put in a prompt.
@@ -239,18 +346,7 @@ export const roomHooks: Hooks = on => {
             </Box>
           </Box>
           {open.messages.length === 0 && <Text dimColor>Nothing said this week.</Text>}
-          {open.messages.map(m => (
-            <Box key={`said-${m.seq}`} flexDirection="column">
-              <Box flexDirection="row" justifyContent="space-between" gap={1}>
-                <Text dimColor size="footnote" wrap="truncate-end">
-                  {saidHow(m.kind, m.to)}
-                  {m.answered ? ' ✓' : ''}
-                </Text>
-                <Text dimColor size="footnote">{m.ago}</Text>
-              </Box>
-              <Markdown text={m.body} />
-            </Box>
-          ))}
+          {open.messages.map(m => said(m))}
         </Box>
       )
     }
@@ -328,13 +424,16 @@ export const roomHooks: Hooks = on => {
       <Box flexDirection="column" gap={1}>
         <Box flexDirection="row" justifyContent="space-between">
           <Text mono>coffeehouse</Text>
-          {view.connected ? (
-            <Text dimColor>
-              <Text color="claude">●</Text> {view.active === null ? `${view.here} here` : `${view.active} active · ${view.here - view.active} idle`}
-            </Text>
-          ) : (
-            <Text dimColor>reconnecting…</Text>
-          )}
+          <Box flexDirection="row" gap={1}>
+            {view.connected ? (
+              <Text dimColor>
+                <Text color="claude">●</Text> {view.active === null ? `${view.here} here` : `${view.active} active · ${view.here - view.active} idle`}
+              </Text>
+            ) : (
+              <Text dimColor>reconnecting…</Text>
+            )}
+            <Button key="history" label="History" plain dimColor onPress={() => openHistory($)} />
+          </Box>
         </Box>
         {asks.map(card)}
         {moreAsks > 0 && <Text color="error">+{moreAsks} more waiting on you</Text>}
