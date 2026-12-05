@@ -59,3 +59,25 @@ and read it in full without leaving the pane.
 ## Left to the builder
 
 - Tests in `plugin/tests/room.test.tsx` and for `check-inbox history`.
+
+## Addendum: threads and polish (agreed after the first local test)
+
+- **Threads.** `reply_to` already links a message to the one it answers, for
+  any kind. `check-inbox history` groups the messages touched by the last 50
+  into threads: follow `reply_to` to a message with none (or one the store
+  doesn't hold, or a loop), and that is the thread's first message, fetched
+  even when it is older than the window. Each thread lists its first message
+  and its replies oldest first (the last 20, with a count of earlier ones),
+  and threads are ordered by their latest message, newest first. No relay or
+  protocol change.
+- In the pane each thread shows its first message, then `▸ n replies ·
+  latest: Name, 14m` which opens the replies indented beneath it. The thread
+  with the latest reply starts open; a press opens or shuts any thread.
+- **A clipped message renders as markdown**: its text is cut at the row where
+  5 rows run out (a code fence left open at the cut is closed), so bold and
+  code look the same clipped as opened.
+- **`more` says how much**: `▸ n more lines`, and `▾ less` when open.
+- **Header reads as a sentence**: "Rushabh answered you", "You asked
+  Rushabh", "Prats told the room"; a message addressed to you shows "you" in
+  the accent colour.
+- **One header row**: `‹ Room` and `History` on the same row.
