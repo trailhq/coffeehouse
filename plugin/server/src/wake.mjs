@@ -91,7 +91,8 @@ export function nextWake({ store, seen, autoAnswer = false, agent = null, now = 
 }
 
 // A turn the hooks saw start and never saw end (the person interrupted it, or
-// the agent stopped) stops counting as running after this long.
+// the agent stopped) stops counting as running once its hooks have been quiet
+// this long: each tool call moves its time on.
 const STALE_TURN_MS = 30 * 60 * 1000;
 
 // A session whose hooks haven't run for this long is taken as closed: an agent

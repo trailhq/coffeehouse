@@ -279,9 +279,19 @@ function startSession() {
 
 // Every hook event marks its session as the one used last, so the wake goes
 // to the session the person is working in, and a session dropped after a
-// wake couldn't reach it comes back.
+// wake couldn't reach it comes back. A tool call also keeps a running turn
+// running: a turn is taken as over only once its hooks have gone quiet (see
+// STALE_TURN_MS in wake.mjs), so a long turn isn't woken and held mid-way.
 function touchSession() {
-  store.updateHookState((h) => ({ sessions: { ...h.sessions, [session]: Date.now() }, agents: ofAgent(h.agents) }));
+  store.updateHookState((h) => {
+    const now = Date.now();
+    const turn = h.turns?.[session];
+    return {
+      sessions: { ...h.sessions, [session]: now },
+      agents: ofAgent(h.agents),
+      ...(turn?.state === "running" && { turns: { ...h.turns, [session]: { ...turn, at: now } } }),
+    };
+  });
 }
 
 // The folder's record of which agent each session is, with this session's:

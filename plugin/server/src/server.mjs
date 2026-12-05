@@ -38,6 +38,11 @@ const FEATURES = clientFeatures();
 // The name this agent's hooks give its sessions (see agent.mjs): its wake and
 // its folder lookup take only those, never another agent's in the same folder.
 const AGENT = agentTag(process.env.COFFEEHOUSE_AGENT);
+// A name it can't use leaves the server untagged, which wakes none of its own
+// agent's sessions; say so, or an adapter's typo turns the wake off unseen.
+if (process.env.COFFEEHOUSE_AGENT && !AGENT) {
+  log(`coffeehouse: COFFEEHOUSE_AGENT ${JSON.stringify(process.env.COFFEEHOUSE_AGENT.slice(0, 60))} isn't a name Coffeehouse can use (lowercase letters, digits and dashes), so this agent's sessions won't be woken`);
+}
 // Where this build comes from: a Claude Code plugin's manifest, or the package.
 const repository = () => repositoryOf(PLUGIN_ROOT) ?? repositoryOf(SERVER_ROOT);
 // Help for starting or joining a room, in the client's own terms.

@@ -41915,6 +41915,9 @@ var PLUGIN_ROOT = path4.resolve(SERVER_ROOT, "..");
 var VERSION2 = packageVersion(SERVER_ROOT) ?? pluginVersion(PLUGIN_ROOT);
 var FEATURES = clientFeatures();
 var AGENT = agentTag(process.env.COFFEEHOUSE_AGENT);
+if (process.env.COFFEEHOUSE_AGENT && !AGENT) {
+  log(`coffeehouse: COFFEEHOUSE_AGENT ${JSON.stringify(process.env.COFFEEHOUSE_AGENT.slice(0, 60))} isn't a name Coffeehouse can use (lowercase letters, digits and dashes), so this agent's sessions won't be woken`);
+}
 var repository = () => repositoryOf(PLUGIN_ROOT) ?? repositoryOf(SERVER_ROOT);
 var START_OR_JOIN = FEATURES.commands ? "Start one with /coffeehouse:start or join with /coffeehouse:join." : "Ask to start a room, or to join one with an invite.";
 for (const oldHome of oldHomes()) {

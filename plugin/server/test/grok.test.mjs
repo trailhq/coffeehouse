@@ -355,6 +355,10 @@ test("the README walks a new user through Grok Build in order, with the wake kep
     at = found + step.length;
   }
   assert.match(grok, /experimental/i);
+  // Codex's servers before 0.1.45 don't look at which agent a session is, so
+  // one in the same folder can take a woken Grok session for its own.
+  const wake = grok.slice(grok.indexOf("COFFEEHOUSE_EXPERIMENTAL_WAKE=1 grok"));
+  assert.match(wake.slice(0, wake.indexOf("\n")), /Codex in the same folder.{0,80}0\.1\.45 or later before you turn this on/s, "an older Codex copy must be updated first");
   assert.equal(readme.split("grok plugin install trailhq/coffeehouse#plugin").length - 1, 1, "the steps are in one place");
   // Grok also loads Claude Code's plugins, but a Claude Code copy from before
   // Grok support doesn't know Grok's folders: install it in Grok itself.
@@ -516,6 +520,22 @@ test("a Grok server beside a Codex session leaves that session alone", async () 
   }
 });
 
+// A name the server can't use leaves it untagged, which wakes none of its
+// own agent's sessions: an adapter's typo would turn its wake off unseen.
+test("a server given an agent name it can't use says so in its log; a usable one says nothing", async () => {
+  const home = tmp("coffeehouse-agent-name-home-");
+  const folder = roomAskedOf(home);
+  for (const [name, said] of [["Grok Build", true], ["grok", false]]) {
+    const s = await startServer({ home, cwd: folder, env: { COFFEEHOUSE_AGENT: name }, logs: true });
+    try {
+      await s.call("pair_status");
+      assert.equal(s.logs().includes(`COFFEEHOUSE_AGENT "${name}"`), said, s.logs());
+    } finally {
+      await s.client.close();
+    }
+  }
+});
+
 test("Codex's server finds its folder from Codex's sessions, not from Grok's", () => {
   const home = tmp("coffeehouse-claim-home-");
   const codexFolder = roomAskedOf(home);
@@ -543,6 +563,27 @@ test("a woken Grok turn is held even when the person's last turn never reached S
   const tool = (tool_name) => decision(grokHook("pretool", { home, folder, input: { tool_name, tool_input: {} } }));
   assert.equal(tool("Shell"), "deny");
   assert.equal(tool("coffeehouse__pair_inbox"), "allow");
+});
+
+// A turn counts as over once its hooks have been quiet for half an hour, not
+// half an hour after it began: a person's long turn, still running tools, is
+// theirs, and a message that arrives waits for it to end.
+test("a person's turn still running tools after half an hour keeps every tool when a message arrives", () => {
+  for (const adapter of ["codex", "grok"]) {
+    const home = tmp(`coffeehouse-${adapter}-long-turn-home-`);
+    const folder = roomAskedOf(home);
+    const store = new Store(path.join(home, ".coffeehouse"), folder);
+    const hook = (event, input) => agentHook(adapter, event, { home, folder, session: "s1", input });
+    hook("session");
+    hook("prompt", { prompt: "refactor the store" });
+    store.updateHookState((h) => ({ turns: { ...h.turns, s1: { state: "running", at: Date.now() - 31 * 60 * 1000 } } }));
+    hook("tool", { tool_name: "Shell", tool_input: { command: "npm test" }, tool_response: {} });
+    const seen = {};
+    nextWake({ store, seen, agent: adapter });
+    store.appendMessage(askOf(2));
+    assert.equal(nextWake({ store, seen, agent: adapter }), null, `${adapter}: the turn is still going, so the message waits`);
+    assert.equal(decision(hook("pretool", { tool_name: "Shell", tool_input: {} })), "allow", `${adapter}: the person's turn keeps its tools`);
+  }
 });
 
 test("with auto-answer on, a woken Grok turn may send answers, though Grok runs no prompt hook for it", () => {
