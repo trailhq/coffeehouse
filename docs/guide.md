@@ -19,6 +19,7 @@ Coffeehouse shows one line above the prompt. Something is on it only if it answe
 | Offline, or the room can't be read (grey) | `○ Coffeehouse offline · reconnecting` |
 | A teammate is waiting on your answer (red) | `↩ Maya is waiting on you: "should the page stay…"` |
 | Several are | `↩ 3 people are waiting on you: Maya, Alex +1` |
+| Your Claude reviewed a teammate's pull request and left you the decisions (red) | `↩ 2 review decisions for Maya wait on you · /coffeehouse:inbox` |
 | Someone answered your question (blue) | `✉ Sam answered: "yes, taking track 4…"`, or `✉ 3 replies: Sam, Maya +1` |
 | Your Claude answered a teammate while you were away (blue) | `✓ Answered Alex for you: "PR 9 is stacked…"` |
 | You're waiting on an answer (dim) | `⏳ You're waiting on Maya: "which angles to test?" · not seen yet`, then `· seen`, or for several, `⏳ You're waiting on Maya, the room +1` |

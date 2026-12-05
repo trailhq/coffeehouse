@@ -60,3 +60,10 @@ The routine list is settled without the reviewer. It goes back and forth until i
 **If you reviewed** and an ask marked `[review fixes: …]` arrives: call `pair_review` `checkout` with its number. It shows what you found last time and how to see only what changed since. Check each finding against its fix, look at anything the fixes touched, and report again. A finding you and the author's agent still disagree on after three rounds goes to the human list, with both views in your recommendation.
 
 When the routine list is empty, `report` gives a message marked `waiting`: only your user's decisions are left.
+
+### What only the reviewer decides
+The human list is your user's alone. `report` keeps it on their machine, and the message to the author says "not yet seen by" them: until your user has decided an item, it is not approved, and neither side treats it as if it were. Never decide an item for your user, and never tell the author an item is fine because you recommended it.
+
+When your user is at the keyboard and a list is waiting (the headline and `/coffeehouse:inbox` say so), show it with `pair_review` `action: "list"`: one short list, each item with its file, why it needs them and your recommendation. Ask what they decide on each. When they have decided every item, call `pair_review` with `action: "decide"` and their decisions in their words (`ok`, or `change` with what they want instead). It returns the message for the author: show it word for word, and send it on their yes as it says.
+
+**If your user asked for the review** and an answer marked `[review waiting: …]` arrives, tell them: the routine part is settled, how many items wait for the reviewer, and that the reviewer has not seen them yet. Don't merge, and don't act on the recommendations as if they were decisions. When `[review decisions: …]` arrives, show your user each decision in full; anything to change is fixed like a routine finding and sent back as fixes.

@@ -35,6 +35,7 @@ import { fileURLToPath } from "node:url";
 import { agentName, clientFeatures, hint } from "../server/src/agent.mjs";
 import { clearAnswered, firstWords, headlineItems, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
 import { repoInvite } from "../server/src/invite.mjs";
+import { heldReviews } from "../server/src/review.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, dropSession, liveSessions } from "../server/src/wake.mjs";
 import { Store, adoptRooms, bindAgentSession, bindSession, forgetAgentSession, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings } from "../server/src/store.mjs";
 
@@ -186,6 +187,21 @@ if (event === "session") {
     } else if (seen.some((n) => !known.has(n))) {
       store.updateHookState({ knownNames: [...known, ...seen.filter((n) => !known.has(n))] });
     }
+  }
+  // Reviews this person's agent did while they were away, with decisions
+  // only they can make: said once per list, when they next write.
+  const waiting = heldReviews(store).filter((e) => !e.seen && isPlainName(e.author));
+  const told = store.hookState().reviewsToldAt ?? 0;
+  const untold = waiting.filter((e) => e.at > told);
+  if (untold.length) {
+    store.updateHookState({ reviewsToldAt: Math.max(...untold.map((e) => e.at)) });
+    const items = untold.reduce((n, e) => n + e.human.length, 0);
+    lines.push(
+      `coffeehouse: you reviewed ${untold.map((e) => `${q(e.author)}'s pull request`).join(" and ")} while your user was away. ` +
+        (items
+          ? `${items} decision(s) only they can make are waiting, and nothing in them is approved until they decide. Tell them in one line now, and show the list (pair_review, action list) when they say so or once their request is done.`
+          : `Nothing needs their decision. Tell them in one line; pair_review with action list shows what was found.`),
+    );
   }
   const update = newerAvailable();
   if (update && store.hookState().updateNotified !== update) {

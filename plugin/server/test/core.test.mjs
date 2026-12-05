@@ -784,6 +784,7 @@ test("the inbox sorts what's new into waiting on me, replies, answered for me an
   assert.deepEqual(seqs(s.rest), [1, 3, 4, 7, 9], "everything else unread, each message in one section only");
 
   assert.deepEqual(headlineItems(store, now), {
+    decisions: [],
     waitingOnMe: [{ who: "Prats", quote: "should the page stay up while we move?" }],
     replies: [{ who: "Nithin", quote: "yes, taking track 4 today" }],
     answeredForYou: [{ who: "Revanth", quote: "PR 9 is stacked on PR 8." }],

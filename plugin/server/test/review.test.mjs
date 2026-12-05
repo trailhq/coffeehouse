@@ -259,3 +259,112 @@ test("three rounds that don't settle it end the loop: what is left goes to a per
     await s.client.close();
   }
 });
+
+// --- The reviewer's own list: kept until they decide, never approved before ---
+
+import { headlineItems, inboxSections } from "../src/inbox.mjs";
+import { decideHeld, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen } from "../src/review.mjs";
+
+const HUMAN2 = [...HUMAN, { file: "migrations/004.sql", line: 12, why: "irreversible", what: "Drops the legacy_name column.", recommendation: "Keep the column for one release." }];
+
+test("what only the reviewer can decide waits on their machine, not yet seen, until they are shown it", () => {
+  const { store, review } = reviewRoom();
+  assert.deepEqual(heldReviews(store), []);
+  assert.equal(formatHeld([]), "No review is waiting on your user's decision.");
+  holdReview(store, { review, seq: 1, author: "Rushabh", human: splitFindings({ human: HUMAN2 }).human, rounds: 2 });
+  const [entry] = heldReviews(store);
+  assert.deepEqual({ pr: entry.pr, seq: entry.seq, author: entry.author, seen: entry.seen, items: entry.human.length }, { pr: review.pr, seq: 1, author: "Rushabh", seen: false, items: 2 });
+  assert.deepEqual(headlineItems(store).decisions, [{ who: "Rushabh", count: 2, seen: false }]);
+  assert.equal(inboxSections(store).decisions.length, 1);
+  assert.equal(
+    formatHeld([entry]),
+    [
+      `Rushabh's pull request https://github.com/acme/app/pull/12, reviewed at commit ${review.commit.slice(0, 12)} (request #1). Routine findings were settled with Rushabh's agent in 2 rounds.`,
+      "2 decisions for your user:",
+      "1. app.js:1 [behaviour change]: Every caller now has to pass a name; the old greeting is gone.",
+      "   Recommended: Keep the old greeting when no name is given.",
+      "2. migrations/004.sql:12 [can't be undone]: Drops the legacy_name column.",
+      "   Recommended: Keep the column for one release.",
+    ].join("\n"),
+  );
+  markHeldSeen(store);
+  assert.equal(heldReviews(store)[0].seen, true);
+  // A new report replaces the list, and it is unseen again.
+  holdReview(store, { review, seq: 3, author: "Rushabh", human: splitFindings({ human: HUMAN }).human, rounds: 2 });
+  assert.deepEqual(heldReviews(store).map((e) => [e.seq, e.human.length, e.seen]), [[3, 1, false]]);
+});
+
+test("the reviewer decides every item, in their words, or the list stays waiting", () => {
+  const { store, review } = reviewRoom();
+  holdReview(store, { review, seq: 1, author: "Rushabh", human: splitFindings({ human: HUMAN2 }).human, rounds: 1 });
+  const [entry] = heldReviews(store);
+  assert.throws(() => decideHeld(entry, [{ item: 1, verdict: "ok" }]), /no decision yet for item 2: your user decides every item/);
+  assert.throws(() => decideHeld(entry, [{ item: 1, verdict: "ok" }, { item: 2, verdict: "change" }]), /item 2 is to be changed: say what your user wants instead/);
+  assert.throws(() => decideHeld(entry, [{ item: 3, verdict: "ok" }]), /there is no item 3/);
+  assert.throws(() => decideHeld(entry, [{ item: 1, verdict: "approve" }]), /needs a verdict/);
+  const decided = decideHeld(entry, [{ item: 2, verdict: "change", note: "Keep the column until 2.0." }, { item: 1, verdict: "ok" }]);
+  assert.equal(
+    formatDecisions({ entry, reviewer: "Sam", decided }),
+    [
+      `Sam's decisions on https://github.com/acme/app/pull/12 at commit ${review.commit.slice(0, 12)}. Sam has seen this review.`,
+      "",
+      "1. app.js:1 [behaviour change]: Every caller now has to pass a name; the old greeting is gone.",
+      "   Decision: fine as it is.",
+      "2. migrations/004.sql:12 [can't be undone]: Drops the legacy_name column.",
+      "   Decision: change it. Keep the column until 2.0.",
+      "",
+      "1 to change. Send the fixes back for another look when they are pushed.",
+    ].join("\n"),
+  );
+  assert.match(formatDecisions({ entry, reviewer: "Sam", decided: decideHeld(entry, [{ item: 1, verdict: "ok" }, { item: 2, verdict: "ok" }]) }), /Nothing to change\. Merging is still yours to do\.$/);
+});
+
+test("through the server: a report keeps the list, the reviewer is shown it, and their decisions make the message", async () => {
+  const room = reviewRoom();
+  const s = await reviewer(room);
+  try {
+    assert.match((await s.review({ action: "list" })).text, /No review is waiting/);
+    const report = (await s.review({ action: "report", seq: 1, human: HUMAN })).text;
+    assert.match(report, /kind: "waiting"/);
+    assert.match(report, /The list for Sam is kept for them and shown when they are back; until they decide it, nothing in it is approved\./);
+    assert.match(report, /Needs Sam \(1\), not yet seen by Sam\. Nothing here is approved:/);
+    assert.equal(heldReviews(room.store)[0].seen, false);
+    const inbox = (await s.call("pair_inbox", { grouped: true })).text;
+    assert.match(inbox, /== Reviews waiting on your decision \(1\) ==[\s\S]*1 decision for your user:[\s\S]*Recommended: Keep the old greeting/);
+    assert.ok(inbox.indexOf("Reviews waiting on your decision") < inbox.indexOf("== Waiting on you"), "first in the inbox");
+    assert.equal(heldReviews(room.store)[0].seen, true, "opening the inbox shows it to them");
+    assert.match((await s.review({ action: "list" })).text, /They decide; you don't\./);
+    const undecided = await s.review({ action: "decide", seq: 1, decisions: [] });
+    assert.equal(undecided.isError, true);
+    assert.match(undecided.text, /no decision yet for item 1/);
+    const decided = (await s.review({ action: "decide", seq: 1, decisions: [{ item: 1, verdict: "change", note: "Keep the old greeting." }] })).text;
+    assert.match(decided, /Show your user this message word for word and ask for their yes\. On their yes, send it to Rushabh with pair_send: kind "answer", reply_to 1, review \{[^}]*kind: "decisions" \}/);
+    assert.match(decided, /Sam's decisions on[\s\S]*Decision: change it\. Keep the old greeting\./);
+    assert.equal(heldReviews(room.store).length, 1, "the list stays until the decisions are sent");
+    assert.equal((await s.review({ action: "decide", seq: 5, decisions: [] })).isError, true);
+  } finally {
+    await s.client.close();
+  }
+});
+
+test("a review with nothing for the reviewer leads no headline, and says so when they look", () => {
+  const { store, review } = reviewRoom();
+  holdReview(store, { review, seq: 1, author: "Rushabh", human: [], rounds: 1 });
+  assert.deepEqual(headlineItems(store).decisions, []);
+  assert.match(formatHeld(heldReviews(store)), /Nothing needs a decision\./);
+  assert.equal(formatDecisions({ entry: heldReviews(store)[0], reviewer: "Sam", decided: [] }), `Sam's decisions on https://github.com/acme/app/pull/12 at commit ${review.commit.slice(0, 12)}. Sam has seen this review.\n\nNothing needed a decision. Merging is still yours to do.`);
+});
+
+test("the reviewer is told once, at their next prompt, that decisions wait for them", () => {
+  const { home, folder, store, review } = reviewRoom();
+  const HOOK = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", "..", "hooks", "check-inbox.mjs");
+  const prompt = () => {
+    const out = execFileSync(process.execPath, [HOOK, "prompt", "--features=commands,wake"], { input: JSON.stringify({ cwd: folder, prompt: "hello" }), env: { PATH: process.env.PATH, HOME: home } }).toString();
+    return out ? JSON.parse(out).hookSpecificOutput.additionalContext : "";
+  };
+  store.markRead(1);
+  assert.doesNotMatch(prompt(), /you reviewed/);
+  holdReview(store, { review, seq: 1, author: "Rushabh", human: splitFindings({ human: HUMAN2 }).human, rounds: 1 });
+  assert.match(prompt(), /you reviewed "Rushabh"'s pull request while your user was away\. 2 decision\(s\) only they can make are waiting, and nothing in them is approved until they decide/);
+  assert.doesNotMatch(prompt(), /you reviewed/, "said once");
+});

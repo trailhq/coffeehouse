@@ -195,3 +195,93 @@ export function formatFindings({ review, reviewer, round = 1, routine, human }) 
   }
   return lines.join("\n");
 }
+
+// --- The reviewer's own list ---
+//
+// What only the reviewer can decide is kept on their machine until they have
+// decided it: <project>/reviews.json, one entry per pull request, replaced
+// each time their agent reports. Until they have been shown it, it is "not
+// yet seen", and nothing in it counts as approved.
+
+const HELD_FILE = "reviews.json";
+
+export function heldReviews(store) {
+  const held = store.readJson(HELD_FILE, {});
+  return Object.values(held).filter((e) => plainReview({ pr: e?.pr, commit: e?.commit, kind: "waiting" }) && Array.isArray(e.human));
+}
+
+// Keeps the list for the reviewer. `seq` is the request or fixes message it
+// answers, and `author` who asked.
+export function holdReview(store, { review, seq, author, human, rounds }, now = Date.now()) {
+  store.withLock("reviews.lock", () => {
+    const held = store.readJson(HELD_FILE, {});
+    store.writeJson(HELD_FILE, { ...held, [review.pr]: { pr: review.pr, commit: review.commit, seq, author, human, rounds, at: now, seen: false } });
+  });
+}
+
+// The reviewer has been shown their lists.
+export function markHeldSeen(store) {
+  store.withLock("reviews.lock", () => {
+    const held = store.readJson(HELD_FILE, {});
+    if (Object.values(held).some((e) => !e.seen)) store.writeJson(HELD_FILE, Object.fromEntries(Object.entries(held).map(([k, e]) => [k, { ...e, seen: true }])));
+  });
+}
+
+// The reviewer's decisions went to the author: the list is done.
+export function dropHeld(store, pr) {
+  let dropped = null;
+  store.withLock("reviews.lock", () => {
+    const { [pr]: entry, ...rest } = store.readJson(HELD_FILE, {});
+    if (!entry) return;
+    dropped = entry;
+    store.writeJson(HELD_FILE, rest);
+  });
+  return dropped;
+}
+
+// The lists as the reviewer is shown them: one short list per pull request,
+// each item with their agent's recommendation.
+export function formatHeld(entries) {
+  if (!entries.length) return "No review is waiting on your user's decision.";
+  return entries
+    .map((e) => {
+      const head = `${e.author}'s pull request ${e.pr}, reviewed at commit ${e.commit.slice(0, 12)} (request #${e.seq}). Routine findings were settled with ${e.author}'s agent${e.rounds ? ` in ${e.rounds} round${e.rounds === 1 ? "" : "s"}` : ""}.`;
+      if (!e.human.length) return `${head}\nNothing needs a decision. Your user can tell ${e.author} they have seen it (action decide, with no decisions), or leave it.`;
+      return [head, `${e.human.length} decision${e.human.length === 1 ? "" : "s"} for your user:`, ...e.human.map((f, i) => `${i + 1}. ${where(f)} [${HUMAN_REASONS[f.why]}]: ${f.what}\n   Recommended: ${f.recommendation}`)].join("\n");
+    })
+    .join("\n\n");
+}
+
+const VERDICTS = { ok: "fine as it is", change: "change it" };
+
+// The reviewer's decisions, one for every item on their list: a list is
+// decided whole, or it stays waiting.
+export function decideHeld(entry, decisions = []) {
+  if (!Array.isArray(decisions)) throw new Error("decisions is a list, one for each item");
+  const byItem = new Map();
+  for (const d of decisions) {
+    if (!Number.isInteger(d?.item) || d.item < 1 || d.item > entry.human.length) throw new Error(`there is no item ${d?.item} on this list (it has ${entry.human.length})`);
+    if (!(d.verdict in VERDICTS)) throw new Error(`item ${d.item} needs a verdict: ok (fine as it is) or change`);
+    const note = line1(d.note);
+    if (d.verdict === "change" && !note) throw new Error(`item ${d.item} is to be changed: say what your user wants instead, in their words`);
+    byItem.set(d.item, { verdict: d.verdict, note: note || null });
+  }
+  const missing = entry.human.map((_, i) => i + 1).filter((n) => !byItem.has(n));
+  if (missing.length) throw new Error(`no decision yet for item ${missing.join(", ")}: your user decides every item, or the list stays waiting`);
+  return entry.human.map((f, i) => ({ ...f, ...byItem.get(i + 1) }));
+}
+
+// The decisions as the message the author reads. It says whose they are and
+// that they are decisions on these items, not a merge.
+export function formatDecisions({ entry, reviewer, decided }) {
+  const head = `${reviewer}'s decisions on ${entry.pr} at commit ${entry.commit.slice(0, 12)}. ${reviewer} has seen this review.`;
+  if (!decided.length) return `${head}\n\nNothing needed a decision. Merging is still yours to do.`;
+  const changes = decided.filter((d) => d.verdict === "change").length;
+  return [
+    head,
+    "",
+    ...decided.map((d, i) => `${i + 1}. ${where(d)} [${HUMAN_REASONS[d.why]}]: ${d.what}\n   Decision: ${VERDICTS[d.verdict]}.${d.note ? ` ${d.note}` : ""}`),
+    "",
+    changes ? `${changes} to change. Send the fixes back for another look when they are pushed.` : "Nothing to change. Merging is still yours to do.",
+  ].join("\n");
+}

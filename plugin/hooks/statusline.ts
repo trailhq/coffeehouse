@@ -50,6 +50,9 @@ type Status = {
   awaiting?: number
   questions?: Question[]
   waitingOnMe?: Quoted[]
+  // Reviews my agent did where items wait on my decision: whose pull
+  // request and how many items. Absent from hooks before reviews.
+  decisions?: { who: string; count: number; seen: boolean }[]
   replies?: Quoted[]
   answeredForYou?: Quoted[]
   waitingOn?: Waiting[]
@@ -86,6 +89,8 @@ export type Headline = {
   unread: number
   // The unread count is the main item itself, so it isn't said twice.
   unreadLeads?: boolean
+  // The inbox is where to act on it, even with nothing unread.
+  inbox?: boolean
   update?: string
 }
 // The headline as drawn: the main item, the dim rest, whether the inbox
@@ -162,6 +167,14 @@ export function headline(s: Status): Headline | undefined {
         : { lead: `${askers.length} people are waiting on you: ${someNames(askers)}` }
     return { ...rest, ...main, icon: '↩', tone: 'attention', notes: below('replies', 'answered', 'waiting') }
   }
+  // A review my agent did: what is left is mine alone to decide, and the
+  // author is waiting on it.
+  const decisions = s.decisions ?? []
+  if (decisions.length) {
+    const count = decisions.reduce((n, d) => n + d.count, 0)
+    const lead = `${plural(count, 'review decision', 'review decisions')} for ${someNames(decisions.map(d => d.who))} ${count === 1 ? 'waits' : 'wait'} on you`
+    return { ...rest, lead, icon: '↩', tone: 'attention', inbox: true, notes: below('replies', 'answered', 'waiting') }
+  }
   if (replies.length) {
     const main =
       replies.length === 1
@@ -215,7 +228,7 @@ function build(h: Headline, quote: string | undefined, dropped: Dropped[]): Line
   return {
     main: `${h.icon} ${h.lead}${quote ? `: "${quote}"` : ''}`,
     rest: rest.join(' · '),
-    command: h.unread > 0,
+    command: h.unread > 0 || h.inbox === true,
     after: h.update && !dropped.includes('update') ? `⬆ update to ${h.update}` : '',
   }
 }
