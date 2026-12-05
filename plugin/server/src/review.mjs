@@ -84,6 +84,21 @@ export function reviewAskFor(store, seq) {
   return { message: m, review };
 }
 
+// How many times the two agents go back and forth on routine findings before
+// what is left goes to a person: two agents that haven't agreed in three
+// rounds won't in a fourth.
+export const MAX_ROUNDS = 3;
+
+// Where a pull request's review stands, from the room's own messages: how
+// many rounds of routine findings this reviewer has sent, the last of them,
+// and the commit that round looked at (so the next one reads only what
+// changed since).
+export function reviewProgress(store, pr, reviewer) {
+  const sent = store.messages().filter((m) => m.from === reviewer && m.review?.pr === pr && ["findings", "waiting"].includes(plainReview(m.review)?.kind));
+  const last = sent.at(-1) ?? null;
+  return { rounds: sent.filter((m) => m.review.kind === "findings").length, last, lastCommit: last?.review.commit ?? null };
+}
+
 // Where this project's review copies are kept: one folder per commit, under
 // Coffeehouse's own folder for the project and never inside the person's
 // checkout.

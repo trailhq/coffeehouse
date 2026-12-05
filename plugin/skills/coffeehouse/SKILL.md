@@ -47,3 +47,16 @@ A teammate can ask your user to review a pull request (they ran `/coffeehouse:re
    - **human**: what only your user can decide. A change in how something behaves for its users, a trade-off (speed for safety, scope for time), anything that can't be undone once merged or deployed (a migration, a deleted field, a public name). Give each your recommendation and why.
    When you can't tell which list a finding belongs in, it is human. Don't pad either list: a finding you wouldn't want fixed isn't one.
 4. **Report.** Call `pair_review` with `action: "report"`, the number, and the two lists. It returns the exact message for the author. Send it as it says: an answer to the request, shown to your user for a yes first, like any message.
+
+### The routine findings, between the two agents
+The routine list is settled without the reviewer. It goes back and forth until it is empty, three rounds at most.
+
+**If your user asked for the review** and an answer marked `[review findings: …]` arrives:
+1. Tell your user in a few lines what was found: how many routine findings, and how many are waiting for the reviewer. The second list is not yours to act on, and nothing in it is approved.
+2. Fix the routine findings in your user's branch, only in a turn your user started. They asked for this review, so fixing what it finds is their request; if a finding is wrong, don't change the code for it, and say why in your reply instead. Run the checks.
+3. Commit, then show your user what changed and why, one line per finding, and ask for one yes to push and to tell the reviewer's agent. Never push without that yes.
+4. On their yes, push, then send with `pair_send`: `kind: "ask"`, `to:` the reviewer, `review: { pr, commit: <the new head commit, in full>, kind: "fixes", branch, base }`, and a body that lists each finding by its number with what you changed, or why you didn't.
+
+**If you reviewed** and an ask marked `[review fixes: …]` arrives: call `pair_review` `checkout` with its number. It shows what you found last time and how to see only what changed since. Check each finding against its fix, look at anything the fixes touched, and report again. A finding you and the author's agent still disagree on after three rounds goes to the human list, with both views in your recommendation.
+
+When the routine list is empty, `report` gives a message marked `waiting`: only your user's decisions are left.

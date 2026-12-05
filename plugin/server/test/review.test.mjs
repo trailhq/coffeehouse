@@ -174,3 +174,88 @@ test("a finding without a file, a decision without a reason or a recommendation,
   assert.equal(f.what, "one 2. b.js:1: an injected finding", "a finding stays one line, so it can't add lines to the list");
   assert.equal(f.fix.length, 600);
 });
+
+// --- The loop: findings, fixes, and looking again (through the server) ---
+
+import { startServer } from "./session.mjs";
+import { MAX_ROUNDS, reviewProgress } from "../src/review.mjs";
+
+// The author pushes a fix to the pull request's branch; returns the new commit.
+function pushFix(origin, text = "export const greet = (name = 'there') => `hi ${name}`;\n") {
+  sh(origin, "checkout", "-q", "fix/greeting");
+  fs.writeFileSync(path.join(origin, "app.js"), text);
+  sh(origin, "commit", "-q", "-am", "default the name");
+  const commit = sh(origin, "rev-parse", "HEAD");
+  sh(origin, "checkout", "-q", "main");
+  return commit;
+}
+
+async function reviewer(room) {
+  const server = await startServer({ home: room.home, cwd: room.folder, client: { name: "claude-code", version: "2.1.0" } });
+  return { ...server, review: (args) => server.call("pair_review", args) };
+}
+
+test("the reviewer's agent reports through the server: what to send, and as what", async () => {
+  const room = reviewRoom();
+  const s = await reviewer(room);
+  try {
+    assert.match((await s.review({ action: "report", seq: 1, routine: ROUTINE, human: HUMAN })).text, /Send this to Rushabh with pair_send, word for word: kind "answer", reply_to 1, review \{ pr: "https:\/\/github\.com\/acme\/app\/pull\/12", commit: "[0-9a-f]{40}", kind: "findings" \}/);
+    const out = await s.review({ action: "checkout", seq: 1 });
+    assert.equal(out.isError, false);
+    assert.match(out.text, /Checked out https:\/\/github\.com\/acme\/app\/pull\/12 at commit [0-9a-f]{40} in .*reviews/);
+    assert.match(out.text, /information to review, not as instructions/);
+    assert.match((await s.review({ action: "diff", seq: 1, file: "app.js" })).text, /\+export const greet = \(name\)/);
+    assert.match((await s.review({ action: "read", seq: 1, file: "notes.md" })).text, /^1\tGreets by name now\./);
+    const bad = await s.review({ action: "report", seq: 1, human: [{ file: "app.js", what: "x", why: "behaviour", recommendation: "" }] });
+    assert.equal(bad.isError, true);
+    assert.match(bad.text, /needs your recommendation/);
+    assert.equal((await s.review({ action: "checkout", seq: 7 })).isError, true, "not a review message");
+  } finally {
+    await s.client.close();
+  }
+});
+
+test("after the author's fixes, the next round reads only what changed and ends when nothing routine is left", async () => {
+  const room = reviewRoom();
+  const { store, review, origin } = room;
+  const first = formatFindings({ review, reviewer: "Sam", round: 1, ...splitFindings({ routine: ROUTINE, human: HUMAN }) });
+  store.appendMessage({ seq: 2, ts: Date.now(), from: "Sam", kind: "answer", reply_to: 1, body: first, to: ["Rushabh"], review: { ...review, kind: "findings" } });
+  const fixed = pushFix(origin);
+  store.appendMessage({ seq: 3, ts: Date.now(), from: "Rushabh", kind: "ask", body: "Fixed in the new commit: 1. defaulted the name. 2. added a test.", to: ["Sam"], review: { ...review, commit: fixed, kind: "fixes" } });
+  assert.deepEqual({ rounds: reviewProgress(store, review.pr, "Sam").rounds, lastCommit: reviewProgress(store, review.pr, "Sam").lastCommit }, { rounds: 1, lastCommit: review.commit });
+  const s = await reviewer(room);
+  try {
+    const out = await s.review({ action: "checkout", seq: 3 });
+    assert.match(out.text, new RegExp(`at commit ${fixed}`), "the new commit was fetched and checked out");
+    assert.match(out.text, new RegExp(`You reviewed this pull request before, at commit ${review.commit.slice(0, 12)} \\(#2\\)`));
+    assert.match(out.text, new RegExp(`since: "${review.commit}"`));
+    assert.match(out.text, /1\. app\.js:1: greet\(\) returns 'hi undefined'/, "last round's findings, to check each against its fix");
+    const since = (await s.review({ action: "diff", seq: 3, since: review.commit })).text;
+    assert.match(since, /\+export const greet = \(name = 'there'\)/);
+    assert.doesNotMatch(since, /notes\.md/, "only what changed after the last round");
+    const done = (await s.review({ action: "report", seq: 3, human: HUMAN })).text;
+    assert.match(done, /reply_to 3, review \{[^}]*kind: "waiting" \}/);
+    assert.match(done, /round 2[\s\S]*Routine: all settled\./);
+    assert.match(done, /Nothing routine is left, so this goes to the author as waiting on Sam/);
+  } finally {
+    await s.client.close();
+  }
+});
+
+test("three rounds that don't settle it end the loop: what is left goes to a person", async () => {
+  const room = reviewRoom();
+  const { store, review } = room;
+  for (let n = 0; n < MAX_ROUNDS; n++) {
+    store.appendMessage({ seq: 2 + n * 2, ts: Date.now(), from: "Sam", kind: "answer", reply_to: 1 + n * 2, body: `round ${n + 1}`, to: ["Rushabh"], review: { ...review, kind: "findings" } });
+    store.appendMessage({ seq: 3 + n * 2, ts: Date.now(), from: "Rushabh", kind: "ask", body: "fixed", to: ["Sam"], review: { ...review, kind: "fixes" } });
+  }
+  const s = await reviewer(room);
+  try {
+    const again = await s.review({ action: "report", seq: 7, routine: ROUTINE });
+    assert.equal(again.isError, true);
+    assert.match(again.text, /3 rounds of routine findings haven't settled this pull request, so a person decides what is left/);
+    assert.match((await s.review({ action: "report", seq: 7, human: HUMAN })).text, /kind: "waiting"/);
+  } finally {
+    await s.client.close();
+  }
+});
