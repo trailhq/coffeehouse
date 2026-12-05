@@ -426,3 +426,40 @@ test('a plain /room opens at the room and stops reading History', async ($, on) 
   expect((await ui.find({ type: 'Text', text: /^Here/ }))?.text).toBe('Here · karan')
   await ui.unmount()
 })
+
+// The line above the prompt says a reply waits and its button is the way to
+// it, so the button has to land on the room view, where the reply card and
+// Mark read are, whatever the pane was showing: as typing /room does.
+test("the bar's button brings the pane back from History or a table to the room, where the reply is", async ($, on) => {
+  const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+  const status = { ...STATUS, replies: [{ who: 'Prats', quote: 'yes, go ahead' }], answers: [{ seq: 205, from: 'Prats', body: 'yes, go ahead', ago: '1m ago' }] }
+  on('process.run', (_, e) => ran(JSON.stringify(e.argv.includes('history') ? HISTORY : e.argv.includes('person') ? PRATS : status)))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('session.surfaces', () => ({ value: ['desktop'] }))
+  on('command.register', () => ({ value: { command: 'room' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('store.get', () => ({ value: undefined }))
+  on('store.delete', () => ({ value: undefined }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
+
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const bar = await $.ui.mount({ plugin: 'coffeehouse', surface: 'desktop', component: 'AbovePrompt', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 5, bodyColumns: 160, scroll: { offset: 0, bodyRows: 4 }, view: {} } })
+  const onRoom = async () => Boolean(await pane.find({ type: 'Button', key: 'replies-read' })) && Boolean(await pane.find({ type: 'Text', text: /^Prats replied to you$/ }))
+  expect(await onRoom()).toBe(true)
+
+  await pane.press({ key: 'history' })
+  expect(await pane.find({ type: 'Text', text: /^History$/ })).toBeTruthy()
+  expect(await onRoom()).toBe(false)
+  await bar.press({ key: 'room' })
+  expect(await pane.find({ type: 'Text', text: /^History$/ })).toBeFalsy()
+  expect(await onRoom()).toBe(true)
+
+  await pane.press({ key: 'open-Prats' })
+  expect(await onRoom()).toBe(false)
+  await bar.press({ key: 'room' })
+  expect(await onRoom()).toBe(true)
+  await pane.unmount()
+  await bar.unmount()
+})

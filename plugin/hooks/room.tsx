@@ -163,10 +163,14 @@ export function roomCommand(): string | null {
   return command
 }
 
-// Opens the pane at the room, as a plain /room does; the line above the
-// prompt calls it.
-export async function openRoom($: EngineInterface): Promise<void> {
+// Opens the pane: at the room's History for `/room history`, else at the
+// room, leaving any table or History that was open, since the room view is
+// where what waits on you is. /room and the button on the line above the
+// prompt both come through here, so they can't differ.
+export async function openRoom($: EngineInterface, at: 'room' | 'history' = 'room'): Promise<void> {
   await $.store.delete(CLOSED)
+  if (at === 'history') await openHistory($)
+  else await resetView($)
   await poll($)
   await $.ui.open({ id: PANE, title: TITLE })
 }
@@ -203,13 +207,9 @@ export const roomHooks: Hooks = on => {
   command = null
 
   on('command.run', { command: 'room' }, async ($, e) => {
-    await $.store.delete(CLOSED)
     // `/room history` opens it at the room's History; plain
     // `/room`, at the room.
-    if (String((e as { args?: unknown }).args ?? '').trim().toLowerCase() === 'history') await openHistory($)
-    else await resetView($)
-    await poll($)
-    await $.ui.open({ id: PANE, title: TITLE })
+    await openRoom($, String((e as { args?: unknown }).args ?? '').trim().toLowerCase() === 'history' ? 'history' : 'room')
     return { text: 'Coffeehouse room opened.' }
   })
 

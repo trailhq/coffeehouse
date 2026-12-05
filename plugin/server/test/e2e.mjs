@@ -152,7 +152,14 @@ assert.match(await a.call("pair_inbox", { grouped: true }), /== Answered for you
 assert.deepEqual(statusOf(dirA).answeredForYou, [], "opening the inbox clears it");
 assert.match(await a.call("pair_inbox", { grouped: true }), /^Nothing new/);
 assert.match(await b.call("pair_inbox"), new RegExp(`reply to #${askSeq}\\)[\\s\\S]*HubSpot`));
-assert.deepEqual(statusOf(dirB).replies, [], "a reply clears once read");
+// Claude reading the reply doesn't clear it: the person may not have. It is
+// listed, whole, until they press Mark read in the room pane.
+const unreadReplies = statusOf(dirB);
+assert.deepEqual(unreadReplies.replies, [{ who: "Prathamesh", quote: "HubSpot form; sales already lives there." }], "a reply stays listed after Claude reads it");
+assert.deepEqual(unreadReplies.answers.map((r) => [r.from, r.body]), [["Prathamesh", "HubSpot form; sales already lives there."]]);
+assert.deepEqual(statusOf(dirB, "replies-read", String(unreadReplies.answers[0].seq)), { ok: true });
+assert.deepEqual(statusOf(dirB).replies, [], "a reply clears once the person marks it read");
+assert.deepEqual(statusOf(dirB).answers, []);
 
 // Away: someone messaging an away teammate is told at once.
 assert.match(await a.call("pair_away", { away: true, note: "Back tomorrow; ask Shrish meanwhile." }), /Marked away/);
