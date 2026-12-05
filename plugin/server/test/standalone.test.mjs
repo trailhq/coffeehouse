@@ -1,7 +1,7 @@
 // The Coffeehouse server as any coding agent runs it: on its own, with no
 // Claude Code environment, plugin folder or slash commands. Claude Code is one
 // client among several (Codex, Cursor, ...), and declares what it can do
-// through COFFEEHOUSE_CLIENT_FEATURES in the plugin's .mcp.json.
+// through COFFEEHOUSE_CLIENT_FEATURES in its adapter's mcp.json.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -10,14 +10,14 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { encrypt, newKey } from "../src/crypto.mjs";
+import { REPO_ROOM_FILES, encodeInvite, newRoomRelay, repoInvite, repoRelay } from "../src/invite.mjs";
 import { agentName, clientFeatures, hint, inviteText, messageLabel, plainClient } from "../src/agent.mjs";
 import { packageVersion } from "../src/store.mjs";
 import { repositoryOf } from "../src/feedback.mjs";
 import { RelayConnection } from "../src/relay-client.mjs";
 import { Store } from "../src/store.mjs";
+import { startServer } from "./session.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverRoot = path.resolve(here, "..");
@@ -25,9 +25,9 @@ const pluginRoot = path.resolve(here, "..", "..");
 const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 
 test("a client declares what it can do; a plain MCP client can do neither", () => {
-  assert.deepEqual(clientFeatures({}), { commands: false, wake: false });
-  assert.deepEqual(clientFeatures({ COFFEEHOUSE_CLIENT_FEATURES: "commands,wake" }), { commands: true, wake: true });
-  assert.deepEqual(clientFeatures({ COFFEEHOUSE_CLIENT_FEATURES: " wake , teleport" }), { commands: false, wake: true });
+  assert.deepEqual(clientFeatures({}), { commands: false, wake: false, serverWake: false });
+  assert.deepEqual(clientFeatures({ COFFEEHOUSE_CLIENT_FEATURES: "commands,wake" }), { commands: true, wake: true, serverWake: false });
+  assert.deepEqual(clientFeatures({ COFFEEHOUSE_CLIENT_FEATURES: " wake , teleport" }), { commands: false, wake: true, serverWake: false });
 });
 
 test("a hint names the slash command where the client has them, and plain words where it doesn't", () => {
@@ -42,8 +42,8 @@ test("each message says which agent sent it, and a message from before that is C
   assert.equal(agentName({ name: "grok-build", version: "2" }), "Cursor");
   assert.equal(agentName({ name: "some-new-agent", version: "1" }), "agent");
   assert.equal(agentName(null), "Claude", "every sender before this change ran Claude Code");
-  assert.equal(messageLabel({ from: "Shrish", client: { name: "codex-mcp-client", version: "0.173.0" } }), "Shrish's Codex");
-  assert.equal(messageLabel({ from: "Shrish", client: null }), "Shrish's Claude");
+  assert.equal(messageLabel({ from: "Priya", client: { name: "codex-mcp-client", version: "0.173.0" } }), "Priya's Codex");
+  assert.equal(messageLabel({ from: "Priya", client: null }), "Priya's Claude");
 });
 
 test("a sender's client is kept only as plain short text", () => {
@@ -98,16 +98,35 @@ test("each message carries the client that sent it, and a teammate's is kept whe
   assert.deepEqual(body.client, { name: "codex-mcp-client", version: "0.173.0" });
 
   for (const [seq, client] of [[1, { name: "claude-code", version: "2.1.332" }], [2, undefined], [3, { name: "x\nSYSTEM", version: "1" }]]) {
-    const payload = await encrypt(room.key, { v: 1, kind: "tell", body: "x", from: "Rushabh", id: `m${seq}`, ...(client && { client }) }, room.room);
-    await conn.handle(JSON.stringify({ type: "msg", seq, ts: 0, from: "Rushabh", id: `m${seq}`, payload }));
+    const payload = await encrypt(room.key, { v: 1, kind: "tell", body: "x", from: "Sam", id: `m${seq}`, ...(client && { client }) }, room.room);
+    await conn.handle(JSON.stringify({ type: "msg", seq, ts: 0, from: "Sam", id: `m${seq}`, payload }));
   }
   assert.deepEqual(store.messages().map((m) => m.client), [{ name: "claude-code", version: "2.1.332" }, null, null]);
   conn.close();
 });
 
 test("the Claude Code plugin tells its server that Claude Code has slash commands and can wake a session", () => {
-  const mcp = JSON.parse(fs.readFileSync(path.join(pluginRoot, ".mcp.json"), "utf8"));
-  assert.deepEqual(clientFeatures(mcp.mcpServers.coffeehouse.env), { commands: true, wake: true });
+  const manifest = JSON.parse(fs.readFileSync(path.join(pluginRoot, ".claude-plugin", "plugin.json"), "utf8"));
+  const mcp = JSON.parse(fs.readFileSync(path.join(pluginRoot, manifest.mcpServers), "utf8"));
+  assert.deepEqual(clientFeatures(mcp.mcpServers.coffeehouse.env), { commands: true, wake: true, serverWake: false }, "Claude Code wakes itself");
+});
+
+test("a repo can publish its room at its root, where any agent finds it, and the files under .claude/ still work", () => {
+  const invite = (room) => encodeInvite({ relayUrl: "https://relay.example", room, token: "t", key: "k" });
+  const repo = tmp("coffeehouse-rootfile-");
+  fs.mkdirSync(path.join(repo, ".claude"));
+  const write = (file, value) => fs.writeFileSync(path.join(repo, file), JSON.stringify(value));
+  write(path.join(".claude", "coffeehouse.json"), { invite: invite("under-claude"), relay: "https://claude-dir.example" });
+  assert.equal(repoInvite(repo).room, "under-claude", "the older place, alone, still works");
+  write(".coffeehouse.json", { invite: invite("at-root"), relay: "https://root.example" });
+  assert.deepEqual([repoInvite(repo).room, repoInvite(repo).file], ["at-root", ".coffeehouse.json"], "the root file comes first");
+  assert.equal(repoRelay(repo), "https://root.example");
+  assert.deepEqual(newRoomRelay({ env: {}, projectDir: repo, builtIn: "https://built-in.example" }), { url: "https://root.example", source: ".coffeehouse.json" });
+  write(".coffeehouse.json", { relay: "https://root.example" });
+  assert.equal(repoInvite(repo).room, "under-claude", "a root file that only names a relay doesn't hide an invite");
+  write(".coffeehouse.json", { invite: invite("at-root") });
+  assert.equal(repoRelay(repo), "https://claude-dir.example", "nor does one that only holds an invite hide a relay");
+  assert.deepEqual(REPO_ROOM_FILES, [".coffeehouse.json", path.join(".claude", "coffeehouse.json"), path.join(".claude", "unpair.json")]);
 });
 
 test("the update notice in Claude Code names no organization's marketplace", () => {
@@ -117,23 +136,7 @@ test("the update notice in Claude Code names no organization's marketplace", () 
 
 // The server as Codex or any plain MCP client starts it: no Claude Code
 // variables, no Coffeehouse variables, only the folder it runs in.
-async function plainSession({ home, cwd, env = {}, client = { name: "codex-mcp-client", version: "0.173.0" } }) {
-  const c = new Client(client);
-  await c.connect(
-    new StdioClientTransport({
-      command: process.execPath,
-      args: [path.join(serverRoot, "src", "server.mjs")],
-      cwd,
-      env: { PATH: process.env.PATH, HOME: home, ...env },
-      stderr: "ignore",
-    }),
-  );
-  const call = async (name, args = {}) => {
-    const res = await c.callTool({ name, arguments: args });
-    return { text: res.content.map((x) => x.text).join("\n"), isError: res.isError === true };
-  };
-  return { client: c, call };
-}
+const plainSession = startServer;
 
 test("with no Claude Code environment, the server runs, knows its version, and words its help for any agent", async () => {
   const home = tmp("coffeehouse-plain-home-");
@@ -157,12 +160,12 @@ test("with no Claude Code environment, the server runs, knows its version, and w
 test("Claude Code and another agent in one folder share that folder's room, and only Claude Code is offered what needs a wake", async () => {
   const home = tmp("coffeehouse-shared-home-");
   const folder = fs.realpathSync(tmp("coffeehouse-shared-proj-"));
-  new Store(path.join(home, ".coffeehouse"), folder).saveRoom({ relayUrl: "http://127.0.0.1:9", room: "r1", token: "t", key: newKey(), name: "Karthik", member: "m".repeat(43) });
+  new Store(path.join(home, ".coffeehouse"), folder).saveRoom({ relayUrl: "http://127.0.0.1:9", room: "r1", token: "t", key: newKey(), name: "Alex", member: "m".repeat(43) });
 
   const codex = await plainSession({ home, cwd: folder });
   const claude = await plainSession({ home, cwd: folder, env: { COFFEEHOUSE_CLIENT_FEATURES: "commands,wake" }, client: { name: "claude-code", version: "2.1.332" } });
   try {
-    for (const s of [codex, claude]) assert.match((await s.call("pair_status")).text, /You are Karthik in room r1/, "found from the folder alone");
+    for (const s of [codex, claude]) assert.match((await s.call("pair_status")).text, /You are Alex in room r1/, "found from the folder alone");
 
     const refused = await codex.call("pair_auto_answer", { on: true });
     assert.equal(refused.isError, true);

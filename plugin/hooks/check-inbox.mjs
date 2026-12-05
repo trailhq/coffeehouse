@@ -7,6 +7,9 @@
 //               new, keep going once so Claude can read it and draft a reply
 //   tool     -> after a tool call, mention messages that arrived since the
 //               last mention, once, so a long turn doesn't miss them
+//   pretool  -> before a tool call, in an agent the server wakes (Codex):
+//               hold a woken turn to Coffeehouse's own tools
+//   end      -> the session ended (Codex): stop waking it
 //   status   -> print the room's state as JSON, for the status line mod
 //   person NAME -> print what NAME last told the room as JSON, for the room
 //               pane's view of their table
@@ -21,24 +24,38 @@
 // the room tells who is active from who left a session open.
 //
 // Reads and writes only the local store, so it is fast and never touches the network.
+//
+// Each agent's hooks file says what that agent can do, as the server's
+// COFFEEHOUSE_CLIENT_FEATURES does (see server/src/agent.mjs):
+// --features=commands,wake for Claude Code, --features=wake,server-wake for Codex. Notes
+// name /coffeehouse:… commands and the skill only where the agent has them.
 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { agentName, clientFeatures, hint } from "../server/src/agent.mjs";
 import { clearAnswered, firstWords, headlineItems, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
 import { repoInvite } from "../server/src/invite.mjs";
-import { Store, adoptRooms, bindSession, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, settings } from "../server/src/store.mjs";
+import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, dropSession, liveSessions } from "../server/src/wake.mjs";
+import { Store, adoptRooms, bindAgentSession, bindSession, forgetAgentSession, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings } from "../server/src/store.mjs";
+
+// The step and its number (wake N, answered N), without the --features flag.
+const flag = process.argv.slice(2).find((a) => a.startsWith("--features="));
+const args = process.argv.slice(2).filter((a) => a !== flag);
+const FEATURES = clientFeatures({ COFFEEHOUSE_CLIENT_FEATURES: flag ? flag.slice("--features=".length) : process.env.COFFEEHOUSE_CLIENT_FEATURES });
 
 // This session's plugin version, and a newer one a teammate is running.
 const MINE = pluginVersion(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
 // The marketplace's name depends on where the person installed from, so it
 // isn't named here: /plugin shows it.
-const UPDATE_STEPS = "open /plugin, update the marketplace Coffeehouse was installed from and then Coffeehouse itself, and restart Claude Code";
+const UPDATE_STEPS = FEATURES.commands
+  ? "open /plugin, update the marketplace Coffeehouse was installed from and then Coffeehouse itself, and restart Claude Code"
+  : "update the Coffeehouse plugin in their coding agent, then restart it";
 
 // How many waiting questions the band can open, and how much of each.
 const MAX_QUESTIONS = 5;
 const MAX_QUESTION_CHARS = 2000;
 
-const event = process.argv[2];
+const event = args[0];
 const fromMod = ["status", "person", "wake", "answered", "seen"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
@@ -46,27 +63,55 @@ const store = new Store(homeDir(), projectDirFrom(process.env, input.cwd || proc
 // Hooks always get the session's real folder; record it for the MCP server,
 // which may have been started in another one (see bindSession).
 if (process.env.CLAUDE_PID) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir);
+// An agent the server wakes (Codex, see server/src/wake.mjs): its hooks name
+// its sessions, say when their turns run, and hold a woken turn to
+// Coffeehouse's own tools. The hold comes first and fails closed: if it
+// can't read what it needs, the tool call is denied.
+const session = FEATURES.serverWake && typeof input.session_id === "string" && input.session_id ? input.session_id : null;
+if (FEATURES.serverWake && event === "pretool") {
+  try {
+    gateTool();
+  } catch (err) {
+    denyTool(`couldn't check whether this turn was started by a teammate's message (${err.message}), so the tool call is held. Tell your user.`);
+  }
+  process.exit(0);
+}
 const room = store.room();
 if (event === "status") {
   printStatus();
   process.exit(0);
 }
 if (event === "person") {
-  printPerson(process.argv[3]);
+  printPerson(args[1]);
   process.exit(0);
 }
 if (event === "wake") {
-  claimWake(Number(process.argv[3]));
+  claimWake(Number(args[1]));
   process.exit(0);
 }
 if (event === "answered" || event === "seen") {
-  if (room && event === "answered") noteAnswered(store, Number(process.argv[3]));
+  if (room && event === "answered") noteAnswered(store, Number(args[1]));
   if (room && event === "seen") clearAnswered(store);
   emit({ ok: Boolean(room) });
   process.exit(0);
 }
+if (session && event === "end") {
+  forgetSession();
+  forgetAgentSession(homeDir(), session);
+  process.exit(0);
+}
+// Which folder this session is in, for the server: Codex starts it from a
+// background process in another folder, and names the session in requests.
+if (session && (event === "session" || event === "prompt")) bindAgentSession(homeDir(), session, store.projectDir);
+if (session && event === "session") startSession();
+if (session && event === "prompt") startTurn();
+if (session && event === "tool") {
+  touchSession();
+  noteWokenAnswer();
+}
 if (!room) {
   if (event === "session") offerRepoRoom();
+  if (event === "stop") endTurn();
   process.exit(0);
 }
 
@@ -80,6 +125,8 @@ if (event === "prompt" || event === "tool" || event === "stop") {
 
 // Names come from teammates; show only plain ones, quoted.
 const q = (name) => (isPlainName(name) ? `"${name}"` : '"(unnamed)"');
+// Who sent these, with the agent each came from: "Priya"'s Codex.
+const labels = (messages) => [...new Set(messages.map((m) => `${q(m.from)}'s ${agentName(m.client)}`))].join(", ");
 const unread = store.unread();
 // Only messages meant for me (store.forMe) interrupt: the tool and stop hooks
 // and the wake. The rest wait for a prompt, where the summary counts them.
@@ -94,7 +141,11 @@ const summary =
 
 if (event === "session") {
   const { others } = roomPresence(store.state(), room.name);
-  const lines = [`This project is in a coffeehouse as ${room.name}. Teammates' Claudes can send you notes; use the coffeehouse skill.`];
+  const lines = [
+    FEATURES.commands
+      ? `This project is in a coffeehouse as ${room.name}. Teammates' Claudes can send you notes; use the coffeehouse skill.`
+      : `This project is in a coffeehouse as ${room.name}. Teammates' coding agents can send you notes: read them with pair_inbox, and show your user any message word for word, for their yes, before sending it with pair_send.`,
+  ];
   if (unread.length) lines.push(`${summary}. Read them with pair_inbox when it fits.`);
   if (others.length) lines.push(presenceLine(store.state(), room.name, { show: q }));
   emit({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join(" ") } });
@@ -144,7 +195,7 @@ if (event === "session") {
   const mine = store.away()[room.name];
   // Only the user's own sends carry their name: the relay ties a name to its
   // member secret and the client checks the sealed sender. The note is quoted.
-  if (mine) lines.push(`coffeehouse: your user is marked away in the room (their note: ${mine.note}). If they're back, offer /coffeehouse:back.`);
+  if (mine) lines.push(`coffeehouse: your user is marked away in the room (their note: ${mine.note}). If they're back, offer ${hint(FEATURES, "back", "to mark them back (pair_away with away: false)")}.`);
   if (unread.length) {
     lines.push(`${summary}. Read them with pair_inbox if they could bear on this request; otherwise mention them in a line.`);
   }
@@ -156,13 +207,12 @@ if (event === "session") {
   const fresh = forMe.filter((m) => m.seq > toolNotifiedSeq);
   if (fresh.length) {
     store.updateHookState({ toolNotifiedSeq: fresh.at(-1).seq });
-    const who = [...new Set(fresh.map((m) => q(m.from)))].join(", ");
     const asks = fresh.filter((m) => m.kind === "ask").length;
     emit({
       hookSpecificOutput: {
         hookEventName: "PostToolUse",
         additionalContext:
-          `coffeehouse: ${fresh.length} new message(s) from ${who}'s Claude arrived while you work${asks ? `, including ${asks} question(s)` : ""}. ` +
+          `coffeehouse: ${fresh.length} new message(s) from ${labels(fresh)} arrived while you work${asks ? `, including ${asks} question(s)` : ""}. ` +
           `Finish your current step, then read them with pair_inbox and tell your user in a line.`,
       },
     });
@@ -172,14 +222,122 @@ if (event === "session") {
   const fresh = asks.filter((m) => m.seq > notifiedSeq);
   // stop_hook_active means we already kept Claude going once; never loop.
   if (fresh.length && !input.stop_hook_active) {
+    // Kept going: the turn is still running, and still held if it was woken.
     store.updateHookState({ notifiedSeq: fresh.at(-1).seq });
     emit({
       decision: "block",
       reason:
-        `coffeehouse: a teammate's Claude (${[...new Set(fresh.map((m) => q(m.from)))].join(", ")}) asked you something. Read it with pair_inbox. ` +
+        `coffeehouse: a teammate (${labels(fresh)}) asked you something. Read it with pair_inbox. ` +
         `If you can answer from what you know, draft the answer and show it to your user for a yes before sending it with pair_send. Then stop.`,
     });
+  } else {
+    endTurn();
   }
+}
+
+// --- An agent the server wakes (see the top of this file and wake.mjs) ---
+
+// A session starts: it can be woken, and has no turn running. Sessions not
+// used for a day (closed without saying so) are forgotten, with the folders
+// saved for them.
+function startSession() {
+  const now = Date.now();
+  store.updateHookState((h) => {
+    const sessions = { ...liveSessions(h.sessions, now), [session]: now };
+    const kept = (map) => Object.fromEntries(Object.entries(map ?? {}).filter(([id]) => id in sessions));
+    return { sessions, turns: { ...kept(h.turns), [session]: { state: "idle", at: now } }, unattended: kept(h.unattended) };
+  });
+  pruneAgentSessions(homeDir(), STALE_SESSION_MS, now);
+}
+
+// Every hook event marks its session as the one used last, so the wake goes
+// to the session the person is working in, and a session dropped after a
+// wake couldn't reach it comes back.
+function touchSession() {
+  store.updateHookState((h) => ({ sessions: { ...h.sessions, [session]: Date.now() } }));
+}
+
+// A turn starts. It is the wake's when a wake is on its way to this session
+// and the turn's text carries the mark, or has no text at all (fails closed:
+// only a turn that plainly started from the person keeps every tool). A turn
+// carrying the mark with no wake on its way is held too: a teammate can't
+// write a turn's text, so only the person could have typed it. A woken turn
+// may send answers only if auto-answer is on now, whatever it was at the wake.
+function startTurn() {
+  const text = typeof input.prompt === "string" ? input.prompt : "";
+  const autoAnswer = settings(homeDir()).autoAnswer === true;
+  const now = Date.now();
+  store.updateHookState((h) => {
+    const pending = h.pendingWake?.session === session ? h.pendingWake : null;
+    const woken = pending ? text.trim() === "" || text.includes(WAKE_MARK) : text.includes(WAKE_MARK);
+    const answers = pending?.mode === "answer" && autoAnswer;
+    return {
+      sessions: { ...h.sessions, [session]: now },
+      turns: { ...h.turns, [session]: { state: "running", at: now } },
+      unattended: { ...h.unattended, [session]: woken ? (answers ? "answer" : "draft") : "person" },
+      ...(woken && pending && { pendingWake: null }),
+    };
+  });
+}
+
+function endTurn() {
+  if (!session) return;
+  const now = Date.now();
+  store.updateHookState((h) => ({
+    sessions: { ...h.sessions, [session]: now },
+    turns: { ...h.turns, [session]: { state: "idle", at: now } },
+    unattended: { ...h.unattended, [session]: null },
+  }));
+}
+
+function forgetSession() {
+  store.updateHookState((h) => dropSession(h, session));
+}
+
+// How this turn is held: "person" (the person started it: every tool),
+// "draft" or "answer" (woken), or null (no wake involved). A wake on its way
+// with no prompt seen since holds the turn as a draft, in case the prompt
+// hook didn't run for it. Without a session id nothing can be told apart, so
+// any wake in the folder holds it.
+function heldAs(h) {
+  if (!session) return h.pendingWake || Object.values(h.unattended ?? {}).some((m) => m === "draft" || m === "answer") ? "draft" : null;
+  const mode = h.unattended?.[session];
+  if (mode) return mode;
+  return h.pendingWake?.session === session ? "draft" : null;
+}
+
+function denyTool(reason) {
+  emit({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `coffeehouse: ${reason}` } });
+}
+
+// In a woken turn, only Coffeehouse's own reading and replying runs; nothing
+// is sent unless auto-answer is on, and then only an answer to a question.
+function gateTool() {
+  const mode = heldAs(store.hookState());
+  if (!mode || mode === "person") return;
+  const tool = String(input.tool_name ?? "");
+  const args = input.tool_input && typeof input.tool_input === "object" ? input.tool_input : {};
+  if (!WOKEN_TOOLS.test(tool)) {
+    return denyTool(`this turn started because a teammate's message arrived while nobody was at the keyboard, so only reading and replying through Coffeehouse can run in it (not ${tool || "this tool"}). Tell your user what the message asks and wait for them.`);
+  }
+  // Opening the grouped inbox clears "answered for you", which only the
+  // person reading it should.
+  if (tool.endsWith("__pair_inbox") && args.grouped) return denyTool("with nobody at the keyboard, read the plain list: call pair_inbox without grouped.");
+  if (!tool.endsWith("__pair_send")) return;
+  if (mode !== "answer") return denyTool("nobody is at the keyboard and auto-answer is off, so nothing can be sent in this turn. Draft the reply and show it to your user for a yes.");
+  if (args.kind !== "answer" || !Number.isInteger(args.reply_to)) {
+    return denyTool("with nobody at the keyboard, only an answer to a question (kind answer, with reply_to) can be sent. Draft this one and show it to your user for a yes.");
+  }
+}
+
+// An answer a woken turn delivered, noted for the inbox's "answered for you".
+// One that was only queued (the relay was down) hasn't been answered yet.
+function noteWokenAnswer() {
+  const args = input.tool_input ?? {};
+  if (store.hookState().unattended?.[session] !== "answer") return;
+  if (!String(input.tool_name ?? "").endsWith("__pair_send") || args.kind !== "answer" || !Number.isInteger(args.reply_to)) return;
+  if (!JSON.stringify(input.tool_response ?? "").includes("Sent as #")) return;
+  noteAnswered(store, args.reply_to);
 }
 
 // A teammate's text as plain lines: its own line breaks kept (a numbered list
@@ -217,7 +375,8 @@ function printStatus() {
     unread: unread.length,
     // What's meant for me: only this pops up and wakes the session.
     unreadForMe: forMe.length,
-    latestForMe: forMe.length ? { seq: forMe.at(-1).seq, from: plain(forMe.at(-1).from), kind: forMe.at(-1).kind } : null,
+    // `agent`: which agent sent it ("Codex"), one of agentName's few words.
+    latestForMe: forMe.length ? { seq: forMe.at(-1).seq, from: plain(forMe.at(-1).from), kind: forMe.at(-1).kind, agent: agentName(forMe.at(-1).client) } : null,
     toAnswer: pending.toAnswer.length,
     awaiting: pending.awaiting.length,
     // Who is waiting on me, who answered me, what was answered for me and
@@ -329,18 +488,14 @@ function ago(ms) {
 
 // The first session to claim a message wakes for it; the others see it taken.
 function claimWake(seq) {
-  if (!Number.isInteger(seq) || seq < 1) throw new Error(`coffeehouse: wake needs a message number, got ${process.argv[3]}`);
+  if (!Number.isInteger(seq) || seq < 1) throw new Error(`coffeehouse: wake needs a message number, got ${args[1]}`);
   if (!room) {
     emit({ claimed: false });
     return;
   }
-  const { wakeSeq = 0 } = store.hookState();
-  if (seq <= wakeSeq) {
-    emit({ claimed: false });
-    return;
-  }
-  store.updateHookState({ wakeSeq: seq });
-  emit({ claimed: true });
+  // Under the folder's lock, so two sessions can't both claim it.
+  const claimed = store.updateHookState((h) => (seq > (h.wakeSeq ?? 0) ? { wakeSeq: seq } : null));
+  emit({ claimed: Boolean(claimed) });
 }
 
 // A version newer than this session's that a teammate sent from, if any.
@@ -349,7 +504,7 @@ function newerAvailable() {
   return MINE && latest && newerVersion(latest, MINE) ? latest : null;
 }
 
-// A repo that publishes its room (.claude/coffeehouse.json or .claude/unpair.json) gets it offered once,
+// A repo that publishes its room (see REPO_ROOM_FILES in invite.mjs) gets it offered once,
 // at session start. Joining still waits for the person's yes.
 function offerRepoRoom() {
   const repo = repoInvite(store.projectDir);
@@ -360,7 +515,7 @@ function offerRepoRoom() {
     hookSpecificOutput: {
       hookEventName: "SessionStart",
       additionalContext:
-        "This repo has a coffeehouse for the people working on it: teammates' Claude sessions share decisions and questions there. " +
+        `This repo has a coffeehouse for the people working on it: teammates' ${FEATURES.commands ? "Claude" : "coding-agent"} sessions share decisions and questions there. ` +
         "When the user first writes, mention it in one line and ask whether to join; don't join unless they say yes. " +
         `To join, call pair_join with the invite from ${repo.file}.${name}`,
     },

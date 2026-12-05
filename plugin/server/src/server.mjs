@@ -1,24 +1,26 @@
 // Coffeehouse MCP server: one per coding-agent session (Claude Code, Codex,
 // Cursor or any MCP client). It keeps this project's
 // room connection open, writes incoming messages to the local store (where
-// the hooks see them), and gives Claude tools to start, join, send and read.
+// the hooks see them), gives the agent tools to start, join, send and read,
+// and, for an agent it wakes itself, wakes an idle session (see wake.mjs).
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { newKey } from "./crypto.mjs";
-import { clearAnswered, inboxSections, presenceLine, roomPresence } from "./inbox.mjs";
+import { dropSession, nextWake, wakeCommand } from "./wake.mjs";
+import { clearAnswered, inboxSections, presenceLine, roomPresence, statusLine } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
-import { clientFeatures, hint, inviteText, messageLabel, plainClient } from "./agent.mjs";
+import { clientFeatures, hint, inviteText, messageLabel, plainClient, recipientName } from "./agent.mjs";
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
-import { REPO_INVITE_FILE, badgeLink, badgeUrl, decodeInvite, encodeInvite, githubRemoteRepo, newRoomRelay } from "./invite.mjs";
-import { execFileSync } from "node:child_process";
+import { REPO_ROOM_FILES, badgeLink, badgeUrl, decodeInvite, encodeInvite, githubRemoteRepo, newRoomRelay } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
 import { RelayConnection, createRoom } from "./relay-client.mjs";
-import { KINDS, Store, githubSignIn, isPlainName, membershipElsewhere, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
+import { KINDS, Store, githubSignIn, isPlainName, membershipElsewhere, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 
 const BUILT_IN_RELAY = "https://unpair-relay.unpair-relay.workers.dev";
 const log = (line) => process.stderr.write(line + "\n");
@@ -39,14 +41,39 @@ const START_OR_JOIN = FEATURES.commands ? "Start one with /coffeehouse:start or 
 for (const oldHome of oldHomes()) {
   for (const key of adoptRooms(home, oldHome)) log(`coffeehouse: moved project ${key}'s room from ${oldHome} into ${home}`);
 }
+// The folder of the Codex session this server serves (see currentProjectDir).
+let sessionDir = null;
 let store = new Store(home, currentProjectDir());
 let connection = null;
 
-// The folder this session is in: what its hooks last recorded for our parent
-// (the Claude Code process), else the folder we were started with.
+// The folder this session is in.
+// - An agent the server wakes (Codex) starts it from a background process
+//   whose folder isn't the session's, so it never counts: the folder is the
+//   one its hooks recorded for the session a request names, or before any
+//   request, for the most recently active session no other server holds.
+//   Until then it is the plugin's own folder, which holds no room.
+// - Otherwise, what the hooks last recorded for our parent (the Claude Code
+//   process), else the folder the agent names or we were started in.
 function currentProjectDir() {
+  if (FEATURES.serverWake) {
+    sessionDir ??= claimAgentSession(home, process.pid)?.projectDir ?? null;
+    return sessionDir ?? PLUGIN_ROOT;
+  }
   return boundProjectDir(home, process.ppid) ?? projectDirFrom();
 }
+
+// A request names its session (Codex: threadId, sessionId); follow it to the
+// folder that session's hooks recorded.
+function followRequestSession(meta) {
+  if (!FEATURES.serverWake) return;
+  const id = meta?.threadId ?? meta?.sessionId;
+  const dir = typeof id === "string" ? agentSessionDir(home, id) : null;
+  if (dir) sessionDir = dir;
+}
+
+// Said instead of "not in a room" while a Codex session's folder is unknown.
+const NO_FOLDER =
+  "Coffeehouse doesn't know which folder this session is in yet: its hooks tell it. Ask your user to trust Coffeehouse's hooks (/hooks in Codex), then send any prompt.";
 
 // Whether the person opted out of the relay's usage counts: the environment
 // variable COFFEEHOUSE_NO_COUNT=1, or "usageCounts": false in settings.json.
@@ -77,6 +104,73 @@ function connect(room) {
 
 const existing = store.room();
 if (existing) connect(existing);
+
+// For an agent that declares it is woken by the server (server-wake, with
+// COFFEEHOUSE_WAKE_COMMAND): look at the store every few seconds, and when a
+// message for this person arrives while their session is idle, run the
+// agent's wake command. Claude Code wakes itself and declares no command.
+const WAKE_COMMAND = FEATURES.wake && FEATURES.serverWake ? process.env.COFFEEHOUSE_WAKE_COMMAND : null;
+const WAKE_POLL_MS = Number(process.env.COFFEEHOUSE_WAKE_POLL_MS) || 3000;
+if (WAKE_COMMAND) {
+  let seen = {};
+  setInterval(() => {
+    // A new folder starts a new baseline: what waits there never wakes.
+    if (seen.dir !== store.dir) seen = { dir: store.dir };
+    try {
+      if (store.room()) wake(nextWake({ store, seen, autoAnswer: settings(home).autoAnswer === true }));
+    } catch (err) {
+      log(`coffeehouse: wake check failed: ${err.message}`);
+    }
+  }, WAKE_POLL_MS).unref();
+}
+
+// How many times to run the wake command before giving up: Codex's control
+// socket can refuse a connection now and then ("Handshake not finished").
+// Each run is stopped if it hasn't finished in WAKE_TIMEOUT_MS.
+const WAKE_TRIES = 3;
+const WAKE_TIMEOUT_MS = Number(process.env.COFFEEHOUSE_WAKE_TIMEOUT_MS) || 30000;
+
+function wake(next, attempt = 1) {
+  if (!next) return;
+  // A wake that didn't happen leaves no turn held for it. Its session is
+  // forgotten too, as one that closed without saying so: the next message
+  // goes to another session, and this one comes back when its hooks next run.
+  const woke = store;
+  const failed = (why, { reached = false } = {}) => {
+    log(`coffeehouse: couldn't wake the session for #${next.seq}: ${why}`);
+    woke.updateHookState((h) => ({ ...(!reached && dropSession(h, next.session)), ...(h.pendingWake?.seq === next.seq && { pendingWake: null }) }));
+  };
+  const argv = wakeCommand(WAKE_COMMAND, next);
+  // A command that can't be run says nothing about the session.
+  if (!argv) return failed("COFFEEHOUSE_WAKE_COMMAND must name {session} and {prompt}", { reached: true });
+  const child = spawn(argv[0], argv.slice(1), { stdio: ["ignore", "ignore", "pipe"] });
+  let stderr = "";
+  child.stderr.on("data", (d) => (stderr += d));
+  let settled = false;
+  const retry = (why) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    if (attempt >= WAKE_TRIES) return failed(why);
+    log(`coffeehouse: waking the session for #${next.seq} failed (${why}); trying again`);
+    setTimeout(() => wake(next, attempt + 1), WAKE_POLL_MS).unref();
+  };
+  const timer = setTimeout(() => {
+    child.kill("SIGKILL");
+    retry(`the wake command didn't finish in ${WAKE_TIMEOUT_MS} ms`);
+  }, WAKE_TIMEOUT_MS);
+  timer.unref();
+  const detail = () => (stderr.trim() ? `: ${stderr.trim().slice(0, 200)}` : "");
+  child.on("error", (err) => retry(err.message));
+  child.on("exit", (code, signal) => {
+    if (code === 0) {
+      settled = true;
+      clearTimeout(timer);
+      return;
+    }
+    retry(signal ? `the wake command was stopped by ${signal}${detail()}` : `the wake command exited with ${code}${detail()}`);
+  });
+}
 
 // Moves to the session's real folder once the hooks have recorded it, leaving
 // the room of the folder we started in, if any.
@@ -259,10 +353,25 @@ const PEER_FRAME =
 
 const server = new McpServer({ name: "coffeehouse", version: VERSION ?? "0.0.0" });
 
+// The room in one line, for an agent's status line (see pair_status's _meta).
+// Codex reads it about once a second and gives each read a second, so it
+// comes from the local store alone. JSON: a string is shown as it is, null
+// clears the line.
+const STATUS_LINE_URI = "ui://coffeehouse/statusline";
+server.registerResource("statusline", STATUS_LINE_URI, { title: "Coffeehouse status line", mimeType: "application/json" }, async (uri, extra) => {
+  // Codex says which session's line it wants, and that session's folder.
+  const cwd = extra?._meta?.["com.openai/codex-statusline-state"]?.thread?.workspace?.cwd;
+  const shown = typeof cwd === "string" && path.isAbsolute(cwd) ? new Store(home, cwd) : store;
+  return { contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(statusLine(shown)) }] };
+});
+
 // Every tool works on the session's current folder.
 const tool = (name, config, handler) =>
-  server.registerTool(name, config, async (args) => {
+  server.registerTool(name, config, async (args, extra) => {
+    followRequestSession(extra?._meta);
     safeFollow();
+    // Feedback needs no room, so it works before the folder is known.
+    if (FEATURES.serverWake && !sessionDir && name !== "pair_feedback") return fail(NO_FOLDER);
     // An agent with hooks notes each turn itself (hooks/check-inbox.mjs). One
     // without them (it can't wake an idle session either, so a tool call
     // means someone is there) is active while it uses the room's tools.
@@ -305,7 +414,7 @@ tool(
     quietSignIn(room);
     const invite = encodeInvite(room);
     // A repo's file chose the relay: say so, since the person didn't.
-    const where = chosen.source === REPO_INVITE_FILE ? `The room is on ${relayUrl}, the relay this repo names in ${REPO_INVITE_FILE}.\n\n` : "";
+    const where = REPO_ROOM_FILES.includes(chosen.source) ? `The room is on ${relayUrl}, the relay this repo names in ${chosen.source}.\n\n` : "";
     return text(
       where +
       `Room created. Give the user this text to send their teammate by direct message ` +
@@ -448,7 +557,9 @@ tool(
       body: z.string().min(1).max(8000),
       reply_to: z.number().int().positive().optional().describe("The # of the message this replies to"),
       to: z
-        .array(z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use the teammate's name as the room shows it"))
+        // A name, or the label messages show it with ("Alex's Codex"), which
+        // goes to that name (see recipientName).
+        .array(z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}(?:'s (?:Claude|Codex|Cursor|agent))?$/, "use the teammate's name as the room shows it"))
         .max(32)
         .optional()
         .describe("Names of the teammates this is for; leave out to send to everyone in the room"),
@@ -463,8 +574,10 @@ tool(
     const me = store.room().name;
     // An answer goes back to whoever asked, unless addressed otherwise.
     const asked = reply_to ? store.messages().find((m) => m.seq === reply_to) : null;
-    const recipients = [...new Set(to?.length ? to : kind === "answer" && asked && asked.from !== me ? [asked.from] : [])].filter((n) => n !== me);
     const known = new Set([...store.state().members, ...store.messages().map((m) => m.from)]);
+    // A name written as the label messages show ("Alex's Codex") goes to Alex.
+    const named = to?.length ? to.map((n) => recipientName(n, known)) : null;
+    const recipients = [...new Set(named ?? (kind === "answer" && asked && asked.from !== me ? [asked.from] : []))].filter((n) => n !== me);
     const unknown = recipients.filter((n) => !known.has(n));
     const seq = await connection.send({ kind, body, reply_to, to: recipients });
     if (seq === null) {
@@ -560,8 +673,12 @@ tool(
 tool(
   "pair_status",
   {
+    title: "Coffeehouse",
     description: "Show this project's coffeehouse: who is active (had a turn in the last ten minutes) and who is idle (connected, but not working in their session), unread count, and the connection state.",
     inputSchema: {},
+    // Offers the room as a status line to an agent that shows one from an
+    // MCP server (Codex: /statusline). Others ignore it.
+    _meta: { "openai/ui": { entrypoints: [{ type: "statusline", resourceUri: STATUS_LINE_URI }] } },
   },
   async () => {
     const room = store.room();
@@ -729,12 +846,12 @@ tool(
         defaultRelay: BUILT_IN_RELAY,
       }),
     });
-    const repository = repositoryOf(PLUGIN_ROOT) ?? repositoryOf(SERVER_ROOT);
-    const template = feedbackTemplate({ repository });
+    const source = repository();
+    const template = feedbackTemplate({ repository: source });
     const link = template ? feedbackLink(template, report) : null;
     // The person's own setting sends feedback elsewhere; only the plugin's
     // GitHub repository is filed in from here.
-    const repo = process.env.COFFEEHOUSE_FEEDBACK_URL ? null : githubRepo(repository);
+    const repo = process.env.COFFEEHOUSE_FEEDBACK_URL ? null : githubRepo(source);
     drafted = { report, repo, link };
     const shown = `Title: ${report.title}\n\n${report.body}`;
     if (repo) {
@@ -803,7 +920,7 @@ tool(
         "",
         "It shows how many people are active right now (a turn in their session in the last ten minutes), never names or messages, and it can't be turned back into the invite. Anyone who sees the README sees the count.",
         link && link.includes("/open?repo=")
-          ? `It links to ${link}, whose button opens this repo in Claude Code, where Coffeehouse offers the room if the repo publishes it (${REPO_INVITE_FILE}). Without that file, visitors are told to ask the team for an invite.`
+          ? `It links to ${link}, whose button opens this repo in Claude Code, where Coffeehouse offers the room if the repo publishes it (${REPO_ROOM_FILES[0]}). Without that file, visitors are told to ask the team for an invite.`
           : null,
       ]
         .filter((line) => line !== null)

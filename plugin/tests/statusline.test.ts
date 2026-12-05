@@ -177,6 +177,18 @@ test('a note, a question and an answer each wake the session', async ($, on) => 
   expect(shown.prompts[2]).toContain("3 new Coffeehouse messages from Rushabh's Claude")
 })
 
+// A teammate may work in Codex or another agent: the toast and the wake say
+// which, as the hook's status reports it.
+test('the toast and the wake name the agent the message came from', async ($, on) => {
+  const quiet = { ...ME, others: ['Priya'], unread: 0, latest: null }
+  const fromCodex = { ...quiet, unread: 1, latest: { seq: 1, from: 'Priya', kind: 'ask', agent: 'Codex' } }
+  const shown = engine(on, [quiet, fromCodex], 2)
+  await start($)
+
+  expect(shown.toasts).toEqual(["Priya's Codex asked a question"])
+  expect(shown.prompts[0]).toContain("A new Coffeehouse message from Priya's Codex")
+})
+
 test("messages already waiting when the session starts don't wake it", async ($, on) => {
   const shown = engine(on, [NOTE, NOTE], 1)
   await start($)

@@ -9,14 +9,25 @@ import path from "node:path";
 
 const PREFIX = "up1.";
 
-// Where a repo publishes its room's invite, so that everyone working in it
-// is offered the same room. Committing it shares the room with everyone who
-// can read the repo, which is the point; keep it out of repos you wouldn't
-// share the room with.
-// New repos publish .claude/coffeehouse.json. The file was .claude/unpair.json
-// when Coffeehouse was called unpair; repos that published that keep working.
-export const REPO_INVITE_FILE = path.join(".claude", "coffeehouse.json");
-const OLD_REPO_INVITE_FILE = path.join(".claude", "unpair.json");
+// Where a repo publishes its room, so that everyone working in it is offered
+// the same room: { "invite": "up1..." }, and the relay its new rooms use,
+// { "relay": "https://..." }. Committing an invite shares the room with
+// everyone who can read the repo, which is the point; keep it out of repos
+// you wouldn't share the room with.
+//
+// Read in this order. New repos publish .coffeehouse.json at their root,
+// where any coding agent's session finds it. .claude/coffeehouse.json came
+// first, and was .claude/unpair.json when Coffeehouse was called unpair;
+// repos that published those keep working.
+export const REPO_ROOM_FILES = [".coffeehouse.json", path.join(".claude", "coffeehouse.json"), path.join(".claude", "unpair.json")];
+
+function readRoomFile(projectDir, file) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(projectDir, file), "utf8"));
+  } catch {
+    return null;
+  }
+}
 
 export function encodeInvite({ relayUrl, room, token, key }) {
   for (const [field, value] of Object.entries({ relayUrl, room, token, key })) {
@@ -44,19 +55,14 @@ export function decodeInvite(invite) {
   return { relayUrl: u, room: r, token: t, key: k };
 }
 
-// The invite a repo publishes in .claude/coffeehouse.json (or the older
-// .claude/unpair.json) as { "invite": "up1..." }, with the file it came from;
-// null when there is none or it isn't a well-formed invite. The file comes
-// from the repo, so only a decodable invite is passed on, never other text.
+// The invite a repo publishes (see REPO_ROOM_FILES), with the file it came
+// from; null when there is none or it isn't a well-formed invite. The file
+// comes from the repo, so only a decodable invite is passed on, never other
+// text.
 export function repoInvite(projectDir) {
-  for (const file of [REPO_INVITE_FILE, OLD_REPO_INVITE_FILE]) {
-    let parsed;
-    try {
-      parsed = JSON.parse(fs.readFileSync(path.join(projectDir, file), "utf8"));
-    } catch {
-      continue;
-    }
-    // A file that only names a relay (see repoRelay) doesn't hide an older
+  for (const file of REPO_ROOM_FILES) {
+    const parsed = readRoomFile(projectDir, file);
+    // A file that only names a relay (see repoRelay) doesn't hide a later
     // file's invite.
     if (parsed?.invite === undefined) continue;
     const invite = typeof parsed.invite === "string" ? parsed.invite.trim() : "";
@@ -70,20 +76,22 @@ export function repoInvite(projectDir) {
   return null;
 }
 
-// The relay a repo names for new rooms in .claude/coffeehouse.json, as
-// { "relay": "https://..." }, so a team gets its own relay without everyone
-// setting COFFEEHOUSE_RELAY_URL. Only an http(s) URL without a user name or
-// password is taken; anything else is null. It decides only where new rooms
+// The relay a repo names for new rooms, and the file it names it in, so a
+// team gets its own relay without everyone setting COFFEEHOUSE_RELAY_URL.
+// Only an http(s) URL without a user name or password is taken; a file
+// without one doesn't hide a later file's. It decides only where new rooms
 // are made: an invite carries its own relay, and nothing signed in for one
 // relay is sent to another.
-export function repoRelay(projectDir) {
-  let parsed;
-  try {
-    parsed = JSON.parse(fs.readFileSync(path.join(projectDir, REPO_INVITE_FILE), "utf8"));
-  } catch {
-    return null;
+function repoRelayFrom(projectDir) {
+  for (const file of REPO_ROOM_FILES.slice(0, 2)) {
+    const url = relayUrlOrNull(readRoomFile(projectDir, file)?.relay);
+    if (url) return { url, file };
   }
-  return relayUrlOrNull(parsed?.relay);
+  return null;
+}
+
+export function repoRelay(projectDir) {
+  return repoRelayFrom(projectDir)?.url ?? null;
 }
 
 export function relayUrlOrNull(value) {
@@ -99,13 +107,13 @@ export function relayUrlOrNull(value) {
 }
 
 // Where pair_start makes a new room, and why: COFFEEHOUSE_RELAY_URL (or the
-// older UNPAIR_RELAY_URL), else the repo's .claude/coffeehouse.json, else the
-// built-in relay.
+// older UNPAIR_RELAY_URL), else the relay the repo names (the source is then
+// that file), else the built-in relay.
 export function newRoomRelay({ env = process.env, projectDir, builtIn }) {
   const fromEnv = env.COFFEEHOUSE_RELAY_URL || env.UNPAIR_RELAY_URL;
   if (fromEnv) return { url: fromEnv, source: env.COFFEEHOUSE_RELAY_URL ? "COFFEEHOUSE_RELAY_URL" : "UNPAIR_RELAY_URL" };
-  const fromRepo = projectDir ? repoRelay(projectDir) : null;
-  if (fromRepo) return { url: fromRepo, source: REPO_INVITE_FILE };
+  const fromRepo = projectDir ? repoRelayFrom(projectDir) : null;
+  if (fromRepo) return { url: fromRepo.url, source: fromRepo.file };
   return { url: builtIn, source: "built-in" };
 }
 

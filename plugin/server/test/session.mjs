@@ -1,0 +1,30 @@
+// The Coffeehouse server as a coding agent starts it, for tests: over stdio,
+// with only the environment given (an agent passes little more than PATH and
+// HOME), in the folder given.
+
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+const SERVER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "server.mjs");
+
+export async function startServer({ home, cwd, env = {}, client = { name: "codex-mcp-client", version: "0.173.0" } }) {
+  const c = new Client(client);
+  await c.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [SERVER],
+      cwd,
+      env: { PATH: process.env.PATH, HOME: home, ...env },
+      stderr: "ignore",
+    }),
+  );
+  // meta: what the agent says about the request, as Codex names its session
+  // ({ threadId, sessionId }).
+  const call = async (name, args = {}, meta = undefined) => {
+    const res = await c.callTool({ name, arguments: args, ...(meta && { _meta: meta }) });
+    return { text: res.content.map((x) => x.text).join("\n"), isError: res.isError === true };
+  };
+  return { client: c, call };
+}
