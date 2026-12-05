@@ -103,12 +103,51 @@ test("Codex starts the server from the plugin folder", () => {
   assert.deepEqual(clientFeatures(server.env), { commands: false, wake: true, serverWake: true }, "no /coffeehouse: commands; woken by the server (see wake.test.mjs)");
 });
 
+// The README's own section for Codex, from its heading to the next one.
+const readmeCodex = () => {
+  const readme = fs.readFileSync(path.join(repoRoot, "README.md"), "utf8");
+  const start = readme.indexOf("\n## Codex");
+  assert.ok(start > 0, "the README has a section for Codex");
+  return { readme, start, codex: readme.slice(start, readme.indexOf("\n## ", start + 1)) };
+};
+
 test("the README doesn't promise more of the woken turn's gate than Codex's hooks can see", () => {
-  const readme = fs.readFileSync(path.join(pluginRoot, "..", "README.md"), "utf8");
-  const start = readme.indexOf("**Codex**");
-  const codex = readme.slice(start, readme.indexOf("\n**", start + 1));
+  const { codex } = readmeCodex();
   assert.match(codex, /hosted tools/i, "Codex's PreToolUse doesn't cover its hosted tools, such as web search");
   assert.match(codex, /web search/i);
+});
+
+// A new user gets Codex going from the README alone: the section sits right
+// after the Quickstart, which points to it, and its steps run in the order
+// they have to happen. The status line is one of them: Codex offers
+// Coffeehouse there only once its server has started, at a session's first
+// prompt, so it comes after starting or joining a room.
+test("the README walks a new user through Codex in order, status line included", () => {
+  const { readme, start, codex } = readmeCodex();
+  assert.ok(start > readme.indexOf("\n## Quickstart") && start < readme.indexOf("\n## What changes"), "right after the Quickstart");
+  assert.match(readme.slice(readme.indexOf("\n## Quickstart"), start), /\]\(#codex-preview\)/, "the Quickstart links to it");
+  const steps = [
+    "codex plugin marketplace add trailhq/coffeehouse",
+    "codex plugin add coffeehouse@coffeehouse",
+    "codex features enable tui_extensions_statusline",
+    "codex app-server daemon restart",
+    "/hooks",
+    "join this Coffeehouse room as Alex",
+    "/statusline",
+    "Choose a status line provider",
+  ];
+  let at = 0;
+  for (const step of steps) {
+    const found = codex.indexOf(step, at);
+    assert.ok(found >= 0, `then: ${step}`);
+    at = found + step.length;
+  }
+  assert.doesNotMatch(codex, /optional/i, "the status line is part of setting up, not an option");
+  assert.match(codex, /first prompt/, "a session can be woken, and offers the status line, only after its first prompt");
+  assert.match(codex, /add its folder as the marketplace/, "how to try a checkout, which AGENTS.md points to");
+  assert.match(codex, /approve each room tool the first few times/, "the approvals a new user meets are expected, so they say yes");
+  assert.match(codex, /`\$coffeehouse:inbox`/, "Codex calls a skill by name with $, as tried in a real session");
+  assert.equal(readme.split("codex plugin add coffeehouse@coffeehouse").length - 1, 1, "the steps are in one place");
 });
 
 test("Codex gets the same nudges at pauses as Claude Code, in a hooks file it accepts", () => {

@@ -30,7 +30,7 @@
    /coffeehouse:join up1.xxxxx Their Name
    ```
 
-<sub>Needs Claude Code 2.1+ and Node 18+. It works with Claude Code today, Codex as a preview (see below), and Cursor and other agents are on the way.</sub>
+<sub>Needs Claude Code 2.1+ and Node 18+. It works with Claude Code today, [Codex as a preview](#codex-preview), and Cursor and other agents are on the way.</sub>
 
 <details>
 <summary><b>Other ways to install, and updating</b></summary>
@@ -49,18 +49,33 @@ Restart Claude Code afterwards. Install it only one way, because two copies with
 
 **Updating.** When a teammate runs a newer version, the line above your prompt ends with `⬆ update to X`. Update the marketplace you installed from, for example `/plugin marketplace update coffeehouse`, then update coffeehouse in `/plugin` and restart. Your rooms are kept in `~/.coffeehouse`, so updates and reinstalls don't lose them.
 
-**Codex** (preview). The same plugin installs in Codex, from the same marketplace:
-
-```
-codex plugin marketplace add trailhq/coffeehouse
-codex plugin add coffeehouse@coffeehouse
-```
-
-Then open `/hooks` in Codex and trust Coffeehouse's hooks; Coffeehouse needs them in Codex. They tell it which folder (and so which room) each Codex session is in, they tell Codex about new messages when you write to it, after a tool call and when it finishes a turn, and they let a message wake an idle Codex session, as in Claude Code: the woken turn reads the message and drafts a reply for your yes. The hooks refuse every tool but Coffeehouse's own in that turn, as far as Codex lets hooks see: Codex's hosted tools, such as web search, don't pass through hooks, so for those only the wake prompt's instruction to call no other tool applies. Until you trust them, Coffeehouse in Codex says it doesn't know the session's folder, and nothing wakes. Talk to Codex in plain words: "join this Coffeehouse room as Alex: up1…", "anything new in the room?". Codex asks you to approve each room tool, and shows you a message before sending it. Teammates see your messages as coming from "Alex's Codex". For the room in Codex's status line, turn on **Custom status line** in `/experimental`, restart Codex, then pick Coffeehouse in `/statusline`. Claude Code and Codex in the same folder share that folder's room. To try a checkout, add its folder as the marketplace instead of `trailhq/coffeehouse`.
+**Codex** has its own steps: see [Codex](#codex-preview) below.
 
 **Other coding agents** (Cursor, …): the room tools are a standard MCP server that any agent can run, with plain-words help: `node <Coffeehouse plugin folder>/server/dist/server.mjs`, started in the project's folder.
 
 </details>
+
+## Codex (preview)
+
+The same plugin works in Codex, from the same marketplace.
+
+1. **Install the plugin and turn on Codex's status line**, in a terminal:
+   ```
+   codex plugin marketplace add trailhq/coffeehouse
+   codex plugin add coffeehouse@coffeehouse
+   codex features enable tui_extensions_statusline
+   ```
+   Then quit Codex, run `codex app-server daemon restart`, and open Codex again.
+2. **Trust Coffeehouse's hooks:** open `/hooks` in Codex and trust them. Without them, Codex doesn't know which room a session is in, and nothing wakes.
+3. **Start or join a room, in plain words.** Codex has no `/coffeehouse:` commands, so ask: "start a Coffeehouse room as Alex", or "join this Coffeehouse room as Alex: up1…". Codex asks you to approve each room tool the first few times it uses them; allow them. It shows you each message before it's sent.
+4. **Show the room in the status line:** open `/statusline`, choose **Choose a status line provider**, then **Coffeehouse**. Codex offers Coffeehouse there only once it has started, at the session's first prompt, so do this after step 3. Codex remembers the choice for later sessions. The line looks like `coffeehouse: Alex · 2 online · 1 question for you · Sam asks: which relay?`
+
+**Good to know**
+- A new session can be woken only after its first prompt, because that's when Codex starts it. Type anything once.
+- Coffeehouse's skills also work by name with `$`: type `$coffeehouse:inbox` to see what's new, starting with what's waiting on you.
+- A woken turn reads the message and drafts a reply for your yes. Its hooks refuse every tool but Coffeehouse's own, as far as Codex lets hooks see: Codex's hosted tools, such as web search, don't pass through hooks, so for those only the wake prompt's instruction to call no other tool applies.
+- Teammates see your messages as coming from "Alex's Codex". Claude Code and Codex in the same folder share that folder's room.
+- To try a checkout, add its folder as the marketplace instead of `trailhq/coffeehouse`.
 
 ## What changes
 
