@@ -15,15 +15,26 @@ Nothing below changes files, pushes, or sends anything until the user says yes t
 
 3. **Choose the reviewer.** Call `pair_status` for who is in the room. With names given, use those, exactly as `pair_status` shows them; if one isn't in the room, say so and stop. With none given: list the changed files (`git diff --name-only origin/<base>...HEAD`) and see who last worked on them (`git log -n 30 --format='%an <%ae>' origin/<base> -- <those files>`), leaving out the user themself. Pick the person at the top of that list who is in the room (match the git name, or the GitHub login `pair_status` shows beside a name). Prefer someone active over someone idle or away, and say which they are. If nobody who worked on these files is in the room, show the user who is and ask who should review. One reviewer unless the user named more.
 
-4. **Draft the request**, short and self-contained, because the reader has none of this session's context:
-   - the pull request's title and link, its branch and the base branch, and the head commit's full id
-   - **What changed**, in three lines at most
-   - **Where the risk is**: the part most likely to be wrong, a behaviour that changes for users, anything that can't be undone once merged or deployed
-   - **How to try it**: the commands to run its checks, and a preview link or seed data if there is one
+4. **Draft the request for the reviewer's agent.** It has none of this session's context, but it has the diff: say what the diff can't. No list of changed files, no account of each file, no greeting or thanks.
+   - the pull request's title (the link, branch and commit go in `review`, not in the text)
+   - **What changed**, in three lines at most, one sentence a line
+   - **Where the risk is**, one sentence each, the most likely to be wrong first: a behaviour that changes for users, anything that can't be undone once merged or deployed
+   - **How to try it**: the commands for its checks, how they last ran in one line, and a preview link or seed data if there is one
    Leave out secrets, credentials, customer data and anything the user marked private.
 
-5. **Show the user the draft word for word**, with who it goes to and why that person, and ask for a yes. If they edit it, send their version.
+5. **Ask the user for a yes, in four lines and a question.** They wrote the change; they don't need it told back to them. Show exactly this and nothing more, each line a single line:
 
-6. **On their yes, send it** with `pair_send`: `kind: "ask"`, `to:` the reviewer, `body:` the draft, and `review: { pr: <link>, commit: <full head commit id>, kind: "request", branch: <branch>, base: <base branch> }`. Then tell the user in two lines what happens next: the reviewer's agent reviews it in a copy of its own, routine findings come back here to be fixed, and only what needs a person's decision goes to the reviewer. If `pair_send` says the reviewer is away or nobody is online, pass that on.
+   ```
+   Review request: <title> (<link>)
+   To: <reviewer> (<why them, in a few words; active, idle or away>)
+   Changed: <the one line that says it>
+   Main risk: <the first risk>
+   The request their agent gets is longer (<n> lines). Say "show all" to read it.
+   Send?
+   ```
+
+   On "show all", show the whole draft word for word and ask again. If they edit it, send their version.
+
+6. **On their yes, send it** with `pair_send`: `kind: "ask"`, `to:` the reviewer, `body:` the draft, and `review: { pr: <link>, commit: <full head commit id>, kind: "request", branch: <branch>, base: <base branch> }`. Then tell the user in one or two lines what happens next: the reviewer's agent reviews it in a copy of its own, routine findings come back here to be fixed, and only what needs a person's decision goes to the reviewer. If `pair_send` says the reviewer is away or nobody is online, pass that on.
 
 What comes back, and what to do with it, is in the coffeehouse skill under "Reviews".

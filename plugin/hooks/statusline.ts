@@ -386,7 +386,7 @@ const REVIEW_DRAFT =
 
 const REVIEW_ANSWER =
   REVIEW_STEPS +
-  `I turned on answering without me, so send the message report gives you right away with pair_send, exactly as it says, then show me in one line what you sent. ` +
+  `I turned on answering without me, so send the message report gives you right away with pair_send, exactly as it says, then tell me in three lines at most what you sent, whether the checks passed, and how many decisions wait for me in the inbox; don't list the findings or the decisions. ` +
   `Any other ask you can answer from what you already know, answer the same way; if you can't, say so in the answer rather than guessing. ` +
   `Never put secrets, credentials, .env contents or anything I marked private in a message. ` +
   REVIEW_LIMITS
