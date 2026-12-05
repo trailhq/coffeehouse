@@ -120,4 +120,30 @@ cd ../demo-b && COFFEEHOUSE_RELAY_URL=http://localhost:8787 claude --plugin-dir 
 
 To test a relay or plugin change with real people before it ships, deploy the branch's relay to our staging Worker with `npm run deploy:trailhq:staging` from `relay/`, build the branch's plugin, and start a room from a scratch folder with `COFFEEHOUSE_RELAY_URL` set to the staging relay. The invite carries the staging relay, so everyone who joins lands there too.
 
+### Releasing
+
+Every pull request to main runs the server and relay tests and the bundle check (`.github/workflows/ci.yml`), for its author and reviewer to see; merging doesn't require it.
+
+A release has two steps.
+
+1. **Merge a version bump.** Bump the version in `plugin/.claude-plugin/plugin.json`, `plugin/.codex-plugin/plugin.json` and `plugin/server/package.json` (tests keep them equal), run `npm ci && npm run build` in `plugin/server`, and commit both with the change. When it merges, the Release workflow (`.github/workflows/release.yml`) runs the server and relay tests, checks the committed `dist/server.mjs` matches its source, applies the relay's database migrations and deploys it to staging, and runs the e2e against staging. Nothing reaches production.
+2. **Press the button.** On GitHub, open Actions, Release, Run workflow, on main. Anyone with write access can. It runs the tests and staging again, applies the migrations and deploys the relay to production, then tags the commit `coffeehouse--v<version>` and publishes a GitHub Release with the plugin folder as `coffeehouse-<version>.zip`.
+
+A merge that leaves the version alone releases nothing, a version already tagged is never released again, and a run on any branch but main does nothing. If a run fails partway, fix it and press the button again.
+
+Installs from this repository's marketplace read main, so they get the new plugin at the merge, before the relay reaches production; keep relay changes compatible with the plugin before them. A claude.ai organization library doesn't update itself: download the zip from the GitHub Release and upload it in claude.ai (Organization settings, Plugins, Coffeehouse, Upload new version).
+
+Setting it up for your own deployment, in the repository's settings:
+
+- **Variable `RELAY_WRANGLER_CONFIG`**: the wrangler config to deploy the relay with (ours is `wrangler.trailhq.jsonc`). Unset, the workflow deploys no relay, and a version bump is tagged and published as soon as its tests pass.
+- **Variable `RELAY_STAGING_URL`** (optional): your staging relay's URL. Set, the relay goes to that config's `staging` environment and must pass the e2e there before production.
+- **Environment `relay`**, with secrets `CLOUDFLARE_API_TOKEN` (a Cloudflare API token from the "Edit Cloudflare Workers" template, limited to the relay's account) and `CLOUDFLARE_ACCOUNT_ID`. Limit the environment's deployment branches to `main`, so only main's workflow can use them.
+
+```bash
+gh variable set RELAY_WRANGLER_CONFIG --body wrangler.trailhq.jsonc
+gh variable set RELAY_STAGING_URL --body https://<your staging relay>
+gh secret set CLOUDFLARE_API_TOKEN --env relay
+gh secret set CLOUDFLARE_ACCOUNT_ID --env relay
+```
+
 Contributions are welcome. Read [AGENTS.md](../AGENTS.md) for the design principles every change keeps to.

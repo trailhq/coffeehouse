@@ -1,0 +1,199 @@
+# Release, in two steps:
+#
+# 1. A merge to main that raises the plugin's version is tested, and the
+#    relay goes to staging and passes the end-to-end test there. Nothing
+#    reaches production yet.
+# 2. Someone with write access clicks Run workflow (Actions, Release) on main:
+#    the version is tested again, the relay goes to production, and the
+#    release is tagged and published as a GitHub Release carrying the plugin
+#    as a zip, ready to upload to a claude.ai organization library.
+#
+# A push that leaves the version alone does nothing, and a version that is
+# already tagged is never released again. The version in
+# plugin/server/package.json is the one compared; a test keeps every
+# manifest's version equal to it. Only main is released: a run started by
+# hand on another branch does nothing.
+#
+# Everything specific to one team lives in the repository's settings, not
+# here (see docs/guide.md, "Releasing"):
+#   variables  RELAY_WRANGLER_CONFIG  the relay's wrangler config to deploy
+#                                     with; unset, no relay is deployed and
+#                                     a version bump is tagged and published
+#                                     straight away
+#              RELAY_STAGING_URL      the staging relay; set, the relay goes
+#                                     to staging and passes the e2e there
+#                                     before production
+#   secrets    CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID (environment
+#              "relay", whose deployment branches should be limited to main)
+
+name: Release
+
+on:
+  push:
+    branches: [main]
+  # The button that releases to production.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One release at a time, and none cut short by the next push.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    name: Is there a version to release?
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: version
+        env:
+          BEFORE: ${{ github.event.before }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          version() { node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version'; }
+          now=$(version < plugin/server/package.json)
+          echo "version=$now" >> "$GITHUB_OUTPUT"
+          release() { echo "$1"; echo "release=$2" >> "$GITHUB_OUTPUT"; }
+
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            release "Only main is released, not $GITHUB_REF." false
+          elif git rev-parse -q --verify "refs/tags/coffeehouse--v$now" > /dev/null; then
+            release "$now is already released (tag coffeehouse--v$now)." false
+          elif [ "$EVENT" = workflow_dispatch ]; then
+            release "Releasing $now to production." true
+          elif ! git cat-file -e "$BEFORE:plugin/server/package.json" 2> /dev/null; then
+            release "No earlier version to compare with; nothing released." false
+          else
+            before=$(git show "$BEFORE:plugin/server/package.json" | version)
+            higher=$(printf '%s\n%s\n' "$before" "$now" | sort -V | tail -n 1)
+            if [ "$before" != "$now" ] && [ "$higher" = "$now" ]; then
+              release "Version went up: $before -> $now." true
+            else
+              release "Version is $now (was $before); nothing released." false
+            fi
+          fi
+
+  test:
+    name: Test
+    needs: detect
+    if: needs.detect.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Server tests
+        working-directory: plugin/server
+        run: npm ci && npm test
+      - name: The committed bundle matches its source
+        working-directory: plugin/server
+        run: |
+          npm run build
+          git diff --exit-code -- dist/ || { echo "::error::dist/server.mjs is out of date: run npm run build in plugin/server and commit it."; exit 1; }
+      - name: Relay tests
+        working-directory: relay
+        run: npm ci && npm test
+
+  staging:
+    name: Relay to staging
+    needs: [detect, test]
+    if: github.ref == 'refs/heads/main' && vars.RELAY_WRANGLER_CONFIG != '' && vars.RELAY_STAGING_URL != ''
+    runs-on: ubuntu-latest
+    environment: relay
+    env:
+      CONFIG: ${{ vars.RELAY_WRANGLER_CONFIG }}
+      STAGING_URL: ${{ vars.RELAY_STAGING_URL }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the relay's wrangler
+        working-directory: relay
+        run: npm ci
+      # The metrics database's schema (relay/migrations) is applied before the
+      # code that needs it. Migrations already applied are skipped.
+      - name: Apply database migrations
+        working-directory: relay
+        run: |
+          # Only a relay whose config declares the metrics database has one.
+          if grep -Eq '^[[:space:]]*\{?[[:space:]]*"binding": *"METRICS"' "$CONFIG"; then
+            npx wrangler d1 migrations apply METRICS --remote --config "$CONFIG" --env staging
+          else
+            echo "$CONFIG declares no METRICS database; no migrations to apply."
+          fi
+      - name: Deploy
+        working-directory: relay
+        run: npx wrangler deploy --config "$CONFIG" --env staging
+      - name: End-to-end test against staging
+        working-directory: plugin/server
+        run: npm ci && node test/e2e.mjs "$STAGING_URL"
+
+  production:
+    name: Relay to production
+    needs: [detect, test, staging]
+    # Only from the button, and only once staging (when there is one) passed.
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.RELAY_WRANGLER_CONFIG != '' && needs.test.result == 'success' && (needs.staging.result == 'success' || needs.staging.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    environment: relay
+    env:
+      CONFIG: ${{ vars.RELAY_WRANGLER_CONFIG }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the relay's wrangler
+        working-directory: relay
+        run: npm ci
+      - name: Apply database migrations
+        working-directory: relay
+        run: |
+          if grep -Eq '^[[:space:]]*\{?[[:space:]]*"binding": *"METRICS"' "$CONFIG"; then
+            npx wrangler d1 migrations apply METRICS --remote --config "$CONFIG"
+          else
+            echo "$CONFIG declares no METRICS database; no migrations to apply."
+          fi
+      - name: Deploy
+        working-directory: relay
+        run: npx wrangler deploy --config "$CONFIG"
+
+  release:
+    name: Tag and publish
+    needs: [detect, test, production]
+    # The relay goes first (older clients keep working with a newer relay), so
+    # this follows the production deploy. With no relay configured, a version
+    # bump is published once its tests pass.
+    if: ${{ !cancelled() && needs.test.result == 'success' && (needs.production.result == 'success' || vars.RELAY_WRANGLER_CONFIG == '') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.detect.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package the plugin
+        # Exactly the plugin folder as committed: what a marketplace install
+        # gets, with the server's bundle and no node_modules.
+        run: git archive --format=zip -o "coffeehouse-$VERSION.zip" HEAD:plugin
+      - name: Tag and publish the GitHub Release
+        run: |
+          gh release create "coffeehouse--v$VERSION" "coffeehouse-$VERSION.zip" \
+            --target "$GITHUB_SHA" \
+            --title "Coffeehouse $VERSION" \
+            --generate-notes \
+            --notes "Installs from this repository's marketplace get $VERSION when they update the marketplace. For a claude.ai organization library: download coffeehouse-$VERSION.zip below, then in claude.ai open Organization settings, Plugins, Coffeehouse, and choose Upload new version."
