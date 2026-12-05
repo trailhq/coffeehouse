@@ -818,7 +818,7 @@ tool(
       }
       // What only this person can decide waits for them here, whatever
       // happens to the message.
-      holdReview(store, { review, seq, author: message.from, human: findings.human, rounds: progress.rounds });
+      holdReview(store, { review, seq, author: message.from, human: findings.human, rounds: progress.rounds, routine: findings.routine.length });
       return text(
         [
           `Send this to ${message.from} with pair_send, word for word: kind "answer", reply_to ${seq}, review { pr: "${review.pr}", commit: "${review.commit}", kind: "${kind}" }.`,

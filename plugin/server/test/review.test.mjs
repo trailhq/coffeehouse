@@ -287,6 +287,9 @@ test("what only the reviewer can decide waits on their machine, not yet seen, un
       "   Recommended: Keep the column for one release.",
     ].join("\n"),
   );
+  // While the author's agent still has routine findings, the list says so.
+  assert.match(formatHeld([{ ...entry, routine: 4 }]), /\(request #1\)\. 4 routine findings are still with Rushabh's agent to fix\.\n2 decisions/);
+  assert.match(formatHeld([{ ...entry, routine: 1 }]), /1 routine finding is still with Rushabh's agent to fix\./);
   markHeldSeen(store);
   assert.equal(heldReviews(store)[0].seen, true);
   // A new report replaces the list, and it is unseen again.

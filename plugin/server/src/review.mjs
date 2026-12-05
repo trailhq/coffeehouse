@@ -225,10 +225,10 @@ export function heldReviews(store) {
 
 // Keeps the list for the reviewer. `seq` is the request or fixes message it
 // answers, and `author` who asked.
-export function holdReview(store, { review, seq, author, human, rounds }, now = Date.now()) {
+export function holdReview(store, { review, seq, author, human, rounds, routine = 0 }, now = Date.now()) {
   store.withLock("reviews.lock", () => {
     const held = store.readJson(HELD_FILE, {});
-    store.writeJson(HELD_FILE, { ...held, [review.pr]: { pr: review.pr, commit: review.commit, seq, author, human, rounds, at: now, seen: false } });
+    store.writeJson(HELD_FILE, { ...held, [review.pr]: { pr: review.pr, commit: review.commit, seq, author, human, rounds, routine, at: now, seen: false } });
   });
 }
 
@@ -258,7 +258,12 @@ export function formatHeld(entries) {
   if (!entries.length) return "No review is waiting on your user's decision.";
   return entries
     .map((e) => {
-      const head = `${e.author}'s pull request ${e.pr}, reviewed at commit ${e.commit.slice(0, 12)} (request #${e.seq}). Routine findings were settled with ${e.author}'s agent${e.rounds ? ` in ${e.rounds} round${e.rounds === 1 ? "" : "s"}` : ""}.`;
+      // The list can be read while the author's agent still has routine
+      // findings to fix: it says so, so nobody takes the review for done.
+      const routine = e.routine
+        ? `${e.routine} routine finding${e.routine === 1 ? " is" : "s are"} still with ${e.author}'s agent to fix.`
+        : `Routine findings were settled with ${e.author}'s agent${e.rounds ? ` in ${e.rounds} round${e.rounds === 1 ? "" : "s"}` : ""}.`;
+      const head = `${e.author}'s pull request ${e.pr}, reviewed at commit ${e.commit.slice(0, 12)} (request #${e.seq}). ${routine}`;
       if (!e.human.length) return `${head}\nNothing needs a decision. Your user can tell ${e.author} they have seen it (action decide, with no decisions), or leave it.`;
       return [head, `${e.human.length} decision${e.human.length === 1 ? "" : "s"} for your user:`, ...e.human.map((f, i) => `${i + 1}. ${where(f)} [${HUMAN_REASONS[f.why]}]: ${f.what}\n   Recommended: ${f.recommendation}`)].join("\n");
     })
