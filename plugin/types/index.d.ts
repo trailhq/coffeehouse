@@ -44,9 +44,6 @@ export type RoomView =
 export type Said = { seq: number; kind: string; to: string[]; ago: string; minutes: number; body: string; answered?: boolean }
 // One thing anyone told the room, as check-inbox's `history` prints it.
 export type Heard = Said & { from: string }
-// A thread in History: its first message, its replies oldest first (the last
-// few), and how many earlier replies were left out.
-export type Thread = { root: Heard; replies: Heard[]; earlier: number }
 // A teammate's table, opened from the room: who, whether they're online (and
 // then `active`, a turn in the last ten minutes, or idle, when known), their
 // away note, and the last few things they said, newest first. `me` when it is
@@ -59,9 +56,7 @@ declare module 'claude-code' {
       room: Shaped<RoomView | null>
       table: Shaped<Table | null>
       // The room's History while it is open, and which messages in the pane are opened whole.
-      history: Shaped<Thread[] | null>
-      // Threads whose replies the person opened or shut, against how each starts.
-      toggled: Shaped<number[]>
+      history: Shaped<Heard[] | null>
       expanded: Shaped<number[]>
       home: string | null
     }

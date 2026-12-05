@@ -271,24 +271,18 @@ test('closed by the person, the pane stays shut next session until /room', async
 
 const EIGHT = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', '**LAST** LINE'].join('\n')
 const heard = (seq: number, from: string, kind: string, to: string[], body: string, extra: object = {}) => ({ seq, from, kind, to, ago: `${seq}m ago`, minutes: seq, body, ...extra })
-// STATUS names me Shrish. Newest thread first: Rushabh's note, nobody
-// answered; Prats's question to me with two replies (the latest replied
-// thread); my own old question with one reply.
+// STATUS names me Shrish. Newest first.
 const HISTORY = {
-  threads: [
-    { root: heard(301, 'Rushabh', 'tell', [], 'short note'), replies: [], earlier: 0 },
-    {
-      root: heard(300, 'Prats', 'ask', ['Shrish'], EIGHT, { answered: true }),
-      replies: [heard(302, 'Shrish', 'answer', ['Prats'], 'my answer'), heard(303, 'Prats', 'tell', ['Shrish'], 'thanks')],
-      earlier: 0,
-    },
-    { root: heard(290, 'Shrish', 'ask', ['Rushabh'], 'old question', { answered: true }), replies: [heard(291, 'Rushabh', 'answer', ['Shrish'], 'old answer')], earlier: 3 },
+  messages: [
+    heard(302, 'Shrish', 'answer', ['Prats'], 'my answer'),
+    heard(301, 'Rushabh', 'tell', [], 'short note'),
+    heard(300, 'Prats', 'ask', ['Shrish'], EIGHT, { answered: true }),
   ],
 }
 
 // A desktop session in a room whose check-inbox answers status, person and
 // history from what the test holds.
-async function inRoom($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1], said: { history: { threads: unknown[] }; person: unknown; reads?: string[][] }) {
+async function inRoom($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1], said: { history: { messages: unknown[] }; person: unknown; reads?: string[][] }) {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   on('process.run', (_, e) => {
     said.reads?.push(e.argv)
@@ -305,27 +299,14 @@ async function inRoom($: Parameters<Parameters<typeof test>[1]>[0], on: Paramete
   await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
 }
 
-test('History shows threads, the latest replied one open, each message a sentence', async ($, on) => {
-  const said = { history: structuredClone(HISTORY), person: PRATS }
-  await inRoom($, on, said)
+test('History lists everyone\'s messages newest first, each a sentence, with you for me', async ($, on) => {
+  await inRoom($, on, { history: structuredClone(HISTORY), person: PRATS })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'history' })
-  // One header row, then a sentence per message, with you for me.
   expect(await ui.find({ type: 'Text', text: /^History$/ })).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /You answered/ }))?.text).toBe('You answered Prats')
   expect((await ui.find({ type: 'Text', text: /told the room/ }))?.text).toBe('Rushabh told the room')
   expect((await ui.find({ type: 'Text', text: /Prats asked/ }))?.text).toBe('Prats asked you ✓')
-  // The latest replied thread starts open; the older one starts shut.
-  expect((await ui.find({ type: 'Button', key: 'thread-300' }))?.props.label).toBe('▾ hide replies')
-  expect(await ui.find({ type: 'Markdown', text: /my answer/ })).toBeTruthy()
-  expect((await ui.find({ type: 'Text', text: /You answered/ }))?.text).toBe('You answered Prats')
-  expect((await ui.find({ type: 'Button', key: 'thread-290' }))?.props.label).toBe('▸ 4 replies · latest: Rushabh, 291m ago')
-  expect(await ui.find({ type: 'Markdown', text: /old answer/ })).toBeFalsy()
-  expect(await ui.find({ type: 'Button', key: 'thread-301' })).toBeFalsy()
-  await ui.press({ key: 'thread-290' })
-  expect(await ui.find({ type: 'Markdown', text: /old answer/ })).toBeTruthy()
-  expect((await ui.find({ type: 'Text', text: /3 earlier/ }))?.text).toBe('3 earlier replies not shown')
-  await ui.press({ key: 'thread-300' })
-  expect(await ui.find({ type: 'Markdown', text: /my answer/ })).toBeFalsy()
   await ui.unmount()
 })
 
@@ -341,7 +322,7 @@ test('a long message is clipped as markdown, says how much is left, and opens wh
   expect((await ui.find({ type: 'Markdown', text: /^one/ }))?.text).toBe(EIGHT)
   expect((await ui.find({ type: 'Button', key: 'more-300' }))?.props.label).toBe('▾ less')
   // A new message arrives: the opened one stays open, the new one is listed.
-  said.history.threads.unshift({ root: heard(304, 'Karthik', 'tell', [], 'newest'), replies: [], earlier: 0 })
+  said.history.messages.unshift(heard(304, 'Karthik', 'tell', [], 'newest'))
   await $.command.run({ command: 'room', args: 'history' } as unknown as Parameters<typeof $.command.run>[0])
   expect(await ui.find({ type: 'Markdown', text: /newest/ })).toBeTruthy()
   expect((await ui.find({ type: 'Markdown', text: /^one/ }))?.text).toBe(EIGHT)

@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
-import type { Ask, Heard, RoomView, Said, Seat, Table, Thread } from '../types'
+import type { Ask, Heard, RoomView, Said, Seat, Table } from '../types'
 import { CLIP_ROWS, MAX_ASKS, SEAT_CELLS, SEAT_SIZE, clip, heardHow, roomView, saidHow, seatCells, seatSvg, someNames } from './room-scene'
 import type { Pose, Status } from './room-scene'
 import type { Hooks } from './register'
@@ -16,8 +16,7 @@ import type { Hooks } from './register'
 // Pressing a name opens that teammate's table: the last few things they told
 // the room, and an Ask button that starts a question to them in the prompt.
 // History, from the header (or /room history), lists the room's last
-// messages from everyone in threads, the one with the latest reply opened. A
-// long message, there or at a table, shows its first few rows, and `more`
+// messages from everyone, newest first. A long message, there or at a table, shows its first few rows, and `more`
 // opens it whole in place.
 // Kept to few words: what a mark can say (a dot for unread, a bubble for a
 // wait) is not written out, and each line is one row, the rest a press away.
@@ -34,8 +33,7 @@ const CLOSED = 'roomClosed'
 const room = atom({ plugin: 'coffeehouse', key: 'room' } as const, null, { shape: 'room-3' })
 const table = atom({ plugin: 'coffeehouse', key: 'table' } as const, null, { shape: 'table-2' })
 // The room's History while it is open, and which messages are opened whole.
-const history = atom({ plugin: 'coffeehouse', key: 'history' } as const, null, { shape: 'history-2' })
-const toggled = atom({ plugin: 'coffeehouse', key: 'toggled' } as const, [], { shape: 'toggled-1' })
+const history = atom({ plugin: 'coffeehouse', key: 'history' } as const, null, { shape: 'history-3' })
 const expanded = atom({ plugin: 'coffeehouse', key: 'expanded' } as const, [], { shape: 'expanded-1' })
 // The folder the room was found from. The session's folder moves when Claude
 // changes into a subfolder or another checkout; the room stays where it was.
@@ -72,13 +70,10 @@ async function readTable($: EngineInterface, seat: Pick<Seat, 'who' | 'name'>, m
   return { who: seat.who, name: seat.name, me, online: got.online === true, ...(typeof got.active === 'boolean' ? { active: got.active } : {}), away: got.away ?? null, messages: got.messages ?? [] }
 }
 
-async function readHistory($: EngineInterface): Promise<Thread[]> {
-  const got = (await checkInbox($, ['history'], await projectDir($))) as { threads?: Thread[] }
-  return got.threads ?? []
+async function readHistory($: EngineInterface): Promise<Heard[]> {
+  const got = (await checkInbox($, ['history'], await projectDir($))) as { messages?: Heard[] }
+  return got.messages ?? []
 }
-
-// Every message a thread holds, first message first.
-const inThread = (t: Thread): Heard[] => [t.root, ...t.replies]
 
 // The pane reads the room every few seconds only once it has found one, so
 // a session outside a room runs nothing for it. Reset as the module
@@ -104,7 +99,7 @@ async function poll($: EngineInterface): Promise<RoomView> {
     if (JSON.stringify(fresh) !== JSON.stringify(heard)) await update($, history, () => fresh)
   }
   // Only messages still on view stay opened, so the list can't grow forever.
-  const onView = new Set([...((await read($, history)) ?? []).flatMap(inThread), ...((await read($, table))?.messages ?? [])].map(m => m.seq))
+  const onView = new Set([...((await read($, history)) ?? []), ...((await read($, table))?.messages ?? [])].map(m => m.seq))
   const opened = await read($, expanded)
   if (opened.some(seq => !onView.has(seq))) await update($, expanded, () => opened.filter(seq => onView.has(seq)))
   return next
@@ -135,12 +130,6 @@ async function resetView($: EngineInterface): Promise<void> {
   await update($, table, () => null)
   await update($, history, () => null)
   await update($, expanded, () => [])
-  await update($, toggled, () => [])
-}
-
-// Opens a thread's replies, or shuts them.
-async function toggleThread($: EngineInterface, root: number): Promise<void> {
-  await update($, toggled, list => (list.includes(root) ? list.filter(s => s !== root) : [...list, root]))
 }
 
 // Opens a long message whole, or clips it again.
@@ -202,7 +191,6 @@ export const roomHooks: Hooks = on => {
     const open = await read($, table)
     const heard = await read($, history)
     const opened = await read($, expanded)
-    const flipped = await read($, toggled)
     const columns = e.props.bodyColumns
     const graphic = e.surface !== 'terminal'
 
@@ -285,40 +273,8 @@ export const roomHooks: Hooks = on => {
       )
     }
 
-    // The room's History, in threads, newest activity first: each thread's
-    // first message, then its replies a press away, indented beneath it. The
-    // thread with the latest reply starts open; a press flips any thread.
+    // The room's History: its last messages from everyone, newest first.
     if (heard) {
-      const latest = heard.find(t => t.replies.length > 0)?.root.seq
-      const thread = (t: Thread) => {
-        const seq = t.root.seq
-        const open = (seq === latest) !== flipped.includes(seq)
-        const last = t.replies.at(-1)
-        const count = t.replies.length + t.earlier
-        const lastWho = last ? heardHow(last.from, last.kind, last.to, view.me?.who).who : ''
-        return (
-          <Box key={`thread-${seq}`} flexDirection="column">
-            {said(t.root, true)}
-            {last && (
-              <Box flexDirection="row" paddingLeft={2}>
-                <Button
-                  key={`thread-${seq}`}
-                  label={open ? '▾ hide replies' : `▸ ${count} repl${count === 1 ? 'y' : 'ies'} · latest: ${lastWho}, ${last.ago}`}
-                  plain
-                  dimColor
-                  onPress={() => toggleThread($, seq)}
-                />
-              </Box>
-            )}
-            {open && last && (
-              <Box flexDirection="column" paddingLeft={2} gap={1}>
-                {t.earlier > 0 && <Text dimColor size="footnote">{t.earlier} earlier repl{t.earlier === 1 ? 'y' : 'ies'} not shown</Text>}
-                {t.replies.map(r => said(r, true))}
-              </Box>
-            )}
-          </Box>
-        )
-      }
       return (
         <Box flexDirection="column" gap={1}>
           <Box flexDirection="row" gap={1}>
@@ -326,7 +282,7 @@ export const roomHooks: Hooks = on => {
             <Text weight="semibold">History</Text>
           </Box>
           {heard.length === 0 && <Text dimColor>Nothing said yet.</Text>}
-          {heard.map(thread)}
+          {heard.map(m => said(m, true))}
         </Box>
       )
     }
