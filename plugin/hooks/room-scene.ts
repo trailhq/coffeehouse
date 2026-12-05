@@ -8,7 +8,7 @@ import type { Ask, RoomView, Seat } from '../types'
 // person and never put in a prompt.
 
 // The room as check-inbox.mjs's `status` prints it; only what the pane reads.
-export type Person = { name: string; online: boolean; active?: boolean; said: string; ago: string; minutes?: number; me?: boolean; more?: number }
+export type Person = { name: string; online: boolean; active?: boolean; said: string; ago: string; minutes?: number; me?: boolean; more?: number; moreOffline?: number }
 export type Status = {
   inRoom: boolean
   name?: string
@@ -19,6 +19,8 @@ export type Status = {
   active?: string[] | null
   people?: Person[]
   questions?: Ask[]
+  // Replies to my own messages that I haven't marked read.
+  answers?: Ask[]
   // My questions nobody has answered yet, and who each is addressed to.
   waitingOn?: { who: string[] }[]
   // How many unread messages each teammate sent.
@@ -26,7 +28,17 @@ export type Status = {
 }
 
 // How many waiting questions get a card of their own; the rest are counted.
-export const MAX_ASKS = 2
+// Each card holds the whole question, so this is as many as the store sends.
+export const MAX_ASKS = 5
+
+// The people left off the list, in words. They spoke this week and are
+// mostly not here, so the count says so: a bare "+11 more" reads as eleven
+// people present.
+export function moreLine(more: number, offline: number | null): string {
+  if (offline === null) return `+${more} more spoke this week`
+  if (offline === more) return `+${more} more spoke this week, all offline now`
+  return `+${more} more spoke this week, ${offline} offline now`
+}
 
 // "39m ago" → "39m", "just now" → "now".
 export function shortAgo(ago: string): string {
@@ -60,7 +72,8 @@ export function saidHow(kind: string, to: string[]): string {
   return `${verb} ${to.length ? to.join(', ') : 'the room'}`
 }
 
-// Who sits where: questions waiting on you first, as cards; then each online
+// Who sits where: questions waiting on you first, as cards, then the replies
+// to your own; then each online
 // teammate in the order the store gives (latest first), less those already
 // shown asking; then who is online but quiet this week, and who is away, each
 // folded into a line; you last.
@@ -83,10 +96,12 @@ export function roomView(s: Status): RoomView {
     here: (s.others ?? []).length,
     active: Array.isArray(s.active) ? s.active.length : null,
     asks,
+    replies: s.answers ?? [],
     seats: seated.filter(p => p.online).map(p => seat(p, marks)),
     away: seated.filter(p => !p.online).map(p => seat(p, marks)),
     quiet: (s.others ?? []).filter(n => !heard.has(n) && !asking.has(n)),
     more: others.at(-1)?.more ?? 0,
+    moreOffline: others.at(-1)?.moreOffline ?? null,
     me: me ? seat(me, marks, s.name ?? me.name) : null,
   }
 }

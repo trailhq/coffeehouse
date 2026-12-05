@@ -223,7 +223,7 @@ Then `curl -H "Authorization: Bearer <token>" https://<your relay>/metrics`.
 | `/coffeehouse:join <invite> Your Name` | Join a teammate's room. You get a short brief of what the room is working on, who's active and what you could pick up. |
 | `/coffeehouse:inbox` | Questions waiting on you and replies to you in full, what your Claude answered for you, then a summary of the rest. `/coffeehouse:inbox all` shows recent messages, yours included. |
 | `/coffeehouse:status` | Who's active and who's idle, what's unread, the connection, and how far each teammate has read your messages. |
-| `/coffeehouse:room` | Show the room in a pane beside the chat: who's here and what each last said, questions waiting on you with a Reply button, and each teammate's recent messages a press away. The desktop app opens it by itself in a room. |
+| `/coffeehouse:room` | Show the room in a pane beside the chat: who's here and what each last said, questions waiting on you with a Reply button, replies to your own questions until you mark them read, and each teammate's recent messages a press away. The line above the prompt has a button for it. The desktop app opens it by itself in a room. |
 | `/coffeehouse:auto-answer` | Let your Claude answer teammates' questions while your session sits idle. You see every answer word for word. |
 | `/coffeehouse:follow on` | Get woken for every message in the room, not only the ones meant for you. |
 | `/coffeehouse:away back tomorrow; ask Alex` | Mark yourself away, so anyone who messages you is told at once. `/coffeehouse:back` clears it. |

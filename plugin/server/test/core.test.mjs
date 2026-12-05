@@ -904,21 +904,16 @@ test("the status lists replies to me in full until I mark them read on the band,
   assert.deepEqual(statusHook(home, dir).answers.map((a) => a.seq), [6]);
 });
 
-test("the status carries each person's last message whole, beside who's on what", () => {
+test("a teammate's table carries their messages whole", () => {
   const home = tmpHome();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-"));
   const store = new Store(home, dir);
   store.saveRoom({ relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" });
   store.updateState({ connected: true, members: ["Me", "Karthik"] });
-  const words = Array.from({ length: 40 }, (_, n) => `word${n}`).join(" ");
-  const msg = (seq, from, body) => store.appendMessage({ seq, from, ts: Date.now(), id: `m${seq}`, kind: "tell", body, reply_to: null, to: null });
-  msg(1, "Karthik", `From Karthik: **Plan** is posted.\n${words}`);
-  msg(2, "Me", "my own note");
-  const s = statusHook(home, dir);
-  const karthik = s.people.find((p) => p.name === "Karthik");
-  assert.match(karthik.said, /…$/, "the line is cut");
-  assert.equal("full" in karthik, false, "the list itself is unchanged");
-  assert.deepEqual(s.saidInFull, { You: "my own note", Karthik: `Plan is posted.\n${words}` });
+  const words = Array.from({ length: 80 }, (_, n) => `word${n}`).join(" ");
+  store.appendMessage({ seq: 1, from: "Karthik", ts: Date.now(), id: "m1", kind: "tell", body: `From Karthik: Plan is posted.\n${words}`, reply_to: null, to: null });
+  assert.match(statusHook(home, dir).people.find((p) => p.name === "Karthik").said, /…$/, "the line in the list is cut");
+  assert.equal(statusHook(home, dir, "person", "Karthik").messages[0].body, `Plan is posted.\n${words}`, "the table has all of it");
 });
 
 test("the badge URL matches the relay's key, and gives nothing of the invite away", () => {
@@ -997,6 +992,7 @@ test("the status says what I and each teammate last said, me then online first, 
   assert.equal(many.length, 7, "me and six teammates");
   assert.equal(many[0].name, "You");
   assert.equal(many.at(-1).more, 4, "ten teammates spoke; four are counted, not listed");
+  assert.equal(many.at(-1).moreOffline, 4, "and all four are offline, which the count must say");
 });
 
 test("a badge links to the site's /open page for the repo its origin names", () => {

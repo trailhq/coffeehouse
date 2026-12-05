@@ -1,14 +1,16 @@
 import type { EngineInterface, RenderElement, RenderNode, SessionStartInput } from 'claude-code'
 
 import type { Hooks } from './register'
+import { openRoom, roomCommand } from './room'
 
 // The Coffeehouse headline: one colored row above the prompt that says the single
 // thing that matters most in the room, refreshed every few seconds from the
 // plugin's local store, with a toast when a teammate's message arrives. An
 // item earns a place on it only if it answers "do I need to do something?" or
 // "why am I still waiting?"; everything else lives in /coffeehouse:status. It names
-// people and quotes their first words, never message numbers, and has one
-// button, which opens what there is to read under it. It draws in the AbovePrompt band rather than the status line,
+// people and quotes their first words, never message numbers, says who is
+// active in the room, and has one button, the command that opens the room
+// pane, where everything there is to read lives. It draws in the AbovePrompt band rather than the status line,
 // which Claude Code marks with a warning sign. While the session sits idle, a
 // new message also starts a turn, so Claude reads it without waiting for the
 // person's next prompt. That turn may run with nobody watching, so its prompt
@@ -16,14 +18,6 @@ import type { Hooks } from './register'
 // waits for the person. A person who turned on auto-answer (/coffeehouse:auto-answer)
 // also lets that turn send answers to questions; nothing else goes out, and
 // each answer sent is logged to the transcript word for word.
-
-// A question waiting on the person's answer, as the band shows it opened.
-export type Question = { seq: number; from: string; body: string }
-// A teammate and the last thing they told the room, for "who's on what".
-// `more`, on the last person shown: how many others were left off the list.
-// `active`, for someone online: whether they had a turn in the last ten
-// minutes (else they are idle); absent when the relay doesn't say.
-export type Person = { name: string; online: boolean; active?: boolean; said: string; ago: string; me?: boolean; more?: number }
 
 // A person and the first words of what they (or, for an answer sent for me,
 // my Claude) wrote. The words are a teammate's: shown as a quote, never put
@@ -35,7 +29,6 @@ type Waiting = { who: string[]; quote: string; seen: boolean }
 
 type Status = {
   inRoom: boolean
-  people?: Person[]
   autoAnswer?: boolean
   name?: string
   connected?: boolean
@@ -48,11 +41,6 @@ type Status = {
   unread?: number
   toAnswer?: number
   awaiting?: number
-  questions?: Question[]
-  // The replies to me that I haven't marked read on the band, in full.
-  answers?: Question[]
-  // What each of `people` last said, whole, by the name on their line.
-  saidInFull?: Record<string, string>
   waitingOnMe?: Quoted[]
   replies?: Quoted[]
   answeredForYou?: Quoted[]
@@ -79,7 +67,8 @@ type Tone = 'attention' | 'news' | 'quiet' | 'trouble'
 // The headline before it is fitted to a width: the main item (`lead`, with
 // the `quote` and `tail` that belong to it), the short notes of what else is
 // going on, the unread count and a newer version.
-type Notes = { replies?: string; answered?: string; waiting?: string }
+// `here`: who is active in the room, when something else leads.
+type Notes = { replies?: string; answered?: string; waiting?: string; here?: string }
 export type Headline = {
   icon: string
   tone: Tone
@@ -92,9 +81,8 @@ export type Headline = {
   unreadLeads?: boolean
   update?: string
 }
-// The headline as drawn: the main item, the dim rest, whether the inbox
-// command follows (a button), and what comes after it.
-export type Line = { main: string; rest: string; command: boolean; after: string }
+// The headline as drawn: the main item, the dim rest, and the update note.
+export type Line = { main: string; rest: string; after: string }
 
 const COLORS: Record<Tone, string> = { attention: 'error', news: 'suggestion', quiet: 'subtle', trouble: 'inactive' }
 
@@ -129,7 +117,6 @@ function someNames(names: string[]): string {
   return each.length <= MAX_NAMES ? each.join(', ') : `${each.slice(0, MAX_NAMES).join(', ')} +${each.length - MAX_NAMES}`
 }
 
-const COMMAND = 'inbox'
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 // The one thing to say, most pressing first, with a short note of each lower
@@ -154,9 +141,14 @@ export function headline(s: Status): Headline | undefined {
     // Named, so it says whose answer is awaited, not just how many.
     waiting: `you're waiting on ${someNames(waiting.flatMap(on))}`,
   }
+  // Who is in the room is always said: it leads when nothing else does, and
+  // is the last note otherwise.
+  const here = presence(s)
   // The notes of everything below the item that leads.
-  const below = (...keys: (keyof Notes)[]): Notes =>
-    Object.fromEntries(keys.filter(k => ({ replies, answered, waiting })[k].length).map(k => [k, notes[k]]))
+  const below = (...keys: ('replies' | 'answered' | 'waiting')[]): Notes => ({
+    ...Object.fromEntries(keys.filter(k => ({ replies, answered, waiting })[k].length).map(k => [k, notes[k]])),
+    ...(here ? { here: here.text } : {}),
+  })
 
   if (asked.length) {
     const askers = [...new Set(asked.map(a => a.who))]
@@ -185,17 +177,24 @@ export function headline(s: Status): Headline | undefined {
       waiting.length === 1
         ? { lead: `You're waiting on ${someNames(on(waiting[0]!))}`, quote: waiting[0]!.quote, tail: waiting[0]!.seen ? 'seen' : 'not seen yet' }
         : { lead: `You're waiting on ${someNames(waiting.flatMap(on))}` }
-    return { ...rest, ...main, icon: '⏳', tone: 'quiet', notes: {} }
+    return { ...rest, ...main, icon: '⏳', tone: 'quiet', notes: below() }
   }
-  if (unread) return { ...rest, icon: '✉', lead: `${unread} unread`, tone: 'news', notes: {}, unreadLeads: true }
+  if (unread) return { ...rest, icon: '✉', lead: `${unread} unread`, tone: 'news', notes: below(), unreadLeads: true }
+  if (!here) return { ...rest, icon: '○', lead: 'No one else online · all caught up', tone: 'quiet', notes: {} }
+  return { ...rest, icon: here.anyone ? '●' : '○', lead: `${here.text} · all caught up`, tone: 'quiet', notes: {} }
+}
+
+// Who else is in the room, by name: who is active (had a turn in the last
+// ten minutes) and how many are idle (connected, nobody working there), or
+// just who is online when the relay doesn't tell them apart. Undefined with
+// nobody else online. `anyone`: whether someone is really there.
+export function presence(s: Status): { text: string; anyone: boolean } | undefined {
   const online = (s.others ?? []).length
-  if (!online) return { ...rest, icon: '○', lead: 'No one else online · all caught up', tone: 'quiet', notes: {} }
-  if (!Array.isArray(s.active)) return { ...rest, icon: '●', lead: `${online} online · all caught up`, tone: 'quiet', notes: {} }
-  // Who is really there, not who left a session open.
-  const active = s.active.length
-  const idle = online - active
-  const here = [active ? `${active} active` : 'No one else active', ...(idle ? [`${idle} idle`] : [])].join(' · ')
-  return { ...rest, icon: active ? '●' : '○', lead: `${here} · all caught up`, tone: 'quiet', notes: {} }
+  if (!online) return undefined
+  if (!Array.isArray(s.active)) return { text: `Online: ${someNames(s.others ?? [])}`, anyone: true }
+  const idle = online - s.active.length
+  const text = [s.active.length ? `Active: ${someNames(s.active)}` : 'No one else active', ...(idle ? [`${idle} idle`] : [])].join(' · ')
+  return { text, anyone: s.active.length > 0 }
 }
 
 // A quote cut shorter, at a word boundary.
@@ -215,25 +214,25 @@ function build(h: Headline, quote: string | undefined, dropped: Dropped[]): Line
     h.tail,
     ...(['replies', 'answered', 'waiting'] as const).map(k => (dropped.includes(k) ? undefined : h.notes[k])),
     h.unread && !h.unreadLeads ? `${h.unread} unread` : undefined,
+    dropped.includes('here') ? undefined : h.notes.here,
   ].filter(Boolean)
   return {
     main: `${h.icon} ${h.lead}${quote ? `: "${quote}"` : ''}`,
     rest: rest.join(' · '),
-    command: h.unread > 0,
     after: h.update && !dropped.includes('update') ? `⬆ update to ${h.update}` : '',
   }
 }
 
 // The whole line as it reads across the band.
-export function lineText(line: Line, command = `/coffeehouse:${COMMAND}`): string {
-  return [line.main, line.rest, line.command ? command : '', line.after].filter(Boolean).join(' · ')
+export function lineText(line: Line): string {
+  return [line.main, line.rest, line.after].filter(Boolean).join(' · ')
 }
 
 // Fits the headline to `columns` cells. When it is too long it gives things
 // up in this order: the quote is shortened, then dropped; then "you're waiting on
-// n"; then "n replies"; then "n answered for you"; last, the update note. The
-// main item, the unread count and the inbox command always stay.
-export function layout(h: Headline, columns = Infinity, command?: string): Line {
+// n"; then "n replies"; then "n answered for you"; then the update note; last,
+// who is active. The main item and the unread count always stay.
+export function layout(h: Headline, columns = Infinity): Line {
   const tries: [string | undefined, Dropped[]][] = [[h.quote, []]]
   if (h.quote) {
     const short = shorter(h.quote, SHORT_QUOTE)
@@ -241,7 +240,7 @@ export function layout(h: Headline, columns = Infinity, command?: string): Line 
     tries.push([undefined, []])
   }
   const dropped: Dropped[] = []
-  for (const k of ['waiting', 'replies', 'answered', 'update'] as const) {
+  for (const k of ['waiting', 'replies', 'answered', 'update', 'here'] as const) {
     if (k === 'update' ? !h.update : !h.notes[k]) continue
     dropped.push(k)
     tries.push([undefined, [...dropped]])
@@ -250,7 +249,7 @@ export function layout(h: Headline, columns = Infinity, command?: string): Line 
   for (const [quote, drop] of tries) {
     line = build(h, quote, drop)
     // The icons are drawn two cells wide on some terminals.
-    if ([...lineText(line, command)].length + 1 <= columns) break
+    if ([...lineText(line)].length + 1 <= columns) break
   }
   return line
 }
@@ -337,45 +336,20 @@ async function inbox($: EngineInterface, args: string[]): Promise<unknown> {
   return JSON.parse(ran.stdout)
 }
 
-// How far a message's text sits in from its heading, so wrapped text lines
-// up under its first line instead of the left edge.
-const INDENT = 2
+// What the band shows; the render hook reads `current`.
+type Shown = { current: Headline | undefined; answered: number }
 
-// What the band shows; the render hook reads `current`. `questions` are the
-// ones waiting on the person and `replies` the answers to their own.
-// A teammate's last message whole (`full`), to open under their line.
-type Told = Person & { full?: string }
-// `people`: what each teammate last said. `open`: whether the person has the
-// panel open; `opened`, the one teammate whose line they opened in it.
-type Shown = {
-  current: Headline | undefined
-  questions: Question[]
-  replies: Question[]
-  answered: number
-  people: Told[]
-  open: boolean
-  opened: string | null
-}
-
-// Redraws the band only when the headline, the messages to read or what
-// teammates last said changed.
-function show($: EngineInterface, shown: Shown, next: Headline | undefined, questions: Question[] = [], people: Told[] = [], replies: Question[] = []): void {
-  if (JSON.stringify([next, questions, people, replies]) === JSON.stringify([shown.current, shown.questions, shown.people, shown.replies])) return
+// Redraws the band only when the headline changed.
+function show($: EngineInterface, shown: Shown, next: Headline | undefined): void {
+  if (JSON.stringify(next) === JSON.stringify(shown.current)) return
   shown.current = next
-  shown.questions = questions
-  shown.replies = replies
-  shown.people = people
-  if (!questions.length && !replies.length && !people.length) shown.open = false
-  if (!shown.open || !people.some(p => p.name === shown.opened)) shown.opened = null
   $.ui.invalidate('ui.render')
 }
 
 async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typing'>, shown: Shown, unattended: Unattended): Promise<void> {
   const s = (await inbox($, ['status'])) as Status
   shown.answered = s.inRoom ? (s.answeredForYou ?? []).length : 0
-  const reachable = s.inRoom && s.connected
-  const people: Told[] = s.inRoom ? (s.people ?? []).map(p => ({ ...p, full: s.saidInFull?.[p.name] })) : []
-  show($, shown, headline(s), reachable ? (s.questions ?? []) : [], people, reachable ? (s.answers ?? []) : [])
+  show($, shown, headline(s))
   const toast = toastFor(s, seen)
   if (toast) $.ui.toast(toast, { timeoutMs: 8000 })
 
@@ -415,7 +389,7 @@ function freshState(): HeadlineState {
   return {
     seen: { lastToastSeq: 0, lastWakeSeq: 0, isFirstPoll: true },
     session: { busy: false, interactive: false },
-    shown: { current: undefined, questions: [], replies: [], answered: 0, people: [], open: false, opened: null },
+    shown: { current: undefined, answered: 0 },
     unattended: { next: null, now: null },
   }
 }
@@ -445,11 +419,10 @@ export const headlineHooks: Hooks = on => {
   }
 
   // Coffeehouse's row of the band above the prompt: the main item in its tone's
-  // color, then the rest, dim, fitted to the band's width, then one button.
-  // "open" shows everything there is to read under the line, in two parts:
-  // "For you", the questions waiting on the person and the replies to their
-  // own, each whole; and "Room", what each teammate last said. "close" puts
-  // it away. A survey has the band to itself.
+  // color, then the rest, dim, fitted to the band's width, then one button:
+  // the command that opens the room pane, where the questions, the replies
+  // and what each teammate last said are read. Nothing opens in the band
+  // itself. A survey has the band to itself.
   on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => {
     const headline = shown.current
     // A newer engine gives each plugin a row of its own and names whose this
@@ -457,89 +430,31 @@ export const headlineHooks: Hooks = on => {
     const owner = (e as { plugin?: string }).plugin
     if ((owner !== undefined && owner !== $.plugin.name) || e.props.hasSurvey || !headline) return next(e)
     const { Box, Button, Text } = $.ui.resolve(e)
-    const { questions, replies, people } = shown
-    const forMe = [...questions.map(q => ({ ...q, reply: false })), ...replies.map(q => ({ ...q, reply: true }))]
-    const anything = forMe.length > 0 || people.length > 0
-    const label = shown.open ? 'close' : 'open'
-    // A button is drawn as `[ label ]`, one cell after the line. The line
-    // names no command: the one button is the way in.
-    const line = layout(headline, e.props.bodyColumns - (anything ? label.length + 5 : 0), '')
+    // Offered only where this client took the command; elsewhere the line
+    // stands alone.
+    const name = roomCommand()
+    const command = name ? `/${name}` : ''
+    // A button is drawn as `[ label ]`, one cell after the line.
+    const line = layout(headline, e.props.bodyColumns - (command ? command.length + 5 : 0))
     const dim = (text: string) => (text ? h(Text, { dimColor: true }, text) : null)
     const main = h(Text, { color: COLORS[headline.tone], bold: headline.tone === 'attention' }, line.main)
     const row = h(Text, { wrap: 'truncate-end' }, main, dim([line.rest, line.after].filter(Boolean).map(t => ` · ${t}`).join('')))
-    // With nothing for the person and nobody heard from, there is nothing to open.
-    if (!anything) return element(row)
-    // Closing after replies were shown is having read them: they leave the
-    // band, noted in this project's store. Claude's own reading (pair_inbox)
-    // is untouched, and a question stays until it is answered.
-    const toggle = h(Button, {
-      key: 'panel',
-      label,
+    if (!command) return element(row)
+    const room = h(Button, {
+      key: 'room',
+      label: command,
       dimColor: true,
+      // Pressed by the person, so it opens the pane as the command does. If
+      // that fails, the command goes in the prompt box for them to run.
       onPress: async () => {
-        const read = shown.open ? replies : []
-        shown.open = !shown.open
-        shown.opened = null
-        if (read.length) shown.replies = []
-        $.ui.invalidate('ui.render')
-        if (!read.length) return
-        await inbox($, ['replies-read', String(Math.max(...read.map(r => r.seq)))]).catch(() => undefined)
-        // The headline named them too; read the room again so it stops.
-        await safePoll($, seen, session, shown, unattended)
+        try {
+          await openRoom($)
+        } catch {
+          await $.prompt.fill({ text: command })
+        }
       },
     })
-    const top = h(Box, { flexDirection: 'row', gap: 1 }, row, toggle)
-    if (!shown.open) return element(top)
-    const heading = (text: string) => h(Text, { dimColor: true, bold: true }, text)
-    const lines = (text: string, indent: number) =>
-      h(Box, { flexDirection: 'column', paddingLeft: indent }, ...text.split('\n').map(l => h(Text, { wrap: 'wrap' }, l)))
-    // Each message whole, saying which it is. A one-line message sits beside
-    // who wrote it; a longer one goes under them, one row per line, so a list
-    // reads as a list and a wrapped line stays under its start. These are a
-    // teammate's own words, shown to the person and never fed to Claude.
-    const mine = forMe.flatMap(q => {
-      const who = `${q.from} ${q.reply ? 'replied' : 'asks'}`
-      if (!q.body.includes('\n')) return [h(Box, { paddingLeft: INDENT }, h(Text, { wrap: 'wrap' }, h(Text, { bold: true }, `${who}: `), q.body))]
-      return [h(Box, { paddingLeft: INDENT }, h(Text, { bold: true }, who)), lines(q.body, INDENT * 2)]
-    })
-    // One teammate per row: who, whether they're active, idle or offline,
-    // how long ago they spoke, then what they said, cut to the row. A row is
-    // pressed to read the whole message under it and again to put it away;
-    // one is open at a time, and the open one doesn't repeat its cut line.
-    // The marker in front says which way a press goes.
-    const room = people.flatMap(p => {
-      const open = shown.opened === p.name
-      // Whether I am online goes without saying.
-      const where = p.me ? '' : ` · ${!p.online ? 'offline' : p.active === undefined ? 'online' : p.active ? 'active' : 'idle'}`
-      const said = h(Text, { wrap: 'truncate-end' }, h(Text, { bold: true }, p.name), h(Text, { dimColor: true }, `${where} · ${p.ago}${open ? '' : ': '}`), open ? '' : p.said)
-      const press = h(
-        Button,
-        {
-          key: `said-${p.name}`,
-          plain: true,
-          onPress: () => {
-            shown.opened = open ? null : p.name
-            $.ui.invalidate('ui.render')
-          },
-        },
-        // In a row of its own, so the line is still cut to the band's width.
-        h(Box, { flexDirection: 'row' }, h(Text, { dimColor: true }, open ? '▾ ' : '▸ '), said),
-      )
-      const line = h(Box, { paddingLeft: INDENT - 1 }, press)
-      // Under the name: past the marker.
-      return open ? [line, lines(p.full ?? p.said, INDENT * 2)] : [line]
-    })
-    const left = people.at(-1)?.more ?? 0
-    if (left) room.push(h(Box, { paddingLeft: INDENT }, h(Text, { dimColor: true }, `+${left} more in the room`)))
-    return element(
-      h(
-        Box,
-        { flexDirection: 'column' },
-        top,
-        ...(mine.length ? [heading('For you'), ...mine] : []),
-        ...(room.length ? [heading('Room'), ...room] : []),
-      ),
-    )
+    return element(h(Box, { flexDirection: 'row', gap: 1 }, row, room))
   })
 
   // Feedback on Coffeehouse is filed only after the person has read the

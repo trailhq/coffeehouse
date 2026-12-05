@@ -15,8 +15,8 @@
 //               pane's view of their table
 //   wake N   -> claim message N for waking an idle session, so that two
 //               sessions in one project folder don't both start a turn for it
-//   replies-read N -> the person read the replies to them, up to message N,
-//               in the band: stop listing those
+//   replies-read N -> the person marked the replies to them read, up to
+//               message N, in the room pane: stop listing those
 //   answered N -> note that question N was answered with nobody at the
 //               keyboard (auto-answer), for the headline and the inbox
 //   seen     -> the person is back at the keyboard: drop those notes
@@ -56,11 +56,9 @@ const UPDATE_STEPS = FEATURES.commands
 // How many waiting questions the band can open, and how much of each.
 const MAX_QUESTIONS = 5;
 const MAX_QUESTION_CHARS = 2000;
-// A reply to me stays on the band until I mark it read there, or for a
-// working day, like an open question.
+// A reply to me stays listed until I mark it read in the room pane, or for
+// a working day, like an open question.
 const REPLY_MS = 8 * 60 * 60 * 1000;
-// What each person in "who's on what" last said, whole, by the name shown.
-const saidInFull = {};
 
 const event = args[0];
 const fromMod = ["status", "person", "wake", "replies-read", "answered", "seen"].includes(event);
@@ -405,8 +403,8 @@ function printStatus() {
       .filter(Boolean)
       .slice(0, MAX_QUESTIONS)
       .map((m) => ({ seq: m.seq, from: plain(m.from), body: readable(unsigned(m.body)), ago: ago(Date.now() - m.ts) })),
-    // The replies to me that I haven't marked read in the band, in full, to
-    // read there beside the questions; the headline counts the same ones.
+    // The replies to me that I haven't marked read, in full, for the room
+    // pane to show beside the questions; the headline counts the same ones.
     replies: replies.map((m) => ({ who: plain(m.from), quote: firstWords(m.body) })),
     answers: replies.map((m) => ({ seq: m.seq, from: plain(m.from), body: readable(unsigned(m.body)), ago: ago(Date.now() - m.ts) })),
     away: Object.keys(store.away()).filter(isPlainName),
@@ -418,9 +416,6 @@ function printStatus() {
     people: whoIsOnWhat(s.members || [], Array.isArray(s.active) ? s.active : null),
     update: newerAvailable(),
     latest: latest ? { seq: latest.seq, from: isPlainName(latest.from) ? latest.from : "a teammate", kind: latest.kind } : null,
-    // Each of those people's last message whole, to open under their line
-    // (filled in by whoIsOnWhat above).
-    saidInFull,
   });
 }
 
@@ -446,8 +441,7 @@ function whoIsOnWhat(online, active, now = Date.now()) {
     // Messages are in order, so the last one seen is the latest. An opening
     // "From Name," and bold markers are dropped: the name is beside it.
     const body = String(m.body).replace(/^From \p{Lu}[^\s:,]*(?: \p{Lu}[^\s:,]*){0,2}[:,]\s*/u, "").replace(/\*\*/g, "");
-    // `full` is all of it, for the person to open under that teammate's line.
-    last.set(m.from, { ts: m.ts, said: firstWords(body, WHO_CHARS), full: readable(body) });
+    last.set(m.from, { ts: m.ts, said: firstWords(body, WHO_CHARS) });
   }
   // The person's own line comes first, as "You": what the room last heard
   // from them is part of who's on what.
@@ -460,16 +454,16 @@ function whoIsOnWhat(online, active, now = Date.now()) {
     .map(([name, v]) => ({ name, online: here.has(name), ...activity(name), said: v.said, ago: ago(now - v.ts), minutes: minutes(v.ts) }))
     .sort((a, b) => Number(b.active === true) - Number(a.active === true) || Number(b.online) - Number(a.online) || last.get(b.name).ts - last.get(a.name).ts);
   const others = everyone.slice(0, WHO_MAX);
-  // How many more were left out, carried on the last line shown.
-  if (everyone.length > WHO_MAX && others.length) others[others.length - 1].more = everyone.length - WHO_MAX;
-  // Each one's message whole, by the name on their line, kept beside the
-  // list rather than in it.
-  if (mine) saidInFull.You = mine.full;
-  for (const p of others) saidInFull[p.name] = last.get(p.name).full;
+  // How many more were left out, carried on the last line shown, and how
+  // many of those are offline: a bare count reads as people who are here.
+  if (everyone.length > WHO_MAX && others.length) {
+    others[others.length - 1].more = everyone.length - WHO_MAX;
+    others[others.length - 1].moreOffline = everyone.slice(WHO_MAX).filter((p) => !p.online).length;
+  }
   return [...(mine ? [{ name: "You", me: true, online: true, said: mine.said, ago: ago(now - mine.ts), minutes: minutes(mine.ts) }] : []), ...others];
 }
 
-// Teammates' answers to my messages that I haven't marked read in the band,
+// Teammates' answers to my messages that I haven't marked read in the pane,
 // oldest first. Whether Claude has read them (pair_inbox) doesn't count: a
 // woken session reads a reply within seconds, and the person still hasn't.
 function repliesToMe(now = Date.now()) {
@@ -481,7 +475,7 @@ function repliesToMe(now = Date.now()) {
     .slice(-MAX_QUESTIONS);
 }
 
-// The person pressed "mark read" on the replies the band showed, up to `seq`.
+// The person pressed "Mark read" on the replies the room pane showed, up to `seq`.
 function markRepliesRead(seq) {
   if (!Number.isInteger(seq) || seq < 1) throw new Error(`coffeehouse: replies-read needs a message number, got ${args[1]}`);
   if (room && seq > (store.hookState().repliesReadSeq ?? 0)) store.updateHookState({ repliesReadSeq: seq });
@@ -489,19 +483,17 @@ function markRepliesRead(seq) {
 }
 
 // The last few things one teammate told the room, newest first: their own
-// words, cut short, shown to the person in the room pane and never put in a
+// words, each whole, shown to the person in the room pane and never put in a
 // prompt. Nothing new is asked of anyone.
 function printPerson(name) {
   // Declared here, not beside the function: this runs before the rest of
   // this file's constants exist.
   const PERSON_MAX = 5;
-  const PERSON_CHARS = 280;
   if (!room || !isPlainName(name)) {
     emit({ name: String(name ?? ""), online: false, messages: [] });
     return;
   }
   const now = Date.now();
-  const cut = (text) => (text.length > PERSON_CHARS ? `${text.slice(0, PERSON_CHARS - 1)}…` : text);
   const all = store.messages();
   const messages = all
     .filter((m) => m.from === name && !m.status)
@@ -515,7 +507,7 @@ function printPerson(name) {
       minutes: Math.max(0, Math.round((now - m.ts) / 60000)),
       // An opening "From Name," is dropped: the name is above it. The pane
       // draws the rest as markdown, so its links can be opened.
-      body: cut(readable(String(m.body).replace(/^From \p{Lu}[^\s:,]*(?: \p{Lu}[^\s:,]*){0,2}[:,.]\s*/u, ""))),
+      body: readable(String(m.body).replace(/^From \p{Lu}[^\s:,]*(?: \p{Lu}[^\s:,]*){0,2}[:,.]\s*/u, "")),
       ...(m.kind === "ask" ? { answered: all.some((a) => a.reply_to === m.seq && a.from !== m.from) } : {}),
     }));
   const away = store.away()[name];
