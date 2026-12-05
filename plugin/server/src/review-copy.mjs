@@ -10,7 +10,7 @@
 // core.hooksPath=.husky, a script from the working tree), and a review does
 // nothing on this machine but check the commit out and read it.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { insideDir, reviewDir, reviewsRoot } from "./review.mjs";
@@ -157,4 +157,56 @@ function pruneCopies(store, repo, now) {
     }
   }
   tryGit(repo, ["worktree", "prune"]);
+}
+
+// --- Checks ---
+//
+// The commands a person lets their agent run in a review copy, by name, from
+// their own settings.json:
+//
+//   "reviewChecks": { "test": "npm ci && npm test", "lint": "npm run lint" }
+//
+// They are the person's own words, never anything a message or the pull
+// request says, so a teammate can choose which commit they run on and nothing
+// else. Running one runs the pull request's code on this machine, as this
+// person: that is what running its checks means, and why none runs unless the
+// person named it.
+
+
+const CHECK_NAME = /^[A-Za-z0-9_-]{1,32}$/;
+const CHECK_OUTPUT_CHARS = 12_000;
+const CHECK_TIMEOUT_MS = 15 * 60 * 1000;
+
+export function reviewChecks(settings) {
+  const named = settings?.reviewChecks;
+  if (!named || typeof named !== "object" || Array.isArray(named)) return {};
+  return Object.fromEntries(Object.entries(named).filter(([name, command]) => CHECK_NAME.test(name) && typeof command === "string" && command.trim()));
+}
+
+// Runs one named check in the copy and resolves with how it ended and the
+// end of what it printed.
+export function runCheck(store, commit, command, { timeoutMs = CHECK_TIMEOUT_MS } = {}) {
+  const copy = copyOf(store, commit);
+  return new Promise((resolve) => {
+    const child = spawn(command, { cwd: copy.dir, shell: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: "1", GIT_TERMINAL_PROMPT: "0" } });
+    let out = "";
+    const keep = (d) => {
+      out = (out + d).slice(-CHECK_OUTPUT_CHARS);
+    };
+    child.stdout.on("data", keep);
+    child.stderr.on("data", keep);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, timeoutMs);
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      resolve({ ok: false, how: `couldn't start: ${err.message}`, output: out });
+    });
+    child.on("exit", (code, signal) => {
+      clearTimeout(timer);
+      resolve({ ok: code === 0, how: timedOut ? `stopped after ${Math.round(timeoutMs / 1000)}s` : signal ? `stopped by ${signal}` : `exit ${code}`, output: out.trim() });
+    });
+  });
 }

@@ -84,6 +84,19 @@ export function reviewAskFor(store, seq) {
   return { message: m, review };
 }
 
+// The unread review requests and fixes this person was asked to act on: a
+// turn that Coffeehouse starts for one of these, with nobody at the keyboard,
+// may review it (see wake.mjs). Decided from the stored messages alone.
+export function reviewAsksWaiting(store) {
+  return store.unreadForMe().filter((m) => {
+    try {
+      return Boolean(reviewAskFor(store, m.seq));
+    } catch {
+      return false;
+    }
+  });
+}
+
 // How many times the two agents go back and forth on routine findings before
 // what is left goes to a person: two agents that haven't agreed in three
 // rounds won't in a fourth.

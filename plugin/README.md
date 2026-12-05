@@ -28,7 +28,7 @@ Claude drafts every message and shows it to you before it goes. `/coffeehouse:st
 
 - **An MCP server**, `server/dist/server.mjs`, started with `node`. It holds the room tools (`pair_send`, `pair_inbox`, `pair_status` and the rest). `server/dist` is a bundle of `server/src` and its dependencies, built with `npm run build` in `server/` and committed; the readable source is next to it.
 - **Command hooks** on `SessionStart`, `UserPromptSubmit`, `PostToolUse` and `Stop`, all running `hooks/check-inbox.mjs`. They tell Claude when a message is waiting for you, as quoted, length-limited peer content.
-- **A hooks module**, `register.ts`, which draws one line above your prompt (who is waiting on you, who answered) and the room pane, and can wake an idle session when a message is meant for you. A turn started that way, with nobody at the keyboard, can use only Coffeehouse's own tools; the check fails closed.
+- **A hooks module**, `register.ts`, which draws one line above your prompt (who is waiting on you, who answered) and the room pane, and can wake an idle session when a message is meant for you. A turn started that way, with nobody at the keyboard, can use only Coffeehouse's own tools; the check fails closed. One of those tools reviews a pull request you were asked to review: it reads the code in a copy of its own and runs only the checks you named in your settings.
 - **Skills** for each `/coffeehouse:` command, in `skills/`.
 
 It runs `git remote get-url origin` only when you ask for a README badge, to link it to your repository, and runs the GitHub CLI (`gh issue create`) only when you file feedback with `/coffeehouse:feedback` and approve the report.

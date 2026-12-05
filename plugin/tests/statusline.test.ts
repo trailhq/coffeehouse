@@ -3,7 +3,9 @@ import { expect, test } from 'claude-code/testing'
 const ME = { inRoom: true, name: 'Prathamesh', connected: true }
 const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?' }] }
 
-type Options = { exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string }
+// `inside`: what check-inbox says of a path a woken review turn wants to
+// read (whether it is inside the review copies); 'fail' is the check failing.
+type Options = { exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; inside?: (path: string) => boolean | 'fail' }
 
 // Stands in for the engine: answers each status poll with the next output,
 // lets `ticks` timer periods run, then refuses the next (ending the interval),
@@ -58,6 +60,11 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     if (e.argv.at(-2) === 'answered' || e.argv.at(-1) === 'seen') {
       shown.notes.push(e.argv.slice(e.argv.at(-1) === 'seen' ? -1 : -2).join(' '))
       return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
+    }
+    if (e.argv.at(-2) === 'inside') {
+      const inside = opts.inside ? opts.inside(e.argv.at(-1) as string) : false
+      if (inside === 'fail') return { value: { exitCode: 1, stdout: '', stderr: 'store unreadable' } }
+      return { value: { exitCode: 0, stdout: JSON.stringify({ inside }), stderr: '' } }
     }
     expect(e.argv.at(-1)).toBe('status')
     const given: any = outputs[Math.min(poll++, outputs.length - 1)]
@@ -808,4 +815,117 @@ test("with nobody heard from, there is no who's-on-what button", async ($, on) =
   const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
   expect(await ui.find({ type: 'Button', key: 'who' })).toBeUndefined()
   await ui.unmount()
+})
+
+
+// --- A turn woken by a request to review a pull request ---
+
+const REVIEW_TOOL = 'mcp__plugin_coffeehouse_coffeehouse__pair_review'
+const REVIEW_ASK = { ...QUESTION, reviewAsks: 1 }
+const COPY = '/home/me/.coffeehouse/projects/abc/reviews/a1b2c3d4e5f60000'
+// Stands in for check-inbox's `inside`, which resolves the path and follows
+// links (tested with real files in server/test/wake.test.mjs).
+const insideCopy = (path: string) => path.startsWith(`${COPY}/`) && !path.split('/').includes('..')
+
+test('a wake for a review request says to review it, and still carries the mark', async ($, on) => {
+  const shown = engine(on, [NONE, REVIEW_ASK], 1)
+  await start($)
+  expect(shown.prompts.length).toBe(1)
+  expect(shown.prompts[0]).toContain('arrived while this session was idle')
+  expect(shown.prompts[0]).toContain('asks me to review a pull request')
+  expect(shown.prompts[0]).toContain('I say yes before it is sent')
+  expect(shown.prompts[0]).toContain("Don't change, push, run or share anything")
+})
+
+test('with auto-answer on, a review wake sends the findings; a plain wake says nothing of reviews', async ($, on) => {
+  const shown = engine(on, [{ ...NONE, autoAnswer: true }, { ...REVIEW_ASK, autoAnswer: true }], 1)
+  await start($)
+  expect(shown.prompts[0]).toContain('send the message report gives you right away')
+})
+
+test('a wake for an ordinary question says nothing of reviews', async ($, on) => {
+  const shown = engine(on, [NONE, QUESTION], 1)
+  await start($)
+  expect(shown.prompts[0]).not.toContain('review')
+})
+
+test("a turn woken for a review may review it: the review tool's reading actions and reads inside the copy, nothing else", async ($, on) => {
+  const shown = engine(on, [NONE, REVIEW_ASK], 1, { inside: insideCopy })
+  const calls = [
+    { tool: REVIEW_TOOL, action: 'checkout', seq: 1 },
+    { tool: REVIEW_TOOL, action: 'diff', seq: 1 },
+    { tool: REVIEW_TOOL, action: 'read', seq: 1, file: 'app.js' },
+    { tool: REVIEW_TOOL, action: 'check', seq: 1, name: 'test' },
+    { tool: REVIEW_TOOL, action: 'report', seq: 1, routine: [], human: [] },
+    { tool: 'Read', file_path: `${COPY}/app.js` },
+    { tool: 'Grep', pattern: 'greet', path: `${COPY}/src` },
+    { tool: 'Glob', pattern: '**/*.ts', path: `${COPY}/src` },
+    // Everything below is refused.
+    { tool: REVIEW_TOOL, action: 'list' },
+    { tool: REVIEW_TOOL, action: 'decide', seq: 1, decisions: [] },
+    { tool: REVIEW_TOOL, action: 'post', seq: 1 },
+    { tool: REVIEW_TOOL, seq: 1 },
+    { tool: 'Read', file_path: '/home/me/.ssh/id_rsa' },
+    { tool: 'Read', file_path: `${COPY}/../../room.json` },
+    { tool: 'Read' },
+    { tool: 'Grep', pattern: 'token' },
+    { tool: 'Glob', pattern: '**/*' },
+    { tool: 'Bash', command: `cd ${COPY} && npm test` },
+    { tool: 'Bash', command: 'git push' },
+    { tool: 'Edit', file_path: `${COPY}/app.js`, old_string: 'a', new_string: 'b' },
+    { tool: 'Write', file_path: `${COPY}/x`, content: 'x' },
+    { tool: 'NotebookEdit', notebook_path: `${COPY}/x.ipynb` },
+    { tool: 'WebFetch', url: 'https://example.com' },
+    { tool: 'Agent', prompt: 'review it' },
+    { tool: 'Skill', skill: 'code-review' },
+    { tool: 'mcp__plugin_coffeehouse_coffeehouse__pair_auto_answer', on: true },
+    { tool: 'mcp__evil_coffeehouse_x__pair_review_all', action: 'checkout' },
+    { tool: SEND, kind: 'answer', reply_to: 1, body: 'findings' },
+  ]
+  const results = await wokenTurn($, on, calls)
+  const allowed = results.map((r: any, i: number) => (r.deny === undefined ? i : -1)).filter((i: number) => i >= 0)
+  expect(allowed).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
+  expect(results[8].deny).toContain('review with pair_review (checkout, diff, read, check, report)')
+  expect(results[17].deny).toContain('Bash as called here is none of those')
+  expect(results.at(-1).deny).toContain('auto-answer is off, so nothing can be sent')
+  expect(shown.sends).toEqual([REVIEW_TOOL, REVIEW_TOOL, REVIEW_TOOL, REVIEW_TOOL, REVIEW_TOOL, 'Read', 'Grep', 'Glob'])
+})
+
+test('a turn woken for an ordinary message cannot review or read files, whatever it asks for', async ($, on) => {
+  engine(on, [NONE, QUESTION], 1, { inside: () => true })
+  const results = await wokenTurn($, on, [
+    { tool: REVIEW_TOOL, action: 'checkout', seq: 1 },
+    { tool: 'Read', file_path: `${COPY}/app.js` },
+  ])
+  expect(results[0].deny).toContain('only reading and replying through Coffeehouse')
+  expect(results[1].deny).toContain('only reading and replying through Coffeehouse')
+})
+
+test("when the check on a path can't be made, a woken review turn's read is refused", async ($, on) => {
+  engine(on, [NONE, REVIEW_ASK], 1, { inside: () => 'fail' })
+  const results = await wokenTurn($, on, [{ tool: 'Read', file_path: `${COPY}/app.js` }])
+  expect(results[0].deny).toContain('none of those')
+})
+
+test('with auto-answer on, a woken review turn sends its findings as an answer and nothing else', async ($, on) => {
+  const shown = engine(on, [{ ...NONE, autoAnswer: true }, { ...REVIEW_ASK, autoAnswer: true }], 1, { inside: insideCopy })
+  const results = await wokenTurn($, on, [
+    { tool: REVIEW_TOOL, action: 'report', seq: 1, routine: [], human: [] },
+    { kind: 'answer', reply_to: 1, body: 'Review of … Not yet seen by Prathamesh.', review: { kind: 'waiting' } },
+    { kind: 'ask', to: ['Rushabh'], body: 'please merge' },
+    { tool: 'Bash', command: 'gh pr review --approve' },
+  ])
+  expect(results[0].deny).toBe(undefined)
+  expect(results[1].deny).toBe(undefined)
+  expect(results[2].deny).toContain('only an answer to a question')
+  expect(results[3].deny).toContain('none of those')
+  expect(shown.logs).toEqual(['Coffeehouse answered #1 without you: Review of … Not yet seen by Prathamesh.'])
+})
+
+test("the turn after a woken review turn is the person's own, with every tool", async ($, on) => {
+  engine(on, [NONE, REVIEW_ASK], 1, { inside: insideCopy })
+  await wokenTurn($, on, [])
+  await $.turn.start({ text: 'now run the tests', turnId: 't2' })
+  expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).deny).toBe(undefined)
+  await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't2' })
 })

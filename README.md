@@ -73,7 +73,7 @@ The same plugin works in Codex, from the same marketplace.
 **Good to know**
 - A new session can be woken only after its first prompt, because that's when Codex starts it. Type anything once.
 - Coffeehouse's skills also work by name with `$`: type `$coffeehouse:inbox` to see what's new, starting with what's waiting on you.
-- A woken turn reads the message and drafts a reply for your yes. Its hooks refuse every tool but Coffeehouse's own, as far as Codex lets hooks see: Codex's hosted tools, such as web search, don't pass through hooks, so for those only the wake prompt's instruction to call no other tool applies.
+- A woken turn reads the message and drafts a reply for your yes. Its hooks refuse every tool but Coffeehouse's own, as far as Codex lets hooks see: Codex's hosted tools, such as web search, don't pass through hooks, so for those only the wake prompt's instruction to call no other tool applies. A turn woken by a review request can also use Coffeehouse's review tool, which reads the pull request in a copy of its own; Codex's own file and shell tools stay refused in it.
 - Teammates see your messages as coming from "Alex's Codex". Claude Code and Codex in the same folder share that folder's room.
 - To try a checkout, add its folder as the marketplace instead of `trailhq/coffeehouse`.
 

@@ -18,6 +18,9 @@
 //   answered N -> note that question N was answered with nobody at the
 //               keyboard (auto-answer), for the headline and the inbox
 //   seen     -> the person is back at the keyboard: drop those notes
+//   inside PATH -> print whether PATH is inside this project's review copies,
+//               after following links, for the module's hold on a woken
+//               review turn
 //
 // Each prompt, tool call and stop also notes that this session had a turn
 // (at most once a minute), which the server reports to the relay: it is how
@@ -35,8 +38,8 @@ import { fileURLToPath } from "node:url";
 import { agentName, clientFeatures, hint } from "../server/src/agent.mjs";
 import { clearAnswered, firstWords, headlineItems, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
 import { repoInvite } from "../server/src/invite.mjs";
-import { heldReviews } from "../server/src/review.mjs";
-import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, dropSession, liveSessions } from "../server/src/wake.mjs";
+import { heldReviews, insideDir, reviewAsksWaiting, reviewsRoot } from "../server/src/review.mjs";
+import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, liveSessions } from "../server/src/wake.mjs";
 import { Store, adoptRooms, bindAgentSession, bindSession, forgetAgentSession, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings } from "../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features flag.
@@ -57,7 +60,7 @@ const MAX_QUESTIONS = 5;
 const MAX_QUESTION_CHARS = 2000;
 
 const event = args[0];
-const fromMod = ["status", "person", "wake", "answered", "seen"].includes(event);
+const fromMod = ["status", "person", "wake", "answered", "seen", "inside"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 const store = new Store(homeDir(), projectDirFrom(process.env, input.cwd || process.cwd()));
@@ -78,6 +81,13 @@ if (FEATURES.serverWake && event === "pretool") {
   process.exit(0);
 }
 const room = store.room();
+if (event === "inside") {
+  // Anything that can't be resolved, or that a link leads out of the copies,
+  // is not inside.
+  const target = args[1];
+  emit({ inside: Boolean(room) && typeof target === "string" && path.isAbsolute(target) && insideDir(reviewsRoot(store), target) });
+  process.exit(0);
+}
 if (event === "status") {
   printStatus();
   process.exit(0);
@@ -261,7 +271,7 @@ function startSession() {
   store.updateHookState((h) => {
     const sessions = { ...liveSessions(h.sessions, now), [session]: now };
     const kept = (map) => Object.fromEntries(Object.entries(map ?? {}).filter(([id]) => id in sessions));
-    return { sessions, turns: { ...kept(h.turns), [session]: { state: "idle", at: now } }, unattended: kept(h.unattended) };
+    return { sessions, turns: { ...kept(h.turns), [session]: { state: "idle", at: now } }, unattended: kept(h.unattended), reviewing: kept(h.reviewing) };
   });
   pruneAgentSessions(homeDir(), STALE_SESSION_MS, now);
 }
@@ -291,6 +301,8 @@ function startTurn() {
       sessions: { ...h.sessions, [session]: now },
       turns: { ...h.turns, [session]: { state: "running", at: now } },
       unattended: { ...h.unattended, [session]: woken ? (answers ? "answer" : "draft") : "person" },
+      // Only the turn of a wake that was for a review request may review.
+      reviewing: { ...h.reviewing, [session]: Boolean(woken && pending?.review === true) },
       ...(woken && pending && { pendingWake: null }),
     };
   });
@@ -303,6 +315,7 @@ function endTurn() {
     sessions: { ...h.sessions, [session]: now },
     turns: { ...h.turns, [session]: { state: "idle", at: now } },
     unattended: { ...h.unattended, [session]: null },
+    reviewing: { ...h.reviewing, [session]: false },
   }));
 }
 
@@ -333,6 +346,10 @@ function gateTool() {
   if (!mode || mode === "person") return;
   const tool = String(input.tool_name ?? "");
   const args = input.tool_input && typeof input.tool_input === "object" ? input.tool_input : {};
+  // A turn woken for a review request may also review it: the review tool's
+  // reading actions and nothing else. Whether it is such a turn was decided
+  // when it started, from the stored messages.
+  if (session && store.hookState().reviewing?.[session] === true && allowedInWokenReview(tool, args)) return;
   if (!WOKEN_TOOLS.test(tool)) {
     return denyTool(`this turn started because a teammate's message arrived while nobody was at the keyboard, so only reading and replying through Coffeehouse can run in it (not ${tool || "this tool"}). Tell your user what the message asks and wait for them.`);
   }
@@ -391,6 +408,9 @@ function printStatus() {
     unread: unread.length,
     // What's meant for me: only this pops up and wakes the session.
     unreadForMe: forMe.length,
+    // How many of those ask me to review a pull request (a request or fixes
+    // addressed to me): a turn woken for them may review.
+    reviewAsks: reviewAsksWaiting(store).length,
     // `agent`: which agent sent it ("Codex"), one of agentName's few words.
     latestForMe: forMe.length ? { seq: forMe.at(-1).seq, from: plain(forMe.at(-1).from), kind: forMe.at(-1).kind, agent: agentName(forMe.at(-1).client) } : null,
     toAnswer: pending.toAnswer.length,
