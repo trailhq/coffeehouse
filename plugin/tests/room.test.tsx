@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { CLIP_ROWS, roomView, rowsOf, saidHow, seatCells, SEAT_CELLS } from '../hooks/room-scene'
+import { CLIP_ROWS, clip, heardHow, roomView, rowsOf, saidHow, seatCells, SEAT_CELLS } from '../hooks/room-scene'
 
 const PANE = {
   plugin: 'coffeehouse',
@@ -66,6 +66,27 @@ test('a message counts the rows it wraps to, not just its lines', () => {
   expect(rowsOf('x'.repeat(900), 48)).toBe(19)
   expect(rowsOf('x'.repeat(48), 48)).toBe(1)
   expect(rowsOf('x', 0)).toBe(1)
+})
+
+test('a clipped message keeps whole lines up to five rows, cuts the next at a word, and closes an open fence', () => {
+  expect(clip('one\ntwo', 48, 5)).toEqual({ text: 'one\ntwo', hidden: 0 })
+  expect(clip('a\nb\nc\nd\ne\nf\ng', 48, 5)).toEqual({ text: 'a\nb\nc\nd\ne…', hidden: 2 })
+  // A long paragraph is cut at a word inside the rows left.
+  const words = Array.from({ length: 60 }, (_, n) => `w${n}`).join(' ')
+  const cut = clip(`**Plan**\n${words}`, 20, 3)
+  expect(rowsOf(cut.text, 20)).toBeLessThanOrEqual(3)
+  expect(cut.text.startsWith('**Plan**\nw0 w1')).toBe(true)
+  expect(cut.text.endsWith('…')).toBe(true)
+  expect(cut.hidden).toBe(rowsOf(`**Plan**\n${words}`, 20) - 3)
+  // Cut inside a code block: the fence is closed so the rest isn't code.
+  expect(clip('intro\n```\nl1\nl2\nl3\nl4\nl5\nl6\n```', 48, 4).text).toBe('intro\n```\nl1\nl2…\n```')
+})
+
+test('who said what to whom, as a sentence, with you for me', () => {
+  expect(heardHow('Rushabh', 'answer', ['Anay'], 'Anay')).toEqual({ who: 'Rushabh', verb: 'answered', to: 'you', mine: false, forMe: true })
+  expect(heardHow('Anay', 'ask', ['Rushabh', 'Prats'], 'Anay')).toEqual({ who: 'You', verb: 'asked', to: 'Rushabh, Prats', mine: true, forMe: false })
+  expect(heardHow('Prats', 'tell', [], 'Anay')).toEqual({ who: 'Prats', verb: 'told', to: 'the room', mine: false, forMe: false })
+  expect(heardHow('Sam', 'tell', ['Anay', 'Prats'], 'Anay').to).toBe('you, Prats')
 })
 
 test('outside a room there is nothing to seat', () => {
@@ -248,17 +269,26 @@ test('closed by the person, the pane stays shut next session until /room', async
   expect(opened).toEqual(['room', 'room'])
 })
 
-const EIGHT = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'LAST LINE'].join('\n')
+const EIGHT = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', '**LAST** LINE'].join('\n')
+const heard = (seq: number, from: string, kind: string, to: string[], body: string, extra: object = {}) => ({ seq, from, kind, to, ago: `${seq}m ago`, minutes: seq, body, ...extra })
+// STATUS names me Shrish. Newest thread first: Rushabh's note, nobody
+// answered; Prats's question to me with two replies (the latest replied
+// thread); my own old question with one reply.
 const HISTORY = {
-  messages: [
-    { seq: 301, from: 'Rushabh', kind: 'tell', to: [], ago: '2m ago', minutes: 2, body: 'short note' },
-    { seq: 300, from: 'Prats', kind: 'ask', to: ['Anay'], ago: '5m ago', minutes: 5, body: EIGHT, answered: false },
+  threads: [
+    { root: heard(301, 'Rushabh', 'tell', [], 'short note'), replies: [], earlier: 0 },
+    {
+      root: heard(300, 'Prats', 'ask', ['Shrish'], EIGHT, { answered: true }),
+      replies: [heard(302, 'Shrish', 'answer', ['Prats'], 'my answer'), heard(303, 'Prats', 'tell', ['Shrish'], 'thanks')],
+      earlier: 0,
+    },
+    { root: heard(290, 'Shrish', 'ask', ['Rushabh'], 'old question', { answered: true }), replies: [heard(291, 'Rushabh', 'answer', ['Shrish'], 'old answer')], earlier: 3 },
   ],
 }
 
 // A desktop session in a room whose check-inbox answers status, person and
 // history from what the test holds.
-async function inRoom($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1], said: { history: typeof HISTORY; person: unknown; reads?: string[][] }) {
+async function inRoom($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1], said: { history: { threads: unknown[] }; person: unknown; reads?: string[][] }) {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   on('process.run', (_, e) => {
     said.reads?.push(e.argv)
@@ -275,30 +305,46 @@ async function inRoom($: Parameters<Parameters<typeof test>[1]>[0], on: Paramete
   await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
 }
 
-test("History shows everyone's messages, clipped at five rows, and more opens one whole", async ($, on) => {
+test('History shows threads, the latest replied one open, each message a sentence', async ($, on) => {
   const said = { history: structuredClone(HISTORY), person: PRATS }
   await inRoom($, on, said)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'history' })
-  expect((await ui.find({ type: 'Text', text: /Told the room/ }))?.text).toContain('Rushabh')
-  expect((await ui.find({ type: 'Text', text: /Asked Anay/ }))?.text).toContain('Prats')
-  // The short one is whole, as markdown, with nothing to press.
-  expect(await ui.find({ type: 'Markdown', text: /short note/ })).toBeTruthy()
+  // One header row, then a sentence per message, with you for me.
+  expect(await ui.find({ type: 'Text', text: /^History$/ })).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /told the room/ }))?.text).toBe('Rushabh told the room')
+  expect((await ui.find({ type: 'Text', text: /Prats asked/ }))?.text).toBe('Prats asked you ✓')
+  // The latest replied thread starts open; the older one starts shut.
+  expect((await ui.find({ type: 'Button', key: 'thread-300' }))?.props.label).toBe('▾ hide replies')
+  expect(await ui.find({ type: 'Markdown', text: /my answer/ })).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /You answered/ }))?.text).toBe('You answered Prats')
+  expect((await ui.find({ type: 'Button', key: 'thread-290' }))?.props.label).toBe('▸ 4 replies · latest: Rushabh, 291m ago')
+  expect(await ui.find({ type: 'Markdown', text: /old answer/ })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'thread-301' })).toBeFalsy()
+  await ui.press({ key: 'thread-290' })
+  expect(await ui.find({ type: 'Markdown', text: /old answer/ })).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /3 earlier/ }))?.text).toBe('3 earlier replies not shown')
+  await ui.press({ key: 'thread-300' })
+  expect(await ui.find({ type: 'Markdown', text: /my answer/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('a long message is clipped as markdown, says how much is left, and opens whole', async ($, on) => {
+  const said = { history: structuredClone(HISTORY), person: PRATS }
+  await inRoom($, on, said)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'history' })
+  expect((await ui.find({ type: 'Markdown', text: /^one/ }))?.text).toBe('one\ntwo\nthree\nfour\nfive…')
   expect(await ui.find({ type: 'Button', key: 'more-301' })).toBeFalsy()
-  // The long one is five rows of text until it is opened.
-  expect((await ui.find({ type: 'Text', text: /LAST LINE/ }))?.props.maxLines).toBe(5)
-  expect(await ui.find({ type: 'Markdown', text: /LAST LINE/ })).toBeFalsy()
-  expect((await ui.find({ type: 'Button', key: 'more-300' }))?.props.label).toBe('more')
+  expect((await ui.find({ type: 'Button', key: 'more-300' }))?.props.label).toBe('▸ 3 more lines')
   await ui.press({ key: 'more-300' })
-  expect(await ui.find({ type: 'Markdown', text: /LAST LINE/ })).toBeTruthy()
-  expect((await ui.find({ type: 'Button', key: 'more-300' }))?.props.label).toBe('less')
+  expect((await ui.find({ type: 'Markdown', text: /^one/ }))?.text).toBe(EIGHT)
+  expect((await ui.find({ type: 'Button', key: 'more-300' }))?.props.label).toBe('▾ less')
   // A new message arrives: the opened one stays open, the new one is listed.
-  said.history.messages.unshift({ seq: 302, from: 'Karthik', kind: 'tell', to: [], ago: 'just now', minutes: 0, body: 'newest' })
+  said.history.threads.unshift({ root: heard(304, 'Karthik', 'tell', [], 'newest'), replies: [], earlier: 0 })
   await $.command.run({ command: 'room', args: 'history' } as unknown as Parameters<typeof $.command.run>[0])
   expect(await ui.find({ type: 'Markdown', text: /newest/ })).toBeTruthy()
-  expect(await ui.find({ type: 'Markdown', text: /LAST LINE/ })).toBeTruthy()
-  await ui.press({ key: 'more-300' })
-  expect((await ui.find({ type: 'Text', text: /LAST LINE/ }))?.props.maxLines).toBe(5)
+  expect((await ui.find({ type: 'Markdown', text: /^one/ }))?.text).toBe(EIGHT)
   await ui.press({ key: 'back' })
   expect((await ui.find({ type: 'Text', text: /^Here/ }))?.text).toBe('Here · karan')
   await ui.unmount()
@@ -309,7 +355,7 @@ test('/room history opens the pane at History', async ($, on) => {
   await $.command.run({ command: 'room', args: 'history' } as unknown as Parameters<typeof $.command.run>[0])
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await ui.find({ type: 'Text', text: /^History$/ }))?.text).toBe('History')
-  expect((await ui.find({ type: 'Text', text: /Told the room/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /told the room/ }))).toBeTruthy()
   await ui.unmount()
 })
 
@@ -318,9 +364,9 @@ test("a teammate's table clips a long message and opens it whole", async ($, on)
   await inRoom($, on, { history: HISTORY, person })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'open-Prats' })
-  expect((await ui.find({ type: 'Text', text: /LAST LINE/ }))?.props.maxLines).toBe(5)
+  expect((await ui.find({ type: 'Markdown', text: /^one/ }))?.text).toBe('one\ntwo\nthree\nfour\nfive…')
   await ui.press({ key: 'more-205' })
-  expect(await ui.find({ type: 'Markdown', text: /LAST LINE/ })).toBeTruthy()
+  expect((await ui.find({ type: 'Markdown', text: /^one/ }))?.text).toBe(EIGHT)
   // The short one has no button.
   expect(await ui.find({ type: 'Button', key: 'more-196' })).toBeFalsy()
   await ui.unmount()

@@ -1120,33 +1120,59 @@ test("the status and the notes say who is active and who is idle", () => {
   assert.match(JSON.parse(runHook("session", home, dir)).hookSpecificOutput.additionalContext, /Online: "Anay", "Prats"\.$/);
 });
 
-test("history prints the room's last 50 messages whole, newest first, from everyone", () => {
+test("history prints the room's last messages whole, in threads, newest thread first", () => {
   const home = tmpHome();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-"));
   const store = new Store(home, dir);
   store.saveRoom({ relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" });
   const now = Date.now();
   const msg = (seq, from, kind, body, extra = {}) => store.appendMessage({ seq, from, ts: now, id: `m${seq}`, kind, body, reply_to: null, to: null, ...extra });
-  for (let n = 1; n <= 52; n++) msg(n, n % 2 ? "Sam" : "Me", "tell", `note ${n}`);
+  msg(1, "Prats", "ask", "the old question, long before the window", { to: ["Me"] });
+  for (let n = 2; n <= 52; n++) msg(n, n % 2 ? "Sam" : "Me", "tell", `note ${n}`);
   const long = `From Prats: **Plan**\n\nfirst para\n\n\n\n\`\`\`\ncode\n\`\`\`\n${"x".repeat(3000)}`;
   msg(53, "Prats", "ask", long, { to: ["Me", "Rushabh"] });
   msg(54, "Sam", "answer", "yes", { reply_to: 53 });
   msg(55, "bad\nname", "tell", "a\u001b[31mred\u001b[0m\u001b]8;;https://x.example\u0007link\u001b]8;;\u0007\u0007\ttab");
-  store.appendMessage({ seq: 56, from: "Sam", ts: now, id: "m56", kind: "tell", body: "joined", status: "online", reply_to: null, to: null });
+  msg(56, "Me", "answer", "late answer to the old question", { reply_to: 1 });
+  msg(57, "Prats", "tell", "a reply to Sam's reply", { reply_to: 54 });
+  msg(58, "Sam", "tell", "replying to a message the store never had", { reply_to: 999 });
+  store.appendMessage({ seq: 59, from: "Sam", ts: now, id: "m59", kind: "tell", body: "joined", status: "online", reply_to: null, to: null });
 
-  const { messages } = statusHook(home, dir, "history");
-  assert.equal(messages.length, 50);
-  assert.deepEqual(messages.slice(0, 3).map((m) => m.seq), [55, 54, 53], "newest first, status messages left out");
-  assert.equal(messages.at(-1).seq, 6);
-  const ask = messages[2];
-  assert.equal(ask.from, "Prats");
-  assert.equal(ask.kind, "ask");
-  assert.deepEqual(ask.to, ["Me", "Rushabh"]);
-  assert.equal(ask.answered, true);
-  assert.equal(ask.ago, "just now");
-  assert.equal(ask.body, `**Plan**\n\nfirst para\n\n\`\`\`\ncode\n\`\`\`\n${"x".repeat(3000)}`, "whole: blank lines and fences kept, opener dropped, not cut");
-  assert.equal(messages[0].from, "a teammate");
-  assert.equal(messages[0].body, "aredlink \ttab", "colour and link escapes gone whole, other control characters one space, tab kept");
+  const { threads } = statusHook(home, dir, "history");
+  // The last 50 messages are 9..58; each thread appears once, by its latest message.
+  assert.deepEqual(threads.slice(0, 4).map((t) => t.root.seq), [58, 53, 1, 55], "newest activity first, status messages left out");
+  const plan = threads[1];
+  assert.deepEqual(plan.replies.map((m) => m.seq), [54, 57], "replies to replies join the same thread, oldest first");
+  assert.equal(plan.earlier, 0);
+  assert.equal(plan.root.from, "Prats");
+  assert.deepEqual(plan.root.to, ["Me", "Rushabh"]);
+  assert.equal(plan.root.answered, true);
+  assert.equal(plan.root.body, `**Plan**\n\nfirst para\n\n\`\`\`\ncode\n\`\`\`\n${"x".repeat(3000)}`, "whole: blank lines and fences kept, opener dropped, not cut");
+  assert.equal(threads[2].root.body, "the old question, long before the window", "a thread's first message is fetched from before the window");
+  assert.deepEqual(threads[2].replies.map((m) => m.seq), [56]);
+  assert.deepEqual(threads[0].replies, [], "a reply to a message the store lacks starts its own thread");
+  const odd = threads.find((t) => t.root.seq === 55).root;
+  assert.equal(odd.from, "a teammate");
+  assert.equal(odd.body, "aredlink \ttab", "colour and link escapes gone whole, other control characters one space, tab kept");
+  // Every message 9..58 is in exactly one thread.
+  const seen = threads.flatMap((t) => [t.root.seq, ...t.replies.map((m) => m.seq)]).filter((seq) => seq >= 9);
+  assert.equal(seen.length, 50);
+  assert.equal(new Set(seen).size, 50);
+});
+
+test("a long thread lists its last 20 replies and counts the earlier ones", () => {
+  const home = tmpHome();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-"));
+  const store = new Store(home, dir);
+  store.saveRoom({ relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" });
+  const msg = (seq, body, reply_to = null) => store.appendMessage({ seq, from: "Sam", ts: Date.now(), id: `m${seq}`, kind: "tell", body, reply_to, to: null });
+  msg(1, "root");
+  for (let n = 2; n <= 31; n++) msg(n, `reply ${n}`, n - 1);
+  const { threads } = statusHook(home, dir, "history");
+  assert.equal(threads.length, 1);
+  assert.equal(threads[0].replies.length, 20);
+  assert.equal(threads[0].replies[0].seq, 12);
+  assert.equal(threads[0].earlier, 10);
 });
 
 test("a teammate's table carries each message whole", () => {

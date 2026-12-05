@@ -482,33 +482,62 @@ function printPerson(name) {
   emit({ name, online, ...activity, away: away ? away.note : null, messages });
 }
 
-// The room's last messages from everyone, newest first, each whole: shown to
-// the person in the room pane's History and never put in a prompt.
+// The room's last messages from everyone, whole, in threads: shown to the
+// person in the room pane's History and never put in a prompt. A message's
+// thread starts where following reply_to ends: at a message with none, one
+// the store doesn't hold, or a loop. Every thread the last messages touch is
+// listed once, newest activity first, its first message fetched even from
+// before the window, and its replies oldest first.
 function printHistory() {
   // Declared here, not beside the function: this runs before the rest of
   // this file's constants exist.
   const HISTORY_MAX = 50;
+  const REPLIES_MAX = 20;
   if (!room) {
-    emit({ messages: [] });
+    emit({ threads: [] });
     return;
   }
   const now = Date.now();
-  const all = store.messages();
-  const messages = all
-    .filter((m) => !m.status)
-    .slice(-HISTORY_MAX)
-    .reverse()
-    .map((m) => ({
-      seq: m.seq,
-      from: isPlainName(m.from) ? m.from : "a teammate",
-      kind: m.kind,
-      to: (Array.isArray(m.to) ? m.to : []).filter(isPlainName),
-      ago: ago(now - m.ts),
-      minutes: Math.max(0, Math.round((now - m.ts) / 60000)),
-      body: whole(m.body),
-      ...(m.kind === "ask" ? { answered: all.some((a) => a.reply_to === m.seq && a.from !== m.from) } : {}),
+  const all = store.messages().filter((m) => !m.status);
+  const bySeq = new Map(all.map((m) => [m.seq, m]));
+  const rootOf = (m) => {
+    const seen = new Set([m.seq]);
+    let at = m;
+    while (bySeq.has(at.reply_to) && !seen.has(at.reply_to)) {
+      at = bySeq.get(at.reply_to);
+      seen.add(at.seq);
+    }
+    return at.seq;
+  };
+  const members = new Map();
+  for (const m of all) {
+    const root = rootOf(m);
+    if (!members.has(root)) members.set(root, []);
+    members.get(root).push(m);
+  }
+  const heard = (m) => ({
+    seq: m.seq,
+    from: isPlainName(m.from) ? m.from : "a teammate",
+    kind: m.kind,
+    to: (Array.isArray(m.to) ? m.to : []).filter(isPlainName),
+    ago: ago(now - m.ts),
+    minutes: Math.max(0, Math.round((now - m.ts) / 60000)),
+    body: whole(m.body),
+    ...(m.kind === "ask" ? { answered: all.some((a) => a.reply_to === m.seq && a.from !== m.from) } : {}),
+  });
+  const roots = [...new Set(all.slice(-HISTORY_MAX).map(rootOf))];
+  const threads = roots
+    .map((root) => {
+      const replies = members.get(root).filter((m) => m.seq !== root);
+      return { latest: Math.max(root, ...replies.map((m) => m.seq)), root, replies };
+    })
+    .sort((a, b) => b.latest - a.latest)
+    .map(({ root, replies }) => ({
+      root: heard(bySeq.get(root)),
+      replies: replies.slice(-REPLIES_MAX).map(heard),
+      earlier: Math.max(0, replies.length - REPLIES_MAX),
     }));
-  emit({ messages });
+  emit({ threads });
 }
 
 // A teammate's message whole, for the pane to draw as markdown: its blank
