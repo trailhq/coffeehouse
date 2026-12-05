@@ -42133,7 +42133,7 @@ var tool = (name, config2, handler) => server.registerTool(name, config2, async 
   followRequestSession(extra?._meta);
   safeFollow();
   if (FEATURES.serverWake && !sessionDir && name !== "pair_feedback") return fail(NO_FOLDER);
-  if (!FEATURES.wake) {
+  if (!FEATURES.wake && !experimentalWakeDeclared()) {
     try {
       store.noteTurn();
       connection?.reportTurn();

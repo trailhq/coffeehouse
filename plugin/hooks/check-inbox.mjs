@@ -127,7 +127,11 @@ if (!room) {
 
 if (event === "prompt" || event === "tool" || event === "stop") {
   try {
-    store.noteTurn({ session: typeof input.session_id === "string" ? input.session_id : null, prompt: event === "prompt" ? String(input.prompt ?? "") : null });
+    // A tool call or stop in a turn a wake started isn't the person's. Grok
+    // runs no prompt hook for that turn, so noteTurn can't tell from its text;
+    // the wake still on its way to this session says so (see heldAs).
+    const woken = event !== "prompt" && session && ["draft", "answer"].includes(heldAs(store.hookState()));
+    if (!woken) store.noteTurn({ session: typeof input.session_id === "string" ? input.session_id : null, prompt: event === "prompt" ? String(input.prompt ?? "") : null });
   } catch {
     // Presence is never worth failing a hook for.
   }

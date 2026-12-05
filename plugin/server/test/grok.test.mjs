@@ -354,3 +354,42 @@ test("the README walks a new user through Grok Build in order, with the wake kep
   assert.match(grok, /approve/, "what Grok asks before running, so a new user expects it");
   assert.match(grok, /grok plugin uninstall coffeehouse/, "and how to take it out, status line included");
 });
+
+// Grok runs neither the prompt hook nor the stop hook for a turn its wake
+// starts, only the tool hooks, so the hooks can't tell from the turn's text
+// that nobody is there. The wake still on its way to the session says so.
+test("a woken Grok turn doesn't make the person active, and their own next turn does", () => {
+  const home = tmp("coffeehouse-grok-active-home-");
+  const folder = roomAskedOf(home);
+  const store = new Store(path.join(home, ".coffeehouse"), folder);
+  grokHook("session", { home, folder });
+  // The server claimed message 1 and woke g1 (see wake.mjs).
+  store.updateHookState({ wakeSeq: 1, pendingWake: { session: "g1", seq: 1, mode: "draft" } });
+  store.writeJson("activity.json", { turnAt: 1, unattended: null });
+  grokHook("tool", { home, folder, input: { tool_name: "coffeehouse__pair_inbox" } });
+  assert.equal(store.activity().turnAt, 1, "the woken turn isn't the person's");
+
+  grokHook("prompt", { home, folder, input: { prompt: "thanks, what's next?" } });
+  assert.ok(store.activity().turnAt > 1, "the person's own prompt is theirs");
+  store.writeJson("activity.json", { turnAt: 1, unattended: null });
+  grokHook("tool", { home, folder, input: { tool_name: "read_file" } });
+  assert.ok(store.activity().turnAt > 1, "and so are the tool calls in their turn, though Grok never marked the wake done");
+});
+
+// Grok doesn't pass the person's switch to the plugin's server, so the server
+// can't tell from its features that hooks are there. They are, and they note
+// the person's turns, so the server leaves it to them: otherwise every room
+// tool a woken turn calls would count as the person working.
+test("Grok's server leaves noting turns to its hooks; an agent without hooks still counts its tool calls", async () => {
+  const grok = readJson(path.join(pluginRoot, manifest(".grok-plugin").mcpServers)).mcpServers.coffeehouse;
+  for (const [env, counts] of [[{ ...grok.env, COFFEEHOUSE_WAKE_COMMAND: "" }, false], [{}, true]]) {
+    const { home, folder, store } = quietRoom();
+    const s = await startServer({ home, cwd: folder, env });
+    try {
+      await s.call("pair_status");
+      assert.equal(store.activity().turnAt > 0, counts, counts ? "an agent without hooks" : "Grok");
+    } finally {
+      await s.client.close();
+    }
+  }
+});

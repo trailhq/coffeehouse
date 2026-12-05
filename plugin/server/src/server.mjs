@@ -378,8 +378,10 @@ const tool = (name, config, handler) =>
     if (FEATURES.serverWake && !sessionDir && name !== "pair_feedback") return fail(NO_FOLDER);
     // An agent with hooks notes each turn itself (hooks/check-inbox.mjs). One
     // without them (it can't wake an idle session either, so a tool call
-    // means someone is there) is active while it uses the room's tools.
-    if (!FEATURES.wake) {
+    // means someone is there) is active while it uses the room's tools. An
+    // agent that declares an experimental wake has hooks, whether or not the
+    // person's switch reached this server (Grok passes it only to hooks).
+    if (!FEATURES.wake && !experimentalWakeDeclared()) {
       try {
         store.noteTurn();
         connection?.reportTurn();
