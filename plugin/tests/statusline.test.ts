@@ -403,7 +403,7 @@ test('the bar has one button, the room command, and pressing it opens the pane',
   await start($)
 
   const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
-  expect((await ui.findAll({ type: 'Button' })).map((b: any) => b.props.label)).toEqual(['/room'])
+  expect((await ui.findAll({ type: 'Button' })).map((b: any) => b.props.label)).toEqual(['/room to see everything'])
   expect(await lineOf(ui)).toBe('↩ Prats is waiting on you: "should the page stay…" · 1 reply · 7 unread · Active: Prats, Aarsh · 4 idle')
   expect(shown.opened).toEqual([])
 
@@ -423,6 +423,24 @@ test("where the room command isn't taken, the bar has no button and the line sta
   expect(await ui.findAll({ type: 'Button' })).toHaveLength(0)
   expect(await lineOf(ui)).toBe('↩ Prats is waiting on you: "should the page stay…" · 4 unread · Active: Prats · 5 idle')
   await ui.unmount()
+})
+
+// The hint is the first thing a narrow band gives up: the button goes back to
+// the command alone before the line loses a word.
+test('on a band too narrow for the hint, the button is the command alone and the line is whole', async ($, on) => {
+  engine(on, [{ ...ROOM, waitingOnMe: [Q_PRATS], active: ['Prats'], unread: 4 }], 0, { pane: true })
+  await start($)
+  const whole = '↩ Prats is waiting on you: "should the page stay…" · 4 unread · Active: Prats · 5 idle'
+  const at = async (bodyColumns: number) => {
+    const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: { ...BAND, bodyColumns } })
+    const got = { label: (await ui.find({ type: 'Button', key: 'room' }))?.props.label, line: await lineOf(ui) }
+    await ui.unmount()
+    return got
+  }
+  const fits = [...whole].length + 1 + '/room to see everything'.length + 5
+  expect(await at(fits)).toEqual({ label: '/room to see everything', line: whole })
+  expect(await at(fits - 1)).toEqual({ label: '/room', line: whole })
+  expect(await at(75)).toEqual({ label: '/room', line: '↩ Prats is waiting on you · 4 unread · Active: Prats · 5 idle' })
 })
 
 test("if the pane can't open, the button puts the command in the prompt box", async ($, on) => {

@@ -25,14 +25,14 @@ Coffeehouse shows one line above the prompt. Something is on it only if it answe
 | Only other messages are unread (blue) | `✉ 7 unread` |
 | Nothing to do (dim) | `● Active: Maya, Alex · 4 idle · all caught up` |
 
-After the main item come short notes for anything lower on the list that is also true, then the unread count, then who is active (by name, two at most, then how many are idle), then `⬆ update to {version}` when a teammate runs a newer coffeehouse. Last comes one button, `/room`.
+After the main item come short notes for anything lower on the list that is also true, then the unread count, then who is active (by name, two at most, then how many are idle), then `⬆ update to {version}` when a teammate runs a newer coffeehouse. Last comes one button, `/room to see everything`.
 
 ```
-↩ 2 people are waiting on you: Maya, Alex · 1 reply · 1 answered for you · 9 unread · Active: Sam · 2 idle [ /room ]
+↩ 2 people are waiting on you: Maya, Alex · 1 reply · 1 answered for you · 9 unread · Active: Sam · 2 idle [ /room to see everything ]
 ```
 
 - The unread count is everything unread, addressed to you or not. Only messages meant for you can lead. `/coffeehouse:inbox` shows the rest.
-- The line has one button, labelled with the command that opens the room pane (`/room`): press it, or type the command. Nothing opens in the line itself. Where a client can't open the pane, the line stands alone with no button.
+- The line has one button, labelled with the command that opens the room pane and what it is for (`/room to see everything`): press it, or type `/room`. On a narrow window the button is `/room` alone. Nothing opens in the line itself. Where a client can't open the pane, the line stands alone with no button.
 - The room pane is where you read: each question waiting on you, with a Reply button; every reply to your own questions, whole, with `Mark read`; and each teammate with the last thing they said. Press a name for their recent messages.
 - Someone is **active** when one of their sessions had a turn (a prompt, a tool call or a finished reply) in the last ten minutes, and **idle** when they're connected but haven't: a session left open overnight is idle. A turn Coffeehouse started by itself doesn't count. A session that stops answering the relay, such as a laptop that went to sleep, leaves the room within two minutes.
 - The pane lists up to six teammates. Past that it counts the rest as who they are, for example `+11 more spoke this week, all offline now`.

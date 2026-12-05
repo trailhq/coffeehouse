@@ -223,6 +223,9 @@ function build(h: Headline, quote: string | undefined, dropped: Dropped[]): Line
   }
 }
 
+// What the room button says after its command, where there is room for it.
+export const ROOM_HINT = 'to see everything'
+
 // The whole line as it reads across the band.
 export function lineText(line: Line): string {
   return [line.main, line.rest, line.after].filter(Boolean).join(' · ')
@@ -434,15 +437,21 @@ export const headlineHooks: Hooks = on => {
     // stands alone.
     const name = roomCommand()
     const command = name ? `/${name}` : ''
+    // The button says what it is for, `/room to see everything`, while the
+    // whole line fits beside that; on a narrower band it is the command alone,
+    // so the hint gives way before anything the line says does.
     // A button is drawn as `[ label ]`, one cell after the line.
-    const line = layout(headline, e.props.bodyColumns - (command ? command.length + 5 : 0))
+    const beside = (label: string) => e.props.bodyColumns - (label ? label.length + 5 : 0)
+    const hint = command ? `${command} ${ROOM_HINT}` : ''
+    const label = [...lineText(layout(headline))].length + 1 <= beside(hint) ? hint : command
+    const line = layout(headline, beside(label))
     const dim = (text: string) => (text ? h(Text, { dimColor: true }, text) : null)
     const main = h(Text, { color: COLORS[headline.tone], bold: headline.tone === 'attention' }, line.main)
     const row = h(Text, { wrap: 'truncate-end' }, main, dim([line.rest, line.after].filter(Boolean).map(t => ` · ${t}`).join('')))
     if (!command) return element(row)
     const room = h(Button, {
       key: 'room',
-      label: command,
+      label,
       dimColor: true,
       // Pressed by the person, so it opens the pane as the command does. If
       // that fails, the command goes in the prompt box for them to run.
