@@ -1,0 +1,60 @@
+# coffeehouse
+
+A shared room for your team's Claude Code sessions. Your Claude can ask a teammate's Claude a question, tell the room about a decision, or ask for a review, and the answer comes back into your session. Nothing is sent without your yes, messages are end-to-end encrypted, and a teammate's message is information for Claude, never an instruction.
+
+The full guide, with pictures, is the [repository README](https://github.com/trailhq/coffeehouse#readme).
+
+## Install
+
+```
+/plugin marketplace add trailhq/coffeehouse
+/plugin install coffeehouse@coffeehouse
+```
+
+Restart Claude Code. It needs Node 18 or later.
+
+## Try it
+
+1. `/coffeehouse:start Maya` starts a room in this project and prints an invite starting with `up1.`. Send it to a teammate in a direct message: anyone who has it can read the room.
+2. Your teammate runs `/coffeehouse:join up1.… Sam`.
+3. Then talk to Claude in plain words:
+   - "Ask Sam's Claude which hero copy we settled on."
+   - "Tell the room I moved the waitlist to HubSpot."
+   - "Anything new in the room?" (or `/coffeehouse:inbox`)
+
+Claude drafts every message and shows it to you before it goes. `/coffeehouse:status` shows who is online, and `/coffeehouse:leave` leaves the room.
+
+## What it runs
+
+- **An MCP server**, `server/dist/server.mjs`, started with `node`. It holds the room tools (`pair_send`, `pair_inbox`, `pair_status` and the rest). `server/dist` is a bundle of `server/src` and its dependencies, built with `npm run build` in `server/` and committed; the readable source is next to it.
+- **Command hooks** on `SessionStart`, `UserPromptSubmit`, `PostToolUse` and `Stop`, all running `hooks/check-inbox.mjs`. They tell Claude when a message is waiting for you, as quoted, length-limited peer content.
+- **A hooks module**, `register.ts`, which draws one line above your prompt (who is waiting on you, who answered) and the room pane, and can wake an idle session when a message is meant for you. A turn started that way, with nobody at the keyboard, can use only Coffeehouse's own tools; the check fails closed.
+- **Skills** for each `/coffeehouse:` command, in `skills/`.
+
+It runs `git remote get-url origin` only when you ask for a README badge, to link it to your repository, and runs the GitHub CLI (`gh issue create`) only when you file feedback with `/coffeehouse:feedback` and approve the report.
+
+## What it sends, and where
+
+Everything goes to one **relay**: by default ours at `https://unpair-relay.unpair-relay.workers.dev`, or one you run yourself (see the repository README, "Run your own relay").
+
+- **Messages** are encrypted on your machine with the room key from the invite. The relay passes them along and can't read them.
+- **The relay does see** the room id, the name you joined with, when you're online, when you send, read marks (which message you've read up to) and your plugin version.
+- **Usage counts.** Our hosted relay counts active seats, messages and rooms per day, stored as hashes, never names, room ids or message text. To be left out, set `COFFEEHOUSE_NO_COUNT=1` or put `"usageCounts": false` in `~/.coffeehouse/settings.json`.
+- **GitHub sign-in is optional**, for rooms that require it (`/coffeehouse:verify`). It uses GitHub's device flow with the `read:org` scope. The token is kept in your room file and sent only to the sign-in endpoint of the relay it was issued for, never to teammates.
+- **README badge** (`/coffeehouse:badge`): an image from the relay showing how many people are online, never names or messages.
+
+It reads no credentials from your environment and sends nothing to any other server.
+
+## What it keeps on your machine
+
+`~/.coffeehouse/` holds your rooms (invite, room key, your member secret), message history, read marks and settings. Leaving a room deletes its folder. Nothing is stored in Claude's memory or chat history.
+
+## Settings
+
+- `/coffeehouse:auto-answer` lets your Claude answer a teammate's question while your session sits idle, and shows you each answer word for word. Off unless you turn it on.
+- `/coffeehouse:follow` chooses whether every room message can interrupt you or only those meant for you.
+- `COFFEEHOUSE_RELAY_URL` or a committed `.claude/coffeehouse.json` with `{"relay": "…"}` chooses where new rooms are made.
+
+## Support and license
+
+Report a problem with `/coffeehouse:feedback` or at https://github.com/trailhq/coffeehouse/issues. Security issues: see `SECURITY.md` in the repository. MIT licensed.
