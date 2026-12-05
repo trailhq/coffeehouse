@@ -340,7 +340,7 @@ test("the README walks a new user through Grok Build in order, with the wake kep
   assert.match(readme.slice(readme.indexOf("\n## Quickstart"), readme.indexOf("\n## Codex")), /\]\(#grok-build-preview\)/, "the Quickstart links to it");
   const grok = readme.slice(start, readme.indexOf("\n## ", start + 1));
   let at = 0;
-  for (const step of ["grok plugin install trailhq/coffeehouse#plugin", "[ui.status_line]", "status-line.mjs", "join this Coffeehouse room as Alex", "COFFEEHOUSE_EXPERIMENTAL_WAKE=1 grok", "MCPTool(coffeehouse__pair_inbox)"]) {
+  for (const step of ["grok plugin install trailhq/coffeehouse#plugin", "[ui.status_line]", "status-line.mjs", "Restart Grok in your project", "join this Coffeehouse room as Alex", "COFFEEHOUSE_EXPERIMENTAL_WAKE=1 grok", "MCPTool(coffeehouse__pair_inbox)"]) {
     const found = grok.indexOf(step, at);
     assert.ok(found >= 0, `then: ${step}`);
     at = found + step.length;
@@ -353,6 +353,16 @@ test("the README walks a new user through Grok Build in order, with the wake kep
   assert.doesNotMatch(grok, /Grok has it too/);
   assert.match(grok, /approve/, "what Grok asks before running, so a new user expects it");
   assert.match(grok, /grok plugin uninstall coffeehouse/, "and how to take it out, status line included");
+  // A person can hand the whole section to their agent. Where an agent tried
+  // it, it broke at these: the trust prompt it can't answer, the folder the
+  // launcher goes in, a second [permission] table that breaks the config, and
+  // joining before the restart, with a copy that saves the room in the wrong
+  // place.
+  assert.match(grok, /following the Grok Build section of https:\/\/github\.com\/trailhq\/coffeehouse/, "the line to give your agent");
+  assert.match(grok, /ask the person.{0,80}--trust/s, "an agent asks before trusting the plugin for them");
+  assert.match(grok, /`~\/\.coffeehouse` doesn't exist/, "which launcher path, checkably");
+  assert.match(grok, /add these rules to its `allow` list/, "never a second [permission] table");
+  assert.match(grok, /before joining/, "the plugin loads only in a new session");
 });
 
 // Grok runs neither the prompt hook nor the stop hook for a turn its wake

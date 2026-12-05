@@ -79,24 +79,25 @@ The same plugin works in Codex, from the same marketplace.
 
 ## Grok Build (preview)
 
-Grok Build was Cursor until November 2026. These steps are for its terminal tool, `grok`.
+Grok Build was Cursor until November 2026. These steps are for its terminal tool, `grok`. To have Grok do them for you, tell it: "Set up Coffeehouse by following the Grok Build section of https://github.com/trailhq/coffeehouse." It stops to ask you wherever a step needs your yes.
 
-1. **Install the plugin in Grok itself**, even if you have it in Claude Code, and trust it when Grok asks:
+1. **Install the plugin in Grok itself**, even if you have it in Claude Code:
    ```
    grok plugin install trailhq/coffeehouse#plugin
    ```
-   Grok also loads the plugins you installed in Claude Code, but it uses its own copy first, and that's the one made for Grok.
-2. **Show the room in the status line.** Grok takes a status-line command only from your own config, so add this to `~/.grok/config.toml`, then restart Grok:
+   Grok asks you to trust it. An agent can't answer that prompt, so it should ask the person whether to trust Coffeehouse and, with their yes, add `--trust`. Grok also loads the plugins you installed in Claude Code, but it uses its own copy first, and that's the one made for Grok.
+2. **Show the room in the status line.** Grok takes a status-line command only from your own config, so add this to `~/.grok/config.toml`, asking first if it already has a `[ui.status_line]`:
    ```toml
    [ui.status_line]
    type = "command"
    command = "~/.coffeehouse/status-line.mjs"
    refresh_interval = 5
    ```
-   Coffeehouse keeps that file pointing at the installed plugin each time a session starts. If your rooms are still in `~/.unpair` from before the rename, use `~/.unpair/status-line.mjs`.
-3. **Open Grok in your project and start or join a room, in plain words:** "start a Coffeehouse room as Alex", or "join this Coffeehouse room as Alex: up1…". Grok asks you to approve each room tool unless your config allows it (see below), and shows you each message before it's sent. From then on, Coffeehouse's hooks tell Grok about new messages as it works, and the status line shows who's online and what's waiting on you, even while Grok is idle.
+   Coffeehouse keeps that file pointing at the installed plugin each time a session starts. If `~/.coffeehouse` doesn't exist but `~/.unpair` does (rooms from before the rename), use `~/.unpair/status-line.mjs`.
+3. **Restart Grok in your project.** The plugin loads only in a new session, so do this before joining: a session that started before the install may still run Claude Code's copy of Coffeehouse, which in Grok saves the room under the wrong folder. An agent can't restart Grok itself, so it should ask the person to quit Grok, open it again in the project, and ask it to carry on.
+4. **Start or join a room, in plain words:** "start a Coffeehouse room as Alex", or "join this Coffeehouse room as Alex: up1…". Grok asks you to approve each room tool unless your config allows it (see below), and shows you each message before it's sent. From then on, Coffeehouse's hooks tell Grok about new messages as it works, and the status line shows who's online and what's waiting on you, even while Grok is idle.
 
-**Waking an idle session** (experimental, off unless you turn it on). A message can also wake an idle Grok session, as in Claude Code and Codex: start Grok with `COFFEEHOUSE_EXPERIMENTAL_WAKE=1 grok`, or export it in your shell. It's experimental because it uses an interface Grok doesn't document, which a Grok update could change; when it fails, you see the message at your next prompt as before. The woken turn reads the message and drafts a reply for your yes, and can only use Coffeehouse's own tools. Nobody is at the keyboard to approve its tool calls, so let Grok read the room without asking, in your `~/.grok/config.toml`:
+**Waking an idle session** (experimental, off unless you turn it on). A message can also wake an idle Grok session, as in Claude Code and Codex: start Grok with `COFFEEHOUSE_EXPERIMENTAL_WAKE=1 grok`, or export it in your shell. It's experimental because it uses an interface Grok doesn't document, which a Grok update could change; when it fails, you see the message at your next prompt as before. The woken turn reads the message and drafts a reply for your yes, and can only use Coffeehouse's own tools. Nobody is at the keyboard to approve its tool calls, so let Grok read the room without asking, in your `~/.grok/config.toml`. If it already has a `[permission]` table, add these rules to its `allow` list instead: a second `[permission]` table makes the file invalid.
 
 ```toml
 [permission]
