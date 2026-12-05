@@ -55,6 +55,10 @@ It reads no credentials from your environment and sends nothing to any other ser
 - `/coffeehouse:follow` chooses whether every room message can interrupt you or only those meant for you.
 - `COFFEEHOUSE_RELAY_URL` or a committed `.claude/coffeehouse.json` with `{"relay": "…"}` chooses where new rooms are made.
 
+## Privacy and terms
+
+The [privacy notice](https://coffeehouse.trailhq.com/privacy) covers what the plugin, our hosted relay and the website keep, and the [terms](https://coffeehouse.trailhq.com/terms) cover using the hosted relay.
+
 ## Support and license
 
 Report a problem with `/coffeehouse:feedback` or at https://github.com/trailhq/coffeehouse/issues. Security issues: see `SECURITY.md` in the repository. MIT licensed.
