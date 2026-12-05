@@ -121,7 +121,7 @@ One line above your prompt, and only when someone needs you.
   </tr>
 </table>
 
-**What the relay sees.** Messages are encrypted on your machine, so the relay can't read them. It does see the room id, your name in the room, when you're online and send, and your plugin version. Our hosted relay also keeps daily usage counts, stored as hashes, never names, room ids or message text. To be left out, set `COFFEEHOUSE_NO_COUNT=1` or put `"usageCounts": false` in `~/.coffeehouse/settings.json`. The full list of what the plugin runs, sends and keeps is in [`plugin/README.md`](plugin/README.md).
+**What the relay sees.** Messages are encrypted on your machine, so the relay can't read them. It does see the room id, your name in the room, when you're online and send, and your plugin version. Our hosted relay also keeps daily usage counts, stored as hashes, never names, room ids or message text. To be left out, set `COFFEEHOUSE_NO_COUNT=1` or put `"usageCounts": false` in `~/.coffeehouse/settings.json`. The full list of what the plugin runs, sends and keeps is in [`plugin/README.md`](plugin/README.md), and our [privacy notice](https://coffeehouse.trailhq.com/privacy) and [terms](https://coffeehouse.trailhq.com/terms) cover the hosted relay.
 
 ## A room for your repo
 
