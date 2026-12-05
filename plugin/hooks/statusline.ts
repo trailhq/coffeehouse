@@ -7,8 +7,8 @@ import type { Hooks } from './register'
 // plugin's local store, with a toast when a teammate's message arrives. An
 // item earns a place on it only if it answers "do I need to do something?" or
 // "why am I still waiting?"; everything else lives in /coffeehouse:status. It names
-// people and quotes their first words, never message numbers, and says how to
-// read what it counts (/coffeehouse:inbox). It draws in the AbovePrompt band rather than the status line,
+// people and quotes their first words, never message numbers, and has one
+// button, which opens what there is to read under it. It draws in the AbovePrompt band rather than the status line,
 // which Claude Code marks with a warning sign. While the session sits idle, a
 // new message also starts a turn, so Claude reads it without waiting for the
 // person's next prompt. That turn may run with nobody watching, so its prompt
@@ -49,6 +49,10 @@ type Status = {
   toAnswer?: number
   awaiting?: number
   questions?: Question[]
+  // The replies to me that I haven't marked read on the band, in full.
+  answers?: Question[]
+  // What each of `people` last said, whole, by the name on their line.
+  saidInFull?: Record<string, string>
   waitingOnMe?: Quoted[]
   replies?: Quoted[]
   answeredForYou?: Quoted[]
@@ -333,46 +337,45 @@ async function inbox($: EngineInterface, args: string[]): Promise<unknown> {
   return JSON.parse(ran.stdout)
 }
 
-// How much of a waiting question the band shows first: a few lines, each cut
-// to fit one row. `show all` opens the rest.
-const PREVIEW_LINES = 3
-// How far a question's text sits in from the band's edge, so wrapped text
-// lines up under its first line instead of the left edge.
+// How far a message's text sits in from its heading, so wrapped text lines
+// up under its first line instead of the left edge.
 const INDENT = 2
 
-// The start of a question: its first lines, each cut to fit one row of the
-// band (`columns` wide, less the indent), and how many lines were left out.
-export function preview(body: string, columns: number): { lines: string[]; hidden: number; cut: boolean } {
-  const width = Math.max(20, columns - INDENT)
-  const all = body.split('\n')
-  const lines = all.slice(0, PREVIEW_LINES).map(l => (l.length > width ? `${l.slice(0, width - 1)}…` : l))
-  const hidden = Math.max(0, all.length - PREVIEW_LINES)
-  return { lines, hidden, cut: hidden > 0 || lines.some((l, n) => l !== all[n]) }
+// What the band shows; the render hook reads `current`. `questions` are the
+// ones waiting on the person and `replies` the answers to their own.
+// A teammate's last message whole (`full`), to open under their line.
+type Told = Person & { full?: string }
+// `people`: what each teammate last said. `open`: whether the person has the
+// panel open; `opened`, the one teammate whose line they opened in it.
+type Shown = {
+  current: Headline | undefined
+  questions: Question[]
+  replies: Question[]
+  answered: number
+  people: Told[]
+  open: boolean
+  opened: string | null
 }
 
-// What the band shows; the render hook reads `current`. `questions` are the
-// ones waiting on the person, and `view` how much of them they opened:
-// nothing, the start of each, or all of each.
-type View = 'closed' | 'preview' | 'full'
-// `people` and `who`: what each teammate last said, and whether the person
-// has that list open.
-type Shown = { current: Headline | undefined; questions: Question[]; view: View; answered: number; people: Person[]; who: boolean }
-
-// Redraws the band only when the headline or the waiting questions changed.
-function show($: EngineInterface, shown: Shown, next: Headline | undefined, questions: Question[] = [], people: Person[] = []): void {
-  if (JSON.stringify([next, questions, people]) === JSON.stringify([shown.current, shown.questions, shown.people])) return
+// Redraws the band only when the headline, the messages to read or what
+// teammates last said changed.
+function show($: EngineInterface, shown: Shown, next: Headline | undefined, questions: Question[] = [], people: Told[] = [], replies: Question[] = []): void {
+  if (JSON.stringify([next, questions, people, replies]) === JSON.stringify([shown.current, shown.questions, shown.people, shown.replies])) return
   shown.current = next
   shown.questions = questions
+  shown.replies = replies
   shown.people = people
-  if (!people.length) shown.who = false
-  if (!questions.length) shown.view = 'closed'
+  if (!questions.length && !replies.length && !people.length) shown.open = false
+  if (!shown.open || !people.some(p => p.name === shown.opened)) shown.opened = null
   $.ui.invalidate('ui.render')
 }
 
 async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typing'>, shown: Shown, unattended: Unattended): Promise<void> {
   const s = (await inbox($, ['status'])) as Status
   shown.answered = s.inRoom ? (s.answeredForYou ?? []).length : 0
-  show($, shown, headline(s), s.inRoom && s.connected ? (s.questions ?? []) : [], s.inRoom ? (s.people ?? []) : [])
+  const reachable = s.inRoom && s.connected
+  const people: Told[] = s.inRoom ? (s.people ?? []).map(p => ({ ...p, full: s.saidInFull?.[p.name] })) : []
+  show($, shown, headline(s), reachable ? (s.questions ?? []) : [], people, reachable ? (s.answers ?? []) : [])
   const toast = toastFor(s, seen)
   if (toast) $.ui.toast(toast, { timeoutMs: 8000 })
 
@@ -412,7 +415,7 @@ function freshState(): HeadlineState {
   return {
     seen: { lastToastSeq: 0, lastWakeSeq: 0, isFirstPoll: true },
     session: { busy: false, interactive: false },
-    shown: { current: undefined, questions: [], view: 'closed', answered: 0, people: [], who: false },
+    shown: { current: undefined, questions: [], replies: [], answered: 0, people: [], open: false, opened: null },
     unattended: { next: null, now: null },
   }
 }
@@ -442,8 +445,11 @@ export const headlineHooks: Hooks = on => {
   }
 
   // Coffeehouse's row of the band above the prompt: the main item in its tone's
-  // color, then the rest, dim, fitted to the band's width. The inbox command
-  // is a button that runs it. A survey has the band to itself.
+  // color, then the rest, dim, fitted to the band's width, then one button.
+  // "open" shows everything there is to read under the line, in two parts:
+  // "For you", the questions waiting on the person and the replies to their
+  // own, each whole; and "Room", what each teammate last said. "close" puts
+  // it away. A survey has the band to itself.
   on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => {
     const headline = shown.current
     // A newer engine gives each plugin a row of its own and names whose this
@@ -451,108 +457,89 @@ export const headlineHooks: Hooks = on => {
     const owner = (e as { plugin?: string }).plugin
     if ((owner !== undefined && owner !== $.plugin.name) || e.props.hasSurvey || !headline) return next(e)
     const { Box, Button, Text } = $.ui.resolve(e)
-    const questions = shown.questions
-    const full = shown.view === 'full'
-    const opened =
-      shown.view === 'closed'
-        ? []
-        : questions.map(q => ({ q, ...(full ? { lines: q.body.split('\n'), hidden: 0, cut: false } : preview(q.body, e.props.bodyColumns)) }))
-    const more = opened.some(o => o.cut)
-    const label = shown.view === 'closed' ? (questions.length === 1 ? 'read it' : 'read them') : more ? 'show all' : 'hide'
-    // A button is drawn as `[ label ]`, one cell after the line.
-    const command = `/${$.plugin.name}:${COMMAND}`
-    // "who's on what" opens what each teammate last told the room. It is
-    // there whenever anyone has said anything, whatever the headline says.
-    const people = shown.people
-    const whoLabel = shown.who ? 'hide' : "who's on what"
-    const buttons = (questions.length ? label.length + 5 : 0) + (people.length ? whoLabel.length + 5 : 0)
-    const line = layout(headline, e.props.bodyColumns - buttons, command)
+    const { questions, replies, people } = shown
+    const forMe = [...questions.map(q => ({ ...q, reply: false })), ...replies.map(q => ({ ...q, reply: true }))]
+    const anything = forMe.length > 0 || people.length > 0
+    const label = shown.open ? 'close' : 'open'
+    // A button is drawn as `[ label ]`, one cell after the line. The line
+    // names no command: the one button is the way in.
+    const line = layout(headline, e.props.bodyColumns - (anything ? label.length + 5 : 0), '')
     const dim = (text: string) => (text ? h(Text, { dimColor: true }, text) : null)
     const main = h(Text, { color: COLORS[headline.tone], bold: headline.tone === 'attention' }, line.main)
-    const row = line.command
-      ? h(
-          Box,
-          { flexDirection: 'row', gap: 1 },
-          h(Text, { wrap: 'truncate-end' }, main, dim(line.rest ? ` · ${line.rest} ·` : ' ·')),
-          h(Button, {
-            key: 'inbox',
-            label: command,
-            plain: true,
-            dimColor: true,
-            // Pressed by the person, so it runs as if they typed it. An engine
-            // that can't run a command puts it in the prompt box instead.
-            onPress: async () => {
-              try {
-                await $.command.run({ command: `${$.plugin.name}:${COMMAND}`, args: '' })
-              } catch {
-                await $.prompt.fill({ text: command })
-              }
-            },
-          }),
-          line.after ? h(Text, { dimColor: true }, `· ${line.after}`) : null,
-        )
-      : h(Text, { wrap: 'truncate-end' }, main, dim([line.rest, line.after].filter(Boolean).map(t => ` · ${t}`).join('')))
-    const whoToggle = people.length
-      ? h(Button, {
-          key: 'who',
-          label: whoLabel,
-          dimColor: true,
-          onPress: () => {
-            shown.who = !shown.who
-            $.ui.invalidate('ui.render')
-          },
-        })
-      : null
-    // One teammate per row: who, whether they're active, idle or offline, how long ago they
-    // spoke, then what they said. It is their own words, shown to the person
-    // and never fed to Claude.
-    const whoRows = shown.who
-      ? people.map(p =>
-          h(
-            Text,
-            { wrap: 'truncate-end' },
-            h(Text, { bold: true }, p.name),
-            // Whether I am online goes without saying.
-            h(Text, { dimColor: true }, p.me ? ` · ${p.ago}: ` : ` · ${!p.online ? 'offline' : p.active === undefined ? 'online' : p.active ? 'active' : 'idle'} · ${p.ago}: `),
-            p.said,
-          ),
-        )
-      : []
-    const left = shown.who ? (people.at(-1)?.more ?? 0) : 0
-    if (left) whoRows.push(h(Text, { dimColor: true }, `+${left} more in the room`))
-    if (!questions.length) {
-      if (!whoToggle) return element(row)
-      return element(h(Box, { flexDirection: 'column' }, h(Box, { flexDirection: 'row', gap: 1 }, row, whoToggle), ...whoRows))
-    }
-    // Pressing the button opens the start of each question under the
-    // headline; pressing again opens the rest, if any was left out.
+    const row = h(Text, { wrap: 'truncate-end' }, main, dim([line.rest, line.after].filter(Boolean).map(t => ` · ${t}`).join('')))
+    // With nothing for the person and nobody heard from, there is nothing to open.
+    if (!anything) return element(row)
+    // Closing after replies were shown is having read them: they leave the
+    // band, noted in this project's store. Claude's own reading (pair_inbox)
+    // is untouched, and a question stays until it is answered.
     const toggle = h(Button, {
-      key: 'questions',
+      key: 'panel',
       label,
       dimColor: true,
-      onPress: () => {
-        shown.view = shown.view === 'closed' ? 'preview' : more ? 'full' : 'closed'
+      onPress: async () => {
+        const read = shown.open ? replies : []
+        shown.open = !shown.open
+        shown.opened = null
+        if (read.length) shown.replies = []
         $.ui.invalidate('ui.render')
+        if (!read.length) return
+        await inbox($, ['replies-read', String(Math.max(...read.map(r => r.seq)))]).catch(() => undefined)
+        // The headline named them too; read the room again so it stops.
+        await safePoll($, seen, session, shown, unattended)
       },
     })
-    // A one-line question sits beside its asker; a longer one goes under them,
-    // one row per line in an indented box, so a list reads as a list and a
-    // wrapped line stays under its start. A cut preview says what's left.
-    const rows = opened.flatMap(({ q, lines, hidden, cut }) => {
-      const who = q.from
-      if (lines.length === 1 && !cut) return [h(Text, { wrap: 'wrap' }, h(Text, { bold: true }, `${who}: `), lines[0])]
-      const rest = hidden ? `${hidden} more line${hidden === 1 ? '' : 's'} · show all` : 'show all for the whole message'
-      return [
-        h(Text, { bold: true }, who),
-        h(
-          Box,
-          { flexDirection: 'column', paddingLeft: INDENT },
-          ...lines.map(l => h(Text, { wrap: 'wrap' }, l)),
-          ...(cut ? [h(Text, { dimColor: true }, `… ${rest}`)] : []),
-        ),
-      ]
+    const top = h(Box, { flexDirection: 'row', gap: 1 }, row, toggle)
+    if (!shown.open) return element(top)
+    const heading = (text: string) => h(Text, { dimColor: true, bold: true }, text)
+    const lines = (text: string, indent: number) =>
+      h(Box, { flexDirection: 'column', paddingLeft: indent }, ...text.split('\n').map(l => h(Text, { wrap: 'wrap' }, l)))
+    // Each message whole, saying which it is. A one-line message sits beside
+    // who wrote it; a longer one goes under them, one row per line, so a list
+    // reads as a list and a wrapped line stays under its start. These are a
+    // teammate's own words, shown to the person and never fed to Claude.
+    const mine = forMe.flatMap(q => {
+      const who = `${q.from} ${q.reply ? 'replied' : 'asks'}`
+      if (!q.body.includes('\n')) return [h(Box, { paddingLeft: INDENT }, h(Text, { wrap: 'wrap' }, h(Text, { bold: true }, `${who}: `), q.body))]
+      return [h(Box, { paddingLeft: INDENT }, h(Text, { bold: true }, who)), lines(q.body, INDENT * 2)]
     })
-    return element(h(Box, { flexDirection: 'column' }, h(Box, { flexDirection: 'row', gap: 1 }, row, toggle, whoToggle), ...rows, ...whoRows))
+    // One teammate per row: who, whether they're active, idle or offline,
+    // how long ago they spoke, then what they said, cut to the row. A row is
+    // pressed to read the whole message under it and again to put it away;
+    // one is open at a time, and the open one doesn't repeat its cut line.
+    // The marker in front says which way a press goes.
+    const room = people.flatMap(p => {
+      const open = shown.opened === p.name
+      // Whether I am online goes without saying.
+      const where = p.me ? '' : ` · ${!p.online ? 'offline' : p.active === undefined ? 'online' : p.active ? 'active' : 'idle'}`
+      const said = h(Text, { wrap: 'truncate-end' }, h(Text, { bold: true }, p.name), h(Text, { dimColor: true }, `${where} · ${p.ago}${open ? '' : ': '}`), open ? '' : p.said)
+      const press = h(
+        Button,
+        {
+          key: `said-${p.name}`,
+          plain: true,
+          onPress: () => {
+            shown.opened = open ? null : p.name
+            $.ui.invalidate('ui.render')
+          },
+        },
+        // In a row of its own, so the line is still cut to the band's width.
+        h(Box, { flexDirection: 'row' }, h(Text, { dimColor: true }, open ? '▾ ' : '▸ '), said),
+      )
+      const line = h(Box, { paddingLeft: INDENT - 1 }, press)
+      // Under the name: past the marker.
+      return open ? [line, lines(p.full ?? p.said, INDENT * 2)] : [line]
+    })
+    const left = people.at(-1)?.more ?? 0
+    if (left) room.push(h(Box, { paddingLeft: INDENT }, h(Text, { dimColor: true }, `+${left} more in the room`)))
+    return element(
+      h(
+        Box,
+        { flexDirection: 'column' },
+        top,
+        ...(mine.length ? [heading('For you'), ...mine] : []),
+        ...(room.length ? [heading('Room'), ...room] : []),
+      ),
+    )
   })
 
   // Feedback on Coffeehouse is filed only after the person has read the

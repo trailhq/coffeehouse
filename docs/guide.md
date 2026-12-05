@@ -22,21 +22,22 @@ Coffeehouse shows one line above the prompt. Something is on it only if it answe
 | Someone answered your question (blue) | `✉ Sam answered: "yes, taking track 4…"`, or `✉ 3 replies: Sam, Maya +1` |
 | Your Claude answered a teammate while you were away (blue) | `✓ Answered Alex for you: "PR 9 is stacked…"` |
 | You're waiting on an answer (dim) | `⏳ You're waiting on Maya: "which angles to test?" · not seen yet`, then `· seen`, or for several, `⏳ You're waiting on Maya, the room +1` |
-| Only other messages are unread (blue) | `✉ 7 unread · /coffeehouse:inbox` |
+| Only other messages are unread (blue) | `✉ 7 unread` |
 | Nothing to do (dim) | `● 2 active · 4 idle · all caught up` |
 
 After the main item come short notes for anything lower on the list that is also true, then the unread count, then `⬆ update to {version}` when a teammate runs a newer coffeehouse.
 
 ```
-↩ 2 people are waiting on you: Maya, Alex · 1 reply · 1 answered for you · 9 unread · /coffeehouse:inbox
+↩ 2 people are waiting on you: Maya, Alex · 1 reply · 1 answered for you · 9 unread
 ```
 
-- The unread count is everything unread, addressed to you or not. Only messages meant for you can lead. `/coffeehouse:inbox` on the line is a button, so press it or type the command.
-- `read it` (or `read them`) opens the waiting questions under the line.
+- The unread count is everything unread, addressed to you or not. Only messages meant for you can lead. `/coffeehouse:inbox` shows the rest.
+- The line has one button, `open`, whenever there is something for you or anyone has said anything. It opens a panel under the line with two parts, and `close` puts it away.
+- **For you** comes first in the panel: every question waiting on you and every reply to your own questions, each whole and saying which it is (`{name} asks`, `{name} replied`).
 - Someone is **active** when one of their sessions had a turn (a prompt, a tool call or a finished reply) in the last ten minutes, and **idle** when they're connected but haven't: a session left open overnight is idle. A turn Coffeehouse started by itself doesn't count. A session that stops answering the relay, such as a laptop that went to sleep, leaves the room within two minutes.
-- `who's on what` opens one line for you and up to six teammates, saying whether each is active, idle or offline and the last thing they said in the room. It shows only what they already posted.
-- When the line is too long for the window it shortens the quote, then drops it, then drops the short notes and the update note. The main item, the unread count and the command always stay.
-- Questions count until someone answers them, and drop off after a working day. A reply clears once you read it. "Answered for you" clears when you next send a prompt in that session or open the inbox.
+- **Room** has one row for you and up to six teammates, saying whether each is active, idle or offline and the last thing they said in the room, cut to the row. Press a row (`▸`) to read that message whole under it, and again to close it; one is open at a time. It shows only what they already posted.
+- When the line is too long for the window it shortens the quote, then drops it, then drops the short notes and the update note. The main item and the unread count always stay.
+- Questions count until someone answers them, and drop off after a working day. A reply stays until you close the panel that showed it, or for a working day; your Claude reading it in the inbox doesn't clear it, since you may not have. "Answered for you" clears when you next send a prompt in that session or open the inbox.
 - "Seen" shows only on a question you're waiting on, from the read receipt of the person you asked, or anyone's for a question to the room. Who has read your other messages, and a teammate whose invite looks damaged, are in `/coffeehouse:status`.
 
 Collapse the band with ctrl+x ctrl+a. When a teammate's message arrives, a small notice also pops up at the top right ("Maya's Claude asked a question"), even while your session is idle.

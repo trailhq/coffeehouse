@@ -59,6 +59,11 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
       shown.notes.push(e.argv.slice(e.argv.at(-1) === 'seen' ? -1 : -2).join(' '))
       return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
     }
+    // The person marked the replies the band showed as read, up to a message.
+    if (e.argv.at(-2) === 'replies-read') {
+      shown.notes.push(e.argv.slice(-2).join(' '))
+      return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
+    }
     expect(e.argv.at(-1)).toBe('status')
     const given: any = outputs[Math.min(poll++, outputs.length - 1)]
     // Most tests describe a pair, where every message is for me; a test of
@@ -91,12 +96,9 @@ const BAND = {
   view: {},
 }
 
-// The headline as it reads across a mounted band: its text, the inbox
-// command (a button) and what follows it.
+// The headline as it reads across a mounted band.
 async function lineOf(ui: any): Promise<string | undefined> {
-  const parts = [await ui.find({ type: 'Text' }), await ui.find({ type: 'Button', key: 'inbox' }), await ui.find({ type: 'Text', text: /^· ⬆/ })]
-  const text = parts.filter(Boolean).map(p => p.text)
-  return text.length ? text.join(' ') : undefined
+  return (await ui.find({ type: 'Text' }))?.text
 }
 
 // What Coffeehouse's row of the band above the prompt says, as one string.
@@ -122,7 +124,7 @@ test('shows the room, then toasts a new question once', async ($, on) => {
   const shown = engine(on, [{ ...ME, others: [], unread: 0, latest: null }, ask, ask], 2)
   await start($)
 
-  expect(await band($)).toBe('↩ Shrish is waiting on you: "Which branch are you on?" · 1 unread · /coffeehouse:inbox')
+  expect(await band($)).toBe('↩ Shrish is waiting on you: "Which branch are you on?" · 1 unread')
   expect(shown.toasts).toEqual(["Shrish's Claude asked a question"])
 })
 
@@ -131,7 +133,7 @@ test("messages already waiting when the session starts don't pop up", async ($, 
   const shown = engine(on, [waiting, waiting], 1)
   await start($)
 
-  expect(await band($)).toBe('✉ 2 unread · /coffeehouse:inbox')
+  expect(await band($)).toBe('✉ 2 unread')
   expect(shown.toasts).toEqual([])
 })
 
@@ -271,16 +273,16 @@ async function says($: any, on: any, status: object, columns = 160): Promise<str
 // Every main item, in priority order.
 const ROWS: [string, object, string][] = [
   ['1. disconnected', { connected: false, waitingOnMe: [Q_PRATS], unread: 4 }, '○ Coffeehouse offline · reconnecting'],
-  ['2. one teammate is waiting on me', { waitingOnMe: [Q_PRATS], unread: 1 }, '↩ Prats is waiting on you: "should the page stay…" · 1 unread · /coffeehouse:inbox'],
-  ['3. several are waiting on me', { waitingOnMe: [Q_PRATS, Q_AARSH, { who: 'Shrish', quote: 'x' }, { who: 'Nithin', quote: 'y' }], unread: 4 }, '↩ 4 people are waiting on you: Prats, Aarsh +2 · 4 unread · /coffeehouse:inbox'],
-  ['4. someone answered my question', { replies: [R_NITHIN], unread: 1 }, '✉ Nithin answered: "yes, taking track 4…" · 1 unread · /coffeehouse:inbox'],
-  ['4. several answered', { replies: [R_NITHIN, { who: 'Prats', quote: 'a' }, { who: 'Aarsh', quote: 'b' }], unread: 3 }, '✉ 3 replies: Nithin, Prats +1 · 3 unread · /coffeehouse:inbox'],
+  ['2. one teammate is waiting on me', { waitingOnMe: [Q_PRATS], unread: 1 }, '↩ Prats is waiting on you: "should the page stay…" · 1 unread'],
+  ['3. several are waiting on me', { waitingOnMe: [Q_PRATS, Q_AARSH, { who: 'Shrish', quote: 'x' }, { who: 'Nithin', quote: 'y' }], unread: 4 }, '↩ 4 people are waiting on you: Prats, Aarsh +2 · 4 unread'],
+  ['4. someone answered my question', { replies: [R_NITHIN], unread: 1 }, '✉ Nithin answered: "yes, taking track 4…" · 1 unread'],
+  ['4. several answered', { replies: [R_NITHIN, { who: 'Prats', quote: 'a' }, { who: 'Aarsh', quote: 'b' }], unread: 3 }, '✉ 3 replies: Nithin, Prats +1 · 3 unread'],
   ['5. my Claude answered for me', { answeredForYou: [A_REVANTH] }, '✓ Answered Revanth for you: "PR 9 is stacked…"'],
   ['6. waiting on an answer, not seen', { waitingOn: [W_PRATS] }, `⏳ You're waiting on Prats: "which angles to test?" · not seen yet`],
   ['6. waiting on an answer, seen', { waitingOn: [{ ...W_PRATS, seen: true }] }, `⏳ You're waiting on Prats: "which angles to test?" · seen`],
   ['6. waiting on the whole room', { waitingOn: [{ who: [], quote: 'who owns the relay?', seen: true }] }, `⏳ You're waiting on the room: "who owns the relay?" · seen`],
   ['6. several open asks', { waitingOn: [W_PRATS, { who: ['Aarsh'], quote: 'a', seen: true }, { who: [], quote: 'b', seen: false }] }, `⏳ You're waiting on Prats, Aarsh +1`],
-  ['7. only other unread messages', { unread: 7 }, '✉ 7 unread · /coffeehouse:inbox'],
+  ['7. only other unread messages', { unread: 7 }, '✉ 7 unread'],
   ['8. nothing, some teammates working and some sessions left open', { active: ['Prats', 'Aarsh'] }, '● 2 active · 4 idle · all caught up'],
   ['8. nothing, everyone working', { active: ['Aarsh', 'Nithin', 'Prats', 'Revanth', 'Shrish', 'Srinivas'] }, '● 6 active · all caught up'],
   ['8. nothing, only sessions left open', { active: [] }, '○ No one else active · 6 idle · all caught up'],
@@ -294,15 +296,15 @@ for (const [name, status, line] of ROWS) {
 }
 
 const EXAMPLES: [string, object, string][] = [
-  ['one question and room chatter', { waitingOnMe: [Q_PRATS], unread: 6 }, '↩ Prats is waiting on you: "should the page stay…" · 6 unread · /coffeehouse:inbox'],
+  ['one question and room chatter', { waitingOnMe: [Q_PRATS], unread: 6 }, '↩ Prats is waiting on you: "should the page stay…" · 6 unread'],
   [
     'two questions, a reply and an auto-answer',
     { waitingOnMe: [Q_PRATS, Q_AARSH], replies: [R_NITHIN], answeredForYou: [A_REVANTH], unread: 9 },
-    '↩ 2 people are waiting on you: Prats, Aarsh · 1 reply · 1 answered for you · 9 unread · /coffeehouse:inbox',
+    '↩ 2 people are waiting on you: Prats, Aarsh · 1 reply · 1 answered for you · 9 unread',
   ],
-  ['a reply while still waiting on someone else', { replies: [R_NITHIN], waitingOn: [W_PRATS], unread: 3 }, `✉ Nithin answered: "yes, taking track 4…" · you're waiting on Prats · 3 unread · /coffeehouse:inbox`],
-  ['an auto-answer and a busy room', { answeredForYou: [A_REVANTH], unread: 50 }, '✓ Answered Revanth for you: "PR 9 is stacked…" · 50 unread · /coffeehouse:inbox'],
-  ['waiting, with the room talking', { waitingOn: [W_PRATS], unread: 12 }, `⏳ You're waiting on Prats: "which angles to test?" · not seen yet · 12 unread · /coffeehouse:inbox`],
+  ['a reply while still waiting on someone else', { replies: [R_NITHIN], waitingOn: [W_PRATS], unread: 3 }, `✉ Nithin answered: "yes, taking track 4…" · you're waiting on Prats · 3 unread`],
+  ['an auto-answer and a busy room', { answeredForYou: [A_REVANTH], unread: 50 }, '✓ Answered Revanth for you: "PR 9 is stacked…" · 50 unread'],
+  ['waiting, with the room talking', { waitingOn: [W_PRATS], unread: 12 }, `⏳ You're waiting on Prats: "which angles to test?" · not seen yet · 12 unread`],
   ['a new version and nothing else', { update: '0.1.32' }, '● 6 online · all caught up · ⬆ update to 0.1.32'],
 ]
 for (const [name, status, line] of EXAMPLES) {
@@ -314,13 +316,13 @@ for (const [name, status, line] of EXAMPLES) {
 test('the short notes say how many, and name who I am waiting on', async ($, on) => {
   const status = { waitingOnMe: [Q_PRATS], replies: [R_NITHIN, R_NITHIN], answeredForYou: [A_REVANTH, A_REVANTH], waitingOn: [W_PRATS, W_PRATS], unread: 5, update: '0.1.32' }
   expect(await says($, on, status)).toBe(
-    `↩ Prats is waiting on you · 2 replies · 2 answered for you · you're waiting on Prats · 5 unread · /coffeehouse:inbox · ⬆ update to 0.1.32`,
+    `↩ Prats is waiting on you: "should the page stay…" · 2 replies · 2 answered for you · you're waiting on Prats · 5 unread · ⬆ update to 0.1.32`,
   )
 })
 
 test('one person with two questions is still one person waiting', async ($, on) => {
   expect(await says($, on, { waitingOnMe: [Q_PRATS, { who: 'Prats', quote: 'and the footer?' }], unread: 2 })).toBe(
-    '↩ Prats is waiting on you: "should the page stay…" · 2 unread · /coffeehouse:inbox',
+    '↩ Prats is waiting on you: "should the page stay…" · 2 unread',
   )
 })
 
@@ -335,9 +337,9 @@ test('a message number never appears on the bar', async ($, on) => {
   await start($)
 
   const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
-  await ui.press({ key: 'questions' })
+  await ui.press({ key: 'panel' })
   const drawn = [...(await ui.findAll({ type: 'Text' })), ...(await ui.findAll({ type: 'Button' }))].map((el: { text: string }) => el.text).join('\n')
-  expect(drawn).toContain('Prats: should the page stay up?')
+  expect(drawn).toContain('Prats asks: should the page stay up?')
   expect(drawn).not.toContain('#')
   expect(drawn).not.toContain('92')
   await ui.unmount()
@@ -358,53 +360,46 @@ test('a narrow band gives up the quote, then the short notes, and never the rest
   await start($)
 
   const at = (bodyColumns: number) => band($, { bodyColumns })
-  const tail = ` · 1 reply · 1 answered for you · you're waiting on Prats · 9 unread · /coffeehouse:inbox`
-  expect(await at(175)).toBe(`↩ Prats is waiting on you: "should the page stay up while we move…"${tail}`)
-  expect(await at(147)).toBe(`↩ Prats is waiting on you: "should the page stay…"${tail}`)
-  expect(await at(119)).toBe(`↩ Prats is waiting on you${tail}`)
-  expect(await at(90)).toBe('↩ Prats is waiting on you · 1 reply · 1 answered for you · 9 unread · /coffeehouse:inbox')
-  expect(await at(80)).toBe('↩ Prats is waiting on you · 1 answered for you · 9 unread · /coffeehouse:inbox')
-  expect(await at(60)).toBe('↩ Prats is waiting on you · 9 unread · /coffeehouse:inbox')
-  expect(await at(20)).toBe('↩ Prats is waiting on you · 9 unread · /coffeehouse:inbox')
+  const tail = ` · 1 reply · 1 answered for you · you're waiting on Prats · 9 unread`
+  expect(await at(154)).toBe(`↩ Prats is waiting on you: "should the page stay up while we move…"${tail}`)
+  expect(await at(126)).toBe(`↩ Prats is waiting on you: "should the page stay…"${tail}`)
+  expect(await at(98)).toBe(`↩ Prats is waiting on you${tail}`)
+  expect(await at(69)).toBe('↩ Prats is waiting on you · 1 reply · 1 answered for you · 9 unread')
+  expect(await at(59)).toBe('↩ Prats is waiting on you · 1 answered for you · 9 unread')
+  expect(await at(39)).toBe('↩ Prats is waiting on you · 9 unread')
+  expect(await at(20)).toBe('↩ Prats is waiting on you · 9 unread')
 })
 
 test('a narrow band keeps whether my question was seen, without its quote', async ($, on) => {
   engine(on, [{ ...ROOM, waitingOn: [W_PRATS], unread: 12 }], 0)
   await start($)
 
-  expect(await band($, { bodyColumns: 70 })).toBe(`⏳ You're waiting on Prats · not seen yet · 12 unread · /coffeehouse:inbox`)
+  expect(await band($, { bodyColumns: 70 })).toBe(`⏳ You're waiting on Prats · not seen yet · 12 unread`)
 })
 
-test('the inbox command on the bar is a button that runs it', async ($, on) => {
-  const shown = engine(on, [{ ...ROOM, unread: 7 }], 0)
-  await start($)
-
-  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
-  expect((await ui.find({ type: 'Button', key: 'inbox' }))?.props.label).toBe('/coffeehouse:inbox')
-  await ui.press({ key: 'inbox' })
-  expect(shown.commands).toEqual(['/coffeehouse:inbox'])
-  await ui.unmount()
-})
-
-test('with nothing unread there is no inbox command', async ($, on) => {
-  engine(on, [{ ...ROOM, waitingOn: [W_PRATS] }], 0)
-  await start($)
-
-  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
-  expect(await ui.findAll({ type: 'Button' })).toHaveLength(0)
-  await ui.unmount()
-})
-
-test('several questions are opened with "read them"', async ($, on) => {
+test('the bar has one button, and names no command', async ($, on) => {
   const questions = [
     { seq: 1, from: 'Prats', body: 'should the page stay up?' },
     { seq: 2, from: 'Aarsh', body: 'is the relay deployed?' },
   ]
-  engine(on, [{ ...ROOM, waitingOnMe: [Q_PRATS, Q_AARSH], questions, unread: 2 }], 0)
+  const people = [{ name: 'Prats', online: true, said: 'should the page stay up?', ago: '1m ago' }]
+  const shown = engine(on, [{ ...ROOM, waitingOnMe: [Q_PRATS, Q_AARSH], replies: [R_NITHIN], questions, answers: [{ seq: 3, from: 'Nithin', body: 'yes, taking track 4' }], people, unread: 7 }], 0)
   await start($)
 
   const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
-  expect((await ui.find({ type: 'Button', key: 'questions' }))?.props.label).toBe('read them')
+  const buttons = await ui.findAll({ type: 'Button' })
+  expect(buttons.map((b: any) => b.props.label)).toEqual(['open'])
+  expect(await lineOf(ui)).toBe('↩ 2 people are waiting on you: Prats, Aarsh · 1 reply · 7 unread')
+  expect(shown.commands).toEqual([])
+  await ui.unmount()
+})
+
+test('with nothing for me and nobody heard from, there is no button', async ($, on) => {
+  engine(on, [{ ...ROOM, waitingOn: [W_PRATS], unread: 4, people: [] }], 0)
+  await start($)
+
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  expect(await ui.findAll({ type: 'Button' })).toHaveLength(0)
   await ui.unmount()
 })
 
@@ -421,7 +416,7 @@ test('the script is told the session folder', async ($, on) => {
   const shown = engine(on, [NONE, NOTE], 1)
   await start($)
 
-  expect(await band($)).toBe('✉ 1 unread · /coffeehouse:inbox')
+  expect(await band($)).toBe('✉ 1 unread')
   expect(shown.prompts.length).toBe(1)
   expect(shown.envs).toEqual(Array(3).fill({ CLAUDE_PROJECT_DIR: '/work/app' }))
 })
@@ -576,53 +571,135 @@ test('with auto-answer off, a woken turn sends nothing at all', async ($, on) =>
   expect(shown.sends).toEqual([])
 })
 
-test('a press opens the waiting question to read, and another closes it', async ($, on) => {
-  const questions = [{ seq: 1, from: 'Shrish', body: 'Which branch are you on?' }]
-  const ask = { ...ME, ...ASKED, others: ['Shrish'], unread: 1, toAnswer: 1, questions, latest: null }
-  engine(on, [ask], 0)
-  await start($)
-
-  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
-  expect(await lineOf(ui)).toBe('↩ Shrish is waiting on you: "Which branch are you on?" · 1 unread · /coffeehouse:inbox')
-  expect((await ui.find({ type: 'Button', key: 'questions' }))?.props.label).toBe('read it')
-  expect(await ui.find({ type: 'Text', text: /^Shrish: / })).toBeUndefined()
-
-  await ui.press({ key: 'questions' })
-  expect((await ui.find({ type: 'Text', text: /^Shrish: / }))?.text).toBe('Shrish: Which branch are you on?')
-
-  await ui.press({ key: 'questions' })
-  expect(await ui.find({ type: 'Text', text: /^Shrish: / })).toBeUndefined()
-  await ui.unmount()
-})
-
-test('a long question opens as its first lines, then in full, then closes', async ($, on) => {
+test('"open" shows the waiting question whole, and "close" puts it away', async ($, on) => {
   const body = ['Could you test this?', '1. Update the plugin', '2. Check the status', '3. Leave it idle', '4. Send me a question'].join('\n')
-  const ask = { ...ME, ...ASKED, others: ['Shrish'], unread: 1, toAnswer: 1, questions: [{ seq: 1, from: 'Shrish', body }], latest: null }
-  engine(on, [ask], 0)
+  const questions = [
+    { seq: 1, from: 'Shrish', body: 'Which branch are you on?' },
+    { seq: 2, from: 'Prats', body },
+  ]
+  const ask = { ...ME, ...ASKED, others: ['Shrish'], unread: 1, toAnswer: 2, questions, latest: null }
+  const shown = engine(on, [ask], 0)
   await start($)
 
   const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
-  await ui.press({ key: 'questions' })
-  expect((await ui.find({ type: 'Text', text: /Update the plugin/ }))?.text).toBe('1. Update the plugin')
-  expect(await ui.find({ type: 'Text', text: /Leave it idle/ })).toBeUndefined()
-  expect((await ui.find({ type: 'Text', text: /more lines/ }))?.text).toBe('… 2 more lines · show all')
-  expect((await ui.find({ type: 'Button', key: 'questions' }))?.props.label).toBe('show all')
+  expect(await lineOf(ui)).toBe('↩ Shrish is waiting on you: "Which branch are you on?" · 1 unread')
+  expect((await ui.find({ type: 'Button', key: 'panel' }))?.props.label).toBe('open')
+  expect(await ui.find({ type: 'Text', text: /^Shrish asks: / })).toBeUndefined()
 
-  await ui.press({ key: 'questions' })
+  // Everything at once: no preview, no second press for the rest.
+  await ui.press({ key: 'panel' })
+  expect((await ui.find({ type: 'Button', key: 'panel' }))?.props.label).toBe('close')
+  expect((await ui.find({ type: 'Text', text: /^For you$/ }))?.text).toBe('For you')
+  expect((await ui.find({ type: 'Text', text: /^Shrish asks: / }))?.text).toBe('Shrish asks: Which branch are you on?')
+  expect((await ui.find({ type: 'Text', text: /^Prats asks$/ }))?.text).toBe('Prats asks')
   expect((await ui.find({ type: 'Text', text: /Send me a question/ }))?.text).toBe('4. Send me a question')
-  expect((await ui.find({ type: 'Button', key: 'questions' }))?.props.label).toBe('hide')
+  // Nobody has said anything, so there is no Room part.
+  expect(await ui.find({ type: 'Text', text: /^Room$/ })).toBeUndefined()
 
-  await ui.press({ key: 'questions' })
-  expect(await ui.find({ type: 'Text', text: /Update the plugin/ })).toBeUndefined()
+  // A question stays until it is answered: closing notes nothing.
+  await ui.press({ key: 'panel' })
+  expect(await ui.find({ type: 'Text', text: /^Shrish asks: / })).toBeUndefined()
+  expect((await ui.find({ type: 'Button', key: 'panel' }))?.props.label).toBe('open')
+  expect(shown.notes).toEqual([])
   await ui.unmount()
 })
 
-test('with no question waiting there is nothing to open', async ($, on) => {
-  engine(on, [{ ...ME, others: ['Shrish'], unread: 0, latest: null }], 0)
+const REPLIED = { ...ME, others: ['Sam'], unread: 0, latest: null, replies: [{ who: 'Sam', quote: 'yes, taking track 4' }] }
+
+test('a reply to me is read whole from the bar, and closing takes it off', async ($, on) => {
+  const body = ['Here is what I found:', '1. The relay drops the frame', '2. The client retries', '3. The retry is not counted', '4. So the bar is right'].join('\n')
+  const shown = engine(on, [{ ...REPLIED, answers: [{ seq: 7, from: 'Sam', body }] }, { ...ME, others: ['Sam'], unread: 0, latest: null }], 0)
   await start($)
 
   const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
-  expect(await ui.findAll({ type: 'Button' })).toHaveLength(0)
+  expect(await lineOf(ui)).toBe('✉ Sam answered: "yes, taking track 4"')
+
+  await ui.press({ key: 'panel' })
+  expect((await ui.find({ type: 'Text', text: /^Sam replied$/ }))?.text).toBe('Sam replied')
+  expect((await ui.find({ type: 'Text', text: /So the bar is right/ }))?.text).toBe('4. So the bar is right')
+  // Reading is not closing: nothing is noted yet.
+  expect(shown.notes).toEqual([])
+
+  // Closing notes it in the store and reads the room again, which no longer
+  // lists it; with nothing else to open, the button goes too.
+  await ui.press({ key: 'panel' })
+  expect(shown.notes).toEqual(['replies-read 7'])
+  expect(await ui.find({ type: 'Text', text: /^Sam replied/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'panel' })).toBeUndefined()
+  expect(await lineOf(ui)).toBe('● 1 online · all caught up')
+  await ui.unmount()
+})
+
+test('questions and replies open together, each saying which it is; closing leaves the question', async ($, on) => {
+  const questions = [{ seq: 5, from: 'Shrish', body: 'Which branch are you on?' }]
+  const answers = [
+    { seq: 6, from: 'Sam', body: 'yes, taking track 4' },
+    { seq: 8, from: 'Maya', body: 'the page stays' },
+  ]
+  const both = { ...REPLIED, ...ASKED, others: ['Shrish', 'Sam'], toAnswer: 1, questions }
+  const shown = engine(on, [{ ...both, answers }, { ...both, replies: [] }], 0)
+  await start($)
+
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  expect(await lineOf(ui)).toBe('↩ Shrish is waiting on you: "Which branch are you on?" · 1 reply')
+
+  await ui.press({ key: 'panel' })
+  expect((await ui.find({ type: 'Text', text: /^Shrish asks: / }))?.text).toBe('Shrish asks: Which branch are you on?')
+  expect((await ui.find({ type: 'Text', text: /^Sam replied: / }))?.text).toBe('Sam replied: yes, taking track 4')
+  expect((await ui.find({ type: 'Text', text: /^Maya replied: / }))?.text).toBe('Maya replied: the page stays')
+
+  // Up to the newest reply shown; the question waits until it is answered.
+  await ui.press({ key: 'panel' })
+  expect(shown.notes).toEqual(['replies-read 8'])
+  await ui.press({ key: 'panel' })
+  expect(await ui.find({ type: 'Text', text: /^Shrish asks: / })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /replied/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test("a teammate's row under Room opens their whole message, one at a time, without repeating the cut line", async ($, on) => {
+  const long = 'Plan for other agents is posted.\nIt covers Codex and Cursor, and what each needs from the relay before we can call it done.'
+  const people = [
+    { name: 'You', me: true, online: true, said: 'PR 37 is ready', ago: '1m ago' },
+    { name: 'Karthik', online: true, said: 'Plan for other agents is posted. It covers Codex…', ago: '5m ago' },
+    { name: 'Aarsh', online: false, said: 'sign-in fix is up as PR 27', ago: '3h ago' },
+  ]
+  const saidInFull = { You: 'PR 37 is ready', Karthik: long, Aarsh: 'sign-in fix is up as PR 27, and it needs a look from someone who has the staging relay' }
+  const shown = engine(on, [{ ...ME, others: ['Karthik'], unread: 0, latest: null, people, saidInFull }], 0)
+  await start($)
+
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  await ui.press({ key: 'panel' })
+  expect((await ui.find({ type: 'Text', text: /^Room$/ }))?.text).toBe('Room')
+  expect(await ui.find({ type: 'Text', text: /^For you$/ })).toBeUndefined()
+  // A row is a plain button: no brackets, only the marker.
+  expect((await ui.find({ type: 'Button', key: 'said-Karthik' }))?.props.plain).toBe(true)
+  expect((await ui.find({ type: 'Text', text: /^Karthik/ }))?.text).toBe('Karthik · online · 5m ago: Plan for other agents is posted. It covers Codex…')
+  expect(await ui.find({ type: 'Text', text: /what each needs from the relay/ })).toBeUndefined()
+
+  await ui.press({ key: 'said-Karthik' })
+  expect((await ui.find({ type: 'Text', text: /^Karthik/ }))?.text).toBe('Karthik · online · 5m ago')
+  expect((await ui.find({ type: 'Text', text: /what each needs from the relay/ }))?.text).toBe(long.split('\n')[1])
+  expect((await ui.find({ type: 'Text', text: /^Plan for other agents is posted\.$/ }))?.text).toBe('Plan for other agents is posted.')
+  expect((await ui.find({ type: 'Text', text: /^▾/ }))?.text).toBe('▾ ')
+
+  // Opening another closes the first.
+  await ui.press({ key: 'said-Aarsh' })
+  expect(await ui.find({ type: 'Text', text: /what each needs from the relay/ })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /^sign-in fix is up as PR 27, and/ }))?.text).toBe(saidInFull.Aarsh)
+
+  // Pressing the open one closes it; so does closing the panel.
+  await ui.press({ key: 'said-Aarsh' })
+  expect(await ui.find({ type: 'Text', text: /^sign-in fix is up as PR 27, and/ })).toBeUndefined()
+  await ui.press({ key: 'said-Karthik' })
+  await ui.press({ key: 'panel' })
+  await ui.press({ key: 'panel' })
+  expect(await ui.find({ type: 'Text', text: /what each needs from the relay/ })).toBeUndefined()
+  // Their words are only drawn: no prompt is filled or sent, no tool runs,
+  // and with no reply shown, closing notes nothing.
+  expect(shown.prompts).toEqual([])
+  expect(shown.sends).toEqual([])
+  expect(shown.notes).toEqual([])
   await ui.unmount()
 })
 
@@ -636,7 +713,7 @@ test("in a team room, a message for everyone neither pops up nor wakes", async (
 
   expect(shown.toasts).toEqual([])
   expect(shown.prompts).toEqual([])
-  expect(await band($)).toBe('✉ 1 unread · /coffeehouse:inbox')
+  expect(await band($)).toBe('✉ 1 unread')
 })
 
 test('in a team room, a question addressed to me pops up and wakes', async ($, on) => {
@@ -646,22 +723,6 @@ test('in a team room, a question addressed to me pops up and wakes', async ($, o
   expect(shown.toasts).toEqual(["Rushabh's Claude asked a question"])
   expect(shown.prompts.length).toBe(1)
   expect(shown.prompts[0]).toContain("A new Coffeehouse message from Rushabh's Claude")
-})
-
-test("a preview cuts each line to the band's width, not a fixed length", async ($, on) => {
-  const long = 'Rushabh asks Prathamesh to review, merge and publish PR #4 (https://github.com/trailhq/coffeehouse/pull/4, branch panel-preview)'
-  const body = [long, 'Short line.'].join('\n')
-  const ask = { ...ME, ...ASKED, others: ['Shrish'], unread: 1, toAnswer: 1, questions: [{ seq: 1, from: 'Shrish', body }], latest: null }
-  engine(on, [ask], 0)
-  await start($)
-
-  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: { ...BAND, bodyColumns: 60 } })
-  await ui.press({ key: 'questions' })
-  const first = (await ui.find({ type: 'Text', text: /^Rushabh asks/ }))?.text ?? ''
-  expect(first.length).toBe(58)
-  expect(first.endsWith('…')).toBe(true)
-  expect((await ui.find({ type: 'Text', text: /show all for the whole/ }))?.text).toBe('… show all for the whole message')
-  await ui.unmount()
 })
 
 test("the person's own turn that starts before a queued wake keeps every tool", async ($, on) => {
@@ -717,7 +778,7 @@ test("who hasn't seen my messages is not on the bar", async ($, on) => {
   engine(on, [{ ...ME, others: ['Aarsh'], unread: 3, sentUnread: 3, unseen: [{ name: 'Aarsh', count: 3 }], latest: null }], 0)
   await start($)
 
-  expect(await band($)).toBe('✉ 3 unread · /coffeehouse:inbox')
+  expect(await band($)).toBe('✉ 3 unread')
 })
 
 test('says when a newer Coffeehouse is out', async ($, on) => {
@@ -781,11 +842,11 @@ test("a button on the bar opens what each teammate last said, and closes it", as
   await start($)
 
   const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
-  expect((await ui.find({ type: 'Button', key: 'who' }))?.props.label).toBe("who's on what")
+  expect((await ui.find({ type: 'Button', key: 'panel' }))?.props.label).toBe('open')
   expect(await ui.find({ type: 'Text', text: /Plan for other agents/ })).toBeUndefined()
 
-  await ui.press({ key: 'who' })
-  expect((await ui.find({ type: 'Button', key: 'who' }))?.props.label).toBe('hide')
+  await ui.press({ key: 'panel' })
+  expect((await ui.find({ type: 'Button', key: 'panel' }))?.props.label).toBe('close')
   expect((await ui.find({ type: 'Text', text: /Plan for other agents/ }))?.text).toBe('Karthik · active · 5m ago: Plan for other agents is posted')
   expect((await ui.find({ type: 'Text', text: /left this open/ }))?.text).toBe('Anay · idle · 9h ago: left this open overnight')
   expect((await ui.find({ type: 'Text', text: /track 4/ }))?.text).toBe('Nithin · online · 2h ago: taking track 4')
@@ -793,16 +854,16 @@ test("a button on the bar opens what each teammate last said, and closes it", as
   expect((await ui.find({ type: 'Text', text: /PR 37 is ready/ }))?.text).toBe('You · 1m ago: PR 37 is ready')
   expect((await ui.find({ type: 'Text', text: /more in the room/ }))?.text).toBe('+4 more in the room')
 
-  await ui.press({ key: 'who' })
+  await ui.press({ key: 'panel' })
   expect(await ui.find({ type: 'Text', text: /Plan for other agents/ })).toBeUndefined()
   await ui.unmount()
 })
 
-test("with nobody heard from, there is no who's-on-what button", async ($, on) => {
+test("with nobody heard from, there is no button", async ($, on) => {
   engine(on, [{ ...ME, others: [], unread: 0, latest: null, people: [] }], 0)
   await start($)
 
   const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
-  expect(await ui.find({ type: 'Button', key: 'who' })).toBeUndefined()
+  expect(await ui.findAll({ type: 'Button' })).toHaveLength(0)
   await ui.unmount()
 })

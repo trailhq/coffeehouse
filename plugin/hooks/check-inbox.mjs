@@ -15,6 +15,8 @@
 //               pane's view of their table
 //   wake N   -> claim message N for waking an idle session, so that two
 //               sessions in one project folder don't both start a turn for it
+//   replies-read N -> the person read the replies to them, up to message N,
+//               in the band: stop listing those
 //   answered N -> note that question N was answered with nobody at the
 //               keyboard (auto-answer), for the headline and the inbox
 //   seen     -> the person is back at the keyboard: drop those notes
@@ -54,9 +56,14 @@ const UPDATE_STEPS = FEATURES.commands
 // How many waiting questions the band can open, and how much of each.
 const MAX_QUESTIONS = 5;
 const MAX_QUESTION_CHARS = 2000;
+// A reply to me stays on the band until I mark it read there, or for a
+// working day, like an open question.
+const REPLY_MS = 8 * 60 * 60 * 1000;
+// What each person in "who's on what" last said, whole, by the name shown.
+const saidInFull = {};
 
 const event = args[0];
-const fromMod = ["status", "person", "wake", "answered", "seen"].includes(event);
+const fromMod = ["status", "person", "wake", "replies-read", "answered", "seen"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 const store = new Store(homeDir(), projectDirFrom(process.env, input.cwd || process.cwd()));
@@ -87,6 +94,10 @@ if (event === "person") {
 }
 if (event === "wake") {
   claimWake(Number(args[1]));
+  process.exit(0);
+}
+if (event === "replies-read") {
+  markRepliesRead(Number(args[1]));
   process.exit(0);
 }
 if (event === "answered" || event === "seen") {
@@ -351,6 +362,11 @@ function readable(body) {
   return text.length > MAX_QUESTION_CHARS ? `${text.slice(0, MAX_QUESTION_CHARS - 1)}…` : text;
 }
 
+// A message without its opening "From Name:": the band names who wrote it.
+function unsigned(body) {
+  return String(body ?? "").replace(/^From \p{Lu}[^\s:,]*(?: \p{Lu}[^\s:,]*){0,2}[:,.]\s*/u, "");
+}
+
 function printStatus() {
   if (!room) {
     emit({ inRoom: false });
@@ -363,6 +379,7 @@ function printStatus() {
   const pending = store.pending();
   const plain = (name) => (isPlainName(name) ? name : "a teammate");
   const bySeq = new Map(store.messages().map((m) => [m.seq, m]));
+  const replies = repliesToMe();
   emit({
     inRoom: true,
     autoAnswer: settings(homeDir()).autoAnswer === true,
@@ -387,7 +404,11 @@ function printStatus() {
       .map((seq) => bySeq.get(seq))
       .filter(Boolean)
       .slice(0, MAX_QUESTIONS)
-      .map((m) => ({ seq: m.seq, from: plain(m.from), body: readable(m.body), ago: ago(Date.now() - m.ts) })),
+      .map((m) => ({ seq: m.seq, from: plain(m.from), body: readable(unsigned(m.body)), ago: ago(Date.now() - m.ts) })),
+    // The replies to me that I haven't marked read in the band, in full, to
+    // read there beside the questions; the headline counts the same ones.
+    replies: replies.map((m) => ({ who: plain(m.from), quote: firstWords(m.body) })),
+    answers: replies.map((m) => ({ seq: m.seq, from: plain(m.from), body: readable(unsigned(m.body)), ago: ago(Date.now() - m.ts) })),
     away: Object.keys(store.away()).filter(isPlainName),
     // For the room pane: each away teammate's note, and how many unread
     // messages each teammate sent, for a dot beside their name.
@@ -397,6 +418,9 @@ function printStatus() {
     people: whoIsOnWhat(s.members || [], Array.isArray(s.active) ? s.active : null),
     update: newerAvailable(),
     latest: latest ? { seq: latest.seq, from: isPlainName(latest.from) ? latest.from : "a teammate", kind: latest.kind } : null,
+    // Each of those people's last message whole, to open under their line
+    // (filled in by whoIsOnWhat above).
+    saidInFull,
   });
 }
 
@@ -422,7 +446,8 @@ function whoIsOnWhat(online, active, now = Date.now()) {
     // Messages are in order, so the last one seen is the latest. An opening
     // "From Name," and bold markers are dropped: the name is beside it.
     const body = String(m.body).replace(/^From \p{Lu}[^\s:,]*(?: \p{Lu}[^\s:,]*){0,2}[:,]\s*/u, "").replace(/\*\*/g, "");
-    last.set(m.from, { ts: m.ts, said: firstWords(body, WHO_CHARS) });
+    // `full` is all of it, for the person to open under that teammate's line.
+    last.set(m.from, { ts: m.ts, said: firstWords(body, WHO_CHARS), full: readable(body) });
   }
   // The person's own line comes first, as "You": what the room last heard
   // from them is part of who's on what.
@@ -437,7 +462,30 @@ function whoIsOnWhat(online, active, now = Date.now()) {
   const others = everyone.slice(0, WHO_MAX);
   // How many more were left out, carried on the last line shown.
   if (everyone.length > WHO_MAX && others.length) others[others.length - 1].more = everyone.length - WHO_MAX;
+  // Each one's message whole, by the name on their line, kept beside the
+  // list rather than in it.
+  if (mine) saidInFull.You = mine.full;
+  for (const p of others) saidInFull[p.name] = last.get(p.name).full;
   return [...(mine ? [{ name: "You", me: true, online: true, said: mine.said, ago: ago(now - mine.ts), minutes: minutes(mine.ts) }] : []), ...others];
+}
+
+// Teammates' answers to my messages that I haven't marked read in the band,
+// oldest first. Whether Claude has read them (pair_inbox) doesn't count: a
+// woken session reads a reply within seconds, and the person still hasn't.
+function repliesToMe(now = Date.now()) {
+  const ctx = store.forMeContext();
+  const { repliesReadSeq = 0 } = store.hookState();
+  return store
+    .messages()
+    .filter((m) => m.kind === "answer" && m.from !== room.name && ctx.mine.has(m.reply_to) && m.seq > repliesReadSeq && now - m.ts < REPLY_MS)
+    .slice(-MAX_QUESTIONS);
+}
+
+// The person pressed "mark read" on the replies the band showed, up to `seq`.
+function markRepliesRead(seq) {
+  if (!Number.isInteger(seq) || seq < 1) throw new Error(`coffeehouse: replies-read needs a message number, got ${args[1]}`);
+  if (room && seq > (store.hookState().repliesReadSeq ?? 0)) store.updateHookState({ repliesReadSeq: seq });
+  emit({ ok: Boolean(room) });
 }
 
 // The last few things one teammate told the room, newest first: their own
