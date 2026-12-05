@@ -180,10 +180,11 @@ export function updateSettings(home, patch) {
   return next;
 }
 
-// A value still holding "${...}" is a placeholder the agent didn't fill in
-// (Grok Build passes ${CLAUDE_PROJECT_DIR} through as text), not a folder.
+// A value that starts with "${...}" is a placeholder the agent didn't fill in
+// (Grok Build passes ${CLAUDE_PROJECT_DIR} through as text), not a folder. A
+// real folder may still hold "${" further in.
 export function projectDirFrom(env = process.env, fallback = process.cwd()) {
-  const filled = (dir) => (dir && !dir.includes("${") ? dir : null);
+  const filled = (dir) => (dir && !/^\$\{[^}]+\}/.test(dir) ? dir : null);
   return filled(env.COFFEEHOUSE_PROJECT_DIR) || filled(env.UNPAIR_PROJECT_DIR) || filled(env.CLAUDE_PROJECT_DIR) || fallback;
 }
 
@@ -251,12 +252,14 @@ const AGENT_SESSIONS = "agent-sessions";
 const SESSION_ID = /^[A-Za-z0-9-]{1,80}$/;
 const agentSessionFile = (home, id, ext = "json") => path.join(home, AGENT_SESSIONS, `${id}.${ext}`);
 
-export function bindAgentSession(home, id, projectDir, now = Date.now()) {
+// `agent`: the name the session's hooks give their agent (see agent.mjs), so
+// a server claims only its own agent's sessions.
+export function bindAgentSession(home, id, projectDir, now = Date.now(), agent = null) {
   if (!SESSION_ID.test(String(id))) return;
   const file = agentSessionFile(home, id);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: DIR_MODE });
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ projectDir, at: now }), { mode: FILE_MODE });
+  fs.writeFileSync(tmp, JSON.stringify({ projectDir, at: now, ...(agent && { agent }) }), { mode: FILE_MODE });
   fs.renameSync(tmp, file);
 }
 
@@ -294,10 +297,13 @@ export function pruneAgentSessions(home, maxAgeMs, now = Date.now()) {
   }
 }
 
-// Takes the most recently active session that no live process holds, for
-// the claimant (a server's pid), and returns { id, projectDir }; null when
-// there is none or the claimant already holds one.
-export function claimAgentSession(home, claimant) {
+// Takes the most recently active session of the claimant's agent that no
+// live process holds, for the claimant (a server's pid), and returns
+// { id, projectDir }; null when there is none or the claimant already holds
+// one. With Codex and Grok open at once, Codex's server must not take a Grok
+// session's folder. A session whose hooks gave no agent matches a server
+// that gives none.
+export function claimAgentSession(home, claimant, agent = null) {
   const dir = path.join(home, AGENT_SESSIONS);
   let names;
   try {
@@ -311,7 +317,7 @@ export function claimAgentSession(home, claimant) {
     .map((n) => n.slice(0, -".json".length))
     .filter((id) => SESSION_ID.test(id))
     .map((id) => ({ id, ...readSession(home, id) }))
-    .filter((s) => s.projectDir);
+    .filter((s) => s.projectDir && (s.agent ?? null) === (agent ?? null));
   if (sessions.some((s) => holder(s.id) === claimant)) return null;
   for (const s of sessions.sort((a, b) => (b.at ?? 0) - (a.at ?? 0))) {
     const held = holder(s.id);

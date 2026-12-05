@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" session --features=wake,server-wake,experimental-wake,status-command"
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" session --agent=grok --features=wake,server-wake,experimental-wake,status-command"
           }
         ]
       }
@@ -15,7 +15,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" prompt --features=wake,server-wake,experimental-wake,status-command"
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" prompt --agent=grok --features=wake,server-wake,experimental-wake,status-command"
           }
         ]
       }
@@ -25,7 +25,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" pretool --features=wake,server-wake,experimental-wake,status-command"
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" pretool --agent=grok --features=wake,server-wake,experimental-wake,status-command"
           }
         ]
       }
@@ -35,7 +35,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" tool --features=wake,server-wake,experimental-wake,status-command"
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" tool --agent=grok --features=wake,server-wake,experimental-wake,status-command"
           }
         ]
       }
@@ -45,7 +45,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" stop --features=wake,server-wake,experimental-wake,status-command"
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" stop --agent=grok --features=wake,server-wake,experimental-wake,status-command"
           }
         ]
       }
@@ -55,7 +55,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" end --features=wake,server-wake,experimental-wake,status-command"
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" end --agent=grok --features=wake,server-wake,experimental-wake,status-command"
           }
         ]
       }

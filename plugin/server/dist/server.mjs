@@ -40436,6 +40436,10 @@ function experimentalWakeDeclared(env = process.env) {
   const declared = String(env?.COFFEEHOUSE_CLIENT_FEATURES ?? "").split(",").map((f) => f.trim());
   return ["wake", "server-wake", "experimental-wake"].every((f) => declared.includes(f));
 }
+function agentTag(value) {
+  const tag = String(value ?? "").trim();
+  return /^[a-z0-9-]{1,40}$/.test(tag) ? tag : null;
+}
 function hint(features, command, words) {
   return features?.commands ? `/coffeehouse:${command}` : words;
 }
@@ -40485,7 +40489,7 @@ function wakeCommand(template, { session, prompt, plugin = "" }) {
   if (!words.includes("{session}") || !words.includes("{prompt}")) return null;
   return words.map((w) => w === "{session}" ? session : w === "{prompt}" ? prompt : w.replace(/^\{plugin\}/, plugin));
 }
-function nextWake({ store: store2, seen, autoAnswer = false, now = Date.now() }) {
+function nextWake({ store: store2, seen, autoAnswer = false, agent = null, now = Date.now() }) {
   const forMe = store2.unreadForMe();
   const latest = forMe.at(-1);
   const hook = store2.hookState();
@@ -40495,13 +40499,13 @@ function nextWake({ store: store2, seen, autoAnswer = false, now = Date.now() })
     return null;
   }
   if (!latest || latest.seq <= (seen.lastWakeSeq ?? 0)) return null;
-  if (!idleSession(hook, now)) return null;
+  if (!idleSession(hook, now, agent)) return null;
   seen.lastWakeSeq = latest.seq;
   const mode = autoAnswer ? "answer" : "draft";
   let session = null;
   store2.updateHookState((h) => {
-    session = latest.seq > (h.wakeSeq ?? 0) ? idleSession(h, now) : null;
-    return session && { wakeSeq: latest.seq, pendingWake: { session, seq: latest.seq, mode } };
+    session = latest.seq > (h.wakeSeq ?? 0) ? idleSession(h, now, agent) : null;
+    return session && { wakeSeq: latest.seq, pendingWake: { session, seq: latest.seq, mode }, unattended: { ...h.unattended, [session]: null } };
   });
   if (!session) return null;
   const prompt = wakePrompt({ from: `"${latest.from}"'s ${agentName(latest.client)}`, count: forMe.length, autoAnswer });
@@ -40514,11 +40518,18 @@ function liveSessions(sessions, now = Date.now()) {
 }
 function dropSession(hook, id) {
   const without = (map2) => Object.fromEntries(Object.entries(map2 ?? {}).filter(([key]) => key !== id));
-  return { sessions: without(hook.sessions), turns: without(hook.turns), unattended: without(hook.unattended), ...hook.pendingWake?.session === id && { pendingWake: null } };
+  return {
+    sessions: without(hook.sessions),
+    turns: without(hook.turns),
+    unattended: without(hook.unattended),
+    agents: without(hook.agents),
+    ...hook.pendingWake?.session === id && { pendingWake: null }
+  };
 }
-function idleSession(hook, now = Date.now()) {
+function idleSession(hook, now = Date.now(), agent = null) {
   const running = (turn) => turn?.state === "running" && now - (turn.at ?? 0) < STALE_TURN_MS;
-  const newestFirst = Object.entries(liveSessions(hook.sessions, now)).sort(([, a], [, b]) => b - a);
+  const mine = (id) => (hook.agents?.[id] ?? null) === (agent ?? null);
+  const newestFirst = Object.entries(liveSessions(hook.sessions, now)).filter(([id]) => mine(id)).sort(([, a], [, b]) => b - a);
   return newestFirst.map(([id]) => id).find((id) => !running(hook.turns?.[id])) ?? null;
 }
 
@@ -40700,7 +40711,7 @@ function updateSettings(home2, patch) {
   return next;
 }
 function projectDirFrom(env = process.env, fallback = process.cwd()) {
-  const filled = (dir) => dir && !dir.includes("${") ? dir : null;
+  const filled = (dir) => dir && !/^\$\{[^}]+\}/.test(dir) ? dir : null;
   return filled(env.COFFEEHOUSE_PROJECT_DIR) || filled(env.UNPAIR_PROJECT_DIR) || filled(env.CLAUDE_PROJECT_DIR) || fallback;
 }
 function sessionFile(home2, pid) {
@@ -40747,7 +40758,7 @@ function agentSessionDir(home2, id) {
     return null;
   }
 }
-function claimAgentSession(home2, claimant) {
+function claimAgentSession(home2, claimant, agent = null) {
   const dir = path.join(home2, AGENT_SESSIONS);
   let names;
   try {
@@ -40756,7 +40767,7 @@ function claimAgentSession(home2, claimant) {
     return null;
   }
   const holder = (id) => Number(fs.existsSync(agentSessionFile(home2, id, "claim")) ? fs.readFileSync(agentSessionFile(home2, id, "claim"), "utf8") : NaN);
-  const sessions = names.filter((n) => n.endsWith(".json")).map((n) => n.slice(0, -".json".length)).filter((id) => SESSION_ID.test(id)).map((id) => ({ id, ...readSession(home2, id) })).filter((s) => s.projectDir);
+  const sessions = names.filter((n) => n.endsWith(".json")).map((n) => n.slice(0, -".json".length)).filter((id) => SESSION_ID.test(id)).map((id) => ({ id, ...readSession(home2, id) })).filter((s) => s.projectDir && (s.agent ?? null) === (agent ?? null));
   if (sessions.some((s) => holder(s.id) === claimant)) return null;
   for (const s of sessions.sort((a, b) => (b.at ?? 0) - (a.at ?? 0))) {
     const held = holder(s.id);
@@ -41903,6 +41914,7 @@ var SERVER_ROOT = path4.resolve(path4.dirname(fileURLToPath(import.meta.url)), "
 var PLUGIN_ROOT = path4.resolve(SERVER_ROOT, "..");
 var VERSION2 = packageVersion(SERVER_ROOT) ?? pluginVersion(PLUGIN_ROOT);
 var FEATURES = clientFeatures();
+var AGENT = agentTag(process.env.COFFEEHOUSE_AGENT);
 var repository = () => repositoryOf(PLUGIN_ROOT) ?? repositoryOf(SERVER_ROOT);
 var START_OR_JOIN = FEATURES.commands ? "Start one with /coffeehouse:start or join with /coffeehouse:join." : "Ask to start a room, or to join one with an invite.";
 for (const oldHome of oldHomes()) {
@@ -41913,7 +41925,7 @@ var store = new Store(home, currentProjectDir());
 var connection = null;
 function currentProjectDir() {
   if (FEATURES.serverWake) {
-    sessionDir ??= claimAgentSession(home, process.pid)?.projectDir ?? null;
+    sessionDir ??= claimAgentSession(home, process.pid, AGENT)?.projectDir ?? null;
     return sessionDir ?? PLUGIN_ROOT;
   }
   return boundProjectDir(home, process.ppid) ?? projectDirFrom();
@@ -41956,7 +41968,7 @@ if (WAKE_COMMAND) {
   setInterval(() => {
     if (seen.dir !== store.dir) seen = { dir: store.dir };
     try {
-      if (store.room()) wake(nextWake({ store, seen, autoAnswer: settings(home).autoAnswer === true }));
+      if (store.room()) wake(nextWake({ store, seen, autoAnswer: settings(home).autoAnswer === true, agent: AGENT }));
     } catch (err) {
       log(`coffeehouse: wake check failed: ${err.message}`);
     }

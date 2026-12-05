@@ -15,7 +15,7 @@ import { newKey } from "./crypto.mjs";
 import { dropSession, nextWake, wakeCommand } from "./wake.mjs";
 import { clearAnswered, inboxSections, presenceLine, roomPresence, statusLine } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
-import { clientFeatures, experimentalWakeDeclared, hint, inviteText, messageLabel, plainClient, recipientName } from "./agent.mjs";
+import { agentTag, clientFeatures, experimentalWakeDeclared, hint, inviteText, messageLabel, plainClient, recipientName } from "./agent.mjs";
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
 import { REPO_ROOM_FILES, badgeLink, badgeUrl, decodeInvite, encodeInvite, githubRemoteRepo, newRoomRelay } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
@@ -35,6 +35,9 @@ const PLUGIN_ROOT = path.resolve(SERVER_ROOT, "..");
 const VERSION = packageVersion(SERVER_ROOT) ?? pluginVersion(PLUGIN_ROOT);
 // What the agent running this server can do, as its adapter declares it.
 const FEATURES = clientFeatures();
+// The name this agent's hooks give its sessions (see agent.mjs): its wake and
+// its folder lookup take only those, never another agent's in the same folder.
+const AGENT = agentTag(process.env.COFFEEHOUSE_AGENT);
 // Where this build comes from: a Claude Code plugin's manifest, or the package.
 const repository = () => repositoryOf(PLUGIN_ROOT) ?? repositoryOf(SERVER_ROOT);
 // Help for starting or joining a room, in the client's own terms.
@@ -57,7 +60,7 @@ let connection = null;
 //   process), else the folder the agent names or we were started in.
 function currentProjectDir() {
   if (FEATURES.serverWake) {
-    sessionDir ??= claimAgentSession(home, process.pid)?.projectDir ?? null;
+    sessionDir ??= claimAgentSession(home, process.pid, AGENT)?.projectDir ?? null;
     return sessionDir ?? PLUGIN_ROOT;
   }
   return boundProjectDir(home, process.ppid) ?? projectDirFrom();
@@ -111,8 +114,9 @@ if (existing) connect(existing);
 // message for this person arrives while their session is idle, run the
 // agent's wake command. Claude Code wakes itself and declares no command.
 // An experimental wake is armed even when this server didn't get the
-// person's switch (Grok doesn't pass it): only sessions the hooks recorded are
-// woken, and the hooks record one only when the switch is on.
+// person's switch (Grok doesn't pass it): it wakes only sessions its own
+// agent's hooks recorded (AGENT), and those hooks record one only when the
+// switch is on. Another agent's sessions in the folder are never its to wake.
 const WAKE_COMMAND = (FEATURES.wake && FEATURES.serverWake) || experimentalWakeDeclared() ? process.env.COFFEEHOUSE_WAKE_COMMAND : null;
 const WAKE_POLL_MS = Number(process.env.COFFEEHOUSE_WAKE_POLL_MS) || 3000;
 if (WAKE_COMMAND) {
@@ -121,7 +125,7 @@ if (WAKE_COMMAND) {
     // A new folder starts a new baseline: what waits there never wakes.
     if (seen.dir !== store.dir) seen = { dir: store.dir };
     try {
-      if (store.room()) wake(nextWake({ store, seen, autoAnswer: settings(home).autoAnswer === true }));
+      if (store.room()) wake(nextWake({ store, seen, autoAnswer: settings(home).autoAnswer === true, agent: AGENT }));
     } catch (err) {
       log(`coffeehouse: wake check failed: ${err.message}`);
     }

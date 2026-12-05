@@ -57,8 +57,11 @@ export function wakeCommand(template, { session, prompt, plugin = "" }) {
 // memory; messages waiting at its first look set the baseline and never wake.
 // Claims the message in the folder's hook state, so that two sessions (or
 // Claude Code and Codex) in one folder don't both wake for it, and leaves the
-// wake pending for the hooks to hold its turn.
-export function nextWake({ store, seen, autoAnswer = false, now = Date.now() }) {
+// wake pending for the hooks to hold its turn. `agent`: this server's agent
+// (COFFEEHOUSE_AGENT); only that agent's sessions are woken, since its wake
+// command can't reach another's, and a message claimed for one it can't
+// reach would wake nobody.
+export function nextWake({ store, seen, autoAnswer = false, agent = null, now = Date.now() }) {
   const forMe = store.unreadForMe();
   const latest = forMe.at(-1);
   const hook = store.hookState();
@@ -68,15 +71,18 @@ export function nextWake({ store, seen, autoAnswer = false, now = Date.now() }) 
     return null;
   }
   if (!latest || latest.seq <= (seen.lastWakeSeq ?? 0)) return null;
-  if (!idleSession(hook, now)) return null;
+  if (!idleSession(hook, now, agent)) return null;
   seen.lastWakeSeq = latest.seq;
   const mode = autoAnswer ? "answer" : "draft";
   // Claimed under the folder's lock, from the state at that moment, so two
-  // servers in the folder can't both take the message.
+  // servers in the folder can't both take the message. The session's hold is
+  // cleared with it: a "person" mark left by a turn that never reached Stop
+  // would otherwise give the woken turn every tool in an agent that runs no
+  // prompt hook for it (Grok), where the pending wake is all that holds it.
   let session = null;
   store.updateHookState((h) => {
-    session = latest.seq > (h.wakeSeq ?? 0) ? idleSession(h, now) : null;
-    return session && { wakeSeq: latest.seq, pendingWake: { session, seq: latest.seq, mode } };
+    session = latest.seq > (h.wakeSeq ?? 0) ? idleSession(h, now, agent) : null;
+    return session && { wakeSeq: latest.seq, pendingWake: { session, seq: latest.seq, mode }, unattended: { ...h.unattended, [session]: null } };
   });
   if (!session) return null;
   // The sender's name is a teammate's text: quoted, never read as the person's own words.
@@ -104,15 +110,26 @@ export function liveSessions(sessions, now = Date.now()) {
 // and a wake still on its way to it.
 export function dropSession(hook, id) {
   const without = (map) => Object.fromEntries(Object.entries(map ?? {}).filter(([key]) => key !== id));
-  return { sessions: without(hook.sessions), turns: without(hook.turns), unattended: without(hook.unattended), ...(hook.pendingWake?.session === id && { pendingWake: null }) };
+  return {
+    sessions: without(hook.sessions),
+    turns: without(hook.turns),
+    unattended: without(hook.unattended),
+    agents: without(hook.agents),
+    ...(hook.pendingWake?.session === id && { pendingWake: null }),
+  };
 }
 
-// The session to wake: of the sessions whose hooks ran in this folder, the
-// one used most recently that isn't mid-turn. Every hook event marks its
-// session as used, so a session that closed without saying so falls behind
-// the one the person is working in.
-export function idleSession(hook, now = Date.now()) {
+// The session to wake: of this agent's sessions whose hooks ran in this
+// folder, the one used most recently that isn't mid-turn. Every hook event
+// marks its session as used, so a session that closed without saying so
+// falls behind the one the person is working in. A session is this agent's
+// when its hooks gave the same name (see agent.mjs); hooks and a server that
+// give none match each other.
+export function idleSession(hook, now = Date.now(), agent = null) {
   const running = (turn) => turn?.state === "running" && now - (turn.at ?? 0) < STALE_TURN_MS;
-  const newestFirst = Object.entries(liveSessions(hook.sessions, now)).sort(([, a], [, b]) => b - a);
+  const mine = (id) => (hook.agents?.[id] ?? null) === (agent ?? null);
+  const newestFirst = Object.entries(liveSessions(hook.sessions, now))
+    .filter(([id]) => mine(id))
+    .sort(([, a], [, b]) => b - a);
   return newestFirst.map(([id]) => id).find((id) => !running(hook.turns?.[id])) ?? null;
 }

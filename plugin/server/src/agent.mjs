@@ -21,6 +21,12 @@
 //
 // With nothing declared, the server assumes a plain MCP client: help is in
 // plain words, and nothing that needs a wake is offered.
+//
+// An agent the server wakes also names itself, the same in its server entry
+// (COFFEEHOUSE_AGENT=codex) and its hooks (--agent=codex). Its hooks record
+// that name beside each session, and its server wakes only sessions of that
+// name: with Codex and Grok open in one folder, each wake can reach only its
+// own agent's sessions.
 
 const KNOWN = ["commands", "wake", "server-wake", "experimental-wake", "status-command"];
 
@@ -45,6 +51,13 @@ export function clientFeatures(env = process.env) {
 export function experimentalWakeDeclared(env = process.env) {
   const declared = String(env?.COFFEEHOUSE_CLIENT_FEATURES ?? "").split(",").map((f) => f.trim());
   return ["wake", "server-wake", "experimental-wake"].every((f) => declared.includes(f));
+}
+
+// The agent's name for its sessions (see the top of this file), or null when
+// it gives none or one that isn't a plain short word.
+export function agentTag(value) {
+  const tag = String(value ?? "").trim();
+  return /^[a-z0-9-]{1,40}$/.test(tag) ? tag : null;
 }
 
 // "/coffeehouse:<command>" where the client has slash commands, else the

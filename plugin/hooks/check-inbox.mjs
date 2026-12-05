@@ -32,16 +32,20 @@
 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { agentName, clientFeatures, declaredFeatures, hint } from "../server/src/agent.mjs";
+import { agentName, agentTag, clientFeatures, declaredFeatures, hint } from "../server/src/agent.mjs";
 import { clearAnswered, firstWords, headlineItems, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
 import { repoInvite } from "../server/src/invite.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, dropSession, liveSessions } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
 import { Store, adoptRooms, bindAgentSession, bindSession, forgetAgentSession, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings } from "../server/src/store.mjs";
 
-// The step and its number (wake N, answered N), without the --features flag.
+// The step and its number (wake N, answered N), without the --features and
+// --agent flags. --agent names the agent whose sessions these are, the same
+// as its server's COFFEEHOUSE_AGENT (see server/src/agent.mjs).
 const flag = process.argv.slice(2).find((a) => a.startsWith("--features="));
-const args = process.argv.slice(2).filter((a) => a !== flag);
+const agentFlag = process.argv.slice(2).find((a) => a.startsWith("--agent="));
+const args = process.argv.slice(2).filter((a) => a !== flag && a !== agentFlag);
+const AGENT = agentTag(agentFlag?.slice("--agent=".length));
 const DECLARED = { COFFEEHOUSE_CLIENT_FEATURES: flag ? flag.slice("--features=".length) : process.env.COFFEEHOUSE_CLIENT_FEATURES };
 const FEATURES = clientFeatures({ ...DECLARED, COFFEEHOUSE_EXPERIMENTAL_WAKE: process.env.COFFEEHOUSE_EXPERIMENTAL_WAKE });
 
@@ -104,7 +108,7 @@ if (session && event === "end") {
 }
 // Which folder this session is in, for the server: Codex starts it from a
 // background process in another folder, and names the session in requests.
-if (session && (event === "session" || event === "prompt")) bindAgentSession(homeDir(), session, store.projectDir);
+if (session && (event === "session" || event === "prompt")) bindAgentSession(homeDir(), session, store.projectDir, Date.now(), AGENT);
 // An agent's own status line (Grok Build's [ui.status_line]) runs a command
 // at a fixed path; point it at this copy of the plugin. Only that agent's
 // hooks do, so a Claude Code or Codex session in the same home doesn't
@@ -262,7 +266,7 @@ function startSession() {
   store.updateHookState((h) => {
     const sessions = { ...liveSessions(h.sessions, now), [session]: now };
     const kept = (map) => Object.fromEntries(Object.entries(map ?? {}).filter(([id]) => id in sessions));
-    return { sessions, turns: { ...kept(h.turns), [session]: { state: "idle", at: now } }, unattended: kept(h.unattended) };
+    return { sessions, turns: { ...kept(h.turns), [session]: { state: "idle", at: now } }, unattended: kept(h.unattended), agents: ofAgent(kept(h.agents)) };
   });
   pruneAgentSessions(homeDir(), STALE_SESSION_MS, now);
 }
@@ -271,7 +275,15 @@ function startSession() {
 // to the session the person is working in, and a session dropped after a
 // wake couldn't reach it comes back.
 function touchSession() {
-  store.updateHookState((h) => ({ sessions: { ...h.sessions, [session]: Date.now() } }));
+  store.updateHookState((h) => ({ sessions: { ...h.sessions, [session]: Date.now() }, agents: ofAgent(h.agents) }));
+}
+
+// The folder's record of which agent each session is, with this session's:
+// its server wakes only its own agent's sessions (see wake.mjs). Every event
+// writes it, so a session recorded before agents were named gets its name at
+// its next hook. Hooks that give no agent leave the record as it is.
+function ofAgent(agents) {
+  return AGENT ? { ...agents, [session]: AGENT } : agents;
 }
 
 // A turn starts. It is the wake's when a wake is on its way to this session
@@ -290,6 +302,7 @@ function startTurn() {
     const answers = pending?.mode === "answer" && autoAnswer;
     return {
       sessions: { ...h.sessions, [session]: now },
+      agents: ofAgent(h.agents),
       turns: { ...h.turns, [session]: { state: "running", at: now } },
       unattended: { ...h.unattended, [session]: woken ? (answers ? "answer" : "draft") : "person" },
       ...(woken && pending && { pendingWake: null }),
@@ -302,6 +315,7 @@ function endTurn() {
   const now = Date.now();
   store.updateHookState((h) => ({
     sessions: { ...h.sessions, [session]: now },
+    agents: ofAgent(h.agents),
     turns: { ...h.turns, [session]: { state: "idle", at: now } },
     unattended: { ...h.unattended, [session]: null },
   }));
@@ -313,14 +327,17 @@ function forgetSession() {
 
 // How this turn is held: "person" (the person started it: every tool),
 // "draft" or "answer" (woken), or null (no wake involved). A wake on its way
-// with no prompt seen since holds the turn as a draft, in case the prompt
-// hook didn't run for it. Without a session id nothing can be told apart, so
-// any wake in the folder holds it.
+// with no prompt seen since holds the turn, in case the prompt hook didn't
+// run for it (Grok runs none for a woken turn): as an answer turn only if
+// the wake was one and auto-answer is still on, the rule startTurn follows,
+// else as a draft. Without a session id nothing can be told apart, so any
+// wake in the folder holds it as a draft.
 function heldAs(h) {
   if (!session) return h.pendingWake || Object.values(h.unattended ?? {}).some((m) => m === "draft" || m === "answer") ? "draft" : null;
   const mode = h.unattended?.[session];
   if (mode) return mode;
-  return h.pendingWake?.session === session ? "draft" : null;
+  if (h.pendingWake?.session !== session) return null;
+  return h.pendingWake.mode === "answer" && settings(homeDir()).autoAnswer === true ? "answer" : "draft";
 }
 
 function denyTool(reason) {
@@ -351,7 +368,7 @@ function gateTool() {
 // One that was only queued (the relay was down) hasn't been answered yet.
 function noteWokenAnswer() {
   const args = input.tool_input ?? {};
-  if (store.hookState().unattended?.[session] !== "answer") return;
+  if (heldAs(store.hookState()) !== "answer") return;
   if (!String(input.tool_name ?? "").endsWith("__pair_send") || args.kind !== "answer" || !Number.isInteger(args.reply_to)) return;
   if (!JSON.stringify(input.tool_response ?? "").includes("Sent as #")) return;
   noteAnswered(store, args.reply_to);
