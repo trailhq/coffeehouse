@@ -1,0 +1,37 @@
+# CI: the tests on every pull request to main, so a broken change shows up
+# before it merges rather than when a release runs (release.yml). Nothing
+# requires it to pass; it's there for the author and the reviewer.
+
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Server tests
+        working-directory: plugin/server
+        run: npm ci && npm test
+      - name: The committed bundle matches its source
+        working-directory: plugin/server
+        run: |
+          npm run build
+          git diff --exit-code -- dist/ || { echo "::error::dist/server.mjs is out of date: run npm run build in plugin/server and commit it."; exit 1; }
+      - name: Relay tests
+        working-directory: relay
+        run: npm ci && npm test
