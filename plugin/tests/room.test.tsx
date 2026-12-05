@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { roomView, saidHow, seatCells, SEAT_CELLS } from '../hooks/room-scene'
+import { CLIP_ROWS, clip, heardHow, roomView, rowsOf, saidHow, seatCells, SEAT_CELLS } from '../hooks/room-scene'
 
 const PANE = {
   plugin: 'coffeehouse',
@@ -56,6 +56,37 @@ test('what a message was, in a few words', () => {
   expect(saidHow('ask', ['Karthik Ravi'])).toBe('Asked Karthik Ravi')
   expect(saidHow('answer', ['Shrish', 'Rushabh'])).toBe('Answered Shrish, Rushabh')
   expect(saidHow('tell', [])).toBe('Told the room')
+})
+
+test('a message counts the rows it wraps to, not just its lines', () => {
+  expect(CLIP_ROWS).toBe(5)
+  expect(rowsOf('one line', 48)).toBe(1)
+  expect(rowsOf('a\nb\nc\nd\ne', 48)).toBe(5)
+  expect(rowsOf('a\n\nb', 48)).toBe(3)
+  expect(rowsOf('x'.repeat(900), 48)).toBe(19)
+  expect(rowsOf('x'.repeat(48), 48)).toBe(1)
+  expect(rowsOf('x', 0)).toBe(1)
+})
+
+test('a clipped message keeps whole lines up to five rows, cuts the next at a word, and closes an open fence', () => {
+  expect(clip('one\ntwo', 48, 5)).toEqual({ text: 'one\ntwo', hidden: 0 })
+  expect(clip('a\nb\nc\nd\ne\nf\ng', 48, 5)).toEqual({ text: 'a\nb\nc\nd\ne…', hidden: 2 })
+  // A long paragraph is cut at a word inside the rows left.
+  const words = Array.from({ length: 60 }, (_, n) => `w${n}`).join(' ')
+  const cut = clip(`**Plan**\n${words}`, 20, 3)
+  expect(rowsOf(cut.text, 20)).toBeLessThanOrEqual(3)
+  expect(cut.text.startsWith('**Plan**\nw0 w1')).toBe(true)
+  expect(cut.text.endsWith('…')).toBe(true)
+  expect(cut.hidden).toBe(rowsOf(`**Plan**\n${words}`, 20) - 3)
+  // Cut inside a code block: the fence is closed so the rest isn't code.
+  expect(clip('intro\n```\nl1\nl2\nl3\nl4\nl5\nl6\n```', 48, 4).text).toBe('intro\n```\nl1\nl2…\n```')
+})
+
+test('who said what to whom, as a sentence, with you for me', () => {
+  expect(heardHow('Rushabh', 'answer', ['Anay'], 'Anay')).toEqual({ who: 'Rushabh', verb: 'answered', to: 'you', mine: false, forMe: true })
+  expect(heardHow('Anay', 'ask', ['Rushabh', 'Prats'], 'Anay')).toEqual({ who: 'You', verb: 'asked', to: 'Rushabh, Prats', mine: true, forMe: false })
+  expect(heardHow('Prats', 'tell', [], 'Anay')).toEqual({ who: 'Prats', verb: 'told', to: 'the room', mine: false, forMe: false })
+  expect(heardHow('Sam', 'tell', ['Anay', 'Prats'], 'Anay').to).toBe('you, Prats')
 })
 
 test('outside a room there is nothing to seat', () => {
@@ -203,7 +234,7 @@ test('marks say what words would: a dot for unread, a bubble for a wait, Ask on 
 
 // The test kit raises no ui.close of a person's, so this starts where the
 // person's close leaves the store.
-test('closed by the person, the pane stays shut next session until /coffeehouse:room', async ($, on) => {
+test('closed by the person, the pane stays shut next session until /room', async ($, on) => {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   const opened: string[] = []
   const kept = new Map<string, unknown>([['roomClosed', true]])
@@ -236,4 +267,102 @@ test('closed by the person, the pane stays shut next session until /coffeehouse:
 
   await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
   expect(opened).toEqual(['room', 'room'])
+})
+
+const EIGHT = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', '**LAST** LINE'].join('\n')
+const heard = (seq: number, from: string, kind: string, to: string[], body: string, extra: object = {}) => ({ seq, from, kind, to, ago: `${seq}m ago`, minutes: seq, body, ...extra })
+// STATUS names me Shrish. Newest first.
+const HISTORY = {
+  messages: [
+    heard(302, 'Shrish', 'answer', ['Prats'], 'my answer'),
+    heard(301, 'Rushabh', 'tell', [], 'short note'),
+    heard(300, 'Prats', 'ask', ['Shrish'], EIGHT, { answered: true }),
+  ],
+}
+
+// A desktop session in a room whose check-inbox answers status, person and
+// history from what the test holds.
+async function inRoom($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1], said: { history: { messages: unknown[] }; person: unknown; reads?: string[][] }) {
+  const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+  on('process.run', (_, e) => {
+    said.reads?.push(e.argv)
+    return ran(JSON.stringify(e.argv.includes('history') ? said.history : e.argv.includes('person') ? said.person : STATUS))
+  })
+  on('session.cwd', () => ({ value: '/work' }))
+  on('session.surfaces', () => ({ value: ['desktop'] }))
+  on('command.register', () => ({ value: { command: 'room' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('store.get', () => ({ value: undefined }))
+  on('store.delete', () => ({ value: undefined }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
+}
+
+test('History lists everyone\'s messages newest first, each a sentence, with you for me', async ($, on) => {
+  await inRoom($, on, { history: structuredClone(HISTORY), person: PRATS })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'history' })
+  expect(await ui.find({ type: 'Text', text: /^History$/ })).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /You answered/ }))?.text).toBe('You answered Prats')
+  expect((await ui.find({ type: 'Text', text: /told the room/ }))?.text).toBe('Rushabh told the room')
+  expect((await ui.find({ type: 'Text', text: /Prats asked/ }))?.text).toBe('Prats asked you ✓')
+  await ui.unmount()
+})
+
+test('a long message is clipped as markdown, says how much is left, and opens whole', async ($, on) => {
+  const said = { history: structuredClone(HISTORY), person: PRATS }
+  await inRoom($, on, said)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'history' })
+  expect((await ui.find({ type: 'Markdown', text: /^one/ }))?.text).toBe('one\ntwo\nthree\nfour\nfive…')
+  expect(await ui.find({ type: 'Button', key: 'more-301' })).toBeFalsy()
+  expect((await ui.find({ type: 'Button', key: 'more-300' }))?.props.label).toBe('▸ 3 more lines')
+  await ui.press({ key: 'more-300' })
+  expect((await ui.find({ type: 'Markdown', text: /^one/ }))?.text).toBe(EIGHT)
+  expect((await ui.find({ type: 'Button', key: 'more-300' }))?.props.label).toBe('▾ less')
+  // A new message arrives: the opened one stays open, the new one is listed.
+  said.history.messages.unshift(heard(304, 'Karthik', 'tell', [], 'newest'))
+  await $.command.run({ command: 'room', args: 'history' } as unknown as Parameters<typeof $.command.run>[0])
+  expect(await ui.find({ type: 'Markdown', text: /newest/ })).toBeTruthy()
+  expect((await ui.find({ type: 'Markdown', text: /^one/ }))?.text).toBe(EIGHT)
+  await ui.press({ key: 'back' })
+  expect((await ui.find({ type: 'Text', text: /^Here/ }))?.text).toBe('Here · karan')
+  await ui.unmount()
+})
+
+test('/room history opens the pane at History', async ($, on) => {
+  await inRoom($, on, { history: HISTORY, person: PRATS })
+  await $.command.run({ command: 'room', args: 'history' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /^History$/ }))?.text).toBe('History')
+  expect((await ui.find({ type: 'Text', text: /told the room/ }))).toBeTruthy()
+  await ui.unmount()
+})
+
+test("a teammate's table clips a long message and opens it whole", async ($, on) => {
+  const person = { ...PRATS, messages: [{ ...PRATS.messages[0], body: EIGHT }, PRATS.messages[1]] }
+  await inRoom($, on, { history: HISTORY, person })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'open-Prats' })
+  expect((await ui.find({ type: 'Markdown', text: /^one/ }))?.text).toBe('one\ntwo\nthree\nfour\nfive…')
+  await ui.press({ key: 'more-205' })
+  expect((await ui.find({ type: 'Markdown', text: /^one/ }))?.text).toBe(EIGHT)
+  // The short one has no button.
+  expect(await ui.find({ type: 'Button', key: 'more-196' })).toBeFalsy()
+  await ui.unmount()
+})
+
+// The test kit raises no ui.close, so this checks the reset a plain
+// /room does; closing the pane runs the same one.
+test('a plain /room opens at the room and stops reading History', async ($, on) => {
+  const reads: string[][] = []
+  await inRoom($, on, { history: HISTORY, person: PRATS, reads })
+  await $.command.run({ command: 'room', args: 'history' } as unknown as Parameters<typeof $.command.run>[0])
+  reads.length = 0
+  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  expect(reads.some(argv => argv.includes('history'))).toBe(false)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /^Here/ }))?.text).toBe('Here · karan')
+  await ui.unmount()
 })
