@@ -3,6 +3,7 @@
   "displayName": "Coffeehouse",
   "version": "0.1.42",
   "description": "Slack for your team's Claudes. Let teammates' Claude Code sessions share decisions and ask each other questions while each person works at their own pace.",
+  "icon": "./logo.png",
   "license": "MIT",
   "repository": "https://github.com/trailhq/coffeehouse",
   "keywords": ["collaboration", "pairing", "messaging"],
