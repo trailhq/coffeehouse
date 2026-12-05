@@ -124,6 +124,14 @@ async function openHistory($: EngineInterface): Promise<void> {
   }
 }
 
+// Back to the room view: no table or History open, nothing opened whole, so
+// a pane that isn't showing them doesn't keep reading them.
+async function resetView($: EngineInterface): Promise<void> {
+  await update($, table, () => null)
+  await update($, history, () => null)
+  await update($, expanded, () => [])
+}
+
 // Opens a long message whole, or clips it again.
 async function toggleOpen($: EngineInterface, seq: number): Promise<void> {
   await update($, expanded, opened => (opened.includes(seq) ? opened.filter(s => s !== seq) : [...opened, seq]))
@@ -161,8 +169,10 @@ export const roomHooks: Hooks = on => {
 
   on('command.run', { command: 'room' }, async ($, e) => {
     await $.store.delete(CLOSED)
-    // `/coffeehouse:room history` opens it at the room's History.
-    if (String((e as { args?: unknown }).args ?? '').trim() === 'history') await openHistory($)
+    // `/coffeehouse:room history` opens it at the room's History; plain
+    // `/coffeehouse:room`, at the room.
+    if (String((e as { args?: unknown }).args ?? '').trim().toLowerCase() === 'history') await openHistory($)
+    else await resetView($)
     await poll($)
     await $.ui.open({ id: PANE, title: TITLE })
     return { text: 'Coffeehouse room opened.' }
@@ -171,6 +181,7 @@ export const roomHooks: Hooks = on => {
   // The person closing the pane keeps it shut in later sessions.
   on('ui.close', async ($, e, next) => {
     if (e.id === PANE && e.origin.kind === 'person') await $.store.set(CLOSED, true)
+    if (e.id === PANE) await resetView($)
     return next(e)
   })
 

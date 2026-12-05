@@ -1131,7 +1131,7 @@ test("history prints the room's last 50 messages whole, newest first, from every
   const long = `From Prats: **Plan**\n\nfirst para\n\n\n\n\`\`\`\ncode\n\`\`\`\n${"x".repeat(3000)}`;
   msg(53, "Prats", "ask", long, { to: ["Me", "Rushabh"] });
   msg(54, "Sam", "answer", "yes", { reply_to: 53 });
-  msg(55, "bad\nname", "tell", "a\u001b[31mred\u0007\ttab");
+  msg(55, "bad\nname", "tell", "a\u001b[31mred\u001b[0m\u001b]8;;https://x.example\u0007link\u001b]8;;\u0007\u0007\ttab");
   store.appendMessage({ seq: 56, from: "Sam", ts: now, id: "m56", kind: "tell", body: "joined", status: "online", reply_to: null, to: null });
 
   const { messages } = statusHook(home, dir, "history");
@@ -1146,7 +1146,7 @@ test("history prints the room's last 50 messages whole, newest first, from every
   assert.equal(ask.ago, "just now");
   assert.equal(ask.body, `**Plan**\n\nfirst para\n\n\`\`\`\ncode\n\`\`\`\n${"x".repeat(3000)}`, "whole: blank lines and fences kept, opener dropped, not cut");
   assert.equal(messages[0].from, "a teammate");
-  assert.equal(messages[0].body, "a [31mred \ttab", "control characters gone (each run one space), tab kept");
+  assert.equal(messages[0].body, "aredlink \ttab", "colour and link escapes gone whole, other control characters one space, tab kept");
 });
 
 test("a teammate's table carries each message whole", () => {

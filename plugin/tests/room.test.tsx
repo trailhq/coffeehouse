@@ -258,9 +258,12 @@ const HISTORY = {
 
 // A desktop session in a room whose check-inbox answers status, person and
 // history from what the test holds.
-async function inRoom($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1], said: { history: typeof HISTORY; person: unknown }) {
+async function inRoom($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1], said: { history: typeof HISTORY; person: unknown; reads?: string[][] }) {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
-  on('process.run', (_, e) => ran(JSON.stringify(e.argv.includes('history') ? said.history : e.argv.includes('person') ? said.person : STATUS)))
+  on('process.run', (_, e) => {
+    said.reads?.push(e.argv)
+    return ran(JSON.stringify(e.argv.includes('history') ? said.history : e.argv.includes('person') ? said.person : STATUS))
+  })
   on('session.cwd', () => ({ value: '/work' }))
   on('session.surfaces', () => ({ value: ['desktop'] }))
   on('command.register', () => ({ value: { command: 'room' } }))
@@ -291,7 +294,7 @@ test("History shows everyone's messages, clipped at five rows, and more opens on
   expect((await ui.find({ type: 'Button', key: 'more-300' }))?.props.label).toBe('less')
   // A new message arrives: the opened one stays open, the new one is listed.
   said.history.messages.unshift({ seq: 302, from: 'Karthik', kind: 'tell', to: [], ago: 'just now', minutes: 0, body: 'newest' })
-  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  await $.command.run({ command: 'room', args: 'history' } as unknown as Parameters<typeof $.command.run>[0])
   expect(await ui.find({ type: 'Markdown', text: /newest/ })).toBeTruthy()
   expect(await ui.find({ type: 'Markdown', text: /LAST LINE/ })).toBeTruthy()
   await ui.press({ key: 'more-300' })
@@ -320,5 +323,19 @@ test("a teammate's table clips a long message and opens it whole", async ($, on)
   expect(await ui.find({ type: 'Markdown', text: /LAST LINE/ })).toBeTruthy()
   // The short one has no button.
   expect(await ui.find({ type: 'Button', key: 'more-196' })).toBeFalsy()
+  await ui.unmount()
+})
+
+// The test kit raises no ui.close, so this checks the reset a plain
+// /coffeehouse:room does; closing the pane runs the same one.
+test('a plain /coffeehouse:room opens at the room and stops reading History', async ($, on) => {
+  const reads: string[][] = []
+  await inRoom($, on, { history: HISTORY, person: PRATS, reads })
+  await $.command.run({ command: 'room', args: 'history' } as unknown as Parameters<typeof $.command.run>[0])
+  reads.length = 0
+  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  expect(reads.some(argv => argv.includes('history'))).toBe(false)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /^Here/ }))?.text).toBe('Here · karan')
   await ui.unmount()
 })

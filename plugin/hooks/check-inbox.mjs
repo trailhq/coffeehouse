@@ -519,6 +519,9 @@ function whole(body) {
   const WHOLE_CHARS = 8000;
   const text = String(body ?? "")
     .replace(/\r\n?/g, "\n")
+    // Terminal colour and link escapes, whole, so pasted CLI output reads clean.
+    .replace(/\u001b\[[0-?]*[ -\/]*[@-~]/g, "")
+    .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, "")
     .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]+/g, " ")
     .replace(/^From \p{Lu}[^\s:,]*(?: \p{Lu}[^\s:,]*){0,2}[:,.]\s*/u, "")
     .replace(/\n{3,}/g, "\n\n")
