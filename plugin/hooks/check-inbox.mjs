@@ -58,9 +58,9 @@ const UPDATE_STEPS = FEATURES.commands
 // How many waiting questions the band can open, and how much of each.
 const MAX_QUESTIONS = 5;
 const MAX_QUESTION_CHARS = 2000;
-// A reply to me stays listed until I mark it read in the room pane, or for
-// a working day, like an open question.
-const REPLY_MS = 8 * 60 * 60 * 1000;
+// A reply to me stays listed until I mark it read in the room pane, however
+// old: a teammate who answers overnight is still there in the morning. Only
+// the newest MAX_QUESTIONS are listed.
 
 const event = args[0];
 const fromMod = ["status", "person", "history", "wake", "replies-read", "answered", "seen"].includes(event);
@@ -472,12 +472,12 @@ function whoIsOnWhat(online, active, now = Date.now()) {
 // Teammates' answers to my messages that I haven't marked read in the pane,
 // oldest first. Whether Claude has read them (pair_inbox) doesn't count: a
 // woken session reads a reply within seconds, and the person still hasn't.
-function repliesToMe(now = Date.now()) {
+function repliesToMe() {
   const ctx = store.forMeContext();
   const { repliesReadSeq = 0 } = store.hookState();
   return store
     .messages()
-    .filter((m) => m.kind === "answer" && m.from !== room.name && ctx.mine.has(m.reply_to) && m.seq > repliesReadSeq && now - m.ts < REPLY_MS)
+    .filter((m) => m.kind === "answer" && m.from !== room.name && ctx.mine.has(m.reply_to) && m.seq > repliesReadSeq)
     .slice(-MAX_QUESTIONS);
 }
 
