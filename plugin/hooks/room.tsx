@@ -2,18 +2,19 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import type { Ask, RoomView, Seat, Table } from '../types'
-import { MAX_ASKS, SEAT_CELLS, SEAT_SIZE, moreLine, roomView, saidHow, seatCells, seatSvg, someNames } from './room-scene'
+import { MAX_ASKS, SEAT_CELLS, SEAT_SIZE, roomView, saidHow, seatCells, seatSvg, someNames } from './room-scene'
 import type { Pose, Status } from './room-scene'
 import type { Hooks } from './register'
+import { moreLine } from './room-scene'
 
 // The Coffeehouse room as a pane beside the chat. Every teammate sits at a
 // table, drawn as a picture in the desktop app and as pixel cells in the
 // terminal, with the last thing they told the room beside them. A question
-// waiting on you is a card at the top, whole, with a Reply button, which opens
-// the inbox: Claude drafts the answer and nothing is sent without your yes.
+// waiting on you is a card at the top with a Reply button, which opens the
+// inbox: Claude drafts the answer and nothing is sent without your yes.
 // A reply to a question of your own is a card under those, whole, until you
 // mark it read. The line above the prompt points here: it says who is active
-// and what waits on you, and everything there is to read is in this pane.
+// and what waits on you, and its one button opens this pane.
 // It opens by itself in an app when the session is in a room, and stays shut
 // in later sessions once the person closes it, until /coffeehouse:room.
 // Pressing a name opens that teammate's table: the last few things they told
@@ -119,7 +120,8 @@ export function roomCommand(): string | null {
   return command
 }
 
-// Opens the pane as the command does; the line above the prompt calls it.
+// Opens the pane at the room, as a plain /room does; the line above the
+// prompt calls it.
 export async function openRoom($: EngineInterface): Promise<void> {
   await $.store.delete(CLOSED)
   await poll($)
@@ -158,7 +160,9 @@ export const roomHooks: Hooks = on => {
   command = null
 
   on('command.run', { command: 'room' }, async $ => {
-    await openRoom($)
+    await $.store.delete(CLOSED)
+    await poll($)
+    await $.ui.open({ id: PANE, title: TITLE })
     return { text: 'Coffeehouse room opened.' }
   })
 
@@ -296,7 +300,7 @@ export const roomHooks: Hooks = on => {
             <Text color="error" weight="semibold">{ask.from} is waiting on you</Text>
             {ask.ago ? <Text dimColor size="footnote">{ask.ago.replace(/ ago$/, '')}</Text> : null}
           </Box>
-          <Text wrap="wrap">{ask.body}</Text>
+          <Text wrap="wrap">{ask.body.split('\n').slice(0, 3).join('\n')}</Text>
           <Box flexDirection="row">
             <Button key={`reply-${ask.seq}`} label="Reply" variant="primary" onPress={() => openInbox($)} />
           </Box>

@@ -33,7 +33,7 @@ After the main item come short notes for anything lower on the list that is also
 
 - The unread count is everything unread, addressed to you or not. Only messages meant for you can lead. `/coffeehouse:inbox` shows the rest.
 - The line has one button, labelled with the command that opens the room pane (`/room`): press it, or type the command. Nothing opens in the line itself. Where a client can't open the pane, the line stands alone with no button.
-- The room pane is where you read: every question waiting on you, whole, with a Reply button; every reply to your own questions, whole, with `Mark read`; and each teammate with the last thing they said. Press a name for their recent messages in full.
+- The room pane is where you read: each question waiting on you, with a Reply button; every reply to your own questions, whole, with `Mark read`; and each teammate with the last thing they said. Press a name for their recent messages.
 - Someone is **active** when one of their sessions had a turn (a prompt, a tool call or a finished reply) in the last ten minutes, and **idle** when they're connected but haven't: a session left open overnight is idle. A turn Coffeehouse started by itself doesn't count. A session that stops answering the relay, such as a laptop that went to sleep, leaves the room within two minutes.
 - The pane lists up to six teammates. Past that it counts the rest as who they are, for example `+11 more spoke this week, all offline now`.
 - When the line is too long for the window it shortens the quote, then drops it, then drops the short notes, the update note and last who is active. The main item and the unread count always stay.

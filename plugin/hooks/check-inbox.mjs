@@ -483,17 +483,19 @@ function markRepliesRead(seq) {
 }
 
 // The last few things one teammate told the room, newest first: their own
-// words, each whole, shown to the person in the room pane and never put in a
+// words, cut short, shown to the person in the room pane and never put in a
 // prompt. Nothing new is asked of anyone.
 function printPerson(name) {
   // Declared here, not beside the function: this runs before the rest of
   // this file's constants exist.
   const PERSON_MAX = 5;
+  const PERSON_CHARS = 280;
   if (!room || !isPlainName(name)) {
     emit({ name: String(name ?? ""), online: false, messages: [] });
     return;
   }
   const now = Date.now();
+  const cut = (text) => (text.length > PERSON_CHARS ? `${text.slice(0, PERSON_CHARS - 1)}…` : text);
   const all = store.messages();
   const messages = all
     .filter((m) => m.from === name && !m.status)
@@ -507,7 +509,7 @@ function printPerson(name) {
       minutes: Math.max(0, Math.round((now - m.ts) / 60000)),
       // An opening "From Name," is dropped: the name is above it. The pane
       // draws the rest as markdown, so its links can be opened.
-      body: readable(String(m.body).replace(/^From \p{Lu}[^\s:,]*(?: \p{Lu}[^\s:,]*){0,2}[:,.]\s*/u, "")),
+      body: cut(readable(String(m.body).replace(/^From \p{Lu}[^\s:,]*(?: \p{Lu}[^\s:,]*){0,2}[:,.]\s*/u, ""))),
       ...(m.kind === "ask" ? { answered: all.some((a) => a.reply_to === m.seq && a.from !== m.from) } : {}),
     }));
   const away = store.away()[name];

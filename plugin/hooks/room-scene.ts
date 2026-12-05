@@ -28,8 +28,7 @@ export type Status = {
 }
 
 // How many waiting questions get a card of their own; the rest are counted.
-// Each card holds the whole question, so this is as many as the store sends.
-export const MAX_ASKS = 5
+export const MAX_ASKS = 2
 
 // The people left off the list, in words. They spoke this week and are
 // mostly not here, so the count says so: a bare "+11 more" reads as eleven

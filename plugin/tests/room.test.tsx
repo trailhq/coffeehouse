@@ -1,6 +1,7 @@
+import { moreLine } from '../hooks/room-scene'
 import { expect, test } from 'claude-code/testing'
 
-import { moreLine, roomView, saidHow, seatCells, SEAT_CELLS } from '../hooks/room-scene'
+import { roomView, saidHow, seatCells, SEAT_CELLS } from '../hooks/room-scene'
 
 const PANE = {
   plugin: 'coffeehouse',
@@ -58,6 +59,10 @@ test('what a message was, in a few words', () => {
   expect(saidHow('tell', [])).toBe('Told the room')
 })
 
+test('outside a room there is nothing to seat', () => {
+  expect(roomView({ inRoom: false })).toEqual({ kind: 'outside' })
+})
+
 test('the people left off the list are counted as who they are: mostly offline', () => {
   expect(moreLine(11, 11)).toBe('+11 more spoke this week, all offline now')
   expect(moreLine(11, 9)).toBe('+11 more spoke this week, 9 offline now')
@@ -69,8 +74,52 @@ test('the people left off the list are counted as who they are: mostly offline',
   expect(before.kind === 'room' && before.moreOffline).toBe(null)
 })
 
-test('outside a room there is nothing to seat', () => {
-  expect(roomView({ inRoom: false })).toEqual({ kind: 'outside' })
+// What the line above the prompt counts as a reply is read here: a reply to
+// a question of mine, whole, until I mark it read.
+test('replies to me are whole in the pane, and Mark read takes them off', async ($, on) => {
+  const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+  const long = ['Could you test this?', '1. Update the plugin', '2. Check the status', '3. Leave it idle', '4. Send me a question'].join('\n')
+  const reply = ['It changed, but only partly.', '1. The stream has no cap', '2. The old endpoint still caps', '3. The picker calls the old one', '4. Keep the banner'].join('\n')
+  const marked: string[] = []
+  let status: object = {
+    ...STATUS,
+    questions: [{ seq: 194, from: 'Rushabh', body: long, ago: '12m ago' }],
+    answers: [
+      { seq: 201, from: 'Prats', body: reply, ago: '3m ago' },
+      { seq: 205, from: 'karan', body: 'yes, go ahead', ago: '1m ago' },
+    ],
+    people: STATUS.people.map(p => (p.more ? { ...p, moreOffline: 3 } : p)),
+  }
+  on('process.run', (_, e) => {
+    if (e.argv.includes('replies-read')) {
+      marked.push(e.argv.at(-1) as string)
+      status = { ...status, answers: [] }
+      return ran(JSON.stringify({ ok: true }))
+    }
+    return ran(JSON.stringify(status))
+  })
+  on('session.cwd', () => ({ value: '/work' }))
+  on('session.surfaces', () => ({ value: ['terminal'] }))
+  on('command.register', () => ({ value: { command: 'room' } }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+
+  await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /^Could you test this/ }))?.text).toBe(long.split('\n').slice(0, 3).join('\n'))
+  expect((await ui.find({ type: 'Text', text: /^Prats replied/ }))?.text).toBe('Prats replied to you')
+  expect((await ui.find({ type: 'Text', text: /Keep the banner/ }))?.text).toBe(reply)
+  expect((await ui.find({ type: 'Text', text: /^yes, go ahead$/ }))?.text).toBe('yes, go ahead')
+  expect((await ui.find({ type: 'Button', key: 'replies-read' }))?.props.label).toBe('Mark all 2 read')
+  expect((await ui.find({ type: 'Text', text: /spoke this week/ }))?.text).toBe('+3 more spoke this week, all offline now')
+
+  // Up to the newest reply shown; the question stays until it is answered.
+  await ui.press({ key: 'replies-read' })
+  expect(marked).toEqual(['205'])
+  expect(await ui.find({ type: 'Text', text: /replied to you/ })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'replies-read' })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: /^Could you test this/ })).toBeTruthy()
+  await ui.unmount()
 })
 
 test('a seat is 13 by 3 cells of three words each', () => {
@@ -247,52 +296,4 @@ test('closed by the person, the pane stays shut next session until /coffeehouse:
 
   await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
   expect(opened).toEqual(['room', 'room'])
-})
-
-// Everything the line above the prompt counts is read here: a question whole,
-// and a reply to a question of mine whole, until I mark it read.
-test('questions and replies to me are whole in the pane, and Mark read takes the replies off', async ($, on) => {
-  const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
-  const long = ['Could you test this?', '1. Update the plugin', '2. Check the status', '3. Leave it idle', '4. Send me a question'].join('\n')
-  const reply = ['It changed, but only partly.', '1. The stream has no cap', '2. The old endpoint still caps', '3. The picker calls the old one', '4. Keep the banner'].join('\n')
-  const marked: string[] = []
-  let status: object = {
-    ...STATUS,
-    questions: [{ seq: 194, from: 'Rushabh', body: long, ago: '12m ago' }],
-    answers: [
-      { seq: 201, from: 'Prats', body: reply, ago: '3m ago' },
-      { seq: 205, from: 'karan', body: 'yes, go ahead', ago: '1m ago' },
-    ],
-    people: STATUS.people.map(p => (p.more ? { ...p, moreOffline: 3 } : p)),
-  }
-  on('process.run', (_, e) => {
-    if (e.argv.includes('replies-read')) {
-      marked.push(e.argv.at(-1) as string)
-      status = { ...status, answers: [] }
-      return ran(JSON.stringify({ ok: true }))
-    }
-    return ran(JSON.stringify(status))
-  })
-  on('session.cwd', () => ({ value: '/work' }))
-  on('session.surfaces', () => ({ value: ['terminal'] }))
-  on('command.register', () => ({ value: { command: 'room' } }))
-  on('clock.every', () => ({ value: undefined }))
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-
-  await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /Send me a question/ }))?.text).toBe(long)
-  expect((await ui.find({ type: 'Text', text: /^Prats replied/ }))?.text).toBe('Prats replied to you')
-  expect((await ui.find({ type: 'Text', text: /Keep the banner/ }))?.text).toBe(reply)
-  expect((await ui.find({ type: 'Text', text: /^yes, go ahead$/ }))?.text).toBe('yes, go ahead')
-  expect((await ui.find({ type: 'Button', key: 'replies-read' }))?.props.label).toBe('Mark all 2 read')
-  expect((await ui.find({ type: 'Text', text: /spoke this week/ }))?.text).toBe('+3 more spoke this week, all offline now')
-
-  // Up to the newest reply shown; the question stays until it is answered.
-  await ui.press({ key: 'replies-read' })
-  expect(marked).toEqual(['205'])
-  expect(await ui.find({ type: 'Text', text: /replied to you/ })).toBeFalsy()
-  expect(await ui.find({ type: 'Button', key: 'replies-read' })).toBeFalsy()
-  expect((await ui.find({ type: 'Text', text: /Send me a question/ }))?.text).toBe(long)
-  await ui.unmount()
 })
