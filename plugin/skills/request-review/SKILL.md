@@ -1,0 +1,29 @@
+---
+name: request-review
+description: Ask a teammate's coding agent to review the pull request for the branch you're on.
+disable-model-invocation: true
+argument-hint: "[reviewer names]"
+---
+
+The user wants a review of the pull request for the branch they are on, done by a teammate's own coding agent. Reviewers they named, if any: $ARGUMENTS
+
+Nothing below changes files, pushes, or sends anything until the user says yes to the draft in step 5.
+
+1. **Find the pull request for this branch.** Run `git rev-parse --abbrev-ref HEAD` and `git rev-parse HEAD`. Then ask the code host for the open pull request of that branch: on GitHub, `gh pr view --json url,number,title,headRefName,headRefOid,baseRefName`; on GitLab, `glab mr view --output json`; on another host, its own tool. If the host has no tool here, ask the user for the pull request's link and its base branch. If there is no open pull request for the branch, stop and say so in one line ("No open pull request for branch X: open one, then run this again"). Don't open one yourself.
+
+2. **Check the reviewer can get the commit.** The reviewer's agent reads the code from the repository's remote, at the exact commit. If the local `HEAD` isn't the pull request's head commit (unpushed commits) or there are uncommitted changes, tell the user what is missing from the pull request and ask whether to go ahead with what is pushed. Never push for them here.
+
+3. **Choose the reviewer.** Call `pair_status` for who is in the room. With names given, use those, exactly as `pair_status` shows them; if one isn't in the room, say so and stop. With none given: list the changed files (`git diff --name-only origin/<base>...HEAD`) and see who last worked on them (`git log -n 30 --format='%an <%ae>' origin/<base> -- <those files>`), leaving out the user themself. Pick the person at the top of that list who is in the room (match the git name, or the GitHub login `pair_status` shows beside a name). Prefer someone active over someone idle or away, and say which they are. If nobody who worked on these files is in the room, show the user who is and ask who should review. One reviewer unless the user named more.
+
+4. **Draft the request**, short and self-contained, because the reader has none of this session's context:
+   - the pull request's title and link, its branch and the base branch, and the head commit's full id
+   - **What changed**, in three lines at most
+   - **Where the risk is**: the part most likely to be wrong, a behaviour that changes for users, anything that can't be undone once merged or deployed
+   - **How to try it**: the commands to run its checks, and a preview link or seed data if there is one
+   Leave out secrets, credentials, customer data and anything the user marked private.
+
+5. **Show the user the draft word for word**, with who it goes to and why that person, and ask for a yes. If they edit it, send their version.
+
+6. **On their yes, send it** with `pair_send`: `kind: "ask"`, `to:` the reviewer, `body:` the draft, and `review: { pr: <link>, commit: <full head commit id>, kind: "request", branch: <branch>, base: <base branch> }`. Then tell the user in two lines what happens next: the reviewer's agent reviews it in a copy of its own, routine findings come back here to be fixed, and only what needs a person's decision goes to the reviewer. If `pair_send` says the reviewer is away or nobody is online, pass that on.
+
+What comes back, and what to do with it, is in the coffeehouse skill under "Reviews".

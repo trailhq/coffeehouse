@@ -15,6 +15,7 @@ import { newKey } from "./crypto.mjs";
 import { dropSession, nextWake, wakeCommand } from "./wake.mjs";
 import { clearAnswered, inboxSections, presenceLine, roomPresence, statusLine } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
+import { REVIEW_KINDS, reviewLabel, reviewSendError } from "./review.mjs";
 import { clientFeatures, hint, inviteText, messageLabel, plainClient, recipientName } from "./agent.mjs";
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
 import { REPO_ROOM_FILES, badgeLink, badgeUrl, decodeInvite, encodeInvite, githubRemoteRepo, newRoomRelay } from "./invite.mjs";
@@ -335,7 +336,8 @@ function formatMessages(messages) {
       const reply = m.reply_to ? ` (reply to #${m.reply_to})` : "";
       const to = m.to?.length ? ` to ${m.to.join(", ")}` : "";
       const gh = m.login ? ` (GitHub ${m.login})` : "";
-      return `#${m.seq} ${m.kind.toUpperCase()} from ${messageLabel(m)}${gh}${to} at ${when} UTC${reply}:\n${m.body}`;
+      const review = m.review ? `\n${reviewLabel(m.review)}` : "";
+      return `#${m.seq} ${m.kind.toUpperCase()} from ${messageLabel(m)}${gh}${to} at ${when} UTC${reply}:${review}\n${m.body}`;
     })
     .join("\n\n");
 }
@@ -566,13 +568,27 @@ tool(
         .max(32)
         .optional()
         .describe("Names of the teammates this is for; leave out to send to everyone in the room"),
+      review: z
+        .object({
+          pr: z.string().describe("The pull request's link"),
+          commit: z.string().describe("The full id of the head commit this message is about"),
+          kind: z.enum(REVIEW_KINDS),
+          branch: z.string().optional().describe("The pull request's branch"),
+          base: z.string().optional().describe("The branch it merges into"),
+        })
+        .optional()
+        .describe("Only for a message that is part of a pull request's review (see the coffeehouse skill): request and fixes are asks addressed to the reviewer; findings, waiting and decisions are answers"),
     },
   },
-  async ({ kind, body, reply_to, to }) => {
+  async ({ kind, body, reply_to, to, review }) => {
     try {
       requireRoom();
     } catch (err) {
       return fail(err.message);
+    }
+    if (review) {
+      const why = reviewSendError(review, { kind, to, reply_to });
+      if (why) return fail(`Not sent: ${why}.`);
     }
     const me = store.room().name;
     // An answer goes back to whoever asked, unless addressed otherwise.
@@ -582,7 +598,7 @@ tool(
     const named = to?.length ? to.map((n) => recipientName(n, known)) : null;
     const recipients = [...new Set(named ?? (kind === "answer" && asked && asked.from !== me ? [asked.from] : []))].filter((n) => n !== me);
     const unknown = recipients.filter((n) => !known.has(n));
-    const seq = await connection.send({ kind, body, reply_to, to: recipients });
+    const seq = await connection.send({ kind, body, reply_to, to: recipients, review });
     if (seq === null) {
       return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
     }

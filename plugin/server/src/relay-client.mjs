@@ -13,6 +13,7 @@ import { decrypt, encrypt } from "./crypto.mjs";
 import { signInToRelay } from "./github.mjs";
 import { KINDS, isPlainName, isVersion } from "./store.mjs";
 import { plainClient } from "./agent.mjs";
+import { plainReview } from "./review.mjs";
 import { currentAddress, noteAnswered, noteUnreachable, relayFetch } from "./relays.mjs";
 
 const MAX_BACKOFF_MS = 30_000;
@@ -258,6 +259,9 @@ export class RelayConnection {
       version: isVersion(body.version) ? body.version : null,
       // The coding agent it was sent from; absent on messages from before.
       client: plainClient(body.client),
+      // Part of a pull request's review (see review.mjs); absent otherwise,
+      // and when the field isn't one this plugin can read.
+      ...(plainReview(body.review) && { review: plainReview(body.review) }),
     });
     // My own messages need no read mark: unread() never counts them. Marking
     // them read here would also mark a teammate's message that arrived just
@@ -272,12 +276,12 @@ export class RelayConnection {
 
   // Resolves with the relay's seq once stored, or with null after timeoutMs
   // (the message stays queued and goes out on the next reconnect).
-  async send({ kind, body, reply_to = null, to = null, status = null }, timeoutMs = 10_000) {
+  async send({ kind, body, reply_to = null, to = null, status = null, review = null }, timeoutMs = 10_000) {
     const id = randomUUID();
     const client = plainClient(this.client());
     const payload = await encrypt(
       this.room.key,
-      { v: 1, from: this.room.name, id, kind, body, reply_to, ...(to?.length && { to }), ...(status && { status }), ...(this.version && { version: this.version }), ...(client && { client }) },
+      { v: 1, from: this.room.name, id, kind, body, reply_to, ...(to?.length && { to }), ...(status && { status }), ...(this.version && { version: this.version }), ...(client && { client }), ...(plainReview(review) && { review: plainReview(review) }) },
       this.room.room,
     );
     const frame = { type: "send", id, payload };
