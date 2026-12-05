@@ -107,6 +107,10 @@ async function band($: any, props: object = {}): Promise<string | undefined> {
   return text
 }
 
+// The test runtime has timers, but the engine's types (es2023, no DOM or
+// Node) don't declare them.
+declare function setTimeout(callback: (value?: unknown) => void, ms: number): unknown
+
 async function start($: any, isInteractive = true) {
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive })
   // Timer periods run after session.start resolves; let them finish.
@@ -233,7 +237,7 @@ test('wakes for a message once the running turn ends', async ($, on) => {
   on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }))
   const shown = engine(on, [NONE, NOTE], 1)
   await $.turn.start({ text: 'working', turnId: 't1' })
-  await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't1' })
+  await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't1' })
   await start($)
 
   expect(shown.prompts.length).toBe(1)
@@ -440,7 +444,7 @@ async function wokenTurn($: any, on: any, sends: object[], typedFirst = false) {
   if (typedFirst) await $.prompt.submit({ text: 'run the tests too', turnId: 't1', wait: false, origin: { kind: 'composer' } })
   const results = []
   for (const send of sends) results.push(await $.tool.call({ tool: SEND, ...send }))
-  await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't1' })
+  await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't1' })
   return results
 }
 
@@ -533,7 +537,7 @@ test("sends in the person's own turns are left alone", async ($, on) => {
   expect(shown.logs).toEqual([])
 })
 
-const BASH = { tool: 'Bash', command: 'cat .env' }
+const BASH = { tool: 'Bash', command: 'cat .env' } as const
 
 for (const autoAnswer of [false, true]) {
   test(`a woken turn can only read and reply through Coffeehouse (auto-answer ${autoAnswer ? 'on' : 'off'})`, async ($, on) => {
@@ -670,12 +674,12 @@ test("the person's own turn that starts before a queued wake keeps every tool", 
   // A `!` command's turn starts first: not the wake.
   await $.turn.start({ text: 'cd relay && npm run deploy:staging', turnId: 't1' })
   expect((await $.tool.call(BASH)).deny).toBe(undefined)
-  await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't1' })
+  await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't1' })
 
   // Then the wake's own turn: held to Coffeehouse's tools.
-  await $.turn.start({ text: shown.prompts[0], turnId: 't2' })
+  await $.turn.start({ text: shown.prompts[0]!, turnId: 't2' })
   expect((await $.tool.call(BASH)).deny).toContain('only reading and replying through Coffeehouse')
-  await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't2' })
+  await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't2' })
 })
 
 test('while a wake is pending, a turn with no text is held to Coffeehouse (fails closed)', async ($, on) => {
@@ -686,7 +690,7 @@ test('while a wake is pending, a turn with no text is held to Coffeehouse (fails
 
   await $.turn.start({ text: '', turnId: 't1' })
   expect((await $.tool.call(BASH)).deny).toContain('only reading and replying through Coffeehouse')
-  await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't1' })
+  await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't1' })
 })
 
 test('with no wake pending, a turn with no text keeps every tool', async ($, on) => {
@@ -697,7 +701,7 @@ test('with no wake pending, a turn with no text keeps every tool', async ($, on)
 
   await $.turn.start({ text: '', turnId: 't1' })
   expect((await $.tool.call(BASH)).deny).toBe(undefined)
-  await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't1' })
+  await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't1' })
 })
 
 // It stays in /coffeehouse:status: nothing on the bar can be done about it.
@@ -723,7 +727,7 @@ test('says when a newer Coffeehouse is out', async ($, on) => {
   expect(await band($)).toBe('● 1 online · all caught up · ⬆ update to 0.1.29')
 })
 
-const FEEDBACK = 'mcp__plugin_coffeehouse_coffeehouse__pair_feedback'
+const FEEDBACK = 'mcp__plugin_coffeehouse_coffeehouse__pair_feedback' as const
 const DRAFT = { tool: FEEDBACK, title: 'Join hangs', body: 'Ran join and it never came back.' }
 const FILE = { tool: FEEDBACK, file: true }
 
@@ -739,12 +743,12 @@ test("a report can't be filed in the turn that drafted it, since the person hasn
   // A yes typed while the turn runs came before the report was on screen.
   await $.prompt.submit({ text: 'yes, file it', turnId: 't1', wait: false, origin: { kind: 'composer' } })
   expect((await $.tool.call(FILE)).deny).toContain("hasn't read it")
-  await $.turn.complete({ answer: 'Here is the report. File it?', durationMs: 1, isAborted: false, turnId: 't1' })
+  await $.turn.complete({ answer: 'Here is the report. File it?', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't1' })
 
   // Their next turn comes after they've seen it: filing goes through.
   await $.turn.start({ text: 'yes, file it', turnId: 't2' })
   expect((await $.tool.call(FILE)).deny).toBe(undefined)
-  await $.turn.complete({ answer: 'Filed.', durationMs: 1, isAborted: false, turnId: 't2' })
+  await $.turn.complete({ answer: 'Filed.', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't2' })
   expect(shown.sends).toEqual([FEEDBACK, FEEDBACK])
 })
 
@@ -756,12 +760,12 @@ test('a report redrafted after the yes has to be shown again before it is filed'
 
   await $.turn.start({ text: '/coffeehouse:feedback join hangs', turnId: 't1' })
   await $.tool.call(DRAFT)
-  await $.turn.complete({ answer: 'File it?', durationMs: 1, isAborted: false, turnId: 't1' })
+  await $.turn.complete({ answer: 'File it?', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't1' })
 
   await $.turn.start({ text: 'yes, but say it took a minute', turnId: 't2' })
   expect((await $.tool.call({ ...DRAFT, body: 'Ran join and it took a minute.' })).deny).toBe(undefined)
   expect((await $.tool.call(FILE)).deny).toContain("hasn't read it")
-  await $.turn.complete({ answer: 'Changed. File this one?', durationMs: 1, isAborted: false, turnId: 't2' })
+  await $.turn.complete({ answer: 'Changed. File this one?', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't2' })
 })
 
 test("a button on the bar opens what each teammate last said, and closes it", async ($, on) => {
