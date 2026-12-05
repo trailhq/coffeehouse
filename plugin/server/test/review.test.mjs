@@ -472,3 +472,17 @@ test("through the server: posting shows the text first, and in a dry run prints 
     await s.client.close();
   }
 });
+
+test("a review too long for one message is sent back to be cut by the reviewer's agent", async () => {
+  const room = reviewRoom();
+  const s = await reviewer(room);
+  try {
+    const long = Array.from({ length: 20 }, (_, i) => ({ file: `src/file${i}.js`, line: i + 1, what: "x".repeat(590) }));
+    const out = await s.review({ action: "report", seq: 1, routine: long });
+    assert.equal(out.isError, true);
+    assert.match(out.text, /These findings come to \d+ characters and a message holds 8000\. Report again with the ones that matter most/);
+    assert.deepEqual(heldReviews(room.store), [], "nothing is kept from a report that can't be sent");
+  } finally {
+    await s.client.close();
+  }
+});

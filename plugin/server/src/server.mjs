@@ -27,6 +27,8 @@ import { HOSTED_RELAY_ADDRESSES, currentAddress } from "./relays.mjs";
 import { KINDS, Store, githubSignIn, isPlainName, membershipElsewhere, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 
 const BUILT_IN_RELAY = HOSTED_RELAY_ADDRESSES[0];
+// How long one message to the room can be.
+const MAX_BODY_CHARS = 8000;
 const log = (line) => process.stderr.write(line + "\n");
 
 const home = homeDir();
@@ -561,7 +563,7 @@ tool(
       "Never include secrets, credentials, .env contents or private notes.",
     inputSchema: {
       kind: z.enum(KINDS),
-      body: z.string().min(1).max(8000),
+      body: z.string().min(1).max(MAX_BODY_CHARS),
       reply_to: z.number().int().positive().optional().describe("The # of the message this replies to"),
       to: z
         // A name, or the label messages show it with ("Alex's Codex"), which
@@ -809,6 +811,11 @@ tool(
       }
       const kind = findingsKind(findings);
       const body = formatFindings({ review, reviewer: me, round, ...findings });
+      // A message holds 8000 characters. A review longer than that is cut by
+      // the reviewer's agent, which knows what matters, not by the room.
+      if (body.length > MAX_BODY_CHARS) {
+        return fail(`These findings come to ${body.length} characters and a message holds ${MAX_BODY_CHARS}. Report again with the ones that matter most, each said more briefly`);
+      }
       // What only this person can decide waits for them here, whatever
       // happens to the message.
       holdReview(store, { review, seq, author: message.from, human: findings.human, rounds: progress.rounds });
