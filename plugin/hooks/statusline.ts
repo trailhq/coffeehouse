@@ -1,4 +1,4 @@
-import type { EngineInterface, SessionStartInput } from 'claude-code'
+import type { EngineInterface, RenderElement, RenderNode, SessionStartInput } from 'claude-code'
 
 import type { Hooks } from './register'
 
@@ -433,6 +433,14 @@ export const headlineHooks: Hooks = on => {
   state = freshState()
   const { seen, session, shown, unattended } = state
 
+  // `h` is typed as returning an element, a string or nothing, but a band
+  // row must be an element. A Box or Text always gives one; anything else is
+  // a bug here, so say so rather than draw nothing.
+  const element = (node: RenderNode | null | undefined): RenderElement => {
+    if (node === null || node === undefined || typeof node === 'string') throw new Error('coffeehouse: the band row did not render to an element')
+    return node
+  }
+
   // Coffeehouse's row of the band above the prompt: the main item in its tone's
   // color, then the rest, dim, fitted to the band's width. The inbox command
   // is a button that runs it. A survey has the band to itself.
@@ -513,8 +521,8 @@ export const headlineHooks: Hooks = on => {
     const left = shown.who ? (people.at(-1)?.more ?? 0) : 0
     if (left) whoRows.push(h(Text, { dimColor: true }, `+${left} more in the room`))
     if (!questions.length) {
-      if (!whoToggle) return row
-      return h(Box, { flexDirection: 'column' }, h(Box, { flexDirection: 'row', gap: 1 }, row, whoToggle), ...whoRows)
+      if (!whoToggle) return element(row)
+      return element(h(Box, { flexDirection: 'column' }, h(Box, { flexDirection: 'row', gap: 1 }, row, whoToggle), ...whoRows))
     }
     // Pressing the button opens the start of each question under the
     // headline; pressing again opens the rest, if any was left out.
@@ -544,7 +552,7 @@ export const headlineHooks: Hooks = on => {
         ),
       ]
     })
-    return h(Box, { flexDirection: 'column' }, h(Box, { flexDirection: 'row', gap: 1 }, row, toggle, whoToggle), ...rows, ...whoRows)
+    return element(h(Box, { flexDirection: 'column' }, h(Box, { flexDirection: 'row', gap: 1 }, row, toggle, whoToggle), ...rows, ...whoRows))
   })
 
   // Feedback on Coffeehouse is filed only after the person has read the
