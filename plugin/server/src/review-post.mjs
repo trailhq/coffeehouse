@@ -23,7 +23,7 @@ export function reviewRecord(store, pr, reviewer) {
   const parts = [];
   if (decisions) parts.push(decisions.body);
   else parts.push(`${reviewer} has not decided anything on this pull request yet. What follows is their agent's review, not an approval.`);
-  if (rounds.length) parts.push("---", `What ${reviewer}'s agent found, round by round (routine findings were settled with the author's agent):`, ...rounds.map((m) => m.body));
+  if (rounds.length) parts.push("---", `What ${reviewer}'s agent found, round by round, as it was sent at the time, before ${reviewer} had seen it (routine findings were settled with the author's agent):`, ...rounds.map((m) => m.body));
   parts.push("---", "Reviewed through Coffeehouse.");
   const body = parts.join("\n\n");
   return { decided: Boolean(decisions), body: body.length > MAX_BODY ? `${body.slice(0, MAX_BODY)}\n… (cut: the full review is in the room)` : body };

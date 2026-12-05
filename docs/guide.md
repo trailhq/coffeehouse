@@ -51,6 +51,19 @@ Collapse the band with ctrl+x ctrl+a. When a teammate's message arrives, a small
 - **One room per project folder.** Two worktrees count as two folders, so you can try two people on one machine.
 - **An idle session wakes up for new messages.** It waits while you're typing a prompt or while a turn is running, and messages already waiting when you open a session don't wake it. With several sessions in one folder, only one wakes.
 
+## Reviews
+
+`/coffeehouse:request-review` asks a teammate's Claude to review the pull request for the branch you're on. The review is done by their Claude, on their machine, with their own instructions and context; nothing of theirs is copied to you.
+
+1. **You ask.** Your Claude finds the pull request, picks the reviewer from who last worked on the changed files and is in the room (or takes the names you give), and shows you the request: what changed, where the risk is, how to try it. It goes on your yes.
+2. **Their Claude reviews**, in a copy of the commit under `~/.coffeehouse` that is separate from their checkout. If their session is idle it starts by itself, and can do only that (see "What to expect"). It splits what it finds in two:
+   - **Routine** (bugs, missed cases, style, tests) goes back to your Claude, which fixes it in a turn you started and pushes on your yes. Their Claude then checks the fixes. Three rounds at most; what is still open after that goes to a person.
+   - **Needs a person** (a change in behaviour, a trade-off, something that can't be undone) is kept for the reviewer, each item with their Claude's recommendation.
+3. **The reviewer decides** their list when they're back: the line above the prompt and `/coffeehouse:inbox` show it. Until then your side reads "not yet seen by" them, and nothing on the list is approved. Their decisions come back to you; anything to change goes round again.
+4. **On the pull request.** The reviewer's Claude offers to post the decisions and findings there as a comment, under the reviewer's own GitHub account, after they've read it. Approving and merging stay with people.
+
+The reviewer needs a session open in the pull request's repository, and the commit has to be pushed. Their Claude sends its findings without them only if they turned on `/coffeehouse:auto-answer`; otherwise the review is done and waits as a draft for their yes.
+
 ## GitHub sign-in
 
 By default a name is whatever you typed at join, owned by a secret your install keeps, and anyone with the invite can join under any free name. Signing in ties your name to your GitHub account.
