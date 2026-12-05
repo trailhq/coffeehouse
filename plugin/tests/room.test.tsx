@@ -21,6 +21,7 @@ const STATUS = {
   name: 'Shrish',
   connected: true,
   others: ['Rushabh', 'Prats', 'karan'],
+  active: ['Prats'],
   people: [
     { name: 'You', me: true, online: true, said: 'Found why I was not getting answers', ago: '10m ago', minutes: 10 },
     { name: 'Rushabh', online: true, said: 'The README should say coffeehouse', ago: '27m ago', minutes: 27 },
@@ -45,6 +46,10 @@ test('who sits where: the asker as a card, away folded, quiet people named, you 
   expect(view.me?.name).toBe('You')
   expect(view.me?.who).toBe('Shrish')
   expect(view.here).toBe(3)
+  expect(view.active).toBe(1)
+  // A relay that doesn't tell active from idle: only who is here is known.
+  const before = roomView({ ...STATUS, active: undefined })
+  expect(before.kind === 'room' && before.active).toBe(null)
 })
 
 test('what a message was, in a few words', () => {
@@ -103,6 +108,7 @@ test('a room it cannot read says why', async ($, on) => {
 const PRATS = {
   name: 'Prats',
   online: true,
+  active: false,
   messages: [
     { seq: 205, kind: 'answer', to: ['Shrish', 'Rushabh'], ago: '1m ago', minutes: 1, body: 'Keep the one-folder case as it is.' },
     { seq: 196, kind: 'ask', to: ['Karthik Ravi'], ago: '1h ago', minutes: 64, body: "How's #22 going?", answered: true },
@@ -126,9 +132,10 @@ test('pressing a name opens their table, Ask starts a question, back returns', a
 
   await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /active · / }))?.text).toContain('1 active · 2 idle')
   await ui.press({ key: 'open-Prats' })
 
-  expect((await ui.find({ type: 'Text', text: /^Online/ }))?.text).toBe('Online')
+  expect((await ui.find({ type: 'Text', text: /^Idle/ }))?.text).toBe('Idle')
   expect((await ui.find({ type: 'Text', text: /Asked/ }))?.text).toBe('Asked Karthik Ravi ✓')
   expect((await ui.find({ type: 'Markdown', text: /one-folder/ }))?.text).toBe('Keep the one-folder case as it is.')
 

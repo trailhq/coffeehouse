@@ -8,12 +8,15 @@ import type { Ask, RoomView, Seat } from '../types'
 // person and never put in a prompt.
 
 // The room as check-inbox.mjs's `status` prints it; only what the pane reads.
-export type Person = { name: string; online: boolean; said: string; ago: string; minutes?: number; me?: boolean; more?: number }
+export type Person = { name: string; online: boolean; active?: boolean; said: string; ago: string; minutes?: number; me?: boolean; more?: number }
 export type Status = {
   inRoom: boolean
   name?: string
   connected?: boolean
   others?: string[]
+  // Who of `others` had a turn in the last ten minutes; null or absent when
+  // the relay doesn't tell active from idle.
+  active?: string[] | null
   people?: Person[]
   questions?: Ask[]
   // My questions nobody has answered yet, and who each is addressed to.
@@ -78,6 +81,7 @@ export function roomView(s: Status): RoomView {
     kind: 'room',
     connected: s.connected === true,
     here: (s.others ?? []).length,
+    active: Array.isArray(s.active) ? s.active.length : null,
     asks,
     seats: seated.filter(p => p.online).map(p => seat(p, marks)),
     away: seated.filter(p => !p.online).map(p => seat(p, marks)),

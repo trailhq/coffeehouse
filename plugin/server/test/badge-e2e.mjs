@@ -1,5 +1,6 @@
-// The README badge against a relay: it counts who's connected, follows
-// joins and leaves, and a wrong key gets nothing.
+// The README badge against a relay: it counts who's active (here, each
+// session's tool calls are its turns), follows joins and leaves, and a wrong
+// key gets nothing. presence-e2e.mjs covers active against idle.
 //
 // Usage: node test/badge-e2e.mjs [relayUrl]
 import assert from "node:assert/strict";
@@ -54,22 +55,22 @@ const out = await host.call("pair_badge", { link: "https://example.com/join" });
 const url = out.match(/https?:\/\/\S+\/badge\/[A-Za-z0-9_-]{22}/)[0];
 assert.match(out, /\[!\[Coffeehouse\]\(.+\)\]\(https:\/\/example\.com\/join\)/);
 assert.doesNotMatch(out, new RegExp(invite.slice(4, 30)), "the badge gives nothing of the invite away");
-await until(url, "1 online");
+await until(url, "1 active");
 
 const svg = await fetch(url);
 assert.equal(svg.status, 200);
 assert.match(svg.headers.get("content-type"), /image\/svg\+xml/);
-assert.match(await svg.text(), /coffeehouse: 1 online/);
+assert.match(await svg.text(), /coffeehouse: 1 active/);
 
 const guest = await session("guest");
 await guest.call("pair_join", { invite, name: "Guest" });
-await until(url, "2 online");
+await until(url, "2 active");
 
 const wrong = await fetch(url.replace(/.$/, (c) => (c === "A" ? "B" : "A")));
 assert.equal(wrong.status, 404, "a wrong key gets nothing");
 
 await guest.client.close();
-await until(url, "1 online");
+await until(url, "1 active");
 await host.client.close();
 console.log("BADGE PASS");
 process.exit(0);

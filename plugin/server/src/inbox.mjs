@@ -5,6 +5,29 @@
 
 import { isPlainName, oneLine } from "./store.mjs";
 
+// Who else is in the room, split by whether they are really there. `active`
+// had a turn in the last ten minutes, as the relay says; `idle` are connected
+// but haven't. Both are null on a relay that doesn't say (one from before
+// activity): then all that is known is who is online.
+export function roomPresence(state, me) {
+  const others = (state?.members ?? []).filter((m) => m !== me && isPlainName(m));
+  if (!Array.isArray(state?.active)) return { others, active: null, idle: null };
+  const on = new Set(state.active);
+  return { others, active: others.filter((n) => on.has(n)), idle: others.filter((n) => !on.has(n)) };
+}
+
+// The same, as a sentence or two: "Active: Prats, Anay. Idle: 9 others."
+// `show` formats a name (quoted, for a prompt). Idle people are named when
+// there are few or `full` is set, and counted otherwise.
+const IDLE_NAMED = 3;
+export function presenceLine(state, me, { show = (n) => n, full = false } = {}) {
+  const { others, active, idle } = roomPresence(state, me);
+  if (!others.length) return "Nobody else is online.";
+  if (!active) return `Online: ${others.map(show).join(", ")}.`;
+  const idleWords = full || idle.length <= IDLE_NAMED ? idle.map(show).join(", ") : `${idle.length} ${active.length ? "others" : "teammates"}`;
+  return [active.length ? `Active: ${active.map(show).join(", ")}.` : "Nobody else is active.", idle.length ? `Idle: ${idleWords}.` : null].filter(Boolean).join(" ");
+}
+
 // How much of a message the headline quotes.
 const QUOTE_CHARS = 40;
 

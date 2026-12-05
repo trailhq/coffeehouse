@@ -61,7 +61,7 @@ async function readRoom($: EngineInterface): Promise<RoomView> {
 
 async function readTable($: EngineInterface, seat: Pick<Seat, 'who' | 'name'>, me: boolean): Promise<Table> {
   const got = (await checkInbox($, ['person', seat.who], await projectDir($))) as Partial<Table>
-  return { who: seat.who, name: seat.name, me, online: got.online === true, away: got.away ?? null, messages: got.messages ?? [] }
+  return { who: seat.who, name: seat.name, me, online: got.online === true, ...(typeof got.active === 'boolean' ? { active: got.active } : {}), away: got.away ?? null, messages: got.messages ?? [] }
 }
 
 // The pane reads the room every few seconds only once it has found one, so
@@ -185,7 +185,7 @@ export const roomHooks: Hooks = on => {
     // Their own words, drawn as markdown so a link opens, never put in a prompt.
     if (open) {
       const steam = open.online && (open.messages[0]?.minutes ?? Infinity) < 60
-      const state = open.away ? `Away · ${open.away}` : open.online ? 'Online' : 'Offline'
+      const state = open.away ? `Away · ${open.away}` : !open.online ? 'Offline' : open.active === undefined ? 'Online' : open.active ? 'Active' : 'Idle'
       return (
         <Box flexDirection="column" gap={1}>
           <Box flexDirection="row">
@@ -283,7 +283,7 @@ export const roomHooks: Hooks = on => {
           <Text mono>coffeehouse</Text>
           {view.connected ? (
             <Text dimColor>
-              <Text color="claude">●</Text> {view.here} here
+              <Text color="claude">●</Text> {view.active === null ? `${view.here} here` : `${view.active} active · ${view.here - view.active} idle`}
             </Text>
           ) : (
             <Text dimColor>reconnecting…</Text>
