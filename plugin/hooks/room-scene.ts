@@ -55,6 +55,17 @@ export function someNames(names: string[], max = 3): string {
 
 // What a teammate's message was, as a few words: "Asked Karthik Ravi",
 // "Told the room", "Answered Shrish, Rushabh".
+// How many rows a message may take in the pane before it is clipped, with a
+// press to read the rest.
+export const CLIP_ROWS = 5
+
+// How many rows a message takes at `width` columns: each of its lines, wrapped,
+// so one long paragraph counts as the rows it fills, not as one line.
+export function rowsOf(body: string, width: number): number {
+  const w = Math.max(1, width)
+  return body.split('\n').reduce((rows, line) => rows + Math.max(1, Math.ceil([...line].length / w)), 0)
+}
+
 export function saidHow(kind: string, to: string[]): string {
   const verb = kind === 'ask' ? 'Asked' : kind === 'answer' ? 'Answered' : 'Told'
   return `${verb} ${to.length ? to.join(', ') : 'the room'}`

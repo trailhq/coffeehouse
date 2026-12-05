@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { roomView, saidHow, seatCells, SEAT_CELLS } from '../hooks/room-scene'
+import { CLIP_ROWS, roomView, rowsOf, saidHow, seatCells, SEAT_CELLS } from '../hooks/room-scene'
 
 const PANE = {
   plugin: 'coffeehouse',
@@ -56,6 +56,16 @@ test('what a message was, in a few words', () => {
   expect(saidHow('ask', ['Karthik Ravi'])).toBe('Asked Karthik Ravi')
   expect(saidHow('answer', ['Shrish', 'Rushabh'])).toBe('Answered Shrish, Rushabh')
   expect(saidHow('tell', [])).toBe('Told the room')
+})
+
+test('a message counts the rows it wraps to, not just its lines', () => {
+  expect(CLIP_ROWS).toBe(5)
+  expect(rowsOf('one line', 48)).toBe(1)
+  expect(rowsOf('a\nb\nc\nd\ne', 48)).toBe(5)
+  expect(rowsOf('a\n\nb', 48)).toBe(3)
+  expect(rowsOf('x'.repeat(900), 48)).toBe(19)
+  expect(rowsOf('x'.repeat(48), 48)).toBe(1)
+  expect(rowsOf('x', 0)).toBe(1)
 })
 
 test('outside a room there is nothing to seat', () => {
