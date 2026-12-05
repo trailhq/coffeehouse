@@ -5,7 +5,8 @@ const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?'
 
 // `inside`: what check-inbox says of a path a woken review turn wants to
 // read (whether it is inside the review copies); 'fail' is the check failing.
-type Options = { exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; inside?: (path: string) => boolean | 'fail' }
+// `skill`: what check-inbox says of a skill such a turn wants to load.
+type Options = { exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail' }
 
 // Stands in for the engine: answers each status poll with the next output,
 // lets `ticks` timer periods run, then refuses the next (ending the interval),
@@ -65,6 +66,11 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
       const inside = opts.inside ? opts.inside(e.argv.at(-1) as string) : false
       if (inside === 'fail') return { value: { exitCode: 1, stdout: '', stderr: 'store unreadable' } }
       return { value: { exitCode: 0, stdout: JSON.stringify({ inside }), stderr: '' } }
+    }
+    if (e.argv.at(-2) === 'skill') {
+      const said = opts.skill ? opts.skill(e.argv.at(-1) as string) : { ok: false, why: 'not checked' }
+      if (said === 'fail') return { value: { exitCode: 1, stdout: '', stderr: 'store unreadable' } }
+      return { value: { exitCode: 0, stdout: JSON.stringify(said), stderr: '' } }
     }
     expect(e.argv.at(-1)).toBe('status')
     const given: any = outputs[Math.min(poll++, outputs.length - 1)]
@@ -943,4 +949,57 @@ test("a review can't be posted on the pull request in the turn that drafted the 
   await $.turn.complete({ answer: 'shown', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't1' })
   await $.turn.start({ text: 'yes, post it', turnId: 't2' })
   expect((await $.tool.call(POST)).deny).toBe(undefined)
+})
+
+// --- The person's own skills in a turn woken for a review ---
+
+// Stands in for check-inbox's `skill`, which reads the skill's file (tested
+// with real files in server/test/review.test.mjs).
+const plainSkill = (name: string) => (name === 'my-review' ? { ok: true } : { ok: false, why: 'it runs a command as it loads' })
+
+test("a turn woken for a review may load the person's own skill when it is instructions alone, and gains no tool by it", async ($, on) => {
+  engine(on, [NONE, REVIEW_ASK], 1, { inside: insideCopy, skill: plainSkill })
+  const results = await wokenTurn($, on, [
+    { tool: 'Skill', skill: 'my-review' },
+    { tool: 'Skill', skill: 'my-review', args: 'PR 12' },
+    // What the skill then asks for is held like anything else.
+    { tool: 'Bash', command: 'npm test' },
+    { tool: 'Edit', file_path: `${COPY}/app.js`, old_string: 'a', new_string: 'b' },
+    { tool: 'Read', file_path: '/home/me/.claude/skills/my-review/notes.md' },
+    { tool: 'Agent', prompt: 'review this', subagent_type: 'general-purpose' },
+    { tool: 'Task', prompt: 'review this' },
+    { tool: 'WebFetch', url: 'https://example.com' },
+    // A skill that is more than instructions, and one with no name.
+    { tool: 'Skill', skill: 'loads-a-command' },
+    { tool: 'Skill' },
+    { tool: 'Skill', skill: '' },
+  ])
+  expect(results.slice(0, 2).map((r) => r.deny)).toEqual([undefined, undefined])
+  for (const r of results.slice(2, 8)) expect(r.deny).toContain('none of those')
+  expect(results[8].deny).toContain("only when it is instructions alone, and this one isn't: it runs a command as it loads")
+  expect(results[9].deny).toContain('it has no name')
+  expect(results[10].deny).toContain('it has no name')
+})
+
+test('a turn woken for an ordinary question loads no skill', async ($, on) => {
+  engine(on, [NONE, QUESTION], 1, { skill: () => ({ ok: true }) })
+  const results = await wokenTurn($, on, [{ tool: 'Skill', skill: 'my-review' }])
+  expect(results[0].deny).toContain('only reading and replying through Coffeehouse')
+})
+
+test("when the check on a skill can't be made, or says nothing clear, the skill is refused", async ($, on) => {
+  engine(on, [NONE, REVIEW_ASK], 1, { skill: () => 'fail' })
+  expect((await wokenTurn($, on, [{ tool: 'Skill', skill: 'my-review' }]))[0].deny).toContain("it couldn't be checked")
+})
+
+test('a skill check that answers anything but a plain yes is a refusal', async ($, on) => {
+  engine(on, [NONE, REVIEW_ASK], 1, { skill: () => ({ ok: 'yes' }) as unknown as { ok: boolean } })
+  expect((await wokenTurn($, on, [{ tool: 'Skill', skill: 'my-review' }]))[0].deny).toContain("it couldn't be checked")
+})
+
+test('the review wake tells the agent to load the person\'s own review skill, and that a skill adds no tools', async ($, on) => {
+  const shown = engine(on, [NONE, REVIEW_ASK], 1)
+  await start($)
+  expect(shown.prompts[0]).toContain('If I have a skill of my own for reviewing code, load it with the Skill tool')
+  expect(shown.prompts[0]).toContain('A skill changes how you review, not what you may do')
 })

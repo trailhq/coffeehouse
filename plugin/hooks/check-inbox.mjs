@@ -21,6 +21,8 @@
 //   inside PATH -> print whether PATH is inside this project's review copies,
 //               after following links, for the module's hold on a woken
 //               review turn
+//   skill NAME -> print whether the skill NAME is instructions alone, so
+//               that a woken review turn may load it (server/src/review-skill.mjs)
 //
 // Each prompt, tool call and stop also notes that this session had a turn
 // (at most once a minute), which the server reports to the relay: it is how
@@ -33,12 +35,14 @@
 // --features=commands,wake for Claude Code, --features=wake,server-wake for Codex. Notes
 // name /coffeehouse:… commands and the skill only where the agent has them.
 
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentName, clientFeatures, hint } from "../server/src/agent.mjs";
 import { clearAnswered, firstWords, headlineItems, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
 import { repoInvite } from "../server/src/invite.mjs";
 import { heldReviews, insideDir, reviewAsksWaiting, reviewsRoot } from "../server/src/review.mjs";
+import { vetSkill } from "../server/src/review-skill.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, liveSessions } from "../server/src/wake.mjs";
 import { Store, adoptRooms, bindAgentSession, bindSession, forgetAgentSession, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings } from "../server/src/store.mjs";
 
@@ -60,7 +64,7 @@ const MAX_QUESTIONS = 5;
 const MAX_QUESTION_CHARS = 2000;
 
 const event = args[0];
-const fromMod = ["status", "person", "wake", "answered", "seen", "inside"].includes(event);
+const fromMod = ["status", "person", "wake", "answered", "seen", "inside", "skill"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 const store = new Store(homeDir(), projectDirFrom(process.env, input.cwd || process.cwd()));
@@ -86,6 +90,17 @@ if (event === "inside") {
   // is not inside.
   const target = args[1];
   emit({ inside: Boolean(room) && typeof target === "string" && path.isAbsolute(target) && insideDir(reviewsRoot(store), target) });
+  process.exit(0);
+}
+if (event === "skill") {
+  // Outside a room there is no review, so no skill is loaded for one.
+  const projectDir = projectDirFrom(process.env, process.cwd());
+  const pluginDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  let own;
+  try {
+    own = { name: JSON.parse(fs.readFileSync(path.join(pluginDir, ".claude-plugin", "plugin.json"), "utf8")).name, dir: pluginDir };
+  } catch {}
+  emit(room ? vetSkill(args[1], { projectDir, copiesRoot: reviewsRoot(store), own }) : { ok: false, why: "this folder is in no room" });
   process.exit(0);
 }
 if (event === "status") {
