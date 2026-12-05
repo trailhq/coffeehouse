@@ -15,6 +15,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { sameRelay } from "./relays.mjs";
 
 // The repository a root says it comes from, or null: a Claude Code plugin's
 // manifest, or a package.json (a string, or { url } with an optional "git+").
@@ -118,16 +119,8 @@ export function environment({ version, client, node, platform, arch, room, state
   return [
     ...lines,
     `Room: ${how}, ${messages} messages`,
-    `Relay: ${originOf(room.relayUrl) === originOf(defaultRelay) ? "the default one" : "a custom one"}`,
+    `Relay: ${sameRelay(room.relayUrl, defaultRelay) ? "the default one" : "a custom one"}`,
   ];
-}
-
-function originOf(url) {
-  try {
-    return new URL(url).origin;
-  } catch {
-    return null;
-  }
 }
 
 function hostOf(url) {

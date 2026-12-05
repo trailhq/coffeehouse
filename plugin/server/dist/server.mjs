@@ -40502,7 +40502,7 @@ function nextWake({ store: store2, seen, autoAnswer = false, now = Date.now() })
 var STALE_TURN_MS = 30 * 60 * 1e3;
 var STALE_SESSION_MS = 24 * 60 * 60 * 1e3;
 function liveSessions(sessions, now = Date.now()) {
-  return Object.fromEntries(Object.entries(sessions ?? {}).filter(([, at]) => typeof at === "number" && now - at < STALE_SESSION_MS));
+  return Object.fromEntries(Object.entries(sessions ?? {}).filter(([, at2]) => typeof at2 === "number" && now - at2 < STALE_SESSION_MS));
 }
 function dropSession(hook, id) {
   const without = (map2) => Object.fromEntries(Object.entries(map2 ?? {}).filter(([key]) => key !== id));
@@ -40519,6 +40519,74 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+
+// src/relays.mjs
+var HOSTED_RELAY_ADDRESSES = ["https://coffeehouse.trailhq.workers.dev", "https://unpair-relay.unpair-relay.workers.dev"];
+var GROUPS = [HOSTED_RELAY_ADDRESSES];
+var preferred = /* @__PURE__ */ new Map();
+function originOf(url2) {
+  try {
+    return new URL(url2).origin;
+  } catch {
+    return null;
+  }
+}
+function groupOf(url2) {
+  const origin = originOf(url2);
+  return origin ? GROUPS.find((group) => group.includes(origin)) ?? null : null;
+}
+function at(origin, url2) {
+  const u = new URL(url2);
+  return origin + u.pathname.replace(/\/+$/, "") + u.search;
+}
+function addressesOf(url2) {
+  const group = groupOf(url2);
+  if (!group) return [url2];
+  const first = preferred.get(group[0]) ?? group[0];
+  return [first, ...group.filter((origin) => origin !== first)].map((origin) => at(origin, url2));
+}
+function currentAddress(url2) {
+  return addressesOf(url2)[0];
+}
+function canonicalAddress(url2) {
+  const group = groupOf(url2);
+  return group ? at(group[0], url2) : url2;
+}
+function sameRelay(a, b) {
+  const ga = groupOf(a);
+  if (ga) return ga === groupOf(b);
+  const oa = originOf(a);
+  return oa !== null && oa === originOf(b);
+}
+function noteAnswered(url2) {
+  const group = groupOf(url2);
+  if (group) preferred.set(group[0], originOf(url2));
+}
+function noteUnreachable(url2) {
+  const group = groupOf(url2);
+  if (!group) return;
+  const origin = originOf(url2);
+  const next = group[(group.indexOf(origin) + 1) % group.length];
+  if (next !== origin) preferred.set(group[0], next);
+}
+async function relayFetch(base, path5, init, fetchImpl = fetch) {
+  let last;
+  for (const address of addressesOf(base)) {
+    let res;
+    try {
+      res = await fetchImpl(new URL(path5, address), init);
+    } catch (err) {
+      last = err;
+      noteUnreachable(address);
+      continue;
+    }
+    noteAnswered(address);
+    return res;
+  }
+  throw last;
+}
+
+// src/store.mjs
 var KINDS = ["tell", "ask", "answer"];
 var PENDING_MS = 8 * 60 * 60 * 1e3;
 var LOCK_WAIT_MS = 2e3;
@@ -40585,7 +40653,10 @@ function settings(home2) {
 }
 var GITHUB_FILE = "github.json";
 function signInKey(relayUrl, clientId) {
-  return `${new URL(relayUrl).origin} ${clientId}`;
+  return `${new URL(canonicalAddress(relayUrl)).origin} ${clientId}`;
+}
+function oldSignInKeys(relayUrl, clientId) {
+  return addressesOf(relayUrl).map((url2) => `${new URL(url2).origin} ${clientId}`);
 }
 function readSignIns(home2) {
   try {
@@ -40596,12 +40667,14 @@ function readSignIns(home2) {
   }
 }
 function githubSignIn(home2, relayUrl, clientId) {
-  const entry = readSignIns(home2)[signInKey(relayUrl, clientId)];
+  const all = readSignIns(home2);
+  const entry = [signInKey(relayUrl, clientId), ...oldSignInKeys(relayUrl, clientId)].map((key) => all[key]).find((e) => typeof e?.token === "string");
   return typeof entry?.token === "string" ? entry : null;
 }
 function saveGithubSignIn(home2, relayUrl, clientId, entry) {
   const all = readSignIns(home2);
   delete all[clientId];
+  for (const key of oldSignInKeys(relayUrl, clientId)) delete all[key];
   if (entry) all[signInKey(relayUrl, clientId)] = entry;
   else delete all[signInKey(relayUrl, clientId)];
   fs.mkdirSync(home2, { recursive: true, mode: DIR_MODE });
@@ -40735,7 +40808,6 @@ function membershipElsewhere(home2, relayUrl, roomId) {
     if (err.code === "ENOENT") return null;
     throw err;
   }
-  const origin = new URL(relayUrl).origin;
   for (const dir of dirs) {
     let room;
     try {
@@ -40745,7 +40817,7 @@ function membershipElsewhere(home2, relayUrl, roomId) {
     }
     if (room?.room !== roomId || typeof room.member !== "string" || !isPlainName(room.name)) continue;
     try {
-      if (new URL(room.relayUrl).origin !== origin) continue;
+      if (!sameRelay(room.relayUrl, relayUrl)) continue;
     } catch {
       continue;
     }
@@ -41268,15 +41340,8 @@ function environment({ version: version2, client, node: node2, platform, arch, r
   return [
     ...lines,
     `Room: ${how}, ${messages} messages`,
-    `Relay: ${originOf(room.relayUrl) === originOf(defaultRelay) ? "the default one" : "a custom one"}`
+    `Relay: ${sameRelay(room.relayUrl, defaultRelay) ? "the default one" : "a custom one"}`
   ];
-}
-function originOf(url2) {
-  try {
-    return new URL(url2).origin;
-  } catch {
-    return null;
-  }
 }
 function hostOf(url2) {
   try {
@@ -41421,7 +41486,7 @@ async function form(url2, params, fetchImpl) {
   return res.json();
 }
 async function relayGitHub(relayUrl, fetchImpl = fetch) {
-  const res = await fetchImpl(new URL("/config", relayUrl));
+  const res = await relayFetch(relayUrl, "/config", void 0, fetchImpl);
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`the relay at ${relayUrl} answered HTTP ${res.status} for its settings`);
   return (await res.json())?.github ?? null;
@@ -41460,11 +41525,11 @@ async function pollDeviceFlow(clientId, flow, { fetchImpl = fetch, sleep = (ms) 
   throw new Error("the sign-in code expired before it was used; start again");
 }
 async function signInToRelay(room, githubToken, fetchImpl = fetch) {
-  const res = await fetchImpl(new URL(`/rooms/${room.room}/sign-in`, room.relayUrl), {
+  const res = await relayFetch(room.relayUrl, `/rooms/${room.room}/sign-in`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ token: room.token, name: room.name, member: room.member, githubToken })
-  });
+  }, fetchImpl);
   if (!res.ok) {
     const err = new Error(await res.text() || `the relay refused sign-in (HTTP ${res.status})`);
     err.status = res.status;
@@ -41492,7 +41557,7 @@ var MAX_BACKOFF_MS = 3e4;
 var HEARTBEAT_MS = 2e4;
 var DEAD_AFTER = 2;
 async function createRoom(relayUrl, creator) {
-  const res = await fetch(new URL("/rooms", relayUrl), {
+  const res = await relayFetch(relayUrl, "/rooms", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(creator ? { creator } : {})
@@ -41539,7 +41604,8 @@ var RelayConnection = class {
     return this.store.state().owner === this.instance;
   }
   url() {
-    const u = new URL(`/rooms/${this.room.room}/ws`, this.room.relayUrl);
+    this.address = currentAddress(this.room.relayUrl);
+    const u = new URL(`/rooms/${this.room.room}/ws`, this.address);
     u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
     u.searchParams.set("token", this.room.token);
     u.searchParams.set("name", this.room.name);
@@ -41552,6 +41618,7 @@ var RelayConnection = class {
     const ws = new WebSocketImpl(this.url());
     this.ws = ws;
     ws.onopen = () => {
+      noteAnswered(this.address);
       this.backoff = 1e3;
       this.lastError = null;
       this.members = null;
@@ -41586,6 +41653,7 @@ var RelayConnection = class {
         this.lastError = this.refused;
         return;
       }
+      if (!status) noteUnreachable(this.address);
       this.lastError = status ? `the relay at ${this.room.relayUrl} refused the connection (HTTP ${status})` : `can't connect to the relay at ${this.room.relayUrl} (the network may be down)`;
     };
     ws.onclose = (event) => {
@@ -41819,7 +41887,7 @@ var RelayConnection = class {
 };
 
 // src/server.mjs
-var BUILT_IN_RELAY = "https://unpair-relay.unpair-relay.workers.dev";
+var BUILT_IN_RELAY = HOSTED_RELAY_ADDRESSES[0];
 var log = (line) => process.stderr.write(line + "\n");
 var home = homeDir();
 var SERVER_ROOT = path4.resolve(path4.dirname(fileURLToPath(import.meta.url)), "..");
@@ -42092,7 +42160,7 @@ tool(
     store.saveRoom(room);
     connect(room);
     quietSignIn(room);
-    const invite = encodeInvite(room);
+    const invite = encodeInvite({ ...room, relayUrl: currentAddress(room.relayUrl) });
     const where = REPO_ROOM_FILES.includes(chosen.source) ? `The room is on ${relayUrl}, the relay this repo names in ${chosen.source}.
 
 ` : "";
@@ -42506,7 +42574,7 @@ tool(
   async ({ link }) => {
     const room = store.room();
     if (!room) return fail("This project isn't in a room yet.");
-    const url2 = badgeUrl(room);
+    const url2 = badgeUrl({ ...room, relayUrl: currentAddress(room.relayUrl) });
     if (!link) {
       let remote = "";
       try {

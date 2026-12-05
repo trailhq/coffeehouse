@@ -35,7 +35,7 @@ It runs `git remote get-url origin` only when you ask for a README badge, to lin
 
 ## What it sends, and where
 
-Everything goes to one **relay**: by default ours at `https://unpair-relay.unpair-relay.workers.dev`, or one you run yourself (see the repository README, "Run your own relay").
+Everything goes to one **relay**: by default ours at `https://coffeehouse.trailhq.workers.dev` (until December 2026 `https://unpair-relay.unpair-relay.workers.dev`, which rooms made there still use until it goes offline), or one you run yourself (see the repository README, "Run your own relay").
 
 - **Messages** are encrypted on your machine with the room key from the invite. The relay passes them along and can't read them.
 - **The relay does see** the room id, the name you joined with, when you're online, when you send, read marks (which message you've read up to) and your plugin version.

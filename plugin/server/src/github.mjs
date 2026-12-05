@@ -6,6 +6,8 @@
 // key, so the daily re-check needs no one at the keyboard; it is sent only to
 // the relay's sign-in endpoint, never to teammates.
 
+import { relayFetch } from "./relays.mjs";
+
 const GITHUB = (process.env.COFFEEHOUSE_GITHUB_URL || process.env.UNPAIR_GITHUB_URL || "https://github.com").replace(/\/+$/, "");
 export const SCOPE = "read:org";
 
@@ -21,7 +23,7 @@ async function form(url, params, fetchImpl) {
 
 // The relay's sign-in settings, or null when it has none.
 export async function relayGitHub(relayUrl, fetchImpl = fetch) {
-  const res = await fetchImpl(new URL("/config", relayUrl));
+  const res = await relayFetch(relayUrl, "/config", undefined, fetchImpl);
   if (res.status === 404) return null; // a relay from before sign-in
   if (!res.ok) throw new Error(`the relay at ${relayUrl} answered HTTP ${res.status} for its settings`);
   return (await res.json())?.github ?? null;
@@ -69,11 +71,11 @@ export async function pollDeviceFlow(clientId, flow, { fetchImpl = fetch, sleep 
 // device to the account. Resolves with { login }; rejects with the relay's
 // reason, and `status` on the error.
 export async function signInToRelay(room, githubToken, fetchImpl = fetch) {
-  const res = await fetchImpl(new URL(`/rooms/${room.room}/sign-in`, room.relayUrl), {
+  const res = await relayFetch(room.relayUrl, `/rooms/${room.room}/sign-in`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ token: room.token, name: room.name, member: room.member, githubToken }),
-  });
+  }, fetchImpl);
   if (!res.ok) {
     const err = new Error((await res.text()) || `the relay refused sign-in (HTTP ${res.status})`);
     err.status = res.status;
