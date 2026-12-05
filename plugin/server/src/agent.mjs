@@ -15,17 +15,25 @@
 //     experimental-wake  the wake goes through an interface the agent doesn't
 //                  document (Grok Build's), so it counts only once the person
 //                  turns it on: COFFEEHOUSE_EXPERIMENTAL_WAKE=1
+//     status-command  the agent's status line runs a command from the person's
+//                  config (Grok Build's [ui.status_line]), so its hooks keep a
+//                  launcher for it at a fixed path; only these hooks do
 //
 // With nothing declared, the server assumes a plain MCP client: help is in
 // plain words, and nothing that needs a wake is offered.
 
-const KNOWN = ["commands", "wake", "server-wake", "experimental-wake"];
+const KNOWN = ["commands", "wake", "server-wake", "experimental-wake", "status-command"];
 
-export function clientFeatures(env = process.env) {
-  const declared = String(env?.COFFEEHOUSE_CLIENT_FEATURES ?? "")
+// The features the agent declares, of those Coffeehouse knows.
+export function declaredFeatures(env = process.env) {
+  return String(env?.COFFEEHOUSE_CLIENT_FEATURES ?? "")
     .split(",")
     .map((f) => f.trim())
     .filter((f) => KNOWN.includes(f));
+}
+
+export function clientFeatures(env = process.env) {
+  const declared = declaredFeatures(env);
   const held = declared.includes("experimental-wake") && !/^(1|true|yes|on)$/i.test(String(env?.COFFEEHOUSE_EXPERIMENTAL_WAKE ?? "").trim());
   return { commands: declared.includes("commands"), wake: declared.includes("wake") && !held, serverWake: declared.includes("server-wake") && !held };
 }

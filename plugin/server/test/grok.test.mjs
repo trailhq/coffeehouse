@@ -132,7 +132,7 @@ test("Grok's hooks run Codex's steps, so a woken turn can be held, under the sam
   assert.deepEqual(Object.keys(grok.hooks).sort(), Object.keys(codex.hooks).sort());
   for (const [event, entries] of Object.entries(grok.hooks)) {
     const step = codex.hooks[event][0].hooks[0].command.split(" ")[2];
-    assert.equal(entries[0].hooks[0].command, `node "\${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs" ${step} --features=wake,server-wake,experimental-wake`, event);
+    assert.equal(entries[0].hooks[0].command, `node "\${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs" ${step} --features=wake,server-wake,experimental-wake,status-command`, event);
   }
 });
 
@@ -169,7 +169,7 @@ test("the status line command prints nothing outside a room, or when it can't re
 test("each session keeps a launcher at a fixed path, so the config never changes as the plugin moves", () => {
   const home = tmp("coffeehouse-grok-line-home-");
   const folder = roomAskedOf(home);
-  execFileSync(process.execPath, [HOOK, "session", "--features=none"], {
+  execFileSync(process.execPath, [HOOK, "session", "--features=wake,server-wake,experimental-wake,status-command"], {
     input: JSON.stringify({ cwd: folder, session_id: "s1", hook_event_name: "SessionStart" }),
     env: { PATH: process.env.PATH, HOME: home, CLAUDE_PROJECT_DIR: folder },
   });
@@ -194,7 +194,7 @@ test("a launcher whose plugin is gone draws an empty line, not an error", () => 
 // The hooks, as Grok runs them: its whole environment, so the person's switch
 // reaches them too.
 function grokHook(event, { home, folder, input = {}, on = true }) {
-  const out = execFileSync(process.execPath, [HOOK, event, "--features=wake,server-wake,experimental-wake"], {
+  const out = execFileSync(process.execPath, [HOOK, event, "--features=wake,server-wake,experimental-wake,status-command"], {
     input: JSON.stringify({ cwd: folder, session_id: "g1", ...input }),
     env: { PATH: process.env.PATH, HOME: home, CLAUDE_PROJECT_DIR: folder, ...(on && { COFFEEHOUSE_EXPERIMENTAL_WAKE: "1" }) },
   }).toString();
@@ -401,5 +401,24 @@ test("Grok's server leaves noting turns to its hooks; an agent without hooks sti
     } finally {
       await s.client.close();
     }
+  }
+});
+
+// The launcher is Grok's: its status line runs a command at a fixed path. A
+// Claude Code or Codex session in the same home mustn't re-point it at its
+// own copy, or Grok's line follows whichever agent started last, and goes
+// blank if that copy is removed. Only hooks that declare a command status
+// line keep it.
+test("only an agent whose status line runs a command keeps the launcher", () => {
+  const sessionStart = (agent) => readJson(path.join(pluginRoot, "adapters", agent, "hooks.json")).hooks.SessionStart[0].hooks[0].command;
+  for (const [agent, keeps] of [["claude-code", false], ["codex", false], ["grok", true]]) {
+    const home = tmp(`coffeehouse-launcher-${agent}-`);
+    const folder = roomAskedOf(home);
+    const features = /--features=(\S+)/.exec(sessionStart(agent))[1];
+    execFileSync(process.execPath, [HOOK, "session", `--features=${features}`], {
+      input: JSON.stringify({ cwd: folder, session_id: "s1", hook_event_name: "SessionStart" }),
+      env: { PATH: process.env.PATH, HOME: home, CLAUDE_PROJECT_DIR: folder },
+    });
+    assert.equal(fs.existsSync(path.join(home, ".coffeehouse", "status-line.mjs")), keeps, agent);
   }
 });

@@ -40423,9 +40423,12 @@ async function decrypt(key, payload, context = "") {
 }
 
 // src/agent.mjs
-var KNOWN = ["commands", "wake", "server-wake", "experimental-wake"];
+var KNOWN = ["commands", "wake", "server-wake", "experimental-wake", "status-command"];
+function declaredFeatures(env = process.env) {
+  return String(env?.COFFEEHOUSE_CLIENT_FEATURES ?? "").split(",").map((f) => f.trim()).filter((f) => KNOWN.includes(f));
+}
 function clientFeatures(env = process.env) {
-  const declared = String(env?.COFFEEHOUSE_CLIENT_FEATURES ?? "").split(",").map((f) => f.trim()).filter((f) => KNOWN.includes(f));
+  const declared = declaredFeatures(env);
   const held = declared.includes("experimental-wake") && !/^(1|true|yes|on)$/i.test(String(env?.COFFEEHOUSE_EXPERIMENTAL_WAKE ?? "").trim());
   return { commands: declared.includes("commands"), wake: declared.includes("wake") && !held, serverWake: declared.includes("server-wake") && !held };
 }

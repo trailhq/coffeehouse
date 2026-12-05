@@ -32,7 +32,7 @@
 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { agentName, clientFeatures, hint } from "../server/src/agent.mjs";
+import { agentName, clientFeatures, declaredFeatures, hint } from "../server/src/agent.mjs";
 import { clearAnswered, firstWords, headlineItems, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
 import { repoInvite } from "../server/src/invite.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, dropSession, liveSessions } from "../server/src/wake.mjs";
@@ -42,7 +42,8 @@ import { Store, adoptRooms, bindAgentSession, bindSession, forgetAgentSession, h
 // The step and its number (wake N, answered N), without the --features flag.
 const flag = process.argv.slice(2).find((a) => a.startsWith("--features="));
 const args = process.argv.slice(2).filter((a) => a !== flag);
-const FEATURES = clientFeatures({ COFFEEHOUSE_CLIENT_FEATURES: flag ? flag.slice("--features=".length) : process.env.COFFEEHOUSE_CLIENT_FEATURES, COFFEEHOUSE_EXPERIMENTAL_WAKE: process.env.COFFEEHOUSE_EXPERIMENTAL_WAKE });
+const DECLARED = { COFFEEHOUSE_CLIENT_FEATURES: flag ? flag.slice("--features=".length) : process.env.COFFEEHOUSE_CLIENT_FEATURES };
+const FEATURES = clientFeatures({ ...DECLARED, COFFEEHOUSE_EXPERIMENTAL_WAKE: process.env.COFFEEHOUSE_EXPERIMENTAL_WAKE });
 
 // This session's plugin version, and a newer one a teammate is running.
 const MINE = pluginVersion(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
@@ -105,8 +106,10 @@ if (session && event === "end") {
 // background process in another folder, and names the session in requests.
 if (session && (event === "session" || event === "prompt")) bindAgentSession(homeDir(), session, store.projectDir);
 // An agent's own status line (Grok Build's [ui.status_line]) runs a command
-// at a fixed path; point it at this copy of the plugin.
-if (event === "session") {
+// at a fixed path; point it at this copy of the plugin. Only that agent's
+// hooks do, so a Claude Code or Codex session in the same home doesn't
+// re-point it at its own copy.
+if (event === "session" && declaredFeatures(DECLARED).includes("status-command")) {
   try {
     keepLauncher(homeDir());
   } catch {
