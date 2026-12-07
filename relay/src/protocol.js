@@ -18,6 +18,9 @@
 //                                   admitted with a one-time invite may join;
 //                                   everyone in the room stays in
 //   { type: "invites" }             ask for a private room's invites
+//   { type: "rotate", tokenHash }   creator only, public rooms: a new room
+//                                   token (its hash); members carry on, the
+//                                   old token and codes admit nobody new
 //
 // Relay -> client frames:
 //   { type: "msg", seq, from, ts, id, payload, login? }
@@ -115,6 +118,13 @@ export function parseClientFrame(raw) {
   if (frame.type === "make_private") return { type: "make_private" };
 
   if (frame.type === "invites") return { type: "invites" };
+
+  if (frame.type === "rotate") {
+    if (typeof frame.tokenHash !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(frame.tokenHash)) {
+      throw new ProtocolError("rotate needs a tokenHash of 43 base64url characters");
+    }
+    return { type: "rotate", tokenHash: frame.tokenHash };
+  }
 
   if (frame.type === "remove") return { type: "remove", name: validateName(frame.name) };
 

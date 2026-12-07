@@ -43,6 +43,14 @@ export class Directory extends DurableObject {
       created_at INTEGER NOT NULL,
       expires_at INTEGER
     )`);
+    // A code whose room was rotated: kept as a marker without its invite, so
+    // whoever tries it learns the invite changed, rather than that the code
+    // never existed.
+    try {
+      this.sql.exec(`ALTER TABLE code ADD COLUMN retired INTEGER`);
+    } catch {
+      // Already there.
+    }
     this.sql.exec(`CREATE TABLE IF NOT EXISTS rooms (
       room TEXT PRIMARY KEY,
       visibility TEXT NOT NULL,
@@ -90,7 +98,8 @@ export class Directory extends DurableObject {
   }
 
   async get() {
-    const row = this.sql.exec(`SELECT sealed, expires_at FROM code WHERE id = 1`).toArray()[0];
+    const row = this.sql.exec(`SELECT sealed, expires_at, retired FROM code WHERE id = 1`).toArray()[0];
+    if (row?.retired) return { retired: true };
     if (row?.expires_at != null && Date.now() > row.expires_at) {
       await this.drop();
       return null;
@@ -100,5 +109,9 @@ export class Directory extends DurableObject {
 
   async drop() {
     this.sql.exec(`DELETE FROM code`);
+  }
+
+  async retire() {
+    this.sql.exec(`UPDATE code SET sealed = NULL, retired = 1`);
   }
 }

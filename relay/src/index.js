@@ -91,6 +91,7 @@ export default {
         return new Response("no such code", { status: 404 });
       }
       const found = await env.DIRECTORY.getByName(`code:${code[1]}`).get();
+      if (found?.retired) return new Response("this room's invite was changed: pull the repo's latest .coffeehouse.json, or ask a member", { status: 410 });
       return found ? Response.json(found) : new Response("no such code", { status: 404 });
     }
 
@@ -187,6 +188,7 @@ export class Room extends DurableObject {
   //   5: codes, the invite codes this room's members made (directory.js).
   //   6: admitted and tickets, for private rooms.
   //   7: repos, the repo keys this room is listed under (directory.js).
+  //   8: former_tokens, the room tokens rotated away (members keep using them).
   migrate() {
     const row = this.sql.exec(`SELECT value FROM meta WHERE key = 'schema'`).toArray();
     const version = row.length ? Number(row[0].value) : 1;
@@ -247,6 +249,10 @@ export class Room extends DurableObject {
       this.sql.exec(`CREATE TABLE IF NOT EXISTS repos (repo_key TEXT PRIMARY KEY)`);
       this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '7')`);
     }
+    if (version < 8) {
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS former_tokens (hash TEXT PRIMARY KEY, until INTEGER NOT NULL)`);
+      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '8')`);
+    }
   }
 
   meta(key) {
@@ -263,6 +269,17 @@ export class Room extends DurableObject {
     if (this.visibility() !== "private") return null;
     const admitted = this.sql.exec(`SELECT 1 FROM admitted WHERE secret_hash = ?`, secretHash).toArray().length > 0;
     return admitted ? null : "this is a private room: join with an invite code";
+  }
+
+  // Why this token won't do for this member secret, or null. The current
+  // token admits anyone; a token rotated away admits only members the room
+  // already knows, so a leaked old invite lets nobody new in.
+  async tokenRefusal(tokenHash, secretHash) {
+    const current = this.meta("token_hash");
+    if (current && safeEqual(tokenHash, current)) return null;
+    const former = this.sql.exec(`SELECT 1 FROM former_tokens WHERE hash = ?`, tokenHash).toArray().length > 0;
+    if (!former) return { status: 403, reason: "wrong room token" };
+    return this.isMemberSecret(secretHash) ? null : { status: 403, reason: "this room's invite was changed; ask a member for the new one" };
   }
 
   isCreator(secretHash) {
@@ -459,7 +476,8 @@ export class Room extends DurableObject {
   async badge(url) {
     const [, key, ext] = url.pathname.match(/\/badge\/([^/.]+)(\.json|\.svg)?$/) ?? [];
     const tokenHash = this.meta("token_hash");
-    if (!tokenHash || !key || !safeEqual(key, await badgeKey(tokenHash))) {
+    const expected = this.meta("badge_key") ?? (tokenHash ? await badgeKey(tokenHash) : null);
+    if (!tokenHash || !key || !expected || !safeEqual(key, expected)) {
       return new Response("no such badge", { status: 404, headers: BADGE_HEADERS });
     }
     const now = Date.now();
@@ -489,9 +507,9 @@ export class Room extends DurableObject {
     } catch (err) {
       return new Response(err instanceof ProtocolError ? err.message : "bad request", { status: 400 });
     }
-    const stored = this.meta("token_hash");
-    if (!stored) return new Response("no such room", { status: 404 });
-    if (!safeEqual(await sha256(String(body?.token ?? "")), stored)) return new Response("wrong room token", { status: 403 });
+    if (!this.meta("token_hash")) return new Response("no such room", { status: 404 });
+    const refused = await this.tokenRefusal(await sha256(String(body?.token ?? "")), secretHash);
+    if (refused) return new Response(refused.reason, { status: refused.status });
     if (!this.isMemberSecret(secretHash)) return new Response("not a member of this room", { status: 403 });
     if (this.visibility() === "private") {
       // A private room's invite is one-time: a ticket the joiner redeems, and
@@ -539,9 +557,9 @@ export class Room extends DurableObject {
     } catch (err) {
       return new Response(err instanceof ProtocolError ? err.message : "bad request", { status: 400 });
     }
-    const stored = this.meta("token_hash");
-    if (!stored) return new Response("no such room", { status: 404 });
-    if (!safeEqual(await sha256(String(body?.token ?? "")), stored)) return new Response("wrong room token", { status: 403 });
+    if (!this.meta("token_hash")) return new Response("no such room", { status: 404 });
+    const refused = await this.tokenRefusal(await sha256(String(body?.token ?? "")), secretHash);
+    if (refused) return new Response(refused.reason, { status: refused.status });
     if (!this.isMemberSecret(secretHash)) return new Response("not a member of this room", { status: 403 });
     const room = roomInPath ?? body.room;
     this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('room_id', ?)`, room);
@@ -646,8 +664,9 @@ export class Room extends DurableObject {
     const stored = this.sql.exec(`SELECT value FROM meta WHERE key = 'token_hash'`).toArray();
     if (stored.length === 0) return new Response("no such room", { status: 404 });
 
-    const token = url.searchParams.get("token") ?? "";
-    if (!safeEqual(await sha256(token), stored[0].value)) {
+    const tokenHash = await sha256(url.searchParams.get("token") ?? "");
+    // A token that was never this room's is refused before anything else.
+    if ((await this.tokenRefusal(tokenHash, null))?.reason === "wrong room token") {
       return new Response("wrong room token", { status: 403 });
     }
 
@@ -658,6 +677,8 @@ export class Room extends DurableObject {
     } catch (err) {
       return new Response(err.message, { status: 400 });
     }
+    const refused = await this.tokenRefusal(tokenHash, secretHash);
+    if (refused) return new Response(refused.reason, { status: refused.status });
 
     const closed = this.privateRefusal(secretHash);
     if (closed) return new Response(closed, { status: 403 });
@@ -772,6 +793,38 @@ export class Room extends DurableObject {
       for (const peer of this.live()) {
         try {
           peer.send(JSON.stringify({ type: "notice", text: `${name} made this room private. Everyone in it stays in; each new invite works once.` }));
+        } catch {
+          // Closing.
+        }
+      }
+      await this.broadcastRoom();
+      return;
+    }
+
+    if (frame.type === "rotate") {
+      const { secretHash } = ws.deserializeAttachment();
+      if (!this.isCreator(secretHash)) {
+        ws.send(JSON.stringify({ type: "error", error: "only the room's creator can rotate its invite" }));
+        return;
+      }
+      if (this.visibility() === "private") {
+        ws.send(JSON.stringify({ type: "error", error: "a private room has no standing invite to rotate" }));
+        return;
+      }
+      const current = this.meta("token_hash");
+      // The README badge's URL is derived from the token: pin it first, so
+      // published badges keep working.
+      if (!this.meta("badge_key")) this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('badge_key', ?)`, await badgeKey(current));
+      this.sql.exec(`INSERT OR IGNORE INTO former_tokens (hash, until) VALUES (?, ?)`, current, Date.now());
+      this.sql.exec(`UPDATE meta SET value = ? WHERE key = 'token_hash'`, frame.tokenHash);
+      for (const { lookup } of this.sql.exec(`SELECT lookup FROM codes`).toArray()) {
+        await this.env.DIRECTORY.getByName(`code:${lookup}`).retire();
+      }
+      this.sql.exec(`DELETE FROM codes`);
+      await this.clearRepoInvites();
+      for (const peer of this.live()) {
+        try {
+          peer.send(JSON.stringify({ type: "notice", text: `${name} changed this room's invite` }));
         } catch {
           // Closing.
         }
