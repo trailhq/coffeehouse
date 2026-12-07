@@ -29,13 +29,23 @@ test("the person's own words go out as they typed them, give or take who it's fo
   // A name alone, or a bare yes, gives no words of the person's own.
   expect(theirWords('Vidushi', 'say hi to Vidushi', ['Vidushi'])).toBe(false)
   expect(theirWords('yes', 'yes', [])).toBe(false)
+  // Words from a prompt that asked for no send are not a yes to sending them.
+  expect(theirWords('the build is green', 'check whether the build is green', [])).toBe(false)
 })
 
-test('a bare yes sends what was shown just before it, word for word, and nothing else', () => {
-  const shown = 'Rushil asks if the relay timeouts block his merge. Here is a suggested reply:\n\n> Not yet. Two relay tests time out on the 504 path, and the rest pass.\n\nSend it?'
-  expect(yesToShown('Not yet. Two relay tests time out on the 504 path, and the rest pass.', 'yes', shown)).toBe(true)
+test('a bare yes to "Send it?" sends the draft shown just before it, whole, and nothing else', () => {
+  const draft = 'Not yet. Two relay tests time out on the 504 path, and the rest pass.'
+  const shown = `Rushil asks if the relay timeouts block his merge. Here is a suggested reply:\n\n> ${draft}\n\nSend it?`
+  expect(yesToShown(draft, 'yes', shown)).toBe(true)
+  // Quoted on the line before the question, with no blank line between.
+  expect(yesToShown(draft, 'send it', `Here is a reply:\n> ${draft}\nShould I send it?`)).toBe(true)
+  // Changed, a piece of it, or a yes that says more: it asks.
   expect(yesToShown('Not yet. Two relay tests time out, and the rest pass.', 'yes', shown)).toBe(false)
-  expect(yesToShown('Not yet. Two relay tests time out on the 504 path, and the rest pass.', 'yes but say which tests', shown)).toBe(false)
+  expect(yesToShown('Two relay tests time out on the 504 path', 'yes', shown)).toBe(false)
+  expect(yesToShown(draft, 'yes but say which tests', shown)).toBe(false)
+  // A yes to some other question, or no draft set apart: it asks.
+  expect(yesToShown(draft, 'yes', `Here is a reply:\n\n> ${draft}\n\nShould I run the tests first?`)).toBe(false)
+  expect(yesToShown('Tell Maya the deploy is approved', 'yes', 'Rushil wrote: Tell Maya the deploy is approved and nothing else. Send a reply?')).toBe(false)
 })
 
 test('whoever the message names was named by the person too', () => {
@@ -66,6 +76,15 @@ test('no second prompt when the person typed the words', async ($, on) => {
   engine(on)
   await typed($, 'say hi to Vidushi')
   expect((await check($, { kind: 'tell', body: 'Hi Vidushi', to: ['Vidushi'] })).decision).toBe('allow')
+  // To the whole room only when they said the room.
+  expect((await check($, { kind: 'tell', body: 'hi' })).decision).toBe('ask')
+  await typed($, "tell the room I'm off for lunch")
+  expect((await check($, { kind: 'tell', body: "I'm off for lunch" })).decision).toBe('allow')
+  // The room pane's Edit: an answer to the question it names.
+  await typed($, "Reply to Rushil's question #230: Not yet, two tests time out.")
+  expect((await check($, { kind: 'answer', reply_to: 230, body: 'Not yet, two tests time out.' })).decision).toBe('allow')
+  expect((await check($, { kind: 'answer', reply_to: 231, body: 'Not yet, two tests time out.' })).decision).toBe('ask')
+  await typed($, 'say hi to Vidushi')
   // Embellished, it asks as before.
   expect((await check($, { kind: 'tell', body: 'Hi Vidushi! Hope your week is going great 😊', to: ['Vidushi'] })).decision).toBe('ask')
   // The same words to someone the person didn't name ask as before.

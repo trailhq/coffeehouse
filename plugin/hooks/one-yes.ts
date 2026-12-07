@@ -4,12 +4,15 @@ import type { Hooks } from './register'
 // (design principle 3), and in Claude Code that yes used to be asked twice:
 // once by Claude in the chat, then again by pair_send's permission prompt.
 // Here the prompt is skipped when what the person typed already is the yes:
-// - the words are theirs: what goes out is a run of words from the prompt
-//   they just typed ("say hi to Vidushi" sends "Hi Vidushi"), or
-// - they typed a bare yes ("yes", "send it") to the last thing Claude said,
-//   and what goes out is in it word for word.
+// - the words are theirs: they asked for a send ("say hi to Vidushi") and
+//   what goes out is a run of words from that prompt ("Hi Vidushi"), to
+//   whoever they named there, or
+// - Claude showed a draft set apart (a paragraph or a quote) and asked
+//   whether to send it, they typed a bare yes ("yes", "send it"), and what
+//   goes out is that draft, whole.
 // Anything else gets the permission prompt as before: a word they didn't
-// type, a turn nobody typed (a wake), a subagent's call, a slash command.
+// type, someone they didn't name, a yes to some other question, a turn
+// nobody typed (a wake), a subagent's call, a slash command.
 // It only ever turns the engine's `ask` into `allow`, never a `deny`.
 // The room pane's Send needs none of this: the press is the yes, and the
 // pane sends on its own (room.tsx).
@@ -49,22 +52,52 @@ export function isBareYes(prompt: string): boolean {
   return said.length > 0 && said.length <= 4 && said.some(w => YES.has(w)) && said.every(w => YES.has(w) || WITH_YES.has(w))
 }
 
-// The message is the person's own words: a run of what they typed, give or
-// take the names of who it's for at its start or end ("Hi Vidushi" from "say
-// hi to Vidushi"). A bare yes gives no words of its own.
+// Words that ask for a send: "say hi to Vidushi", "tell the room …",
+// "reply to Rushil's question #2: …" (the room pane's Edit).
+const SEND_WORDS = new Set(['say', 'tell', 'send', 'reply', 'answer', 'ask', 'post', 'message', 'ping', 'let', 'write', 'respond'])
+
+// The message is the person's own words: they asked for a send, and it is a
+// run of what they typed, give or take the names of who it's for at its
+// start or end ("Hi Vidushi" from "say hi to Vidushi"). A bare yes gives no
+// words of its own.
 export function theirWords(body: string, prompt: string, to: string[]): boolean {
   if (isBareYes(prompt)) return false
+  const typed = words(prompt)
+  if (!typed.some(w => SEND_WORDS.has(w))) return false
   const names = new Set(to.flatMap(words))
   let sent = words(body)
   while (sent.length && names.has(sent[0]!)) sent = sent.slice(1)
   while (sent.length && names.has(sent.at(-1)!)) sent = sent.slice(0, -1)
-  return runIn(words(prompt), sent)
+  return runIn(typed, sent)
 }
 
-// The person typed a bare yes, and the message is word for word in what
-// Claude said just before it.
+// What Claude set apart as a draft, as words: each paragraph, and each run of
+// quoted (`>`) lines.
+function drafts(text: string): string[] {
+  const out: string[] = []
+  for (const para of text.split(/\n\s*\n/)) {
+    out.push(words(para).join(' '))
+    let quote: string[] = []
+    for (const line of [...para.split('\n'), '']) {
+      if (/^\s*>/.test(line)) quote.push(line)
+      else if (quote.length) {
+        out.push(words(quote.join(' ')).join(' '))
+        quote = []
+      }
+    }
+  }
+  return out.filter(Boolean)
+}
+
+// The person typed a bare yes to Claude asking, in its last lines, whether to
+// send, and the message is a draft it showed set apart, whole: not a piece of
+// something else it said, such as a teammate's words it quoted.
 export function yesToShown(body: string, prompt: string, shown: string): boolean {
-  return isBareYes(prompt) && runIn(words(shown), words(body))
+  if (!isBareYes(prompt)) return false
+  const lines = shown.split('\n').map(l => l.trim()).filter(Boolean)
+  if (!lines.slice(-2).some(l => /\bsend\b[^?]*\?/i.test(l))) return false
+  const sent = words(body).join(' ')
+  return sent !== '' && drafts(shown).includes(sent)
 }
 
 // What the person last typed, and what Claude had said just before it.
@@ -78,11 +111,26 @@ export function namesIn(text: string, to: string[]): boolean {
   return to.every(name => words(name.replace(/'s (?:Claude|Codex|Cursor|agent)$/i, '')).every(w => said.has(w)))
 }
 
+// Who a message goes to was said in `text`: everyone it names; for an answer
+// that names no one (it goes back to whoever asked), the question's number,
+// as the room pane's Edit writes it; for the whole room, the room.
+export function recipientIn(text: string, send: Send): boolean {
+  if (send.to.length) return namesIn(text, send.to)
+  const said = words(text)
+  if (send.kind === 'answer' && typeof send.reply_to === 'number') return said.includes(String(send.reply_to))
+  return said.some(w => ['room', 'everyone', 'all', 'team'].includes(w))
+}
+
+// The parts of a pair_send call these rules read.
+export type Send = { body: string; to: string[]; kind?: unknown; reply_to?: unknown }
+
 // Why this send needs no second yes, or null when it does.
-export function alreadyYes(said: Said, body: string, to: string[]): string | null {
+export function alreadyYes(said: Said, send: Send): string | null {
   if (said.prompt === null) return null
-  if (theirWords(body, said.prompt, to) && namesIn(said.prompt, to)) return 'coffeehouse: the words are the ones the person just typed'
-  if (said.before !== null && yesToShown(body, said.prompt, said.before) && namesIn(said.before, to)) return 'coffeehouse: the person said yes to this message as shown'
+  if (theirWords(send.body, said.prompt, send.to) && recipientIn(said.prompt, send)) return 'coffeehouse: the words are the ones the person just typed'
+  // An answer goes back to whoever asked; anyone else must be named in the draft's message.
+  const toShown = send.to.length || send.kind !== 'answer' ? recipientIn(said.before ?? '', send) : true
+  if (said.before !== null && yesToShown(send.body, said.prompt, said.before) && toShown) return 'coffeehouse: the person said yes to this message as shown'
   return null
 }
 
@@ -113,9 +161,9 @@ export const oneYesHooks: Hooks = on => {
   on('tool.check', async ($, e, next) => {
     const verdict = await next(e)
     if (verdict.decision !== 'ask' || !SEND_TOOL.test(e.tool) || e.agentId !== undefined || !e.tool_use_id) return verdict
-    const { body, to } = (e.input ?? {}) as { body?: unknown; to?: unknown }
+    const { body, to, kind, reply_to } = (e.input ?? {}) as { body?: unknown; to?: unknown; kind?: unknown; reply_to?: unknown }
     if (typeof body !== 'string') return verdict
-    const why = alreadyYes(said, body, Array.isArray(to) ? to.map(String) : [])
+    const why = alreadyYes(said, { body, to: Array.isArray(to) ? to.map(String) : [], kind, reply_to })
     return why ? { decision: 'allow', reason: why } : verdict
   })
 }

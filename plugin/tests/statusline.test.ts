@@ -555,7 +555,7 @@ test('a woken turn only drafts unless the person turned auto-answer on', async (
   expect(shown.prompts[0]).toContain("pass your reply to pair_send (kind answer, reply_to its number). It won't be sent")
   expect(shown.prompts[0]).toContain("waits on the question's card in the room pane, for me to send with one press")
   // The room isn't on screen: the reply is shown in the chat for one yes.
-  expect(shown.prompts[0]).toContain('show me the reply word for word and ask "Send it?"')
+  expect(shown.prompts[0]).toContain('show me the reply word for word as a quote (>) and ask "Send it?"')
   expect(shown.prompts[0]).toContain('call no tool but pair_inbox and that pair_send,')
   expect(shown.logs).toEqual([])
 })

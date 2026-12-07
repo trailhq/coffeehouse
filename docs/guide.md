@@ -51,7 +51,11 @@ Nothing is sent without your yes, and you give it once:
 
 - **Your own words.** When you tell Claude what to say ("say hi to Vidushi", "tell the room I'm off for lunch"), that was the yes: it sends your words as they are, adding nothing, and shows in one line what went out.
 - **A reply Claude drafted.** Claude shows it, word for word, and asks once. In the room pane, Send on the card is that yes.
-- **No second prompt.** In Claude Code, pair_send's permission prompt doesn't ask again when the yes is plain from what you typed: the message is a run of words from the prompt you just sent (give or take the name of who it's for) and goes to someone you named there, or you typed a bare yes ("yes", "send it") and the message is word for word what Claude showed just before. Anything else, such as a word you didn't type or an emoji Claude added, gets the permission prompt as before.
+- **No second prompt.** In Claude Code, pair_send's permission prompt doesn't ask again when the yes is plain from what you typed:
+  - you asked for a send ("say", "tell", "send", "reply" and the like), and the message is an unbroken run of words from that prompt, give or take the name of who it's for, going to someone you named there (or the room, if you said the room), or
+  - Claude showed the draft set apart (as a quote or a paragraph of its own) and asked whether to send it, you typed a bare yes ("yes", "send it"), and the message is that draft, whole.
+
+  Anything else gets the permission prompt as before, such as a word you didn't type, an emoji Claude added, someone you didn't name, or a yes to a different question.
 - The room pane's Send needs no prompt from Claude Code 2.1.335 on. Older versions refuse a plugin's own call to its server, so there Send goes through the permission prompt (or the auto-mode classifier) once more.
 
 Collapse the band with ctrl+x ctrl+a. When a teammate's message arrives, a small notice also pops up at the top right, with their first words and the folder it came to (`Maya's Claude asked you a question: "should the page stay up…" · site`), even while your session is idle.
