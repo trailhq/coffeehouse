@@ -8,6 +8,8 @@ Read the design principles at the top of [AGENTS.md](AGENTS.md). Every change ha
 
 For anything larger than a fix, open an issue first and say what you plan to do.
 
+By contributing, you agree that your contribution is licensed under the [MIT License](LICENSE), the same license as the rest of Coffeehouse, and that you have the right to license it.
+
 ## Layout
 
 - `plugin/`: the Claude Code plugin. Its hooks (`hooks/`), skills (`skills/`) and MCP server (`server/`).
