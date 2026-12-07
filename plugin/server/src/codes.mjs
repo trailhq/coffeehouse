@@ -1,0 +1,98 @@
+// Short invite codes, like K7QM-4XPA-9RTW-HD3F: 16 characters of Crockford
+// base32, 80 bits. A code stands in for the long up1. invite.
+//
+// The member who makes a code uploads two things to the room's relay: the
+// code's lookup (a hash of it) and the invite sealed under a key derived
+// from the code with scrypt. Whoever has the code fetches the sealed copy
+// by lookup and opens it here. The relay never sees the code, and guessing
+// one through scrypt is out of reach, so it can't open the invite either.
+
+import { createHash, scrypt as scryptCb } from "node:crypto";
+import { promisify } from "node:util";
+import { decrypt, encrypt } from "./crypto.mjs";
+
+const scrypt = promisify(scryptCb);
+
+const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const SEAL_CONTEXT = "coffeehouse-code";
+const SCRYPT = { N: 2 ** 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+
+function format(sixteen) {
+  return sixteen.match(/.{4}/g).join("-");
+}
+
+export function newCode() {
+  const bytes = new Uint8Array(10);
+  globalThis.crypto.getRandomValues(bytes);
+  // 80 bits, five at a time.
+  let bits = 0n;
+  for (const b of bytes) bits = (bits << 8n) | BigInt(b);
+  let out = "";
+  for (let i = 15; i >= 0; i--) out += ALPHABET[Number((bits >> BigInt(i * 5)) & 31n)];
+  return format(out);
+}
+
+// The 16 characters of a code as typed, or null: case, spaces and dashes
+// don't matter, I and L read as 1 and O as 0.
+function canonical(text) {
+  const chars = text.replace(/[\s-]/g, "").toUpperCase().replace(/[IL]/g, "1").replace(/O/g, "0");
+  if (chars.length !== 16) return null;
+  for (const c of chars) if (!ALPHABET.includes(c)) return null;
+  return chars;
+}
+
+// One code from what the person pasted: a bare code, a relay and a code
+// (relay.example.com/CODE, with or without its scheme), or a link that
+// carries the code after # (a site's join page, which names no relay).
+export function parseCode(text) {
+  const input = String(text ?? "").trim();
+  if (!input) return null;
+  let relayUrl = null;
+  let candidate = input;
+  const hash = input.lastIndexOf("#");
+  if (hash >= 0) {
+    candidate = input.slice(hash + 1);
+  } else {
+    const m = /^(https?:\/\/)?([A-Za-z0-9.-]+(?::\d{1,5})?)\/([^/]+)$/.exec(input);
+    if (m && (m[2].includes(".") || m[2].includes(":") || m[2] === "localhost")) {
+      relayUrl = `${m[1] ?? "https://"}${m[2].toLowerCase()}`;
+      candidate = m[3];
+    }
+  }
+  const sixteen = canonical(candidate);
+  return sixteen ? { code: format(sixteen), relayUrl } : null;
+}
+
+function sixteenOf(code) {
+  const sixteen = canonical(code);
+  if (!sixteen) throw new Error("that isn't an invite code");
+  return sixteen;
+}
+
+export function codeLookup(code) {
+  return createHash("sha256").update(`coffeehouse-code-lookup:${sixteenOf(code)}`).digest("base64url");
+}
+
+// A 32-byte AES key from a low-entropy secret, salted so each secret's key
+// must be guessed on its own.
+export async function wrapKey(secret, salt) {
+  return Buffer.from(await scrypt(secret, salt, 32, SCRYPT)).toString("base64url");
+}
+
+export async function sealInvite(code, invite) {
+  const key = await wrapKey(sixteenOf(code), codeLookup(code));
+  const { relayUrl, room, token, key: roomKey } = invite;
+  return encrypt(key, { u: relayUrl, r: room, t: token, k: roomKey }, SEAL_CONTEXT);
+}
+
+export async function openInvite(code, sealed) {
+  let opened;
+  try {
+    opened = await decrypt(await wrapKey(sixteenOf(code), codeLookup(code)), sealed, SEAL_CONTEXT);
+  } catch {
+    throw new Error("this code doesn't open the invite");
+  }
+  const { u, r, t, k } = opened ?? {};
+  if (![u, r, t, k].every((v) => typeof v === "string" && v.length > 0)) throw new Error("this code doesn't open the invite");
+  return { relayUrl: u, room: r, token: t, key: k };
+}
