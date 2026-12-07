@@ -1,3 +1,4 @@
+import { moreLine } from '../hooks/room-scene'
 import { expect, test } from 'claude-code/testing'
 
 import { CLIP_ROWS, clip, heardHow, roomView, rowsOf, saidHow, seatCells, SEAT_CELLS } from '../hooks/room-scene'
@@ -91,6 +92,65 @@ test('who said what to whom, as a sentence, with you for me', () => {
 
 test('outside a room there is nothing to seat', () => {
   expect(roomView({ inRoom: false })).toEqual({ kind: 'outside' })
+})
+
+test('the people left off the list are counted as who they are: mostly offline', () => {
+  expect(moreLine(11, 11)).toBe('+11 more spoke this week, all offline now')
+  expect(moreLine(11, 9)).toBe('+11 more spoke this week, 9 offline now')
+  // An older store doesn't say who of them is offline.
+  expect(moreLine(3, null)).toBe('+3 more spoke this week')
+  const view = roomView({ ...STATUS, people: STATUS.people.map(p => (p.more ? { ...p, moreOffline: 3 } : p)) })
+  expect(view.kind === 'room' && view.moreOffline).toBe(3)
+  const before = roomView(STATUS)
+  expect(before.kind === 'room' && before.moreOffline).toBe(null)
+})
+
+// What the line above the prompt counts as a reply is read here: a reply to
+// a question of mine, whole, until I mark it read.
+test('replies to me are whole in the pane, and Mark read takes them off', async ($, on) => {
+  const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+  const long = ['Could you test this?', '1. Update the plugin', '2. Check the status', '3. Leave it idle', '4. Send me a question'].join('\n')
+  const reply = ['It changed, but only partly.', '1. The stream has no cap', '2. The old endpoint still caps', '3. The picker calls the old one', '4. Keep the banner'].join('\n')
+  const marked: string[] = []
+  let status: object = {
+    ...STATUS,
+    questions: [{ seq: 194, from: 'Rushabh', body: long, ago: '12m ago' }],
+    answers: [
+      { seq: 201, from: 'Prats', body: reply, ago: '3m ago' },
+      { seq: 205, from: 'karan', body: 'yes, go ahead', ago: '1m ago' },
+    ],
+    people: STATUS.people.map(p => (p.more ? { ...p, moreOffline: 3 } : p)),
+  }
+  on('process.run', (_, e) => {
+    if (e.argv.includes('replies-read')) {
+      marked.push(e.argv.at(-1) as string)
+      status = { ...status, answers: [] }
+      return ran(JSON.stringify({ ok: true }))
+    }
+    return ran(JSON.stringify(status))
+  })
+  on('session.cwd', () => ({ value: '/work' }))
+  on('session.surfaces', () => ({ value: ['terminal'] }))
+  on('command.register', () => ({ value: { command: 'room' } }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+
+  await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /^Could you test this/ }))?.text).toBe(long.split('\n').slice(0, 3).join('\n'))
+  expect((await ui.find({ type: 'Text', text: /^Prats replied/ }))?.text).toBe('Prats replied to you')
+  expect((await ui.find({ type: 'Text', text: /Keep the banner/ }))?.text).toBe(reply)
+  expect((await ui.find({ type: 'Text', text: /^yes, go ahead$/ }))?.text).toBe('yes, go ahead')
+  expect((await ui.find({ type: 'Button', key: 'replies-read' }))?.props.label).toBe('Mark all 2 read')
+  expect((await ui.find({ type: 'Text', text: /spoke this week/ }))?.text).toBe('+3 more spoke this week, all offline now')
+
+  // Up to the newest reply shown; the question stays until it is answered.
+  await ui.press({ key: 'replies-read' })
+  expect(marked).toEqual(['205'])
+  expect(await ui.find({ type: 'Text', text: /replied to you/ })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'replies-read' })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: /^Could you test this/ })).toBeTruthy()
+  await ui.unmount()
 })
 
 test('a seat is 13 by 3 cells of three words each', () => {
@@ -365,4 +425,41 @@ test('a plain /room opens at the room and stops reading History', async ($, on) 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect((await ui.find({ type: 'Text', text: /^Here/ }))?.text).toBe('Here · karan')
   await ui.unmount()
+})
+
+// The line above the prompt says a reply waits and its button is the way to
+// it, so the button has to land on the room view, where the reply card and
+// Mark read are, whatever the pane was showing: as typing /room does.
+test("the bar's button brings the pane back from History or a table to the room, where the reply is", async ($, on) => {
+  const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+  const status = { ...STATUS, replies: [{ who: 'Prats', quote: 'yes, go ahead' }], answers: [{ seq: 205, from: 'Prats', body: 'yes, go ahead', ago: '1m ago' }] }
+  on('process.run', (_, e) => ran(JSON.stringify(e.argv.includes('history') ? HISTORY : e.argv.includes('person') ? PRATS : status)))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('session.surfaces', () => ({ value: ['desktop'] }))
+  on('command.register', () => ({ value: { command: 'room' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('store.get', () => ({ value: undefined }))
+  on('store.delete', () => ({ value: undefined }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
+
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const bar = await $.ui.mount({ plugin: 'coffeehouse', surface: 'desktop', component: 'AbovePrompt', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 5, bodyColumns: 160, scroll: { offset: 0, bodyRows: 4 }, view: {} } })
+  const onRoom = async () => Boolean(await pane.find({ type: 'Button', key: 'replies-read' })) && Boolean(await pane.find({ type: 'Text', text: /^Prats replied to you$/ }))
+  expect(await onRoom()).toBe(true)
+
+  await pane.press({ key: 'history' })
+  expect(await pane.find({ type: 'Text', text: /^History$/ })).toBeTruthy()
+  expect(await onRoom()).toBe(false)
+  await bar.press({ key: 'room' })
+  expect(await pane.find({ type: 'Text', text: /^History$/ })).toBeFalsy()
+  expect(await onRoom()).toBe(true)
+
+  await pane.press({ key: 'open-Prats' })
+  expect(await onRoom()).toBe(false)
+  await bar.press({ key: 'room' })
+  expect(await onRoom()).toBe(true)
+  await pane.unmount()
+  await bar.unmount()
 })

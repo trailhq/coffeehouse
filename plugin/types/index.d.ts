@@ -29,13 +29,17 @@ export type RoomView =
       // idle. Null when the relay doesn't tell them apart.
       active: number | null
       asks: Ask[]
+      // Replies to my own messages that I haven't marked read, in full.
+      replies: Ask[]
       // Online teammates at their tables, and the away ones folded into a line.
       seats: Seat[]
       away: Seat[]
       // Online, but heard nothing from in the last week.
       quiet: string[]
-      // Teammates left off the list.
+      // Teammates left off the list, and how many of those are offline
+      // (null when the store doesn't say).
       more: number
+      moreOffline: number | null
       me: Seat | null
     }
 

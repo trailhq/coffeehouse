@@ -17,6 +17,8 @@
 //               JSON, for the room pane's History
 //   wake N   -> claim message N for waking an idle session, so that two
 //               sessions in one project folder don't both start a turn for it
+//   replies-read N -> the person marked the replies to them read, up to
+//               message N, in the room pane: stop listing those
 //   answered N -> note that question N was answered with nobody at the
 //               keyboard (auto-answer), for the headline and the inbox
 //   seen     -> the person is back at the keyboard: drop those notes
@@ -56,9 +58,12 @@ const UPDATE_STEPS = FEATURES.commands
 // How many waiting questions the band can open, and how much of each.
 const MAX_QUESTIONS = 5;
 const MAX_QUESTION_CHARS = 2000;
+// A reply to me stays listed until I mark it read in the room pane, however
+// old: a teammate who answers overnight is still there in the morning. Only
+// the newest MAX_QUESTIONS are listed.
 
 const event = args[0];
-const fromMod = ["status", "person", "history", "wake", "answered", "seen"].includes(event);
+const fromMod = ["status", "person", "history", "wake", "replies-read", "answered", "seen"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 const store = new Store(homeDir(), projectDirFrom(process.env, input.cwd || process.cwd()));
@@ -93,6 +98,10 @@ if (event === "history") {
 }
 if (event === "wake") {
   claimWake(Number(args[1]));
+  process.exit(0);
+}
+if (event === "replies-read") {
+  markRepliesRead(Number(args[1]));
   process.exit(0);
 }
 if (event === "answered" || event === "seen") {
@@ -357,6 +366,11 @@ function readable(body) {
   return text.length > MAX_QUESTION_CHARS ? `${text.slice(0, MAX_QUESTION_CHARS - 1)}…` : text;
 }
 
+// A message without its opening "From Name:": the band names who wrote it.
+function unsigned(body) {
+  return String(body ?? "").replace(/^From \p{Lu}[^\s:,]*(?: \p{Lu}[^\s:,]*){0,2}[:,.]\s*/u, "");
+}
+
 function printStatus() {
   if (!room) {
     emit({ inRoom: false });
@@ -369,6 +383,7 @@ function printStatus() {
   const pending = store.pending();
   const plain = (name) => (isPlainName(name) ? name : "a teammate");
   const bySeq = new Map(store.messages().map((m) => [m.seq, m]));
+  const replies = repliesToMe();
   emit({
     inRoom: true,
     autoAnswer: settings(homeDir()).autoAnswer === true,
@@ -393,7 +408,11 @@ function printStatus() {
       .map((seq) => bySeq.get(seq))
       .filter(Boolean)
       .slice(0, MAX_QUESTIONS)
-      .map((m) => ({ seq: m.seq, from: plain(m.from), body: readable(m.body), ago: ago(Date.now() - m.ts) })),
+      .map((m) => ({ seq: m.seq, from: plain(m.from), body: readable(unsigned(m.body)), ago: ago(Date.now() - m.ts) })),
+    // The replies to me that I haven't marked read, in full, for the room
+    // pane to show beside the questions; the headline counts the same ones.
+    replies: replies.map((m) => ({ who: plain(m.from), quote: firstWords(m.body) })),
+    answers: replies.map((m) => ({ seq: m.seq, from: plain(m.from), body: readable(unsigned(m.body)), ago: ago(Date.now() - m.ts) })),
     away: Object.keys(store.away()).filter(isPlainName),
     // For the room pane: each away teammate's note, and how many unread
     // messages each teammate sent, for a dot beside their name.
@@ -441,9 +460,32 @@ function whoIsOnWhat(online, active, now = Date.now()) {
     .map(([name, v]) => ({ name, online: here.has(name), ...activity(name), said: v.said, ago: ago(now - v.ts), minutes: minutes(v.ts) }))
     .sort((a, b) => Number(b.active === true) - Number(a.active === true) || Number(b.online) - Number(a.online) || last.get(b.name).ts - last.get(a.name).ts);
   const others = everyone.slice(0, WHO_MAX);
-  // How many more were left out, carried on the last line shown.
-  if (everyone.length > WHO_MAX && others.length) others[others.length - 1].more = everyone.length - WHO_MAX;
+  // How many more were left out, carried on the last line shown, and how
+  // many of those are offline: a bare count reads as people who are here.
+  if (everyone.length > WHO_MAX && others.length) {
+    others[others.length - 1].more = everyone.length - WHO_MAX;
+    others[others.length - 1].moreOffline = everyone.slice(WHO_MAX).filter((p) => !p.online).length;
+  }
   return [...(mine ? [{ name: "You", me: true, online: true, said: mine.said, ago: ago(now - mine.ts), minutes: minutes(mine.ts) }] : []), ...others];
+}
+
+// Teammates' answers to my messages that I haven't marked read in the pane,
+// oldest first. Whether Claude has read them (pair_inbox) doesn't count: a
+// woken session reads a reply within seconds, and the person still hasn't.
+function repliesToMe() {
+  const ctx = store.forMeContext();
+  const { repliesReadSeq = 0 } = store.hookState();
+  return store
+    .messages()
+    .filter((m) => m.kind === "answer" && m.from !== room.name && ctx.mine.has(m.reply_to) && m.seq > repliesReadSeq)
+    .slice(-MAX_QUESTIONS);
+}
+
+// The person pressed "Mark read" on the replies the room pane showed, up to `seq`.
+function markRepliesRead(seq) {
+  if (!Number.isInteger(seq) || seq < 1) throw new Error(`coffeehouse: replies-read needs a message number, got ${args[1]}`);
+  if (room && seq > (store.hookState().repliesReadSeq ?? 0)) store.updateHookState({ repliesReadSeq: seq });
+  emit({ ok: Boolean(room) });
 }
 
 // The last few things one teammate told the room, newest first: their own

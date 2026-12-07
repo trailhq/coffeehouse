@@ -869,6 +869,52 @@ test("the status the headline reads names people and quotes them, and carries no
   assert.deepEqual(statusHook(home, dir).answeredForYou, []);
 });
 
+test("the status lists replies to me in full until I mark them read on the band, whether or not Claude read them", () => {
+  const home = tmpHome();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-"));
+  const store = new Store(home, dir);
+  store.saveRoom({ relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" });
+  store.updateState({ connected: true, members: ["Me", "Sam", "Maya"] });
+  const now = Date.now();
+  const msg = (seq, from, kind, body, extra = {}) => store.appendMessage({ seq, from, ts: now, id: `m${seq}`, kind, body, reply_to: null, to: null, ...extra });
+  const long = "From Sam: yes, taking track 4.\n\n1. the relay first\n2. then the plugin";
+  msg(1, "Me", "ask", "who takes track 4?");
+  msg(2, "Sam", "answer", long, { reply_to: 1 });
+  msg(3, "Maya", "answer", "an answer to someone else", { reply_to: 99 });
+  msg(4, "Me", "answer", "my own answer", { reply_to: 1 });
+  // Answered overnight, a working day and more ago: still listed, since
+  // nobody has read it.
+  msg(5, "Maya", "answer", "answered overnight", { reply_to: 1, ts: now - 20 * 60 * 60 * 1000 });
+
+  const first = statusHook(home, dir);
+  assert.deepEqual(first.replies, [
+    { who: "Sam", quote: "yes, taking track 4. 1. the relay first…" },
+    { who: "Maya", quote: "answered overnight" },
+  ]);
+  assert.deepEqual(first.answers.map(({ seq, from, body }) => ({ seq, from, body })), [
+    { seq: 2, from: "Sam", body: "yes, taking track 4.\n1. the relay first\n2. then the plugin" },
+    { seq: 5, from: "Maya", body: "answered overnight" },
+  ]);
+
+  // Claude reading it (pair_inbox marks the room read) doesn't take it off:
+  // the person hasn't read it.
+  store.markRead(5);
+  assert.equal(statusHook(home, dir).answers.length, 2);
+
+  assert.throws(() => statusHook(home, dir, "replies-read", "x"));
+  assert.deepEqual(statusHook(home, dir, "replies-read", "5"), { ok: true });
+  const after = statusHook(home, dir);
+  assert.deepEqual(after.answers, []);
+  assert.deepEqual(after.replies, []);
+  // A later reply is listed again, and marking an older one read changes nothing.
+  msg(6, "Sam", "answer", "and it's done", { reply_to: 1 });
+  assert.deepEqual(statusHook(home, dir, "replies-read", "1"), { ok: true });
+  assert.deepEqual(statusHook(home, dir).answers.map((a) => a.seq), [6]);
+  // Past five unread replies, the newest five are listed.
+  for (let seq = 7; seq <= 12; seq++) msg(seq, "Sam", "answer", `reply ${seq}`, { reply_to: 1 });
+  assert.deepEqual(statusHook(home, dir).answers.map((a) => a.seq), [8, 9, 10, 11, 12]);
+});
+
 test("the badge URL matches the relay's key, and gives nothing of the invite away", () => {
   // Same vector as relay/test/badge.test.js.
   const url = badgeUrl({ relayUrl: "https://relay.example/", room: "abc123", token: "example-token" });
@@ -945,6 +991,7 @@ test("the status says what I and each teammate last said, me then online first, 
   assert.equal(many.length, 7, "me and six teammates");
   assert.equal(many[0].name, "You");
   assert.equal(many.at(-1).more, 4, "ten teammates spoke; four are counted, not listed");
+  assert.equal(many.at(-1).moreOffline, 4, "and all four are offline, which the count must say");
 });
 
 test("a badge links to the site's /open page for the repo its origin names", () => {

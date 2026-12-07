@@ -5,12 +5,16 @@ import type { Ask, Heard, RoomView, Said, Seat, Table } from '../types'
 import { CLIP_ROWS, MAX_ASKS, SEAT_CELLS, SEAT_SIZE, clip, heardHow, roomView, saidHow, seatCells, seatSvg, someNames } from './room-scene'
 import type { Pose, Status } from './room-scene'
 import type { Hooks } from './register'
+import { moreLine } from './room-scene'
 
 // The Coffeehouse room as a pane beside the chat. Every teammate sits at a
 // table, drawn as a picture in the desktop app and as pixel cells in the
 // terminal, with the last thing they told the room beside them. A question
 // waiting on you is a card at the top with a Reply button, which opens the
 // inbox: Claude drafts the answer and nothing is sent without your yes.
+// A reply to a question of your own is a card under those, whole, until you
+// mark it read. The line above the prompt points here: it says who is active
+// and what waits on you, and its one button opens this pane.
 // It opens by itself in an app when the session is in a room, and stays shut
 // in later sessions once the person closes it, until /room.
 // Pressing a name opens that teammate's table: the last few things they told
@@ -30,7 +34,7 @@ const CLOSED = 'roomClosed'
 
 // Change a tag when its value's fields change: it declines what an earlier
 // version stored, which outlives a reload.
-const room = atom({ plugin: 'coffeehouse', key: 'room' } as const, null, { shape: 'room-3' })
+const room = atom({ plugin: 'coffeehouse', key: 'room' } as const, null, { shape: 'room-4' })
 const table = atom({ plugin: 'coffeehouse', key: 'table' } as const, null, { shape: 'table-2' })
 // The room's History while it is open, and which messages are opened whole.
 const history = atom({ plugin: 'coffeehouse', key: 'history' } as const, null, { shape: 'history-3' })
@@ -151,12 +155,46 @@ async function openInbox($: EngineInterface): Promise<void> {
   }
 }
 
+// The command that opens the pane, as this client registered it (`room`,
+// typed as /room), or null where it wasn't taken: the line above the prompt
+// offers it by that name, and only where it works.
+let command: string | null = null
+export function roomCommand(): string | null {
+  return command
+}
+
+// Opens the pane: at the room's History for `/room history`, else at the
+// room, leaving any table or History that was open, since the room view is
+// where what waits on you is. /room and the button on the line above the
+// prompt both come through here, so they can't differ.
+export async function openRoom($: EngineInterface, at: 'room' | 'history' = 'room'): Promise<void> {
+  await $.store.delete(CLOSED)
+  if (at === 'history') await openHistory($)
+  else await resetView($)
+  await poll($)
+  await $.ui.open({ id: PANE, title: TITLE })
+}
+
+// The person read the replies shown: they leave the pane and the headline.
+// Noted in this project's store; Claude's own reading (pair_inbox) is untouched.
+async function markRepliesRead($: EngineInterface, upTo: number): Promise<void> {
+  try {
+    await checkInbox($, ['replies-read', String(upTo)], await projectDir($))
+    await poll($)
+  } catch (err) {
+    $.ui.toast(`Coffeehouse couldn't mark the replies read: ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
 // The pane's part of the session's start. Opened unasked only in a room,
 // only where a pane docks beside the chat (an app), and not once the person
 // has closed it; the terminal, and anyone who closed it, open it with
 // /room.
 export async function startRoom($: EngineInterface): Promise<void> {
-  await $.command.register({ name: 'room', description: 'Show the Coffeehouse room in a pane beside the chat' })
+  const registered = await $.command.register({ name: 'room', description: 'Show the Coffeehouse room in a pane beside the chat' })
+  command = registered.command
+  // The line above the prompt drew before this: let it add its button.
+  $.ui.invalidate('ui.render')
   const view = await poll($)
   if (view.kind !== 'room') return
   const inApp = (await $.session.surfaces()).some(s => s !== 'terminal')
@@ -166,15 +204,12 @@ export async function startRoom($: EngineInterface): Promise<void> {
 
 export const roomHooks: Hooks = on => {
   ticking = false
+  command = null
 
   on('command.run', { command: 'room' }, async ($, e) => {
-    await $.store.delete(CLOSED)
     // `/room history` opens it at the room's History; plain
     // `/room`, at the room.
-    if (String((e as { args?: unknown }).args ?? '').trim().toLowerCase() === 'history') await openHistory($)
-    else await resetView($)
-    await poll($)
-    await $.ui.open({ id: PANE, title: TITLE })
+    await openRoom($, String((e as { args?: unknown }).args ?? '').trim().toLowerCase() === 'history' ? 'history' : 'room')
     return { text: 'Coffeehouse room opened.' }
   })
 
@@ -369,9 +404,21 @@ export const roomHooks: Hooks = on => {
       </Box>
     )
 
+    // A reply to a question of your own, whole. Their own words, shown to the
+    // person and never put in a prompt.
+    const answer = (reply: Ask) => (
+      <Box key={`reply-to-me-${reply.seq}`} flexDirection="column" padding={1} {...(graphic ? { backgroundColor: 'rgba(120,140,255,0.12)' } : { borderStyle: 'round', borderColor: 'suggestion' })}>
+        <Box flexDirection="row" justifyContent="space-between" gap={1}>
+          <Text color="suggestion" weight="semibold">{reply.from} replied to you</Text>
+          {reply.ago ? <Text dimColor size="footnote">{reply.ago.replace(/ ago$/, '')}</Text> : null}
+        </Box>
+        <Text wrap="wrap">{reply.body}</Text>
+      </Box>
+    )
+
     const asks = view.asks.slice(0, MAX_ASKS)
     const moreAsks = view.asks.length - asks.length
-    const empty = !view.asks.length && !view.seats.length && !view.away.length && !view.me
+    const empty = !view.asks.length && !view.replies.length && !view.seats.length && !view.away.length && !view.me
 
     return (
       <Box flexDirection="column" gap={1}>
@@ -390,10 +437,16 @@ export const roomHooks: Hooks = on => {
         </Box>
         {asks.map(card)}
         {moreAsks > 0 && <Text color="error">+{moreAsks} more waiting on you</Text>}
+        {view.replies.map(answer)}
+        {view.replies.length > 0 && (
+          <Box flexDirection="row">
+            <Button key="replies-read" label={view.replies.length === 1 ? 'Mark read' : `Mark all ${view.replies.length} read`} onPress={() => markRepliesRead($, Math.max(...view.replies.map(r => r.seq)))} />
+          </Box>
+        )}
         {view.seats.map(seat => row(seat, `seat-${seat.who}`))}
         {view.quiet.length > 0 && <Text dimColor wrap="truncate-end">Here · {someNames(view.quiet)}</Text>}
         {view.away.length > 0 && <Text dimColor wrap="truncate-end">Away · {someNames(view.away.map(a => a.name))}</Text>}
-        {view.more > 0 && <Text dimColor>+{view.more} more</Text>}
+        {view.more > 0 && <Text dimColor wrap="wrap">{moreLine(view.more, view.moreOffline)}</Text>}
         {empty && <Text dimColor>Quiet this week.</Text>}
         {view.me && row(view.me, 'me', true)}
       </Box>
