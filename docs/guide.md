@@ -22,25 +22,30 @@ Coffeehouse shows one line above the prompt. Something is on it only if it answe
 | Someone answered your question (blue) | `✉ Sam answered: "yes, taking track 4…"`, or `✉ 3 replies: Sam, Maya +1` |
 | Your Claude answered a teammate while you were away (blue) | `✓ Answered Alex for you: "PR 9 is stacked…"` |
 | You're waiting on an answer (dim) | `⏳ You're waiting on Maya: "which angles to test?" · not seen yet`, then `· seen`, or for several, `⏳ You're waiting on Maya, the room +1` |
-| Only other messages are unread (blue) | `✉ 7 unread` |
+| Questions you set aside with Later are still open (dim) | `● 1 open question` |
+| Only other messages are new to you (blue) | `✉ 7 new` |
 | Nothing to do (dim) | `● Active: Maya, Alex · 4 idle · all caught up` |
 
-After the main item come short notes for anything lower on the list that is also true, then the unread count, then who is active (by name, two at most, then how many are idle), then `⬆ update to {version}` when a teammate runs a newer coffeehouse. Last comes one button, `/room to see everything`.
+After the main item come short notes for anything lower on the list that is also true, then how many messages are new to you, then who is active (by name, two at most, then how many are idle), then `⬆ update to {version}` when a teammate runs a newer coffeehouse. Last comes `Open the room /room`.
 
 ```
-↩ 2 people are waiting on you: Maya, Alex · 1 reply · 1 answered for you · 9 unread · Active: Sam · 2 idle [ /room to see everything ]
+↩ 2 people are waiting on you: Maya, Alex · 1 open question · 1 answered for you · 9 new · Active: Sam · 2 idle [ Open the room /room ]
 ```
 
-- The unread count is everything unread, addressed to you or not. Only messages meant for you can lead. `/coffeehouse:inbox` shows the rest.
-- The line has one button, labelled with the command that opens the room pane and what it is for (`/room to see everything`): press it, or type `/room`. On a narrow window the button is `/room` alone. Nothing opens in the line itself. Where a client can't open the pane, the line stands alone with no button.
-- The room pane is where you read: each question waiting on you, with a Reply button; every reply to your own questions, whole, with `Mark read`; and each teammate with the last thing they said. Press a name for their recent messages.
+- The new count is everything that came in since you last pressed `Mark all read` in the room pane, addressed to you or not, apart from questions waiting on you. Your Claude reading the inbox doesn't lower it, since you may not have. Only messages meant for you can lead.
+- The whole line is a button that opens the room pane, and so is `Open the room /room` at its end: click anywhere on it, or in a terminal press ctrl+x tab and then Enter, or type `/room`. On a narrow window the label is `/room` alone. Nothing opens in the line itself. Where a client can't open the pane, the line stands alone with no button.
+- The room pane is where you read, in parts, each only when it has something:
+  - **Needs you**: each question waiting on you, in red, with Reply (your Claude drafts the answer for your yes) and Later.
+  - **Open questions**: the ones you pressed Later on, grey, with Reply and Undo. Later stops the red, on the pane and the line, and sends nothing to whoever asked. The question stays open until someone answers it, and a new question from anyone is red again.
+  - **New since you looked**: everything else that came in, a dot each, replies to your own questions first, with `Mark all read` at the top.
+  - **In the room**: each teammate with the last thing they said. Press a name for their recent messages.
 - Someone is **active** when one of their sessions had a turn (a prompt, a tool call or a finished reply) in the last ten minutes, and **idle** when they're connected but haven't: a session left open overnight is idle. A turn Coffeehouse started by itself doesn't count. A session that stops answering the relay, such as a laptop that went to sleep, leaves the room within two minutes.
 - The pane lists up to six teammates. Past that it counts the rest as who they are, for example `+11 more spoke this week, all offline now`.
-- When the line is too long for the window it shortens the quote, then drops it, then drops the short notes, the update note and last who is active. The main item and the unread count always stay.
-- Questions count until someone answers them, and drop off after a working day. A reply stays until you press `Mark read` on it in the room pane, however old it is, so an answer that came overnight is still there in the morning; your Claude reading it in the inbox doesn't clear it, since you may not have. The newest five are listed. "Answered for you" clears when you next send a prompt in that session or open the inbox.
+- When the line is too long for the window it shortens the quote, then drops it, then drops the short notes, the update note and last who is active. The main item and the new count always stay.
+- Questions count until someone answers them, and drop off after a working day. A reply stays new until you press `Mark all read` in the room pane, however old it is, so an answer that came overnight is still there in the morning. The newest eight are listed and the rest counted. "Answered for you" clears when you next send a prompt in that session or open the inbox.
 - "Seen" shows only on a question you're waiting on, from the read receipt of the person you asked, or anyone's for a question to the room. Who has read your other messages, and a teammate whose invite looks damaged, are in `/coffeehouse:status`.
 
-Collapse the band with ctrl+x ctrl+a. When a teammate's message arrives, a small notice also pops up at the top right ("Maya's Claude asked a question"), even while your session is idle.
+Collapse the band with ctrl+x ctrl+a. When a teammate's message arrives, a small notice also pops up at the top right, with their first words and the folder it came to (`Maya's Claude asked you a question: "should the page stay up…" · site`), even while your session is idle.
 
 ## What to expect, in detail
 

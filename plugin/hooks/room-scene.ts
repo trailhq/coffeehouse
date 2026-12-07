@@ -1,4 +1,4 @@
-import type { Ask, RoomView, Seat } from '../types'
+import type { Ask, Fresh, RoomView, Seat } from '../types'
 
 // The room pane's pictures and seating, apart from the engine so they can be
 // tested alone. Each teammate is a Clawd at a table: the laptop is lit while
@@ -18,12 +18,16 @@ export type Status = {
   // the relay doesn't tell active from idle.
   active?: string[] | null
   people?: Person[]
+  // Questions waiting on me: the ones that need me, and the ones I set aside.
   questions?: Ask[]
-  // Replies to my own messages that I haven't marked read.
-  answers?: Ask[]
+  later?: Ask[]
+  // What came in since I last pressed Mark all read.
+  fresh?: Fresh[]
+  freshCount?: number
+  freshUpTo?: number | null
   // My questions nobody has answered yet, and who each is addressed to.
   waitingOn?: { who: string[] }[]
-  // How many unread messages each teammate sent.
+  // How many messages new to me each teammate sent.
   unreadFrom?: Record<string, number>
 }
 
@@ -120,6 +124,16 @@ export function heardHow(
   return { who: mine ? 'You' : from, verb, to: names.length ? names.join(', ') : 'the room', mine, forMe: !mine && me !== undefined && to.includes(me) }
 }
 
+// Who a new message came from and went to, as the pane heads it: "Aarsh
+// replied to you" for an answer to my question, else "Shubhra to the room",
+// "Vidushi asked Rushil", "Prats answered you".
+export function freshHow(m: Pick<Fresh, 'from' | 'kind' | 'to' | 'replyToMe'>, me: string | undefined): { who: string; rest: string; replyToMe: boolean } {
+  if (m.replyToMe) return { who: m.from, rest: ' replied to you', replyToMe: true }
+  const to = m.to.map(n => (n === me ? 'you' : n))
+  const verb = m.kind === 'ask' ? 'asked' : m.kind === 'answer' ? 'answered' : 'to'
+  return { who: m.from, rest: ` ${verb} ${to.length ? to.join(', ') : 'the room'}`, replyToMe: false }
+}
+
 // What a teammate's message was, as a few words: "Asked Karthik Ravi",
 // "Told the room", "Answered Shrish, Rushabh".
 export function saidHow(kind: string, to: string[]): string {
@@ -127,8 +141,8 @@ export function saidHow(kind: string, to: string[]): string {
   return `${verb} ${to.length ? to.join(', ') : 'the room'}`
 }
 
-// Who sits where: questions waiting on you first, as cards, then the replies
-// to your own; then each online
+// Who sits where: questions that need you first, as cards, then the ones you
+// set aside, then what is new since you looked; then each online
 // teammate in the order the store gives (latest first), less those already
 // shown asking; then who is online but quiet this week, and who is away, each
 // folded into a line; you last.
@@ -151,7 +165,10 @@ export function roomView(s: Status): RoomView {
     here: (s.others ?? []).length,
     active: Array.isArray(s.active) ? s.active.length : null,
     asks,
-    replies: s.answers ?? [],
+    later: s.later ?? [],
+    fresh: s.fresh ?? [],
+    freshCount: s.freshCount ?? (s.fresh ?? []).length,
+    freshUpTo: s.freshUpTo ?? ((s.fresh ?? []).length ? Math.max(...(s.fresh ?? []).map(m => m.seq)) : null),
     seats: seated.filter(p => p.online).map(p => seat(p, marks)),
     away: seated.filter(p => !p.online).map(p => seat(p, marks)),
     quiet: (s.others ?? []).filter(n => !heard.has(n) && !asking.has(n)),
