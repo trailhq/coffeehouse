@@ -134,13 +134,14 @@ assert.deepEqual(statusOf(dirB).waitingOn, [{ who: [], quote: "Where should wait
 // The toast quotes the question's first words.
 assert.equal(statusOf(dirA).latestForMe.quote, "Where should waitlist signups go?");
 
-// The room pane: the question needs Prathamesh, apart from what's new, until
-// they press Later. Then it is still open, but no longer red, and nothing
-// goes to Shrish; Undo puts it back.
+// The room pane is one feed (#73): a question to Prathamesh is listed with
+// what's new, like any message. The hook still keeps it among the open
+// questions, and still has Later: set aside, it is still open but no longer
+// red, and nothing goes to Shrish; Undo puts it back.
 const askedA = statusOf(dirA);
 assert.deepEqual(askedA.questions.map((q) => [q.seq, q.from]), [[askSeq, "Shrish"]]);
 assert.deepEqual(askedA.later, []);
-assert.equal(askedA.fresh.some((m) => m.seq === askSeq), false, "a question waiting on me isn't also listed as new");
+assert.equal(askedA.fresh.some((m) => m.seq === askSeq), true, "in the one feed, a question to me is listed with what's new");
 assert.deepEqual(statusOf(dirA, "later", String(askSeq)), { ok: true });
 const asideA = statusOf(dirA);
 assert.deepEqual(asideA.questions, [], "set aside, it no longer needs them");
