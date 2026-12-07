@@ -15,7 +15,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { sameRelay } from "./relays.mjs";
+import { sameRelay } from "./store.mjs";
 
 // The repository a root says it comes from, or null: a Claude Code plugin's
 // manifest, or a package.json (a string, or { url } with an optional "git+").

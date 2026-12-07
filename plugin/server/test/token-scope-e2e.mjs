@@ -23,7 +23,7 @@ import { encodeInvite } from "../src/invite.mjs";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverJs = process.argv[2] || path.join(here, "../dist/server.mjs");
 const CLIENT_ID = "Ov23li3ef8YVyzMtNKAp";
-const REAL = "https://unpair-relay.unpair-relay.workers.dev";
+const REAL = "https://coffeehouse.trailhq.workers.dev";
 
 // The evil relay.
 const posted = [];
