@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { isWakeTurn, wakeLine, wakeRules } from '../hooks/statusline'
+import { STALE_MS, isWakeTurn, pollStopped, wakeLine, wakeRules } from '../hooks/statusline'
 
 const ME = { inRoom: true, name: 'Prathamesh', connected: true }
 const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?' }] }
@@ -212,6 +212,35 @@ test('says so when the status script fails', async ($, on) => {
   await start($)
 
   expect(await band($)).toBe("○ Coffeehouse can't read the room: check-inbox status exited 1: node: command not found")
+})
+
+// A hot reload stops the poll and registers the module afresh, but sends
+// session.start again only to modules whose code changed: the band then
+// starts the poll itself, the first time it draws.
+test('the band reads the room by itself when session.start never came, as after a reload', async ($, on) => {
+  const shown = engine(on, [{ ...ME, others: ['Shrish'], unread: 0, latest: null }], 1)
+
+  await band($)
+  await new Promise(resolve => setTimeout(resolve, 100))
+  expect(await band($)).toBe('● Online: Shrish · all caught up')
+  expect(shown.envs.length).toBeGreaterThan(0)
+})
+
+test('drawing the band while the poll runs reads nothing extra', async ($, on) => {
+  const shown = engine(on, [{ ...ME, others: [], unread: 0, latest: null }], 0)
+  await start($)
+  const reads = shown.envs.length
+
+  await band($)
+  await band($)
+  await new Promise(resolve => setTimeout(resolve, 50))
+  expect(shown.envs.length).toBe(reads)
+})
+
+test('the poll counts as stopped when it never ran or missed three periods', () => {
+  expect(pollStopped(0, 1_000)).toBe(true)
+  expect(pollStopped(10_000, 10_000 + STALE_MS)).toBe(false)
+  expect(pollStopped(10_000, 10_000 + STALE_MS + 1)).toBe(true)
 })
 
 const NONE = { ...ME, others: ['Rushabh'], unread: 0, latest: null }

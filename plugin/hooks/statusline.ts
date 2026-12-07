@@ -586,7 +586,22 @@ async function safePoll($: EngineInterface, seen: Seen, session: Omit<Session, '
   }
 }
 
-type HeadlineState = { seen: Seen; session: Omit<Session, 'typing'>; shown: Shown; unattended: Unattended }
+// The poll that keeps the band current. `lastAt`, when it last read the
+// room (0: never); `timer`, the interval reading it; `restarting`, a restart
+// under way, so two hooks firing together start one interval, not two.
+type Poller = { lastAt: number; timer: { cancel: () => void } | null; restarting: boolean }
+
+type HeadlineState = { seen: Seen; session: Omit<Session, 'typing'>; shown: Shown; unattended: Unattended; poller: Poller }
+
+// How long without a poll before the band counts it as stopped: three
+// periods missed, so a slow read (the status script may take up to five
+// seconds) never counts as one.
+export const STALE_MS = 3 * POLL_MS
+
+// Whether the poll has stopped: it never ran, or missed three periods.
+export function pollStopped(lastAt: number, now: number): boolean {
+  return lastAt === 0 || now - lastAt > STALE_MS
+}
 
 function freshState(): HeadlineState {
   return {
@@ -594,6 +609,7 @@ function freshState(): HeadlineState {
     session: { busy: false, interactive: false },
     shown: { current: undefined, answered: 0 },
     unattended: { next: null, now: null, reviewNext: false, reviewNow: false },
+    poller: { lastAt: 0, timer: null, restarting: false },
   }
 }
 
@@ -603,15 +619,51 @@ let state = freshState()
 // The headline's part of the session's start: the first poll sets the
 // baseline, then the room is read every few seconds.
 export async function startHeadline($: EngineInterface, e: SessionStartInput): Promise<void> {
-  const { seen, session, shown, unattended } = state
-  session.interactive = e.isInteractive === true
-  await safePoll($, seen, session, shown, unattended)
-  $.clock.every(POLL_MS, () => safePoll($, seen, session, shown, unattended))
+  state.session.interactive = e.isInteractive === true
+  await startPolling($, state)
+}
+
+// Reads the room now, then every few seconds, replacing any interval already
+// running so there is only ever one.
+async function startPolling($: EngineInterface, st: HeadlineState): Promise<void> {
+  const { seen, session, shown, unattended, poller } = st
+  const read = async () => {
+    poller.lastAt = Date.now()
+    await safePoll($, seen, session, shown, unattended)
+  }
+  await read()
+  poller.timer?.cancel()
+  poller.timer = $.clock.every(POLL_MS, () => void read())
+}
+
+// The poll starts at session.start, and only there. A hot reload stops the
+// interval, and registers the module afresh (an empty band) while sending
+// session.start again only to modules whose code changed, so the band could
+// go blank and stay blank until the plugin was turned off and on. Each
+// time the person or the session does something the band follows (it draws,
+// a turn ends, a prompt goes in), it checks that the poll is still running
+// and starts it again if not.
+async function keepPolling($: EngineInterface, st: HeadlineState): Promise<void> {
+  const { poller } = st
+  if (poller.restarting || !pollStopped(poller.lastAt, Date.now())) return
+  poller.restarting = true
+  try {
+    await startPolling($, st)
+  } finally {
+    poller.restarting = false
+  }
+}
+
+// keepPolling, from a hook that doesn't wait for it. A restart that fails is
+// shown on the band by the poll itself (`unavailable`).
+function heal($: EngineInterface, st: HeadlineState): void {
+  void keepPolling($, st).catch(() => undefined)
 }
 
 export const headlineHooks: Hooks = on => {
   state = freshState()
-  const { seen, session, shown, unattended } = state
+  const st = state
+  const { session, shown, unattended } = st
 
   // `h` is typed as returning an element, a string or nothing, but a band
   // row must be an element. A Box or Text always gives one; anything else is
@@ -629,6 +681,7 @@ export const headlineHooks: Hooks = on => {
   // anywhere on it lands. Nothing opens in the band itself. A survey has the
   // band to itself.
   on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => {
+    heal($, st)
     const headline = shown.current
     // A newer engine gives each plugin a row of its own and names whose this
     // is; 2.1.309 has one band and names nobody, so an unnamed row is ours.
@@ -693,8 +746,9 @@ export const headlineHooks: Hooks = on => {
     }
     return next(e)
   })
-  on('turn.complete', async (_, e, next) => {
+  on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
+      heal($, st)
       session.busy = false
       unattended.now = null
       unattended.reviewNow = false
@@ -707,6 +761,7 @@ export const headlineHooks: Hooks = on => {
   // The person typing (at the terminal or over Remote Control) means someone
   // is at the keyboard: the turn is theirs again, with every tool.
   on('prompt.submit', async ($, e, next) => {
+    heal($, st)
     heardPrompt(e)
     if (e.origin.kind === 'composer' || e.origin.kind === 'bridge') {
       unattended.now = null
