@@ -112,7 +112,13 @@ Nothing else needs doing. Your rooms stay in `~/.unpair`, which coffeehouse keep
 - **"This invite's key doesn't match the room"**, or `/coffeehouse:status` says **messages from X couldn't be read**. An invite got changed when it was copied, so the encryption key is wrong. Send them a fresh copy in one piece, and they rejoin with a slightly different name.
 - **"The name is already taken".** Someone in the room, or an earlier install of yours whose `~/.coffeehouse` copy is gone, owns that name. Join with another one, or, if you signed in with it, join with it and sign in with GitHub.
 - **"isn't a member of …" when signing in.** GitHub didn't tell the relay you're in an allowed org. Check you're a member, and that the org has approved the OAuth app.
-- **"Coffeehouse needs Node 18 or later, and couldn't find it"** (or **"found only Node 16…"**), on the headline above the prompt and when the session starts. Coffeehouse runs on Node, which Claude Code no longer installs. It looks on the PATH your agent was opened with, then where Node is usually installed (Homebrew, `/usr/local/bin`, and the default version of nvm, volta, fnm, asdf, mise or nodenv), so a Node that only your terminal knows about is found when you open the agent from the Dock. If it finds none, install Node from [nodejs.org](https://nodejs.org) (or `brew install node`) and restart the agent. If `/mcp` still lists coffeehouse as failed, reconnect it there: Claude Code can skip a server for about fifteen minutes after it fails to start. On Windows, Coffeehouse needs Git Bash with `sh` on the PATH, which runs the script that finds Node.
+- **"Coffeehouse couldn't start: it needs Node 18 or later and couldn't find it"** (or **"…found Node 16…"**), on the headline above the prompt, when the session starts and when you run `/coffeehouse:start`. Coffeehouse runs on Node, which Claude Code no longer installs, and your agent couldn't run `node`. The message lists the steps:
+  1. In a terminal, run `node --version`.
+  2. If it says "command not found" (or prints a version older than 18), install Node with `brew install node` or from [nodejs.org](https://nodejs.org).
+  3. If it prints 18 or later, Node is only set up in your terminal (nvm, volta and fnm do this), and an agent opened from the Dock doesn't see it. Start the agent from that terminal, with `claude`.
+  4. Restart the agent and run `/coffeehouse:start` again.
+
+  If `/mcp` still lists coffeehouse as failed after that, reconnect it there: Claude Code can skip a server for about fifteen minutes after it fails to start. On Windows, Coffeehouse needs Git Bash with `sh` on the PATH, which runs the check for Node.
 - **The headline says `Coffeehouse can't read the room: …`.** The text after it says what failed, for example a store it can't read.
 - **Still stuck?** Run `/coffeehouse:feedback` and say what happened.
 

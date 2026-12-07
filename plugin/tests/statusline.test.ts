@@ -305,14 +305,14 @@ test('wakes for a message once the running turn ends', async ($, on) => {
   expect(shown.prompts.length).toBe(1)
 })
 
-// bin/node.sh found no Node: its sentence is the whole headline, not cut short
-// or wrapped in "can't read the room".
-test('says to install Node, in the launcher\'s words, when there is none to run with', async ($, on) => {
-  const sentence = "Coffeehouse needs Node 18 or later, and couldn't find it. Install it from https://nodejs.org (or `brew install node`), then restart Claude Code."
-  const { ran } = engine(on, [{}], 0, { noNode: sentence })
+// bin/node.sh found no Node: the headline is what went wrong, whole, and
+// where the steps are, not "can't read the room" cut short.
+test('says Coffeehouse needs Node, and where the steps to fix it are, when there is none to run with', async ($, on) => {
+  const wrong = "Coffeehouse couldn't start: it needs Node 18 or later and couldn't find it."
+  const { ran } = engine(on, [{}], 0, { noNode: `${wrong}\nTo fix it:\n1. In a terminal, run \`node --version\`.` })
   await start($)
 
-  expect(await band($)).toBe(`○ ${sentence}`)
+  expect(await band($)).toBe(`○ ${wrong} Run /coffeehouse:start for the steps to fix it.`)
   expect(ran[0]!.slice(0, 2).join(' ')).toMatch(/^sh .*\/bin\/node\.sh$/)
   expect(ran[0]![2]).toMatch(/\/hooks\/check-inbox\.mjs$/)
 })
