@@ -10,6 +10,8 @@
 import { createHash, scrypt as scryptCb } from "node:crypto";
 import { promisify } from "node:util";
 import { decrypt, encrypt } from "./crypto.mjs";
+import { decodeInvite } from "./invite.mjs";
+import { sameRelay } from "./relays.mjs";
 
 const scrypt = promisify(scryptCb);
 
@@ -95,4 +97,27 @@ export async function openInvite(code, sealed) {
   const { u, r, t, k } = opened ?? {};
   if (![u, r, t, k].every((v) => typeof v === "string" && v.length > 0)) throw new Error("this code doesn't open the invite");
   return { relayUrl: u, room: r, token: t, key: k };
+}
+
+// What pair_join does with what the user pasted: an up1. invite is decoded
+// as before; a code is looked up on the one relay it names, else this
+// folder's default relay, and opened here. The room inside must be on the
+// relay that was asked: a code can't send this member's credentials to a
+// server the person never chose (design principle 5).
+export async function resolveInvite(text, { fetchCode, defaultRelay }) {
+  const input = String(text ?? "").trim();
+  if (input.startsWith("up1.")) return decodeInvite(input);
+  const parsed = parseCode(input);
+  if (!parsed) throw new Error("that isn't an invite: paste the code (like K7QM-4XPA-9RTW-HD3F) or the up1. text");
+  const relay = parsed.relayUrl ?? defaultRelay;
+  let sealed;
+  try {
+    sealed = await fetchCode(relay, codeLookup(parsed.code));
+  } catch {
+    throw new Error(`couldn't reach ${relay} to look up the code`);
+  }
+  if (!sealed) throw new Error(`no invite with that code on ${relay}: check it, or ask for a new one`);
+  const invite = await openInvite(parsed.code, sealed);
+  if (!sameRelay(invite.relayUrl, relay)) throw new Error("that code's room is on another relay, so it wasn't used");
+  return invite;
 }

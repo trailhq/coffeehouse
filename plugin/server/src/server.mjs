@@ -17,10 +17,10 @@ import { clearAnswered, inboxSections, presenceLine, roomPresence, statusLine } 
 import { formatStats, roomStats } from "./stats.mjs";
 import { AGENT_LABEL, agentTag, clientFeatures, experimentalWakeDeclared, hint, inviteText, messageLabel, plainClient, recipientName } from "./agent.mjs";
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
-import { REPO_ROOM_FILES, badgeLink, badgeUrl, decodeInvite, encodeInvite, githubRemoteRepo, newRoomRelay } from "./invite.mjs";
+import { REPO_ROOM_FILES, badgeLink, badgeUrl, encodeInvite, githubRemoteRepo, newRoomRelay } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
-import { RelayConnection, createRoom, uploadCode } from "./relay-client.mjs";
-import { codeLookup, newCode, sealInvite } from "./codes.mjs";
+import { RelayConnection, createRoom, fetchCode, uploadCode } from "./relay-client.mjs";
+import { codeLookup, newCode, resolveInvite, sealInvite } from "./codes.mjs";
 import { HOSTED_RELAY_ADDRESSES, currentAddress } from "./relays.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
 import { KINDS, Store, githubSignIn, isPlainName, membershipElsewhere, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
@@ -527,7 +527,7 @@ tool(
   {
     description: "Join a teammate's coffeehouse from an invite the user pasted. Use only when the user asks to join.",
     inputSchema: {
-      invite: z.string().describe("The invite, starting with up1."),
+      invite: z.string().describe("The invite code (like K7QM-4XPA-9RTW-HD3F) or older up1. text"),
       name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").describe("The user's name, as teammates should see it"),
     },
   },
@@ -535,7 +535,7 @@ tool(
     if (store.room()) return fail("This project is already in a room. Use pair_leave first.");
     let parts;
     try {
-      parts = decodeInvite(invite);
+      parts = await resolveInvite(invite, { fetchCode, defaultRelay: newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY }).url });
     } catch (err) {
       return fail(err.message);
     }

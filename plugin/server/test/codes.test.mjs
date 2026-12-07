@@ -45,3 +45,65 @@ test("opening with another code throws", async () => {
   await assert.rejects(openInvite("K7QM-4XPA-9RTW-HD3G", sealed), { message: "this code doesn't open the invite" });
   await assert.rejects(openInvite("K7QM-4XPA-9RTW-HD3F", "garbage"), { message: "this code doesn't open the invite" });
 });
+
+// resolveInvite: what pair_join does with what the user pasted.
+import { resolveInvite } from "../src/codes.mjs";
+import { encodeInvite } from "../src/invite.mjs";
+
+const DEFAULT = "https://relay.example.com";
+function relayHolding(code, invite) {
+  const asked = [];
+  const fetchCode = async (relayUrl, lookup) => {
+    asked.push(relayUrl);
+    return lookup === codeLookup(code) ? sealInvite(code, invite) : null;
+  };
+  return { asked, fetchCode };
+}
+
+test("resolves a code on the default relay", async () => {
+  const code = "K7QM-4XPA-9RTW-HD3F";
+  const { asked, fetchCode } = relayHolding(code, INVITE);
+  assert.deepEqual(await resolveInvite("k7qm4xpa9rtwhd3f", { fetchCode, defaultRelay: DEFAULT }), INVITE);
+  assert.deepEqual(asked, [DEFAULT]);
+});
+
+test("uses the relay the code names", async () => {
+  const code = "K7QM-4XPA-9RTW-HD3F";
+  const invite = { ...INVITE, relayUrl: "https://other.example.org" };
+  const { asked, fetchCode } = relayHolding(code, invite);
+  assert.deepEqual(await resolveInvite(`other.example.org/${code}`, { fetchCode, defaultRelay: DEFAULT }), invite);
+  assert.deepEqual(asked, ["https://other.example.org"]);
+});
+
+test("refuses a code whose room is on another relay", async () => {
+  const code = "K7QM-4XPA-9RTW-HD3F";
+  const { fetchCode } = relayHolding(code, { ...INVITE, relayUrl: "https://evil.example.net" });
+  await assert.rejects(resolveInvite(code, { fetchCode, defaultRelay: DEFAULT }), { message: "that code's room is on another relay, so it wasn't used" });
+});
+
+test("unknown code", async () => {
+  const { fetchCode } = relayHolding("K7QM-4XPA-9RTW-HD3F", INVITE);
+  await assert.rejects(resolveInvite("K7QM-4XPA-9RTW-HD3G", { fetchCode, defaultRelay: DEFAULT }), {
+    message: `no invite with that code on ${DEFAULT}: check it, or ask for a new one`,
+  });
+});
+
+test("relay unreachable", async () => {
+  const fetchCode = async (relayUrl) => {
+    throw new Error(`couldn't reach ${relayUrl}`);
+  };
+  await assert.rejects(resolveInvite("K7QM-4XPA-9RTW-HD3F", { fetchCode, defaultRelay: DEFAULT }), {
+    message: `couldn't reach ${DEFAULT} to look up the code`,
+  });
+});
+
+test("up1 still works, and nothing is asked", async () => {
+  const fetchCode = async () => assert.fail("a relay was asked");
+  assert.deepEqual(await resolveInvite(`  ${encodeInvite(INVITE)}  `, { fetchCode, defaultRelay: DEFAULT }), INVITE);
+});
+
+test("text that is neither says what to paste", async () => {
+  await assert.rejects(resolveInvite("hello there", { fetchCode: async () => null, defaultRelay: DEFAULT }), {
+    message: "that isn't an invite: paste the code (like K7QM-4XPA-9RTW-HD3F) or the up1. text",
+  });
+});
