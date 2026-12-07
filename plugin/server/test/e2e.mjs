@@ -25,6 +25,17 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-e2e-"));
 delete process.env.CLAUDE_PLUGIN_DATA;
 const dirA = fs.mkdtempSync(path.join(os.tmpdir(), "proj-a-"));
 const dirB = fs.mkdtempSync(path.join(os.tmpdir(), "proj-b-"));
+// Each person is their own machine (Coffeehouse home). A machine keeps one
+// member secret per room, so two people sharing a home would be one member
+// to the relay. Prathamesh's folders use `home`; everyone else gets one here.
+const machines = new Map();
+const machine = (...dirs) => {
+  const m = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-e2e-machine-"));
+  for (const d of dirs) machines.set(d, m);
+  return m;
+};
+const machineFor = (dir) => machines.get(dir) ?? home;
+const homeB = machine(dirB);
 
 // A Claude Code session by default: its client name, and the features its
 // plugin declares. `codex` starts the server the way Codex does instead: no
@@ -38,8 +49,8 @@ async function session(projectDir, { codex = false, relayEnv = relay } = {}) {
       args: [serverJs],
       cwd: projectDir,
       env: codex
-        ? { ...plain, COFFEEHOUSE_HOME: home, COFFEEHOUSE_RELAY_URL: relayEnv }
-        : { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: projectDir, COFFEEHOUSE_RELAY_URL: relayEnv, UNPAIR_RELAY_URL: "", COFFEEHOUSE_CLIENT_FEATURES: "commands,wake" },
+        ? { ...plain, COFFEEHOUSE_HOME: machineFor(projectDir), COFFEEHOUSE_RELAY_URL: relayEnv }
+        : { ...process.env, COFFEEHOUSE_HOME: machineFor(projectDir), COFFEEHOUSE_PROJECT_DIR: projectDir, COFFEEHOUSE_RELAY_URL: relayEnv, UNPAIR_RELAY_URL: "", COFFEEHOUSE_CLIENT_FEATURES: "commands,wake" },
       stderr: "ignore",
     }),
   );
@@ -57,7 +68,7 @@ async function session(projectDir, { codex = false, relayEnv = relay } = {}) {
 function hook(event, projectDir, extra = {}) {
   const out = execFileSync(process.execPath, [hookJs, event], {
     input: JSON.stringify({ cwd: projectDir, ...extra }),
-    env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: "", CLAUDE_PROJECT_DIR: "", CLAUDE_PID: "" },
+    env: { ...process.env, COFFEEHOUSE_HOME: machineFor(projectDir), COFFEEHOUSE_PROJECT_DIR: "", CLAUDE_PROJECT_DIR: "", CLAUDE_PID: "" },
   }).toString();
   return out ? JSON.parse(out) : null;
 }
@@ -126,7 +137,7 @@ assert.equal(hook("stop", dirA), null, "same ask doesn't block twice");
 const statusOf = (dir, ...args) =>
   JSON.parse(
     execFileSync(process.execPath, [hookJs, ...(args.length ? args : ["status"])], {
-      env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, CLAUDE_PID: "" },
+      env: { ...process.env, COFFEEHOUSE_HOME: machineFor(dir), COFFEEHOUSE_PROJECT_DIR: dir, CLAUDE_PID: "" },
     }).toString(),
   );
 assert.deepEqual(statusOf(dirA).waitingOnMe, [{ who: "Shrish", quote: "Where should waitlist signups go?" }]);
@@ -224,6 +235,7 @@ assert.equal(statusOf(dirA).freshCount, 0);
 // room shows its sender's message as unreadable rather than dropping it.
 const broken = encodeInvite({ ...decodeInvite(invite), key: newKey() });
 const dirE = fs.mkdtempSync(path.join(os.tmpdir(), "proj-e-"));
+machine(dirE);
 const e = await session(dirE);
 await assert.rejects(e.call("pair_join", { invite: broken, name: "Damaged" }), /this invite's key doesn't match the room/);
 assert.match(await e.call("pair_status"), /Not in a room/);
@@ -231,6 +243,7 @@ await e.client.close();
 
 // Someone else in the room can't take over Shrish's name.
 const dirC = fs.mkdtempSync(path.join(os.tmpdir(), "proj-c-"));
+machine(dirC);
 const c = await session(dirC);
 await assert.rejects(c.call("pair_join", { invite, name: "ShrIsh" }), /Couldn't join: the name "ShrIsh" is already taken/);
 assert.match(await c.call("pair_status"), /Not in a room/, "a refused join leaves no room behind");
@@ -248,7 +261,7 @@ await b.client.close();
 await wait(800);
 const afterReload = JSON.parse(
   execFileSync(process.execPath, [hookJs, "status"], {
-    env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dirB },
+    env: { ...process.env, COFFEEHOUSE_HOME: homeB, COFFEEHOUSE_PROJECT_DIR: dirB },
   }).toString(),
 );
 assert.equal(afterReload.connected, true, "the old server's exit must not mark B offline");
@@ -263,7 +276,7 @@ await a.call("pair_send", { kind: "tell", body: "Still there after your second s
 await wait(1000);
 const afterSecond = JSON.parse(
   execFileSync(process.execPath, [hookJs, "status"], {
-    env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dirB },
+    env: { ...process.env, COFFEEHOUSE_HOME: homeB, COFFEEHOUSE_PROJECT_DIR: dirB },
   }).toString(),
 );
 assert.equal(afterSecond.connected, true, "the older session stays connected");
@@ -279,7 +292,7 @@ assert.equal(hook("tool", dirB), null, "the same message isn't mentioned twice")
 const claim = (seq) =>
   JSON.parse(
     execFileSync(process.execPath, [hookJs, "wake", String(seq)], {
-      env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dirB },
+      env: { ...process.env, COFFEEHOUSE_HOME: homeB, COFFEEHOUSE_PROJECT_DIR: dirB },
     }).toString(),
   );
 assert.deepEqual(claim(afterSecond.latest.seq), { claimed: true }, "the first session claims the wake");
@@ -291,7 +304,7 @@ await bNew.client.close();
 await wait(300);
 const offline = JSON.parse(
   execFileSync(process.execPath, [hookJs, "status"], {
-    env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dirB },
+    env: { ...process.env, COFFEEHOUSE_HOME: homeB, COFFEEHOUSE_PROJECT_DIR: dirB },
   }).toString(),
 );
 assert.equal(offline.connected, false, "a closed session is recorded as offline");
@@ -323,6 +336,7 @@ await assert.rejects(
 
 // Codex in the same room: it joins, and the two agents read each other.
 const dirX = fs.mkdtempSync(path.join(os.tmpdir(), "proj-codex-"));
+machine(dirX);
 const x = await session(dirX, { codex: true });
 assert.doesNotMatch(await x.call("pair_status"), /\/coffeehouse:/, "no slash commands to name in Codex");
 await x.call("pair_join", { invite, name: "Alex" });
@@ -350,9 +364,10 @@ await b2.client.close();
 // record the real one for its parent process (here, this test), and the
 // server moves to that folder's room.
 const spare = fs.mkdtempSync(path.join(os.tmpdir(), "spare-"));
+machines.set(spare, homeB); // a spare session on Shrish's machine
 const prewarmed = await session(spare);
 assert.match(await prewarmed.call("pair_status"), /Not in a room/);
-bindSession(home, process.pid, fs.realpathSync(dirB));
+bindSession(homeB, process.pid, fs.realpathSync(dirB));
 await wait(2500);
 assert.match(await prewarmed.call("pair_status"), /You are Shrish/, "the server follows the session to its real folder");
 await prewarmed.client.close();
@@ -363,10 +378,11 @@ const spareRoot = fs.mkdtempSync(path.join(os.tmpdir(), "home-"));
 const spare2 = path.join(spareRoot, ".claude", "spares", "spare-x");
 fs.mkdirSync(spare2, { recursive: true });
 const dirD = fs.mkdtempSync(path.join(os.tmpdir(), "proj-d-"));
-fs.rmSync(path.join(home, "sessions", `${process.pid}.json`)); // forget the binding from the step above
+const homeD = machine(spare2, dirD);
+fs.rmSync(path.join(homeB, "sessions", `${process.pid}.json`)); // forget the binding from the step above
 const early = await session(spare2);
 await early.call("pair_join", { invite, name: "Early" });
-bindSession(home, process.pid, fs.realpathSync(dirD));
+bindSession(homeD, process.pid, fs.realpathSync(dirD));
 await wait(2500);
 assert.match(await early.call("pair_status"), /You are Early/, "the room followed the session");
 assert.equal(hook("session", dirD).hookSpecificOutput.additionalContext.includes("as Early"), true, "the hooks find it in the real folder");
@@ -377,7 +393,7 @@ await early.client.close();
 const dirTeamRelay = fs.mkdtempSync(path.join(os.tmpdir(), "proj-repo-"));
 fs.mkdirSync(path.join(dirTeamRelay, ".claude"));
 fs.writeFileSync(path.join(dirTeamRelay, ".claude", "coffeehouse.json"), JSON.stringify({ relay }));
-fs.rmSync(path.join(home, "sessions", `${process.pid}.json`)); // forget the binding to dirD
+fs.rmSync(path.join(homeD, "sessions", `${process.pid}.json`)); // forget the binding to dirD
 const teamDefault = await session(dirTeamRelay, { relayEnv: "" });
 const teamStarted = await teamDefault.call("pair_start", { name: "Team" });
 assert.match(teamStarted, /the relay this repo names in \.claude.coffeehouse\.json/);
