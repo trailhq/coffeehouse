@@ -19,6 +19,12 @@
   //                                                    GITHUB_CHECK_TOKEN)
   //     "RELAY_ADMINS": "github-login"                 (owns every room)
   //   },
+  // Which rooms the relay allows (src/rooms-policy.js), also optional vars:
+  //     "ROOM_VISIBILITY": "private-only",  no public rooms; rooms made before
+  //                                         count as private
+  //     "INVITE_TTL_HOURS": "4",            a private invite's life, 1 to 12
+  //                                         (12 when unset)
+  //     "REPO_DIRECTORY": "off"             no lookup of a repo's rooms
   "durable_objects": {
     "bindings": [{ "name": "ROOMS", "class_name": "Room" }, { "name": "DIRECTORY", "class_name": "Directory" }]
   },

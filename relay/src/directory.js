@@ -31,16 +31,23 @@ export class Directory extends DurableObject {
       id INTEGER PRIMARY KEY CHECK (id = 1),
       room TEXT NOT NULL,
       sealed TEXT,
-      created_at INTEGER NOT NULL
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER
     )`);
   }
 
-  async put({ room, sealed }) {
-    this.sql.exec(`INSERT OR REPLACE INTO code (id, room, sealed, created_at) VALUES (1, ?, ?, ?)`, room, sealed, Date.now());
+  // expiresAt: when a private invite stops working; null for a public
+  // room's standing code, which lasts until the room is rotated.
+  async put({ room, sealed, expiresAt = null }) {
+    this.sql.exec(`INSERT OR REPLACE INTO code (id, room, sealed, created_at, expires_at) VALUES (1, ?, ?, ?, ?)`, room, sealed, Date.now(), expiresAt);
   }
 
   async get() {
-    const row = this.sql.exec(`SELECT sealed FROM code WHERE id = 1`).toArray()[0];
+    const row = this.sql.exec(`SELECT sealed, expires_at FROM code WHERE id = 1`).toArray()[0];
+    if (row?.expires_at != null && Date.now() > row.expires_at) {
+      await this.drop();
+      return null;
+    }
     return row?.sealed ? { sealed: row.sealed } : null;
   }
 

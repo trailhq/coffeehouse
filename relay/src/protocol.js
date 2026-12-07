@@ -14,6 +14,10 @@
 //   { type: "require_sign_in" }     owner only: from now on, only GitHub-signed-in
 //                                   members may connect
 //   { type: "remove", name }        owner only: drop a member and their account
+//   { type: "make_private" }        creator only: from now on only members
+//                                   admitted with a one-time invite may join;
+//                                   everyone in the room stays in
+//   { type: "invites" }             ask for a private room's invites
 //
 // Relay -> client frames:
 //   { type: "msg", seq, from, ts, id, payload, login? }
@@ -31,6 +35,12 @@
 //                                   (after each sync, one per member who has)
 //   { type: "error", error }
 //   { type: "notice", text }        the outcome of require_sign_in or remove
+//   { type: "room", visibility, creator, badgeKey }
+//                                   on connect and after a change: whether the
+//                                   room is public or private, whether this
+//                                   connection is its creator, and its badge key
+//   { type: "invites", invites: [{ createdBy, expiresAt, usedBy, usedAt }] }
+//                                   a private room's invites, by name
 
 export const MAX_PAYLOAD_CHARS = 64 * 1024;
 export const MAX_NAME_CHARS = 32;
@@ -101,6 +111,10 @@ export function parseClientFrame(raw) {
   }
 
   if (frame.type === "require_sign_in") return { type: "require_sign_in" };
+
+  if (frame.type === "make_private") return { type: "make_private" };
+
+  if (frame.type === "invites") return { type: "invites" };
 
   if (frame.type === "remove") return { type: "remove", name: validateName(frame.name) };
 

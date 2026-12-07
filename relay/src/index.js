@@ -8,11 +8,13 @@
 //   GET  /metrics                               -> usage counts, when enabled (see metrics.js)
 //   POST /rooms/:room/codes                     -> { ok } (a member stores an invite code's sealed copy)
 //   GET  /codes/:lookup                         -> { sealed } (see directory.js)
+//   POST /rooms/:room/redeem                    -> { ok } (a private room's one-time invite admits a member)
 //
 // The room token is checked on every connection; only its SHA-256 is stored.
 
 import { DurableObject } from "cloudflare:workers";
 import { Directory, validateLookup, validateSealed } from "./directory.js";
+import { effectiveVisibility, policyOf, roomsConfig } from "./rooms-policy.js";
 import { BADGE_HEADERS, badgeJson, badgeKey, badgeSvg, isBadgeKey } from "./badge.js";
 import { allowed, clientKey, tooMany } from "./limits.js";
 import { Metrics, metricsResponse } from "./metrics.js";
@@ -44,13 +46,17 @@ export default {
       // The creator's member-secret hash, if the client sent it: their first
       // GitHub sign-in from that device makes them the room's owner.
       let creator = null;
+      let visibility = null;
       try {
         const body = await request.json();
         if (typeof body?.creator === "string" && /^[A-Za-z0-9_-]{43}$/.test(body.creator)) creator = body.creator;
+        if (body?.visibility === "public" || body?.visibility === "private") visibility = body.visibility;
       } catch {
         // No body: a client from before sign-in.
       }
-      await stub.init(await sha256(token), creator);
+      const policy = policyOf(env);
+      if (policy.privateOnly && visibility === "public") return new Response("this relay allows private rooms only", { status: 400 });
+      await stub.init(await sha256(token), creator, policy.privateOnly ? "private" : visibility);
       ctx.waitUntil(record(new Metrics(env.METRICS).roomCreated(room)));
       return Response.json({ room, token });
     }
@@ -60,10 +66,10 @@ export default {
     }
 
     if (request.method === "GET" && url.pathname === "/config") {
-      return Response.json(publicConfig(githubConfig(env)));
+      return Response.json({ ...publicConfig(githubConfig(env)), rooms: roomsConfig(policyOf(env)) });
     }
 
-    const codes = url.pathname.match(/^\/rooms\/([^/]+)\/codes$/);
+    const codes = url.pathname.match(/^\/rooms\/([^/]+)\/(?:codes|redeem)$/);
     if (codes && request.method === "POST") {
       try {
         validateRoomId(codes[1]);
@@ -155,6 +161,7 @@ export class Room extends DurableObject {
   //   3: reads, how far each member has read (read receipts).
   //   4: GitHub sign-in (devices, removed, sender_login).
   //   5: codes, the invite codes this room's members made (directory.js).
+  //   6: admitted and tickets, for private rooms.
   migrate() {
     const row = this.sql.exec(`SELECT value FROM meta WHERE key = 'schema'`).toArray();
     const version = row.length ? Number(row[0].value) : 1;
@@ -195,11 +202,68 @@ export class Room extends DurableObject {
       this.sql.exec(`CREATE TABLE IF NOT EXISTS codes (lookup TEXT PRIMARY KEY, created_at INTEGER NOT NULL)`);
       this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '5')`);
     }
+    if (version < 6) {
+      // A private room lets in only the member secrets in admitted: its
+      // members when it went private, and whoever redeemed a ticket since.
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS admitted (secret_hash TEXT PRIMARY KEY, via TEXT NOT NULL, at INTEGER NOT NULL)`);
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS tickets (
+        hash TEXT PRIMARY KEY,
+        lookup TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        redeemed_by TEXT,
+        redeemed_name TEXT,
+        redeemed_at INTEGER
+      )`);
+      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '6')`);
+    }
   }
 
   meta(key) {
     const row = this.sql.exec(`SELECT value FROM meta WHERE key = ?`, key).toArray();
     return row.length ? row[0].value : null;
+  }
+
+  visibility() {
+    return effectiveVisibility(this.meta("visibility") ?? undefined, policyOf(this.env));
+  }
+
+  // Why a private room won't let this member secret in, or null.
+  privateRefusal(secretHash) {
+    if (this.visibility() !== "private") return null;
+    const admitted = this.sql.exec(`SELECT 1 FROM admitted WHERE secret_hash = ?`, secretHash).toArray().length > 0;
+    return admitted ? null : "this is a private room: join with an invite code";
+  }
+
+  isCreator(secretHash) {
+    const creator = this.meta("creator_hash");
+    return Boolean(creator && secretHash && safeEqual(creator, secretHash));
+  }
+
+  // The room as a connection sees it. The badge key is the pinned one when
+  // there is one (a rotated room), else derived from the token as always.
+  async roomFrame(secretHash) {
+    const badge = this.meta("badge_key") ?? (await badgeKey(this.meta("token_hash")));
+    return { type: "room", visibility: this.visibility(), creator: this.isCreator(secretHash), badgeKey: badge };
+  }
+
+  async broadcastRoom() {
+    for (const ws of this.live()) {
+      try {
+        ws.send(JSON.stringify(await this.roomFrame(ws.deserializeAttachment().secretHash)));
+      } catch {
+        // Closing.
+      }
+    }
+  }
+
+  // Drops every invite code this room made (a room going private, or rotated).
+  async dropCodes() {
+    for (const { lookup } of this.sql.exec(`SELECT lookup FROM codes`).toArray()) {
+      await this.env.DIRECTORY.getByName(`code:${lookup}`).drop();
+    }
+    this.sql.exec(`DELETE FROM codes`);
   }
 
   requireSignIn() {
@@ -400,12 +464,70 @@ export class Room extends DurableObject {
     if (!stored) return new Response("no such room", { status: 404 });
     if (!safeEqual(await sha256(String(body?.token ?? "")), stored)) return new Response("wrong room token", { status: 403 });
     if (!this.isMemberSecret(secretHash)) return new Response("not a member of this room", { status: 403 });
+    if (this.visibility() === "private") {
+      // A private room's invite is one-time: a ticket the joiner redeems, and
+      // a code that lasts the policy's hours. It is never a standing code.
+      const ticketHash = body?.ticketHash;
+      if (typeof ticketHash !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(ticketHash)) {
+        return new Response("a private room's invites are one-time; update Coffeehouse", { status: 400 });
+      }
+      let by = "a member";
+      try {
+        if (body?.name !== undefined) by = validateName(body.name);
+      } catch {
+        // Recorded without a name.
+      }
+      const expiresAt = Date.now() + policyOf(this.env).ttlHours * 60 * 60 * 1000;
+      this.sql.exec(
+        `INSERT INTO tickets (hash, lookup, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
+        ticketHash,
+        lookup,
+        by,
+        Date.now(),
+        expiresAt,
+      );
+      await this.env.DIRECTORY.getByName(`code:${lookup}`).put({ room, sealed, expiresAt });
+      return Response.json({ ok: true, expiresAt });
+    }
     const count = this.sql.exec(`SELECT COUNT(*) AS n FROM codes`).toArray()[0].n;
     if (count >= MAX_CODES_PER_ROOM) {
       return new Response(`this room has ${MAX_CODES_PER_ROOM} invite codes; rotate it to start over`, { status: 409 });
     }
     this.sql.exec(`INSERT OR REPLACE INTO codes (lookup, created_at) VALUES (?, ?)`, lookup, Date.now());
     await this.env.DIRECTORY.getByName(`code:${lookup}`).put({ room, sealed });
+    return Response.json({ ok: true });
+  }
+
+  // POST /rooms/:room/redeem { ticket, member, name }
+  // A private room's one-time invite admits the member secret that redeems
+  // it. The same secret may redeem it again (a join retried under another
+  // name); anyone else is refused.
+  async redeem(request) {
+    let body, secretHash, name;
+    try {
+      body = await request.json();
+      secretHash = await sha256(validateMemberSecret(body?.member));
+      name = validateName(body?.name);
+    } catch (err) {
+      return new Response(err instanceof ProtocolError ? err.message : "bad request", { status: 400 });
+    }
+    if (typeof body?.ticket !== "string" || body.ticket.length < 32 || body.ticket.length > 128) {
+      return new Response("not an invite to this room", { status: 403 });
+    }
+    const row = this.sql.exec(`SELECT * FROM tickets WHERE hash = ?`, await sha256(body.ticket)).toArray()[0];
+    if (!row) return new Response("not an invite to this room", { status: 403 });
+    if (row.redeemed_by && !safeEqual(row.redeemed_by, secretHash)) {
+      return new Response("this invite was already used; ask for a new one", { status: 410 });
+    }
+    if (!row.redeemed_by && Date.now() > row.expires_at) {
+      const hours = Math.round((row.expires_at - row.created_at) / (60 * 60 * 1000));
+      return new Response(`this invite expired (they last ${hours} hours); ask for a new one`, { status: 410 });
+    }
+    if (!row.redeemed_by) {
+      this.sql.exec(`UPDATE tickets SET redeemed_by = ?, redeemed_name = ?, redeemed_at = ? WHERE hash = ?`, secretHash, name, Date.now(), row.hash);
+      await this.env.DIRECTORY.getByName(`code:${row.lookup}`).drop();
+    }
+    this.sql.exec(`INSERT OR IGNORE INTO admitted (secret_hash, via, at) VALUES (?, 'invite', ?)`, secretHash, Date.now());
     return Response.json({ ok: true });
   }
 
@@ -416,17 +538,21 @@ export class Room extends DurableObject {
     return this.sql.exec(`SELECT 1 FROM devices WHERE secret_hash = ?`, secretHash).toArray().length > 0;
   }
 
-  async init(tokenHash, creatorHash = null) {
+  async init(tokenHash, creatorHash = null, visibility = null) {
     const existing = this.sql.exec(`SELECT value FROM meta WHERE key = 'token_hash'`).toArray();
     if (existing.length > 0) throw new Error("room already exists");
     this.sql.exec(`INSERT INTO meta (key, value) VALUES ('token_hash', ?)`, tokenHash);
     if (creatorHash) this.sql.exec(`INSERT INTO meta (key, value) VALUES ('creator_hash', ?)`, creatorHash);
+    if (visibility) this.sql.exec(`INSERT INTO meta (key, value) VALUES ('visibility', ?)`, visibility);
+    // A private room's creator is its first admitted member.
+    if (visibility === "private" && creatorHash) this.sql.exec(`INSERT INTO admitted (secret_hash, via, at) VALUES (?, 'creator', ?)`, creatorHash, Date.now());
   }
 
   async fetch(request) {
     const url = new URL(request.url);
     if (request.method === "POST" && url.pathname.endsWith("/sign-in")) return this.signIn(request);
     if (request.method === "POST" && url.pathname.endsWith("/codes")) return this.addCode(request);
+    if (request.method === "POST" && url.pathname.endsWith("/redeem")) return this.redeem(request);
     if (request.method === "GET" && url.pathname.includes("/badge/")) return this.badge(url);
     const stored = this.sql.exec(`SELECT value FROM meta WHERE key = 'token_hash'`).toArray();
     if (stored.length === 0) return new Response("no such room", { status: 404 });
@@ -443,6 +569,9 @@ export class Room extends DurableObject {
     } catch (err) {
       return new Response(err.message, { status: 400 });
     }
+
+    const closed = this.privateRefusal(secretHash);
+    if (closed) return new Response(closed, { status: 403 });
 
     // A name belongs to the first member secret that used it, or, once
     // signed in, to a GitHub account and the devices it signed in from.
@@ -479,7 +608,8 @@ export class Room extends DurableObject {
     const counted = url.searchParams.get("count") !== "0";
     // connectedAt: for the sweep, until the first ping. activeAt: when this
     // session last had a turn; none yet, so a new connection starts idle.
-    server.serializeAttachment({ name, login, githubId, room, counted, connectedAt: Date.now(), activeAt: 0 });
+    server.serializeAttachment({ name, login, githubId, room, counted, connectedAt: Date.now(), activeAt: 0, secretHash });
+    server.send(JSON.stringify(await this.roomFrame(secretHash)));
     if (room && counted) void record(this.metrics.seatActive(room, skeleton));
     await this.scheduleSweep();
     this.broadcastPresence();
@@ -528,6 +658,42 @@ export class Room extends DurableObject {
       const now = Date.now();
       ws.serializeAttachment({ ...a, activeAt: turnTime(a.activeAt, frame.ago, now) });
       if (this.activeNow(now) !== this.meta("active_shown")) this.broadcastPresence();
+      return;
+    }
+
+    if (frame.type === "make_private") {
+      const { secretHash } = ws.deserializeAttachment();
+      if (!this.isCreator(secretHash)) {
+        ws.send(JSON.stringify({ type: "error", error: "only the room's creator can make it private" }));
+        return;
+      }
+      if (this.visibility() === "private") {
+        ws.send(JSON.stringify({ type: "notice", text: "This room is already private." }));
+        return;
+      }
+      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('visibility', 'private')`);
+      const now = Date.now();
+      for (const table of ["members", "devices"]) {
+        for (const { secret_hash } of this.sql.exec(`SELECT secret_hash FROM ${table}`).toArray()) {
+          this.sql.exec(`INSERT OR IGNORE INTO admitted (secret_hash, via, at) VALUES (?, 'before private', ?)`, secret_hash, now);
+        }
+      }
+      await this.dropCodes();
+      for (const peer of this.live()) {
+        try {
+          peer.send(JSON.stringify({ type: "notice", text: `${name} made this room private. Everyone in it stays in; each new invite works once.` }));
+        } catch {
+          // Closing.
+        }
+      }
+      await this.broadcastRoom();
+      return;
+    }
+
+    if (frame.type === "invites") {
+      const rows = this.sql.exec(`SELECT created_by, expires_at, redeemed_name, redeemed_at FROM tickets ORDER BY created_at DESC LIMIT 100`).toArray();
+      const invites = rows.map((r) => ({ createdBy: r.created_by, expiresAt: r.expires_at, usedBy: r.redeemed_name ?? null, usedAt: r.redeemed_at ?? null }));
+      ws.send(JSON.stringify({ type: "invites", invites }));
       return;
     }
 
