@@ -13,7 +13,9 @@
 //                                   most once a minute
 //   { type: "require_sign_in" }     owner only: from now on, only GitHub-signed-in
 //                                   members may connect
-//   { type: "remove", name }        owner only: drop a member and their account
+//   { type: "remove", name }        owner only: drop a member and ban them:
+//                                   their secret, the agent accounts seen with
+//                                   it, and other secrets seen with those
 //
 // Relay -> client frames:
 //   { type: "msg", seq, from, ts, id, payload, login? }
@@ -31,6 +33,10 @@
 //                                   (after each sync, one per member who has)
 //   { type: "error", error }
 //   { type: "notice", text }        the outcome of require_sign_in or remove
+//
+// Connecting: GET /rooms/:room/ws?token&name&member[&agents][&count]. The
+// relay refuses a banned member with 403 before the upgrade, and closes the
+// connections of someone removed with 4003.
 
 export const MAX_PAYLOAD_CHARS = 64 * 1024;
 export const MAX_NAME_CHARS = 32;
@@ -126,6 +132,25 @@ export function validateMemberSecret(secret) {
     throw new ProtocolError("member secret missing or malformed; update the Coffeehouse plugin (it was called unpair)");
   }
   return secret;
+}
+
+// Per-room hashes of the agent accounts a member connects with (the Claude,
+// ChatGPT or Grok account behind their agent), sent as ?agents=h1,h2. The
+// client hashes each account id with the room id, so the relay sees no id and
+// can't match a person across rooms. A removal bans these along with the
+// member's secret. Self-reported: they keep out someone rejoining casually,
+// not someone who changes their plugin. Malformed ones are ignored, and a
+// client from before them sends none.
+export const MAX_AGENT_HASHES = 4;
+const AGENT_HASH = /^[A-Za-z0-9_-]{43}$/;
+
+export function agentHashes(param) {
+  const kept = [];
+  for (const h of String(param ?? "").split(",")) {
+    if (AGENT_HASH.test(h) && !kept.includes(h)) kept.push(h);
+    if (kept.length === MAX_AGENT_HASHES) break;
+  }
+  return kept;
 }
 
 const ROOM_ID = /^[a-z0-9]{16,64}$/;

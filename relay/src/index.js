@@ -18,6 +18,7 @@ import { SILENT_CLOSE, SWEEP_MS, isActive, isSilent, presenceOf, turnTime } from
 import {
   MAX_MESSAGES_PER_ROOM,
   ProtocolError,
+  agentHashes,
   parseClientFrame,
   randomRoomId,
   randomToken,
@@ -123,6 +124,11 @@ export class Room extends DurableObject {
   //      Rows are rewritten in insertion order; when two old names share a
   //      skeleton, the first owner keeps it.
   //   3: reads, how far each member has read (read receipts).
+  //   4: GitHub sign-in (below).
+  //   5: removal without sign-in. identities: each member secret with the
+  //      agent-account hashes it connected with. bans: one row per removal,
+  //      and the secrets and agent hashes it keeps out, each tied to its ban
+  //      so a ban can be listed or lifted whole.
   migrate() {
     const row = this.sql.exec(`SELECT value FROM meta WHERE key = 'schema'`).toArray();
     const version = row.length ? Number(row[0].value) : 1;
@@ -159,6 +165,23 @@ export class Room extends DurableObject {
       this.sql.exec(`ALTER TABLE messages ADD COLUMN sender_login TEXT`);
       this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '4')`);
     }
+    if (version < 5) {
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS identities (
+        secret_hash TEXT NOT NULL,
+        agent_hash TEXT NOT NULL,
+        ts INTEGER NOT NULL,
+        PRIMARY KEY (secret_hash, agent_hash)
+      )`);
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS bans (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        by_name TEXT NOT NULL,
+        ts INTEGER NOT NULL
+      )`);
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS banned_secrets (secret_hash TEXT PRIMARY KEY, ban_id INTEGER NOT NULL)`);
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS banned_agents (agent_hash TEXT PRIMARY KEY, ban_id INTEGER NOT NULL)`);
+      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '5')`);
+    }
   }
 
   meta(key) {
@@ -176,6 +199,31 @@ export class Room extends DurableObject {
 
   isOwner(githubId, login) {
     return isOwner({ githubId, login, owners: this.owners(), admins: githubConfig(this.env).admins });
+  }
+
+  // Who may remove members: the room's creator, from a device holding the
+  // member secret that made the room, with no sign-in needed; or, as before,
+  // a GitHub-signed-in owner or relay admin. Never an agent hash: those are
+  // self-reported, fine for keeping someone out, not for letting them act.
+  ownsRoom({ secretHash, githubId, login }) {
+    const creator = this.meta("creator_hash");
+    if (creator && typeof secretHash === "string" && safeEqual(creator, secretHash)) return true;
+    return this.isOwner(githubId, login);
+  }
+
+  // The ban keeping out this member secret, or any of these agent hashes.
+  banOf(secretHash, agents) {
+    const bySecret = this.sql
+      .exec(`SELECT b.by_name FROM banned_secrets s JOIN bans b ON b.id = s.ban_id WHERE s.secret_hash = ?`, secretHash)
+      .toArray();
+    if (bySecret.length) return bySecret[0];
+    for (const h of agents) {
+      const byAgent = this.sql
+        .exec(`SELECT b.by_name FROM banned_agents a JOIN bans b ON b.id = a.ban_id WHERE a.agent_hash = ?`, h)
+        .toArray();
+      if (byAgent.length) return byAgent[0];
+    }
+    return null;
   }
 
   memberRow(skeleton) {
@@ -372,6 +420,12 @@ export class Room extends DurableObject {
     } catch (err) {
       return new Response(err.message, { status: 400 });
     }
+    const agents = agentHashes(url.searchParams.get("agents"));
+    // Someone removed stays out, under any name: by their secret, which the
+    // plugin keeps one of per machine and room, or by an agent account seen
+    // with it. Refused before the name is looked at, so it isn't claimed.
+    const ban = this.banOf(secretHash, agents);
+    if (ban) return new Response(`removed from this room by ${ban.by_name}`, { status: 403 });
 
     // A name belongs to the first member secret that used it, or, once
     // signed in, to a GitHub account and the devices it signed in from.
@@ -391,6 +445,9 @@ export class Room extends DurableObject {
       return new Response(reason, { status: verdict.status });
     }
     if (verdict.claim) this.sql.exec(`INSERT INTO members (name, secret_hash) VALUES (?, ?)`, skeleton, secretHash);
+    for (const h of agents) {
+      this.sql.exec(`INSERT OR IGNORE INTO identities (secret_hash, agent_hash, ts) VALUES (?, ?, ?)`, secretHash, h, Date.now());
+    }
     const login = verdict.signedIn ? row.login : null;
     const githubId = verdict.signedIn ? row.github_id : null;
 
@@ -408,7 +465,9 @@ export class Room extends DurableObject {
     const counted = url.searchParams.get("count") !== "0";
     // connectedAt: for the sweep, until the first ping. activeAt: when this
     // session last had a turn; none yet, so a new connection starts idle.
-    server.serializeAttachment({ name, login, githubId, room, counted, connectedAt: Date.now(), activeAt: 0 });
+    // secretHash and agents: who this connection is, for owner actions and so
+    // a removal can close every connection it bans.
+    server.serializeAttachment({ name, login, githubId, secretHash, agents, room, counted, connectedAt: Date.now(), activeAt: 0 });
     if (room && counted) void record(this.metrics.seatActive(room, skeleton));
     await this.scheduleSweep();
     this.broadcastPresence();
@@ -416,7 +475,7 @@ export class Room extends DurableObject {
   }
 
   async webSocketMessage(ws, raw) {
-    const { name, login, githubId, room, counted } = ws.deserializeAttachment();
+    const { name, login, githubId, secretHash, agents: myAgents = [], room, counted } = ws.deserializeAttachment();
     let frame;
     try {
       frame = parseClientFrame(raw);
@@ -481,12 +540,8 @@ export class Room extends DurableObject {
     }
 
     if (frame.type === "remove") {
-      if (!this.requireSignIn()) {
-        ws.send(JSON.stringify({ type: "error", error: "removing someone only holds in a room that requires GitHub sign-in; require it first" }));
-        return;
-      }
-      if (!this.isOwner(githubId, login)) {
-        ws.send(JSON.stringify({ type: "error", error: "only the room's owner (its creator) or a relay admin can remove members" }));
+      if (!this.ownsRoom({ secretHash, githubId, login })) {
+        ws.send(JSON.stringify({ type: "error", error: "only the room's owner (its creator, from the device that started it) or a relay admin can remove members" }));
         return;
       }
       const skeleton = nameSkeleton(frame.name);
@@ -495,20 +550,46 @@ export class Room extends DurableObject {
         ws.send(JSON.stringify({ type: "error", error: `nobody named "${frame.name}" in this room` }));
         return;
       }
-      if (target.github_id === githubId) {
+      if (safeEqual(target.secret_hash, secretHash ?? "") || (githubId != null && target.github_id === githubId)) {
         ws.send(JSON.stringify({ type: "error", error: "you can't remove yourself" }));
         return;
       }
-      if (this.isOwner(target.github_id, target.login)) {
+      if (this.ownsRoom({ secretHash: target.secret_hash, githubId: target.github_id, login: target.login })) {
         ws.send(JSON.stringify({ type: "error", error: `${frame.name} is an owner of this room and can't be removed` }));
         return;
       }
+      const by = login ?? name;
+      // The ban: the member's secret, every agent account seen with it, and
+      // every other secret seen with one of those accounts (the same person
+      // on another machine). Never the remover's or the creator's own: an
+      // account they share with the member (one person's two sessions, or a
+      // shared account) is left out, so the ban can't reach them through it.
+      const agentsOf = (secret) =>
+        secret ? this.sql.exec(`SELECT agent_hash FROM identities WHERE secret_hash = ?`, secret).toArray().map((r) => r.agent_hash) : [];
+      const creator = this.meta("creator_hash");
+      const keep = new Set([secretHash, creator].filter(Boolean));
+      const theirs = new Set([...myAgents, ...agentsOf(secretHash), ...agentsOf(creator)]);
+      const agents = new Set(agentsOf(target.secret_hash).filter((h) => !theirs.has(h)));
+      const secrets = new Set([target.secret_hash]);
+      for (const h of agents) {
+        for (const r of this.sql.exec(`SELECT secret_hash FROM identities WHERE agent_hash = ?`, h).toArray()) {
+          if (!keep.has(r.secret_hash)) secrets.add(r.secret_hash);
+        }
+      }
+      const ban = this.sql
+        .exec(`INSERT INTO bans (name, by_name, ts) VALUES (?, ?, ?) RETURNING id`, frame.name, by, Date.now())
+        .one().id;
+      for (const s of secrets) {
+        this.sql.exec(`INSERT OR REPLACE INTO banned_secrets (secret_hash, ban_id) VALUES (?, ?)`, s, ban);
+        this.sql.exec(`DELETE FROM members WHERE secret_hash = ?`, s);
+      }
+      for (const h of agents) this.sql.exec(`INSERT OR REPLACE INTO banned_agents (agent_hash, ban_id) VALUES (?, ?)`, h, ban);
       if (target.github_id != null) {
         this.sql.exec(
           `INSERT OR REPLACE INTO removed (github_id, login, by_login, ts) VALUES (?, ?, ?, ?)`,
           target.github_id,
           target.login,
-          login,
+          by,
           Date.now(),
         );
         this.sql.exec(`DELETE FROM devices WHERE github_id = ?`, target.github_id);
@@ -516,12 +597,17 @@ export class Room extends DurableObject {
       }
       this.sql.exec(`DELETE FROM members WHERE name = ?`, skeleton);
       this.closeWhere(
-        (a) => nameSkeleton(a.name) === skeleton || (target.github_id != null && a.githubId === target.github_id),
+        (a) =>
+          secrets.has(a.secretHash) ||
+          (a.agents ?? []).some((h) => agents.has(h)) ||
+          nameSkeleton(a.name) === skeleton ||
+          (target.github_id != null && a.githubId === target.github_id),
         4003,
-        `removed from this room by ${login}`,
+        `removed from this room by ${by}`,
       );
       const who = target.login ? `${frame.name} (GitHub ${target.login})` : frame.name;
-      ws.send(JSON.stringify({ type: "notice", text: `Removed ${who}. They can't connect or sign in to this room again.` }));
+      const reach = target.login ? "their GitHub account" : agents.size ? "that machine or that agent account" : "that machine";
+      ws.send(JSON.stringify({ type: "notice", text: `Removed ${who}. They can't connect to this room again from ${reach}.` }));
       this.broadcastPresence();
       return;
     }
