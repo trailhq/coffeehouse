@@ -9,8 +9,9 @@ import { openRoom, roomCommand } from './room'
 // item earns a place on it only if it answers "do I need to do something?" or
 // "why am I still waiting?"; everything else lives in /coffeehouse:status. It names
 // people and quotes their first words, never message numbers, says who is
-// active in the room, and has one button, the command that opens the room
-// pane, where everything there is to read lives. It draws in the AbovePrompt band rather than the status line,
+// active in the room, and the whole line is a button that opens the room
+// pane, where everything there is to read lives, ending in a label that names
+// the command (Open the room /room). It draws in the AbovePrompt band rather than the status line,
 // which Claude Code marks with a warning sign. While the session sits idle, a
 // new message also starts a turn, so Claude reads it without waiting for the
 // person's next prompt. That turn may run with nobody watching, so its prompt
@@ -37,8 +38,14 @@ type Status = {
   // (connected, but nobody working there). Null or absent when the relay
   // doesn't tell them apart.
   active?: string[] | null
-  // Everything unread, addressed to me or not.
+  // Everything Claude hasn't read, addressed to me or not.
   unread?: number
+  // What's new to the person since they last pressed Mark all read in the
+  // room pane: the count the line shows. Absent from an older script, when
+  // `unread` stands in.
+  freshCount?: number
+  // Questions to me the person set aside (Later): still open, not red.
+  later?: unknown[]
   toAnswer?: number
   awaiting?: number
   waitingOnMe?: Quoted[]
@@ -53,7 +60,7 @@ type Status = {
   unreadForMe?: number
   // `agent`: which agent sent it ("Codex"); messages from before senders
   // said, and older hooks, mean Claude (see agentLabel).
-  latestForMe?: { seq: number; from: string; kind: string; agent?: string } | null
+  latestForMe?: { seq: number; from: string; kind: string; agent?: string; quote?: string } | null
 }
 
 // "Priya's Codex": a teammate and the agent that sent their message.
@@ -67,8 +74,9 @@ type Tone = 'attention' | 'news' | 'quiet' | 'trouble'
 // The headline before it is fitted to a width: the main item (`lead`, with
 // the `quote` and `tail` that belong to it), the short notes of what else is
 // going on, the unread count and a newer version.
-// `here`: who is active in the room, when something else leads.
-type Notes = { replies?: string; answered?: string; waiting?: string; here?: string }
+// `here`: who is active in the room, when something else leads. A reply to
+// me is counted among what's new, so it has no note of its own.
+type Notes = { later?: string; answered?: string; waiting?: string; here?: string }
 export type Headline = {
   icon: string
   tone: Tone
@@ -131,12 +139,13 @@ export function headline(s: Status): Headline | undefined {
   const replies = s.replies ?? []
   const answered = s.answeredForYou ?? []
   const waiting = s.waitingOn ?? []
-  const unread = s.unread ?? 0
+  const later = s.later ?? []
+  const unread = s.freshCount ?? s.unread ?? 0
   const rest = { unread, ...(s.update ? { update: s.update } : {}) }
   // Who a question of mine waits on: the people it named, else the room.
   const on = (w: Waiting) => (w.who.length ? w.who : ['the room'])
-  const notes: Required<Notes> = {
-    replies: plural(replies.length, 'reply', 'replies'),
+  const notes: Required<Omit<Notes, 'here'>> = {
+    later: plural(later.length, 'open question', 'open questions'),
     answered: `${answered.length} answered for you`,
     // Named, so it says whose answer is awaited, not just how many.
     waiting: `you're waiting on ${someNames(waiting.flatMap(on))}`,
@@ -145,8 +154,8 @@ export function headline(s: Status): Headline | undefined {
   // is the last note otherwise.
   const here = presence(s)
   // The notes of everything below the item that leads.
-  const below = (...keys: ('replies' | 'answered' | 'waiting')[]): Notes => ({
-    ...Object.fromEntries(keys.filter(k => ({ replies, answered, waiting })[k].length).map(k => [k, notes[k]])),
+  const below = (...keys: ('later' | 'answered' | 'waiting')[]): Notes => ({
+    ...Object.fromEntries(keys.filter(k => ({ later, answered, waiting })[k].length).map(k => [k, notes[k]])),
     ...(here ? { here: here.text } : {}),
   })
 
@@ -156,30 +165,33 @@ export function headline(s: Status): Headline | undefined {
       askers.length === 1
         ? { lead: `${askers[0]} is waiting on you`, quote: asked[0]!.quote }
         : { lead: `${askers.length} people are waiting on you: ${someNames(askers)}` }
-    return { ...rest, ...main, icon: '↩', tone: 'attention', notes: below('replies', 'answered', 'waiting') }
+    return { ...rest, ...main, icon: '↩', tone: 'attention', notes: below('later', 'answered', 'waiting') }
   }
   if (replies.length) {
     const main =
       replies.length === 1
         ? { lead: `${replies[0]!.who} answered`, quote: replies[0]!.quote }
         : { lead: `${replies.length} replies: ${someNames(replies.map(r => r.who))}` }
-    return { ...rest, ...main, icon: '✉', tone: 'news', notes: below('answered', 'waiting') }
+    return { ...rest, ...main, icon: '✉', tone: 'news', notes: below('later', 'answered', 'waiting') }
   }
   if (answered.length) {
     const main =
       answered.length === 1
         ? { lead: `Answered ${answered[0]!.who} for you`, quote: answered[0]!.quote }
         : { lead: `Answered ${someNames(answered.map(a => a.who))} for you` }
-    return { ...rest, ...main, icon: '✓', tone: 'news', notes: below('waiting') }
+    return { ...rest, ...main, icon: '✓', tone: 'news', notes: below('later', 'waiting') }
   }
   if (waiting.length) {
     const main =
       waiting.length === 1
         ? { lead: `You're waiting on ${someNames(on(waiting[0]!))}`, quote: waiting[0]!.quote, tail: waiting[0]!.seen ? 'seen' : 'not seen yet' }
         : { lead: `You're waiting on ${someNames(waiting.flatMap(on))}` }
-    return { ...rest, ...main, icon: '⏳', tone: 'quiet', notes: below() }
+    return { ...rest, ...main, icon: '⏳', tone: 'quiet', notes: below('later') }
   }
-  if (unread) return { ...rest, icon: '✉', lead: `${unread} unread`, tone: 'news', notes: below(), unreadLeads: true }
+  // Questions set aside are still open, but no longer red: they lead only
+  // when nothing else does, and quietly.
+  if (later.length) return { ...rest, icon: '●', lead: notes.later, tone: 'quiet', notes: below() }
+  if (unread) return { ...rest, icon: '✉', lead: `${unread} new`, tone: 'news', notes: below(), unreadLeads: true }
   if (!here) return { ...rest, icon: '○', lead: 'No one else online · all caught up', tone: 'quiet', notes: {} }
   return { ...rest, icon: here.anyone ? '●' : '○', lead: `${here.text} · all caught up`, tone: 'quiet', notes: {} }
 }
@@ -199,6 +211,7 @@ export function presence(s: Status): { text: string; anyone: boolean } | undefin
 
 // A quote cut shorter, at a word boundary.
 const SHORT_QUOTE = 20
+const TOAST_QUOTE = 40
 function shorter(quote: string, max: number): string {
   const text = quote.replace(/…$/, '')
   if (text.length <= max) return quote
@@ -212,8 +225,8 @@ type Dropped = keyof Notes | 'update'
 function build(h: Headline, quote: string | undefined, dropped: Dropped[]): Line {
   const rest = [
     h.tail,
-    ...(['replies', 'answered', 'waiting'] as const).map(k => (dropped.includes(k) ? undefined : h.notes[k])),
-    h.unread && !h.unreadLeads ? `${h.unread} unread` : undefined,
+    ...(['later', 'answered', 'waiting'] as const).map(k => (dropped.includes(k) ? undefined : h.notes[k])),
+    h.unread && !h.unreadLeads ? `${h.unread} new` : undefined,
     dropped.includes('here') ? undefined : h.notes.here,
   ].filter(Boolean)
   return {
@@ -223,8 +236,9 @@ function build(h: Headline, quote: string | undefined, dropped: Dropped[]): Line
   }
 }
 
-// What the room button says after its command, where there is room for it.
-export const ROOM_HINT = 'to see everything'
+// What the label at the end of the line says before the command, where there
+// is room for it: `Open the room /room`.
+export const OPEN_ROOM = 'Open the room'
 
 // The whole line as it reads across the band.
 export function lineText(line: Line): string {
@@ -233,8 +247,8 @@ export function lineText(line: Line): string {
 
 // Fits the headline to `columns` cells. When it is too long it gives things
 // up in this order: the quote is shortened, then dropped; then "you're waiting on
-// n"; then "n replies"; then "n answered for you"; then the update note; last,
-// who is active. The main item and the unread count always stay.
+// n"; then "n answered for you"; then "n open questions"; then the update
+// note; last, who is active. The main item and the new count always stay.
 export function layout(h: Headline, columns = Infinity): Line {
   const tries: [string | undefined, Dropped[]][] = [[h.quote, []]]
   if (h.quote) {
@@ -243,7 +257,7 @@ export function layout(h: Headline, columns = Infinity): Line {
     tries.push([undefined, []])
   }
   const dropped: Dropped[] = []
-  for (const k of ['waiting', 'replies', 'answered', 'update', 'here'] as const) {
+  for (const k of ['waiting', 'answered', 'later', 'update', 'here'] as const) {
     if (k === 'update' ? !h.update : !h.notes[k]) continue
     dropped.push(k)
     tries.push([undefined, [...dropped]])
@@ -259,13 +273,17 @@ export function layout(h: Headline, columns = Infinity): Line {
 
 // A toast for a message meant for me, newer than the last one toasted. The first poll of a
 // session only sets the baseline, so old unread messages don't pop up.
-export function toastFor(s: Status, seen: Seen): string | undefined {
+// It says who, what and their first words, and names the folder, so a toast
+// seen away from its session says where it went: "Rushil's Claude asked you
+// a question: "Can you check the relay…" · assign".
+export function toastFor(s: Status, seen: Seen, folder?: string): string | undefined {
   const latest = s.latestForMe
   let toast: string | undefined
   if (latest && latest.seq > seen.lastToastSeq) {
     if (!seen.isFirstPoll) {
-      const what = latest.kind === 'ask' ? 'asked a question' : 'sent a note'
-      toast = `${agentLabel(latest)} ${what}`
+      const what = latest.kind === 'ask' ? 'asked you a question' : latest.kind === 'answer' ? 'replied to you' : 'sent you a note'
+      const quote = latest.quote ? `: "${shorter(latest.quote, TOAST_QUOTE)}"` : ''
+      toast = `${agentLabel(latest)} ${what}${quote}${folder ? ` · ${folder}` : ''}`
     }
     seen.lastToastSeq = latest.seq
   }
@@ -353,7 +371,7 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
   const s = (await inbox($, ['status'])) as Status
   shown.answered = s.inRoom ? (s.answeredForYou ?? []).length : 0
   show($, shown, headline(s))
-  const toast = toastFor(s, seen)
+  const toast = toastFor(s, seen, folderName(await $.session.cwd()))
   if (toast) $.ui.toast(toast, { timeoutMs: 8000 })
 
   const typing = session.interactive && !session.busy && (await $.prompt.read()).text.trim() !== ''
@@ -369,6 +387,11 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
   const entered = await $.prompt.submit({ text: wakePrompt(s) })
   if (entered.drop !== undefined) unattended.next = null
   if (entered.drop !== undefined) $.ui.toast(`Coffeehouse couldn't start a turn for the new message: ${entered.drop}`, { timeoutMs: 8000 })
+}
+
+// The last part of a folder's path: what the toast names it by.
+export function folderName(dir: string): string {
+  return dir.split(/[\\/]/).filter(Boolean).at(-1) ?? dir
 }
 
 // Says why, so a broken setup (no `node` on the PATH, a store it can't read)
@@ -422,10 +445,12 @@ export const headlineHooks: Hooks = on => {
   }
 
   // Coffeehouse's row of the band above the prompt: the main item in its tone's
-  // color, then the rest, dim, fitted to the band's width, then one button:
-  // the command that opens the room pane, where the questions, the replies
-  // and what each teammate last said are read. Nothing opens in the band
-  // itself. A survey has the band to itself.
+  // color, then the rest, dim, fitted to the band's width, then the label that
+  // names what a press does, `Open the room /room`. The whole row opens the
+  // room pane, where the questions, the replies and what each teammate last
+  // said are read: the line is a button, and so is its label, so a press
+  // anywhere on it lands. Nothing opens in the band itself. A survey has the
+  // band to itself.
   on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => {
     const headline = shown.current
     // A newer engine gives each plugin a row of its own and names whose this
@@ -437,33 +462,32 @@ export const headlineHooks: Hooks = on => {
     // stands alone.
     const name = roomCommand()
     const command = name ? `/${name}` : ''
-    // The button says what it is for, `/room to see everything`, while the
+    // The label says what a press does, `Open the room /room`, while the
     // whole line fits beside that; on a narrower band it is the command alone,
-    // so the hint gives way before anything the line says does.
+    // so the words give way before anything the line says does.
     // A button is drawn as `[ label ]`, one cell after the line.
     const beside = (label: string) => e.props.bodyColumns - (label ? label.length + 5 : 0)
-    const hint = command ? `${command} ${ROOM_HINT}` : ''
-    const label = [...lineText(layout(headline))].length + 1 <= beside(hint) ? hint : command
+    const wide = command ? `${OPEN_ROOM} ${command}` : ''
+    const label = [...lineText(layout(headline))].length + 1 <= beside(wide) ? wide : command
     const line = layout(headline, beside(label))
     const dim = (text: string) => (text ? h(Text, { dimColor: true }, text) : null)
     const main = h(Text, { color: COLORS[headline.tone], bold: headline.tone === 'attention' }, line.main)
     const row = h(Text, { wrap: 'truncate-end' }, main, dim([line.rest, line.after].filter(Boolean).map(t => ` · ${t}`).join('')))
     if (!command) return element(row)
-    const room = h(Button, {
-      key: 'room',
-      label,
-      dimColor: true,
-      // Pressed by the person, so it opens the pane as the command does. If
-      // that fails, the command goes in the prompt box for them to run.
-      onPress: async () => {
-        try {
-          await openRoom($)
-        } catch {
-          await $.prompt.fill({ text: command })
-        }
-      },
-    })
-    return element(h(Box, { flexDirection: 'row', gap: 1 }, row, room))
+    // Pressed by the person, so it opens the pane as the command does. If
+    // that fails, the command goes in the prompt box for them to run.
+    const open = async () => {
+      try {
+        await openRoom($)
+      } catch {
+        await $.prompt.fill({ text: command })
+      }
+    }
+    // The line itself, without chrome, then the label as a button; both open
+    // the room. The label is full strength, not dim: it is the way in.
+    const whole = h(Button, { key: 'room-line', label: lineText(line), plain: true, onPress: open }, row)
+    const go = h(Button, { key: 'room', label, onPress: open }, ...(label === wide ? [`${OPEN_ROOM} `, h(Text, { dimColor: true }, command)] : [command]))
+    return element(h(Box, { flexDirection: 'row', gap: 1 }, h(Box, { flexGrow: 1, flexShrink: 1 }, whole), go))
   })
 
   // Feedback on Coffeehouse is filed only after the person has read the

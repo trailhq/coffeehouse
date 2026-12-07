@@ -105,26 +105,67 @@ test('the people left off the list are counted as who they are: mostly offline',
   expect(before.kind === 'room' && before.moreOffline).toBe(null)
 })
 
-// What the line above the prompt counts as a reply is read here: a reply to
-// a question of mine, whole, until I mark it read.
-test('replies to me are whole in the pane, and Mark read takes them off', async ($, on) => {
+// The pane in parts: what needs me in red, what I set aside in grey, then
+// what's new since I looked with a dot each, a reply to my own question
+// first; then who is in the room.
+test('the pane puts what needs you apart from what is new, each under its heading', async ($, on) => {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
-  const long = ['Could you test this?', '1. Update the plugin', '2. Check the status', '3. Leave it idle', '4. Send me a question'].join('\n')
-  const reply = ['It changed, but only partly.', '1. The stream has no cap', '2. The old endpoint still caps', '3. The picker calls the old one', '4. Keep the banner'].join('\n')
+  const reply = ['It changed, but only partly.', '1. The stream has no cap', '2. The old endpoint still caps', '3. The picker calls the old one', '4. Keep the banner', '5. Ship it'].join('\n')
+  const status = {
+    ...STATUS,
+    fresh: [
+      { seq: 201, from: 'Prats', kind: 'answer', to: ['Shrish'], replyToMe: true, body: reply, ago: '3m ago' },
+      { seq: 207, from: 'karan', kind: 'tell', to: [], replyToMe: false, body: 'Hi all, launch post is up for review', ago: '1h ago' },
+      { seq: 206, from: 'Rushabh', kind: 'ask', to: ['Prats'], replyToMe: false, body: 'are you free for a user test?', ago: '2h ago' },
+    ],
+    freshCount: 3,
+    freshUpTo: 207,
+  }
+  on('process.run', () => ran(JSON.stringify(status)))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('session.surfaces', () => ({ value: ['terminal'] }))
+  on('command.register', () => ({ value: { command: 'room' } }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+
+  await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+  const at = (text: string) => texts.indexOf(text)
+  expect(at('NEEDS YOU · 1')).toBeGreaterThan(-1)
+  expect(at('Rushabh is waiting on you')).toBeGreaterThan(at('NEEDS YOU · 1'))
+  expect(at('NEW SINCE YOU LOOKED · 3')).toBeGreaterThan(at('Rushabh is waiting on you'))
+  expect(at('IN THE ROOM')).toBeGreaterThan(at('NEW SINCE YOU LOOKED · 3'))
+  expect(at('#37 is reviewed and merged')).toBeGreaterThan(at('IN THE ROOM'))
+  // Who each new one came from and went to: a reply to me says so, in blue.
+  expect(at('Prats replied to you')).toBeGreaterThan(at('NEW SINCE YOU LOOKED · 3'))
+  expect(texts).toContain('karan to the room')
+  expect(texts).toContain('Rushabh asked Prats')
+  // A long one shows its first rows, as History does, and opens whole.
+  expect((await ui.find({ type: 'Markdown', text: /only partly/ }))?.text).not.toContain('Ship it')
+  await ui.press({ key: 'more-201' })
+  expect((await ui.find({ type: 'Markdown', text: /only partly/ }))?.text).toBe(reply)
+  // Nothing set aside, so no Open questions.
+  expect(texts.some(t => /^OPEN QUESTIONS/.test(t))).toBe(false)
+  await ui.unmount()
+})
+
+// Mark all read reaches the newest of what's new, shown or not, and takes
+// it all off; the question that needs me stays until it is answered.
+test('Mark all read takes what is new off the pane, and the question stays', async ($, on) => {
+  const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   const marked: string[] = []
   let status: object = {
     ...STATUS,
-    questions: [{ seq: 194, from: 'Rushabh', body: long, ago: '12m ago' }],
-    answers: [
-      { seq: 201, from: 'Prats', body: reply, ago: '3m ago' },
-      { seq: 205, from: 'karan', body: 'yes, go ahead', ago: '1m ago' },
-    ],
+    fresh: [{ seq: 205, from: 'karan', kind: 'answer', to: ['Shrish'], replyToMe: true, body: 'yes, go ahead', ago: '1m ago' }],
+    freshCount: 12,
+    freshUpTo: 230,
     people: STATUS.people.map(p => (p.more ? { ...p, moreOffline: 3 } : p)),
   }
   on('process.run', (_, e) => {
-    if (e.argv.includes('replies-read')) {
+    if (e.argv.includes('looked')) {
       marked.push(e.argv.at(-1) as string)
-      status = { ...status, answers: [] }
+      status = { ...status, fresh: [], freshCount: 0, freshUpTo: null }
       return ran(JSON.stringify({ ok: true }))
     }
     return ran(JSON.stringify(status))
@@ -137,20 +178,67 @@ test('replies to me are whole in the pane, and Mark read takes them off', async 
 
   await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /^Could you test this/ }))?.text).toBe(long.split('\n').slice(0, 3).join('\n'))
-  expect((await ui.find({ type: 'Text', text: /^Prats replied/ }))?.text).toBe('Prats replied to you')
-  expect((await ui.find({ type: 'Text', text: /Keep the banner/ }))?.text).toBe(reply)
-  expect((await ui.find({ type: 'Text', text: /^yes, go ahead$/ }))?.text).toBe('yes, go ahead')
-  expect((await ui.find({ type: 'Button', key: 'replies-read' }))?.props.label).toBe('Mark all 2 read')
+  expect((await ui.find({ type: 'Text', text: /^karan replied/ }))?.text).toBe('karan replied to you')
+  expect((await ui.find({ type: 'Text', text: /more in History/ }))?.text).toBe('+11 more in History')
   expect((await ui.find({ type: 'Text', text: /spoke this week/ }))?.text).toBe('+3 more spoke this week, all offline now')
 
-  // Up to the newest reply shown; the question stays until it is answered.
-  await ui.press({ key: 'replies-read' })
-  expect(marked).toEqual(['205'])
+  await ui.press({ key: 'looked' })
+  expect(marked).toEqual(['230'])
   expect(await ui.find({ type: 'Text', text: /replied to you/ })).toBeFalsy()
-  expect(await ui.find({ type: 'Button', key: 'replies-read' })).toBeFalsy()
-  expect(await ui.find({ type: 'Text', text: /^Could you test this/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^NEW SINCE/ })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'looked' })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: /^Rushabh is waiting on you$/ })).toBeTruthy()
   await ui.unmount()
+})
+
+// Later lets a question go without answering it: it leaves Needs you for
+// Open questions, grey, where Reply still answers it and Undo brings it back.
+test('Later sets a question aside, and Undo puts it back', async ($, on) => {
+  const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+  const asked = STATUS.questions[0]!
+  const calls: string[] = []
+  const commands: string[] = []
+  let status: object = STATUS
+  on('process.run', (_, e) => {
+    const step = e.argv.at(-2)
+    if (step === 'later' || step === 'undo-later') {
+      calls.push(`${step} ${e.argv.at(-1)}`)
+      status = step === 'later' ? { ...STATUS, questions: [], later: [asked] } : STATUS
+      return ran(JSON.stringify({ ok: true }))
+    }
+    return ran(JSON.stringify(status))
+  })
+  on('command.run', (_, e) => {
+    commands.push(e.command)
+    return { text: '' }
+  })
+  on('session.cwd', () => ({ value: '/work' }))
+  on('session.surfaces', () => ({ value: ['desktop'] }))
+  on('command.register', () => ({ value: { command: 'room' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+
+  await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
+  for (const surface of ['desktop', 'terminal'] as const) {
+    status = STATUS
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.find({ type: 'Text', text: /^NEEDS YOU/ }))?.text).toBe('NEEDS YOU · 1')
+    await ui.press({ key: 'later-194' })
+    expect(calls.at(-1)).toBe('later 194')
+    expect(await ui.find({ type: 'Text', text: /^NEEDS YOU/ })).toBeFalsy()
+    expect(await ui.find({ type: 'Text', text: /is waiting on you/ })).toBeFalsy()
+    expect((await ui.find({ type: 'Text', text: /^OPEN QUESTIONS/ }))?.text).toBe('OPEN QUESTIONS · 1')
+    expect((await ui.find({ type: 'Text', text: /asked you$/ }))?.text).toBe('Rushabh asked you')
+    // Reply still answers it, through the inbox as the red card's does.
+    await ui.press({ key: 'reply-194' })
+    expect(commands.at(-1)).toBe('coffeehouse:inbox')
+    await ui.press({ key: 'undo-later-194' })
+    expect(calls.at(-1)).toBe('undo-later 194')
+    expect((await ui.find({ type: 'Text', text: /^NEEDS YOU/ }))?.text).toBe('NEEDS YOU · 1')
+    expect(await ui.find({ type: 'Text', text: /^OPEN QUESTIONS/ })).toBeFalsy()
+    await ui.unmount()
+  }
 })
 
 test('a seat is 13 by 3 cells of three words each', () => {
@@ -427,12 +515,18 @@ test('a plain /room opens at the room and stops reading History', async ($, on) 
   await ui.unmount()
 })
 
-// The line above the prompt says a reply waits and its button is the way to
-// it, so the button has to land on the room view, where the reply card and
-// Mark read are, whatever the pane was showing: as typing /room does.
+// The line above the prompt says a reply waits and pressing it is the way to
+// it, so the press has to land on the room view, where the reply and Mark all
+// read are, whatever the pane was showing: as typing /room does.
 test("the bar's button brings the pane back from History or a table to the room, where the reply is", async ($, on) => {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
-  const status = { ...STATUS, replies: [{ who: 'Prats', quote: 'yes, go ahead' }], answers: [{ seq: 205, from: 'Prats', body: 'yes, go ahead', ago: '1m ago' }] }
+  const status = {
+    ...STATUS,
+    replies: [{ who: 'Prats', quote: 'yes, go ahead' }],
+    fresh: [{ seq: 205, from: 'Prats', kind: 'answer', to: ['Shrish'], replyToMe: true, body: 'yes, go ahead', ago: '1m ago' }],
+    freshCount: 1,
+    freshUpTo: 205,
+  }
   on('process.run', (_, e) => ran(JSON.stringify(e.argv.includes('history') ? HISTORY : e.argv.includes('person') ? PRATS : status)))
   on('session.cwd', () => ({ value: '/work' }))
   on('session.surfaces', () => ({ value: ['desktop'] }))
@@ -446,7 +540,7 @@ test("the bar's button brings the pane back from History or a table to the room,
 
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const bar = await $.ui.mount({ plugin: 'coffeehouse', surface: 'desktop', component: 'AbovePrompt', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 5, bodyColumns: 160, scroll: { offset: 0, bodyRows: 4 }, view: {} } })
-  const onRoom = async () => Boolean(await pane.find({ type: 'Button', key: 'replies-read' })) && Boolean(await pane.find({ type: 'Text', text: /^Prats replied to you$/ }))
+  const onRoom = async () => Boolean(await pane.find({ type: 'Button', key: 'looked' })) && Boolean(await pane.find({ type: 'Text', text: /^Prats replied to you$/ }))
   expect(await onRoom()).toBe(true)
 
   await pane.press({ key: 'history' })

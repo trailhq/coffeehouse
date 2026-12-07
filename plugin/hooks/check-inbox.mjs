@@ -17,8 +17,12 @@
 //               JSON, for the room pane's History
 //   wake N   -> claim message N for waking an idle session, so that two
 //               sessions in one project folder don't both start a turn for it
-//   replies-read N -> the person marked the replies to them read, up to
-//               message N, in the room pane: stop listing those
+//   looked N -> the person pressed Mark all read in the room pane, up to
+//               message N: what came before it is no longer new to them
+//               (replies-read N is the same, from 0.1.44's pane)
+//   later N  -> the person set question N aside in the room pane (Later): it
+//               stops being red, on the line above the prompt and in the pane
+//   undo-later N -> put question N back with the ones that need the person
 //   answered N -> note that question N was answered with nobody at the
 //               keyboard (auto-answer), for the headline and the inbox
 //   seen     -> the person is back at the keyboard: drop those notes
@@ -63,7 +67,7 @@ const MAX_QUESTION_CHARS = 2000;
 // the newest MAX_QUESTIONS are listed.
 
 const event = args[0];
-const fromMod = ["status", "person", "history", "wake", "replies-read", "answered", "seen"].includes(event);
+const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "answered", "seen"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 const store = new Store(homeDir(), projectDirFrom(process.env, input.cwd || process.cwd()));
@@ -100,8 +104,12 @@ if (event === "wake") {
   claimWake(Number(args[1]));
   process.exit(0);
 }
-if (event === "replies-read") {
-  markRepliesRead(Number(args[1]));
+if (event === "replies-read" || event === "looked") {
+  markLooked(Number(args[1]));
+  process.exit(0);
+}
+if (event === "later" || event === "undo-later") {
+  setAside(Number(args[1]), event === "later");
   process.exit(0);
 }
 if (event === "answered" || event === "seen") {
@@ -383,7 +391,20 @@ function printStatus() {
   const pending = store.pending();
   const plain = (name) => (isPlainName(name) ? name : "a teammate");
   const bySeq = new Map(store.messages().map((m) => [m.seq, m]));
-  const replies = repliesToMe();
+  // The questions waiting on me: the ones that need me, in red, and the ones
+  // I set aside (Later), still open but no longer pressing.
+  const aside = setAsideOpen(pending.toAnswer);
+  const needs = pending.toAnswer.filter((seq) => !aside.has(seq));
+  const asked = (seqs) =>
+    seqs
+      .map((seq) => bySeq.get(seq))
+      .filter(Boolean)
+      .slice(0, MAX_QUESTIONS)
+      .map((m) => ({ seq: m.seq, from: plain(m.from), body: readable(unsigned(m.body)), ago: ago(Date.now() - m.ts) }));
+  // What came in since the person last pressed Mark all read, apart from the
+  // questions above: replies to me first, then the rest, newest first.
+  const fresh = newSinceLooked(new Set(pending.toAnswer));
+  const replies = fresh.filter((m) => m.replyToMe);
   emit({
     inRoom: true,
     autoAnswer: settings(homeDir()).autoAnswer === true,
@@ -397,27 +418,38 @@ function printStatus() {
     // What's meant for me: only this pops up and wakes the session.
     unreadForMe: forMe.length,
     // `agent`: which agent sent it ("Codex"), one of agentName's few words.
-    latestForMe: forMe.length ? { seq: forMe.at(-1).seq, from: plain(forMe.at(-1).from), kind: forMe.at(-1).kind, agent: agentName(forMe.at(-1).client) } : null,
+    latestForMe: forMe.length ? { seq: forMe.at(-1).seq, from: plain(forMe.at(-1).from), kind: forMe.at(-1).kind, agent: agentName(forMe.at(-1).client), quote: firstWords(forMe.at(-1).body) } : null,
     toAnswer: pending.toAnswer.length,
     awaiting: pending.awaiting.length,
     // Who is waiting on me, who answered me, what was answered for me and
     // who I'm waiting on: a name and the first words of each, for the headline.
+    // A question set aside no longer waits on me there.
     ...headlineItems(store),
-    // The questions themselves, oldest first, for the person to read in the band.
-    questions: pending.toAnswer
-      .map((seq) => bySeq.get(seq))
-      .filter(Boolean)
-      .slice(0, MAX_QUESTIONS)
-      .map((m) => ({ seq: m.seq, from: plain(m.from), body: readable(unsigned(m.body)), ago: ago(Date.now() - m.ts) })),
-    // The replies to me that I haven't marked read, in full, for the room
-    // pane to show beside the questions; the headline counts the same ones.
+    waitingOnMe: needs.map((seq) => bySeq.get(seq)).filter(Boolean).map((m) => ({ who: plain(m.from), quote: firstWords(m.body) })),
+    // The questions themselves, oldest first, for the room pane: the ones
+    // that need me, and the ones set aside.
+    questions: asked(needs),
+    later: asked(pending.toAnswer.filter((seq) => aside.has(seq))),
+    // The replies to me among what's new, for the headline to name.
     replies: replies.map((m) => ({ who: plain(m.from), quote: firstWords(m.body) })),
-    answers: replies.map((m) => ({ seq: m.seq, from: plain(m.from), body: readable(unsigned(m.body)), ago: ago(Date.now() - m.ts) })),
+    // What's new since the person last looked: how many, up to which
+    // message, and the newest of them whole, for the room pane.
+    freshCount: fresh.length,
+    freshUpTo: fresh.length ? Math.max(...fresh.map((m) => m.seq)) : null,
+    fresh: orderFresh(fresh).map((m) => ({
+      seq: m.seq,
+      from: plain(m.from),
+      kind: m.kind,
+      to: (Array.isArray(m.to) ? m.to : []).filter(isPlainName),
+      replyToMe: m.replyToMe,
+      body: whole(m.body),
+      ago: ago(Date.now() - m.ts),
+    })),
     away: Object.keys(store.away()).filter(isPlainName),
-    // For the room pane: each away teammate's note, and how many unread
-    // messages each teammate sent, for a dot beside their name.
+    // For the room pane: each away teammate's note, and how many messages
+    // new to the person each teammate sent, for a dot beside their name.
     awayNotes: Object.fromEntries(Object.entries(store.away()).filter(([name]) => isPlainName(name)).map(([name, a]) => [name, a.note])),
-    unreadFrom: unread.reduce((counts, m) => (isPlainName(m.from) ? { ...counts, [m.from]: (counts[m.from] ?? 0) + 1 } : counts), {}),
+    unreadFrom: fresh.reduce((counts, m) => (isPlainName(m.from) ? { ...counts, [m.from]: (counts[m.from] ?? 0) + 1 } : counts), {}),
     // What each teammate last told the room, for "who's on what" in the band.
     people: whoIsOnWhat(s.members || [], Array.isArray(s.active) ? s.active : null),
     update: newerAvailable(),
@@ -481,10 +513,77 @@ function repliesToMe() {
     .slice(-MAX_QUESTIONS);
 }
 
-// The person pressed "Mark read" on the replies the room pane showed, up to `seq`.
-function markRepliesRead(seq) {
-  if (!Number.isInteger(seq) || seq < 1) throw new Error(`coffeehouse: replies-read needs a message number, got ${args[1]}`);
-  if (room && seq > (store.hookState().repliesReadSeq ?? 0)) store.updateHookState({ repliesReadSeq: seq });
+// Up to which message the person has looked, in the room pane: what is
+// after it, from a teammate, is new to them. Claude reading the inbox doesn't
+// move it, since a woken session reads within seconds and the person hasn't.
+// The first time, it starts before the oldest message Claude hasn't read or
+// reply the person hasn't marked read, so nothing unread is lost, and nothing
+// older comes back as new.
+function lookedUpTo() {
+  const { lookedSeq } = store.hookState();
+  if (Number.isInteger(lookedSeq)) return lookedSeq;
+  const starts = [store.unread()[0]?.seq, repliesToMe()[0]?.seq].filter(Number.isInteger);
+  const from = starts.length ? Math.min(...starts) - 1 : (store.messages().at(-1)?.seq ?? 0);
+  store.updateHookState((h) => (Number.isInteger(h.lookedSeq) ? null : { lookedSeq: from }));
+  return store.hookState().lookedSeq;
+}
+
+// Teammates' messages after the person last looked, oldest first, less the
+// questions waiting on them (shown apart) and the ones they answered;
+// `replyToMe`, an answer to one of my own questions.
+function newSinceLooked(open) {
+  const upTo = lookedUpTo();
+  const ctx = store.forMeContext();
+  const all = store.messages();
+  // A question the person answered was read where it waited on them.
+  const answered = new Set(all.filter((m) => m.from === room.name && Number.isInteger(m.reply_to)).map((m) => m.reply_to));
+  return all
+    .filter((m) => m.seq > upTo && m.from !== room.name && !m.status && !open.has(m.seq) && !answered.has(m.seq))
+    .map((m) => ({ ...m, replyToMe: m.kind === "answer" && ctx.mine.has(m.reply_to) }));
+}
+
+// Replies to me first, then the rest, each newest first; the pane shows the
+// first few and counts the rest.
+function orderFresh(fresh) {
+  // Declared here, not beside the function: status runs before the rest of
+  // this file's constants exist.
+  const FRESH_MAX = 8;
+  const newest = (list) => [...list].sort((a, b) => b.seq - a.seq);
+  return [...newest(fresh.filter((m) => m.replyToMe)), ...newest(fresh.filter((m) => !m.replyToMe))].slice(0, FRESH_MAX);
+}
+
+// The person pressed Mark all read in the room pane, up to `seq`.
+function markLooked(seq) {
+  if (!Number.isInteger(seq) || seq < 1) throw new Error(`coffeehouse: ${event} needs a message number, got ${args[1]}`);
+  if (room) {
+    store.updateHookState((h) => {
+      const change = {
+        ...(seq > (h.lookedSeq ?? 0) ? { lookedSeq: seq } : {}),
+        ...(seq > (h.repliesReadSeq ?? 0) ? { repliesReadSeq: seq } : {}),
+      };
+      return Object.keys(change).length ? change : null;
+    });
+  }
+  emit({ ok: Boolean(room) });
+}
+
+// The questions waiting on me that the person set aside and are still open.
+function setAsideOpen(open) {
+  return new Set((store.hookState().setAside ?? []).filter((seq) => open.includes(seq)));
+}
+
+// The person pressed Later on question `seq` (aside), or Undo. Nothing is
+// sent to whoever asked: the question stays open until someone answers it,
+// and only its red goes. Answered questions drop off the list.
+function setAside(seq, aside) {
+  if (!Number.isInteger(seq) || seq < 1) throw new Error(`coffeehouse: ${event} needs a message number, got ${args[1]}`);
+  if (room) {
+    const open = store.pending().toAnswer;
+    store.updateHookState((h) => {
+      const kept = (h.setAside ?? []).filter((s) => s !== seq && open.includes(s));
+      return { setAside: aside && open.includes(seq) ? [...kept, seq] : kept };
+    });
+  }
   emit({ ok: Boolean(room) });
 }
 
