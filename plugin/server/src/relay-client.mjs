@@ -291,6 +291,9 @@ export class RelayConnection {
         visibility: frame.visibility === "private" ? "private" : "public",
         creator: frame.creator === true,
         badgeKey: typeof frame.badgeKey === "string" && /^[A-Za-z0-9_-]{22}$/.test(frame.badgeKey) ? frame.badgeKey : null,
+        // false after the creator rotated the invite away from our token
+        // (an older relay leaves it out: treat that as current).
+        tokenCurrent: frame.tokenCurrent !== false,
       });
       return;
     }

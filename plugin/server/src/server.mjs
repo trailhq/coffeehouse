@@ -21,6 +21,7 @@ import { REPO_ROOM_FILES, badgeLink, badgeUrl, encodeInvite, githubRemoteRepo, n
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
 import { RelayConnection, createRoom, fetchCode, listRepoRooms, redeemTicket, registerRepoRoom, uploadCode } from "./relay-client.mjs";
 import { codeLookup, newCode, parseCode, resolveInvite, sealForRepo, sealInvite } from "./codes.mjs";
+import { adoptRepoToken, republishRoom } from "./rooms.mjs";
 import { findRepoRooms, originUrl, repoKeyOf, repoTop, rootCommits, shouldRegister } from "./repo.mjs";
 import { HOSTED_RELAY_ADDRESSES, currentAddress, sameRelay } from "./relays.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
@@ -96,6 +97,12 @@ function countsOff() {
 const newMemberSecret = () => randomBytes(32).toString("base64url");
 
 function connect(room) {
+  // A token the creator rotated away still connects, but its codes let
+  // nobody in: take the repo's newer invite first, when it has one.
+  if (store.state().tokenCurrent === false && adoptRepoToken(store)) {
+    store.updateState({ tokenCurrent: true });
+    room = store.room();
+  }
   if (!room.member) {
     room = { ...room, member: newMemberSecret() };
     store.saveRoom(room);
@@ -599,7 +606,10 @@ async function oneTimeCode() {
 // This member's standing code for the room: the one they made before, or a
 // new one stored on the relay. { code } or { unsupported } (an older relay),
 // or { notYet } while the connection isn't in.
+const STALE_INVITE = "this room's invite was changed: pull the repo's latest .coffeehouse.json, or ask a member for the new invite";
+
 async function standingCode() {
+  if (store.state().tokenCurrent === false && !adoptRepoToken(store)) return { stale: true };
   const room = store.room();
   if (room.code) return { code: room.code };
   if (!(await connected())) return { notYet: true };
@@ -626,6 +636,7 @@ async function invitation() {
   const warning = isPrivate
     ? "(it's for one person: it works once, within 12 hours, and nobody else can use it after them)"
     : "(anyone who has it can read the room, so don't post it in a public channel)";
+  if (got.stale) return `No invite was made: ${STALE_INVITE}. Once the repo is pulled, ask again.`;
   if (got.code) {
     return `Give the user this text to send their teammate by direct message ${warning}:\n\n` + inviteText(null, { repository: repository(), code: got.code, oneTime: got.oneTime === true });
   }
@@ -661,6 +672,51 @@ tool(
     } catch (err) {
       return fail(`Couldn't make the room private: ${err.message}`);
     }
+  },
+);
+
+tool(
+  "pair_rotate",
+  {
+    description:
+      "Change this public room's invite: everyone in it stays in and the README badge keeps working, but the old invite and every code made so far stop working, including any that scripts or CI use. Updates the repo's .coffeehouse.json. Only the room's creator can. Use only when the user asks, after their yes.",
+    inputSchema: {},
+  },
+  async () => {
+    const room = store.room();
+    if (!room) return fail(`Not in a room. ${START_OR_JOIN}`);
+    if (roomVisibility() === "private") return fail("A private room has no standing invite to change: its invites work once and expire on their own.");
+    if (!store.state().creator) return fail("Only the room's creator can change its invite.");
+    const token = randomBytes(32).toString("base64url");
+    try {
+      await connection.admin({ type: "rotate", tokenHash: createHash("sha256").update(token).digest("base64url") });
+    } catch (err) {
+      return fail(`Couldn't change the invite: ${err.message}`);
+    }
+    // The relay took it: from here on, the new token is the room's.
+    const { code, registered, ...rest } = store.room();
+    store.saveRoom({ ...rest, token });
+    store.updateState({ tokenCurrent: true });
+    connect(store.room());
+    const lines = ["The room's invite was changed. Everyone in it stays in, and the README badge keeps working."];
+    let got;
+    try {
+      got = await standingCode();
+    } catch (err) {
+      got = { failed: err.message };
+    }
+    lines.push(got.code ? `The new invite code is ${got.code}.` : "A new code couldn't be made yet; /coffeehouse:invite makes one.");
+    const file = republishRoom(store);
+    if (file.ok) {
+      lines.push(
+        `${file.file} in ${file.folder} now has the new invite. Show the user the change (git diff ${file.file}) and ask once: "Commit and push the new invite?"`,
+        `On a yes, run: git -C "${file.folder}" add ${file.file} && git -C "${file.folder}" commit -m "Coffeehouse: new room invite" && git -C "${file.folder}" push. If the push is refused (a protected branch), offer a pull request instead.`,
+        "Until it's pushed, people with the repo's old invite can't join.",
+      );
+    } else {
+      lines.push(`The repo wasn't changed: ${file.why}.`);
+    }
+    return text(lines.join("\n"));
   },
 );
 
@@ -1209,7 +1265,7 @@ tool(
   async ({ link }) => {
     const room = store.room();
     if (!room) return fail("This project isn't in a room yet.");
-    const url = badgeUrl({ ...room, relayUrl: currentAddress(room.relayUrl) });
+    const url = badgeUrl({ ...room, relayUrl: currentAddress(room.relayUrl), badgeKey: store.state().badgeKey ?? null });
     if (!link) {
       let remote = "";
       try {

@@ -38,10 +38,12 @@
 //                                   (after each sync, one per member who has)
 //   { type: "error", error }
 //   { type: "notice", text }        the outcome of require_sign_in or remove
-//   { type: "room", visibility, creator, badgeKey }
+//   { type: "room", visibility, creator, badgeKey, tokenCurrent }
 //                                   on connect and after a change: whether the
 //                                   room is public or private, whether this
-//                                   connection is its creator, and its badge key
+//                                   connection is its creator, its badge key,
+//                                   and whether this connection's token is the
+//                                   current one (false after a rotation)
 //   { type: "invites", invites: [{ createdBy, expiresAt, usedBy, usedAt }] }
 //                                   a private room's invites, by name
 

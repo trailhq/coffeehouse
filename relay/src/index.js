@@ -289,15 +289,21 @@ export class Room extends DurableObject {
 
   // The room as a connection sees it. The badge key is the pinned one when
   // there is one (a rotated room), else derived from the token as always.
-  async roomFrame(secretHash) {
-    const badge = this.meta("badge_key") ?? (await badgeKey(this.meta("token_hash")));
-    return { type: "room", visibility: this.visibility(), creator: this.isCreator(secretHash), badgeKey: badge };
+  // tokenCurrent: false when this connection used a token rotated away, so
+  // its plugin can pick up the new invite (from the repo) before it makes
+  // codes that would carry the old one.
+  async roomFrame(secretHash, tokenHash = null) {
+    const current = this.meta("token_hash");
+    const badge = this.meta("badge_key") ?? (await badgeKey(current));
+    const tokenCurrent = tokenHash ? safeEqual(tokenHash, current) : true;
+    return { type: "room", visibility: this.visibility(), creator: this.isCreator(secretHash), badgeKey: badge, tokenCurrent };
   }
 
   async broadcastRoom() {
     for (const ws of this.live()) {
       try {
-        ws.send(JSON.stringify(await this.roomFrame(ws.deserializeAttachment().secretHash)));
+        const { secretHash, tokenHash } = ws.deserializeAttachment();
+        ws.send(JSON.stringify(await this.roomFrame(secretHash, tokenHash)));
       } catch {
         // Closing.
       }
@@ -508,9 +514,13 @@ export class Room extends DurableObject {
       return new Response(err instanceof ProtocolError ? err.message : "bad request", { status: 400 });
     }
     if (!this.meta("token_hash")) return new Response("no such room", { status: 404 });
-    const refused = await this.tokenRefusal(await sha256(String(body?.token ?? "")), secretHash);
+    const codeToken = await sha256(String(body?.token ?? ""));
+    const refused = await this.tokenRefusal(codeToken, secretHash);
     if (refused) return new Response(refused.reason, { status: refused.status });
     if (!this.isMemberSecret(secretHash)) return new Response("not a member of this room", { status: 403 });
+    // A code seals the invite its maker has: with a rotated-away token, it
+    // would let nobody in.
+    if (!safeEqual(codeToken, this.meta("token_hash"))) return new Response("this room's invite was changed: pull the repo's latest .coffeehouse.json, or ask a member for the new invite", { status: 409 });
     if (this.visibility() === "private") {
       // A private room's invite is one-time: a ticket the joiner redeems, and
       // a code that lasts the policy's hours. It is never a standing code.
@@ -584,6 +594,9 @@ export class Room extends DurableObject {
     let sealed = null;
     if (body.sealed !== undefined && body.sealed !== null) {
       if (visibility === "private") return new Response("a private room's entry can't carry an invite", { status: 400 });
+      if (!safeEqual(await sha256(String(body?.token ?? "")), this.meta("token_hash"))) {
+        return new Response("this room's invite was changed: pull the repo's latest .coffeehouse.json, or ask a member for the new invite", { status: 409 });
+      }
       try {
         sealed = validateSealed(body.sealed);
       } catch (err) {
@@ -718,8 +731,8 @@ export class Room extends DurableObject {
     const counted = url.searchParams.get("count") !== "0";
     // connectedAt: for the sweep, until the first ping. activeAt: when this
     // session last had a turn; none yet, so a new connection starts idle.
-    server.serializeAttachment({ name, login, githubId, room, counted, connectedAt: Date.now(), activeAt: 0, secretHash });
-    server.send(JSON.stringify(await this.roomFrame(secretHash)));
+    server.serializeAttachment({ name, login, githubId, room, counted, connectedAt: Date.now(), activeAt: 0, secretHash, tokenHash });
+    server.send(JSON.stringify(await this.roomFrame(secretHash, tokenHash)));
     if (room && counted) void record(this.metrics.seatActive(room, skeleton));
     await this.scheduleSweep();
     this.broadcastPresence();

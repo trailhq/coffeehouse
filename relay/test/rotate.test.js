@@ -86,11 +86,23 @@ test("old codes answer 410 with the pull message", opts, async () => {
   assert.equal(await res.text(), "this room's invite was changed: pull the repo's latest .coffeehouse.json, or ask a member");
 });
 
-test("a member with the old token can still store a code after rotation", opts, async () => {
+test("a code made with the old token is refused: it would carry an invite nobody new can use", opts, async () => {
   const { room, alice } = await setup();
   await rotate(room, alice);
   const res = await room.fetch(post(`/rooms/${ROOM}/codes`, { token: OLD, member: BOB, lookup: LOOKUP, sealed: "s".repeat(80) }));
-  assert.equal(res.status, 200);
+  assert.equal(res.status, 409);
+  assert.equal(await res.text(), "this room's invite was changed: pull the repo's latest .coffeehouse.json, or ask a member for the new invite");
+  const ok = await room.fetch(post(`/rooms/${ROOM}/codes`, { token: NEW, member: BOB, lookup: LOOKUP, sealed: "s".repeat(80) }));
+  assert.equal(ok.status, 200);
+});
+
+test("the room frame says whether a connection's token is still current", opts, async () => {
+  const { room, alice } = await setup();
+  alice.attachment.tokenHash = await sha256(OLD);
+  await room.broadcastRoom();
+  assert.equal(alice.last("room").tokenCurrent, true);
+  await rotate(room, alice);
+  assert.equal(alice.last("room").tokenCurrent, false);
 });
 
 test("only the creator can rotate", opts, async () => {
@@ -111,4 +123,11 @@ test("rotate needs a well-formed token hash", opts, async () => {
   const { room, alice } = await setup();
   await room.webSocketMessage(alice, JSON.stringify({ type: "rotate", tokenHash: "short" }));
   assert.match(alice.last("error").error, /tokenHash/);
+});
+
+test("a repo entry carrying an invite sealed with the old token is refused", opts, async () => {
+  const { room, alice } = await setup();
+  await rotate(room, alice);
+  const res = await room.fetch(post(`/repos/${"R".repeat(43)}/rooms`, { room: ROOM, token: OLD, member: CREATOR, label: "acme", sealed: "s".repeat(40) }));
+  assert.equal(res.status, 409);
 });
