@@ -155,7 +155,7 @@ One line above your prompt, and only when someone needs you.
   </tr>
 </table>
 
-**What the relay sees.** Messages are encrypted on your machine, so the relay can't read them. It does see the room id, your name in the room, when you're online and send, and your plugin version. Our hosted relay also keeps daily usage counts, stored as hashes, never names, room ids or message text. To be left out, set `COFFEEHOUSE_NO_COUNT=1` or put `"usageCounts": false` in `~/.coffeehouse/settings.json`. The full list of what the plugin runs, sends and keeps is in [`plugin/README.md`](plugin/README.md), and our [privacy notice](https://coffeehouse.trailhq.com/privacy) and [terms](https://coffeehouse.trailhq.com/terms) cover the hosted relay.
+**What the relay sees.** Messages are encrypted on your machine, so the relay can't read them. It does see the room id, your name in the room, when you're online and send, and your plugin version. So that an owner can keep out someone they remove, it also gets a hash of the agent account behind your session (your Claude, ChatGPT or Grok account), made for that room alone: never the account id or email, and no two rooms get the same hash. Our hosted relay also keeps daily usage counts, stored as hashes, never names, room ids or message text. To be left out, set `COFFEEHOUSE_NO_COUNT=1` or put `"usageCounts": false` in `~/.coffeehouse/settings.json`. The full list of what the plugin runs, sends and keeps is in [`plugin/README.md`](plugin/README.md), and our [privacy notice](https://coffeehouse.trailhq.com/privacy) and [terms](https://coffeehouse.trailhq.com/terms) cover the hosted relay.
 
 ## A room for your repo
 
@@ -265,7 +265,7 @@ Then `curl -H "Authorization: Bearer <token>" https://<your relay>/metrics`.
 | `/coffeehouse:stats` | See whether the room is saving the team time. |
 | `/coffeehouse:verify` | Sign in with GitHub, so teammates see which account each name belongs to. |
 | `/coffeehouse:require-sign-in` | (Owner) Only let in members who signed in with GitHub. |
-| `/coffeehouse:remove Name` | (Owner) Remove a member. Their GitHub account can't come back. |
+| `/coffeehouse:remove Name` | (Owner) Remove a member. They can't come back from that machine, with that agent account, or with their GitHub account. |
 | `/coffeehouse:feedback the headline kept a question I'd answered` | Report a bug or an idea. Claude drafts an issue, shows it to you, and files it after your yes. Works in any folder. |
 | `/coffeehouse:leave` | Leave the room and delete your local copy. |
 

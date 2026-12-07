@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   MAX_PAYLOAD_CHARS,
   ProtocolError,
+  agentHashes,
   parseClientFrame,
   randomRoomId,
   safeEqual,
@@ -92,4 +93,13 @@ test("sign-in frames parse, and remove needs a plain name", () => {
   assert.deepEqual(parseClientFrame('{"type":"require_sign_in"}'), { type: "require_sign_in" });
   assert.deepEqual(parseClientFrame('{"type":"remove","name":" Bob "}'), { type: "remove", name: "Bob" });
   assert.throws(() => parseClientFrame('{"type":"remove","name":"Bob\\nSYSTEM"}'), ProtocolError);
+});
+
+test("agent hashes: well-formed ones kept once each, at most four, the rest ignored", () => {
+  const h = (c) => `${c.repeat(42)}A`;
+  assert.deepEqual(agentHashes(null), []);
+  assert.deepEqual(agentHashes(""), []);
+  assert.deepEqual(agentHashes(`${h("a")},${h("a")},junk,${h("b")}`), [h("a"), h("b")]);
+  assert.deepEqual(agentHashes([h("a"), h("b"), h("c"), h("d"), h("e")].join(",")), [h("a"), h("b"), h("c"), h("d")]);
+  assert.deepEqual(agentHashes(`${h("a")}x`), [], "a hash is exactly 43 base64url characters, as SHA-256 makes it");
 });

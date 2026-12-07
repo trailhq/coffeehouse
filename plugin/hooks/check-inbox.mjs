@@ -204,6 +204,24 @@ const summary =
   `${unread.length} unread Coffeehouse message(s) from ${senders}` +
   (forMe.length ? `, ${forMe.length} of them for you${asks.length ? `, including ${asks.length} question(s)` : ""}` : ", none addressed to you");
 
+// This seat was removed (or its invite stopped working): say so once, at the
+// next session start, prompt or tool call, instead of reporting everyone
+// as gone offline. The reason is the relay's, checked by the server.
+const refused = typeof store.state().refused === "string" ? store.state().refused : null;
+if (refused && ["session", "prompt", "tool"].includes(event)) {
+  if (store.hookState().refusedTold !== refused) {
+    store.updateHookState({ refusedTold: refused });
+    const hookEventName = { session: "SessionStart", prompt: "UserPromptSubmit", tool: "PostToolUse" }[event];
+    emit({
+      hookSpecificOutput: {
+        hookEventName,
+        additionalContext: `coffeehouse: this project's room won't take you back: ${refused}. Tell your user in a line. Nothing more arrives from it; its messages stay here until pair_leave deletes them.`,
+      },
+    });
+  }
+  process.exit(0);
+}
+
 if (event === "session") {
   const { others } = roomPresence(store.state(), room.name);
   const lines = [
@@ -479,6 +497,8 @@ function printStatus() {
     autoAnswer: settings(homeDir()).autoAnswer === true,
     name: room.name,
     connected: Boolean(s.connected),
+    // Why the relay won't take this seat back, once it has refused it.
+    refused: typeof s.refused === "string" ? s.refused : null,
     others: (s.members || []).filter((m) => m !== room.name && isPlainName(m)),
     // Who of them had a turn in the last ten minutes (the rest are idle);
     // null when the relay doesn't say.

@@ -131,7 +131,7 @@ test("a member the owner removed stops reconnecting and says why", async () => {
   await wait(1500);
   conn.close();
   relay.close();
-  assert.equal(conn.refused, "removed from this room by pjnanonets");
+  assert.equal(conn.refused, "removed from this room by pjnanonets; an owner can't undo this yet");
   assert.equal(relay.seen.upgrades, 1);
 });
 

@@ -139,6 +139,9 @@ jobs:
       - name: End-to-end test against staging
         working-directory: plugin/server
         run: npm ci && node test/e2e.mjs "$STAGING_URL"
+      - name: Removing a member, against staging
+        working-directory: plugin/server
+        run: node test/remove-e2e.mjs "$STAGING_URL"
 
   production:
     name: Relay to production

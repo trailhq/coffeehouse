@@ -2,7 +2,7 @@ import { moreLine } from '../hooks/room-scene'
 import { breakable } from '../hooks/room'
 import { expect, test } from 'claude-code/testing'
 
-import { CLIP_ROWS, FEED_CLIP_ROWS, NO_BADGE, agentWord, badgeColour, clip, heardHow, letters, roomView, rowsOf, saidHow, seatCells, seatSvg, SEAT_CELLS } from '../hooks/room-scene'
+import { CLIP_ROWS, FEED_CLIP_ROWS, NO_BADGE, agentWord, badgeColour, clip, connectionWord, heardHow, letters, roomView, rowsOf, saidHow, seatCells, seatSvg, SEAT_CELLS } from '../hooks/room-scene'
 
 const PANE = {
   plugin: 'coffeehouse',
@@ -849,4 +849,14 @@ test('a room of one in a repo that publishes none is offered to the repo, once',
   expect(toasts.at(-1)).toBe('Added .coffeehouse.json to infra. Commit it, and the room is offered to whoever works there.')
   expect(await ui.find({ type: 'Button', key: 'share-repo' })).toBeFalsy()
   await ui.unmount()
+})
+
+// A seat the relay refused (removed by an owner) never reconnects, so the
+// pane says so instead of "reconnecting".
+test('a removed seat is shown as removed, not reconnecting', () => {
+  const why = "removed from this room by Owner; an owner can't undo this yet"
+  const view = roomView({ inRoom: true, name: 'Bob', connected: false, refused: why })
+  expect(view.kind === 'room' && view.refused).toBe(why)
+  expect(view.kind === 'room' && connectionWord(view)).toBe('removed from this room')
+  expect(connectionWord({ ...view, refused: null } as any)).toBe('reconnecting…')
 })

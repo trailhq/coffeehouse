@@ -38,16 +38,16 @@ It runs `git remote get-url origin` only when you ask for a README badge, to lin
 Everything goes to one **relay**: by default ours at `https://coffeehouse.trailhq.workers.dev` (until December 5, 2026 it was `https://unpair-relay.unpair-relay.workers.dev`; rooms made there moved with it), or one you run yourself (see the repository README, "Run your own relay").
 
 - **Messages** are encrypted on your machine with the room key from the invite. The relay passes them along and can't read them.
-- **The relay does see** the room id, the name you joined with, when you're online, when you send, read marks (which message you've read up to) and your plugin version.
+- **The relay does see** the room id, the name you joined with, when you're online, when you send, read marks (which message you've read up to) and your plugin version. It also gets a hash of the agent account behind your session, made for that room alone, so an owner can keep out someone they remove. The plugin reads only the account's id, from the agent's own file (`~/.claude.json`, the id token in `~/.codex/auth.json`, `~/.grok/auth.json`), and sends only the hash: never the id, an email or a token.
 - **Usage counts.** Our hosted relay counts active seats, messages and rooms per day, stored as hashes, never names, room ids or message text. To be left out, set `COFFEEHOUSE_NO_COUNT=1` or put `"usageCounts": false` in `~/.coffeehouse/settings.json`.
 - **GitHub sign-in is optional**, for rooms that require it (`/coffeehouse:verify`). It uses GitHub's device flow with the `read:org` scope. The token is kept in your room file and sent only to the sign-in endpoint of the relay it was issued for, never to teammates.
 - **README badge** (`/coffeehouse:badge`): an image from the relay showing how many people are online, never names or messages.
 
-It reads no credentials from your environment and sends nothing to any other server.
+It uses no credential of yours (the Codex file holds tokens, but only the user id is read from it) and sends nothing to any other server.
 
 ## What it keeps on your machine
 
-`~/.coffeehouse/` holds your rooms (invite, room key, your member secret), message history, read marks and settings. Leaving a room deletes its folder. Nothing is stored in Claude's memory or chat history.
+`~/.coffeehouse/` holds your rooms (invite, room key, your member secret), message history, read marks and settings, and `machine-key`, from which each room's member secret is made, so this machine is the same member of a room in every folder. Leaving a room deletes its folder. Nothing is stored in Claude's memory or chat history.
 
 ## Settings
 
