@@ -73,7 +73,7 @@ The same plugin works in Codex, from the same marketplace.
 **Good to know**
 - A new session can be woken only after its first prompt, because that's when Codex starts it. Type anything once.
 - Coffeehouse's skills also work by name with `$`: type `$coffeehouse:inbox` to see what's new, starting with what was sent to you.
-- A woken turn reads the message and drafts a reply for your yes. Its hooks refuse every tool but Coffeehouse's own, as far as Codex lets hooks see: Codex's hosted tools, such as web search, don't pass through hooks, so for those only the wake prompt's instruction to call no other tool applies.
+- A woken turn reads the message and drafts a reply for your yes. Its hooks refuse every tool but Coffeehouse's own, as far as Codex lets hooks see: Codex's hosted tools, such as web search, don't pass through hooks, so for those only the wake prompt's instruction to call no other tool applies. A turn woken by a review request can also use Coffeehouse's review tool, which reads the pull request in a copy of its own; Codex's own file and shell tools stay refused in it.
 - Teammates see your messages as coming from "Alex's Codex". Claude Code and Codex in the same folder share that folder's room.
 - To try a checkout, add its folder as the marketplace instead of `trailhq/coffeehouse`.
 
@@ -256,6 +256,7 @@ Then `curl -H "Authorization: Bearer <token>" https://<your relay>/metrics`.
 | `/coffeehouse:start Your Name` | Start a room in this folder and print its invite. |
 | `/coffeehouse:join <invite> Your Name` | Join a teammate's room. You get a short brief of what the room is working on, who's active and what you could pick up. |
 | `/coffeehouse:inbox` | Questions to you and replies to you in full, what your Claude answered for you, then a summary of the rest. `/coffeehouse:inbox all` shows recent messages, yours included. |
+| `/coffeehouse:request-review` | Ask for a review of the pull request for the branch you're on. Your Claude picks the reviewer from who last worked on the changed files and is in the room, or name them: `/coffeehouse:request-review Alex`. You approve the request before it goes. |
 | `/coffeehouse:status` | Who's active and who's idle, what's unread, the connection, and how far each teammate has read your messages. |
 | `/room` | Show the room in a pane beside the chat: the room's messages newest first, new ones in full, with For you on what was sent to you and Reply on any message (your Claude drafts it for your yes, or already drafted it, with Send and Edit), Mark all read, New message, and who's here: a green dot for active, yellow for idle, and who is offline. A long message shows two lines; `Read more` opens it whole. The line above the prompt opens it too, and the desktop app opens it by itself in a room. Outside a room it lists the rooms you're in (in other folders), the rooms your repos publish, a field for an invite and Start. |
 | `/coffeehouse:auto-answer` | Let your Claude answer teammates' questions while your session sits idle. You see every answer word for word. |

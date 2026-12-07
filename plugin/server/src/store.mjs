@@ -115,6 +115,8 @@ export function adoptRooms(home, oldHome) {
 //   autoAnswer   answer a teammate's question without the person, from a
 //                turn started while the session sat idle. Off unless true.
 //   usageCounts  false asks a relay that counts usage to leave me out.
+//   reviewChecks commands my agent may run in a pull request's review copy,
+//                by name ({ "test": "npm ci && npm test" }); none unless set.
 export function settings(home) {
   const file = path.join(home, "settings.json");
   try {
