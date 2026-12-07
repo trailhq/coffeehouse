@@ -150,6 +150,7 @@ async function roomSession($: Kit[0], on: Kit[1], said: { status: () => object; 
     return { isFilled: true }
   })
   on('session.cwd', () => ({ value: '/work' }))
+  on('session.root', () => ({ value: '/work' }))
   on('session.surfaces', () => ({ value: [surface] }))
   on('command.register', () => ({ value: { command: 'room' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -366,6 +367,7 @@ test('a reply Claude drafted waits on the card whole: Send sends it as shown, Ed
     return { value: undefined }
   })
   on('session.cwd', () => ({ value: '/work' }))
+  on('session.root', () => ({ value: '/work' }))
   on('session.surfaces', () => ({ value: ['desktop'] }))
   on('command.register', () => ({ value: { command: 'room' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -417,6 +419,7 @@ test('where the engine refuses a direct call to the server (before 2.1.335), Sen
   })
   on('ui.log', () => ({ value: undefined }))
   on('session.cwd', () => ({ value: '/work' }))
+  on('session.root', () => ({ value: '/work' }))
   on('session.surfaces', () => ({ value: ['desktop'] }))
   on('command.register', () => ({ value: { command: 'room' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -493,6 +496,7 @@ test('a seat is 13 by 3 cells of three words each', () => {
 test('the pane shows the room on every surface', async ($, on) => {
   on('process.run', () => ({ value: { exitCode: 0, stdout: JSON.stringify(STATUS), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
   on('session.cwd', () => ({ value: '/work' }))
+  on('session.root', () => ({ value: '/work' }))
   on('session.surfaces', () => ({ value: ['desktop'] }))
   on('command.register', () => ({ value: { command: 'room' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -515,6 +519,7 @@ test('the pane shows the room on every surface', async ($, on) => {
 test('a room it cannot read says why', async ($, on) => {
   on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: 'no node', isStdoutTruncated: false, isStderrTruncated: false } }))
   on('session.cwd', () => ({ value: '/work' }))
+  on('session.root', () => ({ value: '/work' }))
   on('session.surfaces', () => ({ value: [] }))
   on('command.register', () => ({ value: { command: 'room' } }))
   on('clock.every', () => ({ value: undefined }))
@@ -543,6 +548,7 @@ test('the room stays where it was found when the session moves to another folder
   // Only the project folder has a room; a subfolder or another checkout has none.
   on('process.run', (_, e) => ran(JSON.stringify(e.init?.env?.CLAUDE_PROJECT_DIR === '/work' ? STATUS : { inRoom: false })))
   on('session.cwd', () => ({ value: cwd }))
+  on('session.root', () => ({ value: cwd }))
   on('session.surfaces', () => ({ value: ['desktop'] }))
   on('command.register', () => ({ value: { command: 'room' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -608,6 +614,7 @@ test('closed by the person, the pane stays shut next session until /room', async
   const kept = new Map<string, unknown>([['roomClosed', true]])
   on('process.run', () => ran(JSON.stringify(STATUS)))
   on('session.cwd', () => ({ value: '/work' }))
+  on('session.root', () => ({ value: '/work' }))
   on('session.surfaces', () => ({ value: ['desktop'] }))
   on('command.register', () => ({ value: { command: 'room' } }))
   on('ui.open', (_, e) => {

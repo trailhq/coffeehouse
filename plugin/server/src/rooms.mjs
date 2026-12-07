@@ -4,7 +4,7 @@
 //   room.json, with the folder it lives in;
 // - the rooms they could join: a room a repo publishes (REPO_ROOM_FILES), in
 //   any folder Claude Code has worked in on this computer, that they're not
-//   in yet;
+//   in yet, and this folder's own room even if they are (from a worktree);
 // - this folder: whether it can hold a room (a session with no folder can't
 //   keep one) and whether it's a repo that already publishes its room;
 // - the name they last joined a room with, to fill in.
@@ -27,28 +27,27 @@ const HEAD_BYTES = 64 * 1024;
 export function roomsHere({ home, here, env = process.env, userHome = os.homedir() }) {
   const joined = joinedRooms(home, userHome);
   const inRoom = new Set(joined.map((r) => r.key));
-  const hereRoot = repoRoot(here);
-  const candidates = [...new Set([hereRoot ?? here, ...joined.map((r) => r.path), ...workedFolders(env, userHome).map((d) => repoRoot(d) ?? d)])];
+  const hereRoom = isSpareFolder(here) ? null : publishedNear(here, userHome);
   const open = new Map();
-  for (const folder of candidates) {
-    if (!exists(folder) || isSpareFolder(folder)) continue;
-    const published = repoInvite(folder);
-    if (!published) continue;
-    const key = roomKey(published.relayUrl, published.room);
-    if (inRoom.has(key)) continue;
-    const isHere = folder === (hereRoot ?? here);
-    const was = open.get(key);
-    // One line per room: this folder first, then the shortest path (a clone
-    // over its worktrees).
-    if (was && (was.here || (!isHere && was.path.length <= folder.length))) continue;
-    open.set(key, { ...place(folder, userHome), file: published.file, here: isHere, ...(isHere && { invite: published.invite }) });
+  // This folder's own room comes first, and is offered even to someone in it
+  // elsewhere: from a worktree or another clone, joining here keeps their
+  // name, and nothing else on the pane would put this folder in it.
+  if (hereRoom) open.set(hereRoom.key, openRoom(hereRoom, true, userHome));
+  for (const start of new Set([...joined.map((r) => r.path), ...workedFolders(env, userHome)])) {
+    if (!exists(start) || isSpareFolder(start)) continue;
+    const found = publishedNear(start, userHome);
+    if (!found || inRoom.has(found.key)) continue;
+    const was = open.get(found.key);
+    // One line per room: the shortest path (a clone over its worktrees).
+    if (was && (was.here || was.path.length <= found.folder.length)) continue;
+    open.set(found.key, openRoom(found, false, userHome));
   }
   return {
     here: {
       ...place(here, userHome),
       noFolder: isSpareFolder(here),
-      repo: hereRoot !== null,
-      published: repoInvite(hereRoot ?? here) !== null,
+      repo: repoRoot(here, userHome) !== null,
+      published: hereRoom !== null,
     },
     name: lastName(home),
     joined: joined.map(({ key, ...room }) => room),
@@ -59,24 +58,60 @@ export function roomsHere({ home, here, env = process.env, userHome = os.homedir
 // Puts this folder's room in the repo, for everyone who works in it: the
 // room's invite in .coffeehouse.json at the repo's root (or the folder's, outside
 // a repo), keeping what the file already says (a relay). Nothing is
-// committed: the person commits it.
-export function publishRoom(store) {
+// committed: the person commits it. A file that can't be read as JSON is
+// left alone rather than replaced.
+export function publishRoom(store, userHome = os.homedir()) {
   const room = store.room();
   if (!room) return { ok: false, why: "this folder isn't in a room" };
   if (isSpareFolder(store.projectDir)) return { ok: false, why: "this session has no project folder" };
-  const folder = repoRoot(store.projectDir) ?? store.projectDir;
-  const already = repoInvite(folder);
-  if (already) return { ok: false, why: `${already.file} already publishes a room` };
+  const already = publishedNear(store.projectDir, userHome);
+  if (already) return { ok: false, why: `${already.file} in ${path.basename(already.folder)} already publishes a room` };
+  const folder = repoRoot(store.projectDir, userHome) ?? store.projectDir;
   const file = path.join(folder, REPO_ROOM_FILES[0]);
   let kept = {};
+  let raw = null;
   try {
-    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) kept = parsed;
+    raw = fs.readFileSync(file, "utf8");
   } catch {
-    // No file yet, or one that isn't JSON: written fresh.
+    // No file yet: written fresh.
+  }
+  if (raw !== null) {
+    let parsed;
+    try {
+      parsed = JSON.parse(raw.replace(/^\uFEFF/, ""));
+    } catch {
+      parsed = null;
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { ok: false, why: `${REPO_ROOM_FILES[0]} is there but isn't a plain JSON object, so it was left as it is` };
+    }
+    kept = parsed;
   }
   fs.writeFileSync(file, `${JSON.stringify({ ...kept, invite: encodeInvite(room) }, null, 2)}\n`);
   return { ok: true, file: REPO_ROOM_FILES[0], folder };
+}
+
+// The room a folder's repo publishes, from the folder itself or a folder
+// above it up to the repo's root (outside a repo, the folder alone): a
+// package of a monorepo can publish its own room, and the root's covers the
+// rest. Where it was found, and the key it's listed under.
+function publishedNear(dir, userHome) {
+  const root = repoRoot(dir, userHome);
+  let at = path.resolve(dir);
+  for (;;) {
+    const published = repoInvite(at);
+    if (published) return { ...published, folder: at, key: roomKey(published.relayUrl, published.room) };
+    if (root === null || at === root) return null;
+    const up = path.dirname(at);
+    if (up === at) return null;
+    at = up;
+  }
+}
+
+// A repo's room as the pane lists it; its invite only when it's this
+// session's folder's.
+function openRoom(found, here, userHome) {
+  return { ...place(found.folder, userHome), file: found.file, here, ...(here && { invite: found.invite }) };
 }
 
 // The rooms in this person's projects, one per room: a room kept in two
@@ -173,15 +208,24 @@ function cwdOf(file) {
 }
 
 // The repo a folder is in: the nearest folder up from it holding .git (a
-// clone's folder, or a worktree's file), or null outside one.
-function repoRoot(dir) {
+// clone's folder, or a worktree's file), or null outside one. The home folder
+// and the folders above it never count: a home folder kept in git (dotfiles)
+// isn't the repo of every folder in it.
+function repoRoot(dir, userHome) {
+  const top = path.resolve(userHome);
   let at = path.resolve(dir);
   for (;;) {
+    if (holds(at, top)) return null;
     if (exists(path.join(at, ".git"))) return at;
     const up = path.dirname(at);
     if (up === at) return null;
     at = up;
   }
+}
+
+// Whether folder `a` is `b` or one of the folders above it.
+function holds(a, b) {
+  return a === b || b.startsWith(a.endsWith(path.sep) ? a : a + path.sep);
 }
 
 // A folder as the pane shows it: its name, and its path with ~ for home.

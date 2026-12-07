@@ -72,7 +72,20 @@ const KEPT_PRIVATE = 'keptPrivate'
 const PLAIN_NAME = /^[A-Za-z0-9 .'_-]{1,32}$/
 
 async function projectDir($: EngineInterface): Promise<string> {
-  return (await read($, home)) ?? (await $.session.cwd())
+  return (await read($, home)) ?? (await sessionRoot($))
+}
+
+// The session's project folder, the one Coffeehouse's server and hooks keep
+// its room for: moved by /cd or the app, not by a shell `cd`. Claude Code
+// before 2.1.335 doesn't say, so there it's the folder the session runs in.
+async function sessionRoot($: EngineInterface): Promise<string> {
+  try {
+    const root = await $.session.root()
+    if (typeof root === 'string' && root) return root
+  } catch {
+    // Older Claude Code.
+  }
+  return await $.session.cwd()
 }
 
 // Runs check-inbox from the project folder it finds the room from.
@@ -119,6 +132,8 @@ let ticking = false
 // The folder whose rooms were last read for a room of one, so its repo is
 // looked at once a pane, not on every poll.
 let roomsReadFor: string | null = null
+// Whether the pane was opened and not closed since.
+let paneOpen = false
 
 // Outside a room, the rooms to open or join instead; in a room of one,
 // whether its repo could be offered it. Read from this computer (no relay
@@ -204,11 +219,13 @@ async function findSendTool($: EngineInterface): Promise<McpTool | null> {
 type Sent = { said: string; isError: boolean }
 
 // Another of Coffeehouse's tools, as this session names it, found once each.
-const toolNames = new Map<string, McpTool | null>()
+// Not found isn't kept: the server may still be connecting.
+const toolNames = new Map<string, McpTool>()
 async function findTool($: EngineInterface, name: string): Promise<McpTool | null> {
   if (!toolNames.has(name)) {
     const pattern = new RegExp(`^mcp__.*coffeehouse.*__${name}$`)
-    toolNames.set(name, ((await $.tool.list()).map(t => t.name).find(n => pattern.test(n)) as McpTool | undefined) ?? null)
+    const found = (await $.tool.list()).map(t => t.name).find(n => pattern.test(n)) as McpTool | undefined
+    if (found) toolNames.set(name, found)
   }
   return toolNames.get(name) ?? null
 }
@@ -289,10 +306,17 @@ async function newMessage($: EngineInterface): Promise<void> {
   await $.prompt.fill({ text: 'Tell the room: ' })
 }
 
-// Open on a room kept in another folder: the session has to move there,
-// which Claude does, so it starts in the prompt box.
-async function openElsewhere($: EngineInterface, place: Place): Promise<void> {
+// Open on a room kept in another folder: the session has to move there. In
+// an app Claude moves it, so it starts in the prompt box; in a terminal only
+// /cd moves a session, so that's what's filled in.
+async function openElsewhere($: EngineInterface, place: Place, graphic: boolean): Promise<void> {
+  if (!graphic) return void (await moveWithCd($, place, `Send it to move this session to ${place.label}, where its room is.`))
   await $.prompt.fill({ text: `Move this session to ${place.path} and open its Coffeehouse room.` })
+}
+
+async function moveWithCd($: EngineInterface, place: Place, then: string): Promise<void> {
+  await $.prompt.fill({ text: `/cd ${place.path}` })
+  $.ui.toast(then, { timeoutMs: 8000 })
 }
 
 async function startJoin($: EngineInterface, entry: OpenRoom): Promise<void> {
@@ -307,12 +331,14 @@ async function cancelJoin($: EngineInterface): Promise<void> {
 
 // Join as <name>, pressed: the press is the person's yes. A room this folder
 // publishes is joined here and now. One in another folder needs the session
-// there first, which Claude moves, so it starts in the prompt box.
-async function confirmJoin($: EngineInterface, entry: OpenRoom, typed: string): Promise<void> {
+// there first: in an app Claude moves it and joins, so it starts in the
+// prompt box; in a terminal /cd moves it, and the pane joins from there.
+async function confirmJoin($: EngineInterface, entry: OpenRoom, typed: string, graphic: boolean): Promise<void> {
   const name = typed.trim()
   if (!PLAIN_NAME.test(name)) return void $.ui.toast("A name is 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -", { timeoutMs: 6000 })
   if (!entry.here || !entry.invite) {
     await cancelJoin($)
+    if (!graphic) return void (await moveWithCd($, entry, `Send it to move this session to ${entry.label}, then join its room from /room.`))
     await $.prompt.fill({ text: `Move this session to ${entry.path}, then join the Coffeehouse room it publishes in ${entry.file}, as ${name}.` })
     return
   }
@@ -328,8 +354,18 @@ async function confirmJoin($: EngineInterface, entry: OpenRoom, typed: string): 
       `The user pressed Join as ${name} on the room ${entry.label} publishes, in the Coffeehouse room pane.`,
     )
     if (isError) return void failed(said || 'the server refused it')
-    $.ui.log(said)
-    $.ui.toast(`Joined ${entry.label} as ${name}`, { timeoutMs: 4000 })
+    // What pair_join answers is a brief for Claude; the person gets their
+    // own line, and the sign-in code whole when the room asks for one.
+    if (/sign in with GitHub/i.test(said)) {
+      $.ui.log(said)
+      $.ui.toast(`Joined ${entry.label} as ${name}. Sign in with GitHub to read and send: the code is in the chat.`, { timeoutMs: 10000 })
+    } else if (/couldn't reach the relay/i.test(said)) {
+      $.ui.log(`Joined the Coffeehouse room ${entry.label} publishes, as ${name}. The relay can't be reached yet; Coffeehouse keeps trying.`)
+      $.ui.toast(`Joined ${entry.label} as ${name}. Connecting when the relay can be reached.`, { timeoutMs: 8000 })
+    } else {
+      $.ui.log(`Joined the Coffeehouse room ${entry.label} publishes, as ${name}.`)
+      $.ui.toast(`Joined ${entry.label} as ${name}`, { timeoutMs: 4000 })
+    }
     await resetView($)
     await poll($, true)
   } catch (err) {
@@ -396,6 +432,7 @@ export async function openRoom($: EngineInterface): Promise<void> {
   await loadKeptPrivate($)
   roomsReadFor = null
   await poll($, true)
+  paneOpen = true
   await $.ui.open({ id: PANE, title: TITLE })
 }
 
@@ -426,6 +463,7 @@ export async function startRoom($: EngineInterface): Promise<void> {
   if (!inApp || shut) return
   await loadKeptPrivate($)
   await refreshRooms($, view)
+  paneOpen = true
   void $.ui.open({ id: PANE, title: TITLE })
 }
 
@@ -437,6 +475,7 @@ export const roomHooks: Hooks = on => {
   ticking = false
   command = null
   roomsReadFor = null
+  paneOpen = false
   toolNames.clear()
 
   on('command.run', { command: 'room' }, async $ => {
@@ -454,8 +493,22 @@ export const roomHooks: Hooks = on => {
   // The person closing the pane keeps it shut in later sessions.
   on('ui.close', async ($, e, next) => {
     if (e.id === PANE && e.origin.kind === 'person') await $.store.set(CLOSED, true)
-    if (e.id === PANE) await resetView($)
+    if (e.id === PANE) {
+      paneOpen = false
+      await resetView($)
+    }
     return next(e)
+  })
+
+  // Outside a room the pane reads nothing on a timer. When the session
+  // settles in another folder (Claude moved it, or /cd did), the pane reads
+  // that folder's room, or the rooms to open or join from there.
+  on('session.state', async ($, e, next) => {
+    const done = await next(e)
+    if (paneOpen && e.status === 'idle' && (await read($, room))?.kind !== 'room' && (await projectDir($)) !== roomsReadFor) {
+      await poll($, true).catch(() => undefined)
+    }
+    return done
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
@@ -543,7 +596,7 @@ export const roomHooks: Hooks = on => {
                 submitLabel="join"
                 autoFocus
                 onInput={value => void update($, joinName, () => value)}
-                onSubmit={value => void confirmJoin($, entry, value)}
+                onSubmit={value => void confirmJoin($, entry, value, graphic)}
               />
               <Text dimColor size="footnote">{found.name ? 'From your last room. Teammates see this.' : 'Teammates see this.'}</Text>
             </Box>
@@ -559,7 +612,7 @@ export const roomHooks: Hooks = on => {
               </Box>
             </Box>
             <Box flexDirection="row" gap={1} alignItems="center">
-              <Button key="join-confirm" label={name.trim() ? `Join as ${name.trim()}` : 'Join'} variant="primary" onPress={() => confirmJoin($, entry, name)} />
+              <Button key="join-confirm" label={name.trim() ? `Join as ${name.trim()}` : 'Join'} variant="primary" onPress={() => confirmJoin($, entry, name, graphic)} />
               <Button key="join-cancel" label="Cancel" plain dimColor onPress={() => cancelJoin($)} />
             </Box>
           </Box>
@@ -585,7 +638,7 @@ export const roomHooks: Hooks = on => {
             <Box flexDirection="column" gap="sm">
               {heading('your-rooms', 'YOUR ROOMS')}
               <Box flexDirection="column" gap="xs">
-                {found.joined.map(p => placeRow(`joined-${p.path}`, p, null, <Button key={`open-${p.path}`} label="Open" onPress={() => openElsewhere($, p)} />))}
+                {found.joined.map(p => placeRow(`joined-${p.path}`, p, null, <Button key={`open-${p.path}`} label="Open" onPress={() => openElsewhere($, p, graphic)} />))}
               </Box>
             </Box>
           )}
@@ -846,7 +899,7 @@ export const roomHooks: Hooks = on => {
         <Box key="share" flexDirection="column" gap="sm" {...(graphic ? { backgroundColor: 'rgba(128,128,128,0.08)', padding: 1 } : {})}>
           <Text weight="semibold" wrap="wrap">{`Let everyone who works in ${found.here.label} join?`}</Text>
           <Text dimColor size="footnote" wrap="wrap">
-            Adds .coffeehouse.json to the repo. Once it's committed, a teammate's next session there offers the room.
+            Adds .coffeehouse.json with the room's invite. Once it's committed, anyone who can read the repo can join and read the room, and a teammate's next session there offers it.
           </Text>
           <Box flexDirection="row" gap={1} alignItems="center">
             <Button key="share-repo" label="Share with the repo" variant="primary" onPress={() => shareWithRepo($, found.here.label)} />

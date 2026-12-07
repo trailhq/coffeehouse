@@ -11,6 +11,12 @@
 // 5. Carol joins from a session with no folder, then the session moves to
 //    a project: the room goes with it instead of staying in the folder the
 //    desktop app deletes.
+// 6. In a worktree of the repo, Bob (in its room from the clone) can still
+//    join from there, instead of meeting a pane with nothing to press.
+// 7. A package of a monorepo that publishes its own room offers it from the
+//    package and the folders in it.
+// 8. A home folder kept in git (dotfiles) doesn't make every folder in it a
+//    repo to share a room with.
 //
 // Usage: node test/rooms-e2e.mjs [relayUrl]
 
@@ -71,8 +77,9 @@ async function session(who, dir, extraEnv = {}) {
 
 // check-inbox as the room pane runs it: from the session's folder.
 function hook(who, dir, ...args) {
+  const extraEnv = typeof args.at(-1) === "object" ? args.pop() : {};
   const out = execFileSync(process.execPath, [hookJs, ...args, "--pane"], {
-    env: { ...process.env, COFFEEHOUSE_HOME: homeOf(who), CLAUDE_PROJECT_DIR: dir, CLAUDE_CONFIG_DIR: claudeConfig },
+    env: { ...process.env, COFFEEHOUSE_HOME: homeOf(who), CLAUDE_PROJECT_DIR: dir, CLAUDE_CONFIG_DIR: claudeConfig, ...extraEnv },
     encoding: "utf8",
   });
   return JSON.parse(out);
@@ -141,6 +148,42 @@ const status = await carol.call("pair_status");
 assert.ok(status.ok, status.out);
 assert.ok(new Store(homeOf("carol"), carolProject).room(), "the room moved to the project");
 assert.equal(new Store(homeOf("carol"), carolScratch).room(), null, "and left the folder that is deleted with the session");
+
+// 6. A worktree of the repo, with the committed file in it.
+const worktree = made("code", "infra", ".claude", "worktrees", "fix");
+fs.writeFileSync(path.join(worktree, ".git"), "gitdir: ../../../.git/worktrees/fix\n");
+fs.copyFileSync(path.join(repo, ".coffeehouse.json"), path.join(worktree, ".coffeehouse.json"));
+const inWorktree = hook("bob", worktree, "rooms");
+assert.deepEqual(inWorktree.joined.map((r) => r.path), [repo], "the room Bob is in, at the clone");
+assert.equal(inWorktree.open.length, 1, JSON.stringify(inWorktree.open));
+assert.equal(inWorktree.open[0].path, worktree, "and the same room, to join here");
+assert.equal(inWorktree.open[0].here, true);
+assert.equal(inWorktree.open[0].invite, published.invite);
+assert.equal(hook("bob", noFolder("bob-3"), "rooms").open.length, 0, "elsewhere the worktree's copy isn't offered: Bob is in that room");
+
+// 7. A monorepo whose package publishes a room.
+const mono = made("code", "mono");
+made("code", "mono", ".git");
+const pkg = made("code", "mono", "apps", "web");
+const deeper = made("code", "mono", "apps", "web", "src");
+fs.writeFileSync(path.join(pkg, ".coffeehouse.json"), `${JSON.stringify({ invite: published.invite })}\n`);
+for (const dir of [pkg, deeper]) {
+  const seen = hook("dan", dir, "rooms");
+  assert.equal(seen.here.published, true, `${dir} is covered by the package's room`);
+  assert.equal(seen.open.length, 1, JSON.stringify(seen.open));
+  assert.equal(seen.open[0].path, pkg);
+  assert.equal(seen.open[0].here, true);
+  assert.equal(seen.open[0].invite, published.invite);
+}
+assert.equal(hook("dan", mono, "rooms").here.published, false, "the package's room isn't the whole repo's");
+
+// 8. A home folder kept in git.
+const dotHome = made("dothome");
+made("dothome", ".git");
+const notes = made("dothome", "notes");
+const atHome = hook("dan", notes, "rooms", { HOME: dotHome });
+assert.equal(atHome.here.repo, false, "a folder in a home kept in git isn't a repo of its own");
+assert.equal(atHome.here.shown, "~/notes");
 
 for (const s of [alice, bob, carol]) await s.client.close();
 fs.rmSync(root, { recursive: true, force: true });
