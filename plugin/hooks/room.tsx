@@ -6,12 +6,15 @@ import { CLIP_ROWS, MAX_ASKS, SEAT_CELLS, SEAT_SIZE, clip, freshHow, heardHow, r
 import type { Pose, Status } from './room-scene'
 import type { Hooks } from './register'
 import { moreLine } from './room-scene'
+import { SEND_TOOL } from './one-yes'
 
 // The Coffeehouse room as a pane beside the chat, in four parts, each only
 // when it has something:
 // - Needs you: a question waiting on you, a red card with Reply, which opens
 //   the inbox (Claude drafts the answer and nothing is sent without your
-//   yes), and Later, which sets it aside.
+//   yes), and Later, which sets it aside. When Claude already drafted a
+//   reply (in a turn it started for the message), the card shows it whole,
+//   with Send, which sends it as shown, and Edit, which puts it in the prompt.
 // - Open questions: the ones you set aside, grey, with Reply and Undo. They
 //   stay until someone answers them; nothing is sent to whoever asked.
 // - New since you looked: everything else that came in, a blue dot each, a
@@ -40,7 +43,7 @@ const CLOSED = 'roomClosed'
 
 // Change a tag when its value's fields change: it declines what an earlier
 // version stored, which outlives a reload.
-const room = atom({ plugin: 'coffeehouse', key: 'room' } as const, null, { shape: 'room-5' })
+const room = atom({ plugin: 'coffeehouse', key: 'room' } as const, null, { shape: 'room-6' })
 const table = atom({ plugin: 'coffeehouse', key: 'table' } as const, null, { shape: 'table-2' })
 // The room's History while it is open, and which messages are opened whole.
 const history = atom({ plugin: 'coffeehouse', key: 'history' } as const, null, { shape: 'history-3' })
@@ -151,6 +154,70 @@ async function toggleOpen($: EngineInterface, seq: number): Promise<void> {
 // and Claude drafts it for their yes.
 async function askPrompt($: EngineInterface, name: string): Promise<void> {
   await $.prompt.fill({ text: `Ask ${name}'s Claude ` })
+}
+
+// pair_send as this session names Coffeehouse's server (mcp__<server>__pair_send),
+// found once.
+type McpTool = `mcp__${string}__${string}`
+let sendTool: McpTool | null = null
+async function findSendTool($: EngineInterface): Promise<McpTool | null> {
+  sendTool ??= ((await $.tool.list()).map(t => t.name).find(name => SEND_TOOL.test(name)) as McpTool | undefined) ?? null
+  return sendTool
+}
+
+type Sent = { said: string; isError: boolean }
+
+// Straight to Coffeehouse's own server: a plugin's call to an MCP server asks
+// nothing more. Claude Code before 2.1.335 refuses that call, so there it goes
+// as a tool call instead, which that version asks about once more.
+async function callSend($: EngineInterface, tool: McpTool, args: Record<string, unknown>, consent: string): Promise<Sent> {
+  const server = tool.slice('mcp__'.length, -'__pair_send'.length)
+  let direct: Awaited<ReturnType<EngineInterface['mcp']['call']>> | undefined
+  try {
+    direct = await $.mcp.call(server, 'pair_send', args)
+  } catch (err) {
+    // Only a call the engine refused, which sent nothing, is tried again:
+    // the server answers its own failures as a result, not by throwing.
+    const why = err instanceof Error ? err.message : String(err)
+    if (!/\$\.mcp\.call|not a function/.test(why)) throw err
+    direct = undefined
+  }
+  if (direct) return { said: direct.content.map(c => (c.type === 'text' ? c.text : '')).join(' ').trim(), isError: direct.isError }
+  const sent = await $.tool.call({ tool, ...args, consent })
+  if (sent.deny !== undefined) return { said: sent.deny, isError: true }
+  return { said: sent.text ?? '', isError: sent.isError === true }
+}
+
+// Send on a suggested reply: the press is the person's yes, to the words the
+// card shows whole, so it goes out as shown with no second question. The
+// question leaves Needs you once the answer is in.
+async function sendSuggested($: EngineInterface, ask: Ask): Promise<void> {
+  const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't send the reply to ${ask.from}: ${why}`, { timeoutMs: 8000 })
+  try {
+    const tool = await findSendTool($)
+    if (!tool || !ask.draft) return void failed("pair_send isn't available in this session")
+    const { said, isError } = await callSend(
+      $,
+      tool,
+      { kind: 'answer', reply_to: ask.seq, body: ask.draft },
+      `The user pressed Send on the suggested reply to ${ask.from}'s question in the Coffeehouse room pane.`,
+    )
+    if (isError) return void failed(said || 'the server refused it')
+    // The relay was out of reach: it goes when the connection is back.
+    const queued = said.startsWith('Queued')
+    $.ui.log(`${queued ? 'Queued for' : 'Sent to'} ${ask.from}: ${ask.draft}`)
+    $.ui.toast(queued ? `Queued for ${ask.from}: it goes out when Coffeehouse reconnects` : `Sent to ${ask.from}`, { timeoutMs: 4000 })
+    await poll($)
+  } catch (err) {
+    failed(err instanceof Error ? err.message : String(err))
+  }
+}
+
+// Edit puts the reply in the prompt box, named for the question it answers,
+// for the person to change and send. What they send is their own words, so
+// it goes out with no second question either (one-yes.ts).
+async function editSuggested($: EngineInterface, ask: Ask): Promise<void> {
+  await $.prompt.fill({ text: `Reply to ${ask.from}'s question #${ask.seq}: ${ask.draft ?? ''}` })
 }
 
 async function openInbox($: EngineInterface): Promise<void> {
@@ -399,6 +466,18 @@ export const roomHooks: Hooks = on => {
       </Box>
     )
 
+    // The reply Claude drafted, whole, since Send sends exactly this.
+    const suggestion = (ask: Ask) => (
+      <Box
+        key={`draft-${ask.seq}`}
+        flexDirection="column"
+        {...(graphic ? { backgroundColor: 'rgba(128,128,128,0.10)', padding: 1 } : { paddingLeft: 2 })}
+      >
+        <Text dimColor size="footnote">Suggested reply · from this session</Text>
+        <Text wrap="wrap">{ask.draft}</Text>
+      </Box>
+    )
+
     const card = (ask: Ask) => (
       <Box
         key={`ask-${ask.seq}`}
@@ -414,8 +493,14 @@ export const roomHooks: Hooks = on => {
             {ask.ago ? <Text dimColor size="footnote">{ask.ago.replace(/ ago$/, '')}</Text> : null}
           </Box>
           <Text wrap="wrap">{ask.body.split('\n').slice(0, 3).join('\n')}</Text>
+          {ask.draft ? suggestion(ask) : null}
           <Box flexDirection="row" gap={1}>
-            <Button key={`reply-${ask.seq}`} label="Reply" variant="primary" onPress={() => openInbox($)} />
+            {ask.draft
+              ? [
+                  <Button key={`send-${ask.seq}`} label="Send" variant="primary" onPress={() => sendSuggested($, ask)} />,
+                  <Button key={`edit-${ask.seq}`} label="Edit" onPress={() => editSuggested($, ask)} />,
+                ]
+              : <Button key={`reply-${ask.seq}`} label="Reply" variant="primary" onPress={() => openInbox($)} />}
             <Button key={`later-${ask.seq}`} label="Later" onPress={() => setAside($, ask.seq, true)} />
           </Box>
         </Box>

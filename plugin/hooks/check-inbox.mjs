@@ -23,6 +23,9 @@
 //   later N  -> the person set question N aside in the room pane (Later): it
 //               stops being red, on the line above the prompt and in the pane
 //   undo-later N -> put question N back with the ones that need the person
+//   suggest N TEXT -> a reply Claude drafted to question N in a turn nobody
+//               typed: it waits on the question's card in the room pane, for
+//               the person's Send, and goes nowhere until then
 //   answered N -> note that question N was answered with nobody at the
 //               keyboard (auto-answer), for the headline and the inbox
 //   seen     -> the person is back at the keyboard: drop those notes
@@ -62,12 +65,14 @@ const UPDATE_STEPS = FEATURES.commands
 // How many waiting questions the band can open, and how much of each.
 const MAX_QUESTIONS = 5;
 const MAX_QUESTION_CHARS = 2000;
+// As long as a message may be (pair_send's limit).
+const MAX_DRAFT_CHARS = 8000;
 // A reply to me stays listed until I mark it read in the room pane, however
 // old: a teammate who answers overnight is still there in the morning. Only
 // the newest MAX_QUESTIONS are listed.
 
 const event = args[0];
-const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "answered", "seen"].includes(event);
+const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answered", "seen"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 const store = new Store(homeDir(), projectDirFrom(process.env, input.cwd || process.cwd()));
@@ -110,6 +115,10 @@ if (event === "replies-read" || event === "looked") {
 }
 if (event === "later" || event === "undo-later") {
   setAside(Number(args[1]), event === "later");
+  process.exit(0);
+}
+if (event === "suggest") {
+  suggest(Number(args[1]), args[2]);
   process.exit(0);
 }
 if (event === "answered" || event === "seen") {
@@ -167,7 +176,7 @@ if (event === "session") {
   const lines = [
     FEATURES.commands
       ? `This project is in a coffeehouse as ${room.name}. Teammates' Claudes can send you notes; use the coffeehouse skill.`
-      : `This project is in a coffeehouse as ${room.name}. Teammates' coding agents can send you notes: read them with pair_inbox, and show your user any message word for word, for their yes, before sending it with pair_send.`,
+      : `This project is in a coffeehouse as ${room.name}. Teammates' coding agents can send you notes: read them with pair_inbox. Every message you send with pair_send needs your user's yes, once: words they gave you go out as they are; anything you wrote, show them word for word and ask first.`,
   ];
   if (unread.length) lines.push(`${summary}. Read them with pair_inbox when it fits.`);
   if (others.length) lines.push(presenceLine(store.state(), room.name, { show: q }));
@@ -395,12 +404,14 @@ function printStatus() {
   // I set aside (Later), still open but no longer pressing.
   const aside = setAsideOpen(pending.toAnswer);
   const needs = pending.toAnswer.filter((seq) => !aside.has(seq));
+  // Replies Claude drafted while nobody was at the keyboard, by question.
+  const drafts = suggestedOpen(pending.toAnswer);
   const asked = (seqs) =>
     seqs
       .map((seq) => bySeq.get(seq))
       .filter(Boolean)
       .slice(0, MAX_QUESTIONS)
-      .map((m) => ({ seq: m.seq, from: plain(m.from), body: readable(unsigned(m.body)), ago: ago(Date.now() - m.ts) }));
+      .map((m) => ({ seq: m.seq, from: plain(m.from), body: readable(unsigned(m.body)), ago: ago(Date.now() - m.ts), ...(drafts.has(m.seq) ? { draft: drafts.get(m.seq) } : {}) }));
   // What came in since the person last pressed Mark all read, apart from the
   // questions above: replies to me first, then the rest, newest first.
   const fresh = newSinceLooked(new Set(pending.toAnswer));
@@ -425,7 +436,7 @@ function printStatus() {
     // who I'm waiting on: a name and the first words of each, for the headline.
     // A question set aside no longer waits on me there.
     ...headlineItems(store),
-    waitingOnMe: needs.map((seq) => bySeq.get(seq)).filter(Boolean).map((m) => ({ who: plain(m.from), quote: firstWords(m.body) })),
+    waitingOnMe: needs.map((seq) => bySeq.get(seq)).filter(Boolean).map((m) => ({ who: plain(m.from), quote: firstWords(m.body), ...(drafts.has(m.seq) ? { ready: true } : {}) })),
     // The questions themselves, oldest first, for the room pane: the ones
     // that need me, and the ones set aside.
     questions: asked(needs),
@@ -585,6 +596,33 @@ function setAside(seq, aside) {
     });
   }
   emit({ ok: Boolean(room) });
+}
+
+// The replies Claude drafted for questions still open, by question: its own
+// words, for the person to send with one press.
+function suggestedOpen(open) {
+  const kept = store.hookState().suggested ?? {};
+  return new Map(open.filter((seq) => typeof kept[seq]?.body === "string").map((seq) => [seq, kept[seq].body]));
+}
+
+// Claude drafted `body` as the reply to question `seq` in a turn nobody typed
+// (a wake). Nothing is sent: it waits on the question's card in the room pane
+// until the person presses Send, or says yes to it in the chat. Only an open
+// question takes one, and an answered question's draft is dropped.
+function suggest(seq, body) {
+  if (!Number.isInteger(seq) || seq < 1) throw new Error(`coffeehouse: suggest needs a message number, got ${args[1]}`);
+  const text = String(body ?? "").trim();
+  if (!text) throw new Error("coffeehouse: suggest needs the reply's text");
+  const open = room ? store.pending().toAnswer : [];
+  if (open.includes(seq)) {
+    store.updateHookState((h) => ({
+      suggested: {
+        ...Object.fromEntries(Object.entries(h.suggested ?? {}).filter(([s]) => open.includes(Number(s)))),
+        [seq]: { body: text.slice(0, MAX_DRAFT_CHARS), at: Date.now() },
+      },
+    }));
+  }
+  emit({ ok: open.includes(seq) });
 }
 
 // The last few things one teammate told the room, newest first: their own
