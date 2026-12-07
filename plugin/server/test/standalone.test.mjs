@@ -191,3 +191,9 @@ test("inviteText with a code shows the code and no up1", () => {
   assert.match(text, /\/coffeehouse:join K7QM-4XPA-9RTW-HD3F/);
   assert.match(text, /needs Coffeehouse 0\.1\.48 or later/);
 });
+
+test("a one-time invite says it works once", () => {
+  const text = inviteText(null, { repository: null, code: "K7QM-4XPA-9RTW-HD3F", oneTime: true });
+  assert.match(text, /works once, within 12 hours/);
+  assert.doesNotMatch(inviteText(null, { repository: null, code: "K7QM-4XPA-9RTW-HD3F" }), /works once/);
+});

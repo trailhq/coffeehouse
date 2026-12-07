@@ -64,6 +64,7 @@ export function publishRoom(store, userHome = os.homedir()) {
   const room = store.room();
   if (!room) return { ok: false, why: "this folder isn't in a room" };
   if (isSpareFolder(store.projectDir)) return { ok: false, why: "this session has no project folder" };
+  if (store.state().visibility === "private") return { ok: false, why: "a private room can't be published: its invites are one-time" };
   const already = publishedNear(store.projectDir, userHome);
   if (already) return { ok: false, why: `${already.file} in ${path.basename(already.folder)} already publishes a room` };
   const folder = repoRoot(store.projectDir, userHome) ?? store.projectDir;

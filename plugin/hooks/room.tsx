@@ -911,6 +911,7 @@ export const roomHooks: Hooks = on => {
       found !== null &&
       view.memberCount !== null &&
       view.memberCount <= 1 &&
+      view.visibility !== 'private' &&
       found.here.repo &&
       !found.here.published &&
       !found.here.noFolder &&

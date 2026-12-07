@@ -533,6 +533,8 @@ function printStatus() {
     offline: offlineThisWeek(s.members || []),
     // How many people the room has, for the pane's header.
     memberCount: memberCount(s.members || []),
+    // Public or private, as the relay says: a private room is never offered to the repo.
+    visibility: s.visibility === "private" ? "private" : "public",
     update: newerAvailable(),
     latest: latest ? { seq: latest.seq, from: isPlainName(latest.from) ? latest.from : "a teammate", kind: latest.kind } : null,
   });

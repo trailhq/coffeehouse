@@ -28,23 +28,45 @@ const DEAD_AFTER = 2;
 // `creator`: the SHA-256 of the creator's member secret (base64url, as the
 // relay hashes it). Their first GitHub sign-in from this device makes them
 // the room's owner.
-export async function createRoom(relayUrl, creator) {
-  const res = await relayFetch(relayUrl, "/rooms", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(creator ? { creator } : {}),
-  });
+// `visibility`: "public" or "private", as the person chose; a relay from
+// before private rooms ignores it.
+export async function createRoom(relayUrl, creator, visibility = null, fetchImpl = fetch) {
+  const res = await relayFetch(
+    relayUrl,
+    "/rooms",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...(creator && { creator }), ...(visibility && { visibility }) }),
+    },
+    fetchImpl,
+  );
   if (!res.ok) throw new Error(`relay at ${relayUrl} refused to create a room: ${res.status} ${await res.text()}`);
   return res.json();
 }
 
+// Redeems a private room's one-time ticket, so the relay admits this
+// member secret. Throws with the relay's own words when it refuses.
+export async function redeemTicket(invite, { ticket, member, name }, fetchImpl = fetch) {
+  const res = await relayFetch(
+    invite.relayUrl,
+    `/rooms/${invite.room}/redeem`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ticket, member, name }) },
+    fetchImpl,
+  );
+  if (!res.ok) throw new Error((await res.text()) || `the relay answered ${res.status}`);
+}
+
 // Stores an invite code's sealed copy on the room's relay, as a member.
 // "unsupported" when the relay is older than codes (it has no such route).
-export async function uploadCode(room, { lookup, sealed }, fetchImpl = fetch) {
+// A private room's code also carries the hash of its one-time ticket, and
+// the name of who made it, for the room's record of invites.
+export async function uploadCode(room, { lookup, sealed, ticketHash = null }, fetchImpl = fetch) {
+  const body = { token: room.token, member: room.member, lookup, sealed, ...(ticketHash && { ticketHash, name: room.name }) };
   const res = await relayFetch(
     room.relayUrl,
     `/rooms/${room.room}/codes`,
-    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: room.token, member: room.member, lookup, sealed }) },
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
     fetchImpl,
   );
   if (res.ok) return "ok";
@@ -239,6 +261,26 @@ export class RelayConnection {
       this.lastError = frame.error;
       this.log(`Coffeehouse relay error: ${frame.error}`);
       this.waiters.shift()?.reject(new Error(frame.error));
+      return;
+    }
+    if (frame.type === "room") {
+      // Whether the room is public or private, whether this member made it,
+      // and its badge key: the relay's word, never a setting of ours.
+      this.store.updateState({
+        visibility: frame.visibility === "private" ? "private" : "public",
+        creator: frame.creator === true,
+        badgeKey: typeof frame.badgeKey === "string" && /^[A-Za-z0-9_-]{22}$/.test(frame.badgeKey) ? frame.badgeKey : null,
+      });
+      return;
+    }
+    if (frame.type === "invites") {
+      const invites = (Array.isArray(frame.invites) ? frame.invites : []).map((i) => ({
+        createdBy: isPlainName(i?.createdBy) ? i.createdBy : "a member",
+        expiresAt: Number.isFinite(i?.expiresAt) ? i.expiresAt : null,
+        usedBy: isPlainName(i?.usedBy) ? i.usedBy : null,
+        usedAt: Number.isFinite(i?.usedAt) ? i.usedAt : null,
+      }));
+      this.waiters.shift()?.resolve(invites);
       return;
     }
     if (frame.type === "notice") {

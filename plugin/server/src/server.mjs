@@ -19,8 +19,8 @@ import { AGENT_LABEL, agentTag, clientFeatures, experimentalWakeDeclared, hint, 
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
 import { REPO_ROOM_FILES, badgeLink, badgeUrl, encodeInvite, githubRemoteRepo, newRoomRelay } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
-import { RelayConnection, createRoom, fetchCode, uploadCode } from "./relay-client.mjs";
-import { codeLookup, newCode, resolveInvite, sealInvite } from "./codes.mjs";
+import { RelayConnection, createRoom, fetchCode, redeemTicket, uploadCode } from "./relay-client.mjs";
+import { codeLookup, newCode, parseCode, resolveInvite, sealInvite } from "./codes.mjs";
 import { HOSTED_RELAY_ADDRESSES, currentAddress } from "./relays.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
 import { KINDS, Store, githubSignIn, isPlainName, membershipElsewhere, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
@@ -436,29 +436,39 @@ tool(
       "Use only when the user asks to start pairing.",
     inputSchema: {
       name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").describe("The user's name, as teammates should see it"),
+      visibility: z
+        .enum(["public", "private"])
+        .describe(
+          "Public: one invite that keeps working and can go in the repo. Private: a new invite per person, each working once within 12 hours. Ask the user every time; never choose for them.",
+        ),
       relay_url: z.string().url().optional().describe("Relay to use; defaults to the configured relay"),
     },
   },
-  async ({ name, relay_url }) => {
+  async ({ name, visibility, relay_url }) => {
     if (store.room()) return fail("This project is already in a room. Use pair_status, or pair_leave first.");
     const chosen = relay_url ? { url: relay_url, source: "relay_url" } : newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY });
     const relayUrl = chosen.url;
     const member = newMemberSecret();
     let created;
     try {
-      created = await createRoom(relayUrl, createHash("sha256").update(member).digest("base64url"));
+      created = await createRoom(relayUrl, createHash("sha256").update(member).digest("base64url"), visibility);
     } catch (err) {
       return fail(`Couldn't create a room: ${err.message}`);
     }
-    const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member };
+    const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member, creator: true, visibility };
     store.saveRoom(room);
     connect(room);
     quietSignIn(room);
     // A repo's file chose the relay: say so, since the person didn't.
     const where = REPO_ROOM_FILES.includes(chosen.source) ? `The room is on ${relayUrl}, the relay this repo names in ${chosen.source}.\n\n` : "";
-    return text(where + "Room created. " + (await invitation()));
+    const kind = visibility === "private" ? "Private room created: each invite works once, for one person. " : "Room created. ";
+    return text(where + kind + (await invitation()));
   },
 );
+
+// Private invites redeemed in this session whose join hasn't finished, by
+// code: { parts, member }.
+const pendingJoins = new Map();
 
 // Waits until this session's connection is in, up to `ms`: the relay counts
 // someone a member (who may store invite codes) once they've connected.
@@ -469,6 +479,28 @@ async function connected(ms = 5000) {
     await new Promise((r) => setTimeout(r, 100));
   }
   return store.state().connected === true;
+}
+
+// Public or private: the relay's word once connected, else what was chosen
+// at start, else public (a room from before rooms had a kind).
+function roomVisibility() {
+  return store.state().visibility ?? store.room()?.visibility ?? "public";
+}
+
+// A private room's invite: a new code for one person, carrying a one-time
+// ticket. Never saved: each call makes another.
+async function oneTimeCode() {
+  const room = store.room();
+  if (!(await connected())) return { notYet: true };
+  const code = newCode();
+  const ticket = randomBytes(32).toString("base64url");
+  const invite = { ...room, relayUrl: currentAddress(room.relayUrl) };
+  const sealed = await sealInvite(code, { ...invite, ticket });
+  const ticketHash = createHash("sha256").update(ticket).digest("base64url");
+  if ((await uploadCode(invite, { lookup: codeLookup(code), sealed, ticketHash })) === "unsupported") {
+    throw new Error("this relay doesn't support private rooms yet");
+  }
+  return { code, oneTime: true };
 }
 
 // This member's standing code for the room: the one they made before, or a
@@ -491,15 +523,22 @@ async function standingCode() {
 // last, so a teammate on an older plugin can join while our relay moves.
 async function invitation() {
   const room = store.room();
+  const isPrivate = roomVisibility() === "private";
   let got;
   try {
-    got = await standingCode();
+    got = isPrivate ? await oneTimeCode() : await standingCode();
   } catch (err) {
     got = { failed: err.message };
   }
-  const warning = "(anyone who has it can read the room, so don't post it in a public channel)";
+  const warning = isPrivate
+    ? "(it's for one person: it works once, within 12 hours, and nobody else can use it after them)"
+    : "(anyone who has it can read the room, so don't post it in a public channel)";
   if (got.code) {
-    return `Give the user this text to send their teammate by direct message ${warning}:\n\n` + inviteText(null, { repository: repository(), code: got.code });
+    return `Give the user this text to send their teammate by direct message ${warning}:\n\n` + inviteText(null, { repository: repository(), code: got.code, oneTime: got.oneTime === true });
+  }
+  if (isPrivate) {
+    const why = got.notYet ? "the relay hasn't let this session in yet; try again in a moment" : got.failed;
+    return `Couldn't make an invite: ${why}. A private room has no other kind of invite.`;
   }
   const why = got.unsupported
     ? "This relay doesn't support short codes yet, so here is the full invite."
@@ -509,6 +548,53 @@ async function invitation() {
   const invite = encodeInvite({ ...room, relayUrl: currentAddress(room.relayUrl) });
   return `${why} Give the user this text to send their teammate by direct message ${warning}:\n\n` + inviteText(invite, { repository: repository() });
 }
+
+tool(
+  "pair_make_private",
+  {
+    description:
+      "Make this project's coffeehouse private, for good: everyone in it stays in, and from now on each invite works once, within 12 hours, and can't go in the repo. Only the room's creator can. Use only when the user asks, after their yes.",
+    inputSchema: {},
+  },
+  async () => {
+    if (!store.room()) return fail(`Not in a room. ${START_OR_JOIN}`);
+    if (roomVisibility() === "private") return text("This room is already private.");
+    if (!store.state().creator) return fail("Only the room's creator can make it private.");
+    try {
+      const done = await connection.admin({ type: "make_private" });
+      const { code, ...rest } = store.room();
+      store.saveRoom({ ...rest, visibility: "private" });
+      return text(`${done} Invites made before stop working; make one per person with /coffeehouse:invite.`);
+    } catch (err) {
+      return fail(`Couldn't make the room private: ${err.message}`);
+    }
+  },
+);
+
+tool(
+  "pair_invites",
+  {
+    description: "List a private room's invites: who made each, when it expires, and who used it. Use when the user asks.",
+    inputSchema: {},
+  },
+  async () => {
+    if (!store.room()) return fail(`Not in a room. ${START_OR_JOIN}`);
+    if (roomVisibility() !== "private") return text("This room is public: it has standing invites, not one-time ones, so there's no list.");
+    let invites;
+    try {
+      invites = await connection.admin({ type: "invites" });
+    } catch (err) {
+      return fail(`Couldn't list the invites: ${err.message}`);
+    }
+    if (!invites.length) return text("No invites made yet.");
+    const when = (t) => (t ? new Date(t).toISOString().replace("T", " ").slice(0, 16) + " UTC" : "");
+    return text(
+      invites
+        .map((i) => (i.usedBy ? `- ${i.createdBy}'s invite, used by ${i.usedBy} at ${when(i.usedAt)}` : `- ${i.createdBy}'s invite, unused${i.expiresAt && i.expiresAt < Date.now() ? ", expired" : `, expires ${when(i.expiresAt)}`}`))
+        .join("\n"),
+    );
+  },
+);
 
 tool(
   "pair_invite",
@@ -534,15 +620,30 @@ tool(
   async ({ invite, name }) => {
     if (store.room()) return fail("This project is already in a room. Use pair_leave first.");
     let parts;
+    // A private invite already redeemed in this session (a join refused for
+    // its name, retried with another): the relay dropped its code when it
+    // was redeemed, so the invite is kept here, with the member secret it
+    // admitted.
+    const pasted = parseCode(invite)?.code;
+    const pending = pasted ? pendingJoins.get(pasted) : null;
     try {
-      parts = await resolveInvite(invite, { fetchCode, defaultRelay: newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY }).url });
+      parts = pending?.parts ?? (await resolveInvite(invite, { fetchCode, defaultRelay: newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY }).url }));
     } catch (err) {
       return fail(err.message);
     }
+    const { ticket, ...credentials } = parts;
     // The same person joining from another folder (a worktree) keeps their name.
     const mine = membershipElsewhere(home, parts.relayUrl, parts.room);
-    const member = mine && mine.name === name.trim() ? mine.member : newMemberSecret();
-    const room = { ...parts, name: name.trim(), member };
+    const member = pending?.member ?? (mine && mine.name === name.trim() ? mine.member : newMemberSecret());
+    if (ticket) {
+      try {
+        await redeemTicket(parts, { ticket, member, name: name.trim() });
+      } catch (err) {
+        return fail(`Couldn't join: ${err.message}`);
+      }
+      if (pasted) pendingJoins.set(pasted, { parts, member });
+    }
+    const room = { ...credentials, name: name.trim(), member };
     store.saveRoom(room);
     connect(room);
     quietSignIn(room);
@@ -593,6 +694,7 @@ tool(
     // A newcomer starts caught up: the history is context, not news, so it
     // doesn't fill the headline or wake the session. The brief covers it.
     store.markRead(store.state().lastSeq);
+    if (pasted) pendingJoins.delete(pasted);
     return text(welcomeBrief(room.name));
   },
 );

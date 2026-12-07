@@ -850,3 +850,15 @@ test('a room of one in a repo that publishes none is offered to the repo, once',
   expect(await ui.find({ type: 'Button', key: 'share-repo' })).toBeFalsy()
   await ui.unmount()
 })
+
+test('no share card in a private room: its invites are one-time and never go in the repo', async ($, on) => {
+  const rooms: object = { ...ROOMS, here: { ...ROOMS.here, published: false }, open: [] }
+  await roomSession($, on, {
+    status: () => ({ ...STATUS, others: [], active: [], people: [STATUS.people[0]], memberCount: 1, visibility: 'private' }),
+    step: argv => (argv.includes('rooms') ? rooms : undefined),
+  })
+  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', key: 'share-repo' })).toBeFalsy()
+  await ui.unmount()
+})

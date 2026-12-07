@@ -83,8 +83,9 @@ export async function wrapKey(secret, salt) {
 
 export async function sealInvite(code, invite) {
   const key = await wrapKey(sixteenOf(code), codeLookup(code));
-  const { relayUrl, room, token, key: roomKey } = invite;
-  return encrypt(key, { u: relayUrl, r: room, t: token, k: roomKey }, SEAL_CONTEXT);
+  const { relayUrl, room, token, key: roomKey, ticket } = invite;
+  // x: a private room's one-time ticket, which the joiner redeems.
+  return encrypt(key, { u: relayUrl, r: room, t: token, k: roomKey, ...(ticket && { x: ticket }) }, SEAL_CONTEXT);
 }
 
 export async function openInvite(code, sealed) {
@@ -94,9 +95,9 @@ export async function openInvite(code, sealed) {
   } catch {
     throw new Error("this code doesn't open the invite");
   }
-  const { u, r, t, k } = opened ?? {};
+  const { u, r, t, k, x } = opened ?? {};
   if (![u, r, t, k].every((v) => typeof v === "string" && v.length > 0)) throw new Error("this code doesn't open the invite");
-  return { relayUrl: u, room: r, token: t, key: k };
+  return { relayUrl: u, room: r, token: t, key: k, ...(typeof x === "string" && x.length > 0 && { ticket: x }) };
 }
 
 // What pair_join does with what the user pasted: an up1. invite is decoded

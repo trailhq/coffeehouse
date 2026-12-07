@@ -123,7 +123,7 @@ export function recipientName(name, known) {
 // With a short code, the code takes the invite's place.
 export const CODES_SINCE = "0.1.48";
 
-export function inviteText(invite, { repository = null, code = null } = {}) {
+export function inviteText(invite, { repository = null, code = null, oneTime = false } = {}) {
   const home = /^https:\/\/[^\s"'<>]+$/.test(repository ?? "") ? repository.replace(/\.git$/, "").replace(/\/$/, "") : null;
   const install = home ? `1. Install Coffeehouse in your coding agent: ${home}#quickstart` : "1. Install Coffeehouse in your coding agent (Claude Code, Codex, Grok Build or another).";
   if (code) {
@@ -132,6 +132,7 @@ export function inviteText(invite, { repository = null, code = null } = {}) {
       install,
       `2. Ask your agent to join with this code (in Claude Code: /coffeehouse:join ${code}). It needs Coffeehouse ${CODES_SINCE} or later:`,
       code,
+      ...(oneTime ? ["It's just for you: it works once, within 12 hours."] : []),
     ].join("\n");
   }
   return [
