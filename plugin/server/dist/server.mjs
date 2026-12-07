@@ -40449,18 +40449,22 @@ function plainClient(client) {
   const version2 = typeof client.version === "string" && PLAIN.test(client.version) ? client.version : null;
   return { name: client.name, version: version2 };
 }
+var AGENTS = [
+  ["Claude", /claude/i],
+  ["Codex", /codex/i],
+  ["Grok Build", /cursor|grok/i]
+];
+var AGENT_WORDS = [...AGENTS.map(([word]) => word), "agent"];
+var AGENT_LABEL = `'s (?:${[...AGENT_WORDS, "Cursor"].join("|")})`;
 function agentName(client) {
   if (!client) return "Claude";
   const name = String(client.name ?? "");
-  if (/claude/i.test(name)) return "Claude";
-  if (/codex/i.test(name)) return "Codex";
-  if (/cursor|grok/i.test(name)) return "Grok Build";
-  return "agent";
+  return AGENTS.find(([, test]) => test.test(name))?.[0] ?? "agent";
 }
 function messageLabel(message) {
   return `${message.from}'s ${agentName(message.client)}`;
 }
-var LABEL = /^(.+)'s (?:Claude|Codex|Grok Build|Cursor|agent)$/;
+var LABEL = new RegExp(`^(.+)${AGENT_LABEL}$`);
 function recipientName(name, known) {
   if (known.has(name)) return name;
   const person = LABEL.exec(name)?.[1];
@@ -41675,6 +41679,7 @@ var RelayConnection = class {
     this.closed = false;
     this.lastError = null;
     this.refused = null;
+    this.nameTaken = false;
     this.needsSignIn = null;
     this.authFailed = false;
     this.renewing = null;
@@ -41756,6 +41761,7 @@ var RelayConnection = class {
       }
       if (status === "409") {
         this.refused = `the name "${this.room.name}" is already taken in this room by another member (or looks too much like one that is)`;
+        this.nameTaken = true;
         this.lastError = this.refused;
         return;
       }
@@ -41965,6 +41971,7 @@ var RelayConnection = class {
     this.needsSignIn = null;
     this.authFailed = false;
     this.refused = null;
+    this.nameTaken = false;
     this.backoff = 1e3;
     if (this.ws && this.ws.readyState <= 1) this.ws.close();
     else this.connect();
@@ -42005,6 +42012,68 @@ var RelayConnection = class {
     this.ws?.close();
   }
 };
+
+// src/badge.mjs
+var PALETTE = [
+  "#D73644",
+  "#C05422",
+  "#9F691B",
+  "#27844C",
+  "#12817B",
+  "#1D74D5",
+  "#4C5FD5",
+  "#7E4CC2",
+  "#C2408E",
+  "#9A6B45",
+  "#5A6B7D",
+  "#0D7E9A"
+];
+function nameSkeleton(name) {
+  return String(name).toLowerCase().replace(/[ .'_-]/g, "").replace(/rn/g, "m").replace(/vv/g, "w").replace(/[1i|]/g, "l").replace(/0/g, "o").replace(/5/g, "s");
+}
+function fnv1a(text2) {
+  let h = 2166136261;
+  for (let i = 0; i < text2.length; i++) h = Math.imul(h ^ text2.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+function colourOf(name, login = null) {
+  const key = login ? `account:${String(login).toLowerCase()}` : `name:${nameSkeleton(name)}`;
+  return PALETTE[fnv1a(key) % PALETTE.length];
+}
+
+// src/names.mjs
+function nameOffers(refused, { gitName = null, login = null } = {}) {
+  const words = String(gitName ?? "").trim().split(/\s+/).filter(Boolean);
+  const whole = words.join(" ");
+  const candidates = [
+    words.length >= 2 ? { name: `${words[0]} ${words.at(-1)[0].toUpperCase()}`, from: `from your git name, ${whole}` } : null,
+    words.length ? { name: whole, from: "your git name" } : null,
+    login ? { name: login, from: "your sign-in" } : null
+  ];
+  const taken = colourOf(refused);
+  const seen = /* @__PURE__ */ new Set([nameSkeleton(refused)]);
+  const offers = [];
+  for (const c of candidates) {
+    if (!c || !isPlainName(c.name)) continue;
+    const key = nameSkeleton(c.name);
+    if (seen.has(key) || colourOf(c.name) === taken) continue;
+    seen.add(key);
+    offers.push(c);
+  }
+  return offers;
+}
+function offerList(offers) {
+  return offers.map((o, i) => `  ${i + 1}. ${o.name}  (${o.from})`).join("\n");
+}
+function refusedNameAnswer(refused, reason, offers) {
+  const ask = `Couldn't join: ${reason}. Ask the user for another name and join again with it.`;
+  if (!offers.length) return ask;
+  return `${ask} Offer them these, or a name of their own, and join with the one they choose. Don't pick for them.
+
+"${refused.trim()}" is taken in this room, or looks too much like a name that is. Join as:
+${offerList(offers)}
+  or another name`;
+}
 
 // src/accounts.mjs
 import { createHash as createHash3 } from "node:crypto";
@@ -42222,6 +42291,24 @@ function quietSignIn(room) {
   signInWithSaved(room).then((m) => m && log(`coffeehouse: ${m}`)).catch((err) => log(`coffeehouse: couldn't sign in with your saved GitHub sign-in: ${err.message}`));
 }
 var relayConfigs = /* @__PURE__ */ new Map();
+async function nameSources(relayUrl) {
+  let gitName = null;
+  try {
+    gitName = execFileSync("git", ["config", "user.name"], { cwd: store.projectDir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 2e3 }).trim() || null;
+  } catch (err) {
+    if (err.status !== 1) log(`coffeehouse: couldn't read git user.name for name offers: ${err.message}`);
+  }
+  let login = null;
+  if (relayConfigs.has(relayUrl)) {
+    try {
+      const gh = await Promise.race([relayConfigs.get(relayUrl), new Promise((r) => setTimeout(() => r(null), 1e3))]);
+      login = gh ? githubSignIn(home, relayUrl, gh.clientId)?.login ?? null : null;
+    } catch (err) {
+      log(`coffeehouse: couldn't read the saved sign-in for name offers: ${err.message}`);
+    }
+  }
+  return { gitName, login };
+}
 function githubOf(relayUrl) {
   if (!relayConfigs.has(relayUrl)) {
     relayConfigs.set(relayUrl, relayGitHub(relayUrl).catch((err) => (relayConfigs.delete(relayUrl), Promise.reject(err))));
@@ -42384,18 +42471,24 @@ tool(
     await new Promise((r) => setTimeout(r, 1500));
     if (connection.refused) {
       const reason = connection.refused;
+      const taken = connection.nameTaken === true;
       connection.close();
       connection = null;
       store.leave();
-      if (/already taken/.test(reason)) return fail(`Couldn't join: ${reason}. Ask the user for another name and join again with it.`);
-      return fail(`Couldn't join: ${reason}.`);
+      if (!taken) return fail(`Couldn't join: ${reason}.`);
+      return fail(refusedNameAnswer(name, reason, nameOffers(name, await nameSources(parts.relayUrl))));
     }
     if (connection.renewing) await connection.renewing;
     if (connection.authFailed && !connection.needsSignIn) await new Promise((r) => setTimeout(r, 500));
     if (connection.renewing) await connection.renewing;
     if (connection.needsSignIn) {
+      const offers = nameOffers(name, await nameSources(parts.relayUrl));
+      const instead = offers.length ? `
+
+If "${name.trim()}" is a teammate's name rather than the user's, it belongs to their account: leave (pair_leave) and join again with another name. Offer these, or one of the user's own, and don't pick for them:
+${offerList(offers)}` : "";
       try {
-        return text(`Saved the room. It asks you to sign in with GitHub (the room requires it, or the name belongs to a GitHub account) before you can read or send.
+        return text(`Saved the room. It asks you to sign in with GitHub (the room requires it, or the name belongs to a GitHub account) before you can read or send.${instead}
 
 ${await startSignIn(room)}`);
       } catch (err) {
@@ -42468,7 +42561,7 @@ tool(
       kind: external_exports.enum(KINDS),
       body: external_exports.string().min(1).max(8e3),
       reply_to: external_exports.number().int().positive().optional().describe("The # of the message this replies to"),
-      to: external_exports.array(external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}(?:'s (?:Claude|Codex|Grok Build|Cursor|agent))?$/, "use the teammate's name as the room shows it")).max(32).optional().describe("Names of the teammates this is for; leave out to send to everyone in the room")
+      to: external_exports.array(external_exports.string().trim().regex(new RegExp(`^[A-Za-z0-9 .'_-]{1,32}(?:${AGENT_LABEL})?$`), "use the teammate's name as the room shows it")).max(32).optional().describe("Names of the teammates this is for; leave out to send to everyone in the room")
     }
   },
   async ({ kind, body, reply_to, to }) => {

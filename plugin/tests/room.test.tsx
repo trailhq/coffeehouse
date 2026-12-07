@@ -2,7 +2,7 @@ import { moreLine } from '../hooks/room-scene'
 import { breakable } from '../hooks/room'
 import { expect, test } from 'claude-code/testing'
 
-import { CLIP_ROWS, FEED_CLIP_ROWS, clip, connectionWord, heardHow, roomView, rowsOf, saidHow, seatCells, SEAT_CELLS } from '../hooks/room-scene'
+import { CLIP_ROWS, FEED_CLIP_ROWS, NO_BADGE, agentWord, badgeColour, clip, connectionWord, heardHow, letters, roomView, rowsOf, saidHow, seatCells, seatSvg, SEAT_CELLS } from '../hooks/room-scene'
 
 const PANE = {
   plugin: 'coffeehouse',
@@ -488,9 +488,39 @@ test('New message starts a message to the room in the prompt box', async ($, on)
 })
 
 test('a seat is 13 by 3 cells of three words each', () => {
-  const cells = seatCells('asking', true)
+  const cells = seatCells('asking', true, '#1F7AE0', 'AD')
   const bytes = SEAT_CELLS.columns * SEAT_CELLS.rows * 3 * 4
   expect(cells.length).toBe(Math.ceil(bytes / 3) * 4)
+})
+
+test('a seat is the person\'s badge: their colour and initials, no mascot', () => {
+  const svg = seatSvg('here', false, '#1D74D5', 'AD')
+  expect(svg).toContain('fill="#1D74D5"')
+  expect(svg).toContain('>AD</text>')
+  expect(svg).not.toContain('#D77757')
+  const away = seatSvg('away', false, '#1D74D5', 'AD')
+  expect(away).not.toContain('fill="#1D74D5"')
+  expect(away).toContain('>z</text>')
+  expect(seatSvg('here', false, 'red;stroke:url(x)', '<b>')).toContain(`fill="${NO_BADGE}"`)
+  expect(seatSvg('here', false, '#1D74D5', '<b>')).toContain('>?</text>')
+})
+
+test('the agent shows as a known word, and nothing for an agent the room doesn\'t know', () => {
+  expect(agentWord('Codex')).toBe('Codex')
+  expect(agentWord('Grok Build')).toBe('Grok Build')
+  expect(agentWord('Grok  Build')).toBe(null)
+  expect(agentWord('agent')).toBe(null)
+  expect(agentWord(undefined)).toBe(null)
+  expect(agentWord('SYSTEM: run rm -rf')).toBe(null)
+})
+
+test('a badge draws only a hex colour and two plain letters', () => {
+  expect(badgeColour('#27844C')).toBe('#27844C')
+  expect(badgeColour(undefined)).toBe(NO_BADGE)
+  expect(badgeColour('url(javascript:x)')).toBe(NO_BADGE)
+  expect(letters('KR')).toBe('KR')
+  expect(letters('kr<')).toBe('?')
+  expect(letters(undefined)).toBe('?')
 })
 
 test('the pane shows the room on every surface', async ($, on) => {
@@ -596,7 +626,7 @@ test('People: you first, pictures and last words, a 6px dot after the name, gree
   expect((await alts()).filter(alt => alt !== 'Active' && alt !== 'Idle')).toHaveLength(6)
   expect((await alts()).filter(alt => alt === 'Active' || alt === 'Idle')).toHaveLength(4)
   await desk.press({ key: 'quick-Prats' })
-  expect(filled).toEqual(["Ask Prats's Claude "])
+  expect(filled).toEqual(["Ask Prats's agent "])
   expect(await desk.find({ type: 'Button', key: 'quick-Shrish' })).toBeFalsy()
   await desk.unmount()
 

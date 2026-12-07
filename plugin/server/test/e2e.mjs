@@ -242,10 +242,18 @@ assert.match(await e.call("pair_status"), /Not in a room/);
 await e.client.close();
 
 // Someone else in the room can't take over Shrish's name.
+// The answer offers names from their git name, for them to pick from.
 const dirC = fs.mkdtempSync(path.join(os.tmpdir(), "proj-c-"));
 machine(dirC);
+execFileSync("git", ["init", "-q"], { cwd: dirC });
+execFileSync("git", ["config", "user.name", "Shrish Kumar"], { cwd: dirC });
 const c = await session(dirC);
-await assert.rejects(c.call("pair_join", { invite, name: "ShrIsh" }), /Couldn't join: the name "ShrIsh" is already taken/);
+await assert.rejects(c.call("pair_join", { invite, name: "ShrIsh" }), (err) => {
+  assert.match(err.message, /Couldn't join: the name "ShrIsh" is already taken/);
+  assert.match(err.message, /Join as:\n  1\. Shrish K  \(from your git name, Shrish Kumar\)\n  2\. Shrish Kumar  \(your git name\)/);
+  assert.match(err.message, /Don't pick for them/);
+  return true;
+});
 assert.match(await c.call("pair_status"), /Not in a room/, "a refused join leaves no room behind");
 await c.client.close();
 

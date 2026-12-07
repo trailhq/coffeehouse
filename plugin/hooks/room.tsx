@@ -1,8 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderNode } from 'claude-code'
 
-import type { Ask, Heard, OpenRoom, Place, RoomView, RoomsHere, Seat } from '../types'
-import { FEED_CLIP_ROWS, SEAT_CELLS, SEAT_SIZE, clip, connectionWord, heardHow, roomView, seatCells, seatSvg, shortAgo } from './room-scene'
+import type { Ask, Badge, Heard, OpenRoom, Place, RoomView, RoomsHere, Seat } from '../types'
+import { FEED_CLIP_ROWS, ON_BADGE, SEAT_CELLS, SEAT_SIZE, agentWord, badgeColour, clip, connectionWord, heardHow, letters, roomView, seatCells, seatSvg, shortAgo } from './room-scene'
 import type { Pose, Status } from './room-scene'
 import type { Hooks } from './register'
 import { SEND_TOOL } from './one-yes'
@@ -23,7 +23,8 @@ import { SEND_TOOL } from './one-yes'
 //   shown, and Edit, which puts it in the prompt. What you haven't looked at
 //   is drawn in full, the rest dimmed: no dots, the header counts them.
 // - People, under a PEOPLE heading: you first, then everyone online, each with their
-//   picture, the name with a green dot after it for active or a yellow one
+//   badge (initials on their own colour, no agent's mascot), the name and their
+//   agent as a word ("Prats · Codex") with a green dot after it for active or a yellow one
 //   for idle, and the last thing they told the room; then who is offline, folded
 //   into one line that opens.
 // The line above the prompt points here: it says who is active and what
@@ -45,7 +46,7 @@ const CLOSED = 'roomClosed'
 
 // Change a tag when its value's fields change: it declines what an earlier
 // version stored, which outlives a reload.
-const room = atom({ plugin: 'coffeehouse', key: 'room' } as const, null, { shape: 'room-6' })
+const room = atom({ plugin: 'coffeehouse', key: 'room' } as const, null, { shape: 'room-7' })
 // The room's History while it is open, and which messages are opened whole.
 const history = atom({ plugin: 'coffeehouse', key: 'history' } as const, null, { shape: 'history-3' })
 const expanded = atom({ plugin: 'coffeehouse', key: 'expanded' } as const, [], { shape: 'expanded-1' })
@@ -202,9 +203,10 @@ async function toggleOpen($: EngineInterface, seq: number): Promise<void> {
 }
 
 // Starts a question to a teammate in the prompt box; the person finishes it
-// and Claude drafts it for their yes.
-async function askPrompt($: EngineInterface, name: string): Promise<void> {
-  await $.prompt.fill({ text: `Ask ${name}'s Claude ` })
+// and Claude drafts it for their yes. Their agent by its word when known
+// ("Ask Prats's Codex"), else "agent": no agent is assumed.
+async function askPrompt($: EngineInterface, name: string, agent?: string): Promise<void> {
+  await $.prompt.fill({ text: `Ask ${name}'s ${agentWord(agent) ?? 'agent'} ` })
 }
 
 // pair_send as this session names Coffeehouse's server (mcp__<server>__pair_send),
@@ -701,22 +703,35 @@ export const roomHooks: Hooks = on => {
     )
     const readMore = (seq: number, whole: boolean) => inPane(`more-${seq}`, whole ? 'Show less' : 'Read more', !whole, () => toggleOpen($, seq))
 
-    // The picture for one seat: a vector drawing where the surface has one,
-    // pixel cells in a terminal wide enough to keep words beside it.
-    const picture = (key: string, pose: Pose, steam: boolean) => {
+    // The picture for one seat: their badge at a table, a vector drawing
+    // where the surface has one, pixel cells in a terminal wide enough to keep
+    // words beside it.
+    const picture = (key: string, pose: Pose, steam: boolean, who: Badge & { name: string }) => {
+      const colour = badgeColour(who.colour)
+      const initials = letters(who.initials)
       if (e.surface === 'terminal') {
         if (columns < 36) return null
         const { Raster } = $.ui.resolve(e)
-        return <Raster key={key} columns={SEAT_CELLS.columns} rows={SEAT_CELLS.rows} cells={seatCells(pose, steam)} />
+        return <Raster key={key} columns={SEAT_CELLS.columns} rows={SEAT_CELLS.rows} cells={seatCells(pose, steam, colour, initials)} />
       }
       const elements = $.ui.resolve(e)
       if (!('Svg' in elements)) return null
       const { Svg } = elements
       const alt =
         pose === 'asking' ? 'Waiting on you' : pose === 'waited' ? "You're waiting on their answer" : pose === 'away' ? 'Away' : steam ? 'Spoke in the last hour' : 'Online'
-      return <Svg source={seatSvg(pose, steam)} alt={alt} width={SEAT_SIZE.width} height={SEAT_SIZE.height} isInteractive />
+      return <Svg source={seatSvg(pose, steam, colour, initials)} alt={`${who.name}: ${alt}`} width={SEAT_SIZE.width} height={SEAT_SIZE.height} isInteractive />
     }
     const pose = (seat: Seat): Pose => (seat.away ? 'away' : seat.waited ? 'waited' : 'here')
+
+    // A person's badge in a line of text: their initials on their colour.
+    const badge = (who: Badge) => (
+      <Text backgroundColor={badgeColour(who.colour)} color={ON_BADGE} weight="semibold">{` ${letters(who.initials)} `}</Text>
+    )
+    // The agent beside a name, as a word: " · Codex". Nothing when unknown.
+    const onAgent = (agent: string | undefined) => {
+      const word = agentWord(agent)
+      return word ? <Text dimColor>{` · ${word}`}</Text> : null
+    }
 
     // Whether someone is working now, after their name: a 6px dot drawn where
     // the surface draws pictures, green when active and amber when idle; a
@@ -745,17 +760,20 @@ export const roomHooks: Hooks = on => {
     // on a teammate's row.
     const row = (seat: Seat, key: string, me = false) => (
       <Box key={key} flexDirection="row" gap={1}>
-        {picture(`pic-${key}`, pose(seat), seat.steam)}
+        {picture(`pic-${key}`, pose(seat), seat.steam, seat)}
         <Box flexDirection="column" flexGrow={1} flexShrink={1}>
           <Box flexDirection="row" justifyContent="space-between" gap={1}>
             <Box flexDirection="row" alignItems="center" gap="xs" flexShrink={1}>
-              <Text weight="semibold" wrap="truncate-end">{seat.name}</Text>
+              <Text weight="semibold" wrap="truncate-end">
+                {seat.name}
+                {onAgent(seat.agent)}
+              </Text>
               {seat.away ? null : dot(seat.active !== false)}
             </Box>
             <Box flexDirection="row" gap={1}>
               {graphic && !me && (
                 <Box display="none" hover={{ display: 'flex' }}>
-                  <Button key={`quick-${seat.who}`} label="Ask" plain dimColor onPress={() => askPrompt($, seat.name)} />
+                  <Button key={`quick-${seat.who}`} label="Ask" plain dimColor onPress={() => askPrompt($, seat.name, seat.agent)} />
                 </Box>
               )}
               {seat.ago ? <Text dimColor size="footnote">{seat.ago}</Text> : null}
@@ -805,10 +823,10 @@ export const roomHooks: Hooks = on => {
     const bySeq = new Map<number, Heard>((heard ?? []).map(m => [m.seq, m]))
     // A question or a new message older than the history read is still listed.
     for (const a of view.asks) {
-      if (!bySeq.has(a.seq)) bySeq.set(a.seq, { seq: a.seq, from: a.from, kind: 'ask', to: me ? [me] : [], ago: a.ago ?? '', minutes: 0, body: a.body })
+      if (!bySeq.has(a.seq)) bySeq.set(a.seq, { seq: a.seq, from: a.from, kind: 'ask', to: me ? [me] : [], ago: a.ago ?? '', minutes: 0, body: a.body, colour: a.colour, initials: a.initials })
     }
     for (const m of view.fresh) {
-      if (!bySeq.has(m.seq)) bySeq.set(m.seq, { seq: m.seq, from: m.from, kind: m.kind, to: m.to, ago: m.ago, minutes: 0, body: m.body })
+      if (!bySeq.has(m.seq)) bySeq.set(m.seq, { seq: m.seq, from: m.from, kind: m.kind, to: m.to, ago: m.ago, minutes: 0, body: m.body, agent: m.agent, colour: m.colour, initials: m.initials })
     }
     const feed = [...bySeq.values()].filter(m => !onlyNew || fresher.has(m.seq)).sort((a, b) => b.seq - a.seq)
     const page = feed.slice(0, shownCount)
@@ -857,11 +875,14 @@ export const roomHooks: Hooks = on => {
         >
           <Box flexDirection="row" justifyContent="space-between" gap={1}>
             <Box flexDirection="row" gap={1} flexShrink={1}>
-              {/* The name first and at full strength, read or not: it's what the
-                  eye looks for. What they did and to whom stays quiet. */}
+              {/* Their badge, then the name first and at full strength, read or
+                  not: it's what the eye looks for. Their agent, what they did
+                  and to whom stay quiet. The badge sits outside the dimmed text,
+                  so its white initials keep their contrast. */}
+              {badge(m)}
               <Text wrap="truncate-end">
                 <Text weight="semibold">{how.who}</Text>
-                <Text dimColor>{` ${how.verb} ${how.to}`}</Text>
+                <Text dimColor>{`${agentWord(m.agent) ? ` (${agentWord(m.agent)})` : ''} ${how.verb} ${how.to}`}</Text>
                 {m.answered ? <Text dimColor> · answered</Text> : ''}
               </Text>
               {forMe ? forYou(`for-you-${m.seq}`) : null}
