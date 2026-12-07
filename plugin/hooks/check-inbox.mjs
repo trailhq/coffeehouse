@@ -50,6 +50,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentName, agentTag, clientFeatures, declaredFeatures, hint } from "../server/src/agent.mjs";
+import { badgeOf } from "../server/src/badge.mjs";
 import { clearAnswered, firstWords, headlineItems, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
 import { repoInvite } from "../server/src/invite.mjs";
 import { heldReviews, insideDir, reviewAsksWaiting, reviewsRoot } from "../server/src/review.mjs";
@@ -523,7 +524,7 @@ function printStatus() {
       .map((seq) => bySeq.get(seq))
       .filter(Boolean)
       .slice(0, MAX_QUESTIONS)
-      .map((m) => ({ seq: m.seq, from: plain(m.from), body: readable(unsigned(m.body)), ago: ago(Date.now() - m.ts), ...(drafts.has(m.seq) ? { draft: drafts.get(m.seq) } : {}) }));
+      .map((m) => ({ seq: m.seq, from: plain(m.from), body: readable(unsigned(m.body)), ago: ago(Date.now() - m.ts), ...personBadge(plain(m.from)), ...(drafts.has(m.seq) ? { draft: drafts.get(m.seq) } : {}) }));
   // What came in since the person last pressed Mark all read, questions to
   // me among it: nothing waits on the person, so a question is new until
   // they look, like any message. Replies to me first, then the rest.
@@ -579,6 +580,8 @@ function printStatus() {
       replyToMe: m.replyToMe,
       body: whole(m.body),
       ago: ago(Date.now() - m.ts),
+      agent: agentName(m.client),
+      ...personBadge(plain(m.from)),
     })),
     away: Object.keys(store.away()).filter(isPlainName),
     // For the room pane: each away teammate's note, and how many messages
@@ -606,11 +609,11 @@ function offlineThisWeek(online, now = Date.now()) {
   for (const m of store.messages()) {
     if (!isPlainName(m.from) || m.status || m.from === room.name || now - m.ts > WEEK_MS || here.has(m.from)) continue;
     const body = String(m.body).replace(/^From \p{Lu}[^\s:,]*(?: \p{Lu}[^\s:,]*){0,2}[:,]\s*/u, "").replace(/\*\*/g, "");
-    last.set(m.from, { ts: m.ts, said: firstWords(body, 90) });
+    last.set(m.from, { ts: m.ts, said: firstWords(body, 90), agent: agentName(m.client) });
   }
   return [...last.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([name, v]) => ({ name, said: v.said, ago: ago(now - v.ts), minutes: Math.max(0, Math.round((now - v.ts) / 60000)) }));
+    .map(([name, v]) => ({ name, said: v.said, ago: ago(now - v.ts), minutes: Math.max(0, Math.round((now - v.ts) / 60000)), agent: v.agent, ...personBadge(name) }));
 }
 
 // How many people the room has: everyone online, me, and everyone who has
@@ -644,7 +647,7 @@ function whoIsOnWhat(online, active, now = Date.now()) {
     // Messages are in order, so the last one seen is the latest. An opening
     // "From Name," and bold markers are dropped: the name is beside it.
     const body = String(m.body).replace(/^From \p{Lu}[^\s:,]*(?: \p{Lu}[^\s:,]*){0,2}[:,]\s*/u, "").replace(/\*\*/g, "");
-    last.set(m.from, { ts: m.ts, said: firstWords(body, WHO_CHARS) });
+    last.set(m.from, { ts: m.ts, said: firstWords(body, WHO_CHARS), agent: agentName(m.client) });
   }
   // The person's own line comes first, as "You": what the room last heard
   // from them is part of who's on what.
@@ -654,7 +657,7 @@ function whoIsOnWhat(online, active, now = Date.now()) {
   // the last hour"; `ago` is the same, as words.
   const minutes = (ts) => Math.max(0, Math.round((now - ts) / 60000));
   const everyone = [...last.entries()]
-    .map(([name, v]) => ({ name, online: here.has(name), ...activity(name), said: v.said, ago: ago(now - v.ts), minutes: minutes(v.ts) }))
+    .map(([name, v]) => ({ name, online: here.has(name), ...activity(name), said: v.said, ago: ago(now - v.ts), minutes: minutes(v.ts), agent: v.agent, ...personBadge(name) }))
     .sort((a, b) => Number(b.active === true) - Number(a.active === true) || Number(b.online) - Number(a.online) || last.get(b.name).ts - last.get(a.name).ts);
   const others = everyone.slice(0, WHO_MAX);
   // How many more were left out, carried on the last line shown, and how
@@ -663,7 +666,7 @@ function whoIsOnWhat(online, active, now = Date.now()) {
     others[others.length - 1].more = everyone.length - WHO_MAX;
     others[others.length - 1].moreOffline = everyone.slice(WHO_MAX).filter((p) => !p.online).length;
   }
-  return [...(mine ? [{ name: "You", me: true, online: true, said: mine.said, ago: ago(now - mine.ts), minutes: minutes(mine.ts) }] : []), ...others];
+  return [...(mine ? [{ name: "You", me: true, online: true, said: mine.said, ago: ago(now - mine.ts), minutes: minutes(mine.ts), agent: mine.agent, ...personBadge(room.name) }] : []), ...others];
 }
 
 // Teammates' answers to my messages that I haven't marked read in the pane,
@@ -806,13 +809,31 @@ function printPerson(name) {
       // pane draws it as markdown, so its links can be opened.
       body: whole(m.body),
       ...(m.kind === "ask" ? { answered: all.some((a) => a.reply_to === m.seq && a.from !== m.from) } : {}),
+      agent: agentName(m.client),
     }));
   const away = store.away()[name];
   const s = store.state();
   const online = name === room.name || (s.members || []).includes(name);
   // Active or idle, for someone else who is online, when the relay says.
   const activity = online && name !== room.name && Array.isArray(s.active) ? { active: s.active.includes(name) } : {};
-  emit({ name, online, ...activity, away: away ? away.note : null, messages });
+  // Their badge, and the agent of their latest message.
+  const latest = messages[0];
+  emit({ name, online, ...activity, away: away ? away.note : null, messages, ...(latest ? { agent: latest.agent } : {}), ...personBadge(name) });
+}
+
+// One person's badge, the same on every row the pane draws: their colour
+// from the account the relay vouches for (presence now, else their latest
+// signed message; your own sign-in for you), else from their name. So a
+// person who signed in part-way is one colour on their seat and on all
+// their messages, old ones too.
+function personBadge(name) {
+  const cache = (personBadge.cache ??= new Map());
+  if (!cache.has(name)) {
+    let login = name === room.name ? (room.github?.login ?? null) : (store.state().signedIn?.[name] ?? null);
+    if (!login) for (const m of store.messages()) if (m.from === name && m.login) login = m.login;
+    cache.set(name, badgeOf(name, login));
+  }
+  return cache.get(name);
 }
 
 // The room's last messages from everyone, newest first, each whole: shown to
@@ -840,6 +861,10 @@ function printHistory() {
       minutes: Math.max(0, Math.round((now - m.ts) / 60000)),
       body: whole(m.body),
       ...(m.kind === "ask" ? { answered: all.some((a) => a.reply_to === m.seq && a.from !== m.from) } : {}),
+      // Which agent sent it, as one of agentName's words, and the sender's
+      // badge: the same as on their seat, whenever the message was sent.
+      agent: agentName(m.client),
+      ...personBadge(isPlainName(m.from) ? m.from : "a teammate"),
     }));
   emit({ messages });
 }

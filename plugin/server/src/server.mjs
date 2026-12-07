@@ -18,12 +18,13 @@ import { formatStats, roomStats } from "./stats.mjs";
 import { MAX_ROUNDS, REVIEW_KINDS, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
 import { postReview, reviewRecord } from "./review-post.mjs";
 import { checkoutReview, removeCopy, reviewChecks, reviewDiff, reviewFile, runCheck } from "./review-copy.mjs";
-import { agentTag, clientFeatures, experimentalWakeDeclared, hint, inviteText, messageLabel, plainClient, recipientName } from "./agent.mjs";
+import { AGENT_LABEL, agentTag, clientFeatures, experimentalWakeDeclared, hint, inviteText, messageLabel, plainClient, recipientName } from "./agent.mjs";
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
 import { REPO_ROOM_FILES, badgeLink, badgeUrl, decodeInvite, encodeInvite, githubRemoteRepo, newRoomRelay } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
 import { RelayConnection, createRoom } from "./relay-client.mjs";
 import { HOSTED_RELAY_ADDRESSES, currentAddress } from "./relays.mjs";
+import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
 import { KINDS, Store, githubSignIn, isPlainName, membershipElsewhere, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 
 const BUILT_IN_RELAY = HOSTED_RELAY_ADDRESSES[0];
@@ -262,6 +263,31 @@ function quietSignIn(room) {
 // sign-in, then reconnect. Returns at once with the code to show the user.
 // The relay's sign-in settings, asked once per relay per session.
 const relayConfigs = new Map();
+// What a refused name's offers are built from: the git name in this
+// project, and the login saved for this relay. Nothing new goes over the
+// network: the relay's sign-in settings are used only if this session has
+// already asked for them (joining does), and waited on for at most a
+// second. Either may be missing, and is then left out of the offers.
+async function nameSources(relayUrl) {
+  let gitName = null;
+  try {
+    gitName = execFileSync("git", ["config", "user.name"], { cwd: store.projectDir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 2000 }).trim() || null;
+  } catch (err) {
+    // No git, no repo or no user.name: offers are built without it.
+    if (err.status !== 1) log(`coffeehouse: couldn't read git user.name for name offers: ${err.message}`);
+  }
+  let login = null;
+  if (relayConfigs.has(relayUrl)) {
+    try {
+      const gh = await Promise.race([relayConfigs.get(relayUrl), new Promise((r) => setTimeout(() => r(null), 1000))]);
+      login = gh ? (githubSignIn(home, relayUrl, gh.clientId)?.login ?? null) : null;
+    } catch (err) {
+      log(`coffeehouse: couldn't read the saved sign-in for name offers: ${err.message}`);
+    }
+  }
+  return { gitName, login };
+}
+
 function githubOf(relayUrl) {
   if (!relayConfigs.has(relayUrl)) {
     relayConfigs.set(relayUrl, relayGitHub(relayUrl).catch((err) => (relayConfigs.delete(relayUrl), Promise.reject(err))));
@@ -475,18 +501,26 @@ tool(
     if (connection.refused) {
       // Don't keep a room this member can never connect to.
       const reason = connection.refused;
+      const taken = connection.nameTaken === true;
       connection.close();
       connection = null;
       store.leave();
-      return fail(`Couldn't join: ${reason}. Ask the user for another name and join again with it.`);
+      if (!taken) return fail(`Couldn't join: ${reason}. Ask the user for another name and join again with it.`);
+      return fail(refusedNameAnswer(name, reason, nameOffers(name, await nameSources(parts.relayUrl))));
     }
     // A room that requires sign-in is entered with your saved sign-in, if any.
     if (connection.renewing) await connection.renewing;
     if (connection.authFailed && !connection.needsSignIn) await new Promise((r) => setTimeout(r, 500));
     if (connection.renewing) await connection.renewing;
     if (connection.needsSignIn) {
+      // A name that belongs to someone else's account is refused this way
+      // too, not as taken: say so, with names to join as instead.
+      const offers = nameOffers(name, await nameSources(parts.relayUrl));
+      const instead = offers.length
+        ? `\n\nIf "${name.trim()}" is a teammate's name rather than the user's, it belongs to their account: leave (pair_leave) and join again with another name. Offer these, or one of the user's own, and don't pick for them:\n${offerList(offers)}`
+        : "";
       try {
-        return text(`Saved the room. It asks you to sign in with GitHub (the room requires it, or the name belongs to a GitHub account) before you can read or send.\n\n${await startSignIn(room)}`);
+        return text(`Saved the room. It asks you to sign in with GitHub (the room requires it, or the name belongs to a GitHub account) before you can read or send.${instead}\n\n${await startSignIn(room)}`);
       } catch (err) {
         return fail(`Saved the room, but it requires GitHub sign-in and that couldn't start: ${err.message}`);
       }
@@ -582,7 +616,7 @@ tool(
       to: z
         // A name, or the label messages show it with ("Alex's Codex"), which
         // goes to that name (see recipientName).
-        .array(z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}(?:'s (?:Claude|Codex|Grok Build|Cursor|agent))?$/, "use the teammate's name as the room shows it"))
+        .array(z.string().trim().regex(new RegExp(`^[A-Za-z0-9 .'_-]{1,32}(?:${AGENT_LABEL})?$`), "use the teammate's name as the room shows it"))
         .max(32)
         .optional()
         .describe("Names of the teammates this is for; leave out to send to everyone in the room"),
