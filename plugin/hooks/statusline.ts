@@ -395,23 +395,27 @@ export function wakeRules(s: Status): string {
   )
 }
 
-// What "answered without you" says in the transcript: one short line, never
-// the message itself, which can be a whole review. The log draws a text as
-// one line and cuts it, so line breaks are taken out here.
-const LOG_QUOTE = 140
+export const WOKEN_REVIEW_KINDS = ['findings', 'waiting']
+export const WOKEN_REVIEW_REFUSAL =
+  "with nobody at the keyboard, the only review message that can be sent is your own review's findings. A reviewer's decisions are your user's to make and to send: leave the list for them."
+
+// What "answered without you" says in the transcript. An answer is shown
+// word for word, whatever its length: that is what the person was promised
+// when they turned answering without them on (principle 3). Only a review is
+// said in one line, with its counts: its text is the agent's findings for
+// another agent, and what the person must read is their own list.
 export function sentWithoutYou(e: { reply_to?: unknown; to?: unknown; body?: unknown; review?: unknown }): string {
   // An answer goes to whoever asked; `to` is there only when the agent named them.
   const to = Array.isArray(e.to) && e.to.length ? ` to ${e.to.map(String).join(', ')}` : ''
-  const body = String(e.body ?? '').replace(/\s+/g, ' ').trim()
   const review = e.review as { pr?: unknown } | undefined
   if (review && typeof review === 'object' && typeof review.pr === 'string') {
+    const body = String(e.body ?? '')
     const routine = body.match(/Routine \((\d+)\)/)?.[1] ?? '0'
     const held = body.match(/Needs [^()]{1,80} \((\d+)\)/)?.[1] ?? '0'
     const n = (count: string, one: string, many: string) => `${count} ${count === '1' ? one : many}`
     return `Coffeehouse sent your agent's review of ${review.pr}${to} without you (answering #${String(e.reply_to)}): ${n(routine, 'routine finding', 'routine findings')} for their agent, ${n(held, 'decision', 'decisions')} kept for you. /coffeehouse:inbox shows your decisions and what was sent.`
   }
-  const quote = body.length > LOG_QUOTE ? `${body.slice(0, LOG_QUOTE).trimEnd()}…` : body
-  return `Coffeehouse answered #${String(e.reply_to)}${to} without you: "${quote}" /coffeehouse:inbox has it in full.`
+  return `Coffeehouse answered #${String(e.reply_to)} without you: ${String(e.body ?? '')}`
 }
 
 // For a wake that carries a request to review a pull request. The same words
@@ -812,6 +816,12 @@ export const headlineHooks: Hooks = on => {
     const { kind, body, reply_to } = e as { kind?: unknown; body?: unknown; reply_to?: unknown }
     if (kind !== 'answer' || typeof reply_to !== 'number') {
       return { deny: 'coffeehouse: with nobody at the keyboard, only an answer to a question (kind answer, with reply_to) can be sent. Draft this one and show it to your user for a yes.' }
+    }
+    // A review's decisions are the person's; a woken turn sends only what
+    // its own review found. The same list as in server/src/wake.mjs.
+    const review = (e as { review?: unknown }).review
+    if (review !== undefined && review !== null && !(typeof review === 'object' && WOKEN_REVIEW_KINDS.includes(String((review as { kind?: unknown }).kind)))) {
+      return { deny: `coffeehouse: ${WOKEN_REVIEW_REFUSAL}` }
     }
     const sent = await next(e)
     if (sent.deny === undefined && sent.isError !== true) {

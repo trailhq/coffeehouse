@@ -345,6 +345,31 @@ test("through the server: a report keeps the list, the reviewer is shown it, and
     assert.match(decided, /Sam's decisions on[\s\S]*Decision: change it\. Keep the old greeting\./);
     assert.equal(heldReviews(room.store).length, 1, "the list stays until the decisions are sent");
     assert.equal((await s.review({ action: "decide", seq: 5, decisions: [] })).isError, true);
+    // Only the message decide wrote goes out as the decisions, and only that
+    // ends the list: other words, or another request's number, are refused.
+    const entry = heldReviews(room.store)[0];
+    const asDecisions = { pr: entry.pr, commit: entry.commit, kind: "decisions" };
+    const wrote = decided.slice(decided.indexOf("Sam's decisions on"));
+    const other = await s.call("pair_send", { kind: "answer", reply_to: 1, body: "Sam's decisions: everything is fine as it is.", review: asDecisions });
+    assert.equal(other.isError, true);
+    assert.match(other.text, /Not sent: a review's decisions go out only as pair_review's action decide wrote them/);
+    assert.equal((await s.call("pair_send", { kind: "answer", reply_to: 2, body: wrote, review: asDecisions })).isError, true);
+    assert.equal(heldReviews(room.store).length, 1, "a refused send leaves the list where it was");
+  } finally {
+    await s.client.close();
+  }
+});
+
+test("through the server: decisions nobody drafted here are refused, and the reviewer's list is kept", async () => {
+  const room = reviewRoom();
+  const s = await reviewer(room);
+  try {
+    await s.review({ action: "report", seq: 1, human: HUMAN });
+    const entry = heldReviews(room.store)[0];
+    const sent = await s.call("pair_send", { kind: "answer", reply_to: 1, body: "Sam's decisions: fine as it is.", review: { pr: entry.pr, commit: entry.commit, kind: "decisions" } });
+    assert.equal(sent.isError, true);
+    assert.match(sent.text, /Not sent: a review's decisions go out only as pair_review's action decide wrote them/);
+    assert.equal(heldReviews(room.store).length, 1);
   } finally {
     await s.client.close();
   }

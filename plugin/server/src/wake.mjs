@@ -32,6 +32,19 @@ export const WOKEN_TOOLS = /^mcp__coffeehouse__pair_(inbox|send|status|history)$
 export const REVIEW_TOOL = /^mcp__coffeehouse__pair_review$/;
 export const WOKEN_REVIEW_ACTIONS = ["checkout", "diff", "read", "check", "report"];
 
+// The only review messages a woken turn may send: what its own review found
+// ("waiting" is findings with nothing routine left). A reviewer's decisions
+// are the person's, and a request or fixes is an ask; neither is sent with
+// nobody at the keyboard. Anything that isn't plainly one of the two is
+// refused. The same list as in hooks/statusline.ts.
+export const WOKEN_REVIEW_KINDS = ["findings", "waiting"];
+export function wokenReviewRefused(review) {
+  if (review === undefined || review === null) return false;
+  return !(typeof review === "object" && WOKEN_REVIEW_KINDS.includes(review.kind));
+}
+export const WOKEN_REVIEW_REFUSAL =
+  "with nobody at the keyboard, the only review message that can be sent is your own review's findings. A reviewer's decisions are your user's to make and to send: leave the list for them.";
+
 export function allowedInWokenReview(tool, args) {
   return REVIEW_TOOL.test(tool) && WOKEN_REVIEW_ACTIONS.includes(args?.action);
 }

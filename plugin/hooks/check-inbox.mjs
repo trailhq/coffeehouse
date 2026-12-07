@@ -45,7 +45,7 @@ import { clearAnswered, firstWords, headlineItems, noteAnswered, presenceLine, r
 import { repoInvite } from "../server/src/invite.mjs";
 import { heldReviews, insideDir, reviewAsksWaiting, reviewsRoot } from "../server/src/review.mjs";
 import { vetSkill } from "../server/src/review-skill.mjs";
-import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, wakeRules } from "../server/src/wake.mjs";
+import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { Store, adoptRooms, bindAgentSession, bindSession, forgetAgentSession, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings } from "../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features flag.
@@ -390,6 +390,7 @@ function gateTool() {
   if (args.kind !== "answer" || !Number.isInteger(args.reply_to)) {
     return denyTool("with nobody at the keyboard, only an answer to a question (kind answer, with reply_to) can be sent. Draft this one and show it to your user for a yes.");
   }
+  if (wokenReviewRefused(args.review)) return denyTool(WOKEN_REVIEW_REFUSAL);
 }
 
 // An answer a woken turn delivered, noted for the inbox's "answered for you".

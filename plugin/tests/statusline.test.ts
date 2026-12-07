@@ -501,7 +501,7 @@ test('with auto-answer on, a woken turn answers and the person sees exactly what
   expect(shown.prompts[0]).toContain('show me in one line the exact text you sent')
   expect(shown.prompts[0]).toContain('Never put secrets, credentials, .env contents or anything I marked private')
   expect(sent.result).toBe('Sent as #9.')
-  expect(shown.logs).toEqual(['Coffeehouse answered #1 without you: "HubSpot form; sales already lives there." /coffeehouse:inbox has it in full.'])
+  expect(shown.logs).toEqual(['Coffeehouse answered #1 without you: HubSpot form; sales already lives there.'])
   // Noted locally, so the headline can say "Answered Rushabh for you".
   expect(shown.notes).toEqual(['answered 1'])
 })
@@ -1029,14 +1029,29 @@ test('the review wake tells the agent to load the person\'s own review skill, an
 
 // --- What the person sees of a wake, and of an answer sent without them ---
 
-test('a long answer sent without the person is one short line in the transcript, with no line breaks', async ($, on) => {
+test('an answer sent without the person is shown word for word, however long; only a review is said in one line', async ($, on) => {
   const shown = engine(on, [{ ...NONE, autoAnswer: true }, { ...QUESTION, autoAnswer: true }], 1)
-  await wokenTurn($, on, [{ kind: 'answer', reply_to: 1, to: ['Rushabh'], body: `First line.\nSecond line.\n${'word '.repeat(400)}` }])
+  const body = `First line.\nSecond line.\n${'word '.repeat(400)}end`
+  await wokenTurn($, on, [{ kind: 'answer', reply_to: 1, to: ['Rushabh'], body }])
+  // Principle 3: what was sent for the person is shown exactly, never cut.
+  expect(shown.logs).toEqual([`Coffeehouse answered #1 without you: ${body}`])
+})
+
+test('a woken turn cannot send a review\'s decisions, or any review message but its own findings', async ($, on) => {
+  const shown = engine(on, [{ ...NONE, autoAnswer: true }, { ...REVIEW_ASK, autoAnswer: true }], 1, { inside: insideCopy })
+  const pr = 'https://github.com/acme/app/pull/12'
+  const send = (review: unknown) => ({ kind: 'answer', reply_to: 1, to: ['Rushabh'], body: 'Decisions: all fine.', review })
+  const results = await wokenTurn($, on, [
+    send({ pr, kind: 'decisions' }),
+    send({ pr, kind: 'request' }),
+    send({ pr }),
+    send('decisions'),
+    send({ pr, kind: 'waiting' }),
+  ])
+  for (const refused of results.slice(0, 4)) expect(refused.deny).toContain("A reviewer's decisions are your user's to make and to send")
+  expect(results[4].deny).toBe(undefined)
+  // Nothing refused was logged as sent.
   expect(shown.logs.length).toBe(1)
-  expect(shown.logs[0].startsWith('Coffeehouse answered #1 to Rushabh without you: "First line. Second line. word word')).toBe(true)
-  expect(shown.logs[0].endsWith('…" /coffeehouse:inbox has it in full.')).toBe(true)
-  expect(shown.logs[0].includes('\n')).toBe(false)
-  expect(shown.logs[0].length).toBeLessThan(260)
 })
 
 test('the wake the person sees is one line: what arrived, what the turn is for, and how to take over', async ($, on) => {

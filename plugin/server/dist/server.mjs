@@ -42711,6 +42711,14 @@ tool(
     if (review) {
       const why = reviewSendError(review, { kind, to, reply_to });
       if (why) return fail(`Not sent: ${why}.`);
+      if (review.kind === "decisions") {
+        const same = (a, b) => String(a).replace(/\s+/g, " ").trim() === String(b).replace(/\s+/g, " ").trim();
+        if (!draftedDecisions || draftedDecisions.pr !== review.pr || draftedDecisions.seq !== reply_to || !same(draftedDecisions.body, body)) {
+          return fail(
+            "Not sent: a review's decisions go out only as pair_review's action decide wrote them in this session, for this pull request and request number, word for word. Call pair_review with action decide and your user's decisions, show them the message, and send that text on their yes."
+          );
+        }
+      }
     }
     const me = store.room().name;
     const asked = reply_to ? store.messages().find((m) => m.seq === reply_to) : null;
@@ -42723,6 +42731,7 @@ tool(
       return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
     }
     if (review?.kind === "decisions") {
+      draftedDecisions = null;
       try {
         const done = dropHeld(store, review.pr);
         if (done) removeCopy(store, done.commit);
@@ -42776,6 +42785,7 @@ ${formatMessages(unread)}`);
   }
 );
 var draftedPost = null;
+var draftedDecisions = null;
 var FINDING = {
   file: external_exports.string().describe("The file it is about, as a path inside the repository"),
   line: external_exports.number().int().positive().optional().describe("The line; leave out only for a finding about the whole file"),
@@ -42816,6 +42826,7 @@ Show your user each list as it is, with the recommendations, and ask what they d
         const entry = heldReviews(store).find((e) => e.seq === seq);
         if (!entry) throw new Error(`no list is waiting for #${seq}: call pair_review with action list to see what is`);
         const body2 = formatDecisions({ entry, reviewer: me, decided: decideHeld(entry, decisions) });
+        draftedDecisions = { pr: entry.pr, seq, body: body2 };
         return text(
           `Show your user this message word for word and ask for their yes. On their yes, send it to ${entry.author} with pair_send: kind "answer", reply_to ${seq}, review { pr: "${entry.pr}", commit: "${entry.commit}", kind: "decisions" }.
 

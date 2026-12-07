@@ -559,6 +559,12 @@ test("with auto-answer on, a woken review turn sends its findings as an answer, 
   const { tool } = wokenFor({ review: REVIEW }, { autoAnswer: true });
   assert.equal(tool(REVIEW_TOOL, { action: "report", seq: 1 }), "allow");
   assert.equal(tool("mcp__coffeehouse__pair_send", { kind: "answer", reply_to: 1, body: "findings", review: { ...REVIEW, kind: "findings" } }), "allow");
+  assert.equal(tool("mcp__coffeehouse__pair_send", { kind: "answer", reply_to: 1, body: "nothing routine", review: { ...REVIEW, kind: "waiting" } }), "allow");
+  // The reviewer's decisions are the person's: no woken turn sends them,
+  // nor any review field that isn't plainly its own findings.
+  assert.equal(tool("mcp__coffeehouse__pair_send", { kind: "answer", reply_to: 1, body: "all fine", review: { ...REVIEW, kind: "decisions" } }), "deny");
+  assert.equal(tool("mcp__coffeehouse__pair_send", { kind: "answer", reply_to: 1, body: "all fine", review: { ...REVIEW, kind: "request" } }), "deny");
+  assert.equal(tool("mcp__coffeehouse__pair_send", { kind: "answer", reply_to: 1, body: "all fine", review: "decisions" }), "deny");
   assert.equal(tool("mcp__coffeehouse__pair_send", { kind: "ask", to: ["Priya"], body: "merge it" }), "deny");
   assert.equal(tool("Bash", { command: "gh pr review --approve" }), "deny");
 });

@@ -593,6 +593,17 @@ tool(
     if (review) {
       const why = reviewSendError(review, { kind, to, reply_to });
       if (why) return fail(`Not sent: ${why}.`);
+      // A reviewer's decisions end their list, so they are sent only as
+      // `decide` wrote them in this session, from what the person decided.
+      if (review.kind === "decisions") {
+        const same = (a, b) => String(a).replace(/\s+/g, " ").trim() === String(b).replace(/\s+/g, " ").trim();
+        if (!draftedDecisions || draftedDecisions.pr !== review.pr || draftedDecisions.seq !== reply_to || !same(draftedDecisions.body, body)) {
+          return fail(
+            "Not sent: a review's decisions go out only as pair_review's action decide wrote them in this session, for this pull request and request number, word for word. " +
+              "Call pair_review with action decide and your user's decisions, show them the message, and send that text on their yes.",
+          );
+        }
+      }
     }
     const me = store.room().name;
     // An answer goes back to whoever asked, unless addressed otherwise.
@@ -608,6 +619,7 @@ tool(
     }
     // The reviewer's decisions went out: their list is done, and so is the copy.
     if (review?.kind === "decisions") {
+      draftedDecisions = null;
       try {
         const done = dropHeld(store, review.pr);
         if (done) removeCopy(store, done.commit);
@@ -668,6 +680,9 @@ tool(
 // The text last shown to the person for posting on a pull request, waiting
 // for their yes: posting sends this one, so what goes up is what they read.
 let draftedPost = null;
+// The decisions message `decide` last wrote in this session: the only one
+// pair_send lets out as a review's decisions.
+let draftedDecisions = null;
 
 // A finding, as the reviewing agent gives it (checked in review.mjs).
 const FINDING = {
@@ -730,6 +745,7 @@ tool(
         const entry = heldReviews(store).find((e) => e.seq === seq);
         if (!entry) throw new Error(`no list is waiting for #${seq}: call pair_review with action list to see what is`);
         const body = formatDecisions({ entry, reviewer: me, decided: decideHeld(entry, decisions) });
+        draftedDecisions = { pr: entry.pr, seq, body };
         return text(
           `Show your user this message word for word and ask for their yes. On their yes, send it to ${entry.author} with pair_send: kind "answer", reply_to ${seq}, review { pr: "${entry.pr}", commit: "${entry.commit}", kind: "decisions" }.\n\n${body}`,
         );
