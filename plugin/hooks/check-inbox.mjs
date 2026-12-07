@@ -17,6 +17,15 @@
 //               JSON, for the room pane's History
 //   wake N   -> claim message N for waking an idle session, so that two
 //               sessions in one project folder don't both start a turn for it
+//   looked N -> the person pressed Mark all read in the room pane, up to
+//               message N: what came before it is no longer new to them
+//               (replies-read N is the same, from 0.1.44's pane)
+//   later N  -> the person set question N aside in the room pane (Later): it
+//               stops being red, on the line above the prompt and in the pane
+//   undo-later N -> put question N back with the ones that need the person
+//   suggest N TEXT -> a reply Claude drafted to question N in a turn nobody
+//               typed: it waits on the question's card in the room pane, for
+//               the person's Send, and goes nowhere until then
 //   answered N -> note that question N was answered with nobody at the
 //               keyboard (auto-answer), for the headline and the inbox
 //   seen     -> the person is back at the keyboard: drop those notes
@@ -37,6 +46,7 @@ import { fileURLToPath } from "node:url";
 import { agentName, agentTag, clientFeatures, declaredFeatures, hint } from "../server/src/agent.mjs";
 import { clearAnswered, firstWords, headlineItems, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
 import { repoInvite } from "../server/src/invite.mjs";
+import { publishRoom, roomsHere } from "../server/src/rooms.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, dropSession, liveSessions } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
 import { Store, adoptRooms, bindAgentSession, bindSession, forgetAgentSession, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings } from "../server/src/store.mjs";
@@ -62,9 +72,14 @@ const UPDATE_STEPS = FEATURES.commands
 // How many waiting questions the band can open, and how much of each.
 const MAX_QUESTIONS = 5;
 const MAX_QUESTION_CHARS = 2000;
+// As long as a message may be (pair_send's limit).
+const MAX_DRAFT_CHARS = 8000;
+// A reply to me stays listed until I mark it read in the room pane, however
+// old: a teammate who answers overnight is still there in the morning. Only
+// the newest MAX_QUESTIONS are listed.
 
 const event = args[0];
-const fromMod = ["status", "person", "history", "wake", "answered", "seen"].includes(event);
+const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answered", "seen", "rooms", "publish"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 const store = new Store(homeDir(), projectDirFrom(process.env, input.cwd || process.cwd()));
@@ -93,12 +108,34 @@ if (event === "person") {
   printPerson(args[1]);
   process.exit(0);
 }
+// The room pane in a folder with no room: the rooms to open or join instead.
+if (event === "rooms") {
+  emit(roomsHere({ home: homeDir(), here: store.projectDir }));
+  process.exit(0);
+}
+// The room pane's Share with the repo, pressed by the person.
+if (event === "publish") {
+  emit(publishRoom(store));
+  process.exit(0);
+}
 if (event === "history") {
   printHistory();
   process.exit(0);
 }
 if (event === "wake") {
   claimWake(Number(args[1]));
+  process.exit(0);
+}
+if (event === "replies-read" || event === "looked") {
+  markLooked(Number(args[1]));
+  process.exit(0);
+}
+if (event === "later" || event === "undo-later") {
+  setAside(Number(args[1]), event === "later");
+  process.exit(0);
+}
+if (event === "suggest") {
+  suggest(Number(args[1]), args[2]);
   process.exit(0);
 }
 if (event === "answered" || event === "seen") {
@@ -171,7 +208,7 @@ if (event === "session") {
   const lines = [
     FEATURES.commands
       ? `This project is in a coffeehouse as ${room.name}. Teammates' Claudes can send you notes; use the coffeehouse skill.`
-      : `This project is in a coffeehouse as ${room.name}. Teammates' coding agents can send you notes: read them with pair_inbox, and show your user any message word for word, for their yes, before sending it with pair_send.`,
+      : `This project is in a coffeehouse as ${room.name}. Teammates' coding agents can send you notes: read them with pair_inbox. Every message you send with pair_send needs your user's yes, once: words they gave you go out as they are; anything you wrote, show them word for word and ask first.`,
   ];
   if (unread.length) lines.push(`${summary}. Read them with pair_inbox when it fits.`);
   if (others.length) lines.push(presenceLine(store.state(), room.name, { show: q }));
@@ -401,6 +438,11 @@ function readable(body) {
   return text.length > MAX_QUESTION_CHARS ? `${text.slice(0, MAX_QUESTION_CHARS - 1)}…` : text;
 }
 
+// A message without its opening "From Name:": the band names who wrote it.
+function unsigned(body) {
+  return String(body ?? "").replace(/^From \p{Lu}[^\s:,]*(?: \p{Lu}[^\s:,]*){0,2}[:,.]\s*/u, "");
+}
+
 function printStatus() {
   if (!room) {
     emit({ inRoom: false });
@@ -413,6 +455,24 @@ function printStatus() {
   const pending = store.pending();
   const plain = (name) => (isPlainName(name) ? name : "a teammate");
   const bySeq = new Map(store.messages().map((m) => [m.seq, m]));
+  // The questions waiting on me: the ones that need me, in red, and the ones
+  // I set aside (Later), still open but no longer pressing.
+  const aside = setAsideOpen(pending.toAnswer);
+  const needs = pending.toAnswer.filter((seq) => !aside.has(seq));
+  // Replies Claude drafted while nobody was at the keyboard, by question.
+  const drafts = suggestedOpen(pending.toAnswer);
+  const asked = (seqs) =>
+    seqs
+      .map((seq) => bySeq.get(seq))
+      .filter(Boolean)
+      .slice(0, MAX_QUESTIONS)
+      .map((m) => ({ seq: m.seq, from: plain(m.from), body: readable(unsigned(m.body)), ago: ago(Date.now() - m.ts), ...(drafts.has(m.seq) ? { draft: drafts.get(m.seq) } : {}) }));
+  // What came in since the person last pressed Mark all read, questions to
+  // me among it: nothing waits on the person, so a question is new until
+  // they look, like any message. Replies to me first, then the rest.
+  const fresh = newSinceLooked(new Set());
+  const freshSet = new Set(fresh.map((m) => m.seq));
+  const replies = fresh.filter((m) => m.replyToMe);
   emit({
     inRoom: true,
     autoAnswer: settings(homeDir()).autoAnswer === true,
@@ -426,28 +486,78 @@ function printStatus() {
     // What's meant for me: only this pops up and wakes the session.
     unreadForMe: forMe.length,
     // `agent`: which agent sent it ("Codex"), one of agentName's few words.
-    latestForMe: forMe.length ? { seq: forMe.at(-1).seq, from: plain(forMe.at(-1).from), kind: forMe.at(-1).kind, agent: agentName(forMe.at(-1).client) } : null,
+    latestForMe: forMe.length ? { seq: forMe.at(-1).seq, from: plain(forMe.at(-1).from), kind: forMe.at(-1).kind, agent: agentName(forMe.at(-1).client), quote: firstWords(forMe.at(-1).body) } : null,
     toAnswer: pending.toAnswer.length,
     awaiting: pending.awaiting.length,
     // Who is waiting on me, who answered me, what was answered for me and
     // who I'm waiting on: a name and the first words of each, for the headline.
+    // A question set aside no longer waits on me there.
     ...headlineItems(store),
-    // The questions themselves, oldest first, for the person to read in the band.
-    questions: pending.toAnswer
-      .map((seq) => bySeq.get(seq))
-      .filter(Boolean)
-      .slice(0, MAX_QUESTIONS)
-      .map((m) => ({ seq: m.seq, from: plain(m.from), body: readable(m.body), ago: ago(Date.now() - m.ts) })),
+    // Only while new: once the person has looked, a question is read, as a
+    // mention is, whether or not they answer it.
+    waitingOnMe: needs.filter((seq) => freshSet.has(seq)).map((seq) => bySeq.get(seq)).filter(Boolean).map((m) => ({ who: plain(m.from), quote: firstWords(m.body), ...(drafts.has(m.seq) ? { ready: true } : {}) })),
+    // The questions themselves, oldest first, for the room pane: the ones
+    // that need me, and the ones set aside.
+    questions: asked(needs),
+    later: asked(pending.toAnswer.filter((seq) => aside.has(seq))),
+    // The replies to me among what's new, for the headline to name.
+    replies: replies.map((m) => ({ who: plain(m.from), quote: firstWords(m.body) })),
+    // What's new since the person last looked: how many, up to which
+    // message, and the newest of them whole, for the room pane.
+    freshCount: fresh.length,
+    freshUpTo: fresh.length ? Math.max(...fresh.map((m) => m.seq)) : null,
+    // Every new message's number, so the pane can tell new from read in its
+    // feed beyond the few listed whole below.
+    freshSeqs: fresh.map((m) => m.seq),
+    fresh: orderFresh(fresh).map((m) => ({
+      seq: m.seq,
+      from: plain(m.from),
+      kind: m.kind,
+      to: (Array.isArray(m.to) ? m.to : []).filter(isPlainName),
+      replyToMe: m.replyToMe,
+      body: whole(m.body),
+      ago: ago(Date.now() - m.ts),
+    })),
     away: Object.keys(store.away()).filter(isPlainName),
-    // For the room pane: each away teammate's note, and how many unread
-    // messages each teammate sent, for a dot beside their name.
+    // For the room pane: each away teammate's note, and how many messages
+    // new to the person each teammate sent, for a dot beside their name.
     awayNotes: Object.fromEntries(Object.entries(store.away()).filter(([name]) => isPlainName(name)).map(([name, a]) => [name, a.note])),
-    unreadFrom: unread.reduce((counts, m) => (isPlainName(m.from) ? { ...counts, [m.from]: (counts[m.from] ?? 0) + 1 } : counts), {}),
+    unreadFrom: fresh.reduce((counts, m) => (isPlainName(m.from) ? { ...counts, [m.from]: (counts[m.from] ?? 0) + 1 } : counts), {}),
     // What each teammate last told the room, for "who's on what" in the band.
     people: whoIsOnWhat(s.members || [], Array.isArray(s.active) ? s.active : null),
+    // Everyone who spoke this week and is offline now, with their last words,
+    // for the room pane's People list (newer panes; older ones read `people`).
+    offline: offlineThisWeek(s.members || []),
+    // How many people the room has, for the pane's header.
+    memberCount: memberCount(s.members || []),
     update: newerAvailable(),
     latest: latest ? { seq: latest.seq, from: isPlainName(latest.from) ? latest.from : "a teammate", kind: latest.kind } : null,
   });
+}
+
+// Teammates who spoke in the last week and are not online now, by name,
+// each with the first words of the last thing they said and when.
+function offlineThisWeek(online, now = Date.now()) {
+  const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+  const here = new Set(online);
+  const last = new Map();
+  for (const m of store.messages()) {
+    if (!isPlainName(m.from) || m.status || m.from === room.name || now - m.ts > WEEK_MS || here.has(m.from)) continue;
+    const body = String(m.body).replace(/^From \p{Lu}[^\s:,]*(?: \p{Lu}[^\s:,]*){0,2}[:,]\s*/u, "").replace(/\*\*/g, "");
+    last.set(m.from, { ts: m.ts, said: firstWords(body, 90) });
+  }
+  return [...last.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, v]) => ({ name, said: v.said, ago: ago(now - v.ts), minutes: Math.max(0, Math.round((now - v.ts) / 60000)) }));
+}
+
+// How many people the room has: everyone online, me, and everyone who has
+// ever spoken in it. The relay names only who is online, so a member who
+// never spoke while offline isn't counted.
+function memberCount(online) {
+  const names = new Set([room.name, ...online.filter(isPlainName)]);
+  for (const m of store.messages()) if (isPlainName(m.from) && !m.status) names.add(m.from);
+  return names.size;
 }
 
 // One line per teammate heard from in the last week: the last thing they
@@ -485,9 +595,126 @@ function whoIsOnWhat(online, active, now = Date.now()) {
     .map(([name, v]) => ({ name, online: here.has(name), ...activity(name), said: v.said, ago: ago(now - v.ts), minutes: minutes(v.ts) }))
     .sort((a, b) => Number(b.active === true) - Number(a.active === true) || Number(b.online) - Number(a.online) || last.get(b.name).ts - last.get(a.name).ts);
   const others = everyone.slice(0, WHO_MAX);
-  // How many more were left out, carried on the last line shown.
-  if (everyone.length > WHO_MAX && others.length) others[others.length - 1].more = everyone.length - WHO_MAX;
+  // How many more were left out, carried on the last line shown, and how
+  // many of those are offline: a bare count reads as people who are here.
+  if (everyone.length > WHO_MAX && others.length) {
+    others[others.length - 1].more = everyone.length - WHO_MAX;
+    others[others.length - 1].moreOffline = everyone.slice(WHO_MAX).filter((p) => !p.online).length;
+  }
   return [...(mine ? [{ name: "You", me: true, online: true, said: mine.said, ago: ago(now - mine.ts), minutes: minutes(mine.ts) }] : []), ...others];
+}
+
+// Teammates' answers to my messages that I haven't marked read in the pane,
+// oldest first. Whether Claude has read them (pair_inbox) doesn't count: a
+// woken session reads a reply within seconds, and the person still hasn't.
+function repliesToMe() {
+  const ctx = store.forMeContext();
+  const { repliesReadSeq = 0 } = store.hookState();
+  return store
+    .messages()
+    .filter((m) => m.kind === "answer" && m.from !== room.name && ctx.mine.has(m.reply_to) && m.seq > repliesReadSeq)
+    .slice(-MAX_QUESTIONS);
+}
+
+// Up to which message the person has looked, in the room pane: what is
+// after it, from a teammate, is new to them. Claude reading the inbox doesn't
+// move it, since a woken session reads within seconds and the person hasn't.
+// The first time, it starts before the oldest message Claude hasn't read or
+// reply the person hasn't marked read, so nothing unread is lost, and nothing
+// older comes back as new.
+function lookedUpTo() {
+  const { lookedSeq } = store.hookState();
+  if (Number.isInteger(lookedSeq)) return lookedSeq;
+  const starts = [store.unread()[0]?.seq, repliesToMe()[0]?.seq].filter(Number.isInteger);
+  const from = starts.length ? Math.min(...starts) - 1 : (store.messages().at(-1)?.seq ?? 0);
+  store.updateHookState((h) => (Number.isInteger(h.lookedSeq) ? null : { lookedSeq: from }));
+  return store.hookState().lookedSeq;
+}
+
+// Teammates' messages after the person last looked, oldest first, less any
+// in `open` and the ones they answered;
+// `replyToMe`, an answer to one of my own questions.
+function newSinceLooked(open) {
+  const upTo = lookedUpTo();
+  const ctx = store.forMeContext();
+  const all = store.messages();
+  // A question the person answered was read where it waited on them.
+  const answered = new Set(all.filter((m) => m.from === room.name && Number.isInteger(m.reply_to)).map((m) => m.reply_to));
+  return all
+    .filter((m) => m.seq > upTo && m.from !== room.name && !m.status && !open.has(m.seq) && !answered.has(m.seq))
+    .map((m) => ({ ...m, replyToMe: m.kind === "answer" && ctx.mine.has(m.reply_to) }));
+}
+
+// Replies to me first, then the rest, each newest first; the pane shows the
+// first few and counts the rest.
+function orderFresh(fresh) {
+  // Declared here, not beside the function: status runs before the rest of
+  // this file's constants exist.
+  const FRESH_MAX = 8;
+  const newest = (list) => [...list].sort((a, b) => b.seq - a.seq);
+  return [...newest(fresh.filter((m) => m.replyToMe)), ...newest(fresh.filter((m) => !m.replyToMe))].slice(0, FRESH_MAX);
+}
+
+// The person pressed Mark all read in the room pane, up to `seq`.
+function markLooked(seq) {
+  if (!Number.isInteger(seq) || seq < 1) throw new Error(`coffeehouse: ${event} needs a message number, got ${args[1]}`);
+  if (room) {
+    store.updateHookState((h) => {
+      const change = {
+        ...(seq > (h.lookedSeq ?? 0) ? { lookedSeq: seq } : {}),
+        ...(seq > (h.repliesReadSeq ?? 0) ? { repliesReadSeq: seq } : {}),
+      };
+      return Object.keys(change).length ? change : null;
+    });
+  }
+  emit({ ok: Boolean(room) });
+}
+
+// The questions waiting on me that the person set aside and are still open.
+function setAsideOpen(open) {
+  return new Set((store.hookState().setAside ?? []).filter((seq) => open.includes(seq)));
+}
+
+// The person pressed Later on question `seq` (aside), or Undo. Nothing is
+// sent to whoever asked: the question stays open until someone answers it,
+// and only its red goes. Answered questions drop off the list.
+function setAside(seq, aside) {
+  if (!Number.isInteger(seq) || seq < 1) throw new Error(`coffeehouse: ${event} needs a message number, got ${args[1]}`);
+  if (room) {
+    const open = store.pending().toAnswer;
+    store.updateHookState((h) => {
+      const kept = (h.setAside ?? []).filter((s) => s !== seq && open.includes(s));
+      return { setAside: aside && open.includes(seq) ? [...kept, seq] : kept };
+    });
+  }
+  emit({ ok: Boolean(room) });
+}
+
+// The replies Claude drafted for questions still open, by question: its own
+// words, for the person to send with one press.
+function suggestedOpen(open) {
+  const kept = store.hookState().suggested ?? {};
+  return new Map(open.filter((seq) => typeof kept[seq]?.body === "string").map((seq) => [seq, kept[seq].body]));
+}
+
+// Claude drafted `body` as the reply to question `seq` in a turn nobody typed
+// (a wake). Nothing is sent: it waits on the question's card in the room pane
+// until the person presses Send, or says yes to it in the chat. Only an open
+// question takes one, and an answered question's draft is dropped.
+function suggest(seq, body) {
+  if (!Number.isInteger(seq) || seq < 1) throw new Error(`coffeehouse: suggest needs a message number, got ${args[1]}`);
+  const text = String(body ?? "").trim();
+  if (!text) throw new Error("coffeehouse: suggest needs the reply's text");
+  const open = room ? store.pending().toAnswer : [];
+  if (open.includes(seq)) {
+    store.updateHookState((h) => ({
+      suggested: {
+        ...Object.fromEntries(Object.entries(h.suggested ?? {}).filter(([s]) => open.includes(Number(s)))),
+        [seq]: { body: text.slice(0, MAX_DRAFT_CHARS), at: Date.now() },
+      },
+    }));
+  }
+  emit({ ok: open.includes(seq) });
 }
 
 // The last few things one teammate told the room, newest first: their own

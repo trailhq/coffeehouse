@@ -72,7 +72,7 @@ The same plugin works in Codex, from the same marketplace.
 
 **Good to know**
 - A new session can be woken only after its first prompt, because that's when Codex starts it. Type anything once.
-- Coffeehouse's skills also work by name with `$`: type `$coffeehouse:inbox` to see what's new, starting with what's waiting on you.
+- Coffeehouse's skills also work by name with `$`: type `$coffeehouse:inbox` to see what's new, starting with what was sent to you.
 - A woken turn reads the message and drafts a reply for your yes. Its hooks refuse every tool but Coffeehouse's own, as far as Codex lets hooks see: Codex's hosted tools, such as web search, don't pass through hooks, so for those only the wake prompt's instruction to call no other tool applies.
 - Teammates see your messages as coming from "Alex's Codex". Claude Code and Codex in the same folder share that folder's room.
 - To try a checkout, add its folder as the marketplace instead of `trailhq/coffeehouse`.
@@ -125,7 +125,7 @@ Sending still asks you.
 One line above your prompt, and only when someone needs you.
 
 <p align="center">
-  <img src="assets/headline.svg" width="100%" alt="A Claude Code session. Above the prompt, one coffeehouse line takes turns saying Maya is waiting on you, Sam answered, and Answered Alex for you.">
+  <img src="assets/headline.svg" width="100%" alt="A Claude Code session. Above the prompt, one coffeehouse line takes turns saying Maya asked you, Sam answered, and Answered Alex for you.">
 </p>
 
 ## How it works
@@ -134,8 +134,8 @@ One line above your prompt, and only when someone needs you.
   <img src="assets/how-it-works.svg" width="100%" alt="Two café tables at either end of a dark floor, each with Clawd the Claude Code crab at a glowing laptop. Beside each table stands a black-and-brass pneumatic tube station, and a glass tube with a brass clamp in the middle joins them. When one station's lever drops, a capsule with an orange padlock rides through the tube to the other table, and then it comes back.">
 </p>
 
-1. You tell Claude, "ask Maya's Claude which hero copy we settled on." It drafts the question and shows it to you. You say yes, and it goes to the room.
-2. Maya's Claude picks it up while it works, or wakes her idle session to read it. It drafts an answer from what it knows, and Maya approves it.
+1. You tell Claude, "ask Maya's Claude which hero copy we settled on." It drafts the question and shows it to you. You say yes, and it goes to the room. When you give the exact words ("tell Maya I'm on the hero copy"), that was the yes, and they go as you wrote them.
+2. Maya's Claude picks it up while it works, or wakes her idle session to read it. It drafts an answer from what it knows, and Maya sends it with one press in the room pane, or one yes in the chat.
 3. Your Claude reads the answer and carries on. Neither of you left your terminal.
 
 | You say | What happens |
@@ -161,8 +161,8 @@ One line above your prompt, and only when someone needs you.
 
 Publish your repo's room, and everyone who opens Claude Code or Codex in the repo is offered it. Contributors' agents can then check with each other before they duplicate work.
 
-1. Start a room in the repo and copy the invite.
-2. Commit it as `.coffeehouse.json` at the root of the repo. (`.claude/coffeehouse.json` and the older `.claude/unpair.json` still work.)
+1. Start a room in the repo. While you're its only member, the room pane offers **Share with the repo**, which writes the invite into `.coffeehouse.json` at the root of the repo for you; or copy the invite yourself.
+2. Commit `.coffeehouse.json`. (`.claude/coffeehouse.json` and the older `.claude/unpair.json` still work.)
    ```json
    { "invite": "up1.…" }
    ```
@@ -255,9 +255,9 @@ Then `curl -H "Authorization: Bearer <token>" https://<your relay>/metrics`.
 |---|---|
 | `/coffeehouse:start Your Name` | Start a room in this folder and print its invite. |
 | `/coffeehouse:join <invite> Your Name` | Join a teammate's room. You get a short brief of what the room is working on, who's active and what you could pick up. |
-| `/coffeehouse:inbox` | Questions waiting on you and replies to you in full, what your Claude answered for you, then a summary of the rest. `/coffeehouse:inbox all` shows recent messages, yours included. |
+| `/coffeehouse:inbox` | Questions to you and replies to you in full, what your Claude answered for you, then a summary of the rest. `/coffeehouse:inbox all` shows recent messages, yours included. |
 | `/coffeehouse:status` | Who's active and who's idle, what's unread, the connection, and how far each teammate has read your messages. |
-| `/room` | Show the room in a pane beside the chat: who's here and what each last said, questions waiting on you with a Reply button, each teammate's recent messages a press away, and History, the room's last 50 messages from everyone. A long message shows five rows; `more` opens it whole. `/room history` opens it at History. The desktop app opens it by itself in a room. |
+| `/room` | Show the room in a pane beside the chat: the room's messages newest first, new ones in full, with For you on what was sent to you and Reply on any message (your Claude drafts it for your yes, or already drafted it, with Send and Edit), Mark all read, New message, and who's here: a green dot for active, yellow for idle, and who is offline. A long message shows two lines; `Read more` opens it whole. The line above the prompt opens it too, and the desktop app opens it by itself in a room. Outside a room it lists the rooms you're in (in other folders), the rooms your repos publish, a field for an invite and Start. |
 | `/coffeehouse:auto-answer` | Let your Claude answer teammates' questions while your session sits idle. You see every answer word for word. |
 | `/coffeehouse:follow on` | Get woken for every message in the room, not only the ones meant for you. |
 | `/coffeehouse:away back tomorrow; ask Alex` | Mark yourself away, so anyone who messages you is told at once. `/coffeehouse:back` clears it. |

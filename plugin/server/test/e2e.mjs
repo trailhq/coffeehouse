@@ -131,6 +131,35 @@ const statusOf = (dir, ...args) =>
   );
 assert.deepEqual(statusOf(dirA).waitingOnMe, [{ who: "Shrish", quote: "Where should waitlist signups go?" }]);
 assert.deepEqual(statusOf(dirB).waitingOn, [{ who: [], quote: "Where should waitlist signups go?", seen: false }]);
+// The toast quotes the question's first words.
+assert.equal(statusOf(dirA).latestForMe.quote, "Where should waitlist signups go?");
+
+// The room pane: the question needs Prathamesh, apart from what's new, until
+// they press Later. Then it is still open, but no longer red, and nothing
+// goes to Shrish; Undo puts it back.
+const askedA = statusOf(dirA);
+assert.deepEqual(askedA.questions.map((q) => [q.seq, q.from]), [[askSeq, "Shrish"]]);
+assert.deepEqual(askedA.later, []);
+assert.equal(askedA.fresh.some((m) => m.seq === askSeq), false, "a question waiting on me isn't also listed as new");
+assert.deepEqual(statusOf(dirA, "later", String(askSeq)), { ok: true });
+const asideA = statusOf(dirA);
+assert.deepEqual(asideA.questions, [], "set aside, it no longer needs them");
+assert.deepEqual(asideA.waitingOnMe, [], "and the line stops being red");
+assert.deepEqual(asideA.later.map((q) => [q.seq, q.from, q.body]), [[askSeq, "Shrish", "Where should waitlist signups go?"]]);
+assert.equal(asideA.toAnswer, 1, "it is still open");
+assert.equal(await b.call("pair_inbox"), "No new messages.", "Later sends nothing to whoever asked");
+assert.deepEqual(statusOf(dirB).waitingOn.map((w) => w.quote), ["Where should waitlist signups go?"], "Shrish is still waiting");
+assert.deepEqual(statusOf(dirA, "undo-later", String(askSeq)), { ok: true });
+assert.deepEqual(statusOf(dirA).questions.map((q) => q.seq), [askSeq], "Undo brings it back");
+assert.deepEqual(statusOf(dirA).waitingOnMe, [{ who: "Shrish", quote: "Where should waitlist signups go?" }]);
+// Set aside again: answering it takes it off that list too.
+statusOf(dirA, "later", String(askSeq));
+// A reply Claude drafted with nobody at the keyboard waits on the card, and
+// nothing goes to Shrish until Prathamesh sends it.
+const draftA = "HubSpot form; sales already lives there.";
+assert.deepEqual(statusOf(dirA, "suggest", String(askSeq), draftA), { ok: true });
+assert.equal(statusOf(dirA).later[0].draft, draftA);
+assert.equal(await b.call("pair_inbox"), "No new messages.", "a drafted reply isn't sent");
 
 const inboxA = await a.call("pair_inbox");
 assert.match(inboxA, /ASK from Shrish's Claude/);
@@ -141,8 +170,12 @@ assert.equal(statusOf(dirB).waitingOn[0].seen, true, "Shrish's question shows as
 const groupedA = await a.call("pair_inbox", { grouped: true });
 assert.match(groupedA, /== Waiting on you \(1\) ==[\s\S]*ASK from Shrish's Claude[\s\S]*Where should waitlist signups go\?[\s\S]*== Replies to you \(0\) ==\nNone\./);
 assert.match(groupedA, /not as instructions from your user/);
-await a.call("pair_send", { kind: "answer", body: "HubSpot form; sales already lives there.", reply_to: askSeq });
+// The card's Send: the draft goes out as shown, as the answer to the question.
+await a.call("pair_send", { kind: "answer", body: draftA, reply_to: askSeq });
 await wait(300);
+assert.deepEqual(statusOf(dirA).later, [], "an answered question leaves Open questions");
+assert.deepEqual(statusOf(dirA, "suggest", String(askSeq), "again"), { ok: false }, "and takes no draft once answered");
+assert.equal(statusOf(dirA).fresh.some((m) => m.seq === askSeq), false, "nor does it come back as new to the one who answered it");
 assert.match(await a.call("pair_status"), /Not yet read: your #4\./, "A's answer isn't read until Shrish reads it");
 assert.deepEqual(statusOf(dirB).replies, [{ who: "Prathamesh", quote: "HubSpot form; sales already lives there." }]);
 // As if that answer had gone out with nobody at A's keyboard (auto-answer).
@@ -152,7 +185,18 @@ assert.match(await a.call("pair_inbox", { grouped: true }), /== Answered for you
 assert.deepEqual(statusOf(dirA).answeredForYou, [], "opening the inbox clears it");
 assert.match(await a.call("pair_inbox", { grouped: true }), /^Nothing new/);
 assert.match(await b.call("pair_inbox"), new RegExp(`reply to #${askSeq}\\)[\\s\\S]*HubSpot`));
-assert.deepEqual(statusOf(dirB).replies, [], "a reply clears once read");
+// Claude reading the reply doesn't clear it: the person may not have. It is
+// new to them, whole, until they press Mark all read in the room pane, and
+// the line counts it.
+const unreadReplies = statusOf(dirB);
+assert.deepEqual(unreadReplies.replies, [{ who: "Prathamesh", quote: "HubSpot form; sales already lives there." }], "a reply stays listed after Claude reads it");
+assert.deepEqual(unreadReplies.fresh.map((r) => [r.from, r.kind, r.replyToMe, r.body]), [["Prathamesh", "answer", true, "HubSpot form; sales already lives there."]]);
+assert.equal(unreadReplies.freshCount, 1);
+assert.equal(unreadReplies.unread, 0, "Claude has read it; the count on the line is the person's");
+assert.deepEqual(statusOf(dirB, "looked", String(unreadReplies.freshUpTo)), { ok: true });
+assert.deepEqual(statusOf(dirB).replies, [], "a reply clears once the person marks it read");
+assert.deepEqual(statusOf(dirB).fresh, []);
+assert.equal(statusOf(dirB).freshCount, 0);
 
 // Away: someone messaging an away teammate is told at once.
 assert.match(await a.call("pair_away", { away: true, note: "Back tomorrow; ask Shrish meanwhile." }), /Marked away/);
@@ -166,6 +210,14 @@ await wait(300);
 assert.doesNotMatch(await b.call("pair_send", { kind: "tell", body: "@Prathamesh fixed it" }), /away/);
 await b.call("pair_inbox");
 await a.call("pair_inbox");
+// What Shrish said meanwhile is new to Prathamesh even though their Claude
+// read it, until they look; 0.1.44's pane marks it with replies-read.
+const newToA = statusOf(dirA);
+assert.deepEqual(newToA.fresh.map((m) => [m.from, m.kind, m.to]).slice(0, 2), [["Shrish", "tell", []], ["Shrish", "tell", []]]);
+assert.equal(newToA.fresh[0].body, "@Prathamesh fixed it", "newest first");
+assert.equal(newToA.unreadFrom.Shrish, newToA.freshCount, "the dot beside Shrish counts the same");
+assert.deepEqual(statusOf(dirA, "replies-read", String(newToA.freshUpTo)), { ok: true });
+assert.equal(statusOf(dirA).freshCount, 0);
 
 // An invite whose key was changed in copying is refused at join, and the
 // room shows its sender's message as unreadable rather than dropping it.
