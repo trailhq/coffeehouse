@@ -12,6 +12,7 @@ import { promisify } from "node:util";
 import { decrypt, encrypt } from "./crypto.mjs";
 import { decodeInvite } from "./invite.mjs";
 import { sameRelay } from "./relays.mjs";
+import { repoKeyOf } from "./repo.mjs";
 
 const scrypt = promisify(scryptCb);
 
@@ -98,6 +99,27 @@ export async function openInvite(code, sealed) {
   const { u, r, t, k, x } = opened ?? {};
   if (![u, r, t, k].every((v) => typeof v === "string" && v.length > 0)) throw new Error("this code doesn't open the invite");
   return { relayUrl: u, room: r, token: t, key: k, ...(typeof x === "string" && x.length > 0 && { ticket: x }) };
+}
+
+// A public room's invite in the repo directory, sealed under the repo's
+// first commit, so only someone with a clone can open it (the relay can't).
+const REPO_CONTEXT = "coffeehouse-repo";
+
+export async function sealForRepo(commit, invite) {
+  const { relayUrl, room, token, key: roomKey } = invite;
+  return encrypt(await wrapKey(commit, repoKeyOf(commit)), { u: relayUrl, r: room, t: token, k: roomKey }, REPO_CONTEXT);
+}
+
+export async function openFromRepo(commit, sealed) {
+  let opened;
+  try {
+    opened = await decrypt(await wrapKey(commit, repoKeyOf(commit)), sealed, REPO_CONTEXT);
+  } catch {
+    throw new Error("this repo's entry can't be opened here");
+  }
+  const { u, r, t, k } = opened ?? {};
+  if (![u, r, t, k].every((v) => typeof v === "string" && v.length > 0)) throw new Error("this repo's entry can't be opened here");
+  return { relayUrl: u, room: r, token: t, key: k };
 }
 
 // What pair_join does with what the user pasted: an up1. invite is decoded

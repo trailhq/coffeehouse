@@ -45,6 +45,27 @@ export async function createRoom(relayUrl, creator, visibility = null, fetchImpl
   return res.json();
 }
 
+// Lists a room under a repo, as one of its members. "off" when the relay
+// keeps no repo directory, "unsupported" when it's older than one.
+export async function registerRepoRoom(room, repoKey, { label, sealed = null, ask = null }, fetchImpl = fetch) {
+  const body = { room: room.room, token: room.token, member: room.member, label, ...(sealed && { sealed }), ...(ask && { ask }) };
+  const res = await relayFetch(room.relayUrl, `/repos/${repoKey}/rooms`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, fetchImpl);
+  if (res.ok) return "ok";
+  const why = await res.text();
+  if (res.status === 404) return /no repo directory/.test(why) ? "off" : "unsupported";
+  throw new Error(why || `the relay answered ${res.status}`);
+}
+
+// A repo's rooms on a relay: [{ room, visibility, label, ask, sealed? }],
+// or "off" / "unsupported" as above.
+export async function listRepoRooms(relayUrl, repoKey, fetchImpl = fetch) {
+  const res = await relayFetch(relayUrl, `/repos/${repoKey}/rooms`, { method: "GET" }, fetchImpl);
+  if (res.status === 404) return /no repo directory/.test(await res.text()) ? "off" : "unsupported";
+  if (!res.ok) throw new Error((await res.text()) || `the relay answered ${res.status}`);
+  const body = await res.json();
+  return Array.isArray(body?.rooms) ? body.rooms : [];
+}
+
 // Redeems a private room's one-time ticket, so the relay admits this
 // member secret. Throws with the relay's own words when it refuses.
 export async function redeemTicket(invite, { ticket, member, name }, fetchImpl = fetch) {

@@ -17,11 +17,12 @@ import { clearAnswered, inboxSections, presenceLine, roomPresence, statusLine } 
 import { formatStats, roomStats } from "./stats.mjs";
 import { AGENT_LABEL, agentTag, clientFeatures, experimentalWakeDeclared, hint, inviteText, messageLabel, plainClient, recipientName } from "./agent.mjs";
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
-import { REPO_ROOM_FILES, badgeLink, badgeUrl, encodeInvite, githubRemoteRepo, newRoomRelay } from "./invite.mjs";
+import { REPO_ROOM_FILES, badgeLink, badgeUrl, encodeInvite, githubRemoteRepo, newRoomRelay, repoInvite } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
-import { RelayConnection, createRoom, fetchCode, redeemTicket, uploadCode } from "./relay-client.mjs";
-import { codeLookup, newCode, parseCode, resolveInvite, sealInvite } from "./codes.mjs";
-import { HOSTED_RELAY_ADDRESSES, currentAddress } from "./relays.mjs";
+import { RelayConnection, createRoom, fetchCode, redeemTicket, registerRepoRoom, uploadCode } from "./relay-client.mjs";
+import { codeLookup, newCode, parseCode, resolveInvite, sealForRepo, sealInvite } from "./codes.mjs";
+import { originUrl, repoKeyOf, repoTop, rootCommits, shouldRegister } from "./repo.mjs";
+import { HOSTED_RELAY_ADDRESSES, currentAddress, sameRelay } from "./relays.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
 import { KINDS, Store, githubSignIn, isPlainName, membershipElsewhere, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 
@@ -111,6 +112,41 @@ function connect(room) {
     noCount: countsOff(),
   });
   connection.connect();
+  // Once in, list the room under this folder's repo, if this member should.
+  void connected(15_000)
+    .then((ok) => (ok ? registerRoom() : null))
+    .catch((err) => log(`coffeehouse: couldn't list the room under this repo: ${err.message}`));
+}
+
+// Lists this folder's room under its repo on the relay (the repo directory),
+// once per repo key and kind of room, so whoever starts Coffeehouse in a
+// clone of the repo later is offered this room instead of starting another.
+// Only the room's creator, or a member whose repo publishes this room, does.
+async function registerRoom() {
+  const room = store.room();
+  if (!room) return;
+  const dir = store.projectDir;
+  const commits = rootCommits(dir);
+  if (!commits.length) return;
+  const top = repoTop(dir);
+  const published = (top && repoInvite(top)) || repoInvite(dir);
+  const publishes = Boolean(published && published.room === room.room && sameRelay(published.relayUrl, room.relayUrl));
+  const creator = store.state().creator ?? room.creator === true;
+  if (!shouldRegister({ creator, repoFilePublishesThisRoom: publishes })) return;
+  const visibility = roomVisibility();
+  const label = githubRemoteRepo(originUrl(dir)) ?? path.basename(top ?? dir);
+  const done = new Set(room.registered ?? []);
+  const invite = { ...room, relayUrl: currentAddress(room.relayUrl) };
+  for (const commit of commits) {
+    const key = repoKeyOf(commit);
+    if (done.has(`${key}:${visibility}`)) continue;
+    const sealed = visibility === "public" ? await sealForRepo(commit, invite) : null;
+    const ask = visibility === "private" ? [room.name] : null;
+    const result = await registerRepoRoom(invite, key, { label, sealed, ask });
+    if (result !== "ok") return; // an older relay, or one without a directory
+    done.add(`${key}:${visibility}`);
+  }
+  if (store.room()?.room === room.room) store.saveRoom({ ...store.room(), repoKeys: commits.map(repoKeyOf), registered: [...done] });
 }
 
 const existing = store.room();
