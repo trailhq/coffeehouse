@@ -20,6 +20,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { inviteIn } from "./invite-of.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverJs = path.join(here, "../dist/server.mjs");
@@ -131,8 +132,8 @@ try {
 
   const a = await session("alice");
   const b = await session("bob");
-  const started = (await a.call("pair_start", { name: "Alice" })).text;
-  const invite = started.match(/up1\.[A-Za-z0-9_-]+/)[0];
+  const started = (await a.call("pair_start", { name: "Alice", visibility: "public" })).text;
+  const invite = inviteIn(started);
   assert.match((await b.call("pair_join", { invite, name: "Bob" })).text, /Joined/);
   console.log("open room: Alice started, Bob joined without signing in");
 
@@ -211,8 +212,8 @@ try {
   // folder and is signed in, and its owner, without entering a code.
   const alicePolls = polls.get("alice");
   const a3 = await session("alice");
-  const second = (await a3.call("pair_start", { name: "Alice" })).text;
-  const invite2 = second.match(/up1\.[A-Za-z0-9_-]+/)[0];
+  const second = (await a3.call("pair_start", { name: "Alice", visibility: "public" })).text;
+  const invite2 = inviteIn(second);
   await until(async () => /Signed in with GitHub as alice, and you own this room/.test((await a3.call("pair_status")).text), "alice signed in to room 2 by herself");
   assert.equal(polls.get("alice"), alicePolls, "no new device-flow code for alice");
   console.log("room 2, no code:", (await a3.call("pair_status")).text.split("\n")[0]);
@@ -228,7 +229,7 @@ try {
   // A sign-in GitHub no longer accepts is forgotten, and the next asks for a code.
   fs.writeFileSync(path.join(homeOf("carol"), "github.json"), JSON.stringify({ "test-client": { token: "gho_revoked_" + "y".repeat(20), login: "carol" } }));
   const c3 = await session("carol");
-  await c3.call("pair_start", { name: "Carol" });
+  await c3.call("pair_start", { name: "Carol", visibility: "public" });
   const v = await c3.call("pair_verify");
   assert.match(v.text, /WDJB-MJHT/, "asked for a fresh code");
   console.log("revoked sign-in forgotten; asked for a code again");

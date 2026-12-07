@@ -3268,8 +3268,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path5) {
-      let input2 = path5;
+    function removeDotSegments(path7) {
+      let input2 = path7;
       const output2 = [];
       let nextSlash = -1;
       let len = 0;
@@ -3343,11 +3343,11 @@ var require_utils = __commonJS({
       }
       return output2.join("");
     }
-    function removeDotSegmentsRelative(path5) {
-      if (path5 === "" || path5[0] === "/") {
-        return removeDotSegments(path5);
+    function removeDotSegmentsRelative(path7) {
+      if (path7 === "" || path7[0] === "/") {
+        return removeDotSegments(path7);
       }
-      const segments = path5.split("/");
+      const segments = path7.split("/");
       const last = segments.length - 1;
       const output2 = [];
       let trailingDirectory = false;
@@ -3710,8 +3710,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path5 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path5 && path5 !== "/" ? path5 : void 0;
+        const path7 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path7 && path7 !== "/" ? path7 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -4678,10 +4678,10 @@ var require_core = __commonJS({
         return this;
       }
       // Add format
-      addFormat(name, format) {
-        if (typeof format == "string")
-          format = new RegExp(format);
-        this.formats[name] = format;
+      addFormat(name, format2) {
+        if (typeof format2 == "string")
+          format2 = new RegExp(format2);
+        this.formats[name] = format2;
         return this;
       }
       errorsText(errors = this.errors, { separator = ", ", dataVar = "data" } = {}) {
@@ -4799,9 +4799,9 @@ var require_core = __commonJS({
     }
     function addInitialFormats() {
       for (const name in this.opts.formats) {
-        const format = this.opts.formats[name];
-        if (format)
-          this.addFormat(name, format);
+        const format2 = this.opts.formats[name];
+        if (format2)
+          this.addFormat(name, format2);
       }
     }
     function addInitialKeywords(defs) {
@@ -6484,18 +6484,18 @@ var require_format = __commonJS({
           });
           const fDef = gen.const("fDef", (0, codegen_1._)`${fmts}[${schemaCode}]`);
           const fType = gen.let("fType");
-          const format = gen.let("format");
-          gen.if((0, codegen_1._)`typeof ${fDef} == "object" && !(${fDef} instanceof RegExp)`, () => gen.assign(fType, (0, codegen_1._)`${fDef}.type || "string"`).assign(format, (0, codegen_1._)`${fDef}.validate`), () => gen.assign(fType, (0, codegen_1._)`"string"`).assign(format, fDef));
+          const format2 = gen.let("format");
+          gen.if((0, codegen_1._)`typeof ${fDef} == "object" && !(${fDef} instanceof RegExp)`, () => gen.assign(fType, (0, codegen_1._)`${fDef}.type || "string"`).assign(format2, (0, codegen_1._)`${fDef}.validate`), () => gen.assign(fType, (0, codegen_1._)`"string"`).assign(format2, fDef));
           cxt.fail$data((0, codegen_1.or)(unknownFmt(), invalidFmt()));
           function unknownFmt() {
             if (opts.strictSchema === false)
               return codegen_1.nil;
-            return (0, codegen_1._)`${schemaCode} && !${format}`;
+            return (0, codegen_1._)`${schemaCode} && !${format2}`;
           }
           function invalidFmt() {
-            const callFormat = schemaEnv.$async ? (0, codegen_1._)`(${fDef}.async ? await ${format}(${data}) : ${format}(${data}))` : (0, codegen_1._)`${format}(${data})`;
-            const validData = (0, codegen_1._)`(typeof ${format} == "function" ? ${callFormat} : ${format}.test(${data}))`;
-            return (0, codegen_1._)`${format} && ${format} !== true && ${fType} === ${ruleType} && !${validData}`;
+            const callFormat = schemaEnv.$async ? (0, codegen_1._)`(${fDef}.async ? await ${format2}(${data}) : ${format2}(${data}))` : (0, codegen_1._)`${format2}(${data})`;
+            const validData = (0, codegen_1._)`(typeof ${format2} == "function" ? ${callFormat} : ${format2}.test(${data}))`;
+            return (0, codegen_1._)`${format2} && ${format2} !== true && ${fType} === ${ruleType} && !${validData}`;
           }
         }
         function validateFormat() {
@@ -6506,7 +6506,7 @@ var require_format = __commonJS({
           }
           if (formatDef === true)
             return;
-          const [fmtType, format, fmtRef] = getFormat(formatDef);
+          const [fmtType, format2, fmtRef] = getFormat(formatDef);
           if (fmtType === ruleType)
             cxt.pass(validCondition());
           function unknownFormat() {
@@ -6533,7 +6533,7 @@ var require_format = __commonJS({
                 throw new Error("async format in sync schema");
               return (0, codegen_1._)`await ${fmtRef}(${data})`;
             }
-            return typeof format == "function" ? (0, codegen_1._)`${fmtRef}(${data})` : (0, codegen_1._)`${fmtRef}.test(${data})`;
+            return typeof format2 == "function" ? (0, codegen_1._)`${fmtRef}(${data})` : (0, codegen_1._)`${fmtRef}.test(${data})`;
           }
         }
       }
@@ -6548,8 +6548,8 @@ var require_format2 = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var format_1 = require_format();
-    var format = [format_1.default];
-    exports.default = format;
+    var format2 = [format_1.default];
+    exports.default = format2;
   }
 });
 
@@ -7191,17 +7191,17 @@ var require_limit = __commonJS({
           cxt.fail$data((0, codegen_1.or)((0, codegen_1._)`typeof ${fmt} != "object"`, (0, codegen_1._)`${fmt} instanceof RegExp`, (0, codegen_1._)`typeof ${fmt}.compare != "function"`, compareCode(fmt)));
         }
         function validateFormat() {
-          const format = fCxt.schema;
-          const fmtDef = self.formats[format];
+          const format2 = fCxt.schema;
+          const fmtDef = self.formats[format2];
           if (!fmtDef || fmtDef === true)
             return;
           if (typeof fmtDef != "object" || fmtDef instanceof RegExp || typeof fmtDef.compare != "function") {
-            throw new Error(`"${keyword}": format "${format}" does not define "compare" function`);
+            throw new Error(`"${keyword}": format "${format2}" does not define "compare" function`);
           }
           const fmt = gen.scopeValue("formats", {
-            key: format,
+            key: format2,
             ref: fmtDef,
-            code: opts.code.formats ? (0, codegen_1._)`${opts.code.formats}${(0, codegen_1.getProperty)(format)}` : void 0
+            code: opts.code.formats ? (0, codegen_1._)`${opts.code.formats}${(0, codegen_1.getProperty)(format2)}` : void 0
           });
           cxt.fail$data(compareCode(fmt));
         }
@@ -7248,12 +7248,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs4, exportName) {
+    function addFormats(ajv, list, fs6, exportName) {
       var _a3;
       var _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 ? _a3 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs4[f]);
+        ajv.addFormat(f, fs6[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -9486,7 +9486,7 @@ var require_extension = __commonJS({
       }
       return offers;
     }
-    function format(extensions) {
+    function format2(extensions) {
       return Object.keys(extensions).map((extension2) => {
         let configurations = extensions[extension2];
         if (!Array.isArray(configurations)) configurations = [configurations];
@@ -9501,7 +9501,7 @@ var require_extension = __commonJS({
         }).join(", ");
       }).join(", ");
     }
-    module.exports = { format, parse: parse3 };
+    module.exports = { format: format2, parse: parse3 };
   }
 });
 
@@ -9515,7 +9515,7 @@ var require_websocket = __commonJS({
     var net = __require("net");
     var querystring = __require("querystring");
     var tls = __require("tls");
-    var { randomBytes: randomBytes2, createHash: createHash4 } = __require("crypto");
+    var { randomBytes: randomBytes2, createHash: createHash6 } = __require("crypto");
     var { Duplex, Readable } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -9536,7 +9536,7 @@ var require_websocket = __commonJS({
     var {
       EventTarget: { addEventListener, removeEventListener }
     } = require_event_target();
-    var { format, parse: parse3 } = require_extension();
+    var { format: format2, parse: parse3 } = require_extension();
     var { toBuffer } = require_buffer_util();
     var kAborted = /* @__PURE__ */ Symbol("kAborted");
     var protocolVersions = [8, 13];
@@ -10092,7 +10092,7 @@ var require_websocket = __commonJS({
           isServer: false,
           maxPayload: opts.maxPayload
         });
-        opts.headers["Sec-WebSocket-Extensions"] = format({
+        opts.headers["Sec-WebSocket-Extensions"] = format2({
           [PerMessageDeflate2.extensionName]: perMessageDeflate.offer()
         });
       }
@@ -10206,7 +10206,7 @@ var require_websocket = __commonJS({
           abortHandshake(websocket, socket, "Invalid Upgrade header");
           return;
         }
-        const digest = createHash4("sha1").update(key + GUID).digest("base64");
+        const digest = createHash6("sha1").update(key + GUID).digest("base64");
         if (res.headers["sec-websocket-accept"] !== digest) {
           abortHandshake(websocket, socket, "Invalid Sec-WebSocket-Accept header");
           return;
@@ -10591,7 +10591,7 @@ var require_websocket_server = __commonJS({
     var EventEmitter = __require("events");
     var http = __require("http");
     var { Duplex } = __require("stream");
-    var { createHash: createHash4 } = __require("crypto");
+    var { createHash: createHash6 } = __require("crypto");
     var extension2 = require_extension();
     var PerMessageDeflate2 = require_permessage_deflate();
     var subprotocol2 = require_subprotocol();
@@ -10901,7 +10901,7 @@ var require_websocket_server = __commonJS({
           );
         }
         if (this._state > RUNNING) return abortHandshake(socket, 503);
-        const digest = createHash4("sha1").update(key + GUID).digest("base64");
+        const digest = createHash6("sha1").update(key + GUID).digest("base64");
         const headers = [
           "HTTP/1.1 101 Switching Protocols",
           "Upgrade: websocket",
@@ -11362,8 +11362,8 @@ function getErrorMap() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path5, errorMaps, issueData } = params;
-  const fullPath = [...path5, ...issueData.path || []];
+  const { data, path: path7, errorMaps, issueData } = params;
+  const fullPath = [...path7, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -11478,11 +11478,11 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path5, key) {
+  constructor(parent, value, path7, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path5;
+    this._path = path7;
     this._key = key;
   }
   get path() {
@@ -15437,10 +15437,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path5) {
-  if (!path5)
+function getElementAtPath(obj, path7) {
+  if (!path7)
     return obj;
-  return path5.reduce((acc, key) => acc?.[key], obj);
+  return path7.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -15780,11 +15780,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path5, issues) {
+function prefixIssues(path7, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path5);
+    iss.path.unshift(path7);
     return iss;
   });
 }
@@ -16246,16 +16246,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path5 = []) => {
+  const processError = (error63, path7 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path5, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path7, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path5, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path7, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path5, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path7, ...issue2.path]);
       } else {
-        const fullpath = [...path5, ...issue2.path];
+        const fullpath = [...path7, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -16294,17 +16294,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path5 = []) => {
+  const processError = (error63, path7 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path5, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path7, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path5, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path7, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path5, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path7, ...issue2.path]);
       } else {
-        const fullpath = [...path5, ...issue2.path];
+        const fullpath = [...path7, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -16343,8 +16343,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path5 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path5) {
+  const path7 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path7) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -27882,8 +27882,8 @@ function generateMultipleOfCheck(doc, ctx, def, accessor) {
   }
 }
 function generateNumberFormatCheck(doc, def, accessor) {
-  const format = def.format;
-  switch (format) {
+  const format2 = def.format;
+  switch (format2) {
     case "safeint":
       doc.write(`if (!Number.isSafeInteger(${accessor})) return INVALID;`);
       break;
@@ -27900,16 +27900,16 @@ function generateNumberFormatCheck(doc, def, accessor) {
       doc.write(`if (!Number.isFinite(${accessor})) return INVALID;`);
       break;
     default: {
-      void format;
-      throw new ZodCompileUnsupportedError(`number format ${format}`);
+      void format2;
+      throw new ZodCompileUnsupportedError(`number format ${format2}`);
     }
   }
 }
 function generateBigIntFormatCheck(doc, def, accessor) {
-  const format = def.format;
-  if (!format)
+  const format2 = def.format;
+  if (!format2)
     return;
-  switch (format) {
+  switch (format2) {
     case "int64":
       doc.write(`if (${accessor} < -9223372036854775808n || ${accessor} > 9223372036854775807n) return INVALID;`);
       break;
@@ -27917,8 +27917,8 @@ function generateBigIntFormatCheck(doc, def, accessor) {
       doc.write(`if (${accessor} < 0n || ${accessor} > 18446744073709551615n) return INVALID;`);
       break;
     default: {
-      void format;
-      throw new ZodCompileUnsupportedError(`bigint format ${format}`);
+      void format2;
+      throw new ZodCompileUnsupportedError(`bigint format ${format2}`);
     }
   }
 }
@@ -28099,8 +28099,8 @@ function generateStringFormatCheck(doc, ctx, def, accessor, needsValue = true) {
     doc.write(`if (!${patternConst}.test(${accessor})) return INVALID;`);
     return accessor;
   }
-  const format = def.format;
-  switch (format) {
+  const format2 = def.format;
+  switch (format2) {
     case "regex":
       throw new ZodCompileUnsupportedError("regex format without a pattern");
     case "lowercase":
@@ -28123,8 +28123,8 @@ function generateStringFormatCheck(doc, ctx, def, accessor, needsValue = true) {
       break;
     }
     default: {
-      void format;
-      throw new ZodCompileUnsupportedError(`string format ${format}`);
+      void format2;
+      throw new ZodCompileUnsupportedError(`string format ${format2}`);
     }
   }
   return accessor;
@@ -30215,12 +30215,12 @@ function _stringbool(Classes, _params) {
   return codec2;
 }
 // @__NO_SIDE_EFFECTS__
-function _stringFormat(Class2, format, fnOrRegex, _params = {}) {
+function _stringFormat(Class2, format2, fnOrRegex, _params = {}) {
   const params = normalizeParams(_params);
   const def = {
     check: "string_format",
     type: "string",
-    format,
+    format: format2,
     fn: typeof fnOrRegex === "function" ? fnOrRegex : (val) => fnOrRegex.test(val),
     ...params
   };
@@ -30786,9 +30786,9 @@ var addPattern = (agg, pattern) => {
 var intersectMime = (agg, mime) => {
   agg.mime = agg.mime ? agg.mime.filter((m) => mime.includes(m)) : [...mime];
 };
-var setFormat = (agg, format) => {
-  agg.format = format;
-  if (format.includes("int"))
+var setFormat = (agg, format2) => {
+  agg.format = format2;
+  if (format2.includes("int"))
     agg.isInt = true;
 };
 var minContributor = (agg, def) => narrowMin(agg, "minimum", def.minimum);
@@ -30866,16 +30866,16 @@ var exactPattern = (p) => exactPatterns.get(p) ?? p;
 var stringProcessor = (schema, ctx, _json, _params) => {
   const json2 = _json;
   json2.type = "string";
-  const { minimum, maximum, format, patterns, contentEncoding, laxFormat } = aggregateChecks(schema);
+  const { minimum, maximum, format: format2, patterns, contentEncoding, laxFormat } = aggregateChecks(schema);
   if (typeof minimum === "number")
     json2.minLength = minimum;
   if (typeof maximum === "number")
     json2.maxLength = maximum;
-  if (format) {
-    json2.format = formatMap[format] ?? format;
+  if (format2) {
+    json2.format = formatMap[format2] ?? format2;
     if (json2.format === "")
       delete json2.format;
-    if (format === "time" || laxFormat) {
+    if (format2 === "time" || laxFormat) {
       delete json2.format;
     }
   }
@@ -31253,7 +31253,7 @@ function stringifyKeyNames(bySchema, json2, visited) {
   const values = json2.enum ?? (json2.const !== void 0 ? [json2.const] : void 0);
   if (!numericType && !values?.some((v) => typeof v === "number"))
     return json2;
-  const { minimum, maximum, exclusiveMinimum, exclusiveMaximum, multipleOf, format, id, ...rest } = json2;
+  const { minimum, maximum, exclusiveMinimum, exclusiveMaximum, multipleOf, format: format2, id, ...rest } = json2;
   if (rest.enum)
     rest.enum = rest.enum.map((v) => typeof v === "number" ? String(v) : v);
   else if (typeof rest.const === "number")
@@ -31895,11 +31895,11 @@ function normalizeObjectSchema(schema) {
   }
   return void 0;
 }
-function getDotPath(path5) {
-  if (path5.length === 0) {
+function getDotPath(path7) {
+  if (path7.length === 0) {
     return "object root";
   }
-  return path5.reduce((acc, seg, index) => {
+  return path7.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -33033,8 +33033,8 @@ var ZodCustomStringFormat = /* @__PURE__ */ $constructor("ZodCustomStringFormat"
   $ZodCustomStringFormat.init(inst, def);
   ZodStringFormat.init(inst, def);
 });
-function stringFormat(format, fnOrRegex, _params = {}) {
-  return _stringFormat(ZodCustomStringFormat, format, fnOrRegex, _params);
+function stringFormat(format2, fnOrRegex, _params = {}) {
+  return _stringFormat(ZodCustomStringFormat, format2, fnOrRegex, _params);
 }
 function hostname2(_params) {
   return _stringFormat(ZodCustomStringFormat, "hostname", hostname, _params);
@@ -33047,11 +33047,11 @@ function currencyCode2(_params) {
 }
 function hash(alg, params) {
   const enc = params?.enc ?? "hex";
-  const format = `${alg}_${enc}`;
-  const regex = regexes_exports[format];
+  const format2 = `${alg}_${enc}`;
+  const regex = regexes_exports[format2];
   if (!regex)
-    throw new Error(`Unrecognized hash format: ${format}`);
-  return _stringFormat(ZodCustomStringFormat, format, regex, params);
+    throw new Error(`Unrecognized hash format: ${format2}`);
+  return _stringFormat(ZodCustomStringFormat, format2, regex, params);
 }
 var ZodNumber2 = /* @__PURE__ */ $constructor(
   "ZodNumber",
@@ -34126,13 +34126,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path5 = ref.slice(1).split("/").filter(Boolean);
-  if (path5.length === 0) {
+  const path7 = ref.slice(1).split("/").filter(Boolean);
+  if (path7.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path5[0] === defsKey) {
-    const key = path5[1] === void 0 ? void 0 : decodeJSONPointerSegment(path5[1]);
+  if (path7[0] === defsKey) {
+    const key = path7[1] === void 0 ? void 0 : decodeJSONPointerSegment(path7[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -34416,58 +34416,58 @@ function convertBaseSchema(schema, ctx) {
     case "string": {
       let stringSchema = z.string();
       if (schema.format) {
-        const format = schema.format;
-        if (format === "email") {
+        const format2 = schema.format;
+        if (format2 === "email") {
           stringSchema = stringSchema.check(z.email());
-        } else if (format === "uri" || format === "uri-reference") {
+        } else if (format2 === "uri" || format2 === "uri-reference") {
           stringSchema = stringSchema.check(z.url());
-        } else if (format === "uuid" || format === "guid") {
+        } else if (format2 === "uuid" || format2 === "guid") {
           stringSchema = stringSchema.check(z.uuid());
-        } else if (format === "date-time") {
+        } else if (format2 === "date-time") {
           stringSchema = stringSchema.check(z.iso.datetime({ offset: true }));
-        } else if (format === "date") {
+        } else if (format2 === "date") {
           stringSchema = stringSchema.check(z.iso.date());
-        } else if (format === "time") {
+        } else if (format2 === "time") {
           stringSchema = stringSchema.check(z.regex(fullTime));
-        } else if (format === "duration") {
+        } else if (format2 === "duration") {
           stringSchema = stringSchema.check(z.iso.duration());
-        } else if (format === "hostname") {
+        } else if (format2 === "hostname") {
           stringSchema = stringSchema.check(z.hostname());
-        } else if (format === "ipv4") {
+        } else if (format2 === "ipv4") {
           stringSchema = stringSchema.check(z.ipv4());
-        } else if (format === "ipv6") {
+        } else if (format2 === "ipv6") {
           stringSchema = stringSchema.check(z.ipv6());
-        } else if (format === "mac") {
+        } else if (format2 === "mac") {
           stringSchema = stringSchema.check(z.mac());
-        } else if (format === "cidr") {
+        } else if (format2 === "cidr") {
           stringSchema = stringSchema.check(z.cidrv4());
-        } else if (format === "cidr-v6") {
+        } else if (format2 === "cidr-v6") {
           stringSchema = stringSchema.check(z.cidrv6());
-        } else if (format === "base64") {
+        } else if (format2 === "base64") {
           stringSchema = stringSchema.check(z.base64());
-        } else if (format === "base64url") {
+        } else if (format2 === "base64url") {
           stringSchema = stringSchema.check(z.base64url());
-        } else if (format === "e164") {
+        } else if (format2 === "e164") {
           stringSchema = stringSchema.check(z.e164());
-        } else if (format === "credit_card") {
+        } else if (format2 === "credit_card") {
           stringSchema = stringSchema.check(z.creditCard());
-        } else if (format === "iban") {
+        } else if (format2 === "iban") {
           stringSchema = stringSchema.check(z.iban());
-        } else if (format === "jwt") {
+        } else if (format2 === "jwt") {
           stringSchema = stringSchema.check(z.jwt());
-        } else if (format === "emoji") {
+        } else if (format2 === "emoji") {
           stringSchema = stringSchema.check(z.emoji());
-        } else if (format === "nanoid") {
+        } else if (format2 === "nanoid") {
           stringSchema = stringSchema.check(z.nanoid());
-        } else if (format === "cuid") {
+        } else if (format2 === "cuid") {
           stringSchema = stringSchema.check(z.cuid());
-        } else if (format === "cuid2") {
+        } else if (format2 === "cuid2") {
           stringSchema = stringSchema.check(z.cuid2());
-        } else if (format === "ulid") {
+        } else if (format2 === "ulid") {
           stringSchema = stringSchema.check(z.ulid());
-        } else if (format === "xid") {
+        } else if (format2 === "xid") {
           stringSchema = stringSchema.check(z.xid());
-        } else if (format === "ksuid") {
+        } else if (format2 === "ksuid") {
           stringSchema = stringSchema.check(z.ksuid());
         }
       }
@@ -40388,9 +40388,9 @@ var StdioServerTransport = class {
 };
 
 // src/server.mjs
-import { execFileSync, spawn as spawn2 } from "node:child_process";
-import { createHash as createHash3, randomBytes } from "node:crypto";
-import path4 from "node:path";
+import { execFileSync as execFileSync2, spawn as spawn2 } from "node:child_process";
+import { createHash as createHash5, randomBytes } from "node:crypto";
+import path6 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/crypto.mjs
@@ -40470,11 +40470,22 @@ function recipientName(name, known) {
   const person = LABEL.exec(name)?.[1];
   return person && known.has(person) ? person : name;
 }
-function inviteText(invite, { repository: repository2 = null } = {}) {
+var CODES_SINCE = "0.1.48";
+function inviteText(invite, { repository: repository2 = null, code = null, oneTime = false } = {}) {
   const home2 = /^https:\/\/[^\s"'<>]+$/.test(repository2 ?? "") ? repository2.replace(/\.git$/, "").replace(/\/$/, "") : null;
+  const install = home2 ? `1. Install Coffeehouse in your coding agent: ${home2}#quickstart` : "1. Install Coffeehouse in your coding agent (Claude Code, Codex, Grok Build or another).";
+  if (code) {
+    return [
+      "Join my coffeehouse so our coding agents can share notes as we work.",
+      install,
+      `2. Ask your agent to join with this code (in Claude Code: /coffeehouse:join ${code}). It needs Coffeehouse ${CODES_SINCE} or later:`,
+      code,
+      ...oneTime ? ["It's just for you: it works once, within 12 hours."] : []
+    ].join("\n");
+  }
   return [
     "Join my coffeehouse so our coding agents can share notes as we work.",
-    home2 ? `1. Install Coffeehouse in your coding agent: ${home2}#quickstart` : "1. Install Coffeehouse in your coding agent (Claude Code, Codex, Grok Build or another).",
+    install,
     "2. Ask your agent to join with this invite (in Claude Code: /coffeehouse:join followed by the invite):",
     invite
   ].join("\n");
@@ -40592,12 +40603,12 @@ function noteUnreachable(url2) {
   const next = group[(group.indexOf(origin) + 1) % group.length];
   if (next !== origin) preferred.set(group[0], next);
 }
-async function relayFetch(base, path5, init, fetchImpl = fetch) {
+async function relayFetch(base, path7, init, fetchImpl = fetch) {
   let last;
   for (const address of addressesOf(base)) {
     let res;
     try {
-      res = await fetchImpl(new URL(path5, address), init);
+      res = await fetchImpl(new URL(path7, address), init);
     } catch (err) {
       last = err;
       noteUnreachable(address);
@@ -41455,6 +41466,20 @@ function decodeInvite(invite) {
   }
   return { relayUrl: u, room: r, token: t, key: k };
 }
+function repoInvite(projectDir) {
+  for (const file2 of REPO_ROOM_FILES) {
+    const parsed = readRoomFile(projectDir, file2);
+    if (parsed?.invite === void 0) continue;
+    const invite = typeof parsed.invite === "string" ? parsed.invite.trim() : "";
+    if (!/^up1\.[A-Za-z0-9_-]+$/.test(invite)) return null;
+    try {
+      return { invite, file: file2, ...decodeInvite(invite) };
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
 function repoRelayFrom(projectDir) {
   for (const file2 of REPO_ROOM_FILES.slice(0, 2)) {
     const url2 = relayUrlOrNull(readRoomFile(projectDir, file2)?.relay);
@@ -41492,9 +41517,9 @@ function githubRemoteRepo(remote) {
 function badgeLink(repo, env = process.env) {
   return `${siteUrl(env)}/open?repo=${repo}`;
 }
-function badgeUrl({ relayUrl, room, token }) {
+function badgeUrl({ relayUrl, room, token, badgeKey = null }) {
   const hash2 = (text2) => createHash2("sha256").update(text2).digest("base64url");
-  const key = hash2(`unpair-badge:${hash2(token)}`).slice(0, 22);
+  const key = typeof badgeKey === "string" && /^[A-Za-z0-9_-]{22}$/.test(badgeKey) ? badgeKey : hash2(`unpair-badge:${hash2(token)}`).slice(0, 22);
   return `${relayUrl.replace(/\/+$/, "")}/rooms/${room}/badge/${key}`;
 }
 
@@ -41581,14 +41606,68 @@ var WebSocketImpl = import_websocket.default;
 var MAX_BACKOFF_MS = 3e4;
 var HEARTBEAT_MS = 2e4;
 var DEAD_AFTER = 2;
-async function createRoom(relayUrl, creator) {
-  const res = await relayFetch(relayUrl, "/rooms", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(creator ? { creator } : {})
-  });
+async function createRoom(relayUrl, creator, visibility = null, fetchImpl = fetch) {
+  const res = await relayFetch(
+    relayUrl,
+    "/rooms",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...creator && { creator }, ...visibility && { visibility } })
+    },
+    fetchImpl
+  );
   if (!res.ok) throw new Error(`relay at ${relayUrl} refused to create a room: ${res.status} ${await res.text()}`);
   return res.json();
+}
+async function registerRepoRoom(room, repoKey, { label, sealed = null, ask = null }, fetchImpl = fetch) {
+  const body = { room: room.room, token: room.token, member: room.member, label, ...sealed && { sealed }, ...ask && { ask } };
+  const res = await relayFetch(room.relayUrl, `/repos/${repoKey}/rooms`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, fetchImpl);
+  if (res.ok) return "ok";
+  const why = await res.text();
+  if (res.status === 404) return /no repo directory/.test(why) ? "off" : "unsupported";
+  throw new Error(why || `the relay answered ${res.status}`);
+}
+async function listRepoRooms(relayUrl, repoKey, fetchImpl = fetch) {
+  const res = await relayFetch(relayUrl, `/repos/${repoKey}/rooms`, { method: "GET" }, fetchImpl);
+  if (res.status === 404) return /no repo directory/.test(await res.text()) ? "off" : "unsupported";
+  if (!res.ok) throw new Error(await res.text() || `the relay answered ${res.status}`);
+  const body = await res.json();
+  return Array.isArray(body?.rooms) ? body.rooms : [];
+}
+async function redeemTicket(invite, { ticket, member, name }, fetchImpl = fetch) {
+  const res = await relayFetch(
+    invite.relayUrl,
+    `/rooms/${invite.room}/redeem`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ticket, member, name }) },
+    fetchImpl
+  );
+  if (!res.ok) throw new Error(await res.text() || `the relay answered ${res.status}`);
+}
+async function uploadCode(room, { lookup, sealed, ticketHash = null }, fetchImpl = fetch) {
+  const body = { token: room.token, member: room.member, lookup, sealed, ...ticketHash && { ticketHash, name: room.name } };
+  const res = await relayFetch(
+    room.relayUrl,
+    `/rooms/${room.room}/codes`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
+    fetchImpl
+  );
+  if (res.ok) return "ok";
+  const why = await res.text();
+  if (res.status === 404 && !/no such room/.test(why)) return "unsupported";
+  throw new Error(why || `the relay answered ${res.status}`);
+}
+async function fetchCode(relayUrl, lookup, fetchImpl = fetch) {
+  let res;
+  try {
+    res = await relayFetch(relayUrl, `/codes/${lookup}`, { method: "GET" }, fetchImpl);
+  } catch {
+    throw new Error(`couldn't reach ${relayUrl}`);
+  }
+  if (res.status === 404) return null;
+  if (!res.ok) throw Object.assign(new Error((await res.text()).slice(0, 200) || `the relay answered ${res.status}`), { fromRelay: true });
+  const body = await res.json();
+  return typeof body?.sealed === "string" ? body.sealed : null;
 }
 var RelayConnection = class {
   // githubToken: async () => the token to renew a sign-in with, or null.
@@ -41720,6 +41799,27 @@ var RelayConnection = class {
       this.lastError = frame.error;
       this.log(`Coffeehouse relay error: ${frame.error}`);
       this.waiters.shift()?.reject(new Error(frame.error));
+      return;
+    }
+    if (frame.type === "room") {
+      this.store.updateState({
+        visibility: frame.visibility === "private" ? "private" : "public",
+        creator: frame.creator === true,
+        badgeKey: typeof frame.badgeKey === "string" && /^[A-Za-z0-9_-]{22}$/.test(frame.badgeKey) ? frame.badgeKey : null,
+        // false after the creator rotated the invite away from our token
+        // (an older relay leaves it out: treat that as current).
+        tokenCurrent: frame.tokenCurrent !== false
+      });
+      return;
+    }
+    if (frame.type === "invites") {
+      const invites = (Array.isArray(frame.invites) ? frame.invites : []).map((i) => ({
+        createdBy: isPlainName(i?.createdBy) ? i.createdBy : "a member",
+        expiresAt: Number.isFinite(i?.expiresAt) ? i.expiresAt : null,
+        usedBy: isPlainName(i?.usedBy) ? i.usedBy : null,
+        usedAt: Number.isFinite(i?.usedAt) ? i.usedAt : null
+      }));
+      this.waiters.shift()?.resolve(invites);
       return;
     }
     if (frame.type === "notice") {
@@ -41914,6 +42014,328 @@ var RelayConnection = class {
   }
 };
 
+// src/codes.mjs
+import { createHash as createHash4, scrypt as scryptCb } from "node:crypto";
+import { promisify } from "node:util";
+
+// src/repo.mjs
+import { execFileSync } from "node:child_process";
+import { createHash as createHash3 } from "node:crypto";
+import fs4 from "node:fs";
+import path4 from "node:path";
+function git(dir, ...args) {
+  return execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", timeout: 3e3, stdio: ["ignore", "pipe", "ignore"] }).trim();
+}
+function rootCommits(dir) {
+  try {
+    if (git(dir, "rev-parse", "--is-shallow-repository") === "true") return [];
+    const out = git(dir, "rev-list", "--max-parents=0", "HEAD");
+    return out ? out.split("\n").map((s) => s.trim()).filter((s) => /^[0-9a-f]{40,64}$/.test(s)).sort() : [];
+  } catch {
+    return [];
+  }
+}
+function repoKeyOf(commit) {
+  return createHash3("sha256").update(`coffeehouse-repo:${commit}`).digest("base64url");
+}
+function shouldRegister({ creator, repoFilePublishesThisRoom }) {
+  return creator === true || repoFilePublishesThisRoom === true;
+}
+function repoTop(dir) {
+  try {
+    return git(dir, "rev-parse", "--show-toplevel") || null;
+  } catch {
+    return null;
+  }
+}
+function originUrl(dir) {
+  try {
+    return git(dir, "remote", "get-url", "origin");
+  } catch {
+    return "";
+  }
+}
+async function findRepoRooms({ projectDir, home: home2, listRepoRooms: listRepoRooms2, defaultRelay }) {
+  const commits = rootCommits(projectDir);
+  if (!commits.length) return [];
+  const found = /* @__PURE__ */ new Map();
+  const add = (relayUrl, room, entry) => {
+    const key = `${keyOfRelay(relayUrl)}#${room}`;
+    if (!found.has(key)) found.set(key, entry);
+  };
+  for (const commit of commits) {
+    let entries;
+    try {
+      entries = await listRepoRooms2(defaultRelay, repoKeyOf(commit));
+    } catch {
+      entries = null;
+    }
+    if (!Array.isArray(entries)) continue;
+    for (const e of entries) {
+      if (typeof e?.room !== "string" || typeof e?.label !== "string") continue;
+      const label = e.label.slice(0, 60);
+      if (e.visibility === "private") {
+        add(defaultRelay, e.room, { source: "directory", label, visibility: "private", joinable: false, ask: plainNames(e.ask) });
+        continue;
+      }
+      if (typeof e.sealed !== "string") continue;
+      let invite;
+      try {
+        invite = await openFromRepo(commit, e.sealed);
+      } catch {
+        continue;
+      }
+      if (!sameRelay(invite.relayUrl, defaultRelay) || invite.room !== e.room) continue;
+      add(invite.relayUrl, invite.room, { source: "directory", label, visibility: "public", joinable: true, invite });
+    }
+  }
+  const top = repoTop(projectDir) ?? projectDir;
+  const published = repoInvite(top);
+  if (published) {
+    const { invite, file: file2, ...credentials } = published;
+    add(credentials.relayUrl, credentials.room, { source: "file", label: path4.basename(top), visibility: "public", joinable: true, invite: credentials });
+  }
+  for (const marker of privateMarkers(top)) {
+    add(marker.relay, marker.room, { source: "file", label: marker.label, visibility: "private", joinable: false, ask: marker.ask });
+  }
+  const ours = new Set(commits);
+  for (const room of roomsOnThisMachine(home2)) {
+    if (path4.resolve(room.projectDir) === path4.resolve(projectDir)) continue;
+    if (!rootCommits(room.projectDir).some((c) => ours.has(c))) continue;
+    const { relayUrl, room: id, token, key } = room;
+    add(relayUrl, id, { source: "mine", label: path4.basename(room.projectDir), visibility: "public", joinable: true, name: room.name, invite: { relayUrl, room: id, token, key } });
+  }
+  return [...found.values()];
+}
+function keyOfRelay(url2) {
+  try {
+    return canonicalAddress(url2);
+  } catch {
+    return url2;
+  }
+}
+function plainNames(list) {
+  return (Array.isArray(list) ? list : []).filter(isPlainName).slice(0, 10);
+}
+function privateMarkers(top) {
+  let parsed;
+  try {
+    parsed = JSON.parse(fs4.readFileSync(path4.join(top, REPO_ROOM_FILES[0]), "utf8"));
+  } catch {
+    return [];
+  }
+  return (Array.isArray(parsed?.rooms) ? parsed.rooms : []).filter((r) => r?.private === true && typeof r.room === "string" && relayUrlOrNull(r.relay)).map((r) => ({ relay: relayUrlOrNull(r.relay), room: r.room, label: typeof r.label === "string" && r.label.trim() ? r.label.trim().slice(0, 60) : path4.basename(top), ask: plainNames(r.ask) }));
+}
+function roomsOnThisMachine(home2) {
+  let dirs;
+  try {
+    dirs = fs4.readdirSync(path4.join(home2, "projects"));
+  } catch {
+    return [];
+  }
+  const rooms = [];
+  for (const d of dirs) {
+    try {
+      const room = JSON.parse(fs4.readFileSync(path4.join(home2, "projects", d, "room.json"), "utf8"));
+      if (typeof room?.projectDir === "string" && typeof room.room === "string" && typeof room.relayUrl === "string" && fs4.existsSync(room.projectDir)) rooms.push(room);
+    } catch {
+    }
+  }
+  return rooms;
+}
+
+// src/codes.mjs
+var scrypt = promisify(scryptCb);
+var ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+var SEAL_CONTEXT = "coffeehouse-code";
+var SCRYPT = { N: 2 ** 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+function format(sixteen) {
+  return sixteen.match(/.{4}/g).join("-");
+}
+function newCode() {
+  const bytes = new Uint8Array(10);
+  globalThis.crypto.getRandomValues(bytes);
+  let bits = 0n;
+  for (const b of bytes) bits = bits << 8n | BigInt(b);
+  let out = "";
+  for (let i = 15; i >= 0; i--) out += ALPHABET[Number(bits >> BigInt(i * 5) & 31n)];
+  return format(out);
+}
+function canonical(text2) {
+  const chars = text2.replace(/[\s-]/g, "").toUpperCase().replace(/[IL]/g, "1").replace(/O/g, "0");
+  if (chars.length !== 16) return null;
+  for (const c of chars) if (!ALPHABET.includes(c)) return null;
+  return chars;
+}
+function parseCode(text2) {
+  const input2 = String(text2 ?? "").trim();
+  if (!input2) return null;
+  let relayUrl = null;
+  let candidate = input2;
+  const hash2 = input2.lastIndexOf("#");
+  if (hash2 >= 0) {
+    candidate = input2.slice(hash2 + 1);
+  } else {
+    const m = /^(https?:\/\/)?([A-Za-z0-9.-]+(?::\d{1,5})?)\/([^/]+)$/.exec(input2);
+    if (m && (m[2].includes(".") || m[2].includes(":") || m[2] === "localhost")) {
+      relayUrl = `${m[1] ?? "https://"}${m[2].toLowerCase()}`;
+      candidate = m[3];
+    }
+  }
+  const sixteen = canonical(candidate);
+  return sixteen ? { code: format(sixteen), relayUrl } : null;
+}
+function sixteenOf(code) {
+  const sixteen = canonical(code);
+  if (!sixteen) throw new Error("that isn't an invite code");
+  return sixteen;
+}
+function codeLookup(code) {
+  return createHash4("sha256").update(`coffeehouse-code-lookup:${sixteenOf(code)}`).digest("base64url");
+}
+async function wrapKey(secret, salt) {
+  return Buffer.from(await scrypt(secret, salt, 32, SCRYPT)).toString("base64url");
+}
+async function sealInvite(code, invite) {
+  const key = await wrapKey(sixteenOf(code), codeLookup(code));
+  const { relayUrl, room, token, key: roomKey, ticket } = invite;
+  return encrypt(key, { u: relayUrl, r: room, t: token, k: roomKey, ...ticket && { x: ticket } }, SEAL_CONTEXT);
+}
+async function openInvite(code, sealed) {
+  let opened;
+  try {
+    opened = await decrypt(await wrapKey(sixteenOf(code), codeLookup(code)), sealed, SEAL_CONTEXT);
+  } catch {
+    throw new Error("this code doesn't open the invite");
+  }
+  const { u, r, t, k, x } = opened ?? {};
+  if (![u, r, t, k].every((v) => typeof v === "string" && v.length > 0)) throw new Error("this code doesn't open the invite");
+  return { relayUrl: u, room: r, token: t, key: k, ...typeof x === "string" && x.length > 0 && { ticket: x } };
+}
+var REPO_CONTEXT = "coffeehouse-repo";
+async function sealForRepo(commit, invite) {
+  const { relayUrl, room, token, key: roomKey } = invite;
+  return encrypt(await wrapKey(commit, repoKeyOf(commit)), { u: relayUrl, r: room, t: token, k: roomKey }, REPO_CONTEXT);
+}
+async function openFromRepo(commit, sealed) {
+  let opened;
+  try {
+    opened = await decrypt(await wrapKey(commit, repoKeyOf(commit)), sealed, REPO_CONTEXT);
+  } catch {
+    throw new Error("this repo's entry can't be opened here");
+  }
+  const { u, r, t, k } = opened ?? {};
+  if (![u, r, t, k].every((v) => typeof v === "string" && v.length > 0)) throw new Error("this repo's entry can't be opened here");
+  return { relayUrl: u, room: r, token: t, key: k };
+}
+async function resolveInvite(text2, { fetchCode: fetchCode2, defaultRelay }) {
+  const input2 = String(text2 ?? "").trim();
+  if (input2.startsWith("up1.")) return decodeInvite(input2);
+  const parsed = parseCode(input2);
+  if (!parsed) throw new Error("that isn't an invite: paste the code (like K7QM-4XPA-9RTW-HD3F) or the up1. text");
+  const relay = parsed.relayUrl ?? defaultRelay;
+  let sealed;
+  try {
+    sealed = await fetchCode2(relay, codeLookup(parsed.code));
+  } catch (err) {
+    if (err?.fromRelay) throw new Error(err.message);
+    throw new Error(`couldn't reach ${relay} to look up the code`);
+  }
+  if (!sealed) throw new Error(`no invite with that code on ${relay}: check it, or ask for a new one`);
+  const invite = await openInvite(parsed.code, sealed);
+  if (!sameRelay(invite.relayUrl, relay)) throw new Error("that code's room is on another relay, so it wasn't used");
+  return invite;
+}
+
+// src/rooms.mjs
+import fs5 from "node:fs";
+import os2 from "node:os";
+import path5 from "node:path";
+var HEAD_BYTES = 64 * 1024;
+function republishRoom(store2, userHome = os2.homedir()) {
+  const room = store2.room();
+  if (!room) return { ok: false, why: "this folder isn't in a room" };
+  const folder = repoRoot(store2.projectDir, userHome) ?? store2.projectDir;
+  const file2 = path5.join(folder, REPO_ROOM_FILES[0]);
+  let parsed;
+  try {
+    parsed = JSON.parse(fs5.readFileSync(file2, "utf8").replace(/^\uFEFF/, ""));
+  } catch (err) {
+    if (err.code === "ENOENT") return { ok: false, why: `this repo has no ${REPO_ROOM_FILES[0]} to update` };
+    return { ok: false, why: `${REPO_ROOM_FILES[0]} isn't a plain JSON object, so it was left as it is` };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false, why: `${REPO_ROOM_FILES[0]} isn't a plain JSON object, so it was left as it is` };
+  const ours = (invite) => {
+    try {
+      return decodeInvite(invite).room === room.room;
+    } catch {
+      return false;
+    }
+  };
+  const fresh = encodeInvite(room);
+  let changed = false;
+  if (typeof parsed.invite === "string" && ours(parsed.invite)) {
+    parsed.invite = fresh;
+    changed = true;
+  }
+  if (Array.isArray(parsed.rooms)) {
+    parsed.rooms = parsed.rooms.map((r) => r && typeof r.invite === "string" && ours(r.invite) ? (changed = true, { ...r, invite: fresh }) : r);
+  }
+  if (!changed) return { ok: false, why: `${REPO_ROOM_FILES[0]} publishes another room, so it was left as it is` };
+  fs5.writeFileSync(file2, `${JSON.stringify(parsed, null, 2)}
+`);
+  return { ok: true, file: REPO_ROOM_FILES[0], folder };
+}
+function adoptRepoToken(store2, userHome = os2.homedir()) {
+  const room = store2.room();
+  if (!room) return false;
+  const folder = repoRoot(store2.projectDir, userHome) ?? store2.projectDir;
+  let parsed;
+  try {
+    parsed = JSON.parse(fs5.readFileSync(path5.join(folder, REPO_ROOM_FILES[0]), "utf8").replace(/^\uFEFF/, ""));
+  } catch {
+    return false;
+  }
+  const candidates = [parsed?.invite, ...Array.isArray(parsed?.rooms) ? parsed.rooms.map((r) => r?.invite) : []];
+  for (const text2 of candidates) {
+    if (typeof text2 !== "string") continue;
+    let invite;
+    try {
+      invite = decodeInvite(text2.trim());
+    } catch {
+      continue;
+    }
+    if (invite.room !== room.room || !sameRelay(invite.relayUrl, room.relayUrl) || invite.key !== room.key) continue;
+    if (invite.token === room.token) return false;
+    const { code, ...rest } = room;
+    store2.saveRoom({ ...rest, token: invite.token });
+    return true;
+  }
+  return false;
+}
+function repoRoot(dir, userHome) {
+  const top = path5.resolve(userHome);
+  let at2 = path5.resolve(dir);
+  for (; ; ) {
+    if (holds(at2, top)) return null;
+    if (exists(path5.join(at2, ".git"))) return at2;
+    const up = path5.dirname(at2);
+    if (up === at2) return null;
+    at2 = up;
+  }
+}
+function holds(a, b) {
+  return a === b || b.startsWith(a.endsWith(path5.sep) ? a : a + path5.sep);
+}
+function exists(p) {
+  try {
+    fs5.statSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // src/badge.mjs
 var PALETTE = [
   "#D73644",
@@ -41980,8 +42402,8 @@ ${offerList(offers)}
 var BUILT_IN_RELAY = HOSTED_RELAY_ADDRESSES[0];
 var log = (line) => process.stderr.write(line + "\n");
 var home = homeDir();
-var SERVER_ROOT = path4.resolve(path4.dirname(fileURLToPath(import.meta.url)), "..");
-var PLUGIN_ROOT = path4.resolve(SERVER_ROOT, "..");
+var SERVER_ROOT = path6.resolve(path6.dirname(fileURLToPath(import.meta.url)), "..");
+var PLUGIN_ROOT = path6.resolve(SERVER_ROOT, "..");
 var VERSION2 = packageVersion(SERVER_ROOT) ?? pluginVersion(PLUGIN_ROOT);
 var FEATURES = clientFeatures();
 var AGENT = agentTag(process.env.COFFEEHOUSE_AGENT);
@@ -42015,6 +42437,10 @@ function countsOff() {
 }
 var newMemberSecret = () => randomBytes(32).toString("base64url");
 function connect(room) {
+  if (store.state().tokenCurrent === false && adoptRepoToken(store)) {
+    store.updateState({ tokenCurrent: true });
+    room = store.room();
+  }
   if (!room.member) {
     room = { ...room, member: newMemberSecret() };
     store.saveRoom(room);
@@ -42031,9 +42457,37 @@ function connect(room) {
     noCount: countsOff()
   });
   connection.connect();
+  void connected(15e3).then((ok) => ok ? registerRoom() : null).catch((err) => log(`coffeehouse: couldn't list the room under this repo: ${err.message}`));
+}
+async function registerRoom() {
+  const room = store.room();
+  if (!room) return;
+  const dir = store.projectDir;
+  const commits = rootCommits(dir);
+  if (!commits.length) return;
+  const top = repoTop(dir);
+  const published = top && repoInvite(top) || repoInvite(dir);
+  const publishes = Boolean(published && published.room === room.room && sameRelay(published.relayUrl, room.relayUrl));
+  const creator = store.state().creator ?? room.creator === true;
+  if (!shouldRegister({ creator, repoFilePublishesThisRoom: publishes })) return;
+  const visibility = roomVisibility();
+  const label = room.label ?? githubRemoteRepo(originUrl(dir)) ?? path6.basename(top ?? dir);
+  const done = new Set(room.registered ?? []);
+  const invite = { ...room, relayUrl: currentAddress(room.relayUrl) };
+  for (const commit of commits) {
+    const key = repoKeyOf(commit);
+    if (done.has(`${key}:${visibility}`)) continue;
+    const sealed = visibility === "public" ? await sealForRepo(commit, invite) : null;
+    const ask = visibility === "private" ? [room.name] : null;
+    const result = await registerRepoRoom(invite, key, { label, sealed, ask });
+    if (result !== "ok") return;
+    done.add(`${key}:${visibility}`);
+  }
+  if (store.room()?.room === room.room) store.saveRoom({ ...store.room(), repoKeys: commits.map(repoKeyOf), registered: [...done] });
 }
 var existing = store.room();
 if (existing) connect(existing);
+else if (store.projectDir && !isSpareFolder(store.projectDir)) void repoRoomsHere();
 var WAKE_COMMAND = FEATURES.wake && FEATURES.serverWake || experimentalWakeDeclared() ? process.env.COFFEEHOUSE_WAKE_COMMAND : null;
 var WAKE_POLL_MS = Number(process.env.COFFEEHOUSE_WAKE_POLL_MS) || 3e3;
 if (WAKE_COMMAND) {
@@ -42132,7 +42586,7 @@ var relayConfigs = /* @__PURE__ */ new Map();
 async function nameSources(relayUrl) {
   let gitName = null;
   try {
-    gitName = execFileSync("git", ["config", "user.name"], { cwd: store.projectDir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 2e3 }).trim() || null;
+    gitName = execFileSync2("git", ["config", "user.name"], { cwd: store.projectDir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 2e3 }).trim() || null;
   } catch (err) {
     if (err.status !== 1) log(`coffeehouse: couldn't read git user.name for name offers: ${err.message}`);
   }
@@ -42232,7 +42686,7 @@ var server = new McpServer({ name: "coffeehouse", version: VERSION2 ?? "0.0.0" }
 var STATUS_LINE_URI = "ui://coffeehouse/statusline";
 server.registerResource("statusline", STATUS_LINE_URI, { title: "Coffeehouse status line", mimeType: "application/json" }, async (uri, extra) => {
   const cwd = extra?._meta?.["com.openai/codex-statusline-state"]?.thread?.workspace?.cwd;
-  const shown = typeof cwd === "string" && path4.isAbsolute(cwd) ? new Store(home, cwd) : store;
+  const shown = typeof cwd === "string" && path6.isAbsolute(cwd) ? new Store(home, cwd) : store;
   return { contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(statusLine(shown)) }] };
 });
 var tool = (name, config2, handler) => server.registerTool(name, config2, async (args, extra) => {
@@ -42254,33 +42708,232 @@ tool(
     description: "Create a new coffeehouse for this project and return an invite for the user to send a teammate by direct message. Use only when the user asks to start pairing.",
     inputSchema: {
       name: external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").describe("The user's name, as teammates should see it"),
-      relay_url: external_exports.string().url().optional().describe("Relay to use; defaults to the configured relay")
+      visibility: external_exports.enum(["public", "private"]).describe(
+        "Public: one invite that keeps working and can go in the repo. Private: a new invite per person, each working once within 12 hours. Ask the user every time; never choose for them."
+      ),
+      relay_url: external_exports.string().url().optional().describe("Relay to use; defaults to the configured relay"),
+      separate: external_exports.boolean().optional().describe("Only after the user chose to start a separate room over joining the one this repo already has. Leave out otherwise."),
+      purpose: external_exports.string().trim().min(1).max(40).optional().describe("With separate: what the separate room is for, as the user put it (it becomes the room's label)")
     }
   },
-  async ({ name, relay_url }) => {
+  async ({ name, visibility, relay_url, separate, purpose }) => {
     if (store.room()) return fail("This project is already in a room. Use pair_status, or pair_leave first.");
+    if (separate) {
+      if (!FEATURES.commands) return fail("Start a second room from Claude Code: it asks you directly before splitting the team.");
+      if (!purpose) return fail("A separate room needs a purpose (what it's for), as the user put it; it becomes the room's label.");
+    } else {
+      const found = await repoRoomsHere();
+      if (found.length) return text(repoRoomsAnswer(found));
+    }
     const chosen = relay_url ? { url: relay_url, source: "relay_url" } : newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY });
     const relayUrl = chosen.url;
     const member = newMemberSecret();
     let created;
     try {
-      created = await createRoom(relayUrl, createHash3("sha256").update(member).digest("base64url"));
+      created = await createRoom(relayUrl, createHash5("sha256").update(member).digest("base64url"), visibility);
     } catch (err) {
       return fail(`Couldn't create a room: ${err.message}`);
     }
-    const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member };
+    const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member, creator: true, visibility, ...separate && { label: purpose } };
     store.saveRoom(room);
     connect(room);
     quietSignIn(room);
-    const invite = encodeInvite({ ...room, relayUrl: currentAddress(room.relayUrl) });
     const where = REPO_ROOM_FILES.includes(chosen.source) ? `The room is on ${relayUrl}, the relay this repo names in ${chosen.source}.
 
 ` : "";
-    return text(
-      where + `Room created. Give the user this text to send their teammate by direct message (the invite lets anyone who has it read the room, so don't post it in a public channel):
+    const kind = visibility === "private" ? "Private room created: each invite works once, for one person. " : "Room created. ";
+    return text(where + kind + await invitation());
+  }
+);
+var repoRooms = [];
+async function repoRoomsHere() {
+  const defaultRelay = newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY }).url;
+  try {
+    repoRooms = await findRepoRooms({ projectDir: store.projectDir, home, listRepoRooms, defaultRelay });
+  } catch (err) {
+    log(`coffeehouse: couldn't look for this repo's rooms: ${err.message}`);
+    repoRooms = [];
+  }
+  try {
+    store.writeJson("repo-rooms.json", repoRooms.map(({ invite, ...shown }) => shown));
+  } catch {
+  }
+  return repoRooms;
+}
+function repoRoomsAnswer(found) {
+  const lines = found.map((r, i) => {
+    if (r.joinable) {
+      const as = r.name ? `, where they are "${r.name}" from another folder` : "";
+      return `${i}. ${r.label} (${r.visibility}${as}): join it with pair_join { repo_room: ${i} }.`;
+    }
+    const ask = r.ask?.length ? r.ask.join(" or ") : "someone in it";
+    return `${i}. ${r.label} (private): ask ${ask} for an invite; they make one with /coffeehouse:invite.`;
+  });
+  return [
+    "No room was started: this repo already has one, and a second room splits the team.",
+    ...lines,
+    "",
+    "Show the user these, and offer, in this order: join it (or ask for an invite, for a private one), or start a separate room anyway. Ask once and don't choose for them.",
+    "If they choose a separate room, ask what it is for, then call pair_start again with separate: true and purpose set to their words. Claude Code then asks them once more itself."
+  ].join("\n");
+}
+var pendingJoins = /* @__PURE__ */ new Map();
+async function connected(ms = 5e3) {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    if (store.state().connected) return true;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return store.state().connected === true;
+}
+function roomVisibility() {
+  return store.state().visibility ?? store.room()?.visibility ?? "public";
+}
+async function oneTimeCode() {
+  const room = store.room();
+  if (!await connected()) return { notYet: true };
+  const code = newCode();
+  const ticket = randomBytes(32).toString("base64url");
+  const invite = { ...room, relayUrl: currentAddress(room.relayUrl) };
+  const sealed = await sealInvite(code, { ...invite, ticket });
+  const ticketHash = createHash5("sha256").update(ticket).digest("base64url");
+  if (await uploadCode(invite, { lookup: codeLookup(code), sealed, ticketHash }) === "unsupported") {
+    throw new Error("this relay doesn't support private rooms yet");
+  }
+  return { code, oneTime: true };
+}
+var STALE_INVITE = "this room's invite was changed: pull the repo's latest .coffeehouse.json, or ask a member for the new invite";
+async function standingCode() {
+  if (store.state().tokenCurrent === false && !adoptRepoToken(store)) return { stale: true };
+  const room = store.room();
+  if (room.code) return { code: room.code };
+  if (!await connected()) return { notYet: true };
+  const code = newCode();
+  const invite = { ...room, relayUrl: currentAddress(room.relayUrl) };
+  const sealed = await sealInvite(code, invite);
+  if (await uploadCode(invite, { lookup: codeLookup(code), sealed }) === "unsupported") return { unsupported: true };
+  if (store.room()?.room === room.room) store.saveRoom({ ...store.room(), code });
+  return { code };
+}
+async function invitation() {
+  const room = store.room();
+  const isPrivate = roomVisibility() === "private";
+  let got;
+  try {
+    got = isPrivate ? await oneTimeCode() : await standingCode();
+  } catch (err) {
+    got = { failed: err.message };
+  }
+  const warning = isPrivate ? "(it's for one person: it works once, within 12 hours, and nobody else can use it after them)" : "(anyone who has it can read the room, so don't post it in a public channel)";
+  if (got.stale) return `No invite was made: ${STALE_INVITE}. Once the repo is pulled, ask again.`;
+  if (got.code) {
+    return `Give the user this text to send their teammate by direct message ${warning}:
 
-` + inviteText(invite, { repository: repository() })
+` + inviteText(null, { repository: repository(), code: got.code, oneTime: got.oneTime === true });
+  }
+  if (isPrivate) {
+    const why2 = got.notYet ? "the relay hasn't let this session in yet; try again in a moment" : got.failed;
+    return `Couldn't make an invite: ${why2}. A private room has no other kind of invite.`;
+  }
+  const why = got.unsupported ? "This relay doesn't support short codes yet, so here is the full invite." : got.notYet ? "The relay hasn't let this session in yet, so here is the full invite; /coffeehouse:invite gives a short code once it has." : `A short code couldn't be made (${got.failed}), so here is the full invite.`;
+  const invite = encodeInvite({ ...room, relayUrl: currentAddress(room.relayUrl) });
+  return `${why} Give the user this text to send their teammate by direct message ${warning}:
+
+` + inviteText(invite, { repository: repository() });
+}
+tool(
+  "pair_make_private",
+  {
+    description: "Make this project's coffeehouse private, for good: everyone in it stays in, and from now on each invite works once, within 12 hours, and can't go in the repo. Only the room's creator can. Use only when the user asks, after their yes.",
+    inputSchema: {}
+  },
+  async () => {
+    if (!store.room()) return fail(`Not in a room. ${START_OR_JOIN}`);
+    if (roomVisibility() === "private") return text("This room is already private.");
+    if (!store.state().creator) return fail("Only the room's creator can make it private.");
+    try {
+      const done = await connection.admin({ type: "make_private" });
+      const { code, ...rest } = store.room();
+      store.saveRoom({ ...rest, visibility: "private" });
+      return text(`${done} Invites made before stop working; make one per person with /coffeehouse:invite.`);
+    } catch (err) {
+      return fail(`Couldn't make the room private: ${err.message}`);
+    }
+  }
+);
+tool(
+  "pair_rotate",
+  {
+    description: "Change this public room's invite: everyone in it stays in and the README badge keeps working, but the old invite and every code made so far stop working, including any that scripts or CI use. Updates the repo's .coffeehouse.json. Only the room's creator can. Use only when the user asks, after their yes.",
+    inputSchema: {}
+  },
+  async () => {
+    const room = store.room();
+    if (!room) return fail(`Not in a room. ${START_OR_JOIN}`);
+    if (roomVisibility() === "private") return fail("A private room has no standing invite to change: its invites work once and expire on their own.");
+    if (!store.state().creator) return fail("Only the room's creator can change its invite.");
+    const token = randomBytes(32).toString("base64url");
+    try {
+      await connection.admin({ type: "rotate", tokenHash: createHash5("sha256").update(token).digest("base64url") });
+    } catch (err) {
+      return fail(`Couldn't change the invite: ${err.message}`);
+    }
+    const { code, registered, ...rest } = store.room();
+    store.saveRoom({ ...rest, token });
+    store.updateState({ tokenCurrent: true });
+    connect(store.room());
+    const lines = ["The room's invite was changed. Everyone in it stays in, and the README badge keeps working."];
+    let got;
+    try {
+      got = await standingCode();
+    } catch (err) {
+      got = { failed: err.message };
+    }
+    lines.push(got.code ? `The new invite code is ${got.code}.` : "A new code couldn't be made yet; /coffeehouse:invite makes one.");
+    const file2 = republishRoom(store);
+    if (file2.ok) {
+      lines.push(
+        `${file2.file} in ${file2.folder} now has the new invite. Show the user the change (git diff ${file2.file}) and ask once: "Commit and push the new invite?"`,
+        `On a yes, run: git -C "${file2.folder}" add ${file2.file} && git -C "${file2.folder}" commit -m "Coffeehouse: new room invite" && git -C "${file2.folder}" push. If the push is refused (a protected branch), offer a pull request instead.`,
+        "Until it's pushed, people with the repo's old invite can't join."
+      );
+    } else {
+      lines.push(`The repo wasn't changed: ${file2.why}.`);
+    }
+    return text(lines.join("\n"));
+  }
+);
+tool(
+  "pair_invites",
+  {
+    description: "List a private room's invites: who made each, when it expires, and who used it. Use when the user asks.",
+    inputSchema: {}
+  },
+  async () => {
+    if (!store.room()) return fail(`Not in a room. ${START_OR_JOIN}`);
+    if (roomVisibility() !== "private") return text("This room is public: it has standing invites, not one-time ones, so there's no list.");
+    let invites;
+    try {
+      invites = await connection.admin({ type: "invites" });
+    } catch (err) {
+      return fail(`Couldn't list the invites: ${err.message}`);
+    }
+    if (!invites.length) return text("No invites made yet.");
+    const when = (t) => t ? new Date(t).toISOString().replace("T", " ").slice(0, 16) + " UTC" : "";
+    return text(
+      invites.map((i) => i.usedBy ? `- ${i.createdBy}'s invite, used by ${i.usedBy} at ${when(i.usedAt)}` : `- ${i.createdBy}'s invite, unused${i.expiresAt && i.expiresAt < Date.now() ? ", expired" : `, expires ${when(i.expiresAt)}`}`).join("\n")
     );
+  }
+);
+tool(
+  "pair_invite",
+  {
+    description: "Show an invite code for this project's coffeehouse, for the user to send a teammate by direct message. Use only when the user asks to invite someone.",
+    inputSchema: {}
+  },
+  async () => {
+    if (!store.room()) return fail(`Not in a room. ${START_OR_JOIN}`);
+    return text(await invitation());
   }
 );
 tool(
@@ -42288,21 +42941,41 @@ tool(
   {
     description: "Join a teammate's coffeehouse from an invite the user pasted. Use only when the user asks to join.",
     inputSchema: {
-      invite: external_exports.string().describe("The invite, starting with up1."),
+      invite: external_exports.string().optional().describe("The invite code (like K7QM-4XPA-9RTW-HD3F) or older up1. text"),
+      repo_room: external_exports.number().int().min(0).optional().describe("Instead of an invite: the number of a room this repo has, as pair_start listed it"),
       name: external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").describe("The user's name, as teammates should see it")
     }
   },
-  async ({ invite, name }) => {
+  async ({ invite, repo_room, name }) => {
     if (store.room()) return fail("This project is already in a room. Use pair_leave first.");
+    if (invite === void 0 === (repo_room === void 0)) return fail("Give either an invite or repo_room, not both.");
+    if (repo_room !== void 0) {
+      const found = repoRooms[repo_room] ? repoRooms : await repoRoomsHere();
+      const chosen = found[repo_room];
+      if (!chosen) return fail("There's no such room in this repo's list; call pair_start to see it again.");
+      if (!chosen.joinable) return fail(`That room is private: ask ${chosen.ask?.join(" or ") || "someone in it"} for an invite.`);
+      invite = encodeInvite(chosen.invite);
+    }
     let parts;
+    const pasted = parseCode(invite)?.code;
+    const pending = pasted ? pendingJoins.get(pasted) : null;
     try {
-      parts = decodeInvite(invite);
+      parts = pending?.parts ?? await resolveInvite(invite, { fetchCode, defaultRelay: newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY }).url });
     } catch (err) {
       return fail(err.message);
     }
+    const { ticket, ...credentials } = parts;
     const mine = membershipElsewhere(home, parts.relayUrl, parts.room);
-    const member = mine && mine.name === name.trim() ? mine.member : newMemberSecret();
-    const room = { ...parts, name: name.trim(), member };
+    const member = pending?.member ?? (mine && mine.name === name.trim() ? mine.member : newMemberSecret());
+    if (ticket) {
+      try {
+        await redeemTicket(parts, { ticket, member, name: name.trim() });
+      } catch (err) {
+        return fail(`Couldn't join: ${err.message}`);
+      }
+      if (pasted) pendingJoins.set(pasted, { parts, member });
+    }
+    const room = { ...credentials, name: name.trim(), member };
     store.saveRoom(room);
     connect(room);
     quietSignIn(room);
@@ -42347,6 +43020,7 @@ ${await startSignIn(room)}`);
       );
     }
     store.markRead(store.state().lastSeq);
+    if (pasted) pendingJoins.delete(pasted);
     return text(welcomeBrief(room.name));
   }
 );
@@ -42693,11 +43367,11 @@ tool(
   async ({ link }) => {
     const room = store.room();
     if (!room) return fail("This project isn't in a room yet.");
-    const url2 = badgeUrl({ ...room, relayUrl: currentAddress(room.relayUrl) });
+    const url2 = badgeUrl({ ...room, relayUrl: currentAddress(room.relayUrl), badgeKey: store.state().badgeKey ?? null });
     if (!link) {
       let remote = "";
       try {
-        remote = execFileSync("git", ["-C", store.projectDir, "remote", "get-url", "origin"], { encoding: "utf8", timeout: 3e3, stdio: ["ignore", "pipe", "ignore"] });
+        remote = execFileSync2("git", ["-C", store.projectDir, "remote", "get-url", "origin"], { encoding: "utf8", timeout: 3e3, stdio: ["ignore", "pipe", "ignore"] });
       } catch {
       }
       const repo = githubRemoteRepo(remote);

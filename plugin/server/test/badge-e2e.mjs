@@ -10,6 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { inviteIn } from "./invite-of.mjs";
 
 const relay = process.argv[2] || "http://localhost:8787";
 const serverJs = path.join(path.dirname(fileURLToPath(import.meta.url)), "../dist/server.mjs");
@@ -50,7 +51,7 @@ async function until(url, want) {
 }
 
 const host = await session("host");
-const invite = (await host.call("pair_start", { name: "Host" })).match(/up1\.[A-Za-z0-9_-]+/)[0];
+const invite = inviteIn((await host.call("pair_start", { name: "Host", visibility: "public" })));
 const out = await host.call("pair_badge", { link: "https://example.com/join" });
 const url = out.match(/https?:\/\/\S+\/badge\/[A-Za-z0-9_-]{22}/)[0];
 assert.match(out, /\[!\[Coffeehouse\]\(.+\)\]\(https:\/\/example\.com\/join\)/);

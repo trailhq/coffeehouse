@@ -107,3 +107,10 @@ test("text that is neither says what to paste", async () => {
     message: "that isn't an invite: paste the code (like K7QM-4XPA-9RTW-HD3F) or the up1. text",
   });
 });
+
+test("a code the relay says is used or changed gives the relay's reason, not 'couldn't reach'", async () => {
+  const fetchCode = async () => {
+    throw Object.assign(new Error("this invite was already used; ask for a new one"), { fromRelay: true });
+  };
+  await assert.rejects(resolveInvite("K7QM-4XPA-9RTW-HD3F", { fetchCode, defaultRelay: DEFAULT }), /^Error: this invite was already used; ask for a new one$/);
+});

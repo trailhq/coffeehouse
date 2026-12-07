@@ -83,7 +83,7 @@ test("old codes answer 410 with the pull message", opts, async () => {
   await rotate(room, alice);
   const res = await worker.fetch(new Request(`https://relay.test/codes/${LOOKUP}`), env, { waitUntil() {} });
   assert.equal(res.status, 410);
-  assert.equal(await res.text(), "this room's invite was changed: pull the repo's latest .coffeehouse.json, or ask a member");
+  assert.equal(await res.text(), "this room's invite was changed: pull the repo's latest .coffeehouse.json, or ask a member for the new invite");
 });
 
 test("a code made with the old token is refused: it would carry an invite nobody new can use", opts, async () => {

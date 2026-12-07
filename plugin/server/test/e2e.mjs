@@ -12,9 +12,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { bindSession } from "../src/store.mjs";
-import { decodeInvite, encodeInvite } from "../src/invite.mjs";
+import { Store, bindSession } from "../src/store.mjs";
+import { encodeInvite } from "../src/invite.mjs";
 import { newKey } from "../src/crypto.mjs";
+import { inviteIn } from "./invite-of.mjs";
 
 const relay = process.argv[2] || "http://localhost:8787";
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -68,11 +69,13 @@ const a = await session(dirA);
 const b = await session(dirB);
 
 const tools = (await a.client.listTools()).tools.map((t) => t.name).sort();
-assert.deepEqual(tools, ["pair_auto_answer", "pair_away", "pair_badge", "pair_feedback", "pair_follow", "pair_history", "pair_inbox", "pair_join", "pair_leave", "pair_remove", "pair_require_sign_in", "pair_send", "pair_start", "pair_stats", "pair_status", "pair_verify"]);
+assert.deepEqual(tools, ["pair_auto_answer", "pair_away", "pair_badge", "pair_feedback", "pair_follow", "pair_history", "pair_inbox", "pair_invite", "pair_invites", "pair_join", "pair_leave", "pair_make_private", "pair_remove", "pair_require_sign_in", "pair_rotate", "pair_send", "pair_start", "pair_stats", "pair_status", "pair_verify"]);
 
-const started = await a.call("pair_start", { name: "Prathamesh" });
-const invite = started.match(/up1\.[A-Za-z0-9_-]+/)[0];
+const started = await a.call("pair_start", { name: "Prathamesh", visibility: "public" });
+const invite = inviteIn(started);
 console.log("start ok, invite length", invite.length);
+assert.match(invite, /^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/, "a relay that keeps codes gives a short code");
+assert.doesNotMatch(started, /up1\./, "and not the long invite");
 
 // A's first prompt learns who's in the room (nobody yet): nothing to say.
 assert.equal(hook("prompt", dirA), null);
@@ -82,7 +85,7 @@ assert.equal(hook("prompt", dirA), null);
 await wait(500);
 await a.call("pair_send", { kind: "tell", body: "Hero copy is final in site/content/index.md on branch copy-v2." });
 
-const joined = await b.call("pair_join", { invite, name: "Shrish" });
+const joined = await b.call("pair_join", { invite: invite.toLowerCase().replace(/-/g, ""), name: "Shrish" });
 // Prathamesh just sent a prompt (the hook above), so they're active once
 // their server has told the relay, which Shrish's arrival prompts it to do.
 assert.match(joined, /Joined as Shrish\. (Active: Prathamesh\.|Nobody else is active\. Idle: Prathamesh\.)/);
@@ -222,7 +225,8 @@ assert.equal(statusOf(dirA).freshCount, 0);
 
 // An invite whose key was changed in copying is refused at join, and the
 // room shows its sender's message as unreadable rather than dropping it.
-const broken = encodeInvite({ ...decodeInvite(invite), key: newKey() });
+const { relayUrl: rU, room: rId, token: rT } = new Store(home, dirA).room();
+const broken = encodeInvite({ relayUrl: rU, room: rId, token: rT, key: newKey() });
 const dirE = fs.mkdtempSync(path.join(os.tmpdir(), "proj-e-"));
 const e = await session(dirE);
 await assert.rejects(e.call("pair_join", { invite: broken, name: "Damaged" }), /this invite's key doesn't match the room/);
@@ -387,10 +391,10 @@ fs.mkdirSync(path.join(dirTeamRelay, ".claude"));
 fs.writeFileSync(path.join(dirTeamRelay, ".claude", "coffeehouse.json"), JSON.stringify({ relay }));
 fs.rmSync(path.join(home, "sessions", `${process.pid}.json`)); // forget the binding to dirD
 const teamDefault = await session(dirTeamRelay, { relayEnv: "" });
-const teamStarted = await teamDefault.call("pair_start", { name: "Team" });
+const teamStarted = await teamDefault.call("pair_start", { name: "Team", visibility: "public" });
 assert.match(teamStarted, /the relay this repo names in \.claude.coffeehouse\.json/);
-const teamInvite = teamStarted.match(/up1\.[A-Za-z0-9_-]+/)[0];
-assert.equal(decodeInvite(teamInvite).relayUrl, new URL(relay).href.replace(/\/+$/, ""), "the room is on the repo's relay");
+const teamInvite = inviteIn(teamStarted);
+assert.equal(new Store(home, dirTeamRelay).room().relayUrl, new URL(relay).href.replace(/\/+$/, ""), "the room is on the repo's relay");
 await teamDefault.call("pair_leave");
 await teamDefault.client.close();
 console.log("E2E PASS");

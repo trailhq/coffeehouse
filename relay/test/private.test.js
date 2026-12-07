@@ -73,7 +73,7 @@ test("a ticket works once", opts, async () => {
   assert.equal((await invite(room, { ticketHash: await sha256(TICKET) })).status, 200);
   assert.equal((await redeem(room, BOB)).status, 200);
   assert.equal(room.privateRefusal(await sha256(BOB)), null);
-  assert.equal(await env.DIRECTORY.getByName(`code:${LOOKUP}`).get(), null, "the code is gone once used");
+  assert.deepEqual(await env.DIRECTORY.getByName(`code:${LOOKUP}`).get(), { retired: "this invite was already used; ask for a new one" }, "once used, the code keeps only why it's gone");
   assert.equal((await redeem(room, BOB)).status, 200, "the same member may redeem again, to retry a join");
   const again = await redeem(room, CAROL, "Carol");
   assert.equal(again.status, 410);

@@ -87,7 +87,7 @@ function hook(who, dir, ...args) {
 
 // 1. Alice starts a room in her repo and shares it with the repo.
 const alice = await session("alice", repo);
-const started = await alice.call("pair_start", { name: "Alice" });
+const started = await alice.call("pair_start", { name: "Alice", visibility: "public" });
 assert.ok(started.ok, started.out);
 const aliceRooms = hook("alice", repo, "rooms");
 assert.equal(aliceRooms.here.repo, true, "the repo is a repo");

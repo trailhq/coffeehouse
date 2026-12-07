@@ -91,7 +91,7 @@ export default {
         return new Response("no such code", { status: 404 });
       }
       const found = await env.DIRECTORY.getByName(`code:${code[1]}`).get();
-      if (found?.retired) return new Response("this room's invite was changed: pull the repo's latest .coffeehouse.json, or ask a member", { status: 410 });
+      if (found?.retired) return new Response(found.retired, { status: 410 });
       return found ? Response.json(found) : new Response("no such code", { status: 404 });
     }
 
@@ -159,7 +159,9 @@ export default {
 export { Directory };
 
 // How many invite codes a public room keeps before it must be rotated.
-export const MAX_CODES_PER_ROOM = 100;
+// Not exported: the Workers runtime takes every export of this module for a
+// handler, and refuses to start on anything else.
+const MAX_CODES_PER_ROOM = 100;
 
 export class Room extends DurableObject {
   constructor(ctx, env) {
@@ -644,7 +646,7 @@ export class Room extends DurableObject {
     }
     if (!row.redeemed_by) {
       this.sql.exec(`UPDATE tickets SET redeemed_by = ?, redeemed_name = ?, redeemed_at = ? WHERE hash = ?`, secretHash, name, Date.now(), row.hash);
-      await this.env.DIRECTORY.getByName(`code:${row.lookup}`).drop();
+      await this.env.DIRECTORY.getByName(`code:${row.lookup}`).retire("this invite was already used; ask for a new one");
     }
     this.sql.exec(`INSERT OR IGNORE INTO admitted (secret_hash, via, at) VALUES (?, 'invite', ?)`, secretHash, Date.now());
     return Response.json({ ok: true });
@@ -831,7 +833,7 @@ export class Room extends DurableObject {
       this.sql.exec(`INSERT OR IGNORE INTO former_tokens (hash, until) VALUES (?, ?)`, current, Date.now());
       this.sql.exec(`UPDATE meta SET value = ? WHERE key = 'token_hash'`, frame.tokenHash);
       for (const { lookup } of this.sql.exec(`SELECT lookup FROM codes`).toArray()) {
-        await this.env.DIRECTORY.getByName(`code:${lookup}`).retire();
+        await this.env.DIRECTORY.getByName(`code:${lookup}`).retire("this room's invite was changed: pull the repo's latest .coffeehouse.json, or ask a member for the new invite");
       }
       this.sql.exec(`DELETE FROM codes`);
       await this.clearRepoInvites();

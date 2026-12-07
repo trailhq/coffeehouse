@@ -96,3 +96,11 @@ test("our staging env has its own limiter namespaces and database, apart from li
 test("the JSONC reader keeps // inside strings and drops comments and trailing commas", () => {
   assert.deepEqual(parseJsonc('// c\n{ "a": "https://x/y", /* b */ "b": [1, 2,], }'), { a: "https://x/y", b: [1, 2] });
 });
+
+test("index.js exports only handlers: the Workers runtime refuses to start on any other export", async () => {
+  await import("./harness.js"); // stands in for cloudflare:workers
+  const mod = await import("../src/index.js");
+  for (const [name, value] of Object.entries(mod)) {
+    assert.equal(typeof value === "function" || (name === "default" && typeof value?.fetch === "function"), true, `${name} is not a class or handler`);
+  }
+});

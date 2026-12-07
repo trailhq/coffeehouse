@@ -105,7 +105,8 @@ export async function fetchCode(relayUrl, lookup, fetchImpl = fetch) {
     throw new Error(`couldn't reach ${relayUrl}`);
   }
   if (res.status === 404) return null;
-  if (!res.ok) throw new Error((await res.text()) || `the relay answered ${res.status}`);
+  // 410: used up, or the room's invite changed; the relay says which.
+  if (!res.ok) throw Object.assign(new Error((await res.text()).slice(0, 200) || `the relay answered ${res.status}`), { fromRelay: true });
   const body = await res.json();
   return typeof body?.sealed === "string" ? body.sealed : null;
 }

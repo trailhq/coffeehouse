@@ -15,6 +15,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { inviteIn } from "./invite-of.mjs";
 
 const relay = process.argv[2] || "http://localhost:8787";
 const size = Number(process.argv[3] || 8);
@@ -74,7 +75,7 @@ note(`Team of ${size} on ${relay}`);
 // Everyone joins one room.
 const team = await Promise.all(names.map(teammate));
 const [host, ...rest] = team;
-const invite = (await host.call("pair_start", { name: host.name })).match(/up1\.[A-Za-z0-9_-]+/)[0];
+const invite = inviteIn((await host.call("pair_start", { name: host.name, visibility: "public" })));
 let t = Date.now();
 await Promise.all(rest.map((p) => p.call("pair_join", { invite, name: p.name })));
 const presenceMs = await until("everyone to see everyone online", () =>
