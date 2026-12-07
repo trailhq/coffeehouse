@@ -1,4 +1,4 @@
-import type { Ask, RoomView, Seat } from '../types'
+import type { Ask, Fresh, RoomView, Seat } from '../types'
 
 // The room pane's pictures and seating, apart from the engine so they can be
 // tested alone. Each teammate is a Clawd at a table: the laptop is lit while
@@ -8,7 +8,7 @@ import type { Ask, RoomView, Seat } from '../types'
 // person and never put in a prompt.
 
 // The room as check-inbox.mjs's `status` prints it; only what the pane reads.
-export type Person = { name: string; online: boolean; active?: boolean; said: string; ago: string; minutes?: number; me?: boolean; more?: number }
+export type Person = { name: string; online: boolean; active?: boolean; said: string; ago: string; minutes?: number; me?: boolean; more?: number; moreOffline?: number }
 export type Status = {
   inRoom: boolean
   name?: string
@@ -18,22 +18,48 @@ export type Status = {
   // the relay doesn't tell active from idle.
   active?: string[] | null
   people?: Person[]
+  // Questions waiting on me: the ones that need me, and the ones I set aside.
   questions?: Ask[]
+  later?: Ask[]
+  // What came in since I last pressed Mark all read.
+  fresh?: Fresh[]
+  freshCount?: number
+  freshUpTo?: number | null
+  // Every new message's number (absent from older versions of the script).
+  freshSeqs?: number[]
+  // Each away teammate's note, by name.
+  awayNotes?: Record<string, string>
+  // Who spoke this week and is offline now, with their last words (absent
+  // from older scripts).
+  offline?: { name: string; said: string; ago: string; minutes?: number }[]
+  // How many people the room has, online or not (absent from older scripts).
+  memberCount?: number
   // My questions nobody has answered yet, and who each is addressed to.
   waitingOn?: { who: string[] }[]
-  // How many unread messages each teammate sent.
+  // How many messages new to me each teammate sent.
   unreadFrom?: Record<string, number>
 }
 
 // How many waiting questions get a card of their own; the rest are counted.
 export const MAX_ASKS = 2
 
+// The people left off the list, in words. They spoke this week and are
+// mostly not here, so the count says so: a bare "+11 more" reads as eleven
+// people present.
+export function moreLine(more: number, offline: number | null): string {
+  if (offline === null) return `+${more} more spoke this week`
+  if (offline === more) return `+${more} more spoke this week, all offline now`
+  return `+${more} more spoke this week, ${offline} offline now`
+}
+
 // "39m ago" → "39m", "just now" → "now".
 export function shortAgo(ago: string): string {
   return ago === 'just now' ? 'now' : ago.replace(/ ago$/, '')
 }
 
-type Marks = { fresh: Set<string>; waited: Set<string> }
+// `active`: who had a turn in the last ten minutes, or null where the relay
+// doesn't tell active from idle.
+type Marks = { fresh: Set<string>; waited: Set<string>; active: Set<string> | null }
 
 function seat(p: Person, marks: Marks, who = p.name): Seat {
   return {
@@ -45,6 +71,9 @@ function seat(p: Person, marks: Marks, who = p.name): Seat {
     steam: p.online && p.minutes !== undefined && p.minutes < 60,
     fresh: marks.fresh.has(p.name),
     waited: marks.waited.has(p.name),
+    // Online and had a turn lately (true), online but idle (false), or not
+    // known: offline, or a relay that doesn't say.
+    active: p.online && marks.active ? marks.active.has(p.name) : null,
   }
 }
 
@@ -56,6 +85,10 @@ export function someNames(names: string[], max = 3): string {
 // How many rows a message may take in the pane before it is clipped, with a
 // press to read the rest.
 export const CLIP_ROWS = 5
+
+// The feed clips tighter, so a few long messages can't push People off the
+// pane: two rows each, and `▸ n more lines` for the rest.
+export const FEED_CLIP_ROWS = 2
 
 // How many rows a message takes at `width` columns: each of its lines, wrapped,
 // so one long paragraph counts as the rows it fills, not as one line.
@@ -109,6 +142,16 @@ export function heardHow(
   return { who: mine ? 'You' : from, verb, to: names.length ? names.join(', ') : 'the room', mine, forMe: !mine && me !== undefined && to.includes(me) }
 }
 
+// Who a new message came from and went to, as the pane heads it: "Aarsh
+// replied to you" for an answer to my question, else "Shubhra to the room",
+// "Vidushi asked Rushil", "Prats answered you".
+export function freshHow(m: Pick<Fresh, 'from' | 'kind' | 'to' | 'replyToMe'>, me: string | undefined): { who: string; rest: string; replyToMe: boolean } {
+  if (m.replyToMe) return { who: m.from, rest: ' replied to you', replyToMe: true }
+  const to = m.to.map(n => (n === me ? 'you' : n))
+  const verb = m.kind === 'ask' ? 'asked' : m.kind === 'answer' ? 'answered' : 'to'
+  return { who: m.from, rest: ` ${verb} ${to.length ? to.join(', ') : 'the room'}`, replyToMe: false }
+}
+
 // What a teammate's message was, as a few words: "Asked Karthik Ravi",
 // "Told the room", "Answered Shrish, Rushabh".
 export function saidHow(kind: string, to: string[]): string {
@@ -116,7 +159,8 @@ export function saidHow(kind: string, to: string[]): string {
   return `${verb} ${to.length ? to.join(', ') : 'the room'}`
 }
 
-// Who sits where: questions waiting on you first, as cards; then each online
+// Who sits where: questions that need you first, as cards, then the ones you
+// set aside, then what is new since you looked; then each online
 // teammate in the order the store gives (latest first), less those already
 // shown asking; then who is online but quiet this week, and who is away, each
 // folded into a line; you last.
@@ -131,6 +175,7 @@ export function roomView(s: Status): RoomView {
   const marks: Marks = {
     fresh: new Set(Object.entries(s.unreadFrom ?? {}).filter(([, n]) => n > 0).map(([name]) => name)),
     waited: new Set((s.waitingOn ?? []).flatMap(w => w.who)),
+    active: Array.isArray(s.active) ? new Set(s.active) : null,
   }
   const seated = others.filter(p => !asking.has(p.name))
   return {
@@ -139,11 +184,32 @@ export function roomView(s: Status): RoomView {
     here: (s.others ?? []).length,
     active: Array.isArray(s.active) ? s.active.length : null,
     asks,
+    later: s.later ?? [],
+    fresh: s.fresh ?? [],
+    freshCount: s.freshCount ?? (s.fresh ?? []).length,
+    freshUpTo: s.freshUpTo ?? ((s.fresh ?? []).length ? Math.max(...(s.fresh ?? []).map(m => m.seq)) : null),
+    freshSeqs: s.freshSeqs ?? (s.fresh ?? []).map(m => m.seq),
     seats: seated.filter(p => p.online).map(p => seat(p, marks)),
+    // Every online teammate's seat, those asking me included, for People.
+    onlineSeats: others.filter(p => p.online).map(p => seat(p, marks)),
     away: seated.filter(p => !p.online).map(p => seat(p, marks)),
     quiet: (s.others ?? []).filter(n => !heard.has(n) && !asking.has(n)),
     more: others.at(-1)?.more ?? 0,
-    me: me ? seat(me, marks, s.name ?? me.name) : null,
+    moreOffline: others.at(-1)?.moreOffline ?? null,
+    // You're in a session now, so active.
+    me: me ? { ...seat(me, marks, s.name ?? me.name), active: me.online ? true : null } : null,
+    // People, as a plain list: everyone online, active first, then idle, each
+    // by name; then who is offline. An older script names only the offline
+    // people it listed, and counts the rest.
+    online: (s.others ?? [])
+      .map(name => ({ name, active: Array.isArray(s.active) ? s.active.includes(name) : null }))
+      .sort((a, b) => Number(b.active === true) - Number(a.active === true) || a.name.localeCompare(b.name)),
+    offline: s.offline
+      ? s.offline.map(p => seat({ name: p.name, online: false, said: p.said, ago: p.ago, minutes: p.minutes }, marks))
+      : others.filter(p => !p.online).map(p => seat(p, marks)),
+    offlineMore: s.offline ? 0 : (others.at(-1)?.moreOffline ?? 0),
+    memberCount: typeof s.memberCount === 'number' ? s.memberCount : null,
+    awayNotes: Object.fromEntries(Object.entries(s.awayNotes ?? {}).filter(([, note]) => typeof note === 'string' && note.trim() !== '')),
   }
 }
 

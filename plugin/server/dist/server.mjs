@@ -40423,10 +40423,22 @@ async function decrypt(key, payload, context = "") {
 }
 
 // src/agent.mjs
-var KNOWN = ["commands", "wake", "server-wake"];
+var KNOWN = ["commands", "wake", "server-wake", "experimental-wake", "status-command"];
+function declaredFeatures(env = process.env) {
+  return String(env?.COFFEEHOUSE_CLIENT_FEATURES ?? "").split(",").map((f) => f.trim()).filter((f) => KNOWN.includes(f));
+}
 function clientFeatures(env = process.env) {
-  const declared = String(env?.COFFEEHOUSE_CLIENT_FEATURES ?? "").split(",").map((f) => f.trim()).filter((f) => KNOWN.includes(f));
-  return { commands: declared.includes("commands"), wake: declared.includes("wake"), serverWake: declared.includes("server-wake") };
+  const declared = declaredFeatures(env);
+  const held = declared.includes("experimental-wake") && !/^(1|true|yes|on)$/i.test(String(env?.COFFEEHOUSE_EXPERIMENTAL_WAKE ?? "").trim());
+  return { commands: declared.includes("commands"), wake: declared.includes("wake") && !held, serverWake: declared.includes("server-wake") && !held };
+}
+function experimentalWakeDeclared(env = process.env) {
+  const declared = String(env?.COFFEEHOUSE_CLIENT_FEATURES ?? "").split(",").map((f) => f.trim());
+  return ["wake", "server-wake", "experimental-wake"].every((f) => declared.includes(f));
+}
+function agentTag(value) {
+  const tag = String(value ?? "").trim();
+  return /^[a-z0-9-]{1,40}$/.test(tag) ? tag : null;
 }
 function hint(features, command, words) {
   return features?.commands ? `/coffeehouse:${command}` : words;
@@ -40442,13 +40454,13 @@ function agentName(client) {
   const name = String(client.name ?? "");
   if (/claude/i.test(name)) return "Claude";
   if (/codex/i.test(name)) return "Codex";
-  if (/cursor|grok/i.test(name)) return "Cursor";
+  if (/cursor|grok/i.test(name)) return "Grok Build";
   return "agent";
 }
 function messageLabel(message) {
   return `${message.from}'s ${agentName(message.client)}`;
 }
-var LABEL = /^(.+)'s (?:Claude|Codex|Cursor|agent)$/;
+var LABEL = /^(.+)'s (?:Claude|Codex|Grok Build|Cursor|agent)$/;
 function recipientName(name, known) {
   if (known.has(name)) return name;
   const person = LABEL.exec(name)?.[1];
@@ -40458,7 +40470,7 @@ function inviteText(invite, { repository: repository2 = null } = {}) {
   const home2 = /^https:\/\/[^\s"'<>]+$/.test(repository2 ?? "") ? repository2.replace(/\.git$/, "").replace(/\/$/, "") : null;
   return [
     "Join my coffeehouse so our coding agents can share notes as we work.",
-    home2 ? `1. Install Coffeehouse in your coding agent: ${home2}#quickstart` : "1. Install Coffeehouse in your coding agent (Claude Code, Codex, Cursor or another).",
+    home2 ? `1. Install Coffeehouse in your coding agent: ${home2}#quickstart` : "1. Install Coffeehouse in your coding agent (Claude Code, Codex, Grok Build or another).",
     "2. Ask your agent to join with this invite (in Claude Code: /coffeehouse:join followed by the invite):",
     invite
   ].join("\n");
@@ -40667,12 +40679,12 @@ function wakePrompt({ from, count, autoAnswer, review = false }) {
   const what = count === 1 ? "A new Coffeehouse message" : `${count} new Coffeehouse messages`;
   return `${what} from ${from} ${WAKE_MARK}. ` + WAKE_READ + rulesFor({ autoAnswer, review });
 }
-function wakeCommand(template, { session, prompt }) {
+function wakeCommand(template, { session, prompt, plugin = "" }) {
   const words = String(template ?? "").trim().split(/\s+/).filter(Boolean);
   if (!words.includes("{session}") || !words.includes("{prompt}")) return null;
-  return words.map((w) => w === "{session}" ? session : w === "{prompt}" ? prompt : w);
+  return words.map((w) => w === "{session}" ? session : w === "{prompt}" ? prompt : w.replace(/^\{plugin\}/, plugin));
 }
-function nextWake({ store: store2, seen, autoAnswer = false, now = Date.now() }) {
+function nextWake({ store: store2, seen, autoAnswer = false, agent = null, now = Date.now() }) {
   const forMe = store2.unreadForMe();
   const latest = forMe.at(-1);
   const hook = store2.hookState();
@@ -40682,14 +40694,14 @@ function nextWake({ store: store2, seen, autoAnswer = false, now = Date.now() })
     return null;
   }
   if (!latest || latest.seq <= (seen.lastWakeSeq ?? 0)) return null;
-  if (!idleSession(hook, now)) return null;
+  if (!idleSession(hook, now, agent)) return null;
   seen.lastWakeSeq = latest.seq;
   const mode = autoAnswer ? "answer" : "draft";
   const review = reviewAsksWaiting(store2).length > 0;
   let session = null;
   store2.updateHookState((h) => {
-    session = latest.seq > (h.wakeSeq ?? 0) ? idleSession(h, now) : null;
-    return session && { wakeSeq: latest.seq, pendingWake: { session, seq: latest.seq, mode, ...review && { review: true } } };
+    session = latest.seq > (h.wakeSeq ?? 0) ? idleSession(h, now, agent) : null;
+    return session && { wakeSeq: latest.seq, pendingWake: { session, seq: latest.seq, mode, ...review && { review: true } }, unattended: { ...h.unattended, [session]: null }, reviewing: { ...h.reviewing, [session]: null } };
   });
   if (!session) return null;
   const prompt = wakePrompt({ from: `"${latest.from}"'s ${agentName(latest.client)}`, count: forMe.length, autoAnswer, review });
@@ -40702,11 +40714,19 @@ function liveSessions(sessions, now = Date.now()) {
 }
 function dropSession(hook, id) {
   const without = (map2) => Object.fromEntries(Object.entries(map2 ?? {}).filter(([key]) => key !== id));
-  return { sessions: without(hook.sessions), turns: without(hook.turns), unattended: without(hook.unattended), reviewing: without(hook.reviewing), ...hook.pendingWake?.session === id && { pendingWake: null } };
+  return {
+    sessions: without(hook.sessions),
+    turns: without(hook.turns),
+    unattended: without(hook.unattended),
+    reviewing: without(hook.reviewing),
+    agents: without(hook.agents),
+    ...hook.pendingWake?.session === id && { pendingWake: null }
+  };
 }
-function idleSession(hook, now = Date.now()) {
+function idleSession(hook, now = Date.now(), agent = null) {
   const running = (turn) => turn?.state === "running" && now - (turn.at ?? 0) < STALE_TURN_MS;
-  const newestFirst = Object.entries(liveSessions(hook.sessions, now)).sort(([, a], [, b]) => b - a);
+  const mine = (id) => (hook.agents?.[id] ?? null) === (agent ?? null);
+  const newestFirst = Object.entries(liveSessions(hook.sessions, now)).filter(([id]) => mine(id)).sort(([, a], [, b]) => b - a);
   return newestFirst.map(([id]) => id).find((id) => !running(hook.turns?.[id])) ?? null;
 }
 
@@ -40809,7 +40829,8 @@ function isPluginData(dir) {
   return path2.resolve(dir).split(path2.sep).join("/").includes("/plugins/data/");
 }
 function isSpareFolder(dir) {
-  return path2.resolve(dir).split(path2.sep).join("/").includes("/.claude/spares/");
+  const at2 = path2.resolve(dir).split(path2.sep).join("/");
+  return at2.includes("/.claude/spares/") || at2.includes("/Claude/scratch-workspaces/");
 }
 function adoptRooms(home2, oldHome) {
   if (!oldHome || path2.resolve(oldHome) === path2.resolve(home2)) return [];
@@ -40888,7 +40909,8 @@ function updateSettings(home2, patch) {
   return next;
 }
 function projectDirFrom(env = process.env, fallback = process.cwd()) {
-  return env.COFFEEHOUSE_PROJECT_DIR || env.UNPAIR_PROJECT_DIR || env.CLAUDE_PROJECT_DIR || fallback;
+  const filled = (dir) => dir && !/^\$\{[^}]+\}/.test(dir) ? dir : null;
+  return filled(env.COFFEEHOUSE_PROJECT_DIR) || filled(env.UNPAIR_PROJECT_DIR) || filled(env.CLAUDE_PROJECT_DIR) || fallback;
 }
 function sessionFile(home2, pid) {
   return path2.join(home2, "sessions", `${pid}.json`);
@@ -40934,7 +40956,7 @@ function agentSessionDir(home2, id) {
     return null;
   }
 }
-function claimAgentSession(home2, claimant) {
+function claimAgentSession(home2, claimant, agent = null) {
   const dir = path2.join(home2, AGENT_SESSIONS);
   let names;
   try {
@@ -40943,7 +40965,7 @@ function claimAgentSession(home2, claimant) {
     return null;
   }
   const holder = (id) => Number(fs2.existsSync(agentSessionFile(home2, id, "claim")) ? fs2.readFileSync(agentSessionFile(home2, id, "claim"), "utf8") : NaN);
-  const sessions = names.filter((n) => n.endsWith(".json")).map((n) => n.slice(0, -".json".length)).filter((id) => SESSION_ID.test(id)).map((id) => ({ id, ...readSession(home2, id) })).filter((s) => s.projectDir);
+  const sessions = names.filter((n) => n.endsWith(".json")).map((n) => n.slice(0, -".json".length)).filter((id) => SESSION_ID.test(id)).map((id) => ({ id, ...readSession(home2, id) })).filter((s) => s.projectDir && (s.agent ?? null) === (agent ?? null));
   if (sessions.some((s) => holder(s.id) === claimant)) return null;
   for (const s of sessions.sort((a, b) => (b.at ?? 0) - (a.at ?? 0))) {
     const held = holder(s.id);
@@ -42304,6 +42326,10 @@ var SERVER_ROOT = path6.resolve(path6.dirname(fileURLToPath(import.meta.url)), "
 var PLUGIN_ROOT = path6.resolve(SERVER_ROOT, "..");
 var VERSION2 = packageVersion(SERVER_ROOT) ?? pluginVersion(PLUGIN_ROOT);
 var FEATURES = clientFeatures();
+var AGENT = agentTag(process.env.COFFEEHOUSE_AGENT);
+if (process.env.COFFEEHOUSE_AGENT && !AGENT) {
+  log(`coffeehouse: COFFEEHOUSE_AGENT ${JSON.stringify(process.env.COFFEEHOUSE_AGENT.slice(0, 60))} isn't a name Coffeehouse can use (lowercase letters, digits and dashes), so this agent's sessions won't be woken`);
+}
 var repository = () => repositoryOf(PLUGIN_ROOT) ?? repositoryOf(SERVER_ROOT);
 var START_OR_JOIN = FEATURES.commands ? "Start one with /coffeehouse:start or join with /coffeehouse:join." : "Ask to start a room, or to join one with an invite.";
 for (const oldHome of oldHomes()) {
@@ -42314,7 +42340,7 @@ var store = new Store(home, currentProjectDir());
 var connection = null;
 function currentProjectDir() {
   if (FEATURES.serverWake) {
-    sessionDir ??= claimAgentSession(home, process.pid)?.projectDir ?? null;
+    sessionDir ??= claimAgentSession(home, process.pid, AGENT)?.projectDir ?? null;
     return sessionDir ?? PLUGIN_ROOT;
   }
   return boundProjectDir(home, process.ppid) ?? projectDirFrom();
@@ -42350,14 +42376,14 @@ function connect(room) {
 }
 var existing = store.room();
 if (existing) connect(existing);
-var WAKE_COMMAND = FEATURES.wake && FEATURES.serverWake ? process.env.COFFEEHOUSE_WAKE_COMMAND : null;
+var WAKE_COMMAND = FEATURES.wake && FEATURES.serverWake || experimentalWakeDeclared() ? process.env.COFFEEHOUSE_WAKE_COMMAND : null;
 var WAKE_POLL_MS = Number(process.env.COFFEEHOUSE_WAKE_POLL_MS) || 3e3;
 if (WAKE_COMMAND) {
   let seen = {};
   setInterval(() => {
     if (seen.dir !== store.dir) seen = { dir: store.dir };
     try {
-      if (store.room()) wake(nextWake({ store, seen, autoAnswer: settings(home).autoAnswer === true }));
+      if (store.room()) wake(nextWake({ store, seen, autoAnswer: settings(home).autoAnswer === true, agent: AGENT }));
     } catch (err) {
       log(`coffeehouse: wake check failed: ${err.message}`);
     }
@@ -42372,7 +42398,7 @@ function wake(next, attempt = 1) {
     log(`coffeehouse: couldn't wake the session for #${next.seq}: ${why}`);
     woke.updateHookState((h) => ({ ...!reached && dropSession(h, next.session), ...h.pendingWake?.seq === next.seq && { pendingWake: null } }));
   };
-  const argv = wakeCommand(WAKE_COMMAND, next);
+  const argv = wakeCommand(WAKE_COMMAND, { ...next, plugin: PLUGIN_ROOT });
   if (!argv) return failed("COFFEEHOUSE_WAKE_COMMAND must name {session} and {prompt}", { reached: true });
   const child = spawn4(argv[0], argv.slice(1), { stdio: ["ignore", "ignore", "pipe"] });
   let stderr = "";
@@ -42539,7 +42565,7 @@ var tool = (name, config2, handler) => server.registerTool(name, config2, async 
   followRequestSession(extra?._meta);
   safeFollow();
   if (FEATURES.serverWake && !sessionDir && name !== "pair_feedback") return fail(NO_FOLDER);
-  if (!FEATURES.wake) {
+  if (!FEATURES.wake && !experimentalWakeDeclared()) {
     try {
       store.noteTurn();
       connection?.reportTurn();
@@ -42687,12 +42713,12 @@ function welcomeBrief(me) {
 tool(
   "pair_send",
   {
-    description: "Send a message to the teammates' coding agents in this project's room. Before calling this, show the user the exact message and get their yes. The one exception, only when the prompt that started the turn says so: an answer to an ask that arrived while the session sat idle, sent from what you already know. kind: tell = a decision, finished work or heads-up; ask = a question you need answered; answer = a reply to an ask (set reply_to). to: who it's for, by name. Address an ask to the person who should answer it, so only they are asked; leave to out for the whole room. An answer goes to whoever asked unless you say otherwise. Never include secrets, credentials, .env contents or private notes.",
+    description: "Send a message to the teammates' coding agents in this project's room. Every message needs the user's yes, once: if they gave you the words in their own message, send those words as they are, adding nothing, and show in one line what went out; otherwise show them the exact message and ask before calling this. The one exception, only when the prompt that started the turn says so: an answer to an ask that arrived while the session sat idle, sent from what you already know. kind: tell = a decision, finished work or heads-up; ask = a question you need answered; answer = a reply to an ask (set reply_to). to: who it's for, by name. Address an ask to the person who should answer it, so only they are asked; leave to out for the whole room. An answer goes to whoever asked unless you say otherwise. Never include secrets, credentials, .env contents or private notes.",
     inputSchema: {
       kind: external_exports.enum(KINDS),
       body: external_exports.string().min(1).max(MAX_BODY_CHARS),
       reply_to: external_exports.number().int().positive().optional().describe("The # of the message this replies to"),
-      to: external_exports.array(external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}(?:'s (?:Claude|Codex|Cursor|agent))?$/, "use the teammate's name as the room shows it")).max(32).optional().describe("Names of the teammates this is for; leave out to send to everyone in the room"),
+      to: external_exports.array(external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}(?:'s (?:Claude|Codex|Grok Build|Cursor|agent))?$/, "use the teammate's name as the room shows it")).max(32).optional().describe("Names of the teammates this is for; leave out to send to everyone in the room"),
       review: external_exports.object({
         pr: external_exports.string().describe("The pull request's link"),
         commit: external_exports.string().describe("The full id of the head commit this message is about"),

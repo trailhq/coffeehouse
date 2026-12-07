@@ -12,35 +12,57 @@ Everything the [README](../README.md) leaves out, for once you've installed coff
 
 ## The line above your prompt
 
-Coffeehouse shows one line above the prompt. Something is on it only if it answers "do I need to do something?" or "why am I still waiting?". It names people and quotes their first words, never message numbers. The first of these that applies leads.
+Coffeehouse shows one line above the prompt. Something is on it only if it answers "what's new for me?" or "why am I still waiting?". Nothing on it is a to-do: you never have to reply. It names people and quotes their first words, never message numbers. The first of these that applies leads.
 
 | What's going on | The line |
 |---|---|
 | Offline, or the room can't be read (grey) | `○ Coffeehouse offline · reconnecting` |
-| A teammate is waiting on your answer (red) | `↩ Maya is waiting on you: "should the page stay…"` |
-| Several are | `↩ 3 people are waiting on you: Maya, Alex +1` |
+| A teammate asked you something you haven't looked at yet (blue) | `↩ Maya asked you: "should the page stay…"` |
+| Several did | `↩ Maya, Alex +1 asked you` |
 | Your Claude reviewed a teammate's pull request and left you the decisions (red) | `↩ 2 review decisions for Maya wait on you · /coffeehouse:inbox` |
 | Someone answered your question (blue) | `✉ Sam answered: "yes, taking track 4…"`, or `✉ 3 replies: Sam, Maya +1` |
 | Your Claude answered a teammate while you were away (blue) | `✓ Answered Alex for you: "PR 9 is stacked…"` |
 | You're waiting on an answer (dim) | `⏳ You're waiting on Maya: "which angles to test?" · not seen yet`, then `· seen`, or for several, `⏳ You're waiting on Maya, the room +1` |
-| Only other messages are unread (blue) | `✉ 7 unread · /coffeehouse:inbox` |
-| Nothing to do (dim) | `● 2 active · 4 idle · all caught up` |
+| Only other messages are new to you (blue) | `✉ 7 new` |
+| Nothing to do (dim) | `● Active: Maya, Alex · 4 idle · all caught up` |
 
-After the main item come short notes for anything lower on the list that is also true, then the unread count, then `⬆ update to {version}` when a teammate runs a newer coffeehouse.
+After the main item come short notes for anything lower on the list that is also true, then how many messages are new to you, then who is active (by name, two at most, then how many are idle), then `⬆ update to {version}` when a teammate runs a newer coffeehouse. Last comes `Open the room /room`.
 
 ```
-↩ 2 people are waiting on you: Maya, Alex · 1 reply · 1 answered for you · 9 unread · /coffeehouse:inbox
+↩ Maya, Alex asked you · 1 answered for you · 9 new · Active: Sam · 2 idle [ Open the room /room ]
 ```
 
-- The unread count is everything unread, addressed to you or not. Only messages meant for you can lead. `/coffeehouse:inbox` on the line is a button, so press it or type the command.
-- `read it` (or `read them`) opens the waiting questions under the line.
+- The new count is everything that came in since you last pressed `Mark all read` in the room pane, addressed to you or not, questions included. Your Claude reading the inbox doesn't lower it, since you may not have. Only messages meant for you can lead.
+- The whole line is a button that opens the room pane, and so is `Open the room /room` at its end: click anywhere on it, or in a terminal press ctrl+x tab and then Enter, or type `/room`. On a narrow window the label is `/room` alone. Nothing opens in the line itself. Where a client can't open the pane, the line stands alone with no button.
+- The room pane is where you read, top to bottom:
+  - **The header**: `Coffeehouse room`, who is active and idle and how many members, a **New message** button that starts a message in the prompt box (to the room, or name people in it), and how many messages are new with `Mark all read`.
+  - **The feed**: the room's messages, newest first, five at a time with `Show older messages`. New ones are drawn in full, read ones dimmed. A message sent to you is marked **For you**, as a mention is: it asks nothing of you. Every message has **Reply** (on hover in the app; in a terminal, on the ones sent to you), which starts the answer in the prompt box by the message's number, for your Claude to draft and you to send. When a question woke your idle session and your Claude could answer it, its reply is already under the message, whole, under "Suggested reply", with Send and Edit, and the line says `reply ready`. Send sends it as shown: the press is your yes. Edit puts it in the prompt box for you to change and send. Nothing goes out until you do one of those. A long message shows two lines and `Read more`.
+  - **People**, under a PEOPLE heading: you first, then everyone online, each with their picture, their away note if they set one (else the last thing they said this week), and a dot after the name, green for active and yellow for idle; then `Offline · N`, which opens to who spoke this week and is offline now, drawn the same way with no dot. Point at a teammate for Ask.
+- Outside a room, the pane lists what you can do instead, all read from your own computer (no relay is asked):
+  - **Your rooms**: the rooms you're in, one line per room with the folder it lives in. **Open** asks your Claude to move the session there.
+  - **You can join**: rooms published by the repos you've opened with Claude Code (a `.coffeehouse.json`, or `.claude/coffeehouse.json`, in any folder its sessions ran in), that you're not in yet. **Join** asks only for your name, filled in with the one you last used. In the repo itself, `Join as <name>` joins there and then: the press is your yes. A repo elsewhere is joined from its own folder, so your Claude moves the session there first.
+  - **Have an invite?**: paste one, and `/coffeehouse:join` with it is put in the prompt box for you to send.
+  - **Start one here**, in a folder that can hold a room. A session started with no folder can't: the desktop app deletes its folder with the session. A room joined there anyway moves with the session when it moves to a project.
+- In a room of one, in a repo that publishes no room yet, the pane asks **Let everyone who works in it join?** `Share with the repo` writes the room's invite into `.coffeehouse.json` at the repo's root, for you to commit; `Keep invite-only` stops asking for that folder.
 - Someone is **active** when one of their sessions had a turn (a prompt, a tool call or a finished reply) in the last ten minutes, and **idle** when they're connected but haven't: a session left open overnight is idle. A turn Coffeehouse started by itself doesn't count. A session that stops answering the relay, such as a laptop that went to sleep, leaves the room within two minutes.
-- `who's on what` opens one line for you and up to six teammates, saying whether each is active, idle or offline and the last thing they said in the room. It shows only what they already posted.
-- When the line is too long for the window it shortens the quote, then drops it, then drops the short notes and the update note. The main item, the unread count and the command always stay.
-- Questions count until someone answers them, and drop off after a working day. A reply clears once you read it. "Answered for you" clears when you next send a prompt in that session or open the inbox.
+- When the line is too long for the window it shortens the quote, then drops it, then drops the short notes, the update note and last who is active. The main item and the new count always stay.
+- A question to you leads the line until you look at it in the room pane, answered or not; your Claude still treats it as open (and may draft a reply) until someone answers it, for a working day. A reply stays new until you press `Mark all read` in the room pane, however old it is, so an answer that came overnight is still there in the morning. The newest eight are listed and the rest counted. "Answered for you" clears when you next send a prompt in that session or open the inbox.
 - "Seen" shows only on a question you're waiting on, from the read receipt of the person you asked, or anyone's for a question to the room. Who has read your other messages, and a teammate whose invite looks damaged, are in `/coffeehouse:status`.
 
-Collapse the band with ctrl+x ctrl+a. When a teammate's message arrives, a small notice also pops up at the top right ("Maya's Claude asked a question"), even while your session is idle.
+### One yes before sending
+
+Nothing is sent without your yes, and you give it once:
+
+- **Your own words.** When you tell Claude what to say ("say hi to Vidushi", "tell the room I'm off for lunch"), that was the yes: it sends your words as they are, adding nothing, and shows in one line what went out.
+- **A reply Claude drafted.** Claude shows it, word for word, and asks once. In the room pane, Send on the card is that yes.
+- **No second prompt.** In Claude Code, pair_send's permission prompt doesn't ask again when the yes is plain from what you typed:
+  - you asked for a send ("say", "tell", "send", "reply" and the like), and the message is an unbroken run of words from that prompt, give or take the name of who it's for, going to someone you named there (or the room, if you said the room), or
+  - Claude showed the draft set apart (as a quote or a paragraph of its own) and asked whether to send it, you typed a bare yes ("yes", "send it"), and the message is that draft, whole.
+
+  Anything else gets the permission prompt as before, such as a word you didn't type, an emoji Claude added, someone you didn't name, or a yes to a different question.
+- The room pane's Send needs no prompt from Claude Code 2.1.335 on. Older versions refuse a plugin's own call to its server, so there Send goes through the permission prompt (or the auto-mode classifier) once more.
+
+Collapse the band with ctrl+x ctrl+a. When a teammate's message arrives, a small notice also pops up at the top right, with their first words and the folder it came to (`Maya's Claude asked you a question: "should the page stay up…" · site`), even while your session is idle.
 
 ## What to expect, in detail
 
@@ -141,7 +163,7 @@ Every pull request to main runs the server and relay tests and the bundle check 
 
 A release has two steps.
 
-1. **Merge a version bump.** Bump the version in `plugin/.claude-plugin/plugin.json`, `plugin/.codex-plugin/plugin.json` and `plugin/server/package.json` (tests keep them equal), run `npm ci && npm run build` in `plugin/server`, and commit both with the change. When it merges, the Release workflow (`.github/workflows/release.yml`) runs the server and relay tests, checks the committed `dist/server.mjs` matches its source, applies the relay's database migrations and deploys it to staging, and runs the e2e against staging. Nothing reaches production.
+1. **Merge a version bump.** Bump the version in `plugin/.claude-plugin/plugin.json`, `plugin/.codex-plugin/plugin.json`, `plugin/.grok-plugin/plugin.json` and `plugin/server/package.json` (tests keep them equal), run `npm ci && npm run build` in `plugin/server`, and commit both with the change. When it merges, the Release workflow (`.github/workflows/release.yml`) runs the server and relay tests, checks the committed `dist/server.mjs` matches its source, applies the relay's database migrations and deploys it to staging, and runs the e2e against staging. Nothing reaches production.
 2. **Press the button.** On GitHub, open Actions, Release, Run workflow, on main. Anyone with write access can. It runs the tests and staging again, applies the migrations and deploys the relay to production, then tags the commit `coffeehouse--v<version>` and publishes a GitHub Release with the plugin folder as `coffeehouse-<version>.zip`.
 
 A merge that leaves the version alone releases nothing, a version already tagged is never released again, and a run on any branch but main does nothing. If a run fails partway, fix it and press the button again.

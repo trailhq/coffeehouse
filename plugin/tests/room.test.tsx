@@ -1,6 +1,8 @@
+import { moreLine } from '../hooks/room-scene'
+import { breakable } from '../hooks/room'
 import { expect, test } from 'claude-code/testing'
 
-import { CLIP_ROWS, clip, heardHow, roomView, rowsOf, saidHow, seatCells, SEAT_CELLS } from '../hooks/room-scene'
+import { CLIP_ROWS, FEED_CLIP_ROWS, clip, heardHow, roomView, rowsOf, saidHow, seatCells, SEAT_CELLS } from '../hooks/room-scene'
 
 const PANE = {
   plugin: 'coffeehouse',
@@ -33,12 +35,36 @@ const STATUS = {
   unreadFrom: { Prats: 2 },
 }
 
+test('a long word gets breaks so it wraps in the pane; links and short words are left whole', () => {
+  const path = 'GET /api/v1/FileLevelInferenceToolResponseBody'
+  const broken = breakable(path)
+  expect(broken.replace(/\u200b/g, '')).toBe(path)
+  expect(broken.split(' ')[1]?.split('\u200b').every(part => part.length <= 24)).toBe(true)
+  expect(breakable('see https://example.com/a/very/long/path/that/keeps/going/on')).toBe('see https://example.com/a/very/long/path/that/keeps/going/on')
+  expect(breakable('short words only')).toBe('short words only')
+})
+
+test('a hash, code in backticks and emoji copy exactly as sent', () => {
+  const sha = '1f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c'
+  expect(breakable(`git cherry-pick ${sha}`)).toBe(`git cherry-pick ${sha}`)
+  const code = '`plugin/hooks/a-very-long-file-name-that-goes-on-and-on.tsx`'
+  expect(breakable(`see ${code} now`)).toBe(`see ${code} now`)
+  const emoji = '🎉'.repeat(20)
+  expect([...breakable(emoji)].every(ch => ch === '🎉' || ch === '\u200b')).toBe(true)
+})
+
+test('People has a seat for a teammate who asked you, with what they said', () => {
+  const view = roomView(STATUS)
+  if (view.kind !== 'room') throw new Error(`expected a room, got ${view.kind}`)
+  expect(view.onlineSeats.find(s => s.name === 'Rushabh')?.said).toBe('The README should say coffeehouse')
+})
+
 test('who sits where: the asker as a card, away folded, quiet people named, you last', () => {
   const view = roomView(STATUS)
   if (view.kind !== 'room') throw new Error(`expected a room, got ${view.kind}`)
   expect(view.asks.map(a => a.from)).toEqual(['Rushabh'])
   expect(view.seats.map(s => s.name)).toEqual(['Prats'])
-  expect(view.seats[0]).toEqual({ who: 'Prats', name: 'Prats', said: '#37 is reviewed and merged', ago: '39m', away: false, steam: true, fresh: true, waited: true })
+  expect(view.seats[0]).toEqual({ who: 'Prats', name: 'Prats', said: '#37 is reviewed and merged', ago: '39m', away: false, steam: true, fresh: true, waited: true, active: true })
   expect(view.away.map(s => s.name)).toEqual(['Aarsh'])
   expect(view.away[0]?.steam).toBe(false)
   expect(view.quiet).toEqual(['karan'])
@@ -93,6 +119,374 @@ test('outside a room there is nothing to seat', () => {
   expect(roomView({ inRoom: false })).toEqual({ kind: 'outside' })
 })
 
+test('the people left off the list are counted as who they are: mostly offline', () => {
+  expect(moreLine(11, 11)).toBe('+11 more spoke this week, all offline now')
+  expect(moreLine(11, 9)).toBe('+11 more spoke this week, 9 offline now')
+  // An older store doesn't say who of them is offline.
+  expect(moreLine(3, null)).toBe('+3 more spoke this week')
+  const view = roomView({ ...STATUS, people: STATUS.people.map(p => (p.more ? { ...p, moreOffline: 3 } : p)) })
+  expect(view.kind === 'room' && view.moreOffline).toBe(3)
+  const before = roomView(STATUS)
+  expect(before.kind === 'room' && before.moreOffline).toBe(null)
+})
+
+
+// A session in a room whose check-inbox answers from what the test holds:
+// status, history (the feed) and person. Records what was filled into the
+// prompt and which steps ran.
+type Kit = Parameters<Parameters<typeof test>[1]>
+async function roomSession($: Kit[0], on: Kit[1], said: { status: () => object; history?: () => object; person?: object; step?: (argv: string[]) => object | undefined }, surface: 'desktop' | 'terminal' = 'desktop') {
+  const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+  const filled: string[] = []
+  on('process.run', (_, e) => {
+    const stepped = said.step?.(e.argv)
+    if (stepped) return ran(JSON.stringify(stepped))
+    if (e.argv.includes('history')) return ran(JSON.stringify(said.history?.() ?? { messages: [] }))
+    if (e.argv.includes('person')) return ran(JSON.stringify(said.person ?? PRATS))
+    return ran(JSON.stringify(said.status()))
+  })
+  on('prompt.fill', (_, e) => {
+    filled.push(e.text)
+    return { isFilled: true }
+  })
+  on('session.cwd', () => ({ value: '/work' }))
+  on('session.root', () => ({ value: '/work' }))
+  on('session.surfaces', () => ({ value: [surface] }))
+  on('command.register', () => ({ value: { command: 'room' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('store.get', () => ({ value: undefined }))
+  on('store.delete', () => ({ value: undefined }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/work', surface, isInteractive: true })
+  return { filled }
+}
+
+const heardMsg = (seq: number, from: string, kind: string, to: string[], body: string, extra: object = {}) => ({ seq, from, kind, to, ago: `${seq}m ago`, minutes: seq, body, ...extra })
+
+// The pane is one feed, newest first, five at a time: what's new drawn in
+// full, what was read dimmed, For you and Reply on what waits on you; then
+// People.
+test('the feed lists the room newest first, five at a time, new in full and read dimmed, then People', async ($, on) => {
+  const reply = ['It changed, but only partly.', '1. The stream has no cap', '2. The old endpoint still caps', '3. The picker calls the old one', '4. Keep the banner', '5. Ship it'].join('\n')
+  const status = {
+    ...STATUS,
+    fresh: [
+      { seq: 201, from: 'Prats', kind: 'answer', to: ['Shrish'], replyToMe: true, body: reply, ago: '3m ago' },
+      { seq: 207, from: 'karan', kind: 'tell', to: [], replyToMe: false, body: 'Hi all, launch post is up for review', ago: '1h ago' },
+      { seq: 206, from: 'Rushabh', kind: 'ask', to: ['Prats'], replyToMe: false, body: 'are you free for a user test?', ago: '2h ago' },
+    ],
+    freshSeqs: [201, 206, 207],
+    freshCount: 3,
+    freshUpTo: 207,
+  }
+  const history = {
+    messages: [
+      heardMsg(207, 'karan', 'tell', [], 'Hi all, launch post is up for review'),
+      heardMsg(206, 'Rushabh', 'ask', ['Prats'], 'are you free for a user test?'),
+      heardMsg(201, 'Prats', 'answer', ['Shrish'], reply),
+      heardMsg(160, 'Rushabh', 'tell', [], 'old note'),
+      heardMsg(159, 'Prats', 'tell', [], 'older note'),
+    ],
+  }
+  await roomSession($, on, { status: () => status, history: () => history }, 'terminal')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+  const at = (text: string) => texts.indexOf(text)
+  // The header: who is here and what is new, and no room name (rooms have
+  // none, and the folder's would differ from teammate to teammate).
+  expect(texts).not.toContain('work')
+  expect(texts[0]).toBe('Coffeehouse room')
+  expect(texts.find(t => /active · /.test(t))).toMatch(/^1 active · 2 idle · \d+ members$/)
+  expect(texts).toContain('3 new')
+  expect(await ui.find({ type: 'Button', key: 'looked' })).toBeTruthy()
+  // Newest first, the question that waits on me among them, then People.
+  expect(at('karan told the room')).toBeGreaterThan(-1)
+  expect(at('Rushabh asked Prats')).toBeGreaterThan(at('karan told the room'))
+  expect(at('Prats answered you')).toBeGreaterThan(at('Rushabh asked Prats'))
+  expect(at('Rushabh asked you')).toBeGreaterThan(at('Prats answered you'))
+  expect(at('Rushabh told the room')).toBeGreaterThan(at('Rushabh asked you'))
+  // People, under its heading: you first, then who is active, then idle.
+  expect(at('PEOPLE')).toBeGreaterThan(at('Rushabh told the room'))
+  const last = (text: string) => texts.lastIndexOf(text)
+  expect(last('You')).toBeGreaterThan(at('Rushabh told the room'))
+  expect(last('Prats')).toBeGreaterThan(last('You'))
+  expect(last('karan')).toBeGreaterThan(last('Prats'))
+  // In the terminal the dot is a text one.
+  expect(texts[last('You') + 1]).toBe('●')
+  // New in full, as markdown; read, dimmed text.
+  expect(await ui.find({ type: 'Markdown', text: /launch post/ })).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: 'old note' }))?.props.dimColor).toBe(true)
+  // For you, with Reply, on the reply to me and the question to me only.
+  expect(texts.filter(t => t === 'For you')).toHaveLength(2)
+  expect(await ui.find({ type: 'Button', key: 'reply-201' })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'reply-194' })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'reply-207' })).toBeFalsy()
+  // The sixth waits behind Show more.
+  expect(texts.includes('older note')).toBe(false)
+  expect((await ui.find({ type: 'Button', key: 'show-more' }))?.props.label).toBe('Show older messages')
+  await ui.press({ key: 'show-more' })
+  expect(await ui.find({ type: 'Text', text: 'older note' })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'show-more' })).toBeFalsy()
+  await ui.unmount()
+})
+
+// A long message takes two rows in the feed, so People stays in view, and
+// opens whole in place.
+test('a long message takes two rows in the feed, says how much is left, and opens whole', async ($, on) => {
+  expect(FEED_CLIP_ROWS).toBe(2)
+  await roomSession($, on, { status: () => ({ ...STATUS, questions: [] }), history: () => HISTORY })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // Read, so dimmed text rather than markdown, but clipped all the same.
+  expect((await ui.find({ type: 'Text', text: /^one/ }))?.text).toBe('one\ntwo…')
+  expect((await ui.find({ type: 'Button', key: 'more-300' }))?.props.label).toBe('Read more')
+  expect(await ui.find({ type: 'Button', key: 'more-301' })).toBeFalsy()
+  await ui.press({ key: 'more-300' })
+  expect((await ui.find({ type: 'Text', text: /^one/ }))?.text).toBe(EIGHT)
+  expect((await ui.find({ type: 'Button', key: 'more-300' }))?.props.label).toBe('Show less')
+  await ui.unmount()
+})
+
+// Read more takes a line itself, so a message one line too long shows whole.
+test('a message only one line over shows whole, with no Read more', async ($, on) => {
+  const three = 'one\ntwo\nthree'
+  await roomSession($, on, { status: () => ({ ...STATUS, questions: [] }), history: () => ({ messages: [heardMsg(310, 'Rushabh', 'tell', [], three)] }) })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /^one/ }))?.text).toBe(three)
+  expect(await ui.find({ type: 'Button', key: 'more-310' })).toBeFalsy()
+  await ui.unmount()
+})
+
+// Mark all read reaches the newest of what's new, shown or not, and dims it
+// all; the question to me keeps its For you.
+test('Mark all read dims what was new, and the question keeps For you', async ($, on) => {
+  const marked: string[] = []
+  let status: object = {
+    ...STATUS,
+    fresh: [{ seq: 205, from: 'karan', kind: 'answer', to: ['Shrish'], replyToMe: true, body: 'yes, go ahead', ago: '1m ago' }],
+    freshSeqs: [205],
+    freshCount: 12,
+    freshUpTo: 230,
+  }
+  await roomSession($, on, {
+    status: () => status,
+    history: () => ({ messages: [heardMsg(205, 'karan', 'answer', ['Shrish'], 'yes, go ahead')] }),
+    step: argv => {
+      if (!argv.includes('looked')) return undefined
+      marked.push(argv.at(-1) as string)
+      status = { ...status, fresh: [], freshSeqs: [], freshCount: 0, freshUpTo: null }
+      return { ok: true }
+    },
+  }, 'terminal')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /new$/ }))?.text).toBe('12 new')
+  expect(await ui.find({ type: 'Markdown', text: 'yes, go ahead' })).toBeTruthy()
+
+  await ui.press({ key: 'looked' })
+  expect(marked).toEqual(['230'])
+  expect(await ui.find({ type: 'Text', text: /new$/ })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'looked' })).toBeFalsy()
+  expect(await ui.find({ type: 'Markdown', text: 'yes, go ahead' })).toBeFalsy()
+  expect((await ui.find({ type: 'Text', text: 'yes, go ahead' }))?.props.dimColor).toBe(true)
+  expect(await ui.find({ type: 'Button', key: 'reply-194' })).toBeTruthy()
+  await ui.unmount()
+})
+
+// Reply starts the answer in the prompt box by the message's number: the
+// teammate's words never go into the person's prompt.
+test("Reply names the message by its number and never copies the teammate's words", async ($, on) => {
+  const { filled } = await roomSession($, on, { status: () => STATUS })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'reply-194' })
+  expect(filled).toEqual(["Reply to Rushabh's question #194 with: "])
+  expect(filled[0]).not.toContain('review PR 37')
+  await ui.unmount()
+})
+
+// Any message can be answered, mine too: in an app a Reply shows on hover;
+// the terminal, which has no pointer, has Reply only on what was sent to me.
+test('every message has Reply on hover in an app, mine as a follow-up; the terminal only on mine to answer', async ($, on) => {
+  const { filled } = await roomSession($, on, { status: () => ({ ...STATUS, questions: [] }), history: () => HISTORY })
+  const desk = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await desk.press({ key: 'reply-301' })
+  expect(filled.at(-1)).toBe("Reply to Rushabh's message #301 with: ")
+  await desk.press({ key: 'reply-302' })
+  expect(filled.at(-1)).toBe('Follow up on my message #302 with: ')
+  await desk.unmount()
+
+  const term = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await term.find({ type: 'Button', key: 'reply-301' })).toBeFalsy()
+  expect(await term.find({ type: 'Button', key: 'reply-302' })).toBeFalsy()
+  expect(await term.find({ type: 'Button', key: 'reply-300' })).toBeTruthy()
+  await term.unmount()
+})
+
+// Nothing is forced: a question to me that someone answered stays For you,
+// as a mention does, and can still be replied to; Claude's draft goes.
+test('an answered question keeps For you and Reply, and drops its draft', async ($, on) => {
+  const status = { ...STATUS, questions: [{ seq: 300, from: 'Prats', body: EIGHT, ago: '5h ago', draft: 'Sure.' }] }
+  await roomSession($, on, { status: () => status, history: () => HISTORY }, 'terminal')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /^Prats asked/ }))?.text).toBe('Prats asked you · answered')
+  expect(await ui.find({ type: 'Text', text: 'For you' })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'reply-300' })).toBeTruthy()
+  for (const key of ['later-300', 'send-300', 'edit-300']) expect(await ui.find({ type: 'Button', key })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: /^Suggested reply/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('a reply Claude drafted waits on the card whole: Send sends it as shown, Edit puts it in the prompt', async ($, on) => {
+  const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+  const SEND = 'mcp__plugin_coffeehouse_coffeehouse__pair_send'
+  const draft = 'Yes, today after lunch. I want to try the branch first.'
+  const asked = { ...STATUS.questions[0]!, draft }
+  let status: object = { ...STATUS, questions: [asked] }
+  const calls: object[] = []
+  const filled: string[] = []
+  const toasts: string[] = []
+  const logs: string[] = []
+  on('process.run', () => ran(JSON.stringify(status)))
+  // The op $.tool.list, beneath the plugin (typed as the tool pool's event).
+  ;(on as any)('tool.list', () => ({ value: [{ name: 'Read' }, { name: SEND }] }))
+  on('mcp.call', (_, e) => {
+    calls.push(e)
+    // Answered: the question leaves the pane.
+    status = STATUS_ANSWERED
+    return { value: { content: [{ type: 'text', text: 'Sent as #231 to Rushabh.' }], isError: false } }
+  })
+  on('prompt.fill', (_, e) => {
+    filled.push(e.text)
+    return { isFilled: true }
+  })
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('ui.log', (_, e) => {
+    logs.push(e.text)
+    return { value: undefined }
+  })
+  on('session.cwd', () => ({ value: '/work' }))
+  on('session.root', () => ({ value: '/work' }))
+  on('session.surfaces', () => ({ value: ['desktop'] }))
+  on('command.register', () => ({ value: { command: 'room' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  const STATUS_ANSWERED = { ...STATUS, questions: [] }
+
+  await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
+  for (const surface of ['desktop', 'terminal'] as const) {
+    status = { ...STATUS, questions: [asked] }
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.find({ type: 'Text', text: /^Suggested reply/ }))?.text).toBe('Suggested reply · from this session')
+    expect((await ui.find({ type: 'Text', text: draft }))?.text).toBe(draft)
+    // Send and Edit stand in for Reply; there is no Later.
+    expect(await ui.find({ type: 'Button', key: 'reply-194' })).toBeFalsy()
+    expect(await ui.find({ type: 'Button', key: 'later-194' })).toBeFalsy()
+
+    await ui.press({ key: 'edit-194' })
+    expect(filled.at(-1)).toBe(`Reply to Rushabh's question #194 with: ${draft}`)
+
+    await ui.press({ key: 'send-194' })
+    // Straight to Coffeehouse's own server, as the tool's name names it.
+    expect(calls.at(-1)).toMatchObject({ server: 'plugin_coffeehouse_coffeehouse', tool: 'pair_send', args: { kind: 'answer', reply_to: 194, body: draft } })
+    expect(toasts.at(-1)).toBe('Sent to Rushabh')
+    expect(logs.at(-1)).toBe(`Sent to Rushabh: ${draft}`)
+    // Answered: the question leaves the feed.
+    expect(await ui.find({ type: 'Button', key: 'send-194' })).toBeFalsy()
+    expect(await ui.find({ type: 'Text', text: 'For you' })).toBeFalsy()
+    await ui.unmount()
+  }
+})
+
+test('where the engine refuses a direct call to the server (before 2.1.335), Send goes as a tool call, with the press as consent', async ($, on) => {
+  const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+  const SEND = 'mcp__plugin_coffeehouse_coffeehouse__pair_send'
+  const draft = 'Yes, today after lunch.'
+  const calls: object[] = []
+  const toasts: string[] = []
+  on('process.run', () => ran(JSON.stringify({ ...STATUS, questions: [{ ...STATUS.questions[0]!, draft }] })))
+  ;(on as any)('tool.list', () => ({ value: [{ name: SEND }] }))
+  on('mcp.call', () => ({ deny: 'plugins may not call MCP servers here' }))
+  on('tool.call', (_, e) => {
+    calls.push(e)
+    return { result: 'Sent as #231.', text: 'Sent as #231.' }
+  })
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('ui.log', () => ({ value: undefined }))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('session.root', () => ({ value: '/work' }))
+  on('session.surfaces', () => ({ value: ['desktop'] }))
+  on('command.register', () => ({ value: { command: 'room' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+
+  await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'send-194' })
+  expect(calls).toHaveLength(1)
+  expect(calls[0]).toMatchObject({ tool: SEND, kind: 'answer', reply_to: 194, body: draft })
+  expect((calls[0] as { consent?: string }).consent).toContain('pressed Send on the suggested reply')
+  expect(toasts.at(-1)).toBe('Sent to Rushabh')
+  await ui.unmount()
+})
+
+// Unreads narrows the feed to what's new, and says so when nothing is.
+test('Unreads shows only new messages, and all caught up when there are none', async ($, on) => {
+  let status: object = { ...STATUS, questions: [], fresh: [{ seq: 301, from: 'Rushabh', kind: 'tell', to: [], replyToMe: false, body: 'short note', ago: '1m ago' }], freshSeqs: [301], freshCount: 1, freshUpTo: 301 }
+  await roomSession($, on, {
+    status: () => status,
+    history: () => HISTORY,
+    step: argv => {
+      if (!argv.includes('looked')) return undefined
+      status = { ...status, fresh: [], freshSeqs: [], freshCount: 0, freshUpTo: null }
+      return { ok: true }
+    },
+  })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Button', key: 'unreads' }))?.props.label).toBe('Unreads off')
+  expect(await ui.find({ type: 'Text', text: 'my answer' })).toBeTruthy()
+  await ui.press({ key: 'unreads' })
+  expect((await ui.find({ type: 'Button', key: 'unreads' }))?.props.label).toBe('Unreads on')
+  expect(await ui.find({ type: 'Markdown', text: 'short note' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'my answer' })).toBeFalsy()
+  await ui.press({ key: 'looked' })
+  expect(await ui.find({ type: 'Text', text: "You're all caught up." })).toBeTruthy()
+  await ui.press({ key: 'unreads' })
+  expect(await ui.find({ type: 'Text', text: 'my answer' })).toBeTruthy()
+  await ui.unmount()
+})
+
+// The line under a name is their away note when they set one, else the last
+// thing they said this week.
+test("a person's away note stands in for their last message", async ($, on) => {
+  await roomSession($, on, { status: () => ({ ...STATUS, awayNotes: { Prats: 'at lunch, back 2pm', karan: '  ' } }) })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const texts = (await ui.findAll({ type: 'Text' })).map(x => x.text)
+  expect(texts).toContain('Away · at lunch, back 2pm')
+  expect(texts).not.toContain('#37 is reviewed and merged')
+  // A blank note is no note.
+  expect(texts).toContain('Nothing said this week')
+  await ui.unmount()
+})
+
+// New message starts one in the prompt box, to the room or to whoever it
+// names; nothing goes out until the person says yes to Claude's draft.
+test('New message starts a message to the room in the prompt box', async ($, on) => {
+  const { filled } = await roomSession($, on, { status: () => STATUS })
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await ui.press({ key: 'new-message' })
+    expect(filled.at(-1)).toBe('Tell the room: ')
+    await ui.unmount()
+  }
+})
+
 test('a seat is 13 by 3 cells of three words each', () => {
   const cells = seatCells('asking', true)
   const bytes = SEAT_CELLS.columns * SEAT_CELLS.rows * 3 * 4
@@ -102,6 +496,7 @@ test('a seat is 13 by 3 cells of three words each', () => {
 test('the pane shows the room on every surface', async ($, on) => {
   on('process.run', () => ({ value: { exitCode: 0, stdout: JSON.stringify(STATUS), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
   on('session.cwd', () => ({ value: '/work' }))
+  on('session.root', () => ({ value: '/work' }))
   on('session.surfaces', () => ({ value: ['desktop'] }))
   on('command.register', () => ({ value: { command: 'room' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -112,11 +507,11 @@ test('the pane shows the room on every surface', async ($, on) => {
 
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect((await ui.find({ type: 'Text', text: /Rushabh is waiting on you/ }))?.text).toBe('Rushabh is waiting on you')
+    expect((await ui.find({ type: 'Text', text: /^Rushabh asked/ }))?.text).toBe('Rushabh asked you')
     expect(await ui.find({ type: 'Button', key: 'reply-194' })).toBeTruthy()
-    expect((await ui.find({ type: 'Text', text: /merged/ }))?.text).toBe('#37 is reviewed and merged')
-    expect((await ui.find({ type: 'Text', text: /^Here/ }))?.text).toBe('Here · karan')
-    expect((await ui.find({ type: 'Text', text: /^Away/ }))?.text).toBe('Away · Aarsh')
+    expect(await ui.find({ type: 'Text', text: 'karan' })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: 'Rushabh' })).toBeTruthy()
+    expect((await ui.find({ type: 'Button', key: 'offline' }))?.props.label).toBe('Offline · 1')
     await ui.unmount()
   }
 })
@@ -124,6 +519,7 @@ test('the pane shows the room on every surface', async ($, on) => {
 test('a room it cannot read says why', async ($, on) => {
   on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: 'no node', isStdoutTruncated: false, isStderrTruncated: false } }))
   on('session.cwd', () => ({ value: '/work' }))
+  on('session.root', () => ({ value: '/work' }))
   on('session.surfaces', () => ({ value: [] }))
   on('command.register', () => ({ value: { command: 'room' } }))
   on('clock.every', () => ({ value: undefined }))
@@ -146,44 +542,13 @@ const PRATS = {
   ],
 }
 
-test('pressing a name opens their table, Ask starts a question, back returns', async ($, on) => {
-  const filled: string[] = []
-  const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
-  on('process.run', (_, e) => ran(JSON.stringify(e.argv.includes('person') ? PRATS : STATUS)))
-  on('prompt.fill', (_, e) => {
-    filled.push(e.text)
-    return { isFilled: true }
-  })
-  on('session.cwd', () => ({ value: '/work' }))
-  on('session.surfaces', () => ({ value: ['desktop'] }))
-  on('command.register', () => ({ value: { command: 'room' } }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('clock.every', () => ({ value: undefined }))
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-
-  await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await ui.find({ type: 'Text', text: /active · / }))?.text).toContain('1 active · 2 idle')
-  await ui.press({ key: 'open-Prats' })
-
-  expect((await ui.find({ type: 'Text', text: /^Idle/ }))?.text).toBe('Idle')
-  expect((await ui.find({ type: 'Text', text: /Asked/ }))?.text).toBe('Asked Karthik Ravi ✓')
-  expect((await ui.find({ type: 'Markdown', text: /one-folder/ }))?.text).toBe('Keep the one-folder case as it is.')
-
-  await ui.press({ key: 'ask-Prats' })
-  expect(filled).toEqual(["Ask Prats's Claude "])
-
-  await ui.press({ key: 'back' })
-  expect((await ui.find({ type: 'Text', text: /^Here/ }))?.text).toBe('Here · karan')
-  await ui.unmount()
-})
-
 test('the room stays where it was found when the session moves to another folder', async ($, on) => {
   let cwd = '/work'
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   // Only the project folder has a room; a subfolder or another checkout has none.
   on('process.run', (_, e) => ran(JSON.stringify(e.init?.env?.CLAUDE_PROJECT_DIR === '/work' ? STATUS : { inRoom: false })))
   on('session.cwd', () => ({ value: cwd }))
+  on('session.root', () => ({ value: cwd }))
   on('session.surfaces', () => ({ value: ['desktop'] }))
   on('command.register', () => ({ value: { command: 'room' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -198,32 +563,41 @@ test('the room stays where it was found when the session moves to another folder
   await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await ui.find({ type: 'Text', text: /^Here/ }))?.text).toBe('Here · karan')
+  expect(await ui.find({ type: 'Text', text: 'karan' })).toBeTruthy()
   await ui.unmount()
 })
 
-test('marks say what words would: a dot for unread, a bubble for a wait, Ask on hover', async ($, on) => {
-  const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
-  const filled: string[] = []
-  on('process.run', () => ran(JSON.stringify(STATUS)))
-  on('prompt.fill', (_, e) => {
-    filled.push(e.text)
-    return { isFilled: true }
-  })
-  on('session.cwd', () => ({ value: '/work' }))
-  on('session.surfaces', () => ({ value: ['desktop'] }))
-  on('command.register', () => ({ value: { command: 'room' } }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('clock.every', () => ({ value: undefined }))
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-  await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
-
+// People is a plain list: you first, a green dot for active, yellow for
+// idle, and who is offline folded into a line that opens, with no dot.
+test('People: you first, pictures and last words, a 6px dot after the name, green for active, amber for idle, offline the same with no dot, under a toggle; Ask on hover', async ($, on) => {
+  const { filled } = await roomSession($, on, { status: () => ({ ...STATUS, offline: [{ name: 'Aarsh', said: 'Both gzip changes are deployed', ago: '2d ago' }, { name: 'Zoe', said: 'back Monday', ago: '3d ago' }] }) })
   const desk = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const alts = (await desk.findAll({ type: 'Svg' })).map(svg => svg.props.alt)
-  expect(alts).toContain("You're waiting on their answer")
-  expect((await desk.find({ type: 'Text', text: /●/ }))).toBeTruthy()
+  const texts = (await desk.findAll({ type: 'Text' })).map(x => x.text)
+  const people = ['You', 'Prats', 'karan', 'Rushabh'].map(name => texts.lastIndexOf(name))
+  expect([...people].sort((a, b) => a - b)).toEqual(people)
+  // A 6px dot after each name: green for active, amber for idle.
+  const alts = async () => (await desk.findAll({ type: 'Svg' })).map(svg => svg.props.alt as string)
+  const dots = (await alts()).filter(alt => alt === 'Active' || alt === 'Idle')
+  expect(dots).toEqual(['Active', 'Active', 'Idle', 'Idle'])
+  const dot = (await desk.findAll({ type: 'Svg' })).find(svg => svg.props.alt === 'Active')
+  expect([dot?.props.width, dot?.props.height]).toEqual([6, 6])
+  // Each with their picture and last words; one quiet this week says so.
+  expect((await alts()).filter(alt => alt !== 'Active' && alt !== 'Idle')).toHaveLength(4)
+  expect(texts).toContain('#37 is reviewed and merged')
+  expect(texts).toContain('Nothing said this week')
+  // Offline opens to their names, with no dot.
+  expect(texts).not.toContain('Aarsh')
+  await desk.press({ key: 'offline' })
+  expect((await desk.find({ type: 'Button', key: 'offline' }))?.props.label).toBe('Offline · 2')
+  // Drawn like the rest, picture and last words, but with no dot.
+  expect(await desk.find({ type: 'Text', text: 'Aarsh' })).toBeTruthy()
+  expect(await desk.find({ type: 'Text', text: 'Both gzip changes are deployed' })).toBeTruthy()
+  expect(await desk.find({ type: 'Text', text: 'Zoe' })).toBeTruthy()
+  expect((await alts()).filter(alt => alt !== 'Active' && alt !== 'Idle')).toHaveLength(6)
+  expect((await alts()).filter(alt => alt === 'Active' || alt === 'Idle')).toHaveLength(4)
   await desk.press({ key: 'quick-Prats' })
   expect(filled).toEqual(["Ask Prats's Claude "])
+  expect(await desk.find({ type: 'Button', key: 'quick-Shrish' })).toBeFalsy()
   await desk.unmount()
 
   // The terminal has no pointer to hover with, so no hidden Ask is drawn.
@@ -240,6 +614,7 @@ test('closed by the person, the pane stays shut next session until /room', async
   const kept = new Map<string, unknown>([['roomClosed', true]])
   on('process.run', () => ran(JSON.stringify(STATUS)))
   on('session.cwd', () => ({ value: '/work' }))
+  on('session.root', () => ({ value: '/work' }))
   on('session.surfaces', () => ({ value: ['desktop'] }))
   on('command.register', () => ({ value: { command: 'room' } }))
   on('ui.open', (_, e) => {
@@ -270,99 +645,178 @@ test('closed by the person, the pane stays shut next session until /room', async
 })
 
 const EIGHT = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', '**LAST** LINE'].join('\n')
-const heard = (seq: number, from: string, kind: string, to: string[], body: string, extra: object = {}) => ({ seq, from, kind, to, ago: `${seq}m ago`, minutes: seq, body, ...extra })
 // STATUS names me Shrish. Newest first.
 const HISTORY = {
   messages: [
-    heard(302, 'Shrish', 'answer', ['Prats'], 'my answer'),
-    heard(301, 'Rushabh', 'tell', [], 'short note'),
-    heard(300, 'Prats', 'ask', ['Shrish'], EIGHT, { answered: true }),
+    heardMsg(302, 'Shrish', 'answer', ['Prats'], 'my answer'),
+    heardMsg(301, 'Rushabh', 'tell', [], 'short note'),
+    heardMsg(300, 'Prats', 'ask', ['Shrish'], EIGHT, { answered: true }),
   ],
 }
 
-// A desktop session in a room whose check-inbox answers status, person and
-// history from what the test holds.
-async function inRoom($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1], said: { history: { messages: unknown[] }; person: unknown; reads?: string[][] }) {
-  const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
-  on('process.run', (_, e) => {
-    said.reads?.push(e.argv)
-    return ran(JSON.stringify(e.argv.includes('history') ? said.history : e.argv.includes('person') ? said.person : STATUS))
-  })
-  on('session.cwd', () => ({ value: '/work' }))
-  on('session.surfaces', () => ({ value: ['desktop'] }))
-  on('command.register', () => ({ value: { command: 'room' } }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('store.get', () => ({ value: undefined }))
-  on('store.delete', () => ({ value: undefined }))
-  on('clock.every', () => ({ value: undefined }))
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-  await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
-}
-
-test('History lists everyone\'s messages newest first, each a sentence, with you for me', async ($, on) => {
-  await inRoom($, on, { history: structuredClone(HISTORY), person: PRATS })
+test("the room's messages are the feed, each a sentence, with you for me", async ($, on) => {
+  await roomSession($, on, { status: () => STATUS, history: () => HISTORY })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await ui.press({ key: 'history' })
-  expect(await ui.find({ type: 'Text', text: /^History$/ })).toBeTruthy()
   expect((await ui.find({ type: 'Text', text: /You answered/ }))?.text).toBe('You answered Prats')
   expect((await ui.find({ type: 'Text', text: /told the room/ }))?.text).toBe('Rushabh told the room')
-  expect((await ui.find({ type: 'Text', text: /Prats asked/ }))?.text).toBe('Prats asked you ✓')
+  expect((await ui.find({ type: 'Text', text: /Prats asked/ }))?.text).toBe('Prats asked you · answered')
+  // History is the feed now: no button or view of its own.
+  expect(await ui.find({ type: 'Button', key: 'history' })).toBeFalsy()
   await ui.unmount()
 })
 
-test('a long message is clipped as markdown, says how much is left, and opens whole', async ($, on) => {
-  const said = { history: structuredClone(HISTORY), person: PRATS }
-  await inRoom($, on, said)
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await ui.press({ key: 'history' })
-  expect((await ui.find({ type: 'Markdown', text: /^one/ }))?.text).toBe('one\ntwo\nthree\nfour\nfive…')
-  expect(await ui.find({ type: 'Button', key: 'more-301' })).toBeFalsy()
-  expect((await ui.find({ type: 'Button', key: 'more-300' }))?.props.label).toBe('▸ 3 more lines')
-  await ui.press({ key: 'more-300' })
-  expect((await ui.find({ type: 'Markdown', text: /^one/ }))?.text).toBe(EIGHT)
-  expect((await ui.find({ type: 'Button', key: 'more-300' }))?.props.label).toBe('▾ less')
-  // A new message arrives: the opened one stays open, the new one is listed.
-  said.history.messages.unshift(heard(304, 'Karthik', 'tell', [], 'newest'))
-  await $.command.run({ command: 'room', args: 'history' } as unknown as Parameters<typeof $.command.run>[0])
-  expect(await ui.find({ type: 'Markdown', text: /newest/ })).toBeTruthy()
-  expect((await ui.find({ type: 'Markdown', text: /^one/ }))?.text).toBe(EIGHT)
-  await ui.press({ key: 'back' })
-  expect((await ui.find({ type: 'Text', text: /^Here/ }))?.text).toBe('Here · karan')
-  await ui.unmount()
-})
-
-test('/room history opens the pane at History', async ($, on) => {
-  await inRoom($, on, { history: HISTORY, person: PRATS })
+test('/room history, from when History was its own view, opens the room', async ($, on) => {
+  await roomSession($, on, { status: () => STATUS, history: () => HISTORY })
   await $.command.run({ command: 'room', args: 'history' } as unknown as Parameters<typeof $.command.run>[0])
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /^History$/ }))?.text).toBe('History')
-  expect((await ui.find({ type: 'Text', text: /told the room/ }))).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^History$/ })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: /told the room/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'karan' })).toBeTruthy()
   await ui.unmount()
 })
 
-test("a teammate's table clips a long message and opens it whole", async ($, on) => {
-  const person = { ...PRATS, messages: [{ ...PRATS.messages[0], body: EIGHT }, PRATS.messages[1]] }
-  await inRoom($, on, { history: HISTORY, person })
+// A plain /room goes back to the top of the room: opened messages clip
+// again, and the feed is back to its first five.
+test('a plain /room opens at the room, clipped and at the first five', async ($, on) => {
+  await roomSession($, on, { status: () => ({ ...STATUS, questions: [] }), history: () => HISTORY })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await ui.press({ key: 'open-Prats' })
-  expect((await ui.find({ type: 'Markdown', text: /^one/ }))?.text).toBe('one\ntwo\nthree\nfour\nfive…')
-  await ui.press({ key: 'more-205' })
-  expect((await ui.find({ type: 'Markdown', text: /^one/ }))?.text).toBe(EIGHT)
-  // The short one has no button.
-  expect(await ui.find({ type: 'Button', key: 'more-196' })).toBeFalsy()
-  await ui.unmount()
-})
-
-// The test kit raises no ui.close, so this checks the reset a plain
-// /room does; closing the pane runs the same one.
-test('a plain /room opens at the room and stops reading History', async ($, on) => {
-  const reads: string[][] = []
-  await inRoom($, on, { history: HISTORY, person: PRATS, reads })
-  await $.command.run({ command: 'room', args: 'history' } as unknown as Parameters<typeof $.command.run>[0])
-  reads.length = 0
+  await ui.press({ key: 'more-300' })
+  expect((await ui.find({ type: 'Text', text: /^one/ }))?.text).toBe(EIGHT)
   await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-  expect(reads.some(argv => argv.includes('history'))).toBe(false)
+  expect(await ui.find({ type: 'Text', text: 'karan' })).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /^one/ }))?.text).toBe('one\ntwo…')
+  await ui.unmount()
+})
+
+// The line above the prompt says a reply waits and pressing it is the way to
+// it, so the press has to land on the room, where the reply and Mark all read
+// are, whatever the pane was showing: as typing /room does.
+test("the bar's button brings the pane back to the top of the room, where the reply is", async ($, on) => {
+  const status = {
+    ...STATUS,
+    replies: [{ who: 'Prats', quote: 'yes, go ahead' }],
+    fresh: [{ seq: 205, from: 'Prats', kind: 'answer', to: ['Shrish'], replyToMe: true, body: 'yes, go ahead', ago: '1m ago' }],
+    freshSeqs: [205],
+    freshCount: 1,
+    freshUpTo: 205,
+  }
+  await roomSession($, on, { status: () => status, history: () => HISTORY })
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const bar = await $.ui.mount({ plugin: 'coffeehouse', surface: 'desktop', component: 'AbovePrompt', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 5, bodyColumns: 160, scroll: { offset: 0, bodyRows: 4 }, view: {} } })
+  const onRoom = async () => Boolean(await pane.find({ type: 'Button', key: 'looked' })) && Boolean(await pane.find({ type: 'Text', text: /^Prats answered you$/ }))
+  expect(await onRoom()).toBe(true)
+
+  await pane.press({ key: 'more-300' })
+  expect((await pane.find({ type: 'Text', text: /^one/ }))?.text).toBe(EIGHT)
+  await bar.press({ key: 'room' })
+  expect(await onRoom()).toBe(true)
+  expect((await pane.find({ type: 'Text', text: /^one/ }))?.text).toBe('one\ntwo…')
+  await pane.unmount()
+  await bar.unmount()
+})
+
+// /room outside a room, as a person who works in several repos meets it:
+// the rooms they're in elsewhere, the rooms their repos publish, an invite
+// field and Start; Join asks only for the name, filled in with the last one.
+const ROOMS = {
+  here: { label: 'infra', path: '/work', shown: '~/work', noFolder: false, repo: true, published: true },
+  name: 'Anirudh',
+  joined: [{ label: 'coffeehouse', path: '/code/coffeehouse', shown: '~/code/coffeehouse' }],
+  open: [
+    { label: 'infra', path: '/work', shown: '~/work', file: '.coffeehouse.json', here: true, invite: 'up1.abc' },
+    { label: 'docs', path: '/code/docs', shown: '~/code/docs', file: '.claude/coffeehouse.json', here: false },
+  ],
+}
+
+test('outside a room, /room lists your rooms and the ones your repos publish, and Join joins with one press', async ($, on) => {
+  const JOIN = 'mcp__plugin_coffeehouse_coffeehouse__pair_join'
+  let status: object = { inRoom: false }
+  const calls: object[] = []
+  const toasts: string[] = []
+  ;(on as any)('tool.list', () => ({ value: [{ name: 'Read' }, { name: JOIN }] }))
+  on('mcp.call', (_, e) => {
+    calls.push(e)
+    status = STATUS
+    return { value: { content: [{ type: 'text', text: 'Joined as Ani.' }], isError: false } }
+  })
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('ui.log', () => ({ value: undefined }))
+  const { filled } = await roomSession($, on, { status: () => status, step: argv => (argv.includes('rooms') ? ROOMS : undefined) })
+  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await ui.find({ type: 'Text', text: /^Here/ }))?.text).toBe('Here · karan')
+  const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+  for (const shown of ['Rooms', 'YOUR ROOMS', 'coffeehouse', '~/code/coffeehouse', 'YOU CAN JOIN', 'infra', 'docs', 'Repo room', 'HAVE AN INVITE?']) expect(texts).toContain(shown)
+  // This folder publishes its room, so there's no second one to start.
+  expect(texts).not.toContain('START ONE HERE')
+  expect(texts).not.toContain('Not in a coffeehouse')
+
+  // A room in another folder opens there: Claude moves the session.
+  await ui.press({ key: 'open-/code/coffeehouse' })
+  expect(filled.at(-1)).toBe('Move this session to /code/coffeehouse and open its Coffeehouse room.')
+  // An invite goes to the join command, with the name last used.
+  await ui.input({ key: 'invite', text: 'up1.xyz' })
+  expect(filled.at(-1)).toBe('/coffeehouse:join up1.xyz Anirudh')
+
+  // A repo room elsewhere: the name, then Claude moves the session and joins.
+  await ui.press({ key: 'join-/code/docs' })
+  expect(await ui.find({ type: 'Text', text: 'Join docs' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'This session moves to ~/code/docs' })).toBeTruthy()
+  await ui.press({ key: 'join-confirm' })
+  expect(filled.at(-1)).toBe('Move this session to /code/docs, then join the Coffeehouse room it publishes in .claude/coffeehouse.json, as Anirudh.')
+  expect(calls).toHaveLength(0)
+
+  // This folder's room: joined here, with the name as typed.
+  await ui.press({ key: 'join-/work' })
+  expect((await ui.find({ type: 'Input', key: 'join-name' }))?.props.value).toBe('Anirudh')
+  await ui.input({ key: 'join-name', text: 'Ani', kind: 'change' })
+  expect((await ui.find({ type: 'Button', key: 'join-confirm' }))?.props.label).toBe('Join as Ani')
+  await ui.press({ key: 'join-confirm' })
+  expect(calls.at(-1)).toMatchObject({ server: 'plugin_coffeehouse_coffeehouse', tool: 'pair_join', args: { invite: 'up1.abc', name: 'Ani' } })
+  expect(toasts.at(-1)).toBe('Joined infra as Ani')
+  // In the room now: the pane shows it.
+  expect(await ui.find({ type: 'Text', text: 'Coffeehouse room' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('a session with no folder lists the rooms but offers no Start', async ($, on) => {
+  const nowhere = { ...ROOMS, here: { ...ROOMS.here, label: 'scratch', path: '/tmp/Claude/scratch-workspaces/s', noFolder: true, repo: false, published: false }, open: [ROOMS.open[1]] }
+  await roomSession($, on, { status: () => ({ inRoom: false }), step: argv => (argv.includes('rooms') ? nowhere : undefined) })
+  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: "This session has no folder. Open or Join moves it to the room's folder." })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'start' })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: 'To start a room, open a project folder first.' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('a room of one in a repo that publishes none is offered to the repo, once', async ($, on) => {
+  const toasts: string[] = []
+  const ran: string[][] = []
+  let rooms: object = { ...ROOMS, here: { ...ROOMS.here, published: false }, open: [] }
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  await roomSession($, on, {
+    status: () => ({ ...STATUS, others: [], active: [], people: [STATUS.people[0]], memberCount: 1 }),
+    step: argv => {
+      ran.push([...argv])
+      if (argv.includes('publish')) {
+        rooms = { ...rooms, here: { ...ROOMS.here, published: true } }
+        return { ok: true, file: '.coffeehouse.json', folder: '/work' }
+      }
+      return argv.includes('rooms') ? rooms : undefined
+    },
+  })
+  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: 'Let everyone who works in infra join?' })).toBeTruthy()
+  await ui.press({ key: 'share-repo' })
+  expect(ran.some(argv => argv.includes('publish'))).toBe(true)
+  expect(toasts.at(-1)).toBe('Added .coffeehouse.json to infra. Commit it, and the room is offered to whoever works there.')
+  expect(await ui.find({ type: 'Button', key: 'share-repo' })).toBeFalsy()
   await ui.unmount()
 })

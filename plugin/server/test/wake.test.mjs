@@ -465,9 +465,13 @@ test("the review wake's words and the review actions are the same for both agent
   const statusline = fs.readFileSync(path.join(pluginRoot, "hooks", "statusline.ts"), "utf8");
   assert.ok(statusline.includes(`WOKEN_REVIEW_ACTIONS = [${WOKEN_REVIEW_ACTIONS.map((a) => `'${a}'`).join(", ")}]`));
   const words = (prompt) => prompt.slice(prompt.indexOf("A message marked"));
+  // With answering without the person off, Claude Code's words differ on
+  // purpose: a drafted reply waits on a card in its room pane. The steps of
+  // the review and its limits are the same either way.
   for (const autoAnswer of [false, true]) {
     const mine = words(wakePrompt({ from: "x", count: 1, autoAnswer, review: true }));
     for (const sentence of mine.split(/(?<=[.:]) /)) {
+      if (!autoAnswer && /I say yes before it is sent|draft the reply and show it to me/.test(sentence)) continue;
       assert.ok(statusline.includes(sentence.trim().replaceAll("'", "'")) || statusline.includes(sentence.trim()), `Claude Code's review wake says: ${sentence}`);
     }
   }
@@ -653,9 +657,30 @@ test("the prompt hook gives a one-line wake its rules, says that it did, and lea
 test("the one-line wake's words are the same in Claude Code's module and in the hook that completes it", () => {
   const statusline = fs.readFileSync(path.join(pluginRoot, "hooks", "statusline.ts"), "utf8");
   assert.ok(statusline.includes(`WAKE_SHORT = '${WAKE_SHORT}'`));
-  for (const options of [{ autoAnswer: false }, { autoAnswer: true }, { autoAnswer: false, review: true }, { autoAnswer: true, review: true }]) {
+  // The hook's own words are what it gives when the module passed none with
+  // its claim. With answering without the person off they differ on purpose
+  // (the module's speak of the room pane's card), so those are not compared.
+  for (const options of [{ autoAnswer: true }, { autoAnswer: true, review: true }]) {
     for (const sentence of wakeRules(options).split(/(?<=[.:]) /)) {
       assert.ok(statusline.includes(sentence.trim()), `the module's fallback says: ${sentence}`);
     }
   }
+});
+
+test("the prompt hook gives a one-line wake the rules the module passed with its claim", () => {
+  const { home, folder, store } = room();
+  const env = { PATH: process.env.PATH, HOME: home, CLAUDE_PROJECT_DIR: folder };
+  const context = (prompt) => hook("prompt", { home, folder, features: "commands,wake", input: { prompt } })?.hookSpecificOutput?.additionalContext ?? "";
+  store.appendMessage(ask(1));
+  const rules = "What I, your user, want done in this turn, which Coffeehouse started for me. Tell me in one line that a reply is ready in the room.";
+  assert.deepEqual(JSON.parse(execFileSync(process.execPath, [HOOK, "wake", "1", rules, "--features=commands,wake"], { env }).toString()), { claimed: true });
+  const line = `A new Coffeehouse message from Priya's Codex ${WAKE_MARK}. ${WAKE_SHORT} to read it and draft a reply for your yes; type anything to take over.`;
+  assert.ok(context(line).startsWith(rules), "the module's words, as it wrote them");
+  // A claim that lost (another session woke for it) changes nothing.
+  assert.deepEqual(JSON.parse(execFileSync(process.execPath, [HOOK, "wake", "1", "other rules", "--features=commands,wake"], { env }).toString()), { claimed: false });
+  assert.ok(context(line).startsWith(rules));
+  // A later claim without rules (an older module) falls back to the hook's own.
+  store.appendMessage(ask(2));
+  execFileSync(process.execPath, [HOOK, "wake", "2", "--features=commands,wake"], { env });
+  assert.ok(context(line).startsWith(wakeRules({ autoAnswer: false })));
 });
