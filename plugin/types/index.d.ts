@@ -12,6 +12,9 @@ export type Seat = {
   steam: boolean
   fresh: boolean
   waited: boolean
+  // Online and active (a turn in the last ten minutes), online and idle, or
+  // not known (offline, or the relay doesn't say).
+  active: boolean | null
 }
 // A question waiting on the person's answer, and how long it has waited.
 // `draft`: a reply Claude wrote for it while nobody was at the keyboard, its
@@ -42,8 +45,12 @@ export type RoomView =
       fresh: Fresh[]
       freshCount: number
       freshUpTo: number | null
+      // Every new message's number, not only the few in `fresh`.
+      freshSeqs: number[]
       // Online teammates at their tables, and the away ones folded into a line.
       seats: Seat[]
+      // Every online teammate's seat, those asking you included.
+      onlineSeats: Seat[]
       away: Seat[]
       // Online, but heard nothing from in the last week.
       quiet: string[]
@@ -52,6 +59,17 @@ export type RoomView =
       more: number
       moreOffline: number | null
       me: Seat | null
+      // Everyone online, active first then idle, each by name; `active` null
+      // when the relay doesn't tell active from idle.
+      online: { name: string; active: boolean | null }[]
+      // Who spoke this week and is offline now, as seats, and how many more
+      // an older script counted without naming.
+      offline: Seat[]
+      offlineMore: number
+      // How many people the room has, or null from an older script.
+      memberCount: number | null
+      // Away notes by name: shown in place of a person's last message.
+      awayNotes: Record<string, string>
     }
 
 // One thing a teammate told the room, as check-inbox's `person` prints it;
@@ -59,20 +77,19 @@ export type RoomView =
 export type Said = { seq: number; kind: string; to: string[]; ago: string; minutes: number; body: string; answered?: boolean }
 // One thing anyone told the room, as check-inbox's `history` prints it.
 export type Heard = Said & { from: string }
-// A teammate's table, opened from the room: who, whether they're online (and
-// then `active`, a turn in the last ten minutes, or idle, when known), their
-// away note, and the last few things they said, newest first. `me` when it is
-// your own.
-export type Table = { who: string; name: string; me: boolean; online: boolean; active?: boolean; away: string | null; messages: Said[] }
-
 declare module 'claude-code' {
   interface PluginState {
     coffeehouse: {
       room: Shaped<RoomView | null>
-      table: Shaped<Table | null>
-      // The room's History while it is open, and which messages in the pane are opened whole.
+      // The room's messages, for the feed, and which ones are opened whole.
       history: Shaped<Heard[] | null>
       expanded: Shaped<number[]>
+      // How many of the feed's messages show.
+      feedShown: number
+      // Unreads on: the feed shows only what's new.
+      unreadsOnly: boolean
+      // The Offline line under People, opened to list them.
+      offlineOpen: boolean
       home: string | null
     }
   }

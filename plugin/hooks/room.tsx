@@ -1,53 +1,61 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderNode } from 'claude-code'
 
-import type { Ask, Fresh, Heard, RoomView, Said, Seat, Table } from '../types'
-import { CLIP_ROWS, MAX_ASKS, SEAT_CELLS, SEAT_SIZE, clip, freshHow, heardHow, roomView, saidHow, seatCells, seatSvg, shortAgo, someNames } from './room-scene'
+import type { Ask, Heard, RoomView, Seat } from '../types'
+import { FEED_CLIP_ROWS, SEAT_CELLS, SEAT_SIZE, clip, heardHow, roomView, seatCells, seatSvg, shortAgo } from './room-scene'
 import type { Pose, Status } from './room-scene'
 import type { Hooks } from './register'
-import { moreLine } from './room-scene'
 import { SEND_TOOL } from './one-yes'
 
-// The Coffeehouse room as a pane beside the chat, in four parts, each only
-// when it has something:
-// - Needs you: a question waiting on you, a red card with Reply, which opens
-//   the inbox (Claude drafts the answer and nothing is sent without your
-//   yes), and Later, which sets it aside. When Claude already drafted a
-//   reply (in a turn it started for the message), the card shows it whole,
-//   with Send, which sends it as shown, and Edit, which puts it in the prompt.
-// - Open questions: the ones you set aside, grey, with Reply and Undo. They
-//   stay until someone answers them; nothing is sent to whoever asked.
-// - New since you looked: everything else that came in, a blue dot each, a
-//   reply to your own question first, until you press Mark all read.
-// - In the room: every teammate at a table, drawn as a picture in the desktop
-//   app and as pixel cells in the terminal, with the last thing they told the
-//   room beside them.
+// The Coffeehouse room as a pane beside the chat, read top to bottom:
+// - The header: "Coffeehouse room", with who is active and idle and how
+//   many people under it, and New message top right; below, how many
+//   messages are new, with Mark all read. No room's own name: rooms have
+//   none yet.
+// - The feed: the room's messages, newest first, five at a time with Show
+//   more. Nothing in it is a to-do: what was sent to you has a For you tag,
+//   as a mention does, and any message has Reply (on hover in an app), which
+//   starts the answer in the prompt box ("Reply to Anirudh's question #12
+//   with: ") for the person to finish; Claude drafts it and nothing is sent
+//   without their yes. New message starts one to the room, or to the people
+//   it names. When Claude already drafted a reply (in a turn it started
+//   for the message), the item shows it whole, with Send, which sends it as
+//   shown, and Edit, which puts it in the prompt. What you haven't looked at
+//   is drawn in full, the rest dimmed: no dots, the header counts them.
+// - People, under a PEOPLE heading: you first, then everyone online, each with their
+//   picture, the name with a green dot after it for active or a yellow one
+//   for idle, and the last thing they told the room; then who is offline, folded
+//   into one line that opens.
 // The line above the prompt points here: it says who is active and what
-// waits on you, and the whole line is a button that opens this pane.
+// was sent to you, and the whole line is a button that opens this pane.
 // It opens by itself in an app when the session is in a room, and stays shut
 // in later sessions once the person closes it, until /room.
-// Pressing a name opens that teammate's table: the last few things they told
-// the room, and an Ask button that starts a question to them in the prompt.
-// History, from the header (or /room history), lists the room's last
-// messages from everyone, newest first. A long message, there or at a table, shows its first few rows, and `more`
-// opens it whole in place.
-// Kept to few words: what a mark can say (a dot for unread, a bubble for a
-// wait) is not written out, and each line is one row, the rest a press away.
+// In an app, Ask on a teammate's row starts a question to them in the prompt.
+// A long message shows its first two rows, and Read more opens it whole.
+// A teammate's words are shown to the person and never put in a prompt.
 
 const PANE = 'room'
+// The presence dot's colors where it is drawn as a picture, which can't take
+// the theme's names: a green and an amber that read on light and dark alike.
+const DOT = { active: '#2EA043', idle: '#D29922' }
 const TITLE = 'Coffeehouse'
 const POLL_MS = 5000
-const INBOX = 'coffeehouse:inbox'
 // Kept across sessions: the person closed the pane, so it doesn't open unasked.
 const CLOSED = 'roomClosed'
 
 // Change a tag when its value's fields change: it declines what an earlier
 // version stored, which outlives a reload.
 const room = atom({ plugin: 'coffeehouse', key: 'room' } as const, null, { shape: 'room-6' })
-const table = atom({ plugin: 'coffeehouse', key: 'table' } as const, null, { shape: 'table-2' })
 // The room's History while it is open, and which messages are opened whole.
 const history = atom({ plugin: 'coffeehouse', key: 'history' } as const, null, { shape: 'history-3' })
 const expanded = atom({ plugin: 'coffeehouse', key: 'expanded' } as const, [], { shape: 'expanded-1' })
+// How many of the feed's messages show; "Show more" adds a page.
+const FEED_PAGE = 5
+const feedShown = atom({ plugin: 'coffeehouse', key: 'feedShown' } as const, FEED_PAGE)
+// Unreads on: the feed shows only what's new to the person. For the session.
+const unreadsOnly = atom({ plugin: 'coffeehouse', key: 'unreadsOnly' } as const, false)
+// The Offline line under People, opened to list them.
+const offlineOpen = atom({ plugin: 'coffeehouse', key: 'offlineOpen' } as const, false)
 // The folder the room was found from. The session's folder moves when Claude
 // changes into a subfolder or another checkout; the room stays where it was.
 const home = atom({ plugin: 'coffeehouse', key: 'home' } as const, null)
@@ -78,11 +86,6 @@ async function readRoom($: EngineInterface): Promise<RoomView> {
   }
 }
 
-async function readTable($: EngineInterface, seat: Pick<Seat, 'who' | 'name'>, me: boolean): Promise<Table> {
-  const got = (await checkInbox($, ['person', seat.who], await projectDir($))) as Partial<Table>
-  return { who: seat.who, name: seat.name, me, online: got.online === true, ...(typeof got.active === 'boolean' ? { active: got.active } : {}), away: got.away ?? null, messages: got.messages ?? [] }
-}
-
 async function readHistory($: EngineInterface): Promise<Heard[]> {
   const got = (await checkInbox($, ['history'], await projectDir($))) as { messages?: Heard[] }
   return got.messages ?? []
@@ -101,48 +104,41 @@ async function poll($: EngineInterface): Promise<RoomView> {
     $.clock.every(POLL_MS, () => void poll($).catch(() => undefined))
   }
   if (JSON.stringify(await read($, room)) !== JSON.stringify(next)) await update($, room, () => next)
-  const open = await read($, table)
-  if (open) {
-    const fresh = await readTable($, open, open.me).catch(() => open)
-    if (JSON.stringify(fresh) !== JSON.stringify(open)) await update($, table, () => fresh)
-  }
+  // The room's messages are the feed, so they're read on every poll while
+  // in a room (a local file, no network).
   const heard = await read($, history)
-  if (heard) {
+  if (next.kind === 'room') {
     const fresh = await readHistory($).catch(() => heard)
-    if (JSON.stringify(fresh) !== JSON.stringify(heard)) await update($, history, () => fresh)
+    if (fresh && JSON.stringify(fresh) !== JSON.stringify(heard)) await update($, history, () => fresh)
   }
   // Only messages still on view stay opened, so the list can't grow forever.
-  const onView = new Set([...((await read($, history)) ?? []), ...((await read($, table))?.messages ?? []), ...(next.kind === 'room' ? next.fresh : [])].map(m => m.seq))
+  const onView = new Set([...((await read($, history)) ?? []), ...(next.kind === 'room' ? next.fresh : [])].map(m => m.seq))
   const opened = await read($, expanded)
   if (opened.some(seq => !onView.has(seq))) await update($, expanded, () => opened.filter(seq => onView.has(seq)))
   return next
 }
 
-async function openTable($: EngineInterface, seat: Seat, me: boolean): Promise<void> {
-  try {
-    const got = await readTable($, seat, me)
-    await update($, table, () => got)
-  } catch (err) {
-    $.ui.toast(`Coffeehouse couldn't open ${seat.name}'s table: ${err instanceof Error ? err.message : String(err)}`)
-  }
-}
-
-async function openHistory($: EngineInterface): Promise<void> {
-  try {
-    const got = await readHistory($)
-    await update($, table, () => null)
-    await update($, history, () => got)
-  } catch (err) {
-    $.ui.toast(`Coffeehouse couldn't read the room's history: ${err instanceof Error ? err.message : String(err)}`)
-  }
-}
-
-// Back to the room view: no table or History open, nothing opened whole, so
-// a pane that isn't showing them doesn't keep reading them.
+// Back to the room view: nothing opened whole, and the feed back to its
+// first few messages.
 async function resetView($: EngineInterface): Promise<void> {
-  await update($, table, () => null)
-  await update($, history, () => null)
   await update($, expanded, () => [])
+  await update($, feedShown, () => FEED_PAGE)
+}
+
+// A message's words as drawn: a run of 32 or more characters with no space
+// (a long path, say) gets a zero-width break every 24, so it wraps inside the
+// pane instead of pushing past its edge. Left whole, so they copy exactly:
+// links, so they open; code in backticks; and hashes, such as a commit's.
+// Counted in characters, not UTF-16 units, so an emoji is never split.
+export function breakable(text: string): string {
+  return text
+    .split(/(```[\s\S]*?```|`[^`\n]*`)/u)
+    .map((part, i) =>
+      i % 2 === 1
+        ? part
+        : part.replace(/\S{32,}/gu, run => (/:\/\/|[0-9a-f]{32,}/iu.test(run) ? run : run.replace(/(.{24})/gu, '$1\u200b'))),
+    )
+    .join('')
 }
 
 // Opens a long message whole, or clips it again.
@@ -217,15 +213,26 @@ async function sendSuggested($: EngineInterface, ask: Ask): Promise<void> {
 // for the person to change and send. What they send is their own words, so
 // it goes out with no second question either (one-yes.ts).
 async function editSuggested($: EngineInterface, ask: Ask): Promise<void> {
-  await $.prompt.fill({ text: `Reply to ${ask.from}'s question #${ask.seq}: ${ask.draft ?? ''}` })
+  await $.prompt.fill({ text: `${replyStart(ask.from, 'ask', ask.seq)}${ask.draft ?? ''}` })
 }
 
-async function openInbox($: EngineInterface): Promise<void> {
-  try {
-    await $.command.run({ command: INBOX, args: '' })
-  } catch {
-    await $.prompt.fill({ text: `/${INBOX}` })
-  }
+// Reply starts the answer in the prompt box, naming whose message it is and
+// its number, for the person to finish with what to say. Claude reads the
+// message itself by its number: the teammate's words are never copied into
+// the person's prompt, where they would read as the person's own.
+export function replyStart(from: string, kind: string, seq: number, mine = false): string {
+  const what = kind === 'ask' ? 'question' : 'message'
+  return mine ? `Follow up on my ${what} #${seq} with: ` : `Reply to ${from}'s ${what} #${seq} with: `
+}
+
+async function replyPrompt($: EngineInterface, from: string, kind: string, seq: number, mine = false): Promise<void> {
+  await $.prompt.fill({ text: replyStart(from, kind, seq, mine) })
+}
+
+// New message starts one in the prompt box, to the room or, by naming them,
+// to one or more people; Claude drafts it and nothing goes without a yes.
+async function newMessage($: EngineInterface): Promise<void> {
+  await $.prompt.fill({ text: 'Tell the room: ' })
 }
 
 // The command that opens the pane, as this client registered it (`room`,
@@ -236,14 +243,13 @@ export function roomCommand(): string | null {
   return command
 }
 
-// Opens the pane: at the room's History for `/room history`, else at the
-// room, leaving any table or History that was open, since the room view is
-// where what waits on you is. /room and the button on the line above the
-// prompt both come through here, so they can't differ.
-export async function openRoom($: EngineInterface, at: 'room' | 'history' = 'room'): Promise<void> {
+// Opens the pane at the room, with nothing opened whole and the feed at its
+// first page. /room (and `/room history`, from when
+// History was its own view) and the button on the line above the prompt
+// all come through here, so they can't differ.
+export async function openRoom($: EngineInterface): Promise<void> {
   await $.store.delete(CLOSED)
-  if (at === 'history') await openHistory($)
-  else await resetView($)
+  await resetView($)
   await poll($)
   await $.ui.open({ id: PANE, title: TITLE })
 }
@@ -256,17 +262,6 @@ async function markLooked($: EngineInterface, upTo: number): Promise<void> {
     await poll($)
   } catch (err) {
     $.ui.toast(`Coffeehouse couldn't mark these read: ${err instanceof Error ? err.message : String(err)}`)
-  }
-}
-
-// Later sets a question aside: it stops being red, here and on the line above
-// the prompt, and nothing is sent to whoever asked. Undo puts it back.
-async function setAside($: EngineInterface, seq: number, aside: boolean): Promise<void> {
-  try {
-    await checkInbox($, [aside ? 'later' : 'undo-later', String(seq)], await projectDir($))
-    await poll($)
-  } catch (err) {
-    $.ui.toast(`Coffeehouse couldn't ${aside ? 'set the question aside' : 'bring the question back'}: ${err instanceof Error ? err.message : String(err)}`)
   }
 }
 
@@ -290,10 +285,8 @@ export const roomHooks: Hooks = on => {
   ticking = false
   command = null
 
-  on('command.run', { command: 'room' }, async ($, e) => {
-    // `/room history` opens it at the room's History; plain
-    // `/room`, at the room.
-    await openRoom($, String((e as { args?: unknown }).args ?? '').trim().toLowerCase() === 'history' ? 'history' : 'room')
+  on('command.run', { command: 'room' }, async $ => {
+    await openRoom($)
     return { text: 'Coffeehouse room opened.' }
   })
 
@@ -307,9 +300,11 @@ export const roomHooks: Hooks = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Markdown } = $.ui.resolve(e)
     const view = await read($, room)
-    const open = await read($, table)
     const heard = await read($, history)
     const opened = await read($, expanded)
+    const shownCount = await read($, feedShown)
+    const onlyNew = await read($, unreadsOnly)
+    const offlineShown = await read($, offlineOpen)
     const columns = e.props.bodyColumns
     const graphic = e.surface !== 'terminal'
 
@@ -331,10 +326,33 @@ export const roomHooks: Hooks = on => {
       )
     }
 
+    // A message clipped to `rows`, unless that would hide a single line: Read
+    // more takes a line itself, so it would save nothing. The count is a
+    // guess from characters, and an app's font fits more on a line than that.
+    const clipped = (body: string, rows: number) => {
+      const cut = clip(body, columns, rows)
+      return cut.hidden <= 1 ? { text: body, hidden: 0 } : cut
+    }
+
+    // Read more opens a clipped message whole in place; Show less clips it
+    // again.
+    const inPane = (key: string, label: string, opens: boolean, onPress: () => Promise<unknown>) => (
+      // A desktop draws every Button with padding of its own, so in an app the
+      // Box moves it back by that much (a cell and a half, as measured on the
+      // desktop app), flush with the text above. The label
+      // is a quiet grey, and turns to the text color under the pointer; a
+      // small arrow after it says whether it opens more or closes it.
+      <Box key={`${key}-at`} flexDirection="row" {...(graphic ? { position: 'relative' as const, left: -1.5 } : {})}>
+        <Button key={key} label={label} plain onPress={() => onPress()} hover={{ color: 'text' }}>
+          <Text dimColor>{`${label} ${opens ? '▾' : '▴'}`}</Text>
+        </Button>
+      </Box>
+    )
+    const readMore = (seq: number, whole: boolean) => inPane(`more-${seq}`, whole ? 'Show less' : 'Read more', !whole, () => toggleOpen($, seq))
+
     // The picture for one seat: a vector drawing where the surface has one,
-    // pixel cells in a terminal wide enough to keep words beside it. `scale`
-    // draws it larger on a table that was opened.
-    const picture = (key: string, pose: Pose, steam: boolean, scale = 1) => {
+    // pixel cells in a terminal wide enough to keep words beside it.
+    const picture = (key: string, pose: Pose, steam: boolean) => {
       if (e.surface === 'terminal') {
         if (columns < 36) return null
         const { Raster } = $.ui.resolve(e)
@@ -345,123 +363,54 @@ export const roomHooks: Hooks = on => {
       const { Svg } = elements
       const alt =
         pose === 'asking' ? 'Waiting on you' : pose === 'waited' ? "You're waiting on their answer" : pose === 'away' ? 'Away' : steam ? 'Spoke in the last hour' : 'Online'
-      return <Svg source={seatSvg(pose, steam)} alt={alt} width={SEAT_SIZE.width * scale} height={SEAT_SIZE.height * scale} isInteractive />
+      return <Svg source={seatSvg(pose, steam)} alt={alt} width={SEAT_SIZE.width} height={SEAT_SIZE.height} isInteractive />
     }
     const pose = (seat: Seat): Pose => (seat.away ? 'away' : seat.waited ? 'waited' : 'here')
 
-    // One message: what it was and when, then its words as markdown, so a
-    // link opens. One taller than CLIP_ROWS shows its first rows, still as
-    // markdown, and `▸ n more lines`, which opens it whole in place; `▾ less`
-    // clips it again. A teammate's own words, never put in a prompt. With
-    // `sentence`, its header is a sentence (History); else what it was (a table).
-    const said = (m: Said | Heard, sentence = false) => {
-      const cut = clip(m.body, columns, CLIP_ROWS)
-      const whole = cut.hidden === 0 || opened.includes(m.seq)
-      const how = 'from' in m && sentence ? heardHow(m.from, m.kind, m.to, view.me?.who) : null
-      return (
-        <Box key={`said-${m.seq}`} flexDirection="column">
-          <Box flexDirection="row" justifyContent="space-between" gap={1}>
-            {how ? (
-              <Text dimColor size="footnote" wrap="truncate-end">
-                <Text weight="semibold">{how.who}</Text>
-                {` ${how.verb} `}
-                {how.forMe ? <Text color="claude">{how.to}</Text> : how.to}
-                {m.answered ? ' ✓' : ''}
-              </Text>
-            ) : (
-              <Text dimColor size="footnote" wrap="truncate-end">
-                {saidHow(m.kind, m.to)}
-                {m.answered ? ' ✓' : ''}
-              </Text>
-            )}
-            <Text dimColor size="footnote">{m.ago}</Text>
-          </Box>
-          <Markdown text={whole ? m.body : cut.text} />
-          {cut.hidden > 0 && (
-            <Box flexDirection="row">
-              <Button
-                key={`more-${m.seq}`}
-                label={whole ? '▾ less' : `▸ ${cut.hidden} more line${cut.hidden === 1 ? '' : 's'}`}
-                plain
-                dimColor
-                onPress={() => toggleOpen($, m.seq)}
-              />
-            </Box>
-          )}
-        </Box>
-      )
+    // Whether someone is working now, after their name: a 6px dot drawn where
+    // the surface draws pictures, green when active and amber when idle; a
+    // text dot in the terminal, in the theme's own green and yellow.
+    const dot = (active: boolean) => {
+      const elements = $.ui.resolve(e)
+      if (graphic && 'Svg' in elements) {
+        const { Svg } = elements
+        const fill = active ? DOT.active : DOT.idle
+        return <Svg source={`<svg xmlns="http://www.w3.org/2000/svg" width="6" height="6" viewBox="0 0 6 6"><circle cx="3" cy="3" r="3" fill="${fill}"/></svg>`} alt={active ? 'Active' : 'Idle'} width={6} height={6} />
+      }
+      return <Text color={active ? 'success' : 'warning'}>●</Text>
     }
 
-    // The room's History: its last messages from everyone, newest first.
-    if (heard) {
-      return (
-        <Box flexDirection="column" gap={1}>
-          <Box flexDirection="row" gap={1}>
-            <Button key="back" label="‹ Room" plain dimColor onPress={() => update($, history, () => null)} />
-            <Text weight="semibold">History</Text>
-          </Box>
-          {heard.length === 0 && <Text dimColor>Nothing said yet.</Text>}
-          {heard.map(m => said(m, true))}
-        </Box>
-      )
+    // The line under a name: their away note when they set one, written for
+    // just this; else the last thing they told the room this week.
+    const subline = (seat: Seat) => {
+      const note = view.awayNotes[seat.who]
+      return note ? `Away · ${note}` : seat.said || 'Nothing said this week'
     }
 
-    // A teammate's table, opened: the picture larger, their state in a few
-    // words, an Ask button, then what they last told the room, newest first.
-    // Their own words, drawn as markdown so a link opens, never put in a prompt.
-    if (open) {
-      const steam = open.online && (open.messages[0]?.minutes ?? Infinity) < 60
-      const state = open.away ? `Away · ${open.away}` : !open.online ? 'Offline' : open.active === undefined ? 'Online' : open.active ? 'Active' : 'Idle'
-      return (
-        <Box flexDirection="column" gap={1}>
-          <Box flexDirection="row">
-            <Button key="back" label="‹ Room" plain dimColor onPress={() => update($, table, () => null)} />
-          </Box>
-          <Box flexDirection="row" gap={2} alignItems="center">
-            {picture(`table-${open.who}`, open.online ? 'here' : 'away', steam, 2)}
-            <Box flexDirection="column" flexShrink={1} gap={1}>
-              <Text size="heading" weight="semibold">{open.name}</Text>
-              <Text dimColor wrap="truncate-end">{state}</Text>
-              {!open.me && (
-                <Box flexDirection="row">
-                  <Button key={`ask-${open.who}`} label={`Ask ${open.name}`} onPress={() => askPrompt($, open.name)} />
-                </Box>
-              )}
-            </Box>
-          </Box>
-          {open.messages.length === 0 && <Text dimColor>Nothing said this week.</Text>}
-          {open.messages.map(m => said(m))}
-        </Box>
-      )
-    }
-
-    // A name is a plain button: pressing it opens that teammate's table. A dot
-    // after it: they sent something you haven't read.
-    const name = (seat: Seat, me: boolean) => (
-      <Button key={`open-${seat.who}`} plain onPress={() => openTable($, seat, me)}>
-        <Text weight="semibold">{seat.name}</Text>
-        {seat.fresh ? <Text color="suggestion"> ●</Text> : ''}
-      </Button>
-    )
-
-    // One row per teammate: picture, name, when, and the first line of what
-    // they said. In an app, an Ask button shows while the pointer is on the row.
+    // One row per person: their picture, the name with a dot after it for
+    // whether they're working now (green when active, or online where the
+    // relay doesn't tell; yellow when idle; none when offline), when they last
+    // spoke, and the first line of what they said. In an app, Ask shows while the pointer is
+    // on a teammate's row.
     const row = (seat: Seat, key: string, me = false) => (
       <Box key={key} flexDirection="row" gap={1}>
         {picture(`pic-${key}`, pose(seat), seat.steam)}
         <Box flexDirection="column" flexGrow={1} flexShrink={1}>
           <Box flexDirection="row" justifyContent="space-between" gap={1}>
-            {name(seat, me)}
+            <Box flexDirection="row" alignItems="center" gap="xs" flexShrink={1}>
+              <Text weight="semibold" wrap="truncate-end">{seat.name}</Text>
+              {seat.away ? null : dot(seat.active !== false)}
+            </Box>
             <Box flexDirection="row" gap={1}>
               {graphic && !me && (
                 <Box display="none" hover={{ display: 'flex' }}>
                   <Button key={`quick-${seat.who}`} label="Ask" plain dimColor onPress={() => askPrompt($, seat.name)} />
                 </Box>
               )}
-              <Text dimColor size="footnote">{seat.ago}</Text>
+              {seat.ago ? <Text dimColor size="footnote">{seat.ago}</Text> : null}
             </Box>
           </Box>
-          <Text dimColor wrap="truncate-end">{seat.said}</Text>
+          <Text dimColor wrap="truncate-end">{subline(seat)}</Text>
         </Box>
       </Box>
     )
@@ -478,154 +427,175 @@ export const roomHooks: Hooks = on => {
       </Box>
     )
 
-    const card = (ask: Ask) => (
-      <Box
-        key={`ask-${ask.seq}`}
-        flexDirection="row"
-        gap={1}
-        padding={1}
-        {...(graphic ? { backgroundColor: 'rgba(255,107,128,0.12)' } : { borderStyle: 'round', borderColor: 'error' })}
-      >
-        {picture(`pic-ask-${ask.seq}`, 'asking', false)}
-        <Box flexDirection="column" flexGrow={1} flexShrink={1} gap={1}>
-          <Box flexDirection="row" justifyContent="space-between" gap={1}>
-            <Text color="error" weight="semibold">{ask.from} is waiting on you</Text>
-            {ask.ago ? <Text dimColor size="footnote">{ask.ago.replace(/ ago$/, '')}</Text> : null}
-          </Box>
-          <Text wrap="wrap">{ask.body.split('\n').slice(0, 3).join('\n')}</Text>
-          {ask.draft ? suggestion(ask) : null}
-          <Box flexDirection="row" gap={1}>
-            {ask.draft
-              ? [
-                  <Button key={`send-${ask.seq}`} label="Send" variant="primary" onPress={() => sendSuggested($, ask)} />,
-                  <Button key={`edit-${ask.seq}`} label="Edit" onPress={() => editSuggested($, ask)} />,
-                ]
-              : <Button key={`reply-${ask.seq}`} label="Reply" variant="primary" onPress={() => openInbox($)} />}
-            <Button key={`later-${ask.seq}`} label="Later" onPress={() => setAside($, ask.seq, true)} />
-          </Box>
-        </Box>
-      </Box>
-    )
+    const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-    // A question set aside: grey, one line, still open. Reply answers it as
-    // the red card's does; Undo makes it red again.
-    const aside = (ask: Ask) => (
-      <Box
-        key={`aside-${ask.seq}`}
-        flexDirection="column"
-        gap={1}
-        padding={1}
-        {...(graphic ? { backgroundColor: 'rgba(128,128,128,0.10)' } : { borderStyle: 'round', borderColor: 'inactive' })}
-      >
-        <Box flexDirection="row" justifyContent="space-between" gap={1}>
-          <Text wrap="truncate-end">
-            <Text weight="semibold">{ask.from}</Text>
-            <Text dimColor> asked you</Text>
-          </Text>
-          {ask.ago ? <Text dimColor size="footnote">{shortAgo(ask.ago)}</Text> : null}
+    // "For you": a small tag on what was sent to you or waits on you, in
+    // place of a section of its own. A badge: small, medium weight, on a
+    // faint grey that sits on a light or a dark theme alike, in the theme's
+    // own text color, so no team's brand is built in. The kit has no corner
+    // radius.
+    const forYou = (key: string) =>
+      graphic ? (
+        <Box key={key} backgroundColor="rgba(128,128,128,0.16)" paddingX={1}>
+          <Text size="footnote" weight="medium">For you</Text>
         </Box>
-        <Text dimColor wrap="truncate-end">{ask.body.split('\n')[0]}</Text>
-        <Box flexDirection="row" gap={1}>
-          <Button key={`reply-${ask.seq}`} label="Reply" onPress={() => openInbox($)} />
-          <Button key={`undo-later-${ask.seq}`} label="Undo" plain dimColor onPress={() => setAside($, ask.seq, false)} />
-        </Box>
-      </Box>
-    )
+      ) : (
+        <Text key={key} color="claude" weight="semibold">For you</Text>
+      )
 
-    // One thing that came in since you looked: a dot, who to whom, and its
-    // words as markdown, clipped as History clips them. A teammate's own words,
-    // never put in a prompt.
-    const fresh = (m: Fresh) => {
-      const cut = clip(m.body, Math.max(1, columns - 2), CLIP_ROWS)
+    // The feed: the room's messages, newest first, as one list. Nothing in it
+    // is a to-do: what was sent to you is marked For you, as a mention is, and
+    // any message can be replied to; what you haven't looked at yet is drawn
+    // in full, what you have, dimmed.
+    const me = view.me?.who
+    const asks = new Map(view.asks.map(a => [a.seq, a]))
+    const fresh = new Map(view.fresh.map(m => [m.seq, m]))
+    const fresher = new Set(view.freshSeqs)
+    const bySeq = new Map<number, Heard>((heard ?? []).map(m => [m.seq, m]))
+    // A question or a new message older than the history read is still listed.
+    for (const a of view.asks) {
+      if (!bySeq.has(a.seq)) bySeq.set(a.seq, { seq: a.seq, from: a.from, kind: 'ask', to: me ? [me] : [], ago: a.ago ?? '', minutes: 0, body: a.body })
+    }
+    for (const m of view.fresh) {
+      if (!bySeq.has(m.seq)) bySeq.set(m.seq, { seq: m.seq, from: m.from, kind: m.kind, to: m.to, ago: m.ago, minutes: 0, body: m.body })
+    }
+    const feed = [...bySeq.values()].filter(m => !onlyNew || fresher.has(m.seq)).sort((a, b) => b.seq - a.seq)
+    const page = feed.slice(0, shownCount)
+    const hiddenCount = feed.length - page.length
+
+    const item = (m: Heard) => {
+      const ask = asks.get(m.seq)
+      const mine = me !== undefined && m.from === me
+      const isNew = fresher.has(m.seq)
+      const forMe = !mine && (ask !== undefined || fresh.get(m.seq)?.replyToMe === true || (me !== undefined && m.to.includes(me)))
+      const how = heardHow(m.from, m.kind, m.to, me)
+      const cut = clipped(m.body, FEED_CLIP_ROWS)
       const whole = cut.hidden === 0 || opened.includes(m.seq)
-      const how = freshHow(m, view.me?.who)
+      const reply = () => replyPrompt($, m.from, m.kind, m.seq, mine)
+      const actions: RenderNode[] = []
+      // A reply Claude drafted is an offer: Send sends it as shown, Edit puts
+      // it in the prompt. Gone once anyone has answered.
+      const drafted = ask?.draft && !m.answered ? ask : undefined
+      if (drafted) {
+        actions.push(<Button key={`send-${m.seq}`} label="Send" variant="primary" onPress={() => sendSuggested($, drafted)} />)
+        actions.push(<Button key={`edit-${m.seq}`} label="Edit" onPress={() => editSuggested($, drafted)} />)
+      } else if (!graphic && forMe) {
+        // The terminal has no pointer to hover with: Reply shows on what was
+        // sent to you.
+        actions.push(<Button key={`reply-${m.seq}`} label="Reply" onPress={reply} />)
+      }
+      // In an app every message, yours too, has Reply while the pointer is on it.
+      const hoverReply =
+        graphic && !drafted ? (
+          <Box display="none" hover={{ display: 'flex' }}>
+            <Button key={`reply-${m.seq}`} label="Reply" plain dimColor onPress={reply} />
+          </Box>
+        ) : null
       return (
-        <Box key={`new-${m.seq}`} flexDirection="row" gap={1}>
-          <Text color="suggestion">●</Text>
-          <Box flexDirection="column" flexGrow={1} flexShrink={1}>
-            <Box flexDirection="row" justifyContent="space-between" gap={1}>
-              {how.replyToMe ? (
-                <Text color="suggestion" weight="semibold" wrap="truncate-end">
-                  {how.who}
-                  {how.rest}
-                </Text>
-              ) : (
-                <Text wrap="truncate-end">
-                  <Text weight="semibold">{how.who}</Text>
-                  <Text dimColor>{how.rest}</Text>
-                </Text>
-              )}
+        // In an app the whole message lights faintly under the pointer, with
+        // its Reply, and room around the text. The Box moves back by its side
+        // padding, so the text itself stays flush with the rest of the pane.
+        <Box
+          key={`item-${m.seq}`}
+          flexDirection="column"
+          // Never wider than the pane: a long word wraps or is cut, and the
+          // Reply at the right edge stays in view.
+          minWidth={0}
+          overflow="hidden"
+          {...(graphic ? { paddingX: 1, paddingY: 'xs' as const, position: 'relative' as const, left: -1, hover: { backgroundColor: 'rgba(128,128,128,0.08)' } } : {})}
+        >
+          <Box flexDirection="row" justifyContent="space-between" gap={1}>
+            <Box flexDirection="row" gap={1} flexShrink={1}>
+              {/* The name first and at full strength, read or not: it's what the
+                  eye looks for. What they did and to whom stays quiet. */}
+              <Text wrap="truncate-end">
+                <Text weight="semibold">{how.who}</Text>
+                <Text dimColor>{` ${how.verb} ${how.to}`}</Text>
+                {m.answered ? <Text dimColor> · answered</Text> : ''}
+              </Text>
+              {forMe ? forYou(`for-you-${m.seq}`) : null}
+            </Box>
+            <Box flexDirection="row" gap={1}>
+              {hoverReply}
               <Text dimColor size="footnote">{shortAgo(m.ago)}</Text>
             </Box>
-            <Markdown text={whole ? m.body : cut.text} />
-            {cut.hidden > 0 && (
-              <Box flexDirection="row">
-                <Button
-                  key={`more-${m.seq}`}
-                  label={whole ? '▾ less' : `▸ ${cut.hidden} more line${cut.hidden === 1 ? '' : 's'}`}
-                  plain
-                  dimColor
-                  onPress={() => toggleOpen($, m.seq)}
-                />
-              </Box>
-            )}
           </Box>
+          {isNew ? <Markdown text={breakable(whole ? m.body : cut.text)} /> : <Text dimColor wrap="wrap">{breakable(whole ? m.body : cut.text)}</Text>}
+          {drafted ? suggestion(drafted) : null}
+          {(cut.hidden > 0 || actions.length > 0) && (
+            <Box flexDirection="row" gap={1} alignItems="center">
+              {actions}
+              {cut.hidden > 0 && readMore(m.seq, whole)}
+            </Box>
+          )}
         </Box>
       )
     }
 
-    // A part's heading, in capitals, with what can be done to all of it.
-    const heading = (key: string, text: string, color: string | null, action?: RenderNode) => (
-      <Box key={key} flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
-        <Text {...(color ? { color } : { dimColor: true })} weight="semibold" size="footnote">
-          {text}
-        </Text>
-        {action ?? null}
-      </Box>
-    )
+    const members = view.memberCount ?? (view.me ? 1 : 0) + view.online.length + view.offline.length + view.offlineMore
+    const presence = !view.connected
+      ? 'reconnecting…'
+      : [view.active === null ? `${view.here} online` : `${view.active} active · ${view.here - view.active} idle`, plural(members, 'member', 'members')].join(' · ')
+    const offlineCount = view.offline.length + view.offlineMore
+    // Each online teammate's seat, where they spoke this week; one who didn't
+    // gets a seat with nothing said.
+    const seatBy = new Map(view.onlineSeats.map(seat => [seat.name, seat]))
+    const quietSeat = (name: string, active: boolean | null): Seat => ({ who: name, name, said: '', ago: '', away: false, steam: false, fresh: false, waited: false, active })
 
-    const asks = view.asks.slice(0, MAX_ASKS)
-    const moreAsks = view.asks.length - asks.length
-    const above = view.asks.length > 0 || view.later.length > 0 || view.freshCount > 0
-    const seated = view.seats.length > 0 || view.quiet.length > 0 || view.away.length > 0 || view.more > 0 || view.me !== null
-    const empty = !above && !seated
-
+    // Grouped by what belongs together: the header; the feed, each message a
+    // tight block (who, words, actions) with more room between messages, and
+    // Show more right under the last; then People, its footer lines together.
+    // The widest gaps are between those three.
     return (
-      <Box flexDirection="column" gap={1}>
-        <Box flexDirection="row" justifyContent="space-between">
-          <Text mono>coffeehouse</Text>
-          <Box flexDirection="row" gap={1}>
-            {view.connected ? (
-              <Text dimColor>
-                <Text color="claude">●</Text> {view.active === null ? `${view.here} here` : `${view.active} active · ${view.here - view.active} idle`}
-              </Text>
-            ) : (
-              <Text dimColor>reconnecting…</Text>
-            )}
-            <Button key="history" label="History" plain dimColor onPress={() => openHistory($)} />
+      <Box flexDirection="column" gap="lg">
+        {/* A heading that says what this is, who is here under it, and New
+            message top right; what's new with Mark all read below. Rooms
+            have no name of their own yet, and a folder's differs from
+            teammate to teammate, so it names none. */}
+        <Box flexDirection="column" gap="sm">
+          <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
+            <Box flexDirection="column" flexShrink={1}>
+              <Text weight="semibold" wrap="truncate-end">Coffeehouse room</Text>
+              <Text dimColor size="footnote" wrap="truncate-end">{presence}</Text>
+            </Box>
+            {/* Unreads, a toggle drawn in text (the kit has no switch): ○ off,
+                ● on, in the accent color. ＋ New starts a new message, as a
+                compose button does; its label names it for a screen reader. */}
+            <Box flexDirection="row" gap={1} alignItems="center">
+              <Button key="unreads" label={onlyNew ? 'Unreads on' : 'Unreads off'} plain onPress={() => update($, unreadsOnly, was => !was)}>
+                <Text dimColor={!onlyNew}>Unreads </Text>
+                <Text color={onlyNew ? 'suggestion' : undefined} dimColor={!onlyNew}>{onlyNew ? '●' : '○'}</Text>
+              </Button>
+              {/* Drawn as a real button, with the app's own outline, so it reads
+                  as something to press. */}
+              <Button key="new-message" label="New message" onPress={() => newMessage($)}>
+                <Text>＋ New</Text>
+              </Button>
+            </Box>
           </Box>
-        </Box>
-        {view.asks.length > 0 && heading('needs-you', `NEEDS YOU · ${view.asks.length}`, 'error')}
-        {asks.map(card)}
-        {moreAsks > 0 && <Text color="error">+{moreAsks} more waiting on you</Text>}
-        {view.later.length > 0 && heading('open-questions', `OPEN QUESTIONS · ${view.later.length}`, null)}
-        {view.later.map(aside)}
-        {view.freshCount > 0 &&
-          heading(
-            'new-since',
-            `NEW SINCE YOU LOOKED · ${view.freshCount}`,
-            'suggestion',
-            view.freshUpTo !== null ? <Button key="looked" label="Mark all read" onPress={() => markLooked($, view.freshUpTo as number)} /> : undefined,
+          {view.freshCount > 0 && view.freshUpTo !== null && (
+            <Box flexDirection="row" gap={1} alignItems="center">
+              <Text color="suggestion" size="footnote">{view.freshCount} new</Text>
+              <Button key="looked" label="Mark all read" plain dimColor onPress={() => markLooked($, view.freshUpTo as number)} />
+            </Box>
           )}
-        {view.fresh.map(fresh)}
-        {view.freshCount > view.fresh.length && <Text dimColor>+{view.freshCount - view.fresh.length} more in History</Text>}
-        {above && seated && heading('in-the-room', 'IN THE ROOM', null)}
-        {view.seats.map(seat => row(seat, `seat-${seat.who}`))}
-        {view.quiet.length > 0 && <Text dimColor wrap="truncate-end">Here · {someNames(view.quiet)}</Text>}
-        {view.away.length > 0 && <Text dimColor wrap="truncate-end">Away · {someNames(view.away.map(a => a.name))}</Text>}
-        {view.more > 0 && <Text dimColor wrap="wrap">{moreLine(view.more, view.moreOffline)}</Text>}
-        {empty && <Text dimColor>Quiet this week.</Text>}
-        {view.me && row(view.me, 'me', true)}
+        </Box>
+        <Box flexDirection="column" gap="sm">
+          {feed.length === 0 && <Text dimColor>{onlyNew ? "You're all caught up." : 'Nothing said yet.'}</Text>}
+          {page.map(item)}
+          {hiddenCount > 0 && inPane('show-more', 'Show older messages', true, () => update($, feedShown, n => n + FEED_PAGE))}
+        </Box>
+        {/* People, under its heading: you first, then everyone online, active then
+            idle, each with their picture and last words; then who is offline,
+            drawn the same but with no dot, under a line that opens them. */}
+        <Box flexDirection="column" gap="sm">
+          <Text key="people" dimColor weight="semibold" size="footnote">PEOPLE</Text>
+          {view.me && row(view.me, 'me', true)}
+          {view.online.map(p => row(seatBy.get(p.name) ?? quietSeat(p.name, p.active), `online-${p.name}`))}
+          {offlineCount > 0 && inPane('offline', `Offline · ${offlineCount}`, !offlineShown, () => update($, offlineOpen, was => !was))}
+          {offlineShown && view.offline.map(seat => row(seat, `offline-${seat.name}`))}
+          {offlineShown && view.offlineMore > 0 && <Text dimColor>{`+${view.offlineMore} more`}</Text>}
+        </Box>
       </Box>
     )
   })

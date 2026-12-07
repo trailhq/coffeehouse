@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 320" width="880" height="320" role="img" aria-label="A Claude Code session. Above the prompt, one coffeehouse line takes turns saying Maya is waiting on you, Sam answered, and Answered Alex for you.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 320" width="880" height="320" role="img" aria-label="A Claude Code session. Above the prompt, one coffeehouse line takes turns saying Maya asked you, Sam answered, and Answered Alex for you.">
   <style>
     .t { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 15px; }
     .small { font-size: 13px; }
@@ -38,7 +38,7 @@
   <rect x="18" y="182" width="3" height="34" rx="1.5" fill="#d77757"/>
 
   <g class="line l1">
-    <text class="t" x="34" y="204"><tspan class="red">↩ Maya is waiting on you: "should the page stay…"</tspan><tspan class="dim"> · 2 unread · /coffeehouse:inbox</tspan></text>
+    <text class="t" x="34" y="204"><tspan class="blue">↩ Maya asked you: "should the page stay…"</tspan><tspan class="dim"> · 2 unread · /coffeehouse:inbox</tspan></text>
   </g>
   <g class="line l2">
     <text class="t" x="34" y="204"><tspan class="blue">✉ Sam answered: "yes, taking track 4…"</tspan><tspan class="dim"> · 1 unread · /coffeehouse:inbox</tspan></text>

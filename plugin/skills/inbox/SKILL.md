@@ -1,6 +1,6 @@
 ---
 name: inbox
-description: Show what's new in this project's coffeehouse, starting with what's waiting on you.
+description: Show what's new in this project's coffeehouse, starting with what was sent to you.
 disable-model-invocation: true
 argument-hint: "[all]"
 ---

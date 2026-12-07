@@ -412,9 +412,11 @@ function printStatus() {
       .filter(Boolean)
       .slice(0, MAX_QUESTIONS)
       .map((m) => ({ seq: m.seq, from: plain(m.from), body: readable(unsigned(m.body)), ago: ago(Date.now() - m.ts), ...(drafts.has(m.seq) ? { draft: drafts.get(m.seq) } : {}) }));
-  // What came in since the person last pressed Mark all read, apart from the
-  // questions above: replies to me first, then the rest, newest first.
-  const fresh = newSinceLooked(new Set(pending.toAnswer));
+  // What came in since the person last pressed Mark all read, questions to
+  // me among it: nothing waits on the person, so a question is new until
+  // they look, like any message. Replies to me first, then the rest.
+  const fresh = newSinceLooked(new Set());
+  const freshSet = new Set(fresh.map((m) => m.seq));
   const replies = fresh.filter((m) => m.replyToMe);
   emit({
     inRoom: true,
@@ -436,7 +438,9 @@ function printStatus() {
     // who I'm waiting on: a name and the first words of each, for the headline.
     // A question set aside no longer waits on me there.
     ...headlineItems(store),
-    waitingOnMe: needs.map((seq) => bySeq.get(seq)).filter(Boolean).map((m) => ({ who: plain(m.from), quote: firstWords(m.body), ...(drafts.has(m.seq) ? { ready: true } : {}) })),
+    // Only while new: once the person has looked, a question is read, as a
+    // mention is, whether or not they answer it.
+    waitingOnMe: needs.filter((seq) => freshSet.has(seq)).map((seq) => bySeq.get(seq)).filter(Boolean).map((m) => ({ who: plain(m.from), quote: firstWords(m.body), ...(drafts.has(m.seq) ? { ready: true } : {}) })),
     // The questions themselves, oldest first, for the room pane: the ones
     // that need me, and the ones set aside.
     questions: asked(needs),
@@ -447,6 +451,9 @@ function printStatus() {
     // message, and the newest of them whole, for the room pane.
     freshCount: fresh.length,
     freshUpTo: fresh.length ? Math.max(...fresh.map((m) => m.seq)) : null,
+    // Every new message's number, so the pane can tell new from read in its
+    // feed beyond the few listed whole below.
+    freshSeqs: fresh.map((m) => m.seq),
     fresh: orderFresh(fresh).map((m) => ({
       seq: m.seq,
       from: plain(m.from),
@@ -463,9 +470,39 @@ function printStatus() {
     unreadFrom: fresh.reduce((counts, m) => (isPlainName(m.from) ? { ...counts, [m.from]: (counts[m.from] ?? 0) + 1 } : counts), {}),
     // What each teammate last told the room, for "who's on what" in the band.
     people: whoIsOnWhat(s.members || [], Array.isArray(s.active) ? s.active : null),
+    // Everyone who spoke this week and is offline now, with their last words,
+    // for the room pane's People list (newer panes; older ones read `people`).
+    offline: offlineThisWeek(s.members || []),
+    // How many people the room has, for the pane's header.
+    memberCount: memberCount(s.members || []),
     update: newerAvailable(),
     latest: latest ? { seq: latest.seq, from: isPlainName(latest.from) ? latest.from : "a teammate", kind: latest.kind } : null,
   });
+}
+
+// Teammates who spoke in the last week and are not online now, by name,
+// each with the first words of the last thing they said and when.
+function offlineThisWeek(online, now = Date.now()) {
+  const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+  const here = new Set(online);
+  const last = new Map();
+  for (const m of store.messages()) {
+    if (!isPlainName(m.from) || m.status || m.from === room.name || now - m.ts > WEEK_MS || here.has(m.from)) continue;
+    const body = String(m.body).replace(/^From \p{Lu}[^\s:,]*(?: \p{Lu}[^\s:,]*){0,2}[:,]\s*/u, "").replace(/\*\*/g, "");
+    last.set(m.from, { ts: m.ts, said: firstWords(body, 90) });
+  }
+  return [...last.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, v]) => ({ name, said: v.said, ago: ago(now - v.ts), minutes: Math.max(0, Math.round((now - v.ts) / 60000)) }));
+}
+
+// How many people the room has: everyone online, me, and everyone who has
+// ever spoken in it. The relay names only who is online, so a member who
+// never spoke while offline isn't counted.
+function memberCount(online) {
+  const names = new Set([room.name, ...online.filter(isPlainName)]);
+  for (const m of store.messages()) if (isPlainName(m.from) && !m.status) names.add(m.from);
+  return names.size;
 }
 
 // One line per teammate heard from in the last week: the last thing they
@@ -539,8 +576,8 @@ function lookedUpTo() {
   return store.hookState().lookedSeq;
 }
 
-// Teammates' messages after the person last looked, oldest first, less the
-// questions waiting on them (shown apart) and the ones they answered;
+// Teammates' messages after the person last looked, oldest first, less any
+// in `open` and the ones they answered;
 // `replyToMe`, an answer to one of my own questions.
 function newSinceLooked(open) {
   const upTo = lookedUpTo();
