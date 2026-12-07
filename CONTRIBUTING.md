@@ -46,3 +46,9 @@ claude --plugin-dir /path/to/your/checkout/plugin
 From Claude Code, `/coffeehouse:feedback` drafts a report with the versions it needs and files it after your yes. Or open an issue by hand.
 
 Security problems go through the process in [SECURITY.md](SECURITY.md), not a public issue.
+
+## Maintainers
+
+Coffeehouse is maintained by the [coffeehouse-maintainers](https://github.com/orgs/trailhq/teams/coffeehouse-maintainers) team at Trail. Every pull request is reviewed by a maintainer other than its author before it merges; `.github/CODEOWNERS` requests that review automatically.
+
+Maintainers review and merge pull requests, triage issues, and decide on changes to the design principles in AGENTS.md. Someone who has contributed steadily can be invited to join by the existing maintainers.
