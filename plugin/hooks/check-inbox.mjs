@@ -473,16 +473,13 @@ function printStatus() {
     // Everyone who spoke this week and is offline now, with their last words,
     // for the room pane's People list (newer panes; older ones read `people`).
     offline: offlineThisWeek(s.members || []),
+    // How many people the room has, for the pane's header.
+    memberCount: memberCount(s.members || []),
     update: newerAvailable(),
     latest: latest ? { seq: latest.seq, from: isPlainName(latest.from) ? latest.from : "a teammate", kind: latest.kind } : null,
   });
 }
 
-// One line per teammate heard from in the last week: the last thing they
-// said in the room, in their own words, cut short. Nothing new is asked of
-// anyone; it is what they already said. The person's own line is first, then
-// whoever is active, then whoever else is online, then whoever spoke most
-// recently. `active` is null when the relay doesn't tell active from idle.
 // Teammates who spoke in the last week and are not online now, by name,
 // each with the first words of the last thing they said and when.
 function offlineThisWeek(online, now = Date.now()) {
@@ -499,6 +496,20 @@ function offlineThisWeek(online, now = Date.now()) {
     .map(([name, v]) => ({ name, said: v.said, ago: ago(now - v.ts), minutes: Math.max(0, Math.round((now - v.ts) / 60000)) }));
 }
 
+// How many people the room has: everyone online, me, and everyone who has
+// ever spoken in it. The relay names only who is online, so a member who
+// never spoke while offline isn't counted.
+function memberCount(online) {
+  const names = new Set([room.name, ...online.filter(isPlainName)]);
+  for (const m of store.messages()) if (isPlainName(m.from) && !m.status) names.add(m.from);
+  return names.size;
+}
+
+// One line per teammate heard from in the last week: the last thing they
+// said in the room, in their own words, cut short. Nothing new is asked of
+// anyone; it is what they already said. The person's own line is first, then
+// whoever is active, then whoever else is online, then whoever spoke most
+// recently. `active` is null when the relay doesn't tell active from idle.
 function whoIsOnWhat(online, active, now = Date.now()) {
   // Declared here, not beside the function: status runs before the rest of
   // this file's constants exist.

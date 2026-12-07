@@ -49,6 +49,8 @@ export type RoomView =
       freshSeqs: number[]
       // Online teammates at their tables, and the away ones folded into a line.
       seats: Seat[]
+      // Every online teammate's seat, those asking you included.
+      onlineSeats: Seat[]
       away: Seat[]
       // Online, but heard nothing from in the last week.
       quiet: string[]
@@ -64,6 +66,8 @@ export type RoomView =
       // an older script counted without naming.
       offline: Seat[]
       offlineMore: number
+      // How many people the room has, or null from an older script.
+      memberCount: number | null
       // Away notes by name: shown in place of a person's last message.
       awayNotes: Record<string, string>
     }

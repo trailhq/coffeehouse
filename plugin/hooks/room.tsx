@@ -126,10 +126,19 @@ async function resetView($: EngineInterface): Promise<void> {
 }
 
 // A message's words as drawn: a run of 32 or more characters with no space
-// (a path, a hash) gets a zero-width break every 24, so it wraps inside the
-// pane instead of pushing past its edge. Links are left whole, so they open.
+// (a long path, say) gets a zero-width break every 24, so it wraps inside the
+// pane instead of pushing past its edge. Left whole, so they copy exactly:
+// links, so they open; code in backticks; and hashes, such as a commit's.
+// Counted in characters, not UTF-16 units, so an emoji is never split.
 export function breakable(text: string): string {
-  return text.replace(/\S{32,}/g, run => (/:\/\//.test(run) ? run : run.replace(/(.{24})/g, '$1\u200b')))
+  return text
+    .split(/(```[\s\S]*?```|`[^`\n]*`)/u)
+    .map((part, i) =>
+      i % 2 === 1
+        ? part
+        : part.replace(/\S{32,}/gu, run => (/:\/\/|[0-9a-f]{32,}/iu.test(run) ? run : run.replace(/(.{24})/gu, '$1\u200b'))),
+    )
+    .join('')
 }
 
 // Opens a long message whole, or clips it again.
@@ -523,14 +532,14 @@ export const roomHooks: Hooks = on => {
       )
     }
 
-    const members = (view.me ? 1 : 0) + view.online.length + view.offline.length + view.offlineMore
+    const members = view.memberCount ?? (view.me ? 1 : 0) + view.online.length + view.offline.length + view.offlineMore
     const presence = !view.connected
       ? 'reconnecting…'
       : [view.active === null ? `${view.here} online` : `${view.active} active · ${view.here - view.active} idle`, plural(members, 'member', 'members')].join(' · ')
     const offlineCount = view.offline.length + view.offlineMore
     // Each online teammate's seat, where they spoke this week; one who didn't
     // gets a seat with nothing said.
-    const seatBy = new Map(view.seats.map(seat => [seat.name, seat]))
+    const seatBy = new Map(view.onlineSeats.map(seat => [seat.name, seat]))
     const quietSeat = (name: string, active: boolean | null): Seat => ({ who: name, name, said: '', ago: '', away: false, steam: false, fresh: false, waited: false, active })
 
     // Grouped by what belongs together: the header; the feed, each message a

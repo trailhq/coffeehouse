@@ -32,6 +32,8 @@ export type Status = {
   // Who spoke this week and is offline now, with their last words (absent
   // from older scripts).
   offline?: { name: string; said: string; ago: string; minutes?: number }[]
+  // How many people the room has, online or not (absent from older scripts).
+  memberCount?: number
   // My questions nobody has answered yet, and who each is addressed to.
   waitingOn?: { who: string[] }[]
   // How many messages new to me each teammate sent.
@@ -188,6 +190,8 @@ export function roomView(s: Status): RoomView {
     freshUpTo: s.freshUpTo ?? ((s.fresh ?? []).length ? Math.max(...(s.fresh ?? []).map(m => m.seq)) : null),
     freshSeqs: s.freshSeqs ?? (s.fresh ?? []).map(m => m.seq),
     seats: seated.filter(p => p.online).map(p => seat(p, marks)),
+    // Every online teammate's seat, those asking me included, for People.
+    onlineSeats: others.filter(p => p.online).map(p => seat(p, marks)),
     away: seated.filter(p => !p.online).map(p => seat(p, marks)),
     quiet: (s.others ?? []).filter(n => !heard.has(n) && !asking.has(n)),
     more: others.at(-1)?.more ?? 0,
@@ -204,6 +208,7 @@ export function roomView(s: Status): RoomView {
       ? s.offline.map(p => seat({ name: p.name, online: false, said: p.said, ago: p.ago, minutes: p.minutes }, marks))
       : others.filter(p => !p.online).map(p => seat(p, marks)),
     offlineMore: s.offline ? 0 : (others.at(-1)?.moreOffline ?? 0),
+    memberCount: typeof s.memberCount === 'number' ? s.memberCount : null,
     awayNotes: Object.fromEntries(Object.entries(s.awayNotes ?? {}).filter(([, note]) => typeof note === 'string' && note.trim() !== '')),
   }
 }

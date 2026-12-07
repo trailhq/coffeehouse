@@ -366,7 +366,7 @@ test('a message number never appears on the bar', async ($, on) => {
 })
 
 // As the band narrows: the quote is shortened, then dropped; then "waiting
-// on n", "n answered for you" and "n open questions" go, in that order, then
+// on n" and "n answered for you" go, in that order, then
 // who is active. The main item and the new count stay.
 test('a narrow band gives up the quote, then the short notes, and never the rest', async ($, on) => {
   const status = {
@@ -473,9 +473,6 @@ test("if the pane can't open, the button puts the command in the prompt box", as
   await ui.unmount()
 })
 
-// A question set aside (Later in the room pane) is still open, but it is no
-// longer red: with nothing else waiting it leads quietly, and otherwise it is
-// a note beside what does lead.
 // Nothing waits on the person: a question set aside in an older version is
 // not counted, and a question to me is news only while it is new.
 test('the line counts no open questions: one set aside earlier is not counted', async ($, on) => {

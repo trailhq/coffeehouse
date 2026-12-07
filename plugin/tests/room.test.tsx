@@ -44,6 +44,21 @@ test('a long word gets breaks so it wraps in the pane; links and short words are
   expect(breakable('short words only')).toBe('short words only')
 })
 
+test('a hash, code in backticks and emoji copy exactly as sent', () => {
+  const sha = '1f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c'
+  expect(breakable(`git cherry-pick ${sha}`)).toBe(`git cherry-pick ${sha}`)
+  const code = '`plugin/hooks/a-very-long-file-name-that-goes-on-and-on.tsx`'
+  expect(breakable(`see ${code} now`)).toBe(`see ${code} now`)
+  const emoji = '🎉'.repeat(20)
+  expect([...breakable(emoji)].every(ch => ch === '🎉' || ch === '\u200b')).toBe(true)
+})
+
+test('People has a seat for a teammate who asked you, with what they said', () => {
+  const view = roomView(STATUS)
+  if (view.kind !== 'room') throw new Error(`expected a room, got ${view.kind}`)
+  expect(view.onlineSeats.find(s => s.name === 'Rushabh')?.said).toBe('The README should say coffeehouse')
+})
+
 test('who sits where: the asker as a card, away folded, quiet people named, you last', () => {
   const view = roomView(STATUS)
   if (view.kind !== 'room') throw new Error(`expected a room, got ${view.kind}`)

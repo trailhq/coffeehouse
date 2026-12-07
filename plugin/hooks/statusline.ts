@@ -80,7 +80,7 @@ type Tone = 'attention' | 'news' | 'quiet' | 'trouble'
 // going on, the unread count and a newer version.
 // `here`: who is active in the room, when something else leads. A reply to
 // me is counted among what's new, so it has no note of its own.
-type Notes = { later?: string; answered?: string; waiting?: string; here?: string }
+type Notes = { answered?: string; waiting?: string; here?: string }
 export type Headline = {
   icon: string
   tone: Tone
@@ -129,7 +129,6 @@ function someNames(names: string[]): string {
   return each.length <= MAX_NAMES ? each.join(', ') : `${each.slice(0, MAX_NAMES).join(', ')} +${each.length - MAX_NAMES}`
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 // The one thing to say, most pressing first, with a short note of each lower
 // thing that is also true. Undefined outside a room. Only messages meant for
@@ -143,13 +142,11 @@ export function headline(s: Status): Headline | undefined {
   const replies = s.replies ?? []
   const answered = s.answeredForYou ?? []
   const waiting = s.waitingOn ?? []
-  const later = s.later ?? []
   const unread = s.freshCount ?? s.unread ?? 0
   const rest = { unread, ...(s.update ? { update: s.update } : {}) }
   // Who a question of mine waits on: the people it named, else the room.
   const on = (w: Waiting) => (w.who.length ? w.who : ['the room'])
   const notes: Required<Omit<Notes, 'here'>> = {
-    later: plural(later.length, 'open question', 'open questions'),
     answered: `${answered.length} answered for you`,
     // Named, so it says whose answer is awaited, not just how many.
     waiting: `you're waiting on ${someNames(waiting.flatMap(on))}`,
@@ -158,8 +155,8 @@ export function headline(s: Status): Headline | undefined {
   // is the last note otherwise.
   const here = presence(s)
   // The notes of everything below the item that leads.
-  const below = (...keys: ('later' | 'answered' | 'waiting')[]): Notes => ({
-    ...Object.fromEntries(keys.filter(k => ({ later, answered, waiting })[k].length).map(k => [k, notes[k]])),
+  const below = (...keys: ('answered' | 'waiting')[]): Notes => ({
+    ...Object.fromEntries(keys.filter(k => ({ answered, waiting })[k].length).map(k => [k, notes[k]])),
     ...(here ? { here: here.text } : {}),
   })
 
@@ -229,7 +226,7 @@ type Dropped = keyof Notes | 'update'
 function build(h: Headline, quote: string | undefined, dropped: Dropped[]): Line {
   const rest = [
     h.tail,
-    ...(['later', 'answered', 'waiting'] as const).map(k => (dropped.includes(k) ? undefined : h.notes[k])),
+    ...(['answered', 'waiting'] as const).map(k => (dropped.includes(k) ? undefined : h.notes[k])),
     h.unread && !h.unreadLeads ? `${h.unread} new` : undefined,
     dropped.includes('here') ? undefined : h.notes.here,
   ].filter(Boolean)
@@ -261,7 +258,7 @@ export function layout(h: Headline, columns = Infinity): Line {
     tries.push([undefined, []])
   }
   const dropped: Dropped[] = []
-  for (const k of ['waiting', 'answered', 'later', 'update', 'here'] as const) {
+  for (const k of ['waiting', 'answered', 'update', 'here'] as const) {
     if (k === 'update' ? !h.update : !h.notes[k]) continue
     dropped.push(k)
     tries.push([undefined, [...dropped]])
