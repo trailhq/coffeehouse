@@ -82,6 +82,10 @@ try {
   const joinedToo = await b2.call("pair_join", { invite, name: "Robbie" });
   assert.ok(joinedToo.ok, joinedToo.out);
 
+  // Each seat knows whether it owns the room.
+  assert.match((await a.call("pair_status")).out, /You own this room/);
+  assert.match((await b1.call("pair_status")).out, /You don't own this room/);
+
   // Only the room's creator can remove, and never themself.
   const notOwner = await b1.call("pair_remove", { name: "Alice" });
   assert.ok(!notOwner.ok && /only the room's owner/.test(notOwner.out), notOwner.out);
@@ -94,6 +98,10 @@ try {
   for (const [s, who] of [[b1, "Bob"], [b2, "Robbie, the same machine"]]) {
     await until(async () => /Refused: removed from this room by Alice/.test((await s.call("pair_status")).out), `${who} disconnected`);
   }
+
+  // Trying again in the same folder says why, not "already in a room".
+  const again = await b1.call("pair_join", { invite, name: "Bob Again" });
+  assert.ok(!again.ok && /removed from this room by Alice/.test(again.out) && !/already in a room/.test(again.out), again.out);
 
   // Back from a new folder on the same machine, under a new name.
   const b3 = await open({ ...bob, label: "bob-new-folder" });
@@ -111,8 +119,18 @@ try {
   const fresh = await b5.call("pair_join", { invite, name: "Rob" });
   assert.ok(fresh.ok, `a new machine and account isn't recognised: ${fresh.out}`);
 
+  // The creator leaves and joins again from a new folder: still Alice, still
+  // the owner, so the room isn't left without one.
+  assert.ok((await a.call("pair_leave")).ok);
+  const a2 = await open({ ...alice, label: "alice-again" });
+  const rejoined = await a2.call("pair_join", { invite, name: "Alice" });
+  assert.ok(rejoined.ok, `the creator takes their name back: ${rejoined.out}`);
+  assert.match((await a2.call("pair_status")).out, /You own this room/);
+  const removedRob = await a2.call("pair_remove", { name: "Rob" });
+  assert.ok(removedRob.ok && /Removed Rob/.test(removedRob.out), removedRob.out);
+
   // The room carries on for everyone else.
-  const sent = await a.call("pair_send", { kind: "tell", body: "Still here." });
+  const sent = await a2.call("pair_send", { kind: "tell", body: "Still here." });
   assert.ok(sent.ok, sent.out);
   console.log("REMOVE PASS");
 } finally {

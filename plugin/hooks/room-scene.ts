@@ -13,6 +13,8 @@ export type Status = {
   inRoom: boolean
   name?: string
   connected?: boolean
+  // Why the relay refused this seat for good (a removal), if it has.
+  refused?: string | null
   others?: string[]
   // Who of `others` had a turn in the last ten minutes; null or absent when
   // the relay doesn't tell active from idle.
@@ -46,6 +48,11 @@ export const MAX_ASKS = 2
 // The people left off the list, in words. They spoke this week and are
 // mostly not here, so the count says so: a bare "+11 more" reads as eleven
 // people present.
+// What the pane says in place of who's online while it isn't connected.
+export function connectionWord(view: { refused: string | null }): string {
+  return view.refused ? 'removed from this room' : 'reconnecting…'
+}
+
 export function moreLine(more: number, offline: number | null): string {
   if (offline === null) return `+${more} more spoke this week`
   if (offline === more) return `+${more} more spoke this week, all offline now`
@@ -181,6 +188,7 @@ export function roomView(s: Status): RoomView {
   return {
     kind: 'room',
     connected: s.connected === true,
+    refused: typeof s.refused === 'string' ? s.refused : null,
     here: (s.others ?? []).length,
     active: Array.isArray(s.active) ? s.active.length : null,
     asks,

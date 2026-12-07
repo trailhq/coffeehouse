@@ -21,7 +21,7 @@ import { REPO_ROOM_FILES, badgeLink, badgeUrl, decodeInvite, encodeInvite, githu
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
 import { RelayConnection, createRoom } from "./relay-client.mjs";
 import { HOSTED_RELAY_ADDRESSES, currentAddress } from "./relays.mjs";
-import { KINDS, Store, githubSignIn, isPlainName, memberSecretFor, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
+import { KINDS, Store, githubSignIn, isPlainName, memberSecretFor, rememberCreatedRoom, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 import { agentAccounts, agentHashes } from "./accounts.mjs";
 
 const BUILT_IN_RELAY = HOSTED_RELAY_ADDRESSES[0];
@@ -92,6 +92,15 @@ function countsOff() {
 }
 
 const newMemberSecret = () => randomBytes(32).toString("base64url");
+
+// When this folder's room refused this member (removed, or an invite that
+// no longer works), what to tell someone trying to start or join one here:
+// not "already in a room", which reads as if they still were.
+function refusedHere() {
+  const refused = connection?.refused ?? store.state().refused;
+  if (!refused) return null;
+  return `This project's room won't take you back: ${refused}. Its messages are still here; pair_leave deletes them, and then this project can start or join another room.`;
+}
 
 function connect(room) {
   if (!room.member) {
@@ -417,7 +426,7 @@ tool(
     },
   },
   async ({ name, relay_url }) => {
-    if (store.room()) return fail("This project is already in a room. Use pair_status, or pair_leave first.");
+    if (store.room()) return fail(refusedHere() ?? "This project is already in a room. Use pair_status, or pair_leave first.");
     const chosen = relay_url ? { url: relay_url, source: "relay_url" } : newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY });
     const relayUrl = chosen.url;
     const member = newMemberSecret();
@@ -429,6 +438,9 @@ tool(
     }
     const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member };
     store.saveRoom(room);
+    // The relay knows the room's creator by this secret: kept for the
+    // machine, so leaving this folder and joining again keeps ownership.
+    rememberCreatedRoom(home, relayUrl, created.room, member);
     connect(room);
     quietSignIn(room);
     // The invite names the address that just answered, so a teammate on an
@@ -455,7 +467,7 @@ tool(
     },
   },
   async ({ invite, name }) => {
-    if (store.room()) return fail("This project is already in a room. Use pair_leave first.");
+    if (store.room()) return fail(refusedHere() ?? "This project is already in a room. Use pair_leave first.");
     let parts;
     try {
       parts = decodeInvite(invite);
@@ -717,6 +729,9 @@ tool(
         signIn && signIn.room === room.room && signIn.status !== "done" ? signInText(signIn) : null,
         connection?.needsSignIn ? `Waiting on sign-in: ${connection.needsSignIn}.` : null,
         connection?.refused ? `Refused: ${connection.refused}.` : null,
+        // Whether this seat may remove members, as the relay said on connecting
+        // (relays from before this don't say).
+        s.ownsRoom === true ? "You own this room: you can remove members." : s.ownsRoom === false ? "You don't own this room, so you can't remove members." : null,
         s.connected
           ? `Connected. ${presenceLine(s, room.name, { show: who, full: true })}`
           : connection?.refused

@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderNode } from 'claude-code'
 
 import type { Ask, Heard, OpenRoom, Place, RoomView, RoomsHere, Seat } from '../types'
-import { FEED_CLIP_ROWS, SEAT_CELLS, SEAT_SIZE, clip, heardHow, roomView, seatCells, seatSvg, shortAgo } from './room-scene'
+import { FEED_CLIP_ROWS, SEAT_CELLS, SEAT_SIZE, clip, connectionWord, heardHow, roomView, seatCells, seatSvg, shortAgo } from './room-scene'
 import type { Pose, Status } from './room-scene'
 import type { Hooks } from './register'
 import { SEND_TOOL } from './one-yes'
@@ -910,7 +910,7 @@ export const roomHooks: Hooks = on => {
 
     const members = view.memberCount ?? (view.me ? 1 : 0) + view.online.length + view.offline.length + view.offlineMore
     const presence = !view.connected
-      ? 'reconnecting…'
+      ? connectionWord(view)
       : [view.active === null ? `${view.here} online` : `${view.active} active · ${view.here - view.active} idle`, plural(members, 'member', 'members')].join(' · ')
     const offlineCount = view.offline.length + view.offlineMore
     // Each online teammate's seat, where they spoke this week; one who didn't

@@ -16,6 +16,8 @@ import { plainClient } from "./agent.mjs";
 import { currentAddress, noteAnswered, noteUnreachable, relayFetch } from "./relays.mjs";
 
 const MAX_BACKOFF_MS = 30_000;
+// How long a refused connection's reason may take to arrive.
+const REFUSAL_READ_MS = 3_000;
 // A connection can die without closing (a laptop asleep, a network change):
 // the socket still looks open and sends go nowhere. Ping the relay this often
 // (it answers "pong" itself), and drop a connection that hasn't answered in
@@ -41,11 +43,15 @@ export async function createRoom(relayUrl, creator) {
 // Why the relay refused this member (403), from what it said, shown only when
 // it's one of the relay's own answers: who removed them (a plain name), or a
 // token the room no longer takes.
+// Null for anything else: a 403 from a proxy, a firewall or a captive portal
+// isn't the relay's word, so the connection keeps backing off as before.
 function refusalReason(said) {
-  if (typeof said === "string" && /^removed from this room( by [A-Za-z0-9 .'_-]{1,32})?$/.test(said)) return said;
+  if (typeof said === "string" && /^removed from this room( by [A-Za-z0-9 .'_-]{1,32})?$/.test(said)) return `${said}; ${NO_UNDO}`;
   if (said === "wrong room token") return "this room no longer accepts this invite (its token has changed); ask for a new one";
-  return "removed from this room, or its invite no longer works";
+  return null;
 }
+// A removal can't be lifted yet, so a new invite wouldn't help either.
+const NO_UNDO = "an owner can't undo this yet";
 
 export class RelayConnection {
   // githubToken: async () => the token to renew a sign-in with, or null.
@@ -129,8 +135,16 @@ export class RelayConnection {
     // end the attempt; onerror takes it from there.
     ws.on("unexpected-response", (req, res) => {
       let body = "";
+      // A reason that never finishes arriving is given up on after a few
+      // seconds, so the attempt can't stay stuck connecting.
+      const timer = setTimeout(() => {
+        res.destroy();
+        done();
+      }, REFUSAL_READ_MS);
       const done = () => {
-        ws.refusal ??= { status: String(res.statusCode), reason: body.trim() };
+        clearTimeout(timer);
+        if (ws.refusal) return;
+        ws.refusal = { status: String(res.statusCode), reason: body.trim() };
         ws.terminate();
       };
       res.setEncoding("utf8");
@@ -150,7 +164,7 @@ export class RelayConnection {
       this.active = null;
       this.tracksActivity = false;
       this.reportedTurn = 0;
-      this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance });
+      this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance, refused: null });
       ws.send(JSON.stringify({ type: "sync", since: this.store.state().lastSeq }));
       for (const { frame } of this.pending.values()) ws.send(JSON.stringify(frame));
       // Re-send my read mark: it may have been made while offline. The relay
@@ -178,12 +192,12 @@ export class RelayConnection {
         this.lastError = "this room requires GitHub sign-in";
         return;
       }
-      if (status === "403") {
-        // Removed from the room (the relay keeps them out by their secret or
-        // agent account), or the invite's token no longer works. Either way,
-        // trying again can't help.
-        this.refused = refusalReason(ws.refusal?.reason);
-        this.lastError = this.refused;
+      const refused = status === "403" ? refusalReason(ws.refusal?.reason) : null;
+      if (refused) {
+        // The relay's own answer: removed from the room (kept out by secret
+        // or agent account), or an invite whose token no longer works. Trying
+        // again can't help, and the hooks and the status bar are told.
+        this.refuse(refused);
         return;
       }
       if (status === "409") {
@@ -203,7 +217,7 @@ export class RelayConnection {
       if (this.ownsState()) this.store.updateState({ connected: false, members: [], presenceKnown: false });
       // 4003: the room's owner removed this member. 4001: the room now
       // requires sign-in (or this account signed in under another name).
-      if (event?.code === 4003) this.refused = event.reason || "removed from this room by its owner";
+      if (event?.code === 4003) this.refuse(refusalReason(event.reason) ?? `removed from this room by its owner; ${NO_UNDO}`);
       if (event?.code === 4001) {
         this.authFailed = true;
         this.lastError = event.reason || "this room requires GitHub sign-in";
@@ -246,6 +260,12 @@ export class RelayConnection {
       this.lastError = frame.error;
       this.log(`Coffeehouse relay error: ${frame.error}`);
       this.waiters.shift()?.reject(new Error(frame.error));
+      return;
+    }
+    if (frame.type === "seat") {
+      // Whether this seat owns the room, as the relay sees it on connecting,
+      // so the agent knows before it offers an owner's action.
+      this.store.updateState({ ownsRoom: frame.owner === true });
       return;
     }
     if (frame.type === "notice") {
@@ -439,6 +459,18 @@ export class RelayConnection {
 
   // Owner actions (require_sign_in, remove): resolves with the relay's notice,
   // rejects with its error.
+  // The relay won't take this member back. Said in shared state too, so the
+  // hooks, the status bar and the room pane say it instead of "reconnecting".
+  refuse(reason) {
+    this.refused = reason;
+    this.lastError = reason;
+    try {
+      this.store.updateState({ refused: reason });
+    } catch {
+      // The server still knows, and says so in pair_status.
+    }
+  }
+
   admin(frame, timeoutMs = 10_000) {
     if (this.ws?.readyState !== 1 /* OPEN */) return Promise.reject(new Error(this.lastError ?? "not connected to the relay"));
     return new Promise((resolve, reject) => {

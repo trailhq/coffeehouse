@@ -36,6 +36,8 @@ type Status = {
   autoAnswer?: boolean
   name?: string
   connected?: boolean
+  // Why the relay won't take this seat back (a removal), once it refused it.
+  refused?: string | null
   others?: string[]
   // Who of `others` had a turn in the last ten minutes; the rest are idle
   // (connected, but nobody working there). Null or absent when the relay
@@ -130,12 +132,21 @@ function someNames(names: string[]): string {
 }
 
 
+// The relay's reason, as the bar's lead: its first clause, capitalised
+// ("Removed from this room by Owner").
+function removedLead(refused: string): string {
+  const first = refused.split(';')[0].trim()
+  return first.charAt(0).toUpperCase() + first.slice(1)
+}
+
 // The one thing to say, most pressing first, with a short note of each lower
 // thing that is also true. Undefined outside a room. Only messages meant for
 // me can lead; everything else unread is in the count.
 export function headline(s: Status): Headline | undefined {
   if (!s.inRoom) return undefined
   const none = { notes: {}, unread: 0 }
+  // Removed by an owner: nothing will reconnect, so say who, not "reconnecting".
+  if (!s.connected && s.refused) return { ...none, icon: '○', lead: removedLead(s.refused), tone: 'trouble' }
   if (!s.connected) return { ...none, icon: '○', lead: 'Coffeehouse offline · reconnecting', tone: 'trouble' }
 
   const asked = s.waitingOnMe ?? []

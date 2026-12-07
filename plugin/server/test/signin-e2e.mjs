@@ -182,7 +182,8 @@ try {
   assert.match(removed.text, /Removed Bob \(GitHub bob\)/);
   await until(async () => /Refused: removed from this room by alice/.test((await b.call("pair_status")).text), "bob refused");
   await b.call("pair_verify");
-  await until(async () => /bob was removed from this room by alice/.test((await b.call("pair_status")).text), "bob can't sign back in");
+  // The ban answers first, before GitHub is asked anything.
+  await until(async () => /removed from this room by alice/.test((await b.call("pair_status")).text), "bob can't sign back in");
   console.log("bob removed:", (await b.call("pair_status")).text.split("\n").find((l) => /removed/.test(l)));
 
   // Someone outside the org can't sign in.

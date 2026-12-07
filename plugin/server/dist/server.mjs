@@ -40823,8 +40823,26 @@ function quotedNote(body) {
 function memberSecretFor(home2, relayUrl, roomId) {
   const mine = membershipElsewhere(home2, relayUrl, roomId);
   if (mine) return mine.member;
+  const created = createdSecret(home2, relayUrl, roomId);
+  if (created) return created;
   return createHmac("sha256", machineKey(home2)).update(`coffeehouse-member-v1
 ${roomId}`).digest("base64url");
+}
+var CREATED_ID = /^[A-Za-z0-9_-]{1,64}$/;
+function rememberCreatedRoom(home2, relayUrl, roomId, member) {
+  if (!CREATED_ID.test(String(roomId))) return;
+  const dir = path.join(home2, "created");
+  fs.mkdirSync(dir, { recursive: true, mode: 448 });
+  fs.writeFileSync(path.join(dir, `${roomId}.json`), JSON.stringify({ relayUrl, member }), { mode: 384 });
+}
+function createdSecret(home2, relayUrl, roomId) {
+  if (!CREATED_ID.test(String(roomId))) return null;
+  try {
+    const kept = JSON.parse(fs.readFileSync(path.join(home2, "created", `${roomId}.json`), "utf8"));
+    return typeof kept?.member === "string" && sameRelay(kept.relayUrl, relayUrl) ? kept.member : null;
+  } catch {
+    return null;
+  }
 }
 function machineKey(home2) {
   const file2 = path.join(home2, "machine-key");
@@ -40839,11 +40857,16 @@ function machineKey(home2) {
   const kept = read();
   if (kept) return kept;
   fs.mkdirSync(home2, { recursive: true, mode: 448 });
+  const tmp = `${file2}.${process.pid}.${randomBytes(4).toString("hex")}`;
+  fs.writeFileSync(tmp, `${randomBytes(32).toString("base64url")}
+`, { mode: 384 });
   try {
-    fs.writeFileSync(file2, `${randomBytes(32).toString("base64url")}
-`, { mode: 384, flag: "wx" });
+    fs.linkSync(tmp, file2);
   } catch (err) {
     if (err.code !== "EEXIST") throw err;
+    if (!read()) fs.renameSync(tmp, file2);
+  } finally {
+    fs.rmSync(tmp, { force: true });
   }
   return read();
 }
@@ -41602,6 +41625,7 @@ var import_websocket_server = __toESM(require_websocket_server(), 1);
 // src/relay-client.mjs
 var WebSocketImpl = import_websocket.default;
 var MAX_BACKOFF_MS = 3e4;
+var REFUSAL_READ_MS = 3e3;
 var HEARTBEAT_MS = 2e4;
 var DEAD_AFTER = 2;
 async function createRoom(relayUrl, creator) {
@@ -41614,10 +41638,11 @@ async function createRoom(relayUrl, creator) {
   return res.json();
 }
 function refusalReason(said) {
-  if (typeof said === "string" && /^removed from this room( by [A-Za-z0-9 .'_-]{1,32})?$/.test(said)) return said;
+  if (typeof said === "string" && /^removed from this room( by [A-Za-z0-9 .'_-]{1,32})?$/.test(said)) return `${said}; ${NO_UNDO}`;
   if (said === "wrong room token") return "this room no longer accepts this invite (its token has changed); ask for a new one";
-  return "removed from this room, or its invite no longer works";
+  return null;
 }
+var NO_UNDO = "an owner can't undo this yet";
 var RelayConnection = class {
   // githubToken: async () => the token to renew a sign-in with, or null.
   // Defaults to the one kept in this room's file.
@@ -41676,8 +41701,14 @@ var RelayConnection = class {
     this.ws = ws;
     ws.on("unexpected-response", (req, res) => {
       let body = "";
+      const timer = setTimeout(() => {
+        res.destroy();
+        done();
+      }, REFUSAL_READ_MS);
       const done = () => {
-        ws.refusal ??= { status: String(res.statusCode), reason: body.trim() };
+        clearTimeout(timer);
+        if (ws.refusal) return;
+        ws.refusal = { status: String(res.statusCode), reason: body.trim() };
         ws.terminate();
       };
       res.setEncoding("utf8");
@@ -41695,7 +41726,7 @@ var RelayConnection = class {
       this.active = null;
       this.tracksActivity = false;
       this.reportedTurn = 0;
-      this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance });
+      this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance, refused: null });
       ws.send(JSON.stringify({ type: "sync", since: this.store.state().lastSeq }));
       for (const { frame } of this.pending.values()) ws.send(JSON.stringify(frame));
       const { receiptSeq } = this.store.state();
@@ -41718,9 +41749,9 @@ var RelayConnection = class {
         this.lastError = "this room requires GitHub sign-in";
         return;
       }
-      if (status === "403") {
-        this.refused = refusalReason(ws.refusal?.reason);
-        this.lastError = this.refused;
+      const refused = status === "403" ? refusalReason(ws.refusal?.reason) : null;
+      if (refused) {
+        this.refuse(refused);
         return;
       }
       if (status === "409") {
@@ -41734,7 +41765,7 @@ var RelayConnection = class {
     ws.onclose = (event) => {
       if (this.ws === ws) this.stopWatching();
       if (this.ownsState()) this.store.updateState({ connected: false, members: [], presenceKnown: false });
-      if (event?.code === 4003) this.refused = event.reason || "removed from this room by its owner";
+      if (event?.code === 4003) this.refuse(refusalReason(event.reason) ?? `removed from this room by its owner; ${NO_UNDO}`);
       if (event?.code === 4001) {
         this.authFailed = true;
         this.lastError = event.reason || "this room requires GitHub sign-in";
@@ -41768,6 +41799,10 @@ var RelayConnection = class {
       this.lastError = frame.error;
       this.log(`Coffeehouse relay error: ${frame.error}`);
       this.waiters.shift()?.reject(new Error(frame.error));
+      return;
+    }
+    if (frame.type === "seat") {
+      this.store.updateState({ ownsRoom: frame.owner === true });
       return;
     }
     if (frame.type === "notice") {
@@ -41936,6 +41971,16 @@ var RelayConnection = class {
   }
   // Owner actions (require_sign_in, remove): resolves with the relay's notice,
   // rejects with its error.
+  // The relay won't take this member back. Said in shared state too, so the
+  // hooks, the status bar and the room pane say it instead of "reconnecting".
+  refuse(reason) {
+    this.refused = reason;
+    this.lastError = reason;
+    try {
+      this.store.updateState({ refused: reason });
+    } catch {
+    }
+  }
   admin(frame, timeoutMs = 1e4) {
     if (this.ws?.readyState !== 1) return Promise.reject(new Error(this.lastError ?? "not connected to the relay"));
     return new Promise((resolve, reject) => {
@@ -42054,6 +42099,11 @@ function countsOff() {
   return process.env.COFFEEHOUSE_NO_COUNT === "1" || settings(home).usageCounts === false;
 }
 var newMemberSecret = () => randomBytes2(32).toString("base64url");
+function refusedHere() {
+  const refused = connection?.refused ?? store.state().refused;
+  if (!refused) return null;
+  return `This project's room won't take you back: ${refused}. Its messages are still here; pair_leave deletes them, and then this project can start or join another room.`;
+}
 function connect(room) {
   if (!room.member) {
     room = { ...room, member: memberSecretFor(home, room.relayUrl, room.room) };
@@ -42283,7 +42333,7 @@ tool(
     }
   },
   async ({ name, relay_url }) => {
-    if (store.room()) return fail("This project is already in a room. Use pair_status, or pair_leave first.");
+    if (store.room()) return fail(refusedHere() ?? "This project is already in a room. Use pair_status, or pair_leave first.");
     const chosen = relay_url ? { url: relay_url, source: "relay_url" } : newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY });
     const relayUrl = chosen.url;
     const member = newMemberSecret();
@@ -42295,6 +42345,7 @@ tool(
     }
     const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member };
     store.saveRoom(room);
+    rememberCreatedRoom(home, relayUrl, created.room, member);
     connect(room);
     quietSignIn(room);
     const invite = encodeInvite({ ...room, relayUrl: currentAddress(room.relayUrl) });
@@ -42318,7 +42369,7 @@ tool(
     }
   },
   async ({ invite, name }) => {
-    if (store.room()) return fail("This project is already in a room. Use pair_leave first.");
+    if (store.room()) return fail(refusedHere() ?? "This project is already in a room. Use pair_leave first.");
     let parts;
     try {
       parts = decodeInvite(invite);
@@ -42543,6 +42594,9 @@ tool(
         signIn && signIn.room === room.room && signIn.status !== "done" ? signInText(signIn) : null,
         connection?.needsSignIn ? `Waiting on sign-in: ${connection.needsSignIn}.` : null,
         connection?.refused ? `Refused: ${connection.refused}.` : null,
+        // Whether this seat may remove members, as the relay said on connecting
+        // (relays from before this don't say).
+        s.ownsRoom === true ? "You own this room: you can remove members." : s.ownsRoom === false ? "You don't own this room, so you can't remove members." : null,
         s.connected ? `Connected. ${presenceLine(s, room.name, { show: who, full: true })}` : connection?.refused ? "Not connected, and not trying again." : `Not connected (${connection?.lastError ?? "connecting"}).`,
         `Unread: ${store.unread().length}. Messages in room: ${store.messages().length}.`,
         `Answering questions without you: ${settings(homeDir()).autoAnswer === true ? "on" : "off"} (${FEATURES.wake ? hint(FEATURES, "auto-answer", "ask to change it") : "works only in an agent that can wake an idle session, such as Claude Code"}).`,

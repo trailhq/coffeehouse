@@ -397,10 +397,36 @@ export function quotedNote(body) {
 export function memberSecretFor(home, relayUrl, roomId) {
   const mine = membershipElsewhere(home, relayUrl, roomId);
   if (mine) return mine.member;
+  const created = createdSecret(home, relayUrl, roomId);
+  if (created) return created;
   return createHmac("sha256", machineKey(home)).update(`coffeehouse-member-v1\n${roomId}`).digest("base64url");
 }
 
-// This machine's key for member secrets, made the first time it's needed.
+// The secret a room was made with, kept for this machine apart from the
+// folder's room file. The relay knows the room's creator by it, and leaving
+// deletes the room file, so without this a creator who left and joined again
+// would come back as someone else and lose the room for good.
+const CREATED_ID = /^[A-Za-z0-9_-]{1,64}$/;
+export function rememberCreatedRoom(home, relayUrl, roomId, member) {
+  if (!CREATED_ID.test(String(roomId))) return;
+  const dir = path.join(home, "created");
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(dir, `${roomId}.json`), JSON.stringify({ relayUrl, member }), { mode: 0o600 });
+}
+
+function createdSecret(home, relayUrl, roomId) {
+  if (!CREATED_ID.test(String(roomId))) return null;
+  try {
+    const kept = JSON.parse(fs.readFileSync(path.join(home, "created", `${roomId}.json`), "utf8"));
+    return typeof kept?.member === "string" && sameRelay(kept.relayUrl, relayUrl) ? kept.member : null;
+  } catch {
+    return null;
+  }
+}
+
+// This machine's key for member secrets, made the first time it's needed. It
+// is written whole to a temporary file and linked into place, so no session
+// reads it half-written, and when two make one at once the first link wins.
 function machineKey(home) {
   const file = path.join(home, "machine-key");
   const read = () => {
@@ -414,10 +440,17 @@ function machineKey(home) {
   const kept = read();
   if (kept) return kept;
   fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  const tmp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}`;
+  fs.writeFileSync(tmp, `${randomBytes(32).toString("base64url")}\n`, { mode: 0o600 });
   try {
-    fs.writeFileSync(file, `${randomBytes(32).toString("base64url")}\n`, { mode: 0o600, flag: "wx" });
+    fs.linkSync(tmp, file);
   } catch (err) {
-    if (err.code !== "EEXIST") throw err; // another session made it first
+    if (err.code !== "EEXIST") throw err;
+    // Another session's key won, or an empty one was left by a crash before
+    // keys were written this way: keep the first, replace the second.
+    if (!read()) fs.renameSync(tmp, file);
+  } finally {
+    fs.rmSync(tmp, { force: true });
   }
   return read();
 }

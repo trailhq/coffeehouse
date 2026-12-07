@@ -32,6 +32,9 @@ export type RoomView =
   | {
       kind: 'room'
       connected: boolean
+      // Why the relay won't take this seat back (removed by an owner), once
+      // it has refused it; null while it's connected or reconnecting.
+      refused: string | null
       // How many teammates are online.
       here: number
       // How many of them had a turn in the last ten minutes; the rest are

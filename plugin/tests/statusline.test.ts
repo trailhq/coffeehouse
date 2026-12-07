@@ -293,6 +293,7 @@ async function says($: any, on: any, status: object, columns = 160): Promise<str
 
 // Every main item, in priority order.
 const ROWS: [string, object, string][] = [
+  ['0. removed from the room', { connected: false, refused: "removed from this room by Owner; an owner can't undo this yet", waitingOnMe: [Q_PRATS], unread: 4 }, '○ Removed from this room by Owner'],
   ['1. disconnected', { connected: false, waitingOnMe: [Q_PRATS], unread: 4 }, '○ Coffeehouse offline · reconnecting'],
   ['2. one teammate is waiting on me', { waitingOnMe: [Q_PRATS], unread: 1 }, '↩ Prats asked you: "should the page stay…" · 1 new · Online: Aarsh, Nithin +4'],
   ['3. several are waiting on me', { waitingOnMe: [Q_PRATS, Q_AARSH, { who: 'Shrish', quote: 'x' }, { who: 'Nithin', quote: 'y' }], unread: 4 }, '↩ Prats, Aarsh +2 asked you · 4 new · Online: Aarsh, Nithin +4'],
