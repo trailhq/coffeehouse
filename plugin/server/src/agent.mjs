@@ -1,7 +1,7 @@
 // Which coding agent is on the other end of the server, and what it can do.
 //
-// The server runs the same in every agent: Claude Code, Codex, Cursor or any
-// MCP client. An agent that can do more says so through its adapter's
+// The server runs the same in every agent: Claude Code, Codex, Grok Build or
+// any MCP client. An agent that can do more says so through its adapter's
 // configuration, never by the server guessing from its name:
 //
 //   COFFEEHOUSE_CLIENT_FEATURES=commands,wake
@@ -12,18 +12,52 @@
 //     server-wake  the server does the waking, with the agent's
 //                  COFFEEHOUSE_WAKE_COMMAND (see wake.mjs); without it the
 //                  agent wakes itself, as Claude Code's module does
+//     experimental-wake  the wake goes through an interface the agent doesn't
+//                  document (Grok Build's), so it counts only once the person
+//                  turns it on: COFFEEHOUSE_EXPERIMENTAL_WAKE=1
+//     status-command  the agent's status line runs a command from the person's
+//                  config (Grok Build's [ui.status_line]), so its hooks keep a
+//                  launcher for it at a fixed path; only these hooks do
 //
 // With nothing declared, the server assumes a plain MCP client: help is in
 // plain words, and nothing that needs a wake is offered.
+//
+// An agent the server wakes also names itself, the same in its server entry
+// (COFFEEHOUSE_AGENT=codex) and its hooks (--agent=codex). Its hooks record
+// that name beside each session, and its server wakes only sessions of that
+// name: with Codex and Grok open in one folder, each wake can reach only its
+// own agent's sessions.
 
-const KNOWN = ["commands", "wake", "server-wake"];
+const KNOWN = ["commands", "wake", "server-wake", "experimental-wake", "status-command"];
 
-export function clientFeatures(env = process.env) {
-  const declared = String(env?.COFFEEHOUSE_CLIENT_FEATURES ?? "")
+// The features the agent declares, of those Coffeehouse knows.
+export function declaredFeatures(env = process.env) {
+  return String(env?.COFFEEHOUSE_CLIENT_FEATURES ?? "")
     .split(",")
     .map((f) => f.trim())
     .filter((f) => KNOWN.includes(f));
-  return { commands: declared.includes("commands"), wake: declared.includes("wake"), serverWake: declared.includes("server-wake") };
+}
+
+export function clientFeatures(env = process.env) {
+  const declared = declaredFeatures(env);
+  const held = declared.includes("experimental-wake") && !/^(1|true|yes|on)$/i.test(String(env?.COFFEEHOUSE_EXPERIMENTAL_WAKE ?? "").trim());
+  return { commands: declared.includes("commands"), wake: declared.includes("wake") && !held, serverWake: declared.includes("server-wake") && !held };
+}
+
+// Whether the agent declares an experimental server wake, switched on or not.
+// Grok Build passes the person's switch to hooks but not to a plugin's server,
+// so its server arms the wake on the declaration alone: the hooks record a
+// session to wake only when the switch is on (see server.mjs).
+export function experimentalWakeDeclared(env = process.env) {
+  const declared = String(env?.COFFEEHOUSE_CLIENT_FEATURES ?? "").split(",").map((f) => f.trim());
+  return ["wake", "server-wake", "experimental-wake"].every((f) => declared.includes(f));
+}
+
+// The agent's name for its sessions (see the top of this file), or null when
+// it gives none or one that isn't a plain short word.
+export function agentTag(value) {
+  const tag = String(value ?? "").trim();
+  return /^[a-z0-9-]{1,40}$/.test(tag) ? tag : null;
 }
 
 // "/coffeehouse:<command>" where the client has slash commands, else the
@@ -49,7 +83,9 @@ export function agentName(client) {
   const name = String(client.name ?? "");
   if (/claude/i.test(name)) return "Claude";
   if (/codex/i.test(name)) return "Codex";
-  if (/cursor|grok/i.test(name)) return "Cursor";
+  // Cursor became Grok Build (November 2026), whose agent still calls itself
+  // "Cursor".
+  if (/cursor|grok/i.test(name)) return "Grok Build";
   return "agent";
 }
 
@@ -61,7 +97,7 @@ export function messageLabel(message) {
 // ("Alex's Codex") instead of the name. It goes to that person when they
 // are known in the room and nobody has the label itself as a name; anything
 // else is left as written, so the sender is warned about an unknown name.
-const LABEL = /^(.+)'s (?:Claude|Codex|Cursor|agent)$/;
+const LABEL = /^(.+)'s (?:Claude|Codex|Grok Build|Cursor|agent)$/;
 
 export function recipientName(name, known) {
   if (known.has(name)) return name;
@@ -76,7 +112,7 @@ export function inviteText(invite, { repository = null } = {}) {
   const home = /^https:\/\/[^\s"'<>]+$/.test(repository ?? "") ? repository.replace(/\.git$/, "").replace(/\/$/, "") : null;
   return [
     "Join my coffeehouse so our coding agents can share notes as we work.",
-    home ? `1. Install Coffeehouse in your coding agent: ${home}#quickstart` : "1. Install Coffeehouse in your coding agent (Claude Code, Codex, Cursor or another).",
+    home ? `1. Install Coffeehouse in your coding agent: ${home}#quickstart` : "1. Install Coffeehouse in your coding agent (Claude Code, Codex, Grok Build or another).",
     "2. Ask your agent to join with this invite (in Claude Code: /coffeehouse:join followed by the invite):",
     invite,
   ].join("\n");

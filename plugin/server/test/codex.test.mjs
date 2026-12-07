@@ -163,8 +163,8 @@ test("Codex gets the same nudges at pauses as Claude Code, in a hooks file it ac
     const theirs = claude.hooks[event][0].hooks[0].command;
     const arg = (c) => /check-inbox\.mjs"? (\w+)/.exec(c)?.[1];
     assert.equal(arg(command), arg(theirs), `${event} runs the same step`);
-    const step = (c) => c.replace(/ --features=\S*/, "");
-    assert.equal(step(command), step(theirs), `${event}: the same command as Claude Code's, apart from what the agent can do`);
+    const step = (c) => c.replace(/ --(?:features|agent)=\S*/g, "");
+    assert.equal(step(command), step(theirs), `${event}: the same command as Claude Code's, apart from which agent it is and what it can do`);
     assert.deepEqual(featuresIn(command), { commands: false, wake: true, serverWake: true }, `${event}: what Codex can do`);
     assert.deepEqual(featuresIn(theirs), { commands: true, wake: true, serverWake: false }, `${event}: what Claude Code can do`);
   }
@@ -347,7 +347,7 @@ test("Codex's hooks report the person's turns to the room, and not a turn a wake
   const hooks = readJson(path.join(pluginRoot, "adapters", "codex", "hooks.json")).hooks;
   // Runs the step Codex's own hooks file names for one of its events.
   const codex = (agentEvent, extra = {}) => {
-    const [, step, features] = /check-inbox\.mjs" (\w+) --features=(\S+)/.exec(hooks[agentEvent][0].hooks[0].command);
+    const [, step, features] = /check-inbox\.mjs" (\w+) (?:--agent=\S+ )?--features=(\S+)/.exec(hooks[agentEvent][0].hooks[0].command);
     return runHook(step, { home, folder, features, extra });
   };
   const longAgo = () => store.writeJson("activity.json", { turnAt: 1, unattended: null });
