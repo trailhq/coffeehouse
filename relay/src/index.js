@@ -318,6 +318,10 @@ export class Room extends DurableObject {
     } catch (err) {
       return new Response(err.message, { status: 400 });
     }
+    // A removed member stays out this way too: signing in would otherwise
+    // bind a name to a banned secret, or take over an unsigned one.
+    const ban = this.banOf(secretHash, []);
+    if (ban) return new Response(`removed from this room by ${ban.by_name}`, { status: 403 });
 
     let who;
     try {
@@ -468,6 +472,9 @@ export class Room extends DurableObject {
     // secretHash and agents: who this connection is, for owner actions and so
     // a removal can close every connection it bans.
     server.serializeAttachment({ name, login, githubId, secretHash, agents, room, counted, connectedAt: Date.now(), activeAt: 0 });
+    // Whether this seat owns the room, so its agent knows before it offers an
+    // owner's action. Older clients ignore frames they don't know.
+    server.send(JSON.stringify({ type: "seat", owner: this.ownsRoom({ secretHash, githubId, login }) }));
     if (room && counted) void record(this.metrics.seatActive(room, skeleton));
     await this.scheduleSweep();
     this.broadcastPresence();
@@ -561,14 +568,18 @@ export class Room extends DurableObject {
       const by = login ?? name;
       // The ban: the member's secret, every agent account seen with it, and
       // every other secret seen with one of those accounts (the same person
-      // on another machine). Never the remover's or the creator's own: an
-      // account they share with the member (one person's two sessions, or a
-      // shared account) is left out, so the ban can't reach them through it.
+      // on another machine). Never an owner's own: the remover, the creator,
+      // a GitHub owner's devices and any owner connected now. An account one
+      // of them shares with the member (one person's two sessions, or a
+      // shared login) is left out, so the ban can't reach them through it.
       const agentsOf = (secret) =>
         secret ? this.sql.exec(`SELECT agent_hash FROM identities WHERE secret_hash = ?`, secret).toArray().map((r) => r.agent_hash) : [];
-      const creator = this.meta("creator_hash");
-      const keep = new Set([secretHash, creator].filter(Boolean));
-      const theirs = new Set([...myAgents, ...agentsOf(secretHash), ...agentsOf(creator)]);
+      const ownerSockets = this.live().map((s) => s.deserializeAttachment()).filter((a) => this.ownsRoom(a));
+      const ownerDevices = this.owners().flatMap((id) =>
+        this.sql.exec(`SELECT secret_hash FROM devices WHERE github_id = ?`, id).toArray().map((r) => r.secret_hash),
+      );
+      const keep = new Set([secretHash, this.meta("creator_hash"), ...ownerDevices, ...ownerSockets.map((a) => a.secretHash)].filter(Boolean));
+      const theirs = new Set([...myAgents, ...ownerSockets.flatMap((a) => a.agents ?? []), ...[...keep].flatMap(agentsOf)]);
       const agents = new Set(agentsOf(target.secret_hash).filter((h) => !theirs.has(h)));
       const secrets = new Set([target.secret_hash]);
       for (const h of agents) {
@@ -576,14 +587,28 @@ export class Room extends DurableObject {
           if (!keep.has(r.secret_hash)) secrets.add(r.secret_hash);
         }
       }
+      // Everyone else the ban reaches, by the names they hold or are
+      // connected under, so the remover is told.
+      const also = new Set();
+      for (const s of secrets) {
+        for (const r of this.sql.exec(`SELECT name FROM members WHERE secret_hash = ?`, s).toArray()) also.add(r.name);
+      }
+      for (const a of this.live().map((w) => w.deserializeAttachment())) {
+        if (secrets.has(a.secretHash) || (a.agents ?? []).some((h) => agents.has(h))) also.add(nameSkeleton(a.name));
+      }
+      const alsoNames = this.live()
+        .map((w) => w.deserializeAttachment().name)
+        .filter((n, i, all) => also.has(nameSkeleton(n)) && nameSkeleton(n) !== skeleton && all.indexOf(n) === i);
       const ban = this.sql
         .exec(`INSERT INTO bans (name, by_name, ts) VALUES (?, ?, ?) RETURNING id`, frame.name, by, Date.now())
         .one().id;
+      // A secret or account already held by an earlier ban stays with it, so
+      // lifting one ban never lifts another's.
       for (const s of secrets) {
-        this.sql.exec(`INSERT OR REPLACE INTO banned_secrets (secret_hash, ban_id) VALUES (?, ?)`, s, ban);
+        this.sql.exec(`INSERT OR IGNORE INTO banned_secrets (secret_hash, ban_id) VALUES (?, ?)`, s, ban);
         this.sql.exec(`DELETE FROM members WHERE secret_hash = ?`, s);
       }
-      for (const h of agents) this.sql.exec(`INSERT OR REPLACE INTO banned_agents (agent_hash, ban_id) VALUES (?, ?)`, h, ban);
+      for (const h of agents) this.sql.exec(`INSERT OR IGNORE INTO banned_agents (agent_hash, ban_id) VALUES (?, ?)`, h, ban);
       if (target.github_id != null) {
         this.sql.exec(
           `INSERT OR REPLACE INTO removed (github_id, login, by_login, ts) VALUES (?, ?, ?, ?)`,
@@ -607,7 +632,8 @@ export class Room extends DurableObject {
       );
       const who = target.login ? `${frame.name} (GitHub ${target.login})` : frame.name;
       const reach = target.login ? "their GitHub account" : agents.size ? "that machine or that agent account" : "that machine";
-      ws.send(JSON.stringify({ type: "notice", text: `Removed ${who}. They can't connect to this room again from ${reach}.` }));
+      const others = alsoNames.length ? ` Also removed, because they share ${frame.name}'s machine or agent account: ${alsoNames.join(", ")}.` : "";
+      ws.send(JSON.stringify({ type: "notice", text: `Removed ${who}. They can't connect to this room again from ${reach}.${others}` }));
       this.broadcastPresence();
       return;
     }

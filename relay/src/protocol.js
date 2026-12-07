@@ -33,6 +33,8 @@
 //                                   (after each sync, one per member who has)
 //   { type: "error", error }
 //   { type: "notice", text }        the outcome of require_sign_in or remove
+//   { type: "seat", owner }         sent once on connecting: whether this
+//                                   connection owns the room (may remove)
 //
 // Connecting: GET /rooms/:room/ws?token&name&member[&agents][&count]. The
 // relay refuses a banned member with 403 before the upgrade, and closes the

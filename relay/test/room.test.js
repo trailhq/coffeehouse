@@ -366,3 +366,64 @@ test("a ban leaves out the agent accounts the remover or the creator also uses",
   assert.equal((await connect(room, { name: "Robert", member: secret("r"), agents: [agentHash("b")] })).status, 403, "and so is his own account");
   assert.equal((await connect(room, { name: "Sam", member: secret("x"), agents: [agentHash("s")] })).status, 101, "the shared account isn't banned");
 });
+
+// Review of #77: sign-in is a way in too, so a ban holds there.
+test("a banned member can't sign in either", opts, async (t) => {
+  clock(t);
+  const { room } = await roomMadeBy(secret("a"));
+  const alice = await connect(room, { name: "Alice", member: secret("a") });
+  await connect(room, { name: "Bob", member: secret("b") });
+  assert.match((await removing(room, alice.ws, "Bob")).text, /Removed Bob/);
+  const res = await room.fetch(
+    new Request(`https://relay.test/rooms/${"r".repeat(24)}/sign-in`, {
+      method: "POST",
+      body: JSON.stringify({ token: TOKEN, name: "Bobby", member: secret("b"), githubToken: "gho_any" }),
+    }),
+  );
+  assert.equal(res.status, 403);
+  assert.match(await res.text(), /removed from this room by Alice/);
+});
+
+test("each connection is told whether it owns the room", opts, async (t) => {
+  clock(t);
+  const { room } = await roomMadeBy(secret("a"));
+  const alice = await connect(room, { name: "Alice", member: secret("a") });
+  const bob = await connect(room, { name: "Bob", member: secret("b") });
+  assert.deepEqual(lastOf(alice.ws, "seat"), { type: "seat", owner: true });
+  assert.deepEqual(lastOf(bob.ws, "seat"), { type: "seat", owner: false });
+});
+
+// Owners other than the remover (a GitHub owner on another device, a relay
+// admin) are never banned through an account they share with the member;
+// anyone else who shares it goes too, and the remover is told who.
+test("a ban leaves out every owner, and names everyone else it removes", opts, async (t) => {
+  clock(t);
+  const { room } = await roomMadeBy(secret("a"));
+  room.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('owners', '[7]')`);
+  const alice = await connect(room, { name: "Alice", member: secret("a") });
+  const gina = await connect(room, { name: "Gina", member: secret("g"), agents: [agentHash("s")] });
+  Object.assign(gina.ws.attachment, { githubId: 7, login: "gina" });
+  room.sql.exec(`INSERT INTO devices (secret_hash, github_id, checked_at) VALUES (?, 7, 0)`, await sha256(secret("g")));
+  // Bob uses the account he shares with Gina, and another he shares with Carol.
+  const bob = await connect(room, { name: "Bob", member: secret("b"), agents: [agentHash("s"), agentHash("t")] });
+  const carol = await connect(room, { name: "Carol", member: secret("c"), agents: [agentHash("t")] });
+  const done = await removing(room, alice.ws, "Bob");
+  assert.equal(done?.type, "notice", JSON.stringify(done));
+  assert.equal(gina.ws.closed, null, "a GitHub owner sharing the account stays");
+  assert.equal(bob.ws.closed?.code, 4003);
+  assert.equal(carol.ws.closed?.code, 4003, "an ordinary member sharing it goes");
+  assert.match(done.text, /Also removed[^.]*Carol/, "and the remover is told");
+  assert.doesNotMatch(done.text, /Gina/);
+  assert.equal((await connect(room, { name: "Gina again", member: secret("g"), agents: [agentHash("s")] })).status, 101);
+});
+
+test("a later ban doesn't take over an earlier ban's hold on a secret", opts, async (t) => {
+  clock(t);
+  const { room } = await roomMadeBy(secret("a"));
+  const alice = await connect(room, { name: "Alice", member: secret("a") });
+  await connect(room, { name: "Bob", member: secret("b") });
+  room.sql.exec(`INSERT INTO bans (id, name, by_name, ts) VALUES (99, 'Bob', 'Alice', 0)`);
+  room.sql.exec(`INSERT INTO banned_secrets (secret_hash, ban_id) VALUES (?, 99)`, await sha256(secret("b")));
+  await removing(room, alice.ws, "Bob");
+  assert.equal(room.sql.exec(`SELECT ban_id FROM banned_secrets WHERE secret_hash = ?`, await sha256(secret("b"))).toArray()[0].ban_id, 99);
+});
