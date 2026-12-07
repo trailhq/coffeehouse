@@ -95,9 +95,10 @@ test("the marketplace has a generic home, and Claude Code's copy says the same",
 test("Codex starts the server from the plugin folder", () => {
   const server = readJson(path.join(pluginRoot, codexManifest().mcpServers)).mcpServers.coffeehouse;
   assert.doesNotMatch(JSON.stringify(server), /\$\{/, "Codex fills in no placeholder");
-  assert.equal(server.command, "node");
+  assert.equal(server.command, "sh", "through the launcher that finds Node (node-launcher.test.mjs)");
   assert.equal(server.cwd, ".", "relative to the plugin folder");
-  assert.equal(path.resolve(pluginRoot, server.cwd, server.args[0]), path.join(serverRoot, "dist", "server.mjs"));
+  assert.equal(path.resolve(pluginRoot, server.cwd, server.args[0]), path.join(pluginRoot, "bin", "node.sh"));
+  assert.equal(path.resolve(pluginRoot, server.cwd, server.args[1]), path.join(serverRoot, "dist", "server.mjs"));
   for (const name of ["COFFEEHOUSE_HOME", "COFFEEHOUSE_RELAY_URL"]) assert.ok(server.env_vars.includes(name), `forwards ${name}`);
   assert.ok(!server.env_vars.includes("PWD"), "the folder Codex's background server runs in isn't the session's");
   assert.deepEqual(clientFeatures(server.env), { commands: false, wake: true, serverWake: true }, "no /coffeehouse: commands; woken by the server (see wake.test.mjs)");

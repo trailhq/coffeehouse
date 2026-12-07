@@ -3,6 +3,7 @@ import type { EngineInterface, RenderElement, RenderNode, SessionStartInput } fr
 import type { Hooks } from './register'
 import { openRoom, roomCommand } from './room'
 import { heardAnswer, heardPrompt } from './one-yes'
+import { NoNode, runNode } from './node'
 
 // The Coffeehouse headline: one colored row above the prompt that says the single
 // thing that matters most in the room, refreshed every few seconds from the
@@ -509,7 +510,7 @@ const ANSWER_ALONE =
 // to load a module that names it at all, which drops the whole headline.
 async function inbox($: EngineInterface, args: string[]): Promise<unknown> {
   const env = { CLAUDE_PROJECT_DIR: await $.session.cwd() }
-  const ran = await $.process.run(['node', `${$.plugin.root}/hooks/check-inbox.mjs`, ...args], {
+  const ran = await runNode($, [`${$.plugin.root}/hooks/check-inbox.mjs`, ...args], {
     env,
     timeoutMs: 5000,
   })
@@ -574,6 +575,9 @@ export function folderName(dir: string): string {
 // Says why, so a broken setup (no `node` on the PATH, a store it can't read)
 // can be told apart from a quiet room.
 export function unavailable(err: unknown): Headline {
+  // No Node to run with: the launcher's own sentence, whole, since it is the
+  // one place the person is sure to see it.
+  if (err instanceof NoNode) return { icon: '○', lead: err.message, tone: 'trouble', notes: {}, unread: 0 }
   const why = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim()
   return { icon: '○', lead: `Coffeehouse can't read the room: ${why.length > 100 ? `${why.slice(0, 99)}…` : why || 'unknown error'}`, tone: 'trouble', notes: {}, unread: 0 }
 }

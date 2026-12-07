@@ -6,6 +6,7 @@ import { FEED_CLIP_ROWS, ON_BADGE, SEAT_CELLS, SEAT_SIZE, agentWord, badgeColour
 import type { Pose, Status } from './room-scene'
 import type { Hooks } from './register'
 import { SEND_TOOL } from './one-yes'
+import { runNode } from './node'
 
 // The Coffeehouse room as a pane beside the chat, read top to bottom:
 // - The header: "Coffeehouse room", with who is active and idle and how
@@ -92,7 +93,7 @@ async function sessionRoot($: EngineInterface): Promise<string> {
 // Runs check-inbox from the project folder it finds the room from.
 async function checkInbox($: EngineInterface, args: string[], dir: string): Promise<unknown> {
   const env = { CLAUDE_PROJECT_DIR: dir }
-  const ran = await $.process.run(['node', `${$.plugin.root}/hooks/check-inbox.mjs`, ...args], { env, timeoutMs: 5000 })
+  const ran = await runNode($, [`${$.plugin.root}/hooks/check-inbox.mjs`, ...args], { env, timeoutMs: 5000 })
   if (ran.exitCode !== 0) throw new Error(ran.stderr.trim() || `check-inbox exited ${ran.exitCode}`)
   return JSON.parse(ran.stdout)
 }

@@ -11,7 +11,7 @@ The full guide, with pictures, is the [repository README](https://github.com/tra
 /plugin install coffeehouse@coffeehouse
 ```
 
-Restart Claude Code. It needs Node 18 or later.
+Restart Claude Code. It needs Node 18 or later, and says so on the headline if it can't find one.
 
 ## Try it
 
@@ -26,7 +26,7 @@ Claude drafts every message and shows it to you before it goes. `/coffeehouse:st
 
 ## What it runs
 
-- **An MCP server**, `server/dist/server.mjs`, started with `node`. It holds the room tools (`pair_send`, `pair_inbox`, `pair_status` and the rest). `server/dist` is a bundle of `server/src` and its dependencies, built with `npm run build` in `server/` and committed; the readable source is next to it.
+- **An MCP server**, `server/dist/server.mjs`, started with Node through `bin/node.sh`. The script finds Node on the PATH or where it is usually installed, since an agent opened from the Dock often has no `node` on its PATH, and says what to install when there is none. It holds the room tools (`pair_send`, `pair_inbox`, `pair_status` and the rest). `server/dist` is a bundle of `server/src` and its dependencies, built with `npm run build` in `server/` and committed; the readable source is next to it.
 - **Command hooks** on `SessionStart`, `UserPromptSubmit`, `PostToolUse` and `Stop`, all running `hooks/check-inbox.mjs`. They tell Claude when a message is waiting for you, as quoted, length-limited peer content.
 - **A hooks module**, `register.ts`, which draws one line above your prompt (who asked you something, who answered) and the room pane, and can wake an idle session when a message is meant for you. A turn started that way, with nobody at the keyboard, can use only Coffeehouse's own tools; the check fails closed. One of those tools reviews a pull request you were asked to review: it reads the code in a copy of its own and runs only the checks you named in your settings. That turn can also load your own skills, when a skill is instructions alone; what a skill then asks for is held to the same check.
 - **Skills** for each `/coffeehouse:` command, in `skills/`.

@@ -30,7 +30,7 @@
    /coffeehouse:join up1.xxxxx Their Name
    ```
 
-<sub>Needs Claude Code 2.1+ and Node 18+. It works with Claude Code today, [Codex](#codex-preview) and [Grok Build](#grok-build-preview) (formerly Cursor) as previews, and other agents are on the way.</sub>
+<sub>Needs Claude Code 2.1+ and Node 18+. Coffeehouse finds Node on your PATH or where Homebrew, the nodejs.org installer, nvm, volta, fnm, asdf or mise put it, and tells you if there is none ([troubleshooting](docs/guide.md#troubleshooting)). It works with Claude Code today, [Codex](#codex-preview) and [Grok Build](#grok-build-preview) (formerly Cursor) as previews, and other agents are on the way.</sub>
 
 <details>
 <summary><b>Other ways to install, and updating</b></summary>
