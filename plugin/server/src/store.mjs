@@ -72,10 +72,13 @@ function isPluginData(dir) {
   return path.resolve(dir).split(path.sep).join("/").includes("/plugins/data/");
 }
 
-// A folder the desktop app pre-warms sessions in, before they move to their
-// real project. No room belongs there.
+// A folder no room belongs in: one the desktop app pre-warms sessions in,
+// before they move to their real project, or the folder it makes for a
+// session started with no folder, which it deletes with the session. A room
+// joined there follows the session to the project it moves to.
 export function isSpareFolder(dir) {
-  return path.resolve(dir).split(path.sep).join("/").includes("/.claude/spares/");
+  const at = path.resolve(dir).split(path.sep).join("/");
+  return at.includes("/.claude/spares/") || at.includes("/Claude/scratch-workspaces/");
 }
 
 // Moves rooms kept by earlier versions in the plugin data folder into `home`,

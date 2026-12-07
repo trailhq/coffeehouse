@@ -40613,7 +40613,8 @@ function isPluginData(dir) {
   return path.resolve(dir).split(path.sep).join("/").includes("/plugins/data/");
 }
 function isSpareFolder(dir) {
-  return path.resolve(dir).split(path.sep).join("/").includes("/.claude/spares/");
+  const at2 = path.resolve(dir).split(path.sep).join("/");
+  return at2.includes("/.claude/spares/") || at2.includes("/Claude/scratch-workspaces/");
 }
 function adoptRooms(home2, oldHome) {
   if (!oldHome || path.resolve(oldHome) === path.resolve(home2)) return [];

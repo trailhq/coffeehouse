@@ -77,9 +77,30 @@ export type RoomView =
 export type Said = { seq: number; kind: string; to: string[]; ago: string; minutes: number; body: string; answered?: boolean }
 // One thing anyone told the room, as check-inbox's `history` prints it.
 export type Heard = Said & { from: string }
+// A folder as the room pane names it: its name, and its path with ~ for home.
+export type Place = { label: string; path: string; shown: string }
+// A room a repo publishes, in the file it names; its invite only when the
+// repo is this session's folder.
+export type OpenRoom = Place & { file: string; here: boolean; invite?: string }
+// What the room pane lists in a folder with no room, as check-inbox's
+// `rooms` prints it: this folder, the name last used, the rooms the person
+// is in elsewhere and the repo rooms they could join.
+export type RoomsHere = {
+  here: Place & { noFolder: boolean; repo: boolean; published: boolean }
+  name: string | null
+  joined: Place[]
+  open: OpenRoom[]
+}
 declare module 'claude-code' {
   interface PluginState {
     coffeehouse: {
+      // The rooms to open or join, read as the pane opens outside a room.
+      rooms: Shaped<RoomsHere | null>
+      // The repo room being joined from the pane, and the name typed for it.
+      joining: Shaped<OpenRoom | null>
+      joinName: string | null
+      // Folders whose room the person chose to keep invite-only.
+      keptPrivate: string[]
       room: Shaped<RoomView | null>
       // The room's messages, for the feed, and which ones are opened whole.
       history: Shaped<Heard[] | null>
