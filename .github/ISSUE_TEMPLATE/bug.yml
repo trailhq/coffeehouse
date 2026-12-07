@@ -1,0 +1,45 @@
+name: Bug report
+description: Something in Coffeehouse doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. From Claude Code, `/coffeehouse:feedback` fills most of this in for you.
+        Don't paste room invites (they start with `up1.`), teammates' messages or tokens here: this issue is public.
+        Security problems go through [SECURITY.md](https://github.com/trailhq/coffeehouse/blob/main/SECURITY.md), not an issue.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead. Include the exact error Coffeehouse printed.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. /coffeehouse:start ...
+        2. ...
+  - type: input
+    id: version
+    attributes:
+      label: Coffeehouse version
+      description: "`/coffeehouse:status` shows it."
+      placeholder: "0.1.47"
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent
+      options: [Claude Code (terminal), Claude Code (desktop app), Codex, Grok, Other]
+    validations:
+      required: true
+  - type: input
+    id: relay
+    attributes:
+      label: Relay
+      description: The hosted relay, or your own? (No need for its address if it's private.)
+      placeholder: "hosted"
