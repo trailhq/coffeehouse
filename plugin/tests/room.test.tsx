@@ -707,3 +707,109 @@ test("the bar's button brings the pane back to the top of the room, where the re
   await pane.unmount()
   await bar.unmount()
 })
+
+// /room outside a room, as a person who works in several repos meets it:
+// the rooms they're in elsewhere, the rooms their repos publish, an invite
+// field and Start; Join asks only for the name, filled in with the last one.
+const ROOMS = {
+  here: { label: 'infra', path: '/work', shown: '~/work', noFolder: false, repo: true, published: true },
+  name: 'Anirudh',
+  joined: [{ label: 'coffeehouse', path: '/code/coffeehouse', shown: '~/code/coffeehouse' }],
+  open: [
+    { label: 'infra', path: '/work', shown: '~/work', file: '.coffeehouse.json', here: true, invite: 'up1.abc' },
+    { label: 'docs', path: '/code/docs', shown: '~/code/docs', file: '.claude/coffeehouse.json', here: false },
+  ],
+}
+
+test('outside a room, /room lists your rooms and the ones your repos publish, and Join joins with one press', async ($, on) => {
+  const JOIN = 'mcp__plugin_coffeehouse_coffeehouse__pair_join'
+  let status: object = { inRoom: false }
+  const calls: object[] = []
+  const toasts: string[] = []
+  ;(on as any)('tool.list', () => ({ value: [{ name: 'Read' }, { name: JOIN }] }))
+  on('mcp.call', (_, e) => {
+    calls.push(e)
+    status = STATUS
+    return { value: { content: [{ type: 'text', text: 'Joined as Ani.' }], isError: false } }
+  })
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('ui.log', () => ({ value: undefined }))
+  const { filled } = await roomSession($, on, { status: () => status, step: argv => (argv.includes('rooms') ? ROOMS : undefined) })
+  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+  for (const shown of ['Rooms', 'YOUR ROOMS', 'coffeehouse', '~/code/coffeehouse', 'YOU CAN JOIN', 'infra', 'docs', 'Repo room', 'HAVE AN INVITE?']) expect(texts).toContain(shown)
+  // This folder publishes its room, so there's no second one to start.
+  expect(texts).not.toContain('START ONE HERE')
+  expect(texts).not.toContain('Not in a coffeehouse')
+
+  // A room in another folder opens there: Claude moves the session.
+  await ui.press({ key: 'open-/code/coffeehouse' })
+  expect(filled.at(-1)).toBe('Move this session to /code/coffeehouse and open its Coffeehouse room.')
+  // An invite goes to the join command, with the name last used.
+  await ui.input({ key: 'invite', text: 'up1.xyz' })
+  expect(filled.at(-1)).toBe('/coffeehouse:join up1.xyz Anirudh')
+
+  // A repo room elsewhere: the name, then Claude moves the session and joins.
+  await ui.press({ key: 'join-/code/docs' })
+  expect(await ui.find({ type: 'Text', text: 'Join docs' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'This session moves to ~/code/docs' })).toBeTruthy()
+  await ui.press({ key: 'join-confirm' })
+  expect(filled.at(-1)).toBe('Move this session to /code/docs, then join the Coffeehouse room it publishes in .claude/coffeehouse.json, as Anirudh.')
+  expect(calls).toHaveLength(0)
+
+  // This folder's room: joined here, with the name as typed.
+  await ui.press({ key: 'join-/work' })
+  expect((await ui.find({ type: 'Input', key: 'join-name' }))?.props.value).toBe('Anirudh')
+  await ui.input({ key: 'join-name', text: 'Ani', kind: 'change' })
+  expect((await ui.find({ type: 'Button', key: 'join-confirm' }))?.props.label).toBe('Join as Ani')
+  await ui.press({ key: 'join-confirm' })
+  expect(calls.at(-1)).toMatchObject({ server: 'plugin_coffeehouse_coffeehouse', tool: 'pair_join', args: { invite: 'up1.abc', name: 'Ani' } })
+  expect(toasts.at(-1)).toBe('Joined infra as Ani')
+  // In the room now: the pane shows it.
+  expect(await ui.find({ type: 'Text', text: 'Coffeehouse room' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('a session with no folder lists the rooms but offers no Start', async ($, on) => {
+  const nowhere = { ...ROOMS, here: { ...ROOMS.here, label: 'scratch', path: '/tmp/Claude/scratch-workspaces/s', noFolder: true, repo: false, published: false }, open: [ROOMS.open[1]] }
+  await roomSession($, on, { status: () => ({ inRoom: false }), step: argv => (argv.includes('rooms') ? nowhere : undefined) })
+  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: "This session has no folder. Open or Join moves it to the room's folder." })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'start' })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: 'To start a room, open a project folder first.' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('a room of one in a repo that publishes none is offered to the repo, once', async ($, on) => {
+  const toasts: string[] = []
+  const ran: string[][] = []
+  let rooms: object = { ...ROOMS, here: { ...ROOMS.here, published: false }, open: [] }
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  await roomSession($, on, {
+    status: () => ({ ...STATUS, others: [], active: [], people: [STATUS.people[0]], memberCount: 1 }),
+    step: argv => {
+      ran.push([...argv])
+      if (argv.includes('publish')) {
+        rooms = { ...rooms, here: { ...ROOMS.here, published: true } }
+        return { ok: true, file: '.coffeehouse.json', folder: '/work' }
+      }
+      return argv.includes('rooms') ? rooms : undefined
+    },
+  })
+  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: 'Let everyone who works in infra join?' })).toBeTruthy()
+  await ui.press({ key: 'share-repo' })
+  expect(ran.some(argv => argv.includes('publish'))).toBe(true)
+  expect(toasts.at(-1)).toBe('Added .coffeehouse.json to infra. Commit it, and the room is offered to whoever works there.')
+  expect(await ui.find({ type: 'Button', key: 'share-repo' })).toBeFalsy()
+  await ui.unmount()
+})

@@ -46,6 +46,7 @@ import { fileURLToPath } from "node:url";
 import { agentName, clientFeatures, hint } from "../server/src/agent.mjs";
 import { clearAnswered, firstWords, headlineItems, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
 import { repoInvite } from "../server/src/invite.mjs";
+import { publishRoom, roomsHere } from "../server/src/rooms.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, dropSession, liveSessions } from "../server/src/wake.mjs";
 import { Store, adoptRooms, bindAgentSession, bindSession, forgetAgentSession, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings } from "../server/src/store.mjs";
 
@@ -72,7 +73,7 @@ const MAX_DRAFT_CHARS = 8000;
 // the newest MAX_QUESTIONS are listed.
 
 const event = args[0];
-const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answered", "seen"].includes(event);
+const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answered", "seen", "rooms", "publish"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 const store = new Store(homeDir(), projectDirFrom(process.env, input.cwd || process.cwd()));
@@ -99,6 +100,16 @@ if (event === "status") {
 }
 if (event === "person") {
   printPerson(args[1]);
+  process.exit(0);
+}
+// The room pane in a folder with no room: the rooms to open or join instead.
+if (event === "rooms") {
+  emit(roomsHere({ home: homeDir(), here: store.projectDir }));
+  process.exit(0);
+}
+// The room pane's Share with the repo, pressed by the person.
+if (event === "publish") {
+  emit(publishRoom(store));
   process.exit(0);
 }
 if (event === "history") {
