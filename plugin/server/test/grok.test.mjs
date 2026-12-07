@@ -355,10 +355,10 @@ test("the README walks a new user through Grok Build in order, with the wake kep
     at = found + step.length;
   }
   assert.match(grok, /experimental/i);
-  // Codex's servers before 0.1.45 don't look at which agent a session is, so
+  // Codex's servers before 0.1.47 don't look at which agent a session is, so
   // one in the same folder can take a woken Grok session for its own.
   const wake = grok.slice(grok.indexOf("COFFEEHOUSE_EXPERIMENTAL_WAKE=1 grok"));
-  assert.match(wake.slice(0, wake.indexOf("\n")), /Codex in the same folder.{0,80}0\.1\.45 or later before you turn this on/s, "an older Codex copy must be updated first");
+  assert.match(wake.slice(0, wake.indexOf("\n")), /Codex in the same folder.{0,80}0\.1\.47 or later before you turn this on/s, "an older Codex copy must be updated first");
   assert.equal(readme.split("grok plugin install trailhq/coffeehouse#plugin").length - 1, 1, "the steps are in one place");
   // Grok also loads Claude Code's plugins, but a Claude Code copy from before
   // Grok support doesn't know Grok's folders: install it in Grok itself.
