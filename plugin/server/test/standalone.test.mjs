@@ -38,8 +38,8 @@ test("a hint names the slash command where the client has them, and plain words 
 test("each message says which agent sent it, and a message from before that is Claude Code's", () => {
   assert.equal(agentName({ name: "claude-code", version: "2.1.332" }), "Claude");
   assert.equal(agentName({ name: "codex-mcp-client", version: "0.173.0" }), "Codex");
-  assert.equal(agentName({ name: "cursor-vscode", version: "1" }), "Cursor");
-  assert.equal(agentName({ name: "grok-build", version: "2" }), "Cursor");
+  assert.equal(agentName({ name: "cursor-vscode", version: "1" }), "Grok Build", "Cursor became Grok Build");
+  assert.equal(agentName({ name: "grok-build", version: "2" }), "Grok Build");
   assert.equal(agentName({ name: "some-new-agent", version: "1" }), "agent");
   assert.equal(agentName(null), "Claude", "every sender before this change ran Claude Code");
   assert.equal(messageLabel({ from: "Priya", client: { name: "codex-mcp-client", version: "0.173.0" } }), "Priya's Codex");

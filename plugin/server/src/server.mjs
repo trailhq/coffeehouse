@@ -1,5 +1,5 @@
 // Coffeehouse MCP server: one per coding-agent session (Claude Code, Codex,
-// Cursor or any MCP client). It keeps this project's
+// Grok Build or any MCP client). It keeps this project's
 // room connection open, writes incoming messages to the local store (where
 // the hooks see them), gives the agent tools to start, join, send and read,
 // and, for an agent it wakes itself, wakes an idle session (see wake.mjs).
@@ -15,7 +15,7 @@ import { newKey } from "./crypto.mjs";
 import { dropSession, nextWake, wakeCommand } from "./wake.mjs";
 import { clearAnswered, inboxSections, presenceLine, roomPresence, statusLine } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
-import { clientFeatures, hint, inviteText, messageLabel, plainClient, recipientName } from "./agent.mjs";
+import { agentTag, clientFeatures, experimentalWakeDeclared, hint, inviteText, messageLabel, plainClient, recipientName } from "./agent.mjs";
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
 import { REPO_ROOM_FILES, badgeLink, badgeUrl, decodeInvite, encodeInvite, githubRemoteRepo, newRoomRelay } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
@@ -35,6 +35,14 @@ const PLUGIN_ROOT = path.resolve(SERVER_ROOT, "..");
 const VERSION = packageVersion(SERVER_ROOT) ?? pluginVersion(PLUGIN_ROOT);
 // What the agent running this server can do, as its adapter declares it.
 const FEATURES = clientFeatures();
+// The name this agent's hooks give its sessions (see agent.mjs): its wake and
+// its folder lookup take only those, never another agent's in the same folder.
+const AGENT = agentTag(process.env.COFFEEHOUSE_AGENT);
+// A name it can't use leaves the server untagged, which wakes none of its own
+// agent's sessions; say so, or an adapter's typo turns the wake off unseen.
+if (process.env.COFFEEHOUSE_AGENT && !AGENT) {
+  log(`coffeehouse: COFFEEHOUSE_AGENT ${JSON.stringify(process.env.COFFEEHOUSE_AGENT.slice(0, 60))} isn't a name Coffeehouse can use (lowercase letters, digits and dashes), so this agent's sessions won't be woken`);
+}
 // Where this build comes from: a Claude Code plugin's manifest, or the package.
 const repository = () => repositoryOf(PLUGIN_ROOT) ?? repositoryOf(SERVER_ROOT);
 // Help for starting or joining a room, in the client's own terms.
@@ -57,7 +65,7 @@ let connection = null;
 //   process), else the folder the agent names or we were started in.
 function currentProjectDir() {
   if (FEATURES.serverWake) {
-    sessionDir ??= claimAgentSession(home, process.pid)?.projectDir ?? null;
+    sessionDir ??= claimAgentSession(home, process.pid, AGENT)?.projectDir ?? null;
     return sessionDir ?? PLUGIN_ROOT;
   }
   return boundProjectDir(home, process.ppid) ?? projectDirFrom();
@@ -110,7 +118,11 @@ if (existing) connect(existing);
 // COFFEEHOUSE_WAKE_COMMAND): look at the store every few seconds, and when a
 // message for this person arrives while their session is idle, run the
 // agent's wake command. Claude Code wakes itself and declares no command.
-const WAKE_COMMAND = FEATURES.wake && FEATURES.serverWake ? process.env.COFFEEHOUSE_WAKE_COMMAND : null;
+// An experimental wake is armed even when this server didn't get the
+// person's switch (Grok doesn't pass it): it wakes only sessions its own
+// agent's hooks recorded (AGENT), and those hooks record one only when the
+// switch is on. Another agent's sessions in the folder are never its to wake.
+const WAKE_COMMAND = (FEATURES.wake && FEATURES.serverWake) || experimentalWakeDeclared() ? process.env.COFFEEHOUSE_WAKE_COMMAND : null;
 const WAKE_POLL_MS = Number(process.env.COFFEEHOUSE_WAKE_POLL_MS) || 3000;
 if (WAKE_COMMAND) {
   let seen = {};
@@ -118,7 +130,7 @@ if (WAKE_COMMAND) {
     // A new folder starts a new baseline: what waits there never wakes.
     if (seen.dir !== store.dir) seen = { dir: store.dir };
     try {
-      if (store.room()) wake(nextWake({ store, seen, autoAnswer: settings(home).autoAnswer === true }));
+      if (store.room()) wake(nextWake({ store, seen, autoAnswer: settings(home).autoAnswer === true, agent: AGENT }));
     } catch (err) {
       log(`coffeehouse: wake check failed: ${err.message}`);
     }
@@ -141,7 +153,7 @@ function wake(next, attempt = 1) {
     log(`coffeehouse: couldn't wake the session for #${next.seq}: ${why}`);
     woke.updateHookState((h) => ({ ...(!reached && dropSession(h, next.session)), ...(h.pendingWake?.seq === next.seq && { pendingWake: null }) }));
   };
-  const argv = wakeCommand(WAKE_COMMAND, next);
+  const argv = wakeCommand(WAKE_COMMAND, { ...next, plugin: PLUGIN_ROOT });
   // A command that can't be run says nothing about the session.
   if (!argv) return failed("COFFEEHOUSE_WAKE_COMMAND must name {session} and {prompt}", { reached: true });
   const child = spawn(argv[0], argv.slice(1), { stdio: ["ignore", "ignore", "pipe"] });
@@ -375,8 +387,10 @@ const tool = (name, config, handler) =>
     if (FEATURES.serverWake && !sessionDir && name !== "pair_feedback") return fail(NO_FOLDER);
     // An agent with hooks notes each turn itself (hooks/check-inbox.mjs). One
     // without them (it can't wake an idle session either, so a tool call
-    // means someone is there) is active while it uses the room's tools.
-    if (!FEATURES.wake) {
+    // means someone is there) is active while it uses the room's tools. An
+    // agent that declares an experimental wake has hooks, whether or not the
+    // person's switch reached this server (Grok passes it only to hooks).
+    if (!FEATURES.wake && !experimentalWakeDeclared()) {
       try {
         store.noteTurn();
         connection?.reportTurn();
@@ -562,7 +576,7 @@ tool(
       to: z
         // A name, or the label messages show it with ("Alex's Codex"), which
         // goes to that name (see recipientName).
-        .array(z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}(?:'s (?:Claude|Codex|Cursor|agent))?$/, "use the teammate's name as the room shows it"))
+        .array(z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}(?:'s (?:Claude|Codex|Grok Build|Cursor|agent))?$/, "use the teammate's name as the room shows it"))
         .max(32)
         .optional()
         .describe("Names of the teammates this is for; leave out to send to everyone in the room"),
