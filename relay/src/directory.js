@@ -1,5 +1,9 @@
 // The relay's directory: one Durable Object per entry, reached by name.
 //
+//   repo:<repoKey>  a repo's rooms. The key is a hash of the repo's first
+//                   commit, so only someone with a clone can ask; a public
+//                   room's invite is sealed under that commit, a private
+//                   room's entry carries none.
 //   code:<lookup>   an invite code's sealed copy. The lookup is a hash of the
 //                   code, and the copy is sealed under a key derived from the
 //                   code, so the relay can neither read the invite nor find
@@ -11,6 +15,11 @@ import { DurableObject } from "cloudflare:workers";
 import { ProtocolError } from "./protocol.js";
 
 const LOOKUP = /^[A-Za-z0-9_-]{43}$/;
+
+export function validateRepoKey(value) {
+  if (typeof value !== "string" || !LOOKUP.test(value)) throw new ProtocolError("bad repo key");
+  return value;
+}
 const SEALED = /^[A-Za-z0-9_-]{16,2048}$/;
 
 export function validateLookup(value) {
@@ -34,6 +43,44 @@ export class Directory extends DurableObject {
       created_at INTEGER NOT NULL,
       expires_at INTEGER
     )`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS rooms (
+      room TEXT PRIMARY KEY,
+      visibility TEXT NOT NULL,
+      label TEXT NOT NULL,
+      sealed TEXT,
+      ask TEXT NOT NULL,
+      at INTEGER NOT NULL
+    )`);
+  }
+
+  // A repo's room, registered or updated by one of its members (index.js
+  // checks that). A private room's entry never carries an invite.
+  async setRoom({ room, visibility, label, sealed = null, ask = [] }) {
+    this.sql.exec(
+      `INSERT OR REPLACE INTO rooms (room, visibility, label, sealed, ask, at) VALUES (?, ?, ?, ?, ?, ?)`,
+      room,
+      visibility,
+      label,
+      visibility === "private" ? null : sealed,
+      JSON.stringify(ask),
+      Date.now(),
+    );
+  }
+
+  async dropRoom(room) {
+    this.sql.exec(`DELETE FROM rooms WHERE room = ?`, room);
+  }
+
+  // The room went private, or its invite changed: its entry keeps no invite.
+  async clearInvite(room, visibility) {
+    this.sql.exec(`UPDATE rooms SET sealed = NULL, visibility = ? WHERE room = ?`, visibility, room);
+  }
+
+  async listRooms() {
+    return this.sql
+      .exec(`SELECT room, visibility, label, sealed, ask FROM rooms ORDER BY at DESC`)
+      .toArray()
+      .map((r) => ({ room: r.room, visibility: r.visibility, label: r.label, ask: JSON.parse(r.ask), ...(r.sealed && { sealed: r.sealed }) }));
   }
 
   // expiresAt: when a private invite stops working; null for a public

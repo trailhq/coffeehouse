@@ -80,3 +80,89 @@ test("validateSealed rejects 2049 characters", { skip: opts.skip }, () => {
 });
 
 void sqlite;
+
+// The repo directory: a repo's rooms, by a hash of its first commit.
+const worker = (await import("../src/index.js")).default;
+const REPO = "R".repeat(43);
+const ROOM2 = "c".repeat(24);
+const BOB = "b".repeat(43);
+
+async function directorySetup(vars = {}) {
+  const env = { ...vars };
+  env.DIRECTORY = namespace(Directory, env);
+  env.ROOMS = namespace(Room, env);
+  const room = env.ROOMS.getByName(ROOM);
+  await room.init(await sha256(TOKEN), await sha256(MEMBER), "public");
+  room.sql.exec(`INSERT INTO members (name, secret_hash) VALUES (?, ?)`, "alice", await sha256(MEMBER));
+  room.sql.exec(`INSERT INTO members (name, secret_hash) VALUES (?, ?)`, "bob", await sha256(BOB));
+  return { env, room };
+}
+const call = (env, method, path, body) =>
+  worker.fetch(new Request(`https://relay.test${path}`, { method, headers: { "Content-Type": "application/json" }, ...(body && { body: JSON.stringify(body) }) }), env, { waitUntil() {} });
+const register = (env, body = {}) => call(env, "POST", `/repos/${REPO}/rooms`, { room: ROOM, token: TOKEN, member: MEMBER, label: "acme/payments", sealed: SEALED, ...body });
+
+test("registers and lists a repo's rooms", opts, async () => {
+  const { env } = await directorySetup();
+  assert.equal((await register(env)).status, 200);
+  const res = await call(env, "GET", `/repos/${REPO}/rooms`);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { rooms: [{ room: ROOM, visibility: "public", label: "acme/payments", ask: [], sealed: SEALED }] });
+});
+
+test("an unknown repo has no rooms", opts, async () => {
+  const { env } = await directorySetup();
+  assert.deepEqual(await (await call(env, "GET", `/repos/${"Q".repeat(43)}/rooms`)).json(), { rooms: [] });
+});
+
+test("a private entry never carries a sealed invite", opts, async () => {
+  const { env, room } = await directorySetup();
+  room.sql.exec(`UPDATE meta SET value = 'private' WHERE key = 'visibility'`);
+  const refused = await register(env);
+  assert.equal(refused.status, 400);
+  assert.equal(await refused.text(), "a private room's entry can't carry an invite");
+  assert.equal((await register(env, { sealed: undefined, ask: ["Alice", "Bob"] })).status, 200);
+  assert.deepEqual((await (await call(env, "GET", `/repos/${REPO}/rooms`)).json()).rooms, [{ room: ROOM, visibility: "private", label: "acme/payments", ask: ["Alice", "Bob"] }]);
+});
+
+test("a non-member can't register", opts, async () => {
+  const { env } = await directorySetup();
+  const res = await register(env, { member: "z".repeat(43) });
+  assert.equal(res.status, 403);
+  assert.equal(await res.text(), "not a member of this room");
+});
+
+test("only the creator can unregister", opts, async () => {
+  const { env } = await directorySetup();
+  await register(env);
+  const bob = await call(env, "DELETE", `/repos/${REPO}/rooms/${ROOM}`, { token: TOKEN, member: BOB });
+  assert.equal(bob.status, 403);
+  assert.equal(await bob.text(), "only the room's creator can take it out of the repo's list");
+  assert.equal((await call(env, "DELETE", `/repos/${REPO}/rooms/${ROOM}`, { token: TOKEN, member: MEMBER })).status, 200);
+  assert.deepEqual(await (await call(env, "GET", `/repos/${REPO}/rooms`)).json(), { rooms: [] });
+});
+
+test("making a room private updates its entry", opts, async () => {
+  const { env, room } = await directorySetup();
+  await register(env);
+  const alice = { attachment: { name: "Alice", secretHash: await sha256(MEMBER) }, sent: [], deserializeAttachment() { return this.attachment; }, serializeAttachment(v) { this.attachment = v; }, send(w) { this.sent.push(JSON.parse(w)); }, close() {} };
+  room.ctx.getWebSockets = () => [alice];
+  await room.webSocketMessage(alice, JSON.stringify({ type: "make_private" }));
+  assert.deepEqual((await (await call(env, "GET", `/repos/${REPO}/rooms`)).json()).rooms, [{ room: ROOM, visibility: "private", label: "acme/payments", ask: [] }]);
+});
+
+test("REPO_DIRECTORY off answers 404", opts, async () => {
+  const { env } = await directorySetup({ REPO_DIRECTORY: "off" });
+  for (const res of [await register(env), await call(env, "GET", `/repos/${REPO}/rooms`)]) {
+    assert.equal(res.status, 404);
+    assert.equal(await res.text(), "this relay has no repo directory");
+  }
+});
+
+test("labels and ask names are checked", opts, async () => {
+  const { env } = await directorySetup();
+  assert.equal((await register(env, { label: "" })).status, 400);
+  assert.equal((await register(env, { label: "x".repeat(61) })).status, 400);
+  assert.equal((await register(env, { ask: ["ok", "not\nok"] })).status, 400);
+  assert.equal((await register(env, { ask: Array(11).fill("Al") })).status, 400);
+  void ROOM2;
+});

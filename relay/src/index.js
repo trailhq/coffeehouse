@@ -9,11 +9,14 @@
 //   POST /rooms/:room/codes                     -> { ok } (a member stores an invite code's sealed copy)
 //   GET  /codes/:lookup                         -> { sealed } (see directory.js)
 //   POST /rooms/:room/redeem                    -> { ok } (a private room's one-time invite admits a member)
+//   POST /repos/:repoKey/rooms                  -> { ok } (a member lists the room under its repo)
+//   DELETE /repos/:repoKey/rooms/:room          -> { ok } (the creator takes it off)
+//   GET  /repos/:repoKey/rooms                  -> { rooms } (a repo's rooms, by its first commit)
 //
 // The room token is checked on every connection; only its SHA-256 is stored.
 
 import { DurableObject } from "cloudflare:workers";
-import { Directory, validateLookup, validateSealed } from "./directory.js";
+import { Directory, validateLookup, validateRepoKey, validateSealed } from "./directory.js";
 import { effectiveVisibility, policyOf, roomsConfig } from "./rooms-policy.js";
 import { BADGE_HEADERS, badgeJson, badgeKey, badgeSvg, isBadgeKey } from "./badge.js";
 import { allowed, clientKey, tooMany } from "./limits.js";
@@ -91,6 +94,27 @@ export default {
       return found ? Response.json(found) : new Response("no such code", { status: 404 });
     }
 
+    const repo = url.pathname.match(/^\/repos\/([^/]+)\/rooms(?:\/([^/]+))?$/);
+    if (repo) {
+      if (!policyOf(env).repoDirectory) return new Response("this relay has no repo directory", { status: 404 });
+      try {
+        validateRepoKey(repo[1]);
+      } catch (err) {
+        return new Response(err.message, { status: 400 });
+      }
+      if (request.method === "GET" && !repo[2]) {
+        if (!(await allowed(env.LIMIT_CONNECTS, clientKey(request)))) return tooMany("repo lookups");
+        return Response.json({ rooms: await env.DIRECTORY.getByName(`repo:${repo[1]}`).listRooms() });
+      }
+      let roomId;
+      try {
+        roomId = validateRoomId(request.method === "DELETE" ? repo[2] : (await request.clone().json())?.room);
+      } catch {
+        return new Response("bad room id", { status: 400 });
+      }
+      if ((request.method === "POST" && !repo[2]) || request.method === "DELETE") return env.ROOMS.getByName(roomId).fetch(request);
+    }
+
     const signIn = url.pathname.match(/^\/rooms\/([^/]+)\/sign-in$/);
     if (signIn && request.method === "POST") {
       try {
@@ -162,6 +186,7 @@ export class Room extends DurableObject {
   //   4: GitHub sign-in (devices, removed, sender_login).
   //   5: codes, the invite codes this room's members made (directory.js).
   //   6: admitted and tickets, for private rooms.
+  //   7: repos, the repo keys this room is listed under (directory.js).
   migrate() {
     const row = this.sql.exec(`SELECT value FROM meta WHERE key = 'schema'`).toArray();
     const version = row.length ? Number(row[0].value) : 1;
@@ -217,6 +242,10 @@ export class Room extends DurableObject {
         redeemed_at INTEGER
       )`);
       this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '6')`);
+    }
+    if (version < 7) {
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS repos (repo_key TEXT PRIMARY KEY)`);
+      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '7')`);
     }
   }
 
@@ -498,6 +527,65 @@ export class Room extends DurableObject {
     return Response.json({ ok: true });
   }
 
+  // POST   /repos/:repoKey/rooms        { room, token, member, label, sealed?, ask? }
+  // DELETE /repos/:repoKey/rooms/:room  { token, member }
+  // A member lists this room under a repo; only the creator takes it off.
+  async repoEntry(request) {
+    const [, repoKey, roomInPath] = new URL(request.url).pathname.match(/^\/repos\/([^/]+)\/rooms(?:\/([^/]+))?$/);
+    let body, secretHash;
+    try {
+      body = await request.json();
+      secretHash = await sha256(validateMemberSecret(body?.member));
+    } catch (err) {
+      return new Response(err instanceof ProtocolError ? err.message : "bad request", { status: 400 });
+    }
+    const stored = this.meta("token_hash");
+    if (!stored) return new Response("no such room", { status: 404 });
+    if (!safeEqual(await sha256(String(body?.token ?? "")), stored)) return new Response("wrong room token", { status: 403 });
+    if (!this.isMemberSecret(secretHash)) return new Response("not a member of this room", { status: 403 });
+    const room = roomInPath ?? body.room;
+    this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('room_id', ?)`, room);
+    const entry = this.env.DIRECTORY.getByName(`repo:${repoKey}`);
+    if (request.method === "DELETE") {
+      if (!this.isCreator(secretHash)) return new Response("only the room's creator can take it out of the repo's list", { status: 403 });
+      await entry.dropRoom(room);
+      this.sql.exec(`DELETE FROM repos WHERE repo_key = ?`, repoKey);
+      return Response.json({ ok: true });
+    }
+    const visibility = this.visibility();
+    const label = typeof body.label === "string" ? body.label.trim() : "";
+    if (label.length < 1 || label.length > 60 || /[\u0000-\u001f\u007f]/.test(label)) return new Response("a label is 1 to 60 characters", { status: 400 });
+    const ask = body.ask ?? [];
+    let names;
+    try {
+      if (!Array.isArray(ask) || ask.length > 10) throw new ProtocolError("ask is up to 10 names");
+      names = ask.map(validateName);
+    } catch (err) {
+      return new Response(err.message, { status: 400 });
+    }
+    let sealed = null;
+    if (body.sealed !== undefined && body.sealed !== null) {
+      if (visibility === "private") return new Response("a private room's entry can't carry an invite", { status: 400 });
+      try {
+        sealed = validateSealed(body.sealed);
+      } catch (err) {
+        return new Response(err.message, { status: 400 });
+      }
+    }
+    await entry.setRoom({ room, visibility, label, sealed, ask: names });
+    this.sql.exec(`INSERT OR IGNORE INTO repos (repo_key) VALUES (?)`, repoKey);
+    return Response.json({ ok: true });
+  }
+
+  // Every repo entry of this room keeps no invite from now on.
+  async clearRepoInvites() {
+    const room = this.meta("room_id");
+    if (!room) return;
+    for (const { repo_key } of this.sql.exec(`SELECT repo_key FROM repos`).toArray()) {
+      await this.env.DIRECTORY.getByName(`repo:${repo_key}`).clearInvite(room, this.visibility());
+    }
+  }
+
   // POST /rooms/:room/redeem { ticket, member, name }
   // A private room's one-time invite admits the member secret that redeems
   // it. The same secret may redeem it again (a join retried under another
@@ -553,6 +641,7 @@ export class Room extends DurableObject {
     if (request.method === "POST" && url.pathname.endsWith("/sign-in")) return this.signIn(request);
     if (request.method === "POST" && url.pathname.endsWith("/codes")) return this.addCode(request);
     if (request.method === "POST" && url.pathname.endsWith("/redeem")) return this.redeem(request);
+    if (url.pathname.startsWith("/repos/")) return this.repoEntry(request);
     if (request.method === "GET" && url.pathname.includes("/badge/")) return this.badge(url);
     const stored = this.sql.exec(`SELECT value FROM meta WHERE key = 'token_hash'`).toArray();
     if (stored.length === 0) return new Response("no such room", { status: 404 });
@@ -679,6 +768,7 @@ export class Room extends DurableObject {
         }
       }
       await this.dropCodes();
+      await this.clearRepoInvites();
       for (const peer of this.live()) {
         try {
           peer.send(JSON.stringify({ type: "notice", text: `${name} made this room private. Everyone in it stays in; each new invite works once.` }));
