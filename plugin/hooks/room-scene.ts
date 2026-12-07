@@ -1,4 +1,4 @@
-import type { Ask, Fresh, RoomView, Seat } from '../types'
+import type { Ask, Fresh, Heard, RoomView, Seat } from '../types'
 
 // The room pane's pictures and seating, apart from the engine so they can be
 // tested alone. Each teammate sits at a table as their badge, initials on
@@ -51,6 +51,9 @@ export type Status = {
   offline?: { name: string; said: string; ago: string; minutes?: number; agent?: string; colour?: string; initials?: string }[]
   // How many people the room has, online or not (absent from older scripts).
   memberCount?: number
+  // How many questions are waiting on me in all, set aside ones included;
+  // `questions` and `later` hold the first few.
+  toAnswer?: number
   // My questions nobody has answered yet, and who each is addressed to.
   waitingOn?: { who: string[] }[]
   // How many messages new to me each teammate sent.
@@ -205,6 +208,7 @@ export function roomView(s: Status): RoomView {
     active: Array.isArray(s.active) ? s.active.length : null,
     asks,
     later: s.later ?? [],
+    waiting: Math.max((s.toAnswer ?? 0) - (s.later ?? []).length, asks.length),
     fresh: s.fresh ?? [],
     freshCount: s.freshCount ?? (s.fresh ?? []).length,
     freshUpTo: s.freshUpTo ?? ((s.fresh ?? []).length ? Math.max(...(s.fresh ?? []).map(m => m.seq)) : null),
@@ -383,4 +387,115 @@ export function base64(bytes: Uint8Array): string {
     out += c === undefined ? '=' : ALPHABET[n & 63]!
   }
   return out
+}
+
+// How every text /room prints for a phone starts, so the computer, which
+// shares the transcript, can tell those rows apart and not draw them.
+export const CARD = '☕ **Coffeehouse**'
+
+// The surfaces that draw the pane, where the room's text would only repeat
+// it. Any other, the phone's `mobile` and a client this code doesn't know,
+// keeps the text: better shown twice than not at all.
+const DRAWS_PANE = new Set(['terminal', 'desktop', 'vscode'])
+
+// Whether a command's output row on `surface` is /room's text for the phone,
+// to be drawn as nothing there. The row's text comes with the plugin's name in
+// front ("coffeehouse: ☕ …"), or bare.
+export function hidesRoomText(surface: string, command: string, text: string, plugin: string): boolean {
+  const bare = text.startsWith(`${plugin}: `) ? text.slice(plugin.length + 2) : text
+  return DRAWS_PANE.has(surface) && /(^|:)room$/.test(command) && bare.startsWith(CARD)
+}
+
+// The room as markdown, for /room typed on a phone over Remote Control, where
+// no pane is drawn. It says what the pane says, top to bottom: who is active
+// and idle, the questions waiting on you (each whole, as the inbox shows it,
+// with a reply Claude drafted), the newest of what came in since you looked,
+// then People: you, everyone online with what they last said (or their away
+// note), and who is offline. Names are bold and what each said is quoted, as
+// markdown, the way the pane draws messages. Each item is its own paragraph:
+// markdown joins lines a single break separates. Shown to the person only:
+// the words are teammates' own, so the command keeps them out of the model's
+// requests.
+export function roomText(view: RoomView): string {
+  if (view.kind === 'outside') return `${CARD} · this folder isn't in a room. /coffeehouse:join joins one.`
+  if (view.kind === 'error') return `${CARD} · can't read the room: ${view.why}`
+  const status = !view.connected
+    ? 'reconnecting…'
+    : view.active === null
+      ? `${view.here} here`
+      : `${view.active} active · ${view.here - view.active} idle`
+  const blocks = [`${CARD} · ${status}${view.freshCount ? ` · ${view.freshCount} new` : ''}`]
+  if (view.asks.length) {
+    blocks.push(`**Waiting on you (${view.waiting})**`)
+    for (const ask of view.asks.slice(0, MAX_ASKS)) {
+      blocks.push(`**${ask.from}** asked you · ${[...(ask.ago ? [shortAgo(ask.ago)] : []), `#${ask.seq}`].join(' · ')}`, quote(ask.body))
+      if (ask.draft) blocks.push('_Claude drafted a reply:_', quote(ask.draft))
+    }
+    if (view.waiting > MAX_ASKS) blocks.push(`_+${view.waiting - Math.min(view.asks.length, MAX_ASKS)} more in /coffeehouse:inbox_`)
+  }
+  const asked = new Set(view.asks.map(a => a.seq))
+  const fresh = view.fresh.filter(m => !asked.has(m.seq)).slice(0, FRESH_TEXT_MAX)
+  if (fresh.length) {
+    blocks.push(`**New since you looked (${view.freshCount})**`)
+    for (const m of fresh) {
+      const how = freshHow(m, view.me?.who)
+      const cut = clip(m.body, TEXT_WIDTH, CLIP_ROWS)
+      const agent = agentWord(m.agent)
+      blocks.push(`**${how.who}**${agent ? ` (${agent})` : ''}${how.rest} · ${shortAgo(m.ago)} · #${m.seq}`, quote(cut.text))
+    }
+  }
+  const state = (active: boolean | null) => (active === true ? 'active' : active === false ? 'idle' : null)
+  const person = (s: Seat, name = s.name) => {
+    const note = view.awayNotes[s.who]
+    // The agent as a word, as the pane shows it ("Prats · Codex").
+    const marks = [agentWord(s.agent), state(s.active), s.ago, ...(s.waited ? ["_you're waiting on them_"] : [])].filter(Boolean)
+    return [`**${name}** · ${marks.join(' · ')}`, ...(note ? [`_Away: ${note}_`] : s.said ? [quote(clip(s.said, TEXT_WIDTH, 2).text)] : [])]
+  }
+  // As the pane lists People: you, then everyone online, active first, each
+  // with their last words this week (or just their name if they said
+  // nothing), then how many are offline and who.
+  blocks.push('**People**')
+  if (view.me) blocks.push(...person(view.me, 'You'))
+  const seatBy = new Map(view.onlineSeats.map(seat => [seat.name, seat]))
+  for (const p of view.online) {
+    const seat = seatBy.get(p.name)
+    blocks.push(...(seat ? person(seat) : [`**${p.name}**${state(p.active) ? ` · ${state(p.active)}` : ''}`]))
+  }
+  const offline = view.offline.map(s => s.name)
+  const offlineCount = offline.length + view.offlineMore
+  if (offlineCount) blocks.push(offline.length ? `Offline (${offlineCount}) · ${someNames(offline)}` : `Offline (${offlineCount})`)
+  if (!view.me && !view.online.length && !offlineCount) blocks.push('Nobody else here yet.')
+  blocks.push(view.asks.length ? '_Reply: /coffeehouse:inbox · Everyone: /room history_' : '_Everyone: /room history_')
+  return blocks.join('\n\n')
+}
+
+// How many of the newest messages /room shows as text under what's new.
+const FRESH_TEXT_MAX = 5
+
+// How many messages /room history lists as text, and how each is clipped: a
+// phone shows them one after another, so fewer than the pane, each short.
+export const HISTORY_TEXT_MAX = 15
+const TEXT_WIDTH = 60
+
+// The room's History as markdown, newest first, for /room history typed over
+// Remote Control: who said what to whom, how long ago, and the message quoted
+// and cut to a few rows, with what is left out counted.
+export function historyText(messages: Heard[], me: string | undefined): string {
+  if (!messages.length) return `${CARD} History · nothing said yet.`
+  const shown = messages.slice(0, HISTORY_TEXT_MAX)
+  const blocks = [`${CARD} History · newest first${messages.length > shown.length ? ` · ${shown.length} of ${messages.length}` : ''}`]
+  for (const m of shown) {
+    const how = heardHow(m.from, m.kind, m.to, me)
+    const answered = m.kind === 'ask' && m.answered ? ' ✓' : ''
+    const cut = clip(m.body, TEXT_WIDTH, CLIP_ROWS)
+    blocks.push(`**${how.who}** ${how.verb} ${how.to}${answered} · ${shortAgo(m.ago)} · #${m.seq}`, quote(cut.text))
+    if (cut.hidden) blocks.push(`_${cut.hidden} more line${cut.hidden === 1 ? '' : 's'}: ask Claude for #${m.seq} whole_`)
+  }
+  return blocks.join('\n\n')
+}
+
+// A message as a markdown quote, every line of it, blank ones included, so
+// its own paragraphs stay inside the quote.
+function quote(text: string): string {
+  return text.split('\n').map(l => (l.trim() ? `> ${l}` : '>')).join('\n')
 }

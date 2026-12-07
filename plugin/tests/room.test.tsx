@@ -2,7 +2,7 @@ import { moreLine } from '../hooks/room-scene'
 import { breakable } from '../hooks/room'
 import { expect, test } from 'claude-code/testing'
 
-import { CLIP_ROWS, FEED_CLIP_ROWS, NO_BADGE, agentWord, badgeColour, clip, heardHow, letters, roomView, rowsOf, saidHow, seatCells, seatSvg, SEAT_CELLS } from '../hooks/room-scene'
+import { CLIP_ROWS, FEED_CLIP_ROWS, NO_BADGE, agentWord, badgeColour, clip, heardHow, hidesRoomText, historyText, HISTORY_TEXT_MAX, letters, roomText, roomView, rowsOf, saidHow, seatCells, seatSvg, SEAT_CELLS } from '../hooks/room-scene'
 
 const PANE = {
   plugin: 'coffeehouse',
@@ -849,4 +849,192 @@ test('a room of one in a repo that publishes none is offered to the repo, once',
   expect(toasts.at(-1)).toBe('Added .coffeehouse.json to infra. Commit it, and the room is offered to whoever works there.')
   expect(await ui.find({ type: 'Button', key: 'share-repo' })).toBeFalsy()
   await ui.unmount()
+})
+
+// /room over Remote Control. FROM_PHONE: a command typed on the phone or the
+// web, as the engine marks it.
+const FROM_PHONE = { origin: { kind: 'bridge' }, presentation: { isFullscreen: false, columns: 80 } }
+const AT_COMPUTER = { origin: { kind: 'composer' }, presentation: FROM_PHONE.presentation }
+type RoomRun = Parameters<Kit[0]['command']['run']>[0]
+const run = ($: Kit[0], args: string, from: object) => $.command.run({ command: 'room', args, ...from } as unknown as RoomRun)
+
+// A desktop session in a room, as roomSession, that also records which panes
+// opened and the scripts run, and can make the pane or the history fail.
+async function inRoom($: Kit[0], on: Kit[1], said: { reads?: string[][]; opened?: string[]; openFails?: boolean; historyFails?: boolean }) {
+  const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+  on('process.run', (_, e) => {
+    said.reads?.push(e.argv)
+    if (said.historyFails && e.argv.includes('history')) return { value: { exitCode: 1, stdout: '', stderr: 'history is unreadable', isStdoutTruncated: false, isStderrTruncated: false } }
+    return ran(JSON.stringify(e.argv.includes('history') ? HISTORY : e.argv.includes('person') ? PRATS : STATUS))
+  })
+  on('session.cwd', () => ({ value: '/work' }))
+  on('session.root', () => ({ value: '/work' }))
+  on('session.surfaces', () => ({ value: ['desktop'] }))
+  on('command.register', () => ({ value: { command: 'room' } }))
+  on('ui.open', (_, e) => {
+    said.opened?.push(e.id)
+    if (said.openFails) throw new Error('another plugin holds the pane')
+    return { value: { isPlaced: true } }
+  })
+  on('store.get', () => ({ value: undefined }))
+  on('store.delete', () => ({ value: undefined }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
+}
+
+test('the room as text says what the pane does: questions whole, then People, you first and everyone online, then offline', () => {
+  const long = { ...STATUS, questions: [{ seq: 194, from: 'Rushabh', body: 'Can you review PR 37 today?\nline two\nline three\nline four', ago: '12m ago' }] }
+  expect(roomText(roomView(long))).toBe(
+    [
+      '☕ **Coffeehouse** · 1 active · 2 idle',
+      '**Waiting on you (1)**',
+      '**Rushabh** asked you · 12m · #194',
+      '> Can you review PR 37 today?\n> line two\n> line three\n> line four',
+      '**People**',
+      '**You** · active · 10m',
+      '> Found why I was not getting answers',
+      "**Prats** · active · 39m · _you're waiting on them_",
+      '> #37 is reviewed and merged',
+      '**karan** · idle',
+      '**Rushabh** · idle · 27m',
+      '> The README should say coffeehouse',
+      'Offline (1) · Aarsh',
+      '_Reply: /coffeehouse:inbox · Everyone: /room history_',
+    ].join('\n\n'),
+  )
+  // A blank line inside a message stays inside its quote.
+  expect(roomText(roomView({ ...STATUS, questions: [{ seq: 1, from: 'Rushabh', body: 'one\n\ntwo' }] }))).toContain('**Rushabh** asked you · #1\n\n> one\n>\n> two')
+  expect(roomText(roomView({ ...STATUS, connected: false })).split('\n')[0]).toBe('☕ **Coffeehouse** · reconnecting…')
+  expect(roomText(roomView({ inRoom: false }))).toBe("☕ **Coffeehouse** · this folder isn't in a room. /coffeehouse:join joins one.")
+  expect(roomText({ kind: 'error', why: 'relay down' })).toBe("☕ **Coffeehouse** · can't read the room: relay down")
+})
+
+test("the room as text shows what's new, a reply Claude drafted, and an away note in place of last words", () => {
+  const text = roomText(
+    roomView({
+      ...STATUS,
+      questions: [{ seq: 194, from: 'Rushabh', body: 'Can you review PR 37 today?', ago: '12m ago', draft: 'Yes, this afternoon.' }],
+      fresh: [
+        { seq: 194, from: 'Rushabh', kind: 'ask', to: ['Shrish'], replyToMe: false, body: 'Can you review PR 37 today?', ago: '12m ago' },
+        { seq: 200, from: 'Prats', kind: 'answer', to: ['Shrish'], replyToMe: true, body: 'merged', ago: '2m ago' },
+      ],
+      freshCount: 2,
+      awayNotes: { Rushabh: 'back tomorrow' },
+    }),
+  )
+  expect(text.split('\n')[0]).toBe('☕ **Coffeehouse** · 1 active · 2 idle · 2 new')
+  expect(text).toContain('_Claude drafted a reply:_\n\n> Yes, this afternoon.')
+  // The question is shown once, under Waiting on you, not again as new.
+  expect(text).toContain('**New since you looked (2)**\n\n**Prats** replied to you · 2m · #200\n\n> merged')
+  expect(text.match(/Can you review PR 37/g)?.length).toBe(1)
+  expect(text).toContain('**Rushabh** · idle · 27m\n\n_Away: back tomorrow_')
+  // Each person's agent as a word, as the pane shows it.
+  const agents = roomText(
+    roomView({
+      ...STATUS,
+      people: STATUS.people.map(p => (p.name === 'Prats' ? { ...p, agent: 'Codex' } : p)),
+      fresh: [{ seq: 201, from: 'Prats', kind: 'tell', to: [], replyToMe: false, body: 'deployed', ago: '1m ago', agent: 'Codex' }],
+      freshCount: 1,
+    }),
+  )
+  expect(agents).toContain("**Prats** · Codex · active · 39m · _you're waiting on them_")
+  expect(agents).toContain('**Prats** (Codex) to the room · 1m · #201')
+})
+
+test('History as text: newest first, a sentence each with you for me, long ones cut and counted', () => {
+  const text = historyText(HISTORY.messages as never, 'Shrish')
+  expect(text).toMatch(/^☕ \*\*Coffeehouse\*\* History · newest first\n\n/)
+  expect(text).toContain('**You** answered Prats · 302m · #302\n\n> my answer')
+  expect(text).toContain('**Rushabh** told the room · 301m · #301\n\n> short note')
+  expect(text).toContain('_3 more lines: ask Claude for #300 whole_')
+  expect(text).not.toContain('**LAST** LINE')
+  const many = Array.from({ length: HISTORY_TEXT_MAX + 5 }, (_, i) => heardMsg(400 - i, 'Rushabh', 'tell', [], `note ${i}`))
+  const cut = historyText(many as never, 'Shrish')
+  expect(cut.split('\n')[0]).toBe(`☕ **Coffeehouse** History · newest first · ${HISTORY_TEXT_MAX} of ${HISTORY_TEXT_MAX + 5}`)
+  expect(cut).not.toContain(`note ${HISTORY_TEXT_MAX}`)
+  expect(historyText([], 'Shrish')).toBe('☕ **Coffeehouse** History · nothing said yet.')
+})
+
+test('/room over Remote Control opens the pane on the computer and answers the phone with the room as text, for the person alone', async ($, on) => {
+  const opened: string[] = []
+  await inRoom($, on, { opened })
+  // A desktop session opens the pane as it starts; only what /room does counts.
+  opened.length = 0
+  const room = await run($, '', FROM_PHONE)
+  expect(room.isTextDisplayOnly).toBe(true)
+  expect(room.text).toMatch(/^☕ \*\*Coffeehouse\*\* · 1 active · 2 idle/)
+  expect(room.text).toContain('**Rushabh** asked you · 12m · #194\n\n> Can you review PR 37 today?')
+  const history = await run($, 'history', FROM_PHONE)
+  expect(history.isTextDisplayOnly).toBe(true)
+  expect(history.text).toContain('**You** answered Prats')
+  expect(opened).toEqual(['room', 'room'])
+  opened.length = 0
+  // Typed at the computer, /room (with or without history) opens the pane as before.
+  for (const args of ['', 'history']) {
+    const typed = await run($, args, AT_COMPUTER)
+    expect(typed.text).toBe('Coffeehouse room opened.')
+    expect(typed.isTextDisplayOnly).toBeUndefined()
+  }
+  expect(opened).toEqual(['room', 'room'])
+})
+
+test("the room's text is drawn on the phone only: the computer, with the pane open, draws nothing for it", async ($, on) => {
+  await inRoom($, on, {})
+  const card = roomText(roomView(STATUS))
+  const drawn = async (surface: 'terminal' | 'desktop' | 'mobile', text: string, command = 'room') => {
+    const ui = await $.ui.mount({ plugin: 'coffeehouse', component: 'CommandOutput', props: { command, args: '', text, isErrored: false }, surface } as unknown as Parameters<typeof $.ui.mount>[0])
+    const tree = JSON.stringify(await ui.drawn())
+    await ui.unmount()
+    return tree
+  }
+  // The engine's own row, which a hook that passes the row on leaves drawn.
+  const engines = (tree: string) => JSON.parse(tree).type === 'engine'
+  // As the terminal hands it over, with the plugin's name in front, and bare.
+  for (const [surface, text] of [['terminal', `coffeehouse: ${card}`], ['terminal', card], ['desktop', `coffeehouse: ${card}`]] as const) {
+    const tree = await drawn(surface, text)
+    expect(engines(tree)).toBe(false)
+    expect(tree).not.toContain('Coffeehouse')
+  }
+  expect(engines(await drawn('mobile', card))).toBe(true)
+  // A client this code doesn't know keeps the text: it may have no pane.
+  expect(hidesRoomText('web', 'room', card, 'coffeehouse')).toBe(false)
+  expect(hidesRoomText('vscode', 'room', `coffeehouse: ${card}`, 'coffeehouse')).toBe(true)
+  // Rows that aren't the room's text are left as they are.
+  expect(engines(await drawn('terminal', 'Coffeehouse room opened.'))).toBe(true)
+  expect(engines(await drawn('terminal', card, 'other'))).toBe(true)
+})
+
+test('the phone still gets the room when the pane cannot open on the computer, and is told why', async ($, on) => {
+  const said = { openFails: false }
+  await inRoom($, on, said)
+  said.openFails = true
+  const room = await run($, '', FROM_PHONE)
+  expect(room.isTextDisplayOnly).toBe(true)
+  expect(room.text).toMatch(/^☕ \*\*Coffeehouse\*\* · 1 active/)
+  expect(room.text).toMatch(/\n\n_The pane couldn't open on your computer: .+_$/)
+  // At the computer the pane is the whole answer, so its failure is the command's.
+  await expect(run($, '', AT_COMPUTER)).rejects.toThrow()
+})
+
+test('/room history from the phone says so when the messages were never read, and reads the room once', async ($, on) => {
+  const said = { historyFails: true, reads: [] as string[][] }
+  await inRoom($, on, said)
+  said.reads.length = 0
+  const got = await run($, 'history', FROM_PHONE)
+  expect(got.text).toBe("☕ **Coffeehouse** · couldn't read the room's history: history is unreadable")
+  expect(said.reads.filter(a => a.includes('status')).length).toBe(1)
+})
+
+test('"Waiting on you" counts every question that needs you, not just the few the status carries', () => {
+  const view = roomView({ ...STATUS, toAnswer: 7 })
+  expect(view.kind === 'room' && view.waiting).toBe(7)
+  expect(roomText(view)).toContain('**Waiting on you (7)**')
+  expect(roomText(view)).toContain('_+6 more in /coffeehouse:inbox_')
+  // Questions set aside don't count as waiting on you.
+  const aside = roomView({ ...STATUS, toAnswer: 3, later: [{ seq: 5, from: 'Prats', body: 'later' }, { seq: 6, from: 'karan', body: 'later' }] })
+  expect(aside.kind === 'room' && aside.waiting).toBe(1)
+  // An older status without the total counts what it carries.
+  const older = roomView(STATUS)
+  expect(older.kind === 'room' && older.waiting).toBe(1)
 })

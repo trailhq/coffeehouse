@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderNode } from 'claude-code'
 
 import type { Ask, Badge, Heard, OpenRoom, Place, RoomView, RoomsHere, Seat } from '../types'
-import { FEED_CLIP_ROWS, ON_BADGE, SEAT_CELLS, SEAT_SIZE, agentWord, badgeColour, clip, heardHow, letters, roomView, seatCells, seatSvg, shortAgo } from './room-scene'
+import { CARD, FEED_CLIP_ROWS, ON_BADGE, SEAT_CELLS, SEAT_SIZE, agentWord, badgeColour, clip, heardHow, hidesRoomText, historyText, letters, roomText, roomView, seatCells, seatSvg, shortAgo } from './room-scene'
 import type { Pose, Status } from './room-scene'
 import type { Hooks } from './register'
 import { SEND_TOOL } from './one-yes'
@@ -46,7 +46,7 @@ const CLOSED = 'roomClosed'
 
 // Change a tag when its value's fields change: it declines what an earlier
 // version stored, which outlives a reload.
-const room = atom({ plugin: 'coffeehouse', key: 'room' } as const, null, { shape: 'room-7' })
+const room = atom({ plugin: 'coffeehouse', key: 'room' } as const, null, { shape: 'room-8' })
 // The room's History while it is open, and which messages are opened whole.
 const history = atom({ plugin: 'coffeehouse', key: 'history' } as const, null, { shape: 'history-3' })
 const expanded = atom({ plugin: 'coffeehouse', key: 'expanded' } as const, [], { shape: 'expanded-1' })
@@ -207,6 +207,24 @@ async function toggleOpen($: EngineInterface, seq: number): Promise<void> {
 // ("Ask Prats's Codex"), else "agent": no agent is assumed.
 async function askPrompt($: EngineInterface, name: string, agent?: string): Promise<void> {
   await $.prompt.fill({ text: `Ask ${name}'s ${agentWord(agent) ?? 'agent'} ` })
+}
+
+// The room, or its messages, as /room prints it over Remote Control. It
+// reuses what opening the pane just read; only messages that failed to load
+// there are read again, so the phone doesn't wait on the same reads twice.
+async function roomAsText($: EngineInterface, view: RoomView, wantsHistory: boolean): Promise<string> {
+  if (!wantsHistory || view.kind !== 'room') return roomText(view)
+  const heard = await read($, history)
+  if (heard) return historyText(heard, view.me?.who)
+  try {
+    return historyText(await readHistory($), view.me?.who)
+  } catch (err) {
+    return `${CARD} · couldn't read the room's history: ${errorText(err)}`
+  }
+}
+
+function errorText(err: unknown): string {
+  return (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim() || 'unknown error'
 }
 
 // pair_send as this session names Coffeehouse's server (mcp__<server>__pair_send),
@@ -454,7 +472,7 @@ async function markLooked($: EngineInterface, upTo: number): Promise<void> {
 // has closed it; the terminal, and anyone who closed it, open it with
 // /room.
 export async function startRoom($: EngineInterface): Promise<void> {
-  const registered = await $.command.register({ name: 'room', description: 'Show the Coffeehouse room in a pane beside the chat' })
+  const registered = await $.command.register({ name: 'room', description: 'Show the Coffeehouse room in a pane beside the chat (as text over Remote Control)' })
   command = registered.command
   // The line above the prompt drew before this: let it add its button.
   $.ui.invalidate('ui.render')
@@ -480,9 +498,39 @@ export const roomHooks: Hooks = on => {
   paneOpen = false
   toolNames.clear()
 
-  on('command.run', { command: 'room' }, async $ => {
-    await openRoom($)
-    return { text: 'Coffeehouse room opened.' }
+  on('command.run', { command: 'room' }, async ($, e) => {
+    // Typed on a phone or the web over Remote Control, where no pane shows:
+    // the pane still opens on the computer, and the phone gets the room as
+    // text (`/room history`: the newest messages). It is teammates' words, so
+    // it is for the person alone and goes in no request to the model
+    // (principle 4).
+    const fromPhone = e.origin?.kind === 'bridge'
+    let paneTrouble: string | undefined
+    try {
+      await openRoom($)
+    } catch (err) {
+      // At the computer the pane is the whole answer, so its failure is the
+      // command's. The phone's answer doesn't need the pane: it says what
+      // went wrong under the room.
+      if (!fromPhone) throw err
+      paneTrouble = errorText(err)
+    }
+    if (!fromPhone) return { text: 'Coffeehouse room opened.' }
+    const wantsHistory = String(e.args ?? '').trim().toLowerCase() === 'history'
+    // The pane's own read when it opened; read again if opening it failed.
+    const view = (paneTrouble ? null : await read($, room)) ?? (await readRoom($))
+    const text = await roomAsText($, view, wantsHistory)
+    return { text: paneTrouble ? `${text}\n\n_The pane couldn't open on your computer: ${paneTrouble}_` : text, isTextDisplayOnly: true }
+  })
+
+  // The phone and the computer share one transcript, so the room's text would
+  // show on the computer too, under the pane that already says it. It is
+  // drawn as nothing only where the pane is drawn; the phone, which a plugin
+  // may draw on as `mobile` or which shows the row's raw text, keeps it.
+  on('ui.render', { component: 'CommandOutput' }, async ($, e, next) => {
+    if (!hidesRoomText(e.surface, e.props.command, e.props.text, $.plugin.name)) return next(e)
+    const { Box } = $.ui.resolve(e)
+    return <Box />
   })
 
   on('tool.call', { tool: ROOM_CHANGERS }, async ($, e, next) => {
