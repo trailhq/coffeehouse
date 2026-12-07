@@ -76,17 +76,29 @@ export function plainClient(client) {
   return { name: client.name, version };
 }
 
+// The agents the room names, each with what its MCP client calls itself.
+// The one list behind a message's label ("Priya's Codex"), a recipient
+// written that way, and the word the room pane shows; any other client is
+// "agent". A teammate's client name is their own claim, so only these words
+// ever reach a screen or a prompt, never the name itself.
+// Cursor became Grok Build (November 2026), whose agent still calls itself
+// "Cursor".
+const AGENTS = [
+  ["Claude", /claude/i],
+  ["Codex", /codex/i],
+  ["Grok Build", /cursor|grok/i],
+];
+export const AGENT_WORDS = [...AGENTS.map(([word]) => word), "agent"];
+// "'s Claude", "'s Codex", …, "'s agent", for a pattern that takes a label.
+// "'s Cursor" is still taken, as older senders labelled Grok Build that way.
+export const AGENT_LABEL = `'s (?:${[...AGENT_WORDS, "Cursor"].join("|")})`;
+
 // The agent a message came from, for "Priya's Codex". Messages from before
 // senders said came from Claude Code, the only client then.
 export function agentName(client) {
   if (!client) return "Claude";
   const name = String(client.name ?? "");
-  if (/claude/i.test(name)) return "Claude";
-  if (/codex/i.test(name)) return "Codex";
-  // Cursor became Grok Build (November 2026), whose agent still calls itself
-  // "Cursor".
-  if (/cursor|grok/i.test(name)) return "Grok Build";
-  return "agent";
+  return AGENTS.find(([, test]) => test.test(name))?.[0] ?? "agent";
 }
 
 export function messageLabel(message) {
@@ -97,7 +109,7 @@ export function messageLabel(message) {
 // ("Alex's Codex") instead of the name. It goes to that person when they
 // are known in the room and nobody has the label itself as a name; anything
 // else is left as written, so the sender is warned about an unknown name.
-const LABEL = /^(.+)'s (?:Claude|Codex|Grok Build|Cursor|agent)$/;
+const LABEL = new RegExp(`^(.+)${AGENT_LABEL}$`);
 
 export function recipientName(name, known) {
   if (known.has(name)) return name;

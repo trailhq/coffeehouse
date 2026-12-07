@@ -8,6 +8,7 @@ import { decrypt, encrypt, newKey } from "../src/crypto.mjs";
 import { badgeLink, badgeUrl, decodeInvite, githubRemoteRepo, siteUrl, encodeInvite, newRoomRelay, relayUrlOrNull, repoInvite, repoRelay } from "../src/invite.mjs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { badgeOf } from "../src/badge.mjs";
 import { answeredForMe, clearAnswered, firstWords, headlineItems, inboxSections, noteAnswered } from "../src/inbox.mjs";
 import { RelayConnection } from "../src/relay-client.mjs";
 import { Store, membershipElsewhere, adoptRooms, bindSession, boundProjectDir, homeDir, isPlainName, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "../src/store.mjs";
@@ -1098,10 +1099,12 @@ test("the status says what I and each teammate last said, me then online first, 
   const status = JSON.parse(
     execFileSync(process.execPath, [HOOK, "status"], { env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, CLAUDE_PID: "", CLAUDE_PLUGIN_DATA: "" } }).toString(),
   );
+  // Each line also carries the person's badge and agent (tested on their own).
+  const badge = (name) => ({ agent: "Claude", ...badgeOf(name) });
   assert.deepEqual(status.people, [
-    { name: "You", me: true, online: true, said: "my own note", ago: "1m ago", minutes: 1 },
-    { name: "Karthik", online: true, said: "Plan for other agents is posted", ago: "5m ago", minutes: 5 },
-    { name: "Aarsh", online: false, said: "sign-in fix is up as PR 27", ago: "3h ago", minutes: 180 },
+    { name: "You", me: true, online: true, said: "my own note", ago: "1m ago", minutes: 1, ...badge("Rushabh") },
+    { name: "Karthik", online: true, said: "Plan for other agents is posted", ago: "5m ago", minutes: 5, ...badge("Karthik") },
+    { name: "Aarsh", online: false, said: "sign-in fix is up as PR 27", ago: "3h ago", minutes: 180, ...badge("Aarsh") },
   ]);
 
   // Past six teammates the list stops, and says how many it left out.
@@ -1315,6 +1318,36 @@ test("history prints the room's last 50 messages whole, newest first, from every
   assert.equal(ask.body, `**Plan**\n\nfirst para\n\n\`\`\`\ncode\n\`\`\`\n${"x".repeat(3000)}`, "whole: blank lines and fences kept, opener dropped, not cut");
   assert.equal(messages[0].from, "a teammate");
   assert.equal(messages[0].body, "aredlink \ttab", "colour and link escapes gone whole, other control characters one space, tab kept");
+});
+
+test("a person is one badge on every row, even after signing in part-way, and each row says its agent", () => {
+  const home = tmpHome();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-"));
+  const store = new Store(home, dir);
+  store.saveRoom({ relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" });
+  const now = Date.now();
+  const msg = (seq, from, extra = {}) => store.appendMessage({ seq, from, ts: now, id: `m${seq}`, kind: "tell", body: `note ${seq}`, reply_to: null, to: null, ...extra });
+  msg(1, "Prats", { client: { name: "codex-mcp-client", version: "1" } }); // before signing in
+  msg(2, "Prats", { login: "prats-gh", client: { name: "grok-build", version: "2" } });
+  msg(3, "Sam", { client: { name: "zed-agent", version: "1" } });
+  store.updateState({ lastSeq: 3, readSeq: 3, connected: true, presenceKnown: true, members: ["Me", "Prats", "Sam"], active: [], signedIn: { Prats: "prats-gh" } });
+
+  const prats = badgeOf("Prats", "prats-gh");
+  const { messages } = statusHook(home, dir, "history");
+  const rows = Object.fromEntries(messages.map((m) => [m.seq, m]));
+  assert.equal(rows[1].colour, prats.colour, "the message from before sign-in is their colour now too");
+  assert.equal(rows[2].colour, prats.colour);
+  assert.equal(rows[2].initials, "PR");
+  assert.deepEqual([rows[1].agent, rows[2].agent, rows[3].agent], ["Codex", "Grok Build", "agent"]);
+  assert.equal(rows[3].colour, badgeOf("Sam").colour, "no sign-in: the name's colour");
+
+  const seat = JSON.parse(runHook("status", home, dir)).people.find((p) => p.name === "Prats");
+  assert.equal(seat.colour, prats.colour, "the seat matches the rows");
+  assert.equal(seat.agent, "Grok Build", "a seat says the agent of their latest message");
+  const table = statusHook(home, dir, "person", "Prats");
+  assert.equal(table.colour, prats.colour);
+  assert.equal(table.agent, "Grok Build");
+  assert.equal("login" in table, false, "the login is only hashed, never handed to the pane");
 });
 
 test("a teammate's table carries each message whole", () => {

@@ -2,10 +2,14 @@
 // how long ago, whether they're online, and whether that was in the last hour.
 // `who` is the name the room knows them by (yours, for your own table);
 // `fresh`, they sent something you haven't read; `waited`, you're waiting on
-// their answer.
-export type Seat = {
+// their answer. `agent`: the agent their latest message came from (one of
+// agentName's words); `colour` and `initials`: their badge, as check-inbox
+// works it out (see server/src/badge.mjs).
+export type Badge = { colour?: string; initials?: string }
+export type Seat = Badge & {
   who: string
   name: string
+  agent?: string
   said: string
   ago: string
   away: boolean
@@ -19,11 +23,11 @@ export type Seat = {
 // A question waiting on the person's answer, and how long it has waited.
 // `draft`: a reply Claude wrote for it while nobody was at the keyboard, its
 // own words, waiting for the person's Send.
-export type Ask = { seq: number; from: string; body: string; ago?: string; draft?: string }
+export type Ask = Badge & { seq: number; from: string; body: string; ago?: string; draft?: string }
 // A teammate's message that came in since the person last pressed Mark all
 // read: who to (the room when empty), and `replyToMe`, an answer to one of
-// their own questions. Whole, as markdown, and never put in a prompt.
-export type Fresh = { seq: number; from: string; kind: string; to: string[]; replyToMe: boolean; body: string; ago: string }
+// their own questions; `agent` and the badge as on a seat. Whole, as markdown, and never put in a prompt.
+export type Fresh = Badge & { seq: number; from: string; kind: string; to: string[]; replyToMe: boolean; body: string; ago: string; agent?: string }
 
 // What the pane draws: outside a room, the room itself, or why it can't be read.
 export type RoomView =
@@ -74,9 +78,20 @@ export type RoomView =
 
 // One thing a teammate told the room, as check-inbox's `person` prints it;
 // `answered`, on a question, whether anyone answered it.
-export type Said = { seq: number; kind: string; to: string[]; ago: string; minutes: number; body: string; answered?: boolean }
-// One thing anyone told the room, as check-inbox's `history` prints it.
-export type Heard = Said & { from: string }
+// `agent`: the agent it came from, one of agentName's words.
+export type Said = {
+  seq: number
+  kind: string
+  to: string[]
+  ago: string
+  minutes: number
+  body: string
+  answered?: boolean
+  agent?: string
+}
+// One thing anyone told the room, as check-inbox's `history` prints it, with
+// the sender's badge.
+export type Heard = Said & Badge & { from: string }
 // A folder as the room pane names it: its name, and its path with ~ for home.
 export type Place = { label: string; path: string; shown: string }
 // A room a repo publishes, in the file it names; its invite only when the

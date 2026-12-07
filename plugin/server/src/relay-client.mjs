@@ -71,6 +71,7 @@ export class RelayConnection {
     // Set when the relay refuses this member for good (its name belongs to
     // another member secret): retrying can't help, so the connection stops.
     this.refused = null;
+    this.nameTaken = false;
     // Set when the room requires GitHub sign-in and this device can't renew
     // it by itself (no token kept, or GitHub no longer accepts it). Like
     // `refused`, it stops reconnecting until the user signs in.
@@ -149,6 +150,8 @@ export class RelayConnection {
       }
       if (status === "409") {
         this.refused = `the name "${this.room.name}" is already taken in this room by another member (or looks too much like one that is)`;
+        // Told apart from a removal, so joining can offer other names.
+        this.nameTaken = true;
         this.lastError = this.refused;
         return;
       }
@@ -393,6 +396,7 @@ export class RelayConnection {
     this.needsSignIn = null;
     this.authFailed = false;
     this.refused = null;
+    this.nameTaken = false;
     this.backoff = 1000;
     if (this.ws && this.ws.readyState <= 1) this.ws.close();
     else this.connect();
