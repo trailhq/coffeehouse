@@ -20,9 +20,9 @@
   //     "RELAY_ADMINS": "github-login"                 (owns every room)
   //   },
   "durable_objects": {
-    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+    "bindings": [{ "name": "ROOMS", "class_name": "Room" }, { "name": "DIRECTORY", "class_name": "Directory" }]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }, { "tag": "v2", "new_sqlite_classes": ["Directory"] }],
   // Usage counts (src/metrics.js) are off until a D1 database is bound as
   // METRICS, then read with GET /metrics and the secret METRICS_TOKEN:
   //   "d1_databases": [

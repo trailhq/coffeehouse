@@ -24,13 +24,13 @@
     "RELAY_ADMINS": "pjnanonets"
   },
   "durable_objects": {
-    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+    "bindings": [{ "name": "ROOMS", "class_name": "Room" }, { "name": "DIRECTORY", "class_name": "Directory" }]
   },
   // The template creates Room. Ours took Room, every room's Durable Object
   // with its data, over from the old Worker, unpair-relay, which still
   // reaches the same rooms until it is deleted. Never deploy unpair-relay
   // again: its config created Room, and it no longer owns it.
-  "migrations": [{ "tag": "v1", "transferred_classes": [{ "from": "Room", "from_script": "unpair-relay", "to": "Room" }] }],
+  "migrations": [{ "tag": "v1", "transferred_classes": [{ "from": "Room", "from_script": "unpair-relay", "to": "Room" }] }, { "tag": "v2", "new_sqlite_classes": ["Directory"] }],
   // Usage counts (src/metrics.js); GET /metrics reads them with the secret
   // METRICS_TOKEN.
   "d1_databases": [
@@ -50,9 +50,9 @@
     "staging": {
       "vars": {},
       "durable_objects": {
-        "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+        "bindings": [{ "name": "ROOMS", "class_name": "Room" }, { "name": "DIRECTORY", "class_name": "Directory" }]
       },
-      "migrations": [{ "tag": "v1", "transferred_classes": [{ "from": "Room", "from_script": "unpair-relay-staging", "to": "Room" }] }],
+      "migrations": [{ "tag": "v1", "transferred_classes": [{ "from": "Room", "from_script": "unpair-relay-staging", "to": "Room" }] }, { "tag": "v2", "new_sqlite_classes": ["Directory"] }],
       "ratelimits": [
         { "name": "LIMIT_ROOMS", "namespace_id": "2001", "simple": { "limit": 30, "period": 60 } },
         { "name": "LIMIT_CONNECTS", "namespace_id": "2002", "simple": { "limit": 600, "period": 60 } },

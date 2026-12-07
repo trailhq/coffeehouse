@@ -6,10 +6,13 @@
 //   POST /rooms/:room/sign-in                   -> { login } (see github.js)
 //   GET  /rooms/:room/badge/:key[.json]         -> "coffeehouse | N active" (see badge.js)
 //   GET  /metrics                               -> usage counts, when enabled (see metrics.js)
+//   POST /rooms/:room/codes                     -> { ok } (a member stores an invite code's sealed copy)
+//   GET  /codes/:lookup                         -> { sealed } (see directory.js)
 //
 // The room token is checked on every connection; only its SHA-256 is stored.
 
 import { DurableObject } from "cloudflare:workers";
+import { Directory, validateLookup, validateSealed } from "./directory.js";
 import { BADGE_HEADERS, badgeJson, badgeKey, badgeSvg, isBadgeKey } from "./badge.js";
 import { allowed, clientKey, tooMany } from "./limits.js";
 import { Metrics, metricsResponse } from "./metrics.js";
@@ -60,6 +63,28 @@ export default {
       return Response.json(publicConfig(githubConfig(env)));
     }
 
+    const codes = url.pathname.match(/^\/rooms\/([^/]+)\/codes$/);
+    if (codes && request.method === "POST") {
+      try {
+        validateRoomId(codes[1]);
+      } catch (err) {
+        return new Response(err.message, { status: 400 });
+      }
+      return env.ROOMS.getByName(codes[1]).fetch(request);
+    }
+
+    const code = url.pathname.match(/^\/codes\/([^/]+)$/);
+    if (code && request.method === "GET") {
+      if (!(await allowed(env.LIMIT_CONNECTS, clientKey(request)))) return tooMany("code lookups");
+      try {
+        validateLookup(code[1]);
+      } catch {
+        return new Response("no such code", { status: 404 });
+      }
+      const found = await env.DIRECTORY.getByName(`code:${code[1]}`).get();
+      return found ? Response.json(found) : new Response("no such code", { status: 404 });
+    }
+
     const signIn = url.pathname.match(/^\/rooms\/([^/]+)\/sign-in$/);
     if (signIn && request.method === "POST") {
       try {
@@ -100,6 +125,11 @@ export default {
   },
 };
 
+export { Directory };
+
+// How many invite codes a public room keeps before it must be rotated.
+export const MAX_CODES_PER_ROOM = 100;
+
 export class Room extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -123,6 +153,8 @@ export class Room extends DurableObject {
   //      Rows are rewritten in insertion order; when two old names share a
   //      skeleton, the first owner keeps it.
   //   3: reads, how far each member has read (read receipts).
+  //   4: GitHub sign-in (devices, removed, sender_login).
+  //   5: codes, the invite codes this room's members made (directory.js).
   migrate() {
     const row = this.sql.exec(`SELECT value FROM meta WHERE key = 'schema'`).toArray();
     const version = row.length ? Number(row[0].value) : 1;
@@ -158,6 +190,10 @@ export class Room extends DurableObject {
       // Who GitHub said sent each message, when the sender was signed in.
       this.sql.exec(`ALTER TABLE messages ADD COLUMN sender_login TEXT`);
       this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '4')`);
+    }
+    if (version < 5) {
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS codes (lookup TEXT PRIMARY KEY, created_at INTEGER NOT NULL)`);
+      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '5')`);
     }
   }
 
@@ -346,6 +382,40 @@ export class Room extends DurableObject {
     return new Response(badgeSvg(active), { headers: { ...BADGE_HEADERS, "Content-Type": "image/svg+xml; charset=utf-8" } });
   }
 
+  // POST /rooms/:room/codes { token, member, lookup, sealed }
+  // A member stores an invite code's sealed copy; the room keeps the lookup
+  // so it can count its codes and drop them on rotation.
+  async addCode(request) {
+    const room = new URL(request.url).pathname.match(/^\/rooms\/([^/]+)\/codes$/)?.[1];
+    let body, lookup, sealed, secretHash;
+    try {
+      body = await request.json();
+      lookup = validateLookup(body?.lookup);
+      sealed = validateSealed(body?.sealed);
+      secretHash = await sha256(validateMemberSecret(body?.member));
+    } catch (err) {
+      return new Response(err instanceof ProtocolError ? err.message : "bad request", { status: 400 });
+    }
+    const stored = this.meta("token_hash");
+    if (!stored) return new Response("no such room", { status: 404 });
+    if (!safeEqual(await sha256(String(body?.token ?? "")), stored)) return new Response("wrong room token", { status: 403 });
+    if (!this.isMemberSecret(secretHash)) return new Response("not a member of this room", { status: 403 });
+    const count = this.sql.exec(`SELECT COUNT(*) AS n FROM codes`).toArray()[0].n;
+    if (count >= MAX_CODES_PER_ROOM) {
+      return new Response(`this room has ${MAX_CODES_PER_ROOM} invite codes; rotate it to start over`, { status: 409 });
+    }
+    this.sql.exec(`INSERT OR REPLACE INTO codes (lookup, created_at) VALUES (?, ?)`, lookup, Date.now());
+    await this.env.DIRECTORY.getByName(`code:${lookup}`).put({ room, sealed });
+    return Response.json({ ok: true });
+  }
+
+  // Whether a member secret holds a name in this room, or signed in from
+  // a device of one that does.
+  isMemberSecret(secretHash) {
+    if (this.sql.exec(`SELECT 1 FROM members WHERE secret_hash = ?`, secretHash).toArray().length) return true;
+    return this.sql.exec(`SELECT 1 FROM devices WHERE secret_hash = ?`, secretHash).toArray().length > 0;
+  }
+
   async init(tokenHash, creatorHash = null) {
     const existing = this.sql.exec(`SELECT value FROM meta WHERE key = 'token_hash'`).toArray();
     if (existing.length > 0) throw new Error("room already exists");
@@ -356,6 +426,7 @@ export class Room extends DurableObject {
   async fetch(request) {
     const url = new URL(request.url);
     if (request.method === "POST" && url.pathname.endsWith("/sign-in")) return this.signIn(request);
+    if (request.method === "POST" && url.pathname.endsWith("/codes")) return this.addCode(request);
     if (request.method === "GET" && url.pathname.includes("/badge/")) return this.badge(url);
     const stored = this.sql.exec(`SELECT value FROM meta WHERE key = 'token_hash'`).toArray();
     if (stored.length === 0) return new Response("no such room", { status: 404 });
