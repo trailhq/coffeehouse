@@ -131,3 +131,13 @@ test("a repo entry carrying an invite sealed with the old token is refused", opt
   const res = await room.fetch(post(`/repos/${"R".repeat(43)}/rooms`, { room: ROOM, token: OLD, member: CREATOR, label: "acme", sealed: "s".repeat(40) }));
   assert.equal(res.status, 409);
 });
+
+test("a member signing in with the old token isn't refused for it", opts, async () => {
+  const { room, alice } = await setup();
+  await rotate(room, alice);
+  const asMember = await room.fetch(post(`/rooms/${ROOM}/sign-in`, { token: OLD, member: BOB, name: "bob", githubToken: "g" }));
+  assert.notEqual(await asMember.text(), "wrong room token");
+  const asStranger = await room.fetch(post(`/rooms/${ROOM}/sign-in`, { token: OLD, member: STRANGER, name: "eve", githubToken: "g" }));
+  assert.equal(asStranger.status, 403);
+  assert.equal(await asStranger.text(), "this room's invite was changed; ask a member for the new one");
+});

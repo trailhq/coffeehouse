@@ -166,3 +166,31 @@ test("labels and ask names are checked", opts, async () => {
   assert.equal((await register(env, { ask: Array(11).fill("Al") })).status, 400);
   void ROOM2;
 });
+
+// A code belongs to the room that made it first; nobody can point it at
+// another room or bring a used or rotated one back.
+test("another room can't take over a code, nor revive a retired one", opts, async () => {
+  const { env, room } = await setup();
+  assert.equal((await addCode(room, { lookup: lookup(1) })).status, 200);
+  const other = env.ROOMS.getByName("e".repeat(24));
+  await other.init(await sha256("u".repeat(43)), await sha256("v".repeat(43)));
+  other.sql.exec(`INSERT INTO members (name, secret_hash) VALUES (?, ?)`, "mallory", await sha256("v".repeat(43)));
+  const steal = await other.fetch(post(`/rooms/${"e".repeat(24)}/codes`, { token: "u".repeat(43), member: "v".repeat(43), lookup: lookup(1), sealed: "z".repeat(80) }));
+  assert.equal(steal.status, 409);
+  assert.equal(await steal.text(), "that code is taken; make a new one");
+  assert.deepEqual(await env.DIRECTORY.getByName(`code:${lookup(1)}`).get(), { sealed: SEALED }, "the code still opens the first room");
+  await env.DIRECTORY.getByName(`code:${lookup(2)}`).put({ room: ROOM, sealed: SEALED });
+  await env.DIRECTORY.getByName(`code:${lookup(2)}`).retire("this invite was already used; ask for a new one");
+  const revive = await addCode(room, { lookup: lookup(2) });
+  assert.equal(revive.status, 409, "not even by its own room");
+  assert.deepEqual(await env.DIRECTORY.getByName(`code:${lookup(2)}`).get(), { retired: "this invite was already used; ask for a new one" });
+});
+
+test("a repo lists at most 20 rooms", opts, async () => {
+  const { env } = await directorySetup();
+  const entry = env.DIRECTORY.getByName(`repo:${REPO}`);
+  for (let i = 0; i < 20; i++) await entry.setRoom({ room: `r${String(i).padStart(23, "0")}`, visibility: "public", label: "x", sealed: SEALED, ask: [] });
+  const res = await register(env);
+  assert.equal(res.status, 409);
+  assert.equal(await res.text(), "this repo already lists 20 rooms");
+});

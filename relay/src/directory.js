@@ -32,6 +32,10 @@ export function validateSealed(value) {
   return value;
 }
 
+// Rooms one repo key can list: enough for real teams, and few enough that a
+// client opens every sealed entry quickly.
+export const MAX_REPO_ROOMS = 20;
+
 export class Directory extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -63,7 +67,10 @@ export class Directory extends DurableObject {
 
   // A repo's room, registered or updated by one of its members (index.js
   // checks that). A private room's entry never carries an invite.
+  // False when the repo already lists MAX_REPO_ROOMS other rooms.
   async setRoom({ room, visibility, label, sealed = null, ask = [] }) {
+    const listed = this.sql.exec(`SELECT 1 FROM rooms WHERE room = ?`, room).toArray().length > 0;
+    if (!listed && this.sql.exec(`SELECT COUNT(*) AS n FROM rooms`).toArray()[0].n >= MAX_REPO_ROOMS) return false;
     this.sql.exec(
       `INSERT OR REPLACE INTO rooms (room, visibility, label, sealed, ask, at) VALUES (?, ?, ?, ?, ?, ?)`,
       room,
@@ -73,6 +80,7 @@ export class Directory extends DurableObject {
       JSON.stringify(ask),
       Date.now(),
     );
+    return true;
   }
 
   async dropRoom(room) {
@@ -93,8 +101,13 @@ export class Directory extends DurableObject {
 
   // expiresAt: when a private invite stops working; null for a public
   // room's standing code, which lasts until the room is rotated.
+  // A code belongs to the first room that claims it, for good: anyone who
+  // knows a code could otherwise seal their own room under it, or bring a
+  // used or rotated code back. False when it's taken.
   async put({ room, sealed, expiresAt = null }) {
-    this.sql.exec(`INSERT OR REPLACE INTO code (id, room, sealed, created_at, expires_at) VALUES (1, ?, ?, ?, ?)`, room, sealed, Date.now(), expiresAt);
+    this.sql.exec(`INSERT OR IGNORE INTO code (id, room, sealed, created_at, expires_at) VALUES (1, ?, ?, ?, ?)`, room, sealed, Date.now(), expiresAt);
+    const row = this.sql.exec(`SELECT room, sealed, retired FROM code WHERE id = 1`).toArray()[0];
+    return row.room === room && !row.retired && row.sealed === sealed;
   }
 
   async get() {

@@ -56,6 +56,7 @@ test("the relay's room frame is kept in the folder's state, and only well-formed
   const room = { relayUrl: "http://127.0.0.1:9", room: "r1", token: "t", key: newKey(), name: "Me" };
   store.saveRoom(room);
   const conn = new RelayConnection({ store, room });
+  store.updateState({ owner: conn.instance }); // as when it connects
   await conn.handle(JSON.stringify({ type: "room", visibility: "private", creator: true, badgeKey: "B".repeat(22) }));
   assert.equal(store.state().visibility, "private");
   assert.equal(store.state().creator, true);
@@ -64,7 +65,13 @@ test("the relay's room frame is kept in the folder's state, and only well-formed
   assert.equal(store.state().visibility, "public");
   assert.equal(store.state().creator, false);
   assert.equal(store.state().badgeKey, null);
+  // A connection that was replaced (or closed) says nothing about the live one.
+  const next = new RelayConnection({ store, room });
+  store.updateState({ owner: next.instance });
+  await conn.handle(JSON.stringify({ type: "room", visibility: "public", creator: false, tokenCurrent: false }));
+  assert.equal(store.state().tokenCurrent, true, "the old connection's late frame is ignored");
   conn.close();
+  next.close();
 });
 
 test("the invites frame answers the request that asked for it", async () => {

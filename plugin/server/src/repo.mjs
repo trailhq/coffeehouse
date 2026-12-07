@@ -76,33 +76,9 @@ export async function findRepoRooms({ projectDir, home, listRepoRooms, defaultRe
     if (!found.has(key)) found.set(key, entry);
   };
 
-  for (const commit of commits) {
-    let entries;
-    try {
-      entries = await listRepoRooms(defaultRelay, repoKeyOf(commit));
-    } catch {
-      entries = null; // unreachable: the repo file and this machine still count
-    }
-    if (!Array.isArray(entries)) continue;
-    for (const e of entries) {
-      if (typeof e?.room !== "string" || typeof e?.label !== "string") continue;
-      const label = e.label.slice(0, 60);
-      if (e.visibility === "private") {
-        add(defaultRelay, e.room, { source: "directory", label, visibility: "private", joinable: false, ask: plainNames(e.ask) });
-        continue;
-      }
-      if (typeof e.sealed !== "string") continue;
-      let invite;
-      try {
-        invite = await openFromRepo(commit, e.sealed);
-      } catch {
-        continue;
-      }
-      if (!sameRelay(invite.relayUrl, defaultRelay) || invite.room !== e.room) continue;
-      add(invite.relayUrl, invite.room, { source: "directory", label, visibility: "public", joinable: true, invite });
-    }
-  }
-
+  // The repo's own file first: a directory entry can be listed by anyone
+  // on the relay who knows the repo's first commit (public for a public
+  // repo), so it comes after what the repo itself names.
   const top = repoTop(projectDir) ?? projectDir;
   const published = repoInvite(top);
   if (published) {
@@ -120,7 +96,51 @@ export async function findRepoRooms({ projectDir, home, listRepoRooms, defaultRe
     const { relayUrl, room: id, token, key } = room;
     add(relayUrl, id, { source: "mine", label: path.basename(room.projectDir), visibility: "public", joinable: true, name: room.name, invite: { relayUrl, room: id, token, key } });
   }
+
+  // Each sealed entry costs a scrypt to open: at most MAX_OPENED of them.
+  let opened = 0;
+  for (const commit of commits) {
+    let entries;
+    try {
+      entries = await listRepoRooms(defaultRelay, repoKeyOf(commit));
+    } catch {
+      entries = null; // unreachable: the repo file and this machine still count
+    }
+    if (!Array.isArray(entries)) continue;
+    for (const e of entries) {
+      if (typeof e?.room !== "string" || typeof e?.label !== "string") continue;
+      const label = cleanLabel(e.label);
+      if (!label) continue;
+      if (e.visibility === "private") {
+        add(defaultRelay, e.room, { source: "directory", label, visibility: "private", joinable: false, ask: plainNames(e.ask) });
+        continue;
+      }
+      if (typeof e.sealed !== "string" || opened >= MAX_OPENED) continue;
+      opened += 1;
+      let invite;
+      try {
+        invite = await openFromRepo(commit, e.sealed);
+      } catch {
+        continue;
+      }
+      if (!sameRelay(invite.relayUrl, defaultRelay) || invite.room !== e.room) continue;
+      add(invite.relayUrl, invite.room, { source: "directory", label, visibility: "public", joinable: true, invite });
+    }
+  }
+
   return [...found.values()];
+}
+
+const MAX_OPENED = 10;
+
+// A label as the agent may see it: what a room's member typed, so plain
+// characters only, on one line, at most 60.
+export function cleanLabel(text) {
+  return String(text ?? "")
+    .replace(/[^\w ./'@:#();,!?-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 60);
 }
 
 function keyOfRelay(url) {

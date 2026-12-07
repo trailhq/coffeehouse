@@ -163,3 +163,16 @@ test("INVITE_TTL_HOURS 30 is clamped to 12", { skip: opts.skip }, () => {
   assert.equal(policyOf({ INVITE_TTL_HOURS: "0" }).ttlHours, 1);
   assert.equal(policyOf({ INVITE_TTL_HOURS: "soon" }).ttlHours, 12);
 });
+
+test("under private-only, a room made before the policy keeps its members", opts, async () => {
+  const env = { ROOM_VISIBILITY: "private-only" };
+  env.DIRECTORY = namespace(Directory, env);
+  env.ROOMS = namespace(Room, env);
+  const room = env.ROOMS.getByName(ROOM);
+  await room.init(await sha256(TOKEN), await sha256(CREATOR));
+  room.sql.exec(`DELETE FROM meta WHERE key = 'visibility'`); // as a room from before visibility
+  room.sql.exec(`DELETE FROM admitted`);
+  room.sql.exec(`INSERT INTO members (name, secret_hash) VALUES (?, ?)`, "bob", await sha256(BOB));
+  assert.equal(room.privateRefusal(await sha256(BOB)), null, "a member it already knew");
+  assert.equal(room.privateRefusal(await sha256(CAROL)), "this is a private room: join with an invite code");
+});

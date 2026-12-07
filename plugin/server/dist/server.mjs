@@ -41601,6 +41601,102 @@ var import_subprotocol = __toESM(require_subprotocol(), 1);
 var import_websocket = __toESM(require_websocket(), 1);
 var import_websocket_server = __toESM(require_websocket_server(), 1);
 
+// src/rooms.mjs
+import fs4 from "node:fs";
+import os2 from "node:os";
+import path4 from "node:path";
+var HEAD_BYTES = 64 * 1024;
+function republishRoom(store2, userHome = os2.homedir()) {
+  const room = store2.room();
+  if (!room) return { ok: false, why: "this folder isn't in a room" };
+  const folder = repoRoot(store2.projectDir, userHome) ?? store2.projectDir;
+  const file2 = path4.join(folder, REPO_ROOM_FILES[0]);
+  let parsed;
+  try {
+    parsed = JSON.parse(fs4.readFileSync(file2, "utf8").replace(/^\uFEFF/, ""));
+  } catch (err) {
+    if (err.code === "ENOENT") return { ok: false, why: `this repo has no ${REPO_ROOM_FILES[0]} to update` };
+    return { ok: false, why: `${REPO_ROOM_FILES[0]} isn't a plain JSON object, so it was left as it is` };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false, why: `${REPO_ROOM_FILES[0]} isn't a plain JSON object, so it was left as it is` };
+  const ours = (invite) => {
+    try {
+      return decodeInvite(invite).room === room.room;
+    } catch {
+      return false;
+    }
+  };
+  const fresh = encodeInvite(room);
+  let changed = false;
+  if (typeof parsed.invite === "string" && ours(parsed.invite)) {
+    parsed.invite = fresh;
+    changed = true;
+  }
+  if (Array.isArray(parsed.rooms)) {
+    parsed.rooms = parsed.rooms.map((r) => r && typeof r.invite === "string" && ours(r.invite) ? (changed = true, { ...r, invite: fresh }) : r);
+  }
+  if (!changed) return { ok: false, why: `${REPO_ROOM_FILES[0]} publishes another room, so it was left as it is` };
+  fs4.writeFileSync(file2, `${JSON.stringify(parsed, null, 2)}
+`);
+  return { ok: true, file: REPO_ROOM_FILES[0], folder };
+}
+function adoptRepoToken(store2, userHome = os2.homedir()) {
+  const room = store2.room();
+  if (!room) return false;
+  const folder = repoRoot(store2.projectDir, userHome) ?? store2.projectDir;
+  let parsed;
+  try {
+    parsed = JSON.parse(fs4.readFileSync(path4.join(folder, REPO_ROOM_FILES[0]), "utf8").replace(/^\uFEFF/, ""));
+  } catch {
+    return false;
+  }
+  const candidates = [parsed?.invite, ...Array.isArray(parsed?.rooms) ? parsed.rooms.map((r) => r?.invite) : []];
+  for (const text2 of candidates) {
+    if (typeof text2 !== "string") continue;
+    let invite;
+    try {
+      invite = decodeInvite(text2.trim());
+    } catch {
+      continue;
+    }
+    if (invite.room !== room.room || !sameRelay(invite.relayUrl, room.relayUrl) || invite.key !== room.key) continue;
+    if (invite.token === room.token) return false;
+    const { code, ...rest } = room;
+    store2.saveRoom({ ...rest, token: invite.token, formerToken: room.token });
+    return true;
+  }
+  return false;
+}
+function restoreFormerToken(store2) {
+  const room = store2.room();
+  if (!room?.formerToken) return false;
+  const { formerToken, code, ...rest } = room;
+  store2.saveRoom({ ...rest, token: formerToken });
+  return true;
+}
+function repoRoot(dir, userHome) {
+  const top = path4.resolve(userHome);
+  let at2 = path4.resolve(dir);
+  for (; ; ) {
+    if (holds(at2, top)) return null;
+    if (exists(path4.join(at2, ".git"))) return at2;
+    const up = path4.dirname(at2);
+    if (up === at2) return null;
+    at2 = up;
+  }
+}
+function holds(a, b) {
+  return a === b || b.startsWith(a.endsWith(path4.sep) ? a : a + path4.sep);
+}
+function exists(p) {
+  try {
+    fs4.statSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // src/relay-client.mjs
 var WebSocketImpl = import_websocket.default;
 var MAX_BACKOFF_MS = 3e4;
@@ -41619,6 +41715,17 @@ async function createRoom(relayUrl, creator, visibility = null, fetchImpl = fetc
   );
   if (!res.ok) throw new Error(`relay at ${relayUrl} refused to create a room: ${res.status} ${await res.text()}`);
   return res.json();
+}
+async function relayRooms(relayUrl, fetchImpl = fetch) {
+  let res;
+  try {
+    res = await relayFetch(relayUrl, "/config", void 0, fetchImpl);
+  } catch {
+    throw new Error(`couldn't reach ${relayUrl}`);
+  }
+  if (!res.ok) return { visibilities: ["public"] };
+  const rooms = (await res.json().catch(() => null))?.rooms;
+  return Array.isArray(rooms?.visibilities) ? rooms : { visibilities: ["public"] };
 }
 async function registerRepoRoom(room, repoKey, { label, sealed = null, ask = null }, fetchImpl = fetch) {
   const body = { room: room.room, token: room.token, member: room.member, label, ...sealed && { sealed }, ...ask && { ask } };
@@ -41753,6 +41860,11 @@ var RelayConnection = class {
         this.lastError = "this room requires GitHub sign-in";
         return;
       }
+      if (status === "403" && this.room.formerToken && restoreFormerToken(this.store)) {
+        this.room = this.store.room();
+        this.lastError = "the repo's invite for this room was refused, so the saved one is used";
+        return;
+      }
       if (status === "409") {
         this.refused = `the name "${this.room.name}" is already taken in this room by another member (or looks too much like one that is)`;
         this.nameTaken = true;
@@ -41802,6 +41914,11 @@ var RelayConnection = class {
       return;
     }
     if (frame.type === "room") {
+      if (this.closed || !this.ownsState()) return;
+      if (frame.tokenCurrent !== false && this.store.room()?.formerToken) {
+        const { formerToken, ...rest } = this.store.room();
+        this.store.saveRoom(rest);
+      }
       this.store.updateState({
         visibility: frame.visibility === "private" ? "private" : "public",
         creator: frame.creator === true,
@@ -42021,8 +42138,8 @@ import { promisify } from "node:util";
 // src/repo.mjs
 import { execFileSync } from "node:child_process";
 import { createHash as createHash3 } from "node:crypto";
-import fs4 from "node:fs";
-import path4 from "node:path";
+import fs5 from "node:fs";
+import path5 from "node:path";
 function git(dir, ...args) {
   return execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", timeout: 3e3, stdio: ["ignore", "pipe", "ignore"] }).trim();
 }
@@ -42063,6 +42180,23 @@ async function findRepoRooms({ projectDir, home: home2, listRepoRooms: listRepoR
     const key = `${keyOfRelay(relayUrl)}#${room}`;
     if (!found.has(key)) found.set(key, entry);
   };
+  const top = repoTop(projectDir) ?? projectDir;
+  const published = repoInvite(top);
+  if (published) {
+    const { invite, file: file2, ...credentials } = published;
+    add(credentials.relayUrl, credentials.room, { source: "file", label: path5.basename(top), visibility: "public", joinable: true, invite: credentials });
+  }
+  for (const marker of privateMarkers(top)) {
+    add(marker.relay, marker.room, { source: "file", label: marker.label, visibility: "private", joinable: false, ask: marker.ask });
+  }
+  const ours = new Set(commits);
+  for (const room of roomsOnThisMachine(home2)) {
+    if (path5.resolve(room.projectDir) === path5.resolve(projectDir)) continue;
+    if (!rootCommits(room.projectDir).some((c) => ours.has(c))) continue;
+    const { relayUrl, room: id, token, key } = room;
+    add(relayUrl, id, { source: "mine", label: path5.basename(room.projectDir), visibility: "public", joinable: true, name: room.name, invite: { relayUrl, room: id, token, key } });
+  }
+  let opened = 0;
   for (const commit of commits) {
     let entries;
     try {
@@ -42073,12 +42207,14 @@ async function findRepoRooms({ projectDir, home: home2, listRepoRooms: listRepoR
     if (!Array.isArray(entries)) continue;
     for (const e of entries) {
       if (typeof e?.room !== "string" || typeof e?.label !== "string") continue;
-      const label = e.label.slice(0, 60);
+      const label = cleanLabel(e.label);
+      if (!label) continue;
       if (e.visibility === "private") {
         add(defaultRelay, e.room, { source: "directory", label, visibility: "private", joinable: false, ask: plainNames(e.ask) });
         continue;
       }
-      if (typeof e.sealed !== "string") continue;
+      if (typeof e.sealed !== "string" || opened >= MAX_OPENED) continue;
+      opened += 1;
       let invite;
       try {
         invite = await openFromRepo(commit, e.sealed);
@@ -42089,23 +42225,11 @@ async function findRepoRooms({ projectDir, home: home2, listRepoRooms: listRepoR
       add(invite.relayUrl, invite.room, { source: "directory", label, visibility: "public", joinable: true, invite });
     }
   }
-  const top = repoTop(projectDir) ?? projectDir;
-  const published = repoInvite(top);
-  if (published) {
-    const { invite, file: file2, ...credentials } = published;
-    add(credentials.relayUrl, credentials.room, { source: "file", label: path4.basename(top), visibility: "public", joinable: true, invite: credentials });
-  }
-  for (const marker of privateMarkers(top)) {
-    add(marker.relay, marker.room, { source: "file", label: marker.label, visibility: "private", joinable: false, ask: marker.ask });
-  }
-  const ours = new Set(commits);
-  for (const room of roomsOnThisMachine(home2)) {
-    if (path4.resolve(room.projectDir) === path4.resolve(projectDir)) continue;
-    if (!rootCommits(room.projectDir).some((c) => ours.has(c))) continue;
-    const { relayUrl, room: id, token, key } = room;
-    add(relayUrl, id, { source: "mine", label: path4.basename(room.projectDir), visibility: "public", joinable: true, name: room.name, invite: { relayUrl, room: id, token, key } });
-  }
   return [...found.values()];
+}
+var MAX_OPENED = 10;
+function cleanLabel(text2) {
+  return String(text2 ?? "").replace(/[^\w ./'@:#();,!?-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
 }
 function keyOfRelay(url2) {
   try {
@@ -42120,24 +42244,24 @@ function plainNames(list) {
 function privateMarkers(top) {
   let parsed;
   try {
-    parsed = JSON.parse(fs4.readFileSync(path4.join(top, REPO_ROOM_FILES[0]), "utf8"));
+    parsed = JSON.parse(fs5.readFileSync(path5.join(top, REPO_ROOM_FILES[0]), "utf8"));
   } catch {
     return [];
   }
-  return (Array.isArray(parsed?.rooms) ? parsed.rooms : []).filter((r) => r?.private === true && typeof r.room === "string" && relayUrlOrNull(r.relay)).map((r) => ({ relay: relayUrlOrNull(r.relay), room: r.room, label: typeof r.label === "string" && r.label.trim() ? r.label.trim().slice(0, 60) : path4.basename(top), ask: plainNames(r.ask) }));
+  return (Array.isArray(parsed?.rooms) ? parsed.rooms : []).filter((r) => r?.private === true && typeof r.room === "string" && relayUrlOrNull(r.relay)).map((r) => ({ relay: relayUrlOrNull(r.relay), room: r.room, label: typeof r.label === "string" && r.label.trim() ? r.label.trim().slice(0, 60) : path5.basename(top), ask: plainNames(r.ask) }));
 }
 function roomsOnThisMachine(home2) {
   let dirs;
   try {
-    dirs = fs4.readdirSync(path4.join(home2, "projects"));
+    dirs = fs5.readdirSync(path5.join(home2, "projects"));
   } catch {
     return [];
   }
   const rooms = [];
   for (const d of dirs) {
     try {
-      const room = JSON.parse(fs4.readFileSync(path4.join(home2, "projects", d, "room.json"), "utf8"));
-      if (typeof room?.projectDir === "string" && typeof room.room === "string" && typeof room.relayUrl === "string" && fs4.existsSync(room.projectDir)) rooms.push(room);
+      const room = JSON.parse(fs5.readFileSync(path5.join(home2, "projects", d, "room.json"), "utf8"));
+      if (typeof room?.projectDir === "string" && typeof room.room === "string" && typeof room.relayUrl === "string" && fs5.existsSync(room.projectDir)) rooms.push(room);
     } catch {
     }
   }
@@ -42245,95 +42369,6 @@ async function resolveInvite(text2, { fetchCode: fetchCode2, defaultRelay }) {
   const invite = await openInvite(parsed.code, sealed);
   if (!sameRelay(invite.relayUrl, relay)) throw new Error("that code's room is on another relay, so it wasn't used");
   return invite;
-}
-
-// src/rooms.mjs
-import fs5 from "node:fs";
-import os2 from "node:os";
-import path5 from "node:path";
-var HEAD_BYTES = 64 * 1024;
-function republishRoom(store2, userHome = os2.homedir()) {
-  const room = store2.room();
-  if (!room) return { ok: false, why: "this folder isn't in a room" };
-  const folder = repoRoot(store2.projectDir, userHome) ?? store2.projectDir;
-  const file2 = path5.join(folder, REPO_ROOM_FILES[0]);
-  let parsed;
-  try {
-    parsed = JSON.parse(fs5.readFileSync(file2, "utf8").replace(/^\uFEFF/, ""));
-  } catch (err) {
-    if (err.code === "ENOENT") return { ok: false, why: `this repo has no ${REPO_ROOM_FILES[0]} to update` };
-    return { ok: false, why: `${REPO_ROOM_FILES[0]} isn't a plain JSON object, so it was left as it is` };
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false, why: `${REPO_ROOM_FILES[0]} isn't a plain JSON object, so it was left as it is` };
-  const ours = (invite) => {
-    try {
-      return decodeInvite(invite).room === room.room;
-    } catch {
-      return false;
-    }
-  };
-  const fresh = encodeInvite(room);
-  let changed = false;
-  if (typeof parsed.invite === "string" && ours(parsed.invite)) {
-    parsed.invite = fresh;
-    changed = true;
-  }
-  if (Array.isArray(parsed.rooms)) {
-    parsed.rooms = parsed.rooms.map((r) => r && typeof r.invite === "string" && ours(r.invite) ? (changed = true, { ...r, invite: fresh }) : r);
-  }
-  if (!changed) return { ok: false, why: `${REPO_ROOM_FILES[0]} publishes another room, so it was left as it is` };
-  fs5.writeFileSync(file2, `${JSON.stringify(parsed, null, 2)}
-`);
-  return { ok: true, file: REPO_ROOM_FILES[0], folder };
-}
-function adoptRepoToken(store2, userHome = os2.homedir()) {
-  const room = store2.room();
-  if (!room) return false;
-  const folder = repoRoot(store2.projectDir, userHome) ?? store2.projectDir;
-  let parsed;
-  try {
-    parsed = JSON.parse(fs5.readFileSync(path5.join(folder, REPO_ROOM_FILES[0]), "utf8").replace(/^\uFEFF/, ""));
-  } catch {
-    return false;
-  }
-  const candidates = [parsed?.invite, ...Array.isArray(parsed?.rooms) ? parsed.rooms.map((r) => r?.invite) : []];
-  for (const text2 of candidates) {
-    if (typeof text2 !== "string") continue;
-    let invite;
-    try {
-      invite = decodeInvite(text2.trim());
-    } catch {
-      continue;
-    }
-    if (invite.room !== room.room || !sameRelay(invite.relayUrl, room.relayUrl) || invite.key !== room.key) continue;
-    if (invite.token === room.token) return false;
-    const { code, ...rest } = room;
-    store2.saveRoom({ ...rest, token: invite.token });
-    return true;
-  }
-  return false;
-}
-function repoRoot(dir, userHome) {
-  const top = path5.resolve(userHome);
-  let at2 = path5.resolve(dir);
-  for (; ; ) {
-    if (holds(at2, top)) return null;
-    if (exists(path5.join(at2, ".git"))) return at2;
-    const up = path5.dirname(at2);
-    if (up === at2) return null;
-    at2 = up;
-  }
-}
-function holds(a, b) {
-  return a === b || b.startsWith(a.endsWith(path5.sep) ? a : a + path5.sep);
-}
-function exists(p) {
-  try {
-    fs5.statSync(p);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 // src/badge.mjs
@@ -42487,7 +42522,6 @@ async function registerRoom() {
 }
 var existing = store.room();
 if (existing) connect(existing);
-else if (store.projectDir && !isSpareFolder(store.projectDir)) void repoRoomsHere();
 var WAKE_COMMAND = FEATURES.wake && FEATURES.serverWake || experimentalWakeDeclared() ? process.env.COFFEEHOUSE_WAKE_COMMAND : null;
 var WAKE_POLL_MS = Number(process.env.COFFEEHOUSE_WAKE_POLL_MS) || 3e3;
 if (WAKE_COMMAND) {
@@ -42708,15 +42742,15 @@ tool(
     description: "Create a new coffeehouse for this project and return an invite for the user to send a teammate by direct message. Use only when the user asks to start pairing.",
     inputSchema: {
       name: external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").describe("The user's name, as teammates should see it"),
-      visibility: external_exports.enum(["public", "private"]).describe(
-        "Public: one invite that keeps working and can go in the repo. Private: a new invite per person, each working once within 12 hours. Ask the user every time; never choose for them."
+      visibility: external_exports.enum(["public", "private"]).optional().describe(
+        "Public: one invite that keeps working and can go in the repo. Private: a new invite per person, each working once within 12 hours. Ask the user every time; never choose for them. Left out (by older callers and scripts), the room is public."
       ),
       relay_url: external_exports.string().url().optional().describe("Relay to use; defaults to the configured relay"),
       separate: external_exports.boolean().optional().describe("Only after the user chose to start a separate room over joining the one this repo already has. Leave out otherwise."),
       purpose: external_exports.string().trim().min(1).max(40).optional().describe("With separate: what the separate room is for, as the user put it (it becomes the room's label)")
     }
   },
-  async ({ name, visibility, relay_url, separate, purpose }) => {
+  async ({ name, visibility = "public", relay_url, separate, purpose }) => {
     if (store.room()) return fail("This project is already in a room. Use pair_status, or pair_leave first.");
     if (separate) {
       if (!FEATURES.commands) return fail("Start a second room from Claude Code: it asks you directly before splitting the team.");
@@ -42728,6 +42762,15 @@ tool(
     const chosen = relay_url ? { url: relay_url, source: "relay_url" } : newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY });
     const relayUrl = chosen.url;
     const member = newMemberSecret();
+    if (visibility === "private") {
+      let kinds;
+      try {
+        kinds = await relayRooms(relayUrl);
+      } catch (err) {
+        return fail(`Couldn't create a room: ${err.message}`);
+      }
+      if (!kinds.visibilities.includes("private")) return fail(`The relay at ${relayUrl} can't keep private rooms (it's older than them). Ask whoever runs it to update it, or start a public room.`);
+    }
     let created;
     try {
       created = await createRoom(relayUrl, createHash5("sha256").update(member).digest("base64url"), visibility);
@@ -42762,12 +42805,14 @@ async function repoRoomsHere() {
 }
 function repoRoomsAnswer(found) {
   const lines = found.map((r, i) => {
+    const label = `"${cleanLabel(r.label)}"`;
+    const by = r.source === "directory" ? ", listed on the relay by a member of that room" : r.source === "file" ? ", named in the repo's .coffeehouse.json" : "";
     if (r.joinable) {
       const as = r.name ? `, where they are "${r.name}" from another folder` : "";
-      return `${i}. ${r.label} (${r.visibility}${as}): join it with pair_join { repo_room: ${i} }.`;
+      return `${i}. ${label} (${r.visibility}${as}${by}): join it with pair_join { repo_room: ${i} }.`;
     }
-    const ask = r.ask?.length ? r.ask.join(" or ") : "someone in it";
-    return `${i}. ${r.label} (private): ask ${ask} for an invite; they make one with /coffeehouse:invite.`;
+    const ask = r.ask?.length ? r.ask.map((n) => `"${n}"`).join(" or ") : "someone in it";
+    return `${i}. ${label} (private${by}): ask ${ask} for an invite; they make one with /coffeehouse:invite.`;
   });
   return [
     "No room was started: this repo already has one, and a second room splits the team.",

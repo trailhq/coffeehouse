@@ -84,3 +84,15 @@ test("adoptRepoToken leaves the room alone when the repo has nothing newer, or a
   assert.equal(adoptRepoToken(store, os.tmpdir()), false, "another relay");
   assert.equal(store.room().token, OLD.token);
 });
+
+test("adoptRepoToken keeps the token it replaced, and restoreFormerToken puts it back", async () => {
+  const { restoreFormerToken } = await import("../src/rooms.mjs");
+  const { dir, store } = repoIn(OLD);
+  fs.writeFileSync(path.join(dir, ".coffeehouse.json"), JSON.stringify({ invite: encodeInvite(NEW) }));
+  assert.equal(adoptRepoToken(store, os.tmpdir()), true);
+  assert.equal(store.room().formerToken, OLD.token);
+  assert.equal(restoreFormerToken(store), true, "the repo's token was refused: back to the one that worked");
+  assert.equal(store.room().token, OLD.token);
+  assert.equal(store.room().formerToken, undefined);
+  assert.equal(restoreFormerToken(store), false, "nothing to restore");
+});

@@ -157,11 +157,22 @@ export function adoptRepoToken(store, userHome = os.homedir()) {
     }
     if (invite.room !== room.room || !sameRelay(invite.relayUrl, room.relayUrl) || invite.key !== room.key) continue;
     if (invite.token === room.token) return false;
+    // The token it replaces is kept until the relay takes the new one: a
+    // file from an old branch, or a mistake, must not lose a working token.
     const { code, ...rest } = room;
-    store.saveRoom({ ...rest, token: invite.token });
+    store.saveRoom({ ...rest, token: invite.token, formerToken: room.token });
     return true;
   }
   return false;
+}
+
+// The relay refused a token taken from the repo: back to the one it replaced.
+export function restoreFormerToken(store) {
+  const room = store.room();
+  if (!room?.formerToken) return false;
+  const { formerToken, code, ...rest } = room;
+  store.saveRoom({ ...rest, token: formerToken });
+  return true;
 }
 
 // The room a folder's repo publishes, from the folder itself or a folder

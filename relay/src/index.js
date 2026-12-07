@@ -16,7 +16,7 @@
 // The room token is checked on every connection; only its SHA-256 is stored.
 
 import { DurableObject } from "cloudflare:workers";
-import { Directory, validateLookup, validateRepoKey, validateSealed } from "./directory.js";
+import { Directory, MAX_REPO_ROOMS, validateLookup, validateRepoKey, validateSealed } from "./directory.js";
 import { effectiveVisibility, policyOf, roomsConfig } from "./rooms-policy.js";
 import { BADGE_HEADERS, badgeJson, badgeKey, badgeSvg, isBadgeKey } from "./badge.js";
 import { allowed, clientKey, tooMany } from "./limits.js";
@@ -270,7 +270,10 @@ export class Room extends DurableObject {
   privateRefusal(secretHash) {
     if (this.visibility() !== "private") return null;
     const admitted = this.sql.exec(`SELECT 1 FROM admitted WHERE secret_hash = ?`, secretHash).toArray().length > 0;
-    return admitted ? null : "this is a private room: join with an invite code";
+    // A room from before visibility, made private by the relay's policy
+    // (ROOM_VISIBILITY): nobody was admitted, so the members it knew stay.
+    const before = !this.meta("visibility") && this.isMemberSecret(secretHash);
+    return admitted || before ? null : "this is a private room: join with an invite code";
   }
 
   // Why this token won't do for this member secret, or null. The current
@@ -412,11 +415,7 @@ export class Room extends DurableObject {
     } catch {
       return new Response("expected a JSON body", { status: 400 });
     }
-    const stored = this.meta("token_hash");
-    if (!stored) return new Response("no such room", { status: 404 });
-    if (!safeEqual(await sha256(String(body?.token ?? "")), stored)) {
-      return new Response("wrong room token", { status: 403 });
-    }
+    if (!this.meta("token_hash")) return new Response("no such room", { status: 404 });
     let name, secretHash;
     try {
       name = validateName(body.name);
@@ -424,6 +423,9 @@ export class Room extends DurableObject {
     } catch (err) {
       return new Response(err.message, { status: 400 });
     }
+    // As for connecting: a token rotated away still serves members it knew.
+    const refused = await this.tokenRefusal(await sha256(String(body?.token ?? "")), secretHash);
+    if (refused) return new Response(refused.reason, { status: refused.status });
 
     let who;
     try {
@@ -537,6 +539,7 @@ export class Room extends DurableObject {
         // Recorded without a name.
       }
       const expiresAt = Date.now() + policyOf(this.env).ttlHours * 60 * 60 * 1000;
+      if (!(await this.env.DIRECTORY.getByName(`code:${lookup}`).put({ room, sealed, expiresAt }))) return new Response("that code is taken; make a new one", { status: 409 });
       this.sql.exec(
         `INSERT INTO tickets (hash, lookup, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
         ticketHash,
@@ -545,15 +548,16 @@ export class Room extends DurableObject {
         Date.now(),
         expiresAt,
       );
-      await this.env.DIRECTORY.getByName(`code:${lookup}`).put({ room, sealed, expiresAt });
       return Response.json({ ok: true, expiresAt });
     }
     const count = this.sql.exec(`SELECT COUNT(*) AS n FROM codes`).toArray()[0].n;
     if (count >= MAX_CODES_PER_ROOM) {
       return new Response(`this room has ${MAX_CODES_PER_ROOM} invite codes; rotate it to start over`, { status: 409 });
     }
+    // Claimed in the directory first, so a code taken by another room is
+    // never recorded here.
+    if (!(await this.env.DIRECTORY.getByName(`code:${lookup}`).put({ room, sealed }))) return new Response("that code is taken; make a new one", { status: 409 });
     this.sql.exec(`INSERT OR REPLACE INTO codes (lookup, created_at) VALUES (?, ?)`, lookup, Date.now());
-    await this.env.DIRECTORY.getByName(`code:${lookup}`).put({ room, sealed });
     return Response.json({ ok: true });
   }
 
@@ -605,7 +609,9 @@ export class Room extends DurableObject {
         return new Response(err.message, { status: 400 });
       }
     }
-    await entry.setRoom({ room, visibility, label, sealed, ask: names });
+    if (!(await entry.setRoom({ room, visibility, label, sealed, ask: names }))) {
+      return new Response(`this repo already lists ${MAX_REPO_ROOMS} rooms`, { status: 409 });
+    }
     this.sql.exec(`INSERT OR IGNORE INTO repos (repo_key) VALUES (?)`, repoKey);
     return Response.json({ ok: true });
   }

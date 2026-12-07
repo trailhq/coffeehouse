@@ -14,6 +14,7 @@ import { signInToRelay } from "./github.mjs";
 import { KINDS, isPlainName, isVersion } from "./store.mjs";
 import { plainClient } from "./agent.mjs";
 import { currentAddress, noteAnswered, noteUnreachable, relayFetch } from "./relays.mjs";
+import { restoreFormerToken } from "./rooms.mjs";
 
 const MAX_BACKOFF_MS = 30_000;
 // A connection can die without closing (a laptop asleep, a network change):
@@ -43,6 +44,20 @@ export async function createRoom(relayUrl, creator, visibility = null, fetchImpl
   );
   if (!res.ok) throw new Error(`relay at ${relayUrl} refused to create a room: ${res.status} ${await res.text()}`);
   return res.json();
+}
+
+// Which kinds of room a relay keeps (its GET /config's rooms). A relay from
+// before private rooms says nothing, and keeps only public ones.
+export async function relayRooms(relayUrl, fetchImpl = fetch) {
+  let res;
+  try {
+    res = await relayFetch(relayUrl, "/config", undefined, fetchImpl);
+  } catch {
+    throw new Error(`couldn't reach ${relayUrl}`);
+  }
+  if (!res.ok) return { visibilities: ["public"] };
+  const rooms = (await res.json().catch(() => null))?.rooms;
+  return Array.isArray(rooms?.visibilities) ? rooms : { visibilities: ["public"] };
 }
 
 // Lists a room under a repo, as one of its members. "off" when the relay
@@ -221,6 +236,13 @@ export class RelayConnection {
         this.lastError = "this room requires GitHub sign-in";
         return;
       }
+      if (status === "403" && this.room.formerToken && restoreFormerToken(this.store)) {
+        // A token taken from the repo that the relay refused: carry on
+        // with the one it replaced.
+        this.room = this.store.room();
+        this.lastError = "the repo's invite for this room was refused, so the saved one is used";
+        return;
+      }
       if (status === "409") {
         this.refused = `the name "${this.room.name}" is already taken in this room by another member (or looks too much like one that is)`;
         // Told apart from a removal, so joining can offer other names.
@@ -286,6 +308,14 @@ export class RelayConnection {
       return;
     }
     if (frame.type === "room") {
+      // A late frame from a connection already replaced says nothing about
+      // the one that is live.
+      if (this.closed || !this.ownsState()) return;
+      // The relay took a token adopted from the repo: forget the old one.
+      if (frame.tokenCurrent !== false && this.store.room()?.formerToken) {
+        const { formerToken, ...rest } = this.store.room();
+        this.store.saveRoom(rest);
+      }
       // Whether the room is public or private, whether this member made it,
       // and its badge key: the relay's word, never a setting of ours.
       this.store.updateState({

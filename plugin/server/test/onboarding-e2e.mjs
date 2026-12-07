@@ -78,6 +78,10 @@ const d = await session(tmp("proj-d-"));
 assert.match(await d.call("pair_join", { invite: code, name: "Dana" }), /Joined as Dana/, "the first code still works");
 const x = await session(tmp("proj-x-"));
 await assert.rejects(x.call("pair_join", { invite: "ZZZZ-ZZZZ-ZZZZ-ZZZZ", name: "Nobody" }), /no invite with that code/);
+// A script or older caller that leaves visibility out gets a public room.
+const y = await session(tmp("proj-y-"));
+assert.match(inviteIn(await y.call("pair_start", { name: "Yuki" })), CODE, "no visibility: a public room");
+await y.close();
 console.log("codes ok");
 
 // 2. Private rooms.
@@ -107,7 +111,7 @@ execFileSync("git", ["clone", "-q", `file://${repo}`, clone], { stdio: "ignore" 
 const e = await session(clone);
 const offered = await e.call("pair_start", { name: "Emil", visibility: "public" });
 assert.match(offered, /No room was started: this repo already has one/);
-assert.match(offered, /0\. .*\(public\): join it with pair_join \{ repo_room: 0 \}/);
+assert.match(offered, /0\. "[^"]+" \(public, listed on the relay by a member of that room\): join it with pair_join \{ repo_room: 0 \}/);
 assert.match(await e.call("pair_join", { repo_room: 0, name: "Emil" }), /Joined as Emil/);
 console.log("directory ok");
 
