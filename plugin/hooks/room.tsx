@@ -571,7 +571,7 @@ export const roomHooks: Hooks = on => {
             </Box>
           )}
         </Box>
-        <Box flexDirection="column" gap="md">
+        <Box flexDirection="column" gap="sm">
           {feed.length === 0 && <Text dimColor>{onlyNew ? "You're all caught up." : 'Nothing said yet.'}</Text>}
           {page.map(item)}
           {hiddenCount > 0 && inPane('show-more', 'Show older messages', true, () => update($, feedShown, n => n + FEED_PAGE))}
