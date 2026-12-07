@@ -186,6 +186,7 @@ test("a message addressed to the label an agent sees goes to that person", () =>
   assert.equal(recipientName("Alex Kim's Codex", known), "Alex Kim");
   assert.equal(recipientName("Priya's Cursor", known), "Priya");
   assert.equal(recipientName("Priya's agent", known), "Priya");
+  assert.equal(recipientName("Priya's Grok Build", known), "Priya");
   assert.equal(recipientName("Alex Kim", known), "Alex Kim");
   assert.equal(recipientName("O'Brien", known), "O'Brien", "an apostrophe in a name is left alone");
   assert.equal(recipientName("Bob's Claude", known), "Bob's Claude", "nobody called Bob: left as written, so the sender is warned");
