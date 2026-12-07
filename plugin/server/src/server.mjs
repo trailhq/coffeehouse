@@ -23,11 +23,11 @@ import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue,
 import { REPO_ROOM_FILES, badgeLink, badgeUrl, decodeInvite, encodeInvite, githubRemoteRepo, newRoomRelay } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
 import { RelayConnection, createRoom } from "./relay-client.mjs";
-import { HOSTED_RELAY_ADDRESSES, currentAddress } from "./relays.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
 import { KINDS, Store, githubSignIn, isPlainName, membershipElsewhere, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 
-const BUILT_IN_RELAY = HOSTED_RELAY_ADDRESSES[0];
+// Our hosted relay: where new rooms go unless the person or the repo names another.
+const BUILT_IN_RELAY = "https://coffeehouse.trailhq.workers.dev";
 // How long one message to the room can be.
 const MAX_BODY_CHARS = 8000;
 const log = (line) => process.stderr.write(line + "\n");
@@ -461,7 +461,7 @@ tool(
     quietSignIn(room);
     // The invite names the address that just answered, so a teammate on an
     // older plugin can join while our relay moves.
-    const invite = encodeInvite({ ...room, relayUrl: currentAddress(room.relayUrl) });
+    const invite = encodeInvite(room);
     // A repo's file chose the relay: say so, since the person didn't.
     const where = REPO_ROOM_FILES.includes(chosen.source) ? `The room is on ${relayUrl}, the relay this repo names in ${chosen.source}.\n\n` : "";
     return text(
@@ -1173,7 +1173,7 @@ tool(
   async ({ link }) => {
     const room = store.room();
     if (!room) return fail("This project isn't in a room yet.");
-    const url = badgeUrl({ ...room, relayUrl: currentAddress(room.relayUrl) });
+    const url = badgeUrl(room);
     if (!link) {
       let remote = "";
       try {
