@@ -1,0 +1,21 @@
+# Dependency updates, as pull requests a maintainer reviews like any other.
+# A new release waits a few days first (cooldown), so a compromised version
+# that gets pulled quickly never reaches us.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /plugin/server
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      minor-and-patch: { update-types: [minor, patch] }
+  - package-ecosystem: npm
+    directory: /relay
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      minor-and-patch: { update-types: [minor, patch] }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
