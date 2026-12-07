@@ -3,6 +3,7 @@ import type { On, Register } from 'claude-code'
 import { headlineHooks, startHeadline } from './statusline'
 import { roomHooks, startRoom } from './room'
 import { oneYesHooks } from './one-yes'
+import { secondRoomHooks } from './second-room'
 
 export type Hooks = (on: On) => void
 
@@ -14,6 +15,7 @@ export const register: Register = on => {
   headlineHooks(on)
   roomHooks(on)
   oneYesHooks(on)
+  secondRoomHooks(on)
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     await startHeadline($, e).catch(() => undefined)

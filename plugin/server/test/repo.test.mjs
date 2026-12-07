@@ -95,3 +95,75 @@ test("registerRepoRoom and listRepoRooms talk to the relay's /repos", async () =
   assert.deepEqual(await listRepoRooms(INVITE.relayUrl, "R".repeat(43), async () => new Response(JSON.stringify({ rooms }))), rooms);
   assert.equal(await listRepoRooms(INVITE.relayUrl, "R".repeat(43), async () => new Response("this relay has no repo directory", { status: 404 })), "off");
 });
+
+// Finding a repo's existing room, for start's first check.
+import { findRepoRooms } from "../src/repo.mjs";
+import { Store } from "../src/store.mjs";
+
+const RELAY = "https://relay.example.com";
+function directoryHolding(entriesFor) {
+  return async (relayUrl, repoKey) => (relayUrl === RELAY ? (entriesFor[repoKey] ?? []) : []);
+}
+
+test("findRepoRooms prefers the directory, adds the repo file's room, and de-duplicates", async () => {
+  const dir = repoWithCommit();
+  const key = repoKeyOf(git(dir, "rev-parse", "HEAD"));
+  const commit = git(dir, "rev-parse", "HEAD");
+  const sealed = await sealForRepo(commit, INVITE);
+  const other = { ...INVITE, room: "b".repeat(24) };
+  const { encodeInvite } = await import("../src/invite.mjs");
+  fs.writeFileSync(path.join(dir, ".coffeehouse.json"), JSON.stringify({ invite: encodeInvite(INVITE) }));
+  const found = await findRepoRooms({
+    projectDir: dir,
+    home: tmp("home-"),
+    defaultRelay: RELAY,
+    listRepoRooms: directoryHolding({ [key]: [{ room: INVITE.room, visibility: "public", label: "acme/payments", ask: [], sealed }, { room: other.room, visibility: "private", label: "design review", ask: ["Anay"] }] }),
+  });
+  assert.deepEqual(
+    found.map(({ invite, ...shown }) => shown),
+    [
+      { source: "directory", label: "acme/payments", visibility: "public", joinable: true },
+      { source: "directory", label: "design review", visibility: "private", joinable: false, ask: ["Anay"] },
+    ],
+  );
+  assert.deepEqual(found[0].invite, INVITE);
+});
+
+test("ignores a directory entry for another relay", async () => {
+  const dir = repoWithCommit();
+  const commit = git(dir, "rev-parse", "HEAD");
+  const sealed = await sealForRepo(commit, { ...INVITE, relayUrl: "https://evil.example.net" });
+  const found = await findRepoRooms({
+    projectDir: dir,
+    home: tmp("home-"),
+    defaultRelay: RELAY,
+    listRepoRooms: directoryHolding({ [repoKeyOf(commit)]: [{ room: INVITE.room, visibility: "public", label: "x", ask: [], sealed }] }),
+  });
+  assert.deepEqual(found, []);
+});
+
+test("the repo file's private marker says who to ask", async () => {
+  const dir = repoWithCommit();
+  fs.writeFileSync(path.join(dir, ".coffeehouse.json"), JSON.stringify({ rooms: [{ label: "acme/payments", private: true, relay: RELAY, room: INVITE.room, ask: ["Anay", "Rushabh"] }] }));
+  const found = await findRepoRooms({ projectDir: dir, home: tmp("home-"), defaultRelay: RELAY, listRepoRooms: async () => "unsupported" });
+  assert.deepEqual(found, [{ source: "file", label: "acme/payments", visibility: "private", joinable: false, ask: ["Anay", "Rushabh"] }]);
+});
+
+test("mine is found by repo key from another folder", async () => {
+  const dir = repoWithCommit();
+  const clone = path.join(tmp("clone-"), "c");
+  execFileSync("git", ["clone", "-q", `file://${dir}`, clone], { stdio: "ignore" });
+  const home = tmp("home-");
+  new Store(home, dir).saveRoom({ ...INVITE, name: "Anay", member: "m".repeat(43) });
+  const found = await findRepoRooms({ projectDir: clone, home, defaultRelay: RELAY, listRepoRooms: async () => [] });
+  assert.equal(found.length, 1);
+  assert.equal(found[0].source, "mine");
+  assert.equal(found[0].joinable, true);
+  assert.equal(found[0].name, "Anay");
+  assert.deepEqual(found[0].invite, INVITE);
+});
+
+test("a folder outside any repo finds nothing, and asks no relay", async () => {
+  const found = await findRepoRooms({ projectDir: tmp("plain-"), home: tmp("home-"), defaultRelay: RELAY, listRepoRooms: async () => assert.fail("asked") });
+  assert.deepEqual(found, []);
+});

@@ -19,9 +19,9 @@ import { AGENT_LABEL, agentTag, clientFeatures, experimentalWakeDeclared, hint, 
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
 import { REPO_ROOM_FILES, badgeLink, badgeUrl, encodeInvite, githubRemoteRepo, newRoomRelay, repoInvite } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
-import { RelayConnection, createRoom, fetchCode, redeemTicket, registerRepoRoom, uploadCode } from "./relay-client.mjs";
+import { RelayConnection, createRoom, fetchCode, listRepoRooms, redeemTicket, registerRepoRoom, uploadCode } from "./relay-client.mjs";
 import { codeLookup, newCode, parseCode, resolveInvite, sealForRepo, sealInvite } from "./codes.mjs";
-import { originUrl, repoKeyOf, repoTop, rootCommits, shouldRegister } from "./repo.mjs";
+import { findRepoRooms, originUrl, repoKeyOf, repoTop, rootCommits, shouldRegister } from "./repo.mjs";
 import { HOSTED_RELAY_ADDRESSES, currentAddress, sameRelay } from "./relays.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
 import { KINDS, Store, githubSignIn, isPlainName, membershipElsewhere, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
@@ -134,7 +134,7 @@ async function registerRoom() {
   const creator = store.state().creator ?? room.creator === true;
   if (!shouldRegister({ creator, repoFilePublishesThisRoom: publishes })) return;
   const visibility = roomVisibility();
-  const label = githubRemoteRepo(originUrl(dir)) ?? path.basename(top ?? dir);
+  const label = room.label ?? githubRemoteRepo(originUrl(dir)) ?? path.basename(top ?? dir);
   const done = new Set(room.registered ?? []);
   const invite = { ...room, relayUrl: currentAddress(room.relayUrl) };
   for (const commit of commits) {
@@ -151,6 +151,10 @@ async function registerRoom() {
 
 const existing = store.room();
 if (existing) connect(existing);
+// A folder in no room: look up whether its repo has one, in the background,
+// so the next session here can offer it (hooks/check-inbox.mjs). Only a
+// hash of the repo's first commit goes to the relay; nothing outside a repo.
+else if (store.projectDir && !isSpareFolder(store.projectDir)) void repoRoomsHere();
 
 // For an agent that declares it is woken by the server (server-wake, with
 // COFFEEHOUSE_WAKE_COMMAND): look at the store every few seconds, and when a
@@ -478,10 +482,24 @@ tool(
           "Public: one invite that keeps working and can go in the repo. Private: a new invite per person, each working once within 12 hours. Ask the user every time; never choose for them.",
         ),
       relay_url: z.string().url().optional().describe("Relay to use; defaults to the configured relay"),
+      separate: z
+        .boolean()
+        .optional()
+        .describe("Only after the user chose to start a separate room over joining the one this repo already has. Leave out otherwise."),
+      purpose: z.string().trim().min(1).max(40).optional().describe("With separate: what the separate room is for, as the user put it (it becomes the room's label)"),
     },
   },
-  async ({ name, visibility, relay_url }) => {
+  async ({ name, visibility, relay_url, separate, purpose }) => {
     if (store.room()) return fail("This project is already in a room. Use pair_status, or pair_leave first.");
+    if (separate) {
+      // The second yes is Claude Code's permission prompt (hooks/second-room.ts),
+      // which the agent can't answer; other agents have none yet.
+      if (!FEATURES.commands) return fail("Start a second room from Claude Code: it asks you directly before splitting the team.");
+      if (!purpose) return fail("A separate room needs a purpose (what it's for), as the user put it; it becomes the room's label.");
+    } else {
+      const found = await repoRoomsHere();
+      if (found.length) return text(repoRoomsAnswer(found));
+    }
     const chosen = relay_url ? { url: relay_url, source: "relay_url" } : newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY });
     const relayUrl = chosen.url;
     const member = newMemberSecret();
@@ -491,7 +509,7 @@ tool(
     } catch (err) {
       return fail(`Couldn't create a room: ${err.message}`);
     }
-    const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member, creator: true, visibility };
+    const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member, creator: true, visibility, ...(separate && { label: purpose }) };
     store.saveRoom(room);
     connect(room);
     quietSignIn(room);
@@ -501,6 +519,45 @@ tool(
     return text(where + kind + (await invitation()));
   },
 );
+
+// The rooms this folder's repo already has (repo.mjs), kept for pair_join's
+// repo_room, and written for the session-start hook without their invites.
+let repoRooms = [];
+
+async function repoRoomsHere() {
+  const defaultRelay = newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY }).url;
+  try {
+    repoRooms = await findRepoRooms({ projectDir: store.projectDir, home, listRepoRooms, defaultRelay });
+  } catch (err) {
+    log(`coffeehouse: couldn't look for this repo's rooms: ${err.message}`);
+    repoRooms = [];
+  }
+  try {
+    store.writeJson("repo-rooms.json", repoRooms.map(({ invite, ...shown }) => shown));
+  } catch {
+    // Only the session-start offer reads it.
+  }
+  return repoRooms;
+}
+
+// Start's first check: what the repo has, and what the user can do.
+function repoRoomsAnswer(found) {
+  const lines = found.map((r, i) => {
+    if (r.joinable) {
+      const as = r.name ? `, where they are "${r.name}" from another folder` : "";
+      return `${i}. ${r.label} (${r.visibility}${as}): join it with pair_join { repo_room: ${i} }.`;
+    }
+    const ask = r.ask?.length ? r.ask.join(" or ") : "someone in it";
+    return `${i}. ${r.label} (private): ask ${ask} for an invite; they make one with /coffeehouse:invite.`;
+  });
+  return [
+    "No room was started: this repo already has one, and a second room splits the team.",
+    ...lines,
+    "",
+    "Show the user these, and offer, in this order: join it (or ask for an invite, for a private one), or start a separate room anyway. Ask once and don't choose for them.",
+    'If they choose a separate room, ask what it is for, then call pair_start again with separate: true and purpose set to their words. Claude Code then asks them once more itself.',
+  ].join("\n");
+}
 
 // Private invites redeemed in this session whose join hasn't finished, by
 // code: { parts, member }.
@@ -649,12 +706,22 @@ tool(
   {
     description: "Join a teammate's coffeehouse from an invite the user pasted. Use only when the user asks to join.",
     inputSchema: {
-      invite: z.string().describe("The invite code (like K7QM-4XPA-9RTW-HD3F) or older up1. text"),
+      invite: z.string().optional().describe("The invite code (like K7QM-4XPA-9RTW-HD3F) or older up1. text"),
+      repo_room: z.number().int().min(0).optional().describe("Instead of an invite: the number of a room this repo has, as pair_start listed it"),
       name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").describe("The user's name, as teammates should see it"),
     },
   },
-  async ({ invite, name }) => {
+  async ({ invite, repo_room, name }) => {
     if (store.room()) return fail("This project is already in a room. Use pair_leave first.");
+    if ((invite === undefined) === (repo_room === undefined)) return fail("Give either an invite or repo_room, not both.");
+    if (repo_room !== undefined) {
+      // Looked up again here: the invite never passes through the agent.
+      const found = repoRooms[repo_room] ? repoRooms : await repoRoomsHere();
+      const chosen = found[repo_room];
+      if (!chosen) return fail("There's no such room in this repo's list; call pair_start to see it again.");
+      if (!chosen.joinable) return fail(`That room is private: ask ${chosen.ask?.join(" or ") || "someone in it"} for an invite.`);
+      invite = encodeInvite(chosen.invite);
+    }
     let parts;
     // A private invite already redeemed in this session (a join refused for
     // its name, retried with another): the relay dropped its code when it

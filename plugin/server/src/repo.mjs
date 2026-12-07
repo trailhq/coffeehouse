@@ -7,6 +7,12 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { openFromRepo } from "./codes.mjs";
+import { REPO_ROOM_FILES, relayUrlOrNull, repoInvite } from "./invite.mjs";
+import { canonicalAddress, sameRelay } from "./relays.mjs";
+import { isPlainName } from "./store.mjs";
 
 function git(dir, ...args) {
   return execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -52,4 +58,114 @@ export function originUrl(dir) {
   } catch {
     return "";
   }
+}
+
+// The rooms this folder's repo already has, for start's first check, from
+// (in order) the relay's repo directory, the repo's .coffeehouse.json, and
+// rooms this person is in from another clone or worktree of the same repo.
+// One entry per room. Each is { source, label, visibility, joinable, ask?,
+// name?, invite? }; `invite` stays in the server, which joins with it, and
+// is never shown. A directory entry whose room is on another relay than the
+// one asked is dropped: it can't send credentials elsewhere.
+export async function findRepoRooms({ projectDir, home, listRepoRooms, defaultRelay }) {
+  const commits = rootCommits(projectDir);
+  if (!commits.length) return [];
+  const found = new Map();
+  const add = (relayUrl, room, entry) => {
+    const key = `${keyOfRelay(relayUrl)}#${room}`;
+    if (!found.has(key)) found.set(key, entry);
+  };
+
+  for (const commit of commits) {
+    let entries;
+    try {
+      entries = await listRepoRooms(defaultRelay, repoKeyOf(commit));
+    } catch {
+      entries = null; // unreachable: the repo file and this machine still count
+    }
+    if (!Array.isArray(entries)) continue;
+    for (const e of entries) {
+      if (typeof e?.room !== "string" || typeof e?.label !== "string") continue;
+      const label = e.label.slice(0, 60);
+      if (e.visibility === "private") {
+        add(defaultRelay, e.room, { source: "directory", label, visibility: "private", joinable: false, ask: plainNames(e.ask) });
+        continue;
+      }
+      if (typeof e.sealed !== "string") continue;
+      let invite;
+      try {
+        invite = await openFromRepo(commit, e.sealed);
+      } catch {
+        continue;
+      }
+      if (!sameRelay(invite.relayUrl, defaultRelay) || invite.room !== e.room) continue;
+      add(invite.relayUrl, invite.room, { source: "directory", label, visibility: "public", joinable: true, invite });
+    }
+  }
+
+  const top = repoTop(projectDir) ?? projectDir;
+  const published = repoInvite(top);
+  if (published) {
+    const { invite, file, ...credentials } = published;
+    add(credentials.relayUrl, credentials.room, { source: "file", label: path.basename(top), visibility: "public", joinable: true, invite: credentials });
+  }
+  for (const marker of privateMarkers(top)) {
+    add(marker.relay, marker.room, { source: "file", label: marker.label, visibility: "private", joinable: false, ask: marker.ask });
+  }
+
+  const ours = new Set(commits);
+  for (const room of roomsOnThisMachine(home)) {
+    if (path.resolve(room.projectDir) === path.resolve(projectDir)) continue;
+    if (!rootCommits(room.projectDir).some((c) => ours.has(c))) continue;
+    const { relayUrl, room: id, token, key } = room;
+    add(relayUrl, id, { source: "mine", label: path.basename(room.projectDir), visibility: "public", joinable: true, name: room.name, invite: { relayUrl, room: id, token, key } });
+  }
+  return [...found.values()];
+}
+
+function keyOfRelay(url) {
+  try {
+    return canonicalAddress(url);
+  } catch {
+    return url;
+  }
+}
+
+function plainNames(list) {
+  return (Array.isArray(list) ? list : []).filter(isPlainName).slice(0, 10);
+}
+
+// A repo's announced private rooms: entries in .coffeehouse.json's `rooms`
+// with `private: true`. They carry no credentials, only who to ask.
+export function privateMarkers(top) {
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(path.join(top, REPO_ROOM_FILES[0]), "utf8"));
+  } catch {
+    return [];
+  }
+  return (Array.isArray(parsed?.rooms) ? parsed.rooms : [])
+    .filter((r) => r?.private === true && typeof r.room === "string" && relayUrlOrNull(r.relay))
+    .map((r) => ({ relay: relayUrlOrNull(r.relay), room: r.room, label: typeof r.label === "string" && r.label.trim() ? r.label.trim().slice(0, 60) : path.basename(top), ask: plainNames(r.ask) }));
+}
+
+// The rooms this person is in on this computer, from each project's
+// room.json, where the folder still exists.
+function roomsOnThisMachine(home) {
+  let dirs;
+  try {
+    dirs = fs.readdirSync(path.join(home, "projects"));
+  } catch {
+    return [];
+  }
+  const rooms = [];
+  for (const d of dirs) {
+    try {
+      const room = JSON.parse(fs.readFileSync(path.join(home, "projects", d, "room.json"), "utf8"));
+      if (typeof room?.projectDir === "string" && typeof room.room === "string" && typeof room.relayUrl === "string" && fs.existsSync(room.projectDir)) rooms.push(room);
+    } catch {
+      // Not a room.
+    }
+  }
+  return rooms;
 }
