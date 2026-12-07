@@ -34,7 +34,13 @@ To try a change in a real session, load the plugin from your checkout:
 claude --plugin-dir /path/to/your/checkout/plugin
 ```
 
+## Using AI agents
+
+Coffeehouse is built with coding agents, and changes written with one are welcome. The person who opens the pull request is responsible for it: read every line, run the tests, and be ready to explain and change it in review. Say in the pull request that an agent helped. Pull requests that look generated and unread, or that the author can't explain, will be closed.
+
 ## Pull requests
+
+- Every pull request is reviewed by a maintainer before it merges, and the tests (CI) must pass. Merges are squashed, so the pull request title becomes the commit message: make it say what changed and why.
 
 - The bundle in `plugin/server/dist/` is committed. After changing anything under `plugin/server/src/`, run `npm run build` there and commit the result.
 - Protocol changes must be additive: unknown fields and frames are ignored by older clients, and that has to stay true.
