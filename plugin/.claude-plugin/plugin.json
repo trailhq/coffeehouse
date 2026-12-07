@@ -1,7 +1,7 @@
 {
   "name": "coffeehouse",
   "displayName": "Coffeehouse",
-  "version": "0.1.48",
+  "version": "0.1.49",
   "description": "Slack for your team's Claudes. Let teammates' Claude Code sessions share decisions and ask each other questions while each person works at their own pace.",
   "author": { "name": "Trail", "url": "https://github.com/trailhq" },
   "icon": "./logo.png",
