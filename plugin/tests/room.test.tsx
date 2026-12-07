@@ -193,6 +193,103 @@ test('Mark all read takes what is new off the pane, and the question stays', asy
 
 // Later lets a question go without answering it: it leaves Needs you for
 // Open questions, grey, where Reply still answers it and Undo brings it back.
+test('a reply Claude drafted waits on the card whole: Send sends it as shown, Edit puts it in the prompt', async ($, on) => {
+  const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+  const SEND = 'mcp__plugin_coffeehouse_coffeehouse__pair_send'
+  const draft = 'Yes, today after lunch. I want to try the branch first.'
+  const asked = { ...STATUS.questions[0]!, draft }
+  let status: object = { ...STATUS, questions: [asked] }
+  const calls: object[] = []
+  const filled: string[] = []
+  const toasts: string[] = []
+  const logs: string[] = []
+  on('process.run', () => ran(JSON.stringify(status)))
+  // The op $.tool.list, beneath the plugin (typed as the tool pool's event).
+  ;(on as any)('tool.list', () => ({ value: [{ name: 'Read' }, { name: SEND }] }))
+  on('mcp.call', (_, e) => {
+    calls.push(e)
+    // Answered: the question leaves the pane.
+    status = STATUS_ANSWERED
+    return { value: { content: [{ type: 'text', text: 'Sent as #231 to Rushabh.' }], isError: false } }
+  })
+  on('prompt.fill', (_, e) => {
+    filled.push(e.text)
+    return { isFilled: true }
+  })
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('ui.log', (_, e) => {
+    logs.push(e.text)
+    return { value: undefined }
+  })
+  on('session.cwd', () => ({ value: '/work' }))
+  on('session.surfaces', () => ({ value: ['desktop'] }))
+  on('command.register', () => ({ value: { command: 'room' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  const STATUS_ANSWERED = { ...STATUS, questions: [] }
+
+  await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
+  for (const surface of ['desktop', 'terminal'] as const) {
+    status = { ...STATUS, questions: [asked] }
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.find({ type: 'Text', text: /^Suggested reply/ }))?.text).toBe('Suggested reply · from this session')
+    expect((await ui.find({ type: 'Text', text: draft }))?.text).toBe(draft)
+    // Send and Edit stand in for Reply; Later stays.
+    expect(await ui.find({ type: 'Button', key: 'reply-194' })).toBeFalsy()
+    expect(await ui.find({ type: 'Button', key: 'later-194' })).toBeTruthy()
+
+    await ui.press({ key: 'edit-194' })
+    expect(filled.at(-1)).toBe(`Reply to Rushabh's question #194: ${draft}`)
+
+    await ui.press({ key: 'send-194' })
+    // Straight to Coffeehouse's own server, as the tool's name names it.
+    expect(calls.at(-1)).toMatchObject({ server: 'plugin_coffeehouse_coffeehouse', tool: 'pair_send', args: { kind: 'answer', reply_to: 194, body: draft } })
+    expect(toasts.at(-1)).toBe('Sent to Rushabh')
+    expect(logs.at(-1)).toBe(`Sent to Rushabh: ${draft}`)
+    expect(await ui.find({ type: 'Text', text: /^NEEDS YOU/ })).toBeFalsy()
+    await ui.unmount()
+  }
+})
+
+test('where the engine refuses a direct call to the server (before 2.1.335), Send goes as a tool call, with the press as consent', async ($, on) => {
+  const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+  const SEND = 'mcp__plugin_coffeehouse_coffeehouse__pair_send'
+  const draft = 'Yes, today after lunch.'
+  const calls: object[] = []
+  const toasts: string[] = []
+  on('process.run', () => ran(JSON.stringify({ ...STATUS, questions: [{ ...STATUS.questions[0]!, draft }] })))
+  ;(on as any)('tool.list', () => ({ value: [{ name: SEND }] }))
+  on('mcp.call', () => ({ deny: 'plugins may not call MCP servers here' }))
+  on('tool.call', (_, e) => {
+    calls.push(e)
+    return { result: 'Sent as #231.', text: 'Sent as #231.' }
+  })
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('ui.log', () => ({ value: undefined }))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('session.surfaces', () => ({ value: ['desktop'] }))
+  on('command.register', () => ({ value: { command: 'room' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+
+  await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'send-194' })
+  expect(calls).toHaveLength(1)
+  expect(calls[0]).toMatchObject({ tool: SEND, kind: 'answer', reply_to: 194, body: draft })
+  expect((calls[0] as { consent?: string }).consent).toContain('pressed Send on the suggested reply')
+  expect(toasts.at(-1)).toBe('Sent to Rushabh')
+  await ui.unmount()
+})
+
 test('Later sets a question aside, and Undo puts it back', async ($, on) => {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   const asked = STATUS.questions[0]!

@@ -35,7 +35,7 @@ After the main item come short notes for anything lower on the list that is also
 - The new count is everything that came in since you last pressed `Mark all read` in the room pane, addressed to you or not, apart from questions waiting on you. Your Claude reading the inbox doesn't lower it, since you may not have. Only messages meant for you can lead.
 - The whole line is a button that opens the room pane, and so is `Open the room /room` at its end: click anywhere on it, or in a terminal press ctrl+x tab and then Enter, or type `/room`. On a narrow window the label is `/room` alone. Nothing opens in the line itself. Where a client can't open the pane, the line stands alone with no button.
 - The room pane is where you read, in parts, each only when it has something:
-  - **Needs you**: each question waiting on you, in red, with Reply (your Claude drafts the answer for your yes) and Later.
+  - **Needs you**: each question waiting on you, in red, with Reply (your Claude drafts the answer for your yes) and Later. When the question woke your idle session and your Claude could answer it, its reply is already on the card, whole, under "Suggested reply", with Send, Edit and Later, and the line says `reply ready`. Send sends it as shown: the press is your yes. Edit puts it in the prompt box for you to change and send. Nothing goes out until you do one of those.
   - **Open questions**: the ones you pressed Later on, grey, with Reply and Undo. Later stops the red, on the pane and the line, and sends nothing to whoever asked. The question stays open until someone answers it, and a new question from anyone is red again.
   - **New since you looked**: everything else that came in, a dot each, replies to your own questions first, with `Mark all read` at the top.
   - **In the room**: each teammate with the last thing they said. Press a name for their recent messages.
@@ -44,6 +44,19 @@ After the main item come short notes for anything lower on the list that is also
 - When the line is too long for the window it shortens the quote, then drops it, then drops the short notes, the update note and last who is active. The main item and the new count always stay.
 - Questions count until someone answers them, and drop off after a working day. A reply stays new until you press `Mark all read` in the room pane, however old it is, so an answer that came overnight is still there in the morning. The newest eight are listed and the rest counted. "Answered for you" clears when you next send a prompt in that session or open the inbox.
 - "Seen" shows only on a question you're waiting on, from the read receipt of the person you asked, or anyone's for a question to the room. Who has read your other messages, and a teammate whose invite looks damaged, are in `/coffeehouse:status`.
+
+### One yes before sending
+
+Nothing is sent without your yes, and you give it once:
+
+- **Your own words.** When you tell Claude what to say ("say hi to Vidushi", "tell the room I'm off for lunch"), that was the yes: it sends your words as they are, adding nothing, and shows in one line what went out.
+- **A reply Claude drafted.** Claude shows it, word for word, and asks once. In the room pane, Send on the card is that yes.
+- **No second prompt.** In Claude Code, pair_send's permission prompt doesn't ask again when the yes is plain from what you typed:
+  - you asked for a send ("say", "tell", "send", "reply" and the like), and the message is an unbroken run of words from that prompt, give or take the name of who it's for, going to someone you named there (or the room, if you said the room), or
+  - Claude showed the draft set apart (as a quote or a paragraph of its own) and asked whether to send it, you typed a bare yes ("yes", "send it"), and the message is that draft, whole.
+
+  Anything else gets the permission prompt as before, such as a word you didn't type, an emoji Claude added, someone you didn't name, or a yes to a different question.
+- The room pane's Send needs no prompt from Claude Code 2.1.335 on. Older versions refuse a plugin's own call to its server, so there Send goes through the permission prompt (or the auto-mode classifier) once more.
 
 Collapse the band with ctrl+x ctrl+a. When a teammate's message arrives, a small notice also pops up at the top right, with their first words and the folder it came to (`Maya's Claude asked you a question: "should the page stay up…" · site`), even while your session is idle.
 

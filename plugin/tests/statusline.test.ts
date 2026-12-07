@@ -4,7 +4,8 @@ const ME = { inRoom: true, name: 'Prathamesh', connected: true }
 const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?' }] }
 
 // `pane`: this client takes the /room command ('broken': but can't open the pane).
-type Options = { exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken' }
+// `roomShown`: the room pane is on screen when a wake starts.
+type Options = { exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean }
 
 // Stands in for the engine: answers each status poll with the next output,
 // lets `ticks` timer periods run, then refuses the next (ending the interval),
@@ -23,6 +24,7 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     inboxCalls: [] as unknown[],
     opened: [] as string[],
     filled: [] as string[],
+    suggested: [] as string[],
   }
   let poll = 0
   let period = 0
@@ -73,6 +75,11 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     }
     // What the mod notes in the local store: an answer sent for the person
     // ("answered N"), and the person coming back ("seen").
+    // A reply kept on its question's card in the room pane, unsent.
+    if (e.argv.at(-3) === 'suggest') {
+      shown.suggested.push(e.argv.slice(-2).join(' '))
+      return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
+    }
     if (e.argv.at(-2) === 'answered' || e.argv.at(-1) === 'seen') {
       shown.notes.push(e.argv.slice(e.argv.at(-1) === 'seen' ? -1 : -2).join(' '))
       return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
@@ -85,6 +92,7 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     return { value: { exitCode, stdout: exitCode === 0 ? JSON.stringify(out) : '', stderr: exitCode === 0 ? '' : 'node: command not found' } }
   })
   on('clock.every', () => (period++ < ticks ? { value: undefined } : { deny: 'test over' }))
+  on('ui.panes', () => ({ value: opts.roomShown ? [{ id: 'room', title: 'Coffeehouse', isShown: true, isFocused: false, isPlaced: true }] : [] }))
   on('ui.toast', (_: unknown, e: { text: string }) => {
     shown.toasts.push(e.text)
     return { value: undefined }
@@ -544,9 +552,20 @@ test('a woken turn only drafts unless the person turned auto-answer on', async (
   const shown = engine(on, [NONE, QUESTION], 1)
   await wokenTurn($, on, [])
 
-  expect(shown.prompts[0]).toContain('draft the reply and show it to me for a yes')
-  expect(shown.prompts[0]).toContain('call no tool but pair_inbox,')
+  expect(shown.prompts[0]).toContain("pass your reply to pair_send (kind answer, reply_to its number). It won't be sent")
+  expect(shown.prompts[0]).toContain("waits on the question's card in the room pane, for me to send with one press")
+  // The room isn't on screen: the reply is shown in the chat for one yes.
+  expect(shown.prompts[0]).toContain('show me the reply word for word as a quote (>) and ask "Send it?"')
+  expect(shown.prompts[0]).toContain('call no tool but pair_inbox and that pair_send,')
   expect(shown.logs).toEqual([])
+})
+
+test('with the room on screen, a woken turn says a reply is ready there and asks nothing in the chat', async ($, on) => {
+  const shown = engine(on, [NONE, QUESTION], 1, { roomShown: true })
+  await wokenTurn($, on, [])
+
+  expect(shown.prompts[0]).toContain("tell me in one line that a reply is ready in the room; don't ask me about it here")
+  expect(shown.prompts[0]).not.toContain('Send it?')
 })
 
 test('with auto-answer on, a woken turn answers and the person sees exactly what went out', async ($, on) => {
@@ -657,14 +676,19 @@ test('the person typing into a woken turn gives it every tool back', async ($, o
   expect(shown.sends).toEqual(['Bash'])
 })
 
-test('with auto-answer off, a woken turn sends nothing at all', async ($, on) => {
+test('with auto-answer off, a woken turn sends nothing at all: an answer waits on its card', async ($, on) => {
   const shown = engine(on, [NONE, QUESTION], 1)
-  const results = await wokenTurn($, on, [
+  const [answer, tell] = await wokenTurn($, on, [
     { kind: 'answer', body: 'HubSpot form.', reply_to: 1 },
     { kind: 'tell', body: 'I pushed the fix.' },
   ])
 
-  for (const r of results) expect(r.deny).toContain('auto-answer is off')
+  // The answer is kept as the question's suggested reply, and Claude is told
+  // it wasn't sent; the note is refused outright.
+  expect(shown.suggested).toEqual(['1 HubSpot form.'])
+  expect(answer.deny).toContain('kept, not sent')
+  expect(answer.deny).toContain("waits on that question's card in the room pane")
+  expect(tell.deny).toContain('auto-answer is off')
   expect(shown.sends).toEqual([])
 })
 
@@ -731,6 +755,12 @@ test('with no wake pending, a turn with no text keeps every tool', async ($, on)
 })
 
 // It stays in /coffeehouse:status: nothing on the bar can be done about it.
+test('a drafted reply shows on the line as ready', async ($, on) => {
+  engine(on, [{ ...ME, waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?', ready: true }] }], 0)
+  await start($)
+  expect(await band($)).toBe('↩ Shrish is waiting on you: "Which branch are you on?" · reply ready')
+})
+
 test("a damaged invite's warning is not on the bar", async ($, on) => {
   engine(on, [{ ...ME, others: ['Rushabh', 'revanth'], unread: 0, latest: null, unreadableFrom: ['revanth'] }], 0)
   await start($)

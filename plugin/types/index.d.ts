@@ -14,7 +14,9 @@ export type Seat = {
   waited: boolean
 }
 // A question waiting on the person's answer, and how long it has waited.
-export type Ask = { seq: number; from: string; body: string; ago?: string }
+// `draft`: a reply Claude wrote for it while nobody was at the keyboard, its
+// own words, waiting for the person's Send.
+export type Ask = { seq: number; from: string; body: string; ago?: string; draft?: string }
 // A teammate's message that came in since the person last pressed Mark all
 // read: who to (the room when empty), and `replyToMe`, an answer to one of
 // their own questions. Whole, as markdown, and never put in a prompt.

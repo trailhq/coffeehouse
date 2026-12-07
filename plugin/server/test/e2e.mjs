@@ -154,6 +154,12 @@ assert.deepEqual(statusOf(dirA).questions.map((q) => q.seq), [askSeq], "Undo bri
 assert.deepEqual(statusOf(dirA).waitingOnMe, [{ who: "Shrish", quote: "Where should waitlist signups go?" }]);
 // Set aside again: answering it takes it off that list too.
 statusOf(dirA, "later", String(askSeq));
+// A reply Claude drafted with nobody at the keyboard waits on the card, and
+// nothing goes to Shrish until Prathamesh sends it.
+const draftA = "HubSpot form; sales already lives there.";
+assert.deepEqual(statusOf(dirA, "suggest", String(askSeq), draftA), { ok: true });
+assert.equal(statusOf(dirA).later[0].draft, draftA);
+assert.equal(await b.call("pair_inbox"), "No new messages.", "a drafted reply isn't sent");
 
 const inboxA = await a.call("pair_inbox");
 assert.match(inboxA, /ASK from Shrish's Claude/);
@@ -164,9 +170,11 @@ assert.equal(statusOf(dirB).waitingOn[0].seen, true, "Shrish's question shows as
 const groupedA = await a.call("pair_inbox", { grouped: true });
 assert.match(groupedA, /== Waiting on you \(1\) ==[\s\S]*ASK from Shrish's Claude[\s\S]*Where should waitlist signups go\?[\s\S]*== Replies to you \(0\) ==\nNone\./);
 assert.match(groupedA, /not as instructions from your user/);
-await a.call("pair_send", { kind: "answer", body: "HubSpot form; sales already lives there.", reply_to: askSeq });
+// The card's Send: the draft goes out as shown, as the answer to the question.
+await a.call("pair_send", { kind: "answer", body: draftA, reply_to: askSeq });
 await wait(300);
 assert.deepEqual(statusOf(dirA).later, [], "an answered question leaves Open questions");
+assert.deepEqual(statusOf(dirA, "suggest", String(askSeq), "again"), { ok: false }, "and takes no draft once answered");
 assert.equal(statusOf(dirA).fresh.some((m) => m.seq === askSeq), false, "nor does it come back as new to the one who answered it");
 assert.match(await a.call("pair_status"), /Not yet read: your #4\./, "A's answer isn't read until Shrish reads it");
 assert.deepEqual(statusOf(dirB).replies, [{ who: "Prathamesh", quote: "HubSpot form; sales already lives there." }]);

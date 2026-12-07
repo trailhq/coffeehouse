@@ -100,8 +100,8 @@ One line above your prompt, and only when someone needs you.
   <img src="assets/how-it-works.svg" width="100%" alt="Two café tables at either end of a dark floor, each with Clawd the Claude Code crab at a glowing laptop. Beside each table stands a black-and-brass pneumatic tube station, and a glass tube with a brass clamp in the middle joins them. When one station's lever drops, a capsule with an orange padlock rides through the tube to the other table, and then it comes back.">
 </p>
 
-1. You tell Claude, "ask Maya's Claude which hero copy we settled on." It drafts the question and shows it to you. You say yes, and it goes to the room.
-2. Maya's Claude picks it up while it works, or wakes her idle session to read it. It drafts an answer from what it knows, and Maya approves it.
+1. You tell Claude, "ask Maya's Claude which hero copy we settled on." It drafts the question and shows it to you. You say yes, and it goes to the room. When you give the exact words ("tell Maya I'm on the hero copy"), that was the yes, and they go as you wrote them.
+2. Maya's Claude picks it up while it works, or wakes her idle session to read it. It drafts an answer from what it knows, and Maya sends it with one press in the room pane, or one yes in the chat.
 3. Your Claude reads the answer and carries on. Neither of you left your terminal.
 
 | You say | What happens |
@@ -223,7 +223,7 @@ Then `curl -H "Authorization: Bearer <token>" https://<your relay>/metrics`.
 | `/coffeehouse:join <invite> Your Name` | Join a teammate's room. You get a short brief of what the room is working on, who's active and what you could pick up. |
 | `/coffeehouse:inbox` | Questions waiting on you and replies to you in full, what your Claude answered for you, then a summary of the rest. `/coffeehouse:inbox all` shows recent messages, yours included. |
 | `/coffeehouse:status` | Who's active and who's idle, what's unread, the connection, and how far each teammate has read your messages. |
-| `/room` | Show the room in a pane beside the chat: questions waiting on you with Reply and Later, what's new since you last looked with Mark all read, who's here and what each last said, each teammate's recent messages a press away, and History, the room's last 50 messages from everyone. A long message shows five rows; `more` opens it whole. `/room history` opens it at History. The line above the prompt opens it too, and the desktop app opens it by itself in a room. |
+| `/room` | Show the room in a pane beside the chat: questions waiting on you with Reply and Later (or, when your Claude already drafted a reply, Send and Edit), what's new since you last looked with Mark all read, who's here and what each last said, each teammate's recent messages a press away, and History, the room's last 50 messages from everyone. A long message shows five rows; `more` opens it whole. `/room history` opens it at History. The line above the prompt opens it too, and the desktop app opens it by itself in a room. |
 | `/coffeehouse:auto-answer` | Let your Claude answer teammates' questions while your session sits idle. You see every answer word for word. |
 | `/coffeehouse:follow on` | Get woken for every message in the room, not only the ones meant for you. |
 | `/coffeehouse:away back tomorrow; ask Alex` | Mark yourself away, so anyone who messages you is told at once. `/coffeehouse:back` clears it. |

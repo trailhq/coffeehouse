@@ -986,6 +986,38 @@ test("Later sets a question aside: still open, no longer waiting on me on the li
   assert.deepEqual(statusHook(home, dir).later, []);
 });
 
+test("a reply Claude drafted waits on its question's card, and goes when the question is answered", () => {
+  const home = tmpHome();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-"));
+  const store = new Store(home, dir);
+  store.saveRoom({ relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" });
+  store.updateState({ connected: true, members: ["Me", "Sam", "Maya"] });
+  const now = Date.now();
+  const msg = (seq, from, kind, body, extra = {}) => store.appendMessage({ seq, from, ts: now, id: `m${seq}`, kind, body, reply_to: null, to: null, ...extra });
+  msg(1, "Sam", "ask", "can you review #37?", { to: ["Me"] });
+  msg(2, "Maya", "ask", "is the relay deployed?", { to: ["Me"] });
+
+  assert.throws(() => statusHook(home, dir, "suggest", "x", "yes"));
+  assert.throws(() => statusHook(home, dir, "suggest", "1", "  "));
+  assert.deepEqual(statusHook(home, dir, "suggest", "1", "Yes, after lunch."), { ok: true });
+  const s = statusHook(home, dir);
+  assert.deepEqual(s.questions.map((q) => [q.seq, q.draft]), [[1, "Yes, after lunch."], [2, undefined]]);
+  assert.deepEqual(s.waitingOnMe, [{ who: "Sam", quote: "can you review #37?", ready: true }, { who: "Maya", quote: "is the relay deployed?" }]);
+  // A newer draft replaces the older one; set aside, the question keeps it.
+  statusHook(home, dir, "suggest", "1", "Yes, today at 3.");
+  statusHook(home, dir, "later", "1");
+  assert.equal(statusHook(home, dir).later[0].draft, "Yes, today at 3.");
+
+  // Answered (by the Send press or anyone): the question and its draft go.
+  msg(3, "Me", "answer", "Yes, today at 3.", { reply_to: 1 });
+  assert.deepEqual(statusHook(home, dir).later, []);
+  statusHook(home, dir, "suggest", "2", "Not yet.");
+  assert.deepEqual(Object.keys(store.hookState().suggested), ["2"]);
+  // Only an open question takes one.
+  assert.deepEqual(statusHook(home, dir, "suggest", "3", "hm"), { ok: false });
+  assert.deepEqual(Object.keys(store.hookState().suggested), ["2"]);
+});
+
 test("the badge URL matches the relay's key, and gives nothing of the invite away", () => {
   // Same vector as relay/test/badge.test.js.
   const url = badgeUrl({ relayUrl: "https://relay.example/", room: "abc123", token: "example-token" });
