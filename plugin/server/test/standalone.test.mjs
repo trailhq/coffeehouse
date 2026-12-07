@@ -183,3 +183,11 @@ test("Claude Code and another agent in one folder share that folder's room, and 
     await claude.client.close();
   }
 });
+
+test("inviteText with a code shows the code and no up1", () => {
+  const text = inviteText("up1.abcdefghijklmnopqrstuvwxyz", { repository: null, code: "K7QM-4XPA-9RTW-HD3F" });
+  assert.match(text, /K7QM-4XPA-9RTW-HD3F/);
+  assert.doesNotMatch(text, /up1\./);
+  assert.match(text, /\/coffeehouse:join K7QM-4XPA-9RTW-HD3F/);
+  assert.match(text, /needs Coffeehouse 0\.1\.48 or later/);
+});

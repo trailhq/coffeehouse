@@ -38,6 +38,35 @@ export async function createRoom(relayUrl, creator) {
   return res.json();
 }
 
+// Stores an invite code's sealed copy on the room's relay, as a member.
+// "unsupported" when the relay is older than codes (it has no such route).
+export async function uploadCode(room, { lookup, sealed }, fetchImpl = fetch) {
+  const res = await relayFetch(
+    room.relayUrl,
+    `/rooms/${room.room}/codes`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: room.token, member: room.member, lookup, sealed }) },
+    fetchImpl,
+  );
+  if (res.ok) return "ok";
+  const why = await res.text();
+  if (res.status === 404 && !/no such room/.test(why)) return "unsupported";
+  throw new Error(why || `the relay answered ${res.status}`);
+}
+
+// An invite code's sealed copy, by its lookup; null when the relay has none.
+export async function fetchCode(relayUrl, lookup, fetchImpl = fetch) {
+  let res;
+  try {
+    res = await relayFetch(relayUrl, `/codes/${lookup}`, { method: "GET" }, fetchImpl);
+  } catch {
+    throw new Error(`couldn't reach ${relayUrl}`);
+  }
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error((await res.text()) || `the relay answered ${res.status}`);
+  const body = await res.json();
+  return typeof body?.sealed === "string" ? body.sealed : null;
+}
+
 export class RelayConnection {
   // githubToken: async () => the token to renew a sign-in with, or null.
   // Defaults to the one kept in this room's file.

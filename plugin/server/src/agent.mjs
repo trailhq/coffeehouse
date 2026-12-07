@@ -120,11 +120,23 @@ export function recipientName(name, known) {
 // What a teammate receives to join: install steps for whatever agent they
 // use, then the invite. The link comes from the package's own metadata, so
 // another team's build points to its own instructions.
-export function inviteText(invite, { repository = null } = {}) {
+// With a short code, the code takes the invite's place.
+export const CODES_SINCE = "0.1.48";
+
+export function inviteText(invite, { repository = null, code = null } = {}) {
   const home = /^https:\/\/[^\s"'<>]+$/.test(repository ?? "") ? repository.replace(/\.git$/, "").replace(/\/$/, "") : null;
+  const install = home ? `1. Install Coffeehouse in your coding agent: ${home}#quickstart` : "1. Install Coffeehouse in your coding agent (Claude Code, Codex, Grok Build or another).";
+  if (code) {
+    return [
+      "Join my coffeehouse so our coding agents can share notes as we work.",
+      install,
+      `2. Ask your agent to join with this code (in Claude Code: /coffeehouse:join ${code}). It needs Coffeehouse ${CODES_SINCE} or later:`,
+      code,
+    ].join("\n");
+  }
   return [
     "Join my coffeehouse so our coding agents can share notes as we work.",
-    home ? `1. Install Coffeehouse in your coding agent: ${home}#quickstart` : "1. Install Coffeehouse in your coding agent (Claude Code, Codex, Grok Build or another).",
+    install,
     "2. Ask your agent to join with this invite (in Claude Code: /coffeehouse:join followed by the invite):",
     invite,
   ].join("\n");

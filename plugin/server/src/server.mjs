@@ -19,7 +19,8 @@ import { AGENT_LABEL, agentTag, clientFeatures, experimentalWakeDeclared, hint, 
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
 import { REPO_ROOM_FILES, badgeLink, badgeUrl, decodeInvite, encodeInvite, githubRemoteRepo, newRoomRelay } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
-import { RelayConnection, createRoom } from "./relay-client.mjs";
+import { RelayConnection, createRoom, uploadCode } from "./relay-client.mjs";
+import { codeLookup, newCode, sealInvite } from "./codes.mjs";
 import { HOSTED_RELAY_ADDRESSES, currentAddress } from "./relays.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
 import { KINDS, Store, githubSignIn, isPlainName, membershipElsewhere, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
@@ -453,17 +454,71 @@ tool(
     store.saveRoom(room);
     connect(room);
     quietSignIn(room);
-    // The invite names the address that just answered, so a teammate on an
-    // older plugin can join while our relay moves.
-    const invite = encodeInvite({ ...room, relayUrl: currentAddress(room.relayUrl) });
     // A repo's file chose the relay: say so, since the person didn't.
     const where = REPO_ROOM_FILES.includes(chosen.source) ? `The room is on ${relayUrl}, the relay this repo names in ${chosen.source}.\n\n` : "";
-    return text(
-      where +
-      `Room created. Give the user this text to send their teammate by direct message ` +
-        `(the invite lets anyone who has it read the room, so don't post it in a public channel):\n\n` +
-        inviteText(invite, { repository: repository() }),
-    );
+    return text(where + "Room created. " + (await invitation()));
+  },
+);
+
+// Waits until this session's connection is in, up to `ms`: the relay counts
+// someone a member (who may store invite codes) once they've connected.
+async function connected(ms = 5000) {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    if (store.state().connected) return true;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return store.state().connected === true;
+}
+
+// This member's standing code for the room: the one they made before, or a
+// new one stored on the relay. { code } or { unsupported } (an older relay),
+// or { notYet } while the connection isn't in.
+async function standingCode() {
+  const room = store.room();
+  if (room.code) return { code: room.code };
+  if (!(await connected())) return { notYet: true };
+  const code = newCode();
+  const invite = { ...room, relayUrl: currentAddress(room.relayUrl) };
+  const sealed = await sealInvite(code, invite);
+  if ((await uploadCode(invite, { lookup: codeLookup(code), sealed })) === "unsupported") return { unsupported: true };
+  if (store.room()?.room === room.room) store.saveRoom({ ...store.room(), code });
+  return { code };
+}
+
+// The text for the user to send a teammate: a short code when the relay
+// keeps them, else the up1. invite, which names the address that answered
+// last, so a teammate on an older plugin can join while our relay moves.
+async function invitation() {
+  const room = store.room();
+  let got;
+  try {
+    got = await standingCode();
+  } catch (err) {
+    got = { failed: err.message };
+  }
+  const warning = "(anyone who has it can read the room, so don't post it in a public channel)";
+  if (got.code) {
+    return `Give the user this text to send their teammate by direct message ${warning}:\n\n` + inviteText(null, { repository: repository(), code: got.code });
+  }
+  const why = got.unsupported
+    ? "This relay doesn't support short codes yet, so here is the full invite."
+    : got.notYet
+      ? "The relay hasn't let this session in yet, so here is the full invite; /coffeehouse:invite gives a short code once it has."
+      : `A short code couldn't be made (${got.failed}), so here is the full invite.`;
+  const invite = encodeInvite({ ...room, relayUrl: currentAddress(room.relayUrl) });
+  return `${why} Give the user this text to send their teammate by direct message ${warning}:\n\n` + inviteText(invite, { repository: repository() });
+}
+
+tool(
+  "pair_invite",
+  {
+    description: "Show an invite code for this project's coffeehouse, for the user to send a teammate by direct message. Use only when the user asks to invite someone.",
+    inputSchema: {},
+  },
+  async () => {
+    if (!store.room()) return fail(`Not in a room. ${START_OR_JOIN}`);
+    return text(await invitation());
   },
 );
 
