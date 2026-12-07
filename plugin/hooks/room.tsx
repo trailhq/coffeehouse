@@ -6,6 +6,7 @@ import { FEED_CLIP_ROWS, ON_BADGE, SEAT_CELLS, SEAT_SIZE, agentWord, badgeColour
 import type { Pose, Status } from './room-scene'
 import type { Hooks } from './register'
 import { SEND_TOOL } from './one-yes'
+import { coffeehouseTool } from './tool-names'
 
 // The Coffeehouse room as a pane beside the chat, read top to bottom:
 // - The header: "Coffeehouse room", with who is active and idle and how
@@ -69,7 +70,7 @@ const joinName = atom({ plugin: 'coffeehouse', key: 'joinName' } as const, null)
 // Folders whose room the person chose to keep invite-only: not offered again.
 const keptPrivate = atom({ plugin: 'coffeehouse', key: 'keptPrivate' } as const, [])
 const KEPT_PRIVATE = 'keptPrivate'
-// A name pair_start and pair_join take.
+// A name start and join take.
 const PLAIN_NAME = /^[A-Za-z0-9 .'_-]{1,32}$/
 
 async function projectDir($: EngineInterface): Promise<string> {
@@ -209,7 +210,7 @@ async function askPrompt($: EngineInterface, name: string, agent?: string): Prom
   await $.prompt.fill({ text: `Ask ${name}'s ${agentWord(agent) ?? 'agent'} ` })
 }
 
-// pair_send as this session names Coffeehouse's server (mcp__<server>__pair_send),
+// send as this session names Coffeehouse's server (mcp__<server>__send),
 // found once.
 type McpTool = `mcp__${string}__${string}`
 let sendTool: McpTool | null = null
@@ -225,7 +226,7 @@ type Sent = { said: string; isError: boolean }
 const toolNames = new Map<string, McpTool>()
 async function findTool($: EngineInterface, name: string): Promise<McpTool | null> {
   if (!toolNames.has(name)) {
-    const pattern = new RegExp(`^mcp__.*coffeehouse.*__${name}$`)
+    const pattern = coffeehouseTool(name)
     const found = (await $.tool.list()).map(t => t.name).find(n => pattern.test(n)) as McpTool | undefined
     if (found) toolNames.set(name, found)
   }
@@ -233,7 +234,7 @@ async function findTool($: EngineInterface, name: string): Promise<McpTool | nul
 }
 
 async function callSend($: EngineInterface, tool: McpTool, args: Record<string, unknown>, consent: string): Promise<Sent> {
-  return callServer($, tool, 'pair_send', args, consent)
+  return callServer($, tool, 'send', args, consent)
 }
 
 // Straight to Coffeehouse's own server: a plugin's call to an MCP server asks
@@ -264,7 +265,7 @@ async function sendSuggested($: EngineInterface, ask: Ask): Promise<void> {
   const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't send the reply to ${ask.from}: ${why}`, { timeoutMs: 8000 })
   try {
     const tool = await findSendTool($)
-    if (!tool || !ask.draft) return void failed("pair_send isn't available in this session")
+    if (!tool || !ask.draft) return void failed("send isn't available in this session")
     const { said, isError } = await callSend(
       $,
       tool,
@@ -346,17 +347,17 @@ async function confirmJoin($: EngineInterface, entry: OpenRoom, typed: string, g
   }
   const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't join ${entry.label}: ${why}`, { timeoutMs: 8000 })
   try {
-    const tool = await findTool($, 'pair_join')
-    if (!tool) return void failed("pair_join isn't available in this session")
+    const tool = await findTool($, 'join')
+    if (!tool) return void failed("join isn't available in this session")
     const { said, isError } = await callServer(
       $,
       tool,
-      'pair_join',
+      'join',
       { invite: entry.invite, name },
       `The user pressed Join as ${name} on the room ${entry.label} publishes, in the Coffeehouse room pane.`,
     )
     if (isError) return void failed(said || 'the server refused it')
-    // What pair_join answers is a brief for Claude; the person gets their
+    // What join answers is a brief for Claude; the person gets their
     // own line, and the sign-in code whole when the room asks for one.
     if (/sign in with GitHub/i.test(said)) {
       $.ui.log(said)
@@ -439,7 +440,7 @@ export async function openRoom($: EngineInterface): Promise<void> {
 }
 
 // The person read what's new: it leaves the pane and the line's count.
-// Noted in this project's store; Claude's own reading (pair_inbox) is untouched.
+// Noted in this project's store; Claude's own reading (inbox) is untouched.
 async function markLooked($: EngineInterface, upTo: number): Promise<void> {
   try {
     await checkInbox($, ['looked', String(upTo)], await projectDir($))
@@ -471,7 +472,7 @@ export async function startRoom($: EngineInterface): Promise<void> {
 
 // The tools that put this folder in a room or take it out: once Claude has
 // run one, the pane shows where things stand.
-const ROOM_CHANGERS = /^mcp__.*coffeehouse.*__pair_(start|join|leave)$/
+const ROOM_CHANGERS = coffeehouseTool('start', 'join', 'leave')
 
 export const roomHooks: Hooks = on => {
   ticking = false

@@ -902,7 +902,7 @@ test("the status lists what's new to me, replies first, until I mark it read in 
   assert.equal(first.freshUpTo, 5);
   assert.deepEqual(first.unreadFrom, { Sam: 1, Maya: 2 });
 
-  // Claude reading it (pair_inbox marks the room read) doesn't take it off:
+  // Claude reading it (inbox marks the room read) doesn't take it off:
   // the person hasn't read it.
   store.markRead(5);
   assert.equal(statusHook(home, dir).freshCount, 3);

@@ -103,7 +103,7 @@ suggestion can be refused too; the same answer comes back.
   the login is enough to start.
 - `agentName()` maps `grok` to `Cursor` (`agent.mjs:52`). Grok gets its own
   word, `Grok`, and the `LABEL` pattern for "Alex's Grok" learns it.
-- Taken name: `pair_join`'s refusal (`server.mjs:455`) builds the
+- Taken name: `join`'s refusal (`server.mjs:455`) builds the
   candidates and returns them in its message, with the instruction to ask
   the person to pick. Git `user.name` is read in the project folder; no
   network.

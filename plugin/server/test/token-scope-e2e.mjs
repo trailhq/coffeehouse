@@ -70,7 +70,7 @@ async function joinEvilRoom(savedFor) {
     }),
   );
   const invite = encodeInvite({ relayUrl: EVIL, room: "abcabcabcabcabcabcabcabc", token: "t".repeat(43), key: newKey() });
-  await client.callTool({ name: "pair_join", arguments: { invite, name: "Victim" } });
+  await client.callTool({ name: "join", arguments: { invite, name: "Victim" } });
   await new Promise((r) => setTimeout(r, 2500));
   await client.close();
 }
