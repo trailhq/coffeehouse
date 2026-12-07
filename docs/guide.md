@@ -12,37 +12,34 @@ Everything the [README](../README.md) leaves out, for once you've installed coff
 
 ## The line above your prompt
 
-Coffeehouse shows one line above the prompt. Something is on it only if it answers "do I need to do something?" or "why am I still waiting?". It names people and quotes their first words, never message numbers. The first of these that applies leads.
+Coffeehouse shows one line above the prompt. Something is on it only if it answers "what's new for me?" or "why am I still waiting?". Nothing on it is a to-do: you never have to reply. It names people and quotes their first words, never message numbers. The first of these that applies leads.
 
 | What's going on | The line |
 |---|---|
 | Offline, or the room can't be read (grey) | `○ Coffeehouse offline · reconnecting` |
-| A teammate is waiting on your answer (red) | `↩ Maya is waiting on you: "should the page stay…"` |
-| Several are | `↩ 3 people are waiting on you: Maya, Alex +1` |
+| A teammate asked you something you haven't looked at yet (blue) | `↩ Maya asked you: "should the page stay…"` |
+| Several did | `↩ Maya, Alex +1 asked you` |
 | Someone answered your question (blue) | `✉ Sam answered: "yes, taking track 4…"`, or `✉ 3 replies: Sam, Maya +1` |
 | Your Claude answered a teammate while you were away (blue) | `✓ Answered Alex for you: "PR 9 is stacked…"` |
 | You're waiting on an answer (dim) | `⏳ You're waiting on Maya: "which angles to test?" · not seen yet`, then `· seen`, or for several, `⏳ You're waiting on Maya, the room +1` |
-| Questions you set aside with Later are still open (dim) | `● 1 open question` |
 | Only other messages are new to you (blue) | `✉ 7 new` |
 | Nothing to do (dim) | `● Active: Maya, Alex · 4 idle · all caught up` |
 
 After the main item come short notes for anything lower on the list that is also true, then how many messages are new to you, then who is active (by name, two at most, then how many are idle), then `⬆ update to {version}` when a teammate runs a newer coffeehouse. Last comes `Open the room /room`.
 
 ```
-↩ 2 people are waiting on you: Maya, Alex · 1 open question · 1 answered for you · 9 new · Active: Sam · 2 idle [ Open the room /room ]
+↩ Maya, Alex asked you · 1 answered for you · 9 new · Active: Sam · 2 idle [ Open the room /room ]
 ```
 
-- The new count is everything that came in since you last pressed `Mark all read` in the room pane, addressed to you or not, apart from questions waiting on you. Your Claude reading the inbox doesn't lower it, since you may not have. Only messages meant for you can lead.
+- The new count is everything that came in since you last pressed `Mark all read` in the room pane, addressed to you or not, questions included. Your Claude reading the inbox doesn't lower it, since you may not have. Only messages meant for you can lead.
 - The whole line is a button that opens the room pane, and so is `Open the room /room` at its end: click anywhere on it, or in a terminal press ctrl+x tab and then Enter, or type `/room`. On a narrow window the label is `/room` alone. Nothing opens in the line itself. Where a client can't open the pane, the line stands alone with no button.
-- The room pane is where you read, in parts, each only when it has something:
-  - **Needs you**: each question waiting on you, in red, with Reply (your Claude drafts the answer for your yes) and Later. When the question woke your idle session and your Claude could answer it, its reply is already on the card, whole, under "Suggested reply", with Send, Edit and Later, and the line says `reply ready`. Send sends it as shown: the press is your yes. Edit puts it in the prompt box for you to change and send. Nothing goes out until you do one of those.
-  - **Open questions**: the ones you pressed Later on, grey, with Reply and Undo. Later stops the red, on the pane and the line, and sends nothing to whoever asked. The question stays open until someone answers it, and a new question from anyone is red again.
-  - **New since you looked**: everything else that came in, a dot each, replies to your own questions first, with `Mark all read` at the top.
-  - **In the room**: each teammate with the last thing they said. Press a name for their recent messages.
+- The room pane is where you read, top to bottom:
+  - **The header**: `Coffeehouse room`, who is active and idle and how many members, a **New message** button that starts a message in the prompt box (to the room, or name people in it), and how many messages are new with `Mark all read`.
+  - **The feed**: the room's messages, newest first, five at a time with `Show older messages`. New ones are drawn in full, read ones dimmed. A message sent to you is marked **For you**, as a mention is: it asks nothing of you. Every message has **Reply** (on hover in the app; in a terminal, on the ones sent to you), which starts the answer in the prompt box by the message's number, for your Claude to draft and you to send. When a question woke your idle session and your Claude could answer it, its reply is already under the message, whole, under "Suggested reply", with Send and Edit, and the line says `reply ready`. Send sends it as shown: the press is your yes. Edit puts it in the prompt box for you to change and send. Nothing goes out until you do one of those. A long message shows two lines and `Read more`.
+  - **People**, under a PEOPLE heading: you first, then everyone online, each with their picture, their away note if they set one (else the last thing they said this week), and a dot after the name, green for active and yellow for idle; then `Offline · N`, which opens to who spoke this week and is offline now, drawn the same way with no dot. Point at a teammate for Ask.
 - Someone is **active** when one of their sessions had a turn (a prompt, a tool call or a finished reply) in the last ten minutes, and **idle** when they're connected but haven't: a session left open overnight is idle. A turn Coffeehouse started by itself doesn't count. A session that stops answering the relay, such as a laptop that went to sleep, leaves the room within two minutes.
-- The pane lists up to six teammates. Past that it counts the rest as who they are, for example `+11 more spoke this week, all offline now`.
 - When the line is too long for the window it shortens the quote, then drops it, then drops the short notes, the update note and last who is active. The main item and the new count always stay.
-- Questions count until someone answers them, and drop off after a working day. A reply stays new until you press `Mark all read` in the room pane, however old it is, so an answer that came overnight is still there in the morning. The newest eight are listed and the rest counted. "Answered for you" clears when you next send a prompt in that session or open the inbox.
+- A question to you leads the line until you look at it in the room pane, answered or not; your Claude still treats it as open (and may draft a reply) until someone answers it, for a working day. A reply stays new until you press `Mark all read` in the room pane, however old it is, so an answer that came overnight is still there in the morning. The newest eight are listed and the rest counted. "Answered for you" clears when you next send a prompt in that session or open the inbox.
 - "Seen" shows only on a question you're waiting on, from the read receipt of the person you asked, or anyone's for a question to the room. Who has read your other messages, and a teammate whose invite looks damaged, are in `/coffeehouse:status`.
 
 ### One yes before sending

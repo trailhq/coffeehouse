@@ -948,6 +948,24 @@ test("what's new starts where Claude stopped reading, the first time: nothing al
   assert.deepEqual(statusHook(home, dir).fresh.map((m) => m.seq), [4, 3]);
 });
 
+test("a question to me is new until the person looks, then leaves the line, answered or not", () => {
+  const home = tmpHome();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-"));
+  const store = new Store(home, dir);
+  store.saveRoom({ relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" });
+  store.updateState({ connected: true, members: ["Me", "Sam"] });
+  const now = Date.now();
+  store.appendMessage({ seq: 1, from: "Sam", ts: now, id: "m1", kind: "ask", body: "can you review #37?", reply_to: null, to: ["Me"] });
+  const before = statusHook(home, dir);
+  assert.deepEqual(before.fresh.map((m) => m.seq), [1]);
+  assert.deepEqual(before.waitingOnMe, [{ who: "Sam", quote: "can you review #37?" }]);
+  assert.deepEqual(statusHook(home, dir, "looked", "1"), { ok: true });
+  const after = statusHook(home, dir);
+  assert.deepEqual(after.waitingOnMe, []);
+  // Still open for Claude, and still listed for the pane's For you.
+  assert.deepEqual(after.questions.map((q) => q.seq), [1]);
+});
+
 test("Later sets a question aside: still open, no longer waiting on me on the line; Undo puts it back", () => {
   const home = tmpHome();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-"));
@@ -967,8 +985,8 @@ test("Later sets a question aside: still open, no longer waiting on me on the li
   assert.deepEqual(aside.later.map((q) => [q.seq, q.from, q.body]), [[1, "Sam", "can you review #37?"]]);
   assert.deepEqual(aside.waitingOnMe, [{ who: "Maya", quote: "is the relay deployed?" }]);
   assert.equal(aside.toAnswer, 2, "both are still open");
-  // A question set aside isn't new either: it was seen where it waited.
-  assert.equal(aside.fresh.some((m) => m.seq === 1), false);
+  // Questions are new like any message until the person looks.
+  assert.equal(aside.fresh.some((m) => m.seq === 1), true);
 
   assert.deepEqual(statusHook(home, dir, "undo-later", "1"), { ok: true });
   assert.deepEqual(statusHook(home, dir).questions.map((q) => q.seq), [1, 2]);

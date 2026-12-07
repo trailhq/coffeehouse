@@ -145,7 +145,7 @@ test('shows the room, then toasts a new question once', async ($, on) => {
   const shown = engine(on, [{ ...ME, others: [], unread: 0, latest: null }, ask, ask], 2)
   await start($)
 
-  expect(await band($)).toBe('↩ Shrish is waiting on you: "Which branch are you on?" · 1 new · Online: Shrish')
+  expect(await band($)).toBe('↩ Shrish asked you: "Which branch are you on?" · 1 new · Online: Shrish')
   expect(shown.toasts).toEqual(["Shrish's Claude asked you a question · app"])
 })
 
@@ -294,8 +294,8 @@ async function says($: any, on: any, status: object, columns = 160): Promise<str
 // Every main item, in priority order.
 const ROWS: [string, object, string][] = [
   ['1. disconnected', { connected: false, waitingOnMe: [Q_PRATS], unread: 4 }, '○ Coffeehouse offline · reconnecting'],
-  ['2. one teammate is waiting on me', { waitingOnMe: [Q_PRATS], unread: 1 }, '↩ Prats is waiting on you: "should the page stay…" · 1 new · Online: Aarsh, Nithin +4'],
-  ['3. several are waiting on me', { waitingOnMe: [Q_PRATS, Q_AARSH, { who: 'Shrish', quote: 'x' }, { who: 'Nithin', quote: 'y' }], unread: 4 }, '↩ 4 people are waiting on you: Prats, Aarsh +2 · 4 new · Online: Aarsh, Nithin +4'],
+  ['2. one teammate is waiting on me', { waitingOnMe: [Q_PRATS], unread: 1 }, '↩ Prats asked you: "should the page stay…" · 1 new · Online: Aarsh, Nithin +4'],
+  ['3. several are waiting on me', { waitingOnMe: [Q_PRATS, Q_AARSH, { who: 'Shrish', quote: 'x' }, { who: 'Nithin', quote: 'y' }], unread: 4 }, '↩ Prats, Aarsh +2 asked you · 4 new · Online: Aarsh, Nithin +4'],
   ['4. someone answered my question', { replies: [R_NITHIN], unread: 1 }, '✉ Nithin answered: "yes, taking track 4…" · 1 new · Online: Aarsh, Nithin +4'],
   ['4. several answered', { replies: [R_NITHIN, { who: 'Prats', quote: 'a' }, { who: 'Aarsh', quote: 'b' }], unread: 3 }, '✉ 3 replies: Nithin, Prats +1 · 3 new · Online: Aarsh, Nithin +4'],
   ['5. my Claude answered for me', { answeredForYou: [A_REVANTH] }, '✓ Answered Revanth for you: "PR 9 is stacked…" · Online: Aarsh, Nithin +4'],
@@ -317,11 +317,11 @@ for (const [name, status, line] of ROWS) {
 }
 
 const EXAMPLES: [string, object, string][] = [
-  ['one question and room chatter', { waitingOnMe: [Q_PRATS], unread: 6 }, '↩ Prats is waiting on you: "should the page stay…" · 6 new · Online: Aarsh, Nithin +4'],
+  ['one question and room chatter', { waitingOnMe: [Q_PRATS], unread: 6 }, '↩ Prats asked you: "should the page stay…" · 6 new · Online: Aarsh, Nithin +4'],
   [
     'two questions, a reply and an auto-answer',
     { waitingOnMe: [Q_PRATS, Q_AARSH], replies: [R_NITHIN], answeredForYou: [A_REVANTH], unread: 9 },
-    '↩ 2 people are waiting on you: Prats, Aarsh · 1 answered for you · 9 new · Online: Aarsh, Nithin +4',
+    '↩ Prats, Aarsh asked you · 1 answered for you · 9 new · Online: Aarsh, Nithin +4',
   ],
   ['a reply while still waiting on someone else', { replies: [R_NITHIN], waitingOn: [W_PRATS], unread: 3 }, `✉ Nithin answered: "yes, taking track 4…" · you're waiting on Prats · 3 new · Online: Aarsh, Nithin +4`],
   ['an auto-answer and a busy room', { answeredForYou: [A_REVANTH], unread: 50 }, '✓ Answered Revanth for you: "PR 9 is stacked…" · 50 new · Online: Aarsh, Nithin +4'],
@@ -337,13 +337,13 @@ for (const [name, status, line] of EXAMPLES) {
 test('the short notes say how many, and name who I am waiting on', async ($, on) => {
   const status = { waitingOnMe: [Q_PRATS], replies: [R_NITHIN, R_NITHIN], answeredForYou: [A_REVANTH, A_REVANTH], waitingOn: [W_PRATS, W_PRATS], unread: 5, update: '0.1.32' }
   expect(await says($, on, status)).toBe(
-    `↩ Prats is waiting on you: "should the page stay…" · 2 answered for you · you're waiting on Prats · 5 new · Online: Aarsh, Nithin +4 · ⬆ update to 0.1.32`,
+    `↩ Prats asked you: "should the page stay…" · 2 answered for you · you're waiting on Prats · 5 new · Online: Aarsh, Nithin +4 · ⬆ update to 0.1.32`,
   )
 })
 
 test('one person with two questions is still one person waiting', async ($, on) => {
   expect(await says($, on, { waitingOnMe: [Q_PRATS, { who: 'Prats', quote: 'and the footer?' }], unread: 2 })).toBe(
-    '↩ Prats is waiting on you: "should the page stay…" · 2 new · Online: Aarsh, Nithin +4',
+    '↩ Prats asked you: "should the page stay…" · 2 new · Online: Aarsh, Nithin +4',
   )
 })
 
@@ -359,7 +359,7 @@ test('a message number never appears on the bar', async ($, on) => {
 
   const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
   const drawn = [...(await ui.findAll({ type: 'Text' })), ...(await ui.findAll({ type: 'Button' }))].map((el: { text: string }) => el.text).join('\n')
-  expect(drawn).toContain('Prats is waiting on you')
+  expect(drawn).toContain('Prats asked you')
   expect(drawn).not.toContain('#')
   expect(drawn).not.toContain('92')
   await ui.unmount()
@@ -382,17 +382,17 @@ test('a narrow band gives up the quote, then the short notes, and never the rest
   const at = (bodyColumns: number) => band($, { bodyColumns })
   const here = ` · Online: Aarsh, Nithin +4`
   const steps = [
-    `↩ Prats is waiting on you: "should the page stay up while we move…" · 1 open question · 1 answered for you · you're waiting on Prats · 9 new${here}`,
-    `↩ Prats is waiting on you: "should the page stay…" · 1 open question · 1 answered for you · you're waiting on Prats · 9 new${here}`,
-    `↩ Prats is waiting on you · 1 open question · 1 answered for you · you're waiting on Prats · 9 new${here}`,
-    `↩ Prats is waiting on you · 1 open question · 1 answered for you · 9 new${here}`,
-    `↩ Prats is waiting on you · 1 open question · 9 new${here}`,
-    `↩ Prats is waiting on you · 9 new${here}`,
+    `↩ Prats asked you: "should the page stay up while we move…" · 1 answered for you · you're waiting on Prats · 9 new${here}`,
+    `↩ Prats asked you: "should the page stay…" · 1 answered for you · you're waiting on Prats · 9 new${here}`,
+    `↩ Prats asked you · 1 answered for you · you're waiting on Prats · 9 new${here}`,
+    `↩ Prats asked you · 1 answered for you · 9 new${here}`,
+    `↩ Prats asked you · 9 new${here}`,
+    `↩ Prats asked you · 9 new${here}`,
     // Who is active is the last thing given up.
-    '↩ Prats is waiting on you · 9 new',
+    '↩ Prats asked you · 9 new',
   ]
   for (const line of steps) expect(await at([...line].length + 1)).toBe(line)
-  expect(await at(20)).toBe('↩ Prats is waiting on you · 9 new')
+  expect(await at(20)).toBe('↩ Prats asked you · 9 new')
 })
 
 test('a narrow band keeps whether my question was seen, without its quote', async ($, on) => {
@@ -415,7 +415,7 @@ test('the whole line opens the pane, and so does its label, Open the room /room'
   await start($)
 
   const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
-  const line = '↩ Prats is waiting on you: "should the page stay…" · 7 new · Active: Prats, Aarsh · 4 idle'
+  const line = '↩ Prats asked you: "should the page stay…" · 7 new · Active: Prats, Aarsh · 4 idle'
   expect(await lineOf(ui)).toBe(line)
   const go = await ui.find({ type: 'Button', key: 'room' })
   expect(go?.props.label).toBe('Open the room /room')
@@ -440,7 +440,7 @@ test("where the room command isn't taken, the bar has no button and the line sta
 
   const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
   expect(await ui.findAll({ type: 'Button' })).toHaveLength(0)
-  expect(await lineOf(ui)).toBe('↩ Prats is waiting on you: "should the page stay…" · 4 new · Active: Prats · 5 idle')
+  expect(await lineOf(ui)).toBe('↩ Prats asked you: "should the page stay…" · 4 new · Active: Prats · 5 idle')
   await ui.unmount()
 })
 
@@ -449,7 +449,7 @@ test("where the room command isn't taken, the bar has no button and the line sta
 test('on a band too narrow for Open the room, the label is the command alone and the line is whole', async ($, on) => {
   engine(on, [{ ...ROOM, waitingOnMe: [Q_PRATS], active: ['Prats'], unread: 4 }], 0, { pane: true })
   await start($)
-  const whole = '↩ Prats is waiting on you: "should the page stay…" · 4 new · Active: Prats · 5 idle'
+  const whole = '↩ Prats asked you: "should the page stay…" · 4 new · Active: Prats · 5 idle'
   const at = async (bodyColumns: number) => {
     const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: { ...BAND, bodyColumns } })
     const got = { label: (await ui.find({ type: 'Button', key: 'room' }))?.props.label, line: await lineOf(ui) }
@@ -459,7 +459,7 @@ test('on a band too narrow for Open the room, the label is the command alone and
   const fits = [...whole].length + 1 + 'Open the room /room'.length + 5
   expect(await at(fits)).toEqual({ label: 'Open the room /room', line: whole })
   expect(await at(fits - 1)).toEqual({ label: '/room', line: whole })
-  expect(await at(75)).toEqual({ label: '/room', line: '↩ Prats is waiting on you · 4 new · Active: Prats · 5 idle' })
+  expect(await at(75)).toEqual({ label: '/room', line: '↩ Prats asked you · 4 new · Active: Prats · 5 idle' })
 })
 
 test("if the pane can't open, the button puts the command in the prompt box", async ($, on) => {
@@ -476,16 +476,16 @@ test("if the pane can't open, the button puts the command in the prompt box", as
 // A question set aside (Later in the room pane) is still open, but it is no
 // longer red: with nothing else waiting it leads quietly, and otherwise it is
 // a note beside what does lead.
-test('questions set aside leave the red: the line counts them as open, quietly', async ($, on) => {
+// Nothing waits on the person: a question set aside in an older version is
+// not counted, and a question to me is news only while it is new.
+test('the line counts no open questions: one set aside earlier is not counted', async ($, on) => {
   const later = [{ seq: 3, from: 'Prats', body: 'should the page stay up?' }]
-  expect(await says($, on, { later, freshCount: 3, active: ['Prats', 'Aarsh'] })).toBe('● 1 open question · 3 new · Active: Prats, Aarsh · 4 idle')
+  expect(await says($, on, { later, freshCount: 3, active: ['Prats', 'Aarsh'] })).toBe('✉ 3 new · Active: Prats, Aarsh · 4 idle')
 })
 
-test('a question set aside is a note beside a new one that needs me', async ($, on) => {
-  const later = [{ seq: 3, from: 'Prats', body: 'a' }, { seq: 4, from: 'Aarsh', body: 'b' }]
-  expect(await says($, on, { waitingOnMe: [Q_AARSH], later, freshCount: 1 })).toBe(
-    '↩ Aarsh is waiting on you: "is the relay deployed?" · 2 open questions · 1 new · Online: Aarsh, Nithin +4',
-  )
+test('a new question to me is news, with no note of older ones', async ($, on) => {
+  const later = [{ seq: 3, from: 'Prats', body: 'a' }]
+  expect(await says($, on, { waitingOnMe: [Q_AARSH], later, freshCount: 1 })).toBe('↩ Aarsh asked you: "is the relay deployed?" · 1 new · Online: Aarsh, Nithin +4')
 })
 
 // The count is what's new to the person since they last pressed Mark all
@@ -758,7 +758,7 @@ test('with no wake pending, a turn with no text keeps every tool', async ($, on)
 test('a drafted reply shows on the line as ready', async ($, on) => {
   engine(on, [{ ...ME, waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?', ready: true }] }], 0)
   await start($)
-  expect(await band($)).toBe('↩ Shrish is waiting on you: "Which branch are you on?" · reply ready')
+  expect(await band($)).toBe('↩ Shrish asked you: "Which branch are you on?" · reply ready')
 })
 
 test("a damaged invite's warning is not on the bar", async ($, on) => {
