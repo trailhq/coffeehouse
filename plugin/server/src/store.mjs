@@ -9,7 +9,7 @@
 //                     reads (teammate name -> how far they've read)  (written by the server)
 //   hook-state.json   notifiedSeq, wakeSeq, ...               (written by the hooks)
 
-import { createHash } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -385,6 +385,41 @@ export function oneLine(body) {
 export function quotedNote(body) {
   const line = oneLine(body);
   return JSON.stringify(line.length > 200 ? `${line.slice(0, 199)}…` : line);
+}
+
+// The member secret to join a room with: one per machine and room. The room
+// knows a member by their secret, and the owner's removal bans it, so it
+// must hold for every folder on this machine, whatever name is typed, and
+// after leaving and joining again. A membership this machine already has in
+// the room keeps its secret (those made before this were random). Otherwise
+// it comes from a key kept once per machine, made for this room alone, so the
+// relay can't tell that two rooms' members are on one machine.
+export function memberSecretFor(home, relayUrl, roomId) {
+  const mine = membershipElsewhere(home, relayUrl, roomId);
+  if (mine) return mine.member;
+  return createHmac("sha256", machineKey(home)).update(`coffeehouse-member-v1\n${roomId}`).digest("base64url");
+}
+
+// This machine's key for member secrets, made the first time it's needed.
+function machineKey(home) {
+  const file = path.join(home, "machine-key");
+  const read = () => {
+    try {
+      return fs.readFileSync(file, "utf8").trim() || null;
+    } catch (err) {
+      if (err.code === "ENOENT") return null;
+      throw err;
+    }
+  };
+  const kept = read();
+  if (kept) return kept;
+  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  try {
+    fs.writeFileSync(file, `${randomBytes(32).toString("base64url")}\n`, { mode: 0o600, flag: "wx" });
+  } catch (err) {
+    if (err.code !== "EEXIST") throw err; // another session made it first
+  }
+  return read();
 }
 
 // This person's membership of a room, joined from another project folder (a

@@ -38,14 +38,26 @@ export async function createRoom(relayUrl, creator) {
   return res.json();
 }
 
+// Why the relay refused this member (403), from what it said, shown only when
+// it's one of the relay's own answers: who removed them (a plain name), or a
+// token the room no longer takes.
+function refusalReason(said) {
+  if (typeof said === "string" && /^removed from this room( by [A-Za-z0-9 .'_-]{1,32})?$/.test(said)) return said;
+  if (said === "wrong room token") return "this room no longer accepts this invite (its token has changed); ask for a new one";
+  return "removed from this room, or its invite no longer works";
+}
+
 export class RelayConnection {
   // githubToken: async () => the token to renew a sign-in with, or null.
   // Defaults to the one kept in this room's file.
   // client: () => the MCP client this server runs in ({ name, version }), sealed
   // into each message so the room can tell a Codex member from a Claude one.
   // commands: whether that client has the /coffeehouse:… slash commands.
-  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null, githubToken = null, client = () => null, commands = false, noCount = false }) {
+  // agents: per-room hashes of this machine's agent accounts (accounts.mjs),
+  // which the relay checks against the room's bans.
+  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null, githubToken = null, client = () => null, commands = false, noCount = false, agents = [] }) {
     this.client = client;
+    this.agents = agents;
     this.commands = commands;
     this.githubToken = githubToken ?? (async () => this.store.room()?.github?.token ?? null);
     this.version = version; // this plugin's version, sealed into each message
@@ -102,6 +114,9 @@ export class RelayConnection {
     // Someone who has opted out says so on every connection, and a relay
     // that counts leaves them out. Relays from before this ignore it.
     if (this.noCount) u.searchParams.set("count", "0");
+    // Which agent accounts this member connects with, as hashes for this room
+    // only, so a removal can keep them out. Relays from before this ignore it.
+    if (this.agents.length) u.searchParams.set("agents", this.agents.join(","));
     return u.toString();
   }
 
@@ -109,6 +124,22 @@ export class RelayConnection {
     if (this.closed) return;
     const ws = new WebSocketImpl(this.url());
     this.ws = ws;
+    // A relay that refuses the connection says why in its answer (who removed
+    // this member, or that the invite's token no longer works). Read it, then
+    // end the attempt; onerror takes it from there.
+    ws.on("unexpected-response", (req, res) => {
+      let body = "";
+      const done = () => {
+        ws.refusal ??= { status: String(res.statusCode), reason: body.trim() };
+        ws.terminate();
+      };
+      res.setEncoding("utf8");
+      res.on("data", (chunk) => {
+        if (body.length < 500) body += chunk;
+      });
+      res.on("end", done);
+      res.on("error", done);
+    });
 
     ws.onopen = () => {
       noteAnswered(this.address);
@@ -140,11 +171,19 @@ export class RelayConnection {
     };
 
     ws.onerror = (event) => {
-      const status = /Unexpected server response: (\d+)/.exec(event?.message ?? "")?.[1];
+      const status = ws.refusal?.status ?? /Unexpected server response: (\d+)/.exec(event?.message ?? "")?.[1];
       if (status === "401") {
         // The room requires sign-in and this device's is missing or a day old.
         this.authFailed = true;
         this.lastError = "this room requires GitHub sign-in";
+        return;
+      }
+      if (status === "403") {
+        // Removed from the room (the relay keeps them out by their secret or
+        // agent account), or the invite's token no longer works. Either way,
+        // trying again can't help.
+        this.refused = refusalReason(ws.refusal?.reason);
+        this.lastError = this.refused;
         return;
       }
       if (status === "409") {
