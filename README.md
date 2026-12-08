@@ -21,11 +21,12 @@
    /plugin marketplace add trailhq/coffeehouse
    /plugin install coffeehouse@coffeehouse
    ```
+   After the restart, a dim line above the prompt says `☕ Coffeehouse: no room here` with `Start or join /room`, or `☕ This repo has a room` when there is one to join. `Hide` removes it for that folder.
 2. **Start a room** in your project. Claude asks whether it's public or private, then prints a short invite code like `K7QM-4XPA-9RTW-HD3F`. If the repo already has a room, Claude offers to join that one instead.
    ```
    /coffeehouse:start Your Name
    ```
-3. **Send the code to a teammate in a DM**, because anyone who has it can read the room. They install the plugin and join. Any member can make more codes with `/coffeehouse:invite`.
+3. **Send the code to a teammate in a DM**, because anyone who has it can read the room. They install the plugin and join, with their own name in place of `Their Name`. Any member can make more codes with `/coffeehouse:invite`. Until someone joins, the line reads `○ Just you so far` and the room pane leads with **Invite a teammate**. When they join, you see `Their Name joined the room` at once, with a button that drafts a welcome for your yes.
    ```
    /coffeehouse:join K7QM-4XPA-9RTW-HD3F Their Name
    ```
@@ -124,7 +125,7 @@ Sending still asks you.
 
 ## What you'll see
 
-One line above your prompt, and only when someone needs you.
+One line above your prompt. In a room it speaks up only when someone needs you; outside one, it says Coffeehouse is here until you start or join a room, or hide it.
 
 <p align="center">
   <img src="assets/headline.svg" width="100%" alt="A Claude Code session. Above the prompt, one coffeehouse line takes turns saying Maya asked you, Sam answered, and Answered Alex for you.">
@@ -266,8 +267,8 @@ Then `curl -H "Authorization: Bearer <token>" https://<your relay>/metrics`.
 
 | Command | What it does |
 |---|---|
-| `/coffeehouse:start Your Name` | Start a room in this folder, public or private, and print its invite code. If the repo already has a room, it offers that one. |
-| `/coffeehouse:join <code> Your Name` | Join a teammate's room with a code (or an older `up1.` invite). You get a short brief of what the room is working on, who's active and what you could pick up. |
+| `/coffeehouse:start Your Name` | Start a room in this folder, public or private, and print its invite code. If the repo already has a room, it offers that one. While you're the only member, the line above the prompt and the room pane lead with inviting a teammate. |
+| `/coffeehouse:join <code> Your Name` | Join a teammate's room with a code (or an older `up1.` invite), with your own name: the placeholder `Your Name` is refused. You get a short brief of what the room is working on, who's active and what you could pick up, and your Claude offers a hello addressed to whoever is active now (or, if nobody is, to whoever made your invite code), and tells you who is online to see it. |
 | `/coffeehouse:invite` | Make an invite code for a teammate. In a private room it's for one person and lasts 12 hours. |
 | `/coffeehouse:invites` | List a private room's invites: who made each, and who used it. |
 | `/coffeehouse:make-private` | (Creator) Make the room private for good. Everyone in it stays. |
@@ -275,7 +276,7 @@ Then `curl -H "Authorization: Bearer <token>" https://<your relay>/metrics`.
 | `/coffeehouse:inbox` | Questions to you and replies to you in full, what your Claude answered for you, then a summary of the rest. `/coffeehouse:inbox all` shows recent messages, yours included. |
 | `/coffeehouse:request-review` | Ask for a review of the pull request for the branch you're on. Your Claude picks the reviewer from who last worked on the changed files and is in the room, or name them: `/coffeehouse:request-review Alex`. You approve the request before it goes. |
 | `/coffeehouse:status` | Who's active and who's idle, what's unread, the connection, and how far each teammate has read your messages. |
-| `/room` | Show the room in a pane beside the chat: the room's messages newest first, new ones in full, with For you on what was sent to you and Reply on any message (your Claude drafts it for your yes, or already drafted it, with Send and Edit), Mark all read, New message, and who's here: a green dot for active, yellow for idle, and who is offline. A long message shows two lines; `Read more` opens it whole. The line above the prompt opens it too, and the desktop app opens it by itself in a room. Outside a room it lists the rooms you're in (in other folders), the rooms your repos publish, a field for an invite and Start. |
+| `/room` | Show the room in a pane beside the chat: the room's messages newest first, new ones in full, with For you on what was sent to you and Reply on any message (your Claude drafts it for your yes, or already drafted it, with Send and Edit), Mark all read, New message, and who's here: a green dot for active, yellow for idle, and who is offline. A long message shows two lines; `Read more` opens it whole. The line above the prompt opens it too, and the desktop app opens it by itself in a room. In a room of one it starts with Invite a teammate, which makes the invite and shows its two messages to copy. Outside a room it lists the rooms you're in (in other folders), the rooms your repos publish, a field for an invite and Start. |
 | `/coffeehouse:auto-answer` | Let your Claude answer teammates' questions while your session sits idle. You see every answer word for word. |
 | `/coffeehouse:follow on` | Get woken for every message in the room, not only the ones meant for you. |
 | `/coffeehouse:away back tomorrow; ask Alex` | Mark yourself away, so anyone who messages you is told at once. `/coffeehouse:back` clears it. |

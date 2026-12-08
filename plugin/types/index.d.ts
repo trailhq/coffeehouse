@@ -75,6 +75,9 @@ export type RoomView =
       offlineMore: number
       // How many people the room has, or null from an older script.
       memberCount: number | null
+      // Public or private, as the relay says: a private room's invites are
+      // for one person each, and it is never offered to the repo.
+      visibility: 'public' | 'private'
       // Away notes by name: shown in place of a person's last message.
       awayNotes: Record<string, string>
     }
@@ -109,6 +112,10 @@ export type RoomsHere = {
   joined: Place[]
   open: OpenRoom[]
 }
+// The invite made from the room pane in a room of one: the two messages a
+// teammate is sent (install steps, then the invite), and whether the code is
+// for one person (a private room's).
+export type MadeInvite = { install: string; join: string; oneTime: boolean }
 declare module 'claude-code' {
   interface PluginState {
     coffeehouse: {
@@ -119,6 +126,8 @@ declare module 'claude-code' {
       joinName: string | null
       // Folders whose room the person chose to keep invite-only.
       keptPrivate: string[]
+      // The invite made from the pane in a room of one.
+      madeInvite: Shaped<MadeInvite | null>
       room: Shaped<RoomView | null>
       // The room's messages, for the feed, and which ones are opened whole.
       history: Shaped<Heard[] | null>

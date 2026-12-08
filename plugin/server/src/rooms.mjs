@@ -228,6 +228,15 @@ function publishedNear(dir, userHome) {
   }
 }
 
+// The room this folder could join, for the line above the prompt outside a
+// room: the one its repo publishes, by name when it has one. Null without
+// one, and in a session's temporary folder.
+export function publishedHere(dir, userHome = os.homedir()) {
+  if (isSpareFolder(dir)) return null;
+  const found = publishedNear(dir, userHome);
+  return found ? { roomName: found.roomName ?? null, file: found.file } : null;
+}
+
 // A repo's room as the pane lists it; its invite only when it's this
 // session's folder's.
 function openRoom(found, here, userHome) {

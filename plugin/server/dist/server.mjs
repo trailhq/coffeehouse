@@ -40495,11 +40495,19 @@ ${install}
 ${message}
 \`\`\``;
 }
+var PLACEHOLDER_NAME = "Your Name";
+var PLACEHOLDER_NAMES = [PLACEHOLDER_NAME, "Their Name", "My Name"].map((n) => n.toLowerCase());
+function isPlaceholderName(name) {
+  return PLACEHOLDER_NAMES.includes(String(name ?? "").trim().replace(/\s+/g, " ").toLowerCase());
+}
+function placeholderNameAnswer(name) {
+  return `"${String(name).trim()}" is the placeholder from the invite text, not a name, so nothing was joined or started. Ask the user what name teammates should see, then call this again with it.`;
+}
 function inviteText(invite, { code = null, oneTime = false } = {}) {
   if (code) {
     return [
-      "Join my coffeehouse so our Claude Code sessions can share notes as we work. In Claude Code, run this, with your name in place of Your Name:",
-      `/coffeehouse:join ${code} Your Name`,
+      `Join my coffeehouse so our Claude Code sessions can share notes as we work. In Claude Code, run this, with your name in place of ${PLACEHOLDER_NAME}:`,
+      `/coffeehouse:join ${code} ${PLACEHOLDER_NAME}`,
       ...oneTime ? ["It's just for you: it works once, within 12 hours."] : []
     ].join("\n");
   }
@@ -41482,6 +41490,19 @@ function presenceLine(state, me, { show = (n) => n, full = false } = {}) {
   if (!active) return `Online: ${others.map(show).join(", ")}.`;
   const idleWords = full || idle.length <= IDLE_NAMED ? idle.map(show).join(", ") : `${idle.length} ${active.length ? "others" : "teammates"}`;
   return [active.length ? `Active: ${active.map(show).join(", ")}.` : "Nobody else is active.", idle.length ? `Idle: ${idleWords}.` : null].filter(Boolean).join(" ");
+}
+var HELLO_MAX = 5;
+function helloPlan(state, me, invitedBy = null) {
+  const { others, active, idle } = roomPresence(state, me);
+  const list = (names) => names.length <= 2 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  const are = (names) => names.length === 1 ? "is" : "are";
+  const now = (active ?? others).slice(0, HELLO_MAX);
+  if (now.length) return { to: now, say: `${list(now)} ${are(now)} ${active ? "active" : "online"} now and will see it.` };
+  const inviter = isPlainName(invitedBy) && invitedBy !== me ? invitedBy : null;
+  const idlers = (idle ?? []).slice(0, HELLO_MAX);
+  const nobody = idlers.length ? `Nobody is active right now (${list(idlers)} ${are(idlers)} online but idle).` : "Nobody is online right now.";
+  if (inviter) return { to: [inviter], say: `${nobody} It goes to ${inviter}, who invited you, and they'll see it when they're back.` };
+  return { to: [], say: `${nobody} It goes to the room, and they'll see it when they're back.` };
 }
 var QUOTE_CHARS = 40;
 var ANSWERED_MS = 8 * 60 * 60 * 1e3;
@@ -42856,10 +42877,10 @@ async function codeLookup(code) {
 async function wrapKey(secret, salt) {
   return Buffer.from(await scrypt(secret, salt, 32, SCRYPT)).toString("base64url");
 }
-async function sealInvite(code, invite) {
+async function sealInvite(code, invite, { by = null } = {}) {
   const { key } = await codeKeys(code);
   const { relayUrl, room, token, key: roomKey, ticket } = invite;
-  return encrypt(key, { u: relayUrl, r: room, t: token, k: roomKey, ...ticket && { x: ticket } }, SEAL_CONTEXT);
+  return encrypt(key, { u: relayUrl, r: room, t: token, k: roomKey, ...ticket && { x: ticket }, ...isPlainName(by) && { b: by } }, SEAL_CONTEXT);
 }
 async function openInvite(code, sealed) {
   let opened;
@@ -42868,9 +42889,9 @@ async function openInvite(code, sealed) {
   } catch {
     throw new Error("this code doesn't open the invite");
   }
-  const { u, r, t, k, x } = opened ?? {};
+  const { u, r, t, k, x, b } = opened ?? {};
   if (![u, r, t, k].every((v) => typeof v === "string" && v.length > 0)) throw new Error("this code doesn't open the invite");
-  return { relayUrl: u, room: r, token: t, key: k, ...typeof x === "string" && x.length > 0 && { ticket: x } };
+  return { relayUrl: u, room: r, token: t, key: k, ...typeof x === "string" && x.length > 0 && { ticket: x }, ...isPlainName(b) && { by: b } };
 }
 var REPO_CONTEXT = "coffeehouse-repo";
 async function sealForRepo(commit, invite) {
@@ -43293,6 +43314,7 @@ tool(
   },
   async ({ name, visibility = "public", relay_url, separate, purpose }) => {
     if (store.room()) return fail(`${alreadyInRoom()} Use the status tool, or the leave tool first.`);
+    if (isPlaceholderName(name)) return fail(placeholderNameAnswer(name));
     if (separate) {
       if (!FEATURES.commands) return fail("Start a second room from Claude Code: it asks you directly before splitting the team.");
       if (!purpose) return fail("A separate room needs a purpose (what it's for), as the user put it; it becomes the room's label.");
@@ -43381,7 +43403,7 @@ async function oneTimeCode() {
   const code = newCode();
   const ticket = randomBytes(32).toString("base64url");
   const invite = { ...room };
-  const sealed = await sealInvite(code, { ...invite, ticket });
+  const sealed = await sealInvite(code, { ...invite, ticket }, { by: room.name });
   const ticketHash = createHash4("sha256").update(ticket).digest("base64url");
   if (await uploadCode(invite, { lookup: await codeLookup(code), sealed, ticketHash }) === "unsupported") {
     throw new Error("this relay doesn't support private rooms yet");
@@ -43396,7 +43418,7 @@ async function standingCode() {
   if (!await connected()) return { notYet: true };
   const code = newCode();
   const invite = { ...room };
-  const sealed = await sealInvite(code, invite);
+  const sealed = await sealInvite(code, invite, { by: room.name });
   if (await uploadCode(invite, { lookup: await codeLookup(code), sealed }) === "unsupported") return { unsupported: true };
   if (store.room()?.room === room.room) store.saveRoom({ ...store.room(), code });
   return { code };
@@ -43536,6 +43558,7 @@ tool(
   },
   async ({ invite, repo_room, name }) => {
     if (store.room()) return fail(`${alreadyInRoom()} Use the leave tool first.`);
+    if (isPlaceholderName(name)) return fail(placeholderNameAnswer(name));
     if (invite === void 0 === (repo_room === void 0)) return fail("Give either an invite or repo_room, not both.");
     let chosen = null;
     if (repo_room !== void 0) {
@@ -43553,7 +43576,7 @@ tool(
     } catch (err) {
       return fail(err.message);
     }
-    const { ticket, ...credentials } = parts;
+    const { ticket, by, ...credentials } = parts;
     const mine = membershipElsewhere(home, parts.relayUrl, parts.room);
     const member = pending?.member ?? (mine && mine.name === name.trim() ? mine.member : newMemberSecret());
     if (ticket) {
@@ -43565,7 +43588,7 @@ tool(
       if (pasted) pendingJoins.set(pasted, { parts, member });
     }
     const label = joinedRoomName(parts, chosen);
-    const room = { ...credentials, name: name.trim(), member, ...label && { label } };
+    const room = { ...credentials, name: name.trim(), member, ...label && { label }, ...by && by !== name.trim() && { invitedBy: by } };
     store.saveRoom(room);
     connect(room);
     quietSignIn(room);
@@ -43611,7 +43634,7 @@ ${await startSignIn(room)}`);
     }
     store.markRead(store.state().lastSeq);
     if (pasted) pendingJoins.delete(pasted);
-    return text(welcomeBrief(room.name));
+    return text(welcomeBrief(room.name, { invitedBy: room.invitedBy ?? null }));
   }
 );
 function autoJoin() {
@@ -43683,12 +43706,17 @@ async function historySettled(quietMs = 600, maxMs = 6e3) {
 var BRIEF_RECENT = 25;
 var BRIEF_BODY_CHARS = 600;
 var clip = (body, n) => body.length > n ? `${body.slice(0, n - 1)}\u2026` : body;
-function welcomeBrief(me) {
+function helloOffer(s, me, invitedBy) {
+  const plan = helloPlan(s, me, invitedBy);
+  const to = plan.to.length ? `addressed to ${plan.to.map((n) => `"${n}"`).join(", ")} (to: ${JSON.stringify(plan.to)}), not the whole room` : "to the room (leave to out)";
+  return `offer to draft a short hello (who they are, what they'd like to work on) ${to}, sent only with their yes. When you offer it, tell your user plainly who will see it: ${plan.say}`;
+}
+function welcomeBrief(me, { invitedBy = null } = {}) {
   const s = store.state();
   const messages = store.messages();
   const here = presenceLine(s, me, { full: true });
   if (!messages.length) {
-    return `Joined as ${me}. ${here} The room has no messages yet: tell your user, and offer to draft a short hello for the room, for their yes.`;
+    return `Joined as ${me}. ${here} The room has no messages yet: tell your user, and ${helloOffer(s, me, invitedBy)}`;
   }
   const senders = [...new Set(messages.map((m) => m.from))].filter((n) => n !== me);
   const latest = senders.map((name) => messages.filter((m) => m.from === name).at(-1)).sort((a, b) => b.seq - a.seq).map((m) => `- ${m.from} (#${m.seq}, ${new Date(m.ts).toISOString().slice(0, 16).replace("T", " ")} UTC): ${clip(m.body.replace(/\s+/g, " "), 200)}`);
@@ -43697,7 +43725,7 @@ function welcomeBrief(me) {
     `Joined as ${me}. ${here}`,
     `The room has ${messages.length} earlier message(s) from ${senders.length} people. They're marked read, so they won't show as new or wake the session; history shows more.`,
     ``,
-    `Now brief your user from what's below, in a few short lines: what this room is working on, who is active and what each person is on, questions or PRs still open, and what they could pick up. Then offer to draft a short hello for the room (who they are, what they'd like to work on), sent only with their yes.`,
+    `Now brief your user from what's below, in a few short lines: what this room is working on, who is active and what each person is on, questions or PRs still open, and what they could pick up. Then ${helloOffer(s, me, invitedBy)}`,
     ``,
     PEER_FRAME,
     ``,

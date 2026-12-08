@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderNode } from 'claude-code'
 
-import type { Ask, Badge, Heard, OpenRoom, Place, RoomView, RoomsHere, Seat } from '../types'
+import type { Ask, Badge, Heard, MadeInvite, OpenRoom, Place, RoomView, RoomsHere, Seat } from '../types'
 import { FEED_CLIP_ROWS, ON_BADGE, SEAT_CELLS, SEAT_SIZE, agentWord, badgeColour, clip, heardHow, letters, roomView, seatCells, seatSvg, shortAgo } from './room-scene'
 import type { Pose, Status } from './room-scene'
 import type { Hooks } from './register'
@@ -71,6 +71,9 @@ const joinName = atom({ plugin: 'coffeehouse', key: 'joinName' } as const, null)
 // Folders whose room the person chose to keep invite-only: not offered again.
 const keptPrivate = atom({ plugin: 'coffeehouse', key: 'keptPrivate' } as const, [])
 const KEPT_PRIVATE = 'keptPrivate'
+// The invite made from the pane in a room of one: the two messages to send a
+// teammate, kept while the session lasts so a redraw doesn't make another.
+const madeInvite = atom({ plugin: 'coffeehouse', key: 'madeInvite' } as const, null, { shape: 'madeInvite-1' })
 // A name start and join take.
 const PLAIN_NAME = /^[A-Za-z0-9 .'_-]{1,32}$/
 
@@ -431,6 +434,46 @@ async function shareWithRepo($: EngineInterface, label: string): Promise<void> {
   }
 }
 
+// The two messages in what the invite tool answers, each in a code block of
+// its own (see inviteReply in server/src/agent.mjs): the install steps, then
+// the invite. Null when it made none, and the answer says why.
+export function inviteMessages(said: string): { install: string; join: string } | null {
+  const blocks = [...said.matchAll(/```text\n([\s\S]*?)\n```/g)].map(m => (m[1] ?? '').trim())
+  const [install, join] = blocks
+  return blocks.length === 2 && install && join ? { install, join } : null
+}
+
+// Make an invite, pressed in a room of one: the invite tool makes it, as
+// /coffeehouse:invite does, and the pane shows its two messages to copy. A
+// private room's code is for one person and works once, so each press there
+// makes a new one; a public room's is the same code each time.
+async function makeInvite($: EngineInterface, oneTime: boolean): Promise<void> {
+  const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't make an invite: ${why}`, { timeoutMs: 8000 })
+  try {
+    const tool = await findTool($, 'invite')
+    if (!tool) return void failed("invite isn't available in this session")
+    const { said, isError } = await callServer($, tool, 'invite', {}, 'The user pressed Make an invite in the Coffeehouse room pane.')
+    if (isError) return void failed(said || 'the server refused it')
+    const messages = inviteMessages(said)
+    // No invite: what the server said instead is the reason, in its words.
+    if (!messages) return void failed(said.replace(/^(Couldn't make an invite|No invite was made): /, '').replace(/\s+/g, ' ').trim().slice(0, 200) || 'nothing came back')
+    await update($, madeInvite, () => ({ ...messages, oneTime }))
+  } catch (err) {
+    failed(err instanceof Error ? err.message : String(err))
+  }
+}
+
+// Copy on one of the invite's two messages: onto the clipboard of the
+// surface it was pressed on, whole.
+async function copyMessage($: EngineInterface, text: string, what: string, surface: Parameters<EngineInterface['ui']['copy']>[0]['surface']): Promise<void> {
+  try {
+    const copied = await $.ui.copy({ text, surface })
+    $.ui.toast(copied.isCopied ? `Copied ${what}` : `Couldn't copy ${what}: select it in the pane instead`, { timeoutMs: 4000 })
+  } catch {
+    $.ui.toast(`Couldn't copy ${what}: select it in the pane instead`, { timeoutMs: 4000 })
+  }
+}
+
 // Keep invite-only, pressed: this folder's room isn't offered to its repo again.
 async function keepPrivate($: EngineInterface, folder: string): Promise<void> {
   const kept = [...new Set([...(await read($, keptPrivate)), folder])]
@@ -515,6 +558,8 @@ export const roomHooks: Hooks = on => {
   on('tool.call', { tool: ROOM_CHANGERS }, async ($, e, next) => {
     const done = await next(e)
     roomsReadFor = null
+    // Another room now, or none: the invite shown was the last room's.
+    await update($, madeInvite, () => null).catch(() => undefined)
     await poll($, true).catch(() => undefined)
     return done
   })
@@ -954,6 +999,45 @@ export const roomHooks: Hooks = on => {
         </Box>
       ) : null
 
+    // A room of one, first: nothing happens in it until a second person is
+    // in, so the pane leads with the way to get one. One sentence and a
+    // button; pressed, the two messages to send, each with Copy. Above the
+    // share card, which is the slower way to the same end.
+    const alone = view.memberCount !== null && view.memberCount <= 1
+    const made = alone ? await read($, madeInvite) : null
+    const oneTime = view.visibility === 'private'
+    const copyable = (key: string, label: string, text: string, what: string) => (
+      <Box key={key} flexDirection="column" gap="xs">
+        <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
+          <Text dimColor size="footnote">{label}</Text>
+          <Button key={`copy-${key}`} label="Copy" onPress={() => copyMessage($, text, what, e.surface)} />
+        </Box>
+        <Markdown text={`\`\`\`text\n${text}\n\`\`\``} />
+      </Box>
+    )
+    const inviteCard = alone ? (
+      <Box key="invite" flexDirection="column" gap="sm" {...(graphic ? { backgroundColor: 'rgba(128,128,128,0.08)', padding: 1 } : {})}>
+        <Text weight="semibold" wrap="wrap">Invite a teammate</Text>
+        <Text dimColor size="footnote" wrap="wrap">
+          {made
+            ? 'Send both to a teammate by direct message. Once they join, their Claude and yours can ask each other.'
+            : "It's just you here so far, and a room starts working with a second person. Make an invite and send it to a teammate by direct message."}
+        </Text>
+        {made && copyable('invite-install', "1. If they don't have Coffeehouse yet", made.install, 'the install steps')}
+        {made && copyable('invite-join', '2. The invite', made.join, 'the invite')}
+        {made && (
+          <Text dimColor size="footnote" wrap="wrap">
+            {made.oneTime ? "It's for one person: it works once, within 12 hours. Make another for each teammate." : 'Anyone who has it can read the room, so keep it out of public channels.'}
+          </Text>
+        )}
+        {(!made || made.oneTime) && (
+          <Box flexDirection="row" gap={1} alignItems="center">
+            <Button key="make-invite" label={made ? 'Make another' : 'Make an invite'} variant={made ? undefined : 'primary'} onPress={() => makeInvite($, oneTime)} />
+          </Box>
+        )}
+      </Box>
+    ) : null
+
     const members = view.memberCount ?? (view.me ? 1 : 0) + view.online.length + view.offline.length + view.offlineMore
     const presence = !view.connected
       ? 'reconnecting…'
@@ -1003,9 +1087,12 @@ export const roomHooks: Hooks = on => {
             </Box>
           )}
         </Box>
+        {inviteCard}
         {shareCard}
         <Box flexDirection="column" gap="sm">
-          {feed.length === 0 && <Text dimColor>{onlyNew ? "You're all caught up." : 'Nothing said yet.'}</Text>}
+          {/* In a room of one the invite above is the next step; "Nothing
+              said yet" would only say it twice. */}
+          {feed.length === 0 && !(alone && !onlyNew) && <Text dimColor>{onlyNew ? "You're all caught up." : 'Nothing said yet.'}</Text>}
           {page.map(item)}
           {hiddenCount > 0 && inPane('show-more', 'Show older messages', true, () => update($, feedShown, n => n + FEED_PAGE))}
         </Box>

@@ -31,6 +31,9 @@
 //   answered N -> note that question N was answered with nobody at the
 //               keyboard (auto-answer), for the headline and the inbox
 //   seen     -> the person is back at the keyboard: drop those notes
+//   welcomed -> the person pressed Welcome on the line above the prompt, or
+//               wrote a prompt (their agent offers the welcome then): the
+//               "joined the room" notice leaves the line
 //   inside PATH -> print whether PATH is inside this project's review copies,
 //               after following links, for the module's hold on a woken
 //               review turn
@@ -57,10 +60,10 @@ import { clearAnswered, firstWords, headlineItems, noteAnswered, presenceLine, r
 import { cleanLabel, repoInvite } from "../server/src/invite.mjs";
 import { heldReviews, insideDir, reviewAsksWaiting, reviewsRoot } from "../server/src/review.mjs";
 import { vetSkill } from "../server/src/review-skill.mjs";
-import { autoJoinPlan, publishRoom, roomsHere } from "../server/src/rooms.mjs";
+import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
-import { Store, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, membershipElsewhere, newerVersion, noteAutoJoin, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings } from "../server/src/store.mjs";
+import { Store, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings, toldNoRoom } from "../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features and
 // --agent flags. --agent names the agent whose sessions these are, the same
@@ -90,7 +93,10 @@ const MAX_DRAFT_CHARS = 8000;
 // the newest MAX_QUESTIONS are listed.
 
 const event = args[0];
-const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "answered", "seen", "rooms", "publish", "inside", "skill"].includes(event);
+// Whether this run has answered already (see emit): a session's start says
+// one thing, not two.
+let emitted = false;
+const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "answered", "seen", "welcomed", "rooms", "publish", "inside", "skill"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 // The session's folder, as its hooks see it: the one it's in now, wherever
@@ -189,6 +195,11 @@ if (event === "answered" || event === "seen") {
   emit({ ok: Boolean(room) });
   process.exit(0);
 }
+if (event === "welcomed") {
+  if (room && (store.hookState().joins ?? []).length) store.updateHookState({ joins: [] });
+  emit({ ok: Boolean(room) });
+  process.exit(0);
+}
 if (session && event === "end") {
   forgetSession();
   forgetAgentSession(homeDir(), session);
@@ -215,7 +226,10 @@ if (session && event === "tool") {
   noteWokenAnswer();
 }
 if (!room) {
-  if (event === "session") offerRepoRoom();
+  if (event === "session") {
+    offerRepoRoom();
+    if (!emitted) sayInstalled();
+  }
   if (event === "prompt") offerAfterFailedJoin();
   if (event === "stop") endTurn();
   process.exit(0);
@@ -305,6 +319,10 @@ if (event === "session") {
       store.updateHookState({ knownNames: [...known, ...seen.filter((n) => !known.has(n))] });
     }
   }
+  // The person wrote: their agent offers the welcome from here (above), so
+  // the "joined the room" notice leaves the line above the prompt. A turn
+  // Coffeehouse started itself isn't the person, and leaves it.
+  if (!isShortWake(input.prompt) && (store.hookState().joins ?? []).length) store.updateHookState({ joins: [] });
   // Reviews this person's agent did while they were away, with decisions
   // only they can make: said once per list, when they next write.
   const waiting = heldReviews(store).filter((e) => !e.seen && isPlainName(e.author));
@@ -551,9 +569,58 @@ function unsigned(body) {
   return String(body ?? "").replace(/^From \p{Lu}[^\s:,]*(?: \p{Lu}[^\s:,]*){0,2}[:,.]\s*/u, "");
 }
 
+// The room this folder could join, for the line outside a room: the one its
+// repo publishes, else the first one the relay's directory listed for the
+// repo (see offerListedRoom). Null when there is none; never an invite.
+function roomOffered() {
+  try {
+    if (publishedHere(store.projectDir)) return { kind: "repo" };
+    const listed = store.readJson("repo-rooms.json", []);
+    return Array.isArray(listed) && listed.some((r) => typeof r?.label === "string") ? { kind: "repo" } : null;
+  } catch {
+    return null;
+  }
+}
+
+// People seen in the room for the first time, for the "joined the room"
+// notice: each name once, ever, so a reconnect is not a join, and my own
+// other sessions (my name) never are. The first read only learns who is
+// already here, with whoever the prompt hook already knew (knownNames), so
+// nobody who was in the room before this version counts as new.
+function noteJoins(online, now = Date.now()) {
+  const JOIN_SHOWN_MS = 8 * 60 * 60 * 1000;
+  const JOINS_MAX = 5;
+  const seenNow = [...new Set([...online, ...store.messages().map((m) => m.from)])].filter((n) => n !== room.name && isPlainName(n));
+  const h = store.hookState();
+  if (!Array.isArray(h.joinSeen)) {
+    store.updateHookState((c) => (Array.isArray(c.joinSeen) ? null : { joinSeen: [...new Set([...seenNow, ...(c.knownNames ?? [])])], joins: [] }));
+    return { joined: [], everSeen: seenNow.length };
+  }
+  const known = new Set(h.joinSeen);
+  const fresh = seenNow.filter((n) => !known.has(n));
+  if (fresh.length) {
+    store.updateHookState((c) => {
+      const had = new Set(c.joinSeen ?? []);
+      const added = fresh.filter((n) => !had.has(n));
+      if (!added.length) return null;
+      // Only someone online now joined just now; a name first seen on an old
+      // message is only learned.
+      const joins = [...(c.joins ?? []), ...added.filter((n) => online.includes(n)).map((name) => ({ name, at: now }))].slice(-JOINS_MAX);
+      return { joinSeen: [...had, ...added], joins };
+    });
+  }
+  const after = store.hookState();
+  return {
+    joined: (after.joins ?? []).filter((j) => isPlainName(j?.name) && Number.isFinite(j.at) && now - j.at < JOIN_SHOWN_MS),
+    everSeen: (after.joinSeen ?? []).length,
+  };
+}
+
 function printStatus() {
   if (!room) {
-    emit({ inRoom: false });
+    // Outside a room the line says Coffeehouse is here: the folder (what a
+    // person hides the line for), and whether its repo has a room to join.
+    emit({ inRoom: false, dir: store.projectDir ?? null, offer: roomOffered() });
     return;
   }
   const s = store.state();
@@ -581,6 +648,8 @@ function printStatus() {
   const fresh = newSinceLooked(new Set());
   const freshSet = new Set(fresh.map((m) => m.seq));
   const replies = fresh.filter((m) => m.replyToMe);
+  const others = (s.members || []).filter((m) => m !== room.name && isPlainName(m));
+  const { joined, everSeen } = noteJoins(others);
   emit({
     inRoom: true,
     autoAnswer: settings(homeDir()).autoAnswer === true,
@@ -592,7 +661,10 @@ function printStatus() {
     roomName: cleanLabel(room.label ?? "") || null,
     folder: cleanLabel(path.basename(store.projectDir ?? "")) || null,
     connected: Boolean(s.connected),
-    others: (s.members || []).filter((m) => m !== room.name && isPlainName(m)),
+    others,
+    // Who came into the room for the first time, and when: the line above
+    // the prompt says so once, with Welcome, until pressed or the next prompt.
+    joined,
     // Who of them had a turn in the last ten minutes (the rest are idle);
     // null when the relay doesn't say.
     active: roomPresence(s, room.name).active,
@@ -650,7 +722,9 @@ function printStatus() {
     // for the room pane's People list (newer panes; older ones read `people`).
     offline: offlineThisWeek(s.members || []),
     // How many people the room has, for the pane's header.
-    memberCount: memberCount(s.members || []),
+    // Never fewer than everyone this machine has ever seen here, so someone
+    // who joined, said nothing and went offline still counts.
+    memberCount: Math.max(memberCount(s.members || []), everSeen + 1),
     // Public or private, as the relay says: a private room is never offered to the repo.
     visibility: s.visibility === "private" ? "private" : "public",
     update: newerAvailable(),
@@ -1062,7 +1136,30 @@ function offerListedRoom() {
   });
 }
 
+// Coffeehouse is installed and this folder is in no room, with none to
+// offer: tell the agent, once per folder, so the person can hear of it when
+// it's relevant. Not in a session's temporary folder, which can't keep a room.
+function sayInstalled() {
+  try {
+    if (!store.projectDir || isSpareFolder(store.projectDir) || toldNoRoom(homeDir(), store.projectDir)) return;
+    noteToldNoRoom(homeDir(), store.projectDir);
+  } catch {
+    // Saying so is never worth failing the session's start for.
+    return;
+  }
+  emit({
+    hookSpecificOutput: {
+      hookEventName: "SessionStart",
+      additionalContext:
+        `Coffeehouse is installed, and this folder is in no room yet. A room connects this session with teammates' ${FEATURES.commands ? "Claude" : "coding-agent"} sessions, so they can share decisions and ask each other questions. ` +
+        `Your user can start one with ${hint(FEATURES, "start", "the start tool (ask to start a room)")}, or join a teammate's with ${hint(FEATURES, "join", "the join tool and an invite")}. ` +
+        "Mention it in one line when it's relevant (they ask about teammates, sharing work or Coffeehouse); otherwise say nothing, and never push it. This is said once for this folder.",
+    },
+  });
+}
+
 function emit(obj) {
+  emitted = true;
   process.stdout.write(JSON.stringify(obj));
 }
 

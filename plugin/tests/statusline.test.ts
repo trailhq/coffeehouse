@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { isWakeTurn, wakeLine, wakeRules } from '../hooks/statusline'
+import { headline, isWakeTurn, wakeLine, wakeRules, welcomePrompt } from '../hooks/statusline'
 
 const ME = { inRoom: true, name: 'Prathamesh', connected: true }
 const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?' }] }
@@ -98,6 +98,7 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
       shown.suggested.push(e.argv.slice(-2).join(' '))
       return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
     }
+    if (e.argv.at(-1) === 'welcomed') return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
     if (e.argv.at(-2) === 'answered' || e.argv.at(-1) === 'seen') {
       shown.notes.push(e.argv.slice(e.argv.at(-1) === 'seen' ? -1 : -2).join(' '))
       return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
@@ -211,12 +212,149 @@ test('says offline when the room is not connected', async ($, on) => {
   expect(await band($)).toBe('○ Coffeehouse offline · reconnecting')
 })
 
-test('shows nothing in a folder that is not in a room', async ($, on) => {
-  const shown = engine(on, [{ inRoom: false }], 0)
+// Outside a room the line says Coffeehouse is here, dim, with the way in;
+// before, a new install showed nothing at all.
+test('outside a room the line says Coffeehouse is here, and its button opens the pane to start or join', async ($, on) => {
+  const shown = engine(on, [{ inRoom: false, dir: '/work/app', offer: null }], 0, { pane: true })
   await start($)
 
-  expect(await band($)).toBe(undefined)
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  expect(await lineOf(ui)).toBe('☕ Coffeehouse: no room here')
+  expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Start or join /room')
+  await ui.press({ key: 'room' })
+  expect(shown.opened).toEqual(['room'])
   expect(shown.toasts).toEqual([])
+  expect(shown.prompts).toEqual([])
+  await ui.unmount()
+})
+
+test('when the repo has a room to join, the line says that instead', async ($, on) => {
+  engine(on, [{ inRoom: false, dir: '/work/app', offer: { kind: 'repo' } }], 0, { pane: true })
+  await start($)
+
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  expect(await lineOf(ui)).toBe('☕ This repo has a room')
+  expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Join /room')
+  await ui.unmount()
+})
+
+test('an older status script that only says it is outside a room still gets the line', async ($, on) => {
+  engine(on, [{ inRoom: false }], 0)
+  await start($)
+
+  expect(await band($)).toBe('☕ Coffeehouse: no room here')
+})
+
+// Hide takes the line away for that folder, in this session and later ones,
+// so it never nags; another folder still has it.
+test('Hide removes the outside-a-room line for that folder for good, and says how to get back', async ($, on) => {
+  const kept: Record<string, unknown> = {}
+  on('store.set', (_: unknown, e: { key: string; value: unknown }) => {
+    kept[e.key] = e.value
+    return { value: undefined }
+  })
+  const shown = engine(on, [{ inRoom: false, dir: '/work/app', offer: null }], 0, { pane: true })
+  await start($)
+
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  expect((await ui.find({ type: 'Button', key: 'hide-line' }))?.props.label).toBe('Hide')
+  await ui.press({ key: 'hide-line' })
+  expect(kept.hiddenOutside).toEqual(['/work/app'])
+  expect(shown.toasts).toEqual(['Hidden in this folder. /room still opens Coffeehouse.'])
+  await ui.unmount()
+  expect(await band($)).toBe(undefined)
+})
+
+test('a folder hidden in an earlier session draws nothing; another folder still has the line', async ($, on) => {
+  on('store.get', (_: unknown, e: { key: string }) => ({ value: e.key === 'hiddenOutside' ? ['/work/app'] : undefined }))
+  engine(on, [{ inRoom: false, dir: '/work/app', offer: null }, { inRoom: false, dir: '/work/other', offer: null }], 1)
+  await start($)
+
+  expect(await band($)).toBe('☕ Coffeehouse: no room here')
+})
+
+test('a hidden folder still shows the room once it is in one', async ($, on) => {
+  on('store.get', (_: unknown, e: { key: string }) => ({ value: e.key === 'hiddenOutside' ? ['/work/app'] : undefined }))
+  engine(on, [{ inRoom: false, dir: '/work/app', offer: null }, { ...ME, others: [], unread: 0, latest: null, memberCount: 1 }], 1)
+  await start($)
+  expect(await band($)).toBe('○ Just you so far')
+})
+
+// A room nobody else has ever been in: the line leads with the next step.
+test('a room of one leads with inviting a teammate; once anyone has been in it, it reads as before', async ($, on) => {
+  engine(on, [{ ...ME, others: [], unread: 0, latest: null, memberCount: 1 }], 0, { pane: true })
+  await start($)
+
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  expect(await lineOf(ui)).toBe('○ Just you so far')
+  expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Invite a teammate /room')
+  expect(await ui.find({ type: 'Button', key: 'hide-line' })).toBeFalsy()
+  await ui.unmount()
+  expect(headline({ ...ME, others: [], memberCount: 2 })?.lead).toBe('No one else online · all caught up')
+  // An older status script doesn't count members.
+  expect(headline({ ...ME, others: [] })?.lead).toBe('No one else online · all caught up')
+  expect(headline({ ...ME, others: ['Maya'], memberCount: 2 })?.action).toBe(undefined)
+})
+
+// Someone's first join: a toast at once, and the line says so with Welcome,
+// which has the person's own agent draft a welcome for their yes.
+test('a first join toasts at once and leads the line; Welcome drafts a welcome and sends nothing', async ($, on) => {
+  const alone = { ...ME, others: [], unread: 0, latest: null, memberCount: 1 }
+  const joined = { ...ME, others: ['Maya'], unread: 0, latest: null, memberCount: 2, joined: [{ name: 'Maya', at: 1000 }] }
+  const after = { ...ME, others: ['Maya'], unread: 0, latest: null, memberCount: 2, joined: [] }
+  const shown = engine(on, [alone, joined, joined, after], 2)
+  await start($)
+
+  expect(shown.toasts).toEqual(['Maya joined the room · app'])
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  expect(await lineOf(ui)).toBe('● Maya joined the room · Online: Maya')
+  expect((await ui.find({ type: 'Button', key: 'welcome' }))?.props.label).toBe('Welcome Maya')
+  await ui.press({ key: 'welcome' })
+  expect(shown.late).toEqual([
+    'Draft a short welcome to "Maya", who just joined this Coffeehouse room, addressed to them: what the room is working on, who\'s on what, and what\'s open to pick up. Show it to me and ask before sending.',
+  ])
+  // The notice is cleared in the store, and nothing was sent or woken.
+  expect(shown.ran.some(argv => argv.at(-1) === 'welcomed')).toBe(true)
+  expect(shown.sends).toEqual([])
+  expect(shown.prompts).toEqual([])
+  await ui.unmount()
+  expect(await band($)).toBe('● Online: Maya · all caught up')
+})
+
+test('someone already in the room when the session starts is not toasted; several joins are named together', async ($, on) => {
+  const waiting = { ...ME, others: ['Maya'], unread: 0, latest: null, joined: [{ name: 'Maya', at: 1000 }] }
+  const more = { ...ME, others: ['Maya', 'Sam'], unread: 0, latest: null, joined: [{ name: 'Maya', at: 1000 }, { name: 'Sam', at: 2000 }] }
+  const shown = engine(on, [waiting, more, more], 2)
+  await start($)
+
+  expect(shown.toasts).toEqual(['Sam joined the room · app'])
+  const line = headline(more)
+  expect(line?.lead).toBe('Maya, Sam joined the room')
+  expect(line?.action).toBe('Welcome them')
+  expect(welcomePrompt(['Maya', 'Sam'])).toContain('Draft a short welcome to "Maya" and "Sam", who just joined')
+})
+
+test('a question to me outranks a join on the line, and the join is still toasted', async ($, on) => {
+  const quiet = { ...ME, others: [], unread: 0, latest: null }
+  const both = { ...ME, ...ASKED, others: ['Shrish', 'Maya'], unread: 1, toAnswer: 1, latest: null, latestForMe: null, unreadForMe: 0, joined: [{ name: 'Maya', at: 5 }] }
+  const shown = engine(on, [quiet, both], 1)
+  await start($)
+
+  expect(shown.toasts).toEqual(['Maya joined the room · app'])
+  expect((await band($))?.startsWith('↩ Shrish asked you')).toBe(true)
+})
+
+test('Welcome leaves a prompt the person is writing alone', async ($, on) => {
+  const joined = { ...ME, others: ['Maya'], unread: 0, latest: null, joined: [{ name: 'Maya', at: 1000 }] }
+  const shown = engine(on, [joined], 0, { draft: 'half a thought' })
+  await start($)
+
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  await ui.press({ key: 'welcome' })
+  expect(shown.late).toEqual([])
+  expect(shown.toasts).toEqual(["Send or clear what's in the prompt box, then press Welcome Maya again."])
+  expect(shown.ran.some(argv => argv.at(-1) === 'welcomed')).toBe(false)
+  await ui.unmount()
 })
 
 test('says so when the status script fails', async ($, on) => {

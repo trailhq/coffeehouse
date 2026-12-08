@@ -13,12 +13,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { newKey } from "./crypto.mjs";
 import { dropSession, nextWake, wakeCommand } from "./wake.mjs";
-import { clearAnswered, inboxSections, presenceLine, roomPresence, statusLine } from "./inbox.mjs";
+import { clearAnswered, helloPlan, inboxSections, presenceLine, roomPresence, statusLine } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
 import { MAX_ROUNDS, REVIEW_KINDS, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
 import { postReview, reviewRecord } from "./review-post.mjs";
 import { checkoutReview, removeCopy, reviewChecks, reviewDiff, reviewFile, runCheck } from "./review-copy.mjs";
-import { AGENT_LABEL, agentTag, clientFeatures, experimentalWakeDeclared, hint, installText, inviteReply, inviteText, messageLabel, plainClient, recipientName } from "./agent.mjs";
+import { AGENT_LABEL, agentTag, clientFeatures, experimentalWakeDeclared, hint, installText, inviteReply, inviteText, isPlaceholderName, messageLabel, placeholderNameAnswer, plainClient, recipientName } from "./agent.mjs";
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
 import { REPO_ROOM_FILES, badgeLink, badgeUrl, encodeInvite, githubRemoteRepo, newRoomRelay, repoInvite } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
@@ -507,6 +507,7 @@ tool(
   },
   async ({ name, visibility = "public", relay_url, separate, purpose }) => {
     if (store.room()) return fail(`${alreadyInRoom()} Use the status tool, or the leave tool first.`);
+    if (isPlaceholderName(name)) return fail(placeholderNameAnswer(name));
     if (separate) {
       // The second yes is Claude Code's permission prompt (hooks/second-room.ts),
       // which the agent can't answer; other agents have none yet.
@@ -619,7 +620,7 @@ async function oneTimeCode() {
   const code = newCode();
   const ticket = randomBytes(32).toString("base64url");
   const invite = { ...room };
-  const sealed = await sealInvite(code, { ...invite, ticket });
+  const sealed = await sealInvite(code, { ...invite, ticket }, { by: room.name });
   const ticketHash = createHash("sha256").update(ticket).digest("base64url");
   if ((await uploadCode(invite, { lookup: await codeLookup(code), sealed, ticketHash })) === "unsupported") {
     throw new Error("this relay doesn't support private rooms yet");
@@ -639,7 +640,7 @@ async function standingCode() {
   if (!(await connected())) return { notYet: true };
   const code = newCode();
   const invite = { ...room };
-  const sealed = await sealInvite(code, invite);
+  const sealed = await sealInvite(code, invite, { by: room.name });
   if ((await uploadCode(invite, { lookup: await codeLookup(code), sealed })) === "unsupported") return { unsupported: true };
   if (store.room()?.room === room.room) store.saveRoom({ ...store.room(), code });
   return { code };
@@ -802,6 +803,8 @@ tool(
   },
   async ({ invite, repo_room, name }) => {
     if (store.room()) return fail(`${alreadyInRoom()} Use the leave tool first.`);
+    // Before anything is redeemed: a private invite works once.
+    if (isPlaceholderName(name)) return fail(placeholderNameAnswer(name));
     if ((invite === undefined) === (repo_room === undefined)) return fail("Give either an invite or repo_room, not both.");
     let chosen = null;
     if (repo_room !== undefined) {
@@ -824,7 +827,8 @@ tool(
     } catch (err) {
       return fail(err.message);
     }
-    const { ticket, ...credentials } = parts;
+    // by: who made the code, when it says (see sealInvite).
+    const { ticket, by, ...credentials } = parts;
     // The same person joining from another folder (a worktree) keeps their name.
     const mine = membershipElsewhere(home, parts.relayUrl, parts.room);
     const member = pending?.member ?? (mine && mine.name === name.trim() ? mine.member : newMemberSecret());
@@ -837,7 +841,7 @@ tool(
       if (pasted) pendingJoins.set(pasted, { parts, member });
     }
     const label = joinedRoomName(parts, chosen);
-    const room = { ...credentials, name: name.trim(), member, ...(label && { label }) };
+    const room = { ...credentials, name: name.trim(), member, ...(label && { label }), ...(by && by !== name.trim() && { invitedBy: by }) };
     store.saveRoom(room);
     connect(room);
     quietSignIn(room);
@@ -889,7 +893,7 @@ tool(
     // doesn't fill the headline or wake the session. The brief covers it.
     store.markRead(store.state().lastSeq);
     if (pasted) pendingJoins.delete(pasted);
-    return text(welcomeBrief(room.name));
+    return text(welcomeBrief(room.name, { invitedBy: room.invitedBy ?? null }));
   },
 );
 
@@ -989,12 +993,20 @@ const clip = (body, n) => (body.length > n ? `${body.slice(0, n - 1)}…` : body
 // What a newcomer's Claude gets on joining: who's here, the latest from each
 // person, and the recent messages, with what to make of them for the user.
 // Their own Claude writes the brief, so no one else pays for it.
-export function welcomeBrief(me) {
+// The first hello is pointed at someone who will see it (see helloPlan), and
+// the newcomer is told who that is, or that nobody is online yet.
+function helloOffer(s, me, invitedBy) {
+  const plan = helloPlan(s, me, invitedBy);
+  const to = plan.to.length ? `addressed to ${plan.to.map((n) => `"${n}"`).join(", ")} (to: ${JSON.stringify(plan.to)}), not the whole room` : "to the room (leave to out)";
+  return `offer to draft a short hello (who they are, what they'd like to work on) ${to}, sent only with their yes. When you offer it, tell your user plainly who will see it: ${plan.say}`;
+}
+
+export function welcomeBrief(me, { invitedBy = null } = {}) {
   const s = store.state();
   const messages = store.messages();
   const here = presenceLine(s, me, { full: true });
   if (!messages.length) {
-    return `Joined as ${me}. ${here} The room has no messages yet: tell your user, and offer to draft a short hello for the room, for their yes.`;
+    return `Joined as ${me}. ${here} The room has no messages yet: tell your user, and ${helloOffer(s, me, invitedBy)}`;
   }
   const senders = [...new Set(messages.map((m) => m.from))].filter((n) => n !== me);
   const latest = senders
@@ -1006,7 +1018,7 @@ export function welcomeBrief(me) {
     `Joined as ${me}. ${here}`,
     `The room has ${messages.length} earlier message(s) from ${senders.length} people. They're marked read, so they won't show as new or wake the session; history shows more.`,
     ``,
-    `Now brief your user from what's below, in a few short lines: what this room is working on, who is active and what each person is on, questions or PRs still open, and what they could pick up. Then offer to draft a short hello for the room (who they are, what they'd like to work on), sent only with their yes.`,
+    `Now brief your user from what's below, in a few short lines: what this room is working on, who is active and what each person is on, questions or PRs still open, and what they could pick up. Then ${helloOffer(s, me, invitedBy)}`,
     ``,
     PEER_FRAME,
     ``,

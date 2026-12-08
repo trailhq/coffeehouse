@@ -232,6 +232,41 @@ export function noteAutoJoin(home, dir, patch) {
   fs.renameSync(tmp, file);
 }
 
+// Folders whose agent was told, at a session's start, that Coffeehouse is
+// installed and the folder is in no room: said once per folder, so it never
+// repeats in every session. Kept in the home folder, since a folder with no
+// room has no store of its own. The oldest are dropped past a few hundred.
+const TOLD_NO_ROOM_FILE = "told-no-room.json";
+const TOLD_NO_ROOM_MAX = 500;
+
+function toldNoRoomAll(home) {
+  try {
+    const all = JSON.parse(fs.readFileSync(path.join(home, TOLD_NO_ROOM_FILE), "utf8"));
+    return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+  } catch {
+    return {};
+  }
+}
+
+export function toldNoRoom(home, dir) {
+  return Number.isFinite(toldNoRoomAll(home)[folderKey(dir)]);
+}
+
+export function noteToldNoRoom(home, dir, now = Date.now()) {
+  const all = { ...toldNoRoomAll(home), [folderKey(dir)]: now };
+  const kept = Object.fromEntries(
+    Object.entries(all)
+      .filter(([, at]) => Number.isFinite(at))
+      .sort(([, a], [, b]) => b - a)
+      .slice(0, TOLD_NO_ROOM_MAX),
+  );
+  fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
+  const file = path.join(home, TOLD_NO_ROOM_FILE);
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(kept, null, 2), { mode: FILE_MODE });
+  fs.renameSync(tmp, file);
+}
+
 // A value that starts with "${...}" is a placeholder the agent didn't fill in
 // (Grok Build passes ${CLAUDE_PROJECT_DIR} through as text), not a folder. A
 // real folder may still hold "${" further in.

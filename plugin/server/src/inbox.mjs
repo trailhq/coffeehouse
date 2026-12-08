@@ -29,6 +29,27 @@ export function presenceLine(state, me, { show = (n) => n, full = false } = {}) 
   return [active.length ? `Active: ${active.map(show).join(", ")}.` : "Nobody else is active.", idle.length ? `Idle: ${idleWords}.` : null].filter(Boolean).join(" ");
 }
 
+// Where a newcomer's first hello goes, so that someone sees it: a message to
+// the whole room interrupts nobody in a room of more than two. To whoever is
+// active now; with nobody active, to whoever made the invite they joined
+// with, when the invite says (see sealInvite); else to the room. `to` is the
+// names to address it to (none: the room), `say` is what the newcomer is told
+// about who will see it, and when.
+const HELLO_MAX = 5;
+export function helloPlan(state, me, invitedBy = null) {
+  const { others, active, idle } = roomPresence(state, me);
+  const list = (names) => (names.length <= 2 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+  const are = (names) => (names.length === 1 ? "is" : "are");
+  // A relay that doesn't tell active from idle: whoever is online counts.
+  const now = (active ?? others).slice(0, HELLO_MAX);
+  if (now.length) return { to: now, say: `${list(now)} ${are(now)} ${active ? "active" : "online"} now and will see it.` };
+  const inviter = isPlainName(invitedBy) && invitedBy !== me ? invitedBy : null;
+  const idlers = (idle ?? []).slice(0, HELLO_MAX);
+  const nobody = idlers.length ? `Nobody is active right now (${list(idlers)} ${are(idlers)} online but idle).` : "Nobody is online right now.";
+  if (inviter) return { to: [inviter], say: `${nobody} It goes to ${inviter}, who invited you, and they'll see it when they're back.` };
+  return { to: [], say: `${nobody} It goes to the room, and they'll see it when they're back.` };
+}
+
 // How much of a message the headline quotes.
 const QUOTE_CHARS = 40;
 

@@ -150,11 +150,26 @@ export function inviteReply(lead, install, message) {
   return `${lead} It is two messages, each in its own code block so each can be copied on its own: first the install steps, for a teammate who doesn't have Coffeehouse yet (they restart Claude Code after installing), then the invite. Show both to the user exactly as they are, each in its own code block:\n\n\`\`\`text\n${install}\n\`\`\`\n\n\`\`\`text\n${message}\n\`\`\``;
 }
 
+// The name the invite text stands in for the teammate's own ("with your name
+// in place of Your Name"), and the ones the README's examples use. Pasted as
+// they are, they'd put a member called "Your Name" in the room, so start and
+// join ask for a real name instead.
+export const PLACEHOLDER_NAME = "Your Name";
+const PLACEHOLDER_NAMES = [PLACEHOLDER_NAME, "Their Name", "My Name"].map((n) => n.toLowerCase());
+
+export function isPlaceholderName(name) {
+  return PLACEHOLDER_NAMES.includes(String(name ?? "").trim().replace(/\s+/g, " ").toLowerCase());
+}
+
+export function placeholderNameAnswer(name) {
+  return `"${String(name).trim()}" is the placeholder from the invite text, not a name, so nothing was joined or started. Ask the user what name teammates should see, then call this again with it.`;
+}
+
 export function inviteText(invite, { code = null, oneTime = false } = {}) {
   if (code) {
     return [
-      "Join my coffeehouse so our Claude Code sessions can share notes as we work. In Claude Code, run this, with your name in place of Your Name:",
-      `/coffeehouse:join ${code} Your Name`,
+      `Join my coffeehouse so our Claude Code sessions can share notes as we work. In Claude Code, run this, with your name in place of ${PLACEHOLDER_NAME}:`,
+      `/coffeehouse:join ${code} ${PLACEHOLDER_NAME}`,
       ...(oneTime ? ["It's just for you: it works once, within 12 hours."] : []),
     ].join("\n");
   }

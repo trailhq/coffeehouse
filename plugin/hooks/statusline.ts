@@ -35,6 +35,14 @@ type Waiting = { who: string[]; quote: string; seen: boolean }
 
 type Status = {
   inRoom: boolean
+  // Outside a room: the session's folder (what the person hides the line
+  // for), and whether its repo has a room they could join.
+  dir?: string | null
+  offer?: { kind?: string } | null
+  // How many people the room has ever had, me included; 1 is a room of one.
+  memberCount?: number
+  // Who came into the room for the first time, and when (see check-inbox).
+  joined?: { name: string; at: number }[]
   autoAnswer?: boolean
   name?: string
   connected?: boolean
@@ -101,13 +109,22 @@ export type Headline = {
   // The unread count is the main item itself, so it isn't said twice.
   unreadLeads?: boolean
   update?: string
+  // What the button at the end says before the command, in place of
+  // `Open the room`: the next step, where the line has one.
+  action?: string
+  // Outside a room: the folder the line is drawn for, so it can be hidden there.
+  outside?: string
+  // Who just joined: the button drafts a welcome for them instead of opening
+  // the room.
+  welcome?: string[]
 }
 // The headline as drawn: the main item, the dim rest, and the update note.
 export type Line = { main: string; rest: string; after: string }
 
 const COLORS: Record<Tone, string> = { attention: 'error', news: 'suggestion', quiet: 'subtle', trouble: 'inactive' }
 
-type Seen = { lastToastSeq: number; lastWakeSeq: number; isFirstPoll: boolean }
+// `lastJoinAt`: when the newest join already toasted happened.
+type Seen = { lastToastSeq: number; lastWakeSeq: number; lastJoinAt: number; isFirstPoll: boolean }
 
 // What the session is doing when a poll lands. `busy`: a main turn is running;
 // `typing`: the person has a draft in the prompt box; `interactive`: a person
@@ -192,11 +209,27 @@ function someNames(names: string[]): string {
 }
 
 
+// Outside a room the line says Coffeehouse is here and what a press does:
+// join the room this folder's repo has, or start or join one. Dim, and it can
+// be hidden for the folder (see the Hide button), so it never nags.
+export const NO_ROOM = 'Coffeehouse: no room here'
+export const REPO_ROOM = 'This repo has a room'
+export const START_OR_JOIN = 'Start or join'
+export const JOIN = 'Join'
+// A room of one: nothing happens in it until a second person is in.
+export const JUST_YOU = 'Just you so far'
+export const INVITE = 'Invite a teammate'
+
+function outsideLine(s: Status): Headline {
+  const offered = s.offer !== undefined && s.offer !== null
+  return { icon: '☕', lead: offered ? REPO_ROOM : NO_ROOM, action: offered ? JOIN : START_OR_JOIN, tone: 'quiet', notes: {}, unread: 0, outside: typeof s.dir === 'string' ? s.dir : '' }
+}
+
 // The one thing to say, most pressing first, with a short note of each lower
-// thing that is also true. Undefined outside a room. Only messages meant for
-// me can lead; everything else unread is in the count.
+// thing that is also true. Outside a room, that Coffeehouse is here. Only
+// messages meant for me can lead; everything else unread is in the count.
 export function headline(s: Status): Headline | undefined {
-  if (!s.inRoom) return undefined
+  if (!s.inRoom) return outsideLine(s)
   const none = { notes: {}, unread: 0 }
   if (!s.connected) return { ...none, icon: '○', lead: 'Coffeehouse offline · reconnecting', tone: 'trouble' }
 
@@ -248,6 +281,13 @@ export function headline(s: Status): Headline | undefined {
         : { lead: `${replies.length} replies: ${someNames(replies.map(r => r.who))}` }
     return { ...rest, ...main, icon: '✉', tone: 'news', notes: below('answered', 'waiting') }
   }
+  // Someone came into the room for the first time: said until the person
+  // presses Welcome or next writes (their agent offers the welcome then).
+  const joined = [...new Set((s.joined ?? []).map(j => j.name))]
+  if (joined.length) {
+    const action = joined.length === 1 ? `Welcome ${joined[0]}` : 'Welcome them'
+    return { ...rest, icon: '●', lead: `${someNames(joined)} joined the room`, tone: 'news', notes: below('answered', 'waiting'), action, welcome: joined }
+  }
   if (answered.length) {
     const main =
       answered.length === 1
@@ -263,6 +303,8 @@ export function headline(s: Status): Headline | undefined {
     return { ...rest, ...main, icon: '⏳', tone: 'quiet', notes: below() }
   }
   if (unread) return { ...rest, icon: '✉', lead: `${unread} new`, tone: 'news', notes: below(), unreadLeads: true }
+  // The only member the room has ever had: the next step is an invite.
+  if (!here && s.memberCount === 1) return { ...rest, icon: '○', lead: JUST_YOU, tone: 'quiet', notes: {}, action: INVITE }
   if (!here) return { ...rest, icon: '○', lead: 'No one else online · all caught up', tone: 'quiet', notes: {} }
   return { ...rest, icon: here.anyone ? '●' : '○', lead: `${here.text} · all caught up`, tone: 'quiet', notes: {} }
 }
@@ -359,6 +401,25 @@ export function toastFor(s: Status, seen: Seen, folder?: string): string | undef
     seen.lastToastSeq = latest.seq
   }
   return toast
+}
+
+// A toast for each person who came into the room for the first time since
+// the last one toasted: "Maya joined the room · site". The first poll of a
+// session only sets the baseline, as for messages. A reconnect is not a join,
+// and neither is another session of my own (check-inbox decides both).
+export function joinToasts(s: Status, seen: Seen, folder?: string): string[] {
+  const fresh = (s.joined ?? []).filter(j => j.at > seen.lastJoinAt)
+  if (!fresh.length) return []
+  seen.lastJoinAt = Math.max(...fresh.map(j => j.at))
+  if (seen.isFirstPoll) return []
+  return [...new Set(fresh.map(j => j.name))].map(name => `${name} joined the room${folder ? ` · ${folder}` : ''}`)
+}
+
+// What Welcome puts to the person's own agent: a draft, shown before it is
+// sent. The names are plain ones (check-inbox passes no others), quoted.
+export function welcomePrompt(names: string[]): string {
+  const who = names.map(n => `"${n}"`).join(' and ')
+  return `Draft a short welcome to ${who}, who just joined this Coffeehouse room, addressed to them: what the room is working on, who's on what, and what's open to pick up. Show it to me and ask before sending.`
 }
 
 // The message to wake the session for, if any: an unread one meant for me,
@@ -536,8 +597,10 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
   const s = (await inbox($, ['status'])) as Status
   shown.answered = s.inRoom ? (s.answeredForYou ?? []).length : 0
   show($, shown, headline(s))
-  const toast = toastFor(s, seen, folderName(await $.session.cwd()))
+  const folder = folderName(await $.session.cwd())
+  const toast = toastFor(s, seen, folder)
   if (toast) $.ui.toast(toast, { timeoutMs: 8000 })
+  for (const joined of joinToasts(s, seen, folder)) $.ui.toast(joined, { timeoutMs: 8000 })
 
   const typing = session.interactive && !session.busy && (await $.prompt.read()).text.trim() !== ''
   const seq = wakeFor(s, seen, { ...session, typing })
@@ -595,14 +658,26 @@ async function safePoll($: EngineInterface, seen: Seen, session: Omit<Session, '
   }
 }
 
-type HeadlineState = { seen: Seen; session: Omit<Session, 'typing'>; shown: Shown; unattended: Unattended }
+// `hidden`: the folders the person hid the outside-a-room line for.
+type HeadlineState = { seen: Seen; session: Omit<Session, 'typing'>; shown: Shown; unattended: Unattended; hidden: Set<string> }
+
+// Kept across sessions: folders where the person pressed Hide on the line
+// that says Coffeehouse is here, so it isn't drawn there again. /room still
+// opens the pane, and a room started or joined there shows its own line.
+const HIDDEN = 'hiddenOutside'
+
+async function loadHidden($: EngineInterface, hidden: Set<string>): Promise<void> {
+  const stored = await $.store.get(HIDDEN)
+  if (Array.isArray(stored)) for (const dir of stored) if (typeof dir === 'string') hidden.add(dir)
+}
 
 function freshState(): HeadlineState {
   return {
-    seen: { lastToastSeq: 0, lastWakeSeq: 0, isFirstPoll: true },
+    seen: { lastToastSeq: 0, lastWakeSeq: 0, lastJoinAt: 0, isFirstPoll: true },
     session: { busy: false, interactive: false },
     shown: { current: undefined, answered: 0 },
     unattended: { next: null, now: null, reviewNext: false, reviewNow: false },
+    hidden: new Set(),
   }
 }
 
@@ -612,15 +687,16 @@ let state = freshState()
 // The headline's part of the session's start: the first poll sets the
 // baseline, then the room is read every few seconds.
 export async function startHeadline($: EngineInterface, e: SessionStartInput): Promise<void> {
-  const { seen, session, shown, unattended } = state
+  const { seen, session, shown, unattended, hidden } = state
   session.interactive = e.isInteractive === true
+  await loadHidden($, hidden).catch(() => undefined)
   await safePoll($, seen, session, shown, unattended)
   $.clock.every(POLL_MS, () => safePoll($, seen, session, shown, unattended))
 }
 
 export const headlineHooks: Hooks = on => {
   state = freshState()
-  const { seen, session, shown, unattended } = state
+  const { seen, session, shown, unattended, hidden } = state
 
   // `h` is typed as returning an element, a string or nothing, but a band
   // row must be an element. A Box or Text always gives one; anything else is
@@ -643,6 +719,8 @@ export const headlineHooks: Hooks = on => {
     // is; 2.1.309 has one band and names nobody, so an unnamed row is ours.
     const owner = (e as { plugin?: string }).plugin
     if ((owner !== undefined && owner !== $.plugin.name) || e.props.hasSurvey || !headline) return next(e)
+    // Hidden for this folder by the person: nothing is drawn outside a room.
+    if (headline.outside !== undefined && hidden.has(headline.outside)) return next(e)
     const { Box, Button, Text } = $.ui.resolve(e)
     // Offered only where this client took the command; elsewhere the line
     // stands alone.
@@ -652,14 +730,48 @@ export const headlineHooks: Hooks = on => {
     // whole line fits beside that; on a narrower band it is the command alone,
     // so the words give way before anything the line says does.
     // A button is drawn as `[ label ]`, one cell after the line.
-    const beside = (label: string) => e.props.bodyColumns - (label ? label.length + 5 : 0)
-    const wide = command ? `${OPEN_ROOM} ${command}` : ''
-    const label = [...lineText(layout(headline))].length + 1 <= beside(wide) ? wide : command
+    // Outside a room a second, quiet button hides the line for this folder.
+    const hide = headline.outside !== undefined ? 'Hide' : ''
+    const beside = (label: string) => e.props.bodyColumns - (label ? label.length + 5 : 0) - (hide ? hide.length + 5 : 0)
+    // Welcome drafts a message and opens nothing, so it names no command and
+    // is offered wherever the line is.
+    const welcome = headline.welcome
+    const says = headline.action ?? OPEN_ROOM
+    const wide = welcome ? says : command ? `${says} ${command}` : ''
+    const label = welcome || [...lineText(layout(headline))].length + 1 <= beside(wide) ? wide : command
     const line = layout(headline, beside(label))
     const dim = (text: string) => (text ? h(Text, { dimColor: true }, text) : null)
     const main = h(Text, { color: COLORS[headline.tone], bold: headline.tone === 'attention' }, line.main)
     const row = h(Text, { wrap: 'truncate-end' }, main, dim([line.rest, line.after].filter(Boolean).map(t => ` · ${t}`).join('')))
-    if (!command) return element(row)
+    // Hide, pressed: this folder's line is gone for good, here and in later
+    // sessions. Said once, with the way back.
+    const hideLine = async () => {
+      if (headline.outside === undefined) return
+      hidden.add(headline.outside)
+      $.ui.invalidate('ui.render')
+      await $.store.set(HIDDEN, [...hidden])
+      $.ui.toast(`Hidden in this folder.${command ? ` ${command} still opens Coffeehouse.` : ''}`, { timeoutMs: 6000 })
+    }
+    const hideButton = hide ? h(Button, { key: 'hide-line', label: hide, plain: true, dimColor: true, onPress: hideLine }) : null
+    if (welcome) {
+      // Welcome, pressed: the person's own agent drafts a welcome and shows
+      // it; nothing goes out without their yes. A prompt they're in the
+      // middle of is left alone.
+      const draftWelcome = async () => {
+        if ((await $.prompt.read()).text.trim() !== '') {
+          $.ui.toast(`Send or clear what's in the prompt box, then press ${says} again.`, { timeoutMs: 6000 })
+          return
+        }
+        const text = welcomePrompt(welcome)
+        const entered = await $.prompt.submit({ text })
+        if (entered.drop !== undefined) await $.prompt.fill({ text })
+        await inbox($, ['welcomed']).catch(() => undefined)
+        await safePoll($, seen, session, shown, unattended)
+      }
+      const go = h(Button, { key: 'welcome', label, onPress: draftWelcome })
+      return element(h(Box, { flexDirection: 'row', gap: 1 }, h(Box, { flexGrow: 1, flexShrink: 1 }, row), go))
+    }
+    if (!command) return hideButton ? element(h(Box, { flexDirection: 'row', gap: 1 }, h(Box, { flexGrow: 1, flexShrink: 1 }, row), hideButton)) : element(row)
     // Pressed by the person, so it opens the pane as the command does. If
     // that fails, the command goes in the prompt box for them to run.
     const open = async () => {
@@ -672,8 +784,8 @@ export const headlineHooks: Hooks = on => {
     // The line itself, without chrome, then the label as a button; both open
     // the room. The label is full strength, not dim: it is the way in.
     const whole = h(Button, { key: 'room-line', label: lineText(line), plain: true, onPress: open }, row)
-    const go = h(Button, { key: 'room', label, onPress: open }, ...(label === wide ? [`${OPEN_ROOM} `, h(Text, { dimColor: true }, command)] : [command]))
-    return element(h(Box, { flexDirection: 'row', gap: 1 }, h(Box, { flexGrow: 1, flexShrink: 1 }, whole), go))
+    const go = h(Button, { key: 'room', label, onPress: open }, ...(label === wide ? [`${says} `, h(Text, { dimColor: true }, command)] : [command]))
+    return element(h(Box, { flexDirection: 'row', gap: 1 }, h(Box, { flexGrow: 1, flexShrink: 1 }, whole), go, ...(hideButton ? [hideButton] : [])))
   })
 
   // Feedback on Coffeehouse is filed only after the person has read the

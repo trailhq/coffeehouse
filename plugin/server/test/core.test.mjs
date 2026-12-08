@@ -723,8 +723,11 @@ test("a session in a repo that publishes its room is offered it, and asked befor
   assert.match(out, /This repo has a coffeehouse/);
   assert.match(out, /don't join unless they say yes/);
   assert.match(out, /Ask what name/);
-  // No room published: nothing to say.
-  assert.equal(sessionHook(home, fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-repo-"))), "");
+  // No room published: no offer; that Coffeehouse is installed is said once
+  // for the folder (see first-exchange.test.mjs), then nothing.
+  const bare = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-repo-"));
+  assert.doesNotMatch(sessionHook(home, bare), /This repo has a coffeehouse/);
+  assert.equal(sessionHook(home, bare), "");
   // Already in a room: the usual line, no offer.
   new Store(home, repo).saveRoom({ relayUrl: "https://relay.example", room: "abc123", token: "t", key: "k", name: "Prats", member: "m" });
   assert.doesNotMatch(sessionHook(home, repo), /This repo has a coffeehouse/);
