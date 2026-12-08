@@ -81,7 +81,9 @@ test("a report that carries an invite or a room's secrets is refused", () => {
   // An invite glued to other text is still one; a word that only ends like the prefix is not.
   assert.match(leakIn(`invite:${encodeInvite(room)}`), /invite/);
   assert.equal(leakIn("Restored from backup1.2026-12-01-nightly-archive and the room came back."), null);
-  assert.match(leakIn("The log had ghp_abcdefghijklmnopqrstuvwxyz0123456789 in it."), /GitHub token/);
+  // Built at run time, so secret scanners don't take the sample for a real token.
+  const sampleToken = ["ghp", "abcdefghijklmnopqrstuvwxyz0123456789"].join("_");
+  assert.match(leakIn(`The log had ${sampleToken} in it.`), /GitHub token/);
 });
 
 test("a report that copies what a teammate wrote in the room is refused, and the reporter's own words are not", () => {
