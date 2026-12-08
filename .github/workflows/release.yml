@@ -10,6 +10,8 @@
 #   → the version commit onto main, tagged and published as a GitHub Release
 #     carrying the plugin as a zip, ready to upload to a claude.ai
 #     organization library
+#   → with ORG_MARKETPLACE_REPO set, that organization's private marketplace
+#     pointed at the new tag, so its library syncs it instead
 #
 # Main changes only once everything before it has passed, and only by a
 # fast-forward: if main moved during the run, nothing is published and the
@@ -31,6 +33,10 @@
 #                                     to staging and passes the e2e there
 #                                     before production
 #              RELEASE_APP_CLIENT_ID  the release app's client id
+#              ORG_MARKETPLACE_REPO   a private repository (name only, same
+#                                     owner) a claude.ai organization syncs
+#                                     its plugin library from; set, each
+#                                     release points its entry at the new tag
 #   secrets    CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID,
 #              RELEASE_APP_PRIVATE_KEY (environment "relay", whose deployment
 #              branches should be limited to main)
@@ -270,3 +276,42 @@ jobs:
             --title "Coffeehouse ${VERSION}" \
             --generate-notes \
             --notes "Installs from this repository's marketplace get ${VERSION} when they update the marketplace. For a claude.ai organization library: download coffeehouse-${VERSION}.zip below, then in claude.ai open Organization settings, Plugins, Coffeehouse, and choose Upload new version."
+      # A claude.ai organization can sync its plugin library from a private
+      # GitHub repository holding a marketplace.json, but not from a public
+      # one like this. Set ORG_MARKETPLACE_REPO to the name of such a
+      # repository, owned by this repository's owner, whose entry for this plugin is a git-subdir source of this
+      # repository's plugin/ folder; each release then points that entry at
+      # its tag, and the organization's sync picks the new version up. The
+      # release app must be installed on that repository too, with Contents
+      # (read and write).
+      - name: Token for the organization's marketplace
+        id: marketplace-app
+        if: vars.ORG_MARKETPLACE_REPO != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ vars.ORG_MARKETPLACE_REPO }}
+      - name: Point the organization's marketplace at this release
+        if: vars.ORG_MARKETPLACE_REPO != ''
+        env:
+          MARKETPLACE_REPO: ${{ github.repository_owner }}/${{ vars.ORG_MARKETPLACE_REPO }}
+          MARKETPLACE_TOKEN: ${{ steps.marketplace-app.outputs.token }}
+        run: |
+          dir=$(mktemp -d)
+          git clone -q --depth 1 "https://x-access-token:${MARKETPLACE_TOKEN}@github.com/${MARKETPLACE_REPO}.git" "$dir"
+          file="$dir/.claude-plugin/marketplace.json"
+          name=$(jq -r .name plugin/.claude-plugin/plugin.json)
+          jq --arg name "$name" '[.plugins[] | select(.name == $name)] | length' "$file" | grep -qx 1 || {
+            echo "::error::${MARKETPLACE_REPO}'s marketplace.json has no single plugin named ${name}; nothing changed there."
+            exit 1
+          }
+          jq --arg name "$name" --arg ref "coffeehouse--v${VERSION}" --arg version "$VERSION" \
+            '.plugins |= map(if .name == $name then .source.ref = $ref | .version = $version else . end)' \
+            "$file" > "$file.new" && mv "$file.new" "$file"
+          cd "$dir"
+          if git diff --quiet; then echo "${MARKETPLACE_REPO} already points at ${VERSION}."; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -qam "Coffeehouse ${VERSION}" -m "So the organization's plugin library syncs the release tagged coffeehouse--v${VERSION}."
+          git push -q origin HEAD

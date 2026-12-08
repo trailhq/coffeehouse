@@ -1,4 +1,4 @@
-// bin/node.sh starts the room's server and hooks. An agent opened from the
+// scripts/node.sh starts the room's server and hooks. An agent opened from the
 // Dock often has no `node` on its PATH though the person's terminal does, and
 // a bare `node` then failed with "ENOENT". The launcher checks first, and
 // when there is no Node it can use, says what went wrong and the steps to fix
@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-const LAUNCHER = path.join(pluginRoot, "bin", "node.sh");
+const LAUNCHER = path.join(pluginRoot, "scripts", "node.sh");
 const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 // Windows has no sh outside Git Bash; the launcher is not what runs there.
 const opts = { skip: process.platform === "win32" };
@@ -142,12 +142,12 @@ test("every adapter starts its server and each hook through the launcher, never 
   for (const adapter of ["claude-code", "codex", "grok"]) {
     const server = readJson(path.join(pluginRoot, "adapters", adapter, "mcp.json")).mcpServers.coffeehouse;
     assert.equal(server.command, "sh", adapter);
-    assert.match(server.args[0], /(^\.|^\$\{CLAUDE_PLUGIN_ROOT\})\/bin\/node\.sh$/, adapter);
+    assert.match(server.args[0], /(^\.|^\$\{CLAUDE_PLUGIN_ROOT\})\/scripts\/node\.sh$/, adapter);
     assert.match(server.args[1], /\/server\/dist\/server\.mjs$/, adapter);
     const hooks = readJson(path.join(pluginRoot, "adapters", adapter, "hooks.json")).hooks;
     for (const [event, groups] of Object.entries(hooks)) {
       for (const hook of groups.flatMap((g) => g.hooks)) {
-        assert.match(hook.command, /^sh "\$\{CLAUDE_PLUGIN_ROOT\}\/bin\/node\.sh" "\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/check-inbox\.mjs" \w+ /, `${adapter} ${event}`);
+        assert.match(hook.command, /^sh "\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/node\.sh" "\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/check-inbox\.mjs" \w+ /, `${adapter} ${event}`);
       }
     }
   }
@@ -158,4 +158,11 @@ test("the real thing: the launcher starts this Node on a script", opts, () => {
   fs.writeFileSync(path.join(dir, "hi.mjs"), "console.log(process.versions.node, process.argv.slice(2).join('|'));\n");
   const ran = launch([path.join(dir, "hi.mjs"), "one two", "three"], { pathDirs: [path.dirname(process.execPath)] });
   assert.equal(ran.out, `${process.versions.node} one two|three\n`);
+});
+
+// claude.ai refuses a plugin with a top-level bin/ folder, whether an
+// organization uploads its zip or syncs it from GitHub, so the launcher lives
+// in scripts/ and nothing may bring a bin/ back.
+test("the plugin has no top-level bin/ folder, which claude.ai refuses", () => {
+  assert.equal(fs.existsSync(path.join(pluginRoot, "bin")), false);
 });
