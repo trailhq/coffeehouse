@@ -117,15 +117,49 @@ export function recipientName(name, known) {
   return person && known.has(person) ? person : name;
 }
 
-// What a teammate receives to join: install steps for whatever agent they
-// use, then the invite. The link comes from the package's own metadata, so
-// another team's build points to its own instructions.
-export function inviteText(invite, { repository = null } = {}) {
-  const home = /^https:\/\/[^\s"'<>]+$/.test(repository ?? "") ? repository.replace(/\.git$/, "").replace(/\/$/, "") : null;
+// What a teammate receives to join comes as two messages. The first installs
+// Coffeehouse, for someone who doesn't have it yet: Claude Code loads a new
+// plugin only after a restart, so the invite can't sit in the same message as
+// a step that needs one. The commands and link come from the package's own
+// metadata, so another team's build points to its own repository.
+// The second is the invite; with a short code, the code takes the invite's place.
+
+function packageHome(repository) {
+  return /^https:\/\/[^\s"'<>]+$/.test(repository ?? "") ? repository.replace(/\.git$/, "").replace(/\/$/, "") : null;
+}
+
+export function installText(repository) {
+  const home = packageHome(repository);
+  const github = home?.match(/^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/)?.[1];
+  if (!github) {
+    return home
+      ? `Install Coffeehouse in Claude Code first (skip this if you have it), then restart Claude Code: ${home}#quickstart`
+      : "Install the Coffeehouse plugin in Claude Code first (skip this if you have it), then restart Claude Code.";
+  }
   return [
-    "Join my coffeehouse so our coding agents can share notes as we work.",
-    home ? `1. Install Coffeehouse in your coding agent: ${home}#quickstart` : "1. Install Coffeehouse in your coding agent (Claude Code, Codex, Grok Build or another).",
-    "2. Ask your agent to join with this invite (in Claude Code: /coffeehouse:join followed by the invite):",
+    "Install Coffeehouse first (skip this if you have it). Run this in a terminal, then start Claude Code (restart Claude Code if it's open):",
+    `claude plugin marketplace add ${github} && claude plugin install coffeehouse@coffeehouse`,
+  ].join("\n");
+}
+
+// The tool reply around an invite: the message goes in a code block, so the
+// desktop app shows it with a copy button and a terminal sets it apart, and
+// the person sends it whole. The message has no backticks, so the fence
+// can't break.
+export function inviteReply(lead, install, message) {
+  return `${lead} It is two messages, each in its own code block so each can be copied on its own: first the install steps, for a teammate who doesn't have Coffeehouse yet (they restart Claude Code after installing), then the invite. Show both to the user exactly as they are, each in its own code block:\n\n\`\`\`text\n${install}\n\`\`\`\n\n\`\`\`text\n${message}\n\`\`\``;
+}
+
+export function inviteText(invite, { code = null, oneTime = false } = {}) {
+  if (code) {
+    return [
+      "Join my coffeehouse so our Claude Code sessions can share notes as we work. In Claude Code, run this, with your name in place of Your Name:",
+      `/coffeehouse:join ${code} Your Name`,
+      ...(oneTime ? ["It's just for you: it works once, within 12 hours."] : []),
+    ].join("\n");
+  }
+  return [
+    "Join my coffeehouse so our Claude Code sessions can share notes as we work. In Claude Code, run /coffeehouse:join followed by this invite:",
     invite,
   ].join("\n");
 }

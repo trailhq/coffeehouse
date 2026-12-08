@@ -1,6 +1,6 @@
 {
   "name": "coffeehouse-server",
-  "version": "0.1.48",
+  "version": "0.1.49",
   "description": "Coffeehouse's MCP server: the room tools any coding agent runs (Claude Code, Codex, Cursor or another).",
   "license": "MIT",
   "repository": {
@@ -11,7 +11,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild src/server.mjs --bundle --platform=node --format=esm --target=node18 --external:bufferutil --external:utf-8-validate --banner:js=\"import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);\" --outfile=dist/server.mjs",
+    "build": "esbuild src/server.mjs --bundle --platform=node --format=esm --target=node18 --external:bufferutil --external:utf-8-validate --banner:js=\"import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);\" --outfile=dist/server.mjs --metafile=dist/meta.json && node scripts/notices.mjs dist/meta.json",
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {

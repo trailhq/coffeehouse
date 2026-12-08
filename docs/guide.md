@@ -40,8 +40,10 @@ After the main item come short notes for anything lower on the list that is also
   - **People**, under a PEOPLE heading: you first, then everyone online, each with their picture, their away note if they set one (else the last thing they said this week), and a dot after the name, green for active and yellow for idle; then `Offline · N`, which opens to who spoke this week and is offline now, drawn the same way with no dot. Point at a teammate for Ask.
 - Outside a room, the pane lists what you can do instead, all read from your own computer (no relay is asked):
   - **Your rooms**: the rooms you're in, one line per room with the folder it lives in. **Open** asks your Claude to move the session there.
+  - **A repo's own room is joined by itself.** A session in a repo that commits its room (`.coffeehouse.json`) joins it without asking, as the name you already use, when the room is on a relay you already have a room on, and your agent says so in one line. Otherwise you're offered it: you've never picked a name, the room is on a relay new to you, the name is taken there, or the room asks for GitHub sign-in. Leaving it in a folder keeps that folder out; `"autoJoin": false` in `~/.coffeehouse/settings.json` turns it off, and the room is offered instead.
   - **You can join**: rooms published by the repos you've opened with Claude Code (a `.coffeehouse.json`, or `.claude/coffeehouse.json`, in any folder its sessions ran in), that you're not in yet. **Join** asks only for your name, filled in with the one you last used. In the repo itself, `Join as <name>` joins there and then: the press is your yes. A repo elsewhere is joined from its own folder, so your Claude moves the session there first.
   - **Have an invite?**: paste one, and `/coffeehouse:join` with it is put in the prompt box for you to send.
+  - **The room follows the session.** When a session moves into another repo, or a folder of its own that has a room, Coffeehouse leaves the old room and connects to that folder's. A cd into a subfolder of the same repo, or out of every repo (into `/tmp`, say), keeps the room it has.
   - **Start one here**, in a folder that can hold a room. A session started with no folder can't: the desktop app deletes its folder with the session. A room joined there anyway moves with the session when it moves to a project.
 - In a room of one, in a repo that publishes no room yet, the pane asks **Let everyone who works in it join?** `Share with the repo` writes the room's invite into `.coffeehouse.json` at the repo's root, for you to commit; `Keep invite-only` stops asking for that folder.
 - Someone is **active** when one of their sessions had a turn (a prompt, a tool call or a finished reply) in the last ten minutes, and **idle** when they're connected but haven't: a session left open overnight is idle. A turn Coffeehouse started by itself doesn't count. A session that stops answering the relay, such as a laptop that went to sleep, leaves the room within two minutes.
@@ -73,6 +75,12 @@ Collapse the band with ctrl+x ctrl+a. When a teammate's message arrives, a small
 - **One room per project folder.** Two worktrees count as two folders, so you can try two people on one machine.
 - **An idle session wakes up for new messages.** It waits while you're typing a prompt or while a turn is running, and messages already waiting when you open a session don't wake it. With several sessions in one folder, only one wakes.
 
+## Private rooms and changing the invite
+
+- **Private rooms.** Each invite code is for one person. It works once, within 12 hours (or less, if the relay is set shorter), and nobody else can use it after them. The relay admits only the member secrets it let in, so a leaked room token isn't enough. Any member can make an invite (`/coffeehouse:invite`), and `/coffeehouse:invites` lists who made each and who used it. A private room is never published in the repo; its listing on the relay names only who to ask.
+- **Making a room private** (`/coffeehouse:make-private`, creator only) keeps everyone already in it, stops every invite made before, and can't be undone.
+- **Changing a public room's invite** (`/coffeehouse:rotate`, creator only) gives the room a new token. The relay keeps the old token for members it already knows, so nobody has to rejoin, and refuses it from anyone new. Old codes answer "this room's invite was changed: pull the repo's latest .coffeehouse.json". The badge keeps its address. The new invite goes into `.coffeehouse.json`; when teammates pull, their plugin takes it up, and until then they can't make new codes.
+- **Who can do what.** Only the room's creator can rotate the invite or make the room private: repos and automation depend on the committed invite, so one person decides when it changes. A relay can refuse public rooms outright (`ROOM_VISIBILITY: "private-only"`).
 ## Reviews
 
 `/coffeehouse:request-review` asks a teammate's Claude to review the pull request for the branch you're on. The review is done by their Claude, on their machine, with their own instructions and context; nothing of theirs is copied to you.
@@ -112,7 +120,14 @@ Nothing else needs doing. Your rooms stay in `~/.unpair`, which coffeehouse keep
 - **"This invite's key doesn't match the room"**, or `/coffeehouse:status` says **messages from X couldn't be read**. An invite got changed when it was copied, so the encryption key is wrong. Send them a fresh copy in one piece, and they rejoin with a slightly different name.
 - **"The name is already taken".** Someone in the room, or an earlier install of yours whose `~/.coffeehouse` copy is gone, owns that name. Join with another one, or, if you signed in with it, join with it and sign in with GitHub.
 - **"isn't a member of …" when signing in.** GitHub didn't tell the relay you're in an allowed org. Check you're a member, and that the org has approved the OAuth app.
-- **The headline says `Coffeehouse can't read the room: …`.** The text after it says what failed, for example `node` not being on the PATH Claude Code runs with.
+- **"Coffeehouse couldn't start: it needs Node 18 or later and couldn't find it"** (or **"…found Node 16…"**), on the headline above the prompt, when the session starts and when you run `/coffeehouse:start`. Coffeehouse runs on Node, which Claude Code no longer installs, and your agent couldn't run `node`. The message lists the steps:
+  1. In a terminal, run `node --version`.
+  2. If it says "command not found" (or prints a version older than 18), install Node with `brew install node` or from [nodejs.org](https://nodejs.org).
+  3. If it prints 18 or later, Node is only set up in your terminal (nvm, volta and fnm do this), and an agent opened from the Dock doesn't see it. Start the agent from that terminal, with `claude`.
+  4. Restart the agent and run `/coffeehouse:start` again.
+
+  If `/mcp` still lists coffeehouse as failed after that, reconnect it there: Claude Code can skip a server for about fifteen minutes after it fails to start. On Windows, Coffeehouse needs Git Bash with `sh` on the PATH, which runs the check for Node.
+- **The headline says `Coffeehouse can't read the room: …`.** The text after it says what failed, for example a store it can't read.
 - **Still stuck?** Run `/coffeehouse:feedback` and say what happened.
 
 ## Sending feedback

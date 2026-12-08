@@ -14,6 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { inviteIn } from "./invite-of.mjs";
 
 const relay = process.argv[2] || "http://localhost:8787";
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -71,7 +72,7 @@ const seqOf = (sent) => Number(sent.match(/Sent as #(\d+)/)[1]);
 
 const author = await session(authorDir, homes.author);
 const reviewer = await session(reviewerDir, homes.reviewer, { COFFEEHOUSE_REVIEW_DRY_RUN: "1" });
-const invite = (await author.call("start", { name: "Rushabh" })).match(/up1\.[A-Za-z0-9_-]+/)[0];
+const invite = inviteIn(await author.call("start", { name: "Rushabh" }));
 await reviewer.call("join", { invite, name: "Saxena" });
 await wait(500);
 

@@ -142,6 +142,7 @@ test("a woken turn may only read and draft, and anything else is denied", () => 
 
 test("with auto-answer on, a woken turn may send answers to questions and nothing else", () => {
   const { home, folder, store } = room();
+  store.appendMessage(ask(2));
   updateSettings(path.join(home, ".coffeehouse"), { autoAnswer: true });
   hook("session", { home, folder });
   store.updateHookState({ pendingWake: { session: "s1", seq: 2, mode: "answer" } });
@@ -716,4 +717,40 @@ test("the prompt hook gives a one-line wake the rules the module passed with its
   store.appendMessage(ask(2));
   execFileSync(process.execPath, [HOOK, "wake", "2", "--features=commands,wake"], { env });
   assert.ok(context(line).startsWith(wakeRules({ autoAnswer: false })));
+});
+
+// From the pre-launch security audit (issue #94): a woken answer took any
+// reply_to and any recipients, so anyone holding the invite could have an
+// answer sent wherever they pointed it. It may only answer a question waiting
+// on the person, and it goes back to whoever asked.
+test("a woken answer only answers a question waiting on the person, back to whoever asked", () => {
+  const { home, folder, store } = room();
+  store.appendMessage(ask(2));
+  store.appendMessage(ask(3, { to: ["Riley"] }));
+  updateSettings(path.join(home, ".coffeehouse"), { autoAnswer: true });
+  hook("session", { home, folder });
+  store.updateHookState({ pendingWake: { session: "s1", seq: 2, mode: "answer" } });
+  hook("prompt", { home, folder, input: { prompt: `messages ${WAKE_MARK}` } });
+  const send = (extra) => decision(hook("pretool", { home, folder, input: { tool_name: "mcp__coffeehouse__send", tool_input: { kind: "answer", body: "yes", ...extra } } }));
+  assert.equal(send({ reply_to: 2 }), "allow");
+  assert.equal(send({ reply_to: 3 }), "deny", "a question put to someone else");
+  assert.equal(send({ reply_to: 99 }), "deny", "no such question");
+  assert.equal(send({ reply_to: 2, to: ["Riley"] }), "deny", "sent to someone other than whoever asked");
+  assert.equal(send({ reply_to: 2, to: ["Priya"] }), "allow", "back to whoever asked, named");
+  assert.equal(send({ reply_to: 2, to: ["Priya's Codex"] }), "allow", "or by the label their messages show");
+});
+
+// Claude Code's module asks this before a woken turn's answer goes out: it
+// reads the same rule as the hooks' gate, from the store.
+test("the answerable step says whether a question is waiting on the person", () => {
+  const { home, folder, store } = room();
+  store.appendMessage(ask(2));
+  store.appendMessage(ask(3, { to: ["Riley"] }));
+  const answerable = (seq, to = []) =>
+    JSON.parse(execFileSync(process.execPath, [HOOK, "answerable", String(seq), JSON.stringify(to)], { env: { PATH: process.env.PATH, HOME: home, CLAUDE_PROJECT_DIR: folder } }).toString());
+  assert.deepEqual(answerable(2), { ok: true });
+  assert.deepEqual(answerable(2, ["Priya"]), { ok: true }, "back to whoever asked");
+  assert.deepEqual(answerable(2, ["Riley"]), { ok: false, why: "to" }, "to someone else");
+  assert.deepEqual(answerable(3), { ok: false, why: "question" }, "put to someone else");
+  assert.deepEqual(answerable(99), { ok: false, why: "question" }, "no such question");
 });

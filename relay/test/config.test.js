@@ -62,13 +62,20 @@ test("our live Worker is coffeehouse, so the relay's address is coffeehouse.<sub
 });
 
 // Ours didn't create Room as the template does: it took Room, with every
-// room's data, over from the Worker that came before it.
+// room's data, over from the Worker that came before it. Classes added after
+// that (v2 on) are created the same way in both.
 for (const [label, config, from] of [["our live config", ours, "unpair-relay"], ["our staging env", { ...ours, ...ours.env?.staging }, "unpair-relay-staging"]]) {
-  test(`${label} took the template's Durable Object classes over from ${from}`, () => {
-    const created = template.migrations.flatMap((m) => m.new_sqlite_classes ?? []);
-    assert.deepEqual(config.migrations, [{ tag: "v1", transferred_classes: created.map((c) => ({ from: c, from_script: from, to: c })) }]);
+  test(`${label} took the template's first Durable Object classes over from ${from}, and adds later ones as the template does`, () => {
+    const [first, ...later] = template.migrations;
+    assert.deepEqual(config.migrations[0], { tag: "v1", transferred_classes: first.new_sqlite_classes.map((c) => ({ from: c, from_script: from, to: c })) });
+    assert.deepEqual(config.migrations.slice(1), later);
   });
 }
+
+test("the template binds DIRECTORY and creates it in migration v2", () => {
+  assert.deepEqual(template.durable_objects.bindings.find((b) => b.name === "DIRECTORY"), { name: "DIRECTORY", class_name: "Directory" });
+  assert.deepEqual(template.migrations[1], { tag: "v2", new_sqlite_classes: ["Directory"] });
+});
 
 for (const [label, config] of [["our live config", ours], ["our staging env", { ...ours, ...ours.env?.staging }]]) {
   test(`${label} repeats the template's shared parts unchanged`, () => {
@@ -88,4 +95,12 @@ test("our staging env has its own limiter namespaces and database, apart from li
 
 test("the JSONC reader keeps // inside strings and drops comments and trailing commas", () => {
   assert.deepEqual(parseJsonc('// c\n{ "a": "https://x/y", /* b */ "b": [1, 2,], }'), { a: "https://x/y", b: [1, 2] });
+});
+
+test("index.js exports only handlers: the Workers runtime refuses to start on any other export", async () => {
+  await import("./harness.js"); // stands in for cloudflare:workers
+  const mod = await import("../src/index.js");
+  for (const [name, value] of Object.entries(mod)) {
+    assert.equal(typeof value === "function" || (name === "default" && typeof value?.fetch === "function"), true, `${name} is not a class or handler`);
+  }
 });

@@ -1,8 +1,9 @@
 import type { EngineInterface, RenderElement, RenderNode, SessionStartInput } from 'claude-code'
 
 import type { Hooks } from './register'
-import { openRoom, roomCommand } from './room'
+import { followFolder, openRoom, roomCommand } from './room'
 import { heardAnswer, heardPrompt } from './one-yes'
+import { NoNode, runNode } from './node'
 import { coffeehouseTool } from './tool-names'
 
 // The Coffeehouse headline: one colored row above the prompt that says the single
@@ -513,7 +514,7 @@ const ANSWER_ALONE =
 // to load a module that names it at all, which drops the whole headline.
 async function inbox($: EngineInterface, args: string[]): Promise<unknown> {
   const env = { CLAUDE_PROJECT_DIR: await $.session.cwd() }
-  const ran = await $.process.run(['node', `${$.plugin.root}/hooks/check-inbox.mjs`, ...args], {
+  const ran = await runNode($, [`${$.plugin.root}/hooks/check-inbox.mjs`, ...args], {
     env,
     timeoutMs: 5000,
   })
@@ -578,6 +579,10 @@ export function folderName(dir: string): string {
 // Says why, so a broken setup (no `node` on the PATH, a store it can't read)
 // can be told apart from a quiet room.
 export function unavailable(err: unknown): Headline {
+  // No Node to run with: what went wrong, in the launcher's words and whole.
+  // The headline is one row, so it says where the steps are: the prompt hook
+  // shows them under the command, and the session hook gave them to Claude.
+  if (err instanceof NoNode) return { icon: '○', lead: `${err.message.split('\n')[0]} Run /coffeehouse:start for the steps to fix it.`, tone: 'trouble', notes: {}, unread: 0 }
   const why = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim()
   return { icon: '○', lead: `Coffeehouse can't read the room: ${why.length > 100 ? `${why.slice(0, 99)}…` : why || 'unknown error'}`, tone: 'trouble', notes: {}, unread: 0 }
 }
@@ -697,14 +702,18 @@ export const headlineHooks: Hooks = on => {
     }
     return next(e)
   })
-  on('turn.complete', async (_, e, next) => {
+  on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
       session.busy = false
       unattended.now = null
       unattended.reviewNow = false
     }
     const done = await next(e)
-    if (e.agentId === undefined) heardAnswer(done.text)
+    if (e.agentId === undefined) {
+      heardAnswer(done.text)
+      // A turn that moved the session: the room pane reads the new folder.
+      await followFolder($).catch(() => undefined)
+    }
     return done
   })
 
@@ -809,6 +818,16 @@ export const headlineHooks: Hooks = on => {
     const { kind, body, reply_to } = e as { kind?: unknown; body?: unknown; reply_to?: unknown }
     if (kind !== 'answer' || typeof reply_to !== 'number') {
       return { deny: 'coffeehouse: with nobody at the keyboard, only an answer to a question (kind answer, with reply_to) can be sent. Draft this one and show it to your user for a yes.' }
+    }
+    // Only a question waiting on the person, and only back to whoever asked:
+    // a teammate can't point an answer at another message or another person.
+    // The hook script checks the store; if it can't, the answer is held.
+    const to = (e as { to?: unknown }).to
+    const verdict = (await inbox($, ['answerable', String(reply_to), JSON.stringify(to ?? [])]).catch(() => null)) as { ok?: unknown; why?: unknown } | null
+    if (verdict?.ok !== true) {
+      return verdict?.why === 'to'
+        ? { deny: 'coffeehouse: with nobody at the keyboard, an answer goes back to whoever asked, and to no one else. Draft it and show it to your user for a yes.' }
+        : { deny: `coffeehouse: with nobody at the keyboard, only an answer to a question that's waiting on your user can be sent, and #${reply_to} isn't one. Draft it and show it to your user for a yes.` }
     }
     // A review's decisions are the person's; a woken turn sends only what
     // its own review found. The same list as in server/src/wake.mjs.

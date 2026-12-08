@@ -55,16 +55,31 @@ test("a sender's client is kept only as plain short text", () => {
   assert.equal(plainClient(null), null);
 });
 
-test("the invite a teammate receives works for any agent, and points to the install steps when known", () => {
+test("the invite a teammate receives works for any agent, and leaves the install steps to their own message", () => {
   const invite = "up1.abcdefghijklmnopqrstuvwxyz";
   const plain = inviteText(invite, { repository: null });
   assert.ok(plain.includes(invite));
   assert.doesNotMatch(plain, /Claudes|Load the Coffeehouse plugin/);
-  assert.match(plain, /coding agent/);
-  assert.match(plain, /Claude Code: \/coffeehouse:join/, "Claude Code users still get their command");
-  const linked = inviteText(invite, { repository: "https://github.com/acme/coffeehouse.git" });
-  assert.match(linked, /https:\/\/github\.com\/acme\/coffeehouse#quickstart/);
-  assert.doesNotMatch(inviteText(invite, { repository: "javascript:alert(1)" }), /javascript:/);
+  assert.match(plain, /Claude Code/);
+  assert.match(plain, /\/coffeehouse:join/);
+  for (const text of [plain, inviteText(null, { code: "K7QM-4XPA-9RTW-HD3F" })]) assert.doesNotMatch(text, /coding agent|another agent/i, "the invite names Claude Code, not agents in general");
+  assert.doesNotMatch(plain, /Install|#quickstart/, "installing is the other message");
+});
+
+test("the install message gives Claude Code's two commands and says to restart, from the package's own repository", async () => {
+  const { installText } = await import("../src/agent.mjs");
+  const text = installText("https://github.com/acme/coffeehouse.git");
+  const lines = text.split("\n");
+  assert.ok(lines.includes("claude plugin marketplace add acme/coffeehouse && claude plugin install coffeehouse@coffeehouse"), "one line to paste in a terminal: " + text);
+  assert.match(text, /terminal/);
+  assert.match(text, /restart Claude Code/);
+  const plain = installText(null);
+  assert.doesNotMatch(plain, /claude plugin|acme/);
+  assert.match(plain, /Claude Code/);
+  assert.match(plain, /restart/);
+  for (const t of [text, plain, installText("https://gitlab.example.com/acme/coffeehouse")]) assert.doesNotMatch(t, /coding agent|another agent/i, "the install steps name Claude Code, not agents in general");
+  assert.doesNotMatch(installText("https://gitlab.example.com/acme/coffeehouse"), /plugin marketplace/, "only a GitHub repository makes a marketplace command");
+  assert.doesNotMatch(installText("javascript:alert(1)"), /javascript:/);
 });
 
 test("the server takes its version from its own package, which the plugin's manifest matches", () => {
@@ -184,6 +199,33 @@ test("Claude Code and another agent in one folder share that folder's room, and 
   }
 });
 
+test("inviteText with a code shows the code and no up1", () => {
+  const text = inviteText("up1.abcdefghijklmnopqrstuvwxyz", { repository: null, code: "K7QM-4XPA-9RTW-HD3F" });
+  assert.match(text, /K7QM-4XPA-9RTW-HD3F/);
+  assert.doesNotMatch(text, /up1\./);
+  // The command a teammate runs is a line of its own, ready to paste.
+  assert.ok(text.split("\n").includes("/coffeehouse:join K7QM-4XPA-9RTW-HD3F Your Name"), text);
+  assert.doesNotMatch(text, /or later/);
+});
+
+test("inviteReply gives the install steps and the invite as two code blocks, each copied on its own", async () => {
+  const { inviteReply, installText } = await import("../src/agent.mjs");
+  const install = installText("https://github.com/acme/coffeehouse");
+  const message = inviteText(null, { repository: null, code: "K7QM-4XPA-9RTW-HD3F" });
+  const reply = inviteReply("Give the user this to send by direct message.", install, message);
+  const installAt = reply.indexOf("```text\n" + install + "\n```");
+  const inviteAt = reply.indexOf("```text\n" + message + "\n```");
+  assert.ok(installAt >= 0 && inviteAt > installAt, reply);
+  assert.match(reply, /each in its own code block/);
+  assert.match(reply, /restart/);
+});
+
+test("a one-time invite says it works once", () => {
+  const text = inviteText(null, { repository: null, code: "K7QM-4XPA-9RTW-HD3F", oneTime: true });
+  assert.match(text, /works once, within 12 hours/);
+  assert.doesNotMatch(inviteText(null, { repository: null, code: "K7QM-4XPA-9RTW-HD3F" }), /works once/);
+});
+
 // Coffeehouse began as unpair, a tool for two people pairing, and its tools
 // were pair_send, pair_inbox and so on. A room is a whole team now, and every
 // agent already puts the server's name in front (coffeehouse__inbox), so the
@@ -193,7 +235,7 @@ test("the tools are named for what they do in a room, with no pair_ prefix left 
   const s = await plainSession({ home, cwd: tmp("coffeehouse-names-proj-") });
   try {
     const tools = (await s.client.listTools()).tools.map((t) => t.name).sort();
-    assert.deepEqual(tools, ["auto_answer", "away", "badge", "feedback", "follow", "history", "inbox", "join", "leave", "remove", "require_sign_in", "review", "send", "start", "stats", "status", "verify"]);
+    assert.deepEqual(tools, ["auto_answer", "away", "badge", "feedback", "follow", "history", "inbox", "invite", "invites", "join", "leave", "make_private", "remove", "require_sign_in", "review", "rotate", "send", "start", "stats", "status", "verify"]);
   } finally {
     await s.client.close();
   }

@@ -23,6 +23,8 @@
 //   later N  -> the person set question N aside in the room pane (Later): it
 //               stops being red, on the line above the prompt and in the pane
 //   undo-later N -> put question N back with the ones that need the person
+//   answerable N -> whether question N is waiting on the person, for a
+//               woken turn's answer (Claude Code's module asks before it goes)
 //   suggest N TEXT -> a reply Claude drafted to question N in a turn nobody
 //               typed: it waits on the question's card in the room pane, for
 //               the person's Send, and goes nowhere until then
@@ -49,16 +51,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { agentName, agentTag, clientFeatures, declaredFeatures, hint } from "../server/src/agent.mjs";
+import { agentName, agentTag, clientFeatures, declaredFeatures, hint, recipientName } from "../server/src/agent.mjs";
 import { badgeOf } from "../server/src/badge.mjs";
 import { clearAnswered, firstWords, headlineItems, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
-import { repoInvite } from "../server/src/invite.mjs";
+import { cleanLabel, repoInvite } from "../server/src/invite.mjs";
 import { heldReviews, insideDir, reviewAsksWaiting, reviewsRoot } from "../server/src/review.mjs";
 import { vetSkill } from "../server/src/review-skill.mjs";
-import { publishRoom, roomsHere } from "../server/src/rooms.mjs";
+import { autoJoinPlan, publishRoom, roomsHere } from "../server/src/rooms.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
-import { Store, adoptRooms, bindAgentSession, bindSession, forgetAgentSession, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings } from "../server/src/store.mjs";
+import { Store, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, membershipElsewhere, newerVersion, noteAutoJoin, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings } from "../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features and
 // --agent flags. --agent names the agent whose sessions these are, the same
@@ -88,18 +90,21 @@ const MAX_DRAFT_CHARS = 8000;
 // the newest MAX_QUESTIONS are listed.
 
 const event = args[0];
-const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answered", "seen", "rooms", "publish", "inside", "skill"].includes(event);
+const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "answered", "seen", "rooms", "publish", "inside", "skill"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
-const store = new Store(homeDir(), projectDirFrom(process.env, input.cwd || process.cwd()));
-// Hooks always get the session's real folder; record it for the MCP server,
-// which may have been started in another one (see bindSession).
-if (process.env.CLAUDE_PID) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir);
+// The session's folder, as its hooks see it: the one it's in now, wherever
+// it moved (see hookProjectDir). Recorded for the MCP server, which may have
+// been started in another one (see bindSession, bindAgentSession).
 // An agent the server wakes (Codex, see server/src/wake.mjs): its hooks name
 // its sessions, say when their turns run, and hold a woken turn to
 // Coffeehouse's own tools. The hold comes first and fails closed: if it
 // can't read what it needs, the tool call is denied.
 const session = FEATURES.serverWake && typeof input.session_id === "string" && input.session_id ? input.session_id : null;
+const claudePid = /^\d+$/.test(process.env.CLAUDE_PID ?? "") ? process.env.CLAUDE_PID : null;
+const bound = claudePid ? boundProjectDir(homeDir(), claudePid) : session ? agentSessionDir(homeDir(), session) : null;
+const store = new Store(homeDir(), hookProjectDir(process.env, input.cwd, bound));
+if (process.env.CLAUDE_PID) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir);
 if (FEATURES.serverWake && event === "pretool") {
   try {
     gateTool();
@@ -161,6 +166,19 @@ if (event === "later" || event === "undo-later") {
   setAside(Number(args[1]), event === "later");
   process.exit(0);
 }
+// Whether question N is waiting on the person: Claude Code's module asks
+// before a woken turn's answer goes out, by the same rule as gateTool.
+if (event === "answerable") {
+  let to = [];
+  try {
+    to = JSON.parse(args[2] ?? "[]");
+  } catch {
+    to = [null];
+  }
+  const why = room ? unanswerable(Number(args[1]), to) : "question";
+  emit(why ? { ok: false, why } : { ok: true });
+  process.exit(0);
+}
 if (event === "suggest") {
   suggest(Number(args[1]), args[2]);
   process.exit(0);
@@ -198,6 +216,7 @@ if (session && event === "tool") {
 }
 if (!room) {
   if (event === "session") offerRepoRoom();
+  if (event === "prompt") offerAfterFailedJoin();
   if (event === "stop") endTurn();
   process.exit(0);
 }
@@ -300,6 +319,21 @@ if (event === "session") {
           ? `${items} decision(s) only they can make are waiting, and nothing in them is approved until they decide. Tell them in one line now, and show the list (review, action list) when they say so or once their request is done.`
           : `Nothing needs their decision. Tell them in one line; review with action list shows what was found.`),
     );
+  }
+  // The repo's room, joined by itself at session start or on a move into
+  // this folder (see autoJoinPlan): said once, when the person next writes.
+  try {
+    const joined = autoJoinNote(homeDir(), store.projectDir);
+    if (joined?.state === "joined" && !joined.told && joined.room === room.room) {
+      noteAutoJoin(homeDir(), store.projectDir, { told: true });
+      const called = cleanLabel(room.label ?? "");
+      lines.push(
+        `coffeehouse: this session joined the repo's coffeehouse${called ? ` ${JSON.stringify(called)}` : ""} by itself, as ${q(room.name)}, because the repo publishes it (${joined.file ?? ".coffeehouse.json"}). ` +
+          `Tell your user in one line, and that saying "leave the room" takes them out of it and keeps this folder out, or "autoJoin": false in ${path.join(homeDir(), "settings.json")} stops joining repo rooms by itself.`,
+      );
+    }
+  } catch {
+    // Saying so is never worth failing the prompt for.
   }
   const update = newerAvailable();
   if (update && store.hookState().updateNotified !== update) {
@@ -450,6 +484,17 @@ function denyTool(reason) {
   emit({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `coffeehouse: ${reason}` } });
 }
 
+// Why a turn nobody started may not send this answer, or null when it may:
+// "question" when reply_to isn't a question waiting on the person, "to" when
+// it names anyone but whoever asked (a review's findings name them). So a
+// teammate can't point an answer at another message or another person.
+function unanswerable(replyTo, to) {
+  if (!store.pending().toAnswer.includes(replyTo)) return "question";
+  const asker = store.messages().find((m) => m.seq === replyTo)?.from;
+  const named = Array.isArray(to) ? to : to == null ? [] : [to];
+  return named.every((name) => typeof name === "string" && recipientName(name, new Set([asker])) === asker) ? null : "to";
+}
+
 // In a woken turn, only Coffeehouse's own reading and replying runs; nothing
 // is sent unless auto-answer is on, and then only an answer to a question.
 function gateTool() {
@@ -472,6 +517,9 @@ function gateTool() {
   if (args.kind !== "answer" || !Number.isInteger(args.reply_to)) {
     return denyTool("with nobody at the keyboard, only an answer to a question (kind answer, with reply_to) can be sent. Draft this one and show it to your user for a yes.");
   }
+  const why = unanswerable(args.reply_to, args.to);
+  if (why === "question") return denyTool(`with nobody at the keyboard, only an answer to a question that's waiting on your user can be sent, and #${args.reply_to} isn't one. Draft it and show it to your user for a yes.`);
+  if (why === "to") return denyTool("with nobody at the keyboard, an answer goes back to whoever asked, and to no one else. Draft it and show it to your user for a yes.");
   if (wokenReviewRefused(args.review)) return denyTool(WOKEN_REVIEW_REFUSAL);
 }
 
@@ -537,6 +585,12 @@ function printStatus() {
     inRoom: true,
     autoAnswer: settings(homeDir()).autoAnswer === true,
     name: room.name,
+    // What the room pane calls this room, so a person in two rooms can tell
+    // them apart: its own name when it has one (a repo's published name, a
+    // separate room's purpose), else this folder's name. Cleaned and cut
+    // short, as any label from an invite or a repo file.
+    roomName: cleanLabel(room.label ?? "") || null,
+    folder: cleanLabel(path.basename(store.projectDir ?? "")) || null,
     connected: Boolean(s.connected),
     others: (s.members || []).filter((m) => m !== room.name && isPlainName(m)),
     // Who of them had a turn in the last ten minutes (the rest are idle);
@@ -597,6 +651,8 @@ function printStatus() {
     offline: offlineThisWeek(s.members || []),
     // How many people the room has, for the pane's header.
     memberCount: memberCount(s.members || []),
+    // Public or private, as the relay says: a private room is never offered to the repo.
+    visibility: s.visibility === "private" ? "private" : "public",
     update: newerAvailable(),
     latest: latest ? { seq: latest.seq, from: isPlainName(latest.from) ? latest.from : "a teammate", kind: latest.kind } : null,
   });
@@ -923,16 +979,85 @@ function newerAvailable() {
 // at session start. Joining still waits for the person's yes.
 function offerRepoRoom() {
   const repo = repoInvite(store.projectDir);
-  if (!repo) return;
+  if (!repo) return offerListedRoom();
+  // A repo's room is joined by itself (the server does it, see autoJoinPlan):
+  // the agent shouldn't offer it, nor join it a second time.
+  let plan = null;
+  try {
+    plan = autoJoinPlan({ home: homeDir(), projectDir: store.projectDir });
+  } catch {
+    // Unreadable settings or notes: offer it, as before.
+  }
+  if (plan) {
+    emit({
+      hookSpecificOutput: {
+        hookEventName: "SessionStart",
+        additionalContext:
+          `This repo has a coffeehouse${repo.roomName ? `, ${JSON.stringify(repo.roomName)},` : ""} for the people working on it, and Coffeehouse is joining it for this session as ${JSON.stringify(plan.name)} by itself. ` +
+          "Don't call the join tool. You'll be told once it's in.",
+      },
+    });
+    return;
+  }
   const mine = membershipElsewhere(homeDir(), repo.relayUrl, repo.room);
   const name = mine ? ` They joined it before as "${mine.name}"; offer that name.` : " Ask what name teammates should see.";
   emit({
     hookSpecificOutput: {
       hookEventName: "SessionStart",
       additionalContext:
-        `This repo has a coffeehouse for the people working on it: teammates' ${FEATURES.commands ? "Claude" : "coding-agent"} sessions share decisions and questions there. ` +
+        `This repo has a coffeehouse${repo.roomName ? `, ${JSON.stringify(repo.roomName)},` : ""} for the people working on it: teammates' ${FEATURES.commands ? "Claude" : "coding-agent"} sessions share decisions and questions there. ` +
         "When the user first writes, mention it in one line and ask whether to join; don't join unless they say yes. " +
         `To join, call the join tool with the invite from ${repo.file}.${name}`,
+    },
+  });
+}
+
+// A join of this folder's repo room that needed the person (see joinPublished
+// in the server): once, on their next prompt, offer it as the session start
+// would have.
+function offerAfterFailedJoin() {
+  let note = null;
+  try {
+    note = autoJoinNote(homeDir(), store.projectDir);
+  } catch {
+    return;
+  }
+  if (note?.state !== "failed" || note.told) return;
+  const repo = repoInvite(store.projectDir);
+  if (!repo || repo.room !== note.room) return;
+  noteAutoJoin(homeDir(), store.projectDir, { told: true });
+  // why is one of the server's own fixed reasons, with a plain name in it.
+  const why = typeof note.why === "string" ? note.why.replace(/[^\w ."'-]/g, "").slice(0, 80) : "it needed you";
+  emit({
+    hookSpecificOutput: {
+      hookEventName: "UserPromptSubmit",
+      additionalContext:
+        `Coffeehouse couldn't join this repo's coffeehouse${repo.roomName ? `, ${JSON.stringify(repo.roomName)},` : ""} by itself: ${why}. ` +
+        `When it fits, mention it in one line and ask whether to join; don't join unless they say yes. To join, call the join tool with the invite from ${repo.file}, with a name they choose.`,
+    },
+  });
+}
+
+// No repo file, but the relay's repo directory listed rooms for this repo
+// (the server wrote what it found, without invites): offer the first one.
+function offerListedRoom() {
+  let listed = [];
+  try {
+    listed = store.readJson("repo-rooms.json", []);
+  } catch {
+    return;
+  }
+  const first = Array.isArray(listed) ? listed.find((r) => typeof r?.label === "string") : null;
+  if (!first) return;
+  const label = first.label.replace(/[^\w ./'-]/g, "").slice(0, 60);
+  const how = first.joinable
+    ? `To join, call the join tool with repo_room: ${listed.indexOf(first)}. Ask what name teammates should see.`
+    : `It's private: to join, the user asks ${(first.ask ?? []).filter(isPlainName).join(" or ") || "someone in it"} for an invite.`;
+  emit({
+    hookSpecificOutput: {
+      hookEventName: "SessionStart",
+      additionalContext:
+        `This repo has a coffeehouse, "${label}", for the people working on it. When the user first writes, mention it in one line and ask whether to join; don't join unless they say yes. ${how}`,
     },
   });
 }

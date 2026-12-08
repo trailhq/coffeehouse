@@ -115,6 +115,18 @@ test('who said what to whom, as a sentence, with you for me', () => {
   expect(heardHow('Sam', 'tell', ['Anay', 'Prats'], 'Anay').to).toBe('you, Prats')
 })
 
+test("the header names the room: its own name, else the folder's, else what it is", () => {
+  const title = (s: object) => {
+    const view = roomView({ ...STATUS, ...s })
+    return view.kind === 'room' ? view.title : undefined
+  }
+  expect(title({ roomName: 'Billing crew', folder: 'billing' })).toBe('Billing crew')
+  expect(title({ roomName: null, folder: 'billing' })).toBe('billing')
+  expect(title({ roomName: '  ', folder: ' billing ' })).toBe('billing')
+  // An older script says neither: the pane says "Coffeehouse room".
+  expect(title({})).toBe(null)
+})
+
 test('outside a room there is nothing to seat', () => {
   expect(roomView({ inRoom: false })).toEqual({ kind: 'outside' })
 })
@@ -171,6 +183,7 @@ test('the feed lists the room newest first, five at a time, new in full and read
   const reply = ['It changed, but only partly.', '1. The stream has no cap', '2. The old endpoint still caps', '3. The picker calls the old one', '4. Keep the banner', '5. Ship it'].join('\n')
   const status = {
     ...STATUS,
+    folder: 'work',
     fresh: [
       { seq: 201, from: 'Prats', kind: 'answer', to: ['Shrish'], replyToMe: true, body: reply, ago: '3m ago' },
       { seq: 207, from: 'karan', kind: 'tell', to: [], replyToMe: false, body: 'Hi all, launch post is up for review', ago: '1h ago' },
@@ -193,10 +206,9 @@ test('the feed lists the room newest first, five at a time, new in full and read
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
   const at = (text: string) => texts.indexOf(text)
-  // The header: who is here and what is new, and no room name (rooms have
-  // none, and the folder's would differ from teammate to teammate).
-  expect(texts).not.toContain('work')
-  expect(texts[0]).toBe('Coffeehouse room')
+  // The header: the room by this folder's name (it has none of its own),
+  // who is here and what is new.
+  expect(texts[0]).toBe('work')
   expect(texts.find(t => /active · /.test(t))).toMatch(/^1 active · 2 idle · \d+ members$/)
   expect(texts).toContain('3 new')
   expect(await ui.find({ type: 'Button', key: 'looked' })).toBeTruthy()
@@ -871,6 +883,48 @@ test('a session with no folder lists the rooms but offers no Start', async ($, o
   await ui.unmount()
 })
 
+// Outside a room the pane follows the session: once a turn that moved it
+// ends, or /cd moved it, the pane lists the rooms seen from the new folder.
+// A subagent's turn ending reads nothing.
+test('outside a room, the pane reads the rooms from the folder the session moved to, after the turn or /cd', async ($, on) => {
+  let root = '/work'
+  const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+  const roomsFrom = (dir: string) => ({ ...ROOMS, here: { ...ROOMS.here, path: dir, published: false }, joined: [{ label: `seen from ${dir}`, path: '/code/coffeehouse', shown: '~/code/coffeehouse' }], open: [] })
+  on('process.run', (_, e) => ran(JSON.stringify(e.argv.includes('rooms') ? roomsFrom(String(e.init?.env?.CLAUDE_PROJECT_DIR)) : { inRoom: false })))
+  on('session.cwd', () => ({ value: root }))
+  on('session.root', () => ({ value: root }))
+  on('session.surfaces', () => ({ value: ['desktop'] }))
+  on('command.register', () => ({ value: { command: 'room' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('store.get', () => ({ value: undefined }))
+  on('store.delete', () => ({ value: undefined }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  // The engine beneath: a turn's answer, and /cd's output.
+  on('turn.complete', () => ({ text: '' }))
+  on('command.run', { command: 'cd' }, () => ({ text: '' }))
+  const turnEnded = (extra: object = {}) => $.turn.complete({ answer: 'Moved.', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't', ...extra } as unknown as Parameters<typeof $.turn.complete>[0])
+
+  await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: 'seen from /work' })).toBeTruthy()
+
+  // Claude moves the session: a subagent finishing reads nothing; the main
+  // turn ending reads the new folder's rooms.
+  root = '/code/api'
+  await turnEnded({ agentId: 'a1' })
+  expect(await ui.find({ type: 'Text', text: 'seen from /code/api' })).toBeFalsy()
+  await turnEnded()
+  expect(await ui.find({ type: 'Text', text: 'seen from /code/api' })).toBeTruthy()
+
+  // The person moves it with /cd: read as the command finishes.
+  root = '/code/web'
+  await $.command.run({ command: 'cd', args: '/code/web' } as unknown as Parameters<typeof $.command.run>[0])
+  expect(await ui.find({ type: 'Text', text: 'seen from /code/web' })).toBeTruthy()
+  await ui.unmount()
+})
+
 test('a room of one in a repo that publishes none is offered to the repo, once', async ($, on) => {
   const toasts: string[] = []
   const ran: string[][] = []
@@ -896,6 +950,18 @@ test('a room of one in a repo that publishes none is offered to the repo, once',
   await ui.press({ key: 'share-repo' })
   expect(ran.some(argv => argv.includes('publish'))).toBe(true)
   expect(toasts.at(-1)).toBe('Added .coffeehouse.json to infra. Commit it, and the room is offered to whoever works there.')
+  expect(await ui.find({ type: 'Button', key: 'share-repo' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('no share card in a private room: its invites are one-time and never go in the repo', async ($, on) => {
+  const rooms: object = { ...ROOMS, here: { ...ROOMS.here, published: false }, open: [] }
+  await roomSession($, on, {
+    status: () => ({ ...STATUS, others: [], active: [], people: [STATUS.people[0]], memberCount: 1, visibility: 'private' }),
+    step: argv => (argv.includes('rooms') ? rooms : undefined),
+  })
+  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Button', key: 'share-repo' })).toBeFalsy()
   await ui.unmount()
 })
