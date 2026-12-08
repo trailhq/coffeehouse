@@ -13,7 +13,6 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const LAUNCHER = path.join(pluginRoot, "scripts", "node.sh");
 const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));

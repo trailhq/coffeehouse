@@ -36,7 +36,6 @@ import { WAKE_MARK, nextWake, wakeCommand } from "../src/wake.mjs";
 import { keepLauncher } from "../../hooks/status-line.mjs";
 import { startServer } from "./session.mjs";
 
-
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pluginRoot = path.resolve(here, "..", "..");
 const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));

@@ -27,7 +27,6 @@ import { Store, agentSessionDir, bindAgentSession, claimAgentSession } from "../
 import { WAKE_MARK } from "../src/wake.mjs";
 import { startServer } from "./session.mjs";
 
-
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverRoot = path.resolve(here, "..");
 const pluginRoot = path.resolve(here, "..", "..");
