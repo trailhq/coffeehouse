@@ -2,7 +2,9 @@
 // like a deleted Worker's "error code: 1042") is offered a move to the
 // person's default relay: in status, at session start and when an invite is
 // asked for. move_room moves it, and the room's messages are all there.
-// A relay that refuses the room's credentials leaves it where it was.
+// A relay that refuses the room's credentials leaves it where it was, and
+// that move isn't offered again. An offer left from before is dropped once
+// the saved relay lets the session in.
 //
 // Usage: node test/relay-move-e2e.mjs [relayUrl]
 import assert from "node:assert/strict";
@@ -75,7 +77,10 @@ try {
   });
   assert.match(offer, new RegExp(`${goneUrl}.*Your default relay, ${relay.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}, answers`));
   assert.match(hook("session"), /use the move_room tool/, "a new session is told");
-  assert.match(hook("prompt"), /use the move_room tool/, "the next prompt is told, once");
+  assert.doesNotMatch(hook("session"), /move_room/, "once: a person who said no isn't asked every session");
+  assert.doesNotMatch(hook("prompt"), /move_room/, "nor at the next prompt");
+  store.updateHookState({ moveOffered: null });
+  assert.match(hook("prompt"), /use the move_room tool/, "a prompt is told when the session wasn't");
   assert.doesNotMatch(hook("prompt"), /move_room/, "and not again");
   const invite = await second.call("invite");
   assert.match(invite.out, /No invite was made: no Coffeehouse relay answers/);
@@ -85,6 +90,7 @@ try {
   const moved = await second.call("move_room");
   assert.ok(moved.ok, moved.out);
   assert.match(moved.out, /Moved this room/);
+  assert.match(moved.out, /Other sessions open in this folder/);
   assert.equal(store.room().relayUrl, relay);
   assert.equal(store.room().movedFrom, goneUrl);
   assert.doesNotMatch((await second.call("status")).out, /No Coffeehouse relay answers/);
@@ -93,7 +99,8 @@ try {
   await second.client.close();
 
   // A relay that doesn't take the room's credentials: the room stays where it was.
-  store.saveRoom({ ...store.room(), relayUrl: goneUrl, token: "x".repeat(43) });
+  const before = store.room();
+  store.saveRoom({ ...before, relayUrl: goneUrl, token: "x".repeat(43) });
   store.updateState({ connected: false, relayGone: null });
   const third = await session();
   await until("the move offer again", async () => /move_room/.test((await third.call("status")).out));
@@ -101,7 +108,26 @@ try {
   assert.equal(refused.ok, false);
   assert.match(refused.out, /Not moved: .* didn't take the room/);
   assert.equal(store.room().relayUrl, goneUrl, "put back");
+  assert.match(refused.out, /won't be offered again/);
   await third.client.close();
+
+  // The failed move isn't offered again in a later session.
+  store.updateState({ connected: false });
+  const fourth = await session();
+  await new Promise((r) => setTimeout(r, 18_000));
+  assert.doesNotMatch((await fourth.call("status")).out, /move_room/, "a failed move isn't offered again");
+  assert.equal(store.state().relayGone, null);
+  await fourth.client.close();
+
+  // An offer left from before is dropped once the saved relay lets the session in.
+  store.saveRoom({ ...store.room(), relayUrl: relay, token: before.token });
+  store.updateState({ connected: false, relayGone: { from: relay, to: goneUrl } });
+  const fifth = await session();
+  await until("connected", () => store.state().connected);
+  await until("the stale offer cleared", () => store.state().relayGone == null);
+  assert.doesNotMatch((await fifth.call("status")).out, /move_room/);
+  assert.match((await fifth.call("invite")).out, /\/coffeehouse:join [0-9A-Z]{4}-/, "invites work again");
+  await fifth.client.close();
   console.log("relay-move e2e: ok");
 } finally {
   gone.close();

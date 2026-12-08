@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { moveRoom, relayAt, relayMove, undoMove } from "../src/relay-move.mjs";
+import { moveKey, moveRoom, moveTarget, relayAt, relayMove, undoMove } from "../src/relay-move.mjs";
 import { Store } from "../src/store.mjs";
 
 const OLD = "https://old.example.com";
@@ -27,9 +27,27 @@ test("relayAt knows a relay by its own answer, old name or new", async () => {
   assert.equal(await relayAt(NEW, answer(404, "unpair relay. POST /rooms, then GET /rooms/:room/ws")), "relay");
 });
 
-test("relayAt says none when something else answers at the address", async () => {
+test("relayAt says none only for a 404 that isn't the relay's, as a deleted Worker answers", async () => {
   assert.equal(await relayAt(OLD, answer(404, "error code: 1042")), "none");
-  assert.equal(await relayAt(OLD, answer(200, "<html>parked domain</html>")), "none");
+  assert.equal(await relayAt(OLD, answer(404, "Not Found")), "none");
+});
+
+test("relayAt says unknown for a relay behind a VPN or access proxy, so its credentials stay put", async () => {
+  assert.equal(await relayAt(OLD, answer(401, "Unauthorized")), "unknown");
+  assert.equal(await relayAt(OLD, answer(403, "Forbidden")), "unknown");
+  assert.equal(await relayAt(OLD, answer(407, "Proxy Authentication Required")), "unknown");
+  assert.equal(await relayAt(OLD, answer(200, "<html>Sign in to continue</html>")), "unknown");
+  const redirect = async () => new Response(null, { status: 302, headers: { location: "https://login.example.com/" } });
+  assert.equal(await relayAt(OLD, redirect), "unknown");
+});
+
+test("relayAt follows no redirect, so a sign-in page it leads to can't pass for gone", async () => {
+  let init;
+  await relayAt(OLD, async (_url, i) => {
+    init = i;
+    return new Response("error code: 1042", { status: 404 });
+  });
+  assert.equal(init.redirect, "manual");
 });
 
 test("relayAt says unknown when nothing answers, so being offline never offers a move", async () => {
@@ -50,6 +68,18 @@ test("relayAt asks only the address's root, so no room credential goes along", a
   });
   assert.equal(asked.url, `${OLD}/`);
   assert.equal(asked.init?.headers, undefined);
+});
+
+test("moveTarget is the person's setting or the built-in relay, never the repo's", () => {
+  assert.equal(moveTarget({ env: { COFFEEHOUSE_RELAY_URL: NEW }, builtIn: OLD }), NEW);
+  assert.equal(moveTarget({ env: { UNPAIR_RELAY_URL: NEW }, builtIn: OLD }), NEW);
+  assert.equal(moveTarget({ env: {}, builtIn: OLD }), OLD);
+  assert.equal(moveTarget.length, 1, "takes no project folder, so a repo file can't name the destination");
+});
+
+test("moveKey names a move by both addresses", () => {
+  assert.equal(moveKey({ from: OLD, to: NEW }), `${OLD} ${NEW}`);
+  assert.equal(moveKey(null), null);
 });
 
 test("relayMove offers the default relay when the saved one is gone and the default answers", async () => {

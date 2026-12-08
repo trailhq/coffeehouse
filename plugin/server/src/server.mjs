@@ -20,7 +20,7 @@ import { postReview, reviewRecord } from "./review-post.mjs";
 import { checkoutReview, removeCopy, reviewChecks, reviewDiff, reviewFile, runCheck } from "./review-copy.mjs";
 import { AGENT_LABEL, agentTag, clientFeatures, experimentalWakeDeclared, hint, installText, inviteReply, inviteText, messageLabel, plainClient, recipientName } from "./agent.mjs";
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
-import { moveOffer, moveRoom, pendingMove, relayMove, undoMove } from "./relay-move.mjs";
+import { moveKey, moveOffer, moveRoom, moveTarget, pendingMove, relayMove, undoMove } from "./relay-move.mjs";
 import { REPO_ROOM_FILES, badgeLink, badgeUrl, encodeInvite, githubRemoteRepo, newRoomRelay, repoInvite } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
 import { RelayConnection, createRoom, fetchCode, listRepoRooms, redeemTicket, registerRepoRoom, relayRooms, uploadCode } from "./relay-client.mjs";
@@ -128,23 +128,30 @@ function connect(room) {
   });
   connection.connect();
   // Once in, list the room under this folder's repo, if this member should.
-  // Not in: see whether the room's relay is gone, to offer a move.
+  // Not in: see whether the room's relay is gone, to offer a move. In: any
+  // such offer was wrong or is stale (the address answered after all).
   void connected(15_000)
-    .then((ok) => (ok ? registerRoom() : checkRelayGone(room)))
+    .then((ok) => {
+      if (!ok) return checkRelayGone(room);
+      if (store.state().relayGone) store.updateState({ relayGone: null });
+      return registerRoom();
+    })
     .catch((err) => log(`coffeehouse: after connecting: ${err.message}`));
 }
 
-// The person's own default relay: their setting, the repo's, or the
-// built-in one. Never an address from an invite.
-const defaultRelay = () => newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY }).url;
+// Where a gone room may move: the person's own setting or the built-in
+// relay. Never the repo's relay setting or an address from an invite.
+const defaultRelay = () => moveTarget({ builtIn: BUILT_IN_RELAY });
 
 // Records { from, to } in the state when this room's saved relay is gone and
 // the default relay answers, so the hooks, status and invite offer the move.
 // Asked of the address itself, not of the state's "connected", which
 // another process may have left behind.
 async function checkRelayGone(room) {
-  const move = await relayMove({ relayUrl: room.relayUrl, defaultRelay: defaultRelay() });
+  const found = await relayMove({ relayUrl: room.relayUrl, defaultRelay: defaultRelay() });
   if (store.room()?.room !== room.room) return;
+  // A move that was tried and failed isn't offered again.
+  const move = found && store.state().moveFailed === moveKey(found) ? null : found;
   store.updateState({ relayGone: move });
   if (move) log(`coffeehouse: no relay answers at ${move.from}; the default relay, ${move.to}, can take the room on the person's yes`);
 }
@@ -674,7 +681,7 @@ async function standingCode() {
 async function invitation() {
   const room = store.room();
   // A code saved before lives on the gone relay: offer the move instead.
-  if (relayGone()) return `No invite was made: ${UNREACHABLE(room.relayUrl)}\n${moveOffer(relayGone())} Once it's moved, ask for the invite again.`;
+  if (relayGone() && !store.state().connected) return `No invite was made: ${UNREACHABLE(room.relayUrl)}\n${moveOffer(relayGone())} Once it's moved, ask for the invite again.`;
   const isPrivate = roomVisibility() === "private";
   let got;
   try {
@@ -753,14 +760,22 @@ tool(
     // Only the new relay letting this session in counts as moved.
     store.updateState({ connected: false });
     connect(store.room());
+    const others = "Other sessions open in this folder keep the old address until they're restarted.";
     if (await connected(20_000)) {
       store.updateState({ relayGone: null });
-      return text(`Moved this room from ${move.from} to ${move.to}, and connected. Teammates still saved at the old address get the same offer when this is their default relay too. /coffeehouse:invite makes a new short code here.`);
+      return text(`Moved this room from ${move.from} to ${move.to}, and connected. ${others} Teammates still saved at the old address get the same offer when this is their default relay too. /coffeehouse:invite makes a new short code here.`);
+    }
+    // The relay asks for sign-in only once it has found the room and taken
+    // its token, so the room is there: keep it moved, and sign in there.
+    if (connection?.needsSignIn) {
+      store.updateState({ relayGone: null });
+      return text(`Moved this room from ${move.from} to ${move.to}, which has the room and asks for GitHub sign-in before letting this session in: ${connection.needsSignIn}. ${others}`);
     }
     const why = connection?.lastError ?? "it didn't let this session in";
     undoMove(store, before);
+    store.updateState({ relayGone: null, moveFailed: moveKey(move) });
     connect(store.room());
-    return fail(`Not moved: ${move.to} didn't take the room (${why}), so it stays saved at ${move.from}. The room may live on another relay: ask a member which address it's at now.`);
+    return fail(`Not moved: ${move.to} didn't take the room (${why}), so it stays saved at ${move.from}, and this move won't be offered again. The room may live on another relay: ask a member which address it's at now.`);
   },
 );
 
