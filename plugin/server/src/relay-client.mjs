@@ -120,11 +120,12 @@ export async function fetchCode(relayUrl, lookup, fetchImpl = fetch) {
   try {
     res = await relayFetch(relayUrl, `/codes/${lookup}`, { method: "GET" }, fetchImpl);
   } catch {
-    throw new Error(`couldn't reach ${relayUrl}`);
+    throw Object.assign(new Error(`couldn't reach ${relayUrl}`), { transient: true });
   }
   if (res.status === 404) return null;
-  // 410: used up, or the room's invite changed; the relay says which.
-  if (!res.ok) throw Object.assign(new Error((await res.text()).slice(0, 200) || `the relay answered ${res.status}`), { fromRelay: true });
+  // 410: used up, or the room's invite changed; the relay says which. Too
+  // many lookups (429) or a relay error (5xx) may pass: transient.
+  if (!res.ok) throw Object.assign(new Error((await res.text()).slice(0, 200) || `the relay answered ${res.status}`), { fromRelay: true, transient: res.status === 429 || res.status >= 500 });
   const body = await res.json();
   return typeof body?.sealed === "string" ? body.sealed : null;
 }

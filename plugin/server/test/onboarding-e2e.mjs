@@ -145,8 +145,10 @@ fs.writeFileSync(path.join(pub, "README.md"), "hi");
 git(pub, "add", ".");
 git(pub, "commit", "-q", "-m", "first");
 const s1 = await session(pub);
-await s1.call("start", { name: "Sana", visibility: "public" });
+const s1Code = inviteIn(await s1.call("start", { name: "Sana", visibility: "public" }));
 const s1Room = await until("Sana's code saved", () => new Store(s1.home, pub).room()?.code && new Store(s1.home, pub).room());
+await wait(2000); // past the code made once connected
+assert.equal(new Store(s1.home, pub).room().code, s1Code, "one code: the one start showed is the one the room keeps");
 const shared = publishRoom(new Store(s1.home, pub), os.tmpdir());
 assert.equal(shared.ok, true, JSON.stringify(shared));
 const pubFile = JSON.parse(fs.readFileSync(path.join(pub, ".coffeehouse.json"), "utf8"));
@@ -175,7 +177,7 @@ assert.equal(gRoom.name, "Chen");
 // Rotation: the file gets a new code; Farid, still on the old token, pulls
 // and takes the new one through it.
 const sBefore = new Store(s1.home, pub).room();
-assert.match(await s1.call("rotate"), /now has the new code/);
+assert.match(await s1.call("rotate"), /now has the room's new code/);
 const sAfter = new Store(s1.home, pub).room();
 assert.notEqual(sAfter.code, sBefore.code);
 assert.equal(JSON.parse(fs.readFileSync(path.join(pub, ".coffeehouse.json"), "utf8")).code, codeForRepo(sAfter.relayUrl, sAfter.code));
@@ -188,6 +190,15 @@ await f2.call("status").catch(() => null);
 await until("Farid to take the new token from the newer code", () => new Store(f.home, pubClone).room()?.token === sAfter.token);
 assert.equal(new Store(f.home, pubClone).room().code, sAfter.code);
 await until("Farid back in with the new token", async () => /Sana/.test(await f2.call("status")));
+// A file whose room doesn't match the room its code opens is refused, also
+// when the code is pasted (the room pane, or the agent reading the file).
+const odd = tmp("odd-");
+git(odd, "init", "-q", "-b", "main");
+fs.writeFileSync(path.join(odd, ".coffeehouse.json"), JSON.stringify({ room: "z".repeat(24), code: codeForRepo(sAfter.relayUrl, sAfter.code) }));
+const h = await session(odd);
+await assert.rejects(h.call("join", { invite: codeForRepo(sAfter.relayUrl, sAfter.code), name: "Hana" }), /opens another room than the one it names/);
+assert.equal(new Store(h.home, odd).room(), null, "nothing kept");
+await h.close();
 console.log("published code ok");
 
 for (const s of [a, b2, c, d, x, p, q, r, e2, s1, f2, g]) await s.close();

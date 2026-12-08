@@ -30,7 +30,7 @@ test("badgeUrl uses a pinned key", () => {
 test("republishRoom replaces only the invite and keeps the relay field", () => {
   const { dir, store } = repoIn(NEW);
   fs.writeFileSync(path.join(dir, ".coffeehouse.json"), JSON.stringify({ relay: "https://relay.example.com", invite: encodeInvite(OLD) }, null, 2));
-  assert.deepEqual(republishRoom(store, os.tmpdir()), { ok: true, file: ".coffeehouse.json", folder: fs.realpathSync(dir) });
+  assert.deepEqual(republishRoom(store, os.tmpdir()), { ok: true, file: ".coffeehouse.json", folder: fs.realpathSync(dir), wrote: "invite" });
   const file = JSON.parse(fs.readFileSync(path.join(dir, ".coffeehouse.json"), "utf8"));
   assert.equal(file.relay, "https://relay.example.com");
   assert.equal(decodeInvite(file.invite).token, NEW.token);

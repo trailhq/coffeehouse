@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { parseCode } from "../src/codes.mjs";
+import { parseCode, resolveInvite } from "../src/codes.mjs";
 import { codeForRepo, decodeInvite, encodeInvite, repoInvite } from "../src/invite.mjs";
 import { findRepoRooms } from "../src/repo.mjs";
 import { adoptRepoCode, publishRoom, republishRoom } from "../src/rooms.mjs";
@@ -149,7 +149,6 @@ test("adoptRepoCode asks nothing for the code it has, and changes nothing for an
   assert.equal(await adoptRepoCode(store, opening({ ...ROOM, token: "n".repeat(43), key: "x".repeat(43) }), os.tmpdir()), false, "the code opens another key");
   assert.equal(await adoptRepoCode(store, opening({ ...ROOM, token: "n".repeat(43), room: "b".repeat(24) }), os.tmpdir()), false, "the code opens another room");
   assert.equal(await adoptRepoCode(store, opening({ ...ROOM, token: "n".repeat(43), ticket: "x" }), os.tmpdir()), false, "a one-time code");
-  assert.equal(await adoptRepoCode(store, async () => { throw new Error("couldn't reach it"); }, os.tmpdir()), false, "unreachable");
   assert.equal(store.room().token, ROOM.token);
   assert.equal(store.room().code, CODE);
 });
@@ -165,4 +164,50 @@ test("findRepoRooms passes a published code on as the text to join with, and the
   writeFile(dir, { name: "Payments", room: ROOM.room, code: `relay.example.com/${CODE}` });
   const found = await findRepoRooms({ projectDir: dir, home: tmp("home-"), defaultRelay: ROOM.relayUrl, listRepoRooms: async () => [] });
   assert.deepEqual(found, [{ source: "file", label: "Payments", visibility: "public", joinable: true, room: ROOM.room, invite: `relay.example.com/${CODE}` }]);
+});
+
+test("repoInvite reads a good invite when the code beside it can't be read", () => {
+  const dir = tmp("repo-");
+  writeFile(dir, { room: ROOM.room, code: "relay.example.com/not-a-code", invite: encodeInvite(ROOM) });
+  assert.equal(repoInvite(dir).token, ROOM.token);
+});
+
+test("republishRoom leaves this room's id published on another relay alone, and says what it wrote", () => {
+  const { dir, store } = repoIn({ ...ROOM, code: NEWER });
+  const elsewhere = { room: ROOM.room, code: `elsewhere.example.net/${CODE}` };
+  writeFile(dir, elsewhere);
+  assert.equal(republishRoom(store, os.tmpdir()).ok, false);
+  assert.deepEqual(readFile(dir), elsewhere);
+  writeFile(dir, { room: ROOM.room, code: `relay.example.com/${CODE}` });
+  assert.equal(republishRoom(store, os.tmpdir()).wrote, "code");
+  const noCode = repoIn(ROOM);
+  writeFile(noCode.dir, { invite: encodeInvite(ROOM) });
+  assert.equal(republishRoom(noCode.store, os.tmpdir()).wrote, "invite");
+});
+
+test("adoptRepoCode passes on a lookup that may work later, and treats a gone code as stale", async () => {
+  const { dir, store } = repoIn({ ...ROOM, code: CODE });
+  writeFile(dir, { room: ROOM.room, code: `relay.example.com/${NEWER}` });
+  await assert.rejects(
+    adoptRepoCode(store, async () => { throw Object.assign(new Error("couldn't reach it"), { transient: true }); }, os.tmpdir()),
+    /couldn't reach it/,
+  );
+  assert.equal(await adoptRepoCode(store, async () => { throw new Error("this room's invite was changed"); }, os.tmpdir()), false);
+  assert.equal(store.room().token, ROOM.token);
+});
+
+test("resolveInvite says which lookups may work later: unreachable, too many, a relay error; not a gone code", async () => {
+  const failing = (err) => async () => { throw err; };
+  const transient = async (fetchCode) => {
+    try {
+      await resolveInvite(`relay.example.com/${CODE}`, { fetchCode, defaultRelay: ROOM.relayUrl });
+    } catch (err) {
+      return Boolean(err.transient);
+    }
+    return "resolved";
+  };
+  assert.equal(await transient(failing(new Error("network down"))), true, "unreachable");
+  assert.equal(await transient(failing(Object.assign(new Error("too many"), { fromRelay: true, transient: true }))), true, "429 or 5xx");
+  assert.equal(await transient(failing(Object.assign(new Error("this room's invite was changed"), { fromRelay: true, transient: false }))), false, "410");
+  assert.equal(await transient(async () => null), false, "404: no such code");
 });

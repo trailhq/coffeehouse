@@ -113,8 +113,9 @@ export async function resolveInvite(text, { fetchCode, defaultRelay }) {
   try {
     sealed = await fetchCode(relay, await codeLookup(parsed.code));
   } catch (err) {
-    if (err?.fromRelay) throw new Error(err.message);
-    throw new Error(`couldn't reach ${relay} to look up the code`);
+    // transient: worth trying again later (see fetchCode).
+    if (err?.fromRelay) throw Object.assign(new Error(err.message), { transient: err.transient === true });
+    throw Object.assign(new Error(`couldn't reach ${relay} to look up the code`), { transient: true });
   }
   if (!sealed) throw new Error(`no invite with that code on ${relay}: check it, or ask for a new one`);
   const invite = await openInvite(parsed.code, sealed);

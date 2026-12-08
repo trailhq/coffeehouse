@@ -859,6 +859,9 @@ test('outside a room, /room lists your rooms and the ones your repos publish, an
   const before = filled.length
   await ui.input({ key: 'invite', text: 'join my room please' })
   expect(filled).toHaveLength(before)
+  // A host join wouldn't read as a relay (no dot, port or localhost) isn't either.
+  await ui.input({ key: 'invite', text: 'abcd/K7QM-4XPA-9RTW-HD3F' })
+  expect(filled).toHaveLength(before)
 
   // A repo room elsewhere: the name, then Claude moves the session and joins.
   await ui.press({ key: 'join-/code/docs' })

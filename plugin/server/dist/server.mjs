@@ -40842,7 +40842,8 @@ function repoInvite(projectDir) {
     const roomName = cleanLabel(typeof parsed.name === "string" ? parsed.name : "") || null;
     if (parsed.code !== void 0) {
       const published2 = publishedCode(parsed);
-      return published2 && { ...published2, file: file2, roomName };
+      if (published2) return { ...published2, file: file2, roomName };
+      if (parsed.invite === void 0) return null;
     }
     const invite = typeof parsed.invite === "string" ? parsed.invite.trim() : "";
     if (!/^up1\.[A-Za-z0-9_-]+$/.test(invite)) return null;
@@ -42079,7 +42080,14 @@ function published(room) {
 }
 function publishes(entry, room) {
   if (!entry || typeof entry !== "object") return false;
-  if (typeof entry.code === "string") return entry.room === room.room;
+  if (typeof entry.code === "string") {
+    const relayUrl = parseCode(entry.code)?.relayUrl;
+    try {
+      return entry.room === room.room && Boolean(relayUrl) && sameRelay(relayUrl, room.relayUrl);
+    } catch {
+      return false;
+    }
+  }
   if (typeof entry.invite !== "string") return false;
   try {
     return decodeInvite(entry.invite).room === room.room;
@@ -42115,7 +42123,7 @@ function republishRoom(store2, userHome = os2.homedir()) {
   if (!changed) return { ok: false, why: `${REPO_ROOM_FILES[0]} publishes another room, so it was left as it is` };
   fs6.writeFileSync(file2, `${JSON.stringify(parsed, null, 2)}
 `);
-  return { ok: true, file: REPO_ROOM_FILES[0], folder };
+  return { ok: true, file: REPO_ROOM_FILES[0], folder, wrote: "code" in published(room) ? "code" : "invite" };
 }
 function adoptRepoToken(store2, userHome = os2.homedir()) {
   const room = store2.room();
@@ -42152,7 +42160,8 @@ async function adoptRepoCode(store2, resolve, userHome = os2.homedir()) {
   let parts;
   try {
     parts = await resolve(published2.invite, published2.relayUrl);
-  } catch {
+  } catch (err) {
+    if (err?.transient) throw err;
     return false;
   }
   const now = store2.room();
@@ -42289,10 +42298,10 @@ async function fetchCode(relayUrl, lookup, fetchImpl = fetch) {
   try {
     res = await relayFetch(relayUrl, `/codes/${lookup}`, { method: "GET" }, fetchImpl);
   } catch {
-    throw new Error(`couldn't reach ${relayUrl}`);
+    throw Object.assign(new Error(`couldn't reach ${relayUrl}`), { transient: true });
   }
   if (res.status === 404) return null;
-  if (!res.ok) throw Object.assign(new Error((await res.text()).slice(0, 200) || `the relay answered ${res.status}`), { fromRelay: true });
+  if (!res.ok) throw Object.assign(new Error((await res.text()).slice(0, 200) || `the relay answered ${res.status}`), { fromRelay: true, transient: res.status === 429 || res.status >= 500 });
   const body = await res.json();
   return typeof body?.sealed === "string" ? body.sealed : null;
 }
@@ -42901,8 +42910,8 @@ async function resolveInvite(text2, { fetchCode: fetchCode2, defaultRelay }) {
   try {
     sealed = await fetchCode2(relay, await codeLookup(parsed.code));
   } catch (err) {
-    if (err?.fromRelay) throw new Error(err.message);
-    throw new Error(`couldn't reach ${relay} to look up the code`);
+    if (err?.fromRelay) throw Object.assign(new Error(err.message), { transient: err.transient === true });
+    throw Object.assign(new Error(`couldn't reach ${relay} to look up the code`), { transient: true });
   }
   if (!sealed) throw new Error(`no invite with that code on ${relay}: check it, or ask for a new one`);
   const invite = await openInvite(parsed.code, sealed);
@@ -43403,8 +43412,25 @@ async function oneTimeCode() {
   return { code, oneTime: true };
 }
 var STALE_INVITE = "this room's invite was changed: pull the repo's latest .coffeehouse.json, or ask a member for the new invite";
-async function standingCode() {
-  if (store.state().tokenCurrent === false && !adoptRepoToken(store) && !await adoptRepoCode(store, resolvePublished)) return { stale: true };
+var standingCodeRun = null;
+function standingCode() {
+  standingCodeRun ??= makeStandingCode().finally(() => {
+    standingCodeRun = null;
+  });
+  return standingCodeRun;
+}
+async function makeStandingCode() {
+  if (store.state().tokenCurrent === false) {
+    let adopted;
+    try {
+      adopted = adoptRepoToken(store) || await adoptRepoCode(store, resolvePublished);
+    } catch (err) {
+      return { lookup: err.message };
+    }
+    if (!adopted) return { stale: true };
+    store.updateState({ tokenCurrent: true });
+    connect(store.room());
+  }
   const room = store.room();
   if (room.code) return { code: room.code };
   if (!await connected()) return { notYet: true };
@@ -43426,6 +43452,7 @@ async function invitation() {
   }
   const warning = isPrivate ? "(it's for one person: it works once, within 12 hours, and nobody else can use it after them)" : "(anyone who has it can read the room, so don't post it in a public channel)";
   if (got.stale) return `No invite was made: ${STALE_INVITE}. Once the repo is pulled, ask again.`;
+  if (got.lookup) return `No invite was made: this room's invite was changed, and the newer code in the repo couldn't be looked up yet (${got.lookup}). Try again in a moment.`;
   if (got.code) {
     return inviteReply(`Give the user this text to send their teammate by direct message ${warning}.`, installText(repository()), inviteText(null, { code: got.code, oneTime: got.oneTime === true }));
   }
@@ -43495,7 +43522,7 @@ tool(
     const file2 = republishRoom(store);
     if (file2.ok) {
       lines.push(
-        `${file2.file} in ${file2.folder} now has the new ${got.code ? "code" : "invite"}. Show the user the change (git diff ${file2.file}) and ask once: "Commit and push the new invite?"`,
+        `${file2.file} in ${file2.folder} now has the room's new ${file2.wrote}. Show the user the change (git diff ${file2.file}) and ask once: "Commit and push the new invite?"`,
         `On a yes, run: git -C "${file2.folder}" add ${file2.file} && git -C "${file2.folder}" commit -m "Coffeehouse: new room invite" && git -C "${file2.folder}" push. If the push is refused (a protected branch), offer a pull request instead.`,
         "Until it's pushed, people with the repo's old invite can't join."
       );
@@ -43567,7 +43594,8 @@ tool(
     } catch (err) {
       return fail(err.message);
     }
-    if (chosen?.room && parts.room !== chosen.room) return fail("The code this repo publishes opens another room than the one it names, so it wasn't used. Ask the repo's owners to publish it again.");
+    const expected = chosen?.room ?? publishedRoomFor(pasted, parts.relayUrl);
+    if (expected && parts.room !== expected) return fail("The code this repo publishes opens another room than the one it names, so it wasn't used. Ask the repo's owners to publish it again.");
     const { ticket, ...credentials } = parts;
     const mine = membershipElsewhere(home, parts.relayUrl, parts.room);
     const member = pending?.member ?? (mine && mine.name === name.trim() ? mine.member : newMemberSecret());
@@ -43644,17 +43672,24 @@ function autoJoin() {
     autoJoining = false;
   });
 }
+var AUTO_JOIN_RETRY_MS = Number(process.env.COFFEEHOUSE_AUTO_JOIN_RETRY_MS) || 5e3;
+var AUTO_JOIN_RETRY_MAX_MS = Math.max(AUTO_JOIN_RETRY_MS, 5 * 6e4);
 async function joinPublished(target, { published: published2, name, member }) {
   const { invite, file: file2, roomName, code, ...rest } = published2;
   const note = (state, why) => noteAutoJoin(home, target.projectDir, { state, room: published2.room, roomName, name, file: file2, at: Date.now(), told: false, ...why && { why } });
   let credentials = rest;
   if (code) {
     let parts;
-    try {
-      parts = await resolvePublished(invite, published2.relayUrl);
-    } catch (err) {
-      if (/^couldn't reach /.test(err.message)) return log(`coffeehouse: couldn't look up this repo's room code: ${err.message}`);
-      return note("failed", "the code the repo publishes didn't work");
+    for (let wait = AUTO_JOIN_RETRY_MS; ; wait = Math.min(wait * 2, AUTO_JOIN_RETRY_MAX_MS)) {
+      try {
+        parts = await resolvePublished(invite, published2.relayUrl);
+        break;
+      } catch (err) {
+        if (!err.transient) return note("failed", "the code the repo publishes didn't work");
+        log(`coffeehouse: couldn't look up this repo's room code yet (${err.message}); trying again in ${Math.round(wait / 1e3)}s`);
+      }
+      await new Promise((r) => setTimeout(r, wait).unref?.());
+      if (store !== target || target.room()) return;
     }
     if (parts.room !== published2.room || parts.ticket) return note("failed", "the code the repo publishes opens another room");
     credentials = { relayUrl: parts.relayUrl, room: parts.room, token: parts.token, key: parts.key, code };
@@ -43688,6 +43723,17 @@ async function joinPublished(target, { published: published2, name, member }) {
   if (!here()) return;
   if (!target.messages().length && target.unreadable().length) return giveUp("the published invite's key doesn't match the room");
   target.markRead(target.state().lastSeq);
+}
+function publishedRoomFor(code, relayUrl) {
+  if (!code) return null;
+  const top = repoTop(store.projectDir);
+  const published2 = repoInvite(store.projectDir) ?? (top ? repoInvite(top) : null);
+  if (published2?.code !== code) return null;
+  try {
+    return sameRelay(published2.relayUrl, relayUrl) ? published2.room : null;
+  } catch {
+    return null;
+  }
 }
 function joinedRoomName(parts, chosen) {
   const top = repoTop(store.projectDir);

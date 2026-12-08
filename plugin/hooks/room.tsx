@@ -406,7 +406,8 @@ async function confirmJoin($: EngineInterface, entry: OpenRoom, typed: string, g
 // with the name last used, for the person to send: a code like
 // K7QM-4XPA-9RTW-HD3F (a relay may come in front of it, relay.example.com/…),
 // or the older up1. text. Only its shape is checked here; join reads it.
-const CODE_SHAPE = /^(?:(?:https?:\/\/)?[A-Za-z0-9.-]+(?::\d{1,5})?\/)?[0-9A-Za-z]{4}(?:[\s-]*[0-9A-Za-z]{4}){3}$/
+// A relay's host names a domain (a dot), a port, or localhost, as join reads it.
+const CODE_SHAPE = /^(?:(?:https?:\/\/)?(?:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?::\d{1,5})?|[A-Za-z0-9.-]+:\d{1,5}|localhost)\/)?[0-9A-Za-z]{4}(?:[\s-]*[0-9A-Za-z]{4}){3}$/
 async function joinInvite($: EngineInterface, value: string, name: string | null): Promise<void> {
   const pasted = value.trim()
   // Spaces in a code would split the command's arguments: dashes instead.

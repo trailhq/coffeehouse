@@ -121,7 +121,9 @@ export function repoInvite(projectDir) {
     const roomName = cleanLabel(typeof parsed.name === "string" ? parsed.name : "") || null;
     if (parsed.code !== undefined) {
       const published = publishedCode(parsed);
-      return published && { ...published, file, roomName };
+      if (published) return { ...published, file, roomName };
+      // A code that can't be read doesn't hide a good invite beside it.
+      if (parsed.invite === undefined) return null;
     }
     const invite = typeof parsed.invite === "string" ? parsed.invite.trim() : "";
     if (!/^up1\.[A-Za-z0-9_-]+$/.test(invite)) return null;

@@ -15,7 +15,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { REPO_ROOM_FILES, cleanLabel, codeForRepo, decodeInvite, encodeInvite, repoInvite } from "./invite.mjs";
+import { REPO_ROOM_FILES, cleanLabel, codeForRepo, decodeInvite, encodeInvite, parseCode, repoInvite } from "./invite.mjs";
 import { sameRelay } from "./store.mjs";
 import { autoJoinNote, isPlainName, isSpareFolder, membershipElsewhere, settings } from "./store.mjs";
 
@@ -138,10 +138,17 @@ function published(room) {
 }
 
 // Whether a repo file's entry (its top level, or one of its rooms) publishes
-// this room, by code or by invite.
+// this room, on its relay, by code or by invite.
 function publishes(entry, room) {
   if (!entry || typeof entry !== "object") return false;
-  if (typeof entry.code === "string") return entry.room === room.room;
+  if (typeof entry.code === "string") {
+    const relayUrl = parseCode(entry.code)?.relayUrl;
+    try {
+      return entry.room === room.room && Boolean(relayUrl) && sameRelay(relayUrl, room.relayUrl);
+    } catch {
+      return false;
+    }
+  }
   if (typeof entry.invite !== "string") return false;
   try {
     return decodeInvite(entry.invite).room === room.room;
@@ -185,7 +192,8 @@ export function republishRoom(store, userHome = os.homedir()) {
   }
   if (!changed) return { ok: false, why: `${REPO_ROOM_FILES[0]} publishes another room, so it was left as it is` };
   fs.writeFileSync(file, `${JSON.stringify(parsed, null, 2)}\n`);
-  return { ok: true, file: REPO_ROOM_FILES[0], folder };
+  // What went in: the code, or the up1. invite (see published).
+  return { ok: true, file: REPO_ROOM_FILES[0], folder, wrote: "code" in published(room) ? "code" : "invite" };
 }
 
 // After the creator rotated the room's invite, a member still holds the old
@@ -229,7 +237,10 @@ export function adoptRepoToken(store, userHome = os.homedir()) {
 // code in the file opens the room's newer invite. It's looked up (resolve,
 // which asks the relay the file names) only when it isn't the code this
 // member already has. The same room on the same relay with the same key, or
-// nothing changes. True when the token changed.
+// nothing changes. True when the token changed; false when it didn't, or the
+// relay says the code is gone (the file is stale too). A lookup that may work
+// later (the relay unreachable, busy or failing) is thrown, so the caller can
+// say so rather than send the person to pull a file they already have.
 export async function adoptRepoCode(store, resolve, userHome = os.homedir()) {
   const room = store.room();
   if (!room) return false;
@@ -238,7 +249,8 @@ export async function adoptRepoCode(store, resolve, userHome = os.homedir()) {
   let parts;
   try {
     parts = await resolve(published.invite, published.relayUrl);
-  } catch {
+  } catch (err) {
+    if (err?.transient) throw err;
     return false;
   }
   const now = store.room();
