@@ -41010,6 +41010,48 @@ function projectDirFrom(env = process.env, fallback = process.cwd()) {
   const filled = (dir) => dir && !/^\$\{[^}]+\}/.test(dir) ? dir : null;
   return filled(env.COFFEEHOUSE_PROJECT_DIR) || filled(env.UNPAIR_PROJECT_DIR) || filled(env.CLAUDE_PROJECT_DIR) || fallback;
 }
+function gitRoot(dir, userHome = os.homedir()) {
+  let at = realOrResolved(dir);
+  for (; ; ) {
+    if (isWithin(userHome, at)) return null;
+    if (fs3.existsSync(path3.join(at, ".git"))) return at;
+    const up = path3.dirname(at);
+    if (up === at) return null;
+    at = up;
+  }
+}
+function projectStateDir(home2, folder) {
+  return path3.join(home2, "projects", createHash2("sha256").update(folder).digest("hex").slice(0, 16));
+}
+function cloneFolderOf(dir) {
+  const root = gitRoot(dir);
+  if (!root) return null;
+  try {
+    const dotGit = path3.join(root, ".git");
+    if (!fs3.statSync(dotGit).isFile()) return null;
+    const named = /^gitdir:\s*(.+?)\s*$/m.exec(fs3.readFileSync(dotGit, "utf8"));
+    if (!named) return null;
+    const gitDir = path3.resolve(root, named[1]);
+    const common = fs3.realpathSync(path3.resolve(gitDir, fs3.readFileSync(path3.join(gitDir, "commondir"), "utf8").trim()));
+    if (path3.basename(common) !== ".git") return null;
+    const clone2 = path3.dirname(common);
+    if (clone2 === root) return null;
+    return path3.join(clone2, path3.relative(root, realOrResolved(dir)));
+  } catch {
+    return null;
+  }
+}
+function isWithin(dir, parent) {
+  const rel = path3.relative(realOrResolved(parent), realOrResolved(dir));
+  return rel === "" || !rel.startsWith("..") && !path3.isAbsolute(rel);
+}
+function realOrResolved(dir) {
+  try {
+    return fs3.realpathSync(dir);
+  } catch {
+    return path3.resolve(dir);
+  }
+}
 function sessionFile(home2, pid) {
   return path3.join(home2, "sessions", `${pid}.json`);
 }
@@ -41148,9 +41190,17 @@ var Store = class {
       real = fs3.realpathSync(projectDir);
     } catch {
     }
-    const key = createHash2("sha256").update(real).digest("hex").slice(0, 16);
-    this.dir = path3.join(home2, "projects", key);
+    this.dir = projectStateDir(home2, real);
     this.projectDir = real;
+    this.sharedFrom = null;
+    if (!fs3.existsSync(this.file("room.json"))) {
+      const clone2 = cloneFolderOf(real);
+      const dir = clone2 && projectStateDir(home2, clone2);
+      if (dir && fs3.existsSync(path3.join(dir, "room.json"))) {
+        this.dir = dir;
+        this.sharedFrom = clone2;
+      }
+    }
   }
   file(name) {
     return path3.join(this.dir, name);
@@ -41177,7 +41227,7 @@ var Store = class {
     return this.readJson("room.json", null);
   }
   saveRoom(room) {
-    this.writeJson("room.json", { ...room, projectDir: this.projectDir });
+    this.writeJson("room.json", { ...room, projectDir: this.sharedFrom ?? this.projectDir });
   }
   state() {
     return { lastSeq: 0, readSeq: 0, receiptSeq: 0, reads: {}, members: [], connected: false, ...this.readJson("state.json", {}) };
@@ -43242,7 +43292,7 @@ tool(
     }
   },
   async ({ name, visibility = "public", relay_url, separate, purpose }) => {
-    if (store.room()) return fail("This project is already in a room. Use the status tool, or the leave tool first.");
+    if (store.room()) return fail(`${alreadyInRoom()} Use the status tool, or the leave tool first.`);
     if (separate) {
       if (!FEATURES.commands) return fail("Start a second room from Claude Code: it asks you directly before splitting the team.");
       if (!purpose) return fail("A separate room needs a purpose (what it's for), as the user put it; it becomes the room's label.");
@@ -43485,7 +43535,7 @@ tool(
     }
   },
   async ({ invite, repo_room, name }) => {
-    if (store.room()) return fail("This project is already in a room. Use the leave tool first.");
+    if (store.room()) return fail(`${alreadyInRoom()} Use the leave tool first.`);
     if (invite === void 0 === (repo_room === void 0)) return fail("Give either an invite or repo_room, not both.");
     let chosen = null;
     if (repo_room !== void 0) {
@@ -43965,6 +44015,7 @@ tool(
       [
         `You are ${room.name} in room ${room.room} on ${room.relayUrl}. ${github}`,
         room.label ? `The room is called ${JSON.stringify(cleanLabel(room.label))}.` : null,
+        store.sharedFrom ? `This worktree is in the room of its clone, ${store.sharedFrom}.` : null,
         s.requireSignIn ? "This room requires GitHub sign-in." : null,
         signIn && signIn.room === room.room && signIn.status !== "done" ? signInText(signIn) : null,
         connection?.needsSignIn ? `Waiting on sign-in: ${connection.needsSignIn}.` : null,
@@ -44242,6 +44293,7 @@ tool(
   async () => {
     const left = store.room();
     if (!left) return text("Not in a room.");
+    if (store.sharedFrom) return fail(`This worktree is in the room of its clone, ${store.sharedFrom}, with the clone's other worktrees. Leave from there to leave the room.`);
     connection?.close();
     connection = null;
     store.leave();
@@ -44253,6 +44305,9 @@ tool(
     return text("Left the room and deleted the local messages. Teammates keep their own copies.");
   }
 );
+function alreadyInRoom() {
+  return store.sharedFrom ? `This worktree is already in the room of its clone, ${store.sharedFrom}.` : "This project is already in a room.";
+}
 function markOffline() {
   try {
     if (store.room() && connection?.ownsState()) store.updateState({ connected: false, members: [] });

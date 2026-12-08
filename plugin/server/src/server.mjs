@@ -506,7 +506,7 @@ tool(
     },
   },
   async ({ name, visibility = "public", relay_url, separate, purpose }) => {
-    if (store.room()) return fail("This project is already in a room. Use the status tool, or the leave tool first.");
+    if (store.room()) return fail(`${alreadyInRoom()} Use the status tool, or the leave tool first.`);
     if (separate) {
       // The second yes is Claude Code's permission prompt (hooks/second-room.ts),
       // which the agent can't answer; other agents have none yet.
@@ -801,7 +801,7 @@ tool(
     },
   },
   async ({ invite, repo_room, name }) => {
-    if (store.room()) return fail("This project is already in a room. Use the leave tool first.");
+    if (store.room()) return fail(`${alreadyInRoom()} Use the leave tool first.`);
     if ((invite === undefined) === (repo_room === undefined)) return fail("Give either an invite or repo_room, not both.");
     let chosen = null;
     if (repo_room !== undefined) {
@@ -1384,6 +1384,7 @@ tool(
       [
         `You are ${room.name} in room ${room.room} on ${room.relayUrl}. ${github}`,
         room.label ? `The room is called ${JSON.stringify(cleanLabel(room.label))}.` : null,
+        store.sharedFrom ? `This worktree is in the room of its clone, ${store.sharedFrom}.` : null,
         s.requireSignIn ? "This room requires GitHub sign-in." : null,
         signIn && signIn.room === room.room && signIn.status !== "done" ? signInText(signIn) : null,
         connection?.needsSignIn ? `Waiting on sign-in: ${connection.needsSignIn}.` : null,
@@ -1720,6 +1721,8 @@ tool(
   async () => {
     const left = store.room();
     if (!left) return text("Not in a room.");
+    // Leaving here would take the clone and its other worktrees out too.
+    if (store.sharedFrom) return fail(`This worktree is in the room of its clone, ${store.sharedFrom}, with the clone's other worktrees. Leave from there to leave the room.`);
     connection?.close();
     connection = null;
     store.leave();
@@ -1732,6 +1735,11 @@ tool(
     return text("Left the room and deleted the local messages. Teammates keep their own copies.");
   },
 );
+
+// Why start or join is refused in a folder that has a room.
+function alreadyInRoom() {
+  return store.sharedFrom ? `This worktree is already in the room of its clone, ${store.sharedFrom}.` : "This project is already in a room.";
+}
 
 // When the session ends, record that this side is offline, so status readers
 // (the hooks and the status line) don't trust a stale "connected".

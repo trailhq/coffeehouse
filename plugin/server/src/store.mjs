@@ -295,6 +295,35 @@ function gitRoot(dir, userHome = os.homedir()) {
   }
 }
 
+function projectStateDir(home, folder) {
+  return path.join(home, "projects", createHash("sha256").update(folder).digest("hex").slice(0, 16));
+}
+
+// For a folder in a linked worktree (`git worktree add`), the same folder in
+// the clone the worktree belongs to; null anywhere else. Read from the files
+// git keeps, without running git: hooks build a Store on every tool call. A
+// worktree's .git is a file naming its folder in the clone's .git, which
+// holds commondir, the way back to the clone's .git. A bare repo has no
+// clone folder to share.
+function cloneFolderOf(dir) {
+  const root = gitRoot(dir);
+  if (!root) return null;
+  try {
+    const dotGit = path.join(root, ".git");
+    if (!fs.statSync(dotGit).isFile()) return null;
+    const named = /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(dotGit, "utf8"));
+    if (!named) return null;
+    const gitDir = path.resolve(root, named[1]);
+    const common = fs.realpathSync(path.resolve(gitDir, fs.readFileSync(path.join(gitDir, "commondir"), "utf8").trim()));
+    if (path.basename(common) !== ".git") return null;
+    const clone = path.dirname(common);
+    if (clone === root) return null;
+    return path.join(clone, path.relative(root, realOrResolved(dir)));
+  } catch {
+    return null;
+  }
+}
+
 // Whether `dir` is `parent` or a folder inside it, after links are resolved
 // (Store keeps the resolved path, and /tmp is /private/tmp on macOS).
 function isWithin(dir, parent) {
@@ -544,9 +573,21 @@ export class Store {
     } catch {
       // The directory may not exist in tests; hash the path as given.
     }
-    const key = createHash("sha256").update(real).digest("hex").slice(0, 16);
-    this.dir = path.join(home, "projects", key);
+    this.dir = projectStateDir(home, real);
     this.projectDir = real;
+    // A linked worktree with no room of its own is in its clone's: one room
+    // per repo, however many worktrees it has. sharedFrom is then the
+    // clone's folder, whose room this is. A worktree that joined a room of
+    // its own keeps that one.
+    this.sharedFrom = null;
+    if (!fs.existsSync(this.file("room.json"))) {
+      const clone = cloneFolderOf(real);
+      const dir = clone && projectStateDir(home, clone);
+      if (dir && fs.existsSync(path.join(dir, "room.json"))) {
+        this.dir = dir;
+        this.sharedFrom = clone;
+      }
+    }
   }
 
   file(name) {
@@ -579,7 +620,7 @@ export class Store {
   }
 
   saveRoom(room) {
-    this.writeJson("room.json", { ...room, projectDir: this.projectDir });
+    this.writeJson("room.json", { ...room, projectDir: this.sharedFrom ?? this.projectDir });
   }
 
   state() {
