@@ -1,21 +1,18 @@
 # CI: the tests on every pull request to main, so a broken change shows up
-# before it merges rather than when a release runs (release.yml). Main's
-# ruleset requires it. Prepare release (prepare-release.yml) starts it by
-# hand on the branch it opens, as a pull request opened by a workflow starts
-# no other workflow.
+# before it merges rather than when a release runs (release.yml). Nothing
+# requires it to pass; it's there for the author and the reviewer.
 
 name: CI
 
 on:
   pull_request:
     branches: [main]
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:

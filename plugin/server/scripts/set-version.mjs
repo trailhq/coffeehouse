@@ -5,8 +5,8 @@
 //
 //   node scripts/set-version.mjs patch|minor|major|<x.y.z> [plugin folder]
 //
-// Prints the new version. Used by the Prepare release workflow
-// (.github/workflows/prepare-release.yml) and by hand.
+// Prints the new version. Used by the Release workflow
+// (.github/workflows/release.yml) and by hand.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
