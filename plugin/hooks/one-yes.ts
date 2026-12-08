@@ -80,13 +80,15 @@ export function namesIn(text: string, to: string[]): boolean {
   return to.every(name => words(name.replace(/'s (?:Claude|Codex|Cursor|agent)$/i, '')).every(w => said.has(w)))
 }
 
-// Who a message goes to was said in `text`, the draft Claude showed:
-// everyone it names; for the whole room, "room" or "everyone" ("all" and
-// "team" turn up in too many messages that ask for nothing). An answer that
-// names no one goes back to whoever asked.
+// Who a message goes to was said in `text`, what Claude showed with the
+// draft: everyone it names; for an answer that names no one (it goes back to
+// whoever asked), the question's number written as #N, so a yes to a reply
+// can't send it in answer to another question; for the whole room, "room" or
+// "everyone" ("all" and "team" turn up in too many messages that ask for
+// nothing).
 export function recipientIn(text: string, send: Send): boolean {
   if (send.to.length) return namesIn(text, send.to)
-  if (send.kind === 'answer') return true
+  if (send.kind === 'answer' && typeof send.reply_to === 'number') return new RegExp(`#${send.reply_to}(?!\\d)`).test(text)
   return words(text).some(w => w === 'room' || w === 'everyone')
 }
 
@@ -137,4 +139,4 @@ export function saidYesInChat(input: unknown, agentId?: unknown): boolean {
 
 // What Claude is told when a send is refused for want of a chat yes.
 export const NO_CHAT_YES =
-  "coffeehouse: your user hasn't said yes to this message in the chat. Show it to them word for word, set apart as a quote, say who it goes to (the room, or each person by name), ask 'Send it?', and send it once they say yes."
+  "coffeehouse: your user hasn't said yes to this message in the chat. Show it to them word for word, set apart as a quote, say who it goes to (the room, each person by name, or for an answer the question's number as #N), ask 'Send it?', and send it once they say yes."
