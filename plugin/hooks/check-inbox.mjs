@@ -60,6 +60,7 @@ import { heldReviews, insideDir, reviewAsksWaiting, reviewsRoot } from "../serve
 import { vetSkill } from "../server/src/review-skill.mjs";
 import { autoJoinPlan, publishRoom, roomsHere } from "../server/src/rooms.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
+import { keepCopy } from "./plugin-copy.mjs";
 import { keepLauncher } from "./status-line.mjs";
 import { Store, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, membershipElsewhere, newerVersion, noteAutoJoin, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings } from "../server/src/store.mjs";
 
@@ -91,6 +92,12 @@ const MAX_DRAFT_CHARS = 8000;
 // the newest MAX_QUESTIONS are listed.
 
 const event = args[0];
+// The mods' copy of these files (see plugin-copy.mjs), made while the
+// plugin's folder is still here. It needs no room.
+if (event === "keep-copy") {
+  emit({ dir: keepCopy(path.dirname(path.dirname(fileURLToPath(import.meta.url))), homeDir()) });
+  process.exit(0);
+}
 const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "answered", "seen", "rooms", "publish", "inside", "skill"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);

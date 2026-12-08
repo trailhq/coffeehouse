@@ -38,7 +38,7 @@ It runs `git remote get-url origin` only when you ask for a README badge, to lin
 
 `hooks/register.ts` and the files it imports make up Claude Code's hooks module for Coffeehouse. In full:
 
-- **The one program it runs** is Coffeehouse's own `hooks/check-inbox.mjs`, with Node, through `scripts/node.sh` (or `node` directly where there's no `sh`, as on Windows outside Git Bash; `hooks/node.ts`). Each call is one of its subcommands: `status`, `rooms`, `history`, `publish`, `looked`, `wake`, `seen`, `suggest`, `answerable`, `answered`, `inside` and `skill`. That script makes no network calls: it reads and writes local files only, and the MCP server is what talks to the relay. Most subcommands read or update the room in `~/.coffeehouse`; three reach outside it:
+- **The one program it runs** is Coffeehouse's own `hooks/check-inbox.mjs`, with Node, through `scripts/node.sh` (or `node` directly where there's no `sh`, as on Windows outside Git Bash; `hooks/node.ts`). Each call is one of its subcommands: `status`, `rooms`, `history`, `publish`, `looked`, `wake`, `seen`, `suggest`, `answerable`, `answered`, `inside`, `skill` and `keep-copy`. `keep-copy` runs once a session and copies that script, the files it imports and the launcher into `~/.coffeehouse/plugin-copies/`. The desktop app deletes a plugin's folder when it installs a new version, even under a session that is still open, and from then on the module runs the script from that copy, so the pane and the line above the prompt keep working (`hooks/plugin-copy.mjs`). That script makes no network calls: it reads and writes local files only, and the MCP server is what talks to the relay. Most subcommands read or update the room in `~/.coffeehouse`; three reach outside it:
   - `publish` (Share with the repo, in the room pane) writes `.coffeehouse.json` into the repo.
   - `rooms` lists folders from Claude Code's own `~/.claude/projects`, reading each project's newest transcript to learn its folder.
   - `skill` reads a skill's file, under `~/.claude`, the project's `.claude`, or a plugin listed in `~/.claude/plugins/installed_plugins.json`, to tell whether it is instructions alone.
@@ -75,7 +75,7 @@ It reads no credentials from your environment and sends nothing to any other ser
 
 ## What it keeps on your machine
 
-`~/.coffeehouse/` holds your rooms (invite, room key, your member secret), message history, read marks and settings, and `auto-join.json`: per folder, whether its repo's room was joined by itself, needed you, or was left. Leaving a room deletes its folder. Nothing is stored in Claude's memory or chat history.
+`~/.coffeehouse/` holds your rooms (invite, room key, your member secret), message history, read marks and settings, and `auto-join.json`: per folder, whether its repo's room was joined by itself, needed you, or was left. `plugin-copies/` holds a copy of the plugin's scripts for each installed version, kept for sessions that are still open and deleted once no session has used it for 30 days. Leaving a room deletes its folder. Nothing is stored in Claude's memory or chat history.
 
 ## Settings
 

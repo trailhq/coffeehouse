@@ -574,6 +574,22 @@ test('a room it cannot read says why', async ($, on) => {
   await ui.unmount()
 })
 
+test('a session Coffeehouse was updated under says to start a new one', async ($, on) => {
+  on('process.run', (_: unknown, e: { argv: readonly string[] }) => ({ value: { exitCode: 127, stdout: '', stderr: `sh: ${e.argv[1]}: No such file or directory`, isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('session.root', () => ({ value: '/work' }))
+  on('session.surfaces', () => ({ value: [] }))
+  on('command.register', () => ({ value: { command: 'room' } }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+
+  await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /updated while/ }))?.text).toBe('Coffeehouse was updated while this session was open. Start a new session to load the new version.')
+  expect(await ui.find({ type: 'Text', text: /No such file/ })).toBeFalsy()
+  await ui.unmount()
+})
+
 const PRATS = {
   name: 'Prats',
   online: true,

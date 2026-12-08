@@ -10,7 +10,9 @@ const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?'
 // `pane`: this client takes the /room command ('broken': but can't open the pane).
 // `roomShown`: the room pane is on screen when a wake starts.
 // `noNode`: what scripts/node.sh says when it finds no Node. `noSh`: there is no sh to run it with.
-type Options = { noNode?: string; noSh?: boolean; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail' }
+// `gone`: the plugin's folder was removed under the session, so sh can't open the launcher: from the
+// start (true), or once that many status polls ran (a number). Its copy is at /kept unless `noCopy`.
+type Options = { noNode?: string; noSh?: boolean; gone?: boolean | number; noCopy?: boolean; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail' }
 
 // What check-inbox's prompt hook gives the agent for a one-line wake: the
 // rules the module passed with its claim on the message.
@@ -81,6 +83,10 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     shown.ran.push([...e.argv])
     if (opts.noSh && e.argv[0] === 'sh') return { deny: 'sh failed to start: ENOENT: Executable not found in $PATH: "sh"' }
     if (opts.noNode) return { value: { exitCode: 127, stdout: '', stderr: `${opts.noNode}\n` } }
+    // The mods' copy of the plugin's scripts, asked for after a first run.
+    if (e.argv.at(-1) === 'keep-copy') return { value: opts.noCopy ? { exitCode: 1, stdout: '', stderr: 'disk full' } : { exitCode: 0, stdout: JSON.stringify({ dir: '/kept' }), stderr: '' } }
+    const goneNow = opts.gone === true || (typeof opts.gone === 'number' && poll >= opts.gone)
+    if (goneNow && !String(e.argv[1]).startsWith('/kept/')) return { value: { exitCode: 127, stdout: '', stderr: `sh: ${e.argv[1]}: No such file or directory\n` } }
     if (e.argv.at(-1) === '--pane') return { value: { exitCode: 0, stdout: JSON.stringify({ inRoom: false }), stderr: '' } }
     shown.envs.push(e.init?.env)
     if (opts.denyRun) return { deny: opts.denyRun }
@@ -322,6 +328,34 @@ test('says Coffeehouse needs Node, and where the steps to fix it are, when there
   expect(await band($)).toBe(`○ ${wrong} Run /coffeehouse:start for the steps to fix it.`)
   expect(ran[0]!.slice(0, 2).join(' ')).toMatch(/^sh .*\/scripts\/node\.sh$/)
   expect(ran[0]![2]).toMatch(/\/hooks\/check-inbox\.mjs$/)
+})
+
+// The app replaced the plugin's folder under an open session: the headline
+// says to start a new one, not the shell's words about a path that's gone.
+test('says to start a new session when Coffeehouse was updated under this one', async ($, on) => {
+  engine(on, [{}], 0, { gone: true })
+  await start($)
+
+  expect(await band($)).toBe('○ Coffeehouse was updated while this session was open. Start a new session to load the new version.')
+})
+
+// Updated under a session that kept its copy: the room goes on being read,
+// from the copy, and the band never says anything went wrong.
+test('goes on reading the room from its copy once Coffeehouse is updated under the session', async ($, on) => {
+  const room = { ...ME, connected: false, others: [], unread: 0, latest: null }
+  const { ran } = engine(on, [room, room, room], 2, { gone: 1 })
+  await start($)
+
+  expect(await band($)).toBe('○ Coffeehouse offline · reconnecting')
+  expect(ran.some(argv => argv[1] === '/kept/scripts/node.sh' && argv[2] === '/kept/hooks/check-inbox.mjs' && argv.at(-1) === 'status')).toBe(true)
+})
+
+test('says to start a new session when Coffeehouse was updated and no copy could be kept', async ($, on) => {
+  const room = { ...ME, connected: false, others: [], unread: 0, latest: null }
+  engine(on, [room, room, room], 2, { gone: 1, noCopy: true })
+  await start($)
+
+  expect(await band($)).toBe('○ Coffeehouse was updated while this session was open. Start a new session to load the new version.')
 })
 
 // Windows outside Git Bash has no sh: node runs as it always did.
