@@ -180,11 +180,15 @@ A release is one button: on GitHub, open Actions, Release, Run workflow, on main
 2. runs the server and relay tests and checks the committed `dist/server.mjs` matches its source;
 3. applies the relay's database migrations, deploys it to staging and runs the e2e against staging;
 4. applies the migrations and deploys the relay to production;
-5. puts the version commit onto main, tags it `coffeehouse--v<version>` and publishes a GitHub Release with the plugin folder as `coffeehouse-<version>.zip`.
+5. puts the version commit onto main, tags it `coffeehouse--v<version>` and publishes a GitHub Release with the plugin folder as `coffeehouse-<version>.zip`;
+6. points this repository's marketplace at that tag, in a commit of its own on main (`plugin/server/scripts/pin-marketplace.mjs`);
+7. points the organization's marketplace at it too, if `ORG_MARKETPLACE_REPO` is set (below).
+
+Steps 6 and 7 are jobs of their own: if one fails, "Re-run failed jobs" retries just it.
 
 Main changes only at step 5, once everything before it passed, and only as a fast-forward of the commit the run started from: if main moved meanwhile, nothing is published, and you press the button again. A version already tagged is never released again, and a run on any branch but main does nothing. Pick `current` instead of a bump to release main's version as it is: a bump merged by hand (`node scripts/set-version.mjs patch` in `plugin/server`, then `npm ci && npm run build`, and commit), or a run that failed after production.
 
-Installs from this repository's marketplace read main, so they get the new plugin at step 5, after the relay reached production. A claude.ai organization library gets it one of two ways:
+Installs from this repository's marketplace get releases only. The plugin's entry in `.claude-plugin/marketplace.json` (Claude Code) and `.agents/plugins/marketplace.json` (Codex) takes `plugin/` at the tag its `ref` names, so what's merged to main reaches people only once a release has passed staging and put the relay in production, at step 6. Grok installs from main directly, so it gets changes as they merge. To try a checkout instead, add its `dev-marketplace` folder as the marketplace: it serves the checkout's own `plugin/`. A fork that publishes its own releases points the entries' `url` at its own repository; one that installs from its own main sets `source` back to `"./plugin"`, and step 6 then leaves it alone. A claude.ai organization library gets it one of two ways:
 
 - **Synced from GitHub** (Team and Enterprise plans). claude.ai syncs an organization's library only from a private or internal repository, so it can't sync this public one directly. Instead, make a private repository under the same owner, for example `coffeehouse-marketplace`, holding only `.claude-plugin/marketplace.json`, whose entry takes the plugin folder from this repository:
 

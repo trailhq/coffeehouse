@@ -277,6 +277,59 @@ jobs:
             --generate-notes \
             --notes "Installs from this repository's marketplace get ${VERSION} when they update the marketplace. For a claude.ai organization library: download coffeehouse-${VERSION}.zip below, then in claude.ai open Organization settings, Plugins, Coffeehouse, and choose Upload new version."
 
+  marketplace:
+    name: Point this repository's marketplace at it
+    # Installs from this repository's marketplace (Claude Code reads
+    # .claude-plugin/marketplace.json, Codex .agents/plugins/marketplace.json)
+    # take plugin/ at the tag the entry's "ref" names, so they get releases
+    # only, never what main holds between them. Now that this release's tag
+    # exists, point the entry at it (scripts/pin-marketplace.mjs), as a commit
+    # of its own on main, pushed as the release app. A version bump merged by
+    # hand gets the same, since only this job moves the pin.
+    #
+    # A job of its own, like org-library below, so "Re-run failed jobs"
+    # retries just this. If main moved meanwhile, it pins on top of the new
+    # main; it never moves the pin back to an older release.
+    needs: [prepare, release]
+    if: ${{ !cancelled() && needs.release.result == 'success' && vars.RELEASE_APP_CLIENT_ID != '' }}
+    runs-on: ubuntu-latest
+    # For the release app's key, which only main's runs can read.
+    environment: relay
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Token for the release app
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          token: ${{ steps.app.outputs.token }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Pin the marketplace to coffeehouse--v${{ needs.prepare.outputs.version }}
+        run: |
+          for attempt in 1 2 3; do
+            git fetch -q origin main
+            git reset -q --hard origin/main
+            result=$(node plugin/server/scripts/pin-marketplace.mjs "$VERSION" .)
+            echo "Marketplace: ${result}."
+            [ "$result" = pinned ] || exit 0
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -qam "Point the marketplace at ${VERSION}" -m "So installs from this repository's marketplace get the release tagged coffeehouse--v${VERSION}, and nothing merged since."
+            git push -q origin HEAD:main && exit 0
+            echo "main moved while pinning; trying again on top of it."
+            sleep 5
+          done
+          echo "::error::Couldn't push the pin to main after three tries; installs stay on the previous release. Re-run this job."
+          exit 1
+
   org-library:
     name: Point the organization's plugin library at it
     # A claude.ai organization can sync its plugin library from a private

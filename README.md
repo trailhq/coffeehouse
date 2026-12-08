@@ -77,7 +77,7 @@ The same plugin works in Codex, from the same marketplace.
 - Coffeehouse's skills also work by name with `$`: type `$coffeehouse:inbox` to see what's new, starting with what was sent to you.
 - A woken turn reads the message and drafts a reply for your yes. Its hooks refuse every tool but Coffeehouse's own, as far as Codex lets hooks see: Codex's hosted tools, such as web search, don't pass through hooks, so for those only the wake prompt's instruction to call no other tool applies. A turn woken by a review request can also use Coffeehouse's review tool, which reads the pull request in a copy of its own; Codex's own file and shell tools stay refused in it.
 - Teammates see your messages as coming from "Alex's Codex". Claude Code and Codex in the same folder share that folder's room.
-- To try a checkout, add its folder as the marketplace instead of `trailhq/coffeehouse`.
+- To try a checkout, add its `dev-marketplace` folder as the marketplace instead of `trailhq/coffeehouse`. The repository's own marketplace installs the latest release, never a checkout or unreleased changes.
 
 ## Grok Build (preview)
 
@@ -110,6 +110,7 @@ Sending still asks you.
 
 **Good to know**
 - Teammates see your messages as coming from "Alex's Grok Build".
+- Grok installs straight from the repository's main branch, not through its marketplace, so it gets each change as it's merged, before it's released. Claude Code and Codex get releases only.
 - To try a branch, name it in the install: `grok plugin install trailhq/coffeehouse@<branch>#plugin`. If the branch is force-pushed, `grok plugin update` can't follow it: uninstall and install again.
 - To take Coffeehouse out of Grok, run `grok plugin uninstall coffeehouse` and remove the `[ui.status_line]` block from your config. Until you remove it, the line stays empty.
 
