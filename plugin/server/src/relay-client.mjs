@@ -84,18 +84,47 @@ export class RelayConnection {
     // may write presence, so a process that is replaced or exiting can't
     // overwrite the live one's state with "offline".
     this.instance = randomUUID();
+    // Where this relay reads the room's credentials: "headers", or "url" for a
+    // relay from before (see readsHeaders). Unknown until its /config is read.
+    this.credentialsIn = null;
   }
 
   ownsState() {
     return this.store.state().owner === this.instance;
   }
 
+  // Whether this relay reads the room's credentials from headers, as its GET
+  // /config says. A relay from before doesn't say so (or has no /config), and
+  // gets them in the URL as it always has. In the URL they end up in the
+  // relay's request logs, so a relay that says it reads headers never gets
+  // them there; if /config can't be reached, the next try asks again.
+  async readsHeaders() {
+    if (this.credentialsIn) return this.credentialsIn === "headers";
+    const res = await fetch(new URL("/config", this.room.relayUrl), { signal: AbortSignal.timeout(10_000) });
+    let says = null;
+    try {
+      says = res.ok ? (await res.json())?.credentials : null;
+    } catch {
+      // Not JSON: a relay from before, or no /config at all.
+    }
+    this.credentialsIn = says === "headers" ? "headers" : "url";
+    return this.credentialsIn === "headers";
+  }
+
+  // The room's credentials as headers, named so Cloudflare's logs show the
+  // secret ones as REDACTED (see the relay's credentials.js).
+  credentialHeaders() {
+    return { "X-Coffeehouse-Token": this.room.token, "X-Coffeehouse-Name": this.room.name, "X-Coffeehouse-Member-Secret": this.room.member };
+  }
+
   url() {
     const u = new URL(`/rooms/${this.room.room}/ws`, this.room.relayUrl);
     u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
-    u.searchParams.set("token", this.room.token);
-    u.searchParams.set("name", this.room.name);
-    u.searchParams.set("member", this.room.member);
+    if (this.credentialsIn !== "headers") {
+      u.searchParams.set("token", this.room.token);
+      u.searchParams.set("name", this.room.name);
+      u.searchParams.set("member", this.room.member);
+    }
     // A relay may count usage (how many seats are active, never content).
     // Someone who has opted out says so on every connection, and a relay
     // that counts leaves them out. Relays from before this ignore it.
@@ -105,7 +134,18 @@ export class RelayConnection {
 
   connect() {
     if (this.closed) return;
-    const ws = new WebSocketImpl(this.url());
+    if (!this.credentialsIn) {
+      this.readsHeaders().then(
+        () => this.connect(),
+        () => {
+          this.lastError = `can't connect to the relay at ${this.room.relayUrl} (the network may be down)`;
+          setTimeout(() => this.connect(), this.backoff);
+          this.backoff = Math.min(this.backoff * 2, MAX_BACKOFF_MS);
+        },
+      );
+      return;
+    }
+    const ws = new WebSocketImpl(this.url(), this.credentialsIn === "headers" ? { headers: this.credentialHeaders() } : undefined);
     this.ws = ws;
 
     ws.onopen = () => {

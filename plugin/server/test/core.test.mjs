@@ -22,12 +22,12 @@ test("an invite round-trips", () => {
 });
 
 test("a pasted invite with surrounding whitespace still decodes", () => {
-  const invite = encodeInvite({ relayUrl: "http://x", room: "r", token: "t", key: "k" });
+  const invite = encodeInvite({ relayUrl: "https://x", room: "r", token: "t", key: "k" });
   assert.equal(decodeInvite(`  ${invite}\n`).room, "r");
 });
 
 test("a truncated or foreign invite fails with a clear message", () => {
-  const invite = encodeInvite({ relayUrl: "http://x", room: "r", token: "t", key: "k" });
+  const invite = encodeInvite({ relayUrl: "https://x", room: "r", token: "t", key: "k" });
   assert.throws(() => decodeInvite(invite.slice(0, 12)), /damaged|incomplete/);
   assert.throws(() => decodeInvite("https://example.com"), /doesn't look like a Coffeehouse invite/);
 });
@@ -1430,4 +1430,60 @@ test("a sent review field goes out sealed, and a plugin from before it still rea
     conn.close();
     relay.close();
   }
+});
+
+// A relay as the plugin meets it: GET /config, then the room's WebSocket, on
+// one port. Records each connection's URL and headers. readsHeaders: the relay
+// says in /config that it reads credentials from headers; without it, a relay
+// from before, which only reads them from the URL.
+async function relayAt({ readsHeaders }) {
+  const http = await import("node:http");
+  const connections = [];
+  const server = http.createServer((req, res) => {
+    if (req.url !== "/config") return void res.writeHead(404).end();
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ github: null, ...(readsHeaders && { credentials: "headers" }) }));
+  });
+  const wss = new WebSocketServer({ server });
+  wss.on("connection", (ws, req) => connections.push({ url: new URL(req.url, "http://relay"), headers: req.headers }));
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  return { url: `http://127.0.0.1:${server.address().port}`, connections, close: () => (wss.close(), server.close()) };
+}
+
+// Room credentials in the WebSocket URL end up in the relay's request logs,
+// where anyone with log access could connect as any member (issue #94).
+test("a relay that reads headers gets the room's credentials there, never in the URL", async () => {
+  const relay = await relayAt({ readsHeaders: true });
+  const conn = connectTo(relay.url);
+  try {
+    for (let i = 0; i < 40 && !relay.connections.length; i++) await new Promise((r) => setTimeout(r, 25));
+    const [{ url, headers }] = relay.connections;
+    for (const field of ["token", "name", "member"]) assert.equal(url.searchParams.has(field), false, field);
+    assert.deepEqual([headers["x-coffeehouse-token"], headers["x-coffeehouse-name"], headers["x-coffeehouse-member-secret"]], ["t", "Me", "m".repeat(43)]);
+  } finally {
+    conn.close();
+    relay.close();
+  }
+});
+
+test("a relay from before, which only reads the URL, still gets the credentials there", async () => {
+  const relay = await relayAt({ readsHeaders: false });
+  const conn = connectTo(relay.url);
+  try {
+    for (let i = 0; i < 40 && !relay.connections.length; i++) await new Promise((r) => setTimeout(r, 25));
+    const [{ url }] = relay.connections;
+    assert.deepEqual([url.searchParams.get("token"), url.searchParams.get("name"), url.searchParams.get("member")], ["t", "Me", "m".repeat(43)]);
+  } finally {
+    conn.close();
+    relay.close();
+  }
+});
+
+// Over plain http, the room token and member secret cross the network
+// unencrypted (issue #94). Only a relay on this machine, for local testing,
+// may use it.
+test("a relay address must be https, except on this machine", () => {
+  for (const ok of ["https://relay.example", "http://localhost:8787", "http://127.0.0.1:9", "http://[::1]:8787"]) assert.ok(relayUrlOrNull(ok), ok);
+  for (const no of ["http://relay.example", "http://10.0.0.5:8787", "http://localhost.evil.example"]) assert.equal(relayUrlOrNull(no), null, no);
+  assert.throws(() => decodeInvite(encodeInvite({ relayUrl: "http://relay.example", room: "r", token: "t", key: "k" })), /https/);
+  assert.equal(decodeInvite(encodeInvite({ relayUrl: "http://127.0.0.1:9", room: "r", token: "t", key: "k" })).relayUrl, "http://127.0.0.1:9");
 });

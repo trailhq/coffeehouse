@@ -41791,6 +41791,7 @@ function decodeInvite(invite) {
   if (![u, r, t, k].every((v) => typeof v === "string" && v.length > 0)) {
     throw new Error("the invite is incomplete; ask for it again and paste it whole");
   }
+  if (!relayUrlOrNull(u)) throw new Error("the invite's relay address isn't an https address, so joining would send the room's credentials unencrypted; ask for an invite to an https relay");
   return { relayUrl: u, room: r, token: t, key: k };
 }
 function repoRelayFrom(projectDir) {
@@ -41800,6 +41801,7 @@ function repoRelayFrom(projectDir) {
   }
   return null;
 }
+var LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 function relayUrlOrNull(value) {
   if (typeof value !== "string" || value.trim().length === 0 || value.length > 2048) return null;
   let url2;
@@ -41808,7 +41810,8 @@ function relayUrlOrNull(value) {
   } catch {
     return null;
   }
-  if (!["http:", "https:"].includes(url2.protocol) || url2.username || url2.password || url2.search || url2.hash) return null;
+  const local = url2.protocol === "http:" && LOCAL_HOSTS.includes(url2.hostname);
+  if (url2.protocol !== "https:" && !local || url2.username || url2.password || url2.search || url2.hash) return null;
   return url2.href.replace(/\/+$/, "");
 }
 function newRoomRelay({ env = process.env, projectDir, builtIn }) {
@@ -41963,22 +41966,57 @@ var RelayConnection = class {
     this.renewing = null;
     this.waiters = [];
     this.instance = randomUUID();
+    this.credentialsIn = null;
   }
   ownsState() {
     return this.store.state().owner === this.instance;
   }
+  // Whether this relay reads the room's credentials from headers, as its GET
+  // /config says. A relay from before doesn't say so (or has no /config), and
+  // gets them in the URL as it always has. In the URL they end up in the
+  // relay's request logs, so a relay that says it reads headers never gets
+  // them there; if /config can't be reached, the next try asks again.
+  async readsHeaders() {
+    if (this.credentialsIn) return this.credentialsIn === "headers";
+    const res = await fetch(new URL("/config", this.room.relayUrl), { signal: AbortSignal.timeout(1e4) });
+    let says = null;
+    try {
+      says = res.ok ? (await res.json())?.credentials : null;
+    } catch {
+    }
+    this.credentialsIn = says === "headers" ? "headers" : "url";
+    return this.credentialsIn === "headers";
+  }
+  // The room's credentials as headers, named so Cloudflare's logs show the
+  // secret ones as REDACTED (see the relay's credentials.js).
+  credentialHeaders() {
+    return { "X-Coffeehouse-Token": this.room.token, "X-Coffeehouse-Name": this.room.name, "X-Coffeehouse-Member-Secret": this.room.member };
+  }
   url() {
     const u = new URL(`/rooms/${this.room.room}/ws`, this.room.relayUrl);
     u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
-    u.searchParams.set("token", this.room.token);
-    u.searchParams.set("name", this.room.name);
-    u.searchParams.set("member", this.room.member);
+    if (this.credentialsIn !== "headers") {
+      u.searchParams.set("token", this.room.token);
+      u.searchParams.set("name", this.room.name);
+      u.searchParams.set("member", this.room.member);
+    }
     if (this.noCount) u.searchParams.set("count", "0");
     return u.toString();
   }
   connect() {
     if (this.closed) return;
-    const ws = new WebSocketImpl(this.url());
+    if (!this.credentialsIn) {
+      this.readsHeaders().then(
+        () => this.connect(),
+        () => {
+          this.lastError = `can't connect to the relay at ${this.room.relayUrl} (the network may be down)`;
+          setTimeout(() => this.connect(), this.backoff);
+          this.backoff = Math.min(this.backoff * 2, MAX_BACKOFF_MS);
+        }
+      );
+      return;
+    }
+    const ws = new WebSocketImpl(this.url(), this.credentialsIn === "headers" ? { headers: this.credentialHeaders() } : void 0);
     this.ws = ws;
     ws.onopen = () => {
       this.backoff = 1e3;
