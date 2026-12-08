@@ -131,105 +131,105 @@ try {
 
   const a = await session("alice");
   const b = await session("bob");
-  const started = (await a.call("pair_start", { name: "Alice" })).text;
+  const started = (await a.call("start", { name: "Alice" })).text;
   const invite = started.match(/up1\.[A-Za-z0-9_-]+/)[0];
-  assert.match((await b.call("pair_join", { invite, name: "Bob" })).text, /Joined/);
+  assert.match((await b.call("join", { invite, name: "Bob" })).text, /Joined/);
   console.log("open room: Alice started, Bob joined without signing in");
 
   // Alice signs in.
-  const code = await a.call("pair_verify");
+  const code = await a.call("verify");
   assert.ok(code.ok, code.text);
   assert.match(code.text, /WDJB-MJHT/);
-  await until(async () => /Signed in with GitHub as alice, and you own this room/.test((await a.call("pair_status")).text), "alice signed in as owner");
-  await until(async () => /Bob/.test((await a.call("pair_status")).text), "alice reconnected");
-  console.log("alice signed in:", (await a.call("pair_status")).text.split("\n")[0]);
+  await until(async () => /Signed in with GitHub as alice, and you own this room/.test((await a.call("status")).text), "alice signed in as owner");
+  await until(async () => /Bob/.test((await a.call("status")).text), "alice reconnected");
+  console.log("alice signed in:", (await a.call("status")).text.split("\n")[0]);
 
   // Signing in first doesn't make you owner: carol, who didn't create the
   // room, signs in and can't lock it.
   const c = await session("carol");
-  await c.call("pair_join", { invite, name: "Carol" });
-  await c.call("pair_verify");
-  await until(async () => /Signed in with GitHub as carol\./.test((await c.call("pair_status")).text), "carol signed in, not owner");
-  await until(async () => /Connected/.test((await c.call("pair_status")).text), "carol reconnected");
+  await c.call("join", { invite, name: "Carol" });
+  await c.call("verify");
+  await until(async () => /Signed in with GitHub as carol\./.test((await c.call("status")).text), "carol signed in, not owner");
+  await until(async () => /Connected/.test((await c.call("status")).text), "carol reconnected");
   // Right after signing in the session reconnects; retry past that moment.
-  const raced = await reaching(() => c.call("pair_require_sign_in"));
+  const raced = await reaching(() => c.call("require_sign_in"));
   assert.match(raced.text, /only the room's owner/);
   console.log("carol can't lock:", raced.text);
 
   // Messages from a signed-in sender carry their GitHub login.
-  await c.call("pair_send", { kind: "tell", body: "hello from carol" });
-  await until(async () => /from Carol's Claude \(GitHub carol\)/.test((await a.call("pair_inbox")).text), "login on carol's message");
+  await c.call("send", { kind: "tell", body: "hello from carol" });
+  await until(async () => /from Carol's Claude \(GitHub carol\)/.test((await a.call("inbox")).text), "login on carol's message");
   console.log("alice sees: from Carol's Claude (GitHub carol)");
 
   // Requiring sign-in disconnects Bob, who isn't signed in.
-  const locked = await reaching(() => a.call("pair_require_sign_in"));
+  const locked = await reaching(() => a.call("require_sign_in"));
   assert.ok(locked.ok, locked.text);
   assert.match(locked.text, /now requires GitHub sign-in/);
-  await until(async () => /Waiting on sign-in/.test((await b.call("pair_status")).text), "bob pushed out");
-  assert.match((await b.call("pair_send", { kind: "tell", body: "hi" })).text, /Queued but not delivered/);
-  console.log("room locked; bob's status:", (await b.call("pair_status")).text.split("\n").find((l) => /Waiting/.test(l)));
+  await until(async () => /Waiting on sign-in/.test((await b.call("status")).text), "bob pushed out");
+  assert.match((await b.call("send", { kind: "tell", body: "hi" })).text, /Queued but not delivered/);
+  console.log("room locked; bob's status:", (await b.call("status")).text.split("\n").find((l) => /Waiting/.test(l)));
 
   // Bob signs in and his queued message goes out.
-  await b.call("pair_verify");
-  await until(async () => /Signed in with GitHub as bob/.test((await b.call("pair_status")).text), "bob signed in");
-  await until(async () => /Bob \(GitHub bob\)/.test((await a.call("pair_status")).text), "alice sees bob's login");
-  console.log("bob signed back in; alice sees:", (await a.call("pair_status")).text.split("\n").find((l) => /^Connected/.test(l)));
+  await b.call("verify");
+  await until(async () => /Signed in with GitHub as bob/.test((await b.call("status")).text), "bob signed in");
+  await until(async () => /Bob \(GitHub bob\)/.test((await a.call("status")).text), "alice sees bob's login");
+  console.log("bob signed back in; alice sees:", (await a.call("status")).text.split("\n").find((l) => /^Connected/.test(l)));
 
   // Only the owner can remove; then bob is out for good.
-  assert.match((await b.call("pair_remove", { name: "Alice" })).text, /only the room's owner/);
-  const removed = await reaching(() => a.call("pair_remove", { name: "Bob" }));
+  assert.match((await b.call("remove", { name: "Alice" })).text, /only the room's owner/);
+  const removed = await reaching(() => a.call("remove", { name: "Bob" }));
   assert.ok(removed.ok, removed.text);
   assert.match(removed.text, /Removed Bob \(GitHub bob\)/);
-  await until(async () => /Refused: removed from this room by alice/.test((await b.call("pair_status")).text), "bob refused");
-  await b.call("pair_verify");
-  await until(async () => /bob was removed from this room by alice/.test((await b.call("pair_status")).text), "bob can't sign back in");
-  console.log("bob removed:", (await b.call("pair_status")).text.split("\n").find((l) => /removed/.test(l)));
+  await until(async () => /Refused: removed from this room by alice/.test((await b.call("status")).text), "bob refused");
+  await b.call("verify");
+  await until(async () => /bob was removed from this room by alice/.test((await b.call("status")).text), "bob can't sign back in");
+  console.log("bob removed:", (await b.call("status")).text.split("\n").find((l) => /removed/.test(l)));
 
   // Someone outside the org can't sign in.
   const o = await session("outsider");
-  const joinedO = await o.call("pair_join", { invite, name: "Mallory" });
+  const joinedO = await o.call("join", { invite, name: "Mallory" });
   assert.match(joinedO.text, /sign in with GitHub/);
-  await until(async () => /isn't a member of trailhq/.test((await o.call("pair_status")).text), "outsider refused");
-  console.log("outsider refused:", (await o.call("pair_status")).text.split("\n").find((l) => /isn't/.test(l)));
+  await until(async () => /isn't a member of trailhq/.test((await o.call("status")).text), "outsider refused");
+  console.log("outsider refused:", (await o.call("status")).text.split("\n").find((l) => /isn't/.test(l)));
 
   // Alice loses her machine's state (a reinstall): a fresh install signs in
   // as Alice and gets the name back, because it's her GitHub account.
   const a2 = await session("alice", { home: fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-reinstall-")) });
-  const rejoin = await a2.call("pair_join", { invite, name: "Alice" });
+  const rejoin = await a2.call("join", { invite, name: "Alice" });
   assert.match(rejoin.text, /sign in with GitHub/);
-  await until(async () => /Signed in with GitHub as alice/.test((await a2.call("pair_status")).text), "alice reclaimed on a new device");
-  await until(async () => /Connected/.test((await a2.call("pair_status")).text), "new device connected");
-  console.log("alice on a new device:", (await a2.call("pair_status")).text.split("\n")[0]);
+  await until(async () => /Signed in with GitHub as alice/.test((await a2.call("status")).text), "alice reclaimed on a new device");
+  await until(async () => /Connected/.test((await a2.call("status")).text), "new device connected");
+  console.log("alice on a new device:", (await a2.call("status")).text.split("\n")[0]);
 
   // Someone else can't take a signed name by signing in with their account.
   const m = await session("carol", { home: fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-taker-")) });
-  await m.call("pair_join", { invite, name: "Alice" });
-  await until(async () => /"Alice" is taken by another GitHub account/.test((await m.call("pair_status")).text), "name taker refused");
-  console.log("carol can't take Alice:", (await m.call("pair_status")).text.split("\n").find((l) => /failed/.test(l)));
+  await m.call("join", { invite, name: "Alice" });
+  await until(async () => /"Alice" is taken by another GitHub account/.test((await m.call("status")).text), "name taker refused");
+  console.log("carol can't take Alice:", (await m.call("status")).text.split("\n").find((l) => /failed/.test(l)));
 
   // One sign-in for all your rooms: Alice starts a second room in another
   // folder and is signed in, and its owner, without entering a code.
   const alicePolls = polls.get("alice");
   const a3 = await session("alice");
-  const second = (await a3.call("pair_start", { name: "Alice" })).text;
+  const second = (await a3.call("start", { name: "Alice" })).text;
   const invite2 = second.match(/up1\.[A-Za-z0-9_-]+/)[0];
-  await until(async () => /Signed in with GitHub as alice, and you own this room/.test((await a3.call("pair_status")).text), "alice signed in to room 2 by herself");
+  await until(async () => /Signed in with GitHub as alice, and you own this room/.test((await a3.call("status")).text), "alice signed in to room 2 by herself");
   assert.equal(polls.get("alice"), alicePolls, "no new device-flow code for alice");
-  console.log("room 2, no code:", (await a3.call("pair_status")).text.split("\n")[0]);
-  await reaching(() => a3.call("pair_require_sign_in"));
+  console.log("room 2, no code:", (await a3.call("status")).text.split("\n")[0]);
+  await reaching(() => a3.call("require_sign_in"));
 
   // Carol, signed in once in room 1, joins the locked room 2 with no code.
   const c2 = await session("carol");
-  const joined2 = await c2.call("pair_join", { invite: invite2, name: "Carol" });
+  const joined2 = await c2.call("join", { invite: invite2, name: "Carol" });
   assert.match(joined2.text, /Joined/, joined2.text);
-  await until(async () => /Signed in with GitHub as carol/.test((await c2.call("pair_status")).text), "carol in room 2");
+  await until(async () => /Signed in with GitHub as carol/.test((await c2.call("status")).text), "carol in room 2");
   console.log("carol joined locked room 2 with no code:", joined2.text.split(".")[0]);
 
   // A sign-in GitHub no longer accepts is forgotten, and the next asks for a code.
   fs.writeFileSync(path.join(homeOf("carol"), "github.json"), JSON.stringify({ "test-client": { token: "gho_revoked_" + "y".repeat(20), login: "carol" } }));
   const c3 = await session("carol");
-  await c3.call("pair_start", { name: "Carol" });
-  const v = await c3.call("pair_verify");
+  await c3.call("start", { name: "Carol" });
+  const v = await c3.call("verify");
   assert.match(v.text, /WDJB-MJHT/, "asked for a fresh code");
   console.log("revoked sign-in forgotten; asked for a code again");
 

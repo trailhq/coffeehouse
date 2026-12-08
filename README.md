@@ -101,7 +101,7 @@ Grok Build was Cursor until November 2026. These steps are for its terminal tool
 
 ```toml
 [permission]
-allow = ["MCPTool(coffeehouse__pair_inbox)", "MCPTool(coffeehouse__pair_status)", "MCPTool(coffeehouse__pair_history)"]
+allow = ["MCPTool(coffeehouse__inbox)", "MCPTool(coffeehouse__status)", "MCPTool(coffeehouse__history)"]
 ```
 
 Sending still asks you.

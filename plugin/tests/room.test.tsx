@@ -337,7 +337,7 @@ test('an answered question keeps For you and Reply, and drops its draft', async 
 
 test('a reply Claude drafted waits on the card whole: Send sends it as shown, Edit puts it in the prompt', async ($, on) => {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
-  const SEND = 'mcp__plugin_coffeehouse_coffeehouse__pair_send'
+  const SEND = 'mcp__plugin_coffeehouse_coffeehouse__send'
   const draft = 'Yes, today after lunch. I want to try the branch first.'
   const asked = { ...STATUS.questions[0]!, draft }
   let status: object = { ...STATUS, questions: [asked] }
@@ -390,7 +390,7 @@ test('a reply Claude drafted waits on the card whole: Send sends it as shown, Ed
 
     await ui.press({ key: 'send-194' })
     // Straight to Coffeehouse's own server, as the tool's name names it.
-    expect(calls.at(-1)).toMatchObject({ server: 'plugin_coffeehouse_coffeehouse', tool: 'pair_send', args: { kind: 'answer', reply_to: 194, body: draft } })
+    expect(calls.at(-1)).toMatchObject({ server: 'plugin_coffeehouse_coffeehouse', tool: 'send', args: { kind: 'answer', reply_to: 194, body: draft } })
     expect(toasts.at(-1)).toBe('Sent to Rushabh')
     expect(logs.at(-1)).toBe(`Sent to Rushabh: ${draft}`)
     // Answered: the question leaves the feed.
@@ -402,7 +402,7 @@ test('a reply Claude drafted waits on the card whole: Send sends it as shown, Ed
 
 test('where the engine refuses a direct call to the server (before 2.1.335), Send goes as a tool call, with the press as consent', async ($, on) => {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
-  const SEND = 'mcp__plugin_coffeehouse_coffeehouse__pair_send'
+  const SEND = 'mcp__plugin_coffeehouse_coffeehouse__send'
   const draft = 'Yes, today after lunch.'
   const calls: object[] = []
   const toasts: string[] = []
@@ -808,7 +808,7 @@ const ROOMS = {
 }
 
 test('outside a room, /room lists your rooms and the ones your repos publish, and Join joins with one press', async ($, on) => {
-  const JOIN = 'mcp__plugin_coffeehouse_coffeehouse__pair_join'
+  const JOIN = 'mcp__plugin_coffeehouse_coffeehouse__join'
   let status: object = { inRoom: false }
   const calls: object[] = []
   const toasts: string[] = []
@@ -853,7 +853,7 @@ test('outside a room, /room lists your rooms and the ones your repos publish, an
   await ui.input({ key: 'join-name', text: 'Ani', kind: 'change' })
   expect((await ui.find({ type: 'Button', key: 'join-confirm' }))?.props.label).toBe('Join as Ani')
   await ui.press({ key: 'join-confirm' })
-  expect(calls.at(-1)).toMatchObject({ server: 'plugin_coffeehouse_coffeehouse', tool: 'pair_join', args: { invite: 'up1.abc', name: 'Ani' } })
+  expect(calls.at(-1)).toMatchObject({ server: 'plugin_coffeehouse_coffeehouse', tool: 'join', args: { invite: 'up1.abc', name: 'Ani' } })
   expect(toasts.at(-1)).toBe('Joined infra as Ani')
   // In the room now: the pane shows it.
   expect(await ui.find({ type: 'Text', text: 'Coffeehouse room' })).toBeTruthy()

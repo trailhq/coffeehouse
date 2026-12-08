@@ -192,14 +192,14 @@ function pushFix(origin, text = "export const greet = (name = 'there') => `hi ${
 
 async function reviewer(room) {
   const server = await startServer({ home: room.home, cwd: room.folder, client: { name: "claude-code", version: "2.1.0" } });
-  return { ...server, review: (args) => server.call("pair_review", args) };
+  return { ...server, review: (args) => server.call("review", args) };
 }
 
 test("the reviewer's agent reports through the server: what to send, and as what", async () => {
   const room = reviewRoom();
   const s = await reviewer(room);
   try {
-    assert.match((await s.review({ action: "report", seq: 1, routine: ROUTINE, human: HUMAN })).text, /Send this to Rushabh with pair_send, word for word: kind "answer", reply_to 1, review \{ pr: "https:\/\/github\.com\/acme\/app\/pull\/12", commit: "[0-9a-f]{40}", kind: "findings" \}/);
+    assert.match((await s.review({ action: "report", seq: 1, routine: ROUTINE, human: HUMAN })).text, /Send this to Rushabh with the send tool, word for word: kind "answer", reply_to 1, review \{ pr: "https:\/\/github\.com\/acme\/app\/pull\/12", commit: "[0-9a-f]{40}", kind: "findings" \}/);
     const out = await s.review({ action: "checkout", seq: 1 });
     assert.equal(out.isError, false);
     assert.match(out.text, /Checked out https:\/\/github\.com\/acme\/app\/pull\/12 at commit [0-9a-f]{40} in .*reviews/);
@@ -332,7 +332,7 @@ test("through the server: a report keeps the list, the reviewer is shown it, and
     assert.match(report, /The list for Sam is kept for them and shown when they are back; until they decide it, nothing in it is approved\./);
     assert.match(report, /Needs Sam \(1\), not yet seen by Sam\. Nothing here is approved:/);
     assert.equal(heldReviews(room.store)[0].seen, false);
-    const inbox = (await s.call("pair_inbox", { grouped: true })).text;
+    const inbox = (await s.call("inbox", { grouped: true })).text;
     assert.match(inbox, /== Reviews waiting on your decision \(1\) ==[\s\S]*1 decision for your user:[\s\S]*Recommended: Keep the old greeting/);
     assert.ok(inbox.indexOf("Reviews waiting on your decision") < inbox.indexOf("== Waiting on you"), "first in the inbox");
     assert.equal(heldReviews(room.store)[0].seen, true, "opening the inbox shows it to them");
@@ -341,7 +341,7 @@ test("through the server: a report keeps the list, the reviewer is shown it, and
     assert.equal(undecided.isError, true);
     assert.match(undecided.text, /no decision yet for item 1/);
     const decided = (await s.review({ action: "decide", seq: 1, decisions: [{ item: 1, verdict: "change", note: "Keep the old greeting." }] })).text;
-    assert.match(decided, /Show your user this message word for word and ask for their yes\. On their yes, send it to Rushabh with pair_send: kind "answer", reply_to 1, review \{[^}]*kind: "decisions" \}/);
+    assert.match(decided, /Show your user this message word for word and ask for their yes\. On their yes, send it to Rushabh with the send tool: kind "answer", reply_to 1, review \{[^}]*kind: "decisions" \}/);
     assert.match(decided, /Sam's decisions on[\s\S]*Decision: change it\. Keep the old greeting\./);
     assert.equal(heldReviews(room.store).length, 1, "the list stays until the decisions are sent");
     assert.equal((await s.review({ action: "decide", seq: 5, decisions: [] })).isError, true);
@@ -350,10 +350,10 @@ test("through the server: a report keeps the list, the reviewer is shown it, and
     const entry = heldReviews(room.store)[0];
     const asDecisions = { pr: entry.pr, commit: entry.commit, kind: "decisions" };
     const wrote = decided.slice(decided.indexOf("Sam's decisions on"));
-    const other = await s.call("pair_send", { kind: "answer", reply_to: 1, body: "Sam's decisions: everything is fine as it is.", review: asDecisions });
+    const other = await s.call("send", { kind: "answer", reply_to: 1, body: "Sam's decisions: everything is fine as it is.", review: asDecisions });
     assert.equal(other.isError, true);
-    assert.match(other.text, /Not sent: a review's decisions go out only as pair_review's action decide wrote them/);
-    assert.equal((await s.call("pair_send", { kind: "answer", reply_to: 2, body: wrote, review: asDecisions })).isError, true);
+    assert.match(other.text, /Not sent: a review's decisions go out only as the review tool's action decide wrote them/);
+    assert.equal((await s.call("send", { kind: "answer", reply_to: 2, body: wrote, review: asDecisions })).isError, true);
     assert.equal(heldReviews(room.store).length, 1, "a refused send leaves the list where it was");
   } finally {
     await s.client.close();
@@ -366,9 +366,9 @@ test("through the server: decisions nobody drafted here are refused, and the rev
   try {
     await s.review({ action: "report", seq: 1, human: HUMAN });
     const entry = heldReviews(room.store)[0];
-    const sent = await s.call("pair_send", { kind: "answer", reply_to: 1, body: "Sam's decisions: fine as it is.", review: { pr: entry.pr, commit: entry.commit, kind: "decisions" } });
+    const sent = await s.call("send", { kind: "answer", reply_to: 1, body: "Sam's decisions: fine as it is.", review: { pr: entry.pr, commit: entry.commit, kind: "decisions" } });
     assert.equal(sent.isError, true);
-    assert.match(sent.text, /Not sent: a review's decisions go out only as pair_review's action decide wrote them/);
+    assert.match(sent.text, /Not sent: a review's decisions go out only as the review tool's action decide wrote them/);
     assert.equal(heldReviews(room.store).length, 1);
   } finally {
     await s.client.close();
@@ -485,7 +485,7 @@ test("posting goes through the reviewer's own gh as a comment, only to GitHub, a
 test("through the server: posting shows the text first, and in a dry run prints what it would post", async () => {
   const room = reviewedRoom();
   const s = await startServer({ home: room.home, cwd: room.folder, env: { COFFEEHOUSE_REVIEW_DRY_RUN: "1" }, client: { name: "claude-code", version: "2.1.0" } });
-  const review = (args) => s.call("pair_review", args);
+  const review = (args) => s.call("review", args);
   try {
     const early = await review({ action: "post", seq: 1, confirm: true });
     assert.equal(early.isError, true);
