@@ -12,7 +12,7 @@
 //   PostToolUse, Stop) with CLAUDE_PROJECT_DIR set, but not Claude Code's
 //   interface module, so there is no band and no idle wake;
 // - it names itself "Cursor" to the server, and MCP tools to hooks as
-//   <server>__<tool> (coffeehouse__pair_inbox), not Claude Code's mcp__ form;
+//   <server>__<tool> (coffeehouse__inbox), not Claude Code's mcp__ form;
 // - each Grok window runs a background process on its own socket
 //   (~/.grok/agent-host/daemon-<pid>.sock), whose SendMessage starts a turn in
 //   an open session: undocumented, so Coffeehouse's wake for Grok is off
@@ -57,7 +57,7 @@ test("a long name, addressed by its Grok Build label, isn't refused before it ca
   new Store(path.join(home, ".coffeehouse"), folder).saveRoom({ relayUrl: "http://127.0.0.1:9", room: "r1", token: "t", key: newKey(), name: "Alex", member: "m".repeat(43) });
   const { client, call } = await startServer({ home, cwd: folder });
   try {
-    const sent = await call("pair_send", { kind: "tell", body: "hi", to: ["Alexandra Konstantinou-Smith's Grok Build"] });
+    const sent = await call("send", { kind: "tell", body: "hi", to: ["Alexandra Konstantinou-Smith's Grok Build"] });
     assert.doesNotMatch(sent.text, /name as the room shows it|Invalid/);
   } finally {
     await client.close();
@@ -80,7 +80,7 @@ test("a server given an unfilled folder uses the one it was started in, as Grok 
   new Store(path.join(home, ".coffeehouse"), folder).saveRoom({ relayUrl: "http://127.0.0.1:9", room: "r1", token: "t", key: newKey(), name: "Alex", member: "m".repeat(43) });
   const { client, call } = await startServer({ home, cwd: folder, env: { COFFEEHOUSE_PROJECT_DIR: "${CLAUDE_PROJECT_DIR}" } });
   try {
-    const status = await call("pair_status");
+    const status = await call("status");
     assert.doesNotMatch(status.text, /Not in a room/, "the session's folder has a room");
     assert.match(status.text, /Alex/);
   } finally {
@@ -101,8 +101,8 @@ test("Grok Build gets its own manifest, which it reads before Claude Code's", ()
 
 test("Grok starts the server in the session's folder, with a wake that's off unless the person turns it on", () => {
   const server = readJson(path.join(pluginRoot, manifest(".grok-plugin").mcpServers)).mcpServers.coffeehouse;
-  assert.equal(server.command, "node");
-  assert.deepEqual(server.args, ["${CLAUDE_PLUGIN_ROOT}/server/dist/server.mjs"], "Grok fills in the plugin's folder");
+  assert.equal(server.command, "sh", "through the launcher that finds Node (node-launcher.test.mjs)");
+  assert.deepEqual(server.args, ["${CLAUDE_PLUGIN_ROOT}/bin/node.sh", "${CLAUDE_PLUGIN_ROOT}/server/dist/server.mjs"], "Grok fills in the plugin's folder");
   assert.doesNotMatch(JSON.stringify(server), /PROJECT_DIR/, "Grok leaves the project placeholder unfilled; the server's own folder is the session's");
   assert.deepEqual(clientFeatures(server.env), { commands: false, wake: false, serverWake: false }, "off by default: the wake uses Grok's undocumented interface");
   assert.deepEqual(clientFeatures({ ...server.env, COFFEEHOUSE_EXPERIMENTAL_WAKE: "1" }), { commands: false, wake: true, serverWake: true });
@@ -131,8 +131,8 @@ test("Grok's hooks run Codex's steps, so a woken turn can be held, under the sam
   assert.equal(grok.modules, undefined, "Grok runs no interface module");
   assert.deepEqual(Object.keys(grok.hooks).sort(), Object.keys(codex.hooks).sort());
   for (const [event, entries] of Object.entries(grok.hooks)) {
-    const step = codex.hooks[event][0].hooks[0].command.split(" ")[2];
-    assert.equal(entries[0].hooks[0].command, `node "\${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs" ${step} --agent=grok --features=wake,server-wake,experimental-wake,status-command`, event);
+    const step = codex.hooks[event][0].hooks[0].command.split(" ")[3];
+    assert.equal(entries[0].hooks[0].command, `sh "\${CLAUDE_PLUGIN_ROOT}/bin/node.sh" "\${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs" ${step} --agent=grok --features=wake,server-wake,experimental-wake,status-command`, event);
   }
 });
 
@@ -228,13 +228,13 @@ test("in a woken Grok turn, Coffeehouse's tools pass under Grok's names, and not
   // whose turn it is.
   store.updateHookState({ pendingWake: { session: "g1", seq: 1, mode: "draft" } });
   const tool = (tool_name) => decision(grokHook("pretool", { home, folder, input: { tool_name, tool_input: {} } }));
-  assert.equal(tool("coffeehouse__pair_inbox"), "allow");
-  assert.equal(tool("coffeehouse__pair_status"), "allow");
-  assert.equal(tool("mcp__coffeehouse__pair_history"), "allow", "Grok tests Claude Code's spelling too");
+  assert.equal(tool("coffeehouse__inbox"), "allow");
+  assert.equal(tool("coffeehouse__status"), "allow");
+  assert.equal(tool("mcp__coffeehouse__history"), "allow", "Grok tests Claude Code's spelling too");
   assert.equal(tool("Shell"), "deny");
-  assert.equal(tool("coffeehouse__pair_start"), "deny");
-  assert.equal(tool("github__pair_inbox"), "deny", "another server's tool of the same name");
-  assert.equal(tool("coffeehouse_lookalike__pair_inbox"), "deny", "nor one whose name merely contains coffeehouse");
+  assert.equal(tool("coffeehouse__start"), "deny");
+  assert.equal(tool("github__inbox"), "deny", "another server's tool of the same name");
+  assert.equal(tool("coffeehouse_lookalike__inbox"), "deny", "nor one whose name merely contains coffeehouse");
 });
 
 // A stand-in for the background process a Grok window runs: Connect RPC, JSON
@@ -349,7 +349,7 @@ test("the README walks a new user through Grok Build in order, with the wake kep
   assert.match(readme.slice(readme.indexOf("\n## Quickstart"), readme.indexOf("\n## Codex")), /\]\(#grok-build-preview\)/, "the Quickstart links to it");
   const grok = readme.slice(start, readme.indexOf("\n## ", start + 1));
   let at = 0;
-  for (const step of ["grok plugin install trailhq/coffeehouse#plugin", "[ui.status_line]", "status-line.mjs", "Restart Grok in your project", "join this Coffeehouse room as Alex", "COFFEEHOUSE_EXPERIMENTAL_WAKE=1 grok", "MCPTool(coffeehouse__pair_inbox)"]) {
+  for (const step of ["grok plugin install trailhq/coffeehouse#plugin", "[ui.status_line]", "status-line.mjs", "Restart Grok in your project", "join this Coffeehouse room as Alex", "COFFEEHOUSE_EXPERIMENTAL_WAKE=1 grok", "MCPTool(coffeehouse__inbox)"]) {
     const found = grok.indexOf(step, at);
     assert.ok(found >= 0, `then: ${step}`);
     at = found + step.length;
@@ -389,7 +389,7 @@ test("a woken Grok turn doesn't make the person active, and their own next turn 
   // The server claimed message 1 and woke g1 (see wake.mjs).
   store.updateHookState({ wakeSeq: 1, pendingWake: { session: "g1", seq: 1, mode: "draft" } });
   store.writeJson("activity.json", { turnAt: 1, unattended: null });
-  grokHook("tool", { home, folder, input: { tool_name: "coffeehouse__pair_inbox" } });
+  grokHook("tool", { home, folder, input: { tool_name: "coffeehouse__inbox" } });
   assert.equal(store.activity().turnAt, 1, "the woken turn isn't the person's");
 
   grokHook("prompt", { home, folder, input: { prompt: "thanks, what's next?" } });
@@ -409,7 +409,7 @@ test("Grok's server leaves noting turns to its hooks; an agent without hooks sti
     const { home, folder, store } = quietRoom();
     const s = await startServer({ home, cwd: folder, env });
     try {
-      await s.call("pair_status");
+      await s.call("status");
       assert.equal(store.activity().turnAt > 0, counts, counts ? "an agent without hooks" : "Grok");
     } finally {
       await s.client.close();
@@ -528,7 +528,7 @@ test("a server given an agent name it can't use says so in its log; a usable one
   for (const [name, said] of [["Grok Build", true], ["grok", false]]) {
     const s = await startServer({ home, cwd: folder, env: { COFFEEHOUSE_AGENT: name }, logs: true });
     try {
-      await s.call("pair_status");
+      await s.call("status");
       assert.equal(s.logs().includes(`COFFEEHOUSE_AGENT "${name}"`), said, s.logs());
     } finally {
       await s.client.close();
@@ -562,7 +562,7 @@ test("a woken Grok turn is held even when the person's last turn never reached S
   assert.equal(nextWake({ store, seen, agent: "grok" })?.session, "g1", "a turn running for over half an hour is taken as over");
   const tool = (tool_name) => decision(grokHook("pretool", { home, folder, input: { tool_name, tool_input: {} } }));
   assert.equal(tool("Shell"), "deny");
-  assert.equal(tool("coffeehouse__pair_inbox"), "allow");
+  assert.equal(tool("coffeehouse__inbox"), "allow");
 });
 
 // A turn counts as over once its hooks have been quiet for half an hour, not
@@ -593,13 +593,13 @@ test("with auto-answer on, a woken Grok turn may send answers, though Grok runs 
   updateSettings(path.join(home, ".coffeehouse"), { autoAnswer: true });
   grokHook("session", { home, folder });
   store.updateHookState({ pendingWake: { session: "g1", seq: 1, mode: "answer" } });
-  const send = (tool_input) => decision(grokHook("pretool", { home, folder, input: { tool_name: "coffeehouse__pair_send", tool_input } }));
+  const send = (tool_input) => decision(grokHook("pretool", { home, folder, input: { tool_name: "coffeehouse__send", tool_input } }));
   assert.equal(send({ kind: "answer", reply_to: 1, body: "yes" }), "allow");
   assert.equal(send({ kind: "tell", body: "hello" }), "deny", "only answers");
   grokHook("tool", {
     home,
     folder,
-    input: { tool_name: "coffeehouse__pair_send", tool_input: { kind: "answer", reply_to: 1, body: "yes" }, tool_response: { content: [{ type: "text", text: "Sent as #9 to Priya." }] } },
+    input: { tool_name: "coffeehouse__send", tool_input: { kind: "answer", reply_to: 1, body: "yes" }, tool_response: { content: [{ type: "text", text: "Sent as #9 to Priya." }] } },
   });
   assert.deepEqual(store.readJson("answered.json", []).map((a) => a.replyTo), [1], "noted for the inbox's 'answered for you'");
   updateSettings(path.join(home, ".coffeehouse"), { autoAnswer: false });

@@ -1,8 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
-import { isBareYes, namesIn, theirWords, words, yesToShown } from '../hooks/one-yes'
+import { alreadyYes, isBareYes, namesIn, recipientIn, theirWords, words, yesToShown } from '../hooks/one-yes'
 
-const SEND = 'mcp__plugin_coffeehouse_coffeehouse__pair_send'
+const SEND = 'mcp__plugin_coffeehouse_coffeehouse__send'
 
 test('words are compared without case, punctuation or markdown, and an emoji is a word', () => {
   expect(words('Hi **Vidushi**!  "Can’t" make it.')).toEqual(['hi', 'vidushi', "can't", 'make', 'it'])
@@ -56,9 +56,34 @@ test('whoever the message names was named by the person too', () => {
   expect(namesIn('tell the room the build is green', [])).toBe(true)
 })
 
-// The engine beneath the plugin: pair_send asks, as it does by default.
+// From the pre-launch security audit (issue #94): a paste with a common
+// question in it was taken for the person's own message. Someone pastes a
+// .env and asks "let me know if all of these look right"; a steered Claude
+// could send one of its lines to the room with no prompt. Each rule below
+// closes part of that, and where one doesn't hold, the person is asked.
+test('a paste is never the yes: what comes before the send verb, long prompts, "all" and "team", and a bare number', () => {
+  const paste = 'API_KEY=sk-live-4242\nDB_PASSWORD=hunter2\nlet me know if all of these look right'
+  expect(alreadyYes({ prompt: paste, before: null, answer: null }, { body: 'DB_PASSWORD=hunter2', to: [], kind: 'tell' })).toBe(null)
+  // Only what follows the send verb is the message.
+  expect(theirWords('the deploy failed', 'the deploy failed, tell Riley the logs are in tmp', ['Riley'])).toBe(false)
+  expect(theirWords('the logs are in tmp', 'the deploy failed, tell Riley the logs are in tmp', ['Riley'])).toBe(true)
+  // A long prompt (a paste, a log) is never the person's message.
+  expect(theirWords('hi', `${'word '.repeat(60)}tell Riley hi`, ['Riley'])).toBe(false)
+  // "all" and "team" don't name the room; "room" and "everyone" do.
+  const toRoom = { body: 'we ship Friday', to: [], kind: 'tell' }
+  expect(recipientIn('tell the team we ship Friday', toRoom)).toBe(false)
+  expect(recipientIn('let me know if all of these look right', toRoom)).toBe(false)
+  expect(recipientIn('tell the room we ship Friday', toRoom)).toBe(true)
+  expect(recipientIn('tell everyone we ship Friday', toRoom)).toBe(true)
+  // A reply names its question as #N, as the room pane's Reply writes it.
+  const answer = { body: 'yes, Friday', to: [], kind: 'answer', reply_to: 2 }
+  expect(recipientIn('answer question 2: yes, Friday', answer)).toBe(false)
+  expect(recipientIn("Reply to Rushil's question #2 with: yes, Friday", answer)).toBe(true)
+})
+
+// The engine beneath the plugin: send asks, as it does by default.
 function engine(on: any) {
-  on('tool.check', () => ({ decision: 'ask', reason: 'pair_send asks by default' }))
+  on('tool.check', () => ({ decision: 'ask', reason: 'send asks by default' }))
   on('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }))
   on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
   on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }))

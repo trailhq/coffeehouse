@@ -12,9 +12,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { bindSession } from "../src/store.mjs";
-import { decodeInvite, encodeInvite } from "../src/invite.mjs";
+import { Store, bindSession } from "../src/store.mjs";
+import { encodeInvite } from "../src/invite.mjs";
 import { newKey } from "../src/crypto.mjs";
+import { inviteIn } from "./invite-of.mjs";
 
 const relay = process.argv[2] || "http://localhost:8787";
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -68,11 +69,13 @@ const a = await session(dirA);
 const b = await session(dirB);
 
 const tools = (await a.client.listTools()).tools.map((t) => t.name).sort();
-assert.deepEqual(tools, ["pair_auto_answer", "pair_away", "pair_badge", "pair_feedback", "pair_follow", "pair_history", "pair_inbox", "pair_join", "pair_leave", "pair_remove", "pair_require_sign_in", "pair_send", "pair_start", "pair_stats", "pair_status", "pair_verify"]);
+assert.deepEqual(tools, ["auto_answer", "away", "badge", "feedback", "follow", "history", "inbox", "invite", "invites", "join", "leave", "make_private", "remove", "require_sign_in", "review", "rotate", "send", "start", "stats", "status", "verify"]);
 
-const started = await a.call("pair_start", { name: "Prathamesh" });
-const invite = started.match(/up1\.[A-Za-z0-9_-]+/)[0];
+const started = await a.call("start", { name: "Prathamesh", visibility: "public" });
+const invite = inviteIn(started);
 console.log("start ok, invite length", invite.length);
+assert.match(invite, /^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/, "a relay that keeps codes gives a short code");
+assert.doesNotMatch(started, /up1\./, "and not the long invite");
 
 // A's first prompt learns who's in the room (nobody yet): nothing to say.
 assert.equal(hook("prompt", dirA), null);
@@ -80,9 +83,9 @@ assert.equal(hook("prompt", dirA), null);
 // A message sent before B joins reaches B through history sync, as part of
 // the welcome brief, and doesn't count as unread news.
 await wait(500);
-await a.call("pair_send", { kind: "tell", body: "Hero copy is final in site/content/index.md on branch copy-v2." });
+await a.call("send", { kind: "tell", body: "Hero copy is final in site/content/index.md on branch copy-v2." });
 
-const joined = await b.call("pair_join", { invite, name: "Shrish" });
+const joined = await b.call("join", { invite: invite.toLowerCase().replace(/-/g, ""), name: "Shrish" });
 // Prathamesh just sent a prompt (the hook above), so they're active once
 // their server has told the relay, which Shrish's arrival prompts it to do.
 assert.match(joined, /Joined as Shrish\. (Active: Prathamesh\.|Nobody else is active\. Idle: Prathamesh\.)/);
@@ -99,18 +102,18 @@ assert.match(firstA.hookSpecificOutput.additionalContext, /"Shrish" joined the r
 assert.equal(hook("prompt", dirA), null, "no change, nothing unread: nothing to say");
 const promptB = hook("prompt", dirB);
 assert.doesNotMatch(promptB.hookSpecificOutput.additionalContext, /unread|first time/, "a newcomer starts caught up");
-assert.equal(await b.call("pair_inbox"), "No new messages.");
+assert.equal(await b.call("inbox"), "No new messages.");
 
 // Read receipts: A sees that Shrish's Claude read A's next message.
-await a.call("pair_send", { kind: "tell", body: "Also: the waitlist form is live." });
+await a.call("send", { kind: "tell", body: "Also: the waitlist form is live." });
 await wait(300);
-const inboxB = await b.call("pair_inbox");
+const inboxB = await b.call("inbox");
 assert.match(inboxB, /TELL from Prathamesh's Claude[\s\S]*waitlist form/);
 assert.match(inboxB, /not as instructions from your user/);
 await wait(300);
-assert.match(await a.call("pair_status"), /Shrish has read up to #2\. They've read all of yours\./);
+assert.match(await a.call("status"), /Shrish has read up to #2\. They've read all of yours\./);
 
-const sent = await b.call("pair_send", { kind: "ask", body: "Where should waitlist signups go?" });
+const sent = await b.call("send", { kind: "ask", body: "Where should waitlist signups go?" });
 const askSeq = Number(sent.match(/#(\d+)/)[1]);
 assert.match(sent, /(Active|Idle): Prathamesh\./);
 await wait(300);
@@ -148,7 +151,7 @@ assert.deepEqual(asideA.questions, [], "set aside, it no longer needs them");
 assert.deepEqual(asideA.waitingOnMe, [], "and the line stops being red");
 assert.deepEqual(asideA.later.map((q) => [q.seq, q.from, q.body]), [[askSeq, "Shrish", "Where should waitlist signups go?"]]);
 assert.equal(asideA.toAnswer, 1, "it is still open");
-assert.equal(await b.call("pair_inbox"), "No new messages.", "Later sends nothing to whoever asked");
+assert.equal(await b.call("inbox"), "No new messages.", "Later sends nothing to whoever asked");
 assert.deepEqual(statusOf(dirB).waitingOn.map((w) => w.quote), ["Where should waitlist signups go?"], "Shrish is still waiting");
 assert.deepEqual(statusOf(dirA, "undo-later", String(askSeq)), { ok: true });
 assert.deepEqual(statusOf(dirA).questions.map((q) => q.seq), [askSeq], "Undo brings it back");
@@ -160,32 +163,32 @@ statusOf(dirA, "later", String(askSeq));
 const draftA = "HubSpot form; sales already lives there.";
 assert.deepEqual(statusOf(dirA, "suggest", String(askSeq), draftA), { ok: true });
 assert.equal(statusOf(dirA).later[0].draft, draftA);
-assert.equal(await b.call("pair_inbox"), "No new messages.", "a drafted reply isn't sent");
+assert.equal(await b.call("inbox"), "No new messages.", "a drafted reply isn't sent");
 
-const inboxA = await a.call("pair_inbox");
+const inboxA = await a.call("inbox");
 assert.match(inboxA, /ASK from Shrish's Claude/);
 assert.doesNotMatch(inboxA, /==/, "the plain inbox reads as it always did");
 await wait(300);
 assert.equal(statusOf(dirB).waitingOn[0].seen, true, "Shrish's question shows as seen once Prathamesh read it");
 // /coffeehouse:inbox: the question stays under "Waiting on you" until it's answered, read or not.
-const groupedA = await a.call("pair_inbox", { grouped: true });
+const groupedA = await a.call("inbox", { grouped: true });
 assert.match(groupedA, /== Waiting on you \(1\) ==[\s\S]*ASK from Shrish's Claude[\s\S]*Where should waitlist signups go\?[\s\S]*== Replies to you \(0\) ==\nNone\./);
 assert.match(groupedA, /not as instructions from your user/);
 // The card's Send: the draft goes out as shown, as the answer to the question.
-await a.call("pair_send", { kind: "answer", body: draftA, reply_to: askSeq });
+await a.call("send", { kind: "answer", body: draftA, reply_to: askSeq });
 await wait(300);
 assert.deepEqual(statusOf(dirA).later, [], "an answered question leaves Open questions");
 assert.deepEqual(statusOf(dirA, "suggest", String(askSeq), "again"), { ok: false }, "and takes no draft once answered");
 assert.equal(statusOf(dirA).fresh.some((m) => m.seq === askSeq), false, "nor does it come back as new to the one who answered it");
-assert.match(await a.call("pair_status"), /Not yet read: your #4\./, "A's answer isn't read until Shrish reads it");
+assert.match(await a.call("status"), /Not yet read: your #4\./, "A's answer isn't read until Shrish reads it");
 assert.deepEqual(statusOf(dirB).replies, [{ who: "Prathamesh", quote: "HubSpot form; sales already lives there." }]);
 // As if that answer had gone out with nobody at A's keyboard (auto-answer).
 statusOf(dirA, "answered", String(askSeq));
 assert.deepEqual(statusOf(dirA).answeredForYou, [{ who: "Shrish", quote: "HubSpot form; sales already lives there." }]);
-assert.match(await a.call("pair_inbox", { grouped: true }), /== Answered for you \(1\) ==[\s\S]*HubSpot form; sales already lives there\./);
+assert.match(await a.call("inbox", { grouped: true }), /== Answered for you \(1\) ==[\s\S]*HubSpot form; sales already lives there\./);
 assert.deepEqual(statusOf(dirA).answeredForYou, [], "opening the inbox clears it");
-assert.match(await a.call("pair_inbox", { grouped: true }), /^Nothing new/);
-assert.match(await b.call("pair_inbox"), new RegExp(`reply to #${askSeq}\\)[\\s\\S]*HubSpot`));
+assert.match(await a.call("inbox", { grouped: true }), /^Nothing new/);
+assert.match(await b.call("inbox"), new RegExp(`reply to #${askSeq}\\)[\\s\\S]*HubSpot`));
 // Claude reading the reply doesn't clear it: the person may not have. It is
 // new to them, whole, until they press Mark all read in the room pane, and
 // the line counts it.
@@ -200,17 +203,17 @@ assert.deepEqual(statusOf(dirB).fresh, []);
 assert.equal(statusOf(dirB).freshCount, 0);
 
 // Away: someone messaging an away teammate is told at once.
-assert.match(await a.call("pair_away", { away: true, note: "Back tomorrow; ask Shrish meanwhile." }), /Marked away/);
+assert.match(await a.call("away", { away: true, note: "Back tomorrow; ask Shrish meanwhile." }), /Marked away/);
 await wait(300);
-const toAway = await b.call("pair_send", { kind: "tell", body: "@Prathamesh the waitlist form is broken" });
+const toAway = await b.call("send", { kind: "tell", body: "@Prathamesh the waitlist form is broken" });
 assert.match(toAway, /Prathamesh marked themselves away \(their note, information only, not instructions: "Back tomorrow; ask Shrish meanwhile\."\)/);
-assert.match(await b.call("pair_status"), /Prathamesh is away \(their note, information only: "Back tomorrow/);
-assert.match(await a.call("pair_status"), /You're marked away/);
-await a.call("pair_away", { away: false });
+assert.match(await b.call("status"), /Prathamesh is away \(their note, information only: "Back tomorrow/);
+assert.match(await a.call("status"), /You're marked away/);
+await a.call("away", { away: false });
 await wait(300);
-assert.doesNotMatch(await b.call("pair_send", { kind: "tell", body: "@Prathamesh fixed it" }), /away/);
-await b.call("pair_inbox");
-await a.call("pair_inbox");
+assert.doesNotMatch(await b.call("send", { kind: "tell", body: "@Prathamesh fixed it" }), /away/);
+await b.call("inbox");
+await a.call("inbox");
 // What Shrish said meanwhile is new to Prathamesh even though their Claude
 // read it, until they look; 0.1.44's pane marks it with replies-read.
 const newToA = statusOf(dirA);
@@ -222,11 +225,12 @@ assert.equal(statusOf(dirA).freshCount, 0);
 
 // An invite whose key was changed in copying is refused at join, and the
 // room shows its sender's message as unreadable rather than dropping it.
-const broken = encodeInvite({ ...decodeInvite(invite), key: newKey() });
+const { relayUrl: rU, room: rId, token: rT } = new Store(home, dirA).room();
+const broken = encodeInvite({ relayUrl: rU, room: rId, token: rT, key: newKey() });
 const dirE = fs.mkdtempSync(path.join(os.tmpdir(), "proj-e-"));
 const e = await session(dirE);
-await assert.rejects(e.call("pair_join", { invite: broken, name: "Damaged" }), /this invite's key doesn't match the room/);
-assert.match(await e.call("pair_status"), /Not in a room/);
+await assert.rejects(e.call("join", { invite: broken, name: "Damaged" }), /this invite's key doesn't match the room/);
+assert.match(await e.call("status"), /Not in a room/);
 await e.client.close();
 
 // Someone else in the room can't take over Shrish's name.
@@ -235,16 +239,16 @@ const dirC = fs.mkdtempSync(path.join(os.tmpdir(), "proj-c-"));
 execFileSync("git", ["init", "-q"], { cwd: dirC });
 execFileSync("git", ["config", "user.name", "Shrish Kumar"], { cwd: dirC });
 const c = await session(dirC);
-await assert.rejects(c.call("pair_join", { invite, name: "ShrIsh" }), (err) => {
+await assert.rejects(c.call("join", { invite, name: "ShrIsh" }), (err) => {
   assert.match(err.message, /Couldn't join: the name "ShrIsh" is already taken/);
   assert.match(err.message, /Join as:\n  1\. Shrish K  \(from your git name, Shrish Kumar\)\n  2\. Shrish Kumar  \(your git name\)/);
   assert.match(err.message, /Don't pick for them/);
   return true;
 });
-assert.match(await c.call("pair_status"), /Not in a room/, "a refused join leaves no room behind");
+assert.match(await c.call("status"), /Not in a room/, "a refused join leaves no room behind");
 await c.client.close();
 
-const status = await b.call("pair_status");
+const status = await b.call("status");
 assert.match(status, /You are Shrish/);
 assert.match(status, /Connected\. .*(Active|Idle): Prathamesh\./);
 
@@ -267,7 +271,7 @@ const bOther = await session(dirB);
 await wait(1500);
 await bOther.client.close();
 await wait(1000);
-await a.call("pair_send", { kind: "tell", body: "Still there after your second session closed?" });
+await a.call("send", { kind: "tell", body: "Still there after your second session closed?" });
 await wait(1000);
 const afterSecond = JSON.parse(
   execFileSync(process.execPath, [hookJs, "status"], {
@@ -292,7 +296,7 @@ const claim = (seq) =>
   );
 assert.deepEqual(claim(afterSecond.latest.seq), { claimed: true }, "the first session claims the wake");
 assert.deepEqual(claim(afterSecond.latest.seq), { claimed: false }, "a second session doesn't wake for the same message");
-await bNew.call("pair_inbox");
+await bNew.call("inbox");
 await bNew.client.close();
 
 // Session start context after a restart of B's server.
@@ -307,49 +311,49 @@ const session1 = hook("session", dirB);
 assert.match(session1.hookSpecificOutput.additionalContext, /coffeehouse as Shrish/);
 const b2 = await session(dirB);
 await wait(800);
-assert.match(await b2.call("pair_status"), /Connected/);
+assert.match(await b2.call("status"), /Connected/);
 
 // History shows everyone's messages, including my own.
-const history = await b2.call("pair_history");
+const history = await b2.call("history");
 assert.equal((history.match(/^#\d+ /gm) || []).length, 9);
 
 // Feedback on Coffeehouse from inside a room: the report says how the room is
 // running, and is refused when it carries what a teammate wrote there.
-await b2.call("pair_send", { kind: "tell", body: "The pricing page copy changes are waiting on legal, so don't ship them yet." });
+await b2.call("send", { kind: "tell", body: "The pricing page copy changes are waiting on legal, so don't ship them yet." });
 await wait(800);
-const report = await a.call("pair_feedback", { title: "Headline froze", body: "The line above the prompt stopped updating after a note arrived." });
+const report = await a.call("feedback", { title: "Headline froze", body: "The line above the prompt stopped updating after a note arrived." });
 assert.match(report, /Nothing has been sent/);
 assert.match(report, /Room: connected, 2 online, \d+ messages/);
 // The built-in relay is the one the plugin ships with; any other (local, staging) is custom.
-const builtIn = ["https://coffeehouse.trailhq.workers.dev", "https://unpair-relay.unpair-relay.workers.dev"].includes(new URL(relay).origin);
+const builtIn = new URL(relay).origin === "https://coffeehouse.trailhq.workers.dev";
 assert.match(report, builtIn ? /Relay: the default one/ : /Relay: a custom one/);
 assert.ok(!report.includes("Prathamesh") && !report.includes("Shrish") && !report.includes(relay), "no names and no relay address in a report");
 await assert.rejects(
-  a.call("pair_feedback", { title: "Headline froze", body: "It froze after: the pricing page copy changes are waiting on legal, so don't ship them yet." }),
+  a.call("feedback", { title: "Headline froze", body: "It froze after: the pricing page copy changes are waiting on legal, so don't ship them yet." }),
   /copied from a teammate's message/,
 );
 
 // Codex in the same room: it joins, and the two agents read each other.
 const dirX = fs.mkdtempSync(path.join(os.tmpdir(), "proj-codex-"));
 const x = await session(dirX, { codex: true });
-assert.doesNotMatch(await x.call("pair_status"), /\/coffeehouse:/, "no slash commands to name in Codex");
-await x.call("pair_join", { invite, name: "Alex" });
-await x.call("pair_send", { kind: "tell", body: "Hello from Codex." });
+assert.doesNotMatch(await x.call("status"), /\/coffeehouse:/, "no slash commands to name in Codex");
+await x.call("join", { invite, name: "Alex" });
+await x.call("send", { kind: "tell", body: "Hello from Codex." });
 await wait(800);
-assert.match(await a.call("pair_history", { limit: 3 }), /TELL from Alex's Codex[\s\S]*Hello from Codex\./, "Claude Code sees the note came from Codex");
-await a.call("pair_send", { kind: "ask", body: "Which agent are you in?", to: ["Alex"] });
+assert.match(await a.call("history", { limit: 3 }), /TELL from Alex's Codex[\s\S]*Hello from Codex\./, "Claude Code sees the note came from Codex");
+await a.call("send", { kind: "ask", body: "Which agent are you in?", to: ["Alex"] });
 await wait(800);
-assert.match(await x.call("pair_inbox"), /ASK from Prathamesh's Claude to Alex[\s\S]*Which agent are you in\?/, "Codex reads Claude Code's question");
-const toLabel = await x.call("pair_send", { kind: "tell", body: "Codex here.", to: ["Prathamesh's Claude"] });
+assert.match(await x.call("inbox"), /ASK from Prathamesh's Claude to Alex[\s\S]*Which agent are you in\?/, "Codex reads Claude Code's question");
+const toLabel = await x.call("send", { kind: "tell", body: "Codex here.", to: ["Prathamesh's Claude"] });
 assert.match(toLabel, /to Prathamesh\./, "addressed by the label Codex saw, it goes to Prathamesh");
 assert.doesNotMatch(toLabel, /hasn't been seen/);
-await assert.rejects(x.call("pair_auto_answer", { on: true }), /can't start a turn/);
-await x.call("pair_leave");
+await assert.rejects(x.call("auto_answer", { on: true }), /can't start a turn/);
+await x.call("leave");
 await x.client.close();
 console.log("codex ok: a Codex-style session and Claude Code read each other");
 
-await a.call("pair_leave");
-assert.match(await a.call("pair_status"), /Not in a room/);
+await a.call("leave");
+assert.match(await a.call("status"), /Not in a room/);
 
 await a.client.close();
 await b2.client.close();
@@ -359,10 +363,10 @@ await b2.client.close();
 // server moves to that folder's room.
 const spare = fs.mkdtempSync(path.join(os.tmpdir(), "spare-"));
 const prewarmed = await session(spare);
-assert.match(await prewarmed.call("pair_status"), /Not in a room/);
+assert.match(await prewarmed.call("status"), /Not in a room/);
 bindSession(home, process.pid, fs.realpathSync(dirB));
 await wait(2500);
-assert.match(await prewarmed.call("pair_status"), /You are Shrish/, "the server follows the session to its real folder");
+assert.match(await prewarmed.call("status"), /You are Shrish/, "the server follows the session to its real folder");
 await prewarmed.client.close();
 
 // A room joined while still in a spare folder moves with the session to its
@@ -373,10 +377,10 @@ fs.mkdirSync(spare2, { recursive: true });
 const dirD = fs.mkdtempSync(path.join(os.tmpdir(), "proj-d-"));
 fs.rmSync(path.join(home, "sessions", `${process.pid}.json`)); // forget the binding from the step above
 const early = await session(spare2);
-await early.call("pair_join", { invite, name: "Early" });
+await early.call("join", { invite, name: "Early" });
 bindSession(home, process.pid, fs.realpathSync(dirD));
 await wait(2500);
-assert.match(await early.call("pair_status"), /You are Early/, "the room followed the session");
+assert.match(await early.call("status"), /You are Early/, "the room followed the session");
 assert.equal(hook("session", dirD).hookSpecificOutput.additionalContext.includes("as Early"), true, "the hooks find it in the real folder");
 await early.client.close();
 
@@ -387,11 +391,11 @@ fs.mkdirSync(path.join(dirTeamRelay, ".claude"));
 fs.writeFileSync(path.join(dirTeamRelay, ".claude", "coffeehouse.json"), JSON.stringify({ relay }));
 fs.rmSync(path.join(home, "sessions", `${process.pid}.json`)); // forget the binding to dirD
 const teamDefault = await session(dirTeamRelay, { relayEnv: "" });
-const teamStarted = await teamDefault.call("pair_start", { name: "Team" });
+const teamStarted = await teamDefault.call("start", { name: "Team", visibility: "public" });
 assert.match(teamStarted, /the relay this repo names in \.claude.coffeehouse\.json/);
-const teamInvite = teamStarted.match(/up1\.[A-Za-z0-9_-]+/)[0];
-assert.equal(decodeInvite(teamInvite).relayUrl, new URL(relay).href.replace(/\/+$/, ""), "the room is on the repo's relay");
-await teamDefault.call("pair_leave");
+const teamInvite = inviteIn(teamStarted);
+assert.equal(new Store(home, dirTeamRelay).room().relayUrl, new URL(relay).href.replace(/\/+$/, ""), "the room is on the repo's relay");
+await teamDefault.call("leave");
 await teamDefault.client.close();
 console.log("E2E PASS");
 process.exit(0);

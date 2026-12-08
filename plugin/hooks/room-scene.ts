@@ -29,6 +29,10 @@ export type Person = {
 export type Status = {
   inRoom: boolean
   name?: string
+  // The room's own name, and this session's folder's (absent from older
+  // scripts): the pane's header shows the first it has.
+  roomName?: string | null
+  folder?: string | null
   connected?: boolean
   others?: string[]
   // Who of `others` had a turn in the last ten minutes; null or absent when
@@ -54,6 +58,8 @@ export type Status = {
   // How many questions are waiting on me in all, set aside ones included;
   // `questions` and `later` hold the first few.
   toAnswer?: number
+  // Public or private, as the relay says (absent from older scripts: public).
+  visibility?: 'public' | 'private'
   // My questions nobody has answered yet, and who each is addressed to.
   waitingOn?: { who: string[] }[]
   // How many messages new to me each teammate sent.
@@ -187,6 +193,11 @@ export function saidHow(kind: string, to: string[]): string {
 // teammate in the order the store gives (latest first), less those already
 // shown asking; then who is online but quiet this week, and who is away, each
 // folded into a line; you last.
+// A name the header can show: trimmed, and null when there's none.
+function named(text: unknown): string | null {
+  return typeof text === 'string' && text.trim() !== '' ? text.trim() : null
+}
+
 export function roomView(s: Status): RoomView {
   if (!s.inRoom) return { kind: 'outside' }
   const people = s.people ?? []
@@ -203,6 +214,7 @@ export function roomView(s: Status): RoomView {
   const seated = others.filter(p => !asking.has(p.name))
   return {
     kind: 'room',
+    title: named(s.roomName) ?? named(s.folder),
     connected: s.connected === true,
     here: (s.others ?? []).length,
     active: Array.isArray(s.active) ? s.active.length : null,
@@ -233,6 +245,7 @@ export function roomView(s: Status): RoomView {
       : others.filter(p => !p.online).map(p => seat(p, marks)),
     offlineMore: s.offline ? 0 : (others.at(-1)?.moreOffline ?? 0),
     memberCount: typeof s.memberCount === 'number' ? s.memberCount : null,
+    visibility: s.visibility === 'private' ? ('private' as const) : ('public' as const),
     awayNotes: Object.fromEntries(Object.entries(s.awayNotes ?? {}).filter(([, note]) => typeof note === 'string' && note.trim() !== '')),
   }
 }

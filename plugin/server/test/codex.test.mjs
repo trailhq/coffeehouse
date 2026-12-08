@@ -95,9 +95,10 @@ test("the marketplace has a generic home, and Claude Code's copy says the same",
 test("Codex starts the server from the plugin folder", () => {
   const server = readJson(path.join(pluginRoot, codexManifest().mcpServers)).mcpServers.coffeehouse;
   assert.doesNotMatch(JSON.stringify(server), /\$\{/, "Codex fills in no placeholder");
-  assert.equal(server.command, "node");
+  assert.equal(server.command, "sh", "through the launcher that finds Node (node-launcher.test.mjs)");
   assert.equal(server.cwd, ".", "relative to the plugin folder");
-  assert.equal(path.resolve(pluginRoot, server.cwd, server.args[0]), path.join(serverRoot, "dist", "server.mjs"));
+  assert.equal(path.resolve(pluginRoot, server.cwd, server.args[0]), path.join(pluginRoot, "bin", "node.sh"));
+  assert.equal(path.resolve(pluginRoot, server.cwd, server.args[1]), path.join(serverRoot, "dist", "server.mjs"));
   for (const name of ["COFFEEHOUSE_HOME", "COFFEEHOUSE_RELAY_URL"]) assert.ok(server.env_vars.includes(name), `forwards ${name}`);
   assert.ok(!server.env_vars.includes("PWD"), "the folder Codex's background server runs in isn't the session's");
   assert.deepEqual(clientFeatures(server.env), { commands: false, wake: true, serverWake: true }, "no /coffeehouse: commands; woken by the server (see wake.test.mjs)");
@@ -199,7 +200,7 @@ test("a long name, addressed by its label, isn't refused before it can be mapped
   new Store(path.join(home, ".coffeehouse"), folder).saveRoom({ relayUrl: "http://127.0.0.1:9", room: "r1", token: "t", key: newKey(), name: "Alex", member: "m".repeat(43) });
   const { client, call } = await startServer({ home, cwd: folder });
   try {
-    const sent = await call("pair_send", { kind: "tell", body: "hi", to: ["Alexandra Konstantinou-Smith's Codex"] });
+    const sent = await call("send", { kind: "tell", body: "hi", to: ["Alexandra Konstantinou-Smith's Codex"] });
     assert.doesNotMatch(sent.text, /name as the room shows it|Invalid/);
   } finally {
     await client.close();
@@ -233,11 +234,11 @@ test("the server follows the session a request names, and never the folder Codex
   const elsewhere = roomIn(home, "Teammate", "elsewhere");
   const s = await startServer({ home, cwd: pluginRoot, env: { ...CODEX_ENV, PWD: elsewhere } });
   try {
-    const before = (await s.call("pair_status")).text;
+    const before = (await s.call("status")).text;
     assert.doesNotMatch(before, /room elsewhere/, "the background server's folder is not this session's");
     assert.match(before, /doesn't know which folder/);
     bindAgentSession(path.join(home, ".coffeehouse"), "s1", mine);
-    assert.match((await s.call("pair_status", {}, { threadId: "s1", sessionId: "s1" })).text, /You are Alex in room mine/);
+    assert.match((await s.call("status", {}, { threadId: "s1", sessionId: "s1" })).text, /You are Alex in room mine/);
   } finally {
     await s.client.close();
   }
@@ -251,7 +252,7 @@ test("a server that starts after its session's hooks ran takes that session's fo
   bindAgentSession(path.join(home, ".coffeehouse"), "s-new", newest, Date.now());
   const s = await startServer({ home, cwd: pluginRoot, env: CODEX_ENV });
   try {
-    assert.match((await s.call("pair_status")).text, /You are Alex in room newest/, "the most recently active session, as Codex starts the server at its first prompt");
+    assert.match((await s.call("status")).text, /You are Alex in room newest/, "the most recently active session, as Codex starts the server at its first prompt");
   } finally {
     await s.client.close();
   }
@@ -294,7 +295,7 @@ test("Codex can show the room in its status line, read from this machine alone",
   try {
     const providers = (await client.listTools()).tools.filter((t) => t._meta?.["openai/ui"]);
     assert.deepEqual(providers.map((t) => [t.name, t.title, t._meta["openai/ui"].entrypoints]), [
-      ["pair_status", "Coffeehouse", [{ type: "statusline", resourceUri: "ui://coffeehouse/statusline" }]],
+      ["status", "Coffeehouse", [{ type: "statusline", resourceUri: "ui://coffeehouse/statusline" }]],
     ]);
     const started = Date.now();
     const res = await client.readResource({ uri: "ui://coffeehouse/statusline", _meta: { "com.openai/codex-statusline-state": { thread: { id: "s1", workspace: { cwd: folder } } } } });
@@ -314,7 +315,7 @@ test("in Codex the hooks speak of coding agents and Coffeehouse's tools, not Cla
   const { home, folder } = roomWithMessages();
   const codex = runHook("session", { home, folder, features: "none" }).hookSpecificOutput.additionalContext;
   assert.doesNotMatch(codex, /\/coffeehouse:|skill|Claudes/);
-  assert.match(codex, /pair_inbox/);
+  assert.match(codex, /inbox/);
   const claude = runHook("session", { home, folder, features: "commands,wake" }).hookSpecificOutput.additionalContext;
   assert.match(claude, /coffeehouse skill/, "Claude Code's wording is unchanged");
 });
@@ -362,8 +363,8 @@ test("Codex's hooks report the person's turns to the room, and not a turn a wake
 
   // A teammate's message woke the idle session: nobody is at the keyboard.
   longAgo();
-  codex("UserPromptSubmit", { prompt: `A new Coffeehouse message from "Priya"'s Claude ${WAKE_MARK}. Read it with pair_inbox…` });
-  codex("PostToolUse", { tool_name: "mcp__coffeehouse__pair_inbox" });
+  codex("UserPromptSubmit", { prompt: `A new Coffeehouse message from "Priya"'s Claude ${WAKE_MARK}. Read it with inbox…` });
+  codex("PostToolUse", { tool_name: "mcp__coffeehouse__inbox" });
   codex("Stop");
   assert.equal(store.activity().turnAt, 1, "the woken turn isn't the person's");
   codex("UserPromptSubmit", { prompt: "thanks, go on" });

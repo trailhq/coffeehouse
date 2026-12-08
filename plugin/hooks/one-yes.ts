@@ -1,8 +1,9 @@
 import type { Hooks } from './register'
+import { coffeehouseTool } from './tool-names'
 
 // One yes before sending. Coffeehouse sends nothing without the person's yes
 // (design principle 3), and in Claude Code that yes used to be asked twice:
-// once by Claude in the chat, then again by pair_send's permission prompt.
+// once by Claude in the chat, then again by the send tool's permission prompt.
 // Here the prompt is skipped when what the person typed already is the yes:
 // - the words are theirs: they asked for a send ("say hi to Vidushi") and
 //   what goes out is a run of words from that prompt ("Hi Vidushi"), to
@@ -17,9 +18,9 @@ import type { Hooks } from './register'
 // The room pane's Send needs none of this: the press is the yes, and the
 // pane sends on its own (room.tsx).
 
-// pair_send on Coffeehouse's own server, whatever the install named it, and
-// not on a server whose name merely ends the same way.
-export const SEND_TOOL = /^mcp__.*coffeehouse.*__pair_send$/
+// The send tool on Coffeehouse's own server, whatever plugin it came in, and
+// not on a server whose name merely contains coffeehouse (tool-names.ts).
+export const SEND_TOOL = coffeehouseTool('send')
 
 // Words as they are compared: lower case, without the punctuation and
 // markdown around them. An emoji stays a word, so one the person didn't type
@@ -56,19 +57,28 @@ export function isBareYes(prompt: string): boolean {
 // "reply to Rushil's question #2: …" (the room pane's Edit).
 const SEND_WORDS = new Set(['say', 'tell', 'send', 'reply', 'answer', 'ask', 'post', 'message', 'ping', 'let', 'write', 'respond'])
 
+// A prompt longer than this (a paste, a log) is never the person's message,
+// whatever it says: the person is asked. The room pane's Reply, with an
+// answer of a few sentences, stays well under it.
+const MAX_PROMPT_WORDS = 60
+
 // The message is the person's own words: they asked for a send, and it is a
-// run of what they typed, give or take the names of who it's for at its
-// start or end ("Hi Vidushi" from "say hi to Vidushi"). A bare yes gives no
-// words of its own.
+// run of what they typed after the send verb, give or take the names of who
+// it's for at its start or end ("Hi Vidushi" from "say hi to Vidushi"). Only
+// what follows the verb counts, so text pasted before a question ("…let me
+// know if these look right") is never the message. A bare yes gives no words
+// of its own.
 export function theirWords(body: string, prompt: string, to: string[]): boolean {
   if (isBareYes(prompt)) return false
   const typed = words(prompt)
-  if (!typed.some(w => SEND_WORDS.has(w))) return false
+  if (typed.length > MAX_PROMPT_WORDS) return false
+  const verb = typed.findIndex(w => SEND_WORDS.has(w))
+  if (verb < 0) return false
   const names = new Set(to.flatMap(words))
   let sent = words(body)
   while (sent.length && names.has(sent[0]!)) sent = sent.slice(1)
   while (sent.length && names.has(sent.at(-1)!)) sent = sent.slice(0, -1)
-  return runIn(typed, sent)
+  return runIn(typed.slice(verb + 1), sent)
 }
 
 // What Claude set apart as a draft, as words: each paragraph, and each run of
@@ -112,16 +122,17 @@ export function namesIn(text: string, to: string[]): boolean {
 }
 
 // Who a message goes to was said in `text`: everyone it names; for an answer
-// that names no one (it goes back to whoever asked), the question's number,
-// as the room pane's Edit writes it; for the whole room, the room.
+// that names no one (it goes back to whoever asked), the question's number
+// written as #N, as the room pane's Reply writes it, not a bare number that
+// any pasted text may hold; for the whole room, "room" or "everyone" ("all"
+// and "team" turn up in too many prompts that ask for nothing).
 export function recipientIn(text: string, send: Send): boolean {
   if (send.to.length) return namesIn(text, send.to)
-  const said = words(text)
-  if (send.kind === 'answer' && typeof send.reply_to === 'number') return said.includes(String(send.reply_to))
-  return said.some(w => ['room', 'everyone', 'all', 'team'].includes(w))
+  if (send.kind === 'answer' && typeof send.reply_to === 'number') return new RegExp(`#${send.reply_to}(?!\\d)`).test(text)
+  return words(text).some(w => w === 'room' || w === 'everyone')
 }
 
-// The parts of a pair_send call these rules read.
+// The parts of a send call these rules read.
 export type Send = { body: string; to: string[]; kind?: unknown; reply_to?: unknown }
 
 // Why this send needs no second yes, or null when it does.

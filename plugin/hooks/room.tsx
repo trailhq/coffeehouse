@@ -6,12 +6,14 @@ import { CARD, FEED_CLIP_ROWS, ON_BADGE, SEAT_CELLS, SEAT_SIZE, agentWord, badge
 import type { Pose, Status } from './room-scene'
 import type { Hooks } from './register'
 import { SEND_TOOL } from './one-yes'
+import { runNode } from './node'
+import { coffeehouseTool } from './tool-names'
 
 // The Coffeehouse room as a pane beside the chat, read top to bottom:
-// - The header: "Coffeehouse room", with who is active and idle and how
-//   many people under it, and New message top right; below, how many
-//   messages are new, with Mark all read. No room's own name: rooms have
-//   none yet.
+// - The header: the room's name (its own when it has one, else this
+//   folder's, so a person in two rooms can tell which this is), with who is
+//   active and idle and how many people under it, and New message top
+//   right; below, how many messages are new, with Mark all read.
 // - The feed: the room's messages, newest first, five at a time with Show
 //   more. Nothing in it is a to-do: what was sent to you has a For you tag,
 //   as a mention does, and any message has Reply (on hover in an app), which
@@ -69,7 +71,7 @@ const joinName = atom({ plugin: 'coffeehouse', key: 'joinName' } as const, null)
 // Folders whose room the person chose to keep invite-only: not offered again.
 const keptPrivate = atom({ plugin: 'coffeehouse', key: 'keptPrivate' } as const, [])
 const KEPT_PRIVATE = 'keptPrivate'
-// A name pair_start and pair_join take.
+// A name start and join take.
 const PLAIN_NAME = /^[A-Za-z0-9 .'_-]{1,32}$/
 
 async function projectDir($: EngineInterface): Promise<string> {
@@ -77,9 +79,20 @@ async function projectDir($: EngineInterface): Promise<string> {
 }
 
 // The session's project folder, the one Coffeehouse's server and hooks keep
-// its room for: moved by /cd or the app, not by a shell `cd`. Claude Code
-// before 2.1.335 doesn't say, so there it's the folder the session runs in.
+// its room for. That is the hooks' own CLAUDE_PROJECT_DIR: the server follows
+// the folder they bind (see bindSession), and a session moved into a worktree
+// after it started keeps it at the folder it started in while session.root()
+// names the worktree, so the pane would read a folder with no room. A value
+// still "${...}" is a placeholder, not a folder. Without hookEnv, the
+// session's root (moved by /cd or the app, not by a shell `cd`); before
+// Claude Code 2.1.335, the folder the session runs in.
 async function sessionRoot($: EngineInterface): Promise<string> {
+  try {
+    const dir = (await $.process.hookEnv()).CLAUDE_PROJECT_DIR
+    if (typeof dir === 'string' && dir && !/^\$\{[^}]+\}/.test(dir)) return dir
+  } catch {
+    // Older Claude Code.
+  }
   try {
     const root = await $.session.root()
     if (typeof root === 'string' && root) return root
@@ -92,7 +105,7 @@ async function sessionRoot($: EngineInterface): Promise<string> {
 // Runs check-inbox from the project folder it finds the room from.
 async function checkInbox($: EngineInterface, args: string[], dir: string): Promise<unknown> {
   const env = { CLAUDE_PROJECT_DIR: dir }
-  const ran = await $.process.run(['node', `${$.plugin.root}/hooks/check-inbox.mjs`, ...args], { env, timeoutMs: 5000 })
+  const ran = await runNode($, [`${$.plugin.root}/hooks/check-inbox.mjs`, ...args], { env, timeoutMs: 5000 })
   if (ran.exitCode !== 0) throw new Error(ran.stderr.trim() || `check-inbox exited ${ran.exitCode}`)
   return JSON.parse(ran.stdout)
 }
@@ -172,6 +185,20 @@ async function poll($: EngineInterface, withRooms = false): Promise<RoomView> {
   return next
 }
 
+// Outside a room the pane reads nothing on a timer. When the session
+// settles in another folder (Claude moved it during a turn, or /cd did), the
+// pane reads that folder's room, or the rooms to open or join from there.
+// Called as the main turn ends (the headline's turn.complete hook, as a
+// plugin may hook an event once without a matcher) and after /cd, not on
+// session.state: older Claude Code (2.1.317, for one) has no such event, and
+// an event it doesn't know stops this whole hooks module loading, so the
+// pane, the headline and wakes would all be gone.
+export async function followFolder($: EngineInterface): Promise<void> {
+  if (paneOpen && (await read($, room))?.kind !== 'room' && (await projectDir($)) !== roomsReadFor) {
+    await poll($, true)
+  }
+}
+
 // Back to the room view: nothing opened whole, and the feed back to its
 // first few messages.
 async function resetView($: EngineInterface): Promise<void> {
@@ -227,7 +254,7 @@ function errorText(err: unknown): string {
   return (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim() || 'unknown error'
 }
 
-// pair_send as this session names Coffeehouse's server (mcp__<server>__pair_send),
+// send as this session names Coffeehouse's server (mcp__<server>__send),
 // found once.
 type McpTool = `mcp__${string}__${string}`
 let sendTool: McpTool | null = null
@@ -243,7 +270,7 @@ type Sent = { said: string; isError: boolean }
 const toolNames = new Map<string, McpTool>()
 async function findTool($: EngineInterface, name: string): Promise<McpTool | null> {
   if (!toolNames.has(name)) {
-    const pattern = new RegExp(`^mcp__.*coffeehouse.*__${name}$`)
+    const pattern = coffeehouseTool(name)
     const found = (await $.tool.list()).map(t => t.name).find(n => pattern.test(n)) as McpTool | undefined
     if (found) toolNames.set(name, found)
   }
@@ -251,7 +278,7 @@ async function findTool($: EngineInterface, name: string): Promise<McpTool | nul
 }
 
 async function callSend($: EngineInterface, tool: McpTool, args: Record<string, unknown>, consent: string): Promise<Sent> {
-  return callServer($, tool, 'pair_send', args, consent)
+  return callServer($, tool, 'send', args, consent)
 }
 
 // Straight to Coffeehouse's own server: a plugin's call to an MCP server asks
@@ -282,7 +309,7 @@ async function sendSuggested($: EngineInterface, ask: Ask): Promise<void> {
   const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't send the reply to ${ask.from}: ${why}`, { timeoutMs: 8000 })
   try {
     const tool = await findSendTool($)
-    if (!tool || !ask.draft) return void failed("pair_send isn't available in this session")
+    if (!tool || !ask.draft) return void failed("send isn't available in this session")
     const { said, isError } = await callSend(
       $,
       tool,
@@ -364,17 +391,17 @@ async function confirmJoin($: EngineInterface, entry: OpenRoom, typed: string, g
   }
   const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't join ${entry.label}: ${why}`, { timeoutMs: 8000 })
   try {
-    const tool = await findTool($, 'pair_join')
-    if (!tool) return void failed("pair_join isn't available in this session")
+    const tool = await findTool($, 'join')
+    if (!tool) return void failed("join isn't available in this session")
     const { said, isError } = await callServer(
       $,
       tool,
-      'pair_join',
+      'join',
       { invite: entry.invite, name },
       `The user pressed Join as ${name} on the room ${entry.label} publishes, in the Coffeehouse room pane.`,
     )
     if (isError) return void failed(said || 'the server refused it')
-    // What pair_join answers is a brief for Claude; the person gets their
+    // What join answers is a brief for Claude; the person gets their
     // own line, and the sign-in code whole when the room asks for one.
     if (/sign in with GitHub/i.test(said)) {
       $.ui.log(said)
@@ -457,7 +484,7 @@ export async function openRoom($: EngineInterface): Promise<void> {
 }
 
 // The person read what's new: it leaves the pane and the line's count.
-// Noted in this project's store; Claude's own reading (pair_inbox) is untouched.
+// Noted in this project's store; Claude's own reading (inbox) is untouched.
 async function markLooked($: EngineInterface, upTo: number): Promise<void> {
   try {
     await checkInbox($, ['looked', String(upTo)], await projectDir($))
@@ -489,7 +516,7 @@ export async function startRoom($: EngineInterface): Promise<void> {
 
 // The tools that put this folder in a room or take it out: once Claude has
 // run one, the pane shows where things stand.
-const ROOM_CHANGERS = /^mcp__.*coffeehouse.*__pair_(start|join|leave)$/
+const ROOM_CHANGERS = coffeehouseTool('start', 'join', 'leave')
 
 export const roomHooks: Hooks = on => {
   ticking = false
@@ -550,16 +577,13 @@ export const roomHooks: Hooks = on => {
     return next(e)
   })
 
-  // Outside a room the pane reads nothing on a timer. When the session
-  // settles in another folder (Claude moved it, or /cd did), the pane reads
-  // that folder's room, or the rooms to open or join from there.
-  on('session.state', async ($, e, next) => {
+  // /cd moves the session: the pane follows as the command finishes. Only
+  // watching, so if this throws /cd still runs, once (next replays it).
+  on('command.run', { command: 'cd' }, async ($, e, next) => {
     const done = await next(e)
-    if (paneOpen && e.status === 'idle' && (await read($, room))?.kind !== 'room' && (await projectDir($)) !== roomsReadFor) {
-      await poll($, true).catch(() => undefined)
-    }
+    await followFolder($).catch(() => undefined)
     return done
-  })
+  }).catch(($, e, next) => next(e))
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Markdown, Input } = $.ui.resolve(e)
@@ -596,10 +620,10 @@ export const roomHooks: Hooks = on => {
       <Box key={key} flexDirection="row" alignItems="center" justifyContent="space-between" gap={1} {...ground}>
         <Box flexDirection="column" flexShrink={1} minWidth={0}>
           <Box flexDirection="row" alignItems="center" gap={1}>
-            <Text weight="semibold" wrap="truncate-end">{place.label}</Text>
+            <Text weight="semibold" wrap="truncate-end">{place.roomName ?? place.label}</Text>
             {label}
           </Box>
-          <Text dimColor size="footnote" wrap="truncate-middle">{place.shown}</Text>
+          <Text dimColor size="footnote" wrap="truncate-middle">{place.roomName ? `${place.label} · ${place.shown}` : place.shown}</Text>
         </Box>
         {action}
       </Box>
@@ -959,6 +983,7 @@ export const roomHooks: Hooks = on => {
       found !== null &&
       view.memberCount !== null &&
       view.memberCount <= 1 &&
+      view.visibility !== 'private' &&
       found.here.repo &&
       !found.here.published &&
       !found.here.noFolder &&
@@ -993,14 +1018,15 @@ export const roomHooks: Hooks = on => {
     // The widest gaps are between those three.
     return (
       <Box flexDirection="column" gap="lg">
-        {/* A heading that says what this is, who is here under it, and New
-            message top right; what's new with Mark all read below. Rooms
-            have no name of their own yet, and a folder's differs from
-            teammate to teammate, so it names none. */}
+        {/* A heading that names the room, who is here under it, and New
+            message top right; what's new with Mark all read below. The
+            name is the room's own, else this folder's: the folder's may
+            differ from a teammate's, but it is the one this person knows
+            the room by. */}
         <Box flexDirection="column" gap="sm">
           <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
             <Box flexDirection="column" flexShrink={1}>
-              <Text weight="semibold" wrap="truncate-end">Coffeehouse room</Text>
+              <Text weight="semibold" wrap="truncate-end">{view.title ?? 'Coffeehouse room'}</Text>
               <Text dimColor size="footnote" wrap="truncate-end">{presence}</Text>
             </Box>
             {/* Unreads, a toggle drawn in text (the kit has no switch): ○ off,
