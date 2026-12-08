@@ -3,7 +3,7 @@
   "displayName": "Coffeehouse",
   "version": "0.1.48",
   "description": "A shared room for your team's Claude Code sessions: teammates' sessions share decisions and ask each other questions while each person works at their own pace.",
-  "author": { "name": "Trail", "url": "https://github.com/trailhq" },
+  "author": { "name": "TrailHQ", "url": "https://github.com/trailhq" },
   "icon": "./logo.png",
   "license": "MIT",
   "homepage": "https://coffeehouse.trailhq.com",
