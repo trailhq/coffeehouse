@@ -92,6 +92,42 @@ export type Said = {
 // One thing anyone told the room, as check-inbox's `history` prints it, with
 // the sender's badge.
 export type Heard = Said & Badge & { from: string }
+// A piece of work, as the board draws it: the other person (`for`: who
+// asked you, or who has what you asked), what it is as a phrase after their
+// name (`title`), whose agent is on it (`agentOf`, "you" for your own), its
+// steps and how many are done, and what it waits on, if anything.
+export type Work = Badge & {
+  id: string
+  agentOf: string
+  for: string
+  title: string
+  steps: string[]
+  done: number
+  // What it waits on; `claudeCanDecide` when the agent marked the question
+  // as one it may settle itself (a choice of scope, never a login, money or
+  // anything sent), which offers Let Claude decide.
+  waiting?: { on: string; question: string; claudeCanDecide?: boolean }
+  result?: string
+  // When the work started, as said: "4m ago".
+  since?: string
+  // Their own words with it, and when they sent it, as said: "12m ago".
+  message?: string
+  ago?: string
+  // The person is doing it themselves, not their agent.
+  byPerson?: boolean
+  // Done and sent back to you: it leaves You asked for For you.
+  delivered?: boolean
+  // The room message it came as, so the feed doesn't list it again.
+  seq?: number
+  // Sent to you and not picked up: a question or message, which you answer
+  // (`reply`), or a piece of work, which you or your agent pick up (`task`);
+  // and its words, shown, never put in a prompt.
+  kind?: 'reply' | 'task' | 'result'
+  body?: string
+}
+// The work the pane shows: what you asked of others, what your agent is
+// doing, and what was sent to you and nobody picked up yet.
+export type WorkBoard = { asked: Work[]; onIt: Work[]; incoming: Work[] }
 // A folder as the room pane names it: its name, and its path with ~ for home.
 export type Place = { label: string; path: string; shown: string }
 // A room a repo publishes, in the file it names; its invite only when the
@@ -127,6 +163,9 @@ declare module 'claude-code' {
       // The Offline line under People, opened to list them.
       offlineOpen: boolean
       home: string | null
+      // The work board, and the frame its spinners are on.
+      work: Shaped<WorkBoard | null>
+      workTick: number
     }
   }
 }

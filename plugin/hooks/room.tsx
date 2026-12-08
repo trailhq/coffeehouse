@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderNode } from 'claude-code'
 
-import type { Ask, Badge, Heard, OpenRoom, Place, RoomView, RoomsHere, Seat } from '../types'
+import type { Ask, Badge, Heard, OpenRoom, Place, RoomView, RoomsHere, Seat, Work, WorkBoard } from '../types'
 import { FEED_CLIP_ROWS, ON_BADGE, SEAT_CELLS, SEAT_SIZE, agentWord, badgeColour, clip, heardHow, letters, roomView, seatCells, seatSvg, shortAgo } from './room-scene'
 import type { Pose, Status } from './room-scene'
 import type { Hooks } from './register'
@@ -61,6 +61,21 @@ const unreadsOnly = atom({ plugin: 'coffeehouse', key: 'unreadsOnly' } as const,
 const offlineOpen = atom({ plugin: 'coffeehouse', key: 'offlineOpen' } as const, false)
 // The folder the room was found from. The session's folder moves when Claude
 // changes into a subfolder or another checkout; the room stays where it was.
+// The work board: for now read from a sample file beside the plugin, which
+// only a designer's own checkout has; absent, the pane shows no board.
+const work = atom({ plugin: 'coffeehouse', key: 'work' } as const, null, { shape: 'work-1' })
+const workTick = atom({ plugin: 'coffeehouse', key: 'workTick' } as const, 0)
+const WORK_FRAME_MS = 150
+const SPIN = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
+let workTicking = false
+async function readWork($: EngineInterface): Promise<WorkBoard | null> {
+  try {
+    const got = JSON.parse(await $.fs.read(`${$.plugin.root}/dev/sample-work.json`)) as Partial<WorkBoard>
+    return { asked: got.asked ?? [], onIt: got.onIt ?? [], incoming: got.incoming ?? [] }
+  } catch {
+    return null
+  }
+}
 const home = atom({ plugin: 'coffeehouse', key: 'home' } as const, null)
 // Outside a room, the rooms to open or join instead (check-inbox's `rooms`);
 // in a room of one, whether its repo could be offered it.
@@ -171,6 +186,18 @@ async function poll($: EngineInterface, withRooms = false): Promise<RoomView> {
   }
   if (JSON.stringify(await read($, room)) !== JSON.stringify(next)) await update($, room, () => next)
   if (withRooms) await refreshRooms($, next)
+  const board = await readWork($)
+  if (JSON.stringify(await read($, work)) !== JSON.stringify(board)) await update($, work, () => board)
+  if (board && !workTicking) {
+    workTicking = true
+    // Frames only while the pane is open and an agent is working: a closed
+    // pane, or a board where everything waits or is done, draws nothing.
+    $.clock.every(WORK_FRAME_MS, async () => {
+      const now = await read($, work)
+      const moving = now ? [...now.onIt, ...now.asked].some(w => !w.byPerson && !w.waiting && !w.delivered && w.result === undefined) : false
+      if (paneOpen && moving) await update($, workTick, n => n + 1)
+    })
+  }
   // The room's messages are the feed, so they're read on every poll while
   // in a room (a local file, no network).
   const heard = await read($, history)
@@ -535,6 +562,8 @@ export const roomHooks: Hooks = on => {
     const onlyNew = await read($, unreadsOnly)
     const offlineShown = await read($, offlineOpen)
     const found = await read($, rooms)
+    const board = await read($, work)
+    const tick = await read($, workTick)
     const columns = e.props.bodyColumns
     const graphic = e.surface !== 'terminal'
 
@@ -841,7 +870,22 @@ export const roomHooks: Hooks = on => {
     for (const m of view.fresh) {
       if (!bySeq.has(m.seq)) bySeq.set(m.seq, { seq: m.seq, from: m.from, kind: m.kind, to: m.to, ago: m.ago, minutes: 0, body: m.body, agent: m.agent, colour: m.colour, initials: m.initials })
     }
-    const feed = [...bySeq.values()].filter(m => !onlyNew || fresher.has(m.seq)).sort((a, b) => b.seq - a.seq)
+    // For you comes first: what was sent to you, your agent's work that
+    // stopped on a question only you can answer, and work you asked for that
+    // came back. Then what your agent is doing, then what you asked of others.
+    // A message For you lists isn't listed again in the feed.
+    // Your Claude's work needs you when it stopped on a question for you, or
+    // finished and waits for your review before anything is sent.
+    const stuckOnMe = (w: Work) => w.waiting?.on === 'you' || (w.result !== undefined && !w.waiting)
+    const forYouItems: Work[] = board
+      ? [
+          ...board.incoming,
+          ...board.asked.filter(w => w.delivered).map(w => ({ ...w, kind: 'result' as const })),
+          ...board.onIt.filter(stuckOnMe),
+        ]
+      : []
+    const onBoard = new Set(forYouItems.flatMap(w => (typeof w.seq === 'number' ? [w.seq] : [])))
+    const feed = [...bySeq.values()].filter(m => (!onlyNew || fresher.has(m.seq)) && !onBoard.has(m.seq)).sort((a, b) => b.seq - a.seq)
     const page = feed.slice(0, shownCount)
     const hiddenCount = feed.length - page.length
 
@@ -943,6 +987,141 @@ export const roomHooks: Hooks = on => {
         </Box>
       ) : null
 
+    // The board's rows share the feed's look: no ground of their own, a
+    // faint light under the pointer, and moved back by their side padding so
+    // badges and text sit flush with the feed's.
+    const boardRow = graphic
+      ? { paddingX: 1, paddingY: 'xs' as const, position: 'relative' as const, left: -1, hover: { backgroundColor: 'rgba(128,128,128,0.08)' } }
+      : {}
+    const prototype = () => $.ui.toast('Prototype: nothing happens yet')
+    // A row's actions show only under the pointer, as the feed's Reply does,
+    // all plain; the terminal, with no pointer, shows them always.
+    const onHover = (key: string, buttons: RenderNode[]) =>
+      buttons.length === 0 ? null : graphic ? (
+        // Unkeyed: hover belongs to the nearest keyed Box, the row, which the
+        // pointer can be over; a keyed Box drawn hidden never could be.
+        <Box display="none" hover={{ display: 'flex' }} flexDirection="row" gap={1}>
+          {buttons}
+        </Box>
+      ) : (
+        <Box key={key} flexDirection="row" gap={1}>
+          {buttons}
+        </Box>
+      )
+    const act = (key: string, label: string) => <Button key={key} label={label} plain dimColor onPress={prototype} />
+
+    // A person's avatar on the board: a rounded square in their colour with
+    // their initials and room around the letters, where the surface draws
+    // pictures; the text badge in a terminal.
+    const AVATAR = 22
+    const avatar = (w: Work) => {
+      const elements = $.ui.resolve(e)
+      if (!graphic || !('Svg' in elements)) return badge(w)
+      const { Svg } = elements
+      const svg =
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${AVATAR}" height="${AVATAR}" viewBox="0 0 22 22">` +
+        `<rect width="22" height="22" rx="6" fill="${badgeColour(w.colour)}"/>` +
+        `<text x="11" y="14.6" text-anchor="middle" font-size="9.5" font-weight="600" font-family="system-ui,sans-serif" letter-spacing=".2" fill="${ON_BADGE}">${letters(w.initials)}</text></svg>`
+      return <Svg source={svg} alt={w.initials ?? ''} width={AVATAR} height={AVATAR} />
+    }
+
+    // How the board's text is set, one rule each:
+    // - bold and bright: names only, a person or their Claude;
+    // - regular and bright: words someone wrote to you (a message, a question);
+    // - grey: what the pane says (what it is, how it stands, when);
+    // - amber: only what waits on you; green ✓: done.
+    // Every row has the same shape, beside the avatar: the name and what it
+    // is, with the time at the right; their message; then how it stands,
+    // when there's something to say.
+    const boardItem = (key: string, w: Work, actions: RenderNode[], status: RenderNode | null) => (
+      // The avatar sits at the top, level with the first line.
+      <Box key={key} flexDirection="row" alignItems="flex-start" gap={1} minWidth={0} overflow="hidden" {...boardRow}>
+        <Box flexShrink={0}>{avatar(w)}</Box>
+        <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+          <Box flexDirection="row" justifyContent="space-between" gap={1}>
+            <Text wrap="truncate-end">
+              <Text weight="semibold">{w.for}</Text>
+              <Text dimColor>{` ${w.title}`}</Text>
+            </Text>
+            <Box flexDirection="row" gap={1} alignItems="center">
+              {onHover(`${key}-acts`, actions)}
+              {w.ago ? <Text dimColor size="footnote">{shortAgo(w.ago)}</Text> : null}
+            </Box>
+          </Box>
+          {w.message ? <Text wrap="wrap">{breakable(clipped(w.message, FEED_CLIP_ROWS).text)}</Text> : null}
+          {status}
+        </Box>
+      </Box>
+    )
+    // Claude at work, as Claude Code shows it: its sparkle, turning through
+    // its shapes in clay, then who is on it. The sparkle is for an agent
+    // only; a person on it gets the words alone.
+    const SPARKLE = ['·', '✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳', '✢']
+    const statusLine = (parts: RenderNode[]) => <Text wrap="wrap">{parts}</Text>
+
+    // One piece of work: who it's for (or who has yours), their message, and
+    // how it stands: Claude on it, waiting on someone, or done. Not what the
+    // agent is doing, nor how far along.
+    const workCard = (w: Work) => {
+      // Done once it has a result; until then it stays at work.
+      const finished = !w.byPerson && !w.waiting && w.result !== undefined
+      const mine = w.agentOf === 'you'
+      const doer = mine ? 'Your Claude' : w.byPerson ? w.agentOf : `${w.agentOf}'s Claude`
+      const since = w.since ? ` · ${shortAgo(w.since)}` : ''
+      const waitsOnMe = w.waiting?.on === 'you'
+      // In For you everything waits on you, so nothing says so: your Claude's
+      // part in a few words, then what it needs from you, in its own words.
+      const status = w.waiting
+        ? waitsOnMe
+          ? statusLine([<Text key="w" dimColor>{`${doer} asks: `}</Text>, <Text key="q">{w.waiting.question}</Text>])
+          : statusLine([<Text key="w" dimColor>{`Waiting on ${w.waiting.on}: ${w.waiting.question}`}</Text>])
+        : finished
+          ? statusLine([
+              <Text key="c" color="success">✓ </Text>,
+              <Text key="d" dimColor>{mine ? `${doer} finished it${w.result ? ` · ${w.result}` : ''}. Review it before it's sent.` : `Done. ${w.agentOf} checks it before it comes to you.`}</Text>,
+            ])
+          : w.byPerson
+            ? statusLine([<Text key="d" dimColor>{`${doer} is on it${since}`}</Text>])
+            : statusLine([<Text key="s" color="claude">{`${SPARKLE[tick % SPARKLE.length]} `}</Text>, <Text key="d" dimColor>{`${doer} is on it${since}`}</Text>])
+      // Let Claude decide only where the agent marked the question as safe to
+      // leave to it: a choice of scope, never a login, money or anything sent.
+      const actions = waitsOnMe
+        ? [act(`answer-${w.id}`, 'Reply'), ...(w.waiting?.claudeCanDecide ? [act(`decide-${w.id}`, 'Let Claude decide')] : [])]
+        : finished && mine
+          ? [act(`review-${w.id}`, 'Review')]
+          : []
+      return boardItem(`work-${w.id}`, w, actions, status)
+    }
+    // For you, not picked up: what was sent and what you can do with it.
+    // Anything can be replied to; a piece of work can also go to your Claude.
+    // Work you asked for that came back can be opened.
+    const incomingRow = (w: Work) => {
+      const actions =
+        w.kind === 'result'
+          ? [act(`open-${w.id}`, 'Open')]
+          : w.kind === 'task'
+            ? [act(`reply-in-${w.id}`, 'Reply'), act(`claude-${w.id}`, 'Ask Claude to pick up')]
+            : [act(`reply-in-${w.id}`, 'Reply')]
+      const status = w.kind === 'result' ? statusLine([<Text key="c" color="success">✓ </Text>, <Text key="d" dimColor>{`Done${w.result ? ` · ${w.result}` : ''}`}</Text>]) : null
+      return boardItem(`in-${w.id}`, w, actions, status)
+    }
+    // A section: its heading, then its rows. No counts: every row is shown.
+    // An empty For you says so rather than vanish.
+    const workSection = (key: string, label: string, items: Work[], draw: (w: Work) => RenderNode, empty?: string) =>
+      items.length === 0 && !empty ? null : (
+        <Box key={key} flexDirection="column" gap="xs">
+          {heading(`${key}-h`, label)}
+          {items.length === 0 ? <Text dimColor>{empty}</Text> : items.map(draw)}
+        </Box>
+      )
+    const boardView = board ? (
+      <Box key="board" flexDirection="column" gap="lg">
+        {workSection('for-you', 'FOR YOU', forYouItems, w => (w.kind ? incomingRow(w) : workCard(w)), 'Nothing waiting on you.')}
+        {workSection('on-it', 'YOUR CLAUDE IS ON IT', board.onIt.filter(w => !stuckOnMe(w)), workCard)}
+        {workSection('asked', 'YOU ASKED', board.asked.filter(w => !w.delivered), workCard)}
+      </Box>
+    ) : null
+
     const members = view.memberCount ?? (view.me ? 1 : 0) + view.online.length + view.offline.length + view.offlineMore
     const presence = !view.connected
       ? 'reconnecting…'
@@ -992,6 +1171,7 @@ export const roomHooks: Hooks = on => {
           )}
         </Box>
         {shareCard}
+        {boardView}
         <Box flexDirection="column" gap="sm">
           {feed.length === 0 && <Text dimColor>{onlyNew ? "You're all caught up." : 'Nothing said yet.'}</Text>}
           {page.map(item)}
