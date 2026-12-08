@@ -101,8 +101,8 @@ test("Grok Build gets its own manifest, which it reads before Claude Code's", ()
 
 test("Grok starts the server in the session's folder, with a wake that's off unless the person turns it on", () => {
   const server = readJson(path.join(pluginRoot, manifest(".grok-plugin").mcpServers)).mcpServers.coffeehouse;
-  assert.equal(server.command, "node");
-  assert.deepEqual(server.args, ["${CLAUDE_PLUGIN_ROOT}/server/dist/server.mjs"], "Grok fills in the plugin's folder");
+  assert.equal(server.command, "sh", "through the launcher that finds Node (node-launcher.test.mjs)");
+  assert.deepEqual(server.args, ["${CLAUDE_PLUGIN_ROOT}/bin/node.sh", "${CLAUDE_PLUGIN_ROOT}/server/dist/server.mjs"], "Grok fills in the plugin's folder");
   assert.doesNotMatch(JSON.stringify(server), /PROJECT_DIR/, "Grok leaves the project placeholder unfilled; the server's own folder is the session's");
   assert.deepEqual(clientFeatures(server.env), { commands: false, wake: false, serverWake: false }, "off by default: the wake uses Grok's undocumented interface");
   assert.deepEqual(clientFeatures({ ...server.env, COFFEEHOUSE_EXPERIMENTAL_WAKE: "1" }), { commands: false, wake: true, serverWake: true });
@@ -131,8 +131,8 @@ test("Grok's hooks run Codex's steps, so a woken turn can be held, under the sam
   assert.equal(grok.modules, undefined, "Grok runs no interface module");
   assert.deepEqual(Object.keys(grok.hooks).sort(), Object.keys(codex.hooks).sort());
   for (const [event, entries] of Object.entries(grok.hooks)) {
-    const step = codex.hooks[event][0].hooks[0].command.split(" ")[2];
-    assert.equal(entries[0].hooks[0].command, `node "\${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs" ${step} --agent=grok --features=wake,server-wake,experimental-wake,status-command`, event);
+    const step = codex.hooks[event][0].hooks[0].command.split(" ")[3];
+    assert.equal(entries[0].hooks[0].command, `sh "\${CLAUDE_PLUGIN_ROOT}/bin/node.sh" "\${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs" ${step} --agent=grok --features=wake,server-wake,experimental-wake,status-command`, event);
   }
 });
 
