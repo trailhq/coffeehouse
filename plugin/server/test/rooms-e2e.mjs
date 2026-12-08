@@ -87,7 +87,7 @@ function hook(who, dir, ...args) {
 
 // 1. Alice starts a room in her repo and shares it with the repo.
 const alice = await session("alice", repo);
-const started = await alice.call("pair_start", { name: "Alice" });
+const started = await alice.call("start", { name: "Alice" });
 assert.ok(started.ok, started.out);
 const aliceRooms = hook("alice", repo, "rooms");
 assert.equal(aliceRooms.here.repo, true, "the repo is a repo");
@@ -117,14 +117,14 @@ assert.equal(inRepo.here.published, true);
 assert.equal(inRepo.open[0].here, true);
 assert.equal(inRepo.open[0].invite, published.invite);
 const bob = await session("bob", repo);
-const joined = await bob.call("pair_join", { invite: inRepo.open[0].invite, name: "Bob" });
+const joined = await bob.call("join", { invite: inRepo.open[0].invite, name: "Bob" });
 assert.ok(joined.ok, joined.out);
-const told = await bob.call("pair_send", { kind: "tell", body: "Joined from the room pane." });
+const told = await bob.call("send", { kind: "tell", body: "Joined from the room pane." });
 assert.ok(told.ok, told.out);
 let heard = "";
 for (let i = 0; i < 20 && !heard.includes("Joined from the room pane."); i++) {
   await new Promise((r) => setTimeout(r, 250));
-  heard = (await alice.call("pair_inbox")).out;
+  heard = (await alice.call("inbox")).out;
 }
 assert.match(heard, /Joined from the room pane\./, "Alice reads what Bob told the room");
 
@@ -140,11 +140,11 @@ const carolScratch = noFolder("carol-1");
 const carolProject = made("code", "carol-app");
 bindSession(homeOf("carol"), process.pid, carolScratch);
 const carol = await session("carol", null, { CLAUDE_PROJECT_DIR: carolScratch });
-const carolJoined = await carol.call("pair_join", { invite: published.invite, name: "Carol" });
+const carolJoined = await carol.call("join", { invite: published.invite, name: "Carol" });
 assert.ok(carolJoined.ok, carolJoined.out);
 assert.ok(new Store(homeOf("carol"), carolScratch).room(), "joined in the temporary folder");
 bindSession(homeOf("carol"), process.pid, carolProject);
-const status = await carol.call("pair_status");
+const status = await carol.call("status");
 assert.ok(status.ok, status.out);
 assert.ok(new Store(homeOf("carol"), carolProject).room(), "the room moved to the project");
 assert.equal(new Store(homeOf("carol"), carolScratch).room(), null, "and left the folder that is deleted with the session");

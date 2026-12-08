@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { isBareYes, namesIn, theirWords, words, yesToShown } from '../hooks/one-yes'
 
-const SEND = 'mcp__plugin_coffeehouse_coffeehouse__pair_send'
+const SEND = 'mcp__plugin_coffeehouse_coffeehouse__send'
 
 test('words are compared without case, punctuation or markdown, and an emoji is a word', () => {
   expect(words('Hi **Vidushi**!  "Can’t" make it.')).toEqual(['hi', 'vidushi', "can't", 'make', 'it'])
@@ -56,9 +56,9 @@ test('whoever the message names was named by the person too', () => {
   expect(namesIn('tell the room the build is green', [])).toBe(true)
 })
 
-// The engine beneath the plugin: pair_send asks, as it does by default.
+// The engine beneath the plugin: send asks, as it does by default.
 function engine(on: any) {
-  on('tool.check', () => ({ decision: 'ask', reason: 'pair_send asks by default' }))
+  on('tool.check', () => ({ decision: 'ask', reason: 'send asks by default' }))
   on('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }))
   on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
   on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }))

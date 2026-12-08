@@ -337,7 +337,7 @@ test('an answered question keeps For you and Reply, and drops its draft', async 
 
 test('a reply Claude drafted waits on the card whole: Send sends it as shown, Edit puts it in the prompt', async ($, on) => {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
-  const SEND = 'mcp__plugin_coffeehouse_coffeehouse__pair_send'
+  const SEND = 'mcp__plugin_coffeehouse_coffeehouse__send'
   const draft = 'Yes, today after lunch. I want to try the branch first.'
   const asked = { ...STATUS.questions[0]!, draft }
   let status: object = { ...STATUS, questions: [asked] }
@@ -390,7 +390,7 @@ test('a reply Claude drafted waits on the card whole: Send sends it as shown, Ed
 
     await ui.press({ key: 'send-194' })
     // Straight to Coffeehouse's own server, as the tool's name names it.
-    expect(calls.at(-1)).toMatchObject({ server: 'plugin_coffeehouse_coffeehouse', tool: 'pair_send', args: { kind: 'answer', reply_to: 194, body: draft } })
+    expect(calls.at(-1)).toMatchObject({ server: 'plugin_coffeehouse_coffeehouse', tool: 'send', args: { kind: 'answer', reply_to: 194, body: draft } })
     expect(toasts.at(-1)).toBe('Sent to Rushabh')
     expect(logs.at(-1)).toBe(`Sent to Rushabh: ${draft}`)
     // Answered: the question leaves the feed.
@@ -402,7 +402,7 @@ test('a reply Claude drafted waits on the card whole: Send sends it as shown, Ed
 
 test('where the engine refuses a direct call to the server (before 2.1.335), Send goes as a tool call, with the press as consent', async ($, on) => {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
-  const SEND = 'mcp__plugin_coffeehouse_coffeehouse__pair_send'
+  const SEND = 'mcp__plugin_coffeehouse_coffeehouse__send'
   const draft = 'Yes, today after lunch.'
   const calls: object[] = []
   const toasts: string[] = []
@@ -597,6 +597,55 @@ test('the room stays where it was found when the session moves to another folder
   await ui.unmount()
 })
 
+// A session started in the project and moved into a worktree: Claude Code
+// names the worktree as its root, but its hooks (and so the server) keep the
+// folder it started in, which is the one in the room. /room shows that room.
+test('the pane reads the folder the hooks keep the room for, not the worktree the session moved into', async ($, on) => {
+  const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+  on('process.run', (_, e) => ran(JSON.stringify(e.init?.env?.CLAUDE_PROJECT_DIR === '/work' ? STATUS : { inRoom: false })))
+  on('process.hookEnv', () => ({ value: { CLAUDE_PROJECT_DIR: '/work', CLAUDE_PID: '4242' } }))
+  on('session.cwd', () => ({ value: '/work/.claude/worktrees/fix' }))
+  on('session.root', () => ({ value: '/work/.claude/worktrees/fix' }))
+  on('session.surfaces', () => ({ value: ['terminal'] }))
+  on('command.register', () => ({ value: { command: 'room' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('store.get', () => ({ value: undefined }))
+  on('store.delete', () => ({ value: undefined }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+
+  await $.session.start({ cwd: '/work/.claude/worktrees/fix', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: 'karan' })).toBeTruthy()
+  await ui.unmount()
+})
+
+// A placeholder Claude Code left unfilled is no folder: the pane falls back
+// to the session's root.
+test('an unfilled CLAUDE_PROJECT_DIR falls back to the session root', async ($, on) => {
+  const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+  on('process.run', (_, e) => ran(JSON.stringify(e.init?.env?.CLAUDE_PROJECT_DIR === '/work' ? STATUS : { inRoom: false })))
+  on('process.hookEnv', () => ({ value: { CLAUDE_PROJECT_DIR: '${CLAUDE_PROJECT_DIR}' } }))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('session.root', () => ({ value: '/work' }))
+  on('session.surfaces', () => ({ value: ['terminal'] }))
+  on('command.register', () => ({ value: { command: 'room' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('store.get', () => ({ value: undefined }))
+  on('store.delete', () => ({ value: undefined }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+
+  await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: 'karan' })).toBeTruthy()
+  await ui.unmount()
+})
+
 // People is a plain list: you first, a green dot for active, yellow for
 // idle, and who is offline folded into a line that opens, with no dot.
 test('People: you first, pictures and last words, a 6px dot after the name, green for active, amber for idle, offline the same with no dot, under a toggle; Ask on hover', async ($, on) => {
@@ -759,7 +808,7 @@ const ROOMS = {
 }
 
 test('outside a room, /room lists your rooms and the ones your repos publish, and Join joins with one press', async ($, on) => {
-  const JOIN = 'mcp__plugin_coffeehouse_coffeehouse__pair_join'
+  const JOIN = 'mcp__plugin_coffeehouse_coffeehouse__join'
   let status: object = { inRoom: false }
   const calls: object[] = []
   const toasts: string[] = []
@@ -804,7 +853,7 @@ test('outside a room, /room lists your rooms and the ones your repos publish, an
   await ui.input({ key: 'join-name', text: 'Ani', kind: 'change' })
   expect((await ui.find({ type: 'Button', key: 'join-confirm' }))?.props.label).toBe('Join as Ani')
   await ui.press({ key: 'join-confirm' })
-  expect(calls.at(-1)).toMatchObject({ server: 'plugin_coffeehouse_coffeehouse', tool: 'pair_join', args: { invite: 'up1.abc', name: 'Ani' } })
+  expect(calls.at(-1)).toMatchObject({ server: 'plugin_coffeehouse_coffeehouse', tool: 'join', args: { invite: 'up1.abc', name: 'Ani' } })
   expect(toasts.at(-1)).toBe('Joined infra as Ani')
   // In the room now: the pane shows it.
   expect(await ui.find({ type: 'Text', text: 'Coffeehouse room' })).toBeTruthy()
