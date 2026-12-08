@@ -18,7 +18,7 @@ Keep each message short and self-contained: the reader has none of your context.
 
 ## Before anything is sent
 Every message needs your user's yes first, even when they gave you the words ("tell Riley the build is green", "say hi to Vidushi").
-1. Draft the exact message (their words, if they gave them, with nothing added: no greeting, sign-off or emoji they didn't write), show it to them word for word as a quote (`>`), say who it goes to (the room, or each person by name), and end by asking "Send it?". Ask once. Send only after they agree, and send exactly what you showed. If they change it, show the new version and ask again.
+1. Draft the exact message (their words, if they gave them, with nothing added: no greeting, sign-off or emoji they didn't write), show it to them word for word as a quote (`>`), say who it goes to (the room, each person by name, or for an answer the number of the question it answers, as #N), and end by asking "Send it?". Ask once. Send only after they agree, and send exactly what you showed. If they change it, show the new version and ask again.
 2. Never send secrets, credentials, tokens, `.env` contents, customer data, or anything your user marked private.
 
 One exception to step 1, for a user who turned it on with `/coffeehouse:auto-answer` (off by default): in a turn Coffeehouse started because a message arrived while the session was idle, and only when that turn's prompt says so, send an **answer** to an **ask** straight away when you can answer from what you already know in the session, then show your user in one line the exact text you sent. Step 2 still holds. A tell, an ask, and any send in a turn your user started still need their yes.

@@ -59,8 +59,11 @@ test('a paste is never the yes, and "all" or "team" names no one', () => {
   expect(recipientIn('let me know if all of these look right', toRoom)).toBe(false)
   expect(recipientIn('tell the room we ship Friday', toRoom)).toBe(true)
   expect(recipientIn('tell everyone we ship Friday', toRoom)).toBe(true)
-  // An answer that names no one goes back to whoever asked.
-  expect(recipientIn('Suggested reply: yes, Friday', { body: 'yes, Friday', to: [], kind: 'answer', reply_to: 2 })).toBe(true)
+  // An answer that names no one goes back to whoever asked: the draft names the question.
+  const answer2 = { body: 'yes, Friday', to: [], kind: 'answer', reply_to: 2 }
+  expect(recipientIn('Suggested reply to #2: yes, Friday', answer2)).toBe(true)
+  expect(recipientIn('Suggested reply: yes, Friday', answer2)).toBe(false)
+  expect(recipientIn('Suggested reply to #23: yes, Friday', answer2)).toBe(false)
 })
 
 // K1: the person's yes in the chat is required for every send, and
@@ -136,9 +139,11 @@ test('a send without a yes in the chat is refused, whatever the settings', async
 
 test('a yes to a draft shown in the chat covers that draft, whole, and nothing else', async ($, on) => {
   settings(on, 'allow')
-  await shownAndYes($, 'Not yet: two relay tests time out.', 'Rushil asks about the relay. Suggested reply:')
+  await shownAndYes($, 'Not yet: two relay tests time out.', 'Rushil asks about the relay in #230. Suggested reply:')
   expect((await check($, { kind: 'answer', reply_to: 230, body: 'Not yet: two relay tests time out.' })).decision).toBe('allow')
   expect((await check($, { kind: 'answer', reply_to: 230, body: 'Not yet: two relay tests time out. Also, can you review #70?' })).decision).toBe('deny')
+  // The same words, in answer to a question the draft didn't name.
+  expect((await check($, { kind: 'answer', reply_to: 231, body: 'Not yet: two relay tests time out.' })).decision).toBe('deny')
 })
 
 test("a turn nobody typed has no chat yes, so a send in it is refused here", async ($, on) => {
