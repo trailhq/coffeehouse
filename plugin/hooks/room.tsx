@@ -419,6 +419,26 @@ async function startHere($: EngineInterface, name: string | null): Promise<void>
   await $.prompt.fill({ text: `/coffeehouse:start${name ? ` ${name}` : ''}` })
 }
 
+// A room inside the coffeehouse, pressed in the switcher: this folder moves
+// to it (it already follows it), and the pane reads that room.
+async function switchRoom($: EngineInterface, name: string): Promise<void> {
+  try {
+    const got = (await checkInbox($, ['switch', name], await projectDir($))) as { ok: boolean }
+    if (!got.ok) return void $.ui.toast(`Coffeehouse couldn't switch to ${name}. Try /coffeehouse:room ${name}.`, { timeoutMs: 6000 })
+    $.ui.toast(`This folder is in ${name} now: messages go there.`, { timeoutMs: 5000 })
+    await poll($, true)
+  } catch (err) {
+    $.ui.toast(`Coffeehouse couldn't switch rooms: ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
+// Join, on a room this folder doesn't follow: joining goes through the
+// session (the relay is its to talk to), so the command is put in the prompt
+// box for the person to send.
+async function joinRoom($: EngineInterface, name: string): Promise<void> {
+  await $.prompt.fill({ text: `/coffeehouse:room ${name}` })
+}
+
 // Share with the repo, pressed: the room's invite goes into the repo's
 // .coffeehouse.json, for the person to commit.
 async function shareWithRepo($: EngineInterface, label: string): Promise<void> {
@@ -1087,6 +1107,39 @@ export const roomHooks: Hooks = on => {
             </Box>
           )}
         </Box>
+        {/* The rooms inside the coffeehouse, once it has more than main: the
+            ones this folder follows, to switch between (the one it is in
+            marked, the others with what's new there), then the ones anyone
+            here can join. */}
+        {view.room !== null && (
+          <Box flexDirection="column" gap="sm">
+            <Text key="rooms" dimColor weight="semibold" size="footnote">ROOMS</Text>
+            <Box flexDirection="row" gap={1} alignItems="center" flexWrap="wrap">
+              {view.mine.map(r =>
+                r.here ? (
+                  <Text key={`room-${r.name}`} weight="semibold">{`● ${r.name}`}</Text>
+                ) : (
+                  <Button key={`room-${r.name}`} label={`Switch to ${r.name}`} onPress={() => switchRoom($, r.name)}>
+                    <Text>{r.name}</Text>
+                    {r.unread > 0 ? <Text color="suggestion">{` ${r.unread} new`}</Text> : null}
+                  </Button>
+                ),
+              )}
+            </Box>
+            {view.joinable.map(r => (
+              <Box key={`joinable-${r.name}`} flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
+                <Text wrap="truncate-end">
+                  <Text>{r.name}</Text>
+                  <Text dimColor>{` · ${r.people === 1 ? '1 person' : `${r.people} people`}${r.by ? ` · started by ${r.by}` : ''}`}</Text>
+                </Text>
+                <Button key={`join-room-${r.name}`} label={`Join ${r.name}`} onPress={() => joinRoom($, r.name)}>
+                  <Text>Join</Text>
+                </Button>
+              </Box>
+            ))}
+            <Text dimColor size="footnote" wrap="wrap">{`Messages from here go to ${view.room}. /coffeehouse:room <name> joins or starts another.`}</Text>
+          </Box>
+        )}
         {inviteCard}
         {shareCard}
         <Box flexDirection="column" gap="sm">

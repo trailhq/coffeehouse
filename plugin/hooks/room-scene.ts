@@ -32,6 +32,11 @@ export type Status = {
   // The room's own name, and this session's folder's (absent from older
   // scripts): the pane's header shows the first it has.
   roomName?: string | null
+  // The rooms inside the coffeehouse (absent from older scripts): the one
+  // this folder is in, what is new in the others it follows, and all of them.
+  room?: string
+  elsewhere?: { name: string; unread: number; forMe?: number }[]
+  rooms?: { name: string; joined: boolean; here?: boolean; people?: number; by?: string }[]
   folder?: string | null
   connected?: boolean
   others?: string[]
@@ -195,6 +200,23 @@ function named(text: unknown): string | null {
   return typeof text === 'string' && text.trim() !== '' ? text.trim() : null
 }
 
+// The rooms inside the coffeehouse, for the pane: the one this folder is in
+// (null while the coffeehouse has only main), the ones it follows, to switch
+// between, each with what is new there, and the ones it could join.
+const ROOM_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/
+export type InnerRooms = { room: string | null; mine: { name: string; here: boolean; unread: number }[]; joinable: { name: string; people: number; by: string | null }[] }
+export function innerRooms(s: Pick<Status, 'room' | 'elsewhere' | 'rooms'>): InnerRooms {
+  const rooms = (s.rooms ?? []).filter(r => ROOM_NAME.test(r.name) && r.name !== 'main')
+  if (!rooms.length) return { room: null, mine: [], joinable: [] }
+  const room = typeof s.room === 'string' && (s.room === 'main' || ROOM_NAME.test(s.room)) ? s.room : 'main'
+  const news = new Map((s.elsewhere ?? []).map(e => [e.name, e.unread]))
+  return {
+    room,
+    mine: [{ name: 'main', here: room === 'main', unread: news.get('main') ?? 0 }, ...rooms.filter(r => r.joined).map(r => ({ name: r.name, here: r.name === room, unread: news.get(r.name) ?? 0 }))],
+    joinable: rooms.filter(r => !r.joined).map(r => ({ name: r.name, people: r.people ?? 0, by: r.by && r.by !== 'a teammate' ? r.by : null })),
+  }
+}
+
 export function roomView(s: Status): RoomView {
   if (!s.inRoom) return { kind: 'outside' }
   const people = s.people ?? []
@@ -212,6 +234,7 @@ export function roomView(s: Status): RoomView {
   return {
     kind: 'room',
     title: named(s.roomName) ?? named(s.folder),
+    ...innerRooms(s),
     connected: s.connected === true,
     here: (s.others ?? []).length,
     active: Array.isArray(s.active) ? s.active.length : null,

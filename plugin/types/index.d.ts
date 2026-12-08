@@ -38,6 +38,12 @@ export type RoomView =
       // What the header calls the room: its own name, else this folder's;
       // null from an older script.
       title: string | null
+      // The rooms inside the coffeehouse: the one this folder is in (null
+      // while there is only main), the ones it follows, with what is new in
+      // each, and the ones it could join.
+      room: string | null
+      mine: { name: string; here: boolean; unread: number }[]
+      joinable: { name: string; people: number; by: string | null }[]
       connected: boolean
       // How many teammates are online.
       here: number

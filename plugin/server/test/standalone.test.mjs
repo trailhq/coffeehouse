@@ -235,7 +235,7 @@ test("the tools are named for what they do in a room, with no pair_ prefix left 
   const s = await plainSession({ home, cwd: tmp("coffeehouse-names-proj-") });
   try {
     const tools = (await s.client.listTools()).tools.map((t) => t.name).sort();
-    assert.deepEqual(tools, ["auto_answer", "away", "badge", "feedback", "follow", "history", "inbox", "invite", "invites", "join", "leave", "make_private", "remove", "require_sign_in", "review", "rotate", "send", "start", "stats", "status", "verify"]);
+    assert.deepEqual(tools, ["auto_answer", "away", "badge", "feedback", "follow", "history", "inbox", "invite", "invites", "join", "leave", "make_private", "remove", "require_sign_in", "review", "room", "rotate", "send", "start", "stats", "status", "verify"]);
   } finally {
     await s.client.close();
   }

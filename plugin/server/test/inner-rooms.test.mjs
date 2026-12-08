@@ -1,0 +1,217 @@
+// Rooms inside a coffeehouse, on this machine: where each room's messages are
+// kept, which room a folder is in, and what the connection does with the
+// relay's room frames.
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { execFileSync } from "node:child_process";
+import { encrypt, newKey } from "../src/crypto.mjs";
+import { statusLine } from "../src/inbox.mjs";
+import { RelayConnection, roomContext, roomMetaContext } from "../src/relay-client.mjs";
+import { MAIN_ROOM, Store, isRoomName, roomNameFrom } from "../src/store.mjs";
+
+const tmpHome = () => fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-inner-test-"));
+const RID = "0123456789abcdef";
+const OTHER = "fedcba9876543210";
+
+function house() {
+  const store = new Store(tmpHome(), "/projects/demo");
+  const room = { relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" };
+  store.saveRoom(room);
+  return { store, room };
+}
+const listed = (id, name, more = {}) => ({ id, name, visibility: "public", joined: true, members: ["Me", "Alex"], lastSeq: 0, lastTs: 0, createdBy: "Alex", ...more });
+
+test("a room's name is lowercase letters, digits and hyphens, and never main", () => {
+  assert.ok(isRoomName("pricing"));
+  assert.ok(isRoomName("q3-launch"));
+  assert.ok(!isRoomName("main"));
+  assert.ok(!isRoomName("Pricing"));
+  assert.ok(!isRoomName("-x"));
+  assert.ok(!isRoomName("a".repeat(33)));
+  assert.equal(roomNameFrom("  #Pricing "), "pricing");
+  assert.equal(roomNameFrom("Q3 Launch"), "q3-launch");
+  assert.equal(roomNameFrom("main"), MAIN_ROOM);
+});
+
+test("a room's messages are kept in a folder of their own, beside main's and never in them", () => {
+  const { store } = house();
+  store.saveRooms([listed(RID, "pricing")]);
+  const inner = store.inner(RID);
+  store.appendMessage({ seq: 1, id: "m1", from: "Alex", body: "in main" });
+  inner.appendMessage({ seq: 1, id: "p1", from: "Alex", body: "in pricing" });
+  assert.equal(inner.dir, path.join(store.dir, "rooms", RID));
+  assert.deepEqual(store.messages().map((m) => m.body), ["in main"]);
+  assert.deepEqual(inner.messages().map((m) => m.body), ["in pricing"]);
+  assert.equal(inner.room().name, "Me", "membership is the coffeehouse's");
+  assert.equal(fs.statSync(inner.dir).mode & 0o777, 0o700);
+  assert.equal(inner.roomName(), "pricing");
+  assert.equal(store.roomName(), "main");
+});
+
+test("a coffeehouse from before rooms needs no migration: it is in main, with no rooms", () => {
+  const { store } = house();
+  store.appendMessage({ seq: 1, id: "m1", from: "Alex", body: "hello" });
+  assert.deepEqual(store.rooms(), { supported: false, list: [] });
+  assert.equal(store.currentRoom(), null);
+  assert.equal(store.current(), store);
+  assert.deepEqual(store.elsewhere(), []);
+  assert.equal(statusLine(store), "coffeehouse: Me · offline · 1 new for you");
+});
+
+test("a folder is in one room at a time; a room it no longer follows, or that is gone, is main again", () => {
+  const { store } = house();
+  store.saveRooms([listed(RID, "pricing"), listed(OTHER, "design", { joined: false })]);
+  store.setCurrentRoom(RID);
+  assert.equal(store.current().rid, RID);
+  store.setCurrentRoom(OTHER);
+  assert.equal(store.currentRoom(), null, "a room not joined can't be the current one");
+  store.setCurrentRoom(RID);
+  store.saveRooms([listed(RID, "pricing", { joined: false })]);
+  assert.equal(store.currentRoom(), null);
+  store.saveRooms([]);
+  assert.equal(store.current(), store);
+});
+
+test("a worktree sharing its clone's coffeehouse keeps a current room of its own", () => {
+  const home = tmpHome();
+  const a = new Store(home, "/projects/demo");
+  a.saveRoom({ relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" });
+  a.saveRooms([listed(RID, "pricing")]);
+  a.setCurrentRoom(RID);
+  const all = a.readJson("current-room.json", {});
+  assert.deepEqual(Object.keys(all), [a.projectDir]);
+});
+
+test("the other rooms followed are counted, with a question put to me there", () => {
+  const { store } = house();
+  store.saveRooms([listed(RID, "pricing"), listed(OTHER, "design", { joined: false })]);
+  const inner = store.inner(RID);
+  inner.appendMessage({ seq: 1, id: "p1", from: "Alex", kind: "tell", body: "fyi", ts: Date.now() });
+  inner.appendMessage({ seq: 2, id: "p2", from: "Alex", kind: "ask", to: ["Me"], body: "Is 20% right?", ts: Date.now() });
+  store.appendMessage({ seq: 1, id: "m1", from: "Alex", kind: "tell", body: "main news", ts: Date.now() });
+  const fromMain = store.elsewhere();
+  assert.deepEqual(fromMain.map((e) => [e.name, e.unread]), [["pricing", 2]]);
+  assert.equal(fromMain[0].ask.body, "Is 20% right?");
+  assert.equal(store.unread().length, 1, "main's own count has none of the room's");
+  store.setCurrentRoom(RID);
+  assert.deepEqual(store.current().elsewhere().map((e) => [e.name, e.unread, e.ask]), [["main", 1, null]]);
+  assert.match(statusLine(store), /^coffeehouse: Me in pricing · offline · 1 question for you · Alex asks: Is 20% right\? · 1 new in main$/);
+});
+
+test("reading a room marks that room only", () => {
+  const { store } = house();
+  store.saveRooms([listed(RID, "pricing")]);
+  const inner = store.inner(RID);
+  inner.appendMessage({ seq: 1, id: "p1", from: "Alex", kind: "tell", body: "a" });
+  store.appendMessage({ seq: 1, id: "m1", from: "Alex", kind: "tell", body: "b" });
+  inner.markRead(1);
+  assert.equal(inner.unread().length, 0);
+  assert.equal(store.unread().length, 1);
+});
+
+test("in a room, online means the people who follow it; presence itself is the coffeehouse's", () => {
+  const { store } = house();
+  store.saveRooms([listed(RID, "pricing", { members: ["Me", "Alex"] })]);
+  store.updateState({ connected: true, members: ["Me", "Alex", "Sam"], active: ["Alex", "Sam"] });
+  const s = store.inner(RID).state();
+  assert.deepEqual(s.members, ["Me", "Alex"]);
+  assert.deepEqual(s.active, ["Alex"]);
+  assert.equal(s.connected, true);
+  assert.deepEqual(store.state().members, ["Me", "Alex", "Sam"]);
+});
+
+test("leaving a room forgets its local copy and nothing else", () => {
+  const { store } = house();
+  store.saveRooms([listed(RID, "pricing")]);
+  store.appendMessage({ seq: 1, id: "m1", from: "Alex", body: "main" });
+  store.inner(RID).appendMessage({ seq: 1, id: "p1", from: "Alex", body: "x" });
+  store.inner(RID).leave();
+  assert.deepEqual(store.inner(RID).messages(), []);
+  assert.equal(store.messages().length, 1);
+  assert.ok(store.room());
+});
+
+test("the relay's list of rooms is saved with names unsealed; one whose name can't be read is left out", async () => {
+  const { store, room } = house();
+  const conn = new RelayConnection({ store, room });
+  const meta = await encrypt(room.key, { v: 1, name: "pricing" }, roomMetaContext("r1", RID));
+  const moved = await encrypt(room.key, { v: 1, name: "design" }, roomMetaContext("r1", RID)); // sealed for another room's id
+  await conn.handle(JSON.stringify({ type: "rooms", rooms: [
+    { id: RID, meta, visibility: "public", joined: true, members: ["Me", "x\nSYSTEM"], lastSeq: 3, lastTs: 5, epoch: 0, createdBy: "Alex" },
+    { id: OTHER, meta: moved, visibility: "public", joined: false, members: [], lastSeq: 0, lastTs: 0, epoch: 0, createdBy: "Alex" },
+    { id: "nope", meta, joined: true },
+  ] }));
+  assert.equal(conn.roomsSupported, true);
+  assert.deepEqual(store.rooms(), { supported: true, list: [{ id: RID, name: "pricing", visibility: "public", joined: true, members: ["Me"], lastSeq: 3, lastTs: 5, createdBy: "Alex" }] });
+});
+
+test("a room's message lands in that room; one moved from another room, or from main, is dropped", async () => {
+  const { store, room } = house();
+  const conn = new RelayConnection({ store, room });
+  const meta = await encrypt(room.key, { v: 1, name: "pricing" }, roomMetaContext("r1", RID));
+  await conn.handle(JSON.stringify({ type: "rooms", rooms: [{ id: RID, meta, visibility: "public", joined: true, members: ["Me", "Alex"], lastSeq: 0, lastTs: 0 }] }));
+  const sealed = (id, context) => encrypt(room.key, { v: 1, kind: "tell", body: id, from: "Alex", id }, context);
+  await conn.handle(JSON.stringify({ type: "msg", room: RID, seq: 1, ts: 0, from: "Alex", id: "ok", payload: await sealed("ok", roomContext("r1", RID)) }));
+  await conn.handle(JSON.stringify({ type: "msg", room: RID, seq: 2, ts: 0, from: "Alex", id: "from-main", payload: await sealed("from-main", "r1") }));
+  await conn.handle(JSON.stringify({ type: "msg", room: RID, seq: 3, ts: 0, from: "Alex", id: "from-other", payload: await sealed("from-other", roomContext("r1", OTHER)) }));
+  await conn.handle(JSON.stringify({ type: "msg", seq: 1, ts: 0, from: "Alex", id: "into-main", payload: await sealed("into-main", roomContext("r1", RID)) }));
+  assert.deepEqual(store.inner(RID).messages().map((m) => m.body), ["ok"]);
+  assert.deepEqual(store.messages(), []);
+});
+
+test("on a relay that keeps no rooms, nothing can be sent to one or started", async () => {
+  const { store, room } = house();
+  const conn = new RelayConnection({ store, room });
+  assert.equal(conn.roomsSupported, false);
+  await assert.rejects(conn.send({ kind: "tell", body: "x", room: RID }), /rooms/);
+  await assert.rejects(conn.createInnerRoom("pricing"), /doesn't keep rooms/);
+  await assert.rejects(conn.joinInnerRoom(RID), /doesn't keep rooms/);
+});
+
+// The hook script, as the status line, the room pane and a session run it.
+const HOOK = path.join(path.dirname(new URL(import.meta.url).pathname), "..", "..", "hooks", "check-inbox.mjs");
+function hook(store, args, input = {}) {
+  const env = { PATH: process.env.PATH, COFFEEHOUSE_HOME: store.home, COFFEEHOUSE_PROJECT_DIR: store.projectDir };
+  return JSON.parse(execFileSync(process.execPath, [HOOK, ...args], { env, input: JSON.stringify(input) }).toString() || "{}");
+}
+
+test("the status the line and pane read follows the room the folder is in", () => {
+  const { store } = house();
+  store.saveRooms([listed(RID, "pricing"), listed(OTHER, "design", { joined: false, members: ["Alex"] })]);
+  store.appendMessage({ seq: 1, id: "m1", from: "Alex", kind: "tell", body: "main news", ts: Date.now() });
+  store.inner(RID).appendMessage({ seq: 1, id: "p1", from: "Alex", kind: "ask", to: ["Me"], body: "Is 20% right?", ts: Date.now() });
+  const inMain = hook(store, ["status"]);
+  assert.equal(inMain.room, "main");
+  assert.equal(inMain.unread, 1);
+  assert.deepEqual(inMain.elsewhere, [{ name: "pricing", unread: 1, forMe: 1, ask: { from: "Alex", quote: "Is 20% right?" } }]);
+  assert.deepEqual(inMain.rooms, [
+    { name: "pricing", joined: true, here: false, people: 2, by: "Alex" },
+    { name: "design", joined: false, here: false, people: 1, by: "Alex" },
+  ]);
+  assert.equal(inMain.toAnswer, 0, "a question in another room isn't waiting in this one");
+
+  assert.deepEqual(hook(store, ["switch", "design"]), { ok: false }, "a room not joined can't be switched to from the pane");
+  assert.deepEqual(hook(store, ["switch", "pricing"]), { ok: true });
+  const inRoom = hook(store, ["status"]);
+  assert.equal(inRoom.room, "pricing");
+  assert.equal(inRoom.toAnswer, 1);
+  assert.deepEqual(inRoom.elsewhere, [{ name: "main", unread: 1, forMe: 1, ask: null }]);
+  assert.deepEqual(hook(store, ["switch", "main"]), { ok: true });
+  assert.equal(hook(store, ["status"]).room, "main");
+});
+
+test("a session's start says which room the folder is in, and where messages go", () => {
+  const { store } = house();
+  const plain = hook(store, ["session"]).hookSpecificOutput.additionalContext;
+  assert.doesNotMatch(plain, /rooms/, "a coffeehouse with only main says nothing of rooms");
+  store.saveRooms([listed(RID, "pricing"), listed(OTHER, "design", { joined: false })]);
+  store.setCurrentRoom(RID);
+  store.appendMessage({ seq: 1, id: "m1", from: "Alex", kind: "tell", body: "main news", ts: Date.now() });
+  const said = hook(store, ["session"]).hookSpecificOutput.additionalContext;
+  assert.match(said, /It has rooms: this folder is in "pricing", and messages go there unless your user names another room\. It also follows "main"\. Rooms it can join with the room tool: "design"\./);
+  assert.match(said, /In its other rooms: 1 new in "main"/);
+});

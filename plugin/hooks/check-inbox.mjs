@@ -63,7 +63,7 @@ import { vetSkill } from "../server/src/review-skill.mjs";
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
-import { Store, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings, toldNoRoom } from "../server/src/store.mjs";
+import { MAIN_ROOM, Store, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings, toldNoRoom } from "../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features and
 // --agent flags. --agent names the agent whose sessions these are, the same
@@ -96,7 +96,7 @@ const event = args[0];
 // Whether this run has answered already (see emit): a session's start says
 // one thing, not two.
 let emitted = false;
-const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "answered", "seen", "welcomed", "rooms", "publish", "inside", "skill"].includes(event);
+const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "answered", "seen", "welcomed", "rooms", "publish", "inside", "skill", "switch"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 // The session's folder, as its hooks see it: the one it's in now, wherever
@@ -109,7 +109,11 @@ for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 const session = FEATURES.serverWake && typeof input.session_id === "string" && input.session_id ? input.session_id : null;
 const claudePid = /^\d+$/.test(process.env.CLAUDE_PID ?? "") ? process.env.CLAUDE_PID : null;
 const bound = claudePid ? boundProjectDir(homeDir(), claudePid) : session ? agentSessionDir(homeDir(), session) : null;
-const store = new Store(homeDir(), hookProjectDir(process.env, input.cwd, bound));
+// The coffeehouse this folder is in, and the room inside it this folder is
+// in right now: everything below reads and marks that room. Only it wakes or
+// interrupts a session; the other rooms followed are counted (see elsewhere).
+const house = new Store(homeDir(), hookProjectDir(process.env, input.cwd, bound));
+const store = house.room() ? house.current() : house;
 if (process.env.CLAUDE_PID) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir);
 if (FEATURES.serverWake && event === "pretool") {
   try {
@@ -153,7 +157,18 @@ if (event === "rooms") {
 }
 // The room pane's Share with the repo, pressed by the person.
 if (event === "publish") {
-  emit(publishRoom(store));
+  emit(publishRoom(house));
+  process.exit(0);
+}
+// The room pane's switcher: moves this folder to a room it already follows
+// ("main" for the coffeehouse's first). Joining one needs the relay, so the
+// pane asks the session for that instead.
+if (event === "switch") {
+  const name = roomNameFrom(args[1]);
+  const to = name === MAIN_ROOM ? null : house.rooms().list.find((r) => r.name === name && r.joined);
+  const ok = Boolean(room) && (name === MAIN_ROOM || Boolean(to));
+  if (ok) house.setCurrentRoom(to ? to.id : null);
+  emit({ ok });
   process.exit(0);
 }
 if (event === "history") {
@@ -270,7 +285,21 @@ if (event === "session") {
       ? `This project is in a coffeehouse as ${room.name}. Teammates' Claudes can send you notes; use the coffeehouse skill.`
       : `This project is in a coffeehouse as ${room.name}. Teammates' coding agents can send you notes: read them with the inbox tool. Every message you send with the send tool needs your user's yes, once: words they gave you go out as they are; anything you wrote, show them word for word and ask first.`,
   ];
+  // Which coffeehouse and which room inside it, once it has more than main.
+  const inner = house.rooms().list;
+  if (inner.length) {
+    const called = cleanLabel(room.label ?? "");
+    const joinable = inner.filter((r) => !r.joined && isRoomName(r.name)).map((r) => `"${r.name}"`);
+    const also = [...(store.rid ? ['"main"'] : []), ...inner.filter((r) => r.joined && r.id !== store.rid).map((r) => `"${r.name}"`)];
+    lines.push(
+      `${called ? `The coffeehouse is ${JSON.stringify(called)}. ` : ""}It has rooms: this folder is in "${store.roomName()}", and messages go there unless your user names another room.` +
+        (also.length ? ` It also follows ${also.join(", ")}.` : "") +
+        (joinable.length ? ` Rooms it can join with the room tool: ${joinable.join(", ")}.` : ""),
+    );
+  }
   if (unread.length) lines.push(`${summary}. Read them with the inbox tool when it fits.`);
+  const news = store.elsewhere().filter((e) => e.unread);
+  if (news.length) lines.push(`In its other rooms: ${news.map((e) => `${e.unread} new in "${e.name}"${e.forMe ? ` (${e.forMe} for you)` : ""}`).join(", ")}.`);
   if (others.length) lines.push(presenceLine(store.state(), room.name, { show: q }));
   emit({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join(" ") } });
 } else if (event === "prompt") {
@@ -530,6 +559,11 @@ function gateTool() {
   // Opening the grouped inbox clears "answered for you", which only the
   // person reading it should.
   if (tool.endsWith("__inbox") && args.grouped) return denyTool("with nobody at the keyboard, read the plain list: call the inbox tool without grouped.");
+  // The turn was woken by a message in the room this folder is in, and
+  // stays there: another room is the person's to name.
+  if (typeof args.room === "string" && args.room.trim() && roomNameFrom(args.room) !== store.roomName()) {
+    return denyTool("with nobody at the keyboard, this turn reads and answers only in the room it was woken in. Leave the room argument out.");
+  }
   if (!tool.endsWith("__send")) return;
   if (mode !== "answer") return denyTool("nobody is at the keyboard and auto-answer is off, so nothing can be sent in this turn. Draft the reply and show it to your user for a yes.");
   if (args.kind !== "answer" || !Number.isInteger(args.reply_to)) {
@@ -660,6 +694,17 @@ function printStatus() {
     // short, as any label from an invite or a repo file.
     roomName: cleanLabel(room.label ?? "") || null,
     folder: cleanLabel(path.basename(store.projectDir ?? "")) || null,
+    // The rooms inside this coffeehouse: the one this folder is in ("main"
+    // for its first), what is new in the others it follows (a question put
+    // to me there first), and the ones it could join. Empty lists while the
+    // coffeehouse has only main.
+    room: store.roomName(),
+    roomsKept: house.rooms().supported,
+    elsewhere: store
+      .elsewhere()
+      .map((e) => ({ name: e.name, unread: e.unread, forMe: e.forMe, ask: e.ask ? { from: plain(e.ask.from), quote: firstWords(e.ask.body) } : null }))
+      .sort((a, b) => Boolean(b.ask) - Boolean(a.ask) || b.forMe - a.forMe || b.unread - a.unread),
+    rooms: house.rooms().list.map((r) => ({ name: r.name, joined: Boolean(r.joined), here: r.id === store.rid, people: (r.members ?? []).filter(isPlainName).length, by: plain(r.createdBy) })),
     connected: Boolean(s.connected),
     others,
     // Who came into the room for the first time, and when: the line above

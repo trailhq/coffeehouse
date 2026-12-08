@@ -33,8 +33,18 @@ type Quoted = { who: string; quote: string }
 // named means the whole room) and whether they have read it.
 type Waiting = { who: string[]; quote: string; seen: boolean }
 
+// A room inside the coffeehouse that this folder follows but isn't in: what
+// is new there, how much of it is meant for me, and the oldest open question
+// put to me there.
+type Elsewhere = { name: string; unread: number; forMe: number; ask?: AskThere | null }
+type AskThere = { from: string; quote: string }
+
 type Status = {
   inRoom: boolean
+  // The room inside the coffeehouse this folder is in ("main" for its
+  // first), and the other rooms it follows. Absent from an older script.
+  room?: string
+  elsewhere?: Elsewhere[]
   // Outside a room: the session's folder (what the person hides the line
   // for), and whether its repo has a room they could join.
   dir?: string | null
@@ -106,6 +116,10 @@ export type Headline = {
   tail?: string
   notes: Notes
   unread: number
+  // The room this folder is in, when the coffeehouse has more than main in
+  // play for it, and what is new in the others it follows: "3 new in pricing".
+  room?: string
+  elsewhere?: string
   // The unread count is the main item itself, so it isn't said twice.
   unreadLeads?: boolean
   update?: string
@@ -124,7 +138,8 @@ export type Line = { main: string; rest: string; after: string }
 const COLORS: Record<Tone, string> = { attention: 'error', news: 'suggestion', quiet: 'subtle', trouble: 'inactive' }
 
 // `lastJoinAt`: when the newest join already toasted happened.
-type Seen = { lastToastSeq: number; lastWakeSeq: number; lastJoinAt: number; isFirstPoll: boolean }
+// `elsewhere`: per other room, how many messages for me were last counted.
+type Seen = { lastToastSeq: number; lastWakeSeq: number; lastJoinAt: number; isFirstPoll: boolean; elsewhere?: Record<string, number> }
 
 // What the session is doing when a poll lands. `busy`: a main turn is running;
 // `typing`: the person has a draft in the prompt box; `interactive`: a person
@@ -238,7 +253,12 @@ export function headline(s: Status): Headline | undefined {
   const answered = s.answeredForYou ?? []
   const waiting = s.waitingOn ?? []
   const unread = s.freshCount ?? s.unread ?? 0
-  const rest = { unread, ...(s.update ? { update: s.update } : {}) }
+  // The other rooms this folder follows: what is new there, most pressing
+  // first. The room it is in is named once there is another to confuse it with.
+  const others = (s.elsewhere ?? []).filter(e => e.unread > 0)
+  const elsewhere = others.slice(0, 2).map(e => `${e.unread} new in ${e.name}`).join(' · ') + (others.length > 2 ? ` · +${others.length - 2} rooms` : '')
+  const inRoom = s.room && (s.room !== 'main' || (s.elsewhere ?? []).length) ? { room: s.room } : {}
+  const rest = { unread, ...inRoom, ...(elsewhere ? { elsewhere } : {}), ...(s.update ? { update: s.update } : {}) }
   // Who a question of mine waits on: the people it named, else the room.
   const on = (w: Waiting) => (w.who.length ? w.who : ['the room'])
   const notes: Required<Omit<Notes, 'here'>> = {
@@ -265,6 +285,12 @@ export function headline(s: Status): Headline | undefined {
         : { lead: `${someNames(askers)} asked you` }
     const ready = asked.some(a => a.ready) ? { tail: 'reply ready' } : {}
     return { ...rest, ...main, ...ready, icon: '↩', tone: 'news', notes: below('answered', 'waiting') }
+  }
+  // A question put to me in another room I follow: nothing wakes for it, so
+  // the line says where it is.
+  const there = (s.elsewhere ?? []).find(e => e.ask)
+  if (there?.ask) {
+    return { ...rest, icon: '↩', tone: 'news', lead: `${there.ask.from} asked you in ${there.name}`, quote: there.ask.quote, tail: `/coffeehouse:room ${there.name}`, notes: below('answered', 'waiting') }
   }
   // A review my agent did: what is left is mine alone to decide, and the
   // author is waiting on it.
@@ -340,10 +366,11 @@ function build(h: Headline, quote: string | undefined, dropped: Dropped[]): Line
     h.tail,
     ...(['answered', 'waiting'] as const).map(k => (dropped.includes(k) ? undefined : h.notes[k])),
     h.unread && !h.unreadLeads ? `${h.unread} new` : undefined,
+    h.elsewhere,
     dropped.includes('here') ? undefined : h.notes.here,
   ].filter(Boolean)
   return {
-    main: `${h.icon} ${h.lead}${quote ? `: "${quote}"` : ''}`,
+    main: `${h.icon} ${h.room ? `#${h.room} · ` : ''}${h.lead}${quote ? `: "${quote}"` : ''}`,
     rest: rest.join(' · '),
     after: h.update && !dropped.includes('update') ? `⬆ update to ${h.update}` : '',
   }
@@ -401,6 +428,23 @@ export function toastFor(s: Status, seen: Seen, folder?: string): string | undef
     seen.lastToastSeq = latest.seq
   }
   return toast
+}
+
+// A toast for something new meant for me in another room this folder
+// follows: nothing there wakes the session, so the toast and the count on
+// the line are how the person hears of it. The first poll sets the baseline.
+export function elsewhereToasts(s: Status, seen: Seen, folder?: string): string[] {
+  const before = seen.elsewhere ?? {}
+  const now: Record<string, number> = {}
+  const toasts: string[] = []
+  for (const e of s.elsewhere ?? []) {
+    now[e.name] = e.forMe
+    if (seen.isFirstPoll || e.forMe <= (before[e.name] ?? 0)) continue
+    const what = e.ask ? `${e.ask.from} asked you in ${e.name}${e.ask.quote ? `: "${shorter(e.ask.quote, TOAST_QUOTE)}"` : ''}` : `${e.forMe} new for you in ${e.name}`
+    toasts.push(`${what}${folder ? ` · ${folder}` : ''}`)
+  }
+  seen.elsewhere = now
+  return toasts
 }
 
 // A toast for each person who came into the room for the first time since
@@ -486,6 +530,8 @@ export function wakeRules(s: Status, roomShown = false): string {
   )
 }
 
+export const WOKEN_ROOM_REFUSAL =
+  'coffeehouse: with nobody at the keyboard, this turn reads and answers only in the room it was woken in. Leave the room argument out.'
 export const WOKEN_REVIEW_KINDS = ['findings', 'waiting']
 export const WOKEN_REVIEW_REFUSAL =
   "with nobody at the keyboard, the only review message that can be sent is your own review's findings. A reviewer's decisions are your user's to make and to send: leave the list for them."
@@ -601,6 +647,7 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
   const toast = toastFor(s, seen, folder)
   if (toast) $.ui.toast(toast, { timeoutMs: 8000 })
   for (const joined of joinToasts(s, seen, folder)) $.ui.toast(joined, { timeoutMs: 8000 })
+  for (const other of elsewhereToasts(s, seen, folder)) $.ui.toast(other, { timeoutMs: 8000 })
 
   const typing = session.interactive && !session.busy && (await $.prompt.read()).text.trim() !== ''
   const seq = wakeFor(s, seen, { ...session, typing })
@@ -908,6 +955,9 @@ export const headlineHooks: Hooks = on => {
           `coffeehouse: this turn started because a teammate's message arrived while nobody was at the keyboard, so only reading and replying through Coffeehouse can run in it (not ${e.tool}). Tell your user what the message asks and wait for them.`,
       }
     }
+    // The turn was woken by a message in the room this folder is in, and
+    // stays there: another room is the person's to name.
+    if (typeof (e as { room?: unknown }).room === 'string' && ((e as { room?: unknown }).room as string).trim()) return { deny: WOKEN_ROOM_REFUSAL }
     // Opening the inbox clears "answered for you", which only the person
     // reading it should; with nobody here, the plain list is read instead.
     if (INBOX_TOOL.test(e.tool)) return next((e as { grouped?: unknown }).grouped ? ({ ...e, grouped: false } as typeof e) : e)

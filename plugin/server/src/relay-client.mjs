@@ -2,7 +2,7 @@
 // Reconnects with backoff, catches up with a sync on every (re)connect, and
 // resends anything still unconfirmed. The relay de-duplicates by message id.
 
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { WebSocket as WsWebSocket } from "ws";
 
 // The bundled `ws` client, not Node's global WebSocket (22 and later only):
@@ -11,7 +11,7 @@ import { WebSocket as WsWebSocket } from "ws";
 const WebSocketImpl = WsWebSocket;
 import { decrypt, encrypt } from "./crypto.mjs";
 import { signInToRelay } from "./github.mjs";
-import { KINDS, isPlainName, isVersion } from "./store.mjs";
+import { KINDS, isPlainName, isRoomId, isRoomName, isVersion } from "./store.mjs";
 import { plainClient } from "./agent.mjs";
 import { plainReview } from "./review.mjs";
 import { restoreFormerToken } from "./rooms.mjs";
@@ -129,6 +129,12 @@ export async function fetchCode(relayUrl, lookup, fetchImpl = fetch) {
   return typeof body?.sealed === "string" ? body.sealed : null;
 }
 
+// What a room inside a coffeehouse seals its messages and its name under:
+// the coffeehouse's key, bound to the room, so a message can't be replayed
+// from one room into another, or a name moved from one room to another.
+export const roomContext = (house, rid) => `${house}/${rid}`;
+export const roomMetaContext = (house, rid) => `coffeehouse-room-meta/${house}/${rid}`;
+
 export class RelayConnection {
   // githubToken: async () => the token to renew a sign-in with, or null.
   // Defaults to the one kept in this room's file.
@@ -178,6 +184,12 @@ export class RelayConnection {
     // Where this relay reads the room's credentials: "headers", or "url" for a
     // relay from before (see readsHeaders). Unknown until its /config is read.
     this.credentialsIn = null;
+    // Whether this relay keeps rooms inside a coffeehouse: known once it
+    // sends a `rooms` frame on this connection. Until then nothing about a
+    // room is sent, since a relay from before would take a send that names
+    // a room for one to the main room.
+    this.roomsSupported = false;
+    this.synced = new Set(); // the rooms caught up with on this connection
   }
 
   ownsState() {
@@ -223,6 +235,9 @@ export class RelayConnection {
     // Someone who has opted out says so on every connection, and a relay
     // that counts leaves them out. Relays from before this ignore it.
     if (this.noCount) u.searchParams.set("count", "0");
+    // Ask for the rooms inside this coffeehouse. A relay from before them
+    // ignores it.
+    u.searchParams.set("rooms", "1");
     return u.toString();
   }
 
@@ -250,9 +265,12 @@ export class RelayConnection {
       this.active = null;
       this.tracksActivity = false;
       this.reportedTurn = 0;
+      this.roomsSupported = false;
+      this.synced = new Set();
       this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance });
       ws.send(JSON.stringify({ type: "sync", since: this.store.state().lastSeq }));
-      for (const { frame } of this.pending.values()) ws.send(JSON.stringify(frame));
+      // A message for a room waits for the relay's `rooms` frame (see there).
+      for (const { frame } of this.pending.values()) if (!frame.room) ws.send(JSON.stringify(frame));
       // Re-send my read mark: it may have been made while offline. The relay
       // keeps the highest, so repeating it is harmless.
       const { receiptSeq } = this.store.state();
@@ -267,7 +285,10 @@ export class RelayConnection {
         this.reassert();
         return;
       }
-      this.handle(raw).catch((err) => this.log(`coffeehouse: dropped a frame: ${err.message}`));
+      // One frame at a time, in the order they came: the relay sends the new
+      // list of rooms before the notice that answers a join, and a room's
+      // messages only after the list that says I follow it.
+      this.handling = (this.handling ?? Promise.resolve()).then(() => this.handle(raw)).catch((err) => this.log(`coffeehouse: dropped a frame: ${err.message}`));
     };
 
     ws.onerror = (event) => {
@@ -395,14 +416,28 @@ export class RelayConnection {
       this.waiters.shift()?.resolve(String(frame.text));
       return;
     }
+    if (frame.type === "rooms") {
+      if (this.closed) return;
+      await this.gotRooms(frame);
+      return;
+    }
+    // A frame about a room inside the coffeehouse goes to that room's
+    // store. One for a room I don't follow, or with a bad id, is dropped.
+    let store = this.store;
+    let context = this.room.room;
+    if (frame.room !== undefined) {
+      if (!isRoomId(frame.room) || !this.store.rooms().list.some((r) => r.id === frame.room && r.joined)) return;
+      store = this.store.inner(frame.room);
+      context = roomContext(this.room.room, frame.room);
+    }
     if (frame.type === "read") {
       // How far a member has read, as the relay vouches (it takes the name
       // from the member's own connection). Marks only move forward.
       if (!isPlainName(frame.name) || !Number.isInteger(frame.seq) || frame.seq < 0) return;
-      const reads = { ...this.store.state().reads };
+      const reads = { ...store.state().reads };
       if ((reads[frame.name] ?? 0) >= frame.seq) return;
       reads[frame.name] = frame.seq;
-      this.store.updateState({ reads });
+      store.updateState({ reads });
       return;
     }
     if (frame.type !== "msg") return;
@@ -411,17 +446,17 @@ export class RelayConnection {
     // `id` must match it, or the message is dropped.
     let body;
     try {
-      body = await decrypt(this.room.key, frame.payload, this.room.room);
+      body = await decrypt(this.room.key, frame.payload, context);
     } catch {
       this.log(`coffeehouse: message #${frame.seq} from ${frame.from} doesn't decrypt with this room's key`);
-      this.store.noteUnreadable({ seq: frame.seq, from: isPlainName(frame.from) ? frame.from : "a teammate", ts: frame.ts });
+      store.noteUnreadable({ seq: frame.seq, from: isPlainName(frame.from) ? frame.from : "a teammate", ts: frame.ts });
       return;
     }
     if (body.from !== frame.from || body.id !== frame.id || !isPlainName(body.from) || !KINDS.includes(body.kind)) {
       this.log(`coffeehouse: dropped message #${frame.seq}: its sealed sender or id doesn't match the relay's`);
       return;
     }
-    this.store.appendMessage({
+    store.appendMessage({
       seq: frame.seq,
       from: body.from,
       ts: frame.ts,
@@ -456,15 +491,17 @@ export class RelayConnection {
 
   // Resolves with the relay's seq once stored, or with null after timeoutMs
   // (the message stays queued and goes out on the next reconnect).
-  async send({ kind, body, reply_to = null, to = null, status = null, review = null }, timeoutMs = 10_000) {
+  // room: the id of a room inside the coffeehouse; left out, the main room.
+  async send({ kind, body, reply_to = null, to = null, status = null, review = null, room = null }, timeoutMs = 10_000) {
+    if (room && !this.roomsSupported) throw new Error("this coffeehouse's relay doesn't keep rooms, or isn't connected yet");
     const id = randomUUID();
     const client = plainClient(this.client());
     const payload = await encrypt(
       this.room.key,
       { v: 1, from: this.room.name, id, kind, body, reply_to, ...(to?.length && { to }), ...(status && { status }), ...(this.version && { version: this.version }), ...(client && { client }), ...(plainReview(review) && { review: plainReview(review) }) },
-      this.room.room,
+      room ? roomContext(this.room.room, room) : this.room.room,
     );
-    const frame = { type: "send", id, payload };
+    const frame = { type: "send", id, payload, ...(room && { room }) };
     return new Promise((resolve) => {
       const timer = setTimeout(() => resolve(null), timeoutMs);
       this.pending.set(id, {
@@ -599,10 +636,81 @@ export class RelayConnection {
 
   // Tells the room this member has read up to seq: a read receipt. Only for
   // messages Claude actually read (inbox), not for my own sends.
-  sendRead(seq) {
-    if (seq <= (this.store.state().receiptSeq ?? 0)) return;
-    this.store.updateState({ receiptSeq: seq });
-    if (this.ws?.readyState === 1 /* OPEN */) this.ws.send(JSON.stringify({ type: "read", seq }));
+  sendRead(seq, room = null) {
+    const store = room ? this.store.inner(room) : this.store;
+    if (seq <= (store.state().receiptSeq ?? 0)) return;
+    store.updateState({ receiptSeq: seq });
+    if (room && !this.roomsSupported) return;
+    if (this.ws?.readyState === 1 /* OPEN */) this.ws.send(JSON.stringify({ type: "read", seq, ...(room && { room }) }));
+  }
+
+  // The relay's list of the rooms inside this coffeehouse: kept for the
+  // tools and the hooks, names unsealed. A room whose name doesn't unseal
+  // with the coffeehouse's key, or isn't a plain room name, is left out:
+  // the name is a teammate's text. Then each room I follow is caught up,
+  // once per connection.
+  async gotRooms(frame) {
+    this.roomsSupported = true;
+    const list = [];
+    for (const r of Array.isArray(frame.rooms) ? frame.rooms : []) {
+      if (!isRoomId(r?.id) || typeof r.meta !== "string") continue;
+      let meta;
+      try {
+        meta = await decrypt(this.room.key, r.meta, roomMetaContext(this.room.room, r.id));
+      } catch {
+        continue;
+      }
+      if (!isRoomName(meta?.name) || list.some((x) => x.name === meta.name)) continue;
+      list.push({
+        id: r.id,
+        name: meta.name,
+        visibility: r.visibility === "private" ? "private" : "public",
+        joined: r.joined === true,
+        members: Array.isArray(r.members) ? r.members.filter(isPlainName).slice(0, 200) : [],
+        lastSeq: Number.isInteger(r.lastSeq) && r.lastSeq >= 0 ? r.lastSeq : 0,
+        lastTs: Number.isFinite(r.lastTs) ? r.lastTs : 0,
+        createdBy: isPlainName(r.createdBy) ? r.createdBy : null,
+      });
+    }
+    this.store.saveRooms(list);
+    if (this.ws?.readyState !== 1 /* OPEN */) return;
+    for (const r of list) {
+      if (!r.joined) {
+        this.synced.delete(r.id);
+        continue;
+      }
+      if (this.synced.has(r.id)) continue;
+      this.synced.add(r.id);
+      const s = this.store.inner(r.id).state();
+      this.ws.send(JSON.stringify({ type: "sync", since: s.lastSeq, room: r.id }));
+      for (const { frame: queued } of this.pending.values()) if (queued.room === r.id) this.ws.send(JSON.stringify(queued));
+      if (s.receiptSeq) this.ws.send(JSON.stringify({ type: "read", seq: s.receiptSeq, room: r.id }));
+    }
+  }
+
+  // Starts a room inside the coffeehouse; resolves with its id. The name is
+  // sealed with the coffeehouse's key, so the relay never reads it.
+  async createInnerRoom(name) {
+    if (!this.roomsSupported) throw new Error("this coffeehouse's relay doesn't keep rooms, or isn't connected yet");
+    if (!isRoomName(name)) throw new Error("a room's name is 1 to 32 lowercase letters, digits or hyphens");
+    const rid = randomBytes(8).toString("hex");
+    const meta = await encrypt(this.room.key, { v: 1, name }, roomMetaContext(this.room.room, rid));
+    await this.admin({ type: "room_create", rid, meta, visibility: "public" });
+    return rid;
+  }
+
+  // Follows or stops following a room; resolves with the relay's notice.
+  // The relay sends the new list first, so it is saved by the time this
+  // resolves.
+  joinInnerRoom(rid) {
+    if (!this.roomsSupported) return Promise.reject(new Error("this coffeehouse's relay doesn't keep rooms, or isn't connected yet"));
+    return this.admin({ type: "room_join", room: rid });
+  }
+
+  leaveInnerRoom(rid) {
+    if (!this.roomsSupported) return Promise.reject(new Error("this coffeehouse's relay doesn't keep rooms, or isn't connected yet"));
+    this.synced.delete(rid);
+    return this.admin({ type: "room_leave", room: rid });
   }
 
   close() {

@@ -84,6 +84,27 @@ Collapse the band with ctrl+x ctrl+a. When a teammate's message arrives, a small
 - **One room per project folder, and a repo's worktrees share it.** A worktree (`git worktree add`) with no room of its own is in its clone's room, as you. Leaving the room in a worktree takes only that worktree out, and starting or joining a room there afterwards gives it one of its own. To try two people on one machine, use two clones, or two worktrees of a clone that isn't in a room.
 - **An idle session wakes up for new messages.** It waits while you're typing a prompt or while a turn is running, and messages already waiting when you open a session don't wake it. With several sessions in one folder, only one wakes.
 
+## Rooms inside a coffeehouse
+
+A coffeehouse starts with one room, `main`, that everyone in it is in. Any member can start more rooms beside it, for a topic or a piece of work. Nobody is invited to a room: everyone in the coffeehouse can see the list and join any room, and joining brings the room's history with it.
+
+- `/coffeehouse:room` lists the rooms: the ones you're in, what's new in each, and the ones you can join.
+- `/coffeehouse:room pricing` joins `pricing`, or switches this folder to it if you already follow it. If there is no such room, your Claude asks whether to start it, and starts it only on your yes. A room's name is lowercase letters, digits and hyphens.
+- `/coffeehouse:room main` goes back to the room everyone is in.
+- "Leave the pricing room" stops following it and deletes your local copy of its messages. The room stays for the others, and you can join again.
+
+**One folder, one room at a time.** Messages you send go to the room the folder is in, and `/coffeehouse:inbox` reads that room. To use another room once, name it: "tell main the deploy is done". The line above the prompt names the room once you follow more than `main` (`● #pricing · Active: Alex`), and counts what's new in the others (`· 3 new in main`). A question put to you in another room leads the line: `↩ #pricing · Alex asked you in main: "…" · /coffeehouse:room main`.
+
+**Only the room you're in wakes your session.** Messages for you in another room you follow show as a toast and a count; they never start a turn or get an automatic answer. Read receipts, open questions and reviews are kept per room. Who is online and away notes are for the whole coffeehouse.
+
+**Starting a room sends nothing.** Your Claude then offers one short note for `main` ("I started a room called …"), sent only if you say yes. That is how teammates on an older Coffeehouse hear of it: an older plugin sees `main` only, exactly as before, until it's updated.
+
+**The room pane** (`/room`) shows a Rooms section once the coffeehouse has more than `main`: the rooms you follow, to switch between with a press, and the ones you can join, each with **Join** (which puts `/coffeehouse:room <name>` in the prompt for you to send).
+
+**What the relay sees.** Rooms are kept by the coffeehouse's relay: at most 50 in a coffeehouse, and a member can start 5 a day. Room messages and room names are encrypted with the coffeehouse's key, each bound to its room, so the relay can't read them or move a message from one room to another. Every member of the coffeehouse holds that key, so these rooms are for sorting conversation, not for keeping it from teammates. A relay from before rooms keeps working: the coffeehouse just has `main`.
+
+**Codex and Grok.** The `room` tool and the `room` argument work there ("join the pricing room"), and the hooks follow the room the folder is in. Their status lines name the room and count the others (`coffeehouse: Alex in pricing · 2 online · 3 new in main`). They have no room pane, so there is no switcher there.
+
 ## Private rooms and changing the invite
 
 - **Private rooms.** Each invite code is for one person. It works once, within 12 hours (or less, if the relay is set shorter), and nobody else can use it after them. The relay admits only the member secrets it let in, so a leaked room token isn't enough. Any member can make an invite (`/coffeehouse:invite`), and `/coffeehouse:invites` lists who made each and who used it. A private room is never published in the repo; its listing on the relay names only who to ask.

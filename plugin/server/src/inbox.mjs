@@ -131,12 +131,16 @@ const STATUS_QUOTE_CHARS = 48;
 // The room in one line, for an agent that shows a status line from an MCP
 // server (Codex's custom status line), or null outside a room. It reads only
 // this machine's store, so it's quick enough to be read every second.
-export function statusLine(store) {
-  const room = store.room();
+export function statusLine(house) {
+  const room = house.room();
   if (!room) return null;
+  // The room inside the coffeehouse this folder is in; the others it follows
+  // are counted at the end.
+  const store = house.current();
+  const elsewhere = store.elsewhere();
   const s = store.state();
   const online = (s.members ?? []).filter((m) => m !== room.name).length;
-  const parts = [`coffeehouse: ${room.name}`, s.connected ? `${online} online` : "offline"];
+  const parts = [`coffeehouse: ${room.name}${store.rid || elsewhere.length ? ` in ${store.roomName()}` : ""}`, s.connected ? `${online} online` : "offline"];
   const waiting = store.pending().toAnswer;
   const forMe = store.unreadForMe().length;
   const unread = store.unread().length;
@@ -148,6 +152,7 @@ export function statusLine(store) {
     if (oldest && isPlainName(oldest.from)) parts.push(`${oldest.from} asks: ${firstWords(oldest.body, STATUS_QUOTE_CHARS)}`);
   } else if (forMe) parts.push(`${forMe} new for you`);
   else if (unread) parts.push(`${unread} unread`);
+  for (const e of elsewhere.filter((e) => e.unread).slice(0, 2)) parts.push(`${e.unread} new in ${e.name}`);
   return parts.join(" · ");
 }
 

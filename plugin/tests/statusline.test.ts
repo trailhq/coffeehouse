@@ -1279,6 +1279,16 @@ test('a woken turn cannot send a review\'s decisions, or any review message but 
   expect(shown.logs.length).toBe(1)
 })
 
+test('a woken turn reads and answers only in the room it was woken in', async ($, on) => {
+  engine(on, [{ ...NONE, autoAnswer: true }, { ...REVIEW_ASK, autoAnswer: true }], 1, { inside: insideCopy })
+  const results = await wokenTurn($, on, [
+    { kind: 'answer', reply_to: 1, to: ['Rushabh'], body: 'Yes.', room: 'pricing' },
+    { kind: 'answer', reply_to: 1, to: ['Rushabh'], body: 'Yes.' },
+  ])
+  expect(results[0].deny).toContain('only in the room it was woken in')
+  expect(results[1].deny).toBe(undefined)
+})
+
 test('the wake the person sees is one line: what arrived, what the turn is for, and how to take over', async ($, on) => {
   const shown = engine(on, [{ ...NONE, autoAnswer: true }, { ...REVIEW_ASK, autoAnswer: true }], 1)
   await start($)
