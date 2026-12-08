@@ -191,6 +191,38 @@ export function projectDirFrom(env = process.env, fallback = process.cwd()) {
   return filled(env.COFFEEHOUSE_PROJECT_DIR) || filled(env.UNPAIR_PROJECT_DIR) || filled(env.CLAUDE_PROJECT_DIR) || fallback;
 }
 
+// The folder a hook's session is in. CLAUDE_PROJECT_DIR is the folder the
+// session started in: when the desktop app moves a session out of a folder it
+// made (see isSpareFolder) into a project, the session's hooks keep that old
+// CLAUDE_PROJECT_DIR and only the folder they run in (`cwd`) moves. So a
+// folder the app made counts only while the hook runs inside it. Run
+// anywhere else, the session is in the folder already recorded for it
+// (`bound`) if the hook runs inside that one, as it does once Claude cds into
+// a subfolder, and otherwise in the folder the hook runs in. `cwd` is what
+// the agent told the hook; the room pane, which runs the same script, tells
+// it nothing and gets the current folder as CLAUDE_PROJECT_DIR.
+export function hookProjectDir(env, cwd, bound) {
+  const named = projectDirFrom(env, cwd || process.cwd());
+  if (!cwd || !isSpareFolder(named) || isWithin(cwd, named)) return named;
+  if (bound && !isSpareFolder(bound) && isWithin(cwd, bound)) return bound;
+  return cwd;
+}
+
+// Whether `dir` is `parent` or a folder inside it, after links are resolved
+// (Store keeps the resolved path, and /tmp is /private/tmp on macOS).
+function isWithin(dir, parent) {
+  const rel = path.relative(realOrResolved(parent), realOrResolved(dir));
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+function realOrResolved(dir) {
+  try {
+    return fs.realpathSync(dir);
+  } catch {
+    return path.resolve(dir);
+  }
+}
+
 // Which project folder each Claude Code process is in, as its hooks see it:
 // <home>/sessions/<pid>.json. The MCP server can start before its session has
 // a folder (the desktop app pre-warms sessions in a spare folder, and the
