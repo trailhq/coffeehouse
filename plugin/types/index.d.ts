@@ -93,7 +93,7 @@ export type Said = {
 // the sender's badge.
 export type Heard = Said & Badge & { from: string }
 // A folder as the room pane names it: its name, and its path with ~ for home.
-export type Place = { label: string; path: string; shown: string }
+export type Place = { label: string; path: string; shown: string; roomName?: string }
 // A room a repo publishes, in the file it names; its invite only when the
 // repo is this session's folder.
 export type OpenRoom = Place & { file: string; here: boolean; invite?: string }

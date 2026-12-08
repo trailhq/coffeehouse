@@ -24,10 +24,10 @@ import { REPO_ROOM_FILES, badgeLink, badgeUrl, encodeInvite, githubRemoteRepo, n
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
 import { RelayConnection, createRoom, fetchCode, listRepoRooms, redeemTicket, registerRepoRoom, relayRooms, uploadCode } from "./relay-client.mjs";
 import { codeLookup, newCode, parseCode, resolveInvite, sealForRepo, sealInvite } from "./codes.mjs";
-import { adoptRepoToken, republishRoom } from "./rooms.mjs";
+import { adoptRepoToken, autoJoinPlan, republishRoom } from "./rooms.mjs";
 import { cleanLabel, findRepoRooms, originUrl, repoKeyOf, repoTop, rootCommits, shouldRegister } from "./repo.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
-import { KINDS, Store, sameRelay, githubSignIn, isPlainName, membershipElsewhere, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
+import { KINDS, Store, sameRelay, githubSignIn, isPlainName, membershipElsewhere, noteAutoJoin, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 
 // Our hosted relay: where new rooms go unless the person or the repo names another.
 const BUILT_IN_RELAY = "https://coffeehouse.trailhq.workers.dev";
@@ -63,6 +63,8 @@ for (const oldHome of oldHomes()) {
 let sessionDir = null;
 let store = new Store(home, currentProjectDir());
 let connection = null;
+// A join of this folder's repo room is under way (see autoJoin).
+let autoJoining = false;
 
 // The folder this session is in.
 // - An agent the server wakes (Codex) starts it from a background process
@@ -146,7 +148,7 @@ async function registerRoom() {
   const creator = store.state().creator ?? room.creator === true;
   if (!shouldRegister({ creator, repoFilePublishesThisRoom: publishes })) return;
   const visibility = roomVisibility();
-  const label = room.label ?? githubRemoteRepo(originUrl(dir)) ?? path.basename(top ?? dir);
+  const label = room.label ?? (publishes ? published.roomName : null) ?? githubRemoteRepo(originUrl(dir)) ?? path.basename(top ?? dir);
   const done = new Set(room.registered ?? []);
   const invite = { ...room };
   for (const commit of commits) {
@@ -256,6 +258,7 @@ function followProject() {
   store = next;
   const room = store.room();
   if (room) connect(room);
+  else autoJoin();
 }
 
 function safeFollow() {
@@ -800,10 +803,11 @@ tool(
   async ({ invite, repo_room, name }) => {
     if (store.room()) return fail("This project is already in a room. Use the leave tool first.");
     if ((invite === undefined) === (repo_room === undefined)) return fail("Give either an invite or repo_room, not both.");
+    let chosen = null;
     if (repo_room !== undefined) {
       // Looked up again here: the invite never passes through the agent.
       const found = repoRooms[repo_room] ? repoRooms : await repoRoomsHere();
-      const chosen = found[repo_room];
+      chosen = found[repo_room];
       if (!chosen) return fail("There's no such room in this repo's list; call the start tool to see it again.");
       if (!chosen.joinable) return fail(`That room is private: ask ${chosen.ask?.join(" or ") || "someone in it"} for an invite.`);
       invite = encodeInvite(chosen.invite);
@@ -832,7 +836,8 @@ tool(
       }
       if (pasted) pendingJoins.set(pasted, { parts, member });
     }
-    const room = { ...credentials, name: name.trim(), member };
+    const label = joinedRoomName(parts, chosen);
+    const room = { ...credentials, name: name.trim(), member, ...(label && { label }) };
     store.saveRoom(room);
     connect(room);
     quietSignIn(room);
@@ -887,6 +892,79 @@ tool(
     return text(welcomeBrief(room.name));
   },
 );
+
+// Joins the room this folder's repo publishes, by itself, when the session's
+// folder has none (see autoJoinPlan): the steps of the join tool, with nobody
+// to ask. Whatever needs the person (a name that's taken there, GitHub
+// sign-in, an invite whose key doesn't match) leaves the folder out of the
+// room, noted as failed, and the session offers the room instead. Its hooks
+// tell the agent what happened, so the person hears it (see check-inbox).
+function autoJoin() {
+  if (autoJoining || store.room()) return;
+  let plan;
+  try {
+    plan = autoJoinPlan({ home, projectDir: store.projectDir });
+  } catch (err) {
+    log(`coffeehouse: couldn't check this folder's repo room: ${err.message}`);
+    return;
+  }
+  if (!plan) return;
+  autoJoining = true;
+  joinPublished(store, plan)
+    .catch((err) => log(`coffeehouse: couldn't join this repo's room by itself: ${err.message}`))
+    .finally(() => {
+      autoJoining = false;
+    });
+}
+
+async function joinPublished(target, { published, name, member }) {
+  const { invite, file, roomName, ...credentials } = published;
+  const note = (state, why) =>
+    noteAutoJoin(home, target.projectDir, { state, room: credentials.room, roomName, name, file, at: Date.now(), told: false, ...(why && { why }) });
+  const room = { ...credentials, name, member: member ?? newMemberSecret(), ...(roomName && { label: roomName }) };
+  target.saveRoom(room);
+  connect(room);
+  quietSignIn(room);
+  log(`coffeehouse: joining ${target.projectDir}'s repo room as ${name}, by itself`);
+  // The session may move to another folder meanwhile: then the room stays
+  // saved for this one, as a join there would have left it.
+  const here = () => store === target && connection !== null;
+  const giveUp = (why) => {
+    connection.close();
+    connection = null;
+    target.leave();
+    note("failed", why);
+    log(`coffeehouse: didn't join this repo's room by itself: ${why}`);
+  };
+  await new Promise((r) => setTimeout(r, 1500));
+  if (!here()) return;
+  // Reasons are our own words, never the relay's: the hooks pass them on.
+  if (connection.refused) return giveUp(connection.nameTaken ? `the name "${name}" is taken there` : "the relay refused it");
+  if (connection.renewing) await connection.renewing;
+  if (!here()) return;
+  if (connection.authFailed && !connection.needsSignIn) await new Promise((r) => setTimeout(r, 500));
+  if (connection.renewing) await connection.renewing;
+  if (!here()) return;
+  if (connection.needsSignIn) return giveUp("the room asks for GitHub sign-in");
+  // In (or not reachable yet, and kept like a join: it keeps retrying).
+  note("joined");
+  if (!target.state().connected) return;
+  await historySettled();
+  if (!here()) return;
+  if (!target.messages().length && target.unreadable().length) return giveUp("the published invite's key doesn't match the room");
+  // A newcomer starts caught up: the history is context, not news.
+  target.markRead(target.state().lastSeq);
+}
+
+// What a room just joined is called: the name this folder's repo publishes
+// for it (see repoInvite), else the label the relay's repo directory gave
+// it; null when neither names it.
+function joinedRoomName(parts, chosen) {
+  const top = repoTop(store.projectDir);
+  const published = repoInvite(store.projectDir) ?? (top ? repoInvite(top) : null);
+  if (published?.roomName && published.room === parts.room && sameRelay(published.relayUrl, parts.relayUrl)) return published.roomName;
+  return chosen?.source === "directory" && chosen.label ? cleanLabel(chosen.label) : null;
+}
 
 // Waits until the room's history has stopped arriving after a join (the
 // relay sends it all on sync), up to a few seconds.
@@ -1305,6 +1383,7 @@ tool(
     return text(
       [
         `You are ${room.name} in room ${room.room} on ${room.relayUrl}. ${github}`,
+        room.label ? `The room is called ${JSON.stringify(cleanLabel(room.label))}.` : null,
         s.requireSignIn ? "This room requires GitHub sign-in." : null,
         signIn && signIn.room === room.room && signIn.status !== "done" ? signInText(signIn) : null,
         connection?.needsSignIn ? `Waiting on sign-in: ${connection.needsSignIn}.` : null,
@@ -1639,10 +1718,17 @@ tool(
     inputSchema: {},
   },
   async () => {
-    if (!store.room()) return text("Not in a room.");
+    const left = store.room();
+    if (!left) return text("Not in a room.");
     connection?.close();
     connection = null;
     store.leave();
+    // Left by the person: this folder's room isn't joined by itself again.
+    try {
+      noteAutoJoin(home, store.projectDir, { state: "left", room: left.room, at: Date.now() });
+    } catch (err) {
+      log(`coffeehouse: couldn't record leaving: ${err.message}`);
+    }
     return text("Left the room and deleted the local messages. Teammates keep their own copies.");
   },
 );
@@ -1664,3 +1750,5 @@ process.stdin.on("end", () => process.exit(0));
 
 await server.connect(new StdioServerTransport());
 log(`coffeehouse: project ${store.projectDir}, state in ${store.dir}`);
+// Once everything above is set up: a folder with no room joins its repo's.
+if (!store.room()) autoJoin();

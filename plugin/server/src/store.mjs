@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { repoInvite } from "./invite.mjs";
 
 export const KINDS = ["tell", "ask", "answer"];
 
@@ -116,6 +117,8 @@ export function adoptRooms(home, oldHome) {
 //   usageCounts  false asks a relay that counts usage to leave me out.
 //   reviewChecks commands my agent may run in a pull request's review copy,
 //                by name ({ "test": "npm ci && npm test" }); none unless set.
+//   autoJoin     false stops a session joining the room its repo publishes
+//                by itself (see autoJoinPlan in rooms.mjs); it offers it.
 export function settings(home) {
   const file = path.join(home, "settings.json");
   try {
@@ -183,12 +186,128 @@ export function updateSettings(home, patch) {
   return next;
 }
 
+// What joining a repo's room by itself (see autoJoinPlan in rooms.mjs) last
+// did in each folder, in <home>/auto-join.json, keyed by the folder:
+//   { state: "joined" | "failed" | "left", room, roomName, name, file, why,
+//     at, told }
+// "failed" (it needed the person: a taken name, GitHub sign-in) and "left"
+// (they left that folder's room) stop it joining there by itself again;
+// joining by hand still works. told: the agent has passed it on.
+const AUTO_JOIN_FILE = "auto-join.json";
+
+function folderKey(dir) {
+  try {
+    return fs.realpathSync(dir);
+  } catch {
+    return path.resolve(dir);
+  }
+}
+
+function autoJoinNotes(home) {
+  try {
+    const all = JSON.parse(fs.readFileSync(path.join(home, AUTO_JOIN_FILE), "utf8"));
+    return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+  } catch {
+    return {};
+  }
+}
+
+export function autoJoinNote(home, dir) {
+  const note = autoJoinNotes(home)[folderKey(dir)];
+  return note && typeof note === "object" ? note : null;
+}
+
+// Records (or, with null, forgets) a folder's note; a patch with no state
+// updates the note there is (told: true).
+export function noteAutoJoin(home, dir, patch) {
+  const all = autoJoinNotes(home);
+  const key = folderKey(dir);
+  if (patch === null) delete all[key];
+  else if (patch.state || all[key]) all[key] = { ...(patch.state ? {} : all[key]), ...patch };
+  else return;
+  fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
+  const file = path.join(home, AUTO_JOIN_FILE);
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(all, null, 2), { mode: FILE_MODE });
+  fs.renameSync(tmp, file);
+}
+
 // A value that starts with "${...}" is a placeholder the agent didn't fill in
 // (Grok Build passes ${CLAUDE_PROJECT_DIR} through as text), not a folder. A
 // real folder may still hold "${" further in.
 export function projectDirFrom(env = process.env, fallback = process.cwd()) {
   const filled = (dir) => (dir && !/^\$\{[^}]+\}/.test(dir) ? dir : null);
   return filled(env.COFFEEHOUSE_PROJECT_DIR) || filled(env.UNPAIR_PROJECT_DIR) || filled(env.CLAUDE_PROJECT_DIR) || fallback;
+}
+
+// The folder a hook's session is in, so its room follows the session from
+// folder to folder. CLAUDE_PROJECT_DIR (`named`) is the folder the session
+// started in and never changes; `cwd`, the folder the agent told the hook it
+// runs in, moves with the session; `bound` is the folder already recorded
+// for it. Inside the folder it started in or the one recorded, the session
+// stays there, unless a folder between (a package of a monorepo) has a room
+// of its own. Anywhere else it is in the nearest folder up to its repo's
+// root that has a room on this machine or publishes one, else the repo's
+// root: another repo is another room, or none. Outside any repo, with no
+// room found (a cd into /tmp), it stays where it was. A folder the desktop
+// app made (see isSpareFolder) counts only while the hook runs inside it.
+// The room pane, which runs the same script, tells it no `cwd` and gets the
+// current folder as CLAUDE_PROJECT_DIR.
+export function hookProjectDir(env, cwd, bound, home = homeDir(env)) {
+  if (!cwd) return projectDirFrom(env, process.cwd());
+  const named = projectDirFrom(env, null);
+  const anchor = [named, bound].find((dir) => dir && !isSpareFolder(dir) && isWithin(cwd, dir));
+  if (anchor) return roomFolderUpTo(cwd, anchor, home) ?? anchor;
+  if (named && isSpareFolder(named) && isWithin(cwd, named)) return named;
+  const repo = gitRoot(cwd);
+  const found = roomFolderUpTo(cwd, repo, home);
+  if (found) return found;
+  if (repo) return repo;
+  return [bound, named].find((dir) => dir && !isSpareFolder(dir)) ?? cwd;
+}
+
+// The nearest folder from `dir` up to `top` (or the filesystem's root) that
+// has a room on this machine or a published room; null when none does.
+function roomFolderUpTo(dir, top, home) {
+  const stop = top ? realOrResolved(top) : null;
+  let at = realOrResolved(dir);
+  for (;;) {
+    if (new Store(home, at).room() || repoInvite(at)) return at;
+    if (at === stop) return null;
+    const up = path.dirname(at);
+    if (up === at) return null;
+    at = up;
+  }
+}
+
+// The nearest folder at or above `dir` that holds .git (a repo's root or a
+// worktree's), without running git: hooks run on every tool call. The home
+// folder and those above it don't count: a home kept in git (dotfiles) isn't
+// a project.
+function gitRoot(dir, userHome = os.homedir()) {
+  let at = realOrResolved(dir);
+  for (;;) {
+    if (isWithin(userHome, at)) return null;
+    if (fs.existsSync(path.join(at, ".git"))) return at;
+    const up = path.dirname(at);
+    if (up === at) return null;
+    at = up;
+  }
+}
+
+// Whether `dir` is `parent` or a folder inside it, after links are resolved
+// (Store keeps the resolved path, and /tmp is /private/tmp on macOS).
+function isWithin(dir, parent) {
+  const rel = path.relative(realOrResolved(parent), realOrResolved(dir));
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+function realOrResolved(dir) {
+  try {
+    return fs.realpathSync(dir);
+  } catch {
+    return path.resolve(dir);
+  }
 }
 
 // Which project folder each Claude Code process is in, as its hooks see it:

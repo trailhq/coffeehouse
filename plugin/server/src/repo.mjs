@@ -12,7 +12,9 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { openFromRepo } from "./codes.mjs";
-import { REPO_ROOM_FILES, relayUrlOrNull, repoInvite } from "./invite.mjs";
+import { REPO_ROOM_FILES, cleanLabel, relayUrlOrNull, repoInvite } from "./invite.mjs";
+
+export { cleanLabel };
 import { isPlainName, sameRelay } from "./store.mjs";
 
 function git(dir, ...args) {
@@ -83,8 +85,8 @@ export async function findRepoRooms({ projectDir, home, listRepoRooms, defaultRe
   const top = repoTop(projectDir) ?? projectDir;
   const published = repoInvite(top);
   if (published) {
-    const { invite, file, ...credentials } = published;
-    add(credentials.relayUrl, credentials.room, { source: "file", label: path.basename(top), visibility: "public", joinable: true, invite: credentials });
+    const { invite, file, roomName, ...credentials } = published;
+    add(credentials.relayUrl, credentials.room, { source: "file", label: roomName ?? path.basename(top), visibility: "public", joinable: true, invite: credentials });
   }
   for (const marker of privateMarkers(top)) {
     add(marker.relay, marker.room, { source: "file", label: marker.label, visibility: "private", joinable: false, ask: marker.ask });
@@ -95,7 +97,7 @@ export async function findRepoRooms({ projectDir, home, listRepoRooms, defaultRe
     if (path.resolve(room.projectDir) === path.resolve(projectDir)) continue;
     if (!rootCommits(room.projectDir).some((c) => ours.has(c))) continue;
     const { relayUrl, room: id, token, key } = room;
-    add(relayUrl, id, { source: "mine", label: path.basename(room.projectDir), visibility: "public", joinable: true, name: room.name, invite: { relayUrl, room: id, token, key } });
+    add(relayUrl, id, { source: "mine", label: room.label ? cleanLabel(room.label) : path.basename(room.projectDir), visibility: "public", joinable: true, name: room.name, invite: { relayUrl, room: id, token, key } });
   }
 
   // Each sealed entry costs a scrypt to open: at most MAX_OPENED of them.
@@ -133,16 +135,6 @@ export async function findRepoRooms({ projectDir, home, listRepoRooms, defaultRe
 }
 
 const MAX_OPENED = 10;
-
-// A label as the agent may see it: what a room's member typed, so plain
-// characters only, on one line, at most 60.
-export function cleanLabel(text) {
-  return String(text ?? "")
-    .replace(/[^\w ./'@:#();,!?-]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 60);
-}
 
 function keyOfRelay(url) {
   try {

@@ -185,6 +185,20 @@ async function poll($: EngineInterface, withRooms = false): Promise<RoomView> {
   return next
 }
 
+// Outside a room the pane reads nothing on a timer. When the session
+// settles in another folder (Claude moved it during a turn, or /cd did), the
+// pane reads that folder's room, or the rooms to open or join from there.
+// Called as the main turn ends (the headline's turn.complete hook, as a
+// plugin may hook an event once without a matcher) and after /cd, not on
+// session.state: older Claude Code (2.1.317, for one) has no such event, and
+// an event it doesn't know stops this whole hooks module loading, so the
+// pane, the headline and wakes would all be gone.
+export async function followFolder($: EngineInterface): Promise<void> {
+  if (paneOpen && (await read($, room))?.kind !== 'room' && (await projectDir($)) !== roomsReadFor) {
+    await poll($, true)
+  }
+}
+
 // Back to the room view: nothing opened whole, and the feed back to its
 // first few messages.
 async function resetView($: EngineInterface): Promise<void> {
@@ -515,16 +529,13 @@ export const roomHooks: Hooks = on => {
     return next(e)
   })
 
-  // Outside a room the pane reads nothing on a timer. When the session
-  // settles in another folder (Claude moved it, or /cd did), the pane reads
-  // that folder's room, or the rooms to open or join from there.
-  on('session.state', async ($, e, next) => {
+  // /cd moves the session: the pane follows as the command finishes. Only
+  // watching, so if this throws /cd still runs, once (next replays it).
+  on('command.run', { command: 'cd' }, async ($, e, next) => {
     const done = await next(e)
-    if (paneOpen && e.status === 'idle' && (await read($, room))?.kind !== 'room' && (await projectDir($)) !== roomsReadFor) {
-      await poll($, true).catch(() => undefined)
-    }
+    await followFolder($).catch(() => undefined)
     return done
-  })
+  }).catch(($, e, next) => next(e))
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Markdown, Input } = $.ui.resolve(e)
@@ -561,10 +572,10 @@ export const roomHooks: Hooks = on => {
       <Box key={key} flexDirection="row" alignItems="center" justifyContent="space-between" gap={1} {...ground}>
         <Box flexDirection="column" flexShrink={1} minWidth={0}>
           <Box flexDirection="row" alignItems="center" gap={1}>
-            <Text weight="semibold" wrap="truncate-end">{place.label}</Text>
+            <Text weight="semibold" wrap="truncate-end">{place.roomName ?? place.label}</Text>
             {label}
           </Box>
-          <Text dimColor size="footnote" wrap="truncate-middle">{place.shown}</Text>
+          <Text dimColor size="footnote" wrap="truncate-middle">{place.roomName ? `${place.label} · ${place.shown}` : place.shown}</Text>
         </Box>
         {action}
       </Box>

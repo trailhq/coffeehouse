@@ -40764,10 +40764,112 @@ function idleSession(hook, now = Date.now(), agent = null) {
 }
 
 // src/store.mjs
+import { createHash as createHash2 } from "node:crypto";
+import fs3 from "node:fs";
+import os from "node:os";
+import path3 from "node:path";
+
+// src/invite.mjs
 import { createHash } from "node:crypto";
 import fs2 from "node:fs";
-import os from "node:os";
 import path2 from "node:path";
+var PREFIX = "up1.";
+var REPO_ROOM_FILES = [".coffeehouse.json", path2.join(".claude", "coffeehouse.json"), path2.join(".claude", "unpair.json")];
+function readRoomFile(projectDir, file2) {
+  try {
+    return JSON.parse(fs2.readFileSync(path2.join(projectDir, file2), "utf8"));
+  } catch {
+    return null;
+  }
+}
+function encodeInvite({ relayUrl, room, token, key }) {
+  for (const [field, value] of Object.entries({ relayUrl, room, token, key })) {
+    if (typeof value !== "string" || value.length === 0) throw new Error(`invite is missing ${field}`);
+  }
+  const json2 = JSON.stringify({ u: relayUrl, r: room, t: token, k: key });
+  return PREFIX + Buffer.from(json2, "utf8").toString("base64url");
+}
+function decodeInvite(invite) {
+  const text2 = String(invite ?? "").trim();
+  if (!text2.startsWith(PREFIX)) {
+    throw new Error(`that doesn't look like a Coffeehouse invite (it should start with ${PREFIX})`);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(Buffer.from(text2.slice(PREFIX.length), "base64url").toString("utf8"));
+  } catch {
+    throw new Error("the invite is damaged; ask for it again and paste it whole");
+  }
+  const { u, r, t, k } = parsed;
+  if (![u, r, t, k].every((v) => typeof v === "string" && v.length > 0)) {
+    throw new Error("the invite is incomplete; ask for it again and paste it whole");
+  }
+  if (!relayUrlOrNull(u)) throw new Error("the invite's relay address isn't an https address, so joining would send the room's credentials unencrypted; ask for an invite to an https relay");
+  return { relayUrl: u, room: r, token: t, key: k };
+}
+function repoInvite(projectDir) {
+  for (const file2 of REPO_ROOM_FILES) {
+    const parsed = readRoomFile(projectDir, file2);
+    if (parsed?.invite === void 0) continue;
+    const invite = typeof parsed.invite === "string" ? parsed.invite.trim() : "";
+    if (!/^up1\.[A-Za-z0-9_-]+$/.test(invite)) return null;
+    try {
+      return { invite, file: file2, roomName: cleanLabel(typeof parsed.name === "string" ? parsed.name : "") || null, ...decodeInvite(invite) };
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+function cleanLabel(text2) {
+  return String(text2 ?? "").replace(/[^\w ./'@:#();,!?-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+}
+function repoRelayFrom(projectDir) {
+  for (const file2 of REPO_ROOM_FILES.slice(0, 2)) {
+    const url2 = relayUrlOrNull(readRoomFile(projectDir, file2)?.relay);
+    if (url2) return { url: url2, file: file2 };
+  }
+  return null;
+}
+var LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
+function relayUrlOrNull(value) {
+  if (typeof value !== "string" || value.trim().length === 0 || value.length > 2048) return null;
+  let url2;
+  try {
+    url2 = new URL(value.trim());
+  } catch {
+    return null;
+  }
+  const local = url2.protocol === "http:" && LOCAL_HOSTS.includes(url2.hostname);
+  if (url2.protocol !== "https:" && !local || url2.username || url2.password || url2.search || url2.hash) return null;
+  return url2.href.replace(/\/+$/, "");
+}
+function newRoomRelay({ env = process.env, projectDir, builtIn }) {
+  const fromEnv = env.COFFEEHOUSE_RELAY_URL || env.UNPAIR_RELAY_URL;
+  if (fromEnv) return { url: fromEnv, source: env.COFFEEHOUSE_RELAY_URL ? "COFFEEHOUSE_RELAY_URL" : "UNPAIR_RELAY_URL" };
+  const fromRepo = projectDir ? repoRelayFrom(projectDir) : null;
+  if (fromRepo) return { url: fromRepo.url, source: fromRepo.file };
+  return { url: builtIn, source: "built-in" };
+}
+var DEFAULT_SITE_URL = "https://coffeehouse.trailhq.com";
+function siteUrl(env = process.env) {
+  const own2 = env.COFFEEHOUSE_SITE_URL?.trim();
+  return (own2 && /^https?:\/\//.test(own2) ? own2 : DEFAULT_SITE_URL).replace(/\/+$/, "");
+}
+function githubRemoteRepo(remote) {
+  const m = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(String(remote ?? "").trim());
+  return m && ![m[1], m[2]].some((p) => p === "." || p === "..") ? `${m[1]}/${m[2]}` : null;
+}
+function badgeLink(repo, env = process.env) {
+  return `${siteUrl(env)}/open?repo=${repo}`;
+}
+function badgeUrl({ relayUrl, room, token, badgeKey = null }) {
+  const hash2 = (text2) => createHash("sha256").update(text2).digest("base64url");
+  const key = typeof badgeKey === "string" && /^[A-Za-z0-9_-]{22}$/.test(badgeKey) ? badgeKey : hash2(`unpair-badge:${hash2(token)}`).slice(0, 22);
+  return `${relayUrl.replace(/\/+$/, "")}/rooms/${room}/badge/${key}`;
+}
+
+// src/store.mjs
 var KINDS = ["tell", "ask", "answer"];
 var PENDING_MS = 8 * 60 * 60 * 1e3;
 var LOCK_WAIT_MS = 2e3;
@@ -40783,51 +40885,51 @@ var FILE_MODE = 384;
 function homeDir(env = process.env, userHome = os.homedir()) {
   const chosen = [env.COFFEEHOUSE_HOME, env.UNPAIR_HOME].find((h) => h && !isPluginData(h));
   if (chosen) return chosen;
-  const home2 = path2.join(userHome, ".coffeehouse");
-  const before = path2.join(userHome, ".unpair");
-  return !fs2.existsSync(home2) && fs2.existsSync(before) ? before : home2;
+  const home2 = path3.join(userHome, ".coffeehouse");
+  const before = path3.join(userHome, ".unpair");
+  return !fs3.existsSync(home2) && fs3.existsSync(before) ? before : home2;
 }
 function oldHomes(env = process.env) {
   return [...new Set([env.CLAUDE_PLUGIN_DATA, env.COFFEEHOUSE_HOME, env.UNPAIR_HOME].filter((h) => h && isPluginData(h)))];
 }
 function isPluginData(dir) {
-  return path2.resolve(dir).split(path2.sep).join("/").includes("/plugins/data/");
+  return path3.resolve(dir).split(path3.sep).join("/").includes("/plugins/data/");
 }
 function isSpareFolder(dir) {
-  const at = path2.resolve(dir).split(path2.sep).join("/");
+  const at = path3.resolve(dir).split(path3.sep).join("/");
   return at.includes("/.claude/spares/") || at.includes("/Claude/scratch-workspaces/");
 }
 function adoptRooms(home2, oldHome) {
-  if (!oldHome || path2.resolve(oldHome) === path2.resolve(home2)) return [];
+  if (!oldHome || path3.resolve(oldHome) === path3.resolve(home2)) return [];
   let keys;
   try {
-    keys = fs2.readdirSync(path2.join(oldHome, "projects"));
+    keys = fs3.readdirSync(path3.join(oldHome, "projects"));
   } catch (err) {
     if (err.code === "ENOENT") return [];
     throw err;
   }
   const moved = [];
-  fs2.mkdirSync(path2.join(home2, "projects"), { recursive: true, mode: DIR_MODE });
+  fs3.mkdirSync(path3.join(home2, "projects"), { recursive: true, mode: DIR_MODE });
   for (const key of keys) {
-    const from = path2.join(oldHome, "projects", key);
-    const to = path2.join(home2, "projects", key);
-    if (fs2.existsSync(to)) continue;
+    const from = path3.join(oldHome, "projects", key);
+    const to = path3.join(home2, "projects", key);
+    if (fs3.existsSync(to)) continue;
     try {
-      fs2.renameSync(from, to);
+      fs3.renameSync(from, to);
     } catch (err) {
       if (err.code === "ENOENT") continue;
       if (err.code !== "EXDEV") throw err;
-      fs2.cpSync(from, to, { recursive: true });
-      fs2.rmSync(from, { recursive: true, force: true });
+      fs3.cpSync(from, to, { recursive: true });
+      fs3.rmSync(from, { recursive: true, force: true });
     }
     moved.push(key);
   }
   return moved;
 }
 function settings(home2) {
-  const file2 = path2.join(home2, "settings.json");
+  const file2 = path3.join(home2, "settings.json");
   try {
-    return JSON.parse(fs2.readFileSync(file2, "utf8"));
+    return JSON.parse(fs3.readFileSync(file2, "utf8"));
   } catch (err) {
     if (err.code === "ENOENT") return {};
     throw new Error(`coffeehouse: ${file2} is unreadable: ${err.message}`);
@@ -40842,10 +40944,10 @@ function sameRelay(a, b) {
 }
 function readSignIns(home2) {
   try {
-    return JSON.parse(fs2.readFileSync(path2.join(home2, GITHUB_FILE), "utf8")) ?? {};
+    return JSON.parse(fs3.readFileSync(path3.join(home2, GITHUB_FILE), "utf8")) ?? {};
   } catch (err) {
     if (err.code === "ENOENT") return {};
-    throw new Error(`coffeehouse: ${path2.join(home2, GITHUB_FILE)} is unreadable: ${err.message}`);
+    throw new Error(`coffeehouse: ${path3.join(home2, GITHUB_FILE)} is unreadable: ${err.message}`);
   }
 }
 function githubSignIn(home2, relayUrl, clientId) {
@@ -40858,30 +40960,62 @@ function saveGithubSignIn(home2, relayUrl, clientId, entry) {
   delete all[clientId];
   if (entry) all[signInKey(relayUrl, clientId)] = entry;
   else delete all[signInKey(relayUrl, clientId)];
-  fs2.mkdirSync(home2, { recursive: true, mode: DIR_MODE });
-  const tmp = path2.join(home2, `${GITHUB_FILE}.${process.pid}.tmp`);
-  fs2.writeFileSync(tmp, JSON.stringify(all, null, 2), { mode: FILE_MODE });
-  fs2.renameSync(tmp, path2.join(home2, GITHUB_FILE));
+  fs3.mkdirSync(home2, { recursive: true, mode: DIR_MODE });
+  const tmp = path3.join(home2, `${GITHUB_FILE}.${process.pid}.tmp`);
+  fs3.writeFileSync(tmp, JSON.stringify(all, null, 2), { mode: FILE_MODE });
+  fs3.renameSync(tmp, path3.join(home2, GITHUB_FILE));
 }
 function updateSettings(home2, patch) {
-  const file2 = path2.join(home2, "settings.json");
+  const file2 = path3.join(home2, "settings.json");
   const next = { ...settings(home2), ...patch };
-  fs2.mkdirSync(home2, { recursive: true, mode: DIR_MODE });
+  fs3.mkdirSync(home2, { recursive: true, mode: DIR_MODE });
   const tmp = `${file2}.${process.pid}.tmp`;
-  fs2.writeFileSync(tmp, JSON.stringify(next, null, 2), { mode: FILE_MODE });
-  fs2.renameSync(tmp, file2);
+  fs3.writeFileSync(tmp, JSON.stringify(next, null, 2), { mode: FILE_MODE });
+  fs3.renameSync(tmp, file2);
   return next;
+}
+var AUTO_JOIN_FILE = "auto-join.json";
+function folderKey(dir) {
+  try {
+    return fs3.realpathSync(dir);
+  } catch {
+    return path3.resolve(dir);
+  }
+}
+function autoJoinNotes(home2) {
+  try {
+    const all = JSON.parse(fs3.readFileSync(path3.join(home2, AUTO_JOIN_FILE), "utf8"));
+    return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+  } catch {
+    return {};
+  }
+}
+function autoJoinNote(home2, dir) {
+  const note = autoJoinNotes(home2)[folderKey(dir)];
+  return note && typeof note === "object" ? note : null;
+}
+function noteAutoJoin(home2, dir, patch) {
+  const all = autoJoinNotes(home2);
+  const key = folderKey(dir);
+  if (patch === null) delete all[key];
+  else if (patch.state || all[key]) all[key] = { ...patch.state ? {} : all[key], ...patch };
+  else return;
+  fs3.mkdirSync(home2, { recursive: true, mode: DIR_MODE });
+  const file2 = path3.join(home2, AUTO_JOIN_FILE);
+  const tmp = `${file2}.${process.pid}.tmp`;
+  fs3.writeFileSync(tmp, JSON.stringify(all, null, 2), { mode: FILE_MODE });
+  fs3.renameSync(tmp, file2);
 }
 function projectDirFrom(env = process.env, fallback = process.cwd()) {
   const filled = (dir) => dir && !/^\$\{[^}]+\}/.test(dir) ? dir : null;
   return filled(env.COFFEEHOUSE_PROJECT_DIR) || filled(env.UNPAIR_PROJECT_DIR) || filled(env.CLAUDE_PROJECT_DIR) || fallback;
 }
 function sessionFile(home2, pid) {
-  return path2.join(home2, "sessions", `${pid}.json`);
+  return path3.join(home2, "sessions", `${pid}.json`);
 }
 function boundProjectDir(home2, pid) {
   try {
-    return JSON.parse(fs2.readFileSync(sessionFile(home2, pid), "utf8")).projectDir ?? null;
+    return JSON.parse(fs3.readFileSync(sessionFile(home2, pid), "utf8")).projectDir ?? null;
   } catch (err) {
     if (err.code === "ENOENT") return null;
     throw new Error(`coffeehouse: ${sessionFile(home2, pid)} is unreadable: ${err.message}`);
@@ -40890,7 +41024,7 @@ function boundProjectDir(home2, pid) {
 function pruneSessions(home2) {
   let names;
   try {
-    names = fs2.readdirSync(path2.join(home2, "sessions"));
+    names = fs3.readdirSync(path3.join(home2, "sessions"));
   } catch (err) {
     if (err.code === "ENOENT") return;
     throw err;
@@ -40898,7 +41032,7 @@ function pruneSessions(home2) {
   for (const name of names) {
     const pid = Number(name.replace(/\.json$/, ""));
     if (!Number.isInteger(pid) || isAlive(pid)) continue;
-    fs2.rmSync(path2.join(home2, "sessions", name), { force: true });
+    fs3.rmSync(path3.join(home2, "sessions", name), { force: true });
   }
 }
 function isAlive(pid) {
@@ -40911,37 +41045,37 @@ function isAlive(pid) {
 }
 var AGENT_SESSIONS = "agent-sessions";
 var SESSION_ID = /^[A-Za-z0-9-]{1,80}$/;
-var agentSessionFile = (home2, id, ext = "json") => path2.join(home2, AGENT_SESSIONS, `${id}.${ext}`);
+var agentSessionFile = (home2, id, ext = "json") => path3.join(home2, AGENT_SESSIONS, `${id}.${ext}`);
 function agentSessionDir(home2, id) {
   if (!SESSION_ID.test(String(id))) return null;
   try {
-    return JSON.parse(fs2.readFileSync(agentSessionFile(home2, id), "utf8")).projectDir ?? null;
+    return JSON.parse(fs3.readFileSync(agentSessionFile(home2, id), "utf8")).projectDir ?? null;
   } catch {
     return null;
   }
 }
 function claimAgentSession(home2, claimant, agent = null) {
-  const dir = path2.join(home2, AGENT_SESSIONS);
+  const dir = path3.join(home2, AGENT_SESSIONS);
   let names;
   try {
-    names = fs2.readdirSync(dir);
+    names = fs3.readdirSync(dir);
   } catch {
     return null;
   }
-  const holder = (id) => Number(fs2.existsSync(agentSessionFile(home2, id, "claim")) ? fs2.readFileSync(agentSessionFile(home2, id, "claim"), "utf8") : NaN);
+  const holder = (id) => Number(fs3.existsSync(agentSessionFile(home2, id, "claim")) ? fs3.readFileSync(agentSessionFile(home2, id, "claim"), "utf8") : NaN);
   const sessions = names.filter((n) => n.endsWith(".json")).map((n) => n.slice(0, -".json".length)).filter((id) => SESSION_ID.test(id)).map((id) => ({ id, ...readSession(home2, id) })).filter((s) => s.projectDir && (s.agent ?? null) === (agent ?? null));
   if (sessions.some((s) => holder(s.id) === claimant)) return null;
   for (const s of sessions.sort((a, b) => (b.at ?? 0) - (a.at ?? 0))) {
     const held = holder(s.id);
     if (Number.isInteger(held) && held !== claimant && isAlive(held)) continue;
-    fs2.writeFileSync(agentSessionFile(home2, s.id, "claim"), String(claimant), { mode: FILE_MODE });
+    fs3.writeFileSync(agentSessionFile(home2, s.id, "claim"), String(claimant), { mode: FILE_MODE });
     return { id: s.id, projectDir: s.projectDir };
   }
   return null;
 }
 function readSession(home2, id) {
   try {
-    return JSON.parse(fs2.readFileSync(agentSessionFile(home2, id), "utf8"));
+    return JSON.parse(fs3.readFileSync(agentSessionFile(home2, id), "utf8"));
   } catch {
     return {};
   }
@@ -40960,7 +41094,7 @@ function newerVersion(a, b) {
 }
 function packageVersion(packageRoot) {
   try {
-    const v = JSON.parse(fs2.readFileSync(path2.join(packageRoot, "package.json"), "utf8")).version;
+    const v = JSON.parse(fs3.readFileSync(path3.join(packageRoot, "package.json"), "utf8")).version;
     return isVersion(v) ? v : null;
   } catch {
     return null;
@@ -40968,7 +41102,7 @@ function packageVersion(packageRoot) {
 }
 function pluginVersion(pluginRoot) {
   try {
-    const v = JSON.parse(fs2.readFileSync(path2.join(pluginRoot, ".claude-plugin", "plugin.json"), "utf8")).version;
+    const v = JSON.parse(fs3.readFileSync(path3.join(pluginRoot, ".claude-plugin", "plugin.json"), "utf8")).version;
     return isVersion(v) ? v : null;
   } catch {
     return null;
@@ -40982,10 +41116,10 @@ function quotedNote(body) {
   return JSON.stringify(line.length > 200 ? `${line.slice(0, 199)}\u2026` : line);
 }
 function membershipElsewhere(home2, relayUrl, roomId) {
-  const projects = path2.join(home2, "projects");
+  const projects = path3.join(home2, "projects");
   let dirs;
   try {
-    dirs = fs2.readdirSync(projects);
+    dirs = fs3.readdirSync(projects);
   } catch (err) {
     if (err.code === "ENOENT") return null;
     throw err;
@@ -40993,7 +41127,7 @@ function membershipElsewhere(home2, relayUrl, roomId) {
   for (const dir of dirs) {
     let room;
     try {
-      room = JSON.parse(fs2.readFileSync(path2.join(projects, dir, "room.json"), "utf8"));
+      room = JSON.parse(fs3.readFileSync(path3.join(projects, dir, "room.json"), "utf8"));
     } catch {
       continue;
     }
@@ -41011,33 +41145,33 @@ var Store = class {
   constructor(home2, projectDir) {
     let real = projectDir;
     try {
-      real = fs2.realpathSync(projectDir);
+      real = fs3.realpathSync(projectDir);
     } catch {
     }
-    const key = createHash("sha256").update(real).digest("hex").slice(0, 16);
-    this.dir = path2.join(home2, "projects", key);
+    const key = createHash2("sha256").update(real).digest("hex").slice(0, 16);
+    this.dir = path3.join(home2, "projects", key);
     this.projectDir = real;
   }
   file(name) {
-    return path2.join(this.dir, name);
+    return path3.join(this.dir, name);
   }
   readJson(name, fallback) {
     try {
-      return JSON.parse(fs2.readFileSync(this.file(name), "utf8"));
+      return JSON.parse(fs3.readFileSync(this.file(name), "utf8"));
     } catch (err) {
       if (err.code === "ENOENT") return fallback;
       throw new Error(`coffeehouse: ${this.file(name)} is unreadable: ${err.message}`);
     }
   }
   ensureDir() {
-    fs2.mkdirSync(this.dir, { recursive: true, mode: DIR_MODE });
-    fs2.chmodSync(this.dir, DIR_MODE);
+    fs3.mkdirSync(this.dir, { recursive: true, mode: DIR_MODE });
+    fs3.chmodSync(this.dir, DIR_MODE);
   }
   writeJson(name, value) {
     this.ensureDir();
     const tmp = this.file(`${name}.${process.pid}.tmp`);
-    fs2.writeFileSync(tmp, JSON.stringify(value, null, 2), { mode: FILE_MODE });
-    fs2.renameSync(tmp, this.file(name));
+    fs3.writeFileSync(tmp, JSON.stringify(value, null, 2), { mode: FILE_MODE });
+    fs3.renameSync(tmp, this.file(name));
   }
   room() {
     return this.readJson("room.json", null);
@@ -41095,7 +41229,7 @@ var Store = class {
   messages() {
     let text2;
     try {
-      text2 = fs2.readFileSync(this.file("messages.jsonl"), "utf8");
+      text2 = fs3.readFileSync(this.file("messages.jsonl"), "utf8");
     } catch (err) {
       if (err.code === "ENOENT") return [];
       throw err;
@@ -41113,7 +41247,7 @@ var Store = class {
       const { lastSeq } = this.state();
       if (message.seq <= lastSeq) return false;
       if (message.id && this.messages().some((m) => m.id === message.id)) return false;
-      fs2.appendFileSync(this.file("messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
+      fs3.appendFileSync(this.file("messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
       this.updateState({ lastSeq: message.seq });
       return true;
     });
@@ -41125,12 +41259,12 @@ var Store = class {
     const deadline = Date.now() + LOCK_WAIT_MS;
     for (; ; ) {
       try {
-        fs2.closeSync(fs2.openSync(lock, "wx", FILE_MODE));
+        fs3.closeSync(fs3.openSync(lock, "wx", FILE_MODE));
         break;
       } catch (err) {
         if (err.code !== "EEXIST") throw err;
         try {
-          if (Date.now() - fs2.statSync(lock).mtimeMs > LOCK_STALE_MS) fs2.rmSync(lock, { force: true });
+          if (Date.now() - fs3.statSync(lock).mtimeMs > LOCK_STALE_MS) fs3.rmSync(lock, { force: true });
         } catch {
         }
         if (Date.now() > deadline) throw new Error(`coffeehouse: timed out waiting for ${lock}`);
@@ -41140,7 +41274,7 @@ var Store = class {
     try {
       return fn();
     } finally {
-      fs2.rmSync(lock, { force: true });
+      fs3.rmSync(lock, { force: true });
     }
   }
   // Messages from other people that I haven't read yet.
@@ -41176,7 +41310,7 @@ var Store = class {
       mention: new RegExp(`@${escaped}(?![A-Za-z0-9_])`, "i"),
       othersOnline: state.presenceKnown === false ? Infinity : state.members.filter((n) => n !== room.name).length,
       // The person chose to follow the whole room (/coffeehouse:follow).
-      followAll: settings(path2.dirname(path2.dirname(this.dir))).followAll === true
+      followAll: settings(path3.dirname(path3.dirname(this.dir))).followAll === true
     };
   }
   unreadForMe() {
@@ -41236,8 +41370,8 @@ var Store = class {
   // (`to`, a Store for it), for a room saved under the wrong folder.
   moveRoomTo(to) {
     if (to.room()) throw new Error(`coffeehouse: ${to.projectDir} already has a room`);
-    fs2.mkdirSync(path2.dirname(to.dir), { recursive: true, mode: DIR_MODE });
-    fs2.renameSync(this.dir, to.dir);
+    fs3.mkdirSync(path3.dirname(to.dir), { recursive: true, mode: DIR_MODE });
+    fs3.renameSync(this.dir, to.dir);
     to.saveRoom(to.room());
   }
   // Messages that arrived but don't decrypt with this room's key: someone
@@ -41280,7 +41414,7 @@ var Store = class {
     if (seq > this.state().readSeq) this.updateState({ readSeq: seq });
   }
   leave() {
-    fs2.rmSync(this.dir, { recursive: true, force: true });
+    fs3.rmSync(this.dir, { recursive: true, force: true });
   }
 };
 
@@ -41500,8 +41634,8 @@ async function postReview({ pr, body, dryRun = false }, runner = run) {
 
 // src/review-copy.mjs
 import { execFileSync, spawn as spawn2 } from "node:child_process";
-import fs3 from "node:fs";
-import path3 from "node:path";
+import fs4 from "node:fs";
+import path4 from "node:path";
 var MAX_DIFF_CHARS = 6e4;
 var MAX_FILE_BYTES = 4e5;
 var MAX_LINES = 800;
@@ -41548,29 +41682,29 @@ function checkoutReview(store2, review, now = Date.now()) {
   pruneCopies(store2, repo, now);
   const dir = reviewDir(store2, review.commit);
   if (tryGit(dir, ["rev-parse", "HEAD"]) !== review.commit) {
-    fs3.mkdirSync(reviewsRoot(store2), { recursive: true, mode: 448 });
-    fs3.rmSync(dir, { recursive: true, force: true });
+    fs4.mkdirSync(reviewsRoot(store2), { recursive: true, mode: 448 });
+    fs4.rmSync(dir, { recursive: true, force: true });
     tryGit(repo, ["worktree", "prune"]);
     git(repo, ["worktree", "add", "--detach", dir, review.commit]);
   }
-  fs3.writeFileSync(metaFile(store2, review.commit), JSON.stringify({ pr: review.pr, commit: review.commit, from, repo, at: now }), { mode: 384 });
+  fs4.writeFileSync(metaFile(store2, review.commit), JSON.stringify({ pr: review.pr, commit: review.commit, from, repo, at: now }), { mode: 384 });
   const files = git(repo, ["diff", "--no-ext-diff", "--no-textconv", "--stat=120", from, review.commit]);
-  return { dir: fs3.realpathSync(dir), from, files };
+  return { dir: fs4.realpathSync(dir), from, files };
 }
 function copyOf(store2, commit) {
   let meta3;
   try {
-    meta3 = JSON.parse(fs3.readFileSync(metaFile(store2, commit), "utf8"));
+    meta3 = JSON.parse(fs4.readFileSync(metaFile(store2, commit), "utf8"));
   } catch {
     throw new Error("this commit isn't checked out for review yet: call the review tool with action checkout first");
   }
   const dir = reviewDir(store2, commit);
   if (meta3.commit !== commit || tryGit(dir, ["rev-parse", "HEAD"]) !== commit) throw new Error("the review copy is missing or at another commit: call the review tool with action checkout again");
-  return { ...meta3, dir: fs3.realpathSync(dir) };
+  return { ...meta3, dir: fs4.realpathSync(dir) };
 }
 function reviewDiff(store2, commit, { file: file2 = null, since = null } = {}) {
   const copy = copyOf(store2, commit);
-  if (file2 !== null && (typeof file2 !== "string" || path3.isAbsolute(file2) || file2.startsWith("-") || file2.split("/").includes(".."))) throw new Error("file is a path inside the repository");
+  if (file2 !== null && (typeof file2 !== "string" || path4.isAbsolute(file2) || file2.startsWith("-") || file2.split("/").includes(".."))) throw new Error("file is a path inside the repository");
   const from = since && has(copy.repo, since) ? since : copy.from;
   const out = git(copy.repo, ["diff", "--no-ext-diff", "--no-textconv", from, commit, ...file2 ? ["--", file2] : []]);
   if (!out) return file2 ? `No changes to ${file2} between ${from.slice(0, 12)} and ${commit.slice(0, 12)}.` : "No changes.";
@@ -41580,11 +41714,11 @@ function reviewDiff(store2, commit, { file: file2 = null, since = null } = {}) {
 function reviewFile(store2, commit, file2, { from = 1, lines = MAX_LINES } = {}) {
   const copy = copyOf(store2, commit);
   if (typeof file2 !== "string" || !file2 || !insideDir(copy.dir, file2)) throw new Error("file is a path inside the review copy; this one isn't there, or leads out of it");
-  const real = fs3.realpathSync(path3.resolve(copy.dir, file2));
-  const stat = fs3.statSync(real);
-  if (stat.isDirectory()) return fs3.readdirSync(real, { withFileTypes: true }).map((e) => e.isDirectory() ? `${e.name}/` : e.name).join("\n");
+  const real = fs4.realpathSync(path4.resolve(copy.dir, file2));
+  const stat = fs4.statSync(real);
+  if (stat.isDirectory()) return fs4.readdirSync(real, { withFileTypes: true }).map((e) => e.isDirectory() ? `${e.name}/` : e.name).join("\n");
   if (stat.size > MAX_FILE_BYTES) throw new Error(`that file is ${stat.size} bytes, too large to read whole: read its diff instead (action diff, with file)`);
-  const all = fs3.readFileSync(real, "utf8").split("\n");
+  const all = fs4.readFileSync(real, "utf8").split("\n");
   const start = Math.max(1, from);
   const shown = all.slice(start - 1, start - 1 + Math.min(lines, MAX_LINES));
   const more = start - 1 + shown.length < all.length ? `
@@ -41595,24 +41729,24 @@ function removeCopy(store2, commit) {
   const dir = reviewDir(store2, commit);
   let repo = null;
   try {
-    repo = JSON.parse(fs3.readFileSync(metaFile(store2, commit), "utf8")).repo;
+    repo = JSON.parse(fs4.readFileSync(metaFile(store2, commit), "utf8")).repo;
   } catch {
   }
   if (repo) tryGit(repo, ["worktree", "remove", "--force", dir]);
-  fs3.rmSync(dir, { recursive: true, force: true });
-  fs3.rmSync(metaFile(store2, commit), { force: true });
+  fs4.rmSync(dir, { recursive: true, force: true });
+  fs4.rmSync(metaFile(store2, commit), { force: true });
   if (repo) tryGit(repo, ["worktree", "prune"]);
 }
 function pruneCopies(store2, repo, now) {
   let names = [];
   try {
-    names = fs3.readdirSync(reviewsRoot(store2)).filter((n) => n.endsWith(".json"));
+    names = fs4.readdirSync(reviewsRoot(store2)).filter((n) => n.endsWith(".json"));
   } catch {
     return;
   }
   for (const name of names) {
     try {
-      const meta3 = JSON.parse(fs3.readFileSync(path3.join(reviewsRoot(store2), name), "utf8"));
+      const meta3 = JSON.parse(fs4.readFileSync(path4.join(reviewsRoot(store2), name), "utf8"));
       if (now - meta3.at > STALE_COPY_MS) removeCopy(store2, meta3.commit);
     } catch {
     }
@@ -41655,13 +41789,13 @@ function runCheck(store2, commit, command, { timeoutMs = CHECK_TIMEOUT_MS } = {}
 
 // src/feedback.mjs
 import { spawn as spawn3 } from "node:child_process";
-import fs4 from "node:fs";
-import path4 from "node:path";
+import fs5 from "node:fs";
+import path5 from "node:path";
 function repositoryOf(root) {
-  for (const file2 of [path4.join(".claude-plugin", "plugin.json"), "package.json"]) {
+  for (const file2 of [path5.join(".claude-plugin", "plugin.json"), "package.json"]) {
     let repository2;
     try {
-      ({ repository: repository2 } = JSON.parse(fs4.readFileSync(path4.join(root, file2), "utf8")));
+      ({ repository: repository2 } = JSON.parse(fs5.readFileSync(path5.join(root, file2), "utf8")));
     } catch {
       continue;
     }
@@ -41785,103 +41919,6 @@ async function fileIssue({ repo, title, body }, runner = run2) {
   return { filed: true, url: url2 ?? null };
 }
 
-// src/invite.mjs
-import { createHash as createHash2 } from "node:crypto";
-import fs5 from "node:fs";
-import path5 from "node:path";
-var PREFIX = "up1.";
-var REPO_ROOM_FILES = [".coffeehouse.json", path5.join(".claude", "coffeehouse.json"), path5.join(".claude", "unpair.json")];
-function readRoomFile(projectDir, file2) {
-  try {
-    return JSON.parse(fs5.readFileSync(path5.join(projectDir, file2), "utf8"));
-  } catch {
-    return null;
-  }
-}
-function encodeInvite({ relayUrl, room, token, key }) {
-  for (const [field, value] of Object.entries({ relayUrl, room, token, key })) {
-    if (typeof value !== "string" || value.length === 0) throw new Error(`invite is missing ${field}`);
-  }
-  const json2 = JSON.stringify({ u: relayUrl, r: room, t: token, k: key });
-  return PREFIX + Buffer.from(json2, "utf8").toString("base64url");
-}
-function decodeInvite(invite) {
-  const text2 = String(invite ?? "").trim();
-  if (!text2.startsWith(PREFIX)) {
-    throw new Error(`that doesn't look like a Coffeehouse invite (it should start with ${PREFIX})`);
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(Buffer.from(text2.slice(PREFIX.length), "base64url").toString("utf8"));
-  } catch {
-    throw new Error("the invite is damaged; ask for it again and paste it whole");
-  }
-  const { u, r, t, k } = parsed;
-  if (![u, r, t, k].every((v) => typeof v === "string" && v.length > 0)) {
-    throw new Error("the invite is incomplete; ask for it again and paste it whole");
-  }
-  if (!relayUrlOrNull(u)) throw new Error("the invite's relay address isn't an https address, so joining would send the room's credentials unencrypted; ask for an invite to an https relay");
-  return { relayUrl: u, room: r, token: t, key: k };
-}
-function repoInvite(projectDir) {
-  for (const file2 of REPO_ROOM_FILES) {
-    const parsed = readRoomFile(projectDir, file2);
-    if (parsed?.invite === void 0) continue;
-    const invite = typeof parsed.invite === "string" ? parsed.invite.trim() : "";
-    if (!/^up1\.[A-Za-z0-9_-]+$/.test(invite)) return null;
-    try {
-      return { invite, file: file2, ...decodeInvite(invite) };
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
-function repoRelayFrom(projectDir) {
-  for (const file2 of REPO_ROOM_FILES.slice(0, 2)) {
-    const url2 = relayUrlOrNull(readRoomFile(projectDir, file2)?.relay);
-    if (url2) return { url: url2, file: file2 };
-  }
-  return null;
-}
-var LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
-function relayUrlOrNull(value) {
-  if (typeof value !== "string" || value.trim().length === 0 || value.length > 2048) return null;
-  let url2;
-  try {
-    url2 = new URL(value.trim());
-  } catch {
-    return null;
-  }
-  const local = url2.protocol === "http:" && LOCAL_HOSTS.includes(url2.hostname);
-  if (url2.protocol !== "https:" && !local || url2.username || url2.password || url2.search || url2.hash) return null;
-  return url2.href.replace(/\/+$/, "");
-}
-function newRoomRelay({ env = process.env, projectDir, builtIn }) {
-  const fromEnv = env.COFFEEHOUSE_RELAY_URL || env.UNPAIR_RELAY_URL;
-  if (fromEnv) return { url: fromEnv, source: env.COFFEEHOUSE_RELAY_URL ? "COFFEEHOUSE_RELAY_URL" : "UNPAIR_RELAY_URL" };
-  const fromRepo = projectDir ? repoRelayFrom(projectDir) : null;
-  if (fromRepo) return { url: fromRepo.url, source: fromRepo.file };
-  return { url: builtIn, source: "built-in" };
-}
-var DEFAULT_SITE_URL = "https://coffeehouse.trailhq.com";
-function siteUrl(env = process.env) {
-  const own2 = env.COFFEEHOUSE_SITE_URL?.trim();
-  return (own2 && /^https?:\/\//.test(own2) ? own2 : DEFAULT_SITE_URL).replace(/\/+$/, "");
-}
-function githubRemoteRepo(remote) {
-  const m = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(String(remote ?? "").trim());
-  return m && ![m[1], m[2]].some((p) => p === "." || p === "..") ? `${m[1]}/${m[2]}` : null;
-}
-function badgeLink(repo, env = process.env) {
-  return `${siteUrl(env)}/open?repo=${repo}`;
-}
-function badgeUrl({ relayUrl, room, token, badgeKey = null }) {
-  const hash2 = (text2) => createHash2("sha256").update(text2).digest("base64url");
-  const key = typeof badgeKey === "string" && /^[A-Za-z0-9_-]{22}$/.test(badgeKey) ? badgeKey : hash2(`unpair-badge:${hash2(token)}`).slice(0, 22);
-  return `${relayUrl.replace(/\/+$/, "")}/rooms/${room}/badge/${key}`;
-}
-
 // src/github.mjs
 var GITHUB = (process.env.COFFEEHOUSE_GITHUB_URL || process.env.UNPAIR_GITHUB_URL || "https://github.com").replace(/\/+$/, "");
 var SCOPE = "read:org";
@@ -41964,6 +42001,25 @@ var import_websocket_server = __toESM(require_websocket_server(), 1);
 import fs6 from "node:fs";
 import os2 from "node:os";
 import path6 from "node:path";
+function autoJoinPlan({ home: home2, projectDir }) {
+  if (settings(home2).autoJoin === false || isSpareFolder(projectDir)) return null;
+  const published = repoInvite(projectDir);
+  if (!published) return null;
+  const onRelay = (url2) => {
+    try {
+      return sameRelay(url2, published.relayUrl);
+    } catch {
+      return false;
+    }
+  };
+  if (!roomFiles(home2).some(({ room }) => onRelay(room.relayUrl))) return null;
+  const note = autoJoinNote(home2, projectDir);
+  if (note?.state === "left" || note?.state === "failed") return null;
+  const mine = membershipElsewhere(home2, published.relayUrl, published.room);
+  const name = mine?.name ?? lastName(home2);
+  if (!isPlainName(name)) return null;
+  return { published, name, member: mine?.name === name ? mine.member : null };
+}
 var HEAD_BYTES = 64 * 1024;
 function republishRoom(store2, userHome = os2.homedir()) {
   const room = store2.room();
@@ -42032,6 +42088,30 @@ function restoreFormerToken(store2) {
   const { formerToken, code, ...rest } = room;
   store2.saveRoom({ ...rest, token: formerToken });
   return true;
+}
+function lastName(home2) {
+  const named = roomFiles(home2).filter(({ room }) => isPlainName(room.name));
+  named.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return named[0]?.room.name ?? null;
+}
+function roomFiles(home2) {
+  const projects = path6.join(home2, "projects");
+  let dirs;
+  try {
+    dirs = fs6.readdirSync(projects);
+  } catch {
+    return [];
+  }
+  const found = [];
+  for (const dir of dirs) {
+    const file2 = path6.join(projects, dir, "room.json");
+    try {
+      const room = JSON.parse(fs6.readFileSync(file2, "utf8"));
+      if (room && typeof room.room === "string" && typeof room.relayUrl === "string") found.push({ room, mtimeMs: fs6.statSync(file2).mtimeMs });
+    } catch {
+    }
+  }
+  return found;
 }
 function repoRoot(dir, userHome) {
   const top = path6.resolve(userHome);
@@ -42588,8 +42668,8 @@ async function findRepoRooms({ projectDir, home: home2, listRepoRooms: listRepoR
   const top = repoTop(projectDir) ?? projectDir;
   const published = repoInvite(top);
   if (published) {
-    const { invite, file: file2, ...credentials } = published;
-    add(credentials.relayUrl, credentials.room, { source: "file", label: path7.basename(top), visibility: "public", joinable: true, invite: credentials });
+    const { invite, file: file2, roomName, ...credentials } = published;
+    add(credentials.relayUrl, credentials.room, { source: "file", label: roomName ?? path7.basename(top), visibility: "public", joinable: true, invite: credentials });
   }
   for (const marker of privateMarkers(top)) {
     add(marker.relay, marker.room, { source: "file", label: marker.label, visibility: "private", joinable: false, ask: marker.ask });
@@ -42599,7 +42679,7 @@ async function findRepoRooms({ projectDir, home: home2, listRepoRooms: listRepoR
     if (path7.resolve(room.projectDir) === path7.resolve(projectDir)) continue;
     if (!rootCommits(room.projectDir).some((c) => ours.has(c))) continue;
     const { relayUrl, room: id, token, key } = room;
-    add(relayUrl, id, { source: "mine", label: path7.basename(room.projectDir), visibility: "public", joinable: true, name: room.name, invite: { relayUrl, room: id, token, key } });
+    add(relayUrl, id, { source: "mine", label: room.label ? cleanLabel(room.label) : path7.basename(room.projectDir), visibility: "public", joinable: true, name: room.name, invite: { relayUrl, room: id, token, key } });
   }
   let opened = 0;
   for (const commit of commits) {
@@ -42633,9 +42713,6 @@ async function findRepoRooms({ projectDir, home: home2, listRepoRooms: listRepoR
   return [...found.values()];
 }
 var MAX_OPENED = 10;
-function cleanLabel(text2) {
-  return String(text2 ?? "").replace(/[^\w ./'@:#();,!?-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
-}
 function keyOfRelay(url2) {
   try {
     return new URL(url2).origin;
@@ -42863,6 +42940,7 @@ for (const oldHome of oldHomes()) {
 var sessionDir = null;
 var store = new Store(home, currentProjectDir());
 var connection = null;
+var autoJoining = false;
 function currentProjectDir() {
   if (FEATURES.serverWake) {
     sessionDir ??= claimAgentSession(home, process.pid, AGENT)?.projectDir ?? null;
@@ -42916,7 +42994,7 @@ async function registerRoom() {
   const creator = store.state().creator ?? room.creator === true;
   if (!shouldRegister({ creator, repoFilePublishesThisRoom: publishes })) return;
   const visibility = roomVisibility();
-  const label = room.label ?? githubRemoteRepo(originUrl(dir)) ?? path8.basename(top ?? dir);
+  const label = room.label ?? (publishes ? published.roomName : null) ?? githubRemoteRepo(originUrl(dir)) ?? path8.basename(top ?? dir);
   const done = new Set(room.registered ?? []);
   const invite = { ...room };
   for (const commit of commits) {
@@ -42998,6 +43076,7 @@ function followProject() {
   store = next;
   const room = store.room();
   if (room) connect(room);
+  else autoJoin();
 }
 function safeFollow() {
   try {
@@ -43408,9 +43487,10 @@ tool(
   async ({ invite, repo_room, name }) => {
     if (store.room()) return fail("This project is already in a room. Use the leave tool first.");
     if (invite === void 0 === (repo_room === void 0)) return fail("Give either an invite or repo_room, not both.");
+    let chosen = null;
     if (repo_room !== void 0) {
       const found = repoRooms[repo_room] ? repoRooms : await repoRoomsHere();
-      const chosen = found[repo_room];
+      chosen = found[repo_room];
       if (!chosen) return fail("There's no such room in this repo's list; call the start tool to see it again.");
       if (!chosen.joinable) return fail(`That room is private: ask ${chosen.ask?.join(" or ") || "someone in it"} for an invite.`);
       invite = encodeInvite(chosen.invite);
@@ -43434,7 +43514,8 @@ tool(
       }
       if (pasted) pendingJoins.set(pasted, { parts, member });
     }
-    const room = { ...credentials, name: name.trim(), member };
+    const label = joinedRoomName(parts, chosen);
+    const room = { ...credentials, name: name.trim(), member, ...label && { label } };
     store.saveRoom(room);
     connect(room);
     quietSignIn(room);
@@ -43483,6 +43564,59 @@ ${await startSignIn(room)}`);
     return text(welcomeBrief(room.name));
   }
 );
+function autoJoin() {
+  if (autoJoining || store.room()) return;
+  let plan;
+  try {
+    plan = autoJoinPlan({ home, projectDir: store.projectDir });
+  } catch (err) {
+    log(`coffeehouse: couldn't check this folder's repo room: ${err.message}`);
+    return;
+  }
+  if (!plan) return;
+  autoJoining = true;
+  joinPublished(store, plan).catch((err) => log(`coffeehouse: couldn't join this repo's room by itself: ${err.message}`)).finally(() => {
+    autoJoining = false;
+  });
+}
+async function joinPublished(target, { published, name, member }) {
+  const { invite, file: file2, roomName, ...credentials } = published;
+  const note = (state, why) => noteAutoJoin(home, target.projectDir, { state, room: credentials.room, roomName, name, file: file2, at: Date.now(), told: false, ...why && { why } });
+  const room = { ...credentials, name, member: member ?? newMemberSecret(), ...roomName && { label: roomName } };
+  target.saveRoom(room);
+  connect(room);
+  quietSignIn(room);
+  log(`coffeehouse: joining ${target.projectDir}'s repo room as ${name}, by itself`);
+  const here = () => store === target && connection !== null;
+  const giveUp = (why) => {
+    connection.close();
+    connection = null;
+    target.leave();
+    note("failed", why);
+    log(`coffeehouse: didn't join this repo's room by itself: ${why}`);
+  };
+  await new Promise((r) => setTimeout(r, 1500));
+  if (!here()) return;
+  if (connection.refused) return giveUp(connection.nameTaken ? `the name "${name}" is taken there` : "the relay refused it");
+  if (connection.renewing) await connection.renewing;
+  if (!here()) return;
+  if (connection.authFailed && !connection.needsSignIn) await new Promise((r) => setTimeout(r, 500));
+  if (connection.renewing) await connection.renewing;
+  if (!here()) return;
+  if (connection.needsSignIn) return giveUp("the room asks for GitHub sign-in");
+  note("joined");
+  if (!target.state().connected) return;
+  await historySettled();
+  if (!here()) return;
+  if (!target.messages().length && target.unreadable().length) return giveUp("the published invite's key doesn't match the room");
+  target.markRead(target.state().lastSeq);
+}
+function joinedRoomName(parts, chosen) {
+  const top = repoTop(store.projectDir);
+  const published = repoInvite(store.projectDir) ?? (top ? repoInvite(top) : null);
+  if (published?.roomName && published.room === parts.room && sameRelay(published.relayUrl, parts.relayUrl)) return published.roomName;
+  return chosen?.source === "directory" && chosen.label ? cleanLabel(chosen.label) : null;
+}
 async function historySettled(quietMs = 600, maxMs = 6e3) {
   const start = Date.now();
   let seen = store.state().lastSeq;
@@ -43830,6 +43964,7 @@ tool(
     return text(
       [
         `You are ${room.name} in room ${room.room} on ${room.relayUrl}. ${github}`,
+        room.label ? `The room is called ${JSON.stringify(cleanLabel(room.label))}.` : null,
         s.requireSignIn ? "This room requires GitHub sign-in." : null,
         signIn && signIn.room === room.room && signIn.status !== "done" ? signInText(signIn) : null,
         connection?.needsSignIn ? `Waiting on sign-in: ${connection.needsSignIn}.` : null,
@@ -44105,10 +44240,16 @@ tool(
     inputSchema: {}
   },
   async () => {
-    if (!store.room()) return text("Not in a room.");
+    const left = store.room();
+    if (!left) return text("Not in a room.");
     connection?.close();
     connection = null;
     store.leave();
+    try {
+      noteAutoJoin(home, store.projectDir, { state: "left", room: left.room, at: Date.now() });
+    } catch (err) {
+      log(`coffeehouse: couldn't record leaving: ${err.message}`);
+    }
     return text("Left the room and deleted the local messages. Teammates keep their own copies.");
   }
 );
@@ -44124,6 +44265,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => p
 process.stdin.on("end", () => process.exit(0));
 await server.connect(new StdioServerTransport());
 log(`coffeehouse: project ${store.projectDir}, state in ${store.dir}`);
+if (!store.room()) autoJoin();
 export {
   welcomeBrief
 };
