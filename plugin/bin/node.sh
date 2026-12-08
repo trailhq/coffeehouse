@@ -12,6 +12,18 @@
 
 NEED=18
 
+# Node's fetch ignores HTTPS_PROXY unless NODE_USE_ENV_PROXY=1. Claude Code
+# cloud sessions allow outbound traffic only through that proxy, so without
+# the flag every request to the relay fails with "fetch failed" (ENOTFOUND).
+# It is set only when a proxy is configured, so other machines see no change
+# (and no "experimental" warning); NO_PROXY hosts such as localhost still go
+# direct. An explicit NODE_USE_ENV_PROXY from the person is left alone.
+if [ -z "${NODE_USE_ENV_PROXY+x}" ]; then
+  for proxy in "$HTTPS_PROXY" "$https_proxy" "$HTTP_PROXY" "$http_proxy"; do
+    [ -n "$proxy" ] && NODE_USE_ENV_PROXY=1 && export NODE_USE_ENV_PROXY && break
+  done
+fi
+
 node=$(command -v node 2>/dev/null)
 version=
 if [ -n "$node" ]; then

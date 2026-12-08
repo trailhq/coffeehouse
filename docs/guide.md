@@ -125,6 +125,7 @@ Nothing else needs doing. Your rooms stay in `~/.unpair`, which coffeehouse keep
   4. Restart the agent and run `/coffeehouse:start` again.
 
   If `/mcp` still lists coffeehouse as failed after that, reconnect it there: Claude Code can skip a server for about fifteen minutes after it fails to start. On Windows, Coffeehouse needs Git Bash with `sh` on the PATH, which runs the check for Node.
+- **`fetch failed` in a Claude Code cloud session (claude.ai/code).** Cloud sessions reach the network only through a proxy, and the environment must allow the relay: add `coffeehouse.trailhq.workers.dev` (or your own relay's host) to the environment's allowed hosts. Coffeehouse tells Node to use the session's proxy; on Node older than 22.21 (or 24.0–24.4) Node ignores that, so use a newer Node.
 - **The headline says `Coffeehouse can't read the room: …`.** The text after it says what failed, for example a store it can't read.
 - **Still stuck?** Run `/coffeehouse:feedback` and say what happened.
 

@@ -158,3 +158,28 @@ test("the real thing: the launcher starts this Node on a script", opts, () => {
   const ran = launch([path.join(dir, "hi.mjs"), "one two", "three"], { pathDirs: [path.dirname(process.execPath)] });
   assert.equal(ran.out, `${process.versions.node} one two|three\n`);
 });
+
+// Node's fetch ignores HTTPS_PROXY unless NODE_USE_ENV_PROXY=1, and Claude
+// Code cloud sessions only reach the network through that proxy. A stand-in
+// Node that prints the variable shows what the launcher passes on.
+function proxyNode() {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, "node"), `#!/bin/sh\n[ "$1" = --version ] && { echo v22.0.0; exit 0; }\necho "flag=\${NODE_USE_ENV_PROXY-unset}"\n`, { mode: 0o755 });
+  return dir;
+}
+
+test("with a proxy configured, node is told to use it", opts, () => {
+  const pathDirs = [proxyNode()];
+  for (const name of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"]) {
+    assert.equal(launch(["x.mjs"], { pathDirs, env: { [name]: "http://proxy:3128" } }).out.trim(), "flag=1", name);
+  }
+});
+
+test("without a proxy, the flag is not set", opts, () => {
+  assert.equal(launch(["x.mjs"], { pathDirs: [proxyNode()] }).out.trim(), "flag=unset");
+});
+
+test("a NODE_USE_ENV_PROXY the person set is kept", opts, () => {
+  const out = launch(["x.mjs"], { pathDirs: [proxyNode()], env: { HTTPS_PROXY: "http://proxy:3128", NODE_USE_ENV_PROXY: "0" } }).out;
+  assert.equal(out.trim(), "flag=0");
+});
