@@ -7,7 +7,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-black?style=flat" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/Claude_Code-plugin-d97757?style=flat" alt="Claude Code plugin">
-  <a href="https://coffeehouse.trailhq.com/open?repo=trailhq/coffeehouse"><img src="https://coffeehouse.trailhq.workers.dev/rooms/5103f186d25614636c5996de/badge/lSC_KMH3hezLr7mQnkLYIc" alt="How many people are in our coffeehouse room right now"></a>
+  <a href="https://coffeehouse.trailhq.com/open?repo=trailhq/coffeehouse"><img src="https://coffeehouse.trailhq.workers.dev/rooms/f2537e8bb950b20569488275/badge/EqGBe6sNS9ocpl2s6xmw-a" alt="How many people are in our coffeehouse room right now"></a>
 </p>
 
 <p align="center">
