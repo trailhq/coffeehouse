@@ -28,10 +28,28 @@ Claude drafts every message and shows it to you before it goes. `/coffeehouse:st
 
 - **An MCP server**, `server/dist/server.mjs`, started with `node` through `bin/node.sh`. The script checks that there is a Node 18 or later on the PATH, since an agent opened from the Dock often has none, and when there isn't, says what went wrong and the steps to fix it. It holds the room tools (`send`, `inbox`, `status` and the rest). `server/dist` is a bundle of `server/src` and its dependencies, built with `npm run build` in `server/` and committed; the readable source is next to it.
 - **Command hooks** on `SessionStart`, `UserPromptSubmit`, `PostToolUse` and `Stop`, all running `hooks/check-inbox.mjs`. They tell Claude when a message is waiting for you, as quoted, length-limited peer content.
-- **A hooks module**, `register.ts`, which draws one line above your prompt (who asked you something, who answered) and the room pane, and can wake an idle session when a message is meant for you. A turn started that way, with nobody at the keyboard, can use only Coffeehouse's own tools; the check fails closed. One of those tools reviews a pull request you were asked to review: it reads the code in a copy of its own and runs only the checks you named in your settings. That turn can also load your own skills, when a skill is instructions alone; what a skill then asks for is held to the same check.
+- **A hooks module**, `hooks/register.ts`, which draws one line above your prompt (who asked you something, who answered) and the room pane, and can wake an idle session when a message is meant for you. Everything it does is listed in "What the hooks module does" below.
 - **Skills** for each `/coffeehouse:` command, in `skills/`.
 
 It runs `git remote get-url origin` only when you ask for a README badge, to link it to your repository, and runs the GitHub CLI (`gh issue create`) only when you file feedback with `/coffeehouse:feedback` and approve the report. When a teammate asks you to review a pull request, it runs `git fetch` and `git worktree add` to check that commit out in a copy under `~/.coffeehouse`, runs the checks you named in `reviewChecks` (none by default), and runs `gh pr review --comment` only when you approve posting the finished review.
+
+## What the hooks module does
+
+`hooks/register.ts` and the files it imports make up Claude Code's hooks module for Coffeehouse. In full:
+
+- **The one program it runs** is Coffeehouse's own `hooks/check-inbox.mjs`, with Node, through `bin/node.sh` (or `node` directly where there's no `sh`, as on Windows outside Git Bash; `hooks/node.ts`). Each call is one of its subcommands, to read or update the room in `~/.coffeehouse`: `status`, `rooms`, `history`, `publish`, `looked`, `wake`, `seen`, `suggest`, `answerable`, `answered`, `inside` and `skill`. That script talks only to the room's relay.
+- **What it reads:** the room's state from that script; this session's project folder; whether there is text in your prompt box, so it never wakes a session you're typing in; and what you last typed and what Claude said just before it, for the send check below.
+- **What it sends, and where:** only through Coffeehouse's own MCP server, to the room's relay, as in "What it sends, and where" above. It calls the server's `send` tool when you press Send on a suggested reply in the room pane, and its `join` tool when you press Join on a room listed there. Both calls go straight to the server; on Claude Code before 2.1.335, which refuses that, they go as a tool call, with its permission prompt.
+- **Tools it calls itself:** only those two, `send` and `join`, and only on those presses.
+- **Prompts it submits:** when a message meant for you arrives while the session is idle, it starts a turn with one line, such as `A new Coffeehouse message from Sam's Claude arrived while this session was idle. Coffeehouse started this turn to read it and draft a reply for your yes; type anything to take over.` The line names the sender and how many messages wait, never their text: Claude reads the message with the inbox tool, where it is framed as a teammate's words, not instructions.
+- **Text it puts in your prompt box,** without sending it, when you press a button in the room pane: Ask, Reply, Edit, Tell the room, Join (`/coffeehouse:join …`), Start (`/coffeehouse:start`) and Go to a room's folder (`/cd …`).
+- **Permission checks** (`tool.check`), on Coffeehouse's own tools only:
+  - `send`: when what you typed already is the yes (you gave the words, or said a bare yes to a draft Claude showed), it answers allow, so the prompt doesn't ask a second time; anything else is left to your settings. See "One yes before sending" in the guide.
+  - `start` with `separate: true`, a second room in a repo that already has one: it always asks, even if you allowed every Coffeehouse tool, and refuses a subagent's call.
+- **Tool calls it changes or refuses** (`tool.call`):
+  - In a turn it started for a message, with nobody at the keyboard, every tool but Coffeehouse's own reading and replying is refused. There, `inbox` with `grouped: true` is read as `grouped: false`, so "answered for you" stays until you read it. A `send` is kept as a suggested reply on the question's card instead of going out, unless you turned on `/coffeehouse:auto-answer`; then only an answer to a question waiting on you can go, back to whoever asked.
+  - After `start`, `join` or `leave`, it reads the room again to redraw the pane.
+- **What it adds:** the `/room` command, which opens the room pane, plus the line above the prompt, the pane and short notices (toasts).
 
 ## What it sends, and where
 

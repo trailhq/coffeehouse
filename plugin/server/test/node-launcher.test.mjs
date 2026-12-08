@@ -13,6 +13,10 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+// Each agent's hooks file, named for its agent where Claude Code doesn't read
+// it, so Anthropic's plugin directory doesn't take it for a Claude Code one.
+const HOOKS_FILE = { "claude-code": "hooks.json", codex: "codex-hooks.json", grok: "grok-hooks.json" };
+
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const LAUNCHER = path.join(pluginRoot, "bin", "node.sh");
 const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
@@ -143,7 +147,7 @@ test("every adapter starts its server and each hook through the launcher, never 
     assert.equal(server.command, "sh", adapter);
     assert.match(server.args[0], /(^\.|^\$\{CLAUDE_PLUGIN_ROOT\})\/bin\/node\.sh$/, adapter);
     assert.match(server.args[1], /\/server\/dist\/server\.mjs$/, adapter);
-    const hooks = readJson(path.join(pluginRoot, "adapters", adapter, "hooks.json")).hooks;
+    const hooks = readJson(path.join(pluginRoot, "adapters", adapter, HOOKS_FILE[adapter])).hooks;
     for (const [event, groups] of Object.entries(hooks)) {
       for (const hook of groups.flatMap((g) => g.hooks)) {
         assert.match(hook.command, /^sh "\$\{CLAUDE_PLUGIN_ROOT\}\/bin\/node\.sh" "\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/check-inbox\.mjs" \w+ /, `${adapter} ${event}`);
