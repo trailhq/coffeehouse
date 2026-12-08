@@ -1,5 +1,14 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Share an idea
+    url: https://github.com/trailhq/coffeehouse/discussions/new?category=ideas
+    about: Not sure it's worth building yet? Start in Ideas, where people can upvote it. Ideas with support become feature requests.
+  - name: Ask a question
+    url: https://github.com/trailhq/coffeehouse/discussions/new?category=q-a
+    about: How do I…? Ask in Q&A.
+  - name: See the roadmap
+    url: https://github.com/orgs/trailhq/projects/2
+    about: What we're building now, next and later.
   - name: Report a security problem
     url: https://github.com/trailhq/coffeehouse/security/advisories/new
     about: Report vulnerabilities privately, not in a public issue.

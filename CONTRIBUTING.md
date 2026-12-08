@@ -8,6 +8,12 @@ Read the design principles at the top of [AGENTS.md](AGENTS.md). Every change ha
 
 For anything larger than a fix, open an issue first and say what you plan to do.
 
+## Ideas, questions and the roadmap
+
+- **Ideas** you'd like feedback on go in [Discussions, Ideas](https://github.com/trailhq/coffeehouse/discussions/categories/ideas), where people can upvote them. An idea with support becomes a feature request issue.
+- **Questions** go in [Discussions, Q&A](https://github.com/trailhq/coffeehouse/discussions/categories/q-a).
+- **The roadmap** is the [Coffeehouse roadmap](https://github.com/orgs/trailhq/projects/2) board: Now, Next and Later. Maintainers move issues across it.
+
 ## Layout
 
 - `plugin/`: the Claude Code plugin. Its hooks (`hooks/`), skills (`skills/`) and MCP server (`server/`).
