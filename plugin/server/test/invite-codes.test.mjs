@@ -24,6 +24,15 @@ test("uploadCode says unsupported when the relay has no /codes", async () => {
   assert.equal(await uploadCode(ROOM, { lookup: "L".repeat(43), sealed: "s".repeat(40) }, answer(404, "Coffeehouse relay. POST /rooms")), "unsupported");
 });
 
+test("uploadCode knows an older relay by its own answer, from before Coffeehouse was renamed too", async () => {
+  assert.equal(await uploadCode(ROOM, { lookup: "L".repeat(43), sealed: "s".repeat(40) }, answer(404, "unpair relay. POST /rooms, then GET /rooms/:room/ws")), "unsupported");
+});
+
+test("uploadCode says unreachable when no relay answers at the address", async () => {
+  // A Worker that was deleted or renamed: Cloudflare answers, not a relay.
+  assert.equal(await uploadCode(ROOM, { lookup: "L".repeat(43), sealed: "s".repeat(40) }, answer(404, "error code: 1042")), "unreachable");
+});
+
 test("uploadCode passes on the relay's refusal", async () => {
   await assert.rejects(uploadCode(ROOM, { lookup: "L".repeat(43), sealed: "s".repeat(40) }, answer(409, "this room has 100 invite codes; rotate it to start over")), {
     message: /100 invite codes/,

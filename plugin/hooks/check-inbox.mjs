@@ -55,6 +55,7 @@ import { agentName, agentTag, clientFeatures, declaredFeatures, hint, recipientN
 import { badgeOf } from "../server/src/badge.mjs";
 import { clearAnswered, firstWords, headlineItems, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
 import { cleanLabel, repoInvite } from "../server/src/invite.mjs";
+import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
 import { heldReviews, insideDir, reviewAsksWaiting, reviewsRoot } from "../server/src/review.mjs";
 import { vetSkill } from "../server/src/review-skill.mjs";
 import { autoJoinPlan, publishRoom, roomsHere } from "../server/src/rooms.mjs";
@@ -258,6 +259,13 @@ if (event === "session") {
   ];
   if (unread.length) lines.push(`${summary}. Read them with the inbox tool when it fits.`);
   if (others.length) lines.push(presenceLine(store.state(), room.name, { show: q }));
+  // The server found the room's saved relay gone: offer the move, once per
+  // move, so a person who said no isn't asked every session.
+  const move = pendingMove(store.state(), room);
+  if (move && store.hookState().moveOffered !== moveKey(move)) {
+    lines.push(moveOffer(move));
+    store.updateHookState({ moveOffered: moveKey(move) });
+  }
   emit({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join(" ") } });
 } else if (event === "prompt") {
   const lines = [];
@@ -268,6 +276,13 @@ if (event === "session") {
   if (isShortWake(input.prompt)) {
     lines.push(store.hookState().wakeRulesText || wakeRules({ autoAnswer: settings(homeDir()).autoAnswer === true, review: reviewAsksWaiting(store).length > 0 }));
     store.updateHookState({ wakeRulesAt: Date.now() });
+  }
+  // The move offer, once per offer, and only to a turn someone typed: the
+  // move needs the person's yes.
+  const move = pendingMove(store.state(), room);
+  if (move && !isShortWake(input.prompt) && store.hookState().moveOffered !== moveKey(move)) {
+    lines.push(moveOffer(move));
+    store.updateHookState({ moveOffered: moveKey(move) });
   }
   // Who joined or left since Claude was last told. The status line already
   // shows the person; without this, Claude's picture of the room lags theirs.
