@@ -41063,6 +41063,48 @@ function projectDirFrom(env = process.env, fallback = process.cwd()) {
   const filled = (dir) => dir && !/^\$\{[^}]+\}/.test(dir) ? dir : null;
   return filled(env.COFFEEHOUSE_PROJECT_DIR) || filled(env.UNPAIR_PROJECT_DIR) || filled(env.CLAUDE_PROJECT_DIR) || fallback;
 }
+function gitRoot(dir, userHome = os.homedir()) {
+  let at = realOrResolved(dir);
+  for (; ; ) {
+    if (isWithin(userHome, at)) return null;
+    if (fs3.existsSync(path3.join(at, ".git"))) return at;
+    const up = path3.dirname(at);
+    if (up === at) return null;
+    at = up;
+  }
+}
+function projectStateDir(home2, folder) {
+  return path3.join(home2, "projects", createHash2("sha256").update(folder).digest("hex").slice(0, 16));
+}
+function cloneFolderOf(dir) {
+  const root = gitRoot(dir);
+  if (!root) return null;
+  try {
+    const dotGit = path3.join(root, ".git");
+    if (!fs3.statSync(dotGit).isFile()) return null;
+    const named = /^gitdir:\s*(.+?)\s*$/m.exec(fs3.readFileSync(dotGit, "utf8"));
+    if (!named) return null;
+    const gitDir = path3.resolve(root, named[1]);
+    const common = fs3.realpathSync(path3.resolve(gitDir, fs3.readFileSync(path3.join(gitDir, "commondir"), "utf8").trim()));
+    if (path3.basename(common) !== ".git") return null;
+    const clone2 = path3.dirname(common);
+    if (clone2 === root) return null;
+    return path3.join(clone2, path3.relative(root, realOrResolved(dir)));
+  } catch {
+    return null;
+  }
+}
+function isWithin(dir, parent) {
+  const rel = path3.relative(realOrResolved(parent), realOrResolved(dir));
+  return rel === "" || !rel.startsWith("..") && !path3.isAbsolute(rel);
+}
+function realOrResolved(dir) {
+  try {
+    return fs3.realpathSync(dir);
+  } catch {
+    return path3.resolve(dir);
+  }
+}
 function sessionFile(home2, pid) {
   return path3.join(home2, "sessions", `${pid}.json`);
 }
@@ -41201,9 +41243,17 @@ var Store = class {
       real = fs3.realpathSync(projectDir);
     } catch {
     }
-    const key = createHash2("sha256").update(real).digest("hex").slice(0, 16);
-    this.dir = path3.join(home2, "projects", key);
+    this.dir = projectStateDir(home2, real);
     this.projectDir = real;
+    this.sharedFrom = null;
+    if (!fs3.existsSync(this.file("room.json")) && autoJoinNote(home2, real)?.state !== "left") {
+      const clone2 = cloneFolderOf(real);
+      const dir = clone2 && projectStateDir(home2, clone2);
+      if (dir && fs3.existsSync(path3.join(dir, "room.json"))) {
+        this.dir = dir;
+        this.sharedFrom = clone2;
+      }
+    }
   }
   file(name) {
     return path3.join(this.dir, name);
@@ -41230,7 +41280,7 @@ var Store = class {
     return this.readJson("room.json", null);
   }
   saveRoom(room) {
-    this.writeJson("room.json", { ...room, projectDir: this.projectDir });
+    this.writeJson("room.json", { ...room, projectDir: this.sharedFrom ?? this.projectDir });
   }
   state() {
     return { lastSeq: 0, readSeq: 0, receiptSeq: 0, reads: {}, members: [], connected: false, ...this.readJson("state.json", {}) };
@@ -41901,7 +41951,7 @@ function leakIn(text2, { room = null, messages = [] } = {}) {
   }
   return null;
 }
-function environment({ version: version2, client, node: node2, platform, arch, room, state, messages = 0, lastError, defaultRelay }) {
+function environment({ version: version2, client, node: node2, platform, arch, room, state, messages = 0, lastError, defaultRelay: defaultRelay2 }) {
   const plain = (s) => String(s ?? "").replace(/[^\w .@/+-]/g, "").slice(0, 60);
   const lines = [`Coffeehouse ${version2 ?? "(version unknown)"}`];
   if (client?.name) lines.push(`${plain(client.name)} ${plain(client.version)}`.trim());
@@ -41919,7 +41969,7 @@ function environment({ version: version2, client, node: node2, platform, arch, r
   return [
     ...lines,
     `Room: ${how}, ${messages} messages`,
-    `Relay: ${sameRelay(room.relayUrl, defaultRelay) ? "the default one" : "a custom one"}`
+    `Relay: ${sameRelay(room.relayUrl, defaultRelay2) ? "the default one" : "a custom one"}`
   ];
 }
 function hostOf(url2) {
@@ -41971,6 +42021,44 @@ async function fileIssue({ repo, title, body }, runner = run2) {
   const url2 = squash2(out.stdout).split(" ").find((word) => word.startsWith(`https://github.com/${repo}/issues/`) && /\/issues\/\d+$/.test(word));
   return { filed: true, url: url2 ?? null };
 }
+
+// src/relay-move.mjs
+var RELAY_FALLBACK = /relay\. POST \/rooms/i;
+async function relayAt(relayUrl, fetchImpl = fetch) {
+  let res;
+  try {
+    res = await fetchImpl(new URL("/", relayUrl), { redirect: "manual", signal: AbortSignal.timeout(1e4) });
+  } catch {
+    return "unknown";
+  }
+  const body = await res.text().catch(() => "");
+  if (RELAY_FALLBACK.test(body)) return "relay";
+  return res.status === 404 ? "none" : "unknown";
+}
+function moveTarget({ env = process.env, builtIn }) {
+  return env.COFFEEHOUSE_RELAY_URL || env.UNPAIR_RELAY_URL || builtIn;
+}
+async function relayMove({ relayUrl, defaultRelay: defaultRelay2, probe = relayAt }) {
+  if (!defaultRelay2 || sameRelay(relayUrl, defaultRelay2)) return null;
+  if (await probe(relayUrl) !== "none") return null;
+  if (await probe(defaultRelay2) !== "relay") return null;
+  return { from: relayUrl, to: defaultRelay2 };
+}
+function moveRoom(store2, to) {
+  const before = store2.room();
+  const { code, registered, ...rest } = before;
+  store2.saveRoom({ ...rest, relayUrl: to, movedFrom: before.relayUrl });
+  return before;
+}
+function undoMove(store2, before) {
+  store2.saveRoom(before);
+}
+function pendingMove(state, room) {
+  const gone = state?.relayGone;
+  return gone && room && sameRelay(gone.from, room.relayUrl) ? gone : null;
+}
+var moveKey = (move) => move ? `${move.from} ${move.to}` : null;
+var moveOffer = (gone) => `No Coffeehouse relay answers at this room's saved address, ${gone.from}, so this session can't reach the room. Your default relay, ${gone.to}, answers. Ask your user, once, whether to move this room there (its credentials go to that relay); on a yes, use the move_room tool.`;
 
 // src/github.mjs
 var GITHUB = (process.env.COFFEEHOUSE_GITHUB_URL || process.env.UNPAIR_GITHUB_URL || "https://github.com").replace(/\/+$/, "");
@@ -42290,7 +42378,7 @@ async function uploadCode(room, { lookup, sealed, ticketHash = null }, fetchImpl
   );
   if (res.ok) return "ok";
   const why = await res.text();
-  if (res.status === 404 && !/no such room/.test(why)) return "unsupported";
+  if (res.status === 404 && !/no such room/.test(why)) return RELAY_FALLBACK.test(why) ? "unsupported" : "unreachable";
   throw new Error(why || `the relay answered ${res.status}`);
 }
 async function fetchCode(relayUrl, lookup, fetchImpl = fetch) {
@@ -42746,7 +42834,7 @@ function originUrl(dir) {
     return "";
   }
 }
-async function findRepoRooms({ projectDir, home: home2, listRepoRooms: listRepoRooms2, defaultRelay }) {
+async function findRepoRooms({ projectDir, home: home2, listRepoRooms: listRepoRooms2, defaultRelay: defaultRelay2 }) {
   const commits = rootCommits(projectDir);
   if (!commits.length) return [];
   const found = /* @__PURE__ */ new Map();
@@ -42775,7 +42863,7 @@ async function findRepoRooms({ projectDir, home: home2, listRepoRooms: listRepoR
   for (const commit of commits) {
     let entries;
     try {
-      entries = await listRepoRooms2(defaultRelay, repoKeyOf(commit));
+      entries = await listRepoRooms2(defaultRelay2, repoKeyOf(commit));
     } catch {
       entries = null;
     }
@@ -42785,7 +42873,7 @@ async function findRepoRooms({ projectDir, home: home2, listRepoRooms: listRepoR
       const label = cleanLabel(e.label);
       if (!label) continue;
       if (e.visibility === "private") {
-        add(defaultRelay, e.room, { source: "directory", label, visibility: "private", joinable: false, ask: plainNames(e.ask) });
+        add(defaultRelay2, e.room, { source: "directory", label, visibility: "private", joinable: false, ask: plainNames(e.ask) });
         continue;
       }
       if (typeof e.sealed !== "string" || opened >= MAX_OPENED) continue;
@@ -42796,7 +42884,7 @@ async function findRepoRooms({ projectDir, home: home2, listRepoRooms: listRepoR
       } catch {
         continue;
       }
-      if (!sameRelay(invite.relayUrl, defaultRelay) || invite.room !== e.room) continue;
+      if (!sameRelay(invite.relayUrl, defaultRelay2) || invite.room !== e.room) continue;
       add(invite.relayUrl, invite.room, { source: "directory", label, visibility: "public", joinable: true, invite });
     }
   }
@@ -42900,12 +42988,12 @@ async function openFromRepo(commit, sealed) {
   if (![u, r, t, k].every((v) => typeof v === "string" && v.length > 0)) throw new Error("this repo's entry can't be opened here");
   return { relayUrl: u, room: r, token: t, key: k };
 }
-async function resolveInvite(text2, { fetchCode: fetchCode2, defaultRelay }) {
+async function resolveInvite(text2, { fetchCode: fetchCode2, defaultRelay: defaultRelay2 }) {
   const input2 = String(text2 ?? "").trim();
   if (input2.startsWith("up1.")) return decodeInvite(input2);
   const parsed = parseCode(input2);
   if (!parsed) throw new Error("that isn't an invite: paste the code (like K7QM-4XPA-9RTW-HD3F) or the up1. text");
-  const relay = parsed.relayUrl ?? defaultRelay;
+  const relay = parsed.relayUrl ?? defaultRelay2;
   let sealed;
   try {
     sealed = await fetchCode2(relay, await codeLookup(parsed.code));
@@ -43052,9 +43140,22 @@ function connect(room) {
     noCount: countsOff()
   });
   connection.connect();
-  void connected(15e3).then((ok) => ok ? registerRoom() : null).catch((err) => log(`coffeehouse: couldn't list the room under this repo: ${err.message}`));
+  void connected(15e3).then((ok) => {
+    if (!ok) return checkRelayGone(room);
+    if (store.state().relayGone) store.updateState({ relayGone: null });
+    return registerRoom();
+  }).catch((err) => log(`coffeehouse: after connecting: ${err.message}`));
   void connected(15e3).then((ok) => ok && !store.room()?.code && store.state().creator && roomVisibility() === "public" ? standingCode() : null).catch((err) => log(`coffeehouse: couldn't make the room's code: ${err.message}`));
 }
+var defaultRelay = () => moveTarget({ builtIn: BUILT_IN_RELAY });
+async function checkRelayGone(room) {
+  const found = await relayMove({ relayUrl: room.relayUrl, defaultRelay: defaultRelay() });
+  if (store.room()?.room !== room.room) return;
+  const move = found && store.state().moveFailed === moveKey(found) ? null : found;
+  store.updateState({ relayGone: move });
+  if (move) log(`coffeehouse: no relay answers at ${move.from}; the default relay, ${move.to}, can take the room on the person's yes`);
+}
+var relayGone = () => pendingMove(store.state(), store.room());
 async function registerRoom() {
   const room = store.room();
   if (!room) return;
@@ -43315,7 +43416,7 @@ tool(
     }
   },
   async ({ name, visibility = "public", relay_url, separate, purpose }) => {
-    if (store.room()) return fail("This project is already in a room. Use the status tool, or the leave tool first.");
+    if (store.room()) return fail(`${alreadyInRoom()} Use the status tool, or the leave tool first.`);
     if (separate) {
       if (!FEATURES.commands) return fail("Start a second room from Claude Code: it asks you directly before splitting the team.");
       if (!purpose) return fail("A separate room needs a purpose (what it's for), as the user put it; it becomes the room's label.");
@@ -43354,9 +43455,9 @@ tool(
 );
 var repoRooms = [];
 async function repoRoomsHere() {
-  const defaultRelay = newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY }).url;
+  const defaultRelay2 = newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY }).url;
   try {
-    repoRooms = await findRepoRooms({ projectDir: store.projectDir, home, listRepoRooms, defaultRelay });
+    repoRooms = await findRepoRooms({ projectDir: store.projectDir, home, listRepoRooms, defaultRelay: defaultRelay2 });
   } catch (err) {
     log(`coffeehouse: couldn't look for this repo's rooms: ${err.message}`);
     repoRooms = [];
@@ -43406,11 +43507,12 @@ async function oneTimeCode() {
   const invite = { ...room };
   const sealed = await sealInvite(code, { ...invite, ticket });
   const ticketHash = createHash4("sha256").update(ticket).digest("base64url");
-  if (await uploadCode(invite, { lookup: await codeLookup(code), sealed, ticketHash }) === "unsupported") {
-    throw new Error("this relay doesn't support private rooms yet");
-  }
+  const uploaded = await uploadCode(invite, { lookup: await codeLookup(code), sealed, ticketHash });
+  if (uploaded === "unreachable") return { unreachable: true };
+  if (uploaded === "unsupported") throw new Error("this relay doesn't support private rooms yet");
   return { code, oneTime: true };
 }
+var UNREACHABLE = (relayUrl) => `no Coffeehouse relay answers at this room's address, ${relayUrl}. If your team's relay moved, ask a member which address the room is at now.`;
 var STALE_INVITE = "this room's invite was changed: pull the repo's latest .coffeehouse.json, or ask a member for the new invite";
 var standingCodeRun = null;
 function standingCode() {
@@ -43437,12 +43539,15 @@ async function makeStandingCode() {
   const code = newCode();
   const invite = { ...room };
   const sealed = await sealInvite(code, invite);
-  if (await uploadCode(invite, { lookup: await codeLookup(code), sealed }) === "unsupported") return { unsupported: true };
+  const uploaded = await uploadCode(invite, { lookup: await codeLookup(code), sealed });
+  if (uploaded !== "ok") return { [uploaded]: true };
   if (store.room()?.room === room.room) store.saveRoom({ ...store.room(), code });
   return { code };
 }
 async function invitation() {
   const room = store.room();
+  if (relayGone() && !store.state().connected) return `No invite was made: ${UNREACHABLE(room.relayUrl)}
+${moveOffer(relayGone())} Once it's moved, ask for the invite again.`;
   const isPrivate = roomVisibility() === "private";
   let got;
   try {
@@ -43452,6 +43557,12 @@ async function invitation() {
   }
   const warning = isPrivate ? "(it's for one person: it works once, within 12 hours, and nobody else can use it after them)" : "(anyone who has it can read the room, so don't post it in a public channel)";
   if (got.stale) return `No invite was made: ${STALE_INVITE}. Once the repo is pulled, ask again.`;
+  if (got.unreachable) {
+    await checkRelayGone(room);
+    const gone = relayGone();
+    return `No invite was made: ${UNREACHABLE(room.relayUrl)}${gone ? `
+${moveOffer(gone)} Once it's moved, ask for the invite again.` : ""}`;
+  }
   if (got.lookup) return `No invite was made: this room's invite was changed, and the newer code in the repo couldn't be looked up yet (${got.lookup}). Try again in a moment.`;
   if (got.code) {
     return inviteReply(`Give the user this text to send their teammate by direct message ${warning}.`, installText(repository()), inviteText(null, { code: got.code, oneTime: got.oneTime === true }));
@@ -43482,6 +43593,41 @@ tool(
     } catch (err) {
       return fail(`Couldn't make the room private: ${err.message}`);
     }
+  }
+);
+tool(
+  "move_room",
+  {
+    description: "Move this project's room to the person's default relay, when no relay answers at the room's saved address any more (status and the session's notes say when). Same room, members and messages. Use only after the user's yes.",
+    inputSchema: {}
+  },
+  async () => {
+    if (!store.room()) return fail(`Not in a room. ${START_OR_JOIN}`);
+    const room = store.room();
+    const move = await relayMove({ relayUrl: room.relayUrl, defaultRelay: defaultRelay() });
+    store.updateState({ relayGone: move });
+    if (!move) {
+      return fail(
+        `Not moved: either a relay still answers at ${room.relayUrl}, it can't be told right now (the network may be down), or your default relay, ${defaultRelay()}, isn't another relay that answers.`
+      );
+    }
+    const before = moveRoom(store, move.to);
+    store.updateState({ connected: false });
+    connect(store.room());
+    const others = "Other sessions open in this folder keep the old address until they're restarted.";
+    if (await connected(2e4)) {
+      store.updateState({ relayGone: null });
+      return text(`Moved this room from ${move.from} to ${move.to}, and connected. ${others} Teammates still saved at the old address get the same offer when this is their default relay too. /coffeehouse:invite makes a new short code here.`);
+    }
+    if (connection?.needsSignIn) {
+      store.updateState({ relayGone: null });
+      return text(`Moved this room from ${move.from} to ${move.to}, which has the room and asks for GitHub sign-in before letting this session in: ${connection.needsSignIn}. ${others}`);
+    }
+    const why = connection?.lastError ?? "it didn't let this session in";
+    undoMove(store, before);
+    store.updateState({ relayGone: null, moveFailed: moveKey(move) });
+    connect(store.room());
+    return fail(`Not moved: ${move.to} didn't take the room (${why}), so it stays saved at ${move.from}, and this move won't be offered again. The room may live on another relay: ask a member which address it's at now.`);
   }
 );
 tool(
@@ -43576,7 +43722,7 @@ tool(
     }
   },
   async ({ invite, repo_room, name }) => {
-    if (store.room()) return fail("This project is already in a room. Use the leave tool first.");
+    if (store.room()) return fail(`${alreadyInRoom()} Use the leave tool first.`);
     if (invite === void 0 === (repo_room === void 0)) return fail("Give either an invite or repo_room, not both.");
     let chosen = null;
     if (repo_room !== void 0) {
@@ -43785,7 +43931,7 @@ function welcomeBrief(me) {
 tool(
   "send",
   {
-    description: "Send a message to the teammates' coding agents in this project's room. Every message needs the user's yes, once: if they gave you the words in their own message, send those words as they are, adding nothing, and show in one line what went out; otherwise show them the exact message and ask before calling this. The one exception, only when the prompt that started the turn says so: an answer to an ask that arrived while the session sat idle, sent from what you already know. kind: tell = a decision, finished work or heads-up; ask = a question you need answered; answer = a reply to an ask (set reply_to). to: who it's for, by name. Address an ask to the person who should answer it, so only they are asked; leave to out for the whole room. An answer goes to whoever asked unless you say otherwise. Never include secrets, credentials, .env contents or private notes.",
+    description: `Send a message to the teammates' coding agents in this project's room. Every message needs the user's yes first, even when they gave you the words: show them the exact message word for word, set apart as a quote, say who it goes to (for an answer, the question's number as #N), ask "Send it?", and call this only after they say yes, with exactly what you showed. The one exception, only when the prompt that started the turn says so: an answer to an ask that arrived while the session sat idle, sent from what you already know. kind: tell = a decision, finished work or heads-up; ask = a question you need answered; answer = a reply to an ask (set reply_to). to: who it's for, by name. Address an ask to the person who should answer it, so only they are asked; leave to out for the whole room. An answer goes to whoever asked unless you say otherwise. Never include secrets, credentials, .env contents or private notes.`,
     inputSchema: {
       kind: external_exports.enum(KINDS),
       body: external_exports.string().min(1).max(MAX_BODY_CHARS),
@@ -44089,10 +44235,12 @@ tool(
       [
         `You are ${room.name} in room ${room.room} on ${room.relayUrl}. ${github}`,
         room.label ? `The room is called ${JSON.stringify(cleanLabel(room.label))}.` : null,
+        store.sharedFrom ? `This worktree is in the room of its clone, ${store.sharedFrom}.` : null,
         s.requireSignIn ? "This room requires GitHub sign-in." : null,
         signIn && signIn.room === room.room && signIn.status !== "done" ? signInText(signIn) : null,
         connection?.needsSignIn ? `Waiting on sign-in: ${connection.needsSignIn}.` : null,
         connection?.refused ? `Refused: ${connection.refused}.` : null,
+        relayGone() ? moveOffer(relayGone()) : null,
         s.connected ? `Connected. ${presenceLine(s, room.name, { show: who, full: true })}` : `Not connected (${connection?.lastError ?? "connecting"}).`,
         `Unread: ${store.unread().length}. Messages in room: ${store.messages().length}.`,
         `Answering questions without you: ${settings(homeDir()).autoAnswer === true ? "on" : "off"} (${FEATURES.wake ? hint(FEATURES, "auto-answer", "ask to change it") : "works only in an agent that can wake an idle session, such as Claude Code"}).`,
@@ -44366,6 +44514,18 @@ tool(
   async () => {
     const left = store.room();
     if (!left) return text("Not in a room.");
+    const clone2 = store.sharedFrom;
+    if (clone2) {
+      try {
+        noteAutoJoin(home, store.projectDir, { state: "left", room: left.room, at: Date.now() });
+      } catch (err) {
+        return fail(`Couldn't leave: ${err.message}`);
+      }
+      connection?.close();
+      connection = null;
+      store = new Store(home, store.projectDir);
+      return text(`This worktree left the room. Its clone, ${clone2}, and the clone's other worktrees are still in it. Start or join a room here to give this worktree one of its own.`);
+    }
     connection?.close();
     connection = null;
     store.leave();
@@ -44377,6 +44537,9 @@ tool(
     return text("Left the room and deleted the local messages. Teammates keep their own copies.");
   }
 );
+function alreadyInRoom() {
+  return store.sharedFrom ? `This worktree is already in the room of its clone, ${store.sharedFrom}.` : "This project is already in a room.";
+}
 function markOffline() {
   try {
     if (store.room() && connection?.ownsState()) store.updateState({ connected: false, members: [] });

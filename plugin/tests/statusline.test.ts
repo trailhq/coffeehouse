@@ -623,7 +623,7 @@ test('a woken turn only drafts unless the person turned auto-answer on', async (
   expect(shown.prompts[0]).toContain("pass your reply to the send tool (kind answer, reply_to its number). It won't be sent")
   expect(shown.prompts[0]).toContain("waits on the question's card in the room pane, for me to send with one press")
   // The room isn't on screen: the reply is shown in the chat for one yes.
-  expect(shown.prompts[0]).toContain('show me the reply word for word as a quote (>) and ask "Send it?"')
+  expect(shown.prompts[0]).toContain('show me the reply word for word as a quote (>), with the number of the question it answers as #N, and ask "Send it?"')
   expect(shown.prompts[0]).toContain('call no tool but inbox and that send,')
   expect(shown.logs).toEqual([])
 })
@@ -674,7 +674,12 @@ test('with auto-answer on, a woken answer only answers a question waiting on the
 test('an answer the person sends themselves is not noted as answered for them', async ($, on) => {
   const shown = engine(on, [{ ...NONE, autoAnswer: true }, { ...QUESTION, autoAnswer: true }], 1)
   await wokenTurn($, on, [])
-  await $.turn.start({ text: 'answer them', turnId: 't2' })
+  // The person gives the answer themselves, Claude shows it, and they say yes.
+  await $.prompt.submit({ text: 'Reply to #1 with: HubSpot form.', turnId: 't2', wait: false, origin: { kind: 'composer' } })
+  await $.turn.start({ text: 'Reply to #1 with: HubSpot form.', turnId: 't2' })
+  await $.turn.complete({ answer: 'Your reply to Riley (#1):\n\n> HubSpot form.\n\nSend it?', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't2' })
+  await $.prompt.submit({ text: 'yes', turnId: 't3', wait: false, origin: { kind: 'composer' } })
+  await $.turn.start({ text: 'yes', turnId: 't3' })
   await $.tool.call({ tool: SEND, kind: 'answer', reply_to: 1, body: 'HubSpot form.' })
 
   expect(shown.sends).toEqual(['answer'])
@@ -731,7 +736,11 @@ test('with auto-answer on, a woken turn still cannot send a note or a question',
 test("sends in the person's own turns are left alone", async ($, on) => {
   const shown = engine(on, [{ ...NONE, autoAnswer: true }, { ...QUESTION, autoAnswer: true }], 1)
   await wokenTurn($, on, [])
-  await $.turn.start({ text: 'tell them', turnId: 't2' })
+  await $.prompt.submit({ text: 'tell the room I pushed the fix.', turnId: 't2', wait: false, origin: { kind: 'composer' } })
+  await $.turn.start({ text: 'tell the room I pushed the fix.', turnId: 't2' })
+  await $.turn.complete({ answer: 'To the room:\n\n> I pushed the fix.\n\nSend it?', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't2' })
+  await $.prompt.submit({ text: 'yes', turnId: 't3', wait: false, origin: { kind: 'composer' } })
+  await $.turn.start({ text: 'yes', turnId: 't3' })
   await $.tool.call({ tool: SEND, kind: 'tell', body: 'I pushed the fix.' })
 
   expect(shown.sends).toEqual(['tell'])

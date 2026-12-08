@@ -15,6 +15,7 @@ import { KINDS, isPlainName, isVersion } from "./store.mjs";
 import { plainClient } from "./agent.mjs";
 import { plainReview } from "./review.mjs";
 import { restoreFormerToken } from "./rooms.mjs";
+import { RELAY_FALLBACK } from "./relay-move.mjs";
 
 // A request to the relay, at a path on its address.
 const relayFetch = (relayUrl, path, init, fetchImpl = fetch) => fetchImpl(new URL(path, relayUrl), init);
@@ -97,7 +98,8 @@ export async function redeemTicket(invite, { ticket, member, name }, fetchImpl =
 }
 
 // Stores an invite code's sealed copy on the room's relay, as a member.
-// "unsupported" when the relay is older than codes (it has no such route).
+// "unsupported" when the relay is older than codes (it has no such route),
+// "unreachable" when no relay answers at the room's address.
 // A private room's code also carries the hash of its one-time ticket, and
 // the name of who made it, for the room's record of invites.
 export async function uploadCode(room, { lookup, sealed, ticketHash = null }, fetchImpl = fetch) {
@@ -110,7 +112,7 @@ export async function uploadCode(room, { lookup, sealed, ticketHash = null }, fe
   );
   if (res.ok) return "ok";
   const why = await res.text();
-  if (res.status === 404 && !/no such room/.test(why)) return "unsupported";
+  if (res.status === 404 && !/no such room/.test(why)) return RELAY_FALLBACK.test(why) ? "unsupported" : "unreachable";
   throw new Error(why || `the relay answered ${res.status}`);
 }
 

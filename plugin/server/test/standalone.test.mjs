@@ -235,7 +235,7 @@ test("the tools are named for what they do in a room, with no pair_ prefix left 
   const s = await plainSession({ home, cwd: tmp("coffeehouse-names-proj-") });
   try {
     const tools = (await s.client.listTools()).tools.map((t) => t.name).sort();
-    assert.deepEqual(tools, ["auto_answer", "away", "badge", "feedback", "follow", "history", "inbox", "invite", "invites", "join", "leave", "make_private", "remove", "require_sign_in", "review", "rotate", "send", "start", "stats", "status", "verify"]);
+    assert.deepEqual(tools, ["auto_answer", "away", "badge", "feedback", "follow", "history", "inbox", "invite", "invites", "join", "leave", "make_private", "move_room", "remove", "require_sign_in", "review", "rotate", "send", "start", "stats", "status", "verify"]);
   } finally {
     await s.client.close();
   }
@@ -250,4 +250,72 @@ test("the skills, READMEs and docs name no pair_ tool", () => {
     ...fs.readdirSync(path.join(pluginRoot, "..", "docs")).filter((f) => f.endsWith(".md")).map((f) => path.join(pluginRoot, "..", "docs", f)),
   ];
   for (const file of files) assert.doesNotMatch(fs.readFileSync(file, "utf8"), /\bpair_[a-z]/, path.relative(path.join(pluginRoot, ".."), file));
+});
+
+// A clone and two linked worktrees of it, made with git itself, outside the
+// session's home.
+function cloneWithWorktrees() {
+  const top = fs.realpathSync(tmp("coffeehouse-clone-"));
+  const main = path.join(top, "main");
+  fs.mkdirSync(main);
+  const git = (...args) => execFileSync("git", args, { cwd: main, stdio: "ignore" });
+  git("init", "-q");
+  git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "start");
+  git("worktree", "add", "-q", "-b", "one", path.join(top, "one"));
+  git("worktree", "add", "-q", "-b", "two", path.join(top, "two"));
+  return { main, one: path.join(top, "one"), two: path.join(top, "two") };
+}
+
+const until = async (check, ms = 8000) => {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 200))) if (await check()) return true;
+  return false;
+};
+
+test("a worktree's session is in its clone's room; start and join say so, and leave takes out only that worktree", async () => {
+  const home = tmp("coffeehouse-wt-home-");
+  const { main, one, two } = cloneWithWorktrees();
+  const coffeehouse = path.join(home, ".coffeehouse");
+  new Store(coffeehouse, main).saveRoom({ relayUrl: "http://127.0.0.1:9", room: "r1", token: "t", key: newKey(), name: "Alex", member: "m".repeat(43) });
+  const s = await plainSession({ home, cwd: one });
+  const other = await plainSession({ home, cwd: two });
+  try {
+    const status = (await s.call("status")).text;
+    assert.match(status, /You are Alex in room r1/);
+    assert.ok(status.includes(`This worktree is in the room of its clone, ${main}.`), status);
+    const start = await s.call("start", { name: "Alex" });
+    assert.equal(start.isError, true);
+    assert.ok(start.text.includes(`already in the room of its clone, ${main}`), start.text);
+    const join = await s.call("join", { invite: "x", name: "Alex" });
+    assert.equal(join.isError, true);
+    assert.ok(join.text.includes(`already in the room of its clone, ${main}`), join.text);
+
+    const left = await s.call("leave");
+    assert.equal(left.isError, false);
+    assert.match(left.text, /This worktree left the room/);
+    assert.match((await s.call("status")).text, /Not in a room/);
+    // The server re-checks its folder every 2 seconds: leaving has to stick.
+    await new Promise((r) => setTimeout(r, 2500));
+    assert.match((await s.call("status")).text, /Not in a room/, "still out after the server re-checks its folder");
+    assert.equal(new Store(coffeehouse, main).room().room, "r1", "the clone keeps its room");
+    assert.match((await other.call("status")).text, /You are Alex in room r1/, "the other worktree stays in it");
+  } finally {
+    await s.client.close();
+    await other.client.close();
+  }
+});
+
+test("a running worktree session follows its clone into a room, and out of it", async () => {
+  const home = tmp("coffeehouse-wt-home-");
+  const { main, one } = cloneWithWorktrees();
+  const coffeehouse = path.join(home, ".coffeehouse");
+  const s = await plainSession({ home, cwd: one });
+  try {
+    assert.match((await s.call("status")).text, /Not in a room/);
+    new Store(coffeehouse, main).saveRoom({ relayUrl: "http://127.0.0.1:9", room: "r1", token: "t", key: newKey(), name: "Alex", member: "m".repeat(43) });
+    assert.ok(await until(async () => /You are Alex in room r1/.test((await s.call("status")).text)), "joins the clone's room once the clone has one");
+    new Store(coffeehouse, main).leave();
+    assert.ok(await until(async () => /Not in a room/.test((await s.call("status")).text)), "out once the clone leaves");
+  } finally {
+    await s.client.close();
+  }
 });

@@ -51,18 +51,14 @@ After the main item come short notes for anything lower on the list that is also
 - A question to you leads the line until you look at it in the room pane, answered or not; your Claude still treats it as open (and may draft a reply) until someone answers it, for a working day. A reply stays new until you press `Mark all read` in the room pane, however old it is, so an answer that came overnight is still there in the morning. The newest eight are listed and the rest counted. "Answered for you" clears when you next send a prompt in that session or open the inbox.
 - "Seen" shows only on a question you're waiting on, from the read receipt of the person you asked, or anyone's for a question to the room. Who has read your other messages, and a teammate whose invite looks damaged, are in `/coffeehouse:status`.
 
-### One yes before sending
+### Your yes before sending
 
-Nothing is sent without your yes, and you give it once:
+Nothing is sent without your yes in the chat, and in Claude Code Coffeehouse enforces it: a send you didn't say yes to is refused, and Claude is told to show you the message and ask.
 
-- **Your own words.** When you tell Claude what to say ("say hi to Vidushi", "tell the room I'm off for lunch"), that was the yes: it sends your words as they are, adding nothing, and shows in one line what went out.
-- **A reply Claude drafted.** Claude shows it, word for word, and asks once. In the room pane, Send on the card is that yes.
-- **No second prompt.** In Claude Code, the send tool's permission prompt doesn't ask again when the yes is plain from what you typed:
-  - you asked for a send ("say", "tell", "send", "reply" and the like), and the message is an unbroken run of words from that prompt, give or take the name of who it's for, going to someone you named there (or the room, if you said the room), or
-  - Claude showed the draft set apart (as a quote or a paragraph of its own) and asked whether to send it, you typed a bare yes ("yes", "send it"), and the message is that draft, whole.
-
-  Anything else gets the permission prompt as before, such as a word you didn't type, an emoji Claude added, someone you didn't name, or a yes to a different question.
-- The room pane's Send needs no prompt from Claude Code 2.1.335 on. Older versions refuse a plugin's own call to its server, so there Send goes through the permission prompt (or the auto-mode classifier) once more.
+- **Every message, shown first.** Claude shows you the exact message set apart (as a quote or a paragraph of its own), says who it goes to (for a reply, the question's number), and asks whether to send it, even when you tell it what to say ("say hi to Vidushi", "tell the room I'm off for lunch"): you see exactly what goes out. Your bare yes ("yes", "send it") sends that draft, whole. A changed draft, or a yes to some other question, is refused.
+- **Nobody at the keyboard, nothing sent.** A run with no one to say yes, such as `claude -p` or a script, can't send: every send is refused. Turns Coffeehouse starts for a message keep their own rules: a drafted answer waits on the card in the room pane, or goes out at once if you turned on `/coffeehouse:auto-answer`.
+- **Then Claude Code's prompt.** With your chat yes, the send goes on to your own permission settings: by default Claude Code's prompt asks once more. To make the chat yes the only one, choose "always allow" for Coffeehouse's send tool in that prompt. That only skips the prompt: a send without your chat yes is still refused, whatever your settings or permission mode.
+- **The room pane's Send** is the yes itself. From Claude Code 2.1.335 on it needs no prompt; older versions refuse a plugin's own call to its server, so there Send goes through the permission prompt (or the auto-mode classifier) once more.
 
 Collapse the band with ctrl+x ctrl+a. When a teammate's message arrives, a small notice also pops up at the top right, with their first words and the folder it came to (`Maya's Claude asked you a question: "should the page stay up…" · site`), even while your session is idle.
 
@@ -72,7 +68,7 @@ Collapse the band with ctrl+x ctrl+a. When a teammate's message arrives, a small
 - **One exception: a teammate asked you to review a pull request.** That turn may also check the pull request's commit out in a copy of its own (under `~/.coffeehouse`, never in your checkout), read files inside that copy, and run the checks you named yourself in `~/.coffeehouse/settings.json` (`"reviewChecks": { "test": "npm ci && npm test" }`; none run unless you set them, because running a check runs the pull request's code on your machine). It can also load your own skills, so the review is done the way you review. A skill adds instructions, not tools: whatever it tells your Claude to run or open is held to the same limits. A skill that does more than instruct as it loads is refused, and your Claude says so and reviews without it. That means a skill that runs a command when it loads (``!`…` ``), runs in an agent of its own (`context: fork`) or sets up hooks, and any skill whose file can't be found on your machine (a built-in one, one from an MCP server, one from a plugin loaded with `--plugin-dir`). Files a skill keeps beside its `SKILL.md` can't be read in that turn. On Codex this doesn't apply: its hooks see no skill being loaded. It can't edit, push or run anything else. Its findings are sent to the author's Claude only if you turned on `/coffeehouse:auto-answer`; otherwise they wait as a draft. What only you can decide always waits for you.
 - **Your rooms are kept in `~/.coffeehouse`**, one per project folder, so reinstalling the plugin keeps them. Don't delete that folder, because it holds the secret that owns your name in each room.
 - **Only what's meant for you interrupts you.** A message addressed to you, an answer to your question, or an `@YourName` mention pops up and can wake your session. In a room of more than two, messages to the whole room wait quietly in the unread count. In a pair, everything is for you.
-- **One room per project folder.** Two worktrees count as two folders, so you can try two people on one machine.
+- **One room per project folder, and a repo's worktrees share it.** A worktree (`git worktree add`) with no room of its own is in its clone's room, as you. Leaving the room in a worktree takes only that worktree out, and starting or joining a room there afterwards gives it one of its own. To try two people on one machine, use two clones, or two worktrees of a clone that isn't in a room.
 - **An idle session wakes up for new messages.** It waits while you're typing a prompt or while a turn is running, and messages already waiting when you open a session don't wake it. With several sessions in one folder, only one wakes.
 
 ## Private rooms and changing the invite
@@ -80,6 +76,7 @@ Collapse the band with ctrl+x ctrl+a. When a teammate's message arrives, a small
 - **Private rooms.** Each invite code is for one person. It works once, within 12 hours (or less, if the relay is set shorter), and nobody else can use it after them. The relay admits only the member secrets it let in, so a leaked room token isn't enough. Any member can make an invite (`/coffeehouse:invite`), and `/coffeehouse:invites` lists who made each and who used it. A private room is never published in the repo; its listing on the relay names only who to ask.
 - **Making a room private** (`/coffeehouse:make-private`, creator only) keeps everyone already in it, stops every invite made before, and can't be undone.
 - **Changing a public room's invite** (`/coffeehouse:rotate`, creator only) gives the room a new token. The relay keeps the old token for members it already knows, so nobody has to rejoin, and refuses it from anyone new. Old codes answer "this room's invite was changed: pull the repo's latest .coffeehouse.json". The badge keeps its address. The new code goes into `.coffeehouse.json`; when teammates pull, their plugin looks it up once and takes the new token, and until then they can't make new codes.
+- **A relay that moved.** A room is saved with its relay's address, and nothing at an old address can send anyone on once the relay there is gone (its Worker deleted, or its workers.dev subdomain renamed). When a session can't connect, the plugin asks the saved address's root, with no credential, whether a relay is there. If the address answers 404 without being a relay (Cloudflare's "error code: 1042", say) and the person's default relay (`COFFEEHOUSE_RELAY_URL`, or the built-in one; not the repo's `relay`, which a branch decides) is another address that does, status, the session's notes and `/coffeehouse:invite` offer to move the room there, and the `move_room` tool moves it on the person's yes. The room's credentials go only to that default relay, never to an address an invite or a relay names. If the new relay doesn't let the session in, the room stays saved where it was and that move isn't offered again; if it asks for GitHub sign-in, the room is there, so it stays moved and you sign in there. Being offline, or a relay behind a VPN or access proxy answering 401, 403 or a redirect, never looks like a relay that's gone. Other sessions open in the same folder pick up the move when restarted.
 - **Who can do what.** Only the room's creator can rotate the invite or make the room private: repos and automation depend on the committed invite, so one person decides when it changes. A relay can refuse public rooms outright (`ROOM_VISIBILITY: "private-only"`).
 ## Reviews
 
@@ -158,11 +155,12 @@ cd plugin/server && npm install
 npm test                                   # invite, crypto and store tests
 npm run build                              # bundles dist/server.mjs (committed, so installing needs no npm)
 node test/e2e.mjs http://localhost:8787    # two MCP servers through a real relay
+node test/relay-move-e2e.mjs http://localhost:8787  # a room whose saved relay is gone moves to the default relay
 node test/signin-e2e.mjs                   # GitHub sign-in against its own relay and a fake GitHub
 node test/presence-e2e.mjs http://localhost:8787  # dropped connections, active and idle (takes 2 to 3 minutes)
 ```
 
-To try two sessions on one machine against a local relay, use two worktrees.
+To try two sessions on one machine against a local relay, use two worktrees of a clone that isn't in a room itself (otherwise both are in the clone's room, as you).
 
 ```bash
 git worktree add -b branch-a ../demo-a && git worktree add -b branch-b ../demo-b

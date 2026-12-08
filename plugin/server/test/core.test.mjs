@@ -12,7 +12,7 @@ import { badgeOf } from "../src/badge.mjs";
 import { answeredForMe, clearAnswered, firstWords, headlineItems, inboxSections, noteAnswered } from "../src/inbox.mjs";
 import { RelayConnection } from "../src/relay-client.mjs";
 import { plainReview, reviewLabel, reviewSendError } from "../src/review.mjs";
-import { Store, membershipElsewhere, adoptRooms, bindSession, boundProjectDir, homeDir, isPlainName, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "../src/store.mjs";
+import { Store, noteAutoJoin, membershipElsewhere, adoptRooms, bindSession, boundProjectDir, homeDir, isPlainName, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "../src/store.mjs";
 
 const tmpHome = () => fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-test-"));
 
@@ -1587,4 +1587,84 @@ test("the README says a relay you run yourself has to be on https", () => {
   const section = readme.slice(start, readme.indexOf("\n## ", start + 1));
   assert.match(section, /https/i);
   assert.match(section, /plain http/i, "and that plain http is refused, apart from your own machine");
+});
+
+// A clone and a linked worktree of it, made with git itself.
+function cloneWithWorktree() {
+  const top = fs.realpathSync(tmpHome());
+  const main = path.join(top, "main");
+  const wt = path.join(top, "wt");
+  const git = (...args) => execFileSync("git", args, { cwd: main, stdio: "ignore" });
+  fs.mkdirSync(path.join(main, "pkg"), { recursive: true });
+  git("init", "-q");
+  git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "start");
+  git("worktree", "add", "-q", "-b", "side", wt);
+  fs.mkdirSync(path.join(wt, "pkg"), { recursive: true });
+  return { main, wt };
+}
+
+test("a worktree with no room of its own is in its clone's room", () => {
+  const home = tmpHome();
+  const { main, wt } = cloneWithWorktree();
+  new Store(home, main).saveRoom({ room: "r1", name: "Anay", member: "secret" });
+  const here = new Store(home, wt);
+  assert.equal(here.dir, new Store(home, main).dir);
+  assert.equal(here.room().member, "secret");
+  assert.equal(here.projectDir, wt, "the session still works in its own folder");
+  assert.equal(here.sharedFrom, main);
+  here.saveRoom({ ...here.room(), name: "Anay" });
+  assert.equal(new Store(home, main).room().projectDir, main, "saving from the worktree keeps the room the clone's");
+});
+
+test("a worktree's subfolder is in the same subfolder's room of its clone", () => {
+  const home = tmpHome();
+  const { main, wt } = cloneWithWorktree();
+  new Store(home, path.join(main, "pkg")).saveRoom({ room: "pkg-room" });
+  assert.equal(new Store(home, path.join(wt, "pkg")).room().room, "pkg-room");
+  assert.equal(new Store(home, wt).room(), null, "the clone's root has no room");
+});
+
+test("a worktree that joined a room of its own keeps it", () => {
+  const home = tmpHome();
+  const { main, wt } = cloneWithWorktree();
+  new Store(home, wt).saveRoom({ room: "own" });
+  new Store(home, main).saveRoom({ room: "r1" });
+  const here = new Store(home, wt);
+  assert.equal(here.room().room, "own");
+  assert.equal(here.sharedFrom, null);
+});
+
+test("a worktree whose clone has no room, and a clone, keep their own folders", () => {
+  const home = tmpHome();
+  const { main, wt } = cloneWithWorktree();
+  const here = new Store(home, wt);
+  assert.equal(here.room(), null);
+  assert.equal(here.sharedFrom, null);
+  assert.notEqual(here.dir, new Store(home, main).dir);
+  assert.equal(new Store(home, main).sharedFrom, null);
+});
+
+test("leaving a worktree's own room doesn't put it in its clone's", () => {
+  const home = tmpHome();
+  const { main, wt } = cloneWithWorktree();
+  new Store(home, wt).saveRoom({ room: "own" });
+  new Store(home, main).saveRoom({ room: "r1" });
+  // What the leave tool does in a folder with a room of its own.
+  new Store(home, wt).leave();
+  noteAutoJoin(home, wt, { state: "left", room: "own", at: Date.now() });
+  const here = new Store(home, wt);
+  assert.equal(here.room(), null);
+  assert.equal(here.sharedFrom, null);
+});
+
+test("a worktree its person left stays out of its clone's room, and a later join gives it its own", () => {
+  const home = tmpHome();
+  const { main, wt } = cloneWithWorktree();
+  new Store(home, main).saveRoom({ room: "r1" });
+  noteAutoJoin(home, wt, { state: "left", room: "r1", at: Date.now() });
+  const here = new Store(home, wt);
+  assert.equal(here.room(), null);
+  here.saveRoom({ room: "own" });
+  assert.equal(new Store(home, wt).room().room, "own");
+  assert.equal(new Store(home, main).room().room, "r1", "the clone's room is untouched");
 });

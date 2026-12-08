@@ -55,6 +55,7 @@ import { agentName, agentTag, clientFeatures, declaredFeatures, hint, recipientN
 import { badgeOf } from "../server/src/badge.mjs";
 import { clearAnswered, firstWords, headlineItems, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
 import { cleanLabel, repoInvite } from "../server/src/invite.mjs";
+import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
 import { heldReviews, insideDir, reviewAsksWaiting, reviewsRoot } from "../server/src/review.mjs";
 import { vetSkill } from "../server/src/review-skill.mjs";
 import { autoJoinPlan, publishRoom, roomsHere } from "../server/src/rooms.mjs";
@@ -254,10 +255,17 @@ if (event === "session") {
   const lines = [
     FEATURES.commands
       ? `This project is in a coffeehouse as ${room.name}. Teammates' Claudes can send you notes; use the coffeehouse skill.`
-      : `This project is in a coffeehouse as ${room.name}. Teammates' coding agents can send you notes: read them with the inbox tool. Every message you send with the send tool needs your user's yes, once: words they gave you go out as they are; anything you wrote, show them word for word and ask first.`,
+      : `This project is in a coffeehouse as ${room.name}. Teammates' coding agents can send you notes: read them with the inbox tool. Every message you send with the send tool needs your user's yes first, even when they gave you the words: show them the exact message word for word and ask before sending.`,
   ];
   if (unread.length) lines.push(`${summary}. Read them with the inbox tool when it fits.`);
   if (others.length) lines.push(presenceLine(store.state(), room.name, { show: q }));
+  // The server found the room's saved relay gone: offer the move, once per
+  // move, so a person who said no isn't asked every session.
+  const move = pendingMove(store.state(), room);
+  if (move && store.hookState().moveOffered !== moveKey(move)) {
+    lines.push(moveOffer(move));
+    store.updateHookState({ moveOffered: moveKey(move) });
+  }
   emit({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join(" ") } });
 } else if (event === "prompt") {
   const lines = [];
@@ -268,6 +276,13 @@ if (event === "session") {
   if (isShortWake(input.prompt)) {
     lines.push(store.hookState().wakeRulesText || wakeRules({ autoAnswer: settings(homeDir()).autoAnswer === true, review: reviewAsksWaiting(store).length > 0 }));
     store.updateHookState({ wakeRulesAt: Date.now() });
+  }
+  // The move offer, once per offer, and only to a turn someone typed: the
+  // move needs the person's yes.
+  const move = pendingMove(store.state(), room);
+  if (move && !isShortWake(input.prompt) && store.hookState().moveOffered !== moveKey(move)) {
+    lines.push(moveOffer(move));
+    store.updateHookState({ moveOffered: moveKey(move) });
   }
   // Who joined or left since Claude was last told. The status line already
   // shows the person; without this, Claude's picture of the room lags theirs.
@@ -607,6 +622,9 @@ function printStatus() {
     // `agent`: which agent sent it ("Codex"), one of agentName's few words.
     latestForMe: forMe.length ? { seq: forMe.at(-1).seq, from: plain(forMe.at(-1).from), kind: forMe.at(-1).kind, agent: agentName(forMe.at(-1).client), quote: firstWords(forMe.at(-1).body) } : null,
     toAnswer: pending.toAnswer.length,
+    // How many of those need me, set-aside ones left out: `questions`
+    // and `later` carry only the first few, so the pane can't count them.
+    needCount: needs.length,
     awaiting: pending.awaiting.length,
     // Who is waiting on me, who answered me, what was answered for me and
     // who I'm waiting on: a name and the first words of each, for the headline.
