@@ -8,6 +8,14 @@
 //   { type: "send", id, payload }   id: client message id (for de-dup), payload: ciphertext string
 //   { type: "sync", since }         ask for every stored message with seq > since
 //   { type: "read", seq }           I have read every message up to seq
+//   send, sync and read take an optional `room`: the id of a room inside
+//   this coffeehouse (see "Rooms inside a coffeehouse" below). Without it
+//   they are about the main room, as they always were.
+//   { type: "room_create", rid, meta, visibility? }
+//                                   start a room inside this coffeehouse; meta
+//                                   is ciphertext (its name), like a payload
+//   { type: "room_join", room }     follow a room: its messages reach me
+//   { type: "room_leave", room }    stop following it
 //   { type: "active", ago? }        this session just had a turn (ago: or that
 //                                   many ms ago, after a reconnect); sent at
 //                                   most once a minute
@@ -46,6 +54,20 @@
 //                                   current one (false after a rotation)
 //   { type: "invites", invites: [{ createdBy, expiresAt, usedBy, usedAt }] }
 //                                   a private room's invites, by name
+//
+// Rooms inside a coffeehouse. What the relay calls a room (one Durable
+// Object, one token, one key, one set of members) is the coffeehouse; its
+// message stream is the main room. A connection that asks for them
+// (`?rooms=1` on the socket) also gets the rooms inside it:
+//   { type: "rooms", rooms: [{ id, meta, visibility, joined, members,
+//                              lastSeq, lastTs, epoch, createdBy }] }
+//                                   on connect and whenever the list or who
+//                                   follows what changes
+//   { type: "msg", room, seq, ... } a message in a room this member follows;
+//                                   seq counts per room
+//   { type: "read", room, name, seq }
+// A connection that didn't ask gets none of these, and every frame it does
+// get is what it always got.
 
 export const MAX_PAYLOAD_CHARS = 64 * 1024;
 export const MAX_NAME_CHARS = 32;
@@ -68,6 +90,20 @@ export function nameSkeleton(name) {
 }
 export const MAX_ID_CHARS = 64;
 export const MAX_MESSAGES_PER_ROOM = 10_000;
+// Rooms inside one coffeehouse, how long a room's sealed name and brief may
+// be, and how many rooms one member may start in a day.
+export const MAX_INNER_ROOMS = 50;
+export const MAX_ROOM_META_CHARS = 8 * 1024;
+export const MAX_ROOMS_PER_SEAT_PER_DAY = 5;
+const INNER_ROOM_ID = /^[a-z0-9]{8,32}$/;
+
+export function validateInnerRoomId(id) {
+  if (typeof id !== "string" || !INNER_ROOM_ID.test(id)) throw new ProtocolError("a room id is 8 to 32 lowercase letters and digits");
+  return id;
+}
+
+// The optional `room` on send, sync and read: absent means the main room.
+const innerRoom = (frame) => (frame.room === undefined || frame.room === null ? {} : { room: validateInnerRoomId(frame.room) });
 
 export class ProtocolError extends Error {}
 
@@ -91,21 +127,21 @@ export function parseClientFrame(raw) {
     if (typeof frame.id !== "string" || frame.id.length === 0 || frame.id.length > MAX_ID_CHARS) {
       throw new ProtocolError("send needs a string id of 1 to 64 characters");
     }
-    return { type: "send", id: frame.id, payload: frame.payload };
+    return { type: "send", id: frame.id, payload: frame.payload, ...innerRoom(frame) };
   }
 
   if (frame.type === "sync") {
     if (!Number.isInteger(frame.since) || frame.since < 0) {
       throw new ProtocolError("sync needs a non-negative integer since");
     }
-    return { type: "sync", since: frame.since };
+    return { type: "sync", since: frame.since, ...innerRoom(frame) };
   }
 
   if (frame.type === "read") {
     if (!Number.isInteger(frame.seq) || frame.seq < 0) {
       throw new ProtocolError("read needs a non-negative integer seq");
     }
-    return { type: "read", seq: frame.seq };
+    return { type: "read", seq: frame.seq, ...innerRoom(frame) };
   }
 
   if (frame.type === "active") {
@@ -129,6 +165,17 @@ export function parseClientFrame(raw) {
   }
 
   if (frame.type === "remove") return { type: "remove", name: validateName(frame.name) };
+
+  if (frame.type === "room_create") {
+    if (typeof frame.meta !== "string" || frame.meta.length === 0 || frame.meta.length > MAX_ROOM_META_CHARS) {
+      throw new ProtocolError(`room_create needs a meta string of 1 to ${MAX_ROOM_META_CHARS} characters`);
+    }
+    const visibility = frame.visibility ?? "public";
+    if (visibility !== "public" && visibility !== "private") throw new ProtocolError("a room is public or private");
+    return { type: "room_create", rid: validateInnerRoomId(frame.rid), meta: frame.meta, visibility };
+  }
+
+  if (frame.type === "room_join" || frame.type === "room_leave") return { type: frame.type, room: validateInnerRoomId(frame.room) };
 
   throw new ProtocolError(`unknown frame type ${JSON.stringify(frame.type)}`);
 }

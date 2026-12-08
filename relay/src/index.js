@@ -24,7 +24,9 @@ import { Metrics, metricsResponse } from "./metrics.js";
 import { SignInError, admit, checkGitHubUser, claim, githubConfig, isOwner, publicConfig } from "./github.js";
 import { SILENT_CLOSE, SWEEP_MS, isActive, isSilent, presenceOf, turnTime } from "./presence.js";
 import {
+  MAX_INNER_ROOMS,
   MAX_MESSAGES_PER_ROOM,
+  MAX_ROOMS_PER_SEAT_PER_DAY,
   ProtocolError,
   parseClientFrame,
   randomRoomId,
@@ -196,6 +198,10 @@ export class Room extends DurableObject {
   //   6: admitted and tickets, for private rooms.
   //   7: repos, the repo keys this room is listed under (directory.js).
   //   8: former_tokens, the room tokens rotated away (members keep using them).
+  //   9: rooms inside this coffeehouse (rooms, room_messages, room_members,
+  //      room_reads). The tables above stay as they are: they are the main
+  //      room. visibility and epoch are kept for private rooms, which come
+  //      later; only public ones can be made now.
   migrate() {
     const row = this.sql.exec(`SELECT value FROM meta WHERE key = 'schema'`).toArray();
     const version = row.length ? Number(row[0].value) : 1;
@@ -260,6 +266,204 @@ export class Room extends DurableObject {
       this.sql.exec(`CREATE TABLE IF NOT EXISTS former_tokens (hash TEXT PRIMARY KEY, until INTEGER NOT NULL)`);
       this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '8')`);
     }
+    if (version < 9) {
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS rooms (
+        rid TEXT PRIMARY KEY,
+        meta TEXT NOT NULL,
+        visibility TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        archived_at INTEGER,
+        epoch INTEGER NOT NULL DEFAULT 0
+      )`);
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS room_messages (
+        rid TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        sender TEXT NOT NULL,
+        sender_login TEXT,
+        ts INTEGER NOT NULL,
+        cid TEXT NOT NULL UNIQUE,
+        payload TEXT NOT NULL,
+        epoch INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (rid, seq)
+      )`);
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS room_members (
+        rid TEXT NOT NULL,
+        name TEXT NOT NULL,
+        display TEXT NOT NULL,
+        added_by TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (rid, name)
+      )`);
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS room_reads (rid TEXT NOT NULL, name TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (rid, name))`);
+      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '9')`);
+    }
+  }
+
+  // ---- Rooms inside this coffeehouse ----
+
+  innerRoom(rid) {
+    return this.sql.exec(`SELECT rid, visibility, epoch FROM rooms WHERE rid = ? AND archived_at IS NULL`, rid).toArray()[0] ?? null;
+  }
+
+  follows(rid, skeleton) {
+    return this.sql.exec(`SELECT 1 FROM room_members WHERE rid = ? AND name = ?`, rid, skeleton).toArray().length > 0;
+  }
+
+  // The rooms as one member sees them. A private room is left out for
+  // anyone who isn't in it.
+  roomsFrame(skeleton) {
+    const rooms = [];
+    for (const r of this.sql.exec(`SELECT rid, meta, visibility, created_by_name, epoch FROM rooms WHERE archived_at IS NULL ORDER BY created_at, rid`).toArray()) {
+      const members = this.sql.exec(`SELECT name, display FROM room_members WHERE rid = ? ORDER BY at, name`, r.rid).toArray();
+      const joined = members.some((m) => m.name === skeleton);
+      if (r.visibility === "private" && !joined) continue;
+      const last = this.sql.exec(`SELECT COALESCE(MAX(seq), 0) AS seq, COALESCE(MAX(ts), 0) AS ts FROM room_messages WHERE rid = ?`, r.rid).toArray()[0];
+      rooms.push({
+        id: r.rid,
+        meta: r.meta,
+        visibility: r.visibility,
+        joined,
+        members: members.map((m) => m.display),
+        lastSeq: last.seq,
+        lastTs: last.ts,
+        epoch: r.epoch,
+        createdBy: r.created_by_name,
+      });
+    }
+    return { type: "rooms", rooms };
+  }
+
+  // Tells every connection that asked for rooms how they now stand.
+  broadcastRooms() {
+    for (const ws of this.live()) {
+      const a = ws.deserializeAttachment();
+      if (a.rooms !== true) continue;
+      try {
+        ws.send(JSON.stringify(this.roomsFrame(nameSkeleton(a.name))));
+      } catch {
+        // Closing.
+      }
+    }
+  }
+
+  // To the connections that asked for rooms and follow this one.
+  sendRoom(rid, wire) {
+    for (const ws of this.live()) {
+      const a = ws.deserializeAttachment();
+      if (a.rooms !== true || !this.follows(rid, nameSkeleton(a.name))) continue;
+      try {
+        ws.send(wire);
+      } catch {
+        // Closing.
+      }
+    }
+  }
+
+  // A room frame (create, join, leave), or a send, sync or read that names
+  // a room. Returns once it has answered.
+  async innerFrame(ws, frame) {
+    const { name, login, room: house, counted } = ws.deserializeAttachment();
+    const skeleton = nameSkeleton(name);
+    const refuse = (error) => ws.send(JSON.stringify({ type: "error", error }));
+    const notice = (text) => ws.send(JSON.stringify({ type: "notice", text }));
+
+    if (frame.type === "room_create") {
+      // Private rooms need a key the rest of the coffeehouse never holds;
+      // until members have key pairs, a room here is open to everyone in it.
+      if (frame.visibility !== "public") return refuse("private rooms aren't available yet; start a public one");
+      if (this.sql.exec(`SELECT 1 FROM rooms WHERE rid = ?`, frame.rid).toArray().length) return refuse("that room id is taken; make a new one");
+      const live = this.sql.exec(`SELECT COUNT(*) AS n FROM rooms WHERE archived_at IS NULL`).one().n;
+      if (live >= MAX_INNER_ROOMS) return refuse(`this coffeehouse has ${MAX_INNER_ROOMS} rooms; that is the most it holds`);
+      const now = Date.now();
+      const mine = this.sql.exec(`SELECT COUNT(*) AS n FROM rooms WHERE created_by = ? AND created_at > ?`, skeleton, now - 24 * 60 * 60 * 1000).one().n;
+      if (mine >= MAX_ROOMS_PER_SEAT_PER_DAY) return refuse(`you started ${MAX_ROOMS_PER_SEAT_PER_DAY} rooms in the last day; that is the most one member can`);
+      this.sql.exec(
+        `INSERT INTO rooms (rid, meta, visibility, created_by, created_by_name, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+        frame.rid,
+        frame.meta,
+        frame.visibility,
+        skeleton,
+        name,
+        now,
+      );
+      this.sql.exec(`INSERT INTO room_members (rid, name, display, added_by, at) VALUES (?, ?, ?, ?, ?)`, frame.rid, skeleton, name, skeleton, now);
+      this.broadcastRooms();
+      return notice("Room started.");
+    }
+
+    const rid = frame.room;
+    const inner = this.innerRoom(rid);
+    if (!inner) return refuse("no such room in this coffeehouse");
+    const following = this.follows(rid, skeleton);
+
+    if (frame.type === "room_join") {
+      if (inner.visibility === "private" && !following) return refuse("that room is private: someone in it has to add you");
+      if (!following) {
+        this.sql.exec(`INSERT INTO room_members (rid, name, display, added_by, at) VALUES (?, ?, ?, ?, ?)`, rid, skeleton, name, skeleton, Date.now());
+        this.broadcastRooms();
+      }
+      return notice("Joined the room.");
+    }
+
+    if (frame.type === "room_leave") {
+      if (following) {
+        this.sql.exec(`DELETE FROM room_members WHERE rid = ? AND name = ?`, rid, skeleton);
+        this.broadcastRooms();
+      }
+      return notice("Left the room.");
+    }
+
+    if (!following) return refuse("join that room first");
+
+    if (frame.type === "sync") {
+      const rows = this.sql
+        .exec(`SELECT rid, seq, sender, sender_login, ts, cid, payload FROM room_messages WHERE rid = ? AND seq > ? ORDER BY seq`, rid, frame.since)
+        .toArray();
+      for (const row of rows) ws.send(JSON.stringify(toWire(row)));
+      for (const r of this.sql.exec(`SELECT name, seq FROM room_reads WHERE rid = ?`, rid).toArray()) {
+        ws.send(JSON.stringify({ type: "read", room: rid, name: r.name, seq: r.seq }));
+      }
+      return;
+    }
+
+    if (frame.type === "read") {
+      const last = this.sql.exec(`SELECT COALESCE(MAX(seq), 0) AS n FROM room_messages WHERE rid = ?`, rid).one().n;
+      const seq = Math.min(frame.seq, last);
+      const prev = this.sql.exec(`SELECT seq FROM room_reads WHERE rid = ? AND name = ?`, rid, name).toArray();
+      if (prev.length && prev[0].seq >= seq) return;
+      this.sql.exec(`INSERT OR REPLACE INTO room_reads (rid, name, seq) VALUES (?, ?, ?)`, rid, name, seq);
+      this.sendRoom(rid, JSON.stringify({ type: "read", room: rid, name, seq }));
+      return;
+    }
+
+    // frame.type === "send"
+    const dup = this.sql.exec(`SELECT rid, seq, sender, sender_login, ts, cid, payload FROM room_messages WHERE cid = ?`, frame.id).toArray();
+    if (dup.length > 0) {
+      ws.send(JSON.stringify(toWire(dup[0])));
+      return;
+    }
+    if (!(await allowed(this.env.LIMIT_SENDS, `${house ?? "room"}:${skeleton}`))) return refuse("sending too fast; wait a minute and send again");
+    const stats = this.sql.exec(`SELECT COUNT(*) AS n, COALESCE(MAX(seq), 0) AS last FROM room_messages WHERE rid = ?`, rid).one();
+    if (stats.n >= MAX_MESSAGES_PER_ROOM) return refuse("room is full; start a new room");
+    const row = this.sql
+      .exec(
+        `INSERT INTO room_messages (rid, seq, sender, sender_login, ts, cid, payload, epoch) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING rid, seq, sender, sender_login, ts, cid, payload`,
+        rid,
+        stats.last + 1,
+        name,
+        login ?? null,
+        Date.now(),
+        frame.id,
+        frame.payload,
+        inner.epoch,
+      )
+      .one();
+    this.sendRoom(rid, JSON.stringify(toWire(row)));
+    // Counted against the coffeehouse and the seat, as a main-room message
+    // is: the counts never say which room.
+    if (house && counted !== false) void record(this.metrics.seatActive(house, skeleton, { messages: 1 }));
   }
 
   meta(key) {
@@ -757,10 +961,14 @@ export class Room extends DurableObject {
     // A client can ask to be left out of the usage counts (count=0): its seat
     // is then never recorded, connecting or sending.
     const counted = url.searchParams.get("count") !== "0";
+    // A client that knows about the rooms inside a coffeehouse asks for
+    // them (rooms=1). One that doesn't gets exactly what it always got.
+    const inner = url.searchParams.get("rooms") === "1";
     // connectedAt: for the sweep, until the first ping. activeAt: when this
     // session last had a turn; none yet, so a new connection starts idle.
-    server.serializeAttachment({ name, login, githubId, room, counted, connectedAt: Date.now(), activeAt: 0, secretHash, tokenHash });
+    server.serializeAttachment({ name, login, githubId, room, counted, connectedAt: Date.now(), activeAt: 0, secretHash, tokenHash, ...(inner && { rooms: true }) });
     server.send(JSON.stringify(await this.roomFrame(secretHash, tokenHash)));
+    if (inner) server.send(JSON.stringify(this.roomsFrame(skeleton)));
     if (room && counted) void record(this.metrics.seatActive(room, skeleton));
     await this.scheduleSweep();
     this.broadcastPresence();
@@ -776,6 +984,16 @@ export class Room extends DurableObject {
       if (!(err instanceof ProtocolError)) throw err;
       ws.send(JSON.stringify({ type: "error", error: err.message }));
       return;
+    }
+
+    // Anything about a room inside this coffeehouse. A connection that never
+    // asked for rooms is answered as a relay from before them would.
+    if (frame.type === "room_create" || frame.type === "room_join" || frame.type === "room_leave" || frame.room !== undefined) {
+      if (ws.deserializeAttachment().rooms !== true) {
+        ws.send(JSON.stringify({ type: "error", error: "this connection didn't ask for rooms; update the Coffeehouse plugin" }));
+        return;
+      }
+      return this.innerFrame(ws, frame);
     }
 
     if (frame.type === "sync") {
@@ -937,6 +1155,10 @@ export class Room extends DurableObject {
         this.sql.exec(`DELETE FROM members WHERE github_id = ?`, target.github_id);
       }
       this.sql.exec(`DELETE FROM members WHERE name = ?`, skeleton);
+      // Out of the coffeehouse is out of every room in it.
+      const followed = this.sql.exec(`SELECT 1 FROM room_members WHERE name = ?`, skeleton).toArray().length > 0;
+      this.sql.exec(`DELETE FROM room_members WHERE name = ?`, skeleton);
+      if (followed) this.broadcastRooms();
       this.closeWhere(
         (a) => nameSkeleton(a.name) === skeleton || (target.github_id != null && a.githubId === target.github_id),
         4003,
@@ -1037,7 +1259,9 @@ function record(promise) {
 }
 
 function toWire(row) {
-  const wire = { type: "msg", seq: row.seq, from: row.sender, ts: row.ts, id: row.cid, payload: row.payload };
+  // `room` only on a message from a room inside the coffeehouse: a main-room
+  // message is the frame it always was.
+  const wire = { type: "msg", ...(row.rid && { room: row.rid }), seq: row.seq, from: row.sender, ts: row.ts, id: row.cid, payload: row.payload };
   // The sender's GitHub login when they were signed in: the relay vouches
   // for it, the ciphertext can't.
   if (row.sender_login) wire.login = row.sender_login;
