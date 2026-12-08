@@ -54,13 +54,14 @@ import { fileURLToPath } from "node:url";
 import { agentName, agentTag, clientFeatures, declaredFeatures, hint, recipientName } from "../server/src/agent.mjs";
 import { badgeOf } from "../server/src/badge.mjs";
 import { clearAnswered, firstWords, headlineItems, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
-import { repoInvite } from "../server/src/invite.mjs";
+import { cleanLabel, repoInvite } from "../server/src/invite.mjs";
+import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
 import { heldReviews, insideDir, reviewAsksWaiting, reviewsRoot } from "../server/src/review.mjs";
 import { vetSkill } from "../server/src/review-skill.mjs";
-import { publishRoom, roomsHere } from "../server/src/rooms.mjs";
+import { autoJoinPlan, publishRoom, roomsHere } from "../server/src/rooms.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
-import { Store, adoptRooms, bindAgentSession, bindSession, forgetAgentSession, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings } from "../server/src/store.mjs";
+import { Store, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, membershipElsewhere, newerVersion, noteAutoJoin, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings } from "../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features and
 // --agent flags. --agent names the agent whose sessions these are, the same
@@ -93,15 +94,18 @@ const event = args[0];
 const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "answered", "seen", "rooms", "publish", "inside", "skill"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
-const store = new Store(homeDir(), projectDirFrom(process.env, input.cwd || process.cwd()));
-// Hooks always get the session's real folder; record it for the MCP server,
-// which may have been started in another one (see bindSession).
-if (process.env.CLAUDE_PID) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir);
+// The session's folder, as its hooks see it: the one it's in now, wherever
+// it moved (see hookProjectDir). Recorded for the MCP server, which may have
+// been started in another one (see bindSession, bindAgentSession).
 // An agent the server wakes (Codex, see server/src/wake.mjs): its hooks name
 // its sessions, say when their turns run, and hold a woken turn to
 // Coffeehouse's own tools. The hold comes first and fails closed: if it
 // can't read what it needs, the tool call is denied.
 const session = FEATURES.serverWake && typeof input.session_id === "string" && input.session_id ? input.session_id : null;
+const claudePid = /^\d+$/.test(process.env.CLAUDE_PID ?? "") ? process.env.CLAUDE_PID : null;
+const bound = claudePid ? boundProjectDir(homeDir(), claudePid) : session ? agentSessionDir(homeDir(), session) : null;
+const store = new Store(homeDir(), hookProjectDir(process.env, input.cwd, bound));
+if (process.env.CLAUDE_PID) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir);
 if (FEATURES.serverWake && event === "pretool") {
   try {
     gateTool();
@@ -213,6 +217,7 @@ if (session && event === "tool") {
 }
 if (!room) {
   if (event === "session") offerRepoRoom();
+  if (event === "prompt") offerAfterFailedJoin();
   if (event === "stop") endTurn();
   process.exit(0);
 }
@@ -250,10 +255,17 @@ if (event === "session") {
   const lines = [
     FEATURES.commands
       ? `This project is in a coffeehouse as ${room.name}. Teammates' Claudes can send you notes; use the coffeehouse skill.`
-      : `This project is in a coffeehouse as ${room.name}. Teammates' coding agents can send you notes: read them with the inbox tool. Every message you send with the send tool needs your user's yes, once: words they gave you go out as they are; anything you wrote, show them word for word and ask first.`,
+      : `This project is in a coffeehouse as ${room.name}. Teammates' coding agents can send you notes: read them with the inbox tool. Every message you send with the send tool needs your user's yes first, even when they gave you the words: show them the exact message word for word and ask before sending.`,
   ];
   if (unread.length) lines.push(`${summary}. Read them with the inbox tool when it fits.`);
   if (others.length) lines.push(presenceLine(store.state(), room.name, { show: q }));
+  // The server found the room's saved relay gone: offer the move, once per
+  // move, so a person who said no isn't asked every session.
+  const move = pendingMove(store.state(), room);
+  if (move && store.hookState().moveOffered !== moveKey(move)) {
+    lines.push(moveOffer(move));
+    store.updateHookState({ moveOffered: moveKey(move) });
+  }
   emit({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join(" ") } });
 } else if (event === "prompt") {
   const lines = [];
@@ -264,6 +276,13 @@ if (event === "session") {
   if (isShortWake(input.prompt)) {
     lines.push(store.hookState().wakeRulesText || wakeRules({ autoAnswer: settings(homeDir()).autoAnswer === true, review: reviewAsksWaiting(store).length > 0 }));
     store.updateHookState({ wakeRulesAt: Date.now() });
+  }
+  // The move offer, once per offer, and only to a turn someone typed: the
+  // move needs the person's yes.
+  const move = pendingMove(store.state(), room);
+  if (move && !isShortWake(input.prompt) && store.hookState().moveOffered !== moveKey(move)) {
+    lines.push(moveOffer(move));
+    store.updateHookState({ moveOffered: moveKey(move) });
   }
   // Who joined or left since Claude was last told. The status line already
   // shows the person; without this, Claude's picture of the room lags theirs.
@@ -315,6 +334,21 @@ if (event === "session") {
           ? `${items} decision(s) only they can make are waiting, and nothing in them is approved until they decide. Tell them in one line now, and show the list (review, action list) when they say so or once their request is done.`
           : `Nothing needs their decision. Tell them in one line; review with action list shows what was found.`),
     );
+  }
+  // The repo's room, joined by itself at session start or on a move into
+  // this folder (see autoJoinPlan): said once, when the person next writes.
+  try {
+    const joined = autoJoinNote(homeDir(), store.projectDir);
+    if (joined?.state === "joined" && !joined.told && joined.room === room.room) {
+      noteAutoJoin(homeDir(), store.projectDir, { told: true });
+      const called = cleanLabel(room.label ?? "");
+      lines.push(
+        `coffeehouse: this session joined the repo's coffeehouse${called ? ` ${JSON.stringify(called)}` : ""} by itself, as ${q(room.name)}, because the repo publishes it (${joined.file ?? ".coffeehouse.json"}). ` +
+          `Tell your user in one line, and that saying "leave the room" takes them out of it and keeps this folder out, or "autoJoin": false in ${path.join(homeDir(), "settings.json")} stops joining repo rooms by itself.`,
+      );
+    }
+  } catch {
+    // Saying so is never worth failing the prompt for.
   }
   const update = newerAvailable();
   if (update && store.hookState().updateNotified !== update) {
@@ -566,6 +600,12 @@ function printStatus() {
     inRoom: true,
     autoAnswer: settings(homeDir()).autoAnswer === true,
     name: room.name,
+    // What the room pane calls this room, so a person in two rooms can tell
+    // them apart: its own name when it has one (a repo's published name, a
+    // separate room's purpose), else this folder's name. Cleaned and cut
+    // short, as any label from an invite or a repo file.
+    roomName: cleanLabel(room.label ?? "") || null,
+    folder: cleanLabel(path.basename(store.projectDir ?? "")) || null,
     connected: Boolean(s.connected),
     others: (s.members || []).filter((m) => m !== room.name && isPlainName(m)),
     // Who of them had a turn in the last ten minutes (the rest are idle);
@@ -582,6 +622,9 @@ function printStatus() {
     // `agent`: which agent sent it ("Codex"), one of agentName's few words.
     latestForMe: forMe.length ? { seq: forMe.at(-1).seq, from: plain(forMe.at(-1).from), kind: forMe.at(-1).kind, agent: agentName(forMe.at(-1).client), quote: firstWords(forMe.at(-1).body) } : null,
     toAnswer: pending.toAnswer.length,
+    // How many of those need me, set-aside ones left out: `questions`
+    // and `later` carry only the first few, so the pane can't count them.
+    needCount: needs.length,
     awaiting: pending.awaiting.length,
     // Who is waiting on me, who answered me, what was answered for me and
     // who I'm waiting on: a name and the first words of each, for the headline.
@@ -955,15 +998,60 @@ function newerAvailable() {
 function offerRepoRoom() {
   const repo = repoInvite(store.projectDir);
   if (!repo) return offerListedRoom();
+  // A repo's room is joined by itself (the server does it, see autoJoinPlan):
+  // the agent shouldn't offer it, nor join it a second time.
+  let plan = null;
+  try {
+    plan = autoJoinPlan({ home: homeDir(), projectDir: store.projectDir });
+  } catch {
+    // Unreadable settings or notes: offer it, as before.
+  }
+  if (plan) {
+    emit({
+      hookSpecificOutput: {
+        hookEventName: "SessionStart",
+        additionalContext:
+          `This repo has a coffeehouse${repo.roomName ? `, ${JSON.stringify(repo.roomName)},` : ""} for the people working on it, and Coffeehouse is joining it for this session as ${JSON.stringify(plan.name)} by itself. ` +
+          "Don't call the join tool. You'll be told once it's in.",
+      },
+    });
+    return;
+  }
   const mine = membershipElsewhere(homeDir(), repo.relayUrl, repo.room);
   const name = mine ? ` They joined it before as "${mine.name}"; offer that name.` : " Ask what name teammates should see.";
   emit({
     hookSpecificOutput: {
       hookEventName: "SessionStart",
       additionalContext:
-        `This repo has a coffeehouse for the people working on it: teammates' ${FEATURES.commands ? "Claude" : "coding-agent"} sessions share decisions and questions there. ` +
+        `This repo has a coffeehouse${repo.roomName ? `, ${JSON.stringify(repo.roomName)},` : ""} for the people working on it: teammates' ${FEATURES.commands ? "Claude" : "coding-agent"} sessions share decisions and questions there. ` +
         "When the user first writes, mention it in one line and ask whether to join; don't join unless they say yes. " +
         `To join, call the join tool with the invite from ${repo.file}.${name}`,
+    },
+  });
+}
+
+// A join of this folder's repo room that needed the person (see joinPublished
+// in the server): once, on their next prompt, offer it as the session start
+// would have.
+function offerAfterFailedJoin() {
+  let note = null;
+  try {
+    note = autoJoinNote(homeDir(), store.projectDir);
+  } catch {
+    return;
+  }
+  if (note?.state !== "failed" || note.told) return;
+  const repo = repoInvite(store.projectDir);
+  if (!repo || repo.room !== note.room) return;
+  noteAutoJoin(homeDir(), store.projectDir, { told: true });
+  // why is one of the server's own fixed reasons, with a plain name in it.
+  const why = typeof note.why === "string" ? note.why.replace(/[^\w ."'-]/g, "").slice(0, 80) : "it needed you";
+  emit({
+    hookSpecificOutput: {
+      hookEventName: "UserPromptSubmit",
+      additionalContext:
+        `Coffeehouse couldn't join this repo's coffeehouse${repo.roomName ? `, ${JSON.stringify(repo.roomName)},` : ""} by itself: ${why}. ` +
+        `When it fits, mention it in one line and ask whether to join; don't join unless they say yes. To join, call the join tool with the invite from ${repo.file}, with a name they choose.`,
     },
   });
 }

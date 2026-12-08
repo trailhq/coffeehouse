@@ -35,6 +35,9 @@ export type RoomView =
   | { kind: 'error'; why: string }
   | {
       kind: 'room'
+      // What the header calls the room: its own name, else this folder's;
+      // null from an older script.
+      title: string | null
       connected: boolean
       // How many teammates are online.
       here: number
@@ -44,6 +47,8 @@ export type RoomView =
       // Questions that need me, in red, and the ones I set aside (Later).
       asks: Ask[]
       later: Ask[]
+      // How many questions need me in all; `asks` holds the first few.
+      waiting: number
       // What came in since I last looked: the newest few, how many in all,
       // and up to which message Mark all read reaches.
       fresh: Fresh[]
@@ -93,7 +98,7 @@ export type Said = {
 // the sender's badge.
 export type Heard = Said & Badge & { from: string }
 // A folder as the room pane names it: its name, and its path with ~ for home.
-export type Place = { label: string; path: string; shown: string }
+export type Place = { label: string; path: string; shown: string; roomName?: string }
 // A room a repo publishes, in the file it names; its invite only when the
 // repo is this session's folder.
 export type OpenRoom = Place & { file: string; here: boolean; invite?: string }

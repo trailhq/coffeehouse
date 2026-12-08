@@ -69,7 +69,7 @@ const a = await session(dirA);
 const b = await session(dirB);
 
 const tools = (await a.client.listTools()).tools.map((t) => t.name).sort();
-assert.deepEqual(tools, ["auto_answer", "away", "badge", "feedback", "follow", "history", "inbox", "invite", "invites", "join", "leave", "make_private", "remove", "require_sign_in", "review", "rotate", "send", "start", "stats", "status", "verify"]);
+assert.deepEqual(tools, ["auto_answer", "away", "badge", "feedback", "follow", "history", "inbox", "invite", "invites", "join", "leave", "make_private", "move_room", "remove", "require_sign_in", "review", "rotate", "send", "start", "stats", "status", "verify"]);
 
 const started = await a.call("start", { name: "Prathamesh", visibility: "public" });
 const invite = inviteIn(started);
@@ -144,6 +144,7 @@ assert.equal(statusOf(dirA).latestForMe.quote, "Where should waitlist signups go
 const askedA = statusOf(dirA);
 assert.deepEqual(askedA.questions.map((q) => [q.seq, q.from]), [[askSeq, "Shrish"]]);
 assert.deepEqual(askedA.later, []);
+assert.equal(askedA.needCount, 1);
 assert.equal(askedA.fresh.some((m) => m.seq === askSeq), true, "in the one feed, a question to me is listed with what's new");
 assert.deepEqual(statusOf(dirA, "later", String(askSeq)), { ok: true });
 const asideA = statusOf(dirA);
@@ -151,6 +152,7 @@ assert.deepEqual(asideA.questions, [], "set aside, it no longer needs them");
 assert.deepEqual(asideA.waitingOnMe, [], "and the line stops being red");
 assert.deepEqual(asideA.later.map((q) => [q.seq, q.from, q.body]), [[askSeq, "Shrish", "Where should waitlist signups go?"]]);
 assert.equal(asideA.toAnswer, 1, "it is still open");
+assert.equal(asideA.needCount, 0, "and no longer counted as needing them");
 assert.equal(await b.call("inbox"), "No new messages.", "Later sends nothing to whoever asked");
 assert.deepEqual(statusOf(dirB).waitingOn.map((w) => w.quote), ["Where should waitlist signups go?"], "Shrish is still waiting");
 assert.deepEqual(statusOf(dirA, "undo-later", String(askSeq)), { ok: true });

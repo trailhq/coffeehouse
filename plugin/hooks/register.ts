@@ -1,8 +1,8 @@
 import type { On, Register } from 'claude-code'
 
-import { headlineHooks, startHeadline } from './statusline'
+import { headlineHooks, inWokenTurn, startHeadline } from './statusline'
 import { roomHooks, startRoom } from './room'
-import { oneYesHooks } from './one-yes'
+import { NO_CHAT_YES, SEND_TOOL, forgetSaid, saidYesInChat } from './one-yes'
 import { secondRoomHooks } from './second-room'
 
 export type Hooks = (on: On) => void
@@ -14,8 +14,21 @@ export type Hooks = (on: On) => void
 export const register: Register = on => {
   headlineHooks(on)
   roomHooks(on)
-  oneYesHooks(on)
   secondRoomHooks(on)
+  forgetSaid()
+
+  // Every send needs the person's yes in the chat (design principle 3), and
+  // Coffeehouse enforces it: a send without one is refused. With one, the
+  // check goes on to the person's own settings, which ask again by default,
+  // or not once they've chosen "always allow" for the send tool. No setting
+  // or permission mode can skip the chat yes, and nothing here answers allow.
+  // A turn Coffeehouse started for a message is held by its own gate
+  // (statusline.ts); anything else is left to the person's settings.
+  on('tool.check', async ($, e, next) => {
+    if (!SEND_TOOL.test(e.tool) || inWokenTurn()) return next(e)
+    if (saidYesInChat(e.input, e.agentId)) return next(e)
+    return { decision: 'deny', reason: NO_CHAT_YES }
+  })
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     await startHeadline($, e).catch(() => undefined)

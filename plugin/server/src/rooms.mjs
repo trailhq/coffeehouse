@@ -15,9 +15,41 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { REPO_ROOM_FILES, decodeInvite, encodeInvite, repoInvite } from "./invite.mjs";
+import { REPO_ROOM_FILES, cleanLabel, decodeInvite, encodeInvite, repoInvite } from "./invite.mjs";
 import { sameRelay } from "./store.mjs";
-import { isPlainName, isSpareFolder } from "./store.mjs";
+import { autoJoinNote, isPlainName, isSpareFolder, membershipElsewhere, settings } from "./store.mjs";
+
+// Whether a session in this folder joins the room its repo publishes
+// (.coffeehouse.json) by itself, and as whom. A repo that commits its room
+// means everyone who works in it to be there, so the session joins without
+// asking, under the name the person already uses: the one they have in that
+// room elsewhere (a worktree, another clone), else the one they last joined
+// or started any room with. Only on a relay they already have a room on: a
+// repo's file can name any server (a local port, say), and opening a repo
+// mustn't be what first connects this machine to it. Not when they've never
+// chosen a name (the session offers the room and asks for one), when they
+// left this folder's room or a join here needed them (see noteAutoJoin), in
+// a folder the desktop app made, or with "autoJoin": false in settings.json.
+// Null when it doesn't; the session offers the room instead.
+export function autoJoinPlan({ home, projectDir }) {
+  if (settings(home).autoJoin === false || isSpareFolder(projectDir)) return null;
+  const published = repoInvite(projectDir);
+  if (!published) return null;
+  const onRelay = (url) => {
+    try {
+      return sameRelay(url, published.relayUrl);
+    } catch {
+      return false;
+    }
+  };
+  if (!roomFiles(home).some(({ room }) => onRelay(room.relayUrl))) return null;
+  const note = autoJoinNote(home, projectDir);
+  if (note?.state === "left" || note?.state === "failed") return null;
+  const mine = membershipElsewhere(home, published.relayUrl, published.room);
+  const name = mine?.name ?? lastName(home);
+  if (!isPlainName(name)) return null;
+  return { published, name, member: mine?.name === name ? mine.member : null };
+}
 
 // How many of the folders Claude Code has worked in are looked at, newest
 // first, and how much of each session's transcript is read for its folder.
@@ -56,8 +88,9 @@ export function roomsHere({ home, here, env = process.env, userHome = os.homedir
 }
 
 // Puts this folder's room in the repo, for everyone who works in it: the
-// room's invite in .coffeehouse.json at the repo's root (or the folder's, outside
-// a repo), keeping what the file already says (a relay). Nothing is
+// room's invite and name in .coffeehouse.json at the repo's root (or the
+// folder's, outside a repo), keeping what the file already says (a relay, a
+// name). Nothing is
 // committed: the person commits it. A file that can't be read as JSON is
 // left alone rather than replaced.
 export function publishRoom(store, userHome = os.homedir()) {
@@ -88,7 +121,10 @@ export function publishRoom(store, userHome = os.homedir()) {
     }
     kept = parsed;
   }
-  fs.writeFileSync(file, `${JSON.stringify({ ...kept, invite: encodeInvite(room) }, null, 2)}\n`);
+  // The room's name goes in too, unless the file already names it: the
+  // room's own label (a separate room's purpose), else the repo's folder.
+  const name = cleanLabel(room.label ?? "") || cleanLabel(path.basename(folder));
+  fs.writeFileSync(file, `${JSON.stringify({ ...(name && { name }), ...kept, invite: encodeInvite(room) }, null, 2)}\n`);
   return { ok: true, file: REPO_ROOM_FILES[0], folder };
 }
 
@@ -195,7 +231,7 @@ function publishedNear(dir, userHome) {
 // A repo's room as the pane lists it; its invite only when it's this
 // session's folder's.
 function openRoom(found, here, userHome) {
-  return { ...place(found.folder, userHome), file: found.file, here, ...(here && { invite: found.invite }) };
+  return { ...place(found.folder, userHome), file: found.file, here, ...(found.roomName && { roomName: found.roomName }), ...(here && { invite: found.invite }) };
 }
 
 // The rooms in this person's projects, one per room: a room kept in two
@@ -208,7 +244,7 @@ function joinedRooms(home, userHome) {
     const key = roomKey(room.relayUrl, room.room);
     const was = byRoom.get(key);
     if (was && was.path.length <= room.projectDir.length) continue;
-    byRoom.set(key, { key, ...place(room.projectDir, userHome) });
+    byRoom.set(key, { key, ...place(room.projectDir, userHome), ...(cleanLabel(room.label ?? "") && { roomName: cleanLabel(room.label) }) });
   }
   return [...byRoom.values()].sort((a, b) => a.label.localeCompare(b.label));
 }
