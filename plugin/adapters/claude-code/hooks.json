@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/node.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" session --features=commands,wake"
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/node.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" session --features=commands,wake"
           }
         ]
       }
@@ -15,7 +15,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/node.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" prompt --features=commands,wake"
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/node.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" prompt --features=commands,wake"
           }
         ]
       }
@@ -25,7 +25,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/node.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" stop --features=commands,wake"
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/node.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" stop --features=commands,wake"
           }
         ]
       }
@@ -35,7 +35,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/node.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" tool --features=commands,wake"
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/node.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" tool --features=commands,wake"
           }
         ]
       }

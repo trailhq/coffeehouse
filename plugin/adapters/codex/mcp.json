@@ -3,7 +3,7 @@
     "coffeehouse": {
       "command": "sh",
       "args": [
-        "./bin/node.sh",
+        "./scripts/node.sh",
         "./server/dist/server.mjs"
       ],
       "cwd": ".",
