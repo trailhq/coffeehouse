@@ -276,17 +276,40 @@ jobs:
             --title "Coffeehouse ${VERSION}" \
             --generate-notes \
             --notes "Installs from this repository's marketplace get ${VERSION} when they update the marketplace. For a claude.ai organization library: download coffeehouse-${VERSION}.zip below, then in claude.ai open Organization settings, Plugins, Coffeehouse, and choose Upload new version."
-      # A claude.ai organization can sync its plugin library from a private
-      # GitHub repository holding a marketplace.json, but not from a public
-      # one like this. Set ORG_MARKETPLACE_REPO to the name of such a
-      # repository, owned by this repository's owner, whose entry for this plugin is a git-subdir source of this
-      # repository's plugin/ folder; each release then points that entry at
-      # its tag, and the organization's sync picks the new version up. The
-      # release app must be installed on that repository too, with Contents
-      # (read and write).
+
+  org-library:
+    name: Point the organization's plugin library at it
+    # A claude.ai organization can sync its plugin library from a private
+    # GitHub repository holding a marketplace.json, but not from a public one
+    # like this. Set ORG_MARKETPLACE_REPO to the name of such a repository,
+    # owned by this repository's owner, whose entry for this plugin is a
+    # git-subdir source of this repository's plugin/ folder; each release then
+    # points that entry at its tag, and the organization's sync picks the new
+    # version up. The release app must be installed on that repository too,
+    # with Contents (read and write).
+    #
+    # A job of its own, after the release is public, so that when it fails
+    # (the app lost access, GitHub had a bad minute) "Re-run failed jobs"
+    # retries only this: re-running the release job would try to publish the
+    # GitHub Release again, and a tagged version is never released twice.
+    # Running it again is safe; it changes nothing once the entry points at
+    # this release.
+    needs: [prepare, release]
+    if: ${{ !cancelled() && needs.release.result == 'success' && vars.ORG_MARKETPLACE_REPO != '' }}
+    runs-on: ubuntu-latest
+    # For the release app's key, which only main's runs can read.
+    environment: relay
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          sparse-checkout: plugin/.claude-plugin
       - name: Token for the organization's marketplace
         id: marketplace-app
-        if: vars.ORG_MARKETPLACE_REPO != ''
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
@@ -294,7 +317,6 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ vars.ORG_MARKETPLACE_REPO }}
       - name: Point the organization's marketplace at this release
-        if: vars.ORG_MARKETPLACE_REPO != ''
         env:
           MARKETPLACE_REPO: ${{ github.repository_owner }}/${{ vars.ORG_MARKETPLACE_REPO }}
           MARKETPLACE_TOKEN: ${{ steps.marketplace-app.outputs.token }}
