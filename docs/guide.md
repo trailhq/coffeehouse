@@ -172,19 +172,20 @@ To test a relay or plugin change with real people before it ships, deploy the br
 
 ### Releasing
 
-Every pull request to main runs the server and relay tests and the bundle check (`.github/workflows/ci.yml`).
+Every pull request to main runs the server, relay and installer tests and the bundle check (`.github/workflows/ci.yml`).
 
 A release is one button: on GitHub, open Actions, Release, Run workflow, on main, and pick patch, minor, major or an exact version. Anyone with write access can. In that one run, the Release workflow (`.github/workflows/release.yml`):
 
-1. sets the version in `plugin/server/package.json` and every agent's manifest (`plugin/server/scripts/set-version.mjs`; tests keep them equal), rebuilds the bundle and commits both on `release/v<version>`;
-2. runs the server and relay tests and checks the committed `dist/server.mjs` matches its source;
+1. sets the version in `plugin/server/package.json`, every agent's manifest and the npm package's `installer/package.json` (`plugin/server/scripts/set-version.mjs`; tests keep them equal), rebuilds the bundle and commits both on `release/v<version>`;
+2. runs the server, relay and installer tests and checks the committed `dist/server.mjs` matches its source;
 3. applies the relay's database migrations, deploys it to staging and runs the e2e against staging;
 4. applies the migrations and deploys the relay to production;
 5. puts the version commit onto main, tags it `coffeehouse--v<version>` and publishes a GitHub Release with the plugin folder as `coffeehouse-<version>.zip`;
 6. points this repository's marketplace at that tag, in a commit of its own on main (`plugin/server/scripts/pin-marketplace.mjs`);
-7. points the organization's marketplace at it too, if `ORG_MARKETPLACE_REPO` is set (below).
+7. points the organization's marketplace at it too, if `ORG_MARKETPLACE_REPO` is set (below);
+8. publishes the npm package (`installer/`, what `npx @trailhq/coffeehouse` runs) at the same version, from the released commit, if `NPM_PUBLISH` is set (below).
 
-Steps 6 and 7 are jobs of their own: if one fails, "Re-run failed jobs" retries just it.
+Steps 6, 7 and 8 are jobs of their own: if one fails, "Re-run failed jobs" retries just it.
 
 Main changes only at step 5, once everything before it passed, and only as a fast-forward of the commit the run started from: if main moved meanwhile, nothing is published, and you press the button again. A version already tagged is never released again, and a run on any branch but main does nothing. Pick `current` instead of a bump to release main's version as it is: a bump merged by hand (`node scripts/set-version.mjs patch` in `plugin/server`, then `npm ci && npm run build`, and commit), or a run that failed after production.
 
@@ -214,6 +215,10 @@ Setting it up for your own deployment, in the repository's settings:
 - **Variable `RELAY_STAGING_URL`** (optional): your staging relay's URL. Set, the relay goes to that config's `staging` environment and must pass the e2e there before production.
 - **A release app**, so the run can put the version commit onto main past a ruleset that takes changes only through reviewed pull requests. Create a GitHub App owned by your organization with only Contents (read and write), no webhook, installed on this repository alone, and generate a private key. Add the app to main's ruleset as a bypass (Settings, Rules), set variable `RELEASE_APP_CLIENT_ID` to its client id and secret `RELEASE_APP_PRIVATE_KEY` (environment `relay`) to its key. Without it, merge bumps by hand and release them with `current`.
 - **Variable `ORG_MARKETPLACE_REPO`** (optional): the private marketplace repository a claude.ai organization syncs from, as above. The release app needs Contents (read and write) on it.
+- **Variable `NPM_PUBLISH`** (optional): `true` publishes the npm package at each release, through npm's trusted publishing, so no npm token is stored on GitHub. The package is published only by this workflow: `installer/scripts/bundle.mjs` refuses to pack a server of another version, and the package asks for provenance, which npm gives only to a CI run. To set it up, once:
+  1. Publish a placeholder under the package's name by hand, with no code in it (`name`, `version` `0.0.0`, `description` only), since npm sets up trusted publishing only for a package that exists.
+  2. Add this repository's `release.yml`, in the `relay` environment, as the package's trusted publisher, then require two-factor authentication and disallow tokens: `npm trust github <package> --file release.yml --repo <owner/repo> --env relay`, then `npm access set mfa=publish <package>`, or the same in the package's settings on npmjs.com. The environment matters: only `main` can deploy to it, so a copy of `release.yml` edited on another branch can't publish.
+  3. Set the variable. The next release publishes the real package.
 - **Environment `relay`**, with secrets `CLOUDFLARE_API_TOKEN` (a Cloudflare API token from the "Edit Cloudflare Workers" template, limited to the relay's account) and `CLOUDFLARE_ACCOUNT_ID`. Limit the environment's deployment branches to `main`, so only main's workflow can use them.
 
 ```bash
@@ -223,6 +228,7 @@ gh secret set CLOUDFLARE_API_TOKEN --env relay
 gh secret set CLOUDFLARE_ACCOUNT_ID --env relay
 gh variable set RELEASE_APP_CLIENT_ID --body <the app's client id>
 gh variable set ORG_MARKETPLACE_REPO --body <your private marketplace repository's name>
+gh variable set NPM_PUBLISH --body true
 gh secret set RELEASE_APP_PRIVATE_KEY --env relay < <the app's private key>.pem
 ```
 
