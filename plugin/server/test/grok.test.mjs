@@ -36,9 +36,6 @@ import { WAKE_MARK, nextWake, wakeCommand } from "../src/wake.mjs";
 import { keepLauncher } from "../../hooks/status-line.mjs";
 import { startServer } from "./session.mjs";
 
-// Each agent's hooks file, named for its agent where Claude Code doesn't read
-// it, so Anthropic's plugin directory doesn't take it for a Claude Code one.
-const HOOKS_FILE = { "claude-code": "hooks.json", codex: "codex-hooks.json", grok: "grok-hooks.json" };
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pluginRoot = path.resolve(here, "..", "..");
@@ -99,7 +96,7 @@ test("Grok Build gets its own manifest, which it reads before Claude Code's", ()
   assert.equal(grok.version, claude.version, "bump .grok-plugin/plugin.json with the others");
   assert.equal(grok.repository, claude.repository);
   assert.doesNotMatch(grok.description, /Claude(?! Code)/, "it describes Coffeehouse for every agent");
-  assert.deepEqual([grok.mcpServers, grok.hooks], ["./adapters/grok/mcp.json", "./adapters/grok/grok-hooks.json"]);
+  assert.deepEqual([grok.mcpServers, grok.hooks], ["./adapters/grok/mcp.json", "./adapters/grok/hooks.json"]);
   for (const file of [grok.mcpServers, grok.hooks]) assert.ok(fs.existsSync(path.join(pluginRoot, file)), file);
 });
 
@@ -197,7 +194,7 @@ test("a launcher whose plugin is gone draws an empty line, not an error", () => 
 
 // The flags an adapter's hooks run with, as its hooks file writes them.
 const adapterFlags = (adapter) =>
-  readJson(path.join(pluginRoot, "adapters", adapter, HOOKS_FILE[adapter]))
+  readJson(path.join(pluginRoot, "adapters", adapter, "hooks.json"))
     .hooks.SessionStart[0].hooks[0].command.split(/\s+/)
     .filter((w) => w.startsWith("--"));
 
@@ -427,7 +424,7 @@ test("Grok's server leaves noting turns to its hooks; an agent without hooks sti
 // blank if that copy is removed. Only hooks that declare a command status
 // line keep it.
 test("only an agent whose status line runs a command keeps the launcher", () => {
-  const sessionStart = (agent) => readJson(path.join(pluginRoot, "adapters", agent, HOOKS_FILE[agent])).hooks.SessionStart[0].hooks[0].command;
+  const sessionStart = (agent) => readJson(path.join(pluginRoot, "adapters", agent, "hooks.json")).hooks.SessionStart[0].hooks[0].command;
   for (const [agent, keeps] of [["claude-code", false], ["codex", false], ["grok", true]]) {
     const home = tmp(`coffeehouse-launcher-${agent}-`);
     const folder = roomAskedOf(home);
@@ -453,7 +450,7 @@ test("each adapter's hooks and server name the same agent, so its wake goes to i
   for (const adapter of ["codex", "grok"]) {
     const env = readJson(path.join(pluginRoot, "adapters", adapter, "mcp.json")).mcpServers.coffeehouse.env;
     assert.equal(env.COFFEEHOUSE_AGENT, adapter, `${adapter}'s server`);
-    for (const [event, groups] of Object.entries(readJson(path.join(pluginRoot, "adapters", adapter, HOOKS_FILE[adapter])).hooks)) {
+    for (const [event, groups] of Object.entries(readJson(path.join(pluginRoot, "adapters", adapter, "hooks.json")).hooks)) {
       assert.match(groups[0].hooks[0].command, new RegExp(` --agent=${adapter} `), `${adapter}'s ${event} hook`);
     }
   }

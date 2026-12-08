@@ -6,5 +6,5 @@
   "repository": "https://github.com/trailhq/coffeehouse",
   "keywords": ["collaboration", "pairing", "messaging"],
   "mcpServers": "./adapters/grok/mcp.json",
-  "hooks": "./adapters/grok/grok-hooks.json"
+  "hooks": "./adapters/grok/hooks.json"
 }

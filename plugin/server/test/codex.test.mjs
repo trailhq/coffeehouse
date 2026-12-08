@@ -27,9 +27,6 @@ import { Store, agentSessionDir, bindAgentSession, claimAgentSession } from "../
 import { WAKE_MARK } from "../src/wake.mjs";
 import { startServer } from "./session.mjs";
 
-// Each agent's hooks file, named for its agent where Claude Code doesn't read
-// it, so Anthropic's plugin directory doesn't take it for a Claude Code one.
-const HOOKS_FILE = { "claude-code": "hooks.json", codex: "codex-hooks.json", grok: "grok-hooks.json" };
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverRoot = path.resolve(here, "..");
@@ -45,7 +42,7 @@ test("each agent's own files sit in adapters/<agent>/, and its manifest points a
   const claude = claudeManifest();
   const codex = codexManifest();
   assert.deepEqual([claude.mcpServers, claude.hooks], ["./adapters/claude-code/mcp.json", "./adapters/claude-code/hooks.json"]);
-  assert.deepEqual([codex.mcpServers, codex.hooks], ["./adapters/codex/mcp.json", "./adapters/codex/codex-hooks.json"]);
+  assert.deepEqual([codex.mcpServers, codex.hooks], ["./adapters/codex/mcp.json", "./adapters/codex/hooks.json"]);
   for (const file of [claude.mcpServers, claude.hooks, codex.mcpServers, codex.hooks]) assert.ok(fs.existsSync(path.join(pluginRoot, file)), file);
   assert.equal(fs.existsSync(path.join(pluginRoot, ".mcp.json")), false, "no server entry outside an adapter");
   assert.equal(fs.existsSync(path.join(pluginRoot, "codex")), false);
@@ -350,7 +347,7 @@ test("a nudge names the agent each message came from", () => {
 test("Codex's hooks report the person's turns to the room, and not a turn a wake started", () => {
   const { home, folder } = roomWithMessages();
   const store = new Store(path.join(home, ".coffeehouse"), folder);
-  const hooks = readJson(path.join(pluginRoot, "adapters", "codex", HOOKS_FILE.codex)).hooks;
+  const hooks = readJson(path.join(pluginRoot, "adapters", "codex", "hooks.json")).hooks;
   // Runs the step Codex's own hooks file names for one of its events.
   const codex = (agentEvent, extra = {}) => {
     const [, step, features] = /check-inbox\.mjs" (\w+) (?:--agent=\S+ )?--features=(\S+)/.exec(hooks[agentEvent][0].hooks[0].command);
