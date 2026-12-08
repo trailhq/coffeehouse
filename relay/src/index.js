@@ -1,8 +1,8 @@
 // Coffeehouse relay: one Durable Object per room.
 //
 //   POST /rooms                                 -> { room, token }
-//   GET  /rooms/:room/ws?token=...&name=...     -> WebSocket (see protocol.js)
-//   GET  /config                                -> { github } (sign-in settings)
+//   GET  /rooms/:room/ws                        -> WebSocket (see protocol.js), credentials in headers (credentials.js)
+//   GET  /config                                -> { github, credentials, rooms } (sign-in settings, see credentials.js; room policy, see rooms-policy.js)
 //   POST /rooms/:room/sign-in                   -> { login } (see github.js)
 //   GET  /rooms/:room/badge/:key[.json]         -> "coffeehouse | N active" (see badge.js)
 //   GET  /metrics                               -> usage counts, when enabled (see metrics.js)
@@ -36,6 +36,7 @@ import {
   validateName,
   validateRoomId,
 } from "./protocol.js";
+import { credentialsFrom, relayConfig } from "./credentials.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -69,7 +70,7 @@ export default {
     }
 
     if (request.method === "GET" && url.pathname === "/config") {
-      return Response.json({ ...publicConfig(githubConfig(env)), rooms: roomsConfig(policyOf(env)) });
+      return Response.json({ ...relayConfig(publicConfig(githubConfig(env))), rooms: roomsConfig(policyOf(env)) });
     }
 
     const codes = url.pathname.match(/^\/rooms\/([^/]+)\/(?:codes|redeem)$/);
@@ -685,7 +686,8 @@ export class Room extends DurableObject {
     const stored = this.sql.exec(`SELECT value FROM meta WHERE key = 'token_hash'`).toArray();
     if (stored.length === 0) return new Response("no such room", { status: 404 });
 
-    const tokenHash = await sha256(url.searchParams.get("token") ?? "");
+    const credentials = credentialsFrom(request);
+    const tokenHash = await sha256(credentials.token);
     // A token that was never this room's is refused before anything else.
     if ((await this.tokenRefusal(tokenHash, null))?.reason === "wrong room token") {
       return new Response("wrong room token", { status: 403 });
@@ -693,8 +695,8 @@ export class Room extends DurableObject {
 
     let name, secretHash;
     try {
-      name = validateName(url.searchParams.get("name"));
-      secretHash = await sha256(validateMemberSecret(url.searchParams.get("member")));
+      name = validateName(credentials.name);
+      secretHash = await sha256(validateMemberSecret(credentials.member));
     } catch (err) {
       return new Response(err.message, { status: 400 });
     }

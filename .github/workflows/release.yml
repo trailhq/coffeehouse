@@ -1,93 +1,131 @@
-# Release, in two steps:
+# Release: one button. Someone with write access clicks Run workflow
+# (Actions, Release) on main and picks patch, minor, major or an exact
+# version, and this run does the rest:
 #
-# 1. A merge to main that raises the plugin's version is tested, and the
-#    relay goes to staging and passes the end-to-end test there. Nothing
-#    reaches production yet.
-# 2. Someone with write access clicks Run workflow (Actions, Release) on main:
-#    the version is tested again, the relay goes to production, and the
-#    release is tagged and published as a GitHub Release carrying the plugin
-#    as a zip, ready to upload to a claude.ai organization library.
+#   set the version in every file that carries it (plugin/server/scripts/
+#   set-version.mjs) and rebuild the bundle, committed on release/v<version>
+#   → server and relay tests, the bundle check
+#   → the relay to staging and the end-to-end test there
+#   → the relay to production
+#   → the version commit onto main, tagged and published as a GitHub Release
+#     carrying the plugin as a zip, ready to upload to a claude.ai
+#     organization library
 #
-# A push that leaves the version alone does nothing, and a version that is
-# already tagged is never released again. The version in
-# plugin/server/package.json is the one compared; a test keeps every
-# manifest's version equal to it. Only main is released: a run started by
-# hand on another branch does nothing.
+# Main changes only once everything before it has passed, and only by a
+# fast-forward: if main moved during the run, nothing is published and the
+# button is pressed again. "current" instead of a bump releases main's
+# version as it is (a bump merged by hand, or a run that failed after
+# production). A version already tagged is never released again, and a run
+# on any branch but main does nothing.
+#
+# Main's ruleset lets changes in only through a reviewed pull request, so the
+# version commit is pushed as a GitHub App the ruleset lets through, with
+# only Contents (read and write) on this repository. Without that app, only
+# "current" can be released.
 #
 # Everything specific to one team lives in the repository's settings, not
 # here (see docs/guide.md, "Releasing"):
 #   variables  RELAY_WRANGLER_CONFIG  the relay's wrangler config to deploy
-#                                     with; unset, no relay is deployed and
-#                                     a version bump is tagged and published
-#                                     straight away
+#                                     with; unset, no relay is deployed
 #              RELAY_STAGING_URL      the staging relay; set, the relay goes
 #                                     to staging and passes the e2e there
 #                                     before production
-#   secrets    CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID (environment
-#              "relay", whose deployment branches should be limited to main)
+#              RELEASE_APP_CLIENT_ID  the release app's client id
+#   secrets    CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID,
+#              RELEASE_APP_PRIVATE_KEY (environment "relay", whose deployment
+#              branches should be limited to main)
 
 name: Release
 
 on:
-  push:
-    branches: [main]
-  # The button that releases to production.
   workflow_dispatch:
+    inputs:
+      bump:
+        description: "patch, minor, major, an exact version (x.y.z), or current to release main's version as it is"
+        required: true
+        default: patch
 
 permissions:
   contents: read
 
-# One release at a time, and none cut short by the next push.
+# One release at a time, and none cut short by the next.
 concurrency:
   group: release
   cancel-in-progress: false
 
 jobs:
-  detect:
-    name: Is there a version to release?
+  prepare:
+    name: Set the version
     runs-on: ubuntu-latest
+    permissions:
+      # To push release/v<version>; main is pushed later, as the app.
+      contents: write
     outputs:
       version: ${{ steps.version.outputs.version }}
-      release: ${{ steps.version.outputs.release }}
+      sha: ${{ steps.commit.outputs.sha }}
     steps:
+      - name: Only from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Run Release on main, not ${GITHUB_REF}."
+          exit 1
+      - name: A bump needs the release app
+        if: inputs.bump != 'current' && vars.RELEASE_APP_CLIENT_ID == ''
+        run: |
+          echo "::error::Without RELEASE_APP_CLIENT_ID the version can't be pushed to main: merge a bump by hand and run Release with current (docs/guide.md, \"Releasing\")."
+          exit 1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - id: version
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Set the version
+        id: version
+        working-directory: plugin/server
         env:
-          BEFORE: ${{ github.event.before }}
-          EVENT: ${{ github.event_name }}
+          BUMP: ${{ inputs.bump }}
         run: |
-          version() { node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version'; }
-          now=$(version < plugin/server/package.json)
-          echo "version=$now" >> "$GITHUB_OUTPUT"
-          release() { echo "$1"; echo "release=$2" >> "$GITHUB_OUTPUT"; }
-
-          if [ "$GITHUB_REF" != refs/heads/main ]; then
-            release "Only main is released, not $GITHUB_REF." false
-          elif git rev-parse -q --verify "refs/tags/coffeehouse--v$now" > /dev/null; then
-            release "$now is already released (tag coffeehouse--v$now)." false
-          elif [ "$EVENT" = workflow_dispatch ]; then
-            release "Releasing $now to production." true
-          elif ! git cat-file -e "$BEFORE:plugin/server/package.json" 2> /dev/null; then
-            release "No earlier version to compare with; nothing released." false
+          if [ "$BUMP" = current ]; then
+            version=$(node -p 'require("./package.json").version')
           else
-            before=$(git show "$BEFORE:plugin/server/package.json" | version)
-            higher=$(printf '%s\n%s\n' "$before" "$now" | sort -V | tail -n 1)
-            if [ "$before" != "$now" ] && [ "$higher" = "$now" ]; then
-              release "Version went up: $before -> $now." true
-            else
-              release "Version is $now (was $before); nothing released." false
-            fi
+            version=$(node scripts/set-version.mjs "$BUMP")
           fi
+          if git rev-parse -q --verify "refs/tags/coffeehouse--v${version}" > /dev/null; then
+            echo "::error::${version} is already released (tag coffeehouse--v${version})."
+            exit 1
+          fi
+          echo "Releasing ${version}."
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Rebuild the bundle
+        if: inputs.bump != 'current'
+        working-directory: plugin/server
+        run: npm ci && npm run build
+      - name: Commit on release/v${{ steps.version.outputs.version }}
+        id: commit
+        env:
+          BUMP: ${{ inputs.bump }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [ "$BUMP" != current ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add plugin
+            git commit -q -m "Release ${VERSION}" -m "Sets the version to ${VERSION} everywhere it's written and rebuilds the bundle (Release workflow)."
+            # The commit the rest of the run tests, deploys and publishes; a
+            # rerun replaces it.
+            git push -q --force origin "HEAD:refs/heads/release/v${VERSION}"
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   test:
     name: Test
-    needs: detect
-    if: needs.detect.outputs.release == 'true'
+    needs: prepare
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
@@ -105,8 +143,8 @@ jobs:
 
   staging:
     name: Relay to staging
-    needs: [detect, test]
-    if: github.ref == 'refs/heads/main' && vars.RELAY_WRANGLER_CONFIG != '' && vars.RELAY_STAGING_URL != ''
+    needs: [prepare, test]
+    if: vars.RELAY_WRANGLER_CONFIG != '' && vars.RELAY_STAGING_URL != ''
     runs-on: ubuntu-latest
     environment: relay
     env:
@@ -116,6 +154,8 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
@@ -142,9 +182,9 @@ jobs:
 
   production:
     name: Relay to production
-    needs: [detect, test, staging]
-    # Only from the button, and only once staging (when there is one) passed.
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.RELAY_WRANGLER_CONFIG != '' && needs.test.result == 'success' && (needs.staging.result == 'success' || needs.staging.result == 'skipped') }}
+    needs: [prepare, test, staging]
+    # Only once staging (when there is one) passed.
+    if: ${{ !cancelled() && vars.RELAY_WRANGLER_CONFIG != '' && needs.test.result == 'success' && (needs.staging.result == 'success' || needs.staging.result == 'skipped') }}
     runs-on: ubuntu-latest
     environment: relay
     env:
@@ -153,6 +193,8 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
@@ -172,28 +214,59 @@ jobs:
         run: npx wrangler deploy --config "$CONFIG"
 
   release:
-    name: Tag and publish
-    needs: [detect, test, production]
+    name: Onto main, tag and publish
+    needs: [prepare, test, production]
     # The relay goes first (older clients keep working with a newer relay), so
-    # this follows the production deploy. With no relay configured, a version
-    # bump is published once its tests pass.
+    # this follows the production deploy. With no relay configured, it follows
+    # the tests.
     if: ${{ !cancelled() && needs.test.result == 'success' && (needs.production.result == 'success' || vars.RELAY_WRANGLER_CONFIG == '') }}
     runs-on: ubuntu-latest
+    # For the release app's key, which only main's runs can read.
+    environment: relay
     permissions:
       contents: write
     env:
-      VERSION: ${{ needs.detect.outputs.version }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      SHA: ${{ needs.prepare.outputs.sha }}
       GH_TOKEN: ${{ github.token }}
     steps:
+      - name: Token for the release app
+        id: app
+        if: inputs.bump != 'current'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token || github.token }}
+      - name: Onto main
+        if: inputs.bump != 'current'
+        run: |
+          # Only what set-version and the build change goes onto main this way.
+          changed=$(git diff --name-only HEAD~1 HEAD)
+          echo "$changed"
+          if echo "$changed" | grep -Ev '^plugin/(server/package(-lock)?\.json|server/dist/.*|\.[a-z]+-plugin/plugin\.json)$'; then
+            echo "::error::The version commit changes more than the version and the bundle; nothing goes onto main."
+            exit 1
+          fi
+          # A plain push is a fast-forward: if main moved during the run, it's
+          # refused and nothing is published. Press the button again.
+          git push origin "${SHA}:refs/heads/main" || {
+            echo "::error::main moved while this release ran, so ${VERSION} wasn't published. The relay is already deployed, which older plugins are fine with. Run Release again."
+            exit 1
+          }
+          git push -q origin --delete "release/v${VERSION}" || true
       - name: Package the plugin
         # Exactly the plugin folder as committed: what a marketplace install
         # gets, with the server's bundle and no node_modules.
-        run: git archive --format=zip -o "coffeehouse-$VERSION.zip" HEAD:plugin
+        run: git archive --format=zip -o "coffeehouse-${VERSION}.zip" HEAD:plugin
       - name: Tag and publish the GitHub Release
         run: |
-          gh release create "coffeehouse--v$VERSION" "coffeehouse-$VERSION.zip" \
-            --target "$GITHUB_SHA" \
-            --title "Coffeehouse $VERSION" \
+          gh release create "coffeehouse--v${VERSION}" "coffeehouse-${VERSION}.zip" \
+            --target "$SHA" \
+            --title "Coffeehouse ${VERSION}" \
             --generate-notes \
-            --notes "Installs from this repository's marketplace get $VERSION when they update the marketplace. For a claude.ai organization library: download coffeehouse-$VERSION.zip below, then in claude.ai open Organization settings, Plugins, Coffeehouse, and choose Upload new version."
+            --notes "Installs from this repository's marketplace get ${VERSION} when they update the marketplace. For a claude.ai organization library: download coffeehouse-${VERSION}.zip below, then in claude.ai open Organization settings, Plugins, Coffeehouse, and choose Upload new version."

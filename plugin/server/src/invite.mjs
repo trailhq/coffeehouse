@@ -52,6 +52,7 @@ export function decodeInvite(invite) {
   if (![u, r, t, k].every((v) => typeof v === "string" && v.length > 0)) {
     throw new Error("the invite is incomplete; ask for it again and paste it whole");
   }
+  if (!relayUrlOrNull(u)) throw new Error("the invite's relay address isn't an https address, so joining would send the room's credentials unencrypted; ask for an invite to an https relay");
   return { relayUrl: u, room: r, token: t, key: k };
 }
 
@@ -94,6 +95,12 @@ export function repoRelay(projectDir) {
   return repoRelayFrom(projectDir)?.url ?? null;
 }
 
+// A relay on this machine, for local testing, may use plain http.
+const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
+
+// A relay address, or null when it isn't one to connect to. Only https: over
+// plain http, the room token and member secret would cross the network
+// unencrypted.
 export function relayUrlOrNull(value) {
   if (typeof value !== "string" || value.trim().length === 0 || value.length > 2048) return null;
   let url;
@@ -102,7 +109,8 @@ export function relayUrlOrNull(value) {
   } catch {
     return null;
   }
-  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) return null;
+  const local = url.protocol === "http:" && LOCAL_HOSTS.includes(url.hostname);
+  if ((url.protocol !== "https:" && !local) || url.username || url.password || url.search || url.hash) return null;
   return url.href.replace(/\/+$/, "");
 }
 

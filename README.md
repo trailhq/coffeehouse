@@ -200,7 +200,7 @@ npx wrangler login
 npm run deploy
 ```
 
-Wrangler prints your relay's address, like `https://coffeehouse-relay.<you>.workers.dev`. Point your team at it in either of these ways. Rooms already made stay where they are, and an invite carries its relay, so people who join need nothing.
+Wrangler prints your relay's address, like `https://coffeehouse-relay.<you>.workers.dev`. A relay has to be on https: the plugin refuses a plain http address, which would send the room's credentials unencrypted, except one on your own machine (`localhost`) for testing. Point your team at it in either of these ways. Rooms already made stay where they are, and an invite carries its relay, so people who join need nothing.
 
 - **For a repo.** Commit the relay in the repo's `.coffeehouse.json` (or `.claude/coffeehouse.json`). New rooms started in the repo use it. The same file can also hold the repo's `invite`.
   ```json

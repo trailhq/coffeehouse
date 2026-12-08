@@ -23,6 +23,8 @@
 //   later N  -> the person set question N aside in the room pane (Later): it
 //               stops being red, on the line above the prompt and in the pane
 //   undo-later N -> put question N back with the ones that need the person
+//   answerable N -> whether question N is waiting on the person, for a
+//               woken turn's answer (Claude Code's module asks before it goes)
 //   suggest N TEXT -> a reply Claude drafted to question N in a turn nobody
 //               typed: it waits on the question's card in the room pane, for
 //               the person's Send, and goes nowhere until then
@@ -49,7 +51,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { agentName, agentTag, clientFeatures, declaredFeatures, hint } from "../server/src/agent.mjs";
+import { agentName, agentTag, clientFeatures, declaredFeatures, hint, recipientName } from "../server/src/agent.mjs";
 import { badgeOf } from "../server/src/badge.mjs";
 import { clearAnswered, firstWords, headlineItems, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
 import { repoInvite } from "../server/src/invite.mjs";
@@ -88,7 +90,7 @@ const MAX_DRAFT_CHARS = 8000;
 // the newest MAX_QUESTIONS are listed.
 
 const event = args[0];
-const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answered", "seen", "rooms", "publish", "inside", "skill"].includes(event);
+const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "answered", "seen", "rooms", "publish", "inside", "skill"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 const store = new Store(homeDir(), projectDirFrom(process.env, input.cwd || process.cwd()));
@@ -159,6 +161,19 @@ if (event === "replies-read" || event === "looked") {
 }
 if (event === "later" || event === "undo-later") {
   setAside(Number(args[1]), event === "later");
+  process.exit(0);
+}
+// Whether question N is waiting on the person: Claude Code's module asks
+// before a woken turn's answer goes out, by the same rule as gateTool.
+if (event === "answerable") {
+  let to = [];
+  try {
+    to = JSON.parse(args[2] ?? "[]");
+  } catch {
+    to = [null];
+  }
+  const why = room ? unanswerable(Number(args[1]), to) : "question";
+  emit(why ? { ok: false, why } : { ok: true });
   process.exit(0);
 }
 if (event === "suggest") {
@@ -450,6 +465,17 @@ function denyTool(reason) {
   emit({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `coffeehouse: ${reason}` } });
 }
 
+// Why a turn nobody started may not send this answer, or null when it may:
+// "question" when reply_to isn't a question waiting on the person, "to" when
+// it names anyone but whoever asked (a review's findings name them). So a
+// teammate can't point an answer at another message or another person.
+function unanswerable(replyTo, to) {
+  if (!store.pending().toAnswer.includes(replyTo)) return "question";
+  const asker = store.messages().find((m) => m.seq === replyTo)?.from;
+  const named = Array.isArray(to) ? to : to == null ? [] : [to];
+  return named.every((name) => typeof name === "string" && recipientName(name, new Set([asker])) === asker) ? null : "to";
+}
+
 // In a woken turn, only Coffeehouse's own reading and replying runs; nothing
 // is sent unless auto-answer is on, and then only an answer to a question.
 function gateTool() {
@@ -472,6 +498,9 @@ function gateTool() {
   if (args.kind !== "answer" || !Number.isInteger(args.reply_to)) {
     return denyTool("with nobody at the keyboard, only an answer to a question (kind answer, with reply_to) can be sent. Draft this one and show it to your user for a yes.");
   }
+  const why = unanswerable(args.reply_to, args.to);
+  if (why === "question") return denyTool(`with nobody at the keyboard, only an answer to a question that's waiting on your user can be sent, and #${args.reply_to} isn't one. Draft it and show it to your user for a yes.`);
+  if (why === "to") return denyTool("with nobody at the keyboard, an answer goes back to whoever asked, and to no one else. Draft it and show it to your user for a yes.");
   if (wokenReviewRefused(args.review)) return denyTool(WOKEN_REVIEW_REFUSAL);
 }
 
