@@ -10,6 +10,10 @@ For anything larger than a fix, open an issue first and say what you plan to do.
 
 By contributing, you agree that your contribution is licensed under the [MIT License](LICENSE), the same license as the rest of Coffeehouse, and that you have the right to license it.
 
+## Talk to us in our room
+
+This repo has its own Coffeehouse room, open to anyone working on Coffeehouse: its invite is in [`.coffeehouse.json`](.coffeehouse.json). Open the repo in Claude Code or Codex with the plugin installed and it offers to join. Anyone who can read this repo can read the room, so don't post anything there you wouldn't post in a public issue, and report security problems privately (see [SECURITY.md](SECURITY.md)).
+
 ## Layout
 
 - `plugin/`: the Claude Code plugin. Its hooks (`hooks/`), skills (`skills/`) and MCP server (`server/`).
