@@ -159,11 +159,11 @@ To test a relay or plugin change with real people before it ships, deploy the br
 
 ### Releasing
 
-Every pull request to main runs the server and relay tests and the bundle check (`.github/workflows/ci.yml`), for its author and reviewer to see; merging doesn't require it.
+Every pull request to main runs the server and relay tests and the bundle check (`.github/workflows/ci.yml`).
 
 A release has two steps.
 
-1. **Merge a version bump.** Bump the version in `plugin/.claude-plugin/plugin.json`, `plugin/.codex-plugin/plugin.json`, `plugin/.grok-plugin/plugin.json` and `plugin/server/package.json` (tests keep them equal), run `npm ci && npm run build` in `plugin/server`, and commit both with the change. When it merges, the Release workflow (`.github/workflows/release.yml`) runs the server and relay tests, checks the committed `dist/server.mjs` matches its source, applies the relay's database migrations and deploys it to staging, and runs the e2e against staging. Nothing reaches production.
+1. **Merge a version bump.** On GitHub, open Actions, Prepare release, Run workflow, on main, and pick patch, minor, major or an exact version. It sets the version in `plugin/server/package.json` and every agent's manifest (`plugin/server/scripts/set-version.mjs`; tests keep them equal), rebuilds the bundle, runs the tests and opens a pull request "Release <version>" listing the changes since the last release. (By hand: `node scripts/set-version.mjs patch` in `plugin/server`, then `npm ci && npm run build`, and commit.) When it merges, the Release workflow (`.github/workflows/release.yml`) runs the server and relay tests, checks the committed `dist/server.mjs` matches its source, applies the relay's database migrations and deploys it to staging, and runs the e2e against staging. Nothing reaches production.
 2. **Press the button.** On GitHub, open Actions, Release, Run workflow, on main. Anyone with write access can. It runs the tests and staging again, applies the migrations and deploys the relay to production, then tags the commit `coffeehouse--v<version>` and publishes a GitHub Release with the plugin folder as `coffeehouse-<version>.zip`.
 
 A merge that leaves the version alone releases nothing, a version already tagged is never released again, and a run on any branch but main does nothing. If a run fails partway, fix it and press the button again.
@@ -174,6 +174,7 @@ Setting it up for your own deployment, in the repository's settings:
 
 - **Variable `RELAY_WRANGLER_CONFIG`**: the wrangler config to deploy the relay with (ours is `wrangler.trailhq.jsonc`). Unset, the workflow deploys no relay, and a version bump is tagged and published as soon as its tests pass.
 - **Variable `RELAY_STAGING_URL`** (optional): your staging relay's URL. Set, the relay goes to that config's `staging` environment and must pass the e2e there before production.
+- **Actions may open pull requests**, for Prepare release: Settings, Actions, General, "Allow GitHub Actions to create and approve pull requests".
 - **Environment `relay`**, with secrets `CLOUDFLARE_API_TOKEN` (a Cloudflare API token from the "Edit Cloudflare Workers" template, limited to the relay's account) and `CLOUDFLARE_ACCOUNT_ID`. Limit the environment's deployment branches to `main`, so only main's workflow can use them.
 
 ```bash
