@@ -3,3 +3,7 @@ node_modules/
 .dev.vars
 *.tmp
 graft/.cache/
+
+# Superpowers plans, specs and working notes: kept locally, not in the repo.
+.superpowers/
+docs/superpowers/
