@@ -80,6 +80,7 @@ Collapse the band with ctrl+x ctrl+a. When a teammate's message arrives, a small
 - **Private rooms.** Each invite code is for one person. It works once, within 12 hours (or less, if the relay is set shorter), and nobody else can use it after them. The relay admits only the member secrets it let in, so a leaked room token isn't enough. Any member can make an invite (`/coffeehouse:invite`), and `/coffeehouse:invites` lists who made each and who used it. A private room is never published in the repo; its listing on the relay names only who to ask.
 - **Making a room private** (`/coffeehouse:make-private`, creator only) keeps everyone already in it, stops every invite made before, and can't be undone.
 - **Changing a public room's invite** (`/coffeehouse:rotate`, creator only) gives the room a new token. The relay keeps the old token for members it already knows, so nobody has to rejoin, and refuses it from anyone new. Old codes answer "this room's invite was changed: pull the repo's latest .coffeehouse.json". The badge keeps its address. The new invite goes into `.coffeehouse.json`; when teammates pull, their plugin takes it up, and until then they can't make new codes.
+- **A relay that moved.** A room is saved with its relay's address, and nothing at an old address can send anyone on once the relay there is gone (its Worker deleted, or its workers.dev subdomain renamed). When a session can't connect, the plugin asks the saved address's root, with no credential, whether a relay is there. If something else answers (Cloudflare's "error code: 1042", say) and the person's default relay (`COFFEEHOUSE_RELAY_URL`, the repo's `relay`, or the built-in one) is another address that does, status, the session's notes and `/coffeehouse:invite` offer to move the room there, and the `move_room` tool moves it on the person's yes. The room's credentials go only to that default relay, never to an address an invite or a relay names. If the new relay doesn't let the session in, the room stays saved where it was. Being offline never looks like a relay that's gone.
 - **Who can do what.** Only the room's creator can rotate the invite or make the room private: repos and automation depend on the committed invite, so one person decides when it changes. A relay can refuse public rooms outright (`ROOM_VISIBILITY: "private-only"`).
 ## Reviews
 
@@ -158,6 +159,7 @@ cd plugin/server && npm install
 npm test                                   # invite, crypto and store tests
 npm run build                              # bundles dist/server.mjs (committed, so installing needs no npm)
 node test/e2e.mjs http://localhost:8787    # two MCP servers through a real relay
+node test/relay-move-e2e.mjs http://localhost:8787  # a room whose saved relay is gone moves to the default relay
 node test/signin-e2e.mjs                   # GitHub sign-in against its own relay and a fake GitHub
 node test/presence-e2e.mjs http://localhost:8787  # dropped connections, active and idle (takes 2 to 3 minutes)
 ```

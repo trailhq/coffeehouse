@@ -41848,7 +41848,7 @@ function leakIn(text2, { room = null, messages = [] } = {}) {
   }
   return null;
 }
-function environment({ version: version2, client, node: node2, platform, arch, room, state, messages = 0, lastError, defaultRelay }) {
+function environment({ version: version2, client, node: node2, platform, arch, room, state, messages = 0, lastError, defaultRelay: defaultRelay2 }) {
   const plain = (s) => String(s ?? "").replace(/[^\w .@/+-]/g, "").slice(0, 60);
   const lines = [`Coffeehouse ${version2 ?? "(version unknown)"}`];
   if (client?.name) lines.push(`${plain(client.name)} ${plain(client.version)}`.trim());
@@ -41866,7 +41866,7 @@ function environment({ version: version2, client, node: node2, platform, arch, r
   return [
     ...lines,
     `Room: ${how}, ${messages} messages`,
-    `Relay: ${sameRelay(room.relayUrl, defaultRelay) ? "the default one" : "a custom one"}`
+    `Relay: ${sameRelay(room.relayUrl, defaultRelay2) ? "the default one" : "a custom one"}`
   ];
 }
 function hostOf(url2) {
@@ -41918,6 +41918,40 @@ async function fileIssue({ repo, title, body }, runner = run2) {
   const url2 = squash2(out.stdout).split(" ").find((word) => word.startsWith(`https://github.com/${repo}/issues/`) && /\/issues\/\d+$/.test(word));
   return { filed: true, url: url2 ?? null };
 }
+
+// src/relay-move.mjs
+var RELAY_FALLBACK = /relay\. POST \/rooms/i;
+async function relayAt(relayUrl, fetchImpl = fetch) {
+  let res;
+  try {
+    res = await fetchImpl(new URL("/", relayUrl), { signal: AbortSignal.timeout(1e4) });
+  } catch {
+    return "unknown";
+  }
+  const body = await res.text().catch(() => "");
+  if (RELAY_FALLBACK.test(body)) return "relay";
+  return res.status >= 500 || res.status === 429 ? "unknown" : "none";
+}
+async function relayMove({ relayUrl, defaultRelay: defaultRelay2, probe = relayAt }) {
+  if (!defaultRelay2 || sameRelay(relayUrl, defaultRelay2)) return null;
+  if (await probe(relayUrl) !== "none") return null;
+  if (await probe(defaultRelay2) !== "relay") return null;
+  return { from: relayUrl, to: defaultRelay2 };
+}
+function moveRoom(store2, to) {
+  const before = store2.room();
+  const { code, registered, ...rest } = before;
+  store2.saveRoom({ ...rest, relayUrl: to, movedFrom: before.relayUrl });
+  return before;
+}
+function undoMove(store2, before) {
+  store2.saveRoom(before);
+}
+function pendingMove(state, room) {
+  const gone = state?.relayGone;
+  return gone && room && sameRelay(gone.from, room.relayUrl) ? gone : null;
+}
+var moveOffer = (gone) => `No Coffeehouse relay answers at this room's saved address, ${gone.from}, so this session can't reach the room. Your default relay, ${gone.to}, answers. Ask your user, once, whether to move this room there (its credentials go to that relay); on a yes, use the move_room tool.`;
 
 // src/github.mjs
 var GITHUB = (process.env.COFFEEHOUSE_GITHUB_URL || process.env.UNPAIR_GITHUB_URL || "https://github.com").replace(/\/+$/, "");
@@ -42201,7 +42235,7 @@ async function uploadCode(room, { lookup, sealed, ticketHash = null }, fetchImpl
   );
   if (res.ok) return "ok";
   const why = await res.text();
-  if (res.status === 404 && !/no such room/.test(why)) return "unsupported";
+  if (res.status === 404 && !/no such room/.test(why)) return RELAY_FALLBACK.test(why) ? "unsupported" : "unreachable";
   throw new Error(why || `the relay answered ${res.status}`);
 }
 async function fetchCode(relayUrl, lookup, fetchImpl = fetch) {
@@ -42657,7 +42691,7 @@ function originUrl(dir) {
     return "";
   }
 }
-async function findRepoRooms({ projectDir, home: home2, listRepoRooms: listRepoRooms2, defaultRelay }) {
+async function findRepoRooms({ projectDir, home: home2, listRepoRooms: listRepoRooms2, defaultRelay: defaultRelay2 }) {
   const commits = rootCommits(projectDir);
   if (!commits.length) return [];
   const found = /* @__PURE__ */ new Map();
@@ -42685,7 +42719,7 @@ async function findRepoRooms({ projectDir, home: home2, listRepoRooms: listRepoR
   for (const commit of commits) {
     let entries;
     try {
-      entries = await listRepoRooms2(defaultRelay, repoKeyOf(commit));
+      entries = await listRepoRooms2(defaultRelay2, repoKeyOf(commit));
     } catch {
       entries = null;
     }
@@ -42695,7 +42729,7 @@ async function findRepoRooms({ projectDir, home: home2, listRepoRooms: listRepoR
       const label = cleanLabel(e.label);
       if (!label) continue;
       if (e.visibility === "private") {
-        add(defaultRelay, e.room, { source: "directory", label, visibility: "private", joinable: false, ask: plainNames(e.ask) });
+        add(defaultRelay2, e.room, { source: "directory", label, visibility: "private", joinable: false, ask: plainNames(e.ask) });
         continue;
       }
       if (typeof e.sealed !== "string" || opened >= MAX_OPENED) continue;
@@ -42706,7 +42740,7 @@ async function findRepoRooms({ projectDir, home: home2, listRepoRooms: listRepoR
       } catch {
         continue;
       }
-      if (!sameRelay(invite.relayUrl, defaultRelay) || invite.room !== e.room) continue;
+      if (!sameRelay(invite.relayUrl, defaultRelay2) || invite.room !== e.room) continue;
       add(invite.relayUrl, invite.room, { source: "directory", label, visibility: "public", joinable: true, invite });
     }
   }
@@ -42838,12 +42872,12 @@ async function openFromRepo(commit, sealed) {
   if (![u, r, t, k].every((v) => typeof v === "string" && v.length > 0)) throw new Error("this repo's entry can't be opened here");
   return { relayUrl: u, room: r, token: t, key: k };
 }
-async function resolveInvite(text2, { fetchCode: fetchCode2, defaultRelay }) {
+async function resolveInvite(text2, { fetchCode: fetchCode2, defaultRelay: defaultRelay2 }) {
   const input2 = String(text2 ?? "").trim();
   if (input2.startsWith("up1.")) return decodeInvite(input2);
   const parsed = parseCode(input2);
   if (!parsed) throw new Error("that isn't an invite: paste the code (like K7QM-4XPA-9RTW-HD3F) or the up1. text");
-  const relay = parsed.relayUrl ?? defaultRelay;
+  const relay = parsed.relayUrl ?? defaultRelay2;
   let sealed;
   try {
     sealed = await fetchCode2(relay, await codeLookup(parsed.code));
@@ -42980,8 +43014,16 @@ function connect(room) {
     noCount: countsOff()
   });
   connection.connect();
-  void connected(15e3).then((ok) => ok ? registerRoom() : null).catch((err) => log(`coffeehouse: couldn't list the room under this repo: ${err.message}`));
+  void connected(15e3).then((ok) => ok ? registerRoom() : checkRelayGone(room)).catch((err) => log(`coffeehouse: after connecting: ${err.message}`));
 }
+var defaultRelay = () => newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY }).url;
+async function checkRelayGone(room) {
+  const move = await relayMove({ relayUrl: room.relayUrl, defaultRelay: defaultRelay() });
+  if (store.room()?.room !== room.room) return;
+  store.updateState({ relayGone: move });
+  if (move) log(`coffeehouse: no relay answers at ${move.from}; the default relay, ${move.to}, can take the room on the person's yes`);
+}
+var relayGone = () => pendingMove(store.state(), store.room());
 async function registerRoom() {
   const room = store.room();
   if (!room) return;
@@ -43281,9 +43323,9 @@ tool(
 );
 var repoRooms = [];
 async function repoRoomsHere() {
-  const defaultRelay = newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY }).url;
+  const defaultRelay2 = newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY }).url;
   try {
-    repoRooms = await findRepoRooms({ projectDir: store.projectDir, home, listRepoRooms, defaultRelay });
+    repoRooms = await findRepoRooms({ projectDir: store.projectDir, home, listRepoRooms, defaultRelay: defaultRelay2 });
   } catch (err) {
     log(`coffeehouse: couldn't look for this repo's rooms: ${err.message}`);
     repoRooms = [];
@@ -43333,11 +43375,12 @@ async function oneTimeCode() {
   const invite = { ...room };
   const sealed = await sealInvite(code, { ...invite, ticket });
   const ticketHash = createHash4("sha256").update(ticket).digest("base64url");
-  if (await uploadCode(invite, { lookup: await codeLookup(code), sealed, ticketHash }) === "unsupported") {
-    throw new Error("this relay doesn't support private rooms yet");
-  }
+  const uploaded = await uploadCode(invite, { lookup: await codeLookup(code), sealed, ticketHash });
+  if (uploaded === "unreachable") return { unreachable: true };
+  if (uploaded === "unsupported") throw new Error("this relay doesn't support private rooms yet");
   return { code, oneTime: true };
 }
+var UNREACHABLE = (relayUrl) => `no Coffeehouse relay answers at this room's address, ${relayUrl}. If your team's relay moved, ask a member which address the room is at now.`;
 var STALE_INVITE = "this room's invite was changed: pull the repo's latest .coffeehouse.json, or ask a member for the new invite";
 async function standingCode() {
   if (store.state().tokenCurrent === false && !adoptRepoToken(store)) return { stale: true };
@@ -43347,12 +43390,15 @@ async function standingCode() {
   const code = newCode();
   const invite = { ...room };
   const sealed = await sealInvite(code, invite);
-  if (await uploadCode(invite, { lookup: await codeLookup(code), sealed }) === "unsupported") return { unsupported: true };
+  const uploaded = await uploadCode(invite, { lookup: await codeLookup(code), sealed });
+  if (uploaded !== "ok") return { [uploaded]: true };
   if (store.room()?.room === room.room) store.saveRoom({ ...store.room(), code });
   return { code };
 }
 async function invitation() {
   const room = store.room();
+  if (relayGone()) return `No invite was made: ${UNREACHABLE(room.relayUrl)}
+${moveOffer(relayGone())} Once it's moved, ask for the invite again.`;
   const isPrivate = roomVisibility() === "private";
   let got;
   try {
@@ -43362,6 +43408,12 @@ async function invitation() {
   }
   const warning = isPrivate ? "(it's for one person: it works once, within 12 hours, and nobody else can use it after them)" : "(anyone who has it can read the room, so don't post it in a public channel)";
   if (got.stale) return `No invite was made: ${STALE_INVITE}. Once the repo is pulled, ask again.`;
+  if (got.unreachable) {
+    await checkRelayGone(room);
+    const gone = relayGone();
+    return `No invite was made: ${UNREACHABLE(room.relayUrl)}${gone ? `
+${moveOffer(gone)} Once it's moved, ask for the invite again.` : ""}`;
+  }
   if (got.code) {
     return inviteReply(`Give the user this text to send their teammate by direct message ${warning}.`, installText(repository()), inviteText(null, { code: got.code, oneTime: got.oneTime === true }));
   }
@@ -43391,6 +43443,35 @@ tool(
     } catch (err) {
       return fail(`Couldn't make the room private: ${err.message}`);
     }
+  }
+);
+tool(
+  "move_room",
+  {
+    description: "Move this project's room to the person's default relay, when no relay answers at the room's saved address any more (status and the session's notes say when). Same room, members and messages. Use only after the user's yes.",
+    inputSchema: {}
+  },
+  async () => {
+    if (!store.room()) return fail(`Not in a room. ${START_OR_JOIN}`);
+    const room = store.room();
+    const move = await relayMove({ relayUrl: room.relayUrl, defaultRelay: defaultRelay() });
+    store.updateState({ relayGone: move });
+    if (!move) {
+      return fail(
+        `Not moved: either a relay still answers at ${room.relayUrl}, it can't be told right now (the network may be down), or your default relay, ${defaultRelay()}, isn't another relay that answers.`
+      );
+    }
+    const before = moveRoom(store, move.to);
+    store.updateState({ connected: false });
+    connect(store.room());
+    if (await connected(2e4)) {
+      store.updateState({ relayGone: null });
+      return text(`Moved this room from ${move.from} to ${move.to}, and connected. Teammates still saved at the old address get the same offer when this is their default relay too. /coffeehouse:invite makes a new short code here.`);
+    }
+    const why = connection?.lastError ?? "it didn't let this session in";
+    undoMove(store, before);
+    connect(store.room());
+    return fail(`Not moved: ${move.to} didn't take the room (${why}), so it stays saved at ${move.from}. The room may live on another relay: ask a member which address it's at now.`);
   }
 );
 tool(
@@ -43969,6 +44050,7 @@ tool(
         signIn && signIn.room === room.room && signIn.status !== "done" ? signInText(signIn) : null,
         connection?.needsSignIn ? `Waiting on sign-in: ${connection.needsSignIn}.` : null,
         connection?.refused ? `Refused: ${connection.refused}.` : null,
+        relayGone() ? moveOffer(relayGone()) : null,
         s.connected ? `Connected. ${presenceLine(s, room.name, { show: who, full: true })}` : `Not connected (${connection?.lastError ?? "connecting"}).`,
         `Unread: ${store.unread().length}. Messages in room: ${store.messages().length}.`,
         `Answering questions without you: ${settings(homeDir()).autoAnswer === true ? "on" : "off"} (${FEATURES.wake ? hint(FEATURES, "auto-answer", "ask to change it") : "works only in an agent that can wake an idle session, such as Claude Code"}).`,
