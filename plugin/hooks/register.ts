@@ -3,7 +3,7 @@ import type { On, Register } from 'claude-code'
 import { headlineHooks, inWokenTurn, startHeadline } from './statusline'
 import { roomHooks, startRoom } from './room'
 import { NO_CHAT_YES, SEND_TOOL, forgetSaid, saidYesInChat } from './one-yes'
-import { secondRoomHooks } from './second-room'
+import { SECOND_ROOM_REASON, START_DENIED, START_TOOL, SUBAGENT_SECOND_ROOM, wantsSecondRoom } from './second-room'
 
 export type Hooks = (on: On) => void
 
@@ -14,7 +14,6 @@ export type Hooks = (on: On) => void
 export const register: Register = on => {
   headlineHooks(on)
   roomHooks(on)
-  secondRoomHooks(on)
   forgetSaid()
 
   // Every send needs the person's yes in the chat (design principle 3), and
@@ -28,6 +27,19 @@ export const register: Register = on => {
     if (!SEND_TOOL.test(e.tool) || inWokenTurn()) return next(e)
     if (saidYesInChat(e.input, e.agentId)) return next(e)
     return { decision: 'deny', reason: NO_CHAT_YES }
+  })
+
+  // A second room in a repo that has one always gets Claude Code's prompt
+  // (second-room.ts), even where the person allowed start. Their own deny of
+  // start still stands: the query asks the session's own verdict (their rules
+  // and mode, this hook skipped) and only picks which fixed answer to give.
+  // A query that fails refuses. Any other start goes on to their settings.
+  on('tool.check', { tool: START_TOOL }, async ($, e, next) => {
+    if (!wantsSecondRoom(e.input)) return next(e)
+    if (e.agentId !== undefined) return { decision: 'deny', reason: SUBAGENT_SECOND_ROOM }
+    const own = await $.tool.check({ tool: e.tool, input: e.input }).catch(() => null)
+    if (own?.decision !== 'allow' && own?.decision !== 'ask') return { decision: 'deny', reason: START_DENIED }
+    return { decision: 'ask', reason: SECOND_ROOM_REASON }
   })
   on('session.start', async ($, e, next) => {
     const started = await next(e)

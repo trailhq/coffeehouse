@@ -28,3 +28,17 @@ test('start without separate is untouched', async ($, on) => {
   engine(on)
   expect((await check($, { name: 'Anay', visibility: 'public' })).decision).toBe('allow')
 })
+
+test("a deny of start in the person's own settings stands for a separate start", async ($, on) => {
+  on('tool.check', () => ({ decision: 'deny', reason: 'denied by settings' }))
+  const verdict = await check($, { name: 'Anay', visibility: 'public', separate: true, purpose: 'x' })
+  expect(verdict.decision).toBe('deny')
+  expect((await check($, { name: 'Anay', visibility: 'public' })).decision).toBe('deny')
+})
+
+test('a separate start still asks where the settings already ask', async ($, on) => {
+  on('tool.check', () => ({ decision: 'ask', reason: 'asks by default' }))
+  const verdict = await check($, { name: 'Anay', visibility: 'public', separate: true, purpose: 'x' })
+  expect(verdict.decision).toBe('ask')
+  expect(verdict.reason).toBe("A second room splits the team: people in this repo's room won't see this one. Start it anyway?")
+})

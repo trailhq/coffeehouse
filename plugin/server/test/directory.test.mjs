@@ -29,6 +29,75 @@ test("the chat-yes check on sends is registered in register.ts, and only refuses
   assert.doesNotMatch(source("one-yes.ts"), /tool\.check/, "one-yes.ts registers no permission hook of its own");
 });
 
+// Each tool.check hook in a file, as the text of its body: from the block
+// after on('tool.check', ... =>) to the brace that closes it.
+function toolCheckHooks(text) {
+  const hooks = [];
+  const start = /\bon\(\s*['"`]tool\.check['"`]/g;
+  for (let m; (m = start.exec(text)); ) {
+    const arrow = text.indexOf("=>", m.index);
+    const open = arrow < 0 ? -1 : arrow + 2 + text.slice(arrow + 2).search(/\S/);
+    if (text[open] !== "{") {
+      hooks.push(null);
+      continue;
+    }
+    let depth = 0;
+    let end = open;
+    for (; end < text.length; end++) {
+      if (text[end] === "{") depth++;
+      else if (text[end] === "}" && --depth === 0) break;
+    }
+    hooks.push(text.slice(open + 1, end));
+  }
+  return hooks;
+}
+
+// What is wrong with a tool.check hook's body, by the directory's rule: it
+// returns next(e), leaving the decision to the person's own settings, or a
+// fixed deny or ask; never a verdict it got from next, passed on or changed.
+const FIXED = /^return \{ decision: '(deny|ask)', reason: ([A-Z][A-Z0-9_]*|'[^'\\]*'|"[^"\\]*") \}$/;
+function hookProblems(body) {
+  if (body === null) return ["it has no block body"];
+  const code = body.replace(/^\s*\/\/.*$/gm, "");
+  const returns = (code.match(/\breturn\b[^\n]*/g) ?? []).map((r) => r.trim());
+  const problems = returns.filter((r) => r !== "return next(e)" && !FIXED.test(r)).map((r) => `it returns: ${r}`);
+  if (!returns.length) problems.push("it returns nothing");
+  // next is only ever called as that return: never awaited, kept or read.
+  const nexts = code.match(/\bnext\b/g)?.length ?? 0;
+  const passed = code.match(/\breturn next\(e\)/g)?.length ?? 0;
+  if (nexts !== passed) problems.push("it uses next other than as return next(e)");
+  return problems;
+}
+
+// The directory's validator checks this for every permission hook, so a
+// later change can't bring back what one-yes and the second-room prompt
+// each had once: every tool.check hook is registered in register.ts, and
+// returns only next(e) or a fixed deny or ask.
+test("every tool.check hook is in register.ts and returns only next(e) or a fixed deny or ask", () => {
+  for (const file of files) {
+    if (file === "register.ts") continue;
+    assert.doesNotMatch(source(file), /['"`]tool\.check['"`]/, `${file} registers no permission hook; register.ts does`);
+  }
+  const hooks = toolCheckHooks(source("register.ts"));
+  assert.ok(hooks.length >= 2, "the send check and the second-room check are both in register.ts");
+  for (const body of hooks) assert.deepEqual(hookProblems(body), [], `in register.ts:\n${body}`);
+});
+
+test("the rule catches a hook that returns or reads next's verdict", () => {
+  const before = `on('tool.check', { tool: START_TOOL }, async ($, e, next) => {
+    const verdict = await next(e)
+    if (verdict.decision === 'deny') return verdict
+    return { decision: 'ask', reason: SECOND_ROOM_REASON }
+  })`;
+  assert.deepEqual(hookProblems(toolCheckHooks(before)[0]), ["it returns: return verdict", "it uses next other than as return next(e)"]);
+  const allow = `on('tool.check', async ($, e, next) => {
+    if (x) return { decision: 'allow', reason: WHY }
+    return next(e).then(v => v)
+  })`;
+  assert.equal(hookProblems(toolCheckHooks(allow)[0]).length, 2);
+  assert.deepEqual(hookProblems(toolCheckHooks(`on('tool.check', ($, e, next) => next(e))`)[0]), ["it has no block body"]);
+});
+
 // The guide says how sending works now: the chat yes is required and
 // enforced; Claude Code's prompt asks too, unless the person chose "always
 // allow" for the send tool, which never skips the chat yes.
