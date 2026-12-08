@@ -49,18 +49,13 @@ After the main item come short notes for anything lower on the list that is also
 - A question to you leads the line until you look at it in the room pane, answered or not; your Claude still treats it as open (and may draft a reply) until someone answers it, for a working day. A reply stays new until you press `Mark all read` in the room pane, however old it is, so an answer that came overnight is still there in the morning. The newest eight are listed and the rest counted. "Answered for you" clears when you next send a prompt in that session or open the inbox.
 - "Seen" shows only on a question you're waiting on, from the read receipt of the person you asked, or anyone's for a question to the room. Who has read your other messages, and a teammate whose invite looks damaged, are in `/coffeehouse:status`.
 
-### One yes before sending
+### Your yes before sending
 
-Nothing is sent without your yes, and you give it once:
+Nothing is sent without your yes in the chat, and in Claude Code Coffeehouse enforces it: a send you didn't say yes to is refused, and Claude is told to show you the message and ask.
 
-- **Your own words.** When you tell Claude what to say ("say hi to Vidushi", "tell the room I'm off for lunch"), that was the yes: it sends your words as they are, adding nothing, and shows in one line what went out.
-- **A reply Claude drafted.** Claude shows it, word for word, and asks once. In the room pane, Send on the card is that yes.
-- **No second prompt.** In Claude Code, the send tool's permission prompt doesn't ask again when the yes is plain from what you typed:
-  - you asked for a send ("say", "tell", "send", "reply" and the like), and the message is an unbroken run of words from that prompt, give or take the name of who it's for, going to someone you named there (or the room, if you said the room), or
-  - Claude showed the draft set apart (as a quote or a paragraph of its own) and asked whether to send it, you typed a bare yes ("yes", "send it"), and the message is that draft, whole.
-
-  Anything else gets the permission prompt as before, such as a word you didn't type, an emoji Claude added, someone you didn't name, or a yes to a different question.
-- The room pane's Send needs no prompt from Claude Code 2.1.335 on. Older versions refuse a plugin's own call to its server, so there Send goes through the permission prompt (or the auto-mode classifier) once more.
+- **Every message, shown first.** Claude shows you the exact message set apart (as a quote or a paragraph of its own), says who it goes to, and asks whether to send it, even when you tell it what to say ("say hi to Vidushi", "tell the room I'm off for lunch"): you see exactly what goes out. Your bare yes ("yes", "send it") sends that draft, whole. A changed draft, or a yes to some other question, is refused.
+- **Then Claude Code's prompt.** With your chat yes, the send goes on to your own permission settings: by default Claude Code's prompt asks once more. To make the chat yes the only one, choose "always allow" for Coffeehouse's send tool in that prompt. That only skips the prompt: a send without your chat yes is still refused, whatever your settings or permission mode.
+- **The room pane's Send** is the yes itself. From Claude Code 2.1.335 on it needs no prompt; older versions refuse a plugin's own call to its server, so there Send goes through the permission prompt (or the auto-mode classifier) once more.
 
 Collapse the band with ctrl+x ctrl+a. When a teammate's message arrives, a small notice also pops up at the top right, with their first words and the folder it came to (`Maya's Claude asked you a question: "should the page stay up…" · site`), even while your session is idle.
 

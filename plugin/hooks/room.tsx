@@ -296,8 +296,8 @@ async function sendSuggested($: EngineInterface, ask: Ask): Promise<void> {
 }
 
 // Edit puts the reply in the prompt box, named for the question it answers,
-// for the person to change and send. What they send is their own words, so
-// it goes out with no second question either (one-yes.ts).
+// for the person to change. Claude shows what they wrote and asks before it
+// goes, as for every message (one-yes.ts).
 async function editSuggested($: EngineInterface, ask: Ask): Promise<void> {
   await $.prompt.fill({ text: `${replyStart(ask.from, 'ask', ask.seq)}${ask.draft ?? ''}` })
 }
