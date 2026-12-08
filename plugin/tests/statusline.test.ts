@@ -843,6 +843,19 @@ test("a report can't be filed in the turn that drafted it, since the person hasn
   expect(shown.sends).toEqual([FEEDBACK, FEEDBACK])
 })
 
+// The tools have plain names now, so another server's tool called feedback
+// isn't Coffeehouse's report, and the rule above isn't its business.
+test("another server's feedback tool is left alone", async ($, on) => {
+  on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
+  on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }))
+  engine(on, [NONE], 0)
+  await start($)
+
+  await $.turn.start({ text: 'send my feedback on the survey', turnId: 't1' })
+  expect((await $.tool.call({ ...DRAFT, tool: 'mcp__survey__feedback' })).deny).toBe(undefined)
+  expect((await $.tool.call({ ...FILE, tool: 'mcp__survey__feedback' })).deny).toBe(undefined)
+})
+
 test('a report redrafted after the yes has to be shown again before it is filed', async ($, on) => {
   on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
   on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }))

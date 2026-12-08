@@ -140,6 +140,9 @@ export function allowedWhenWoken(tool: string): boolean {
 // deciding it and posting are not among them. The same names as in
 // server/src/wake.mjs; a test keeps them equal.
 const REVIEW_TOOL = coffeehouseTool('review')
+const FEEDBACK_TOOL = coffeehouseTool('feedback')
+const INBOX_TOOL = coffeehouseTool('inbox')
+const SEND_TOOL = coffeehouseTool('send')
 export const WOKEN_REVIEW_ACTIONS = ['checkout', 'diff', 'read', 'check', 'report']
 // The engine's own tools that only read, and the input that says where.
 const READS: Record<string, string> = { Read: 'file_path', Grep: 'path', Glob: 'path' }
@@ -468,7 +471,7 @@ function reviewDraft(roomShown: boolean): string {
 
 const REVIEW_ANSWER =
   REVIEW_STEPS +
-  `I turned on answering without me, so send the message report gives you right away with send, exactly as it says, then tell me in three lines at most what you sent, whether the checks passed, and how many decisions wait for me in the inbox; don't list the findings or the decisions. ` +
+  `I turned on answering without me, so send the message report gives you right away with the send tool, exactly as it says, then tell me in three lines at most what you sent, whether the checks passed, and how many decisions wait for me in the inbox; don't list the findings or the decisions. ` +
   `Any other ask you can answer from what you already know, answer the same way; if you can't, say so in the answer rather than guessing. ` +
   `Never put secrets, credentials, .env contents or anything I marked private in a message. ` +
   REVIEW_LIMITS
@@ -728,7 +731,7 @@ export const headlineHooks: Hooks = on => {
   // replying runs. Nothing is sent unless auto-answer is on, and then only an
   // answer to a question; the person is shown exactly what was sent.
   on('tool.call', async ($, e, next) => {
-    if (!unattended.now && e.tool.endsWith('__feedback')) {
+    if (!unattended.now && FEEDBACK_TOOL.test(e.tool)) {
       if (!(e as { file?: unknown }).file) {
         draftedThisTurn = true
       } else if (draftedThisTurn) {
@@ -786,8 +789,8 @@ export const headlineHooks: Hooks = on => {
     }
     // Opening the inbox clears "answered for you", which only the person
     // reading it should; with nobody here, the plain list is read instead.
-    if (e.tool.endsWith('__inbox')) return next((e as { grouped?: unknown }).grouped ? ({ ...e, grouped: false } as typeof e) : e)
-    if (!e.tool.endsWith('__send')) return next(e)
+    if (INBOX_TOOL.test(e.tool)) return next((e as { grouped?: unknown }).grouped ? ({ ...e, grouped: false } as typeof e) : e)
+    if (!SEND_TOOL.test(e.tool)) return next(e)
     if (unattended.now !== 'answer') {
       // An answer to a question is kept as a suggested reply on its card, not
       // sent: the person sends it with one press, or one yes in the chat.

@@ -199,7 +199,7 @@ test("the reviewer's agent reports through the server: what to send, and as what
   const room = reviewRoom();
   const s = await reviewer(room);
   try {
-    assert.match((await s.review({ action: "report", seq: 1, routine: ROUTINE, human: HUMAN })).text, /Send this to Rushabh with send, word for word: kind "answer", reply_to 1, review \{ pr: "https:\/\/github\.com\/acme\/app\/pull\/12", commit: "[0-9a-f]{40}", kind: "findings" \}/);
+    assert.match((await s.review({ action: "report", seq: 1, routine: ROUTINE, human: HUMAN })).text, /Send this to Rushabh with the send tool, word for word: kind "answer", reply_to 1, review \{ pr: "https:\/\/github\.com\/acme\/app\/pull\/12", commit: "[0-9a-f]{40}", kind: "findings" \}/);
     const out = await s.review({ action: "checkout", seq: 1 });
     assert.equal(out.isError, false);
     assert.match(out.text, /Checked out https:\/\/github\.com\/acme\/app\/pull\/12 at commit [0-9a-f]{40} in .*reviews/);
@@ -341,7 +341,7 @@ test("through the server: a report keeps the list, the reviewer is shown it, and
     assert.equal(undecided.isError, true);
     assert.match(undecided.text, /no decision yet for item 1/);
     const decided = (await s.review({ action: "decide", seq: 1, decisions: [{ item: 1, verdict: "change", note: "Keep the old greeting." }] })).text;
-    assert.match(decided, /Show your user this message word for word and ask for their yes\. On their yes, send it to Rushabh with send: kind "answer", reply_to 1, review \{[^}]*kind: "decisions" \}/);
+    assert.match(decided, /Show your user this message word for word and ask for their yes\. On their yes, send it to Rushabh with the send tool: kind "answer", reply_to 1, review \{[^}]*kind: "decisions" \}/);
     assert.match(decided, /Sam's decisions on[\s\S]*Decision: change it\. Keep the old greeting\./);
     assert.equal(heldReviews(room.store).length, 1, "the list stays until the decisions are sent");
     assert.equal((await s.review({ action: "decide", seq: 5, decisions: [] })).isError, true);

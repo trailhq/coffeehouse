@@ -795,7 +795,7 @@ tool(
         const body = formatDecisions({ entry, reviewer: me, decided: decideHeld(entry, decisions) });
         draftedDecisions = { pr: entry.pr, seq, body };
         return text(
-          `Show your user this message word for word and ask for their yes. On their yes, send it to ${entry.author} with send: kind "answer", reply_to ${seq}, review { pr: "${entry.pr}", commit: "${entry.commit}", kind: "decisions" }.\n\n${body}`,
+          `Show your user this message word for word and ask for their yes. On their yes, send it to ${entry.author} with the send tool: kind "answer", reply_to ${seq}, review { pr: "${entry.pr}", commit: "${entry.commit}", kind: "decisions" }.\n\n${body}`,
         );
       }
       const { message, review } = reviewAskFor(store, seq);
@@ -885,7 +885,7 @@ tool(
       holdReview(store, { review, seq, author: message.from, human: findings.human, rounds: progress.rounds, routine: findings.routine.length });
       return text(
         [
-          `Send this to ${message.from} with send, word for word: kind "answer", reply_to ${seq}, review { pr: "${review.pr}", commit: "${review.commit}", kind: "${kind}" }.`,
+          `Send this to ${message.from} with the send tool, word for word: kind "answer", reply_to ${seq}, review { pr: "${review.pr}", commit: "${review.commit}", kind: "${kind}" }.`,
           kind === "findings"
             ? `Their agent fixes the routine list and asks you to look again; the list for ${me} waits until the routine one is empty.`
             : `Nothing routine is left, so this goes to the author as waiting on ${me}.`,
