@@ -115,6 +115,18 @@ test('who said what to whom, as a sentence, with you for me', () => {
   expect(heardHow('Sam', 'tell', ['Anay', 'Prats'], 'Anay').to).toBe('you, Prats')
 })
 
+test("the header names the room: its own name, else the folder's, else what it is", () => {
+  const title = (s: object) => {
+    const view = roomView({ ...STATUS, ...s })
+    return view.kind === 'room' ? view.title : undefined
+  }
+  expect(title({ roomName: 'Billing crew', folder: 'billing' })).toBe('Billing crew')
+  expect(title({ roomName: null, folder: 'billing' })).toBe('billing')
+  expect(title({ roomName: '  ', folder: ' billing ' })).toBe('billing')
+  // An older script says neither: the pane says "Coffeehouse room".
+  expect(title({})).toBe(null)
+})
+
 test('outside a room there is nothing to seat', () => {
   expect(roomView({ inRoom: false })).toEqual({ kind: 'outside' })
 })
@@ -171,6 +183,7 @@ test('the feed lists the room newest first, five at a time, new in full and read
   const reply = ['It changed, but only partly.', '1. The stream has no cap', '2. The old endpoint still caps', '3. The picker calls the old one', '4. Keep the banner', '5. Ship it'].join('\n')
   const status = {
     ...STATUS,
+    folder: 'work',
     fresh: [
       { seq: 201, from: 'Prats', kind: 'answer', to: ['Shrish'], replyToMe: true, body: reply, ago: '3m ago' },
       { seq: 207, from: 'karan', kind: 'tell', to: [], replyToMe: false, body: 'Hi all, launch post is up for review', ago: '1h ago' },
@@ -193,10 +206,9 @@ test('the feed lists the room newest first, five at a time, new in full and read
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
   const at = (text: string) => texts.indexOf(text)
-  // The header: who is here and what is new, and no room name (rooms have
-  // none, and the folder's would differ from teammate to teammate).
-  expect(texts).not.toContain('work')
-  expect(texts[0]).toBe('Coffeehouse room')
+  // The header: the room by this folder's name (it has none of its own),
+  // who is here and what is new.
+  expect(texts[0]).toBe('work')
   expect(texts.find(t => /active · /.test(t))).toMatch(/^1 active · 2 idle · \d+ members$/)
   expect(texts).toContain('3 new')
   expect(await ui.find({ type: 'Button', key: 'looked' })).toBeTruthy()

@@ -29,6 +29,10 @@ export type Person = {
 export type Status = {
   inRoom: boolean
   name?: string
+  // The room's own name, and this session's folder's (absent from older
+  // scripts): the pane's header shows the first it has.
+  roomName?: string | null
+  folder?: string | null
   connected?: boolean
   others?: string[]
   // Who of `others` had a turn in the last ten minutes; null or absent when
@@ -186,6 +190,11 @@ export function saidHow(kind: string, to: string[]): string {
 // teammate in the order the store gives (latest first), less those already
 // shown asking; then who is online but quiet this week, and who is away, each
 // folded into a line; you last.
+// A name the header can show: trimmed, and null when there's none.
+function named(text: unknown): string | null {
+  return typeof text === 'string' && text.trim() !== '' ? text.trim() : null
+}
+
 export function roomView(s: Status): RoomView {
   if (!s.inRoom) return { kind: 'outside' }
   const people = s.people ?? []
@@ -202,6 +211,7 @@ export function roomView(s: Status): RoomView {
   const seated = others.filter(p => !asking.has(p.name))
   return {
     kind: 'room',
+    title: named(s.roomName) ?? named(s.folder),
     connected: s.connected === true,
     here: (s.others ?? []).length,
     active: Array.isArray(s.active) ? s.active.length : null,

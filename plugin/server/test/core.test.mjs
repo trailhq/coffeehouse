@@ -1126,6 +1126,20 @@ test("the status says what I and each teammate last said, me then online first, 
   assert.equal(many.at(-1).moreOffline, 4, "and all four are offline, which the count must say");
 });
 
+test("status names the room for the pane: its own name, else the folder's", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-home-"));
+  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-")), "billing");
+  fs.mkdirSync(dir);
+  const store = new Store(home, dir);
+  const status = () =>
+    JSON.parse(execFileSync(process.execPath, [HOOK, "status"], { env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, CLAUDE_PID: "", CLAUDE_PLUGIN_DATA: "" } }).toString());
+  store.saveRoom({ relayUrl: "https://relay.example", room: "r1", token: "t", key: "k", name: "Rushabh" });
+  assert.equal(status().roomName, null, "a room with no name of its own");
+  assert.equal(status().folder, "billing");
+  store.saveRoom({ ...store.room(), label: "Billing <crew>\n" });
+  assert.equal(status().roomName, "Billing crew", "cleaned, as any label from an invite or a repo file");
+});
+
 test("a badge links to the site's /open page for the repo its origin names", () => {
   assert.equal(githubRemoteRepo("https://github.com/trailhq/assign.git"), "trailhq/assign");
   assert.equal(githubRemoteRepo("git@github.com:trailhq/assign.git\n"), "trailhq/assign");
