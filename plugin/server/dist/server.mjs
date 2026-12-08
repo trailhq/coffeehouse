@@ -41193,7 +41193,7 @@ var Store = class {
     this.dir = projectStateDir(home2, real);
     this.projectDir = real;
     this.sharedFrom = null;
-    if (!fs3.existsSync(this.file("room.json"))) {
+    if (!fs3.existsSync(this.file("room.json")) && autoJoinNote(home2, real)?.state !== "left") {
       const clone2 = cloneFolderOf(real);
       const dir = clone2 && projectStateDir(home2, clone2);
       if (dir && fs3.existsSync(path3.join(dir, "room.json"))) {
@@ -44293,7 +44293,18 @@ tool(
   async () => {
     const left = store.room();
     if (!left) return text("Not in a room.");
-    if (store.sharedFrom) return fail(`This worktree is in the room of its clone, ${store.sharedFrom}, with the clone's other worktrees. Leave from there to leave the room.`);
+    const clone2 = store.sharedFrom;
+    if (clone2) {
+      try {
+        noteAutoJoin(home, store.projectDir, { state: "left", room: left.room, at: Date.now() });
+      } catch (err) {
+        return fail(`Couldn't leave: ${err.message}`);
+      }
+      connection?.close();
+      connection = null;
+      store = new Store(home, store.projectDir);
+      return text(`This worktree left the room. Its clone, ${clone2}, and the clone's other worktrees are still in it. Start or join a room here to give this worktree one of its own.`);
+    }
     connection?.close();
     connection = null;
     store.leave();

@@ -12,7 +12,7 @@ import { badgeOf } from "../src/badge.mjs";
 import { answeredForMe, clearAnswered, firstWords, headlineItems, inboxSections, noteAnswered } from "../src/inbox.mjs";
 import { RelayConnection } from "../src/relay-client.mjs";
 import { plainReview, reviewLabel, reviewSendError } from "../src/review.mjs";
-import { Store, membershipElsewhere, adoptRooms, bindSession, boundProjectDir, homeDir, isPlainName, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "../src/store.mjs";
+import { Store, noteAutoJoin, membershipElsewhere, adoptRooms, bindSession, boundProjectDir, homeDir, isPlainName, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "../src/store.mjs";
 
 const tmpHome = () => fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-test-"));
 
@@ -1628,4 +1628,29 @@ test("a worktree whose clone has no room, and a clone, keep their own folders", 
   assert.equal(here.sharedFrom, null);
   assert.notEqual(here.dir, new Store(home, main).dir);
   assert.equal(new Store(home, main).sharedFrom, null);
+});
+
+test("leaving a worktree's own room doesn't put it in its clone's", () => {
+  const home = tmpHome();
+  const { main, wt } = cloneWithWorktree();
+  new Store(home, wt).saveRoom({ room: "own" });
+  new Store(home, main).saveRoom({ room: "r1" });
+  // What the leave tool does in a folder with a room of its own.
+  new Store(home, wt).leave();
+  noteAutoJoin(home, wt, { state: "left", room: "own", at: Date.now() });
+  const here = new Store(home, wt);
+  assert.equal(here.room(), null);
+  assert.equal(here.sharedFrom, null);
+});
+
+test("a worktree its person left stays out of its clone's room, and a later join gives it its own", () => {
+  const home = tmpHome();
+  const { main, wt } = cloneWithWorktree();
+  new Store(home, main).saveRoom({ room: "r1" });
+  noteAutoJoin(home, wt, { state: "left", room: "r1", at: Date.now() });
+  const here = new Store(home, wt);
+  assert.equal(here.room(), null);
+  here.saveRoom({ room: "own" });
+  assert.equal(new Store(home, wt).room().room, "own");
+  assert.equal(new Store(home, main).room().room, "r1", "the clone's room is untouched");
 });

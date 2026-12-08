@@ -1721,8 +1721,20 @@ tool(
   async () => {
     const left = store.room();
     if (!left) return text("Not in a room.");
-    // Leaving here would take the clone and its other worktrees out too.
-    if (store.sharedFrom) return fail(`This worktree is in the room of its clone, ${store.sharedFrom}, with the clone's other worktrees. Leave from there to leave the room.`);
+    // A worktree in its clone's room leaves by itself alone: the clone's room
+    // and messages stay, and the "left" note keeps this folder out of them.
+    const clone = store.sharedFrom;
+    if (clone) {
+      try {
+        noteAutoJoin(home, store.projectDir, { state: "left", room: left.room, at: Date.now() });
+      } catch (err) {
+        return fail(`Couldn't leave: ${err.message}`);
+      }
+      connection?.close();
+      connection = null;
+      store = new Store(home, store.projectDir);
+      return text(`This worktree left the room. Its clone, ${clone}, and the clone's other worktrees are still in it. Start or join a room here to give this worktree one of its own.`);
+    }
     connection?.close();
     connection = null;
     store.leave();

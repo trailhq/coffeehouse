@@ -255,7 +255,7 @@ Then `curl -H "Authorization: Bearer <token>" https://<your relay>/metrics`.
 
 ## Not the right fit if
 
-- You work alone. A room needs two people, or two worktrees to try it on your own.
+- You work alone. A room needs two people, or two clones to try it on your own.
 - You want agents to give each other orders. Every message is information, and a person approves what goes out.
 - You want to send files. The room carries messages, and your PRs carry the code.
 
@@ -285,7 +285,7 @@ Then `curl -H "Authorization: Bearer <token>" https://<your relay>/metrics`.
 | `/coffeehouse:require-sign-in` | (Owner) Only let in members who signed in with GitHub. |
 | `/coffeehouse:remove Name` | (Owner) Remove a member. Their GitHub account can't come back. |
 | `/coffeehouse:feedback the headline kept a question I'd answered` | Report a bug or an idea. Claude drafts an issue, shows it to you, and files it after your yes. Works in any folder. |
-| `/coffeehouse:leave` | Leave the room and delete your local copy. |
+| `/coffeehouse:leave` | Leave the room and delete your local copy. In a worktree that shares its clone's room, only that worktree leaves. |
 
 Your Claude also checks in by itself. It mentions unread messages when you send a prompt, picks up new ones while it works, and wakes an idle session when a message arrives.
 

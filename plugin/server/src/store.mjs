@@ -578,9 +578,10 @@ export class Store {
     // A linked worktree with no room of its own is in its clone's: one room
     // per repo, however many worktrees it has. sharedFrom is then the
     // clone's folder, whose room this is. A worktree that joined a room of
-    // its own keeps that one.
+    // its own keeps that one, and one the person left (its auto-join note
+    // says "left") stays out: leaving must stick.
     this.sharedFrom = null;
-    if (!fs.existsSync(this.file("room.json"))) {
+    if (!fs.existsSync(this.file("room.json")) && autoJoinNote(home, real)?.state !== "left") {
       const clone = cloneFolderOf(real);
       const dir = clone && projectStateDir(home, clone);
       if (dir && fs.existsSync(path.join(dir, "room.json"))) {
