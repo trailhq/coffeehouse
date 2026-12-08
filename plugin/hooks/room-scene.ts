@@ -58,6 +58,8 @@ export type Status = {
   // How many questions are waiting on me in all, set aside ones included;
   // `questions` and `later` hold the first few.
   toAnswer?: number
+  // How many need me, set-aside ones left out (absent from older scripts).
+  needCount?: number
   // Public or private, as the relay says (absent from older scripts: public).
   visibility?: 'public' | 'private'
   // My questions nobody has answered yet, and who each is addressed to.
@@ -220,7 +222,9 @@ export function roomView(s: Status): RoomView {
     active: Array.isArray(s.active) ? s.active.length : null,
     asks,
     later: s.later ?? [],
-    waiting: Math.max((s.toAnswer ?? 0) - (s.later ?? []).length, asks.length),
+    // An older script sends no needCount: count what it carries, which is
+    // short when more than a few questions are set aside.
+    waiting: Math.max(s.needCount ?? (s.toAnswer ?? 0) - (s.later ?? []).length, asks.length),
     fresh: s.fresh ?? [],
     freshCount: s.freshCount ?? (s.fresh ?? []).length,
     freshUpTo: s.freshUpTo ?? ((s.fresh ?? []).length ? Math.max(...(s.fresh ?? []).map(m => m.seq)) : null),
@@ -470,10 +474,14 @@ export function roomText(view: RoomView): string {
   blocks.push('**People**')
   if (view.me) blocks.push(...person(view.me, 'You'))
   const seatBy = new Map(view.onlineSeats.map(seat => [seat.name, seat]))
-  for (const p of view.online) {
+  // A busy room lists the first few online, active first, and names the
+  // rest, so /room on a phone stays a screen or two.
+  for (const p of view.online.slice(0, PEOPLE_TEXT_MAX)) {
     const seat = seatBy.get(p.name)
     blocks.push(...(seat ? person(seat) : [`**${p.name}**${state(p.active) ? ` · ${state(p.active)}` : ''}`]))
   }
+  const more = view.online.slice(PEOPLE_TEXT_MAX).map(p => p.name)
+  if (more.length) blocks.push(`Also online (${more.length}) · ${someNames(more)}`)
   const offline = view.offline.map(s => s.name)
   const offlineCount = offline.length + view.offlineMore
   if (offlineCount) blocks.push(offline.length ? `Offline (${offlineCount}) · ${someNames(offline)}` : `Offline (${offlineCount})`)
@@ -481,6 +489,9 @@ export function roomText(view: RoomView): string {
   blocks.push(view.asks.length ? '_Reply: /coffeehouse:inbox · Everyone: /room history_' : '_Everyone: /room history_')
   return blocks.join('\n\n')
 }
+
+// How many online teammates /room lists as text, each with their last words.
+export const PEOPLE_TEXT_MAX = 8
 
 // How many of the newest messages /room shows as text under what's new.
 const FRESH_TEXT_MAX = 5

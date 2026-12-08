@@ -1,5 +1,5 @@
 import { moreLine } from '../hooks/room-scene'
-import { breakable } from '../hooks/room'
+import { breakable, OLD_ENGINE_TEXT } from '../hooks/room'
 import { expect, test } from 'claude-code/testing'
 
 import { CLIP_ROWS, FEED_CLIP_ROWS, NO_BADGE, agentWord, badgeColour, clip, heardHow, hidesRoomText, historyText, HISTORY_TEXT_MAX, letters, roomText, roomView, rowsOf, saidHow, seatCells, seatSvg, SEAT_CELLS } from '../hooks/room-scene'
@@ -963,7 +963,14 @@ const run = ($: Kit[0], args: string, from: object) => $.command.run({ command: 
 
 // A desktop session in a room, as roomSession, that also records which panes
 // opened and the scripts run, and can make the pane or the history fail.
-async function inRoom($: Kit[0], on: Kit[1], said: { reads?: string[][]; opened?: string[]; openFails?: boolean; historyFails?: boolean }) {
+async function inRoom($: Kit[0], on: Kit[1], said: { reads?: string[][]; opened?: string[]; openFails?: boolean; historyFails?: boolean; version?: string | null }) {
+  // The engine's release: a current one unless the test names another, or
+  // null for an engine that can't say.
+  on('session.version', () => {
+    if (said.version === null) throw new Error('no such call')
+    const v = said.version ?? '2.1.340'
+    return { value: { version: v, base: v } }
+  })
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   on('process.run', (_, e) => {
     said.reads?.push(e.argv)
@@ -1120,6 +1127,30 @@ test('the phone still gets the room when the pane cannot open on the computer, a
   await expect(run($, '', AT_COMPUTER)).rejects.toThrow()
 })
 
+test("on a Claude Code older than 2.1.335, /room from the phone gets a line with none of the room's words", async ($, on) => {
+  const said = { reads: [] as string[][], opened: [] as string[], version: '2.1.330' }
+  await inRoom($, on, said)
+  for (const args of ['', 'history']) {
+    const got = await run($, args, FROM_PHONE)
+    expect(got.text).toBe(OLD_ENGINE_TEXT)
+    expect(got.text).not.toContain('Rushabh')
+  }
+  // The pane still opens on the computer.
+  expect(said.opened.length).toBeGreaterThan(0)
+})
+
+test('a version the engine can\'t say counts as older: the phone gets no words from the room', async ($, on) => {
+  await inRoom($, on, { version: null })
+  expect((await run($, '', FROM_PHONE)).text).toBe(OLD_ENGINE_TEXT)
+})
+
+test('from 2.1.335 on, /room from the phone gets the room as display-only text', async ($, on) => {
+  await inRoom($, on, { version: '2.1.335' })
+  const got = await run($, '', FROM_PHONE)
+  expect(got.text).toContain('**People**')
+  expect(got.isTextDisplayOnly).toBe(true)
+})
+
 test('/room history from the phone says so when the messages were never read, and reads the room once', async ($, on) => {
   const said = { historyFails: true, reads: [] as string[][] }
   await inRoom($, on, said)
@@ -1140,6 +1171,26 @@ test('"Waiting on you" counts every question that needs you, not just the few th
   // An older status without the total counts what it carries.
   const older = roomView(STATUS)
   expect(older.kind === 'room' && older.waiting).toBe(1)
+})
+
+test('"Waiting on you" takes the count of questions that need you from the status, however many are set aside', () => {
+  // 9 open, 7 set aside: the status carries only 5 of them in `later`.
+  const later = [5, 6, 7, 8, 9].map(seq => ({ seq, from: 'Prats', body: 'later' }))
+  const questions = [{ seq: 1, from: 'Rushabh', body: 'one' }, { seq: 2, from: 'karan', body: 'two' }]
+  const view = roomView({ ...STATUS, toAnswer: 9, needCount: 2, later, questions })
+  expect(view.kind === 'room' && view.waiting).toBe(2)
+  expect(roomText(view)).toContain('**Waiting on you (2)**')
+  expect(roomText(view)).not.toContain('more in /coffeehouse:inbox')
+})
+
+test('People as text lists the first eight online, active first, and names the rest', () => {
+  const others = Array.from({ length: 12 }, (_, i) => `mate${String(i).padStart(2, '0')}`)
+  const text = roomText(roomView({ ...STATUS, others, active: ['mate11'], people: [STATUS.people[0]] }))
+  const listed = others.filter(name => text.includes(`**${name}**`))
+  expect(listed).toEqual(['mate00', 'mate01', 'mate02', 'mate03', 'mate04', 'mate05', 'mate06', 'mate11'])
+  expect(text).toContain('Also online (4) · mate07, mate08, mate09 +1')
+  // A room that fits lists everyone, with no line for more.
+  expect(roomText(roomView(STATUS))).not.toContain('Also online')
 })
 
 test('no share card in a private room: its invites are one-time and never go in the repo', async ($, on) => {

@@ -607,6 +607,9 @@ function printStatus() {
     // `agent`: which agent sent it ("Codex"), one of agentName's few words.
     latestForMe: forMe.length ? { seq: forMe.at(-1).seq, from: plain(forMe.at(-1).from), kind: forMe.at(-1).kind, agent: agentName(forMe.at(-1).client), quote: firstWords(forMe.at(-1).body) } : null,
     toAnswer: pending.toAnswer.length,
+    // How many of those need me, set-aside ones left out: `questions`
+    // and `later` carry only the first few, so the pane can't count them.
+    needCount: needs.length,
     awaiting: pending.awaiting.length,
     // Who is waiting on me, who answered me, what was answered for me and
     // who I'm waiting on: a name and the first words of each, for the headline.

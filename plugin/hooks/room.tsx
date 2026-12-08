@@ -543,6 +543,12 @@ export const roomHooks: Hooks = on => {
       paneTrouble = errorText(err)
     }
     if (!fromPhone) return { text: 'Coffeehouse room opened.' }
+    // Only an engine known to keep a display-only answer out of the model's
+    // requests gets teammates' words; on any other the phone gets a line with
+    // none of them (fails closed).
+    if (!(await keepsTextFromModel($))) {
+      return { text: paneTrouble ? `${CARD} · the pane couldn't open on your computer: ${paneTrouble}` : OLD_ENGINE_TEXT, isTextDisplayOnly: true }
+    }
     const wantsHistory = String(e.args ?? '').trim().toLowerCase() === 'history'
     // The pane's own read when it opened; read again if opening it failed.
     const view = (paneTrouble ? null : await read($, room)) ?? (await readRoom($))
@@ -1071,4 +1077,22 @@ export const roomHooks: Hooks = on => {
       </Box>
     )
   })
+}
+
+// The first Claude Code that keeps a command's display-only answer out of the
+// model's requests for a plugin's own answer to a phone's /room. 2.1.335 is
+// the earliest whose engine types say so; older builds may not honour the
+// flag, so they never get teammates' words as command output.
+export const DISPLAY_ONLY_FROM = [2, 1, 335]
+
+export const OLD_ENGINE_TEXT = `${CARD} · the room is open on your computer. Update Claude Code to see it here too.`
+
+// Whether this engine keeps the phone's room text from the model: its release
+// is DISPLAY_ONLY_FROM or later. A version it can't read counts as older.
+async function keepsTextFromModel($: EngineInterface): Promise<boolean> {
+  const base = await $.session.version().then(v => v.base, () => undefined)
+  const parts = /^(\d+)\.(\d+)\.(\d+)/.exec(base ?? '')?.slice(1).map(Number)
+  if (!parts) return false
+  for (let i = 0; i < 3; i++) if (parts[i] !== DISPLAY_ONLY_FROM[i]) return parts[i]! > DISPLAY_ONLY_FROM[i]!
+  return true
 }
