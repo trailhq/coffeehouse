@@ -137,9 +137,8 @@ export function installText(repository) {
       : "Install the Coffeehouse plugin in Claude Code first (skip this if you have it), then restart Claude Code.";
   }
   return [
-    "Install Coffeehouse first (skip this if you have it). In Claude Code, run these two, then restart Claude Code:",
-    `/plugin marketplace add ${github}`,
-    "/plugin install coffeehouse@coffeehouse",
+    "Install Coffeehouse first (skip this if you have it). Run this in a terminal, then start Claude Code (restart Claude Code if it's open):",
+    `claude plugin marketplace add ${github} && claude plugin install coffeehouse@coffeehouse`,
   ].join("\n");
 }
 
