@@ -450,6 +450,15 @@ export async function openRoom($: EngineInterface): Promise<void> {
   await $.ui.open({ id: PANE, title: TITLE })
 }
 
+// The pane's own Hide button: the same as the person closing it with the
+// corner's ×, so it stays shut in later sessions until /room or the line's
+// button. A close the plugin asks for arrives with the plugin as its origin,
+// so the person's choice is kept here, not in the ui.close hook.
+async function hidePane($: EngineInterface): Promise<void> {
+  await $.store.set(CLOSED, true)
+  await $.ui.close({ id: PANE })
+}
+
 // The person read what's new: it leaves the pane and the line's count.
 // Noted in this project's store; Claude's own reading (inbox) is untouched.
 async function markLooked($: EngineInterface, upTo: number): Promise<void> {
@@ -969,7 +978,8 @@ export const roomHooks: Hooks = on => {
             </Box>
             {/* Unreads, a toggle drawn in text (the kit has no switch): ○ off,
                 ● on, in the accent color. ＋ New starts a new message, as a
-                compose button does; its label names it for a screen reader. */}
+                compose button does; its label names it for a screen reader.
+                Hide closes the pane. */}
             <Box flexDirection="row" gap={1} alignItems="center">
               <Button key="unreads" label={onlyNew ? 'Unreads on' : 'Unreads off'} plain onPress={() => update($, unreadsOnly, was => !was)}>
                 <Text dimColor={!onlyNew}>Unreads </Text>
@@ -979,6 +989,11 @@ export const roomHooks: Hooks = on => {
                   as something to press. */}
               <Button key="new-message" label="New message" onPress={() => newMessage($)}>
                 <Text>＋ New</Text>
+              </Button>
+              {/* Hide, as plain as New, so closing the pane doesn't take
+                  finding the small × the app draws in its corner. */}
+              <Button key="hide" label="Hide the room" onPress={() => hidePane($)}>
+                <Text>Hide</Text>
               </Button>
             </Box>
           </Box>

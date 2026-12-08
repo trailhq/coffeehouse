@@ -487,6 +487,29 @@ test('New message starts a message to the room in the prompt box', async ($, on)
   }
 })
 
+// Hide in the pane's header closes it as the corner's × does: it stays shut
+// in later sessions until /room.
+test('Hide closes the pane and keeps it shut until /room', async ($, on) => {
+  const kept = new Map<string, unknown>()
+  const closed: string[] = []
+  on('store.set', (_, e) => {
+    kept.set(e.key, e.value)
+    return { value: undefined }
+  })
+  on('ui.close', (_, e) => {
+    closed.push(e.id)
+    return { value: undefined }
+  })
+  await roomSession($, on, { status: () => STATUS })
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await ui.press({ key: 'hide' })
+    await ui.unmount()
+  }
+  expect(closed).toEqual(['room', 'room'])
+  expect(kept.get('roomClosed')).toBe(true)
+})
+
 test('a seat is 13 by 3 cells of three words each', () => {
   const cells = seatCells('asking', true, '#1F7AE0', 'AD')
   const bytes = SEAT_CELLS.columns * SEAT_CELLS.rows * 3 * 4
