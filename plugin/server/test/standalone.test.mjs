@@ -188,8 +188,17 @@ test("inviteText with a code shows the code and no up1", () => {
   const text = inviteText("up1.abcdefghijklmnopqrstuvwxyz", { repository: null, code: "K7QM-4XPA-9RTW-HD3F" });
   assert.match(text, /K7QM-4XPA-9RTW-HD3F/);
   assert.doesNotMatch(text, /up1\./);
-  assert.match(text, /\/coffeehouse:join K7QM-4XPA-9RTW-HD3F/);
-  assert.match(text, /needs Coffeehouse 0\.1\.48 or later/);
+  // The command a teammate runs is a line of its own, ready to paste.
+  assert.ok(text.split("\n").includes("/coffeehouse:join K7QM-4XPA-9RTW-HD3F Your Name"), text);
+  assert.doesNotMatch(text, /or later/);
+});
+
+test("inviteReply puts the message in a code block, whole, so it can be copied", async () => {
+  const { inviteReply } = await import("../src/agent.mjs");
+  const message = inviteText(null, { repository: null, code: "K7QM-4XPA-9RTW-HD3F" });
+  const reply = inviteReply("Give the user this to send by direct message.", message);
+  assert.ok(reply.includes("```text\n" + message + "\n```"), reply);
+  assert.match(reply, /exactly as it is, in its code block/);
 });
 
 test("a one-time invite says it works once", () => {

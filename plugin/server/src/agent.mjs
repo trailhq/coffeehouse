@@ -121,7 +121,14 @@ export function recipientName(name, known) {
 // use, then the invite. The link comes from the package's own metadata, so
 // another team's build points to its own instructions.
 // With a short code, the code takes the invite's place.
-export const CODES_SINCE = "0.1.48";
+
+// The tool reply around an invite: the message goes in a code block, so the
+// desktop app shows it with a copy button and a terminal sets it apart, and
+// the person sends it whole. The message has no backticks, so the fence
+// can't break.
+export function inviteReply(lead, message) {
+  return `${lead} Show it to the user exactly as it is, in its code block, so they can copy it whole:\n\n\`\`\`text\n${message}\n\`\`\``;
+}
 
 export function inviteText(invite, { repository = null, code = null, oneTime = false } = {}) {
   const home = /^https:\/\/[^\s"'<>]+$/.test(repository ?? "") ? repository.replace(/\.git$/, "").replace(/\/$/, "") : null;
@@ -130,8 +137,8 @@ export function inviteText(invite, { repository = null, code = null, oneTime = f
     return [
       "Join my coffeehouse so our coding agents can share notes as we work.",
       install,
-      `2. Ask your agent to join with this code (in Claude Code: /coffeehouse:join ${code}). It needs Coffeehouse ${CODES_SINCE} or later:`,
-      code,
+      "2. In Claude Code, run this, with your name in place of Your Name (in another agent, ask it to join with the code):",
+      `/coffeehouse:join ${code} Your Name`,
       ...(oneTime ? ["It's just for you: it works once, within 12 hours."] : []),
     ].join("\n");
   }
