@@ -871,6 +871,48 @@ test('a session with no folder lists the rooms but offers no Start', async ($, o
   await ui.unmount()
 })
 
+// Outside a room the pane follows the session: once a turn that moved it
+// ends, or /cd moved it, the pane lists the rooms seen from the new folder.
+// A subagent's turn ending reads nothing.
+test('outside a room, the pane reads the rooms from the folder the session moved to, after the turn or /cd', async ($, on) => {
+  let root = '/work'
+  const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+  const roomsFrom = (dir: string) => ({ ...ROOMS, here: { ...ROOMS.here, path: dir, published: false }, joined: [{ label: `seen from ${dir}`, path: '/code/coffeehouse', shown: '~/code/coffeehouse' }], open: [] })
+  on('process.run', (_, e) => ran(JSON.stringify(e.argv.includes('rooms') ? roomsFrom(String(e.init?.env?.CLAUDE_PROJECT_DIR)) : { inRoom: false })))
+  on('session.cwd', () => ({ value: root }))
+  on('session.root', () => ({ value: root }))
+  on('session.surfaces', () => ({ value: ['desktop'] }))
+  on('command.register', () => ({ value: { command: 'room' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('store.get', () => ({ value: undefined }))
+  on('store.delete', () => ({ value: undefined }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  // The engine beneath: a turn's answer, and /cd's output.
+  on('turn.complete', () => ({ text: '' }))
+  on('command.run', { command: 'cd' }, () => ({ text: '' }))
+  const turnEnded = (extra: object = {}) => $.turn.complete({ answer: 'Moved.', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't', ...extra } as unknown as Parameters<typeof $.turn.complete>[0])
+
+  await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: 'seen from /work' })).toBeTruthy()
+
+  // Claude moves the session: a subagent finishing reads nothing; the main
+  // turn ending reads the new folder's rooms.
+  root = '/code/api'
+  await turnEnded({ agentId: 'a1' })
+  expect(await ui.find({ type: 'Text', text: 'seen from /code/api' })).toBeFalsy()
+  await turnEnded()
+  expect(await ui.find({ type: 'Text', text: 'seen from /code/api' })).toBeTruthy()
+
+  // The person moves it with /cd: read as the command finishes.
+  root = '/code/web'
+  await $.command.run({ command: 'cd', args: '/code/web' } as unknown as Parameters<typeof $.command.run>[0])
+  expect(await ui.find({ type: 'Text', text: 'seen from /code/web' })).toBeTruthy()
+  await ui.unmount()
+})
+
 test('a room of one in a repo that publishes none is offered to the repo, once', async ($, on) => {
   const toasts: string[] = []
   const ran: string[][] = []

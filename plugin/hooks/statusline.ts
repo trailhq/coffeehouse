@@ -1,7 +1,7 @@
 import type { EngineInterface, RenderElement, RenderNode, SessionStartInput } from 'claude-code'
 
 import type { Hooks } from './register'
-import { openRoom, roomCommand } from './room'
+import { followFolder, openRoom, roomCommand } from './room'
 import { heardAnswer, heardPrompt } from './one-yes'
 import { NoNode, runNode } from './node'
 import { coffeehouseTool } from './tool-names'
@@ -702,14 +702,18 @@ export const headlineHooks: Hooks = on => {
     }
     return next(e)
   })
-  on('turn.complete', async (_, e, next) => {
+  on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
       session.busy = false
       unattended.now = null
       unattended.reviewNow = false
     }
     const done = await next(e)
-    if (e.agentId === undefined) heardAnswer(done.text)
+    if (e.agentId === undefined) {
+      heardAnswer(done.text)
+      // A turn that moved the session: the room pane reads the new folder.
+      await followFolder($).catch(() => undefined)
+    }
     return done
   })
 
