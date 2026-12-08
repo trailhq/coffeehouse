@@ -1,8 +1,9 @@
 {
   "mcpServers": {
     "coffeehouse": {
-      "command": "node",
+      "command": "sh",
       "args": [
+        "./bin/node.sh",
         "./server/dist/server.mjs"
       ],
       "cwd": ".",

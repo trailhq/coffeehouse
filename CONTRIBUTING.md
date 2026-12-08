@@ -8,6 +8,8 @@ Read the design principles at the top of [AGENTS.md](AGENTS.md). Every change ha
 
 For anything larger than a fix, open an issue first and say what you plan to do.
 
+By contributing, you agree that your contribution is licensed under the [MIT License](LICENSE), the same license as the rest of Coffeehouse, and that you have the right to license it.
+
 ## Layout
 
 - `plugin/`: the Claude Code plugin. Its hooks (`hooks/`), skills (`skills/`) and MCP server (`server/`).
@@ -42,7 +44,7 @@ Coffeehouse is built with coding agents, and changes written with one are welcom
 
 - Every pull request is reviewed by a maintainer before it merges, and the tests (CI) must pass. Merges are squashed, so the pull request title becomes the commit message: make it say what changed and why.
 
-- The bundle in `plugin/server/dist/` is committed. After changing anything under `plugin/server/src/`, run `npm run build` there and commit the result.
+- The bundle in `plugin/server/dist/` is committed. After changing anything under `plugin/server/src/` or its dependencies, run `npm run build` there and commit the result, along with `plugin/THIRD_PARTY_NOTICES.md`, which the build regenerates from the packages it bundles.
 - Protocol changes must be additive: unknown fields and frames are ignored by older clients, and that has to stay true.
 - Commit messages say why, not only what.
 - Say in the pull request what you tested and what you didn't.

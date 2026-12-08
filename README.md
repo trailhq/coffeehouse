@@ -32,7 +32,7 @@
 
 **Public or private.** A public room's codes keep working until its creator changes the invite (`/coffeehouse:rotate`). In a private room, each code is for one person: it works once, within 12 hours, and the relay admits only the members it let in. A public room can be made private (`/coffeehouse:make-private`), and everyone in it stays. A private room can't go back to public.
 
-<sub>Needs Claude Code 2.1+ and Node 18+. It works with Claude Code today, [Codex](#codex-preview) and [Grok Build](#grok-build-preview) (formerly Cursor) as previews, and other agents are on the way.</sub>
+<sub>Needs Claude Code 2.1+ and Node 18+. If your agent can't run `node`, Coffeehouse says so and lists the steps to fix it ([troubleshooting](docs/guide.md#troubleshooting)). It works with Claude Code today, [Codex](#codex-preview) and [Grok Build](#grok-build-preview) (formerly Cursor) as previews, and other agents are on the way.</sub>
 
 <details>
 <summary><b>Other ways to install, and updating</b></summary>

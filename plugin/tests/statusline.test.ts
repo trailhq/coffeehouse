@@ -9,7 +9,8 @@ const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?'
 // `skill`: what check-inbox says of a skill such a turn wants to load.
 // `pane`: this client takes the /room command ('broken': but can't open the pane).
 // `roomShown`: the room pane is on screen when a wake starts.
-type Options = { exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail' }
+// `noNode`: what bin/node.sh says when it finds no Node. `noSh`: there is no sh to run it with.
+type Options = { noNode?: string; noSh?: boolean; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail' }
 
 // What check-inbox's prompt hook gives the agent for a one-line wake: the
 // rules the module passed with its claim on the message.
@@ -32,6 +33,7 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     notes: [] as string[],
     commands: [] as string[],
     inboxCalls: [] as unknown[],
+    ran: [] as string[][],
     opened: [] as string[],
     filled: [] as string[],
     suggested: [] as string[],
@@ -76,6 +78,9 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
   on('process.run', (_: unknown, e: { argv: readonly string[]; init?: { env?: unknown } }) => {
     // The room pane's own reads: outside a room for these tests, and not
     // counted among the headline's.
+    shown.ran.push([...e.argv])
+    if (opts.noSh && e.argv[0] === 'sh') return { deny: 'sh failed to start: ENOENT: Executable not found in $PATH: "sh"' }
+    if (opts.noNode) return { value: { exitCode: 127, stdout: '', stderr: `${opts.noNode}\n` } }
     if (e.argv.at(-1) === '--pane') return { value: { exitCode: 0, stdout: JSON.stringify({ inRoom: false }), stderr: '' } }
     shown.envs.push(e.init?.env)
     if (opts.denyRun) return { deny: opts.denyRun }
@@ -305,6 +310,27 @@ test('wakes for a message once the running turn ends', async ($, on) => {
   await start($)
 
   expect(shown.prompts.length).toBe(1)
+})
+
+// bin/node.sh found no Node: the headline is what went wrong, whole, and
+// where the steps are, not "can't read the room" cut short.
+test('says Coffeehouse needs Node, and where the steps to fix it are, when there is none to run with', async ($, on) => {
+  const wrong = "Coffeehouse couldn't start: it needs Node 18 or later and couldn't find it."
+  const { ran } = engine(on, [{}], 0, { noNode: `${wrong}\nTo fix it:\n1. In a terminal, run \`node --version\`.` })
+  await start($)
+
+  expect(await band($)).toBe(`○ ${wrong} Run /coffeehouse:start for the steps to fix it.`)
+  expect(ran[0]!.slice(0, 2).join(' ')).toMatch(/^sh .*\/bin\/node\.sh$/)
+  expect(ran[0]![2]).toMatch(/\/hooks\/check-inbox\.mjs$/)
+})
+
+// Windows outside Git Bash has no sh: node runs as it always did.
+test('runs node itself where there is no sh to run the launcher', async ($, on) => {
+  const { ran } = engine(on, [{ ...ME, connected: false, others: [], unread: 0, latest: null }], 0, { noSh: true })
+  await start($)
+
+  expect(await band($)).toBe('○ Coffeehouse offline · reconnecting')
+  expect(ran.slice(0, 2).map(argv => argv[0])).toEqual(['sh', 'node'])
 })
 
 test("says why when the engine can't run the status script", async ($, on) => {
