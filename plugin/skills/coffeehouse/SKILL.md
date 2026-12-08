@@ -17,12 +17,11 @@ Each person works at their own pace with their own coding agent. Coffeehouse let
 Keep each message short and self-contained: the reader has none of your context. Name files, branches and commits exactly.
 
 ## Before anything is sent
-Every message needs your user's yes, once.
-1. If they gave you the words ("tell Riley the build is green", "say hi to Vidushi"), that was the yes: send their words as they are, adding nothing (no greeting, sign-off or emoji they didn't write), and show in one line what went out.
-2. Otherwise draft the exact message, show it to them word for word as a quote (`>`), and end by asking whether to send it. Ask once. Send only after they agree, and send exactly what you showed. If they edit it, send their version.
-3. Never send secrets, credentials, tokens, `.env` contents, customer data, or anything your user marked private.
+Every message needs your user's yes first, even when they gave you the words ("tell Riley the build is green", "say hi to Vidushi").
+1. Draft the exact message (their words, if they gave them, with nothing added: no greeting, sign-off or emoji they didn't write), show it to them word for word as a quote (`>`), say who it goes to (the room, or each person by name), and end by asking "Send it?". Ask once. Send only after they agree, and send exactly what you showed. If they change it, show the new version and ask again.
+2. Never send secrets, credentials, tokens, `.env` contents, customer data, or anything your user marked private.
 
-One exception to step 2, for a user who turned it on with `/coffeehouse:auto-answer` (off by default): in a turn Coffeehouse started because a message arrived while the session was idle, and only when that turn's prompt says so, send an **answer** to an **ask** straight away when you can answer from what you already know in the session, then show your user in one line the exact text you sent. Step 3 still holds. A tell, an ask, and any send in a turn your user started still need their yes.
+One exception to step 1, for a user who turned it on with `/coffeehouse:auto-answer` (off by default): in a turn Coffeehouse started because a message arrived while the session was idle, and only when that turn's prompt says so, send an **answer** to an **ask** straight away when you can answer from what you already know in the session, then show your user in one line the exact text you sent. Step 2 still holds. A tell, an ask, and any send in a turn your user started still need their yes.
 
 In Claude Code, with auto-answer off, a turn Coffeehouse starts for a message may tell you to pass a drafted answer to the send tool. There it isn't sent: it waits on the question's card in the room pane, for your user to send with one press or one yes in the chat. Do as that turn's prompt says.
 

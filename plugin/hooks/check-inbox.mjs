@@ -254,7 +254,7 @@ if (event === "session") {
   const lines = [
     FEATURES.commands
       ? `This project is in a coffeehouse as ${room.name}. Teammates' Claudes can send you notes; use the coffeehouse skill.`
-      : `This project is in a coffeehouse as ${room.name}. Teammates' coding agents can send you notes: read them with the inbox tool. Every message you send with the send tool needs your user's yes, once: words they gave you go out as they are; anything you wrote, show them word for word and ask first.`,
+      : `This project is in a coffeehouse as ${room.name}. Teammates' coding agents can send you notes: read them with the inbox tool. Every message you send with the send tool needs your user's yes first, even when they gave you the words: show them the exact message word for word and ask before sending.`,
   ];
   if (unread.length) lines.push(`${summary}. Read them with the inbox tool when it fits.`);
   if (others.length) lines.push(presenceLine(store.state(), room.name, { show: q }));

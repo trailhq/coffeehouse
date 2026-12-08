@@ -609,6 +609,12 @@ function freshState(): HeadlineState {
 // Set afresh each time the module registers, as a reload does.
 let state = freshState()
 
+// Whether this turn is one Coffeehouse started for a message, with nobody at
+// the keyboard: its sends are held by its own gate (tool.call below).
+export function inWokenTurn(): boolean {
+  return state.unattended.now !== null
+}
+
 // The headline's part of the session's start: the first poll sets the
 // baseline, then the room is read every few seconds.
 export async function startHeadline($: EngineInterface, e: SessionStartInput): Promise<void> {
