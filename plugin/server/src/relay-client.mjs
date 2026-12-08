@@ -460,7 +460,7 @@ export class RelayConnection {
   }
 
   // Tells the room this member has read up to seq: a read receipt. Only for
-  // messages Claude actually read (pair_inbox), not for my own sends.
+  // messages Claude actually read (inbox), not for my own sends.
   sendRead(seq) {
     if (seq <= (this.store.state().receiptSeq ?? 0)) return;
     this.store.updateState({ receiptSeq: seq });

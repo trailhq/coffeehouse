@@ -114,7 +114,7 @@ export function relayUrlOrNull(value) {
   return url.href.replace(/\/+$/, "");
 }
 
-// Where pair_start makes a new room, and why: COFFEEHOUSE_RELAY_URL (or the
+// Where start makes a new room, and why: COFFEEHOUSE_RELAY_URL (or the
 // older UNPAIR_RELAY_URL), else the relay the repo names (the source is then
 // that file), else the built-in relay.
 export function newRoomRelay({ env = process.env, projectDir, builtIn }) {
