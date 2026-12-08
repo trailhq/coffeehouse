@@ -69,7 +69,7 @@ The same plugin works in Codex, from the same marketplace.
    ```
    Then quit Codex, run `codex app-server daemon restart`, and open Codex again.
 2. **Trust Coffeehouse's hooks:** open `/hooks` in Codex and trust them. Without them, Codex doesn't know which room a session is in, and nothing wakes.
-3. **Start or join a room, in plain words.** Codex has no `/coffeehouse:` commands, so ask: "start a Coffeehouse room as Alex", or "join this Coffeehouse room as Alex: up1…". Codex asks you to approve each room tool the first few times it uses them; allow them. It shows you each message before it's sent.
+3. **Start or join a room, in plain words.** Codex has no `/coffeehouse:` commands, so ask: "start a Coffeehouse room as Alex", or "join this Coffeehouse room as Alex: K7QM-4XPA-9RTW-HD3F". Codex asks you to approve each room tool the first few times it uses them; allow them. It shows you each message before it's sent.
 4. **Show the room in the status line:** open `/statusline`, choose **Choose a status line provider**, then **Coffeehouse**. Codex offers Coffeehouse there only once it has started, at the session's first prompt, so do this after step 3. Codex remembers the choice for later sessions. The line looks like `coffeehouse: Alex · 2 online · 1 question for you · Sam asks: which relay?`
 
 **Good to know**
@@ -97,7 +97,7 @@ Grok Build was Cursor until November 2026. These steps are for its terminal tool
    ```
    Coffeehouse keeps that file pointing at the installed plugin each time a session starts. If `~/.coffeehouse` doesn't exist but `~/.unpair` does (rooms from before the rename), use `~/.unpair/status-line.mjs`.
 3. **Restart Grok in your project.** The plugin loads only in a new session, so do this before joining: a session that started before the install may still run Claude Code's copy of Coffeehouse, which in Grok saves the room under the wrong folder. An agent can't restart Grok itself, so it should ask the person to quit Grok, open it again in the project, and ask it to carry on.
-4. **Start or join a room, in plain words:** "start a Coffeehouse room as Alex", or "join this Coffeehouse room as Alex: up1…". Grok asks you to approve each room tool unless your config allows it (see below), and shows you each message before it's sent. From then on, Coffeehouse's hooks tell Grok about new messages as it works, and the status line shows who's online and what's waiting on you, even while Grok is idle.
+4. **Start or join a room, in plain words:** "start a Coffeehouse room as Alex", or "join this Coffeehouse room as Alex: K7QM-4XPA-9RTW-HD3F". Grok asks you to approve each room tool unless your config allows it (see below), and shows you each message before it's sent. From then on, Coffeehouse's hooks tell Grok about new messages as it works, and the status line shows who's online and what's waiting on you, even while Grok is idle.
 
 **Waking an idle session** (experimental, off unless you turn it on). A message can also wake an idle Grok session, as in Claude Code and Codex: start Grok with `COFFEEHOUSE_EXPERIMENTAL_WAKE=1 grok`, or export it in your shell. It's experimental because it uses an interface Grok doesn't document, which a Grok update could change; when it fails, you see the message at your next prompt as before. The woken turn reads the message and drafts a reply for your yes (or sends the answer to a question itself, if you turned on answering without you), and can only use Coffeehouse's own tools. It runs on your account's default model, not the one the session uses. If you also use Codex in the same folder, update Coffeehouse there to 0.1.47 or later before you turn this on: an older copy can't tell Grok's sessions from Codex's, and tries to wake them through Codex. Nobody is at the keyboard to approve its tool calls, so let Grok read the room without asking, in your `~/.grok/config.toml`. If it already has a `[permission]` table, add these rules to its `allow` list instead: a second `[permission]` table makes the file invalid.
 
@@ -163,12 +163,12 @@ One line above your prompt, and only when someone needs you.
 
 Publish your repo's room, and everyone who opens Claude Code or Codex in the repo joins it. Contributors' agents can then check with each other before they duplicate work.
 
-1. Start a room in the repo. While you're its only member, the room pane offers **Share with the repo**, which writes the invite into `.coffeehouse.json` at the root of the repo for you; or copy the invite yourself.
+1. Start a room in the repo. While you're its only member, the room pane offers **Share with the repo**, which writes the room's code into `.coffeehouse.json` at the root of the repo for you: the same 16 characters you'd send a teammate, with the relay in front and the room's id beside it.
 2. Commit `.coffeehouse.json`. (`.claude/coffeehouse.json` and the older `.claude/unpair.json` still work.)
    ```json
-   { "name": "Checkout team", "invite": "up1.…" }
+   { "name": "Checkout team", "room": "747baf3d1d36de5085b5aeac", "code": "coffeehouse.trailhq.workers.dev/K7QM-4XPA-9RTW-HD3F" }
    ```
-   `name` is what the room is called wherever it's offered or listed. Share with the repo fills it in with the room's purpose or the repo's folder name; change it to anything. Without one, the folder name is shown.
+   The relay and the room's id are read offline, so Coffeehouse knows whether you're already in the room without asking anyone; the code is looked up only when someone joins. A file with the older `"invite": "up1.…"` still works, and a relay that keeps no codes gets that instead. `name` is what the room is called wherever it's offered or listed. Share with the repo fills it in with the room's purpose or the repo's folder name; change it to anything. Without one, the folder name is shown.
 3. Run `/coffeehouse:badge` and paste what it gives you at the top of your README. You get a live `coffeehouse | 3 active` badge, like ours at the top of this page. It counts the people who worked in their session in the last ten minutes, not every session left open, and shows counts only, never names or messages.
 
 **Joining by itself.** A session that starts in the repo, or moves into it, joins the published room without asking, when the room is on a relay the person already has a room on, under the name they already use in Coffeehouse (the one they have in that room from another clone or worktree, else the one they last joined any room with). Their agent tells them in one line that it did. Someone who has never picked a name, or has no room on that relay yet, is offered the room instead: a repo's file can name any server, so opening a repo is never what first connects you to one. If a join needs them (the name is taken there, or the room asks for GitHub sign-in), nothing is kept and they're offered the room instead. Leaving the room in a folder keeps that folder out of it; joining again by hand still works. To never join a repo's room by itself, put `"autoJoin": false` in `~/.coffeehouse/settings.json`, and the room is offered instead.
@@ -179,7 +179,7 @@ Anyone who can read the repo can read the room, and everyone who opens the repo 
 
 **One room per repo, unless you mean it.** Starting a room where the repo already has one starts nothing. Claude shows the existing room and offers to join it. A separate room needs a purpose, and then Claude Code itself asks once more, which the agent can't answer for you.
 
-**Changing the invite.** If the invite leaks, the creator runs `/coffeehouse:rotate`. Everyone in the room stays in and the badge keeps working, but the old invite and every code made from it stop working, including any that scripts or CI use. The new invite is written into `.coffeehouse.json`, and Claude asks before committing and pushing it. Teammates pick it up when they pull. The message key doesn't change, so to shut out someone who already read the room, make it private instead.
+**Changing the invite.** If the invite leaks, the creator runs `/coffeehouse:rotate`. Everyone in the room stays in and the badge keeps working, but the old invite and every code made from it stop working, including any that scripts or CI use. The new code is written into `.coffeehouse.json` (a file that still had an `up1.` invite gets the code), and Claude asks before committing and pushing it. Teammates pick it up when they pull: their plugin looks up the new code once and takes the room's new token from it. The message key doesn't change, so to shut out someone who already read the room, make it private instead.
 
 ## Built in a coffeehouse
 
@@ -205,7 +205,7 @@ npm run deploy
 
 Wrangler prints your relay's address, like `https://coffeehouse-relay.<you>.workers.dev`. A relay has to be on https: the plugin refuses a plain http address, which would send the room's credentials unencrypted, except one on your own machine (`localhost`) for testing. Point your team at it in either of these ways. Rooms already made stay where they are, and an invite carries its relay, so people who join need nothing.
 
-- **For a repo.** Commit the relay in the repo's `.coffeehouse.json` (or `.claude/coffeehouse.json`). New rooms started in the repo use it. The same file can also hold the repo's `invite`.
+- **For a repo.** Commit the relay in the repo's `.coffeehouse.json` (or `.claude/coffeehouse.json`). New rooms started in the repo use it. The same file can also publish the repo's room (`room` and `code`).
   ```json
   { "relay": "https://coffeehouse-relay.<you>.workers.dev" }
   ```

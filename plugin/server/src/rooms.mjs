@@ -15,7 +15,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { REPO_ROOM_FILES, cleanLabel, decodeInvite, encodeInvite, repoInvite } from "./invite.mjs";
+import { REPO_ROOM_FILES, cleanLabel, codeForRepo, decodeInvite, encodeInvite, repoInvite } from "./invite.mjs";
 import { sameRelay } from "./store.mjs";
 import { autoJoinNote, isPlainName, isSpareFolder, membershipElsewhere, settings } from "./store.mjs";
 
@@ -88,7 +88,7 @@ export function roomsHere({ home, here, env = process.env, userHome = os.homedir
 }
 
 // Puts this folder's room in the repo, for everyone who works in it: the
-// room's invite and name in .coffeehouse.json at the repo's root (or the
+// room's code (or invite) and name in .coffeehouse.json at the repo's root (or the
 // folder's, outside a repo), keeping what the file already says (a relay, a
 // name). Nothing is
 // committed: the person commits it. A file that can't be read as JSON is
@@ -124,14 +124,44 @@ export function publishRoom(store, userHome = os.homedir()) {
   // The room's name goes in too, unless the file already names it: the
   // room's own label (a separate room's purpose), else the repo's folder.
   const name = cleanLabel(room.label ?? "") || cleanLabel(path.basename(folder));
-  fs.writeFileSync(file, `${JSON.stringify({ ...(name && { name }), ...kept, invite: encodeInvite(room) }, null, 2)}\n`);
+  fs.writeFileSync(file, `${JSON.stringify({ ...(name && { name }), ...kept, ...published(room) }, null, 2)}\n`);
   return { ok: true, file: REPO_ROOM_FILES[0], folder };
 }
 
-// After a rotation: puts the room's new invite in the repo's
-// .coffeehouse.json, wherever the file publishes this room (its top-level
-// invite, or the matching entry of its rooms list), keeping everything
-// else. Nothing is committed: the person commits it.
+// What a repo file holds for this room: its id and code, the same code a
+// teammate is sent (see repoInvite), when this member has one and the relay
+// can be named in front of it; else the whole up1. invite, for a relay that
+// keeps no codes.
+function published(room) {
+  const code = typeof room.code === "string" ? codeForRepo(room.relayUrl, room.code) : null;
+  return code ? { room: room.room, code } : { invite: encodeInvite(room) };
+}
+
+// Whether a repo file's entry (its top level, or one of its rooms) publishes
+// this room, by code or by invite.
+function publishes(entry, room) {
+  if (!entry || typeof entry !== "object") return false;
+  if (typeof entry.code === "string") return entry.room === room.room;
+  if (typeof entry.invite !== "string") return false;
+  try {
+    return decodeInvite(entry.invite).room === room.room;
+  } catch {
+    return false;
+  }
+}
+
+// An entry that published this room, now publishing it as published(room)
+// does, in place of the code or invite it had.
+function republished(entry, room) {
+  const { invite, code, room: id, ...rest } = entry;
+  return { ...rest, ...published(room) };
+}
+
+// After a rotation: puts the room's new code (or invite) in the repo's
+// .coffeehouse.json, wherever the file publishes this room (its top level,
+// or the matching entry of its rooms list), keeping everything else. A file
+// that still had an up1. invite gets the code. Nothing is committed: the
+// person commits it.
 export function republishRoom(store, userHome = os.homedir()) {
   const room = store.room();
   if (!room) return { ok: false, why: "this folder isn't in a room" };
@@ -145,21 +175,13 @@ export function republishRoom(store, userHome = os.homedir()) {
     return { ok: false, why: `${REPO_ROOM_FILES[0]} isn't a plain JSON object, so it was left as it is` };
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false, why: `${REPO_ROOM_FILES[0]} isn't a plain JSON object, so it was left as it is` };
-  const ours = (invite) => {
-    try {
-      return decodeInvite(invite).room === room.room;
-    } catch {
-      return false;
-    }
-  };
-  const fresh = encodeInvite(room);
   let changed = false;
-  if (typeof parsed.invite === "string" && ours(parsed.invite)) {
-    parsed.invite = fresh;
+  if (publishes(parsed, room)) {
+    parsed = republished(parsed, room);
     changed = true;
   }
   if (Array.isArray(parsed.rooms)) {
-    parsed.rooms = parsed.rooms.map((r) => (r && typeof r.invite === "string" && ours(r.invite) ? ((changed = true), { ...r, invite: fresh }) : r));
+    parsed.rooms = parsed.rooms.map((r) => (r?.private !== true && publishes(r, room) ? ((changed = true), republished(r, room)) : r));
   }
   if (!changed) return { ok: false, why: `${REPO_ROOM_FILES[0]} publishes another room, so it was left as it is` };
   fs.writeFileSync(file, `${JSON.stringify(parsed, null, 2)}\n`);
@@ -168,7 +190,8 @@ export function republishRoom(store, userHome = os.homedir()) {
 
 // After the creator rotated the room's invite, a member still holds the old
 // token: it lets them in, but a code made from it lets nobody in. Once they
-// pull the repo, its .coffeehouse.json has the new invite for this room;
+// pull the repo, its .coffeehouse.json has the new invite for this room (a
+// file that publishes a code: see adoptRepoCode);
 // take its token (and drop the code saved from the old one). True when it
 // changed. Only for this room on this relay: a file naming another relay
 // can't redirect this member's credentials.
@@ -200,6 +223,30 @@ export function adoptRepoToken(store, userHome = os.homedir()) {
     return true;
   }
   return false;
+}
+
+// The same, for a repo that publishes its room by code (see repoInvite): the
+// code in the file opens the room's newer invite. It's looked up (resolve,
+// which asks the relay the file names) only when it isn't the code this
+// member already has. The same room on the same relay with the same key, or
+// nothing changes. True when the token changed.
+export async function adoptRepoCode(store, resolve, userHome = os.homedir()) {
+  const room = store.room();
+  if (!room) return false;
+  const published = repoInvite(repoRoot(store.projectDir, userHome) ?? store.projectDir);
+  if (!published?.code || published.code === room.code || published.room !== room.room || !sameRelay(published.relayUrl, room.relayUrl)) return false;
+  let parts;
+  try {
+    parts = await resolve(published.invite, published.relayUrl);
+  } catch {
+    return false;
+  }
+  const now = store.room();
+  if (now?.room !== room.room || now.token !== room.token) return false; // changed meanwhile
+  if (parts.ticket || parts.room !== room.room || parts.key !== room.key || !sameRelay(parts.relayUrl, room.relayUrl) || parts.token === room.token) return false;
+  const { code, ...rest } = now;
+  store.saveRoom({ ...rest, token: parts.token, formerToken: room.token, code: published.code });
+  return true;
 }
 
 // The relay refused a token taken from the repo: back to the one it replaced.

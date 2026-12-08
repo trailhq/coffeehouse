@@ -7,7 +7,11 @@
 // 3. The repo directory: a room started in a repo, with no file committed,
 //    is offered to whoever starts in a clone, and joins by its number.
 // 4. Rotation: members stay, the old code says to pull the repo, the badge
-//    keeps working, and .coffeehouse.json gets the new invite.
+//    keeps working, and .coffeehouse.json gets the new code in place of the
+//    up1. invite it had.
+// 5. A repo that publishes its room by code: a clone joins from the file, a
+//    session joins it by itself, and after a rotation a member who pulls
+//    takes the new token from the newer code.
 //
 // Usage: node test/onboarding-e2e.mjs [relayUrl]
 
@@ -19,7 +23,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { decodeInvite, encodeInvite } from "../src/invite.mjs";
+import { codeForRepo, encodeInvite } from "../src/invite.mjs";
+import { publishRoom } from "../src/rooms.mjs";
 import { Store } from "../src/store.mjs";
 import { CODE, inviteIn } from "./invite-of.mjs";
 
@@ -123,7 +128,7 @@ const rotated = await r.call("rotate");
 assert.match(rotated, /invite was changed/);
 const after = new Store(r.home, repo).room();
 assert.notEqual(after.token, before.token);
-assert.equal(decodeInvite(JSON.parse(fs.readFileSync(path.join(repo, ".coffeehouse.json"), "utf8")).invite).token, after.token, "the repo file has the new invite");
+assert.deepEqual(JSON.parse(fs.readFileSync(path.join(repo, ".coffeehouse.json"), "utf8")), { room: after.room, code: codeForRepo(after.relayUrl, after.code) }, "the repo file has the new code, not an up1. invite");
 await assert.rejects(x.call("join", { invite: rCode, name: "Late" }), /invite was changed: pull the repo/);
 const badgeRes = await fetch(`${badge}.json`);
 assert.equal(badgeRes.status, 200, "the badge from before still answers");
@@ -133,5 +138,57 @@ assert.equal(new Store(e.home, clone).room().token, before.token, "Emil still ho
 await until("Emil back in with the old token", async () => /Rhea/.test(await e2.call("status")));
 console.log("rotation ok");
 
-for (const s of [a, b2, c, d, x, p, q, r, e2]) await s.close();
+// 5. A repo that publishes its room by code.
+const pub = tmp("repo-");
+git(pub, "init", "-q", "-b", "main");
+fs.writeFileSync(path.join(pub, "README.md"), "hi");
+git(pub, "add", ".");
+git(pub, "commit", "-q", "-m", "first");
+const s1 = await session(pub);
+await s1.call("start", { name: "Sana", visibility: "public" });
+const s1Room = await until("Sana's code saved", () => new Store(s1.home, pub).room()?.code && new Store(s1.home, pub).room());
+const shared = publishRoom(new Store(s1.home, pub), os.tmpdir());
+assert.equal(shared.ok, true, JSON.stringify(shared));
+const pubFile = JSON.parse(fs.readFileSync(path.join(pub, ".coffeehouse.json"), "utf8"));
+assert.deepEqual(Object.keys(pubFile).sort(), ["code", "name", "room"], "the room goes in by its code");
+assert.equal(pubFile.code, codeForRepo(s1Room.relayUrl, s1Room.code));
+assert.doesNotMatch(JSON.stringify(pubFile), /up1\./);
+git(pub, "add", ".");
+git(pub, "commit", "-q", "-m", "publish the room");
+const pubClone = path.join(tmp("clone-"), "repo");
+execFileSync("git", ["clone", "-q", `file://${pub}`, pubClone], { stdio: "ignore" });
+const f = await session(pubClone);
+const fOffered = await f.call("start", { name: "Farid", visibility: "public" });
+assert.match(fOffered, /0\. "[^"]+" \(public[^)]*\): join it with the join tool and repo_room: 0\./, fOffered);
+assert.match(await f.call("join", { repo_room: 0, name: "Farid" }), /Joined as Farid/);
+assert.equal(new Store(f.home, pubClone).room().code, s1Room.code, "Farid keeps the code he joined with");
+assert.match(await until("Farid to see Sana", async () => ((await f.call("status")).includes("Sana") ? "Sana" : null)), /Sana/);
+// Someone who already uses Coffeehouse on this relay (Chen) opens a clone:
+// joined by itself, the code looked up for them.
+const autoClone = path.join(tmp("clone-"), "repo");
+execFileSync("git", ["clone", "-q", `file://${pub}`, autoClone], { stdio: "ignore" });
+const g = await session(autoClone, c.home);
+await g.call("status").catch(() => null);
+const gRoom = await until("Chen to join the repo's room by itself", () => new Store(c.home, autoClone).room());
+assert.equal(gRoom.room, s1Room.room);
+assert.equal(gRoom.name, "Chen");
+// Rotation: the file gets a new code; Farid, still on the old token, pulls
+// and takes the new one through it.
+const sBefore = new Store(s1.home, pub).room();
+assert.match(await s1.call("rotate"), /now has the new code/);
+const sAfter = new Store(s1.home, pub).room();
+assert.notEqual(sAfter.code, sBefore.code);
+assert.equal(JSON.parse(fs.readFileSync(path.join(pub, ".coffeehouse.json"), "utf8")).code, codeForRepo(sAfter.relayUrl, sAfter.code));
+git(pub, "commit", "-q", "-am", "new room code");
+await until("Farid told his token was rotated away", () => new Store(f.home, pubClone).state().tokenCurrent === false);
+await f.close();
+execFileSync("git", ["-C", pubClone, "pull", "-q"], { stdio: "ignore" });
+const f2 = await session(pubClone, f.home);
+await f2.call("status").catch(() => null);
+await until("Farid to take the new token from the newer code", () => new Store(f.home, pubClone).room()?.token === sAfter.token);
+assert.equal(new Store(f.home, pubClone).room().code, sAfter.code);
+await until("Farid back in with the new token", async () => /Sana/.test(await f2.call("status")));
+console.log("published code ok");
+
+for (const s of [a, b2, c, d, x, p, q, r, e2, s1, f2, g]) await s.close();
 console.log("ONBOARDING E2E PASS");

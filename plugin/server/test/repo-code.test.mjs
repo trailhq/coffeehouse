@@ -1,0 +1,168 @@
+// A repo that publishes its room by code: { "room": "<id>", "code":
+// "relay.example.com/K7QM-…" }, the same 16 characters a teammate is sent,
+// in place of the whole up1. invite. Read offline (relay and room), looked
+// up only to join or to take a rotated token.
+
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { parseCode } from "../src/codes.mjs";
+import { codeForRepo, decodeInvite, encodeInvite, repoInvite } from "../src/invite.mjs";
+import { findRepoRooms } from "../src/repo.mjs";
+import { adoptRepoCode, publishRoom, republishRoom } from "../src/rooms.mjs";
+import { Store } from "../src/store.mjs";
+
+const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+const ROOM = { relayUrl: "https://relay.example.com", room: "a".repeat(24), token: "o".repeat(43), key: "k".repeat(43) };
+const CODE = "K7QM-4XPA-9RTW-HD3F";
+const NEWER = "AAAA-BBBB-CCCC-DDDD";
+
+function writeFile(dir, body) {
+  fs.writeFileSync(path.join(dir, ".coffeehouse.json"), JSON.stringify(body, null, 2));
+}
+function readFile(dir) {
+  return JSON.parse(fs.readFileSync(path.join(dir, ".coffeehouse.json"), "utf8"));
+}
+function repoIn(room) {
+  const dir = tmp("repo-");
+  fs.mkdirSync(path.join(dir, ".git"));
+  const store = new Store(tmp("home-"), dir);
+  store.saveRoom({ ...room, name: "Me", member: "m".repeat(43) });
+  return { dir, store };
+}
+
+test("codeForRepo puts the relay's host in front, and its scheme only when it isn't https", () => {
+  assert.equal(codeForRepo("https://relay.example.com", CODE), `relay.example.com/${CODE}`);
+  assert.equal(codeForRepo("https://relay.example.com/", CODE), `relay.example.com/${CODE}`);
+  assert.equal(codeForRepo("http://localhost:8787", CODE), `http://localhost:8787/${CODE}`);
+  assert.equal(codeForRepo("https://example.com/relay", CODE), null, "a code can't name a relay under a path");
+  for (const relay of ["https://relay.example.com", "http://localhost:8787"]) {
+    assert.deepEqual(parseCode(codeForRepo(relay, CODE)), { code: CODE, relayUrl: relay }, "join reads back what the file holds");
+  }
+});
+
+test("repoInvite reads a published code: relay and room offline, the code to join with", () => {
+  const dir = tmp("repo-");
+  writeFile(dir, { name: "Payments", room: ROOM.room, code: "relay.example.com/k7qm 4xpa 9rtw hd3f" });
+  assert.deepEqual(repoInvite(dir), {
+    invite: `relay.example.com/${CODE}`,
+    code: CODE,
+    relayUrl: "https://relay.example.com",
+    room: ROOM.room,
+    file: ".coffeehouse.json",
+    roomName: "Payments",
+  });
+});
+
+test("repoInvite refuses a published code without its relay or room, or on a plain-http relay elsewhere", () => {
+  const dir = tmp("repo-");
+  for (const body of [
+    { room: ROOM.room, code: CODE },
+    { code: `relay.example.com/${CODE}` },
+    { room: "Not A Room!", code: `relay.example.com/${CODE}` },
+    { room: ROOM.room, code: `http://relay.example.com/${CODE}` },
+    { room: ROOM.room, code: "relay.example.com/not-a-code" },
+    { room: ROOM.room, code: 42 },
+  ]) {
+    writeFile(dir, body);
+    assert.equal(repoInvite(dir), null, JSON.stringify(body));
+  }
+  writeFile(dir, { room: ROOM.room, code: `http://localhost:8787/${CODE}` });
+  assert.equal(repoInvite(dir).relayUrl, "http://localhost:8787", "a relay on this machine may be plain http");
+});
+
+test("repoInvite still reads an up1. invite, with its credentials", () => {
+  const dir = tmp("repo-");
+  writeFile(dir, { invite: encodeInvite(ROOM) });
+  const found = repoInvite(dir);
+  assert.equal(found.token, ROOM.token);
+  assert.equal(found.code, undefined);
+});
+
+test("publishRoom writes the room's code, not the up1. invite", () => {
+  const { dir, store } = repoIn({ ...ROOM, code: CODE });
+  assert.equal(publishRoom(store, os.tmpdir()).ok, true);
+  const file = readFile(dir);
+  assert.equal(file.invite, undefined);
+  assert.equal(file.room, ROOM.room);
+  assert.equal(file.code, `relay.example.com/${CODE}`);
+  assert.equal(repoInvite(dir).room, ROOM.room, "and it reads back");
+});
+
+test("publishRoom writes the up1. invite when this member has no code (a relay that keeps none)", () => {
+  const { dir, store } = repoIn(ROOM);
+  assert.equal(publishRoom(store, os.tmpdir()).ok, true);
+  const file = readFile(dir);
+  assert.equal(decodeInvite(file.invite).token, ROOM.token);
+  assert.equal(file.code, undefined);
+});
+
+test("republishRoom puts the new code in, and moves a file off the up1. invite", () => {
+  const { dir, store } = repoIn({ ...ROOM, token: "n".repeat(43), code: NEWER });
+  writeFile(dir, { name: "Payments", relay: "https://relay.example.com", room: ROOM.room, code: `relay.example.com/${CODE}` });
+  assert.equal(republishRoom(store, os.tmpdir()).ok, true);
+  assert.deepEqual(readFile(dir), { name: "Payments", relay: "https://relay.example.com", room: ROOM.room, code: `relay.example.com/${NEWER}` });
+
+  writeFile(dir, { name: "Payments", invite: encodeInvite(ROOM) });
+  assert.equal(republishRoom(store, os.tmpdir()).ok, true);
+  assert.deepEqual(readFile(dir), { name: "Payments", room: ROOM.room, code: `relay.example.com/${NEWER}` });
+});
+
+test("republishRoom leaves another room's code, and private markers, alone", () => {
+  const { dir, store } = repoIn({ ...ROOM, code: NEWER });
+  const other = { room: "b".repeat(24), code: `relay.example.com/${CODE}` };
+  const marker = { private: true, room: ROOM.room, relay: "https://relay.example.com", ask: ["Sam"] };
+  writeFile(dir, { ...other, rooms: [marker] });
+  assert.equal(republishRoom(store, os.tmpdir()).ok, false);
+  assert.deepEqual(readFile(dir), { ...other, rooms: [marker] });
+});
+
+test("adoptRepoCode takes the token a newer published code opens, and keeps that code", async () => {
+  const { dir, store } = repoIn({ ...ROOM, code: CODE });
+  writeFile(dir, { room: ROOM.room, code: `relay.example.com/${NEWER}` });
+  const asked = [];
+  const resolve = async (text, relay) => (asked.push([text, relay]), { ...ROOM, token: "n".repeat(43) });
+  assert.equal(await adoptRepoCode(store, resolve, os.tmpdir()), true);
+  assert.deepEqual(asked, [[`relay.example.com/${NEWER}`, "https://relay.example.com"]], "looked up on the relay the file names");
+  assert.equal(store.room().token, "n".repeat(43));
+  assert.equal(store.room().formerToken, ROOM.token);
+  assert.equal(store.room().code, NEWER);
+  assert.equal(store.room().member, "m".repeat(43), "everything else is kept");
+});
+
+test("adoptRepoCode asks nothing for the code it has, and changes nothing for another room, key or relay", async () => {
+  const { dir, store } = repoIn({ ...ROOM, code: CODE });
+  let asked = 0;
+  const opening = (parts) => async () => ((asked += 1), parts);
+  writeFile(dir, { room: ROOM.room, code: `relay.example.com/${CODE}` });
+  assert.equal(await adoptRepoCode(store, opening({ ...ROOM, token: "n".repeat(43) }), os.tmpdir()), false);
+  assert.equal(asked, 0, "the same code isn't looked up");
+  writeFile(dir, { room: "b".repeat(24), code: `relay.example.com/${NEWER}` });
+  assert.equal(await adoptRepoCode(store, opening({ ...ROOM, token: "n".repeat(43) }), os.tmpdir()), false, "the file names another room");
+  writeFile(dir, { room: ROOM.room, code: `elsewhere.example.net/${NEWER}` });
+  assert.equal(await adoptRepoCode(store, opening({ ...ROOM, token: "n".repeat(43) }), os.tmpdir()), false, "the file names another relay");
+  assert.equal(asked, 0);
+  writeFile(dir, { room: ROOM.room, code: `relay.example.com/${NEWER}` });
+  assert.equal(await adoptRepoCode(store, opening({ ...ROOM, token: "n".repeat(43), key: "x".repeat(43) }), os.tmpdir()), false, "the code opens another key");
+  assert.equal(await adoptRepoCode(store, opening({ ...ROOM, token: "n".repeat(43), room: "b".repeat(24) }), os.tmpdir()), false, "the code opens another room");
+  assert.equal(await adoptRepoCode(store, opening({ ...ROOM, token: "n".repeat(43), ticket: "x" }), os.tmpdir()), false, "a one-time code");
+  assert.equal(await adoptRepoCode(store, async () => { throw new Error("couldn't reach it"); }, os.tmpdir()), false, "unreachable");
+  assert.equal(store.room().token, ROOM.token);
+  assert.equal(store.room().code, CODE);
+});
+
+const git = (dir, ...args) => execFileSync("git", ["-C", dir, "-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+
+test("findRepoRooms passes a published code on as the text to join with, and the room it must open", async () => {
+  const dir = tmp("repo-");
+  git(dir, "init", "-q", "-b", "main");
+  fs.writeFileSync(path.join(dir, "a"), "a");
+  git(dir, "add", ".");
+  git(dir, "commit", "-q", "-m", "a");
+  writeFile(dir, { name: "Payments", room: ROOM.room, code: `relay.example.com/${CODE}` });
+  const found = await findRepoRooms({ projectDir: dir, home: tmp("home-"), defaultRelay: ROOM.relayUrl, listRepoRooms: async () => [] });
+  assert.deepEqual(found, [{ source: "file", label: "Payments", visibility: "public", joinable: true, room: ROOM.room, invite: `relay.example.com/${CODE}` }]);
+});

@@ -15,8 +15,8 @@ Restart Claude Code. It needs Node 18 or later. If Claude Code can't run `node`,
 
 ## Try it
 
-1. `/coffeehouse:start Maya` starts a room in this project and prints an invite starting with `up1.`. Send it to a teammate in a direct message: anyone who has it can read the room.
-2. Your teammate runs `/coffeehouse:join up1.… Sam`.
+1. `/coffeehouse:start Maya` starts a room in this project and prints a short invite code like `K7QM-4XPA-9RTW-HD3F`. Send it to a teammate in a direct message: anyone who has it can read the room.
+2. Your teammate runs `/coffeehouse:join K7QM-4XPA-9RTW-HD3F Sam`.
 3. Then talk to Claude in plain words:
    - "Ask Sam's Claude which hero copy we settled on."
    - "Tell the room I moved the waitlist to HubSpot."
@@ -43,7 +43,7 @@ Everything goes to one **relay**: by default ours at `https://coffeehouse.trailh
 - **GitHub sign-in is optional**, for rooms that require it (`/coffeehouse:verify`). It uses GitHub's device flow with the `read:org` scope. The token is kept in your room file and sent only to the sign-in endpoint of the relay it was issued for, never to teammates.
 - **Invite codes.** A code itself never leaves your machine. The relay gets a lookup and the invite sealed under a key, both derived from the code with scrypt, so it can't open the invite and can't test guesses quickly. In a private room it also gets a record of each invite: who made it, when it expires and who used it.
 - **The repo directory.** In a git repo, the plugin sends the relay a hash of the repo's first commit (never its URL or name) and the room's label (the GitHub `owner/name`, or the folder's name). For a public room it also sends the invite, sealed under a key derived from the repo's first commit: anyone who knows that commit can open it, which means anyone with a clone or a fork, and the relay if it learns the commit. That's what a public room is for; use a private room to keep a fork's team to itself. For a private room it sends the creator's name, as who to ask. When you start a room, it first asks the relay whether the repo already has one, sending only that hash. Nothing is sent outside a git repo.
-- **A repo's own room.** Opening a session in a repo that commits its room (`.coffeehouse.json`) joins that room, if its invite names a relay you already have a room on, under the name you already use in Coffeehouse, and your Claude tells you it did. A relay new to you, or no name yet: it offers the room and asks first. Leave the room to keep that folder out of it, or put `"autoJoin": false` in `~/.coffeehouse/settings.json` to be asked instead.
+- **A repo's own room.** Opening a session in a repo that commits its room (`.coffeehouse.json`) joins that room, if it names a relay you already have a room on (a published code is looked up on that relay to join), under the name you already use in Coffeehouse, and your Claude tells you it did. A relay new to you, or no name yet: it offers the room and asks first. Leave the room to keep that folder out of it, or put `"autoJoin": false` in `~/.coffeehouse/settings.json` to be asked instead.
 - **README badge** (`/coffeehouse:badge`): an image from the relay showing how many people are online, never names or messages.
 
 It reads no credentials from your environment and sends nothing to any other server.

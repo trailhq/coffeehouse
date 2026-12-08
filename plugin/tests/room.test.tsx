@@ -850,6 +850,15 @@ test('outside a room, /room lists your rooms and the ones your repos publish, an
   // An invite goes to the join command, with the name last used.
   await ui.input({ key: 'invite', text: 'up1.xyz' })
   expect(filled.at(-1)).toBe('/coffeehouse:join up1.xyz Anirudh')
+  // So does a code, alone or with its relay in front, typed with spaces.
+  await ui.input({ key: 'invite', text: 'K7QM-4XPA-9RTW-HD3F' })
+  expect(filled.at(-1)).toBe('/coffeehouse:join K7QM-4XPA-9RTW-HD3F Anirudh')
+  await ui.input({ key: 'invite', text: ' relay.example.com/k7qm 4xpa 9rtw hd3f ' })
+  expect(filled.at(-1)).toBe('/coffeehouse:join relay.example.com/k7qm-4xpa-9rtw-hd3f Anirudh')
+  // Anything else isn't sent on.
+  const before = filled.length
+  await ui.input({ key: 'invite', text: 'join my room please' })
+  expect(filled).toHaveLength(before)
 
   // A repo room elsewhere: the name, then Claude moves the session and joins.
   await ui.press({ key: 'join-/code/docs' })

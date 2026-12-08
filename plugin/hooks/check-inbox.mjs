@@ -1007,7 +1007,7 @@ function offerRepoRoom() {
       additionalContext:
         `This repo has a coffeehouse${repo.roomName ? `, ${JSON.stringify(repo.roomName)},` : ""} for the people working on it: teammates' ${FEATURES.commands ? "Claude" : "coding-agent"} sessions share decisions and questions there. ` +
         "When the user first writes, mention it in one line and ask whether to join; don't join unless they say yes. " +
-        `To join, call the join tool with the invite from ${repo.file}.${name}`,
+        `To join, call the join tool with the ${repo.code ? "code" : "invite"} from ${repo.file} as the invite.${name}`,
     },
   });
 }
@@ -1033,7 +1033,7 @@ function offerAfterFailedJoin() {
       hookEventName: "UserPromptSubmit",
       additionalContext:
         `Coffeehouse couldn't join this repo's coffeehouse${repo.roomName ? `, ${JSON.stringify(repo.roomName)},` : ""} by itself: ${why}. ` +
-        `When it fits, mention it in one line and ask whether to join; don't join unless they say yes. To join, call the join tool with the invite from ${repo.file}, with a name they choose.`,
+        `When it fits, mention it in one line and ask whether to join; don't join unless they say yes. To join, call the join tool with the ${repo.code ? "code" : "invite"} from ${repo.file} as the invite, with a name they choose.`,
     },
   });
 }
