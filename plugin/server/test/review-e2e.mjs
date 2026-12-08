@@ -71,41 +71,41 @@ const seqOf = (sent) => Number(sent.match(/Sent as #(\d+)/)[1]);
 
 const author = await session(authorDir, homes.author);
 const reviewer = await session(reviewerDir, homes.reviewer, { COFFEEHOUSE_REVIEW_DRY_RUN: "1" });
-const invite = (await author.call("pair_start", { name: "Rushabh" })).match(/up1\.[A-Za-z0-9_-]+/)[0];
-await reviewer.call("pair_join", { invite, name: "Saxena" });
+const invite = (await author.call("start", { name: "Rushabh" })).match(/up1\.[A-Za-z0-9_-]+/)[0];
+await reviewer.call("join", { invite, name: "Saxena" });
 await wait(500);
 
 // 1. Asking.
 const pr = "https://github.com/acme/app/pull/12";
 const review = { pr, commit: first, branch: "fix/greeting", base: "main" };
-const request = seqOf(await author.call("pair_send", { kind: "ask", to: ["Saxena"], body: "Please review PR 12: greet by name.", review: { ...review, kind: "request" } }));
+const request = seqOf(await author.call("send", { kind: "ask", to: ["Saxena"], body: "Please review PR 12: greet by name.", review: { ...review, kind: "request" } }));
 await wait(500);
 assert.equal(status(reviewerDir, homes.reviewer).reviewAsks, 1, "a wake for this is a review wake");
 assert.equal(status(authorDir, homes.author).reviewAsks, 0);
-const inbox = await reviewer.call("pair_inbox");
+const inbox = await reviewer.call("inbox");
 assert.match(inbox, new RegExp(`ASK from Rushabh's Claude to Saxena[^\\n]*\\n\\[review request: ${pr} at commit ${first}, branch fix/greeting into main\\]\\nPlease review PR 12`));
 console.log("ask ok: the request reached the reviewer marked as a review");
 
 // 2. Reviewing, in a copy of its own.
-const out = await reviewer.call("pair_review", { action: "checkout", seq: request });
+const out = await reviewer.call("review", { action: "checkout", seq: request });
 const copy = out.match(/in (\/.*\/reviews\/[0-9a-f]{16})/)[1];
 assert.ok(copy.startsWith(homes.reviewer), "the copy is under Coffeehouse's folder");
 assert.equal(git(reviewerDir, "rev-parse", "--abbrev-ref", "HEAD"), "main", "the reviewer's checkout is untouched");
 assert.equal(git(reviewerDir, "status", "--porcelain"), "");
 assert.match(out, /Checks your user set up to run in this copy \(action check, with name\): syntax\./);
-assert.match(await reviewer.call("pair_review", { action: "diff", seq: request }), /\+export const greet = \(name\)/);
-assert.match(await reviewer.call("pair_review", { action: "check", seq: request, name: "syntax" }), /Check "syntax" passed/);
+assert.match(await reviewer.call("review", { action: "diff", seq: request }), /\+export const greet = \(name\)/);
+assert.match(await reviewer.call("review", { action: "check", seq: request, name: "syntax" }), /Check "syntax" passed/);
 const routine = [{ file: "app.js", line: 1, what: "greet() says 'hi undefined' with no name.", fix: "Default the name." }];
 const human = [{ file: "app.js", line: 1, why: "behaviour", what: "Callers now have to pass a name.", recommendation: "Keep the old greeting when there is no name." }];
-const report1 = await reviewer.call("pair_review", { action: "report", seq: request, routine, human });
+const report1 = await reviewer.call("review", { action: "report", seq: request, routine, human });
 assert.match(report1, /kind: "findings"/);
 const findings = report1.slice(report1.indexOf("Review of "));
-const findingsSeq = seqOf(await reviewer.call("pair_send", { kind: "answer", reply_to: request, body: findings, review: { ...review, kind: "findings" } }));
+const findingsSeq = seqOf(await reviewer.call("send", { kind: "answer", reply_to: request, body: findings, review: { ...review, kind: "findings" } }));
 console.log("review ok: checked out apart from the reviewer's work, read, checked and reported");
 
 // 3. The routine loop: the author's side reads the findings, fixes, pushes.
 await wait(500);
-const back = await author.call("pair_inbox");
+const back = await author.call("inbox");
 assert.match(back, /\[review findings: [^\]]*\]\nReview of [^\n]* round 1, by Saxena's agent\. Not yet seen by Saxena\./);
 assert.match(back, /Routine \(1\), for the author's agent to fix:\n1\. app\.js:1: greet\(\) says 'hi undefined' with no name\. Suggested fix: Default the name\./);
 assert.match(back, /Needs Saxena \(1\), not yet seen by Saxena\. Nothing here is approved:/);
@@ -113,39 +113,39 @@ fs.writeFileSync(path.join(authorDir, "app.js"), "export const greet = (name = '
 git(authorDir, "commit", "-q", "-am", "default the name");
 git(authorDir, "push", "-q", "origin", "fix/greeting");
 const second = git(authorDir, "rev-parse", "HEAD");
-const fixes = seqOf(await author.call("pair_send", { kind: "ask", to: ["Saxena"], body: "Fixed: 1. the name defaults to 'there'.", review: { ...review, commit: second, kind: "fixes" } }));
+const fixes = seqOf(await author.call("send", { kind: "ask", to: ["Saxena"], body: "Fixed: 1. the name defaults to 'there'.", review: { ...review, commit: second, kind: "fixes" } }));
 await wait(500);
 assert.equal(status(reviewerDir, homes.reviewer).reviewAsks, 1);
-await reviewer.call("pair_inbox");
-const again = await reviewer.call("pair_review", { action: "checkout", seq: fixes });
+await reviewer.call("inbox");
+const again = await reviewer.call("review", { action: "checkout", seq: fixes });
 assert.match(again, new RegExp(`at commit ${second}`));
 assert.match(again, new RegExp(`You reviewed this pull request before, at commit ${first.slice(0, 12)} \\(#${findingsSeq}\\)`));
-assert.match(await reviewer.call("pair_review", { action: "diff", seq: fixes, since: first }), /\+export const greet = \(name = 'there'\)/);
-const report2 = await reviewer.call("pair_review", { action: "report", seq: fixes, human });
+assert.match(await reviewer.call("review", { action: "diff", seq: fixes, since: first }), /\+export const greet = \(name = 'there'\)/);
+const report2 = await reviewer.call("review", { action: "report", seq: fixes, human });
 assert.match(report2, /kind: "waiting"/);
 assert.match(report2, /round 2[\s\S]*Routine: all settled\./);
-await reviewer.call("pair_send", { kind: "answer", reply_to: fixes, body: report2.slice(report2.indexOf("Review of ")), review: { ...review, commit: second, kind: "waiting" } });
+await reviewer.call("send", { kind: "answer", reply_to: fixes, body: report2.slice(report2.indexOf("Review of ")), review: { ...review, commit: second, kind: "waiting" } });
 console.log("loop ok: fixes were checked against the last round, and nothing routine is left");
 
 // 4. The reviewer's own list waits for them, and nothing in it is approved.
 await wait(500);
-assert.match(await author.call("pair_inbox"), /\[review waiting: [^\]]*\][\s\S]*Needs Saxena \(1\), not yet seen by Saxena\. Nothing here is approved:/);
+assert.match(await author.call("inbox"), /\[review waiting: [^\]]*\][\s\S]*Needs Saxena \(1\), not yet seen by Saxena\. Nothing here is approved:/);
 assert.deepEqual(status(reviewerDir, homes.reviewer).decisions, [{ who: "Rushabh", count: 1, seen: false }]);
-const grouped = await reviewer.call("pair_inbox", { grouped: true });
+const grouped = await reviewer.call("inbox", { grouped: true });
 assert.match(grouped, /== Reviews waiting on your decision \(1\) ==[\s\S]*1\. app\.js:1 \[behaviour change\]: Callers now have to pass a name\.\n   Recommended: Keep the old greeting/);
 assert.equal(status(reviewerDir, homes.reviewer).decisions[0].seen, true);
-const decided = await reviewer.call("pair_review", { action: "decide", seq: fixes, decisions: [{ item: 1, verdict: "ok", note: "Every caller passes one already." }] });
+const decided = await reviewer.call("review", { action: "decide", seq: fixes, decisions: [{ item: 1, verdict: "ok", note: "Every caller passes one already." }] });
 const decisions = decided.slice(decided.indexOf("Saxena's decisions on"));
-await reviewer.call("pair_send", { kind: "answer", reply_to: fixes, body: decisions, review: { ...review, commit: second, kind: "decisions" } });
+await reviewer.call("send", { kind: "answer", reply_to: fixes, body: decisions, review: { ...review, commit: second, kind: "decisions" } });
 assert.deepEqual(status(reviewerDir, homes.reviewer).decisions, [], "decided and sent: the list is done");
 assert.ok(!fs.existsSync(copy.replace(/[0-9a-f]{16}$/, second.slice(0, 16))), "and so is the copy");
 await wait(500);
-assert.match(await author.call("pair_inbox"), /\[review decisions: [^\]]*\]\nSaxena's decisions on [^\n]*\. Saxena has seen this review\.[\s\S]*Decision: fine as it is\. Every caller passes one already\.[\s\S]*Merging is still yours to do\./);
+assert.match(await author.call("inbox"), /\[review decisions: [^\]]*\]\nSaxena's decisions on [^\n]*\. Saxena has seen this review\.[\s\S]*Decision: fine as it is\. Every caller passes one already\.[\s\S]*Merging is still yours to do\./);
 console.log("decisions ok: the list waited, the reviewer decided, and the author was told");
 
 // 5. On the pull request: shown first, and here only printed.
-assert.match(await reviewer.call("pair_review", { action: "post", seq: fixes }), /^Nothing has been posted\./);
-const dry = await reviewer.call("pair_review", { action: "post", seq: fixes, confirm: true });
+assert.match(await reviewer.call("review", { action: "post", seq: fixes }), /^Nothing has been posted\./);
+const dry = await reviewer.call("review", { action: "post", seq: fixes, confirm: true });
 assert.match(dry, /^Dry run \(COFFEEHOUSE_REVIEW_DRY_RUN=1\): nothing was posted and GitHub was not contacted\./);
 assert.match(dry, /Saxena's decisions on[\s\S]*round by round[\s\S]*round 1[\s\S]*round 2/);
 console.log("post ok (dry run): what would go on the pull request:\n");

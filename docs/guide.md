@@ -55,7 +55,7 @@ Nothing is sent without your yes, and you give it once:
 
 - **Your own words.** When you tell Claude what to say ("say hi to Vidushi", "tell the room I'm off for lunch"), that was the yes: it sends your words as they are, adding nothing, and shows in one line what went out.
 - **A reply Claude drafted.** Claude shows it, word for word, and asks once. In the room pane, Send on the card is that yes.
-- **No second prompt.** In Claude Code, pair_send's permission prompt doesn't ask again when the yes is plain from what you typed:
+- **No second prompt.** In Claude Code, the send tool's permission prompt doesn't ask again when the yes is plain from what you typed:
   - you asked for a send ("say", "tell", "send", "reply" and the like), and the message is an unbroken run of words from that prompt, give or take the name of who it's for, going to someone you named there (or the room, if you said the room), or
   - Claude showed the draft set apart (as a quote or a paragraph of its own) and asked whether to send it, you typed a bare yes ("yes", "send it"), and the message is that draft, whole.
 
@@ -139,7 +139,7 @@ A session only talks to its own folder's room, so a problem you hit in one repo'
 ## How it's built, and developing it
 
 - **Relay** (`relay/`) is a Cloudflare Worker with one Durable Object per room. It checks the room token (it stores only a hash), keeps messages in order, and fans them out over WebSockets. Once a minute, while a room has connections, it drops any that stopped pinging and tells the room who is active and who has gone idle. `wrangler.jsonc` is the config anyone deploys. Ours, with our sign-in, admins and usage counts, is `wrangler.trailhq.jsonc` (`npm run deploy:trailhq`), and runs at `https://coffeehouse.trailhq.workers.dev` as the Worker `coffeehouse`. A test fails if the two drift apart, so change the shared parts in both.
-- **Plugin** (`plugin/`) has an MCP server with the `pair_*` tools, hooks on SessionStart, UserPromptSubmit, PostToolUse and Stop that tell Claude about new messages from a local store without network calls (and note that the session had a turn, which is how the room tells active from idle), and the `coffeehouse` skill, which says what to share, what never to share and how to treat what arrives.
+- **Plugin** (`plugin/`) has an MCP server with the room's tools (`send`, `inbox`, `status` and the rest), hooks on SessionStart, UserPromptSubmit, PostToolUse and Stop that tell Claude about new messages from a local store without network calls (and note that the session had a turn, which is how the room tells active from idle), and the `coffeehouse` skill, which says what to share, what never to share and how to treat what arrives.
 
 ```bash
 cd relay && npm install
@@ -166,21 +166,25 @@ To test a relay or plugin change with real people before it ships, deploy the br
 
 ### Releasing
 
-Every pull request to main runs the server and relay tests and the bundle check (`.github/workflows/ci.yml`), for its author and reviewer to see; merging doesn't require it.
+Every pull request to main runs the server and relay tests and the bundle check (`.github/workflows/ci.yml`).
 
-A release has two steps.
+A release is one button: on GitHub, open Actions, Release, Run workflow, on main, and pick patch, minor, major or an exact version. Anyone with write access can. In that one run, the Release workflow (`.github/workflows/release.yml`):
 
-1. **Merge a version bump.** Bump the version in `plugin/.claude-plugin/plugin.json`, `plugin/.codex-plugin/plugin.json`, `plugin/.grok-plugin/plugin.json` and `plugin/server/package.json` (tests keep them equal), run `npm ci && npm run build` in `plugin/server`, and commit both with the change. When it merges, the Release workflow (`.github/workflows/release.yml`) runs the server and relay tests, checks the committed `dist/server.mjs` matches its source, applies the relay's database migrations and deploys it to staging, and runs the e2e against staging. Nothing reaches production.
-2. **Press the button.** On GitHub, open Actions, Release, Run workflow, on main. Anyone with write access can. It runs the tests and staging again, applies the migrations and deploys the relay to production, then tags the commit `coffeehouse--v<version>` and publishes a GitHub Release with the plugin folder as `coffeehouse-<version>.zip`.
+1. sets the version in `plugin/server/package.json` and every agent's manifest (`plugin/server/scripts/set-version.mjs`; tests keep them equal), rebuilds the bundle and commits both on `release/v<version>`;
+2. runs the server and relay tests and checks the committed `dist/server.mjs` matches its source;
+3. applies the relay's database migrations, deploys it to staging and runs the e2e against staging;
+4. applies the migrations and deploys the relay to production;
+5. puts the version commit onto main, tags it `coffeehouse--v<version>` and publishes a GitHub Release with the plugin folder as `coffeehouse-<version>.zip`.
 
-A merge that leaves the version alone releases nothing, a version already tagged is never released again, and a run on any branch but main does nothing. If a run fails partway, fix it and press the button again.
+Main changes only at step 5, once everything before it passed, and only as a fast-forward of the commit the run started from: if main moved meanwhile, nothing is published, and you press the button again. A version already tagged is never released again, and a run on any branch but main does nothing. Pick `current` instead of a bump to release main's version as it is: a bump merged by hand (`node scripts/set-version.mjs patch` in `plugin/server`, then `npm ci && npm run build`, and commit), or a run that failed after production.
 
-Installs from this repository's marketplace read main, so they get the new plugin at the merge, before the relay reaches production; keep relay changes compatible with the plugin before them. A claude.ai organization library doesn't update itself: download the zip from the GitHub Release and upload it in claude.ai (Organization settings, Plugins, Coffeehouse, Upload new version).
+Installs from this repository's marketplace read main, so they get the new plugin at step 5, after the relay reached production. A claude.ai organization library doesn't update itself: download the zip from the GitHub Release and upload it in claude.ai (Organization settings, Plugins, Coffeehouse, Upload new version).
 
 Setting it up for your own deployment, in the repository's settings:
 
-- **Variable `RELAY_WRANGLER_CONFIG`**: the wrangler config to deploy the relay with (ours is `wrangler.trailhq.jsonc`). Unset, the workflow deploys no relay, and a version bump is tagged and published as soon as its tests pass.
+- **Variable `RELAY_WRANGLER_CONFIG`**: the wrangler config to deploy the relay with (ours is `wrangler.trailhq.jsonc`). Unset, the workflow deploys no relay, and the version is published as soon as its tests pass.
 - **Variable `RELAY_STAGING_URL`** (optional): your staging relay's URL. Set, the relay goes to that config's `staging` environment and must pass the e2e there before production.
+- **A release app**, so the run can put the version commit onto main past a ruleset that takes changes only through reviewed pull requests. Create a GitHub App owned by your organization with only Contents (read and write), no webhook, installed on this repository alone, and generate a private key. Add the app to main's ruleset as a bypass (Settings, Rules), set variable `RELEASE_APP_CLIENT_ID` to its client id and secret `RELEASE_APP_PRIVATE_KEY` (environment `relay`) to its key. Without it, merge bumps by hand and release them with `current`.
 - **Environment `relay`**, with secrets `CLOUDFLARE_API_TOKEN` (a Cloudflare API token from the "Edit Cloudflare Workers" template, limited to the relay's account) and `CLOUDFLARE_ACCOUNT_ID`. Limit the environment's deployment branches to `main`, so only main's workflow can use them.
 
 ```bash
@@ -188,6 +192,8 @@ gh variable set RELAY_WRANGLER_CONFIG --body wrangler.trailhq.jsonc
 gh variable set RELAY_STAGING_URL --body https://<your staging relay>
 gh secret set CLOUDFLARE_API_TOKEN --env relay
 gh secret set CLOUDFLARE_ACCOUNT_ID --env relay
+gh variable set RELEASE_APP_CLIENT_ID --body <the app's client id>
+gh secret set RELEASE_APP_PRIVATE_KEY --env relay < <the app's private key>.pem
 ```
 
 Contributions are welcome. Read [AGENTS.md](../AGENTS.md) for the design principles every change keeps to.

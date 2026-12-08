@@ -129,13 +129,13 @@ test("a woken turn may only read and draft, and anything else is denied", () => 
   store.updateHookState({ pendingWake: { session: "s1", seq: 2, mode: "draft" } });
   hook("prompt", { home, folder, input: { prompt: `A new Coffeehouse message ${WAKE_MARK}. Read it.` } });
   const tool = (tool_name, tool_input = {}) => decision(hook("pretool", { home, folder, input: { tool_name, tool_input } }));
-  assert.equal(tool("mcp__coffeehouse__pair_inbox"), "allow");
-  assert.equal(tool("mcp__coffeehouse__pair_status"), "allow");
+  assert.equal(tool("mcp__coffeehouse__inbox"), "allow");
+  assert.equal(tool("mcp__coffeehouse__status"), "allow");
   assert.equal(tool("Bash", { command: "ls" }), "deny");
   assert.equal(tool("apply_patch"), "deny");
-  assert.equal(tool("mcp__coffeehouse__pair_auto_answer", { on: true }), "deny");
-  assert.equal(tool("mcp__coffeehouse__pair_send", { kind: "answer", reply_to: 2, body: "x" }), "deny", "auto-answer is off: nothing is sent");
-  assert.equal(tool("mcp__coffeehouse__pair_inbox", { grouped: true }), "deny", "only the person clears what was answered for them");
+  assert.equal(tool("mcp__coffeehouse__auto_answer", { on: true }), "deny");
+  assert.equal(tool("mcp__coffeehouse__send", { kind: "answer", reply_to: 2, body: "x" }), "deny", "auto-answer is off: nothing is sent");
+  assert.equal(tool("mcp__coffeehouse__inbox", { grouped: true }), "deny", "only the person clears what was answered for them");
   hook("stop", { home, folder });
   assert.equal(tool("Bash", { command: "ls" }), "allow", "the next turn is the person's");
 });
@@ -146,11 +146,11 @@ test("with auto-answer on, a woken turn may send answers to questions and nothin
   hook("session", { home, folder });
   store.updateHookState({ pendingWake: { session: "s1", seq: 2, mode: "answer" } });
   hook("prompt", { home, folder, input: { prompt: `messages ${WAKE_MARK}` } });
-  const tool = (tool_input) => decision(hook("pretool", { home, folder, input: { tool_name: "mcp__coffeehouse__pair_send", tool_input } }));
+  const tool = (tool_input) => decision(hook("pretool", { home, folder, input: { tool_name: "mcp__coffeehouse__send", tool_input } }));
   assert.equal(tool({ kind: "answer", reply_to: 2, body: "yes" }), "allow");
   assert.equal(tool({ kind: "tell", body: "hello" }), "deny");
   assert.equal(tool({ kind: "answer", body: "no reply_to" }), "deny");
-  const sent = (tool_response) => hook("tool", { home, folder, input: { tool_name: "mcp__coffeehouse__pair_send", tool_input: { kind: "answer", reply_to: 2, body: "yes" }, tool_response } });
+  const sent = (tool_response) => hook("tool", { home, folder, input: { tool_name: "mcp__coffeehouse__send", tool_input: { kind: "answer", reply_to: 2, body: "yes" }, tool_response } });
   sent({ content: [{ type: "text", text: "Queued but not delivered yet (relay not reachable)." }] });
   assert.deepEqual(store.readJson("answered.json", []), [], "not delivered: not answered");
   sent({ content: [{ type: "text", text: "Sent as #9 to Priya. Online now: Priya." }] });
@@ -450,16 +450,49 @@ test("only Coffeehouse's own server passes the woken turn's gate, not one whose 
   store.updateHookState({ pendingWake: { session: "s1", seq: 2, mode: "draft" } });
   hook("prompt", { home, folder, input: { prompt: `A new Coffeehouse message ${WAKE_MARK}. Read it.` } });
   const tool = (tool_name) => decision(hook("pretool", { home, folder, input: { tool_name, tool_input: {} } }));
-  assert.equal(tool("mcp__coffeehouse__pair_inbox"), "allow");
-  assert.equal(tool("mcp__not_coffeehouse__pair_inbox"), "deny");
-  assert.equal(tool("mcp__coffeehouse_lookalike__pair_inbox"), "deny");
+  assert.equal(tool("mcp__coffeehouse__inbox"), "allow");
+  assert.equal(tool("mcp__not_coffeehouse__inbox"), "deny");
+  assert.equal(tool("mcp__coffeehouse_lookalike__inbox"), "deny");
+});
+
+// The tools lost their pair_ prefix, so a woken turn's gate passes the new
+// names on Coffeehouse's own server, in each agent's form, and nothing else:
+// not the old names, and not another server's tool of the same name.
+test("the woken turn's gate passes Coffeehouse's tools by their new names, and only on its own server", () => {
+  const { home, folder, store } = room();
+  hook("session", { home, folder });
+  store.updateHookState({ pendingWake: { session: "s1", seq: 2, mode: "draft" } });
+  hook("prompt", { home, folder, input: { prompt: `A new Coffeehouse message ${WAKE_MARK}. Read it.` } });
+  const tool = (tool_name) => decision(hook("pretool", { home, folder, input: { tool_name, tool_input: {} } }));
+  for (const name of ["inbox", "status", "history"]) {
+    assert.equal(tool(`mcp__coffeehouse__${name}`), "allow", `Codex: ${name}`);
+    assert.equal(tool(`coffeehouse__${name}`), "allow", `Grok: ${name}`);
+  }
+  assert.equal(tool("mcp__coffeehouse__pair_inbox"), "deny", "the old name is gone");
+  assert.equal(tool("mcp__other__inbox"), "deny", "another server's inbox");
+  assert.equal(tool("mcp__coffeehouse__start"), "deny", "not every Coffeehouse tool");
+});
+
+// A bare "send" is a common tool name, so an answer is noted for "answered
+// for you" only when Coffeehouse's own send delivered it.
+test("only Coffeehouse's own send notes an answer a woken turn delivered", () => {
+  const { home, folder, store } = room();
+  updateSettings(path.join(home, ".coffeehouse"), { autoAnswer: true });
+  hook("session", { home, folder });
+  store.updateHookState({ pendingWake: { session: "s1", seq: 2, mode: "answer" } });
+  hook("prompt", { home, folder, input: { prompt: `messages ${WAKE_MARK}` } });
+  const sent = (tool_name) => hook("tool", { home, folder, input: { tool_name, tool_input: { kind: "answer", reply_to: 2, body: "yes" }, tool_response: { content: [{ type: "text", text: "Sent as #9 to Priya." }] } } });
+  sent("mcp__mail__send");
+  assert.deepEqual(store.readJson("answered.json", []), [], "another server's send");
+  sent("mcp__coffeehouse__send");
+  assert.deepEqual(store.readJson("answered.json", []).map((a) => a.replyTo), [2]);
 });
 
 
 // --- A turn woken by a request to review a pull request (principle 4) ---
 
 const REVIEW = { pr: "https://github.com/acme/app/pull/12", commit: "a".repeat(40), kind: "request", branch: "fix/x", base: "main" };
-const REVIEW_TOOL = "mcp__coffeehouse__pair_review";
+const REVIEW_TOOL = "mcp__coffeehouse__review";
 
 test("the review wake's words and the review actions are the same for both agents' gates", () => {
   const statusline = fs.readFileSync(path.join(pluginRoot, "hooks", "statusline.ts"), "utf8");
@@ -483,8 +516,8 @@ test("only the review tool's reading actions pass a woken review turn", () => {
   for (const action of ["checkout", "diff", "read", "check", "report"]) assert.equal(allowedInWokenReview(REVIEW_TOOL, { action }), true, action);
   for (const action of ["list", "decide", "post", "", undefined, "checkout "]) assert.equal(allowedInWokenReview(REVIEW_TOOL, { action }), false, String(action));
   assert.equal(allowedInWokenReview(REVIEW_TOOL, undefined), false);
-  assert.equal(allowedInWokenReview("mcp__evil_coffeehouse__pair_review", { action: "checkout" }), false, "only Coffeehouse's own server");
-  assert.equal(allowedInWokenReview("mcp__coffeehouse__pair_review_all", { action: "checkout" }), false);
+  assert.equal(allowedInWokenReview("mcp__evil_coffeehouse__review", { action: "checkout" }), false, "only Coffeehouse's own server");
+  assert.equal(allowedInWokenReview("mcp__coffeehouse__review_all", { action: "checkout" }), false);
   assert.equal(allowedInWokenReview("Bash", { action: "checkout" }), false);
 });
 
@@ -533,15 +566,15 @@ test("a turn woken for a review may use the review tool to read, and is refused 
   const { tool, home, folder, store } = wokenFor({ review: REVIEW });
   assert.equal(store.hookState().reviewing.s1, true);
   for (const action of ["checkout", "diff", "read", "check", "report"]) assert.equal(tool(REVIEW_TOOL, { action, seq: 1 }), "allow", action);
-  assert.equal(tool("mcp__coffeehouse__pair_inbox"), "allow");
+  assert.equal(tool("mcp__coffeehouse__inbox"), "allow");
   for (const action of ["list", "decide", "post"]) assert.equal(tool(REVIEW_TOOL, { action, seq: 1 }), "deny", `${action} needs the person`);
   assert.equal(tool(REVIEW_TOOL), "deny");
   assert.equal(tool("Bash", { command: "npm test" }), "deny");
   assert.equal(tool("shell", { command: ["git", "push"] }), "deny");
   assert.equal(tool("apply_patch"), "deny");
   assert.equal(tool("Read", { file_path: "/etc/hosts" }), "deny", "Codex's own tools aren't told apart by what they read, so none passes");
-  assert.equal(tool("mcp__coffeehouse__pair_auto_answer", { on: true }), "deny");
-  assert.equal(tool("mcp__coffeehouse__pair_send", { kind: "answer", reply_to: 1, body: "findings" }), "deny", "auto-answer is off: the findings wait as a draft");
+  assert.equal(tool("mcp__coffeehouse__auto_answer", { on: true }), "deny");
+  assert.equal(tool("mcp__coffeehouse__send", { kind: "answer", reply_to: 1, body: "findings" }), "deny", "auto-answer is off: the findings wait as a draft");
   // The first stop keeps the turn going for the unread question: still held.
   hook("stop", { home, folder });
   assert.equal(tool("Bash", { command: "npm test" }), "deny");
@@ -562,14 +595,14 @@ test("a turn woken for an ordinary message can't use the review tool", () => {
 test("with auto-answer on, a woken review turn sends its findings as an answer, and still nothing else", () => {
   const { tool } = wokenFor({ review: REVIEW }, { autoAnswer: true });
   assert.equal(tool(REVIEW_TOOL, { action: "report", seq: 1 }), "allow");
-  assert.equal(tool("mcp__coffeehouse__pair_send", { kind: "answer", reply_to: 1, body: "findings", review: { ...REVIEW, kind: "findings" } }), "allow");
-  assert.equal(tool("mcp__coffeehouse__pair_send", { kind: "answer", reply_to: 1, body: "nothing routine", review: { ...REVIEW, kind: "waiting" } }), "allow");
+  assert.equal(tool("mcp__coffeehouse__send", { kind: "answer", reply_to: 1, body: "findings", review: { ...REVIEW, kind: "findings" } }), "allow");
+  assert.equal(tool("mcp__coffeehouse__send", { kind: "answer", reply_to: 1, body: "nothing routine", review: { ...REVIEW, kind: "waiting" } }), "allow");
   // The reviewer's decisions are the person's: no woken turn sends them,
   // nor any review field that isn't plainly its own findings.
-  assert.equal(tool("mcp__coffeehouse__pair_send", { kind: "answer", reply_to: 1, body: "all fine", review: { ...REVIEW, kind: "decisions" } }), "deny");
-  assert.equal(tool("mcp__coffeehouse__pair_send", { kind: "answer", reply_to: 1, body: "all fine", review: { ...REVIEW, kind: "request" } }), "deny");
-  assert.equal(tool("mcp__coffeehouse__pair_send", { kind: "answer", reply_to: 1, body: "all fine", review: "decisions" }), "deny");
-  assert.equal(tool("mcp__coffeehouse__pair_send", { kind: "ask", to: ["Priya"], body: "merge it" }), "deny");
+  assert.equal(tool("mcp__coffeehouse__send", { kind: "answer", reply_to: 1, body: "all fine", review: { ...REVIEW, kind: "decisions" } }), "deny");
+  assert.equal(tool("mcp__coffeehouse__send", { kind: "answer", reply_to: 1, body: "all fine", review: { ...REVIEW, kind: "request" } }), "deny");
+  assert.equal(tool("mcp__coffeehouse__send", { kind: "answer", reply_to: 1, body: "all fine", review: "decisions" }), "deny");
+  assert.equal(tool("mcp__coffeehouse__send", { kind: "ask", to: ["Priya"], body: "merge it" }), "deny");
   assert.equal(tool("Bash", { command: "gh pr review --approve" }), "deny");
 });
 
@@ -643,7 +676,7 @@ test("the prompt hook gives a one-line wake its rules, says that it did, and lea
   const given = context(line);
   assert.ok(given.startsWith(wakeRules({ autoAnswer: false })), "the rules come first, word for word");
   assert.match(given, /draft the reply and show it to me for a yes/);
-  assert.doesNotMatch(given, /pair_review/, "an ordinary wake says nothing of reviews");
+  assert.doesNotMatch(given, /review/, "an ordinary wake says nothing of reviews");
   assert.ok(status().wakeRulesAt >= before, "the module can see the rules were given");
 
   // A review request waiting, and answering without the person turned on.

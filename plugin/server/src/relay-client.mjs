@@ -14,7 +14,6 @@ import { signInToRelay } from "./github.mjs";
 import { KINDS, isPlainName, isVersion } from "./store.mjs";
 import { plainClient } from "./agent.mjs";
 import { plainReview } from "./review.mjs";
-import { currentAddress, noteAnswered, noteUnreachable, relayFetch } from "./relays.mjs";
 
 const MAX_BACKOFF_MS = 30_000;
 // A connection can die without closing (a laptop asleep, a network change):
@@ -30,7 +29,7 @@ const DEAD_AFTER = 2;
 // relay hashes it). Their first GitHub sign-in from this device makes them
 // the room's owner.
 export async function createRoom(relayUrl, creator) {
-  const res = await relayFetch(relayUrl, "/rooms", {
+  const res = await fetch(new URL("/rooms", relayUrl), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(creator ? { creator } : {}),
@@ -92,10 +91,7 @@ export class RelayConnection {
   }
 
   url() {
-    // Our hosted relay answers at more than one address while it moves
-    // (relays.mjs): use the one that answered last.
-    this.address = currentAddress(this.room.relayUrl);
-    const u = new URL(`/rooms/${this.room.room}/ws`, this.address);
+    const u = new URL(`/rooms/${this.room.room}/ws`, this.room.relayUrl);
     u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
     u.searchParams.set("token", this.room.token);
     u.searchParams.set("name", this.room.name);
@@ -113,7 +109,6 @@ export class RelayConnection {
     this.ws = ws;
 
     ws.onopen = () => {
-      noteAnswered(this.address);
       this.backoff = 1000;
       this.lastError = null;
       // Who is online is unknown until this connection's first presence frame.
@@ -156,8 +151,6 @@ export class RelayConnection {
         this.lastError = this.refused;
         return;
       }
-      // Unreachable: the next try goes to the relay's other address, if it has one.
-      if (!status) noteUnreachable(this.address);
       this.lastError = status
         ? `the relay at ${this.room.relayUrl} refused the connection (HTTP ${status})`
         : `can't connect to the relay at ${this.room.relayUrl} (the network may be down)`;
@@ -421,7 +414,7 @@ export class RelayConnection {
   }
 
   // Tells the room this member has read up to seq: a read receipt. Only for
-  // messages Claude actually read (pair_inbox), not for my own sends.
+  // messages Claude actually read (inbox), not for my own sends.
   sendRead(seq) {
     if (seq <= (this.store.state().receiptSeq ?? 0)) return;
     this.store.updateState({ receiptSeq: seq });

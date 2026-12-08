@@ -81,7 +81,7 @@ const UPDATE_STEPS = FEATURES.commands
 // How many waiting questions the band can open, and how much of each.
 const MAX_QUESTIONS = 5;
 const MAX_QUESTION_CHARS = 2000;
-// As long as a message may be (pair_send's limit).
+// As long as a message may be (send's limit).
 const MAX_DRAFT_CHARS = 8000;
 // A reply to me stays listed until I mark it read in the room pane, however
 // old: a teammate who answers overnight is still there in the morning. Only
@@ -235,9 +235,9 @@ if (event === "session") {
   const lines = [
     FEATURES.commands
       ? `This project is in a coffeehouse as ${room.name}. Teammates' Claudes can send you notes; use the coffeehouse skill.`
-      : `This project is in a coffeehouse as ${room.name}. Teammates' coding agents can send you notes: read them with pair_inbox. Every message you send with pair_send needs your user's yes, once: words they gave you go out as they are; anything you wrote, show them word for word and ask first.`,
+      : `This project is in a coffeehouse as ${room.name}. Teammates' coding agents can send you notes: read them with the inbox tool. Every message you send with the send tool needs your user's yes, once: words they gave you go out as they are; anything you wrote, show them word for word and ask first.`,
   ];
-  if (unread.length) lines.push(`${summary}. Read them with pair_inbox when it fits.`);
+  if (unread.length) lines.push(`${summary}. Read them with the inbox tool when it fits.`);
   if (others.length) lines.push(presenceLine(store.state(), room.name, { show: q }));
   emit({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join(" ") } });
 } else if (event === "prompt") {
@@ -297,8 +297,8 @@ if (event === "session") {
     lines.push(
       `coffeehouse: you reviewed ${untold.map((e) => `${q(e.author)}'s pull request`).join(" and ")} while your user was away. ` +
         (items
-          ? `${items} decision(s) only they can make are waiting, and nothing in them is approved until they decide. Tell them in one line now, and show the list (pair_review, action list) when they say so or once their request is done.`
-          : `Nothing needs their decision. Tell them in one line; pair_review with action list shows what was found.`),
+          ? `${items} decision(s) only they can make are waiting, and nothing in them is approved until they decide. Tell them in one line now, and show the list (review, action list) when they say so or once their request is done.`
+          : `Nothing needs their decision. Tell them in one line; review with action list shows what was found.`),
     );
   }
   const update = newerAvailable();
@@ -309,9 +309,9 @@ if (event === "session") {
   const mine = store.away()[room.name];
   // Only the user's own sends carry their name: the relay ties a name to its
   // member secret and the client checks the sealed sender. The note is quoted.
-  if (mine) lines.push(`coffeehouse: your user is marked away in the room (their note: ${mine.note}). If they're back, offer ${hint(FEATURES, "back", "to mark them back (pair_away with away: false)")}.`);
+  if (mine) lines.push(`coffeehouse: your user is marked away in the room (their note: ${mine.note}). If they're back, offer ${hint(FEATURES, "back", "to mark them back (the away tool, with away: false)")}.`);
   if (unread.length) {
-    lines.push(`${summary}. Read them with pair_inbox if they could bear on this request; otherwise mention them in a line.`);
+    lines.push(`${summary}. Read them with the inbox tool if they could bear on this request; otherwise mention them in a line.`);
   }
   if (lines.length) {
     emit({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: lines.join(" ") } });
@@ -327,7 +327,7 @@ if (event === "session") {
         hookEventName: "PostToolUse",
         additionalContext:
           `coffeehouse: ${fresh.length} new message(s) from ${labels(fresh)} arrived while you work${asks ? `, including ${asks} question(s)` : ""}. ` +
-          `Finish your current step, then read them with pair_inbox and tell your user in a line.`,
+          `Finish your current step, then read them with the inbox tool and tell your user in a line.`,
       },
     });
   }
@@ -341,8 +341,8 @@ if (event === "session") {
     emit({
       decision: "block",
       reason:
-        `coffeehouse: a teammate (${labels(fresh)}) asked you something. Read it with pair_inbox. ` +
-        `If you can answer from what you know, draft the answer and show it to your user for a yes before sending it with pair_send. Then stop.`,
+        `coffeehouse: a teammate (${labels(fresh)}) asked you something. Read it with the inbox tool. ` +
+        `If you can answer from what you know, draft the answer and show it to your user for a yes before sending it with the send tool. Then stop.`,
     });
   } else {
     endTurn();
@@ -466,8 +466,8 @@ function gateTool() {
   }
   // Opening the grouped inbox clears "answered for you", which only the
   // person reading it should.
-  if (tool.endsWith("__pair_inbox") && args.grouped) return denyTool("with nobody at the keyboard, read the plain list: call pair_inbox without grouped.");
-  if (!tool.endsWith("__pair_send")) return;
+  if (tool.endsWith("__inbox") && args.grouped) return denyTool("with nobody at the keyboard, read the plain list: call the inbox tool without grouped.");
+  if (!tool.endsWith("__send")) return;
   if (mode !== "answer") return denyTool("nobody is at the keyboard and auto-answer is off, so nothing can be sent in this turn. Draft the reply and show it to your user for a yes.");
   if (args.kind !== "answer" || !Number.isInteger(args.reply_to)) {
     return denyTool("with nobody at the keyboard, only an answer to a question (kind answer, with reply_to) can be sent. Draft this one and show it to your user for a yes.");
@@ -480,7 +480,9 @@ function gateTool() {
 function noteWokenAnswer() {
   const args = input.tool_input ?? {};
   if (heldAs(store.hookState()) !== "answer") return;
-  if (!String(input.tool_name ?? "").endsWith("__pair_send") || args.kind !== "answer" || !Number.isInteger(args.reply_to)) return;
+  // Coffeehouse's own send: a bare "send" is a common tool name.
+  const tool = String(input.tool_name ?? "");
+  if (!WOKEN_TOOLS.test(tool) || !tool.endsWith("__send") || args.kind !== "answer" || !Number.isInteger(args.reply_to)) return;
   if (!JSON.stringify(input.tool_response ?? "").includes("Sent as #")) return;
   noteAnswered(store, args.reply_to);
 }
@@ -670,7 +672,7 @@ function whoIsOnWhat(online, active, now = Date.now()) {
 }
 
 // Teammates' answers to my messages that I haven't marked read in the pane,
-// oldest first. Whether Claude has read them (pair_inbox) doesn't count: a
+// oldest first. Whether Claude has read them (inbox) doesn't count: a
 // woken session reads a reply within seconds, and the person still hasn't.
 function repliesToMe() {
   const ctx = store.forMeContext();
@@ -930,7 +932,7 @@ function offerRepoRoom() {
       additionalContext:
         `This repo has a coffeehouse for the people working on it: teammates' ${FEATURES.commands ? "Claude" : "coding-agent"} sessions share decisions and questions there. ` +
         "When the user first writes, mention it in one line and ask whether to join; don't join unless they say yes. " +
-        `To join, call pair_join with the invite from ${repo.file}.${name}`,
+        `To join, call the join tool with the invite from ${repo.file}.${name}`,
     },
   });
 }

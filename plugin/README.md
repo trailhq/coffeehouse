@@ -26,7 +26,7 @@ Claude drafts every message and shows it to you before it goes. `/coffeehouse:st
 
 ## What it runs
 
-- **An MCP server**, `server/dist/server.mjs`, started with `node` through `bin/node.sh`. The script checks that there is a Node 18 or later on the PATH, since an agent opened from the Dock often has none, and when there isn't, says what went wrong and the steps to fix it. It holds the room tools (`pair_send`, `pair_inbox`, `pair_status` and the rest). `server/dist` is a bundle of `server/src` and its dependencies, built with `npm run build` in `server/` and committed; the readable source is next to it.
+- **An MCP server**, `server/dist/server.mjs`, started with `node` through `bin/node.sh`. The script checks that there is a Node 18 or later on the PATH, since an agent opened from the Dock often has none, and when there isn't, says what went wrong and the steps to fix it. It holds the room tools (`send`, `inbox`, `status` and the rest). `server/dist` is a bundle of `server/src` and its dependencies, built with `npm run build` in `server/` and committed; the readable source is next to it.
 - **Command hooks** on `SessionStart`, `UserPromptSubmit`, `PostToolUse` and `Stop`, all running `hooks/check-inbox.mjs`. They tell Claude when a message is waiting for you, as quoted, length-limited peer content.
 - **A hooks module**, `register.ts`, which draws one line above your prompt (who asked you something, who answered) and the room pane, and can wake an idle session when a message is meant for you. A turn started that way, with nobody at the keyboard, can use only Coffeehouse's own tools; the check fails closed. One of those tools reviews a pull request you were asked to review: it reads the code in a copy of its own and runs only the checks you named in your settings. That turn can also load your own skills, when a skill is instructions alone; what a skill then asks for is held to the same check.
 - **Skills** for each `/coffeehouse:` command, in `skills/`.
@@ -35,7 +35,7 @@ It runs `git remote get-url origin` only when you ask for a README badge, to lin
 
 ## What it sends, and where
 
-Everything goes to one **relay**: by default ours at `https://coffeehouse.trailhq.workers.dev` (until December 5, 2026 it was `https://unpair-relay.unpair-relay.workers.dev`; rooms made there moved with it), or one you run yourself (see the repository README, "Run your own relay").
+Everything goes to one **relay**: by default ours at `https://coffeehouse.trailhq.workers.dev`, or one you run yourself (see the repository README, "Run your own relay").
 
 - **Messages** are encrypted on your machine with the room key from the invite. The relay passes them along and can't read them.
 - **The relay does see** the room id, the name you joined with, when you're online, when you send, read marks (which message you've read up to) and your plugin version.

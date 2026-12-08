@@ -89,10 +89,10 @@ function copyOf(store, commit) {
   try {
     meta = JSON.parse(fs.readFileSync(metaFile(store, commit), "utf8"));
   } catch {
-    throw new Error("this commit isn't checked out for review yet: call pair_review with action checkout first");
+    throw new Error("this commit isn't checked out for review yet: call the review tool with action checkout first");
   }
   const dir = reviewDir(store, commit);
-  if (meta.commit !== commit || tryGit(dir, ["rev-parse", "HEAD"]) !== commit) throw new Error("the review copy is missing or at another commit: call pair_review with action checkout again");
+  if (meta.commit !== commit || tryGit(dir, ["rev-parse", "HEAD"]) !== commit) throw new Error("the review copy is missing or at another commit: call the review tool with action checkout again");
   return { ...meta, dir: fs.realpathSync(dir) };
 }
 
