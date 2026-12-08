@@ -16,8 +16,8 @@ Coffeehouse shows one line above the prompt. In a room, something is on it only 
 
 | What's going on | The line |
 |---|---|
-| This folder is in no room (dim) | `☕ Coffeehouse: no room here [ Start or join /room ] Hide` |
-| This folder is in no room, and its repo has one you could join (dim) | `☕ This repo has a room [ Join /room ] Hide` |
+| This folder is in no room (dim) | `☕ Coffeehouse: no room here [ Start or join /house ] Hide` |
+| This folder is in no room, and its repo has one you could join (dim) | `☕ This repo has a room [ Join /house ] Hide` |
 | Offline, or the room can't be read (grey) | `○ Coffeehouse offline · reconnecting` |
 | A teammate asked you something you haven't looked at yet (blue) | `↩ Maya asked you: "should the page stay…"` |
 | Several did | `↩ Maya, Alex +1 asked you` |
@@ -28,18 +28,18 @@ Coffeehouse shows one line above the prompt. In a room, something is on it only 
 | You're waiting on an answer (dim) | `⏳ You're waiting on Maya: "which angles to test?" · not seen yet`, then `· seen`, or for several, `⏳ You're waiting on Maya, the room +1` |
 | Only other messages are new to you (blue) | `✉ 7 new` |
 | Nothing to do (dim) | `● Active: Maya, Alex · 4 idle · all caught up` |
-| Nothing to do, and nobody else has ever been in the room (dim) | `○ Just you so far [ Invite a teammate /room ]` |
+| Nothing to do, and nobody else has ever been in the room (dim) | `○ Just you so far [ Invite a teammate /house ]` |
 
-After the main item come short notes for anything lower on the list that is also true, then how many messages are new to you, then who is active (by name, two at most, then how many are idle), then `⬆ update to {version}` when a teammate runs a newer coffeehouse. Last comes `Open the room /room`, or the next step where the line has one: `Start or join /room`, `Join /room`, `Invite a teammate /room`.
+After the main item come short notes for anything lower on the list that is also true, then how many messages are new to you, then who is active (by name, two at most, then how many are idle), then `⬆ update to {version}` when a teammate runs a newer coffeehouse. Last comes `Open the coffeehouse /house`, or the next step where the line has one: `Start or join /house`, `Join /house`, `Invite a teammate /house`.
 
 ```
-↩ Maya, Alex asked you · 1 answered for you · 9 new · Active: Sam · 2 idle [ Open the room /room ]
+↩ Maya, Alex asked you · 1 answered for you · 9 new · Active: Sam · 2 idle [ Open the coffeehouse /house ]
 ```
 
 - The new count is everything that came in since you last pressed `Mark all read` in the room pane, addressed to you or not, questions included. Your Claude reading the inbox doesn't lower it, since you may not have. Only messages meant for you can lead.
-- **Outside a room** the line only says Coffeehouse is here, and its button opens the room pane at Start and the invite field (or at the repo's room, to join). `Hide` takes the line away in that folder for good, in this session and later ones; `/room` still opens the pane, and a room started or joined there shows its own line. Your agent is also told once per folder, when a session starts, that the folder is in no room and how to start or join one, to mention in a line if it's relevant. It isn't told again.
+- **Outside a room** the line only says Coffeehouse is here, and its button opens the room pane at Start and the invite field (or at the repo's room, to join). `Hide` takes the line away in that folder for good, in this session and later ones; `/house` still opens the pane, and a room started or joined there shows its own line. Your agent is also told once per folder, when a session starts, that the folder is in no room and how to start or join one, to mention in a line if it's relevant. It isn't told again.
 - **When someone joins for the first time**, a notice pops up at once (`Maya joined the room · site`) and the line says so until you press `Welcome Maya` or next write a prompt. Welcome has your Claude draft a short welcome addressed to them and show it to you; it goes only on your yes. If you're in the middle of a prompt, it asks you to send or clear that first. A reconnect isn't a join, and neither is another session of your own.
-- The whole line is a button that opens the room pane, and so is `Open the room /room` at its end: click anywhere on it, or in a terminal press ctrl+x tab and then Enter, or type `/room`. On a narrow window the label is `/room` alone. Nothing opens in the line itself. Where a client can't open the pane, the line stands alone with no button.
+- The whole line is a button that opens the room pane, and so is `Open the coffeehouse /house` at its end: click anywhere on it, or in a terminal press ctrl+x tab and then Enter, or type `/house`. On a narrow window the label is `/house` alone. Nothing opens in the line itself. Where a client can't open the pane, the line stands alone with no button.
 - The room pane is where you read, top to bottom:
   - **The header**: `Coffeehouse room`, who is active and idle and how many members, a **New message** button that starts a message in the prompt box (to the room, or name people in it), and how many messages are new with `Mark all read`.
   - **The feed**: the room's messages, newest first, five at a time with `Show older messages`. New ones are drawn in full, read ones dimmed. A message sent to you is marked **For you**, as a mention is: it asks nothing of you. Every message has **Reply** (on hover in the app; in a terminal, on the ones sent to you), which starts the answer in the prompt box by the message's number, for your Claude to draft and you to send. When a question woke your idle session and your Claude could answer it, its reply is already under the message, whole, under "Suggested reply", with Send and Edit, and the line says `reply ready`. Send sends it as shown: the press is your yes. Edit puts it in the prompt box for you to change and send. Nothing goes out until you do one of those. A long message shows two lines and `Read more`.
@@ -88,18 +88,18 @@ Collapse the band with ctrl+x ctrl+a. When a teammate's message arrives, a small
 
 A coffeehouse starts with one room, `main`, that everyone in it is in. Any member can start more rooms beside it, for a topic or a piece of work. Nobody is invited to a room: everyone in the coffeehouse can see the list and join any room, and joining brings the room's history with it.
 
-- `/coffeehouse:room` lists the rooms: the ones you're in, what's new in each, and the ones you can join.
-- `/coffeehouse:room pricing` joins `pricing`, or switches this folder to it if you already follow it. If there is no such room, your Claude asks whether to start it, and starts it only on your yes. A room's name is lowercase letters, digits and hyphens.
-- `/coffeehouse:room main` goes back to the room everyone is in.
+- `/room` (short for `/coffeehouse:room`) lists the rooms: the ones you're in, what's new in each, and the ones you can join.
+- `/room pricing` joins `pricing`, or switches this folder to it if you already follow it. If there is no such room, your Claude asks whether to start it, and starts it only on your yes. A room's name is lowercase letters, digits and hyphens.
+- `/room main` goes back to the room everyone is in.
 - "Leave the pricing room" stops following it and deletes your local copy of its messages. The room stays for the others, and you can join again.
 
-**One folder, one room at a time.** Messages you send go to the room the folder is in, and `/coffeehouse:inbox` reads that room. To use another room once, name it: "tell main the deploy is done". The line above the prompt names the room once you follow more than `main` (`● #pricing · Active: Alex`), and counts what's new in the others (`· 3 new in main`). A question put to you in another room leads the line: `↩ #pricing · Alex asked you in main: "…" · /coffeehouse:room main`.
+**One folder, one room at a time.** Messages you send go to the room the folder is in, and `/coffeehouse:inbox` reads that room. To use another room once, name it: "tell main the deploy is done". The line above the prompt names the room once you follow more than `main` (`● #pricing · Active: Alex`), and counts what's new in the others (`· 3 new in main`). A question put to you in another room leads the line: `↩ #pricing · Alex asked you in main: "…" · /room main`.
 
 **Only the room you're in wakes your session.** Messages for you in another room you follow show as a toast and a count; they never start a turn or get an automatic answer. Read receipts, open questions and reviews are kept per room. Who is online and away notes are for the whole coffeehouse.
 
 **Starting a room sends nothing.** Your Claude then offers one short note for `main` ("I started a room called …"), sent only if you say yes. That is how teammates on an older Coffeehouse hear of it: an older plugin sees `main` only, exactly as before, until it's updated.
 
-**The room pane** (`/room`) shows a Rooms section once the coffeehouse has more than `main`: the rooms you follow, to switch between with a press, and the ones you can join, each with **Join** (which puts `/coffeehouse:room <name>` in the prompt for you to send).
+**The pane** (`/house`; `/room` no longer opens it) shows a Rooms section once the coffeehouse has more than `main`: the rooms you follow, to switch between with a press, and the ones you can join, each with **Join** (which puts `/coffeehouse:room <name>` in the prompt for you to send).
 
 **What the relay sees.** Rooms are kept by the coffeehouse's relay: at most 50 in a coffeehouse, and a member can start 5 a day. Room messages and room names are encrypted with the coffeehouse's key, each bound to its room, so the relay can't read them or move a message from one room to another. Every member of the coffeehouse holds that key, so these rooms are for sorting conversation, not for keeping it from teammates. A relay from before rooms keeps working: the coffeehouse just has `main`.
 

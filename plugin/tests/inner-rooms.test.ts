@@ -23,7 +23,7 @@ test('the line names the room this folder is in and counts what is new in the ot
 
 test('a question put to you in another room leads the line, and says how to get there', () => {
   const s = { ...ME, room: 'main', elsewhere: [{ name: 'pricing', unread: 2, forMe: 1, ask: { from: 'Alex', quote: 'Is 20% right?' } }] }
-  expect(line(s)).toBe('↩ #main · Alex asked you in pricing: "Is 20% right?" · /coffeehouse:room pricing · 2 new in pricing · Active: Alex')
+  expect(line(s)).toBe('↩ #main · Alex asked you in pricing: "Is 20% right?" · /room pricing · 2 new in pricing · Active: Alex')
   // A question in the room you are in still comes first.
   expect(line({ ...s, waitingOnMe: [{ who: 'Shrish', quote: 'Which branch?' }] })).toMatch(/^↩ #main · Shrish asked you: "Which branch\?"/)
 })

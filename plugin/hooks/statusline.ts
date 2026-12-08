@@ -14,7 +14,7 @@ import { coffeehouseTool } from './tool-names'
 // people and quotes their first words, never message numbers, says who is
 // active in the room, and the whole line is a button that opens the room
 // pane, where everything there is to read lives, ending in a label that names
-// the command (Open the room /room). It draws in the AbovePrompt band rather than the status line,
+// the command (Open the coffeehouse /house). It draws in the AbovePrompt band rather than the status line,
 // which Claude Code marks with a warning sign. While the session sits idle, a
 // new message also starts a turn, so Claude reads it without waiting for the
 // person's next prompt. That turn may run with nobody watching, so its prompt
@@ -290,7 +290,7 @@ export function headline(s: Status): Headline | undefined {
   // the line says where it is.
   const there = (s.elsewhere ?? []).find(e => e.ask)
   if (there?.ask) {
-    return { ...rest, icon: '↩', tone: 'news', lead: `${there.ask.from} asked you in ${there.name}`, quote: there.ask.quote, tail: `/coffeehouse:room ${there.name}`, notes: below('answered', 'waiting') }
+    return { ...rest, icon: '↩', tone: 'news', lead: `${there.ask.from} asked you in ${there.name}`, quote: there.ask.quote, tail: `/room ${there.name}`, notes: below('answered', 'waiting') }
   }
   // A review my agent did: what is left is mine alone to decide, and the
   // author is waiting on it.
@@ -377,8 +377,8 @@ function build(h: Headline, quote: string | undefined, dropped: Dropped[]): Line
 }
 
 // What the label at the end of the line says before the command, where there
-// is room for it: `Open the room /room`.
-export const OPEN_ROOM = 'Open the room'
+// is room for it: `Open the coffeehouse /house`.
+export const OPEN_ROOM = 'Open the coffeehouse'
 
 // The whole line as it reads across the band.
 export function lineText(line: Line): string {
@@ -709,7 +709,7 @@ async function safePoll($: EngineInterface, seen: Seen, session: Omit<Session, '
 type HeadlineState = { seen: Seen; session: Omit<Session, 'typing'>; shown: Shown; unattended: Unattended; hidden: Set<string> }
 
 // Kept across sessions: folders where the person pressed Hide on the line
-// that says Coffeehouse is here, so it isn't drawn there again. /room still
+// that says Coffeehouse is here, so it isn't drawn there again. /house still
 // opens the pane, and a room started or joined there shows its own line.
 const HIDDEN = 'hiddenOutside'
 
@@ -755,7 +755,7 @@ export const headlineHooks: Hooks = on => {
 
   // Coffeehouse's row of the band above the prompt: the main item in its tone's
   // color, then the rest, dim, fitted to the band's width, then the label that
-  // names what a press does, `Open the room /room`. The whole row opens the
+  // names what a press does, `Open the coffeehouse /house`. The whole row opens the
   // room pane, where the questions, the replies and what each teammate last
   // said are read: the line is a button, and so is its label, so a press
   // anywhere on it lands. Nothing opens in the band itself. A survey has the
@@ -773,13 +773,15 @@ export const headlineHooks: Hooks = on => {
     // stands alone.
     const name = roomCommand()
     const command = name ? `/${name}` : ''
-    // The label says what a press does, `Open the room /room`, while the
+    // The label says what a press does, `Open the coffeehouse /house`, while the
     // whole line fits beside that; on a narrower band it is the command alone,
     // so the words give way before anything the line says does.
     // A button is drawn as `[ label ]`, one cell after the line.
     // Outside a room a second, quiet button hides the line for this folder.
     const hide = headline.outside !== undefined ? 'Hide' : ''
-    const beside = (label: string) => e.props.bodyColumns - (label ? label.length + 5 : 0) - (hide ? hide.length + 5 : 0)
+    // Beside Welcome the room's own button stays, as the command alone.
+    const second = headline.welcome && command ? command.length + 5 : 0
+    const beside = (label: string) => e.props.bodyColumns - (label ? label.length + 5 : 0) - (hide ? hide.length + 5 : 0) - second
     // Welcome drafts a message and opens nothing, so it names no command and
     // is offered wherever the line is.
     const welcome = headline.welcome
@@ -800,6 +802,15 @@ export const headlineHooks: Hooks = on => {
       $.ui.toast(`Hidden in this folder.${command ? ` ${command} still opens Coffeehouse.` : ''}`, { timeoutMs: 6000 })
     }
     const hideButton = hide ? h(Button, { key: 'hide-line', label: hide, plain: true, dimColor: true, onPress: hideLine }) : null
+    // Pressed by the person, so it opens the pane as the command does. If
+    // that fails, the command goes in the prompt box for them to run.
+    const open = async () => {
+      try {
+        await openRoom($)
+      } catch {
+        await $.prompt.fill({ text: command })
+      }
+    }
     if (welcome) {
       // Welcome, pressed: the person's own agent drafts a welcome and shows
       // it; nothing goes out without their yes. A prompt they're in the
@@ -816,18 +827,14 @@ export const headlineHooks: Hooks = on => {
         await safePoll($, seen, session, shown, unattended)
       }
       const go = h(Button, { key: 'welcome', label, onPress: draftWelcome })
-      return element(h(Box, { flexDirection: 'row', gap: 1 }, h(Box, { flexGrow: 1, flexShrink: 1 }, row), go))
+      // Welcome is beside the way into the room, not in place of it: the
+      // line still opens the pane, and the command keeps its button.
+      if (!command) return element(h(Box, { flexDirection: 'row', gap: 1 }, h(Box, { flexGrow: 1, flexShrink: 1 }, row), go))
+      const whole = h(Button, { key: 'room-line', label: lineText(line), plain: true, onPress: open }, row)
+      const room = h(Button, { key: 'room', label: command, onPress: open }, command)
+      return element(h(Box, { flexDirection: 'row', gap: 1 }, h(Box, { flexGrow: 1, flexShrink: 1 }, whole), go, room))
     }
     if (!command) return hideButton ? element(h(Box, { flexDirection: 'row', gap: 1 }, h(Box, { flexGrow: 1, flexShrink: 1 }, row), hideButton)) : element(row)
-    // Pressed by the person, so it opens the pane as the command does. If
-    // that fails, the command goes in the prompt box for them to run.
-    const open = async () => {
-      try {
-        await openRoom($)
-      } catch {
-        await $.prompt.fill({ text: command })
-      }
-    }
     // The line itself, without chrome, then the label as a button; both open
     // the room. The label is full strength, not dim: it is the way in.
     const whole = h(Button, { key: 'room-line', label: lineText(line), plain: true, onPress: open }, row)

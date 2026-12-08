@@ -32,7 +32,7 @@ import { coffeehouseTool } from './tool-names'
 // The line above the prompt points here: it says who is active and what
 // was sent to you, and the whole line is a button that opens this pane.
 // It opens by itself in an app when the session is in a room, and stays shut
-// in later sessions once the person closes it, until /room.
+// in later sessions once the person closes it, until /house.
 // In an app, Ask on a teammate's row starts a question to them in the prompt.
 // A long message shows its first two rows, and Read more opens it whole.
 // A teammate's words are shown to the person and never put in a prompt.
@@ -370,7 +370,7 @@ async function confirmJoin($: EngineInterface, entry: OpenRoom, typed: string, g
   if (!PLAIN_NAME.test(name)) return void $.ui.toast("A name is 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -", { timeoutMs: 6000 })
   if (!entry.here || !entry.invite) {
     await cancelJoin($)
-    if (!graphic) return void (await moveWithCd($, entry, `Send it to move this session to ${entry.label}, then join its room from /room.`))
+    if (!graphic) return void (await moveWithCd($, entry, `Send it to move this session to ${entry.label}, then join its room from /house.`))
     await $.prompt.fill({ text: `Move this session to ${entry.path}, then join the Coffeehouse room it publishes in ${entry.file}, as ${name}.` })
     return
   }
@@ -506,8 +506,8 @@ async function loadKeptPrivate($: EngineInterface): Promise<void> {
   if (Array.isArray(stored)) await update($, keptPrivate, () => stored.filter((s): s is string => typeof s === 'string'))
 }
 
-// The command that opens the pane, as this client registered it (`room`,
-// typed as /room), or null where it wasn't taken: the line above the prompt
+// The command that opens the pane, as this client registered it (`house`,
+// typed as /house), or null where it wasn't taken: the line above the prompt
 // offers it by that name, and only where it works.
 let command: string | null = null
 export function roomCommand(): string | null {
@@ -515,7 +515,7 @@ export function roomCommand(): string | null {
 }
 
 // Opens the pane at the room, with nothing opened whole and the feed at its
-// first page. /room (and `/room history`, from when
+// first page. /house (and `/house history`, from when
 // History was its own view) and the button on the line above the prompt
 // all come through here, so they can't differ.
 export async function openRoom($: EngineInterface): Promise<void> {
@@ -542,9 +542,9 @@ async function markLooked($: EngineInterface, upTo: number): Promise<void> {
 // The pane's part of the session's start. Opened unasked only in a room,
 // only where a pane docks beside the chat (an app), and not once the person
 // has closed it; the terminal, and anyone who closed it, open it with
-// /room.
+// /house.
 export async function startRoom($: EngineInterface): Promise<void> {
-  const registered = await $.command.register({ name: 'room', description: 'Show the Coffeehouse room in a pane beside the chat' })
+  const registered = await $.command.register({ name: 'house', description: 'Show your coffeehouse in a pane beside the chat: the room you are in, the other rooms, and who is here' })
   command = registered.command
   // The line above the prompt drew before this: let it add its button.
   $.ui.invalidate('ui.render')
@@ -570,9 +570,9 @@ export const roomHooks: Hooks = on => {
   paneOpen = false
   toolNames.clear()
 
-  on('command.run', { command: 'room' }, async $ => {
+  on('command.run', { command: 'house' }, async $ => {
     await openRoom($)
-    return { text: 'Coffeehouse room opened.' }
+    return { text: 'Coffeehouse opened.' }
   })
 
   on('tool.call', { tool: ROOM_CHANGERS }, async ($, e, next) => {
@@ -1137,7 +1137,7 @@ export const roomHooks: Hooks = on => {
                 </Button>
               </Box>
             ))}
-            <Text dimColor size="footnote" wrap="wrap">{`Messages from here go to ${view.room}. /coffeehouse:room <name> joins or starts another.`}</Text>
+            <Text dimColor size="footnote" wrap="wrap">{`Messages from here go to ${view.room}. /room <name> joins or starts another.`}</Text>
           </Box>
         )}
         {inviteCard}

@@ -164,7 +164,7 @@ async function roomSession($: Kit[0], on: Kit[1], said: { status: () => object; 
   on('session.cwd', () => ({ value: '/work' }))
   on('session.root', () => ({ value: '/work' }))
   on('session.surfaces', () => ({ value: [surface] }))
-  on('command.register', () => ({ value: { command: 'room' } }))
+  on('command.register', () => ({ value: { command: 'house' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('store.get', () => ({ value: undefined }))
   on('store.delete', () => ({ value: undefined }))
@@ -381,7 +381,7 @@ test('a reply Claude drafted waits on the card whole: Send sends it as shown, Ed
   on('session.cwd', () => ({ value: '/work' }))
   on('session.root', () => ({ value: '/work' }))
   on('session.surfaces', () => ({ value: ['desktop'] }))
-  on('command.register', () => ({ value: { command: 'room' } }))
+  on('command.register', () => ({ value: { command: 'house' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('clock.every', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -433,7 +433,7 @@ test('where the engine refuses a direct call to the server (before 2.1.335), Sen
   on('session.cwd', () => ({ value: '/work' }))
   on('session.root', () => ({ value: '/work' }))
   on('session.surfaces', () => ({ value: ['desktop'] }))
-  on('command.register', () => ({ value: { command: 'room' } }))
+  on('command.register', () => ({ value: { command: 'house' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('clock.every', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -540,7 +540,7 @@ test('the pane shows the room on every surface', async ($, on) => {
   on('session.cwd', () => ({ value: '/work' }))
   on('session.root', () => ({ value: '/work' }))
   on('session.surfaces', () => ({ value: ['desktop'] }))
-  on('command.register', () => ({ value: { command: 'room' } }))
+  on('command.register', () => ({ value: { command: 'house' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('clock.every', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -563,7 +563,7 @@ test('a room it cannot read says why', async ($, on) => {
   on('session.cwd', () => ({ value: '/work' }))
   on('session.root', () => ({ value: '/work' }))
   on('session.surfaces', () => ({ value: [] }))
-  on('command.register', () => ({ value: { command: 'room' } }))
+  on('command.register', () => ({ value: { command: 'house' } }))
   on('clock.every', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
 
@@ -592,7 +592,7 @@ test('the room stays where it was found when the session moves to another folder
   on('session.cwd', () => ({ value: cwd }))
   on('session.root', () => ({ value: cwd }))
   on('session.surfaces', () => ({ value: ['desktop'] }))
-  on('command.register', () => ({ value: { command: 'room' } }))
+  on('command.register', () => ({ value: { command: 'house' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('store.get', () => ({ value: undefined }))
   on('store.delete', () => ({ value: undefined }))
@@ -601,8 +601,8 @@ test('the room stays where it was found when the session moves to another folder
 
   await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
   cwd = '/work-copy/plugin'
-  // The person runs /room, which reads the room again.
-  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  // The person runs /house, which reads the room again.
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: 'karan' })).toBeTruthy()
@@ -611,7 +611,7 @@ test('the room stays where it was found when the session moves to another folder
 
 // A session started in the project and moved into a worktree: Claude Code
 // names the worktree as its root, but its hooks (and so the server) keep the
-// folder it started in, which is the one in the room. /room shows that room.
+// folder it started in, which is the one in the room. /house shows that room.
 test('the pane reads the folder the hooks keep the room for, not the worktree the session moved into', async ($, on) => {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   on('process.run', (_, e) => ran(JSON.stringify(e.init?.env?.CLAUDE_PROJECT_DIR === '/work' ? STATUS : { inRoom: false })))
@@ -619,7 +619,7 @@ test('the pane reads the folder the hooks keep the room for, not the worktree th
   on('session.cwd', () => ({ value: '/work/.claude/worktrees/fix' }))
   on('session.root', () => ({ value: '/work/.claude/worktrees/fix' }))
   on('session.surfaces', () => ({ value: ['terminal'] }))
-  on('command.register', () => ({ value: { command: 'room' } }))
+  on('command.register', () => ({ value: { command: 'house' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('store.get', () => ({ value: undefined }))
   on('store.delete', () => ({ value: undefined }))
@@ -627,7 +627,7 @@ test('the pane reads the folder the hooks keep the room for, not the worktree th
   on('session.start', (_, e) => ({ cwd: e.cwd }))
 
   await $.session.start({ cwd: '/work/.claude/worktrees/fix', surface: 'terminal', isInteractive: true })
-  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: 'karan' })).toBeTruthy()
@@ -643,7 +643,7 @@ test('an unfilled CLAUDE_PROJECT_DIR falls back to the session root', async ($, 
   on('session.cwd', () => ({ value: '/work' }))
   on('session.root', () => ({ value: '/work' }))
   on('session.surfaces', () => ({ value: ['terminal'] }))
-  on('command.register', () => ({ value: { command: 'room' } }))
+  on('command.register', () => ({ value: { command: 'house' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('store.get', () => ({ value: undefined }))
   on('store.delete', () => ({ value: undefined }))
@@ -651,7 +651,7 @@ test('an unfilled CLAUDE_PROJECT_DIR falls back to the session root', async ($, 
   on('session.start', (_, e) => ({ cwd: e.cwd }))
 
   await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
-  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: 'karan' })).toBeTruthy()
@@ -699,7 +699,7 @@ test('People: you first, pictures and last words, a 6px dot after the name, gree
 
 // The test kit raises no ui.close of a person's, so this starts where the
 // person's close leaves the store.
-test('closed by the person, the pane stays shut next session until /room', async ($, on) => {
+test('closed by the person, the pane stays shut next session until /house', async ($, on) => {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   const opened: string[] = []
   const kept = new Map<string, unknown>([['roomClosed', true]])
@@ -707,7 +707,7 @@ test('closed by the person, the pane stays shut next session until /room', async
   on('session.cwd', () => ({ value: '/work' }))
   on('session.root', () => ({ value: '/work' }))
   on('session.surfaces', () => ({ value: ['desktop'] }))
-  on('command.register', () => ({ value: { command: 'room' } }))
+  on('command.register', () => ({ value: { command: 'house' } }))
   on('ui.open', (_, e) => {
     opened.push(e.id)
     return { value: { isPlaced: true } }
@@ -727,7 +727,7 @@ test('closed by the person, the pane stays shut next session until /room', async
   await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
   expect(opened).toEqual([])
 
-  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   expect(opened).toEqual(['room'])
   expect(kept.has('roomClosed')).toBe(false)
 
@@ -756,9 +756,9 @@ test("the room's messages are the feed, each a sentence, with you for me", async
   await ui.unmount()
 })
 
-test('/room history, from when History was its own view, opens the room', async ($, on) => {
+test('/house history, from when History was its own view, opens the room', async ($, on) => {
   await roomSession($, on, { status: () => STATUS, history: () => HISTORY })
-  await $.command.run({ command: 'room', args: 'history' } as unknown as Parameters<typeof $.command.run>[0])
+  await $.command.run({ command: 'house', args: 'history' } as unknown as Parameters<typeof $.command.run>[0])
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: /^History$/ })).toBeFalsy()
   expect(await ui.find({ type: 'Text', text: /told the room/ })).toBeTruthy()
@@ -766,14 +766,14 @@ test('/room history, from when History was its own view, opens the room', async 
   await ui.unmount()
 })
 
-// A plain /room goes back to the top of the room: opened messages clip
+// A plain /house goes back to the top of the room: opened messages clip
 // again, and the feed is back to its first five.
-test('a plain /room opens at the room, clipped and at the first five', async ($, on) => {
+test('a plain /house opens at the room, clipped and at the first five', async ($, on) => {
   await roomSession($, on, { status: () => ({ ...STATUS, questions: [] }), history: () => HISTORY })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'more-300' })
   expect((await ui.find({ type: 'Text', text: /^one/ }))?.text).toBe(EIGHT)
-  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   expect(await ui.find({ type: 'Text', text: 'karan' })).toBeTruthy()
   expect((await ui.find({ type: 'Text', text: /^one/ }))?.text).toBe('one\ntwo…')
   await ui.unmount()
@@ -781,7 +781,7 @@ test('a plain /room opens at the room, clipped and at the first five', async ($,
 
 // The line above the prompt says a reply waits and pressing it is the way to
 // it, so the press has to land on the room, where the reply and Mark all read
-// are, whatever the pane was showing: as typing /room does.
+// are, whatever the pane was showing: as typing /house does.
 test("the bar's button brings the pane back to the top of the room, where the reply is", async ($, on) => {
   const status = {
     ...STATUS,
@@ -806,7 +806,7 @@ test("the bar's button brings the pane back to the top of the room, where the re
   await bar.unmount()
 })
 
-// /room outside a room, as a person who works in several repos meets it:
+// /house outside a room, as a person who works in several repos meets it:
 // the rooms they're in elsewhere, the rooms their repos publish, an invite
 // field and Start; Join asks only for the name, filled in with the last one.
 const ROOMS = {
@@ -819,7 +819,7 @@ const ROOMS = {
   ],
 }
 
-test('outside a room, /room lists your rooms and the ones your repos publish, and Join joins with one press', async ($, on) => {
+test('outside a room, /house lists your rooms and the ones your repos publish, and Join joins with one press', async ($, on) => {
   const JOIN = 'mcp__plugin_coffeehouse_coffeehouse__join'
   let status: object = { inRoom: false }
   const calls: object[] = []
@@ -836,7 +836,7 @@ test('outside a room, /room lists your rooms and the ones your repos publish, an
   })
   on('ui.log', () => ({ value: undefined }))
   const { filled } = await roomSession($, on, { status: () => status, step: argv => (argv.includes('rooms') ? ROOMS : undefined) })
-  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
   for (const shown of ['Rooms', 'YOUR ROOMS', 'coffeehouse', '~/code/coffeehouse', 'YOU CAN JOIN', 'infra', 'docs', 'Repo room', 'HAVE AN INVITE?']) expect(texts).toContain(shown)
@@ -875,7 +875,7 @@ test('outside a room, /room lists your rooms and the ones your repos publish, an
 test('a session with no folder lists the rooms but offers no Start', async ($, on) => {
   const nowhere = { ...ROOMS, here: { ...ROOMS.here, label: 'scratch', path: '/tmp/Claude/scratch-workspaces/s', noFolder: true, repo: false, published: false }, open: [ROOMS.open[1]] }
   await roomSession($, on, { status: () => ({ inRoom: false }), step: argv => (argv.includes('rooms') ? nowhere : undefined) })
-  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: "This session has no folder. Open or Join moves it to the room's folder." })).toBeTruthy()
   expect(await ui.find({ type: 'Button', key: 'start' })).toBeFalsy()
@@ -894,7 +894,7 @@ test('outside a room, the pane reads the rooms from the folder the session moved
   on('session.cwd', () => ({ value: root }))
   on('session.root', () => ({ value: root }))
   on('session.surfaces', () => ({ value: ['desktop'] }))
-  on('command.register', () => ({ value: { command: 'room' } }))
+  on('command.register', () => ({ value: { command: 'house' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('store.get', () => ({ value: undefined }))
   on('store.delete', () => ({ value: undefined }))
@@ -906,7 +906,7 @@ test('outside a room, the pane reads the rooms from the folder the session moved
   const turnEnded = (extra: object = {}) => $.turn.complete({ answer: 'Moved.', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't', ...extra } as unknown as Parameters<typeof $.turn.complete>[0])
 
   await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
-  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: 'seen from /work' })).toBeTruthy()
 
@@ -944,7 +944,7 @@ test('a room of one in a repo that publishes none is offered to the repo, once',
       return argv.includes('rooms') ? rooms : undefined
     },
   })
-  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: 'Let everyone who works in infra join?' })).toBeTruthy()
   await ui.press({ key: 'share-repo' })
@@ -960,7 +960,7 @@ test('no share card in a private room: its invites are one-time and never go in 
     status: () => ({ ...STATUS, others: [], active: [], people: [STATUS.people[0]], memberCount: 1, visibility: 'private' }),
     step: argv => (argv.includes('rooms') ? rooms : undefined),
   })
-  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Button', key: 'share-repo' })).toBeFalsy()
   await ui.unmount()
@@ -1002,7 +1002,7 @@ test('a room of one leads with Invite a teammate: one press makes the invite and
   // A repo that publishes no room yet: the share card is offered too, under the invite.
   const rooms = { ...ROOMS, here: { ...ROOMS.here, published: false }, open: [] }
   await roomSession($, on, { status: () => ALONE, step: argv => (argv.includes('rooms') ? rooms : undefined) })
-  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const texts = async () => (await ui.findAll({ type: 'Text' })).map(t => t.text)
   const before = await texts()
@@ -1043,7 +1043,7 @@ test("a private room's invite is for one person: the pane says so, and each pres
   on('ui.toast', () => ({ value: undefined }))
   const rooms = { ...ROOMS, here: { ...ROOMS.here, published: false }, open: [] }
   await roomSession($, on, { status: () => ({ ...ALONE, visibility: 'private' }), step: argv => (argv.includes('rooms') ? rooms : undefined) })
-  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'make-invite' })
   expect(await ui.find({ type: 'Text', text: "It's for one person: it works once, within 12 hours. Make another for each teammate." })).toBeTruthy()
@@ -1066,7 +1066,7 @@ test('when no invite could be made the pane says why, and a room with a second p
     return { value: undefined }
   })
   await roomSession($, on, { status: () => status, step: argv => (argv.includes('rooms') ? { ...ROOMS, open: [] } : undefined) })
-  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   let ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await ui.press({ key: 'make-invite' })
   expect(toasts.at(-1)).toBe("Coffeehouse couldn't make an invite: the relay hasn't let this session in yet; try again in a moment. A private room has no other kind of invite.")
@@ -1075,7 +1075,7 @@ test('when no invite could be made the pane says why, and a room with a second p
 
   // Someone joined: the block is gone, and an empty feed reads as before.
   status = { ...ALONE, others: ['Maya'], memberCount: 2 }
-  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Button', key: 'make-invite' })).toBeFalsy()
   expect(await ui.find({ type: 'Text', text: 'Nothing said yet.' })).toBeTruthy()

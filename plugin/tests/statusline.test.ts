@@ -7,7 +7,7 @@ const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?'
 // `inside`: what check-inbox says of a path a woken review turn wants to
 // read (whether it is inside the review copies); 'fail' is the check failing.
 // `skill`: what check-inbox says of a skill such a turn wants to load.
-// `pane`: this client takes the /room command ('broken': but can't open the pane).
+// `pane`: this client takes the /house command ('broken': but can't open the pane).
 // `roomShown`: the room pane is on screen when a wake starts.
 // `noNode`: what bin/node.sh says when it finds no Node. `noSh`: there is no sh to run it with.
 type Options = { noNode?: string; noSh?: boolean; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail' }
@@ -42,7 +42,7 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
   let period = 0
   on('session.cwd', () => ({ value: '/work/app' }))
   if (opts.pane) {
-    on('command.register', () => ({ value: { command: 'room' } }))
+    on('command.register', () => ({ value: { command: 'house' } }))
     on('session.surfaces', () => ({ value: ['terminal'] }))
     on('store.get', () => ({ value: undefined }))
     on('store.delete', () => ({ value: undefined }))
@@ -220,7 +220,7 @@ test('outside a room the line says Coffeehouse is here, and its button opens the
 
   const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
   expect(await lineOf(ui)).toBe('☕ Coffeehouse: no room here')
-  expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Start or join /room')
+  expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Start or join /house')
   await ui.press({ key: 'room' })
   expect(shown.opened).toEqual(['room'])
   expect(shown.toasts).toEqual([])
@@ -234,7 +234,7 @@ test('when the repo has a room to join, the line says that instead', async ($, o
 
   const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
   expect(await lineOf(ui)).toBe('☕ This repo has a room')
-  expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Join /room')
+  expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Join /house')
   await ui.unmount()
 })
 
@@ -260,7 +260,7 @@ test('Hide removes the outside-a-room line for that folder for good, and says ho
   expect((await ui.find({ type: 'Button', key: 'hide-line' }))?.props.label).toBe('Hide')
   await ui.press({ key: 'hide-line' })
   expect(kept.hiddenOutside).toEqual(['/work/app'])
-  expect(shown.toasts).toEqual(['Hidden in this folder. /room still opens Coffeehouse.'])
+  expect(shown.toasts).toEqual(['Hidden in this folder. /house still opens Coffeehouse.'])
   await ui.unmount()
   expect(await band($)).toBe(undefined)
 })
@@ -287,7 +287,7 @@ test('a room of one leads with inviting a teammate; once anyone has been in it, 
 
   const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
   expect(await lineOf(ui)).toBe('○ Just you so far')
-  expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Invite a teammate /room')
+  expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Invite a teammate /house')
   expect(await ui.find({ type: 'Button', key: 'hide-line' })).toBeFalsy()
   await ui.unmount()
   expect(headline({ ...ME, others: [], memberCount: 2 })?.lead).toBe('No one else online · all caught up')
@@ -342,6 +342,36 @@ test('a question to me outranks a join on the line, and the join is still toaste
 
   expect(shown.toasts).toEqual(['Maya joined the room · app'])
   expect((await band($))?.startsWith('↩ Shrish asked you')).toBe(true)
+})
+
+// Welcome is beside the way into the coffeehouse, never in place of it.
+test('with Welcome on the line, the line still opens the pane and /house keeps its button', async ($, on) => {
+  const joined = { ...ME, room: 'pricing', elsewhere: [{ name: 'main', unread: 0, forMe: 0 }], others: ['Maya'], unread: 0, latest: null, memberCount: 2, joined: [{ name: 'Maya', at: 1000 }] }
+  const shown = engine(on, [joined], 0, { pane: true })
+  await start($)
+
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  expect(await lineOf(ui)).toBe('● #pricing · Maya joined the room · Online: Maya')
+  expect((await ui.find({ type: 'Button', key: 'welcome' }))?.props.label).toBe('Welcome Maya')
+  expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('/house')
+  await ui.press({ key: 'room' })
+  await ui.press({ key: 'room-line' })
+  expect(shown.opened).toEqual(['room', 'room'])
+  expect(shown.late).toEqual([])
+  await ui.unmount()
+})
+
+test('in a room inside the coffeehouse, the line keeps Open the coffeehouse /house', async ($, on) => {
+  const s = { ...ME, room: 'pricing', elsewhere: [{ name: 'main', unread: 2, forMe: 0 }], others: ['Asha'], active: ['Asha'], unread: 0, latest: null, memberCount: 2 }
+  const shown = engine(on, [s], 0, { pane: true })
+  await start($)
+
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  expect(await lineOf(ui)).toBe('● #pricing · Active: Asha · all caught up · 2 new in main')
+  expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Open the coffeehouse /house')
+  await ui.press({ key: 'room' })
+  expect(shown.opened).toEqual(['room'])
+  await ui.unmount()
 })
 
 test('Welcome leaves a prompt the person is writing alone', async ($, on) => {
@@ -614,7 +644,7 @@ test('a narrow band keeps whether my question was seen, without its quote', asyn
 // active and what waits on me, and a press anywhere on it opens the pane: the
 // line is a button, and so is the label at its end, which names the command.
 // Nothing opens in the bar itself.
-test('the whole line opens the pane, and so does its label, Open the room /room', async ($, on) => {
+test('the whole line opens the pane, and so does its label, Open the coffeehouse /house', async ($, on) => {
   const questions = [{ seq: 1, from: 'Prats', body: 'should the page stay up?' }]
   const people = [{ name: 'Prats', online: true, said: 'should the page stay up?', ago: '1m ago' }]
   const fresh = [{ seq: 3, from: 'Nithin', kind: 'answer', to: ['Prathamesh'], replyToMe: true, body: 'yes, taking track 4', ago: '1m ago' }]
@@ -626,7 +656,7 @@ test('the whole line opens the pane, and so does its label, Open the room /room'
   const line = '↩ Prats asked you: "should the page stay…" · 7 new · Active: Prats, Aarsh · 4 idle'
   expect(await lineOf(ui)).toBe(line)
   const go = await ui.find({ type: 'Button', key: 'room' })
-  expect(go?.props.label).toBe('Open the room /room')
+  expect(go?.props.label).toBe('Open the coffeehouse /house')
   // The label is the way in, so it is drawn at full strength, not dim.
   expect(go?.props.dimColor).toBeFalsy()
   expect((await ui.find({ type: 'Button', key: 'room-line' }))?.props.label).toBe(line)
@@ -654,7 +684,7 @@ test("where the room command isn't taken, the bar has no button and the line sta
 
 // The label's words are the first thing a narrow band gives up: it goes back
 // to the command alone before the line loses a word.
-test('on a band too narrow for Open the room, the label is the command alone and the line is whole', async ($, on) => {
+test('on a band too narrow for Open the coffeehouse, the label is the command alone and the line is whole', async ($, on) => {
   engine(on, [{ ...ROOM, waitingOnMe: [Q_PRATS], active: ['Prats'], unread: 4 }], 0, { pane: true })
   await start($)
   const whole = '↩ Prats asked you: "should the page stay…" · 4 new · Active: Prats · 5 idle'
@@ -664,10 +694,10 @@ test('on a band too narrow for Open the room, the label is the command alone and
     await ui.unmount()
     return got
   }
-  const fits = [...whole].length + 1 + 'Open the room /room'.length + 5
-  expect(await at(fits)).toEqual({ label: 'Open the room /room', line: whole })
-  expect(await at(fits - 1)).toEqual({ label: '/room', line: whole })
-  expect(await at(75)).toEqual({ label: '/room', line: '↩ Prats asked you · 4 new · Active: Prats · 5 idle' })
+  const fits = [...whole].length + 1 + 'Open the coffeehouse /house'.length + 5
+  expect(await at(fits)).toEqual({ label: 'Open the coffeehouse /house', line: whole })
+  expect(await at(fits - 1)).toEqual({ label: '/house', line: whole })
+  expect(await at(75)).toEqual({ label: '/house', line: '↩ Prats asked you · 4 new · Active: Prats · 5 idle' })
 })
 
 test("if the pane can't open, the button puts the command in the prompt box", async ($, on) => {
@@ -677,7 +707,7 @@ test("if the pane can't open, the button puts the command in the prompt box", as
   const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
   await ui.press({ key: 'room' })
   expect(shown.opened).toEqual([])
-  expect(shown.filled).toEqual(['/room'])
+  expect(shown.filled).toEqual(['/house'])
   await ui.unmount()
 })
 
@@ -1114,7 +1144,7 @@ test("a turn woken for a review may review it: the review tool's reading actions
     { tool: REVIEW_TOOL, action: 'post', seq: 1 },
     { tool: REVIEW_TOOL, seq: 1 },
     { tool: 'Read', file_path: '/home/me/.ssh/id_rsa' },
-    { tool: 'Read', file_path: `${COPY}/../../room.json` },
+    { tool: 'Read', file_path: `${COPY}/../../house.json` },
     { tool: 'Read' },
     { tool: 'Grep', pattern: 'token' },
     { tool: 'Glob', pattern: '**/*' },
