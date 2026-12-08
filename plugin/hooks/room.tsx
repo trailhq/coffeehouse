@@ -10,10 +10,10 @@ import { runNode } from './node'
 import { coffeehouseTool } from './tool-names'
 
 // The Coffeehouse room as a pane beside the chat, read top to bottom:
-// - The header: "Coffeehouse room", with who is active and idle and how
-//   many people under it, and New message top right; below, how many
-//   messages are new, with Mark all read. No room's own name: rooms have
-//   none yet.
+// - The header: the room's name (its own when it has one, else this
+//   folder's, so a person in two rooms can tell which this is), with who is
+//   active and idle and how many people under it, and New message top
+//   right; below, how many messages are new, with Mark all read.
 // - The feed: the room's messages, newest first, five at a time with Show
 //   more. Nothing in it is a to-do: what was sent to you has a For you tag,
 //   as a mention does, and any message has Reply (on hover in an app), which
@@ -48,7 +48,7 @@ const CLOSED = 'roomClosed'
 
 // Change a tag when its value's fields change: it declines what an earlier
 // version stored, which outlives a reload.
-const room = atom({ plugin: 'coffeehouse', key: 'room' } as const, null, { shape: 'room-7' })
+const room = atom({ plugin: 'coffeehouse', key: 'room' } as const, null, { shape: 'room-8' })
 // The room's History while it is open, and which messages are opened whole.
 const history = atom({ plugin: 'coffeehouse', key: 'history' } as const, null, { shape: 'history-3' })
 const expanded = atom({ plugin: 'coffeehouse', key: 'expanded' } as const, [], { shape: 'expanded-1' })
@@ -970,14 +970,15 @@ export const roomHooks: Hooks = on => {
     // The widest gaps are between those three.
     return (
       <Box flexDirection="column" gap="lg">
-        {/* A heading that says what this is, who is here under it, and New
-            message top right; what's new with Mark all read below. Rooms
-            have no name of their own yet, and a folder's differs from
-            teammate to teammate, so it names none. */}
+        {/* A heading that names the room, who is here under it, and New
+            message top right; what's new with Mark all read below. The
+            name is the room's own, else this folder's: the folder's may
+            differ from a teammate's, but it is the one this person knows
+            the room by. */}
         <Box flexDirection="column" gap="sm">
           <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
             <Box flexDirection="column" flexShrink={1}>
-              <Text weight="semibold" wrap="truncate-end">Coffeehouse room</Text>
+              <Text weight="semibold" wrap="truncate-end">{view.title ?? 'Coffeehouse room'}</Text>
               <Text dimColor size="footnote" wrap="truncate-end">{presence}</Text>
             </Box>
             {/* Unreads, a toggle drawn in text (the kit has no switch): ○ off,

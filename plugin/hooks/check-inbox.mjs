@@ -585,6 +585,12 @@ function printStatus() {
     inRoom: true,
     autoAnswer: settings(homeDir()).autoAnswer === true,
     name: room.name,
+    // What the room pane calls this room, so a person in two rooms can tell
+    // them apart: its own name when it has one (a repo's published name, a
+    // separate room's purpose), else this folder's name. Cleaned and cut
+    // short, as any label from an invite or a repo file.
+    roomName: cleanLabel(room.label ?? "") || null,
+    folder: cleanLabel(path.basename(store.projectDir ?? "")) || null,
     connected: Boolean(s.connected),
     others: (s.members || []).filter((m) => m !== room.name && isPlainName(m)),
     // Who of them had a turn in the last ten minutes (the rest are idle);

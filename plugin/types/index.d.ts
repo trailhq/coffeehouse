@@ -35,6 +35,9 @@ export type RoomView =
   | { kind: 'error'; why: string }
   | {
       kind: 'room'
+      // What the header calls the room: its own name, else this folder's;
+      // null from an older script.
+      title: string | null
       connected: boolean
       // How many teammates are online.
       here: number
