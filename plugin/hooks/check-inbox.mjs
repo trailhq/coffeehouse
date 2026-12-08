@@ -29,6 +29,11 @@
 //   answered N -> note that question N was answered with nobody at the
 //               keyboard (auto-answer), for the headline and the inbox
 //   seen     -> the person is back at the keyboard: drop those notes
+//   inside PATH -> print whether PATH is inside this project's review copies,
+//               after following links, for the module's hold on a woken
+//               review turn
+//   skill NAME -> print whether the skill NAME is instructions alone, so
+//               that a woken review turn may load it (server/src/review-skill.mjs)
 //
 // Each prompt, tool call and stop also notes that this session had a turn
 // (at most once a minute), which the server reports to the relay: it is how
@@ -41,14 +46,17 @@
 // --features=commands,wake for Claude Code, --features=wake,server-wake for Codex. Notes
 // name /coffeehouse:… commands and the skill only where the agent has them.
 
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentName, agentTag, clientFeatures, declaredFeatures, hint } from "../server/src/agent.mjs";
 import { badgeOf } from "../server/src/badge.mjs";
 import { clearAnswered, firstWords, headlineItems, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
 import { repoInvite } from "../server/src/invite.mjs";
+import { heldReviews, insideDir, reviewAsksWaiting, reviewsRoot } from "../server/src/review.mjs";
+import { vetSkill } from "../server/src/review-skill.mjs";
 import { publishRoom, roomsHere } from "../server/src/rooms.mjs";
-import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, dropSession, liveSessions } from "../server/src/wake.mjs";
+import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
 import { Store, adoptRooms, bindAgentSession, bindSession, forgetAgentSession, homeDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings } from "../server/src/store.mjs";
 
@@ -73,14 +81,14 @@ const UPDATE_STEPS = FEATURES.commands
 // How many waiting questions the band can open, and how much of each.
 const MAX_QUESTIONS = 5;
 const MAX_QUESTION_CHARS = 2000;
-// As long as a message may be (pair_send's limit).
+// As long as a message may be (send's limit).
 const MAX_DRAFT_CHARS = 8000;
 // A reply to me stays listed until I mark it read in the room pane, however
 // old: a teammate who answers overnight is still there in the morning. Only
 // the newest MAX_QUESTIONS are listed.
 
 const event = args[0];
-const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answered", "seen", "rooms", "publish"].includes(event);
+const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answered", "seen", "rooms", "publish", "inside", "skill"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 const store = new Store(homeDir(), projectDirFrom(process.env, input.cwd || process.cwd()));
@@ -101,6 +109,24 @@ if (FEATURES.serverWake && event === "pretool") {
   process.exit(0);
 }
 const room = store.room();
+if (event === "inside") {
+  // Anything that can't be resolved, or that a link leads out of the copies,
+  // is not inside.
+  const target = args[1];
+  emit({ inside: Boolean(room) && typeof target === "string" && path.isAbsolute(target) && insideDir(reviewsRoot(store), target) });
+  process.exit(0);
+}
+if (event === "skill") {
+  // Outside a room there is no review, so no skill is loaded for one.
+  const projectDir = projectDirFrom(process.env, process.cwd());
+  const pluginDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  let own;
+  try {
+    own = { name: JSON.parse(fs.readFileSync(path.join(pluginDir, ".claude-plugin", "plugin.json"), "utf8")).name, dir: pluginDir };
+  } catch {}
+  emit(room ? vetSkill(args[1], { projectDir, copiesRoot: reviewsRoot(store), own }) : { ok: false, why: "this folder is in no room" });
+  process.exit(0);
+}
 if (event === "status") {
   printStatus();
   process.exit(0);
@@ -209,13 +235,21 @@ if (event === "session") {
   const lines = [
     FEATURES.commands
       ? `This project is in a coffeehouse as ${room.name}. Teammates' Claudes can send you notes; use the coffeehouse skill.`
-      : `This project is in a coffeehouse as ${room.name}. Teammates' coding agents can send you notes: read them with pair_inbox. Every message you send with pair_send needs your user's yes, once: words they gave you go out as they are; anything you wrote, show them word for word and ask first.`,
+      : `This project is in a coffeehouse as ${room.name}. Teammates' coding agents can send you notes: read them with the inbox tool. Every message you send with the send tool needs your user's yes, once: words they gave you go out as they are; anything you wrote, show them word for word and ask first.`,
   ];
-  if (unread.length) lines.push(`${summary}. Read them with pair_inbox when it fits.`);
+  if (unread.length) lines.push(`${summary}. Read them with the inbox tool when it fits.`);
   if (others.length) lines.push(presenceLine(store.state(), room.name, { show: q }));
   emit({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join(" ") } });
 } else if (event === "prompt") {
   const lines = [];
+  // Claude Code's wake is one line, so that the person isn't shown a
+  // paragraph of rules each time. The rules for the turn are given here, and
+  // the module is told they were (it sends them itself if this never runs).
+  // They are the person's standing words; no message chooses a prompt's text.
+  if (isShortWake(input.prompt)) {
+    lines.push(store.hookState().wakeRulesText || wakeRules({ autoAnswer: settings(homeDir()).autoAnswer === true, review: reviewAsksWaiting(store).length > 0 }));
+    store.updateHookState({ wakeRulesAt: Date.now() });
+  }
   // Who joined or left since Claude was last told. The status line already
   // shows the person; without this, Claude's picture of the room lags theirs.
   const online = store.state().members.filter((m) => m !== room.name && isPlainName(m)).sort();
@@ -252,6 +286,21 @@ if (event === "session") {
       store.updateHookState({ knownNames: [...known, ...seen.filter((n) => !known.has(n))] });
     }
   }
+  // Reviews this person's agent did while they were away, with decisions
+  // only they can make: said once per list, when they next write.
+  const waiting = heldReviews(store).filter((e) => !e.seen && isPlainName(e.author));
+  const told = store.hookState().reviewsToldAt ?? 0;
+  const untold = waiting.filter((e) => e.at > told);
+  if (untold.length) {
+    store.updateHookState({ reviewsToldAt: Math.max(...untold.map((e) => e.at)) });
+    const items = untold.reduce((n, e) => n + e.human.length, 0);
+    lines.push(
+      `coffeehouse: you reviewed ${untold.map((e) => `${q(e.author)}'s pull request`).join(" and ")} while your user was away. ` +
+        (items
+          ? `${items} decision(s) only they can make are waiting, and nothing in them is approved until they decide. Tell them in one line now, and show the list (review, action list) when they say so or once their request is done.`
+          : `Nothing needs their decision. Tell them in one line; review with action list shows what was found.`),
+    );
+  }
   const update = newerAvailable();
   if (update && store.hookState().updateNotified !== update) {
     store.updateHookState({ updateNotified: update });
@@ -260,9 +309,9 @@ if (event === "session") {
   const mine = store.away()[room.name];
   // Only the user's own sends carry their name: the relay ties a name to its
   // member secret and the client checks the sealed sender. The note is quoted.
-  if (mine) lines.push(`coffeehouse: your user is marked away in the room (their note: ${mine.note}). If they're back, offer ${hint(FEATURES, "back", "to mark them back (pair_away with away: false)")}.`);
+  if (mine) lines.push(`coffeehouse: your user is marked away in the room (their note: ${mine.note}). If they're back, offer ${hint(FEATURES, "back", "to mark them back (the away tool, with away: false)")}.`);
   if (unread.length) {
-    lines.push(`${summary}. Read them with pair_inbox if they could bear on this request; otherwise mention them in a line.`);
+    lines.push(`${summary}. Read them with the inbox tool if they could bear on this request; otherwise mention them in a line.`);
   }
   if (lines.length) {
     emit({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: lines.join(" ") } });
@@ -278,7 +327,7 @@ if (event === "session") {
         hookEventName: "PostToolUse",
         additionalContext:
           `coffeehouse: ${fresh.length} new message(s) from ${labels(fresh)} arrived while you work${asks ? `, including ${asks} question(s)` : ""}. ` +
-          `Finish your current step, then read them with pair_inbox and tell your user in a line.`,
+          `Finish your current step, then read them with the inbox tool and tell your user in a line.`,
       },
     });
   }
@@ -292,8 +341,8 @@ if (event === "session") {
     emit({
       decision: "block",
       reason:
-        `coffeehouse: a teammate (${labels(fresh)}) asked you something. Read it with pair_inbox. ` +
-        `If you can answer from what you know, draft the answer and show it to your user for a yes before sending it with pair_send. Then stop.`,
+        `coffeehouse: a teammate (${labels(fresh)}) asked you something. Read it with the inbox tool. ` +
+        `If you can answer from what you know, draft the answer and show it to your user for a yes before sending it with the send tool. Then stop.`,
     });
   } else {
     endTurn();
@@ -310,7 +359,7 @@ function startSession() {
   store.updateHookState((h) => {
     const sessions = { ...liveSessions(h.sessions, now), [session]: now };
     const kept = (map) => Object.fromEntries(Object.entries(map ?? {}).filter(([id]) => id in sessions));
-    return { sessions, turns: { ...kept(h.turns), [session]: { state: "idle", at: now } }, unattended: kept(h.unattended), agents: ofAgent(kept(h.agents)) };
+    return { sessions, turns: { ...kept(h.turns), [session]: { state: "idle", at: now } }, unattended: kept(h.unattended), reviewing: kept(h.reviewing), agents: ofAgent(kept(h.agents)) };
   });
   pruneAgentSessions(homeDir(), STALE_SESSION_MS, now);
 }
@@ -359,6 +408,8 @@ function startTurn() {
       agents: ofAgent(h.agents),
       turns: { ...h.turns, [session]: { state: "running", at: now } },
       unattended: { ...h.unattended, [session]: woken ? (answers ? "answer" : "draft") : "person" },
+      // Only the turn of a wake that was for a review request may review.
+      reviewing: { ...h.reviewing, [session]: Boolean(woken && pending?.review === true) },
       ...(woken && pending && { pendingWake: null }),
     };
   });
@@ -372,6 +423,7 @@ function endTurn() {
     agents: ofAgent(h.agents),
     turns: { ...h.turns, [session]: { state: "idle", at: now } },
     unattended: { ...h.unattended, [session]: null },
+    reviewing: { ...h.reviewing, [session]: false },
   }));
 }
 
@@ -405,17 +457,22 @@ function gateTool() {
   if (!mode || mode === "person") return;
   const tool = String(input.tool_name ?? "");
   const args = input.tool_input && typeof input.tool_input === "object" ? input.tool_input : {};
+  // A turn woken for a review request may also review it: the review tool's
+  // reading actions and nothing else. Whether it is such a turn was decided
+  // when it started, from the stored messages.
+  if (session && store.hookState().reviewing?.[session] === true && allowedInWokenReview(tool, args)) return;
   if (!WOKEN_TOOLS.test(tool)) {
     return denyTool(`this turn started because a teammate's message arrived while nobody was at the keyboard, so only reading and replying through Coffeehouse can run in it (not ${tool || "this tool"}). Tell your user what the message asks and wait for them.`);
   }
   // Opening the grouped inbox clears "answered for you", which only the
   // person reading it should.
-  if (tool.endsWith("__pair_inbox") && args.grouped) return denyTool("with nobody at the keyboard, read the plain list: call pair_inbox without grouped.");
-  if (!tool.endsWith("__pair_send")) return;
+  if (tool.endsWith("__inbox") && args.grouped) return denyTool("with nobody at the keyboard, read the plain list: call the inbox tool without grouped.");
+  if (!tool.endsWith("__send")) return;
   if (mode !== "answer") return denyTool("nobody is at the keyboard and auto-answer is off, so nothing can be sent in this turn. Draft the reply and show it to your user for a yes.");
   if (args.kind !== "answer" || !Number.isInteger(args.reply_to)) {
     return denyTool("with nobody at the keyboard, only an answer to a question (kind answer, with reply_to) can be sent. Draft this one and show it to your user for a yes.");
   }
+  if (wokenReviewRefused(args.review)) return denyTool(WOKEN_REVIEW_REFUSAL);
 }
 
 // An answer a woken turn delivered, noted for the inbox's "answered for you".
@@ -423,7 +480,9 @@ function gateTool() {
 function noteWokenAnswer() {
   const args = input.tool_input ?? {};
   if (heldAs(store.hookState()) !== "answer") return;
-  if (!String(input.tool_name ?? "").endsWith("__pair_send") || args.kind !== "answer" || !Number.isInteger(args.reply_to)) return;
+  // Coffeehouse's own send: a bare "send" is a common tool name.
+  const tool = String(input.tool_name ?? "");
+  if (!WOKEN_TOOLS.test(tool) || !tool.endsWith("__send") || args.kind !== "answer" || !Number.isInteger(args.reply_to)) return;
   if (!JSON.stringify(input.tool_response ?? "").includes("Sent as #")) return;
   noteAnswered(store, args.reply_to);
 }
@@ -486,6 +545,11 @@ function printStatus() {
     unread: unread.length,
     // What's meant for me: only this pops up and wakes the session.
     unreadForMe: forMe.length,
+    // How many of those ask me to review a pull request (a request or fixes
+    // addressed to me): a turn woken for them may review.
+    reviewAsks: reviewAsksWaiting(store).length,
+    // When the prompt hook last gave a woken turn its rules.
+    wakeRulesAt: store.hookState().wakeRulesAt ?? 0,
     // `agent`: which agent sent it ("Codex"), one of agentName's few words.
     latestForMe: forMe.length ? { seq: forMe.at(-1).seq, from: plain(forMe.at(-1).from), kind: forMe.at(-1).kind, agent: agentName(forMe.at(-1).client), quote: firstWords(forMe.at(-1).body) } : null,
     toAnswer: pending.toAnswer.length,
@@ -610,7 +674,7 @@ function whoIsOnWhat(online, active, now = Date.now()) {
 }
 
 // Teammates' answers to my messages that I haven't marked read in the pane,
-// oldest first. Whether Claude has read them (pair_inbox) doesn't count: a
+// oldest first. Whether Claude has read them (inbox) doesn't count: a
 // woken session reads a reply within seconds, and the person still hasn't.
 function repliesToMe() {
   const ctx = store.forMeContext();
@@ -843,7 +907,11 @@ function claimWake(seq) {
     return;
   }
   // Under the folder's lock, so two sessions can't both claim it.
-  const claimed = store.updateHookState((h) => (seq > (h.wakeSeq ?? 0) ? { wakeSeq: seq } : null));
+  // With the claim, the rules Claude Code's module wrote for the turn it is
+  // about to start, for the prompt hook to give it. Its own words, never a
+  // message's.
+  const rules = typeof args[2] === "string" && args[2] ? args[2] : null;
+  const claimed = store.updateHookState((h) => (seq > (h.wakeSeq ?? 0) ? { wakeSeq: seq, wakeRulesText: rules } : null));
   emit({ claimed: Boolean(claimed) });
 }
 
@@ -866,7 +934,7 @@ function offerRepoRoom() {
       additionalContext:
         `This repo has a coffeehouse for the people working on it: teammates' ${FEATURES.commands ? "Claude" : "coding-agent"} sessions share decisions and questions there. ` +
         "When the user first writes, mention it in one line and ask whether to join; don't join unless they say yes. " +
-        `To join, call pair_join with the invite from ${repo.file}.${name}`,
+        `To join, call the join tool with the invite from ${repo.file}.${name}`,
     },
   });
 }
@@ -884,7 +952,7 @@ function offerListedRoom() {
   if (!first) return;
   const label = first.label.replace(/[^\w ./'-]/g, "").slice(0, 60);
   const how = first.joinable
-    ? `To join, call pair_join with repo_room: ${listed.indexOf(first)}. Ask what name teammates should see.`
+    ? `To join, call the join tool with repo_room: ${listed.indexOf(first)}. Ask what name teammates should see.`
     : `It's private: to join, the user asks ${(first.ask ?? []).filter(isPlainName).join(" or ") || "someone in it"} for an invite.`;
   emit({
     hookSpecificOutput: {

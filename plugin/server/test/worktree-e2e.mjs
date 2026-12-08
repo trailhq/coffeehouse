@@ -35,14 +35,14 @@ async function session(home, label) {
 const mine = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-me-"));
 const theirs = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-them-"));
 const clone = await session(mine, "clone");
-const invite = inviteIn((await clone.call("pair_start", { name: "Prats", visibility: "public" })).out);
+const invite = inviteIn((await clone.call("start", { name: "Prats", visibility: "public" })).out);
 const worktree = await session(mine, "worktree");
-const joined = await worktree.call("pair_join", { invite, name: "Prats" });
+const joined = await worktree.call("join", { invite, name: "Prats" });
 assert.ok(joined.ok, `the worktree joins under the same name: ${joined.out}`);
 const impostor = await session(theirs, "impostor");
-const refused = await impostor.call("pair_join", { invite, name: "Prats" });
+const refused = await impostor.call("join", { invite, name: "Prats" });
 assert.ok(!refused.ok && /already taken/.test(refused.out), "someone else still can't take the name");
-const sent = await worktree.call("pair_send", { kind: "tell", body: "From the worktree." });
+const sent = await worktree.call("send", { kind: "tell", body: "From the worktree." });
 assert.ok(sent.ok, sent.out);
 for (const s of [clone, worktree, impostor]) await s.client.close();
 console.log("WORKTREE PASS");

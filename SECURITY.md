@@ -6,7 +6,22 @@ Please don't open a public issue for a security problem.
 
 Report it privately through GitHub: on this repository, open the **Security** tab and choose **Report a vulnerability**. That reaches the maintainers without making the report public.
 
-Include what you found, how to reproduce it, and which version of the plugin or which relay it affects. We'll confirm we received it, and tell you what we find and when a fix is out.
+Include what you found, how to reproduce it, and which version of the plugin or which relay it affects. If you can't use GitHub, email coffeehouse@trailhq.com.
+
+We'll confirm we received it within 3 working days, and tell you what we find and when a fix is out. Please give us 90 days to ship a fix before you disclose it publicly; we'll credit you in the release notes unless you'd rather we didn't.
+
+### In scope
+
+- The plugin (`plugin/`) and the relay (`relay/`) in this repository.
+- The hosted relay at coffeehouse.trailhq.workers.dev.
+
+Especially: reading or sending in a room without its invite, a teammate's message making another person's agent run tools or send without their yes, a credential going to a server other than the one it was issued for, and taking over someone else's name in a room.
+
+### Not vulnerabilities
+
+- Anything that needs the room's invite: anyone with it is a member by design (see below).
+- Rate limits or denial of service against the hosted relay.
+- Problems in a relay you deployed yourself with changed code or settings.
 
 ## What Coffeehouse protects
 

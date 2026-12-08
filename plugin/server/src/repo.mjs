@@ -11,8 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { openFromRepo } from "./codes.mjs";
 import { REPO_ROOM_FILES, relayUrlOrNull, repoInvite } from "./invite.mjs";
-import { canonicalAddress, sameRelay } from "./relays.mjs";
-import { isPlainName } from "./store.mjs";
+import { isPlainName, sameRelay } from "./store.mjs";
 
 function git(dir, ...args) {
   return execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -145,7 +144,7 @@ export function cleanLabel(text) {
 
 function keyOfRelay(url) {
   try {
-    return canonicalAddress(url);
+    return new URL(url).origin;
   } catch {
     return url;
   }

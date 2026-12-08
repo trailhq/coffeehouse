@@ -63,37 +63,37 @@ const git = (dir, ...args) => execFileSync("git", ["-C", dir, "-c", "user.name=T
 
 // 1. Short codes.
 const a = await session(tmp("proj-a-"));
-const started = await a.call("pair_start", { name: "Asha", visibility: "public" });
+const started = await a.call("start", { name: "Asha", visibility: "public" });
 const code = inviteIn(started);
 assert.match(code, CODE, started);
 assert.doesNotMatch(started, /up1\./);
 const b = await session(tmp("proj-b-"));
-await b.call("pair_join", { invite: code.toLowerCase().replace(/-/g, ""), name: "Bilal" });
-assert.match(await until("Bilal to see Asha", async () => ((await b.call("pair_status")).includes("Asha") ? b.call("pair_status") : null)), /Asha/);
-const bCode = inviteIn(await b.call("pair_invite"));
+await b.call("join", { invite: code.toLowerCase().replace(/-/g, ""), name: "Bilal" });
+assert.match(await until("Bilal to see Asha", async () => ((await b.call("status")).includes("Asha") ? b.call("status") : null)), /Asha/);
+const bCode = inviteIn(await b.call("invite"));
 assert.match(bCode, CODE);
 const c = await session(tmp("proj-c-"));
-assert.match(await c.call("pair_join", { invite: bCode, name: "Chen" }), /Joined as Chen/);
+assert.match(await c.call("join", { invite: bCode, name: "Chen" }), /Joined as Chen/);
 const d = await session(tmp("proj-d-"));
-assert.match(await d.call("pair_join", { invite: code, name: "Dana" }), /Joined as Dana/, "the first code still works");
+assert.match(await d.call("join", { invite: code, name: "Dana" }), /Joined as Dana/, "the first code still works");
 const x = await session(tmp("proj-x-"));
-await assert.rejects(x.call("pair_join", { invite: "ZZZZ-ZZZZ-ZZZZ-ZZZZ", name: "Nobody" }), /no invite with that code/);
+await assert.rejects(x.call("join", { invite: "ZZZZ-ZZZZ-ZZZZ-ZZZZ", name: "Nobody" }), /no invite with that code/);
 // A script or older caller that leaves visibility out gets a public room.
 const y = await session(tmp("proj-y-"));
-assert.match(inviteIn(await y.call("pair_start", { name: "Yuki" })), CODE, "no visibility: a public room");
+assert.match(inviteIn(await y.call("start", { name: "Yuki" })), CODE, "no visibility: a public room");
 await y.close();
 console.log("codes ok");
 
 // 2. Private rooms.
 const p = await session(tmp("proj-p-"));
-const privCode = inviteIn(await p.call("pair_start", { name: "Priya", visibility: "private" }));
+const privCode = inviteIn(await p.call("start", { name: "Priya", visibility: "private" }));
 const q = await session(tmp("proj-q-"));
-assert.match(await q.call("pair_join", { invite: privCode, name: "Quinn" }), /Joined as Quinn/);
-await assert.rejects(x.call("pair_join", { invite: privCode, name: "Second" }), /already used/);
-assert.match(await a.call("pair_make_private"), /private/i);
+assert.match(await q.call("join", { invite: privCode, name: "Quinn" }), /Joined as Quinn/);
+await assert.rejects(x.call("join", { invite: privCode, name: "Second" }), /already used/);
+assert.match(await a.call("make_private"), /private/i);
 await b.close();
 const b2 = await session(b.dir, b.home);
-await until("Bilal back in the room after it went private", async () => /Asha|Chen|Dana/.test(await b2.call("pair_status")));
+await until("Bilal back in the room after it went private", async () => /Asha|Chen|Dana/.test(await b2.call("status")));
 console.log("private ok");
 
 // 3. The repo directory.
@@ -103,34 +103,34 @@ fs.writeFileSync(path.join(repo, "README.md"), "hi");
 git(repo, "add", ".");
 git(repo, "commit", "-q", "-m", "first");
 const r = await session(repo);
-const rStarted = await r.call("pair_start", { name: "Rhea", visibility: "public" });
+const rStarted = await r.call("start", { name: "Rhea", visibility: "public" });
 const rCode = inviteIn(rStarted);
 await until("the room listed under its repo", () => (new Store(r.home, repo).room()?.registered ?? []).length > 0);
 const clone = path.join(tmp("clone-"), "repo");
 execFileSync("git", ["clone", "-q", `file://${repo}`, clone], { stdio: "ignore" });
 const e = await session(clone);
-const offered = await e.call("pair_start", { name: "Emil", visibility: "public" });
+const offered = await e.call("start", { name: "Emil", visibility: "public" });
 assert.match(offered, /No room was started: this repo already has one/);
-assert.match(offered, /0\. "[^"]+" \(public, listed on the relay by a member of that room\): join it with pair_join \{ repo_room: 0 \}/);
-assert.match(await e.call("pair_join", { repo_room: 0, name: "Emil" }), /Joined as Emil/);
+assert.match(offered, /0\. "[^"]+" \(public, listed on the relay by a member of that room\): join it with the join tool and repo_room: 0\./);
+assert.match(await e.call("join", { repo_room: 0, name: "Emil" }), /Joined as Emil/);
 console.log("directory ok");
 
 // 4. Rotation.
 const before = new Store(r.home, repo).room();
 fs.writeFileSync(path.join(repo, ".coffeehouse.json"), `${JSON.stringify({ invite: encodeInvite(before) }, null, 2)}\n`);
-const badge = (await r.call("pair_badge", { link: "https://example.com" })).match(/https?:\/\/\S+\/badge\/[A-Za-z0-9_-]{22}/)[0];
-const rotated = await r.call("pair_rotate");
+const badge = (await r.call("badge", { link: "https://example.com" })).match(/https?:\/\/\S+\/badge\/[A-Za-z0-9_-]{22}/)[0];
+const rotated = await r.call("rotate");
 assert.match(rotated, /invite was changed/);
 const after = new Store(r.home, repo).room();
 assert.notEqual(after.token, before.token);
 assert.equal(decodeInvite(JSON.parse(fs.readFileSync(path.join(repo, ".coffeehouse.json"), "utf8")).invite).token, after.token, "the repo file has the new invite");
-await assert.rejects(x.call("pair_join", { invite: rCode, name: "Late" }), /invite was changed: pull the repo/);
+await assert.rejects(x.call("join", { invite: rCode, name: "Late" }), /invite was changed: pull the repo/);
 const badgeRes = await fetch(`${badge}.json`);
 assert.equal(badgeRes.status, 200, "the badge from before still answers");
 await e.close();
 const e2 = await session(clone, e.home);
 assert.equal(new Store(e.home, clone).room().token, before.token, "Emil still holds the old token");
-await until("Emil back in with the old token", async () => /Rhea/.test(await e2.call("pair_status")));
+await until("Emil back in with the old token", async () => /Rhea/.test(await e2.call("status")));
 console.log("rotation ok");
 
 for (const s of [a, b2, c, d, x, p, q, r, e2]) await s.close();

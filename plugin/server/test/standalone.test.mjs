@@ -144,12 +144,12 @@ test("with no Claude Code environment, the server runs, knows its version, and w
   const s = await plainSession({ home, cwd: folder });
   try {
     const tools = (await s.client.listTools()).tools.map((t) => t.name);
-    for (const name of ["pair_start", "pair_join", "pair_send", "pair_inbox", "pair_status"]) assert.ok(tools.includes(name), name);
+    for (const name of ["start", "join", "send", "inbox", "status"]) assert.ok(tools.includes(name), name);
     assert.equal(s.client.getServerVersion().version, packageVersion(serverRoot));
-    const status = await s.call("pair_status");
+    const status = await s.call("status");
     assert.match(status.text, /Not in a room/);
     assert.doesNotMatch(status.text, /\/coffeehouse:/, "a plain client has no slash commands to name");
-    const send = await s.call("pair_send", { kind: "tell", body: "hi" });
+    const send = await s.call("send", { kind: "tell", body: "hi" });
     assert.equal(send.isError, true);
     assert.doesNotMatch(send.text, /\/coffeehouse:/);
   } finally {
@@ -165,19 +165,19 @@ test("Claude Code and another agent in one folder share that folder's room, and 
   const codex = await plainSession({ home, cwd: folder });
   const claude = await plainSession({ home, cwd: folder, env: { COFFEEHOUSE_CLIENT_FEATURES: "commands,wake" }, client: { name: "claude-code", version: "2.1.332" } });
   try {
-    for (const s of [codex, claude]) assert.match((await s.call("pair_status")).text, /You are Alex in room r1/, "found from the folder alone");
+    for (const s of [codex, claude]) assert.match((await s.call("status")).text, /You are Alex in room r1/, "found from the folder alone");
 
-    const refused = await codex.call("pair_auto_answer", { on: true });
+    const refused = await codex.call("auto_answer", { on: true });
     assert.equal(refused.isError, true);
     assert.match(refused.text, /can't (start a turn|wake)/);
     const settingsFile = path.join(home, ".coffeehouse", "settings.json");
     const autoAnswer = () => (fs.existsSync(settingsFile) ? JSON.parse(fs.readFileSync(settingsFile, "utf8")).autoAnswer : undefined);
     assert.notEqual(autoAnswer(), true, "nothing changed");
-    assert.equal((await codex.call("pair_auto_answer", { on: false })).isError, false, "turning it off is always allowed");
-    assert.equal((await codex.call("pair_follow", { on: true })).isError, true);
+    assert.equal((await codex.call("auto_answer", { on: false })).isError, false, "turning it off is always allowed");
+    assert.equal((await codex.call("follow", { on: true })).isError, true);
 
-    assert.equal((await claude.call("pair_auto_answer", { on: true })).isError, false);
-    assert.match((await claude.call("pair_status")).text, /\/coffeehouse:auto-answer/);
+    assert.equal((await claude.call("auto_answer", { on: true })).isError, false);
+    assert.match((await claude.call("status")).text, /\/coffeehouse:auto-answer/);
   } finally {
     await codex.client.close();
     await claude.client.close();
@@ -205,4 +205,30 @@ test("a one-time invite says it works once", () => {
   const text = inviteText(null, { repository: null, code: "K7QM-4XPA-9RTW-HD3F", oneTime: true });
   assert.match(text, /works once, within 12 hours/);
   assert.doesNotMatch(inviteText(null, { repository: null, code: "K7QM-4XPA-9RTW-HD3F" }), /works once/);
+});
+
+// Coffeehouse began as unpair, a tool for two people pairing, and its tools
+// were pair_send, pair_inbox and so on. A room is a whole team now, and every
+// agent already puts the server's name in front (coffeehouse__inbox), so the
+// tools are named for what they do in a room, with no prefix.
+test("the tools are named for what they do in a room, with no pair_ prefix left from unpair", async () => {
+  const home = tmp("coffeehouse-names-home-");
+  const s = await plainSession({ home, cwd: tmp("coffeehouse-names-proj-") });
+  try {
+    const tools = (await s.client.listTools()).tools.map((t) => t.name).sort();
+    assert.deepEqual(tools, ["auto_answer", "away", "badge", "feedback", "follow", "history", "inbox", "invite", "invites", "join", "leave", "make_private", "remove", "require_sign_in", "review", "rotate", "send", "start", "stats", "status", "verify"]);
+  } finally {
+    await s.client.close();
+  }
+});
+
+// What people and agents read names the tools as they are now.
+test("the skills, READMEs and docs name no pair_ tool", () => {
+  const files = [
+    ...fs.readdirSync(path.join(pluginRoot, "skills"), { recursive: true }).filter((f) => f.endsWith(".md")).map((f) => path.join(pluginRoot, "skills", f)),
+    path.join(pluginRoot, "..", "README.md"),
+    path.join(pluginRoot, "README.md"),
+    ...fs.readdirSync(path.join(pluginRoot, "..", "docs")).filter((f) => f.endsWith(".md")).map((f) => path.join(pluginRoot, "..", "docs", f)),
+  ];
+  for (const file of files) assert.doesNotMatch(fs.readFileSync(file, "utf8"), /\bpair_[a-z]/, path.relative(path.join(pluginRoot, ".."), file));
 });

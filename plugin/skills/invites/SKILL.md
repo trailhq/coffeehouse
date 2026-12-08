@@ -4,4 +4,4 @@ description: List a private coffeehouse's invites: who made each, and who used i
 disable-model-invocation: true
 ---
 
-Call `pair_invites` and show the list as it comes back.
+Call `invites` and show the list as it comes back.

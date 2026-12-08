@@ -75,9 +75,9 @@ note(`Team of ${size} on ${relay}`);
 // Everyone joins one room.
 const team = await Promise.all(names.map(teammate));
 const [host, ...rest] = team;
-const invite = inviteIn((await host.call("pair_start", { name: host.name, visibility: "public" })));
+const invite = inviteIn((await host.call("start", { name: host.name, visibility: "public" })));
 let t = Date.now();
-await Promise.all(rest.map((p) => p.call("pair_join", { invite, name: p.name })));
+await Promise.all(rest.map((p) => p.call("join", { invite, name: p.name })));
 const presenceMs = await until("everyone to see everyone online", () =>
   team.every((p) => p.status().others.length === size - 1),
 );
@@ -86,31 +86,31 @@ note(`- headline when quiet: "● ${host.status().others.length} online · all c
 
 // A lookalike of a taken name is refused.
 const impostor = await teammate("Impostor");
-await assert.rejects(impostor.call("pair_join", { invite, name: "Rushabh." }), /already taken/);
+await assert.rejects(impostor.call("join", { invite, name: "Rushabh." }), /already taken/);
 await impostor.client.close();
 note(`- a lookalike of a taken name ("Rushabh.") is refused`);
 
 // One note reaches everyone; every idle session would wake for it.
 t = Date.now();
-await host.call("pair_send", { kind: "tell", body: "Moved the waitlist to HubSpot." });
+await host.call("send", { kind: "tell", body: "Moved the waitlist to HubSpot." });
 const deliverMs = await until("the note to reach everyone", () => rest.every((p) => p.status().unread === 1));
 const woken = rest.filter((p) => p.status().unreadForMe > 0).length;
 if (size > 2) assert.equal(woken, 0, "a note to a team room wakes no one");
 note(`- one note from ${host.name} to the room reached all ${size - 1} others in ${deliverMs}ms; it wakes ${woken} idle sessions`);
 
 // Read receipts: the sender sees who has read it.
-await Promise.all(rest.slice(0, Math.ceil(rest.length / 2)).map((p) => p.call("pair_inbox")));
+await Promise.all(rest.slice(0, Math.ceil(rest.length / 2)).map((p) => p.call("inbox")));
 await wait(1000);
-const receipts = (await host.call("pair_status")).split("\n").filter((l) => /has read|no read receipt/.test(l));
+const receipts = (await host.call("status")).split("\n").filter((l) => /has read|no read receipt/.test(l));
 const readers = receipts.filter((l) => /has read up to/.test(l) && /read all of yours/.test(l)).length;
 assert.equal(readers, Math.ceil(rest.length / 2));
 note(`- receipts: ${host.name}'s status has ${receipts.length} lines, ${readers} "read all of yours" after half the team read`);
-await Promise.all(rest.slice(Math.ceil(rest.length / 2)).map((p) => p.call("pair_inbox")));
+await Promise.all(rest.slice(Math.ceil(rest.length / 2)).map((p) => p.call("inbox")));
 
 // One question, addressed: only that person is asked, and woken.
 const asker = rest[0];
 const answerer = rest[1];
-const askSeq = Number((await asker.call("pair_send", { kind: "ask", body: "Which hero copy did we settle on?", to: [answerer.name] })).match(/#(\d+)/)[1]);
+const askSeq = Number((await asker.call("send", { kind: "ask", body: "Which hero copy did we settle on?", to: [answerer.name] })).match(/#(\d+)/)[1]);
 await until("the question to arrive everywhere", () => team.filter((p) => p !== asker).every((p) => p.status().unread >= 1));
 const asked = team.filter((p) => p !== asker && p.status().toAnswer === 1).map((p) => p.name);
 assert.deepEqual(asked, [answerer.name], "only the addressee is asked");
@@ -119,22 +119,22 @@ assert.deepEqual(asker.status().waitingOn.map((w) => w.who), [[answerer.name]], 
 note(`- a question from ${asker.name} to ${answerer.name} is waiting only on ${asked.join(", ")}; it wakes ${team.filter((p) => p.status().unreadForMe > 0).length} session(s)`);
 
 // An @mention reaches that person too, without addressing it.
-await host.call("pair_send", { kind: "tell", body: `@${rest[2].name} the waitlist form is yours now.` });
+await host.call("send", { kind: "tell", body: `@${rest[2].name} the waitlist form is yours now.` });
 await until("the mention to arrive", () => rest[2].status().unreadForMe >= 1);
 note(`- "@${rest[2].name} …" in a note to the room is for ${rest[2].name} alone: ${team.filter((p) => p.status().latestForMe?.from === host.name).map((p) => p.name).join(", ")}`);
 
-await answerer.call("pair_send", { kind: "answer", body: "The short one.", reply_to: askSeq });
+await answerer.call("send", { kind: "answer", body: "The short one.", reply_to: askSeq });
 await until("the answer to close the question for everyone", () => team.every((p) => p.status().toAnswer === 0));
 note(`- one answer from ${answerer.name} clears it for everyone; ${asker.name}'s "waiting on an answer" clears too: ${asker.status().awaiting === 0}`);
 
 // Everyone talks at once: same messages, same order, for everybody.
-await Promise.all(team.map((p) => p.call("pair_inbox")));
+await Promise.all(team.map((p) => p.call("inbox")));
 t = Date.now();
-await Promise.all(team.map((p) => p.call("pair_send", { kind: "tell", body: `Status from ${p.name}.` })));
+await Promise.all(team.map((p) => p.call("send", { kind: "tell", body: `Status from ${p.name}.` })));
 await until("the burst to reach everyone", () => team.every((p) => p.status().unread === size - 1));
 const orders = await Promise.all(
   team.map(async (p) => {
-    const history = await p.call("pair_history", { limit: size });
+    const history = await p.call("history", { limit: size });
     return [...history.matchAll(/^#(\d+) TELL from (\S+)'s Claude/gm)].map((m) => `${m[1]}:${m[2]}`).join(",");
   }),
 );

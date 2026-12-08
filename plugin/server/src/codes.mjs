@@ -11,7 +11,7 @@ import { createHash, scrypt as scryptCb } from "node:crypto";
 import { promisify } from "node:util";
 import { decrypt, encrypt } from "./crypto.mjs";
 import { decodeInvite } from "./invite.mjs";
-import { sameRelay } from "./relays.mjs";
+import { sameRelay } from "./store.mjs";
 import { repoKeyOf } from "./repo.mjs";
 
 const scrypt = promisify(scryptCb);
@@ -122,7 +122,7 @@ export async function openFromRepo(commit, sealed) {
   return { relayUrl: u, room: r, token: t, key: k };
 }
 
-// What pair_join does with what the user pasted: an up1. invite is decoded
+// What join does with what the user pasted: an up1. invite is decoded
 // as before; a code is looked up on the one relay it names, else this
 // folder's default relay, and opened here. The room inside must be on the
 // relay that was asked: a code can't send this member's credentials to a

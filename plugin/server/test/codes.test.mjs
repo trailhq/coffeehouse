@@ -46,7 +46,7 @@ test("opening with another code throws", async () => {
   await assert.rejects(openInvite("K7QM-4XPA-9RTW-HD3F", "garbage"), { message: "this code doesn't open the invite" });
 });
 
-// resolveInvite: what pair_join does with what the user pasted.
+// resolveInvite: what join does with what the user pasted.
 import { resolveInvite } from "../src/codes.mjs";
 import { encodeInvite } from "../src/invite.mjs";
 

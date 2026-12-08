@@ -34,7 +34,13 @@ To try a change in a real session, load the plugin from your checkout:
 claude --plugin-dir /path/to/your/checkout/plugin
 ```
 
+## Using AI agents
+
+Coffeehouse is built with coding agents, and changes written with one are welcome. The person who opens the pull request is responsible for it: read every line, run the tests, and be ready to explain and change it in review. Say in the pull request that an agent helped. Pull requests that look generated and unread, or that the author can't explain, will be closed.
+
 ## Pull requests
+
+- Every pull request is reviewed by a maintainer before it merges, and the tests (CI) must pass. Merges are squashed, so the pull request title becomes the commit message: make it say what changed and why.
 
 - The bundle in `plugin/server/dist/` is committed. After changing anything under `plugin/server/src/`, run `npm run build` there and commit the result.
 - Protocol changes must be additive: unknown fields and frames are ignored by older clients, and that has to stay true.
@@ -46,3 +52,9 @@ claude --plugin-dir /path/to/your/checkout/plugin
 From Claude Code, `/coffeehouse:feedback` drafts a report with the versions it needs and files it after your yes. Or open an issue by hand.
 
 Security problems go through the process in [SECURITY.md](SECURITY.md), not a public issue.
+
+## Maintainers
+
+Coffeehouse is maintained by the [coffeehouse-maintainers](https://github.com/orgs/trailhq/teams/coffeehouse-maintainers) team at Trail. Every pull request is reviewed by a maintainer other than its author before it merges; `.github/CODEOWNERS` requests that review automatically.
+
+Maintainers review and merge pull requests, triage issues, and decide on changes to the design principles in AGENTS.md. Someone who has contributed steadily can be invited to join by the existing maintainers.

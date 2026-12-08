@@ -13,8 +13,11 @@ import { decrypt, encrypt } from "./crypto.mjs";
 import { signInToRelay } from "./github.mjs";
 import { KINDS, isPlainName, isVersion } from "./store.mjs";
 import { plainClient } from "./agent.mjs";
-import { currentAddress, noteAnswered, noteUnreachable, relayFetch } from "./relays.mjs";
+import { plainReview } from "./review.mjs";
 import { restoreFormerToken } from "./rooms.mjs";
+
+// A request to the relay, at a path on its address.
+const relayFetch = (relayUrl, path, init, fetchImpl = fetch) => fetchImpl(new URL(path, relayUrl), init);
 
 const MAX_BACKOFF_MS = 30_000;
 // A connection can die without closing (a laptop asleep, a network change):
@@ -179,10 +182,7 @@ export class RelayConnection {
   }
 
   url() {
-    // Our hosted relay answers at more than one address while it moves
-    // (relays.mjs): use the one that answered last.
-    this.address = currentAddress(this.room.relayUrl);
-    const u = new URL(`/rooms/${this.room.room}/ws`, this.address);
+    const u = new URL(`/rooms/${this.room.room}/ws`, this.room.relayUrl);
     u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
     u.searchParams.set("token", this.room.token);
     u.searchParams.set("name", this.room.name);
@@ -200,7 +200,6 @@ export class RelayConnection {
     this.ws = ws;
 
     ws.onopen = () => {
-      noteAnswered(this.address);
       this.backoff = 1000;
       this.lastError = null;
       // Who is online is unknown until this connection's first presence frame.
@@ -250,8 +249,6 @@ export class RelayConnection {
         this.lastError = this.refused;
         return;
       }
-      // Unreachable: the next try goes to the relay's other address, if it has one.
-      if (!status) noteUnreachable(this.address);
       this.lastError = status
         ? `the relay at ${this.room.relayUrl} refused the connection (HTTP ${status})`
         : `can't connect to the relay at ${this.room.relayUrl} (the network may be down)`;
@@ -387,6 +384,9 @@ export class RelayConnection {
       version: isVersion(body.version) ? body.version : null,
       // The coding agent it was sent from; absent on messages from before.
       client: plainClient(body.client),
+      // Part of a pull request's review (see review.mjs); absent otherwise,
+      // and when the field isn't one this plugin can read.
+      ...(plainReview(body.review) && { review: plainReview(body.review) }),
     });
     // My own messages need no read mark: unread() never counts them. Marking
     // them read here would also mark a teammate's message that arrived just
@@ -401,12 +401,12 @@ export class RelayConnection {
 
   // Resolves with the relay's seq once stored, or with null after timeoutMs
   // (the message stays queued and goes out on the next reconnect).
-  async send({ kind, body, reply_to = null, to = null, status = null }, timeoutMs = 10_000) {
+  async send({ kind, body, reply_to = null, to = null, status = null, review = null }, timeoutMs = 10_000) {
     const id = randomUUID();
     const client = plainClient(this.client());
     const payload = await encrypt(
       this.room.key,
-      { v: 1, from: this.room.name, id, kind, body, reply_to, ...(to?.length && { to }), ...(status && { status }), ...(this.version && { version: this.version }), ...(client && { client }) },
+      { v: 1, from: this.room.name, id, kind, body, reply_to, ...(to?.length && { to }), ...(status && { status }), ...(this.version && { version: this.version }), ...(client && { client }), ...(plainReview(review) && { review: plainReview(review) }) },
       this.room.room,
     );
     const frame = { type: "send", id, payload };
@@ -543,7 +543,7 @@ export class RelayConnection {
   }
 
   // Tells the room this member has read up to seq: a read receipt. Only for
-  // messages Claude actually read (pair_inbox), not for my own sends.
+  // messages Claude actually read (inbox), not for my own sends.
   sendRead(seq) {
     if (seq <= (this.store.state().receiptSeq ?? 0)) return;
     this.store.updateState({ receiptSeq: seq });

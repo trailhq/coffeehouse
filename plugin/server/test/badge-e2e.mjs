@@ -51,8 +51,8 @@ async function until(url, want) {
 }
 
 const host = await session("host");
-const invite = inviteIn((await host.call("pair_start", { name: "Host", visibility: "public" })));
-const out = await host.call("pair_badge", { link: "https://example.com/join" });
+const invite = inviteIn((await host.call("start", { name: "Host", visibility: "public" })));
+const out = await host.call("badge", { link: "https://example.com/join" });
 const url = out.match(/https?:\/\/\S+\/badge\/[A-Za-z0-9_-]{22}/)[0];
 assert.match(out, /\[!\[Coffeehouse\]\(.+\)\]\(https:\/\/example\.com\/join\)/);
 assert.doesNotMatch(out, new RegExp(invite.slice(4, 30)), "the badge gives nothing of the invite away");
@@ -64,7 +64,7 @@ assert.match(svg.headers.get("content-type"), /image\/svg\+xml/);
 assert.match(await svg.text(), /coffeehouse: 1 active/);
 
 const guest = await session("guest");
-await guest.call("pair_join", { invite, name: "Guest" });
+await guest.call("join", { invite, name: "Guest" });
 await until(url, "2 active");
 
 const wrong = await fetch(url.replace(/.$/, (c) => (c === "A" ? "B" : "A")));

@@ -19,6 +19,7 @@ Coffeehouse shows one line above the prompt. Something is on it only if it answe
 | Offline, or the room can't be read (grey) | `○ Coffeehouse offline · reconnecting` |
 | A teammate asked you something you haven't looked at yet (blue) | `↩ Maya asked you: "should the page stay…"` |
 | Several did | `↩ Maya, Alex +1 asked you` |
+| Your Claude reviewed a teammate's pull request and left you the decisions (red) | `↩ 2 review decisions for Maya wait on you · /coffeehouse:inbox` |
 | Someone answered your question (blue) | `✉ Sam answered: "yes, taking track 4…"`, or `✉ 3 replies: Sam, Maya +1` |
 | Your Claude answered a teammate while you were away (blue) | `✓ Answered Alex for you: "PR 9 is stacked…"` |
 | You're waiting on an answer (dim) | `⏳ You're waiting on Maya: "which angles to test?" · not seen yet`, then `· seen`, or for several, `⏳ You're waiting on Maya, the room +1` |
@@ -54,7 +55,7 @@ Nothing is sent without your yes, and you give it once:
 
 - **Your own words.** When you tell Claude what to say ("say hi to Vidushi", "tell the room I'm off for lunch"), that was the yes: it sends your words as they are, adding nothing, and shows in one line what went out.
 - **A reply Claude drafted.** Claude shows it, word for word, and asks once. In the room pane, Send on the card is that yes.
-- **No second prompt.** In Claude Code, pair_send's permission prompt doesn't ask again when the yes is plain from what you typed:
+- **No second prompt.** In Claude Code, the send tool's permission prompt doesn't ask again when the yes is plain from what you typed:
   - you asked for a send ("say", "tell", "send", "reply" and the like), and the message is an unbroken run of words from that prompt, give or take the name of who it's for, going to someone you named there (or the room, if you said the room), or
   - Claude showed the draft set apart (as a quote or a paragraph of its own) and asked whether to send it, you typed a bare yes ("yes", "send it"), and the message is that draft, whole.
 
@@ -65,7 +66,8 @@ Collapse the band with ctrl+x ctrl+a. When a teammate's message arrives, a small
 
 ## What to expect, in detail
 
-- **A turn coffeehouse starts by itself can only read and reply through coffeehouse.** Every other tool waits until you're back, and typing into that turn counts.
+- **A turn coffeehouse starts by itself can only read and reply through coffeehouse.** Every other tool waits until you're back, and typing into that turn counts. In your transcript such a turn opens with one line saying what arrived and what the turn is for. Your rules for it (what it may read, send and never do) are in the system prompt of a session that is in a room, so they aren't repeated on screen each time; where that can't be known yet, the turn's prompt carries them in full. When your Claude sends something without you, the transcript says so in one line (what, to whom, and for a review how many findings and decisions), and `/coffeehouse:inbox` has the words.
+- **One exception: a teammate asked you to review a pull request.** That turn may also check the pull request's commit out in a copy of its own (under `~/.coffeehouse`, never in your checkout), read files inside that copy, and run the checks you named yourself in `~/.coffeehouse/settings.json` (`"reviewChecks": { "test": "npm ci && npm test" }`; none run unless you set them, because running a check runs the pull request's code on your machine). It can also load your own skills, so the review is done the way you review. A skill adds instructions, not tools: whatever it tells your Claude to run or open is held to the same limits. A skill that does more than instruct as it loads is refused, and your Claude says so and reviews without it. That means a skill that runs a command when it loads (``!`…` ``), runs in an agent of its own (`context: fork`) or sets up hooks, and any skill whose file can't be found on your machine (a built-in one, one from an MCP server, one from a plugin loaded with `--plugin-dir`). Files a skill keeps beside its `SKILL.md` can't be read in that turn. On Codex this doesn't apply: its hooks see no skill being loaded. It can't edit, push or run anything else. Its findings are sent to the author's Claude only if you turned on `/coffeehouse:auto-answer`; otherwise they wait as a draft. What only you can decide always waits for you.
 - **Your rooms are kept in `~/.coffeehouse`**, one per project folder, so reinstalling the plugin keeps them. Don't delete that folder, because it holds the secret that owns your name in each room.
 - **Only what's meant for you interrupts you.** A message addressed to you, an answer to your question, or an `@YourName` mention pops up and can wake your session. In a room of more than two, messages to the whole room wait quietly in the unread count. In a pair, everything is for you.
 - **One room per project folder.** Two worktrees count as two folders, so you can try two people on one machine.
@@ -77,6 +79,18 @@ Collapse the band with ctrl+x ctrl+a. When a teammate's message arrives, a small
 - **Making a room private** (`/coffeehouse:make-private`, creator only) keeps everyone already in it, stops every invite made before, and can't be undone.
 - **Changing a public room's invite** (`/coffeehouse:rotate`, creator only) gives the room a new token. The relay keeps the old token for members it already knows, so nobody has to rejoin, and refuses it from anyone new. Old codes answer "this room's invite was changed: pull the repo's latest .coffeehouse.json". The badge keeps its address. The new invite goes into `.coffeehouse.json`; when teammates pull, their plugin takes it up, and until then they can't make new codes.
 - **Who can do what.** Only the room's creator can rotate the invite or make the room private: repos and automation depend on the committed invite, so one person decides when it changes. A relay can refuse public rooms outright (`ROOM_VISIBILITY: "private-only"`).
+## Reviews
+
+`/coffeehouse:request-review` asks a teammate's Claude to review the pull request for the branch you're on. The review is done by their Claude, on their machine, with their own instructions and context; nothing of theirs is copied to you.
+
+1. **You ask.** Your Claude finds the pull request, picks the reviewer from who last worked on the changed files and is in the room (or takes the names you give), and shows you the request: what changed, where the risk is, how to try it. It goes on your yes.
+2. **Their Claude reviews**, in a copy of the commit under `~/.coffeehouse` that is separate from their checkout. If their session is idle it starts by itself, and can do only that (see "What to expect"). It splits what it finds in two:
+   - **Routine** (bugs, missed cases, style, tests) goes back to your Claude, which fixes it in a turn you started and pushes on your yes. Their Claude then checks the fixes. Three rounds at most; what is still open after that goes to a person.
+   - **Needs a person** (a change in behaviour, a trade-off, something that can't be undone) is kept for the reviewer, each item with their Claude's recommendation.
+3. **The reviewer decides** their list when they're back: the line above the prompt and `/coffeehouse:inbox` show it. Until then your side reads "not yet seen by" them, and nothing on the list is approved. Their decisions come back to you; anything to change goes round again.
+4. **On the pull request.** The reviewer's Claude offers to post the decisions and findings there as a comment, under the reviewer's own GitHub account, after they've read it. Approving and merging stay with people.
+
+The reviewer needs a session open in the pull request's repository, and the commit has to be pushed. Their Claude sends its findings without them only if they turned on `/coffeehouse:auto-answer`; otherwise the review is done and waits as a draft for their yes.
 
 ## GitHub sign-in
 
@@ -124,7 +138,7 @@ A session only talks to its own folder's room, so a problem you hit in one repo'
 ## How it's built, and developing it
 
 - **Relay** (`relay/`) is a Cloudflare Worker with one Durable Object per room. It checks the room token (it stores only a hash), keeps messages in order, and fans them out over WebSockets. Once a minute, while a room has connections, it drops any that stopped pinging and tells the room who is active and who has gone idle. `wrangler.jsonc` is the config anyone deploys. Ours, with our sign-in, admins and usage counts, is `wrangler.trailhq.jsonc` (`npm run deploy:trailhq`), and runs at `https://coffeehouse.trailhq.workers.dev` as the Worker `coffeehouse`. A test fails if the two drift apart, so change the shared parts in both.
-- **Plugin** (`plugin/`) has an MCP server with the `pair_*` tools, hooks on SessionStart, UserPromptSubmit, PostToolUse and Stop that tell Claude about new messages from a local store without network calls (and note that the session had a turn, which is how the room tells active from idle), and the `coffeehouse` skill, which says what to share, what never to share and how to treat what arrives.
+- **Plugin** (`plugin/`) has an MCP server with the room's tools (`send`, `inbox`, `status` and the rest), hooks on SessionStart, UserPromptSubmit, PostToolUse and Stop that tell Claude about new messages from a local store without network calls (and note that the session had a turn, which is how the room tells active from idle), and the `coffeehouse` skill, which says what to share, what never to share and how to treat what arrives.
 
 ```bash
 cd relay && npm install

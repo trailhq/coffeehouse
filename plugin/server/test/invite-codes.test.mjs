@@ -44,7 +44,7 @@ test("fetchCode says which relay it couldn't reach", async () => {
   );
 });
 
-test("pair_invite is refused in a woken turn", () => {
-  assert.equal(WOKEN_TOOLS.test("mcp__coffeehouse__pair_invite"), false);
-  assert.equal(WOKEN_TOOLS.test("coffeehouse__pair_invite"), false);
+test("invite is refused in a woken turn", () => {
+  assert.equal(WOKEN_TOOLS.test("mcp__coffeehouse__invite"), false);
+  assert.equal(WOKEN_TOOLS.test("coffeehouse__invite"), false);
 });

@@ -23,7 +23,7 @@ import { encodeInvite } from "../src/invite.mjs";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverJs = process.argv[2] || path.join(here, "../dist/server.mjs");
 const CLIENT_ID = "Ov23li3ef8YVyzMtNKAp";
-const REAL = "https://unpair-relay.unpair-relay.workers.dev";
+const REAL = "https://coffeehouse.trailhq.workers.dev";
 
 // The evil relay.
 const posted = [];
@@ -70,7 +70,7 @@ async function joinEvilRoom(savedFor) {
     }),
   );
   const invite = encodeInvite({ relayUrl: EVIL, room: "abcabcabcabcabcabcabcabc", token: "t".repeat(43), key: newKey() });
-  await client.callTool({ name: "pair_join", arguments: { invite, name: "Victim" } });
+  await client.callTool({ name: "join", arguments: { invite, name: "Victim" } });
   await new Promise((r) => setTimeout(r, 2500));
   await client.close();
 }

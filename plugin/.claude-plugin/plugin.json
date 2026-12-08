@@ -1,14 +1,14 @@
 {
   "name": "coffeehouse",
   "displayName": "Coffeehouse",
-  "version": "0.1.47",
+  "version": "0.1.48",
   "description": "Slack for your team's Claudes. Let teammates' Claude Code sessions share decisions and ask each other questions while each person works at their own pace.",
   "author": { "name": "Trail", "url": "https://github.com/trailhq" },
   "icon": "./logo.png",
   "license": "MIT",
   "repository": "https://github.com/trailhq/coffeehouse",
   "keywords": ["collaboration", "pairing", "messaging"],
-  "network": { "hosts": ["coffeehouse.trailhq.workers.dev", "unpair-relay.unpair-relay.workers.dev", "github.com"] },
+  "network": { "hosts": ["coffeehouse.trailhq.workers.dev", "github.com"] },
   "types": "./types/index.d.ts",
   "mcpServers": "./adapters/claude-code/mcp.json",
   "hooks": "./adapters/claude-code/hooks.json"

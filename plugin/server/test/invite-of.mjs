@@ -1,6 +1,6 @@
-// What the e2e suites take from pair_start's and pair_invite's answers: the
+// What the e2e suites take from start's and invite's answers: the
 // short code a relay that keeps codes gives, or the up1. invite an older
-// relay falls back to. pair_join takes either.
+// relay falls back to. join takes either.
 export const CODE = /\b[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}\b/;
 
 export function inviteIn(text) {
