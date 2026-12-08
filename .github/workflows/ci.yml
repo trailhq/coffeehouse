@@ -35,6 +35,13 @@ jobs:
       - name: Relay tests
         working-directory: relay
         run: npm ci && npm test
+      # The npx installer (installer/, from #130) reads the server's answers,
+      # so a change to the server's wording that breaks it fails here. It
+      # carries a copy of the server, put in place by npm run bundle.
+      - name: Installer tests
+        if: hashFiles('installer/package.json') != ''
+        working-directory: installer
+        run: npm run bundle && npm test
       # The checks the plugin directory runs on a submitted plugin (manifests,
       # skill frontmatter, declared hosts, icon, layout), so a change that the
       # directory would refuse shows up here. It needs no sign-in. Not
