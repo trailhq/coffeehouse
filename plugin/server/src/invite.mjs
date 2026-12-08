@@ -148,8 +148,10 @@ export function badgeLink(repo, env = process.env) {
 
 // The URL of a room's "N online" badge (relay/src/badge.js). Derived from the
 // room token's hash, so it can be published without giving away the invite.
-export function badgeUrl({ relayUrl, room, token }) {
+// After a rotation the relay pins the key it had (badgeKey, from its room
+// frame), so published badges keep working with the new token.
+export function badgeUrl({ relayUrl, room, token, badgeKey = null }) {
   const hash = (text) => createHash("sha256").update(text).digest("base64url");
-  const key = hash(`unpair-badge:${hash(token)}`).slice(0, 22);
+  const key = typeof badgeKey === "string" && /^[A-Za-z0-9_-]{22}$/.test(badgeKey) ? badgeKey : hash(`unpair-badge:${hash(token)}`).slice(0, 22);
   return `${relayUrl.replace(/\/+$/, "")}/rooms/${room}/badge/${key}`;
 }

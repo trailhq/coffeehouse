@@ -51,6 +51,8 @@ export type Status = {
   offline?: { name: string; said: string; ago: string; minutes?: number; agent?: string; colour?: string; initials?: string }[]
   // How many people the room has, online or not (absent from older scripts).
   memberCount?: number
+  // Public or private, as the relay says (absent from older scripts: public).
+  visibility?: 'public' | 'private'
   // My questions nobody has answered yet, and who each is addressed to.
   waitingOn?: { who: string[] }[]
   // How many messages new to me each teammate sent.
@@ -229,6 +231,7 @@ export function roomView(s: Status): RoomView {
       : others.filter(p => !p.online).map(p => seat(p, marks)),
     offlineMore: s.offline ? 0 : (others.at(-1)?.moreOffline ?? 0),
     memberCount: typeof s.memberCount === 'number' ? s.memberCount : null,
+    visibility: s.visibility === 'private' ? ('private' as const) : ('public' as const),
     awayNotes: Object.fromEntries(Object.entries(s.awayNotes ?? {}).filter(([, note]) => typeof note === 'string' && note.trim() !== '')),
   }
 }

@@ -626,6 +626,8 @@ function printStatus() {
     offline: offlineThisWeek(s.members || []),
     // How many people the room has, for the pane's header.
     memberCount: memberCount(s.members || []),
+    // Public or private, as the relay says: a private room is never offered to the repo.
+    visibility: s.visibility === "private" ? "private" : "public",
     update: newerAvailable(),
     latest: latest ? { seq: latest.seq, from: isPlainName(latest.from) ? latest.from : "a teammate", kind: latest.kind } : null,
   });
@@ -952,7 +954,7 @@ function newerAvailable() {
 // at session start. Joining still waits for the person's yes.
 function offerRepoRoom() {
   const repo = repoInvite(store.projectDir);
-  if (!repo) return;
+  if (!repo) return offerListedRoom();
   const mine = membershipElsewhere(homeDir(), repo.relayUrl, repo.room);
   const name = mine ? ` They joined it before as "${mine.name}"; offer that name.` : " Ask what name teammates should see.";
   emit({
@@ -962,6 +964,30 @@ function offerRepoRoom() {
         `This repo has a coffeehouse for the people working on it: teammates' ${FEATURES.commands ? "Claude" : "coding-agent"} sessions share decisions and questions there. ` +
         "When the user first writes, mention it in one line and ask whether to join; don't join unless they say yes. " +
         `To join, call the join tool with the invite from ${repo.file}.${name}`,
+    },
+  });
+}
+
+// No repo file, but the relay's repo directory listed rooms for this repo
+// (the server wrote what it found, without invites): offer the first one.
+function offerListedRoom() {
+  let listed = [];
+  try {
+    listed = store.readJson("repo-rooms.json", []);
+  } catch {
+    return;
+  }
+  const first = Array.isArray(listed) ? listed.find((r) => typeof r?.label === "string") : null;
+  if (!first) return;
+  const label = first.label.replace(/[^\w ./'-]/g, "").slice(0, 60);
+  const how = first.joinable
+    ? `To join, call the join tool with repo_room: ${listed.indexOf(first)}. Ask what name teammates should see.`
+    : `It's private: to join, the user asks ${(first.ask ?? []).filter(isPlainName).join(" or ") || "someone in it"} for an invite.`;
+  emit({
+    hookSpecificOutput: {
+      hookEventName: "SessionStart",
+      additionalContext:
+        `This repo has a coffeehouse, "${label}", for the people working on it. When the user first writes, mention it in one line and ask whether to join; don't join unless they say yes. ${how}`,
     },
   });
 }

@@ -15,7 +15,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { REPO_ROOM_FILES, encodeInvite, repoInvite } from "./invite.mjs";
+import { REPO_ROOM_FILES, decodeInvite, encodeInvite, repoInvite } from "./invite.mjs";
+import { sameRelay } from "./store.mjs";
 import { isPlainName, isSpareFolder } from "./store.mjs";
 
 // How many of the folders Claude Code has worked in are looked at, newest
@@ -63,6 +64,7 @@ export function publishRoom(store, userHome = os.homedir()) {
   const room = store.room();
   if (!room) return { ok: false, why: "this folder isn't in a room" };
   if (isSpareFolder(store.projectDir)) return { ok: false, why: "this session has no project folder" };
+  if (store.state().visibility === "private") return { ok: false, why: "a private room can't be published: its invites are one-time" };
   const already = publishedNear(store.projectDir, userHome);
   if (already) return { ok: false, why: `${already.file} in ${path.basename(already.folder)} already publishes a room` };
   const folder = repoRoot(store.projectDir, userHome) ?? store.projectDir;
@@ -88,6 +90,89 @@ export function publishRoom(store, userHome = os.homedir()) {
   }
   fs.writeFileSync(file, `${JSON.stringify({ ...kept, invite: encodeInvite(room) }, null, 2)}\n`);
   return { ok: true, file: REPO_ROOM_FILES[0], folder };
+}
+
+// After a rotation: puts the room's new invite in the repo's
+// .coffeehouse.json, wherever the file publishes this room (its top-level
+// invite, or the matching entry of its rooms list), keeping everything
+// else. Nothing is committed: the person commits it.
+export function republishRoom(store, userHome = os.homedir()) {
+  const room = store.room();
+  if (!room) return { ok: false, why: "this folder isn't in a room" };
+  const folder = repoRoot(store.projectDir, userHome) ?? store.projectDir;
+  const file = path.join(folder, REPO_ROOM_FILES[0]);
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+  } catch (err) {
+    if (err.code === "ENOENT") return { ok: false, why: `this repo has no ${REPO_ROOM_FILES[0]} to update` };
+    return { ok: false, why: `${REPO_ROOM_FILES[0]} isn't a plain JSON object, so it was left as it is` };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false, why: `${REPO_ROOM_FILES[0]} isn't a plain JSON object, so it was left as it is` };
+  const ours = (invite) => {
+    try {
+      return decodeInvite(invite).room === room.room;
+    } catch {
+      return false;
+    }
+  };
+  const fresh = encodeInvite(room);
+  let changed = false;
+  if (typeof parsed.invite === "string" && ours(parsed.invite)) {
+    parsed.invite = fresh;
+    changed = true;
+  }
+  if (Array.isArray(parsed.rooms)) {
+    parsed.rooms = parsed.rooms.map((r) => (r && typeof r.invite === "string" && ours(r.invite) ? ((changed = true), { ...r, invite: fresh }) : r));
+  }
+  if (!changed) return { ok: false, why: `${REPO_ROOM_FILES[0]} publishes another room, so it was left as it is` };
+  fs.writeFileSync(file, `${JSON.stringify(parsed, null, 2)}\n`);
+  return { ok: true, file: REPO_ROOM_FILES[0], folder };
+}
+
+// After the creator rotated the room's invite, a member still holds the old
+// token: it lets them in, but a code made from it lets nobody in. Once they
+// pull the repo, its .coffeehouse.json has the new invite for this room;
+// take its token (and drop the code saved from the old one). True when it
+// changed. Only for this room on this relay: a file naming another relay
+// can't redirect this member's credentials.
+export function adoptRepoToken(store, userHome = os.homedir()) {
+  const room = store.room();
+  if (!room) return false;
+  const folder = repoRoot(store.projectDir, userHome) ?? store.projectDir;
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(path.join(folder, REPO_ROOM_FILES[0]), "utf8").replace(/^\uFEFF/, ""));
+  } catch {
+    return false;
+  }
+  const candidates = [parsed?.invite, ...(Array.isArray(parsed?.rooms) ? parsed.rooms.map((r) => r?.invite) : [])];
+  for (const text of candidates) {
+    if (typeof text !== "string") continue;
+    let invite;
+    try {
+      invite = decodeInvite(text.trim());
+    } catch {
+      continue;
+    }
+    if (invite.room !== room.room || !sameRelay(invite.relayUrl, room.relayUrl) || invite.key !== room.key) continue;
+    if (invite.token === room.token) return false;
+    // The token it replaces is kept until the relay takes the new one: a
+    // file from an old branch, or a mistake, must not lose a working token.
+    const { code, ...rest } = room;
+    store.saveRoom({ ...rest, token: invite.token, formerToken: room.token });
+    return true;
+  }
+  return false;
+}
+
+// The relay refused a token taken from the repo: back to the one it replaced.
+export function restoreFormerToken(store) {
+  const room = store.room();
+  if (!room?.formerToken) return false;
+  const { formerToken, code, ...rest } = room;
+  store.saveRoom({ ...rest, token: formerToken });
+  return true;
 }
 
 // The room a folder's repo publishes, from the folder itself or a folder

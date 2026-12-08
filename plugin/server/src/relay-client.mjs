@@ -14,6 +14,10 @@ import { signInToRelay } from "./github.mjs";
 import { KINDS, isPlainName, isVersion } from "./store.mjs";
 import { plainClient } from "./agent.mjs";
 import { plainReview } from "./review.mjs";
+import { restoreFormerToken } from "./rooms.mjs";
+
+// A request to the relay, at a path on its address.
+const relayFetch = (relayUrl, path, init, fetchImpl = fetch) => fetchImpl(new URL(path, relayUrl), init);
 
 const MAX_BACKOFF_MS = 30_000;
 // A connection can die without closing (a laptop asleep, a network change):
@@ -28,14 +32,101 @@ const DEAD_AFTER = 2;
 // `creator`: the SHA-256 of the creator's member secret (base64url, as the
 // relay hashes it). Their first GitHub sign-in from this device makes them
 // the room's owner.
-export async function createRoom(relayUrl, creator) {
-  const res = await fetch(new URL("/rooms", relayUrl), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(creator ? { creator } : {}),
-  });
+// `visibility`: "public" or "private", as the person chose; a relay from
+// before private rooms ignores it.
+export async function createRoom(relayUrl, creator, visibility = null, fetchImpl = fetch) {
+  const res = await relayFetch(
+    relayUrl,
+    "/rooms",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...(creator && { creator }), ...(visibility && { visibility }) }),
+    },
+    fetchImpl,
+  );
   if (!res.ok) throw new Error(`relay at ${relayUrl} refused to create a room: ${res.status} ${await res.text()}`);
   return res.json();
+}
+
+// Which kinds of room a relay keeps (its GET /config's rooms). A relay from
+// before private rooms says nothing, and keeps only public ones.
+export async function relayRooms(relayUrl, fetchImpl = fetch) {
+  let res;
+  try {
+    res = await relayFetch(relayUrl, "/config", undefined, fetchImpl);
+  } catch {
+    throw new Error(`couldn't reach ${relayUrl}`);
+  }
+  if (!res.ok) return { visibilities: ["public"] };
+  const rooms = (await res.json().catch(() => null))?.rooms;
+  return Array.isArray(rooms?.visibilities) ? rooms : { visibilities: ["public"] };
+}
+
+// Lists a room under a repo, as one of its members. "off" when the relay
+// keeps no repo directory, "unsupported" when it's older than one.
+export async function registerRepoRoom(room, repoKey, { label, sealed = null, ask = null }, fetchImpl = fetch) {
+  const body = { room: room.room, token: room.token, member: room.member, label, ...(sealed && { sealed }), ...(ask && { ask }) };
+  const res = await relayFetch(room.relayUrl, `/repos/${repoKey}/rooms`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, fetchImpl);
+  if (res.ok) return "ok";
+  const why = await res.text();
+  if (res.status === 404) return /no repo directory/.test(why) ? "off" : "unsupported";
+  throw new Error(why || `the relay answered ${res.status}`);
+}
+
+// A repo's rooms on a relay: [{ room, visibility, label, ask, sealed? }],
+// or "off" / "unsupported" as above.
+export async function listRepoRooms(relayUrl, repoKey, fetchImpl = fetch) {
+  const res = await relayFetch(relayUrl, `/repos/${repoKey}/rooms`, { method: "GET" }, fetchImpl);
+  if (res.status === 404) return /no repo directory/.test(await res.text()) ? "off" : "unsupported";
+  if (!res.ok) throw new Error((await res.text()) || `the relay answered ${res.status}`);
+  const body = await res.json();
+  return Array.isArray(body?.rooms) ? body.rooms : [];
+}
+
+// Redeems a private room's one-time ticket, so the relay admits this
+// member secret. Throws with the relay's own words when it refuses.
+export async function redeemTicket(invite, { ticket, member, name }, fetchImpl = fetch) {
+  const res = await relayFetch(
+    invite.relayUrl,
+    `/rooms/${invite.room}/redeem`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ticket, member, name }) },
+    fetchImpl,
+  );
+  if (!res.ok) throw new Error((await res.text()) || `the relay answered ${res.status}`);
+}
+
+// Stores an invite code's sealed copy on the room's relay, as a member.
+// "unsupported" when the relay is older than codes (it has no such route).
+// A private room's code also carries the hash of its one-time ticket, and
+// the name of who made it, for the room's record of invites.
+export async function uploadCode(room, { lookup, sealed, ticketHash = null }, fetchImpl = fetch) {
+  const body = { token: room.token, member: room.member, lookup, sealed, ...(ticketHash && { ticketHash, name: room.name }) };
+  const res = await relayFetch(
+    room.relayUrl,
+    `/rooms/${room.room}/codes`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
+    fetchImpl,
+  );
+  if (res.ok) return "ok";
+  const why = await res.text();
+  if (res.status === 404 && !/no such room/.test(why)) return "unsupported";
+  throw new Error(why || `the relay answered ${res.status}`);
+}
+
+// An invite code's sealed copy, by its lookup; null when the relay has none.
+export async function fetchCode(relayUrl, lookup, fetchImpl = fetch) {
+  let res;
+  try {
+    res = await relayFetch(relayUrl, `/codes/${lookup}`, { method: "GET" }, fetchImpl);
+  } catch {
+    throw new Error(`couldn't reach ${relayUrl}`);
+  }
+  if (res.status === 404) return null;
+  // 410: used up, or the room's invite changed; the relay says which.
+  if (!res.ok) throw Object.assign(new Error((await res.text()).slice(0, 200) || `the relay answered ${res.status}`), { fromRelay: true });
+  const body = await res.json();
+  return typeof body?.sealed === "string" ? body.sealed : null;
 }
 
 export class RelayConnection {
@@ -187,6 +278,13 @@ export class RelayConnection {
         this.lastError = "this room requires GitHub sign-in";
         return;
       }
+      if (status === "403" && this.room.formerToken && restoreFormerToken(this.store)) {
+        // A token taken from the repo that the relay refused: carry on
+        // with the one it replaced.
+        this.room = this.store.room();
+        this.lastError = "the repo's invite for this room was refused, so the saved one is used";
+        return;
+      }
       if (status === "409") {
         this.refused = `the name "${this.room.name}" is already taken in this room by another member (or looks too much like one that is)`;
         // Told apart from a removal, so joining can offer other names.
@@ -250,6 +348,46 @@ export class RelayConnection {
       this.lastError = frame.error;
       this.log(`Coffeehouse relay error: ${frame.error}`);
       this.waiters.shift()?.reject(new Error(frame.error));
+      return;
+    }
+    if (frame.type === "room") {
+      // A late frame from a connection already replaced says nothing about
+      // the one that is live.
+      if (this.closed || !this.ownsState()) return;
+      // The relay took a token adopted from the repo: forget the old one.
+      if (frame.tokenCurrent !== false && this.store.room()?.formerToken) {
+        const { formerToken, ...rest } = this.store.room();
+        this.store.saveRoom(rest);
+      }
+      // A rotation whose answer never came: this connection's token no
+      // longer current means the relay took the new one; still current
+      // means it never did.
+      let tokenCurrent = frame.tokenCurrent !== false;
+      if (this.store.room()?.pendingToken) {
+        const { pendingToken, code, ...rest } = this.store.room();
+        this.store.saveRoom(tokenCurrent ? { ...rest, ...(code && { code }) } : { ...rest, token: pendingToken });
+        tokenCurrent = true;
+      }
+      // Whether the room is public or private, whether this member made it,
+      // and its badge key: the relay's word, never a setting of ours.
+      this.store.updateState({
+        visibility: frame.visibility === "private" ? "private" : "public",
+        creator: frame.creator === true,
+        badgeKey: typeof frame.badgeKey === "string" && /^[A-Za-z0-9_-]{22}$/.test(frame.badgeKey) ? frame.badgeKey : null,
+        // false after the creator rotated the invite away from our token
+        // (an older relay leaves it out: treat that as current).
+        tokenCurrent,
+      });
+      return;
+    }
+    if (frame.type === "invites") {
+      const invites = (Array.isArray(frame.invites) ? frame.invites : []).map((i) => ({
+        createdBy: isPlainName(i?.createdBy) ? i.createdBy : "a member",
+        expiresAt: Number.isFinite(i?.expiresAt) ? i.expiresAt : null,
+        usedBy: isPlainName(i?.usedBy) ? i.usedBy : null,
+        usedAt: Number.isFinite(i?.usedAt) ? i.usedAt : null,
+      }));
+      this.waiters.shift()?.resolve(invites);
       return;
     }
     if (frame.type === "notice") {
