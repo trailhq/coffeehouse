@@ -5,6 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
+        For a concrete change you'd like made. An early idea you want feedback on fits better in [Ideas](https://github.com/trailhq/coffeehouse/discussions/categories/ideas), and the [roadmap](https://github.com/orgs/trailhq/projects/2) shows what's planned.
         For anything larger than a small fix, agree on the idea here before opening a pull request.
         Every change has to keep to the [design principles](https://github.com/trailhq/coffeehouse/blob/main/AGENTS.md#design-principles).
   - type: textarea
