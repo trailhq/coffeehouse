@@ -737,8 +737,11 @@ test("joining a room again from another folder (a worktree) keeps the same name 
   assert.deepEqual(membershipElsewhere(home, "https://relay.example", "abc123"), { name: "Prats", member: "secret" });
   assert.equal(membershipElsewhere(home, "https://other.example", "abc123"), null, "only the same relay");
   assert.equal(membershipElsewhere(home, "https://relay.example", "zzz"), null, "only the same room");
-  // The offer in a worktree of the same repo suggests that name.
+  // A worktree of the same repo joins it by itself under that name, and the
+  // offer, with joining by itself turned off, suggests it.
   const worktree = repoWithInvite({ invite: encodeInvite({ relayUrl: "https://relay.example", room: "abc123", token: "t", key: "k" }) });
+  assert.match(JSON.parse(sessionHook(home, worktree)).hookSpecificOutput.additionalContext, /joining it for this session as "Prats" by itself/);
+  updateSettings(home, { autoJoin: false });
   assert.match(JSON.parse(sessionHook(home, worktree)).hookSpecificOutput.additionalContext, /joined it before as "Prats"/);
 });
 

@@ -17,7 +17,39 @@ import os from "node:os";
 import path from "node:path";
 import { REPO_ROOM_FILES, cleanLabel, decodeInvite, encodeInvite, repoInvite } from "./invite.mjs";
 import { sameRelay } from "./store.mjs";
-import { isPlainName, isSpareFolder } from "./store.mjs";
+import { autoJoinNote, isPlainName, isSpareFolder, membershipElsewhere, settings } from "./store.mjs";
+
+// Whether a session in this folder joins the room its repo publishes
+// (.coffeehouse.json) by itself, and as whom. A repo that commits its room
+// means everyone who works in it to be there, so the session joins without
+// asking, under the name the person already uses: the one they have in that
+// room elsewhere (a worktree, another clone), else the one they last joined
+// or started any room with. Only on a relay they already have a room on: a
+// repo's file can name any server (a local port, say), and opening a repo
+// mustn't be what first connects this machine to it. Not when they've never
+// chosen a name (the session offers the room and asks for one), when they
+// left this folder's room or a join here needed them (see noteAutoJoin), in
+// a folder the desktop app made, or with "autoJoin": false in settings.json.
+// Null when it doesn't; the session offers the room instead.
+export function autoJoinPlan({ home, projectDir }) {
+  if (settings(home).autoJoin === false || isSpareFolder(projectDir)) return null;
+  const published = repoInvite(projectDir);
+  if (!published) return null;
+  const onRelay = (url) => {
+    try {
+      return sameRelay(url, published.relayUrl);
+    } catch {
+      return false;
+    }
+  };
+  if (!roomFiles(home).some(({ room }) => onRelay(room.relayUrl))) return null;
+  const note = autoJoinNote(home, projectDir);
+  if (note?.state === "left" || note?.state === "failed") return null;
+  const mine = membershipElsewhere(home, published.relayUrl, published.room);
+  const name = mine?.name ?? lastName(home);
+  if (!isPlainName(name)) return null;
+  return { published, name, member: mine?.name === name ? mine.member : null };
+}
 
 // How many of the folders Claude Code has worked in are looked at, newest
 // first, and how much of each session's transcript is read for its folder.
