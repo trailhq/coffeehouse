@@ -67,6 +67,8 @@ async function signInRelay({ closeWith } = {}) {
   let signedIn = false;
   const wss = new WebSocketServer({ noServer: true });
   const server = http.createServer((req, res) => {
+    // What a current relay says before a connection: it reads credentials from headers.
+    if (req.method === "GET" && req.url === "/config") return void res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ github: null, credentials: "headers" }));
     let body = "";
     req.on("data", (c) => (body += c));
     req.on("end", () => {

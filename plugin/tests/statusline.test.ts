@@ -10,7 +10,7 @@ const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?'
 // `pane`: this client takes the /room command ('broken': but can't open the pane).
 // `roomShown`: the room pane is on screen when a wake starts.
 // `noNode`: what bin/node.sh says when it finds no Node. `noSh`: there is no sh to run it with.
-type Options = { noNode?: string; noSh?: boolean; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none' }
+type Options = { noNode?: string; noSh?: boolean; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail' }
 
 // What check-inbox's prompt hook gives the agent for a one-line wake: the
 // rules the module passed with its claim on the message.
@@ -106,6 +106,13 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
       const inside = opts.inside ? opts.inside(e.argv.at(-1) as string) : false
       if (inside === 'fail') return { value: { exitCode: 1, stdout: '', stderr: 'store unreadable' } }
       return { value: { exitCode: 0, stdout: JSON.stringify({ inside }), stderr: '' } }
+    }
+    // Whether a woken answer's question is waiting on the person (check-inbox
+    // reads the store); every question is, unless the test says.
+    if (e.argv.at(-3) === 'answerable') {
+      const said = opts.answerable ? opts.answerable(Number(e.argv.at(-2)), JSON.parse(e.argv.at(-1) as string)) : { ok: true }
+      if (said === 'fail') return { value: { exitCode: 1, stdout: '', stderr: 'store unreadable' } }
+      return { value: { exitCode: 0, stdout: JSON.stringify(said), stderr: '' } }
     }
     if (e.argv.at(-2) === 'skill') {
       const said = opts.skill ? opts.skill(e.argv.at(-1) as string) : { ok: false, why: 'not checked' }
@@ -640,6 +647,28 @@ test('with auto-answer on, a woken turn answers and the person sees exactly what
   expect(shown.logs).toEqual(['Coffeehouse answered #1 without you: HubSpot form; sales already lives there.'])
   // Noted locally, so the headline can say "Answered Rushabh for you".
   expect(shown.notes).toEqual(['answered 1'])
+})
+
+// From the pre-launch security audit (issue #94): a woken answer took any
+// reply_to and any recipients, so anyone holding the invite could have an
+// answer sent wherever they pointed it. It may only answer a question waiting
+// on the person, as the hook script finds in the store, and it goes back to
+// whoever asked. If that check fails, the answer is held.
+test('with auto-answer on, a woken answer only answers a question waiting on the person, back to whoever asked', async ($, on) => {
+  const shown = engine(on, [{ ...NONE, autoAnswer: true }, { ...QUESTION, autoAnswer: true }], 1, {
+    answerable: (seq, to) => (seq === 99 ? 'fail' : seq !== 1 ? { ok: false, why: 'question' } : to.length ? { ok: false, why: 'to' } : { ok: true }),
+  })
+  const [elsewhere, notWaiting, failed, fine] = await wokenTurn($, on, [
+    { kind: 'answer', reply_to: 1, body: 'HubSpot form.', to: ['Riley'] },
+    { kind: 'answer', reply_to: 7, body: 'HubSpot form.' },
+    { kind: 'answer', reply_to: 99, body: 'HubSpot form.' },
+    { kind: 'answer', reply_to: 1, body: 'HubSpot form.' },
+  ])
+  expect(elsewhere.deny).toContain('goes back to whoever asked')
+  expect(notWaiting.deny).toContain("isn't one")
+  expect(failed.deny).toContain("isn't one")
+  expect(fine.deny).toBe(undefined)
+  expect(shown.sends).toEqual(['answer'])
 })
 
 test('an answer the person sends themselves is not noted as answered for them', async ($, on) => {
