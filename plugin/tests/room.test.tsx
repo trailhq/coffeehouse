@@ -597,6 +597,55 @@ test('the room stays where it was found when the session moves to another folder
   await ui.unmount()
 })
 
+// A session started in the project and moved into a worktree: Claude Code
+// names the worktree as its root, but its hooks (and so the server) keep the
+// folder it started in, which is the one in the room. /room shows that room.
+test('the pane reads the folder the hooks keep the room for, not the worktree the session moved into', async ($, on) => {
+  const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+  on('process.run', (_, e) => ran(JSON.stringify(e.init?.env?.CLAUDE_PROJECT_DIR === '/work' ? STATUS : { inRoom: false })))
+  on('process.hookEnv', () => ({ value: { CLAUDE_PROJECT_DIR: '/work', CLAUDE_PID: '4242' } }))
+  on('session.cwd', () => ({ value: '/work/.claude/worktrees/fix' }))
+  on('session.root', () => ({ value: '/work/.claude/worktrees/fix' }))
+  on('session.surfaces', () => ({ value: ['terminal'] }))
+  on('command.register', () => ({ value: { command: 'room' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('store.get', () => ({ value: undefined }))
+  on('store.delete', () => ({ value: undefined }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+
+  await $.session.start({ cwd: '/work/.claude/worktrees/fix', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: 'karan' })).toBeTruthy()
+  await ui.unmount()
+})
+
+// A placeholder Claude Code left unfilled is no folder: the pane falls back
+// to the session's root.
+test('an unfilled CLAUDE_PROJECT_DIR falls back to the session root', async ($, on) => {
+  const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+  on('process.run', (_, e) => ran(JSON.stringify(e.init?.env?.CLAUDE_PROJECT_DIR === '/work' ? STATUS : { inRoom: false })))
+  on('process.hookEnv', () => ({ value: { CLAUDE_PROJECT_DIR: '${CLAUDE_PROJECT_DIR}' } }))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('session.root', () => ({ value: '/work' }))
+  on('session.surfaces', () => ({ value: ['terminal'] }))
+  on('command.register', () => ({ value: { command: 'room' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('store.get', () => ({ value: undefined }))
+  on('store.delete', () => ({ value: undefined }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+
+  await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'room', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: 'karan' })).toBeTruthy()
+  await ui.unmount()
+})
+
 // People is a plain list: you first, a green dot for active, yellow for
 // idle, and who is offline folded into a line that opens, with no dot.
 test('People: you first, pictures and last words, a 6px dot after the name, green for active, amber for idle, offline the same with no dot, under a toggle; Ask on hover', async ($, on) => {

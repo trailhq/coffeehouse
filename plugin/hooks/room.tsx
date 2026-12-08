@@ -78,9 +78,20 @@ async function projectDir($: EngineInterface): Promise<string> {
 }
 
 // The session's project folder, the one Coffeehouse's server and hooks keep
-// its room for: moved by /cd or the app, not by a shell `cd`. Claude Code
-// before 2.1.335 doesn't say, so there it's the folder the session runs in.
+// its room for. That is the hooks' own CLAUDE_PROJECT_DIR: the server follows
+// the folder they bind (see bindSession), and a session moved into a worktree
+// after it started keeps it at the folder it started in while session.root()
+// names the worktree, so the pane would read a folder with no room. A value
+// still "${...}" is a placeholder, not a folder. Without hookEnv, the
+// session's root (moved by /cd or the app, not by a shell `cd`); before
+// Claude Code 2.1.335, the folder the session runs in.
 async function sessionRoot($: EngineInterface): Promise<string> {
+  try {
+    const dir = (await $.process.hookEnv()).CLAUDE_PROJECT_DIR
+    if (typeof dir === 'string' && dir && !/^\$\{[^}]+\}/.test(dir)) return dir
+  } catch {
+    // Older Claude Code.
+  }
   try {
     const root = await $.session.root()
     if (typeof root === 'string' && root) return root

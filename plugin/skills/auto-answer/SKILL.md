@@ -9,4 +9,4 @@ The user wants to change whether their coding agent may answer a teammate's ques
 
 Call `auto_answer` with `on: true` for "on" or `on: false` for "off" ($ARGUMENTS). With no argument, call `status`, say which it is now, and ask which they want.
 
-When turning it on, tell them in two lines what it means: a question that arrives while a session sits idle is answered straight away from what that session already knows, and each answer sent is shown to them in the transcript, word for word. Nothing else is sent or done without them.
+When turning it on, tell them in two lines what it means: a question that arrives while a session sits idle is answered straight away from what that session already knows, and each answer sent is shown to them in the transcript, word for word. A request to review a pull request counts as a question: their agent reviews it in a separate copy and sends its findings to the author's agent, and keeps what only they can decide for them. Nothing else is sent or done without them.

@@ -13,7 +13,6 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { addressesOf, canonicalAddress, sameRelay } from "./relays.mjs";
 
 export const KINDS = ["tell", "ask", "answer"];
 
@@ -115,6 +114,8 @@ export function adoptRooms(home, oldHome) {
 //   autoAnswer   answer a teammate's question without the person, from a
 //                turn started while the session sat idle. Off unless true.
 //   usageCounts  false asks a relay that counts usage to leave me out.
+//   reviewChecks commands my agent may run in a pull request's review copy,
+//                by name ({ "test": "npm ci && npm test" }); none unless set.
 export function settings(home) {
   const file = path.join(home, "settings.json");
   try {
@@ -135,14 +136,14 @@ export function settings(home) {
 // (keyed by client id only) are ignored, which just means one more sign-in.
 const GITHUB_FILE = "github.json";
 
-// Keyed by the relay's newest address, so a sign-in made while our hosted
-// relay had its old address is found at the new one (relays.mjs).
+// Keyed by the relay's address.
 export function signInKey(relayUrl, clientId) {
-  return `${new URL(canonicalAddress(relayUrl)).origin} ${clientId}`;
+  return `${new URL(relayUrl).origin} ${clientId}`;
 }
 
-function oldSignInKeys(relayUrl, clientId) {
-  return addressesOf(relayUrl).map((url) => `${new URL(url).origin} ${clientId}`);
+// Whether two URLs are the same relay: the same origin.
+export function sameRelay(a, b) {
+  return new URL(a).origin === new URL(b).origin;
 }
 
 function readSignIns(home) {
@@ -156,7 +157,7 @@ function readSignIns(home) {
 
 export function githubSignIn(home, relayUrl, clientId) {
   const all = readSignIns(home);
-  const entry = [signInKey(relayUrl, clientId), ...oldSignInKeys(relayUrl, clientId)].map((key) => all[key]).find((e) => typeof e?.token === "string");
+  const entry = all[signInKey(relayUrl, clientId)];
   return typeof entry?.token === "string" ? entry : null;
 }
 
@@ -164,7 +165,6 @@ export function githubSignIn(home, relayUrl, clientId) {
 export function saveGithubSignIn(home, relayUrl, clientId, entry) {
   const all = readSignIns(home);
   delete all[clientId]; // an old entry keyed by client id alone is never reused
-  for (const key of oldSignInKeys(relayUrl, clientId)) delete all[key];
   if (entry) all[signInKey(relayUrl, clientId)] = entry;
   else delete all[signInKey(relayUrl, clientId)];
   fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });

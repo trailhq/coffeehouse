@@ -16,7 +16,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { REPO_ROOM_FILES, encodeInvite, repoInvite } from "./invite.mjs";
-import { canonicalAddress } from "./relays.mjs";
 import { isPlainName, isSpareFolder } from "./store.mjs";
 
 // How many of the folders Claude Code has worked in are looked at, newest
@@ -237,7 +236,7 @@ function place(folder, userHome) {
 function roomKey(relayUrl, room) {
   let relay = relayUrl;
   try {
-    relay = canonicalAddress(relayUrl);
+    relay = new URL(relayUrl).origin;
   } catch {
     // Kept as written.
   }
