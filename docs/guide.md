@@ -186,13 +186,32 @@ A release is one button: on GitHub, open Actions, Release, Run workflow, on main
 
 Main changes only at step 5, once everything before it passed, and only as a fast-forward of the commit the run started from: if main moved meanwhile, nothing is published, and you press the button again. A version already tagged is never released again, and a run on any branch but main does nothing. Pick `current` instead of a bump to release main's version as it is: a bump merged by hand (`node scripts/set-version.mjs patch` in `plugin/server`, then `npm ci && npm run build`, and commit), or a run that failed after production.
 
-Installs from this repository's marketplace read main, so they get the new plugin at step 5, after the relay reached production. A claude.ai organization library doesn't update itself: download the zip from the GitHub Release and upload it in claude.ai (Organization settings, Plugins, Coffeehouse, Upload new version).
+Installs from this repository's marketplace read main, so they get the new plugin at step 5, after the relay reached production. A claude.ai organization library gets it one of two ways:
+
+- **Synced from GitHub** (Team and Enterprise plans). claude.ai syncs an organization's library only from a private or internal repository, so it can't sync this public one directly. Instead, make a private repository under the same owner, for example `coffeehouse-marketplace`, holding only `.claude-plugin/marketplace.json`, whose entry takes the plugin folder from this repository:
+
+  ```json
+  {
+    "name": "coffeehouse-org",
+    "owner": { "name": "<your org>" },
+    "plugins": [{
+      "name": "coffeehouse",
+      "source": { "source": "git-subdir", "url": "https://github.com/<owner>/coffeehouse.git", "path": "plugin", "ref": "coffeehouse--v<version>" }
+    }]
+  }
+  ```
+
+  Install the Claude GitHub App on it, and in claude.ai open Organization settings, Plugins & skills, Marketplaces, Add plugins, Sync from GitHub. Set variable `ORG_MARKETPLACE_REPO` to the repository's name and install the release app on it too: each release then points the entry's `ref` at its tag, and the library syncs the new version (or press Re-sync).
+- **Uploaded by hand**: download the zip from the GitHub Release and upload it in claude.ai (Organization settings, Plugins, Coffeehouse, Upload new version).
+
+Either way, claude.ai refuses a plugin with a top-level `bin/` folder, so nothing in the plugin goes there (a test checks).
 
 Setting it up for your own deployment, in the repository's settings:
 
 - **Variable `RELAY_WRANGLER_CONFIG`**: the wrangler config to deploy the relay with (ours is `wrangler.trailhq.jsonc`). Unset, the workflow deploys no relay, and the version is published as soon as its tests pass.
 - **Variable `RELAY_STAGING_URL`** (optional): your staging relay's URL. Set, the relay goes to that config's `staging` environment and must pass the e2e there before production.
 - **A release app**, so the run can put the version commit onto main past a ruleset that takes changes only through reviewed pull requests. Create a GitHub App owned by your organization with only Contents (read and write), no webhook, installed on this repository alone, and generate a private key. Add the app to main's ruleset as a bypass (Settings, Rules), set variable `RELEASE_APP_CLIENT_ID` to its client id and secret `RELEASE_APP_PRIVATE_KEY` (environment `relay`) to its key. Without it, merge bumps by hand and release them with `current`.
+- **Variable `ORG_MARKETPLACE_REPO`** (optional): the private marketplace repository a claude.ai organization syncs from, as above. The release app needs Contents (read and write) on it.
 - **Environment `relay`**, with secrets `CLOUDFLARE_API_TOKEN` (a Cloudflare API token from the "Edit Cloudflare Workers" template, limited to the relay's account) and `CLOUDFLARE_ACCOUNT_ID`. Limit the environment's deployment branches to `main`, so only main's workflow can use them.
 
 ```bash
@@ -201,6 +220,7 @@ gh variable set RELAY_STAGING_URL --body https://<your staging relay>
 gh secret set CLOUDFLARE_API_TOKEN --env relay
 gh secret set CLOUDFLARE_ACCOUNT_ID --env relay
 gh variable set RELEASE_APP_CLIENT_ID --body <the app's client id>
+gh variable set ORG_MARKETPLACE_REPO --body <your private marketplace repository's name>
 gh secret set RELEASE_APP_PRIVATE_KEY --env relay < <the app's private key>.pem
 ```
 
