@@ -454,8 +454,11 @@ test("who a message is for is sealed with it, and only plain names are kept", as
 // A stand-in relay: counts connections, records frames, and answers "ping"
 // with "pong" only when `answering` is true.
 async function fakeRelay(answering) {
-  const wss = new WebSocketServer({ port: 0 });
-  await new Promise((r) => wss.once("listening", r));
+  // A relay from before headers: no /config (404), credentials in the URL.
+  const http = await import("node:http");
+  const server = http.createServer((req, res) => res.writeHead(404).end());
+  const wss = new WebSocketServer({ server });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const seen = { connections: 0, frames: [] };
   wss.on("connection", (ws) => {
     seen.connections++;
@@ -469,7 +472,7 @@ async function fakeRelay(answering) {
       seen.frames.push({ connection: n, frame: JSON.parse(raw) });
     });
   });
-  return { url: `http://127.0.0.1:${wss.address().port}`, seen, close: () => wss.close() };
+  return { url: `http://127.0.0.1:${server.address().port}`, seen, close: () => (wss.close(), server.close()) };
 }
 
 function connectTo(url) {
@@ -1486,4 +1489,85 @@ test("a relay address must be https, except on this machine", () => {
   for (const no of ["http://relay.example", "http://10.0.0.5:8787", "http://localhost.evil.example"]) assert.equal(relayUrlOrNull(no), null, no);
   assert.throws(() => decodeInvite(encodeInvite({ relayUrl: "http://relay.example", room: "r", token: "t", key: "k" })), /https/);
   assert.equal(decodeInvite(encodeInvite({ relayUrl: "http://127.0.0.1:9", room: "r", token: "t", key: "k" })).relayUrl, "http://127.0.0.1:9");
+});
+
+// A relay whose answers a test changes as it goes: what /config answers, and
+// whether it refuses a connection without the credentials in its URL, as a
+// relay from before headers does.
+async function switchableRelay() {
+  const http = await import("node:http");
+  const relay = { configStatus: 200, readsHeaders: true, urlOnly: false, connections: [], refused: 0 };
+  const server = http.createServer((req, res) => {
+    if (req.url !== "/config") return void res.writeHead(404).end();
+    if (relay.configStatus !== 200) return void res.writeHead(relay.configStatus).end();
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ github: null, ...(relay.readsHeaders && { credentials: "headers" }) }));
+  });
+  const wss = new WebSocketServer({ noServer: true });
+  server.on("upgrade", (req, socket, head) => {
+    const url = new URL(req.url, "http://relay");
+    if (relay.urlOnly && !url.searchParams.get("token")) {
+      relay.refused++;
+      socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => relay.connections.push({ url, headers: req.headers, ws }));
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  relay.url = `http://127.0.0.1:${server.address().port}`;
+  relay.close = () => (wss.close(), server.close());
+  return relay;
+}
+const until = async (ok, ms = 6000) => {
+  for (const end = Date.now() + ms; Date.now() < end && !ok(); ) await new Promise((r) => setTimeout(r, 25));
+};
+
+// One bad answer from a new relay's /config (a 502 from a proxy, a 429) must
+// not be taken for a relay from before: the secrets would go in the URL, and
+// the logs, until the process restarted. Only a 404, or a 200 that doesn't
+// say, means a relay from before; anything else is asked again.
+test("a /config that fails for a moment doesn't put the credentials in the URL", async () => {
+  const relay = await switchableRelay();
+  relay.configStatus = 502;
+  const conn = connectTo(relay.url);
+  try {
+    await new Promise((r) => setTimeout(r, 300));
+    relay.configStatus = 200;
+    await until(() => relay.connections.length > 0);
+    assert.ok(relay.connections.length > 0, "connected once /config answered");
+    for (const { url } of relay.connections) assert.equal(url.searchParams.has("token"), false);
+    assert.equal(relay.connections[0].headers["x-coffeehouse-token"], "t");
+  } finally {
+    conn.close();
+    relay.close();
+  }
+});
+
+// If a relay is rolled back to before headers, a plugin that chose headers
+// would be refused for good. A refused connection asks /config again.
+test("a relay rolled back to before headers is asked again, and gets the URL", async () => {
+  const relay = await switchableRelay();
+  const conn = connectTo(relay.url);
+  try {
+    await until(() => relay.connections.length > 0);
+    assert.equal(relay.connections[0].url.searchParams.has("token"), false, "headers first");
+    relay.readsHeaders = false;
+    relay.urlOnly = true;
+    relay.connections[0].ws.terminate();
+    await until(() => relay.connections.length > 1, 8000);
+    assert.ok(relay.refused >= 1, "refused once with headers");
+    assert.equal(relay.connections.at(-1).url.searchParams.get("token"), "t", "then connected the old way");
+  } finally {
+    conn.close();
+    relay.close();
+  }
+});
+
+// Someone running their own relay reads the README, not the code: say that the
+// plugin refuses a relay that isn't on https.
+test("the README says a relay you run yourself has to be on https", () => {
+  const readme = fs.readFileSync(new URL("../../../README.md", import.meta.url), "utf8");
+  const start = readme.indexOf("\n## Run your own relay");
+  const section = readme.slice(start, readme.indexOf("\n## ", start + 1));
+  assert.match(section, /https/i);
+  assert.match(section, /plain http/i, "and that plain http is refused, apart from your own machine");
 });

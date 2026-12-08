@@ -41972,13 +41972,16 @@ var RelayConnection = class {
     return this.store.state().owner === this.instance;
   }
   // Whether this relay reads the room's credentials from headers, as its GET
-  // /config says. A relay from before doesn't say so (or has no /config), and
-  // gets them in the URL as it always has. In the URL they end up in the
-  // relay's request logs, so a relay that says it reads headers never gets
-  // them there; if /config can't be reached, the next try asks again.
+  // /config says. A relay from before doesn't say so (a 200 without it), or
+  // has no /config (a 404), and gets them in the URL as it always has. In the
+  // URL they end up in the relay's request logs, so any other answer (a 502
+  // from a proxy, a 429) isn't taken for a relay from before: it throws, and
+  // the next try asks again. A refused connection forgets the answer (see
+  // onerror), so a relay rolled back to before headers is asked again too.
   async readsHeaders() {
     if (this.credentialsIn) return this.credentialsIn === "headers";
     const res = await fetch(new URL("/config", this.room.relayUrl), { signal: AbortSignal.timeout(1e4) });
+    if (!res.ok && res.status !== 404) throw new Error(`the relay's /config answered HTTP ${res.status}`);
     let says = null;
     try {
       says = res.ok ? (await res.json())?.credentials : null;
@@ -42054,6 +42057,7 @@ var RelayConnection = class {
         this.lastError = this.refused;
         return;
       }
+      if (status) this.credentialsIn = null;
       this.lastError = status ? `the relay at ${this.room.relayUrl} refused the connection (HTTP ${status})` : `can't connect to the relay at ${this.room.relayUrl} (the network may be down)`;
     };
     ws.onclose = (event) => {
