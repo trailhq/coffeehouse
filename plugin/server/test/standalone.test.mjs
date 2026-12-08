@@ -55,16 +55,30 @@ test("a sender's client is kept only as plain short text", () => {
   assert.equal(plainClient(null), null);
 });
 
-test("the invite a teammate receives works for any agent, and points to the install steps when known", () => {
+test("the invite a teammate receives works for any agent, and leaves the install steps to their own message", () => {
   const invite = "up1.abcdefghijklmnopqrstuvwxyz";
   const plain = inviteText(invite, { repository: null });
   assert.ok(plain.includes(invite));
   assert.doesNotMatch(plain, /Claudes|Load the Coffeehouse plugin/);
   assert.match(plain, /coding agent/);
   assert.match(plain, /Claude Code: \/coffeehouse:join/, "Claude Code users still get their command");
-  const linked = inviteText(invite, { repository: "https://github.com/acme/coffeehouse.git" });
-  assert.match(linked, /https:\/\/github\.com\/acme\/coffeehouse#quickstart/);
-  assert.doesNotMatch(inviteText(invite, { repository: "javascript:alert(1)" }), /javascript:/);
+  assert.doesNotMatch(plain, /Install|#quickstart/, "installing is the other message");
+});
+
+test("the install message gives Claude Code's two commands and says to restart, from the package's own repository", async () => {
+  const { installText } = await import("../src/agent.mjs");
+  const text = installText("https://github.com/acme/coffeehouse.git");
+  const lines = text.split("\n");
+  assert.ok(lines.includes("/plugin marketplace add acme/coffeehouse"), text);
+  assert.ok(lines.includes("/plugin install coffeehouse@coffeehouse"), text);
+  assert.match(text, /restart Claude Code/);
+  assert.match(text, /https:\/\/github\.com\/acme\/coffeehouse#quickstart/, "other agents get the link");
+  const plain = installText(null);
+  assert.doesNotMatch(plain, /\/plugin|acme/);
+  assert.match(plain, /coding agent/);
+  assert.match(plain, /restart/);
+  assert.doesNotMatch(installText("https://gitlab.example.com/acme/coffeehouse"), /\/plugin marketplace/, "only a GitHub repository makes a marketplace command");
+  assert.doesNotMatch(installText("javascript:alert(1)"), /javascript:/);
 });
 
 test("the server takes its version from its own package, which the plugin's manifest matches", () => {
@@ -193,12 +207,16 @@ test("inviteText with a code shows the code and no up1", () => {
   assert.doesNotMatch(text, /or later/);
 });
 
-test("inviteReply puts the message in a code block, whole, so it can be copied", async () => {
-  const { inviteReply } = await import("../src/agent.mjs");
+test("inviteReply gives the install steps and the invite as two code blocks, each copied on its own", async () => {
+  const { inviteReply, installText } = await import("../src/agent.mjs");
+  const install = installText("https://github.com/acme/coffeehouse");
   const message = inviteText(null, { repository: null, code: "K7QM-4XPA-9RTW-HD3F" });
-  const reply = inviteReply("Give the user this to send by direct message.", message);
-  assert.ok(reply.includes("```text\n" + message + "\n```"), reply);
-  assert.match(reply, /exactly as it is, in its code block/);
+  const reply = inviteReply("Give the user this to send by direct message.", install, message);
+  const installAt = reply.indexOf("```text\n" + install + "\n```");
+  const inviteAt = reply.indexOf("```text\n" + message + "\n```");
+  assert.ok(installAt >= 0 && inviteAt > installAt, reply);
+  assert.match(reply, /each in its own code block/);
+  assert.match(reply, /restart/);
 });
 
 test("a one-time invite says it works once", () => {

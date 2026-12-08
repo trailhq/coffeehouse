@@ -18,7 +18,7 @@ import { formatStats, roomStats } from "./stats.mjs";
 import { MAX_ROUNDS, REVIEW_KINDS, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
 import { postReview, reviewRecord } from "./review-post.mjs";
 import { checkoutReview, removeCopy, reviewChecks, reviewDiff, reviewFile, runCheck } from "./review-copy.mjs";
-import { AGENT_LABEL, agentTag, clientFeatures, experimentalWakeDeclared, hint, inviteReply, inviteText, messageLabel, plainClient, recipientName } from "./agent.mjs";
+import { AGENT_LABEL, agentTag, clientFeatures, experimentalWakeDeclared, hint, installText, inviteReply, inviteText, messageLabel, plainClient, recipientName } from "./agent.mjs";
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
 import { REPO_ROOM_FILES, badgeLink, badgeUrl, encodeInvite, githubRemoteRepo, newRoomRelay, repoInvite } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
@@ -659,7 +659,7 @@ async function invitation() {
     : "(anyone who has it can read the room, so don't post it in a public channel)";
   if (got.stale) return `No invite was made: ${STALE_INVITE}. Once the repo is pulled, ask again.`;
   if (got.code) {
-    return inviteReply(`Give the user this text to send their teammate by direct message ${warning}.`, inviteText(null, { repository: repository(), code: got.code, oneTime: got.oneTime === true }));
+    return inviteReply(`Give the user this text to send their teammate by direct message ${warning}.`, installText(repository()), inviteText(null, { code: got.code, oneTime: got.oneTime === true }));
   }
   if (isPrivate) {
     const why = got.notYet ? "the relay hasn't let this session in yet; try again in a moment" : got.failed;
@@ -671,7 +671,7 @@ async function invitation() {
       ? "The relay hasn't let this session in yet, so here is the full invite; /coffeehouse:invite gives a short code once it has."
       : `A short code couldn't be made (${got.failed}), so here is the full invite.`;
   const invite = encodeInvite({ ...room });
-  return inviteReply(`${why} Give the user this text to send their teammate by direct message ${warning}.`, inviteText(invite, { repository: repository() }));
+  return inviteReply(`${why} Give the user this text to send their teammate by direct message ${warning}.`, installText(repository()), inviteText(invite));
 }
 
 tool(

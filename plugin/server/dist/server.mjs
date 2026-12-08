@@ -40470,29 +40470,43 @@ function recipientName(name, known) {
   const person = LABEL.exec(name)?.[1];
   return person && known.has(person) ? person : name;
 }
-function inviteReply(lead, message) {
-  return `${lead} Show it to the user exactly as it is, in its code block, so they can copy it whole:
+function packageHome(repository2) {
+  return /^https:\/\/[^\s"'<>]+$/.test(repository2 ?? "") ? repository2.replace(/\.git$/, "").replace(/\/$/, "") : null;
+}
+function installText(repository2) {
+  const home2 = packageHome(repository2);
+  const github = home2?.match(/^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/)?.[1];
+  if (!github) {
+    return home2 ? `Install Coffeehouse in your coding agent first (skip this if you have it), then restart the agent: ${home2}#quickstart` : "Install Coffeehouse in your coding agent first (Claude Code, Codex, Grok Build or another; skip this if you have it), then restart the agent.";
+  }
+  return [
+    "Install Coffeehouse first (skip this if you have it). In Claude Code, run these two, then restart Claude Code:",
+    `/plugin marketplace add ${github}`,
+    "/plugin install coffeehouse@coffeehouse",
+    `In another coding agent: ${home2}#quickstart`
+  ].join("\n");
+}
+function inviteReply(lead, install, message) {
+  return `${lead} It is two messages, each in its own code block so each can be copied on its own: first the install steps, for a teammate who doesn't have Coffeehouse yet (they restart their agent after installing), then the invite. Show both to the user exactly as they are, each in its own code block:
+
+\`\`\`text
+${install}
+\`\`\`
 
 \`\`\`text
 ${message}
 \`\`\``;
 }
-function inviteText(invite, { repository: repository2 = null, code = null, oneTime = false } = {}) {
-  const home2 = /^https:\/\/[^\s"'<>]+$/.test(repository2 ?? "") ? repository2.replace(/\.git$/, "").replace(/\/$/, "") : null;
-  const install = home2 ? `1. Install Coffeehouse in your coding agent: ${home2}#quickstart` : "1. Install Coffeehouse in your coding agent (Claude Code, Codex, Grok Build or another).";
+function inviteText(invite, { code = null, oneTime = false } = {}) {
   if (code) {
     return [
-      "Join my coffeehouse so our coding agents can share notes as we work.",
-      install,
-      "2. In Claude Code, run this, with your name in place of Your Name (in another agent, ask it to join with the code):",
+      "Join my coffeehouse so our coding agents can share notes as we work. In Claude Code, run this, with your name in place of Your Name (in another agent, ask it to join with the code):",
       `/coffeehouse:join ${code} Your Name`,
       ...oneTime ? ["It's just for you: it works once, within 12 hours."] : []
     ].join("\n");
   }
   return [
-    "Join my coffeehouse so our coding agents can share notes as we work.",
-    install,
-    "2. Ask your agent to join with this invite (in Claude Code: /coffeehouse:join followed by the invite):",
+    "Join my coffeehouse so our coding agents can share notes as we work. Ask your coding agent to join with this invite (in Claude Code: /coffeehouse:join followed by the invite):",
     invite
   ].join("\n");
 }
@@ -43262,7 +43276,7 @@ async function invitation() {
   const warning = isPrivate ? "(it's for one person: it works once, within 12 hours, and nobody else can use it after them)" : "(anyone who has it can read the room, so don't post it in a public channel)";
   if (got.stale) return `No invite was made: ${STALE_INVITE}. Once the repo is pulled, ask again.`;
   if (got.code) {
-    return inviteReply(`Give the user this text to send their teammate by direct message ${warning}.`, inviteText(null, { repository: repository(), code: got.code, oneTime: got.oneTime === true }));
+    return inviteReply(`Give the user this text to send their teammate by direct message ${warning}.`, installText(repository()), inviteText(null, { code: got.code, oneTime: got.oneTime === true }));
   }
   if (isPrivate) {
     const why2 = got.notYet ? "the relay hasn't let this session in yet; try again in a moment" : got.failed;
@@ -43270,7 +43284,7 @@ async function invitation() {
   }
   const why = got.unsupported ? "This relay doesn't support short codes yet, so here is the full invite." : got.notYet ? "The relay hasn't let this session in yet, so here is the full invite; /coffeehouse:invite gives a short code once it has." : `A short code couldn't be made (${got.failed}), so here is the full invite.`;
   const invite = encodeInvite({ ...room });
-  return inviteReply(`${why} Give the user this text to send their teammate by direct message ${warning}.`, inviteText(invite, { repository: repository() }));
+  return inviteReply(`${why} Give the user this text to send their teammate by direct message ${warning}.`, installText(repository()), inviteText(invite));
 }
 tool(
   "make_private",

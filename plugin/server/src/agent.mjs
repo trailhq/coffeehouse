@@ -117,35 +117,51 @@ export function recipientName(name, known) {
   return person && known.has(person) ? person : name;
 }
 
-// What a teammate receives to join: install steps for whatever agent they
-// use, then the invite. The link comes from the package's own metadata, so
-// another team's build points to its own instructions.
-// With a short code, the code takes the invite's place.
+// What a teammate receives to join comes as two messages. The first installs
+// Coffeehouse, for someone who doesn't have it yet: Claude Code loads a new
+// plugin only after a restart, so the invite can't sit in the same message as
+// a step that needs one. The commands and link come from the package's own
+// metadata, so another team's build points to its own repository.
+// The second is the invite; with a short code, the code takes the invite's place.
+
+function packageHome(repository) {
+  return /^https:\/\/[^\s"'<>]+$/.test(repository ?? "") ? repository.replace(/\.git$/, "").replace(/\/$/, "") : null;
+}
+
+export function installText(repository) {
+  const home = packageHome(repository);
+  const github = home?.match(/^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/)?.[1];
+  if (!github) {
+    return home
+      ? `Install Coffeehouse in your coding agent first (skip this if you have it), then restart the agent: ${home}#quickstart`
+      : "Install Coffeehouse in your coding agent first (Claude Code, Codex, Grok Build or another; skip this if you have it), then restart the agent.";
+  }
+  return [
+    "Install Coffeehouse first (skip this if you have it). In Claude Code, run these two, then restart Claude Code:",
+    `/plugin marketplace add ${github}`,
+    "/plugin install coffeehouse@coffeehouse",
+    `In another coding agent: ${home}#quickstart`,
+  ].join("\n");
+}
 
 // The tool reply around an invite: the message goes in a code block, so the
 // desktop app shows it with a copy button and a terminal sets it apart, and
 // the person sends it whole. The message has no backticks, so the fence
 // can't break.
-export function inviteReply(lead, message) {
-  return `${lead} Show it to the user exactly as it is, in its code block, so they can copy it whole:\n\n\`\`\`text\n${message}\n\`\`\``;
+export function inviteReply(lead, install, message) {
+  return `${lead} It is two messages, each in its own code block so each can be copied on its own: first the install steps, for a teammate who doesn't have Coffeehouse yet (they restart their agent after installing), then the invite. Show both to the user exactly as they are, each in its own code block:\n\n\`\`\`text\n${install}\n\`\`\`\n\n\`\`\`text\n${message}\n\`\`\``;
 }
 
-export function inviteText(invite, { repository = null, code = null, oneTime = false } = {}) {
-  const home = /^https:\/\/[^\s"'<>]+$/.test(repository ?? "") ? repository.replace(/\.git$/, "").replace(/\/$/, "") : null;
-  const install = home ? `1. Install Coffeehouse in your coding agent: ${home}#quickstart` : "1. Install Coffeehouse in your coding agent (Claude Code, Codex, Grok Build or another).";
+export function inviteText(invite, { code = null, oneTime = false } = {}) {
   if (code) {
     return [
-      "Join my coffeehouse so our coding agents can share notes as we work.",
-      install,
-      "2. In Claude Code, run this, with your name in place of Your Name (in another agent, ask it to join with the code):",
+      "Join my coffeehouse so our coding agents can share notes as we work. In Claude Code, run this, with your name in place of Your Name (in another agent, ask it to join with the code):",
       `/coffeehouse:join ${code} Your Name`,
       ...(oneTime ? ["It's just for you: it works once, within 12 hours."] : []),
     ].join("\n");
   }
   return [
-    "Join my coffeehouse so our coding agents can share notes as we work.",
-    install,
-    "2. Ask your agent to join with this invite (in Claude Code: /coffeehouse:join followed by the invite):",
+    "Join my coffeehouse so our coding agents can share notes as we work. Ask your coding agent to join with this invite (in Claude Code: /coffeehouse:join followed by the invite):",
     invite,
   ].join("\n");
 }
