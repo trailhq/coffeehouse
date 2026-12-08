@@ -166,8 +166,9 @@ Publish your repo's room, and everyone who opens Claude Code or Codex in the rep
 1. Start a room in the repo. While you're its only member, the room pane offers **Share with the repo**, which writes the invite into `.coffeehouse.json` at the root of the repo for you; or copy the invite yourself.
 2. Commit `.coffeehouse.json`. (`.claude/coffeehouse.json` and the older `.claude/unpair.json` still work.)
    ```json
-   { "invite": "up1.…" }
+   { "name": "Checkout team", "invite": "up1.…" }
    ```
+   `name` is what the room is called wherever it's offered or listed. Share with the repo fills it in with the room's purpose or the repo's folder name; change it to anything. Without one, the folder name is shown.
 3. Run `/coffeehouse:badge` and paste what it gives you at the top of your README. You get a live `coffeehouse | 3 active` badge, like ours at the top of this page. It counts the people who worked in their session in the last ten minutes, not every session left open, and shows counts only, never names or messages.
 
 Each person joins only after they say yes. Anyone who can read the repo can read the room, so only publish a room you'd share with every reader.

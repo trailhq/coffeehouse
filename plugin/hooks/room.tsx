@@ -561,10 +561,10 @@ export const roomHooks: Hooks = on => {
       <Box key={key} flexDirection="row" alignItems="center" justifyContent="space-between" gap={1} {...ground}>
         <Box flexDirection="column" flexShrink={1} minWidth={0}>
           <Box flexDirection="row" alignItems="center" gap={1}>
-            <Text weight="semibold" wrap="truncate-end">{place.label}</Text>
+            <Text weight="semibold" wrap="truncate-end">{place.roomName ?? place.label}</Text>
             {label}
           </Box>
-          <Text dimColor size="footnote" wrap="truncate-middle">{place.shown}</Text>
+          <Text dimColor size="footnote" wrap="truncate-middle">{place.roomName ? `${place.label} · ${place.shown}` : place.shown}</Text>
         </Box>
         {action}
       </Box>

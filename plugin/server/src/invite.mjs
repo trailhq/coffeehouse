@@ -10,8 +10,10 @@ import path from "node:path";
 const PREFIX = "up1.";
 
 // Where a repo publishes its room, so that everyone working in it is offered
-// the same room: { "invite": "up1..." }, and the relay its new rooms use,
-// { "relay": "https://..." }. Committing an invite shares the room with
+// the same room: { "name": "Checkout team", "invite": "up1..." }, and the
+// relay its new rooms use, { "relay": "https://..." }. "name" is what the
+// room is called wherever it's offered or listed; without one, the repo's
+// folder name is shown, as older versions do. Committing an invite shares the room with
 // everyone who can read the repo, which is the point; keep it out of repos
 // you wouldn't share the room with.
 //
@@ -57,9 +59,10 @@ export function decodeInvite(invite) {
 }
 
 // The invite a repo publishes (see REPO_ROOM_FILES), with the file it came
-// from; null when there is none or it isn't a well-formed invite. The file
-// comes from the repo, so only a decodable invite is passed on, never other
-// text.
+// from and the room's name (roomName, null without one); null when there is
+// none or it isn't a well-formed invite. The file comes from the repo, so
+// only a decodable invite is passed on, and its name only as a cleaned
+// label (see cleanLabel).
 export function repoInvite(projectDir) {
   for (const file of REPO_ROOM_FILES) {
     const parsed = readRoomFile(projectDir, file);
@@ -69,12 +72,22 @@ export function repoInvite(projectDir) {
     const invite = typeof parsed.invite === "string" ? parsed.invite.trim() : "";
     if (!/^up1\.[A-Za-z0-9_-]+$/.test(invite)) return null;
     try {
-      return { invite, file, ...decodeInvite(invite) };
+      return { invite, file, roomName: cleanLabel(typeof parsed.name === "string" ? parsed.name : "") || null, ...decodeInvite(invite) };
     } catch {
       return null;
     }
   }
   return null;
+}
+
+// A label as the agent may see it: what a room's member typed, so plain
+// characters only, on one line, at most 60.
+export function cleanLabel(text) {
+  return String(text ?? "")
+    .replace(/[^\w ./'@:#();,!?-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 60);
 }
 
 // The relay a repo names for new rooms, and the file it names it in, so a

@@ -146,7 +146,7 @@ async function registerRoom() {
   const creator = store.state().creator ?? room.creator === true;
   if (!shouldRegister({ creator, repoFilePublishesThisRoom: publishes })) return;
   const visibility = roomVisibility();
-  const label = room.label ?? githubRemoteRepo(originUrl(dir)) ?? path.basename(top ?? dir);
+  const label = room.label ?? (publishes ? published.roomName : null) ?? githubRemoteRepo(originUrl(dir)) ?? path.basename(top ?? dir);
   const done = new Set(room.registered ?? []);
   const invite = { ...room };
   for (const commit of commits) {
@@ -800,10 +800,11 @@ tool(
   async ({ invite, repo_room, name }) => {
     if (store.room()) return fail("This project is already in a room. Use the leave tool first.");
     if ((invite === undefined) === (repo_room === undefined)) return fail("Give either an invite or repo_room, not both.");
+    let chosen = null;
     if (repo_room !== undefined) {
       // Looked up again here: the invite never passes through the agent.
       const found = repoRooms[repo_room] ? repoRooms : await repoRoomsHere();
-      const chosen = found[repo_room];
+      chosen = found[repo_room];
       if (!chosen) return fail("There's no such room in this repo's list; call the start tool to see it again.");
       if (!chosen.joinable) return fail(`That room is private: ask ${chosen.ask?.join(" or ") || "someone in it"} for an invite.`);
       invite = encodeInvite(chosen.invite);
@@ -832,7 +833,8 @@ tool(
       }
       if (pasted) pendingJoins.set(pasted, { parts, member });
     }
-    const room = { ...credentials, name: name.trim(), member };
+    const label = joinedRoomName(parts, chosen);
+    const room = { ...credentials, name: name.trim(), member, ...(label && { label }) };
     store.saveRoom(room);
     connect(room);
     quietSignIn(room);
@@ -887,6 +889,16 @@ tool(
     return text(welcomeBrief(room.name));
   },
 );
+
+// What a room just joined is called: the name this folder's repo publishes
+// for it (see repoInvite), else the label the relay's repo directory gave
+// it; null when neither names it.
+function joinedRoomName(parts, chosen) {
+  const top = repoTop(store.projectDir);
+  const published = repoInvite(store.projectDir) ?? (top ? repoInvite(top) : null);
+  if (published?.roomName && published.room === parts.room && sameRelay(published.relayUrl, parts.relayUrl)) return published.roomName;
+  return chosen?.source === "directory" && chosen.label ? cleanLabel(chosen.label) : null;
+}
 
 // Waits until the room's history has stopped arriving after a join (the
 // relay sends it all on sync), up to a few seconds.
@@ -1305,6 +1317,7 @@ tool(
     return text(
       [
         `You are ${room.name} in room ${room.room} on ${room.relayUrl}. ${github}`,
+        room.label ? `The room is called ${JSON.stringify(cleanLabel(room.label))}.` : null,
         s.requireSignIn ? "This room requires GitHub sign-in." : null,
         signIn && signIn.room === room.room && signIn.status !== "done" ? signInText(signIn) : null,
         connection?.needsSignIn ? `Waiting on sign-in: ${connection.needsSignIn}.` : null,

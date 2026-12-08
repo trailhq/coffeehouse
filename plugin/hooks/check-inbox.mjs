@@ -60,7 +60,7 @@ import { vetSkill } from "../server/src/review-skill.mjs";
 import { publishRoom, roomsHere } from "../server/src/rooms.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
-import { Store, adoptRooms, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, pruneAgentSessions, settings } from "../server/src/store.mjs";
+import { Store, adoptRooms, agentSessionDir, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings } from "../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features and
 // --agent flags. --agent names the agent whose sessions these are, the same
@@ -93,17 +93,18 @@ const event = args[0];
 const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "answered", "seen", "rooms", "publish", "inside", "skill"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
-// The session's folder, as its hooks see it: where it moved to, if the app
-// moved it out of a folder it made (see hookProjectDir). Recorded for the MCP
-// server, which may have been started in another one (see bindSession).
-const claudePid = /^\d+$/.test(process.env.CLAUDE_PID ?? "") ? process.env.CLAUDE_PID : null;
-const store = new Store(homeDir(), hookProjectDir(process.env, input.cwd, claudePid && boundProjectDir(homeDir(), claudePid)));
-if (process.env.CLAUDE_PID) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir);
+// The session's folder, as its hooks see it: the one it's in now, wherever
+// it moved (see hookProjectDir). Recorded for the MCP server, which may have
+// been started in another one (see bindSession, bindAgentSession).
 // An agent the server wakes (Codex, see server/src/wake.mjs): its hooks name
 // its sessions, say when their turns run, and hold a woken turn to
 // Coffeehouse's own tools. The hold comes first and fails closed: if it
 // can't read what it needs, the tool call is denied.
 const session = FEATURES.serverWake && typeof input.session_id === "string" && input.session_id ? input.session_id : null;
+const claudePid = /^\d+$/.test(process.env.CLAUDE_PID ?? "") ? process.env.CLAUDE_PID : null;
+const bound = claudePid ? boundProjectDir(homeDir(), claudePid) : session ? agentSessionDir(homeDir(), session) : null;
+const store = new Store(homeDir(), hookProjectDir(process.env, input.cwd, bound));
+if (process.env.CLAUDE_PID) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir);
 if (FEATURES.serverWake && event === "pretool") {
   try {
     gateTool();
@@ -963,7 +964,7 @@ function offerRepoRoom() {
     hookSpecificOutput: {
       hookEventName: "SessionStart",
       additionalContext:
-        `This repo has a coffeehouse for the people working on it: teammates' ${FEATURES.commands ? "Claude" : "coding-agent"} sessions share decisions and questions there. ` +
+        `This repo has a coffeehouse${repo.roomName ? `, ${JSON.stringify(repo.roomName)},` : ""} for the people working on it: teammates' ${FEATURES.commands ? "Claude" : "coding-agent"} sessions share decisions and questions there. ` +
         "When the user first writes, mention it in one line and ask whether to join; don't join unless they say yes. " +
         `To join, call the join tool with the invite from ${repo.file}.${name}`,
     },

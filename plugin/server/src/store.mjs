@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { repoInvite } from "./invite.mjs";
 
 export const KINDS = ["tell", "ask", "answer"];
 
@@ -191,21 +192,59 @@ export function projectDirFrom(env = process.env, fallback = process.cwd()) {
   return filled(env.COFFEEHOUSE_PROJECT_DIR) || filled(env.UNPAIR_PROJECT_DIR) || filled(env.CLAUDE_PROJECT_DIR) || fallback;
 }
 
-// The folder a hook's session is in. CLAUDE_PROJECT_DIR is the folder the
-// session started in: when the desktop app moves a session out of a folder it
-// made (see isSpareFolder) into a project, the session's hooks keep that old
-// CLAUDE_PROJECT_DIR and only the folder they run in (`cwd`) moves. So a
-// folder the app made counts only while the hook runs inside it. Run
-// anywhere else, the session is in the folder already recorded for it
-// (`bound`) if the hook runs inside that one, as it does once Claude cds into
-// a subfolder, and otherwise in the folder the hook runs in. `cwd` is what
-// the agent told the hook; the room pane, which runs the same script, tells
-// it nothing and gets the current folder as CLAUDE_PROJECT_DIR.
-export function hookProjectDir(env, cwd, bound) {
-  const named = projectDirFrom(env, cwd || process.cwd());
-  if (!cwd || !isSpareFolder(named) || isWithin(cwd, named)) return named;
-  if (bound && !isSpareFolder(bound) && isWithin(cwd, bound)) return bound;
-  return cwd;
+// The folder a hook's session is in, so its room follows the session from
+// folder to folder. CLAUDE_PROJECT_DIR (`named`) is the folder the session
+// started in and never changes; `cwd`, the folder the agent told the hook it
+// runs in, moves with the session; `bound` is the folder already recorded
+// for it. Inside the folder it started in or the one recorded, the session
+// stays there, unless a folder between (a package of a monorepo) has a room
+// of its own. Anywhere else it is in the nearest folder up to its repo's
+// root that has a room on this machine or publishes one, else the repo's
+// root: another repo is another room, or none. Outside any repo, with no
+// room found (a cd into /tmp), it stays where it was. A folder the desktop
+// app made (see isSpareFolder) counts only while the hook runs inside it.
+// The room pane, which runs the same script, tells it no `cwd` and gets the
+// current folder as CLAUDE_PROJECT_DIR.
+export function hookProjectDir(env, cwd, bound, home = homeDir(env)) {
+  if (!cwd) return projectDirFrom(env, process.cwd());
+  const named = projectDirFrom(env, null);
+  const anchor = [named, bound].find((dir) => dir && !isSpareFolder(dir) && isWithin(cwd, dir));
+  if (anchor) return roomFolderUpTo(cwd, anchor, home) ?? anchor;
+  if (named && isSpareFolder(named) && isWithin(cwd, named)) return named;
+  const repo = gitRoot(cwd);
+  const found = roomFolderUpTo(cwd, repo, home);
+  if (found) return found;
+  if (repo) return repo;
+  return [bound, named].find((dir) => dir && !isSpareFolder(dir)) ?? cwd;
+}
+
+// The nearest folder from `dir` up to `top` (or the filesystem's root) that
+// has a room on this machine or a published room; null when none does.
+function roomFolderUpTo(dir, top, home) {
+  const stop = top ? realOrResolved(top) : null;
+  let at = realOrResolved(dir);
+  for (;;) {
+    if (new Store(home, at).room() || repoInvite(at)) return at;
+    if (at === stop) return null;
+    const up = path.dirname(at);
+    if (up === at) return null;
+    at = up;
+  }
+}
+
+// The nearest folder at or above `dir` that holds .git (a repo's root or a
+// worktree's), without running git: hooks run on every tool call. The home
+// folder and those above it don't count: a home kept in git (dotfiles) isn't
+// a project.
+function gitRoot(dir, userHome = os.homedir()) {
+  let at = realOrResolved(dir);
+  for (;;) {
+    if (isWithin(userHome, at)) return null;
+    if (fs.existsSync(path.join(at, ".git"))) return at;
+    const up = path.dirname(at);
+    if (up === at) return null;
+    at = up;
+  }
 }
 
 // Whether `dir` is `parent` or a folder inside it, after links are resolved
