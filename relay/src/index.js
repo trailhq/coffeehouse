@@ -75,6 +75,7 @@ export default {
 
     const codes = url.pathname.match(/^\/rooms\/([^/]+)\/(?:codes|redeem)$/);
     if (codes && request.method === "POST") {
+      if (!(await allowed(env.LIMIT_CONNECTS, clientKey(request)))) return tooMany("invite requests");
       try {
         validateRoomId(codes[1]);
       } catch (err) {
@@ -108,6 +109,7 @@ export default {
         if (!(await allowed(env.LIMIT_CONNECTS, clientKey(request)))) return tooMany("repo lookups");
         return Response.json({ rooms: await env.DIRECTORY.getByName(`repo:${repo[1]}`).listRooms() });
       }
+      if (!(await allowed(env.LIMIT_CONNECTS, clientKey(request)))) return tooMany("repo listings");
       let roomId;
       try {
         roomId = validateRoomId(request.method === "DELETE" ? repo[2] : (await request.clone().json())?.room);
@@ -163,6 +165,8 @@ export { Directory };
 // Not exported: the Workers runtime takes every export of this module for a
 // handler, and refuses to start on anything else.
 const MAX_CODES_PER_ROOM = 100;
+// A private room's invites that are neither used nor expired.
+const MAX_OPEN_TICKETS = 100;
 
 export class Room extends DurableObject {
   constructor(ctx, env) {
@@ -271,9 +275,10 @@ export class Room extends DurableObject {
   privateRefusal(secretHash) {
     if (this.visibility() !== "private") return null;
     const admitted = this.sql.exec(`SELECT 1 FROM admitted WHERE secret_hash = ?`, secretHash).toArray().length > 0;
-    // A room from before visibility, made private by the relay's policy
-    // (ROOM_VISIBILITY): nobody was admitted, so the members it knew stay.
-    const before = !this.meta("visibility") && this.isMemberSecret(secretHash);
+    // A room the relay's policy (ROOM_VISIBILITY) made private, from before
+    // visibility or stored as public: nobody was admitted, so the members it
+    // knew stay.
+    const before = this.meta("visibility") !== "private" && this.isMemberSecret(secretHash);
     return admitted || before ? null : "this is a private room: join with an invite code";
   }
 
@@ -316,10 +321,17 @@ export class Room extends DurableObject {
     }
   }
 
-  // Drops every invite code this room made (a room going private, or rotated).
-  async dropCodes() {
+  // Retires every standing code this room made (a room going private, or
+  // rotated): each keeps its reason, so nobody learns a code never existed
+  // and no other room can claim it. One that can't be reached now is still
+  // forgotten here; the room has moved on either way.
+  async retireCodes(reason) {
     for (const { lookup } of this.sql.exec(`SELECT lookup FROM codes`).toArray()) {
-      await this.env.DIRECTORY.getByName(`code:${lookup}`).drop();
+      try {
+        await this.env.DIRECTORY.getByName(`code:${lookup}`).retire(reason);
+      } catch (err) {
+        console.error(`retiring a code failed: ${err?.message ?? err}`);
+      }
     }
     this.sql.exec(`DELETE FROM codes`);
   }
@@ -539,7 +551,13 @@ export class Room extends DurableObject {
       } catch {
         // Recorded without a name.
       }
-      const expiresAt = Date.now() + policyOf(this.env).ttlHours * 60 * 60 * 1000;
+      const now = Date.now();
+      // Unused invites that expired over a week ago are forgotten.
+      this.sql.exec(`DELETE FROM tickets WHERE redeemed_by IS NULL AND expires_at < ?`, now - 7 * 24 * 60 * 60 * 1000);
+      if (this.sql.exec(`SELECT 1 FROM tickets WHERE hash = ?`, ticketHash).toArray().length) return new Response("that invite already exists; make a new one", { status: 409 });
+      const open = this.sql.exec(`SELECT COUNT(*) AS n FROM tickets WHERE redeemed_by IS NULL AND expires_at > ?`, now).toArray()[0].n;
+      if (open >= MAX_OPEN_TICKETS) return new Response(`this room has ${MAX_OPEN_TICKETS} open invites; wait for some to be used or expire`, { status: 409 });
+      const expiresAt = now + policyOf(this.env).ttlHours * 60 * 60 * 1000;
       if (!(await this.env.DIRECTORY.getByName(`code:${lookup}`).put({ room, sealed, expiresAt }))) return new Response("that code is taken; make a new one", { status: 409 });
       this.sql.exec(
         `INSERT INTO tickets (hash, lookup, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
@@ -811,7 +829,7 @@ export class Room extends DurableObject {
           this.sql.exec(`INSERT OR IGNORE INTO admitted (secret_hash, via, at) VALUES (?, 'before private', ?)`, secret_hash, now);
         }
       }
-      await this.dropCodes();
+      await this.retireCodes("this room is now private: ask a member for a new invite");
       await this.clearRepoInvites();
       for (const peer of this.live()) {
         try {
@@ -840,11 +858,12 @@ export class Room extends DurableObject {
       if (!this.meta("badge_key")) this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('badge_key', ?)`, await badgeKey(current));
       this.sql.exec(`INSERT OR IGNORE INTO former_tokens (hash, until) VALUES (?, ?)`, current, Date.now());
       this.sql.exec(`UPDATE meta SET value = ? WHERE key = 'token_hash'`, frame.tokenHash);
-      for (const { lookup } of this.sql.exec(`SELECT lookup FROM codes`).toArray()) {
-        await this.env.DIRECTORY.getByName(`code:${lookup}`).retire("this room's invite was changed: pull the repo's latest .coffeehouse.json, or ask a member for the new invite");
+      await this.retireCodes("this room's invite was changed: pull the repo's latest .coffeehouse.json, or ask a member for the new invite");
+      try {
+        await this.clearRepoInvites();
+      } catch (err) {
+        console.error(`clearing repo invites failed: ${err?.message ?? err}`);
       }
-      this.sql.exec(`DELETE FROM codes`);
-      await this.clearRepoInvites();
       for (const peer of this.live()) {
         try {
           peer.send(JSON.stringify({ type: "notice", text: `${name} changed this room's invite` }));

@@ -1,13 +1,12 @@
 // The relay's directory: one Durable Object per entry, reached by name.
 //
 //   repo:<repoKey>  a repo's rooms. The key is a hash of the repo's first
-//                   commit, so only someone with a clone can ask; a public
-//                   room's invite is sealed under that commit, a private
-//                   room's entry carries none.
-//   code:<lookup>   an invite code's sealed copy. The lookup is a hash of the
-//                   code, and the copy is sealed under a key derived from the
-//                   code, so the relay can neither read the invite nor find
-//                   the code from what it stores.
+//                   commit; a public room's invite is sealed under that
+//                   commit (anyone who knows it can open it, as a public
+//                   room intends), a private room's entry carries none.
+//   code:<lookup>   an invite code's sealed copy. The lookup and the key
+//                   come from one scrypt call on the code, so the relay can
+//                   neither read the invite nor test guesses quickly.
 //
 // Each object holds one row: the room it belongs to, so the room can drop it.
 
@@ -114,8 +113,9 @@ export class Directory extends DurableObject {
     const row = this.sql.exec(`SELECT sealed, expires_at, retired FROM code WHERE id = 1`).toArray()[0];
     if (row?.retired) return { retired: String(row.retired) };
     if (row?.expires_at != null && Date.now() > row.expires_at) {
-      await this.drop();
-      return null;
+      // Retired, not deleted: a deleted lookup could be claimed by another room.
+      await this.retire("this invite expired; ask for a new one");
+      return { retired: "this invite expired; ask for a new one" };
     }
     return row?.sealed ? { sealed: row.sealed } : null;
   }

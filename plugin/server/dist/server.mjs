@@ -9515,7 +9515,7 @@ var require_websocket = __commonJS({
     var net = __require("net");
     var querystring = __require("querystring");
     var tls = __require("tls");
-    var { randomBytes: randomBytes2, createHash: createHash6 } = __require("crypto");
+    var { randomBytes: randomBytes2, createHash: createHash5 } = __require("crypto");
     var { Duplex, Readable } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -10206,7 +10206,7 @@ var require_websocket = __commonJS({
           abortHandshake(websocket, socket, "Invalid Upgrade header");
           return;
         }
-        const digest = createHash6("sha1").update(key + GUID).digest("base64");
+        const digest = createHash5("sha1").update(key + GUID).digest("base64");
         if (res.headers["sec-websocket-accept"] !== digest) {
           abortHandshake(websocket, socket, "Invalid Sec-WebSocket-Accept header");
           return;
@@ -10591,7 +10591,7 @@ var require_websocket_server = __commonJS({
     var EventEmitter = __require("events");
     var http = __require("http");
     var { Duplex } = __require("stream");
-    var { createHash: createHash6 } = __require("crypto");
+    var { createHash: createHash5 } = __require("crypto");
     var extension2 = require_extension();
     var PerMessageDeflate2 = require_permessage_deflate();
     var subprotocol2 = require_subprotocol();
@@ -10901,7 +10901,7 @@ var require_websocket_server = __commonJS({
           );
         }
         if (this._state > RUNNING) return abortHandshake(socket, 503);
-        const digest = createHash6("sha1").update(key + GUID).digest("base64");
+        const digest = createHash5("sha1").update(key + GUID).digest("base64");
         const headers = [
           "HTTP/1.1 101 Switching Protocols",
           "Upgrade: websocket",
@@ -40389,7 +40389,7 @@ var StdioServerTransport = class {
 
 // src/server.mjs
 import { execFileSync as execFileSync3, spawn as spawn4 } from "node:child_process";
-import { createHash as createHash5, randomBytes } from "node:crypto";
+import { createHash as createHash4, randomBytes } from "node:crypto";
 import path8 from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -42315,13 +42315,19 @@ var RelayConnection = class {
         const { formerToken, ...rest } = this.store.room();
         this.store.saveRoom(rest);
       }
+      let tokenCurrent = frame.tokenCurrent !== false;
+      if (this.store.room()?.pendingToken) {
+        const { pendingToken, code, ...rest } = this.store.room();
+        this.store.saveRoom(tokenCurrent ? { ...rest, ...code && { code } } : { ...rest, token: pendingToken });
+        tokenCurrent = true;
+      }
       this.store.updateState({
         visibility: frame.visibility === "private" ? "private" : "public",
         creator: frame.creator === true,
         badgeKey: typeof frame.badgeKey === "string" && /^[A-Za-z0-9_-]{22}$/.test(frame.badgeKey) ? frame.badgeKey : null,
         // false after the creator rotated the invite away from our token
         // (an older relay leaves it out: treat that as current).
-        tokenCurrent: frame.tokenCurrent !== false
+        tokenCurrent
       });
       return;
     }
@@ -42531,7 +42537,7 @@ var RelayConnection = class {
 };
 
 // src/codes.mjs
-import { createHash as createHash4, scrypt as scryptCb } from "node:crypto";
+import { scrypt as scryptCb } from "node:crypto";
 import { promisify } from "node:util";
 
 // src/repo.mjs
@@ -42713,21 +42719,25 @@ function sixteenOf(code) {
   if (!sixteen) throw new Error("that isn't an invite code");
   return sixteen;
 }
-function codeLookup(code) {
-  return createHash4("sha256").update(`coffeehouse-code-lookup:${sixteenOf(code)}`).digest("base64url");
+async function codeKeys(code) {
+  const both = Buffer.from(await scrypt(sixteenOf(code), SEAL_CONTEXT, 64, SCRYPT));
+  return { lookup: both.subarray(0, 32).toString("base64url"), key: both.subarray(32).toString("base64url") };
+}
+async function codeLookup(code) {
+  return (await codeKeys(code)).lookup;
 }
 async function wrapKey(secret, salt) {
   return Buffer.from(await scrypt(secret, salt, 32, SCRYPT)).toString("base64url");
 }
 async function sealInvite(code, invite) {
-  const key = await wrapKey(sixteenOf(code), codeLookup(code));
+  const { key } = await codeKeys(code);
   const { relayUrl, room, token, key: roomKey, ticket } = invite;
   return encrypt(key, { u: relayUrl, r: room, t: token, k: roomKey, ...ticket && { x: ticket } }, SEAL_CONTEXT);
 }
 async function openInvite(code, sealed) {
   let opened;
   try {
-    opened = await decrypt(await wrapKey(sixteenOf(code), codeLookup(code)), sealed, SEAL_CONTEXT);
+    opened = await decrypt((await codeKeys(code)).key, sealed, SEAL_CONTEXT);
   } catch {
     throw new Error("this code doesn't open the invite");
   }
@@ -42759,7 +42769,7 @@ async function resolveInvite(text2, { fetchCode: fetchCode2, defaultRelay }) {
   const relay = parsed.relayUrl ?? defaultRelay;
   let sealed;
   try {
-    sealed = await fetchCode2(relay, codeLookup(parsed.code));
+    sealed = await fetchCode2(relay, await codeLookup(parsed.code));
   } catch (err) {
     if (err?.fromRelay) throw new Error(err.message);
     throw new Error(`couldn't reach ${relay} to look up the code`);
@@ -43175,7 +43185,7 @@ tool(
     }
     let created;
     try {
-      created = await createRoom(relayUrl, createHash5("sha256").update(member).digest("base64url"), visibility);
+      created = await createRoom(relayUrl, createHash4("sha256").update(member).digest("base64url"), visibility);
     } catch (err) {
       return fail(`Couldn't create a room: ${err.message}`);
     }
@@ -43243,8 +43253,8 @@ async function oneTimeCode() {
   const ticket = randomBytes(32).toString("base64url");
   const invite = { ...room };
   const sealed = await sealInvite(code, { ...invite, ticket });
-  const ticketHash = createHash5("sha256").update(ticket).digest("base64url");
-  if (await uploadCode(invite, { lookup: codeLookup(code), sealed, ticketHash }) === "unsupported") {
+  const ticketHash = createHash4("sha256").update(ticket).digest("base64url");
+  if (await uploadCode(invite, { lookup: await codeLookup(code), sealed, ticketHash }) === "unsupported") {
     throw new Error("this relay doesn't support private rooms yet");
   }
   return { code, oneTime: true };
@@ -43258,7 +43268,7 @@ async function standingCode() {
   const code = newCode();
   const invite = { ...room };
   const sealed = await sealInvite(code, invite);
-  if (await uploadCode(invite, { lookup: codeLookup(code), sealed }) === "unsupported") return { unsupported: true };
+  if (await uploadCode(invite, { lookup: await codeLookup(code), sealed }) === "unsupported") return { unsupported: true };
   if (store.room()?.room === room.room) store.saveRoom({ ...store.room(), code });
   return { code };
 }
@@ -43316,12 +43326,18 @@ tool(
     if (roomVisibility() === "private") return fail("A private room has no standing invite to change: its invites work once and expire on their own.");
     if (!store.state().creator) return fail("Only the room's creator can change its invite.");
     const token = randomBytes(32).toString("base64url");
+    store.saveRoom({ ...store.room(), pendingToken: token });
     try {
-      await connection.admin({ type: "rotate", tokenHash: createHash5("sha256").update(token).digest("base64url") });
+      await connection.admin({ type: "rotate", tokenHash: createHash4("sha256").update(token).digest("base64url") });
     } catch (err) {
-      return fail(`Couldn't change the invite: ${err.message}`);
+      if (err.message !== "the relay didn't answer") {
+        const { pendingToken: pendingToken2, ...rest2 } = store.room();
+        store.saveRoom(rest2);
+        return fail(`Couldn't change the invite: ${err.message}`);
+      }
+      return fail(`Couldn't confirm the invite change: ${err.message}. If the relay made it, this session picks up the new invite when it reconnects; run /coffeehouse:rotate again only if the old invite still works.`);
     }
-    const { code, registered, ...rest } = store.room();
+    const { code, registered, pendingToken, ...rest } = store.room();
     store.saveRoom({ ...rest, token });
     store.updateState({ tokenCurrent: true });
     connect(store.room());

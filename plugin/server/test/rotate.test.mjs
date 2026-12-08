@@ -96,3 +96,27 @@ test("adoptRepoToken keeps the token it replaced, and restoreFormerToken puts it
   assert.equal(store.room().formerToken, undefined);
   assert.equal(restoreFormerToken(store), false, "nothing to restore");
 });
+
+// From review (#102): a rotate whose answer never arrives must not lose the
+// new token when the relay did apply it. The token waits as pendingToken;
+// the relay's next room frame settles it.
+test("a pending rotation is settled by the relay's room frame", async () => {
+  const { RelayConnection } = await import("../src/relay-client.mjs");
+  const settle = async (tokenCurrent) => {
+    const store = new Store(tmp("home-"), tmp("proj-"));
+    const room = { ...OLD, name: "Me", member: "m".repeat(43), pendingToken: NEW.token };
+    store.saveRoom(room);
+    const conn = new RelayConnection({ store, room });
+    store.updateState({ owner: conn.instance });
+    await conn.handle(JSON.stringify({ type: "room", visibility: "public", creator: true, tokenCurrent }));
+    conn.close();
+    return store;
+  };
+  const applied = await settle(false);
+  assert.equal(applied.room().token, NEW.token, "the relay took it: the new token is the room's");
+  assert.equal(applied.room().pendingToken, undefined);
+  assert.equal(applied.state().tokenCurrent, true);
+  const never = await settle(true);
+  assert.equal(never.room().token, OLD.token, "the relay never took it: the old token stays");
+  assert.equal(never.room().pendingToken, undefined);
+});

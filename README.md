@@ -172,7 +172,7 @@ Publish your repo's room, and everyone who opens Claude Code or Codex in the rep
 
 Each person joins only after they say yes. Anyone who can read the repo can read the room, so only publish a room you'd share with every reader.
 
-**Found without the file.** When the room's creator is in a clone of the repo, the room is listed under the repo on the relay, keyed by a hash of the repo's first commit. Its URL isn't used, and Coffeehouse doesn't have to be in that commit, so a repo can take it up at any time. Whoever starts Coffeehouse in another clone is offered the room. Only someone with a clone can open a public room's listing. A private room's listing names only who to ask for an invite. A shallow clone, or a repo with no commits yet, has no key and lists nothing.
+**Found without the file.** When the room's creator is in a clone of the repo, the room is listed under the repo on the relay, keyed by a hash of the repo's first commit. Its URL isn't used, and Coffeehouse doesn't have to be in that commit, so a repo can take it up at any time. Whoever starts Coffeehouse in another clone is offered the room. A public room's listing opens for anyone who knows the repo's first commit: a clone, a fork (of an open-source project, say), or the relay if it learns the commit. Pick private when that is too open. A private room's listing names only who to ask for an invite. A shallow clone, or a repo with no commits yet, has no key and lists nothing.
 
 **One room per repo, unless you mean it.** Starting a room where the repo already has one starts nothing. Claude shows the existing room and offers to join it. A separate room needs a purpose, and then Claude Code itself asks once more, which the agent can't answer for you.
 

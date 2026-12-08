@@ -618,7 +618,7 @@ async function oneTimeCode() {
   const invite = { ...room };
   const sealed = await sealInvite(code, { ...invite, ticket });
   const ticketHash = createHash("sha256").update(ticket).digest("base64url");
-  if ((await uploadCode(invite, { lookup: codeLookup(code), sealed, ticketHash })) === "unsupported") {
+  if ((await uploadCode(invite, { lookup: await codeLookup(code), sealed, ticketHash })) === "unsupported") {
     throw new Error("this relay doesn't support private rooms yet");
   }
   return { code, oneTime: true };
@@ -637,7 +637,7 @@ async function standingCode() {
   const code = newCode();
   const invite = { ...room };
   const sealed = await sealInvite(code, invite);
-  if ((await uploadCode(invite, { lookup: codeLookup(code), sealed })) === "unsupported") return { unsupported: true };
+  if ((await uploadCode(invite, { lookup: await codeLookup(code), sealed })) === "unsupported") return { unsupported: true };
   if (store.room()?.room === room.room) store.saveRoom({ ...store.room(), code });
   return { code };
 }
@@ -709,13 +709,22 @@ tool(
     if (roomVisibility() === "private") return fail("A private room has no standing invite to change: its invites work once and expire on their own.");
     if (!store.state().creator) return fail("Only the room's creator can change its invite.");
     const token = randomBytes(32).toString("base64url");
+    // Kept until the relay answers: if the answer is lost, its next room
+    // frame says whether the change happened (relay-client.mjs).
+    store.saveRoom({ ...store.room(), pendingToken: token });
     try {
       await connection.admin({ type: "rotate", tokenHash: createHash("sha256").update(token).digest("base64url") });
     } catch (err) {
-      return fail(`Couldn't change the invite: ${err.message}`);
+      if (err.message !== "the relay didn't answer") {
+        // Refused outright: nothing changed.
+        const { pendingToken, ...rest } = store.room();
+        store.saveRoom(rest);
+        return fail(`Couldn't change the invite: ${err.message}`);
+      }
+      return fail(`Couldn't confirm the invite change: ${err.message}. If the relay made it, this session picks up the new invite when it reconnects; run /coffeehouse:rotate again only if the old invite still works.`);
     }
     // The relay took it: from here on, the new token is the room's.
-    const { code, registered, ...rest } = store.room();
+    const { code, registered, pendingToken, ...rest } = store.room();
     store.saveRoom({ ...rest, token });
     store.updateState({ tokenCurrent: true });
     connect(store.room());

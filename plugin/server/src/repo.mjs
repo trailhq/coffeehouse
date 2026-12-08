@@ -1,6 +1,8 @@
 // A repo's identity for the relay's directory: its first commit. Every
-// clone has it, nobody outside a private repo can guess it, and it doesn't
-// depend on where the repo is hosted. The relay is sent only a hash of it.
+// clone has it, and so does every fork: a private repo's is hard to guess,
+// an open-source project's is public. It doesn't depend on where the repo
+// is hosted. The relay is sent a hash of it, and the room's label in plain
+// text (the GitHub owner/name, or the folder's name).
 //
 // Coffeehouse never has to be in that commit, or in any: it can be added at
 // any point in a repo's life.

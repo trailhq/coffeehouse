@@ -29,10 +29,20 @@ test("up1 invites are not codes", () => {
   assert.equal(parseCode(""), null);
 });
 
-test("lookup is stable and differs per code", () => {
-  assert.equal(codeLookup("K7QM-4XPA-9RTW-HD3F"), codeLookup("K7QM-4XPA-9RTW-HD3F"));
-  assert.match(codeLookup("K7QM-4XPA-9RTW-HD3F"), /^[A-Za-z0-9_-]{43}$/);
-  assert.notEqual(codeLookup("K7QM-4XPA-9RTW-HD3F"), codeLookup("K7QM-4XPA-9RTW-HD3G"));
+test("lookup is stable and differs per code", async () => {
+  assert.equal(await codeLookup("K7QM-4XPA-9RTW-HD3F"), await codeLookup("K7QM-4XPA-9RTW-HD3F"));
+  assert.match(await codeLookup("K7QM-4XPA-9RTW-HD3F"), /^[A-Za-z0-9_-]{43}$/);
+  assert.notEqual(await codeLookup("K7QM-4XPA-9RTW-HD3F"), await codeLookup("K7QM-4XPA-9RTW-HD3G"));
+});
+
+test("a code's lookup costs a guesser scrypt, not one fast hash", async () => {
+  // Whoever holds the relay's lookups must not test guesses at SHA-256 speed:
+  // the lookup is half of the same scrypt output whose other half seals the invite.
+  const { createHash, scryptSync } = await import("node:crypto");
+  const sixteen = "K7QM4XPA9RTWHD3F";
+  assert.notEqual(await codeLookup("K7QM-4XPA-9RTW-HD3F"), createHash("sha256").update(`coffeehouse-code-lookup:${sixteen}`).digest("base64url"));
+  const both = scryptSync(sixteen, "coffeehouse-code", 64, { N: 2 ** 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+  assert.equal(await codeLookup("K7QM-4XPA-9RTW-HD3F"), both.subarray(0, 32).toString("base64url"));
 });
 
 test("seal then open round-trips", async () => {
@@ -55,7 +65,7 @@ function relayHolding(code, invite) {
   const asked = [];
   const fetchCode = async (relayUrl, lookup) => {
     asked.push(relayUrl);
-    return lookup === codeLookup(code) ? sealInvite(code, invite) : null;
+    return lookup === (await codeLookup(code)) ? sealInvite(code, invite) : null;
   };
   return { asked, fetchCode };
 }

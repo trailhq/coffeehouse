@@ -25,7 +25,7 @@ test("a sealed private invite carries its ticket", async () => {
 
 test("resolveInvite passes the ticket on", async () => {
   const code = "K7QM-4XPA-9RTW-HD3F";
-  const fetchCode = async (relay, lookup) => (lookup === codeLookup(code) ? sealInvite(code, { ...INVITE, ticket: TICKET }) : null);
+  const fetchCode = async (relay, lookup) => (lookup === (await codeLookup(code)) ? sealInvite(code, { ...INVITE, ticket: TICKET }) : null);
   assert.equal((await resolveInvite(code, { fetchCode, defaultRelay: INVITE.relayUrl })).ticket, TICKET);
 });
 

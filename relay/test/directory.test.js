@@ -194,3 +194,26 @@ test("a repo lists at most 20 rooms", opts, async () => {
   assert.equal(res.status, 409);
   assert.equal(await res.text(), "this repo already lists 20 rooms");
 });
+
+// From review (#102): an expired code is retired, not deleted, so its lookup
+// can't be claimed by another room.
+test("an expired code says so and can't be claimed again", opts, async (t) => {
+  const { Directory: D } = await import("../src/directory.js");
+  const env = {};
+  const entry = namespace(D, env).getByName("code:x");
+  t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 });
+  assert.equal(await entry.put({ room: "a".repeat(24), sealed: "s".repeat(40), expiresAt: 1_800_000_000_000 + 1000 }), true);
+  t.mock.timers.setTime(1_800_000_000_000 + 2000);
+  assert.match((await entry.get())?.retired ?? "", /expired/);
+  assert.equal(await entry.put({ room: "b".repeat(24), sealed: "s".repeat(40) }), false);
+});
+
+test("code, redeem and repo writes are rate limited per address", opts, async () => {
+  const worker = (await import("../src/index.js")).default;
+  const env = { LIMIT_CONNECTS: { limit: async () => ({ success: false }) }, ROOMS: { getByName: () => ({ fetch: async () => new Response("reached the room") }) }, DIRECTORY: { getByName: () => ({}) } };
+  const room = "a".repeat(24);
+  for (const [path, body] of [[`/rooms/${room}/codes`, {}], [`/rooms/${room}/redeem`, {}], [`/repos/${"k".repeat(43)}/rooms`, { room }]]) {
+    const res = await worker.fetch(post(path, body), env, { waitUntil() {} });
+    assert.equal(res.status, 429, path);
+  }
+});

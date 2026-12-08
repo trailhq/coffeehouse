@@ -141,3 +141,28 @@ test("a member signing in with the old token isn't refused for it", opts, async 
   assert.equal(asStranger.status, 403);
   assert.equal(await asStranger.text(), "this room's invite was changed; ask a member for the new one");
 });
+
+// From review (#102): a rotate whose code retirement fails must still finish,
+// tell everyone, and leave the room usable.
+test("a rotate still finishes when a code's retirement fails", opts, async () => {
+  const { env, room, alice } = await setup();
+  room.sql.exec(`INSERT INTO codes (lookup, created_at) VALUES (?, ?)`, LOOKUP, Date.now());
+  const real = env.DIRECTORY.getByName;
+  env.DIRECTORY.getByName = (name) => (name === `code:${LOOKUP}` ? { retire: async () => { throw new Error("directory down"); } } : real(name));
+  await rotate(room, alice);
+  assert.equal(room.meta("token_hash"), await sha256(NEW));
+  assert.ok(alice.last("notice"), "everyone is told");
+  assert.ok(alice.last("room"), "the room frame goes out");
+  assert.equal(room.sql.exec(`SELECT COUNT(*) AS n FROM codes`).toArray()[0].n, 0);
+});
+
+test("after rotation, a stranger's header credentials with the old token are refused", opts, async () => {
+  const { room, alice } = await setup();
+  await rotate(room, alice);
+  const { CREDENTIAL_HEADERS } = await import("../src/credentials.js");
+  const ws = (member) => new Request(`https://relay.test/rooms/${ROOM}/ws`, { headers: { Upgrade: "websocket", [CREDENTIAL_HEADERS.token]: OLD, [CREDENTIAL_HEADERS.name]: "Sam", [CREDENTIAL_HEADERS.member]: member } });
+  const refused = await room.fetch(ws(STRANGER));
+  assert.equal(refused.status, 403);
+  assert.match(await refused.text(), /invite was changed/);
+  await assert.rejects(room.fetch(ws(BOB)), /WebSocketPair/, "a member with the old token gets in");
+});

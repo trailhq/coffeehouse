@@ -2,12 +2,13 @@
 // base32, 80 bits. A code stands in for the long up1. invite.
 //
 // The member who makes a code uploads two things to the room's relay: the
-// code's lookup (a hash of it) and the invite sealed under a key derived
-// from the code with scrypt. Whoever has the code fetches the sealed copy
-// by lookup and opens it here. The relay never sees the code, and guessing
-// one through scrypt is out of reach, so it can't open the invite either.
+// code's lookup and the invite sealed under a key. Both come from one scrypt
+// call on the code (64 bytes: the first half is the lookup, the second the
+// key), so whoever holds the lookups pays scrypt for every guess, never a
+// fast hash. Whoever has the code fetches the sealed copy by lookup and opens
+// it here. The relay never sees the code.
 
-import { createHash, scrypt as scryptCb } from "node:crypto";
+import { scrypt as scryptCb } from "node:crypto";
 import { promisify } from "node:util";
 import { decrypt, encrypt } from "./crypto.mjs";
 import { decodeInvite } from "./invite.mjs";
@@ -72,8 +73,15 @@ function sixteenOf(code) {
   return sixteen;
 }
 
-export function codeLookup(code) {
-  return createHash("sha256").update(`coffeehouse-code-lookup:${sixteenOf(code)}`).digest("base64url");
+// The lookup and the sealing key, from one scrypt call. The salt is fixed:
+// the lookup must be the same for everyone who has the code.
+async function codeKeys(code) {
+  const both = Buffer.from(await scrypt(sixteenOf(code), SEAL_CONTEXT, 64, SCRYPT));
+  return { lookup: both.subarray(0, 32).toString("base64url"), key: both.subarray(32).toString("base64url") };
+}
+
+export async function codeLookup(code) {
+  return (await codeKeys(code)).lookup;
 }
 
 // A 32-byte AES key from a low-entropy secret, salted so each secret's key
@@ -83,7 +91,7 @@ export async function wrapKey(secret, salt) {
 }
 
 export async function sealInvite(code, invite) {
-  const key = await wrapKey(sixteenOf(code), codeLookup(code));
+  const { key } = await codeKeys(code);
   const { relayUrl, room, token, key: roomKey, ticket } = invite;
   // x: a private room's one-time ticket, which the joiner redeems.
   return encrypt(key, { u: relayUrl, r: room, t: token, k: roomKey, ...(ticket && { x: ticket }) }, SEAL_CONTEXT);
@@ -92,7 +100,7 @@ export async function sealInvite(code, invite) {
 export async function openInvite(code, sealed) {
   let opened;
   try {
-    opened = await decrypt(await wrapKey(sixteenOf(code), codeLookup(code)), sealed, SEAL_CONTEXT);
+    opened = await decrypt((await codeKeys(code)).key, sealed, SEAL_CONTEXT);
   } catch {
     throw new Error("this code doesn't open the invite");
   }
@@ -102,7 +110,9 @@ export async function openInvite(code, sealed) {
 }
 
 // A public room's invite in the repo directory, sealed under the repo's
-// first commit, so only someone with a clone can open it (the relay can't).
+// first commit. Anyone who knows that commit can open it: a clone, a fork,
+// or the relay if it learns the commit. That is the point of a public room;
+// a private room lists no invite.
 const REPO_CONTEXT = "coffeehouse-repo";
 
 export async function sealForRepo(commit, invite) {
@@ -135,7 +145,7 @@ export async function resolveInvite(text, { fetchCode, defaultRelay }) {
   const relay = parsed.relayUrl ?? defaultRelay;
   let sealed;
   try {
-    sealed = await fetchCode(relay, codeLookup(parsed.code));
+    sealed = await fetchCode(relay, await codeLookup(parsed.code));
   } catch (err) {
     if (err?.fromRelay) throw new Error(err.message);
     throw new Error(`couldn't reach ${relay} to look up the code`);

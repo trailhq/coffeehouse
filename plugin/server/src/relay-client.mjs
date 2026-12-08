@@ -359,6 +359,15 @@ export class RelayConnection {
         const { formerToken, ...rest } = this.store.room();
         this.store.saveRoom(rest);
       }
+      // A rotation whose answer never came: this connection's token no
+      // longer current means the relay took the new one; still current
+      // means it never did.
+      let tokenCurrent = frame.tokenCurrent !== false;
+      if (this.store.room()?.pendingToken) {
+        const { pendingToken, code, ...rest } = this.store.room();
+        this.store.saveRoom(tokenCurrent ? { ...rest, ...(code && { code }) } : { ...rest, token: pendingToken });
+        tokenCurrent = true;
+      }
       // Whether the room is public or private, whether this member made it,
       // and its badge key: the relay's word, never a setting of ours.
       this.store.updateState({
@@ -367,7 +376,7 @@ export class RelayConnection {
         badgeKey: typeof frame.badgeKey === "string" && /^[A-Za-z0-9_-]{22}$/.test(frame.badgeKey) ? frame.badgeKey : null,
         // false after the creator rotated the invite away from our token
         // (an older relay leaves it out: treat that as current).
-        tokenCurrent: frame.tokenCurrent !== false,
+        tokenCurrent,
       });
       return;
     }
