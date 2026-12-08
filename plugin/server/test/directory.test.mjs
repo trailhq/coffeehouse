@@ -79,7 +79,9 @@ test("every tool.check hook is in register.ts and returns only next(e) or a fixe
     assert.doesNotMatch(source(file), /['"`]tool\.check['"`]/, `${file} registers no permission hook; register.ts does`);
   }
   const hooks = toolCheckHooks(source("register.ts"));
-  assert.ok(hooks.length >= 2, "the send check and the second-room check are both in register.ts");
+  assert.equal(hooks.length, 1, "register.ts has one permission hook: the engine allows one tool.check without a matcher");
+  assert.match(hooks[0], /SEND_TOOL\.test\(e\.tool\)/, "it holds the send check");
+  assert.match(hooks[0], /START_TOOL\.test\(e\.tool\)/, "it holds the second-room check");
   for (const body of hooks) assert.deepEqual(hookProblems(body), [], `in register.ts:\n${body}`);
 });
 
@@ -203,15 +205,8 @@ test("the permission-hook rule catches each way a hook can break it", () => {
   for (const [what, [file, src]] of Object.entries(broken)) assert.notDeepEqual(permissionHookProblems(file, src), [], what);
 });
 
-// Hooks that still break the rule, each being moved into register.ts. The
-// test fails once one of them follows it, so the list can't outlive the move.
-const NOT_YET_MOVED = ["second-room.ts"];
-
 test("every permission hook is in register.ts and answers only next(e) or a fixed deny or ask", () => {
-  const found = files.flatMap((f) => permissionHookProblems(f, source(f)));
-  const inFile = (f) => (p) => p.startsWith(`${f}:`);
-  assert.deepEqual(NOT_YET_MOVED.filter((f) => !found.some(inFile(f))), [], "a hook listed as not yet moved now follows the rule: take it off the list");
-  assert.deepEqual(found.filter((p) => !NOT_YET_MOVED.some((f) => inFile(f)(p))), []);
+  assert.deepEqual(files.flatMap((f) => permissionHookProblems(f, source(f))), []);
 });
 
 // The directory notes any hook that can run on a permission check, and asks
