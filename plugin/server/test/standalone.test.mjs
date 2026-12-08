@@ -60,8 +60,9 @@ test("the invite a teammate receives works for any agent, and leaves the install
   const plain = inviteText(invite, { repository: null });
   assert.ok(plain.includes(invite));
   assert.doesNotMatch(plain, /Claudes|Load the Coffeehouse plugin/);
-  assert.match(plain, /coding agent/);
-  assert.match(plain, /Claude Code: \/coffeehouse:join/, "Claude Code users still get their command");
+  assert.match(plain, /Claude Code/);
+  assert.match(plain, /\/coffeehouse:join/);
+  for (const text of [plain, inviteText(null, { code: "K7QM-4XPA-9RTW-HD3F" })]) assert.doesNotMatch(text, /coding agent|another agent/i, "the invite names Claude Code, not agents in general");
   assert.doesNotMatch(plain, /Install|#quickstart/, "installing is the other message");
 });
 
@@ -72,11 +73,11 @@ test("the install message gives Claude Code's two commands and says to restart, 
   assert.ok(lines.includes("/plugin marketplace add acme/coffeehouse"), text);
   assert.ok(lines.includes("/plugin install coffeehouse@coffeehouse"), text);
   assert.match(text, /restart Claude Code/);
-  assert.match(text, /https:\/\/github\.com\/acme\/coffeehouse#quickstart/, "other agents get the link");
   const plain = installText(null);
   assert.doesNotMatch(plain, /\/plugin|acme/);
-  assert.match(plain, /coding agent/);
+  assert.match(plain, /Claude Code/);
   assert.match(plain, /restart/);
+  for (const t of [text, plain, installText("https://gitlab.example.com/acme/coffeehouse")]) assert.doesNotMatch(t, /coding agent|another agent/i, "the install steps name Claude Code, not agents in general");
   assert.doesNotMatch(installText("https://gitlab.example.com/acme/coffeehouse"), /\/plugin marketplace/, "only a GitHub repository makes a marketplace command");
   assert.doesNotMatch(installText("javascript:alert(1)"), /javascript:/);
 });
