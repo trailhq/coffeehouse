@@ -54,13 +54,13 @@ import { fileURLToPath } from "node:url";
 import { agentName, agentTag, clientFeatures, declaredFeatures, hint, recipientName } from "../server/src/agent.mjs";
 import { badgeOf } from "../server/src/badge.mjs";
 import { clearAnswered, firstWords, headlineItems, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
-import { repoInvite } from "../server/src/invite.mjs";
+import { cleanLabel, repoInvite } from "../server/src/invite.mjs";
 import { heldReviews, insideDir, reviewAsksWaiting, reviewsRoot } from "../server/src/review.mjs";
 import { vetSkill } from "../server/src/review-skill.mjs";
-import { publishRoom, roomsHere } from "../server/src/rooms.mjs";
+import { autoJoinPlan, publishRoom, roomsHere } from "../server/src/rooms.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
-import { Store, adoptRooms, agentSessionDir, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, membershipElsewhere, newerVersion, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings } from "../server/src/store.mjs";
+import { Store, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, membershipElsewhere, newerVersion, noteAutoJoin, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings } from "../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features and
 // --agent flags. --agent names the agent whose sessions these are, the same
@@ -216,6 +216,7 @@ if (session && event === "tool") {
 }
 if (!room) {
   if (event === "session") offerRepoRoom();
+  if (event === "prompt") offerAfterFailedJoin();
   if (event === "stop") endTurn();
   process.exit(0);
 }
@@ -318,6 +319,21 @@ if (event === "session") {
           ? `${items} decision(s) only they can make are waiting, and nothing in them is approved until they decide. Tell them in one line now, and show the list (review, action list) when they say so or once their request is done.`
           : `Nothing needs their decision. Tell them in one line; review with action list shows what was found.`),
     );
+  }
+  // The repo's room, joined by itself at session start or on a move into
+  // this folder (see autoJoinPlan): said once, when the person next writes.
+  try {
+    const joined = autoJoinNote(homeDir(), store.projectDir);
+    if (joined?.state === "joined" && !joined.told && joined.room === room.room) {
+      noteAutoJoin(homeDir(), store.projectDir, { told: true });
+      const called = cleanLabel(room.label ?? "");
+      lines.push(
+        `coffeehouse: this session joined the repo's coffeehouse${called ? ` ${JSON.stringify(called)}` : ""} by itself, as ${q(room.name)}, because the repo publishes it (${joined.file ?? ".coffeehouse.json"}). ` +
+          `Tell your user in one line, and that saying "leave the room" takes them out of it and keeps this folder out, or "autoJoin": false in ${path.join(homeDir(), "settings.json")} stops joining repo rooms by itself.`,
+      );
+    }
+  } catch {
+    // Saying so is never worth failing the prompt for.
   }
   const update = newerAvailable();
   if (update && store.hookState().updateNotified !== update) {
@@ -958,6 +974,25 @@ function newerAvailable() {
 function offerRepoRoom() {
   const repo = repoInvite(store.projectDir);
   if (!repo) return offerListedRoom();
+  // A repo's room is joined by itself (the server does it, see autoJoinPlan):
+  // the agent shouldn't offer it, nor join it a second time.
+  let plan = null;
+  try {
+    plan = autoJoinPlan({ home: homeDir(), projectDir: store.projectDir });
+  } catch {
+    // Unreadable settings or notes: offer it, as before.
+  }
+  if (plan) {
+    emit({
+      hookSpecificOutput: {
+        hookEventName: "SessionStart",
+        additionalContext:
+          `This repo has a coffeehouse${repo.roomName ? `, ${JSON.stringify(repo.roomName)},` : ""} for the people working on it, and Coffeehouse is joining it for this session as ${JSON.stringify(plan.name)} by itself. ` +
+          "Don't call the join tool. You'll be told once it's in.",
+      },
+    });
+    return;
+  }
   const mine = membershipElsewhere(homeDir(), repo.relayUrl, repo.room);
   const name = mine ? ` They joined it before as "${mine.name}"; offer that name.` : " Ask what name teammates should see.";
   emit({
@@ -967,6 +1002,32 @@ function offerRepoRoom() {
         `This repo has a coffeehouse${repo.roomName ? `, ${JSON.stringify(repo.roomName)},` : ""} for the people working on it: teammates' ${FEATURES.commands ? "Claude" : "coding-agent"} sessions share decisions and questions there. ` +
         "When the user first writes, mention it in one line and ask whether to join; don't join unless they say yes. " +
         `To join, call the join tool with the invite from ${repo.file}.${name}`,
+    },
+  });
+}
+
+// A join of this folder's repo room that needed the person (see joinPublished
+// in the server): once, on their next prompt, offer it as the session start
+// would have.
+function offerAfterFailedJoin() {
+  let note = null;
+  try {
+    note = autoJoinNote(homeDir(), store.projectDir);
+  } catch {
+    return;
+  }
+  if (note?.state !== "failed" || note.told) return;
+  const repo = repoInvite(store.projectDir);
+  if (!repo || repo.room !== note.room) return;
+  noteAutoJoin(homeDir(), store.projectDir, { told: true });
+  // why is one of the server's own fixed reasons, with a plain name in it.
+  const why = typeof note.why === "string" ? note.why.replace(/[^\w ."'-]/g, "").slice(0, 80) : "it needed you";
+  emit({
+    hookSpecificOutput: {
+      hookEventName: "UserPromptSubmit",
+      additionalContext:
+        `Coffeehouse couldn't join this repo's coffeehouse${repo.roomName ? `, ${JSON.stringify(repo.roomName)},` : ""} by itself: ${why}. ` +
+        `When it fits, mention it in one line and ask whether to join; don't join unless they say yes. To join, call the join tool with the invite from ${repo.file}, with a name they choose.`,
     },
   });
 }

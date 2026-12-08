@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { encodeInvite } from "../src/invite.mjs";
-import { Store } from "../src/store.mjs";
+import { Store, autoJoinNote } from "../src/store.mjs";
 
 const relay = process.argv[2] || "http://localhost:8787";
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -114,18 +114,64 @@ status = (await roaming.call("status")).out;
 assert.ok(inTheRoom(status), `back in the first repo, its room again: ${status}`);
 await roaming.client.close();
 
-// A repo that publishes the room with a name: whoever joins from it sees it.
+// A repo that publishes the room with a name. A session there joins it by
+// itself, as the name this person already has in that room, and the room
+// is called by the published name.
 const shared = path.join(root, "work", "billing-clone");
 fs.mkdirSync(path.join(shared, ".git"), { recursive: true });
 const billingCreds = new Store(home, billing).room();
 fs.writeFileSync(path.join(shared, ".coffeehouse.json"), JSON.stringify({ name: "Billing crew", invite: encodeInvite(billingCreds) }));
-hook("session", shared, shared);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function statusOnceIn(call, ms = 15_000) {
+  const until = Date.now() + ms;
+  let out;
+  while (Date.now() < until) {
+    out = (await call("status")).out;
+    if (/ in room /.test(out)) return out;
+    await sleep(250);
+  }
+  return out;
+}
+const context = (out) => (out.length ? JSON.parse(out).hookSpecificOutput.additionalContext : "");
+assert.match(context(hook("session", shared, shared)), /joining it for this session as "Prats" by itself/);
 const joiner = await session({ COFFEEHOUSE_PROJECT_DIR: shared });
-const joined = await joiner.call("join", { invite: encodeInvite(billingCreds), name: "Ana" });
-assert.ok(joined.ok, joined.out);
-status = (await joiner.call("status")).out;
+status = await statusOnceIn(joiner.call);
+assert.match(status, new RegExp(`^You are Prats in room ${billingRoom} on `), `joined by itself: ${status}`);
 assert.match(status, /The room is called "Billing crew"\./, `the published name is the room's: ${status}`);
+for (const until = Date.now() + 10_000; autoJoinNote(home, shared)?.state !== "joined" && Date.now() < until; ) await sleep(200);
+assert.match(context(hook("prompt", shared, shared)), /joined the repo's coffeehouse "Billing crew" by itself, as "Prats"/, "the person is told");
+assert.doesNotMatch(context(hook("prompt", shared, shared)), /by itself/, "once");
+// Leaving keeps this folder out: the next session there isn't joined again.
+assert.ok((await joiner.call("leave")).ok);
 await joiner.client.close();
+const afterLeaving = await session({ COFFEEHOUSE_PROJECT_DIR: shared });
+await sleep(3000);
+assert.match((await afterLeaving.call("status")).out, /^Not in a room/, "left: not joined by itself again");
+await afterLeaving.client.close();
+
+// Someone who has never used Coffeehouse is offered the room, joins it by
+// hand, and sees its name.
+const newcomerHome = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-newcomer-"));
+const newcomer = await session({ COFFEEHOUSE_HOME: newcomerHome, COFFEEHOUSE_PROJECT_DIR: shared });
+await sleep(2000);
+assert.match((await newcomer.call("status")).out, /^Not in a room/, "no name yet: not joined by itself");
+const joined = await newcomer.call("join", { invite: encodeInvite(billingCreds), name: "Ana" });
+assert.ok(joined.ok, joined.out);
+status = (await newcomer.call("status")).out;
+assert.match(status, /The room is called "Billing crew"\./, `the published name is the room's: ${status}`);
+await newcomer.client.close();
+
+// A name that's taken there: nothing is kept, and the folder is noted so the
+// person is asked instead.
+const clashHome = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-clash-"));
+new Store(clashHome, path.join(root, "elsewhere")).saveRoom({ relayUrl: relay, room: "d".repeat(24), token: "t", key: "k", name: "Ana", member: "m-clash" });
+const clash = await session({ COFFEEHOUSE_HOME: clashHome, COFFEEHOUSE_PROJECT_DIR: shared });
+await sleep(4000);
+assert.match((await clash.call("status")).out, /^Not in a room/, "a taken name isn't kept");
+const note = autoJoinNote(clashHome, shared);
+assert.equal(note?.state, "failed", JSON.stringify(note));
+assert.match(note.why, /the name "Ana" is taken there/);
+await clash.client.close();
 
 console.log("MOVED SESSION PASS");
 process.exit(0);

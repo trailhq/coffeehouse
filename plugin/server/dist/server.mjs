@@ -40974,6 +40974,38 @@ function updateSettings(home2, patch) {
   fs3.renameSync(tmp, file2);
   return next;
 }
+var AUTO_JOIN_FILE = "auto-join.json";
+function folderKey(dir) {
+  try {
+    return fs3.realpathSync(dir);
+  } catch {
+    return path3.resolve(dir);
+  }
+}
+function autoJoinNotes(home2) {
+  try {
+    const all = JSON.parse(fs3.readFileSync(path3.join(home2, AUTO_JOIN_FILE), "utf8"));
+    return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+  } catch {
+    return {};
+  }
+}
+function autoJoinNote(home2, dir) {
+  const note = autoJoinNotes(home2)[folderKey(dir)];
+  return note && typeof note === "object" ? note : null;
+}
+function noteAutoJoin(home2, dir, patch) {
+  const all = autoJoinNotes(home2);
+  const key = folderKey(dir);
+  if (patch === null) delete all[key];
+  else if (patch.state || all[key]) all[key] = { ...patch.state ? {} : all[key], ...patch };
+  else return;
+  fs3.mkdirSync(home2, { recursive: true, mode: DIR_MODE });
+  const file2 = path3.join(home2, AUTO_JOIN_FILE);
+  const tmp = `${file2}.${process.pid}.tmp`;
+  fs3.writeFileSync(tmp, JSON.stringify(all, null, 2), { mode: FILE_MODE });
+  fs3.renameSync(tmp, file2);
+}
 function projectDirFrom(env = process.env, fallback = process.cwd()) {
   const filled = (dir) => dir && !/^\$\{[^}]+\}/.test(dir) ? dir : null;
   return filled(env.COFFEEHOUSE_PROJECT_DIR) || filled(env.UNPAIR_PROJECT_DIR) || filled(env.CLAUDE_PROJECT_DIR) || fallback;
@@ -41969,6 +42001,25 @@ var import_websocket_server = __toESM(require_websocket_server(), 1);
 import fs6 from "node:fs";
 import os2 from "node:os";
 import path6 from "node:path";
+function autoJoinPlan({ home: home2, projectDir }) {
+  if (settings(home2).autoJoin === false || isSpareFolder(projectDir)) return null;
+  const published = repoInvite(projectDir);
+  if (!published) return null;
+  const onRelay = (url2) => {
+    try {
+      return sameRelay(url2, published.relayUrl);
+    } catch {
+      return false;
+    }
+  };
+  if (!roomFiles(home2).some(({ room }) => onRelay(room.relayUrl))) return null;
+  const note = autoJoinNote(home2, projectDir);
+  if (note?.state === "left" || note?.state === "failed") return null;
+  const mine = membershipElsewhere(home2, published.relayUrl, published.room);
+  const name = mine?.name ?? lastName(home2);
+  if (!isPlainName(name)) return null;
+  return { published, name, member: mine?.name === name ? mine.member : null };
+}
 var HEAD_BYTES = 64 * 1024;
 function republishRoom(store2, userHome = os2.homedir()) {
   const room = store2.room();
@@ -42037,6 +42088,30 @@ function restoreFormerToken(store2) {
   const { formerToken, code, ...rest } = room;
   store2.saveRoom({ ...rest, token: formerToken });
   return true;
+}
+function lastName(home2) {
+  const named = roomFiles(home2).filter(({ room }) => isPlainName(room.name));
+  named.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return named[0]?.room.name ?? null;
+}
+function roomFiles(home2) {
+  const projects = path6.join(home2, "projects");
+  let dirs;
+  try {
+    dirs = fs6.readdirSync(projects);
+  } catch {
+    return [];
+  }
+  const found = [];
+  for (const dir of dirs) {
+    const file2 = path6.join(projects, dir, "room.json");
+    try {
+      const room = JSON.parse(fs6.readFileSync(file2, "utf8"));
+      if (room && typeof room.room === "string" && typeof room.relayUrl === "string") found.push({ room, mtimeMs: fs6.statSync(file2).mtimeMs });
+    } catch {
+    }
+  }
+  return found;
 }
 function repoRoot(dir, userHome) {
   const top = path6.resolve(userHome);
@@ -42865,6 +42940,7 @@ for (const oldHome of oldHomes()) {
 var sessionDir = null;
 var store = new Store(home, currentProjectDir());
 var connection = null;
+var autoJoining = false;
 function currentProjectDir() {
   if (FEATURES.serverWake) {
     sessionDir ??= claimAgentSession(home, process.pid, AGENT)?.projectDir ?? null;
@@ -43000,6 +43076,7 @@ function followProject() {
   store = next;
   const room = store.room();
   if (room) connect(room);
+  else autoJoin();
 }
 function safeFollow() {
   try {
@@ -43487,6 +43564,53 @@ ${await startSignIn(room)}`);
     return text(welcomeBrief(room.name));
   }
 );
+function autoJoin() {
+  if (autoJoining || store.room()) return;
+  let plan;
+  try {
+    plan = autoJoinPlan({ home, projectDir: store.projectDir });
+  } catch (err) {
+    log(`coffeehouse: couldn't check this folder's repo room: ${err.message}`);
+    return;
+  }
+  if (!plan) return;
+  autoJoining = true;
+  joinPublished(store, plan).catch((err) => log(`coffeehouse: couldn't join this repo's room by itself: ${err.message}`)).finally(() => {
+    autoJoining = false;
+  });
+}
+async function joinPublished(target, { published, name, member }) {
+  const { invite, file: file2, roomName, ...credentials } = published;
+  const note = (state, why) => noteAutoJoin(home, target.projectDir, { state, room: credentials.room, roomName, name, file: file2, at: Date.now(), told: false, ...why && { why } });
+  const room = { ...credentials, name, member: member ?? newMemberSecret(), ...roomName && { label: roomName } };
+  target.saveRoom(room);
+  connect(room);
+  quietSignIn(room);
+  log(`coffeehouse: joining ${target.projectDir}'s repo room as ${name}, by itself`);
+  const here = () => store === target && connection !== null;
+  const giveUp = (why) => {
+    connection.close();
+    connection = null;
+    target.leave();
+    note("failed", why);
+    log(`coffeehouse: didn't join this repo's room by itself: ${why}`);
+  };
+  await new Promise((r) => setTimeout(r, 1500));
+  if (!here()) return;
+  if (connection.refused) return giveUp(connection.nameTaken ? `the name "${name}" is taken there` : "the relay refused it");
+  if (connection.renewing) await connection.renewing;
+  if (!here()) return;
+  if (connection.authFailed && !connection.needsSignIn) await new Promise((r) => setTimeout(r, 500));
+  if (connection.renewing) await connection.renewing;
+  if (!here()) return;
+  if (connection.needsSignIn) return giveUp("the room asks for GitHub sign-in");
+  note("joined");
+  if (!target.state().connected) return;
+  await historySettled();
+  if (!here()) return;
+  if (!target.messages().length && target.unreadable().length) return giveUp("the published invite's key doesn't match the room");
+  target.markRead(target.state().lastSeq);
+}
 function joinedRoomName(parts, chosen) {
   const top = repoTop(store.projectDir);
   const published = repoInvite(store.projectDir) ?? (top ? repoInvite(top) : null);
@@ -44116,10 +44240,16 @@ tool(
     inputSchema: {}
   },
   async () => {
-    if (!store.room()) return text("Not in a room.");
+    const left = store.room();
+    if (!left) return text("Not in a room.");
     connection?.close();
     connection = null;
     store.leave();
+    try {
+      noteAutoJoin(home, store.projectDir, { state: "left", room: left.room, at: Date.now() });
+    } catch (err) {
+      log(`coffeehouse: couldn't record leaving: ${err.message}`);
+    }
     return text("Left the room and deleted the local messages. Teammates keep their own copies.");
   }
 );
@@ -44135,6 +44265,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => p
 process.stdin.on("end", () => process.exit(0));
 await server.connect(new StdioServerTransport());
 log(`coffeehouse: project ${store.projectDir}, state in ${store.dir}`);
+if (!store.room()) autoJoin();
 export {
   welcomeBrief
 };

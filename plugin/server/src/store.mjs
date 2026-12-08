@@ -117,6 +117,8 @@ export function adoptRooms(home, oldHome) {
 //   usageCounts  false asks a relay that counts usage to leave me out.
 //   reviewChecks commands my agent may run in a pull request's review copy,
 //                by name ({ "test": "npm ci && npm test" }); none unless set.
+//   autoJoin     false stops a session joining the room its repo publishes
+//                by itself (see autoJoinPlan in rooms.mjs); it offers it.
 export function settings(home) {
   const file = path.join(home, "settings.json");
   try {
@@ -182,6 +184,52 @@ export function updateSettings(home, patch) {
   fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { mode: FILE_MODE });
   fs.renameSync(tmp, file);
   return next;
+}
+
+// What joining a repo's room by itself (see autoJoinPlan in rooms.mjs) last
+// did in each folder, in <home>/auto-join.json, keyed by the folder:
+//   { state: "joined" | "failed" | "left", room, roomName, name, file, why,
+//     at, told }
+// "failed" (it needed the person: a taken name, GitHub sign-in) and "left"
+// (they left that folder's room) stop it joining there by itself again;
+// joining by hand still works. told: the agent has passed it on.
+const AUTO_JOIN_FILE = "auto-join.json";
+
+function folderKey(dir) {
+  try {
+    return fs.realpathSync(dir);
+  } catch {
+    return path.resolve(dir);
+  }
+}
+
+function autoJoinNotes(home) {
+  try {
+    const all = JSON.parse(fs.readFileSync(path.join(home, AUTO_JOIN_FILE), "utf8"));
+    return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+  } catch {
+    return {};
+  }
+}
+
+export function autoJoinNote(home, dir) {
+  const note = autoJoinNotes(home)[folderKey(dir)];
+  return note && typeof note === "object" ? note : null;
+}
+
+// Records (or, with null, forgets) a folder's note; a patch with no state
+// updates the note there is (told: true).
+export function noteAutoJoin(home, dir, patch) {
+  const all = autoJoinNotes(home);
+  const key = folderKey(dir);
+  if (patch === null) delete all[key];
+  else if (patch.state || all[key]) all[key] = { ...(patch.state ? {} : all[key]), ...patch };
+  else return;
+  fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
+  const file = path.join(home, AUTO_JOIN_FILE);
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(all, null, 2), { mode: FILE_MODE });
+  fs.renameSync(tmp, file);
 }
 
 // A value that starts with "${...}" is a placeholder the agent didn't fill in
