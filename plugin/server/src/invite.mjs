@@ -138,7 +138,7 @@ export function repoInvite(projectDir) {
 
 // A published code: it must name its relay (https, or plain http on this
 // machine) and sit beside its room's id. Null otherwise.
-function publishedCode({ code, room }) {
+export function publishedCode({ code, room }) {
   if (typeof code !== "string" || typeof room !== "string" || !ROOM_ID.test(room)) return null;
   const parsed = parseCode(code);
   const relayUrl = parsed?.relayUrl ? relayUrlOrNull(parsed.relayUrl) : null;

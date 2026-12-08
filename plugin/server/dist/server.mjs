@@ -42185,7 +42185,8 @@ function publishes(entry, room) {
 }
 function republished(entry, room) {
   const { invite, code, room: id, ...rest } = entry;
-  return { ...rest, ...published(room) };
+  const now = published(room);
+  return typeof invite === "string" && !("invite" in now) ? { ...rest, ...now, invite: encodeInvite(room) } : { ...rest, ...now };
 }
 function republishRoom(store2, userHome = os2.homedir()) {
   const room = store2.room();
@@ -42200,18 +42201,20 @@ function republishRoom(store2, userHome = os2.homedir()) {
     return { ok: false, why: `${REPO_ROOM_FILES[0]} isn't a plain JSON object, so it was left as it is` };
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false, why: `${REPO_ROOM_FILES[0]} isn't a plain JSON object, so it was left as it is` };
-  let changed = false;
-  if (publishes(parsed, room)) {
-    parsed = republished(parsed, room);
-    changed = true;
-  }
+  const wrote = /* @__PURE__ */ new Set();
+  const rewrite = (entry) => {
+    const next = republished(entry, room);
+    for (const field of ["code", "invite"]) if (field in next) wrote.add(field);
+    return next;
+  };
+  if (publishes(parsed, room)) parsed = rewrite(parsed);
   if (Array.isArray(parsed.rooms)) {
-    parsed.rooms = parsed.rooms.map((r) => r?.private !== true && publishes(r, room) ? (changed = true, republished(r, room)) : r);
+    parsed.rooms = parsed.rooms.map((r) => r?.private !== true && publishes(r, room) ? rewrite(r) : r);
   }
-  if (!changed) return { ok: false, why: `${REPO_ROOM_FILES[0]} publishes another room, so it was left as it is` };
+  if (!wrote.size) return { ok: false, why: `${REPO_ROOM_FILES[0]} publishes another room, so it was left as it is` };
   fs6.writeFileSync(file2, `${JSON.stringify(parsed, null, 2)}
 `);
-  return { ok: true, file: REPO_ROOM_FILES[0], folder, wrote: "code" in published(room) ? "code" : "invite" };
+  return { ok: true, file: REPO_ROOM_FILES[0], folder, wrote: [...wrote].join(" and ") };
 }
 function adoptRepoToken(store2, userHome = os2.homedir()) {
   const room = store2.room();
@@ -42243,8 +42246,8 @@ function adoptRepoToken(store2, userHome = os2.homedir()) {
 async function adoptRepoCode(store2, resolve, userHome = os2.homedir()) {
   const room = store2.room();
   if (!room) return false;
-  const published2 = repoInvite(repoRoot(store2.projectDir, userHome) ?? store2.projectDir);
-  if (!published2?.code || published2.code === room.code || published2.room !== room.room || !sameRelay(published2.relayUrl, room.relayUrl)) return false;
+  const published2 = publishedCodeFor(room, repoRoot(store2.projectDir, userHome) ?? store2.projectDir);
+  if (!published2 || published2.code === room.code) return false;
   let parts;
   try {
     parts = await resolve(published2.invite, published2.relayUrl);
@@ -42258,6 +42261,24 @@ async function adoptRepoCode(store2, resolve, userHome = os2.homedir()) {
   const { code, ...rest } = now;
   store2.saveRoom({ ...rest, token: parts.token, formerToken: room.token, code: published2.code });
   return true;
+}
+function publishedCodeFor(room, folder) {
+  let parsed;
+  try {
+    parsed = JSON.parse(fs6.readFileSync(path6.join(folder, REPO_ROOM_FILES[0]), "utf8").replace(/^\uFEFF/, ""));
+  } catch {
+    return null;
+  }
+  const entries = [parsed, ...Array.isArray(parsed?.rooms) ? parsed.rooms : []];
+  for (const entry of entries) {
+    if (!entry || typeof entry !== "object" || entry.room !== room.room) continue;
+    const found = publishedCode(entry);
+    try {
+      if (found && sameRelay(found.relayUrl, room.relayUrl)) return found;
+    } catch {
+    }
+  }
+  return null;
 }
 function restoreFormerToken(store2) {
   const room = store2.room();
@@ -43090,7 +43111,7 @@ for (const oldHome of oldHomes()) {
 var sessionDir = null;
 var store = new Store(home, currentProjectDir());
 var connection = null;
-var autoJoining = false;
+var autoJoining = null;
 function currentProjectDir() {
   if (FEATURES.serverWake) {
     sessionDir ??= claimAgentSession(home, process.pid, AGENT)?.projectDir ?? null;
@@ -43804,7 +43825,7 @@ ${await startSignIn(room)}`);
   }
 );
 function autoJoin() {
-  if (autoJoining || store.room()) return;
+  if (autoJoining === store || store.room()) return;
   let plan;
   try {
     plan = autoJoinPlan({ home, projectDir: store.projectDir });
@@ -43813,9 +43834,10 @@ function autoJoin() {
     return;
   }
   if (!plan) return;
-  autoJoining = true;
-  joinPublished(store, plan).catch((err) => log(`coffeehouse: couldn't join this repo's room by itself: ${err.message}`)).finally(() => {
-    autoJoining = false;
+  const target = store;
+  autoJoining = target;
+  joinPublished(target, plan).catch((err) => log(`coffeehouse: couldn't join this repo's room by itself: ${err.message}`)).finally(() => {
+    if (autoJoining === target) autoJoining = null;
   });
 }
 var AUTO_JOIN_RETRY_MS = Number(process.env.COFFEEHOUSE_AUTO_JOIN_RETRY_MS) || 5e3;

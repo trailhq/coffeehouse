@@ -65,7 +65,7 @@ let sessionDir = null;
 let store = new Store(home, currentProjectDir());
 let connection = null;
 // A join of this folder's repo room is under way (see autoJoin).
-let autoJoining = false;
+let autoJoining = null; // the folder's store auto-join is busy with, if any
 
 // The folder this session is in.
 // - An agent the server wakes (Codex) starts it from a background process
@@ -1031,7 +1031,9 @@ tool(
 // room, noted as failed, and the session offers the room instead. Its hooks
 // tell the agent what happened, so the person hears it (see check-inbox).
 function autoJoin() {
-  if (autoJoining || store.room()) return;
+  // Busy only for this folder: one still waiting to look its code up again
+  // doesn't hold up the folder the session moved to.
+  if (autoJoining === store || store.room()) return;
   let plan;
   try {
     plan = autoJoinPlan({ home, projectDir: store.projectDir });
@@ -1040,11 +1042,12 @@ function autoJoin() {
     return;
   }
   if (!plan) return;
-  autoJoining = true;
-  joinPublished(store, plan)
+  const target = store;
+  autoJoining = target;
+  joinPublished(target, plan)
     .catch((err) => log(`coffeehouse: couldn't join this repo's room by itself: ${err.message}`))
     .finally(() => {
-      autoJoining = false;
+      if (autoJoining === target) autoJoining = null;
     });
 }
 

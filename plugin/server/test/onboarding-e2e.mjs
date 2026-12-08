@@ -23,7 +23,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { codeForRepo, encodeInvite } from "../src/invite.mjs";
+import { codeForRepo, decodeInvite, encodeInvite } from "../src/invite.mjs";
 import { publishRoom } from "../src/rooms.mjs";
 import { Store } from "../src/store.mjs";
 import { CODE, inviteIn } from "./invite-of.mjs";
@@ -128,7 +128,11 @@ const rotated = await r.call("rotate");
 assert.match(rotated, /invite was changed/);
 const after = new Store(r.home, repo).room();
 assert.notEqual(after.token, before.token);
-assert.deepEqual(JSON.parse(fs.readFileSync(path.join(repo, ".coffeehouse.json"), "utf8")), { room: after.room, code: codeForRepo(after.relayUrl, after.code) }, "the repo file has the new code, not an up1. invite");
+// The file had an up1. invite: it gets the new code, and keeps an invite,
+// the new one, for plugins from before codes.
+const rotatedFile = JSON.parse(fs.readFileSync(path.join(repo, ".coffeehouse.json"), "utf8"));
+assert.deepEqual({ ...rotatedFile, invite: undefined }, { room: after.room, code: codeForRepo(after.relayUrl, after.code), invite: undefined }, "the repo file has the new code");
+assert.equal(decodeInvite(rotatedFile.invite).token, after.token, "and the new invite beside it");
 await assert.rejects(x.call("join", { invite: rCode, name: "Late" }), /invite was changed: pull the repo/);
 const badgeRes = await fetch(`${badge}.json`);
 assert.equal(badgeRes.status, 200, "the badge from before still answers");

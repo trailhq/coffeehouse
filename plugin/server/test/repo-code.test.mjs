@@ -12,7 +12,7 @@ import { test } from "node:test";
 import { parseCode, resolveInvite } from "../src/codes.mjs";
 import { codeForRepo, decodeInvite, encodeInvite, repoInvite } from "../src/invite.mjs";
 import { findRepoRooms } from "../src/repo.mjs";
-import { adoptRepoCode, publishRoom, republishRoom } from "../src/rooms.mjs";
+import { adoptRepoCode, adoptRepoToken, publishRoom, republishRoom } from "../src/rooms.mjs";
 import { Store } from "../src/store.mjs";
 
 const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -100,15 +100,52 @@ test("publishRoom writes the up1. invite when this member has no code (a relay t
   assert.equal(file.code, undefined);
 });
 
-test("republishRoom puts the new code in, and moves a file off the up1. invite", () => {
+test("republishRoom puts the new code in, and keeps an up1. file's invite current beside it", () => {
   const { dir, store } = repoIn({ ...ROOM, token: "n".repeat(43), code: NEWER });
   writeFile(dir, { name: "Payments", relay: "https://relay.example.com", room: ROOM.room, code: `relay.example.com/${CODE}` });
   assert.equal(republishRoom(store, os.tmpdir()).ok, true);
   assert.deepEqual(readFile(dir), { name: "Payments", relay: "https://relay.example.com", room: ROOM.room, code: `relay.example.com/${NEWER}` });
 
+  // A file older plugins read: it keeps an invite, now the new one, so they
+  // keep working; newer plugins read the code.
   writeFile(dir, { name: "Payments", invite: encodeInvite(ROOM) });
-  assert.equal(republishRoom(store, os.tmpdir()).ok, true);
-  assert.deepEqual(readFile(dir), { name: "Payments", room: ROOM.room, code: `relay.example.com/${NEWER}` });
+  assert.equal(republishRoom(store, os.tmpdir()).wrote, "code and invite");
+  const file = readFile(dir);
+  assert.deepEqual({ ...file, invite: undefined }, { name: "Payments", room: ROOM.room, code: `relay.example.com/${NEWER}`, invite: undefined });
+  assert.equal(decodeInvite(file.invite).token, "n".repeat(43));
+  assert.equal(repoInvite(dir).code, NEWER, "the code is read first");
+});
+
+test("a rooms[] entry that had an up1. invite: after a rotate a member on any plugin takes the new token", async () => {
+  // Reported on #124: the entry became { label, room, code }, which nothing read.
+  const { dir, store: creator } = repoIn({ ...ROOM, token: "n".repeat(43), code: NEWER });
+  writeFile(dir, { rooms: [{ label: "main", invite: encodeInvite(ROOM) }] });
+  assert.equal(republishRoom(creator, os.tmpdir()).ok, true);
+  const [entry] = readFile(dir).rooms;
+  assert.equal(entry.label, "main");
+  assert.equal(entry.code, `relay.example.com/${NEWER}`);
+  assert.equal(decodeInvite(entry.invite).token, "n".repeat(43));
+  const member = new Store(tmp("home-"), dir);
+  member.saveRoom({ ...ROOM, code: CODE });
+  assert.equal(adoptRepoToken(member, os.tmpdir()), true, "an older plugin reads the invite");
+  assert.equal(member.room().token, "n".repeat(43));
+});
+
+test("adoptRepoCode reads a code published in the rooms list", async () => {
+  const { dir, store } = repoIn({ ...ROOM, code: CODE });
+  writeFile(dir, { rooms: [{ label: "other", room: "b".repeat(24), code: `relay.example.com/${CODE}` }, { label: "main", room: ROOM.room, code: `relay.example.com/${NEWER}` }] });
+  let asked = null;
+  const resolve = async (text) => ((asked = text), { ...ROOM, token: "n".repeat(43) });
+  assert.equal(await adoptRepoCode(store, resolve, os.tmpdir()), true);
+  assert.equal(asked, `relay.example.com/${NEWER}`);
+  assert.equal(store.room().code, NEWER);
+});
+
+test("a room first published by code never gets the up1. invite on a rotate", () => {
+  const { dir, store } = repoIn({ ...ROOM, token: "n".repeat(43), code: NEWER });
+  writeFile(dir, { rooms: [{ label: "main", room: ROOM.room, code: `relay.example.com/${CODE}` }] });
+  assert.equal(republishRoom(store, os.tmpdir()).wrote, "code");
+  assert.equal(readFile(dir).rooms[0].invite, undefined);
 });
 
 test("republishRoom leaves another room's code, and private markers, alone", () => {
