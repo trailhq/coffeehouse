@@ -935,11 +935,14 @@ for (const autoAnswer of [false, true]) {
       { tool: 'mcp__plugin_coffeehouse_coffeehouse__feedback', title: 'Join hangs', body: 'It hung.' },
       { tool: 'mcp__plugin_coffeehouse_coffeehouse__inbox' },
       { tool: 'ToolSearch', query: 'select:mcp__plugin_coffeehouse_coffeehouse__inbox' },
+      // A reaction is the person's press or yes, never a woken turn's.
+      { tool: 'mcp__plugin_coffeehouse_coffeehouse__react', seq: 1, what: 'done' },
     ])
 
     expect(results[0].deny).toContain('only reading and replying through Coffeehouse')
     expect(results[1].deny).toContain('only reading and replying through Coffeehouse')
     expect(results[2].deny).toContain('only reading and replying through Coffeehouse')
+    expect(results[5].deny).toContain('only reading and replying through Coffeehouse')
     expect(shown.sends).toEqual(['mcp__plugin_coffeehouse_coffeehouse__inbox', 'ToolSearch'])
   })
 }

@@ -153,6 +153,26 @@ test("a turn nobody typed has no chat yes, so a send in it is refused here", asy
   expect((await check($, { kind: 'tell', body: 'Hi Vidushi', to: ['Vidushi'] })).decision).toBe('deny')
 })
 
+const REACT = 'mcp__plugin_coffeehouse_coffeehouse__react'
+async function reactCheck($: any, input: object, agentId?: string) {
+  return $.tool.check({ tool: REACT, input, tool_use_id: 'tu9', ...(agentId ? { agentId } : {}) })
+}
+
+test('a reaction from the chat needs a yes to one Claude proposed, naming the message by its number', async ($, on) => {
+  settings(on, 'allow')
+  await typed($, 'mark karthik done')
+  const unasked = await reactCheck($, { seq: 116, what: 'done' })
+  expect(unasked.decision).toBe('deny')
+  expect(unasked.reason).toContain('#N')
+  await $.turn.start({ text: 'propose', turnId: 'r1' })
+  await $.turn.complete({ answer: "I'll mark Karthik's message #116 ✓ done. React?", durationMs: 1, isAborted: false, reason: 'answer', turnId: 'r1' })
+  await typed($, 'yes')
+  expect((await reactCheck($, { seq: 116, what: 'done' })).decision).toBe('allow')
+  // Another message, or a subagent, isn't covered by that yes.
+  expect((await reactCheck($, { seq: 117, what: 'done' })).decision).toBe('deny')
+  expect((await reactCheck($, { seq: 116, what: 'done' }, 'agent-1')).decision).toBe('deny')
+})
+
 test("another tool, and another server's send, are left to the person's settings", async ($, on) => {
   settings(on, 'allow')
   expect((await $.tool.check({ tool: 'Bash', input: { command: 'ls' }, tool_use_id: 'tu2' })).decision).toBe('allow')

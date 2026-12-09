@@ -18,6 +18,7 @@ import { coffeehouseTool } from './tool-names'
 // The send tool on Coffeehouse's own server, whatever plugin it came in, and
 // not on a server whose name merely contains coffeehouse (tool-names.ts).
 export const SEND_TOOL = coffeehouseTool('send')
+export const REACT_TOOL = coffeehouseTool('react')
 
 // Words as they are compared: lower case, without the punctuation and
 // markdown around them. An emoji stays a word, so one the person wasn't shown
@@ -136,6 +137,21 @@ export function saidYesInChat(input: unknown, agentId?: unknown): boolean {
   if (typeof body !== 'string') return false
   return alreadyYes(said, { body, to: Array.isArray(to) ? to.map(String) : [], kind, reply_to }) !== null
 }
+
+// Whether the person said yes in the chat to this reaction: Claude named the
+// message by its number (#N) in what it said last, ending in a question, and
+// the person answered with a bare yes. A subagent's reaction never has one.
+export function saidYesToReact(input: unknown, agentId?: unknown): boolean {
+  if (agentId !== undefined) return false
+  const { seq } = (input ?? {}) as { seq?: unknown }
+  if (typeof seq !== 'number' || !said.prompt || !said.before || !isBareYes(said.prompt)) return false
+  const lines = said.before.split('\n').map(l => l.trim()).filter(Boolean)
+  if (!lines.slice(-2).some(l => l.endsWith('?'))) return false
+  return new RegExp(`#${seq}(?![0-9])`).test(said.before)
+}
+
+export const NO_REACT_YES =
+  "coffeehouse: your user hasn't said yes to this reaction in the chat. Say which message it's on (whose, and its number as #N) and which reaction (✓ done or 👀 on it), ask 'React?', and react once they say yes."
 
 // What Claude is told when a send is refused for want of a chat yes.
 export const NO_CHAT_YES =

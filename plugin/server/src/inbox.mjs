@@ -211,3 +211,13 @@ export function headlineItems(store, now = Date.now()) {
     }),
   };
 }
+
+// The message a reaction is for: a teammate's message by its number. Null
+// target, with why, for a number this room doesn't have or for the
+// person's own message.
+export function reactTarget(store, seq) {
+  const target = store.messages().find((m) => m.seq === seq);
+  if (!target) return { target: null, why: `there's no message #${seq} in this room` };
+  if (target.from === store.room()?.name) return { target: null, why: `#${seq} is your own message` };
+  return { target, why: null };
+}

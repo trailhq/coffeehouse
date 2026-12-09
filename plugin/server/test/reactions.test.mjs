@@ -114,3 +114,11 @@ test("a kind this plugin doesn't know is still dropped", async () => {
   const store = await arrive({ kind: "poll" });
   assert.equal(store.reactions().length + store.messages().length, 0);
 });
+
+test("react refuses an unknown seq and the person's own message", async () => {
+  const { reactTarget } = await import("../src/inbox.mjs");
+  const { anay } = both(ask, { seq: 2, from: "Anay", kind: "tell", body: "mine" });
+  assert.equal(reactTarget(anay, 1).target.from, "Karthik");
+  assert.match(reactTarget(anay, 99).why, /no message #99/);
+  assert.match(reactTarget(anay, 2).why, /your own/);
+});

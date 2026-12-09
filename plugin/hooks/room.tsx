@@ -388,6 +388,29 @@ async function sendSuggested($: EngineInterface, ask: Ask): Promise<void> {
   }
 }
 
+// ✓ Done or 👀 On it on a teammate's message: the press is the person's yes
+// to exactly that reaction, so it goes straight to the server. The sender
+// sees it under their message; done also closes their question.
+export async function reactTo($: EngineInterface, m: { seq: number; from: string }, what: 'done' | 'seen'): Promise<void> {
+  const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't react to ${m.from}'s message: ${why}`, { timeoutMs: 8000 })
+  try {
+    const tool = await findTool($, 'react')
+    if (!tool) return void failed("react isn't available in this session; update Coffeehouse")
+    const { said, isError } = await callServer(
+      $,
+      tool,
+      'react',
+      { seq: m.seq, what },
+      `The user pressed ${what === 'done' ? 'Done' : 'On it'} on ${m.from}'s message #${m.seq} in the Coffeehouse room pane.`,
+    )
+    if (isError) return void failed(said || 'the server refused it')
+    $.ui.toast(said || (what === 'done' ? `Marked done for ${m.from}` : `Let ${m.from} know you're on it`), { timeoutMs: 4000 })
+    await poll($)
+  } catch (err) {
+    failed(err instanceof Error ? err.message : String(err))
+  }
+}
+
 // Edit puts the reply in the prompt box, named for the question it answers,
 // for the person to change. Claude shows what they wrote and asks before it
 // goes, as for every message (one-yes.ts).

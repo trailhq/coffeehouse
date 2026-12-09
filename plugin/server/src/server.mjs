@@ -17,7 +17,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { newKey } from "./crypto.mjs";
 import { dropSession, nextWake, wakeCommand } from "./wake.mjs";
-import { clearAnswered, newRoomOffer, helloOfferText, helloPlan, inboxSections, presenceLine, roomPresence, statusLine } from "./inbox.mjs";
+import { clearAnswered, newRoomOffer, helloOfferText, helloPlan, inboxSections, presenceLine, reactTarget, roomPresence, statusLine } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
 import { MAX_ROUNDS, REVIEW_KINDS, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
 import { postReview, reviewRecord } from "./review-post.mjs";
@@ -32,7 +32,7 @@ import { codeLookup, newCode, parseCode, resolveInvite, sealForRepo, sealInvite 
 import { adoptRepoCode, adoptRepoToken, autoJoinPlan, republishRoom } from "./rooms.mjs";
 import { cleanLabel, findRepoRooms, originUrl, repoKeyOf, repoTop, rootCommits, sharedWithRepo, shouldRegister } from "./repo.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
-import { KINDS, MAIN_ROOM, Store, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, membershipElsewhere, noteAutoJoin, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
+import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, membershipElsewhere, noteAutoJoin, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 
 // Our hosted relay: where new rooms go unless the person or the repo names another.
 const BUILT_IN_RELAY = "https://coffeehouse.trailhq.workers.dev";
@@ -1377,6 +1377,35 @@ tool(
     const absent = outside.length ? ` Note: ${outside.join(", ")} ${outside.length === 1 ? "isn't" : "aren't"} in room "${view.roomName()}" and won't see it there; they can join it, or send it in main.` : "";
     const frame = awayNotes ? `\n\n${PEER_FRAME}\n` : "";
     return text(`Sent as #${seq}${inRoomWords(view)}${forWhom}. ${online.length ? presenceLine(view.state(), me) : "Nobody else is online; they'll get it when they reconnect."}${warn}${absent}${frame}${awayNotes}`);
+  },
+);
+
+tool(
+  "react",
+  {
+    description:
+      "React to a teammate's message: done (✓, your user dealt with it; it closes their question) or seen (👀, your user is on it). The sender sees it under their message. " +
+      "Only when your user asks for it: say whose message (its number as #N) and which reaction, ask \"React?\", and call this after they say yes. Never on your own.",
+    inputSchema: {
+      seq: z.number().int().positive().describe("The # of the teammate's message"),
+      what: z.enum(REACTIONS).describe("done (✓) or seen (👀)"),
+      room: z.string().trim().max(40).optional().describe('The room of this coffeehouse the message is in, when it isn\'t the one the user is in ("main" for its first room). Left out: the room the user is in.'),
+    },
+  },
+  async ({ seq, what, room: inRoom }) => {
+    let view;
+    try {
+      requireRoom();
+      view = roomStore(inRoom);
+    } catch (err) {
+      return fail(err.message);
+    }
+    const { target, why } = reactTarget(view, seq);
+    if (!target) return fail(`Not sent: ${why}.`);
+    const who = isPlainName(target.from) ? target.from : "a teammate";
+    const sent = await connection.send({ kind: REACT, body: what, reply_to: seq, to: isPlainName(target.from) ? [target.from] : [], room: view.rid });
+    if (sent === null) return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
+    return text(what === "done" ? `Marked done for ${who}` : `Let ${who} know you're on it`);
   },
 );
 
