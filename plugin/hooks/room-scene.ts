@@ -276,8 +276,9 @@ export function roomView(s: Status): RoomView {
     freshCount: s.freshCount ?? (s.fresh ?? []).length,
     freshUpTo: s.freshUpTo ?? ((s.fresh ?? []).length ? Math.max(...(s.fresh ?? []).map(m => m.seq)) : null),
     freshSeqs: s.freshSeqs ?? (s.fresh ?? []).map(m => m.seq),
-    needsYou: s.needsYou ?? [],
-    needsYouCount: s.needsYouCount ?? (s.needsYou ?? []).length,
+    // From a script before Needs you, its questions stand in.
+    needsYou: s.needsYou ?? asks.map(a => ({ ...a, kind: 'ask', to: s.name ? [s.name] : [], ago: a.ago ?? '', mine: null, reactions: [] })),
+    needsYouCount: s.needsYouCount ?? s.needsYou?.length ?? s.needCount ?? asks.length,
     seats: seated.filter(p => p.online).map(p => seat(p, marks)),
     // Every online teammate's seat, those asking me included, for People.
     onlineSeats: others.filter(p => p.online).map(p => seat(p, marks)),
@@ -571,4 +572,10 @@ export function historyText(messages: Heard[], me: string | undefined): string {
 // its own paragraphs stay inside the quote.
 function quote(text: string): string {
   return text.split('\n').map(l => (l.trim() ? `> ${l}` : '>')).join('\n')
+}
+
+// How many people's cells fit across the pane, each `cell` columns wide with
+// a column between: one to four.
+export function gridColumns(columns: number, cell: number): number {
+  return Math.max(1, Math.min(4, Math.floor((columns + 1) / (cell + 1))))
 }
