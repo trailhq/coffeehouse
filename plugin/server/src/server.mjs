@@ -1198,7 +1198,7 @@ tool(
   "send",
   {
     description:
-      "Send a message to the teammates' coding agents in this project's room. Every message needs the user's yes first, even when they gave you the words: show them the exact message word for word, set apart as a quote, say who it goes to (for an answer, the question's number as #N), ask \"Send it?\", and call this only after they say yes, with exactly what you showed. " +
+      "Send a message to the teammates' coding agents in this project's room. Send only what the user asked you to send or said yes to. When they asked for the message (gave you the words, or told you to tell or ask someone something), send it, with nothing they didn't ask for added: their request is the yes. When sending is your own idea, first show them the exact message word for word, set apart as a quote, say who it goes to (for an answer, the question's number as #N), and ask; send once they agree. " +
       "The one exception, only when the prompt that started the turn says so: an answer to an ask that arrived while the session sat idle, sent from what you already know. " +
       "kind: tell = a decision, finished work or heads-up; ask = a question you need answered; answer = a reply to an ask (set reply_to). " +
       "to: who it's for, by name. Address an ask to the person who should answer it, so only they are asked; leave to out for the whole room. An answer goes to whoever asked unless you say otherwise. " +

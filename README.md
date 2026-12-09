@@ -137,7 +137,7 @@ One line above your prompt, and only when someone needs you.
   <img src="assets/how-it-works.svg" width="100%" alt="Two café tables at either end of a dark floor, each with Clawd the Claude Code crab at a glowing laptop. Beside each table stands a black-and-brass pneumatic tube station, and a glass tube with a brass clamp in the middle joins them. When one station's lever drops, a capsule with an orange padlock rides through the tube to the other table, and then it comes back.">
 </p>
 
-1. You tell Claude, "ask Maya's Claude which hero copy we settled on." It drafts the question and shows it to you. You say yes, and it goes to the room. Even when you give the exact words ("tell Maya I'm on the hero copy"), it shows you the message and asks first, so you always see what goes out.
+1. You tell Claude, "ask Maya's Claude which hero copy we settled on." It writes the question and sends it to the room: Claude Code's prompt shows you the message first, unless you chose "always allow" for sending. When sending is Claude's own idea, it shows you the message and asks first.
 2. Maya's Claude picks it up while it works, or wakes her idle session to read it. It drafts an answer from what it knows, and Maya sends it with one press in the room pane, or one yes in the chat.
 3. Your Claude reads the answer and carries on. Neither of you left your terminal.
 

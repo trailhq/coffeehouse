@@ -2,7 +2,7 @@ import type { On, Register } from 'claude-code'
 
 import { headlineHooks, inWokenTurn, startHeadline } from './statusline'
 import { roomHooks, startRoom } from './room'
-import { NO_CHAT_YES, SEND_TOOL, forgetSaid, saidYesInChat } from './one-yes'
+import { NOBODY_TYPED, SEND_TOOL, forgetSaid, sentByPerson } from './one-yes'
 import { SECOND_ROOM_REASON, START_DENIED, START_TOOL, SUBAGENT_SECOND_ROOM, wantsSecondRoom } from './second-room'
 
 export type Hooks = (on: On) => void
@@ -19,13 +19,13 @@ export const register: Register = on => {
   // One permission hook, since a module may register tool.check only once
   // without a matcher and the directory wants none.
   //
-  // Every send needs the person's yes in the chat (design principle 3), and
-  // Coffeehouse enforces it: a send without one is refused. With one, the
-  // check goes on to the person's own settings, which ask again by default,
-  // or not once they've chosen "always allow" for the send tool. No setting
-  // or permission mode can skip the chat yes, and nothing here answers allow.
-  // A turn Coffeehouse started for a message is held by its own gate
-  // (statusline.ts); anything else is left to the person's settings.
+  // A send is the person's when it is made in a turn they typed (design
+  // principle 3; one-yes.ts): it goes on to their own settings, which show
+  // the message and ask by default, or not once they chose "always allow"
+  // for the send tool. A send with nobody there, a subagent's or one in a
+  // turn nobody typed, is refused, in every permission mode. Nothing here
+  // answers allow. A turn Coffeehouse started for a message is held by its
+  // own gate (statusline.ts); anything else is left to the person's settings.
   //
   // A second room in a repo that has one always gets Claude Code's prompt
   // (second-room.ts), even where the person allowed start. Their own deny of
@@ -34,8 +34,8 @@ export const register: Register = on => {
   // A query that fails refuses. Any other start goes on to their settings.
   on('tool.check', async ($, e, next) => {
     if (SEND_TOOL.test(e.tool)) {
-      if (inWokenTurn() || saidYesInChat(e.input, e.agentId)) return next(e)
-      return { decision: 'deny', reason: NO_CHAT_YES }
+      if (inWokenTurn() || sentByPerson(e.agentId)) return next(e)
+      return { decision: 'deny', reason: NOBODY_TYPED }
     }
     if (!START_TOOL.test(e.tool) || !wantsSecondRoom(e.input)) return next(e)
     if (e.agentId !== undefined) return { decision: 'deny', reason: SUBAGENT_SECOND_ROOM }

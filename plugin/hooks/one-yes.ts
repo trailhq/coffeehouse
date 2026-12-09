@@ -1,17 +1,15 @@
 import { coffeehouseTool } from './tool-names'
 
-// The person's yes in the chat. Coffeehouse sends nothing without the
-// person's yes (design principle 3), and in Claude Code that yes is given in
-// the chat: Claude shows the exact message set apart (a paragraph or a
-// quote) and asks whether to send it, the person types a bare yes ("yes",
-// "send it"), and what goes out is that draft, whole, to whoever it names.
-// Words the person dictated ("say hi to Vidushi") are shown and asked about
-// the same way, so they see exactly what goes out every time.
-// A send without that yes is refused (register.ts): a word they didn't see,
-// someone the draft didn't name, a yes to some other question, a turn nobody
-// typed (a wake), a subagent's call, a slash command. With the yes, the
-// person's own settings decide the rest: Claude Code's prompt by default, or
-// nothing more once they chose "always allow".
+// Who a send is from. Coffeehouse sends nothing without the person's yes
+// (design principle 3), and in Claude Code the yes for a message is the
+// person's own: they asked for it in a turn they typed ("tell Riley the build
+// is green"), or said yes to a draft Claude showed, and Claude Code's own
+// permission prompt shows what goes out, unless they chose "always allow"
+// for the send tool. So a send in a turn the person typed is left to their
+// settings (register.ts), in whatever words they used.
+// A send with nobody there is refused: a subagent's call, or a turn nobody
+// typed. A turn Coffeehouse started for a message is held by its own gate
+// (statusline.ts).
 // The room pane's Send needs none of this: the press is the yes, and the
 // pane sends on its own (room.tsx).
 
@@ -19,124 +17,30 @@ import { coffeehouseTool } from './tool-names'
 // not on a server whose name merely contains coffeehouse (tool-names.ts).
 export const SEND_TOOL = coffeehouseTool('send')
 
-// Words as they are compared: lower case, without the punctuation and
-// markdown around them. An emoji stays a word, so one the person wasn't shown
-// is not the draft.
-export function words(text: string): string[] {
-  return text
-    .replace(/[‘’]/g, "'")
-    .toLowerCase()
-    .split(/\s+/)
-    .map(w => w.replace(/^[^\p{L}\p{N}\p{Extended_Pictographic}]+|[^\p{L}\p{N}\p{Extended_Pictographic}]+$/gu, ''))
-    .filter(Boolean)
-}
-
-const YES = new Set(['yes', 'y', 'yep', 'yeah', 'yup', 'ok', 'okay', 'sure', 'send', 'go', 'do', 'lgtm', '👍'])
-const WITH_YES = new Set(['it', 'ahead', 'please', 'that', 'this'])
-
-// A prompt that is only a yes: "yes", "send it", "ok go ahead".
-export function isBareYes(prompt: string): boolean {
-  const said = words(prompt)
-  return said.length > 0 && said.length <= 4 && said.some(w => YES.has(w)) && said.every(w => YES.has(w) || WITH_YES.has(w))
-}
-
-// What Claude set apart as a draft, as words: each paragraph, and each run of
-// quoted (`>`) lines.
-function drafts(text: string): string[] {
-  const out: string[] = []
-  for (const para of text.split(/\n\s*\n/)) {
-    out.push(words(para).join(' '))
-    let quote: string[] = []
-    for (const line of [...para.split('\n'), '']) {
-      if (/^\s*>/.test(line)) quote.push(line)
-      else if (quote.length) {
-        out.push(words(quote.join(' ')).join(' '))
-        quote = []
-      }
-    }
-  }
-  return out.filter(Boolean)
-}
-
-// The person typed a bare yes to Claude asking, in its last lines, whether to
-// send, and the message is a draft it showed set apart, whole: not a piece of
-// something else it said, such as a teammate's words it quoted.
-export function yesToShown(body: string, prompt: string, shown: string): boolean {
-  if (!isBareYes(prompt)) return false
-  const lines = shown.split('\n').map(l => l.trim()).filter(Boolean)
-  if (!lines.slice(-2).some(l => /\bsend\b[^?]*\?/i.test(l))) return false
-  const sent = words(body).join(' ')
-  return sent !== '' && drafts(shown).includes(sent)
-}
-
-// What the person last typed, and what Claude had said just before it.
-export type Said = { prompt: string | null; before: string | null; answer: string | null }
-
-// Everyone the message names in `to` is named in `text` too ("Rushil" or
-// "Rushil's"), so a yes to one person's message can't send it to another.
-// A message to the room, or an answer going back to whoever asked, names none.
-export function namesIn(text: string, to: string[]): boolean {
-  const said = new Set(words(text).map(w => w.replace(/'s$/, '')))
-  return to.every(name => words(name.replace(/'s (?:Claude|Codex|Cursor|agent)$/i, '')).every(w => said.has(w)))
-}
-
-// Who a message goes to was said in `text`, what Claude showed with the
-// draft: everyone it names; for an answer that names no one (it goes back to
-// whoever asked), the question's number written as #N, so a yes to a reply
-// can't send it in answer to another question; for the whole room, "room" or
-// "everyone" ("all" and "team" turn up in too many messages that ask for
-// nothing).
-export function recipientIn(text: string, send: Send): boolean {
-  if (send.to.length) return namesIn(text, send.to)
-  if (send.kind === 'answer' && typeof send.reply_to === 'number') return new RegExp(`#${send.reply_to}(?!\\d)`).test(text)
-  return words(text).some(w => w === 'room' || w === 'everyone')
-}
-
-// The parts of a send call these rules read.
-export type Send = { body: string; to: string[]; kind?: unknown; reply_to?: unknown }
-
-// Why the person already said yes to this send in the chat, or null when they haven't.
-export function alreadyYes(said: Said, send: Send): string | null {
-  if (said.prompt === null || said.before === null) return null
-  if (yesToShown(send.body, said.prompt, said.before) && recipientIn(said.before, send)) return 'coffeehouse: the person said yes to this message as shown'
-  return null
-}
-
-// What this session's person said. The engine takes one prompt.submit and one
-// turn.complete hook per plugin, so the line's hooks (statusline.ts), which
-// already hear both, pass them on here.
-const said: Said = { prompt: null, before: null, answer: null }
+// Whether a person typed the prompt this turn runs on.
+let typed = false
 
 // A prompt was submitted. Only what a person typed counts (at the terminal,
-// in the app or over Remote Control): a turn Coffeehouse starts for a
-// message, a slash command or anything else clears it.
-export function heardPrompt(e: { origin: { kind: string }; text: string; command?: unknown; isMeta?: true }): void {
-  const person = (e.origin.kind === 'composer' || e.origin.kind === 'bridge') && !e.command && !e.isMeta
-  said.before = person ? said.answer : null
-  said.prompt = person ? e.text : null
+// in the app or over Remote Control), a slash command of theirs included: a
+// turn Coffeehouse starts for a message, or anything the session was fed,
+// doesn't. The engine takes one prompt.submit hook per plugin, so the line's
+// hooks (statusline.ts), which already hear it, pass it on here.
+export function heardPrompt(e: { origin: { kind: string }; isMeta?: true }): void {
+  typed = (e.origin.kind === 'composer' || e.origin.kind === 'bridge') && !e.isMeta
 }
 
-// The main loop answered, for the yes that may follow.
-export function heardAnswer(text: string): void {
-  said.answer = text
-}
-
-// Forgets what the person said, as a reload of the module does.
+// Forgets who typed, as a reload of the module does.
 export function forgetSaid(): void {
-  said.prompt = null
-  said.before = null
-  said.answer = null
+  typed = false
 }
 
-// Whether the person said yes to this send in the chat: a bare yes to it
-// shown as a draft. A subagent's send never has one.
-export function saidYesInChat(input: unknown, agentId?: unknown): boolean {
-  if (agentId !== undefined) return false
-  const { body, to, kind, reply_to } = (input ?? {}) as { body?: unknown; to?: unknown; kind?: unknown; reply_to?: unknown }
-  if (typeof body !== 'string') return false
-  return alreadyYes(said, { body, to: Array.isArray(to) ? to.map(String) : [], kind, reply_to }) !== null
+// Whether this send is the person's: made by the main loop, in a turn they
+// typed. A subagent's never is.
+export function sentByPerson(agentId?: unknown): boolean {
+  return agentId === undefined && typed
 }
 
-// What Claude is told when a send is refused for want of a chat yes.
-export const NO_CHAT_YES =
-  "coffeehouse: your user hasn't said yes to this message in the chat. Show it to them word for word, set apart as a quote, say who it goes to (the room, each person by name, or for an answer the question's number as #N), ask 'Send it?', and send it once they say yes."
+// Said to Claude when a send is refused. It is fixed text, so nothing from
+// the room reaches the refusal.
+export const NOBODY_TYPED =
+  "coffeehouse: this send wasn't made in a turn your user typed, so it isn't sent: a subagent, or a turn nobody typed, can't send for them. Tell your user what you would send and to whom, and send it from the main conversation once they ask."

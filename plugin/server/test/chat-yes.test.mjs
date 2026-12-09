@@ -1,8 +1,8 @@
-// Every send is shown to the person first. Words they dictated ("tell the
-// room I'm off for lunch") are no exception: Claude shows the exact message
-// and asks, so the person sees what goes out every time. Claude Code enforces
-// it (plugin/hooks/one-yes.ts); these tests keep every place that tells an
-// agent or a person how sending works saying the same.
+// What the person asks to be sent is sent: their request is the yes. A send
+// that is the agent's own idea is shown to them first. Claude Code holds
+// sends to turns the person typed (plugin/hooks/one-yes.ts); these tests keep
+// every place that tells an agent or a person how sending works saying the
+// same.
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -36,14 +36,15 @@ function sendRules() {
   };
 }
 
-test("no one is told that words the person gave are the yes", () => {
+test("no one is told that every message has to be shown first", () => {
   for (const [where, text] of Object.entries(sendRules())) {
-    assert.doesNotMatch(text, /that was the yes|go(?:es)? out as they are|send those words as they are|your words as they are/i, where);
+    assert.doesNotMatch(text, /even when (?:they|you) (?:gave|give|tell)|every message needs/i, where);
   }
 });
 
-test("everyone is told to show the message and ask, even when the person gave the words", () => {
+test("everyone is told that a send which is the agent's own idea is shown and asked about first", () => {
   for (const [where, text] of Object.entries(sendRules())) {
-    assert.match(text, /even when (?:they|you) (?:gave|give|tell)/i, where);
+    assert.match(text, /own idea/i, where);
+    assert.match(text, /\bask/i, where);
   }
 });
