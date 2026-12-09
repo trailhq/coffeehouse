@@ -1,5 +1,5 @@
 import { moreLine } from '../hooks/room-scene'
-import { breakable, inviteMessages, OLD_ENGINE_TEXT } from '../hooks/room'
+import { breakable, feedMark, inviteMessages, itemMark, OLD_ENGINE_TEXT, REVEAL_AT_MS, revealAfterRedraw } from '../hooks/room'
 import { expect, test } from 'claude-code/testing'
 
 import { CLIP_ROWS, FEED_CLIP_ROWS, NO_BADGE, agentWord, badgeColour, clip, heardHow, hidesRoomText, historyText, HISTORY_TEXT_MAX, letters, roomText, roomView, rowsOf, saidHow, seatCells, seatSvg, SEAT_CELLS } from '../hooks/room-scene'
@@ -147,7 +147,7 @@ test('the people left off the list are counted as who they are: mostly offline',
 // status, history (the feed) and person. Records what was filled into the
 // prompt and which steps ran.
 type Kit = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>
-async function roomSession($: Kit[0], on: Kit[1], said: { status: () => object; history?: () => object; person?: object; step?: (argv: readonly string[]) => object | undefined }, surface: 'desktop' | 'terminal' = 'desktop') {
+async function roomSession($: Kit[0], on: Kit[1], said: { status: () => object; history?: () => object; person?: object; step?: (argv: readonly string[]) => object | undefined; slept?: number[] }, surface: 'desktop' | 'terminal' = 'desktop') {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   const filled: string[] = []
   on('process.run', (_, e) => {
@@ -169,6 +169,10 @@ async function roomSession($: Kit[0], on: Kit[1], said: { status: () => object; 
   on('store.get', () => ({ value: undefined }))
   on('store.delete', () => ({ value: undefined }))
   on('clock.every', () => ({ value: undefined }))
+  on('clock.sleep', (_, e) => {
+    said.slept?.push(e.ms)
+    return { value: undefined }
+  })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/work', surface, isInteractive: true })
   return { filled }
@@ -258,6 +262,113 @@ test('a long message takes two rows in the feed, says how much is left, and open
   expect((await ui.find({ type: 'Text', text: /^one/ }))?.text).toBe(EIGHT)
   expect((await ui.find({ type: 'Button', key: 'more-300' }))?.props.label).toBe('Show less')
   await ui.unmount()
+})
+
+// A press that changes the feed's height draws a mark only its new drawing
+// has, where the window should land: the top for each Unreads setting, a
+// message's first line for each of its states, and so the first message Show
+// older messages adds. Presses work the same where nothing can scroll.
+test("a press that changes the feed's height draws a new mark where the window should land", async ($, on) => {
+  const messages = [...HISTORY.messages, ...[1, 2, 3, 4, 5].map(n => heardMsg(200 + n, 'Prats', 'tell', [], `note ${n}`))]
+  const status = { ...STATUS, questions: [], fresh: [{ seq: 301, from: 'Rushabh', kind: 'tell', to: [], replyToMe: false, body: 'short note', ago: '1m ago' }], freshSeqs: [301], freshCount: 1, freshUpTo: 301 }
+  await roomSession($, on, { status: () => status, history: () => ({ messages }) })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const marked = async (key: string) => Boolean(await ui.find({ type: 'Box', key }))
+
+  expect(await marked(feedMark(false))).toBe(true)
+  await ui.press({ key: 'unreads' })
+  expect(await marked(feedMark(true))).toBe(true)
+  expect(await marked(feedMark(false))).toBe(false)
+  await ui.press({ key: 'unreads' })
+  expect(await marked(feedMark(false))).toBe(true)
+
+  expect(await marked(itemMark(300, false))).toBe(true)
+  await ui.press({ key: 'more-300' })
+  expect(await marked(itemMark(300, true))).toBe(true)
+  expect(await marked(itemMark(300, false))).toBe(false)
+  await ui.press({ key: 'more-300' })
+  expect(await marked(itemMark(300, false))).toBe(true)
+
+  // Five show: 302, 301, 300, 205, 204. Show older adds 203 first.
+  expect(await marked(itemMark(203, true))).toBe(false)
+  await ui.press({ key: 'show-more' })
+  expect(await marked(itemMark(203, true))).toBe(true)
+  await ui.unmount()
+})
+
+// Each press that changes the feed's height moves the window to its mark at
+// once and again after the redraw: three waits between four moves. The test
+// kit answers no $.ui.scroll, so the waits are what a test can see; the marks
+// are checked above, the moves themselves below.
+test("a press that changes the feed's height moves the window again after the redraw", async ($, on) => {
+  const messages = [...HISTORY.messages, ...[1, 2, 3, 4, 5].map(n => heardMsg(200 + n, 'Prats', 'tell', [], `note ${n}`))]
+  const status = { ...STATUS, questions: [], fresh: [{ seq: 301, from: 'Rushabh', kind: 'tell', to: [], replyToMe: false, body: 'short note', ago: '1m ago' }], freshSeqs: [301], freshCount: 1, freshUpTo: 301 }
+  const slept: number[] = []
+  await roomSession($, on, { status: () => status, history: () => ({ messages }), slept })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const waits = async (key: string) => {
+    slept.length = 0
+    await ui.press({ key })
+    return [...slept]
+  }
+  const afterRedraw = REVEAL_AT_MS.slice(1).map((due, i) => due - REVEAL_AT_MS[i]!)
+
+  for (const key of ['unreads', 'unreads', 'more-300', 'more-300', 'show-more']) expect(await waits(key)).toEqual(afterRedraw)
+  // Presses that leave the feed's height alone move nothing.
+  expect(await waits('looked')).toEqual([])
+  await ui.unmount()
+})
+
+// The moves are a third of a second at most, a newer press's moves stop an
+// older one's, and an engine with no $.ui.scroll is asked once.
+test('the window moves at once and after the redraw, giving way to a newer press', async () => {
+  const fake = (scroll: (args: unknown) => Promise<object>) => {
+    const asked: unknown[] = []
+    const waits: (() => void)[] = []
+    const engine = {
+      ui: {
+        scroll: (args: unknown) => {
+          asked.push(args)
+          return scroll(args)
+        },
+      },
+      clock: { sleep: () => new Promise<void>(resolve => waits.push(resolve)) },
+    }
+    const step = async () => {
+      waits.splice(0).forEach(resolve => resolve())
+      for (let i = 0; i < 5; i++) await Promise.resolve()
+    }
+    return { engine: engine as unknown as Parameters<typeof revealAfterRedraw>[0], asked, step }
+  }
+  const moved = async () => ({})
+
+  const one = fake(moved)
+  const done = revealAfterRedraw(one.engine, itemMark(300, true), 'nearest')
+  await one.step()
+  expect(one.asked).toEqual([{ in: 'room', to: { key: 'item-top-300-whole' }, block: 'nearest' }])
+  for (let i = 0; i < REVEAL_AT_MS.length; i++) await one.step()
+  await done
+  expect(one.asked).toEqual(Array(REVEAL_AT_MS.length).fill({ in: 'room', to: { key: 'item-top-300-whole' }, block: 'nearest' }))
+
+  // A second press while the first is still moving: only the second goes on.
+  const two = fake(moved)
+  const first = revealAfterRedraw(two.engine, itemMark(300, true), 'nearest')
+  await two.step()
+  const second = revealAfterRedraw(two.engine, feedMark(true), 'start')
+  for (let i = 0; i < REVEAL_AT_MS.length + 1; i++) await two.step()
+  await Promise.all([first, second])
+  const keys = two.asked.map(a => (a as { to: { key: string } }).to.key)
+  expect(keys.filter(k => k === 'item-top-300-whole')).toHaveLength(1)
+  expect(keys.filter(k => k === 'top-unreads')).toHaveLength(REVEAL_AT_MS.length)
+
+  // A Claude Code with no $.ui.scroll rejects each move, and the press stands.
+  const older = fake(async () => {
+    throw new TypeError('$.ui.scroll is not a function')
+  })
+  const tried = revealAfterRedraw(older.engine, feedMark(true), 'start')
+  for (let i = 0; i < REVEAL_AT_MS.length; i++) await older.step()
+  await tried
+  expect(older.asked).toHaveLength(REVEAL_AT_MS.length)
 })
 
 // Read more takes a line itself, so a message one line too long shows whole.
