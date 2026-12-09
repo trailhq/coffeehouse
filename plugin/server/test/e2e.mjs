@@ -143,7 +143,7 @@ assert.equal(statusOf(dirA).latestForMe.quote, "Where should waitlist signups go
 const askedA = statusOf(dirA);
 assert.deepEqual(askedA.questions.map((q) => [q.seq, q.from]), [[askSeq, "Shrish"]]);
 assert.deepEqual(askedA.needsYou.map((m) => [m.seq, m.from, m.mine]), [[askSeq, "Shrish", null]]);
-assert.match(await a.call("react", { seq: askSeq, what: "seen" }), /^Let Shrish know you're on it$/);
+assert.match(await a.call("react", { seq: askSeq, what: "seen" }), /^Sent 👀 on it to Shrish on #\d+: they see you're on it\.$/);
 await wait(300);
 const onIt = statusOf(dirA);
 assert.deepEqual(onIt.needsYou.map((m) => [m.seq, m.mine]), [[askSeq, "seen"]], "on it, it still needs him");
@@ -163,6 +163,7 @@ assert.equal(await b.call("inbox"), "No new messages.", "a drafted reply isn't s
 
 const inboxA = await a.call("inbox");
 assert.match(inboxA, /ASK from Shrish's Claude/);
+assert.match(inboxA, /Your user marked these in the room pane, so don't call them waiting on them: #\d+ from Shrish 👀 on it\./, "Claude hears what the person marked");
 assert.doesNotMatch(inboxA, /==/, "the plain inbox reads as it always did");
 await wait(300);
 assert.equal(statusOf(dirB).waitingOn[0].seen, true, "Shrish's question shows as seen once Prathamesh read it");

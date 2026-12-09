@@ -17,7 +17,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { newKey } from "./crypto.mjs";
 import { dropSession, nextWake, wakeCommand } from "./wake.mjs";
-import { clearAnswered, newRoomOffer, helloOfferText, helloPlan, inboxSections, presenceLine, reactTarget, roomPresence, statusLine } from "./inbox.mjs";
+import { clearAnswered, newRoomOffer, helloOfferText, helloPlan, inboxSections, presenceLine, reactTarget, reactionsToTell, roomPresence, statusLine } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
 import { MAX_ROUNDS, REVIEW_KINDS, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
 import { postReview, reviewRecord } from "./review-post.mjs";
@@ -1405,7 +1405,7 @@ tool(
     const who = isPlainName(target.from) ? target.from : "a teammate";
     const sent = await connection.send({ kind: REACT, body: what, reply_to: seq, to: isPlainName(target.from) ? [target.from] : [], room: view.rid });
     if (sent === null) return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
-    return text(what === "done" ? `Marked done for ${who}` : `Let ${who} know you're on it`);
+    return text(what === "done" ? `Sent ✓ done to ${who} on #${seq}: it closes their question.` : `Sent 👀 on it to ${who} on #${seq}: they see you're on it.`);
   },
 );
 
@@ -1436,6 +1436,10 @@ tool(
     const also = other.length ? `\n\nIn your other rooms: ${other.join(", ")}. Read one with the inbox tool and its room name.` : "";
     const where = view.rid || store.rooms().list.some((r) => r.joined) ? `Room "${view.roomName()}". ` : "";
     const unread = view.unread();
+    // What the person marked in the room pane, which Claude can't otherwise
+    // know: a line after the messages.
+    const marked = reactionsToTell(view);
+    const withMarked = (said) => text(marked ? `${said}\n\n${marked}` : said);
     if (grouped) {
       const sections = inboxSections(view);
       // The person opened their inbox: what was answered for them is seen.
@@ -1444,12 +1448,12 @@ tool(
         view.markRead(unread.at(-1).seq);
         connection.sendRead(unread.at(-1).seq, view.rid);
       }
-      return text(`${where}${formatSections(sections, view)}${also}`);
+      return withMarked(`${where}${formatSections(sections, view)}${also}`);
     }
-    if (unread.length === 0) return text(`${where}No new messages.${also}`);
+    if (unread.length === 0) return withMarked(`${where}No new messages.${also}`);
     view.markRead(unread.at(-1).seq);
     connection.sendRead(unread.at(-1).seq, view.rid);
-    return text(`${where}${PEER_FRAME}\n\n${formatMessages(unread)}${also}`);
+    return withMarked(`${where}${PEER_FRAME}\n\n${formatMessages(unread)}${also}`);
   },
 );
 

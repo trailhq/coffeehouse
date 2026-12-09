@@ -41842,6 +41842,19 @@ function reactTarget(store2, seq) {
   if (target.from === store2.room()?.name) return { target: null, why: `#${seq} is your own message` };
   return { target, why: null };
 }
+function reactionsToTell(store2) {
+  const room = store2.room();
+  if (!room) return null;
+  const told = store2.state().reactionsTold ?? 0;
+  const mine = store2.reactions().filter((r) => r.from === room.name && r.seq > told);
+  if (!mine.length) return null;
+  store2.updateState({ reactionsTold: mine.at(-1).seq });
+  const latest = /* @__PURE__ */ new Map();
+  for (const r of mine) latest.set(r.reply_to, r.body);
+  const bySeq = new Map(store2.messages().map((m) => [m.seq, m]));
+  const items = [...latest].filter(([seq, what]) => bySeq.has(seq) && (what === "done" || what === "seen")).map(([seq, what]) => `#${seq} from ${isPlainName(bySeq.get(seq).from) ? bySeq.get(seq).from : "a teammate"} ${what === "done" ? "\u2713 done" : "\u{1F440} on it"}`);
+  return items.length ? `Your user marked these in the room pane, so don't call them waiting on them: ${items.join("; ")}.` : null;
+}
 
 // src/stats.mjs
 var MINUTE = 60 * 1e3;
@@ -44473,7 +44486,7 @@ tool(
     const who = isPlainName(target.from) ? target.from : "a teammate";
     const sent = await connection.send({ kind: REACT, body: what, reply_to: seq, to: isPlainName(target.from) ? [target.from] : [], room: view.rid });
     if (sent === null) return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
-    return text(what === "done" ? `Marked done for ${who}` : `Let ${who} know you're on it`);
+    return text(what === "done" ? `Sent \u2713 done to ${who} on #${seq}: it closes their question.` : `Sent \u{1F440} on it to ${who} on #${seq}: they see you're on it.`);
   }
 );
 tool(
@@ -44499,6 +44512,10 @@ tool(
 In your other rooms: ${other.join(", ")}. Read one with the inbox tool and its room name.` : "";
     const where2 = view.rid || store.rooms().list.some((r) => r.joined) ? `Room "${view.roomName()}". ` : "";
     const unread = view.unread();
+    const marked = reactionsToTell(view);
+    const withMarked = (said) => text(marked ? `${said}
+
+${marked}` : said);
     if (grouped) {
       const sections = inboxSections(view);
       clearAnswered(view);
@@ -44506,12 +44523,12 @@ In your other rooms: ${other.join(", ")}. Read one with the inbox tool and its r
         view.markRead(unread.at(-1).seq);
         connection.sendRead(unread.at(-1).seq, view.rid);
       }
-      return text(`${where2}${formatSections(sections, view)}${also}`);
+      return withMarked(`${where2}${formatSections(sections, view)}${also}`);
     }
-    if (unread.length === 0) return text(`${where2}No new messages.${also}`);
+    if (unread.length === 0) return withMarked(`${where2}No new messages.${also}`);
     view.markRead(unread.at(-1).seq);
     connection.sendRead(unread.at(-1).seq, view.rid);
-    return text(`${where2}${PEER_FRAME}
+    return withMarked(`${where2}${PEER_FRAME}
 
 ${formatMessages(unread)}${also}`);
   }

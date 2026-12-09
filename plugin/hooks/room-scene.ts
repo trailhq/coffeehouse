@@ -287,7 +287,13 @@ export function roomView(s: Status): RoomView {
     more: others.at(-1)?.more ?? 0,
     moreOffline: others.at(-1)?.moreOffline ?? null,
     // You're in a session now, so active.
-    me: me ? { ...seat(me, marks, s.name ?? me.name), active: me.online ? true : null } : null,
+    // Before you've said anything this week you aren't among `people`: you
+    // are still you, online in this session.
+    me: me
+      ? { ...seat(me, marks, s.name ?? me.name), active: me.online ? true : null }
+      : s.name
+        ? { ...seat({ name: 'You', online: true, said: '', ago: '', minutes: 0 } as Person, marks, s.name), active: true }
+        : null,
     // People, as a plain list: everyone online, active first, then idle, each
     // by name; then who is offline. An older script names only the offline
     // people it listed, and counts the rest.

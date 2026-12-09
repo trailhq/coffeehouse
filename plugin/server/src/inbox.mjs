@@ -242,3 +242,23 @@ export function needsYou(store, now = Date.now()) {
     .filter((m) => !done.has(m.seq) && !repliedTo.has(m.seq))
     .sort((a, b) => b.seq - a.seq);
 }
+
+// What the person marked ✓ or 👀 in the room pane since Claude last read the
+// inbox, as one line for it, or null. A press in the pane never reaches the
+// conversation, so without this Claude would go on calling a question it
+// saw earlier waiting on them. Told once: the mark moves on.
+export function reactionsToTell(store) {
+  const room = store.room();
+  if (!room) return null;
+  const told = store.state().reactionsTold ?? 0;
+  const mine = store.reactions().filter((r) => r.from === room.name && r.seq > told);
+  if (!mine.length) return null;
+  store.updateState({ reactionsTold: mine.at(-1).seq });
+  const latest = new Map();
+  for (const r of mine) latest.set(r.reply_to, r.body);
+  const bySeq = new Map(store.messages().map((m) => [m.seq, m]));
+  const items = [...latest]
+    .filter(([seq, what]) => bySeq.has(seq) && (what === "done" || what === "seen"))
+    .map(([seq, what]) => `#${seq} from ${isPlainName(bySeq.get(seq).from) ? bySeq.get(seq).from : "a teammate"} ${what === "done" ? "✓ done" : "👀 on it"}`);
+  return items.length ? `Your user marked these in the room pane, so don't call them waiting on them: ${items.join("; ")}.` : null;
+}

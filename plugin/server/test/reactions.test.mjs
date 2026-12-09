@@ -193,3 +193,12 @@ test("a person's latest reaction decides everywhere: done then seen reopens it",
   assert.deepEqual(karthik.pending().awaiting, [1]);
   assert.deepEqual(needsYou(anay).map((m) => m.seq), [1]);
 });
+
+test("the inbox tells Claude, once, what the person marked in the pane", async () => {
+  const { reactionsToTell } = await import("../src/inbox.mjs");
+  const { anay } = both(ask, { seq: 2, from: "Karthik", kind: "tell", to: ["Anay"], body: "fyi" }, react(3, "done"), react(4, "seen", { reply_to: 2 }));
+  assert.equal(reactionsToTell(anay), "Your user marked these in the room pane, so don't call them waiting on them: #1 from Karthik ✓ done; #2 from Karthik 👀 on it.");
+  assert.equal(reactionsToTell(anay), null, "only once");
+  anay.appendMessage({ ...react(5, "done", { reply_to: 2 }), ts: Date.now(), id: "m5" });
+  assert.equal(reactionsToTell(anay), "Your user marked these in the room pane, so don't call them waiting on them: #2 from Karthik ✓ done.");
+});
