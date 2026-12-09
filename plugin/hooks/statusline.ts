@@ -3,7 +3,7 @@ import type { EngineInterface, RenderElement, RenderNode, SessionStartInput } fr
 import type { Hooks } from './register'
 import { followFolder, openRoom, roomCommand } from './room'
 import { heardAnswer, heardPrompt } from './one-yes'
-import { NoNode, runNode } from './node'
+import { NoNode, PluginGone, runNode } from './node'
 import { coffeehouseTool } from './tool-names'
 
 // The Coffeehouse headline: one colored row above the prompt that says the single
@@ -583,6 +583,8 @@ export function unavailable(err: unknown): Headline {
   // The headline is one row, so it says where the steps are: the prompt hook
   // shows them under the command, and the session hook gave them to Claude.
   if (err instanceof NoNode) return { icon: '○', lead: `${err.message.split('\n')[0]} Run /coffeehouse:start for the steps to fix it.`, tone: 'trouble', notes: {}, unread: 0 }
+  // Updated under an open session: what to do, not a path that's gone.
+  if (err instanceof PluginGone) return { icon: '○', lead: err.message, tone: 'trouble', notes: {}, unread: 0 }
   const why = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim()
   return { icon: '○', lead: `Coffeehouse can't read the room: ${why.length > 100 ? `${why.slice(0, 99)}…` : why || 'unknown error'}`, tone: 'trouble', notes: {}, unread: 0 }
 }
