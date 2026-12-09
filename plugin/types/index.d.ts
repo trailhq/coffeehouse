@@ -32,7 +32,9 @@ export type Reaction = { who: string; what: 'done' | 'seen' }
 // Something that still needs the person: a question to them, or a message
 // addressed to them, until they react done or reply. `mine`, their own
 // reaction on it; `draft`, a reply Claude drafted to a question.
-export type NeedsYou = Badge & { seq: number; from: string; kind: string; to: string[]; body: string; ago: string; agent?: string; mine: 'done' | 'seen' | null; reactions: Reaction[]; draft?: string }
+// The message a reply answers: who wrote it and its words whole.
+export type RepliedTo = { seq: number; from: string; body: string }
+export type NeedsYou = Badge & { seq: number; from: string; kind: string; to: string[]; body: string; ago: string; agent?: string; mine: 'done' | 'seen' | null; reactions: Reaction[]; draft?: string; replyTo?: RepliedTo }
 export type Fresh = Badge & { seq: number; from: string; kind: string; to: string[]; replyToMe: boolean; body: string; ago: string; agent?: string }
 
 // What the pane draws: outside a room, the room itself, or why it can't be read.
@@ -163,6 +165,9 @@ declare module 'claude-code' {
       feedShown: number
       // The Offline line under People, opened to list them.
       offlineOpen: boolean
+      // Who is active, opened past the first five; who is idle, opened.
+      peopleAll: boolean
+      idleOpen: boolean
       // The invite block, opened from the header or the people list.
       inviteOpen: boolean
       // The invite was copied since its code was made.

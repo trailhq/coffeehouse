@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderNode } from 'claude-code'
 
-import type { Ask, Badge, Heard, MadeInvite, NeedsYou, OpenRoom, Place, RoomView, RoomsHere, Seat } from '../types'
+import type { Ask, Badge, Heard, MadeInvite, NeedsYou, OpenRoom, Place, RepliedTo, RoomView, RoomsHere, Seat } from '../types'
 import { CARD, FEED_CLIP_ROWS, ON_BADGE, SEAT_CELLS, SEAT_SIZE, agentWord, badgeColour, clip, gridColumns, hidesRoomText, historyText, letters, roomText, roomView, seatCells, seatSvg, shortAgo } from './room-scene'
 import type { Pose, Status } from './room-scene'
 import type { Hooks } from './register'
@@ -58,6 +58,11 @@ const FEED_PAGE = 5
 const feedShown = atom({ plugin: 'coffeehouse', key: 'feedShown' } as const, FEED_PAGE)
 // The Offline line under People, opened to list them.
 const offlineOpen = atom({ plugin: 'coffeehouse', key: 'offlineOpen' } as const, false)
+// Who is active, opened past the first few (PEOPLE_SHOWN); who is idle,
+// opened to list them.
+const peopleAll = atom({ plugin: 'coffeehouse', key: 'peopleAll' } as const, false)
+const idleOpen = atom({ plugin: 'coffeehouse', key: 'idleOpen' } as const, false)
+const PEOPLE_SHOWN = 5
 // The invite block, opened from the header or the people list once the
 // coffeehouse has a second person (with one, it is always shown).
 // The Rooms list shows this many rows until it is opened.
@@ -238,9 +243,10 @@ async function poll($: EngineInterface, withRooms = false): Promise<RoomView> {
     if (fresh && JSON.stringify(fresh) !== JSON.stringify(heard)) await update($, history, () => fresh)
   }
   // Only messages still on view stay opened, so the list can't grow forever.
-  const onView = new Set([...((await read($, history)) ?? []), ...(next.kind === 'room' ? next.fresh : [])].map(m => m.seq))
+  // A reply's original is kept under the reply's number, negated.
+  const onView = new Set([...((await read($, history)) ?? []), ...(next.kind === 'room' ? [...next.fresh, ...next.needsYou] : [])].map(m => m.seq))
   const opened = await read($, expanded)
-  if (opened.some(seq => !onView.has(seq))) await update($, expanded, () => opened.filter(seq => onView.has(seq)))
+  if (opened.some(seq => !onView.has(Math.abs(seq)))) await update($, expanded, () => opened.filter(seq => onView.has(Math.abs(seq))))
   return next
 }
 
@@ -984,6 +990,8 @@ export const roomHooks: Hooks = on => {
     const opened = await read($, expanded)
     const shownCount = await read($, feedShown)
     const offlineShown = await read($, offlineOpen)
+    const everyone = await read($, peopleAll)
+    const idleShown = await read($, idleOpen)
     const found = await read($, rooms)
     const columns = e.props.bodyColumns
     const graphic = e.surface !== 'terminal'
@@ -1342,6 +1350,36 @@ export const roomHooks: Hooks = on => {
       </Box>
     )
 
+    // On a reply in Needs you, the message it answers, so "Let me check this" says what it
+    // is about: one dim line naming who wrote it and how it starts, and Show
+    // original, which opens it whole in place (as Read more does, under the
+    // reply's number, negated so the two never clash).
+    const original = (seq: number, r: RepliedTo | undefined) => {
+      if (!r) return null
+      const open = opened.includes(-seq)
+      const who = r.from === me ? 'You' : r.from
+      const first = r.body.split('\n').find(l => l.trim()) ?? ''
+      return (
+        <Box key={`original-${seq}`} flexDirection="column" minWidth={0}>
+          <Box flexDirection="row" gap={1} alignItems="center" minWidth={0}>
+            <Box flexShrink={1} minWidth={0}>
+              <Text wrap="truncate-end">
+                <Text color="suggestion">{'↳ '}</Text>
+                <Text dimColor>{`${who}: `}</Text>
+                <Text italic>{open ? `#${r.seq}` : first}</Text>
+              </Text>
+            </Box>
+            <Box flexShrink={0}>{inPane(`original-${seq}`, open ? 'Hide original' : 'Show original', !open, () => toggleOpen($, -seq))}</Box>
+          </Box>
+          {open && (
+            <Box key={`original-${seq}-whole`} flexDirection="column" paddingLeft={2} {...(graphic ? { backgroundColor: 'rgba(128,128,128,0.08)', paddingY: 'xs' as const } : {})}>
+              <Text dimColor wrap="wrap">{breakable(r.body)}</Text>
+            </Box>
+          )}
+        </Box>
+      )
+    }
+
     // What needs you in this room: a question to you or a message addressed
     // to you, with ✓ Done, 👀 On it and Reply always in view; a reply Claude
     // drafted comes first, with Send and Edit. One you're on is dimmed, says
@@ -1362,6 +1400,7 @@ export const roomHooks: Hooks = on => {
       return itemBox(`need-${n.seq}`, [
         nameLine(n, null, busy ? <Text dimColor>{' · On it'}</Text> : null),
         <Box key="said" flexDirection="column" {...indent}>
+          {original(n.seq, n.replyTo)}
           {node}
           {n.draft ? suggestion(n.seq, n.draft) : null}
           {reactionLine(`reactions-${n.seq}`, n.reactions.filter(r => r.who !== me))}
@@ -1510,7 +1549,12 @@ export const roomHooks: Hooks = on => {
     // their picture sits above the name. A teammate's name starts "Ask …" in
     // the prompt. You are always first, active while this session is connected.
     const CELL = graphic ? 14 : 16
-    const perRow = gridColumns(columns, CELL)
+    // Wide enough, People sits beside Rooms, each in half the pane, so who is
+    // online is in view without scrolling past the messages. Narrower, People
+    // comes first and Rooms under it. New room's form needs the width.
+    const besides = columns >= 60 && !creating
+    const peopleColumns = besides ? Math.floor((columns - 2) / 2) : columns
+    const perRow = gridColumns(peopleColumns, CELL)
     const cell = (seat: Seat, key: string, self: boolean, online: boolean) => {
       const first = (self ? 'You' : seat.name.split(' ')[0]) ?? seat.name
       const label = (
@@ -1524,7 +1568,7 @@ export const roomHooks: Hooks = on => {
       const away = online && (seat.away || Boolean(view.awayNotes[seat.who]?.trim()))
       const state = !online ? null : away ? <Text dimColor size="footnote">away</Text> : dot(seat.active !== false)
       return (
-        <Box key={key} width={Math.min(CELL, columns)} flexDirection={graphic ? 'column' : 'row'} alignItems={graphic ? 'flex-start' : 'center'} gap="xs" flexShrink={0}>
+        <Box key={key} width={Math.min(CELL, peopleColumns)} flexDirection={graphic ? 'column' : 'row'} alignItems={graphic ? 'flex-start' : 'center'} gap="xs" flexShrink={0}>
           {graphic ? picture(`pic-${key}`, pose(seat), seat.steam, seat) : null}
           <Box flexDirection="row" alignItems="center" gap="xs" minWidth={0} flexShrink={1}>
             {self ? label : quiet(`ask-${seat.name}`, `Ask ${seat.name}`, label, () => askPrompt($, seat.name, seat.agent))}
@@ -1546,15 +1590,106 @@ export const roomHooks: Hooks = on => {
         </Box>
       )
     }
+    // Active as tiles, you first; who is idle and who is offline each fold
+    // under a line of their own.
+    const activeHere = onlineHere.filter(p => p.active !== false)
+    const idleHere = onlineHere.filter(p => p.active === false)
     const onlineCells = [
       // Before I've said anything my seat has no badge of its own: my initials, from my name.
       cell(view.me ? { ...view.me, initials: view.me.initials ?? myQuietSeat.initials } : myQuietSeat, 'me', true, view.connected),
-      ...onlineHere.map(p => cell(seatBy.get(p.name) ?? quietSeat(p.name, p.active), `online-${p.name}`, false, true)),
+      ...activeHere.map(p => cell(seatBy.get(p.name) ?? quietSeat(p.name, p.active), `online-${p.name}`, false, true)),
     ]
+    const idleCells = idleHere.map(p => cell(seatBy.get(p.name) ?? quietSeat(p.name, p.active), `online-${p.name}`, false, true))
 
-    // Grouped by what belongs together: the header; what needs you in this
-    // room; the rooms; the room's feed; People. Two rows between those, one
-    // between messages.
+    // The rooms inside the coffeehouse, one to a row, and each row is
+    // the control (every row starts at the same column, with a
+    // plain + where a wide one would throw the right edge off in
+    // some terminals): pressing it switches to that room, joining it first
+    // if need be. What needs you in another room is only a count on its
+    // row: its messages show once you switch to it. The one you're in is
+    // first, then where something needs you, then what has something
+    // new, then the others you're in, then the rest; past eight rows
+    // the list folds. New room is on the heading's row, so it is in
+    // sight however long the list. Shown in every coffeehouse, one of
+    // one included: a room can be started before anyone joins.
+    const roomsBlock = (
+      <Box flexDirection="column" gap="sm">
+        <Box key="rooms-head" flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
+          <Text key="rooms" dimColor weight="semibold" size="footnote">{`ROOMS (${view.list.length})`}</Text>
+          <Button key="new-room" label="New room" onPress={() => newRoom($)}>
+            <Text>+ New room</Text>
+          </Button>
+        </Box>
+        {/* New room's form: the name field first, with the keyboard in it,
+            then Create, drawn dim until a name is typed. */}
+        {creating && (
+          <Box key="new-room-form" flexDirection="column" gap="sm">
+            {field({
+              key: 'new-room-name',
+              label: 'Room name',
+              placeholder: 'pricing',
+              value: typedRoom,
+              submitLabel: 'create',
+              focus: true,
+              error: roomError,
+              onInput: value => {
+                void update($, newRoomName, () => value)
+                void update($, newRoomError, () => null)
+              },
+              onSubmit: value => void createRoom($, value),
+            })}
+            <Box flexDirection="row" gap={1} alignItems="center">
+              <Button key="new-room-create" label="Create" variant="primary" dimColor={!typedRoom.trim()} onPress={() => createRoom($, typedRoom)} />
+              <Button key="new-room-cancel" label="Cancel" onPress={() => closeNewRoom($)} />
+            </Box>
+            {formKeys('new-room')}
+          </Box>
+        )}
+        {roomsHint && view.list.length > 1 && <Text key="rooms-hint" dimColor size="footnote">Press a room to switch to it.</Text>}
+        <Box flexDirection="column">
+          {(allRooms ? view.list : view.list.slice(0, ROOMS_SHOWN)).map(r =>
+            r.here ? (
+              <Box key={`room-${r.name}`} flexDirection="row" gap={1}>
+                <Text color="suggestion">●</Text>
+                <Text weight="semibold" wrap="truncate-end">{r.name}</Text>
+                <Text dimColor>you're here</Text>
+              </Box>
+            ) : (
+              <Box key={`room-${r.name}-at`} flexDirection="row" {...(graphic ? { position: 'relative' as const, left: -1.5 } : {})}>
+                <Button key={`room-${r.name}`} label={r.joined ? `Switch to ${r.name}` : `Join ${r.name}`} plain onPress={() => (r.joined ? switchRoom($, r.name) : joinRoom($, r.name))} hover={{ color: 'text' }}>
+                  <Text dimColor>○ </Text>
+                  <Text dimColor={!r.joined ? true : undefined}>{r.name}</Text>
+                  {r.needsYou > 0 ? <Text color="suggestion">{`  ${r.needsYou} for you`}</Text> : r.unread > 0 ? <Text dimColor>{`  ${r.unread} new`}</Text> : null}
+                  {!r.joined ? <Text dimColor>{'  not joined'}</Text> : null}
+                </Button>
+              </Box>
+            ),
+          )}
+          {view.list.length > ROOMS_SHOWN && inPane('rooms-all', allRooms ? 'Show fewer' : `Show all ${view.list.length}`, !allRooms, () => update($, roomsAll, was => !was))}
+        </Box>
+      </Box>
+    )
+    const peopleBlock = (
+      <Box flexDirection="column" gap={graphic ? 'sm' : 0}>
+        {heading('people', nobodyElse ? 'IN THIS ROOM' : `IN THIS ROOM (${1 + onlineHere.length + offlineCount})`)}
+        {grid('online-grid', everyone ? onlineCells : onlineCells.slice(0, PEOPLE_SHOWN))}
+        {onlineCells.length > PEOPLE_SHOWN && inPane('people-all', everyone ? 'Show fewer' : `+${onlineCells.length - PEOPLE_SHOWN} more active`, !everyone, () => update($, peopleAll, was => !was))}
+        {nobodyElse && <Text key="just-you" dimColor size="footnote">Just you so far.</Text>}
+        {idleCells.length > 0 && inPane('idle', `Idle · ${idleCells.length}`, !idleShown, () => update($, idleOpen, was => !was))}
+        {idleShown && idleCells.length > 0 && grid('idle-grid', idleCells)}
+        {offlineCount > 0 && inPane('offline', `Offline · ${offlineCount}`, !offlineShown, () => update($, offlineOpen, was => !was))}
+        {offlineShown && grid('offline-grid', offlineHere.map(seat => cell(seat, `offline-${seat.name}`, false, false)))}
+        {offlineShown && offlineMore > 0 && <Text dimColor>{`+${offlineMore} more`}</Text>}
+        {/* The invite block, when open (from Invite in the header, or as a
+            coffeehouse of one's empty state), under the people where it fits. */}
+        {besides ? null : inviteCard}
+        {view.apart > 0 && <Text key="apart" dimColor size="footnote">{`${view.apart === 1 ? '1 other person' : `${view.apart} other people`} in the coffeehouse ${view.apart === 1 ? "isn't" : "aren't"} in this room.`}</Text>}
+      </Box>
+    )
+
+    // Grouped by what belongs together: the header; the rooms and who is in
+    // this room, side by side where they fit; what needs you in this room;
+    // the room's feed. Two rows between those, one between messages.
     return (
       <Box flexDirection="column" gap={sections}>
         {/* A heading that names the room, who is here under it, and New
@@ -1587,109 +1722,34 @@ export const roomHooks: Hooks = on => {
             </Box>
           </Box>
         </Box>
-        {/* What needs you in the room you're in, first: what the pane is for. */}
+        {besides ? (
+          <Box key="rooms-people" flexDirection="row" gap={2} alignItems="flex-start">
+            <Box flexDirection="column" width={peopleColumns} minWidth={0}>
+              {roomsBlock}
+            </Box>
+            <Box flexDirection="column" width={peopleColumns} minWidth={0}>
+              {peopleBlock}
+            </Box>
+          </Box>
+        ) : (
+          <Box key="people-rooms" flexDirection="column" gap={sections}>
+            {peopleBlock}
+            {roomsBlock}
+          </Box>
+        )}
+        {besides ? inviteCard : null}
+        {/* What needs you in the room you're in, under the rooms and who is here. */}
         <Box flexDirection="column" gap={between}>
           {heading('needs-you', needs.length ? `NEEDS YOU · ${view.needsYouCount}` : 'NEEDS YOU')}
           {needs.length === 0 && <Text dimColor>Nothing needs you</Text>}
           {needs.map(needItem)}
         </Box>
-        {/* The rooms inside the coffeehouse, one to a row, and each row is
-            the control (every row starts at the same column, with a
-            plain + where a wide one would throw the right edge off in
-            some terminals): pressing it switches to that room, joining it first
-            if need be. What needs you in another room is only a count on its
-            row: its messages show once you switch to it. The one you're in is
-            first, then where something needs you, then what has something
-            new, then the others you're in, then the rest; past eight rows
-            the list folds. New room is on the heading's row, so it is in
-            sight however long the list. Shown in every coffeehouse, one of
-            one included: a room can be started before anyone joins. */}
-        {(
-          <Box flexDirection="column" gap="sm">
-            <Box key="rooms-head" flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
-              <Text key="rooms" dimColor weight="semibold" size="footnote">{`ROOMS (${view.list.length})`}</Text>
-              <Button key="new-room" label="New room" onPress={() => newRoom($)}>
-                <Text>+ New room</Text>
-              </Button>
-            </Box>
-            {/* New room's form: the name field first, with the keyboard in it,
-                then Create, drawn dim until a name is typed. */}
-            {creating && (
-              <Box key="new-room-form" flexDirection="column" gap="sm">
-                {field({
-                  key: 'new-room-name',
-                  label: 'Room name',
-                  placeholder: 'pricing',
-                  value: typedRoom,
-                  submitLabel: 'create',
-                  focus: true,
-                  error: roomError,
-                  onInput: value => {
-                    void update($, newRoomName, () => value)
-                    void update($, newRoomError, () => null)
-                  },
-                  onSubmit: value => void createRoom($, value),
-                })}
-                <Box flexDirection="row" gap={1} alignItems="center">
-                  <Button key="new-room-create" label="Create" variant="primary" dimColor={!typedRoom.trim()} onPress={() => createRoom($, typedRoom)} />
-                  <Button key="new-room-cancel" label="Cancel" onPress={() => closeNewRoom($)} />
-                </Box>
-                {formKeys('new-room')}
-              </Box>
-            )}
-            {roomsHint && view.list.length > 1 && <Text key="rooms-hint" dimColor size="footnote">Press a room to switch to it.</Text>}
-            <Box flexDirection="column">
-              {(allRooms ? view.list : view.list.slice(0, ROOMS_SHOWN)).map(r =>
-                r.here ? (
-                  <Box key={`room-${r.name}`} flexDirection="row" gap={1}>
-                    <Text color="suggestion">●</Text>
-                    <Text weight="semibold" wrap="truncate-end">{r.name}</Text>
-                    <Text dimColor>you're here</Text>
-                  </Box>
-                ) : (
-                  <Box key={`room-${r.name}-at`} flexDirection="row" {...(graphic ? { position: 'relative' as const, left: -1.5 } : {})}>
-                    <Button key={`room-${r.name}`} label={r.joined ? `Switch to ${r.name}` : `Join ${r.name}`} plain onPress={() => (r.joined ? switchRoom($, r.name) : joinRoom($, r.name))} hover={{ color: 'text' }}>
-                      <Text dimColor>○ </Text>
-                      <Text dimColor={!r.joined ? true : undefined}>{r.name}</Text>
-                      {r.needsYou > 0 ? <Text color="suggestion">{`  ${r.needsYou} for you`}</Text> : r.unread > 0 ? <Text dimColor>{`  ${r.unread} new`}</Text> : null}
-                      {!r.joined ? <Text dimColor>{'  not joined'}</Text> : null}
-                    </Button>
-                  </Box>
-                ),
-              )}
-              {view.list.length > ROOMS_SHOWN && inPane('rooms-all', allRooms ? 'Show fewer' : `Show all ${view.list.length}`, !allRooms, () => update($, roomsAll, was => !was))}
-            </Box>
-          </Box>
-        )}
         {shareCard}
         <Box flexDirection="column" gap={between}>
           {heading('messages', 'MESSAGES')}
           {feed.length === 0 && <Text dimColor>Nothing said yet.</Text>}
           {page.map(feedItem)}
           {hiddenCount > 0 && inPane('show-more', 'Show older', true, () => update($, feedShown, n => n + FEED_PAGE))}
-        </Box>
-        {/* Who is in this room, under the conversation, as a grid: you
-            first, then everyone else in it online; then who is offline,
-            under a line that opens them. In main that is the whole
-            coffeehouse; in another room, a last line counts who isn't in it. */}
-        <Box flexDirection="column" gap={graphic ? 'sm' : 0}>
-          {heading('people', nobodyElse ? 'IN THIS ROOM' : `IN THIS ROOM (${1 + onlineHere.length + offlineCount})`)}
-          {grid('online-grid', onlineCells)}
-          {nobodyElse && <Text key="just-you" dimColor size="footnote">Just you so far.</Text>}
-          {offlineCount > 0 && inPane('offline', `Offline · ${offlineCount}`, !offlineShown, () => update($, offlineOpen, was => !was))}
-          {offlineShown && grid('offline-grid', offlineHere.map(seat => cell(seat, `offline-${seat.name}`, false, false)))}
-          {offlineShown && offlineMore > 0 && <Text dimColor>{`+${offlineMore} more`}</Text>}
-          {/* The people's empty state: in a coffeehouse of one, the invite
-              block, open; once someone else is in, a row that opens the same
-              block in this same place. */}
-          {inviteCard ?? (
-            <Box key="invite-row-at" flexDirection="row" {...(graphic ? { position: 'relative' as const, left: -1.5 } : {})}>
-              <Button key="invite-row" label="Invite a teammate" plain onPress={() => openInvite()} hover={{ color: 'text' }}>
-                <Text dimColor>+ Invite a teammate</Text>
-              </Button>
-            </Box>
-          )}
-          {view.apart > 0 && <Text key="apart" dimColor size="footnote">{`${view.apart === 1 ? '1 other person' : `${view.apart} other people`} in the coffeehouse ${view.apart === 1 ? "isn't" : "aren't"} in this room.`}</Text>}
         </Box>
       </Box>
     )

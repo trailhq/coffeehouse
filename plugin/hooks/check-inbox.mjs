@@ -855,6 +855,7 @@ function printStatus() {
       mine: mineOn(m.seq),
       reactions: reactions.get(m.seq) ?? [],
       ...(drafts.has(m.seq) ? { draft: drafts.get(m.seq) } : {}),
+      ...repliedTo(m, bySeq),
       ...personBadge(plain(m.from)),
     })),
     // The questions themselves, oldest first, for the room pane: the ones
@@ -1202,6 +1203,15 @@ function printHistory() {
       ...personBadge(isPlainName(m.from) ? m.from : "a teammate"),
     }));
   emit({ messages });
+}
+
+// The message a reply answers, for the pane to show above it: who wrote it and
+// its words whole, so "Let me check this" says what it is about. Nothing when
+// it isn't a reply, or the message it answers isn't kept here.
+function repliedTo(m, bySeq) {
+  const parent = Number.isInteger(m.reply_to) ? bySeq.get(m.reply_to) : null;
+  if (!parent) return {};
+  return { replyTo: { seq: parent.seq, from: isPlainName(parent.from) ? parent.from : "a teammate", body: whole(parent.body) } };
 }
 
 // A teammate's message whole, for the pane to draw as markdown: its blank

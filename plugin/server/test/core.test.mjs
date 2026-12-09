@@ -1337,7 +1337,24 @@ test("history prints the room's last 50 messages whole, newest first, from every
   assert.equal(ask.ago, "just now");
   assert.equal(ask.body, `**Plan**\n\nfirst para\n\n\`\`\`\ncode\n\`\`\`\n${"x".repeat(3000)}`, "whole: blank lines and fences kept, opener dropped, not cut");
   assert.equal(messages[0].from, "a teammate");
-  assert.equal(messages[0].body, "aredlink \ttab", "colour and link escapes gone whole, other control characters one space, tab kept");
+  assert.equal(messages[0].body, "aredlink \ttab", "colour and link escapes gone whole, other control characters one space, tab kept");  assert.equal("replyTo" in messages[1], false, "the feed doesn't carry what a reply answers: only Needs you shows it");
+});
+
+test("a reply in Needs you carries the message it answers; one whose original isn't kept carries none", () => {
+  const home = tmpHome();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-"));
+  const store = new Store(home, dir);
+  store.saveRoom({ relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" });
+  const now = Date.now();
+  const msg = (seq, from, kind, body, extra = {}) => store.appendMessage({ seq, from, ts: now, id: `m${seq}`, kind, body, reply_to: null, to: null, ...extra });
+  msg(1, "Me", "tell", "The Update plugin option is gone", { to: ["Sam"] });
+  msg(2, "Sam", "answer", "Let me check this", { reply_to: 1, to: ["Me"] });
+  msg(3, "Sam", "answer", "Answering something long gone", { reply_to: 999, to: ["Me"] });
+  store.updateState({ lastSeq: 3, readSeq: 0, connected: true, presenceKnown: true, members: ["Me", "Sam"], active: [] });
+  const { needsYou } = JSON.parse(runHook("status", home, dir));
+  const bySeq = Object.fromEntries(needsYou.map((n) => [n.seq, n]));
+  assert.deepEqual(bySeq[2].replyTo, { seq: 1, from: "Me", body: "The Update plugin option is gone" });
+  assert.equal("replyTo" in bySeq[3], false);
 });
 
 test("a person is one badge on every row, even after signing in part-way, and each row says its agent", () => {
