@@ -10,6 +10,8 @@
 #   → the version commit onto main, tagged and published as a GitHub Release
 #     carrying the plugin as a zip, ready to upload to a claude.ai
 #     organization library
+#   → with ORG_MARKETPLACE_REPO set, that organization's private marketplace
+#     pointed at the new tag, so its library syncs it instead
 #
 # Main changes only once everything before it has passed, and only by a
 # fast-forward: if main moved during the run, nothing is published and the
@@ -31,6 +33,10 @@
 #                                     to staging and passes the e2e there
 #                                     before production
 #              RELEASE_APP_CLIENT_ID  the release app's client id
+#              ORG_MARKETPLACE_REPO   a private repository (name only, same
+#                                     owner) a claude.ai organization syncs
+#                                     its plugin library from; set, each
+#                                     release points its entry at the new tag
 #   secrets    CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID,
 #              RELEASE_APP_PRIVATE_KEY (environment "relay", whose deployment
 #              branches should be limited to main)
@@ -270,3 +276,117 @@ jobs:
             --title "Coffeehouse ${VERSION}" \
             --generate-notes \
             --notes "Installs from this repository's marketplace get ${VERSION} when they update the marketplace. For a claude.ai organization library: download coffeehouse-${VERSION}.zip below, then in claude.ai open Organization settings, Plugins, Coffeehouse, and choose Upload new version."
+
+  marketplace:
+    name: Point this repository's marketplace at it
+    # Installs from this repository's marketplace (Claude Code reads
+    # .claude-plugin/marketplace.json, Codex .agents/plugins/marketplace.json)
+    # take plugin/ at the tag the entry's "ref" names, so they get releases
+    # only, never what main holds between them. Now that this release's tag
+    # exists, point the entry at it (scripts/pin-marketplace.mjs), as a commit
+    # of its own on main, pushed as the release app. A version bump merged by
+    # hand gets the same, since only this job moves the pin.
+    #
+    # A job of its own, like org-library below, so "Re-run failed jobs"
+    # retries just this. If main moved meanwhile, it pins on top of the new
+    # main; it never moves the pin back to an older release.
+    needs: [prepare, release]
+    if: ${{ !cancelled() && needs.release.result == 'success' && vars.RELEASE_APP_CLIENT_ID != '' }}
+    runs-on: ubuntu-latest
+    # For the release app's key, which only main's runs can read.
+    environment: relay
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Token for the release app
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          token: ${{ steps.app.outputs.token }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Pin the marketplace to coffeehouse--v${{ needs.prepare.outputs.version }}
+        run: |
+          for attempt in 1 2 3; do
+            git fetch -q origin main
+            git reset -q --hard origin/main
+            result=$(node plugin/server/scripts/pin-marketplace.mjs "$VERSION" .)
+            echo "Marketplace: ${result}."
+            [ "$result" = pinned ] || exit 0
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -qam "Point the marketplace at ${VERSION}" -m "So installs from this repository's marketplace get the release tagged coffeehouse--v${VERSION}, and nothing merged since."
+            git push -q origin HEAD:main && exit 0
+            echo "main moved while pinning; trying again on top of it."
+            sleep 5
+          done
+          echo "::error::Couldn't push the pin to main after three tries; installs stay on the previous release. Re-run this job."
+          exit 1
+
+  org-library:
+    name: Point the organization's plugin library at it
+    # A claude.ai organization can sync its plugin library from a private
+    # GitHub repository holding a marketplace.json, but not from a public one
+    # like this. Set ORG_MARKETPLACE_REPO to the name of such a repository,
+    # owned by this repository's owner, whose entry for this plugin is a
+    # git-subdir source of this repository's plugin/ folder; each release then
+    # points that entry at its tag, and the organization's sync picks the new
+    # version up. The release app must be installed on that repository too,
+    # with Contents (read and write).
+    #
+    # A job of its own, after the release is public, so that when it fails
+    # (the app lost access, GitHub had a bad minute) "Re-run failed jobs"
+    # retries only this: re-running the release job would try to publish the
+    # GitHub Release again, and a tagged version is never released twice.
+    # Running it again is safe; it changes nothing once the entry points at
+    # this release.
+    needs: [prepare, release]
+    if: ${{ !cancelled() && needs.release.result == 'success' && vars.ORG_MARKETPLACE_REPO != '' }}
+    runs-on: ubuntu-latest
+    # For the release app's key, which only main's runs can read.
+    environment: relay
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          sparse-checkout: plugin/.claude-plugin
+      - name: Token for the organization's marketplace
+        id: marketplace-app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ vars.ORG_MARKETPLACE_REPO }}
+      - name: Point the organization's marketplace at this release
+        env:
+          MARKETPLACE_REPO: ${{ github.repository_owner }}/${{ vars.ORG_MARKETPLACE_REPO }}
+          MARKETPLACE_TOKEN: ${{ steps.marketplace-app.outputs.token }}
+        run: |
+          dir=$(mktemp -d)
+          git clone -q --depth 1 "https://x-access-token:${MARKETPLACE_TOKEN}@github.com/${MARKETPLACE_REPO}.git" "$dir"
+          file="$dir/.claude-plugin/marketplace.json"
+          name=$(jq -r .name plugin/.claude-plugin/plugin.json)
+          jq --arg name "$name" '[.plugins[] | select(.name == $name)] | length' "$file" | grep -qx 1 || {
+            echo "::error::${MARKETPLACE_REPO}'s marketplace.json has no single plugin named ${name}; nothing changed there."
+            exit 1
+          }
+          jq --arg name "$name" --arg ref "coffeehouse--v${VERSION}" --arg version "$VERSION" \
+            '.plugins |= map(if .name == $name then .source.ref = $ref | .version = $version else . end)' \
+            "$file" > "$file.new" && mv "$file.new" "$file"
+          cd "$dir"
+          if git diff --quiet; then echo "${MARKETPLACE_REPO} already points at ${VERSION}."; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -qam "Coffeehouse ${VERSION}" -m "So the organization's plugin library syncs the release tagged coffeehouse--v${VERSION}."
+          git push -q origin HEAD

@@ -421,10 +421,18 @@ async function confirmJoin($: EngineInterface, entry: OpenRoom, typed: string, g
 }
 
 // An invite pasted into the pane goes to the join command in the prompt box,
-// with the name last used, for the person to send.
+// with the name last used, for the person to send: a code like
+// K7QM-4XPA-9RTW-HD3F (a relay may come in front of it, relay.example.com/…),
+// or the older up1. text. Only its shape is checked here; join reads it.
+// A relay's host names a domain (a dot), a port, or localhost, as join reads it.
+const CODE_SHAPE = /^(?:(?:https?:\/\/)?(?:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?::\d{1,5})?|[A-Za-z0-9.-]+:\d{1,5}|localhost)\/)?[0-9A-Za-z]{4}(?:[\s-]*[0-9A-Za-z]{4}){3}$/
 async function joinInvite($: EngineInterface, value: string, name: string | null): Promise<void> {
-  const invite = value.trim()
-  if (!/^up1\.[A-Za-z0-9_-]+$/.test(invite)) return void $.ui.toast('An invite starts with up1. Paste it whole.', { timeoutMs: 6000 })
+  const pasted = value.trim()
+  // Spaces in a code would split the command's arguments: dashes instead.
+  const invite = CODE_SHAPE.test(pasted) ? pasted.replace(/\s+/g, '-') : pasted
+  if (!CODE_SHAPE.test(pasted) && !/^up1\.[A-Za-z0-9_-]+$/.test(pasted)) {
+    return void $.ui.toast('Paste the invite code, like K7QM-4XPA-9RTW-HD3F.', { timeoutMs: 6000 })
+  }
   await $.prompt.fill({ text: `/coffeehouse:join ${invite}${name ? ` ${name}` : ''}` })
 }
 
@@ -735,7 +743,7 @@ export const roomHooks: Hooks = on => {
           )}
           <Box flexDirection="column" gap="sm">
             {heading('have-invite', 'HAVE AN INVITE?')}
-            <Input key="invite" placeholder="Paste an invite, up1.…" submitLabel="join" onSubmit={value => void joinInvite($, value, found.name)} />
+            <Input key="invite" placeholder="Paste an invite code" submitLabel="join" onSubmit={value => void joinInvite($, value, found.name)} />
           </Box>
           {canStart ? (
             <Box flexDirection="column" gap="sm">
@@ -999,7 +1007,7 @@ export const roomHooks: Hooks = on => {
         <Box key="share" flexDirection="column" gap="sm" {...(graphic ? { backgroundColor: 'rgba(128,128,128,0.08)', padding: 1 } : {})}>
           <Text weight="semibold" wrap="wrap">{`Let everyone who works in ${found.here.label} join?`}</Text>
           <Text dimColor size="footnote" wrap="wrap">
-            Adds .coffeehouse.json with the room's invite. Once it's committed, anyone who can read the repo can join and read the room, and a teammate's next session there offers it.
+            Adds .coffeehouse.json with the room's code. Once it's committed, anyone who can read the repo can join and read the room, and a teammate's next session there offers it.
           </Text>
           <Box flexDirection="row" gap={1} alignItems="center">
             <Button key="share-repo" label="Share with the repo" variant="primary" onPress={() => shareWithRepo($, found.here.label)} />

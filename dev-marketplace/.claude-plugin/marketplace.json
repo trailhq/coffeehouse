@@ -1,0 +1,16 @@
+{
+  "name": "coffeehouse-dev",
+  "owner": {
+    "name": "coffeehouse"
+  },
+  "metadata": {
+    "description": "Coffeehouse from this checkout's plugin/ folder, to try a change before it's released."
+  },
+  "plugins": [
+    {
+      "name": "coffeehouse",
+      "source": "./plugin",
+      "description": "Let teammates' coding-agent sessions (Claude Code, Codex and others) share decisions and ask each other questions."
+    }
+  ]
+}
