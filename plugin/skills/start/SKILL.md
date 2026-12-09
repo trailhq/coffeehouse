@@ -7,6 +7,15 @@ argument-hint: "[your name]"
 
 Start a coffeehouse for this project.
 
+If Coffeehouse's `start` tool is missing (load deferred tools first, if your agent defers them), its server didn't start, and nothing under "Otherwise" can be done. The usual cause is that your coding agent found no Node 18 or later: it isn't installed, it is older than 18, or it is set up only in the terminal's profile and the agent was opened from the Dock. Give the user only these steps, word for word, and don't try another way to start the room:
+
+1. In a terminal, run `node --version`.
+2. If it says "command not found" or prints a version older than 18, install Node from https://nodejs.org (on a Mac, `brew install node` also works).
+3. If it prints 18 or later, Node is only set up in the terminal. Start your coding agent from that terminal (`claude`, `codex` or `grok`).
+4. Restart the agent and start the room again.
+
+Otherwise:
+
 1. Use the name in the arguments ($ARGUMENTS). If none was given, ask the user what name teammates should see.
 2. Ask the user, every time, whether the coffeehouse is public or private. Never choose for them:
    - **Public:** one invite that keeps working, which can go in the repo for everyone who works there. Anyone with a clone or a fork of the repo can find and join it.

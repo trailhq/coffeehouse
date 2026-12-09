@@ -4,6 +4,8 @@
 // the hooks see them), gives the agent tools to start, join, send and read,
 // and, for an agent it wakes itself, wakes an idle session (see wake.mjs).
 
+// First, so a Node too old to run the rest says so and stops.
+import "./node-version.mjs";
 import { startFailure } from "./start-failure.mjs";
 import { roomsSentence } from "./rooms-line.mjs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
