@@ -12,15 +12,15 @@ import { coffeehouseTool } from './tool-names'
 // The Coffeehouse room as a pane beside the chat, read top to bottom:
 // - The header: the room's name (its own when it has one, else this
 //   folder's, so a person in two rooms can tell which this is), with who is
-//   active and idle and how many people under it, and New message top
-//   right; below, how many messages are new, with Mark all read.
+//   active and idle and how many people under it, with Unreads and
+//   Invite beside them; below, how many messages are new, with Mark all read.
 // - The feed: the room's messages, newest first, five at a time with Show
 //   more. Nothing in it is a to-do: what was sent to you has a For you tag,
 //   as a mention does, and any message has Reply (on hover in an app), which
 //   starts the answer in the prompt box ("Reply to Anirudh's question #12
 //   with: ") for the person to finish; Claude drafts it and nothing is sent
-//   without their yes. New message starts one to the room, or to the people
-//   it names. When Claude already drafted a reply (in a turn it started
+//   without their yes. A new message is written by telling Claude in the
+//   prompt. When Claude already drafted a reply (in a turn it started
 //   for the message), the item shows it whole, with Send, which sends it as
 //   shown, and Edit, which puts it in the prompt. What you haven't looked at
 //   is drawn in full, the rest dimmed: no dots, the header counts them.
@@ -333,12 +333,6 @@ export function replyStart(from: string, kind: string, seq: number, mine = false
 
 async function replyPrompt($: EngineInterface, from: string, kind: string, seq: number, mine = false): Promise<void> {
   await $.prompt.fill({ text: replyStart(from, kind, seq, mine) })
-}
-
-// New message starts one in the prompt box, to the room or, by naming them,
-// to one or more people; Claude drafts it and nothing goes without a yes.
-async function newMessage($: EngineInterface): Promise<void> {
-  await $.prompt.fill({ text: 'Tell the room: ' })
 }
 
 // Open on a room kept in another folder: the session has to move there. In
@@ -1158,7 +1152,7 @@ export const roomHooks: Hooks = on => {
       ? 'reconnecting…'
       : [view.active === null ? `${view.here} online` : `${view.active} active · ${view.here - view.active} idle`, plural(members, 'member', 'members')].join(' · ')
     const quietSeat = (name: string, active: boolean | null): Seat => ({ who: name, name, said: '', ago: '', away: false, steam: false, fresh: false, waited: false, active })
-    const narrow = columns < 80
+    const narrow = columns < 56
     // Me, before I've said anything: a seat with my own initials on it.
     const myName = view.members.find(m => m.me)?.name ?? ''
     const myQuietSeat: Seat = { ...quietSeat('You', true), who: myName || 'You', initials: myName.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || undefined }
@@ -1199,17 +1193,11 @@ export const roomHooks: Hooks = on => {
               <Text dimColor size="footnote" wrap="truncate-end">{presence}</Text>
             </Box>
             {/* Unreads, a toggle drawn in text (the kit has no switch): ○ off,
-                ● on, in the accent color. ✎ New message starts one, as a
-                compose button does; its label names it for a screen reader. */}
+                ● on, in the accent color. Invite opens the invite block. */}
             <Box flexDirection="row" gap={1} alignItems="center">
               <Button key="unreads" label={onlyNew ? 'Unreads on' : 'Unreads off'} plain onPress={() => update($, unreadsOnly, was => !was)}>
                 <Text dimColor={!onlyNew}>Unreads </Text>
                 <Text color={onlyNew ? 'suggestion' : undefined} dimColor={!onlyNew}>{onlyNew ? '●' : '○'}</Text>
-              </Button>
-              {/* Drawn as a real button, with the app's own outline, so it reads
-                  as something to press. */}
-              <Button key="new-message" label="New message" onPress={() => newMessage($)}>
-                <Text>{columns < 44 ? '✎ Message' : '✎ New message'}</Text>
               </Button>
               <Button key="invite-open" label="Invite a teammate" onPress={() => openInvite()}>
                 <Text>＋ Invite</Text>

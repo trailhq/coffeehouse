@@ -487,18 +487,6 @@ test("a person's away note stands in for their last message", async ($, on) => {
   await ui.unmount()
 })
 
-// New message starts one in the prompt box, to the room or to whoever it
-// names; nothing goes out until the person says yes to Claude's draft.
-test('New message starts a message to the room in the prompt box', async ($, on) => {
-  const { filled } = await roomSession($, on, { status: () => STATUS })
-  for (const surface of ['desktop', 'terminal'] as const) {
-    const ui = await $.ui.mount({ ...PANE, surface })
-    await ui.press({ key: 'new-message' })
-    expect(filled.at(-1)).toBe('Tell the room: ')
-    await ui.unmount()
-  }
-})
-
 test('a seat is 13 by 3 cells of three words each', () => {
   const cells = seatCells('asking', true, '#1F7AE0', 'AD')
   const bytes = SEAT_CELLS.columns * SEAT_CELLS.rows * 3 * 4
@@ -1184,10 +1172,9 @@ test('the rooms are a list, one to a row, and IN THIS ROOM seats its members wit
   await ui.press({ key: 'offline' })
   const opened = (await ui.findAll({ type: 'Text' })).map(t => String(t.text))
   expect(opened.indexOf('offline')).toBeGreaterThan(opened.findIndex(t => t.startsWith('Dee')))
-  expect((await ui.find({ type: 'Button', key: 'new-message' }))?.props.label).toBe('New message')
-  // Named for what it starts, so it can't be taken for ＋ New room below it.
-  expect(texts.some(t => t === '✎ New message' || t === '✎ Message')).toBe(true)
-  expect(texts).not.toContain('＋ New')
+  // The header has no compose button: a message is written in the prompt.
+  expect(await ui.find({ type: 'Button', key: 'new-message' })).toBeFalsy()
+  expect(texts.some(t => /New message|✎|^＋ New$/.test(t))).toBe(false)
   // Nothing about folders, or where messages are posted.
   for (const t of texts) expect(/folder|Messages from here/.test(t)).toBe(false)
   await ui.press({ key: 'switch-main' })
