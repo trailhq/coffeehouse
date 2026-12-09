@@ -15,7 +15,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { newKey } from "./crypto.mjs";
 import { dropSession, nextWake, wakeCommand } from "./wake.mjs";
-import { clearAnswered, helloPlan, inboxSections, presenceLine, roomPresence, statusLine } from "./inbox.mjs";
+import { SEND_IT, clearAnswered, helloOfferText, helloPlan, inboxSections, presenceLine, roomPresence, statusLine } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
 import { MAX_ROUNDS, REVIEW_KINDS, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
 import { postReview, reviewRecord } from "./review-post.mjs";
@@ -1243,9 +1243,7 @@ const clip = (body, n) => (body.length > n ? `${body.slice(0, n - 1)}…` : body
 // The first hello is pointed at someone who will see it (see helloPlan), and
 // the newcomer is told who that is, or that nobody is online yet.
 function helloOffer(s, me, invitedBy) {
-  const plan = helloPlan(s, me, invitedBy);
-  const to = plan.to.length ? `addressed to ${plan.to.map((n) => `"${n}"`).join(", ")} (to: ${JSON.stringify(plan.to)}), not the whole room` : "to the room (leave to out)";
-  return `offer to draft a short hello (who they are, what they'd like to work on) ${to}, sent only with their yes. When you offer it, tell your user plainly who will see it: ${plan.say}`;
+  return helloOfferText(helloPlan(s, me, invitedBy));
 }
 
 export function welcomeBrief(me, { invitedBy = null } = {}) {

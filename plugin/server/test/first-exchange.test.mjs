@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { inviteText, isPlaceholderName, PLACEHOLDER_NAME } from "../src/agent.mjs";
 import { openInvite, sealInvite } from "../src/codes.mjs";
 import { newKey } from "../src/crypto.mjs";
-import { helloPlan } from "../src/inbox.mjs";
+import { SEND_IT, helloOfferText, helloPlan } from "../src/inbox.mjs";
 import { encodeInvite } from "../src/invite.mjs";
 import { Store, noteToldNoRoom, toldNoRoom } from "../src/store.mjs";
 import { startServer } from "./session.mjs";
@@ -118,6 +118,23 @@ test("a room nobody else has ever been in counts one member; a first join is sai
   assert.deepEqual(status(home, dir).joined, []);
 });
 
+test("a newcomer isn't asked to welcome the people already there, so their hello's Send it? is the last question; a creator still is", () => {
+  const ctx = (home, dir) => JSON.parse(hook(home, dir, ["prompt"], { prompt: "yes" }) || "{}").hookSpecificOutput?.additionalContext ?? "";
+  // A newcomer: the first prompt sets the baseline, then Maya comes online.
+  const joiner = roomOf(["Me"]);
+  ctx(joiner.home, joiner.dir);
+  joiner.store.updateState({ members: ["Me", "Maya"] });
+  assert.doesNotMatch(ctx(joiner.home, joiner.dir), /first time/);
+  // The coffeehouse's creator: Maya's first join is offered a welcome.
+  const creator = roomOf(["Me"]);
+  creator.store.updateState({ creator: true });
+  ctx(creator.home, creator.dir);
+  creator.store.updateState({ members: ["Me", "Maya"] });
+  const said = ctx(creator.home, creator.dir);
+  assert.match(said, /"Maya" joined the coffeehouse for the first time/);
+  assert.match(said, /don't offer it in the same reply/);
+});
+
 test("my own other sessions, and whoever was here before this version, are not joins", () => {
   // A room that already had people: the first read only learns them.
   const { home, dir, store } = roomOf(["Me", "Sam"]);
@@ -147,6 +164,17 @@ test("the person's next prompt clears the join notice, since their agent offers 
 });
 
 // 4. The newcomer's hello.
+
+test("the hello instructions say who will see it before the draft, and end on exactly Send it?", () => {
+  const said = helloOfferText(helloPlan({ members: ["New", "Maya"], active: ["Maya"] }, "New"));
+  assert.ok(said.endsWith(`end your reply on exactly: ${SEND_IT}`), said);
+  assert.equal(SEND_IT, "Send it?");
+  // Who will see it comes before the draft, and no other question follows.
+  assert.ok(said.indexOf("Maya is active now and will see it.") < said.indexOf("Then show the draft"));
+  assert.match(said, /Ask nothing else after it/);
+  // The one-yes guard's own test: a "Send …?" in the reply's last two lines.
+  assert.match(SEND_IT, /\bsend\b[^?]*\?/i);
+});
 
 test("a newcomer's hello goes to whoever is active, else to whoever invited them, else to the room", () => {
   // Active people: them, not the whole room.

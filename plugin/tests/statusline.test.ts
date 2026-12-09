@@ -305,13 +305,13 @@ test('a first join toasts at once and leads the line; Welcome drafts a welcome a
   const shown = engine(on, [alone, joined, joined, after], 2)
   await start($)
 
-  expect(shown.toasts).toEqual(['Maya joined the room · app'])
+  expect(shown.toasts).toEqual(['Maya joined the coffeehouse · app'])
   const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
-  expect(await lineOf(ui)).toBe('● Maya joined the room · Online: Maya')
+  expect(await lineOf(ui)).toBe('● Maya joined the coffeehouse · Online: Maya')
   expect((await ui.find({ type: 'Button', key: 'welcome' }))?.props.label).toBe('Welcome Maya')
   await ui.press({ key: 'welcome' })
   expect(shown.late).toEqual([
-    'Draft a short welcome to "Maya", who just joined this Coffeehouse room, addressed to them: what the room is working on, who\'s on what, and what\'s open to pick up. Show it to me and ask before sending.',
+    'Draft a short welcome to "Maya", who just joined the coffeehouse, addressed to them: what it\'s working on, who\'s on what, and what\'s open to pick up. Show me the draft set apart as a quote and end on exactly: Send it?',
   ])
   // The notice is cleared in the store, and nothing was sent or woken.
   expect(shown.ran.some(argv => argv.at(-1) === 'welcomed')).toBe(true)
@@ -327,9 +327,9 @@ test('someone already in the room when the session starts is not toasted; severa
   const shown = engine(on, [waiting, more, more], 2)
   await start($)
 
-  expect(shown.toasts).toEqual(['Sam joined the room · app'])
+  expect(shown.toasts).toEqual(['Sam joined the coffeehouse · app'])
   const line = headline(more)
-  expect(line?.lead).toBe('Maya, Sam joined the room')
+  expect(line?.lead).toBe('Maya, Sam joined the coffeehouse')
   expect(line?.action).toBe('Welcome them')
   expect(welcomePrompt(['Maya', 'Sam'])).toContain('Draft a short welcome to "Maya" and "Sam", who just joined')
 })
@@ -340,7 +340,7 @@ test('a question to me outranks a join on the line, and the join is still toaste
   const shown = engine(on, [quiet, both], 1)
   await start($)
 
-  expect(shown.toasts).toEqual(['Maya joined the room · app'])
+  expect(shown.toasts).toEqual(['Maya joined the coffeehouse · app'])
   expect((await band($))?.startsWith('↩ Shrish asked you')).toBe(true)
 })
 
@@ -360,7 +360,7 @@ test('with Welcome on the line, the line still opens the pane and /house keeps i
   await start($)
 
   const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
-  expect(await lineOf(ui)).toBe('● #pricing · Maya joined the room · Online: Maya')
+  expect(await lineOf(ui)).toBe('● #pricing · Maya joined the coffeehouse · Online: Maya')
   expect((await ui.find({ type: 'Button', key: 'welcome' }))?.props.label).toBe('Welcome Maya')
   expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('/house')
   await ui.press({ key: 'room' })

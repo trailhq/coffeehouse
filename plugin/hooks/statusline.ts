@@ -331,7 +331,7 @@ export function headline(s: Status): Headline | undefined {
   const joined = [...new Set((s.joined ?? []).map(j => j.name))]
   if (joined.length) {
     const action = joined.length === 1 ? `Welcome ${joined[0]}` : 'Welcome them'
-    return { ...rest, icon: '●', lead: `${someNames(joined)} joined the room`, tone: 'news', notes: below('answered', 'waiting'), action, welcome: joined }
+    return { ...rest, icon: '●', lead: `${someNames(joined)} joined the coffeehouse`, tone: 'news', notes: below('answered', 'waiting'), action, welcome: joined }
   }
   if (answered.length) {
     const main =
@@ -471,7 +471,7 @@ export function elsewhereToasts(s: Status, seen: Seen, folder?: string): string[
 }
 
 // A toast for each person who came into the room for the first time since
-// the last one toasted: "Maya joined the room · site". The first poll of a
+// the last one toasted: "Maya joined the coffeehouse · site". The first poll of a
 // session only sets the baseline, as for messages. A reconnect is not a join,
 // and neither is another session of my own (check-inbox decides both).
 export function joinToasts(s: Status, seen: Seen, folder?: string): string[] {
@@ -479,14 +479,14 @@ export function joinToasts(s: Status, seen: Seen, folder?: string): string[] {
   if (!fresh.length) return []
   seen.lastJoinAt = Math.max(...fresh.map(j => j.at))
   if (seen.isFirstPoll) return []
-  return [...new Set(fresh.map(j => j.name))].map(name => `${name} joined the room${folder ? ` · ${folder}` : ''}`)
+  return [...new Set(fresh.map(j => j.name))].map(name => `${name} joined the coffeehouse${folder ? ` · ${folder}` : ''}`)
 }
 
 // What Welcome puts to the person's own agent: a draft, shown before it is
 // sent. The names are plain ones (check-inbox passes no others), quoted.
 export function welcomePrompt(names: string[]): string {
   const who = names.map(n => `"${n}"`).join(' and ')
-  return `Draft a short welcome to ${who}, who just joined this Coffeehouse room, addressed to them: what the room is working on, who's on what, and what's open to pick up. Show it to me and ask before sending.`
+  return `Draft a short welcome to ${who}, who just joined the coffeehouse, addressed to them: what it's working on, who's on what, and what's open to pick up. Show me the draft set apart as a quote and end on exactly: Send it?`
 }
 
 // The message to wake the session for, if any: an unread one meant for me,

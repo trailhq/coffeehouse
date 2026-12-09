@@ -33,7 +33,7 @@
 //   seen     -> the person is back at the keyboard: drop those notes
 //   welcomed -> the person pressed Welcome on the line above the prompt, or
 //               wrote a prompt (their agent offers the welcome then): the
-//               "joined the room" notice leaves the line
+//               "joined the coffeehouse" notice leaves the line
 //   inside PATH -> print whether PATH is inside this project's review copies,
 //               after following links, for the module's hold on a woken
 //               review turn
@@ -97,6 +97,10 @@ const MAX_DRAFT_CHARS = 8000;
 const event = args[0];
 // Whether this run has answered already (see emit): a session's start says
 // one thing, not two.
+// How long after this machine first saw the coffeehouse (its own join) the
+// people in it count as already there, not as newcomers to welcome.
+const NEWCOMER_MS = 10 * 60 * 1000;
+
 let emitted = false;
 const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "answered", "seen", "welcomed", "rooms", "publish", "inside", "skill", "switch"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
@@ -348,24 +352,31 @@ if (event === "session") {
   // Someone this machine has never seen in the room (online, or as a sender)
   // is new: offer a welcome. The first run only learns who's already here.
   const seen = [...new Set([...online, ...store.messages().map((m) => m.from)])].filter((n) => n !== room.name && isPlainName(n));
-  const { knownNames } = store.hookState();
+  const { knownNames, knownSince } = store.hookState();
   if (knownNames === undefined) {
-    store.updateHookState({ knownNames: seen });
+    store.updateHookState({ knownNames: seen, knownSince: Date.now() });
   } else {
     const known = new Set(knownNames);
     const newcomers = online.filter((n) => !known.has(n));
-    if (newcomers.length) {
+    // Just after this person came in (not its creator, who welcomes the
+    // first people in), everyone they meet is new to them, not to the coffeehouse: names are learned, and no welcome is offered (it
+    // would follow their own hello's "Send it?" with a second question).
+    const justJoined = !(store.state().creator ?? room.creator === true) && Number.isFinite(knownSince) && Date.now() - knownSince < NEWCOMER_MS;
+    if (newcomers.length && justJoined) {
+      store.updateHookState({ knownNames: [...known, ...seen.filter((n) => !known.has(n))] });
+    } else if (newcomers.length) {
       store.updateHookState({ knownNames: [...known, ...seen.filter((n) => !known.has(n))] });
       lines.push(
-        `coffeehouse: ${newcomers.map(q).join(", ")} joined the room for the first time. ` +
-          `Offer your user to welcome them: a short message addressed to them (to: [their name]) with what the room is working on, who's on what, and what's open to pick up, sent only with your user's yes.`,
+        `coffeehouse: ${newcomers.map(q).join(", ")} joined the coffeehouse for the first time. ` +
+          `Offer your user to welcome them: a short message addressed to them (to: [their name]) with what the coffeehouse is working on, who's on what, and what's open to pick up, sent only with your user's yes. ` +
+          `If this reply already asks your user something (such as "Send it?"), don't offer it in the same reply: one question at a time, and the draft question last.`,
       );
     } else if (seen.some((n) => !known.has(n))) {
       store.updateHookState({ knownNames: [...known, ...seen.filter((n) => !known.has(n))] });
     }
   }
   // The person wrote: their agent offers the welcome from here (above), so
-  // the "joined the room" notice leaves the line above the prompt. A turn
+  // the "joined the coffeehouse" notice leaves the line above the prompt. A turn
   // Coffeehouse started itself isn't the person, and leaves it.
   if (!isShortWake(input.prompt) && (store.hookState().joins ?? []).length) store.updateHookState({ joins: [] });
   // Reviews this person's agent did while they were away, with decisions

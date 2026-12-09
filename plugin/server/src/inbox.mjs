@@ -50,6 +50,23 @@ export function helloPlan(state, me, invitedBy = null) {
   return { to: [], say: `${nobody} It goes to the room, and they'll see it when they're back.` };
 }
 
+// The one question every draft for the person's yes ends on: the one-yes
+// guard (hooks/one-yes.ts) takes a bare yes only after a "Send …?" in the
+// reply's last lines.
+export const SEND_IT = "Send it?";
+
+// What a newcomer's agent is told about the hello: who will see it comes
+// first, then the draft, then "Send it?" and nothing after, so the person's
+// first yes sends it.
+export function helloOfferText(plan) {
+  const to = plan.to.length ? `addressed to ${plan.to.map((n) => `"${n}"`).join(", ")} (to: ${JSON.stringify(plan.to)}), not the whole room` : "to the room (leave to out)";
+  return (
+    `offer to draft a short hello (who they are, what they'd like to work on) ${to}, sent only with their yes. ` +
+    `When you show it, first say in one line who will see it: ${plan.say} Then show the draft set apart as a quote. ` +
+    `Ask nothing else after it (no welcome, no other offer), and end your reply on exactly: ${SEND_IT}`
+  );
+}
+
 // How much of a message the headline quotes.
 const QUOTE_CHARS = 40;
 
