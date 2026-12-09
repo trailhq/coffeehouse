@@ -3,6 +3,7 @@ import type { On, Register } from 'claude-code'
 import { headlineHooks, headlineStartHooks, inWokenTurn } from './statusline'
 import { roomHooks } from './room'
 import { NOBODY_TYPED, NOBODY_TYPED_REACT, NOT_SEEN, REACT_DENIED, REACT_NOT_PROPOSED, REACT_TOOL, SEND_DENIED, SEND_TOOL, forgetSaid, proposedReaction, seenByPerson, sentByPerson, takePress } from './one-yes'
+import { prTimeHooks } from './pr-time'
 import { SECOND_ROOM_REASON, START_DENIED, START_TOOL, SUBAGENT_SECOND_ROOM, wantsSecondRoom } from './second-room'
 import { ACCEPT_REASON, CANCEL_REASON, DECLINE_REASON, HAND_OVER_ANSWER_TOOL, HAND_OVER_DENIED, HAND_OVER_TOOL, OFFER_REASON, SUBAGENT_HAND_OVER, isAccept, isCancel, takeHandOverPress } from './hand-over'
 
@@ -11,11 +12,13 @@ export type Hooks = (on: On) => void
 // Coffeehouse's one hooks module: a plugin names one. Each feature adds its
 // own hooks, its start included, so each file passes $ only to its own
 // functions (the plugin directory refuses $ passed to another file's).
-// The headline starts first, then the room. One yes (one-yes.ts) has no start.
+// The headline starts first, then the room. One yes (one-yes.ts) and the time
+// to a first pull request (pr-time.ts) have no start.
 export const register: Register = on => {
   headlineHooks(on)
   roomHooks(on)
   headlineStartHooks(on)
+  prTimeHooks(on)
   forgetSaid()
 
   // One permission hook, since a module may register tool.check only once
