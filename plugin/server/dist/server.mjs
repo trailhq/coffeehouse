@@ -3770,7 +3770,7 @@ var require_schemes = __commonJS({
       urnComponent.nss = (uuidComponent.uuid || "").toLowerCase();
       return urnComponent;
     }
-    var http = (
+    var http2 = (
       /** @type {SchemeHandler} */
       {
         scheme: "http",
@@ -3779,11 +3779,11 @@ var require_schemes = __commonJS({
         serialize: httpSerialize
       }
     );
-    var https = (
+    var https2 = (
       /** @type {SchemeHandler} */
       {
         scheme: "https",
-        domainHost: http.domainHost,
+        domainHost: http2.domainHost,
         parse: httpParse,
         serialize: httpSerialize
       }
@@ -3827,8 +3827,8 @@ var require_schemes = __commonJS({
     var SCHEMES = (
       /** @type {Record<SchemeName, SchemeHandler>} */
       {
-        http,
-        https,
+        http: http2,
+        https: https2,
         ws,
         wss,
         urn,
@@ -9510,11 +9510,11 @@ var require_websocket = __commonJS({
   "node_modules/ws/lib/websocket.js"(exports, module) {
     "use strict";
     var EventEmitter = __require("events");
-    var https = __require("https");
-    var http = __require("http");
-    var net = __require("net");
+    var https2 = __require("https");
+    var http2 = __require("http");
+    var net2 = __require("net");
     var querystring = __require("querystring");
-    var tls = __require("tls");
+    var tls2 = __require("tls");
     var { randomBytes: randomBytes2, createHash: createHash5 } = __require("crypto");
     var { Duplex, Readable } = __require("stream");
     var { URL: URL2 } = __require("url");
@@ -10070,7 +10070,7 @@ var require_websocket = __commonJS({
       }
       const defaultPort = isSecure ? 443 : 80;
       const key = randomBytes2(16).toString("base64");
-      const request = isSecure ? https.request : http.request;
+      const request = isSecure ? https2.request : http2.request;
       const protocolSet = /* @__PURE__ */ new Set();
       let perMessageDeflate;
       opts.createConnection = opts.createConnection || (isSecure ? tlsConnect : netConnect);
@@ -10281,14 +10281,14 @@ var require_websocket = __commonJS({
     }
     function netConnect(options) {
       options.path = options.socketPath;
-      return net.connect(options);
+      return net2.connect(options);
     }
     function tlsConnect(options) {
       options.path = void 0;
       if (!options.servername && options.servername !== "") {
-        options.servername = net.isIP(options.host) ? "" : options.host;
+        options.servername = net2.isIP(options.host) ? "" : options.host;
       }
-      return tls.connect(options);
+      return tls2.connect(options);
     }
     function abortHandshake(websocket, stream, message) {
       websocket._readyState = WebSocket2.CLOSING;
@@ -10589,7 +10589,7 @@ var require_websocket_server = __commonJS({
   "node_modules/ws/lib/websocket-server.js"(exports, module) {
     "use strict";
     var EventEmitter = __require("events");
-    var http = __require("http");
+    var http2 = __require("http");
     var { Duplex } = __require("stream");
     var { createHash: createHash5 } = __require("crypto");
     var extension2 = require_extension();
@@ -10673,8 +10673,8 @@ var require_websocket_server = __commonJS({
           );
         }
         if (options.port != null) {
-          this._server = http.createServer((req, res) => {
-            const body = http.STATUS_CODES[426];
+          this._server = http2.createServer((req, res) => {
+            const body = http2.STATUS_CODES[426];
             res.writeHead(426, {
               "Content-Length": body.length,
               "Content-Type": "text/plain"
@@ -10963,7 +10963,7 @@ var require_websocket_server = __commonJS({
       this.destroy();
     }
     function abortHandshake(socket, code, message, headers) {
-      message = message || http.STATUS_CODES[code];
+      message = message || http2.STATUS_CODES[code];
       headers = {
         Connection: "close",
         "Content-Type": "text/html",
@@ -10972,7 +10972,7 @@ var require_websocket_server = __commonJS({
       };
       socket.once("finish", socket.destroy);
       socket.end(
-        `HTTP/1.1 ${code} ${http.STATUS_CODES[code]}\r
+        `HTTP/1.1 ${code} ${http2.STATUS_CODES[code]}\r
 ` + Object.keys(headers).map((h) => `${h}: ${headers[h]}`).join("\r\n") + "\r\n\r\n" + message
       );
     }
@@ -42022,9 +42022,190 @@ async function fileIssue({ repo, title, body }, runner = run2) {
   return { filed: true, url: url2 ?? null };
 }
 
+// src/proxy.mjs
+import http from "node:http";
+import https from "node:https";
+import net from "node:net";
+import tls from "node:tls";
+var SECURE = /* @__PURE__ */ new Set(["https:", "wss:"]);
+var DEFAULT_PORT = { "http:": 80, "ws:": 80, "https:": 443, "wss:": 443 };
+function envVar(env, ...names) {
+  for (const n of names) {
+    const v = env[n.toLowerCase()] ?? env[n.toUpperCase()];
+    if (v && v.trim()) return v.trim();
+  }
+  return null;
+}
+function bareHost(hostname3) {
+  return hostname3.replace(/^\[|\]$/g, "").toLowerCase();
+}
+function bypassed(url2, env = process.env) {
+  const list = envVar(env, "no_proxy");
+  if (!list) return false;
+  const host = bareHost(url2.hostname);
+  const port = Number(url2.port || DEFAULT_PORT[url2.protocol]);
+  const ipKind = net.isIP(host);
+  for (let entry of list.split(/[\s,]+/)) {
+    entry = entry.trim().toLowerCase();
+    if (!entry) continue;
+    if (entry === "*") return true;
+    let entryPort = null;
+    const m = entry.match(/^\[?([^\]]*?)\]?:(\d+)$/);
+    if (m && !net.isIP(entry)) [entry, entryPort] = [m[1], Number(m[2])];
+    if (entryPort !== null && entryPort !== port) continue;
+    if (entry.includes("/")) {
+      const [base, bits] = entry.split("/");
+      const kind = net.isIP(base);
+      if (!ipKind || kind !== ipKind) continue;
+      try {
+        const block = new net.BlockList();
+        block.addSubnet(base, Number(bits), kind === 6 ? "ipv6" : "ipv4");
+        if (block.check(host, ipKind === 6 ? "ipv6" : "ipv4")) return true;
+      } catch {
+      }
+      continue;
+    }
+    const name = entry.replace(/^\*?\./, "");
+    if (host === name || host.endsWith(`.${name}`)) return true;
+  }
+  return false;
+}
+function proxyFor(target, env = process.env) {
+  const url2 = new URL(target);
+  const raw = SECURE.has(url2.protocol) ? envVar(env, "https_proxy", "http_proxy") : url2.protocol in DEFAULT_PORT ? envVar(env, "http_proxy") : null;
+  if (!raw) return null;
+  let proxy;
+  try {
+    proxy = new URL(raw.includes("://") ? raw : `http://${raw}`);
+  } catch {
+    return null;
+  }
+  if (proxy.protocol !== "http:" && proxy.protocol !== "https:") return null;
+  if (bypassed(url2, env)) return null;
+  return proxy;
+}
+function tunnel(proxy, host, port, { timeout = 15e3 } = {}) {
+  return new Promise((resolve, reject) => {
+    const proxyPort = Number(proxy.port || (proxy.protocol === "https:" ? 443 : 80));
+    const proxyHost = bareHost(proxy.hostname);
+    const socket = proxy.protocol === "https:" ? tls.connect({ host: proxyHost, port: proxyPort, servername: net.isIP(proxyHost) ? void 0 : proxyHost }) : net.connect({ host: proxyHost, port: proxyPort });
+    const where2 = `${host.includes(":") ? `[${host}]` : host}:${port}`;
+    const fail2 = (err) => {
+      socket.destroy();
+      reject(err);
+    };
+    socket.setTimeout(timeout, () => fail2(new Error(`the proxy at ${proxy.host} didn't answer in time`)));
+    socket.once("error", (err) => fail2(new Error(`can't reach the proxy at ${proxy.host}: ${err.code || err.message}`)));
+    socket.once(proxy.protocol === "https:" ? "secureConnect" : "connect", () => {
+      const lines = [`CONNECT ${where2} HTTP/1.1`, `Host: ${where2}`];
+      if (proxy.username || proxy.password) {
+        const user = `${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`;
+        lines.push(`Proxy-Authorization: Basic ${Buffer.from(user).toString("base64")}`);
+      }
+      socket.write(`${lines.join("\r\n")}\r
+\r
+`);
+    });
+    let head = Buffer.alloc(0);
+    const onData = (chunk) => {
+      head = Buffer.concat([head, chunk]);
+      const end = head.indexOf("\r\n\r\n");
+      if (end === -1) {
+        if (head.length > 16384) fail2(new Error(`the proxy at ${proxy.host} sent an answer too long to read`));
+        return;
+      }
+      socket.off("data", onData);
+      const status = Number(head.subarray(0, end).toString("latin1").match(/^HTTP\/1\.[01] (\d{3})/)?.[1]);
+      if (status !== 200) return fail2(new Error(`the proxy at ${proxy.host} refused to connect to ${where2} (HTTP ${status || "?"})`));
+      socket.setTimeout(0);
+      socket.removeAllListeners("error");
+      socket.removeAllListeners("timeout");
+      const rest = head.subarray(end + 4);
+      if (rest.length) socket.unshift(rest);
+      resolve(socket);
+    };
+    socket.on("data", onData);
+  });
+}
+function tunnelAgent(proxy, protocol) {
+  const secure = SECURE.has(protocol);
+  const Base = secure ? https.Agent : http.Agent;
+  const agent = new Base({ keepAlive: false });
+  agent.createConnection = (options, callback) => {
+    const host = bareHost(options.host || options.hostname || "localhost");
+    const port = Number(options.port || (secure ? 443 : 80));
+    tunnel(proxy, host, port).then(
+      (raw) => {
+        if (!secure) return callback(null, raw);
+        const servername = options.servername || (net.isIP(host) ? void 0 : host);
+        const socket = tls.connect({ ...options, host, port, servername, socket: raw });
+        socket.once("error", (err) => callback(err));
+        socket.once("secureConnect", () => {
+          socket.removeAllListeners("error");
+          callback(null, socket);
+        });
+      },
+      (err) => callback(err)
+    );
+  };
+  return agent;
+}
+function wsOptions(url2, options = {}, env = process.env) {
+  const proxy = proxyFor(url2, env);
+  return proxy ? { ...options, agent: tunnelAgent(proxy, new URL(url2).protocol) } : options;
+}
+var NULL_BODY = /* @__PURE__ */ new Set([101, 204, 205, 304]);
+function headerObject(headers) {
+  const out = {};
+  if (!headers) return out;
+  for (const [k, v] of headers instanceof Headers ? headers : Object.entries(headers)) out[k] = v;
+  return out;
+}
+async function fetchVia(proxy, input2, init = {}) {
+  let url2 = new URL(input2);
+  let method = (init.method || "GET").toUpperCase();
+  let body = init.body ?? null;
+  if (body !== null && typeof body !== "string") body = String(body);
+  const headers = headerObject(init.headers);
+  for (let hop = 0; ; hop++) {
+    const res = await new Promise((resolve, reject) => {
+      const lib = url2.protocol === "https:" ? https : http;
+      const sent = { ...headers };
+      if (body !== null) sent["Content-Length"] = Buffer.byteLength(body);
+      const req = lib.request(url2, { method, headers: sent, agent: tunnelAgent(proxy, url2.protocol), signal: init.signal }, (r) => {
+        const chunks = [];
+        r.on("data", (c) => chunks.push(c));
+        r.on("error", reject);
+        r.on("end", () => resolve({ status: r.statusCode, statusText: r.statusMessage, headers: r.headers, body: Buffer.concat(chunks) }));
+      });
+      req.on("error", reject);
+      req.end(body ?? void 0);
+    });
+    const location = res.headers.location;
+    if (res.status >= 300 && res.status < 400 && location && init.redirect !== "manual") {
+      if (init.redirect === "error") throw new TypeError(`redirected from ${url2}`);
+      if (hop >= 20) throw new TypeError(`too many redirects from ${input2}`);
+      url2 = new URL(location, url2);
+      if (res.status === 303 || (res.status === 301 || res.status === 302) && method === "POST") {
+        method = "GET";
+        body = null;
+        for (const k of Object.keys(headers)) if (/^content-/i.test(k)) delete headers[k];
+      }
+      continue;
+    }
+    const out = new Headers();
+    for (const [k, v] of Object.entries(res.headers)) for (const one of [].concat(v)) out.append(k, one);
+    return new Response(NULL_BODY.has(res.status) ? null : res.body, { status: res.status, statusText: res.statusText, headers: out });
+  }
+}
+function netFetch(input2, init) {
+  const proxy = proxyFor(input2);
+  return proxy ? fetchVia(proxy, input2, init) : fetch(input2, init);
+}
+
 // src/relay-move.mjs
 var RELAY_FALLBACK = /relay\. POST \/rooms/i;
-async function relayAt(relayUrl, fetchImpl = fetch) {
+async function relayAt(relayUrl, fetchImpl = netFetch) {
   let res;
   try {
     res = await fetchImpl(new URL("/", relayUrl), { redirect: "manual", signal: AbortSignal.timeout(1e4) });
@@ -42072,13 +42253,13 @@ async function form(url2, params, fetchImpl) {
   if (!res.ok) throw new Error(`GitHub answered HTTP ${res.status} at ${url2}`);
   return res.json();
 }
-async function relayGitHub(relayUrl, fetchImpl = fetch) {
+async function relayGitHub(relayUrl, fetchImpl = netFetch) {
   const res = await fetchImpl(new URL("/config", relayUrl));
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`the relay at ${relayUrl} answered HTTP ${res.status} for its settings`);
   return (await res.json())?.github ?? null;
 }
-async function startDeviceFlow(clientId, fetchImpl = fetch) {
+async function startDeviceFlow(clientId, fetchImpl = netFetch) {
   const out = await form(`${GITHUB}/login/device/code`, { client_id: clientId, scope: SCOPE }, fetchImpl);
   if (out.error) throw new Error(`GitHub refused to start sign-in: ${out.error_description ?? out.error}`);
   return {
@@ -42089,7 +42270,7 @@ async function startDeviceFlow(clientId, fetchImpl = fetch) {
     expiresAt: Date.now() + (out.expires_in ?? 900) * 1e3
   };
 }
-async function pollDeviceFlow(clientId, flow, { fetchImpl = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), cancelled = () => false } = {}) {
+async function pollDeviceFlow(clientId, flow, { fetchImpl = netFetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), cancelled = () => false } = {}) {
   let interval = flow.intervalMs;
   while (Date.now() < flow.expiresAt) {
     await sleep(interval);
@@ -42111,7 +42292,7 @@ async function pollDeviceFlow(clientId, flow, { fetchImpl = fetch, sleep = (ms) 
   }
   throw new Error("the sign-in code expired before it was used; start again");
 }
-async function signInToRelay(room, githubToken, fetchImpl = fetch) {
+async function signInToRelay(room, githubToken, fetchImpl = netFetch) {
   const res = await fetchImpl(new URL(`/rooms/${room.room}/sign-in`, room.relayUrl), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -42336,11 +42517,11 @@ function exists(p) {
 
 // src/relay-client.mjs
 var WebSocketImpl = import_websocket.default;
-var relayFetch = (relayUrl, path9, init, fetchImpl = fetch) => fetchImpl(new URL(path9, relayUrl), init);
+var relayFetch = (relayUrl, path9, init, fetchImpl = netFetch) => fetchImpl(new URL(path9, relayUrl), init);
 var MAX_BACKOFF_MS = 3e4;
 var HEARTBEAT_MS = 2e4;
 var DEAD_AFTER = 2;
-async function createRoom(relayUrl, creator, visibility = null, fetchImpl = fetch) {
+async function createRoom(relayUrl, creator, visibility = null, fetchImpl = netFetch) {
   const res = await relayFetch(
     relayUrl,
     "/rooms",
@@ -42354,7 +42535,7 @@ async function createRoom(relayUrl, creator, visibility = null, fetchImpl = fetc
   if (!res.ok) throw new Error(`relay at ${relayUrl} refused to create a room: ${res.status} ${await res.text()}`);
   return res.json();
 }
-async function relayRooms(relayUrl, fetchImpl = fetch) {
+async function relayRooms(relayUrl, fetchImpl = netFetch) {
   let res;
   try {
     res = await relayFetch(relayUrl, "/config", void 0, fetchImpl);
@@ -42365,7 +42546,7 @@ async function relayRooms(relayUrl, fetchImpl = fetch) {
   const rooms = (await res.json().catch(() => null))?.rooms;
   return Array.isArray(rooms?.visibilities) ? rooms : { visibilities: ["public"] };
 }
-async function registerRepoRoom(room, repoKey, { label, sealed = null, ask = null }, fetchImpl = fetch) {
+async function registerRepoRoom(room, repoKey, { label, sealed = null, ask = null }, fetchImpl = netFetch) {
   const body = { room: room.room, token: room.token, member: room.member, label, ...sealed && { sealed }, ...ask && { ask } };
   const res = await relayFetch(room.relayUrl, `/repos/${repoKey}/rooms`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, fetchImpl);
   if (res.ok) return "ok";
@@ -42373,14 +42554,14 @@ async function registerRepoRoom(room, repoKey, { label, sealed = null, ask = nul
   if (res.status === 404) return /no repo directory/.test(why) ? "off" : "unsupported";
   throw new Error(why || `the relay answered ${res.status}`);
 }
-async function listRepoRooms(relayUrl, repoKey, fetchImpl = fetch) {
+async function listRepoRooms(relayUrl, repoKey, fetchImpl = netFetch) {
   const res = await relayFetch(relayUrl, `/repos/${repoKey}/rooms`, { method: "GET" }, fetchImpl);
   if (res.status === 404) return /no repo directory/.test(await res.text()) ? "off" : "unsupported";
   if (!res.ok) throw new Error(await res.text() || `the relay answered ${res.status}`);
   const body = await res.json();
   return Array.isArray(body?.rooms) ? body.rooms : [];
 }
-async function redeemTicket(invite, { ticket, member, name }, fetchImpl = fetch) {
+async function redeemTicket(invite, { ticket, member, name }, fetchImpl = netFetch) {
   const res = await relayFetch(
     invite.relayUrl,
     `/rooms/${invite.room}/redeem`,
@@ -42389,7 +42570,7 @@ async function redeemTicket(invite, { ticket, member, name }, fetchImpl = fetch)
   );
   if (!res.ok) throw new Error(await res.text() || `the relay answered ${res.status}`);
 }
-async function uploadCode(room, { lookup, sealed, ticketHash = null }, fetchImpl = fetch) {
+async function uploadCode(room, { lookup, sealed, ticketHash = null }, fetchImpl = netFetch) {
   const body = { token: room.token, member: room.member, lookup, sealed, ...ticketHash && { ticketHash, name: room.name } };
   const res = await relayFetch(
     room.relayUrl,
@@ -42402,7 +42583,7 @@ async function uploadCode(room, { lookup, sealed, ticketHash = null }, fetchImpl
   if (res.status === 404 && !/no such room/.test(why)) return RELAY_FALLBACK.test(why) ? "unsupported" : "unreachable";
   throw new Error(why || `the relay answered ${res.status}`);
 }
-async function fetchCode(relayUrl, lookup, fetchImpl = fetch) {
+async function fetchCode(relayUrl, lookup, fetchImpl = netFetch) {
   let res;
   try {
     res = await relayFetch(relayUrl, `/codes/${lookup}`, { method: "GET" }, fetchImpl);
@@ -42463,7 +42644,7 @@ var RelayConnection = class {
   // onerror), so a relay rolled back to before headers is asked again too.
   async readsHeaders() {
     if (this.credentialsIn) return this.credentialsIn === "headers";
-    const res = await fetch(new URL("/config", this.room.relayUrl), { signal: AbortSignal.timeout(1e4) });
+    const res = await netFetch(new URL("/config", this.room.relayUrl), { signal: AbortSignal.timeout(1e4) });
     if (!res.ok && res.status !== 404) throw new Error(`the relay's /config answered HTTP ${res.status}`);
     let says = null;
     try {
@@ -42502,7 +42683,8 @@ var RelayConnection = class {
       );
       return;
     }
-    const ws = new WebSocketImpl(this.url(), this.credentialsIn === "headers" ? { headers: this.credentialHeaders() } : void 0);
+    const url2 = this.url();
+    const ws = new WebSocketImpl(url2, wsOptions(url2, this.credentialsIn === "headers" ? { headers: this.credentialHeaders() } : {}));
     this.ws = ws;
     ws.onopen = () => {
       this.backoff = 1e3;

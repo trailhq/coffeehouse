@@ -16,9 +16,10 @@ import { plainClient } from "./agent.mjs";
 import { plainReview } from "./review.mjs";
 import { restoreFormerToken } from "./rooms.mjs";
 import { RELAY_FALLBACK } from "./relay-move.mjs";
+import { netFetch, wsOptions } from "./proxy.mjs";
 
 // A request to the relay, at a path on its address.
-const relayFetch = (relayUrl, path, init, fetchImpl = fetch) => fetchImpl(new URL(path, relayUrl), init);
+const relayFetch = (relayUrl, path, init, fetchImpl = netFetch) => fetchImpl(new URL(path, relayUrl), init);
 
 const MAX_BACKOFF_MS = 30_000;
 // A connection can die without closing (a laptop asleep, a network change):
@@ -35,7 +36,7 @@ const DEAD_AFTER = 2;
 // the room's owner.
 // `visibility`: "public" or "private", as the person chose; a relay from
 // before private rooms ignores it.
-export async function createRoom(relayUrl, creator, visibility = null, fetchImpl = fetch) {
+export async function createRoom(relayUrl, creator, visibility = null, fetchImpl = netFetch) {
   const res = await relayFetch(
     relayUrl,
     "/rooms",
@@ -52,7 +53,7 @@ export async function createRoom(relayUrl, creator, visibility = null, fetchImpl
 
 // Which kinds of room a relay keeps (its GET /config's rooms). A relay from
 // before private rooms says nothing, and keeps only public ones.
-export async function relayRooms(relayUrl, fetchImpl = fetch) {
+export async function relayRooms(relayUrl, fetchImpl = netFetch) {
   let res;
   try {
     res = await relayFetch(relayUrl, "/config", undefined, fetchImpl);
@@ -66,7 +67,7 @@ export async function relayRooms(relayUrl, fetchImpl = fetch) {
 
 // Lists a room under a repo, as one of its members. "off" when the relay
 // keeps no repo directory, "unsupported" when it's older than one.
-export async function registerRepoRoom(room, repoKey, { label, sealed = null, ask = null }, fetchImpl = fetch) {
+export async function registerRepoRoom(room, repoKey, { label, sealed = null, ask = null }, fetchImpl = netFetch) {
   const body = { room: room.room, token: room.token, member: room.member, label, ...(sealed && { sealed }), ...(ask && { ask }) };
   const res = await relayFetch(room.relayUrl, `/repos/${repoKey}/rooms`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, fetchImpl);
   if (res.ok) return "ok";
@@ -77,7 +78,7 @@ export async function registerRepoRoom(room, repoKey, { label, sealed = null, as
 
 // A repo's rooms on a relay: [{ room, visibility, label, ask, sealed? }],
 // or "off" / "unsupported" as above.
-export async function listRepoRooms(relayUrl, repoKey, fetchImpl = fetch) {
+export async function listRepoRooms(relayUrl, repoKey, fetchImpl = netFetch) {
   const res = await relayFetch(relayUrl, `/repos/${repoKey}/rooms`, { method: "GET" }, fetchImpl);
   if (res.status === 404) return /no repo directory/.test(await res.text()) ? "off" : "unsupported";
   if (!res.ok) throw new Error((await res.text()) || `the relay answered ${res.status}`);
@@ -87,7 +88,7 @@ export async function listRepoRooms(relayUrl, repoKey, fetchImpl = fetch) {
 
 // Redeems a private room's one-time ticket, so the relay admits this
 // member secret. Throws with the relay's own words when it refuses.
-export async function redeemTicket(invite, { ticket, member, name }, fetchImpl = fetch) {
+export async function redeemTicket(invite, { ticket, member, name }, fetchImpl = netFetch) {
   const res = await relayFetch(
     invite.relayUrl,
     `/rooms/${invite.room}/redeem`,
@@ -102,7 +103,7 @@ export async function redeemTicket(invite, { ticket, member, name }, fetchImpl =
 // "unreachable" when no relay answers at the room's address.
 // A private room's code also carries the hash of its one-time ticket, and
 // the name of who made it, for the room's record of invites.
-export async function uploadCode(room, { lookup, sealed, ticketHash = null }, fetchImpl = fetch) {
+export async function uploadCode(room, { lookup, sealed, ticketHash = null }, fetchImpl = netFetch) {
   const body = { token: room.token, member: room.member, lookup, sealed, ...(ticketHash && { ticketHash, name: room.name }) };
   const res = await relayFetch(
     room.relayUrl,
@@ -117,7 +118,7 @@ export async function uploadCode(room, { lookup, sealed, ticketHash = null }, fe
 }
 
 // An invite code's sealed copy, by its lookup; null when the relay has none.
-export async function fetchCode(relayUrl, lookup, fetchImpl = fetch) {
+export async function fetchCode(relayUrl, lookup, fetchImpl = netFetch) {
   let res;
   try {
     res = await relayFetch(relayUrl, `/codes/${lookup}`, { method: "GET" }, fetchImpl);
@@ -196,7 +197,7 @@ export class RelayConnection {
   // onerror), so a relay rolled back to before headers is asked again too.
   async readsHeaders() {
     if (this.credentialsIn) return this.credentialsIn === "headers";
-    const res = await fetch(new URL("/config", this.room.relayUrl), { signal: AbortSignal.timeout(10_000) });
+    const res = await netFetch(new URL("/config", this.room.relayUrl), { signal: AbortSignal.timeout(10_000) });
     if (!res.ok && res.status !== 404) throw new Error(`the relay's /config answered HTTP ${res.status}`);
     let says = null;
     try {
@@ -242,7 +243,8 @@ export class RelayConnection {
       );
       return;
     }
-    const ws = new WebSocketImpl(this.url(), this.credentialsIn === "headers" ? { headers: this.credentialHeaders() } : undefined);
+    const url = this.url();
+    const ws = new WebSocketImpl(url, wsOptions(url, this.credentialsIn === "headers" ? { headers: this.credentialHeaders() } : {}));
     this.ws = ws;
 
     ws.onopen = () => {

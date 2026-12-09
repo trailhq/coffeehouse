@@ -9,6 +9,7 @@
 // the room only on their yes.
 
 import { sameRelay } from "./store.mjs";
+import { netFetch } from "./proxy.mjs";
 
 // Every relay, back to when Coffeehouse was called unpair, answers a route it
 // doesn't have with this. An answer without it came from something else at
@@ -24,7 +25,7 @@ export const RELAY_FALLBACK = /relay\. POST \/rooms/i;
 // No answer is "unknown" too, so being offline never looks like a relay
 // that's gone. Asks only the address's root, with no credential, and
 // follows no redirect.
-export async function relayAt(relayUrl, fetchImpl = fetch) {
+export async function relayAt(relayUrl, fetchImpl = netFetch) {
   let res;
   try {
     res = await fetchImpl(new URL("/", relayUrl), { redirect: "manual", signal: AbortSignal.timeout(10_000) });

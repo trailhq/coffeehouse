@@ -6,6 +6,7 @@
 // key, so the daily re-check needs no one at the keyboard; it is sent only to
 // the relay's sign-in endpoint, never to teammates.
 
+import { netFetch } from "./proxy.mjs";
 
 const GITHUB = (process.env.COFFEEHOUSE_GITHUB_URL || process.env.UNPAIR_GITHUB_URL || "https://github.com").replace(/\/+$/, "");
 export const SCOPE = "read:org";
@@ -21,7 +22,7 @@ async function form(url, params, fetchImpl) {
 }
 
 // The relay's sign-in settings, or null when it has none.
-export async function relayGitHub(relayUrl, fetchImpl = fetch) {
+export async function relayGitHub(relayUrl, fetchImpl = netFetch) {
   const res = await fetchImpl(new URL("/config", relayUrl));
   if (res.status === 404) return null; // a relay from before sign-in
   if (!res.ok) throw new Error(`the relay at ${relayUrl} answered HTTP ${res.status} for its settings`);
@@ -29,7 +30,7 @@ export async function relayGitHub(relayUrl, fetchImpl = fetch) {
 }
 
 // Starts the device flow: the user opens `verificationUri` and types `userCode`.
-export async function startDeviceFlow(clientId, fetchImpl = fetch) {
+export async function startDeviceFlow(clientId, fetchImpl = netFetch) {
   const out = await form(`${GITHUB}/login/device/code`, { client_id: clientId, scope: SCOPE }, fetchImpl);
   if (out.error) throw new Error(`GitHub refused to start sign-in: ${out.error_description ?? out.error}`);
   return {
@@ -43,7 +44,7 @@ export async function startDeviceFlow(clientId, fetchImpl = fetch) {
 
 // Polls until the user approves (resolves with the token) or the code
 // expires or is denied (rejects). `sleep` is injectable for tests.
-export async function pollDeviceFlow(clientId, flow, { fetchImpl = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), cancelled = () => false } = {}) {
+export async function pollDeviceFlow(clientId, flow, { fetchImpl = netFetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), cancelled = () => false } = {}) {
   let interval = flow.intervalMs;
   while (Date.now() < flow.expiresAt) {
     await sleep(interval);
@@ -69,7 +70,7 @@ export async function pollDeviceFlow(clientId, flow, { fetchImpl = fetch, sleep 
 // Hands the token to the relay, which checks it once and binds this name and
 // device to the account. Resolves with { login }; rejects with the relay's
 // reason, and `status` on the error.
-export async function signInToRelay(room, githubToken, fetchImpl = fetch) {
+export async function signInToRelay(room, githubToken, fetchImpl = netFetch) {
   const res = await fetchImpl(new URL(`/rooms/${room.room}/sign-in`, room.relayUrl), {
     method: "POST",
     headers: { "Content-Type": "application/json" },

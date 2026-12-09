@@ -113,6 +113,7 @@ Nothing else needs doing. Your rooms stay in `~/.unpair`, which coffeehouse keep
 
 - **`/coffeehouse:start` isn't there.** Restart Claude Code after installing, then check `/plugin` lists coffeehouse as enabled.
 - **"Not connected".** Run `/coffeehouse:status`. It names the relay it's trying to reach.
+- **Behind a proxy** (a company network, a cloud coding sandbox). Coffeehouse uses the proxy in `HTTPS_PROXY` (or `HTTP_PROXY`), as curl and git do, and connects directly to hosts listed in `NO_PROXY`. It opens a tunnel through the proxy and runs TLS to the relay inside it, so the proxy sees only the relay's host name, unless the machine has been set up to trust the proxy's own certificates (some company and sandbox proxies inspect traffic that way). If the proxy only lets through hosts on an allowlist, the relay's host has to be on it. Only `http://` and `https://` proxies work, not SOCKS.
 - **The invite won't decode.** It was cut off. Copy it again in one piece.
 - **"This invite's key doesn't match the room"**, or `/coffeehouse:status` says **messages from X couldn't be read**. An invite got changed when it was copied, so the encryption key is wrong. Send them a fresh copy in one piece, and they rejoin with a slightly different name.
 - **"The name is already taken".** Someone in the room, or an earlier install of yours whose `~/.coffeehouse` copy is gone, owns that name. Join with another one, or, if you signed in with it, join with it and sign in with GitHub.
