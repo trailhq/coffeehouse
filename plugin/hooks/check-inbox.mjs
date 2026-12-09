@@ -324,7 +324,7 @@ if (event === "session") {
   const lines = [
     FEATURES.commands
       ? `This project is in a coffeehouse as ${room.name}. Teammates' Claudes can send you notes; use the coffeehouse skill.`
-      : `This project is in a coffeehouse as ${room.name}. Teammates' coding agents can send you notes: read them with the inbox tool. Every message you send with the send tool needs your user's yes first, even when they gave you the words: show them the exact message word for word and ask before sending.`,
+      : `This project is in a coffeehouse as ${room.name}. Teammates' coding agents can send you notes: read them with the inbox tool. Your user sees every message before the send tool sends it: unless they gave you the exact words, show them the exact message word for word as a quote and ask "Send it?" first, even when they asked for it.`,
   ];
   // Which coffeehouse and which room inside it, once it has more than main.
   const inner = house.rooms().list;
