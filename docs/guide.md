@@ -183,6 +183,7 @@ A release is one button: on GitHub, open Actions, Release, Run workflow, on main
 5. puts the version commit onto main, tags it `coffeehouse--v<version>` and publishes a GitHub Release with the plugin folder as `coffeehouse-<version>.zip`;
 6. points this repository's marketplace at that tag, in a commit of its own on main (`plugin/server/scripts/pin-marketplace.mjs`);
 7. points the organization's marketplace at it too, if `ORG_MARKETPLACE_REPO` is set (below).
+8. puts the plugin on a branch for Claude Code's plugin directory, if `DIRECTORY_BRANCH` is set (below).
 
 Steps 6 and 7 are jobs of their own: if one fails, "Re-run failed jobs" retries just it.
 
@@ -210,6 +211,7 @@ Either way, claude.ai refuses a plugin with a top-level `bin/` folder, so nothin
 
 Setting it up for your own deployment, in the repository's settings:
 
+- **Variable `DIRECTORY_BRANCH`**: a branch name, for a listing in Claude Code's plugin directory. The directory reads every file in the folder it follows and reports on each as if the plugin ran it, so `plugin/`, with its tests and the other agents' adapters, is judged on files Claude Code never runs. With this set, each release puts the plugin with only what Claude Code loads (`plugin/server/scripts/claude-code-copy.mjs`) at that branch's root. Submit the repository to the directory with that branch and no plugin path. The copy is a subset of `plugin/`, file for file; nothing in it behaves differently. Unset, no branch is published.
 - **Variable `RELAY_WRANGLER_CONFIG`**: the wrangler config to deploy the relay with (ours is `wrangler.trailhq.jsonc`). Unset, the workflow deploys no relay, and the version is published as soon as its tests pass.
 - **Variable `RELAY_STAGING_URL`** (optional): your staging relay's URL. Set, the relay goes to that config's `staging` environment and must pass the e2e there before production.
 - **A release app**, so the run can put the version commit onto main past a ruleset that takes changes only through reviewed pull requests. Create a GitHub App owned by your organization with only Contents (read and write), no webhook, installed on this repository alone, and generate a private key. Add the app to main's ruleset as a bypass (Settings, Rules), set variable `RELEASE_APP_CLIENT_ID` to its client id and secret `RELEASE_APP_PRIVATE_KEY` (environment `relay`) to its key. Without it, merge bumps by hand and release them with `current`.
