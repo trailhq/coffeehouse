@@ -229,22 +229,30 @@ export function breakable(text: string): string {
 // so a press that changes the feed's height (Unreads, Read more, Show older
 // messages) drags the window to wherever the control ended up. Each of those
 // presses names a mark only its new drawing has: an empty Box, no rows tall,
-// at the place the person should be looking. Once the pane has drawn it, the
-// window moves there, last, so it lands after the drag.
+// at the place the person should be looking, and the window is moved there.
 //
-// Asked before the pane has drawn the mark, the scroll is refused, so it asks
-// again for a moment. Where the surface can't scroll a pane, or on a Claude
-// Code older than $.ui.scroll, nothing moves.
-const REVEAL_TRIES = 20
-const REVEAL_WAIT_MS = 25
-export async function revealOnceDrawn($: EngineInterface, key: string, block: 'start' | 'nearest'): Promise<void> {
-  for (let tries = 0; tries < REVEAL_TRIES; tries++) {
-    try {
-      if ((await $.ui.scroll({ in: PANE, to: { key }, block })).deny === undefined) return
-    } catch {
-      return
+// $.ui.scroll answers at once, before the engine pulls the window to the
+// control a frame or more later, so its answer can't say when to move. The
+// window is moved at once (all it takes where nothing pulls it) and again a
+// few times over the next third of a second, after the pull; a move that
+// finds the mark already in place changes nothing. A newer press stops an
+// older one's moves. Where the surface can't scroll a pane, or on a Claude
+// Code older than $.ui.scroll, nothing moves and the press works as before.
+// Every press asks the same four times, so a test can see it from the waits.
+export const REVEAL_AT_MS = [0, 60, 150, 300]
+type RevealBlock = 'start' | 'nearest'
+let revealing = 0
+export async function revealAfterRedraw($: EngineInterface, key: string, block: RevealBlock): Promise<void> {
+  const mine = ++revealing
+  let at = 0
+  for (const due of REVEAL_AT_MS) {
+    if (due > at) {
+      await $.clock.sleep(due - at)
+      at = due
     }
-    await $.clock.sleep(REVEAL_WAIT_MS)
+    if (mine !== revealing) return
+    // A Claude Code older than $.ui.scroll rejects; the press stands.
+    await $.ui.scroll({ in: PANE, to: { key }, block }).catch(() => undefined)
   }
 }
 
@@ -258,21 +266,21 @@ export const itemMark = (seq: number, whole: boolean) => `item-top-${seq}-${whol
 // and the newest messages are.
 async function toggleUnreads($: EngineInterface): Promise<void> {
   await update($, unreadsOnly, was => !was)
-  await revealOnceDrawn($, feedMark(await read($, unreadsOnly)), 'start')
+  await revealAfterRedraw($, feedMark(await read($, unreadsOnly)), 'start')
 }
 
 // Opens a long message whole, or clips it again, keeping its first line in
 // view rather than the Read more or Show less under it.
 async function toggleOpen($: EngineInterface, seq: number): Promise<void> {
   await update($, expanded, opened => (opened.includes(seq) ? opened.filter(s => s !== seq) : [...opened, seq]))
-  await revealOnceDrawn($, itemMark(seq, (await read($, expanded)).includes(seq)), 'nearest')
+  await revealAfterRedraw($, itemMark(seq, (await read($, expanded)).includes(seq)), 'nearest')
 }
 
 // Adds a page of older messages, keeping the first of them in view rather
 // than the Show older messages button, which the page pushed down.
 async function showOlder($: EngineInterface, firstOlder: string | null): Promise<void> {
   await update($, feedShown, n => n + FEED_PAGE)
-  if (firstOlder) await revealOnceDrawn($, firstOlder, 'nearest')
+  if (firstOlder) await revealAfterRedraw($, firstOlder, 'nearest')
 }
 
 // Starts a question to a teammate in the prompt box; the person finishes it
