@@ -36,7 +36,8 @@ type Waiting = { who: string[]; quote: string; seen: boolean }
 // A room inside the coffeehouse that this folder follows but isn't in: what
 // is new there, how much of it is meant for me, and the oldest open question
 // put to me there.
-type Elsewhere = { name: string; unread: number; forMe: number; ask?: AskThere | null }
+// needsYou: what still needs the person there; absent from an older script.
+type Elsewhere = { name: string; unread: number; forMe: number; needsYou?: number; ask?: AskThere | null }
 type AskThere = { from: string; quote: string }
 
 type Status = {
@@ -78,6 +79,11 @@ type Status = {
   awaiting?: number
   // `ready`: Claude drafted a reply to it, waiting on its card for a press.
   waitingOnMe?: (Quoted & { ready?: boolean })[]
+  // Messages addressed to me, not questions, that I haven't marked done or
+  // replied to; and how many things need me in all. Absent from a script
+  // before Needs you.
+  notesForMe?: Quoted[]
+  needsYouCount?: number
   // Reviews my agent did where items wait on my decision: whose pull
   // request and how many items. Absent from hooks before reviews.
   decisions?: { who: string; count: number; seen: boolean }[]
@@ -277,11 +283,21 @@ export function headline(s: Status): Headline | undefined {
   const replies = s.replies ?? []
   const answered = s.answeredForYou ?? []
   const waiting = s.waitingOn ?? []
-  const unread = s.freshCount ?? s.unread ?? 0
-  // The other rooms this folder follows: what is new there, most pressing
-  // first. The room it is in is named once there is another to confuse it with.
-  const others = (s.elsewhere ?? []).filter(e => e.unread > 0)
-  const elsewhere = others.slice(0, 2).map(e => `${e.unread} new in ${e.name}`).join(' · ') + (others.length > 2 ? ` · +${others.length - 2} rooms` : '')
+  const notes4me = s.notesForMe ?? []
+  // A script with Needs you: the line says what needs the person, and counts
+  // nothing new. Before it, what's new is counted.
+  const counts = s.needsYouCount !== undefined
+  const unread = counts ? 0 : (s.freshCount ?? s.unread ?? 0)
+  // The other rooms this folder follows: what needs the person there (with
+  // Needs you), else what is new there, most pressing first. The room it is
+  // in is named once there is another to confuse it with.
+  const there = (e: Elsewhere) => (counts && e.needsYou !== undefined ? e.needsYou : e.unread)
+  const others = (s.elsewhere ?? []).filter(e => there(e) > 0)
+  const elsewhere =
+    others
+      .slice(0, 2)
+      .map(e => (counts && e.needsYou !== undefined ? `${e.needsYou} for you in ${e.name}` : `${e.unread} new in ${e.name}`))
+      .join(' · ') + (others.length > 2 ? ` · +${others.length - 2} rooms` : '')
   const inRoom = s.room && (s.room !== 'main' || (s.elsewhere ?? []).length) ? { room: s.room } : {}
   const rest = { unread, ...inRoom, ...(elsewhere ? { elsewhere } : {}), ...(s.update ? { update: s.update } : {}) }
   // Who a question of mine waits on: the people it named, else the room.
@@ -300,8 +316,8 @@ export function headline(s: Status): Headline | undefined {
     ...(here ? { here: here.text } : {}),
   })
 
-  // A new question to me is news, not a to-do: it says who asked, and leaves
-  // the line once the person has looked, answered or not.
+  // A question to me says who asked, until the person marks it done, says
+  // they're on it, or answers.
   if (asked.length) {
     const askers = [...new Set(asked.map(a => a.who))]
     const main =
@@ -330,6 +346,14 @@ export function headline(s: Status): Headline | undefined {
       replies.length === 1
         ? { lead: `${replies[0]!.who} answered`, quote: replies[0]!.quote }
         : { lead: `${replies.length} replies: ${someNames(replies.map(r => r.who))}` }
+    return { ...rest, ...main, icon: '✉', tone: 'news', notes: below('answered', 'waiting') }
+  }
+  if (notes4me.length) {
+    const senders = [...new Set(notes4me.map(n => n.who))]
+    const main =
+      notes4me.length === 1
+        ? { lead: `${senders[0]} sent you a note`, quote: notes4me[0]!.quote }
+        : { lead: `${someNames(senders)} sent you notes` }
     return { ...rest, ...main, icon: '✉', tone: 'news', notes: below('answered', 'waiting') }
   }
   // Someone came into the room for the first time: said until the person

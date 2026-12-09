@@ -278,7 +278,7 @@ export function roomView(s: Status): RoomView {
     freshSeqs: s.freshSeqs ?? (s.fresh ?? []).map(m => m.seq),
     // From a script before Needs you, its questions stand in.
     needsYou: s.needsYou ?? asks.map(a => ({ ...a, kind: 'ask', to: s.name ? [s.name] : [], ago: a.ago ?? '', mine: null, reactions: [] })),
-    needsYouCount: s.needsYouCount ?? s.needsYou?.length ?? s.needCount ?? asks.length,
+    needsYouCount: s.needsYouCount ?? s.needsYou?.length ?? Math.max(s.needCount ?? (s.toAnswer ?? 0) - (s.later ?? []).length, asks.length),
     seats: seated.filter(p => p.online).map(p => seat(p, marks)),
     // Every online teammate's seat, those asking me included, for People.
     onlineSeats: others.filter(p => p.online).map(p => seat(p, marks)),
@@ -491,24 +491,28 @@ export function roomText(view: RoomView): string {
     : view.active === null
       ? `${view.here} here`
       : `${view.active} active · ${view.here - view.active} idle`
-  const blocks = [`${CARD} · ${status}${view.freshCount ? ` · ${view.freshCount} new` : ''}`]
-  if (view.asks.length) {
-    blocks.push(`**Waiting on you (${view.waiting})**`)
-    for (const ask of view.asks.slice(0, MAX_ASKS)) {
-      blocks.push(`**${ask.from}** asked you · ${[...(ask.ago ? [shortAgo(ask.ago)] : []), `#${ask.seq}`].join(' · ')}`, quote(ask.body))
-      if (ask.draft) blocks.push('_Claude drafted a reply:_', quote(ask.draft))
-    }
-    if (view.waiting > MAX_ASKS) blocks.push(`_+${view.waiting - Math.min(view.asks.length, MAX_ASKS)} more in /coffeehouse:inbox_`)
+  const blocks = [`${CARD} · ${status}`]
+  const me = view.me?.who
+  const GLYPH = { done: '✓', seen: '👀' } as const
+  const reacted = (rs: { who: string; what: 'done' | 'seen' }[] | undefined) => (rs?.length ? [rs.map(r => `${GLYPH[r.what]} ${r.who === me ? 'You' : r.who}`).join(' · ')] : [])
+  const towards = (to: string[]) => (to.length ? to.map(n => (n === me ? 'you' : n)).join(', ') : 'the room')
+  // What needs the person first, each whole enough to act on, as the pane
+  // lists it; then what else is new in the room.
+  blocks.push(view.needsYou.length ? `**Needs you (${view.needsYouCount})**` : '**Needs you** · nothing')
+  for (const n of view.needsYou.slice(0, MAX_ASKS)) {
+    const marks = [`→ ${towards(n.to)}`, ...(n.ago ? [shortAgo(n.ago)] : []), `#${n.seq}`, ...(n.mine === 'seen' ? ["you're on it"] : [])]
+    blocks.push(`**${n.from}** ${marks.join(' · ')}`, quote(clip(n.body, TEXT_WIDTH, CLIP_ROWS).text))
+    if (n.draft) blocks.push('_Claude drafted a reply:_', quote(n.draft))
+    blocks.push(...reacted(n.reactions.filter(r => r.who !== me)))
   }
-  const asked = new Set(view.asks.map(a => a.seq))
-  const fresh = view.fresh.filter(m => !asked.has(m.seq)).slice(0, FRESH_TEXT_MAX)
+  if (view.needsYouCount > MAX_ASKS) blocks.push(`_+${view.needsYouCount - Math.min(view.needsYou.length, MAX_ASKS)} more in /coffeehouse:inbox_`)
+  const needed = new Set(view.needsYou.map(n => n.seq))
+  const fresh = view.fresh.filter(m => !needed.has(m.seq)).slice(0, FRESH_TEXT_MAX)
   if (fresh.length) {
-    blocks.push(`**New since you looked (${view.freshCount})**`)
+    blocks.push('**Room**')
     for (const m of fresh) {
-      const how = freshHow(m, view.me?.who)
       const cut = clip(m.body, TEXT_WIDTH, CLIP_ROWS)
-      const agent = agentWord(m.agent)
-      blocks.push(`**${how.who}**${agent ? ` (${agent})` : ''}${how.rest} · ${shortAgo(m.ago)} · #${m.seq}`, quote(cut.text))
+      blocks.push(`**${m.from === me ? 'You' : m.from}** → ${towards(m.to)} · ${shortAgo(m.ago)} · #${m.seq}`, quote(cut.text))
     }
   }
   const state = (active: boolean | null) => (active === true ? 'active' : active === false ? 'idle' : null)
@@ -536,7 +540,7 @@ export function roomText(view: RoomView): string {
   const offlineCount = offline.length + view.offlineMore
   if (offlineCount) blocks.push(offline.length ? `Offline (${offlineCount}) · ${someNames(offline)}` : `Offline (${offlineCount})`)
   if (!view.me && !view.online.length && !offlineCount) blocks.push('Nobody else here yet.')
-  blocks.push(view.asks.length ? '_Reply: /coffeehouse:inbox · Everyone: /house history_' : '_Everyone: /house history_')
+  blocks.push(view.needsYou.length ? '_Reply: /coffeehouse:inbox · Everyone: /house history_' : '_Everyone: /house history_')
   return blocks.join('\n\n')
 }
 
