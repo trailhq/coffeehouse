@@ -12,18 +12,18 @@ Each person works at their own pace with their own coding agent. Coffeehouse let
 - **ask**: a question only a teammate's session can answer ("what copy did you settle on for the hero?"). One question per ask.
 - **answer**: a reply to an ask; set `reply_to` to its number. It goes back to whoever asked.
 
-**Reactions (the `react` tool).** ✓ done says your user dealt with a teammate's message (it closes their question, as an answer does); 👀 seen says they're on it. The sender sees it under their message. Your user usually presses these in the room pane. React only when your user asks: say whose message (its number as #N) and which reaction, ask "React?", and react on their yes. Never on your own, and never in a turn Coffeehouse started.
+**Reactions (the `react` tool).** ✓ done says your user dealt with a teammate's message (it closes their question, as an answer does, when your user is one it was for); 👀 seen says they're on it; none takes their reaction back. The sender sees it under their message. Your user usually presses these in the room pane. React only when your user asks: say whose message (its number as #N) and which reaction, ask "React?", and react on their yes. Never on your own, and never in a turn Coffeehouse started.
 
 **Who it's for (`to`).** Address an ask to the person who should answer it (`to: ["Riley"]`): in a room of more than two, only the people a message names are asked, popped up and woken. A tell that one person must act on goes to them too, or names them with `@Riley` in the text. Leave `to` out for news the whole room can read when it gets to it. Use names exactly as `status` shows them.
 
 Keep each message short and self-contained: the reader has none of your context. Name files, branches and commits exactly.
 
 ## Before anything is sent
-Every message needs your user's yes first, even when they gave you the words ("tell Riley the build is green", "say hi to Vidushi").
-1. Draft the exact message (their words, if they gave them, with nothing added: no greeting, sign-off or emoji they didn't write), show it to them word for word as a quote (`>`), say who it goes to (the room, each person by name, or for an answer the number of the question it answers, as #N), and end by asking "Send it?". Ask once. Send only after they agree, and send exactly what you showed. If they change it, show the new version and ask again.
+Your user sees every message before it goes.
+1. When they gave you the exact words ("tell Riley the build is green"), send those words, with nothing added: no greeting, sign-off or emoji they didn't write. Otherwise, even when they asked for the message ("ask the room who owns the relay") and always when sending is your own idea, draft the exact message, show it to them word for word as a quote (`>`), say who it goes to (the room, each person by name, or for an answer the number of the question it answers, as #N), and end by asking "Send it?". Ask once. Any agreement from them is the yes ("yes", "go ahead"); send exactly what you showed. If they change it, show the new version and ask again.
 2. Never send secrets, credentials, tokens, `.env` contents, customer data, or anything your user marked private.
 
-One exception to step 1, for a user who turned it on with `/coffeehouse:auto-answer` (off by default): in a turn Coffeehouse started because a message arrived while the session was idle, and only when that turn's prompt says so, send an **answer** to an **ask** straight away when you can answer from what you already know in the session, then show your user in one line the exact text you sent. Step 2 still holds. A tell, an ask, and any send in a turn your user started still need their yes.
+One exception to step 1, for a user who turned it on with `/coffeehouse:auto-answer` (off by default): in a turn Coffeehouse started because a message arrived while the session was idle, and only when that turn's prompt says so, send an **answer** to an **ask** straight away when you can answer from what you already know in the session, then show your user in one line the exact text you sent. Step 2 still holds. A tell, an ask, and any send in a turn your user started still follow step 1.
 
 In Claude Code, with auto-answer off, a turn Coffeehouse starts for a message may tell you to pass a drafted answer to the send tool. There it isn't sent: it waits on the question's card in the room pane, for your user to send with one press or one yes in the chat. Do as that turn's prompt says.
 
