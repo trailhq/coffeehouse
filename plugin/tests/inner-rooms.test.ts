@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { innerRooms, roomView } from '../hooks/room-scene'
-import { elsewhereToasts, headline, layout, lineText } from '../hooks/statusline'
+import { elsewhereToasts, freshSeen, headline, layout, lineText, toastFor, wakeFor } from '../hooks/statusline'
 
 // Rooms inside a coffeehouse: what the line above the prompt and the room
 // pane say of the room this folder is in and of the others it follows.
@@ -34,7 +34,7 @@ test('the count for the other rooms stays when the line is cut to fit', () => {
 })
 
 test('something new for you in another room is a toast once, never on the first poll', () => {
-  const seen = { lastToastSeq: 0, lastWakeSeq: 0, lastJoinAt: 0, isFirstPoll: true }
+  const seen = freshSeen()
   const there = (forMe: number, ask = false) => ({ ...ME, elsewhere: [{ name: 'pricing', unread: forMe, forMe, ask: ask ? { from: 'Alex', quote: 'Is 20% right?' } : null }] })
   expect(elsewhereToasts(there(1) as never, seen, 'site')).toEqual([])
   seen.isFirstPoll = false
@@ -75,4 +75,38 @@ test('with only main, or from an older script, the pane shows no Rooms section',
   expect(innerRooms({ room: 'main', rooms: [], elsewhere: [] })).toEqual(onlyMain)
   const view = roomView({ inRoom: true })
   expect(view.kind === 'room' && view.room).toBe(null)
+})
+
+// Each room numbers its messages from 1, so main can be far ahead of a room.
+test('an idle session wakes, and toasts, for a message in a room whose numbers are behind main', () => {
+  const seen = freshSeen()
+  const idle = { interactive: true, busy: false, typing: false }
+  const at = (room: string, seq: number | null) => ({ ...ME, room, unreadForMe: seq ? 1 : 0, latestForMe: seq ? { seq, from: 'Alice', kind: 'ask', quote: 'Is 20% right?' } : null })
+  // Main is at #40 when the session starts: the baseline, no wake, no toast.
+  expect(wakeFor(at('main', 40) as never, seen, idle)).toBe(undefined)
+  expect(toastFor(at('main', 40) as never, seen)).toBe(undefined)
+  seen.isFirstPoll = false
+  // The session moves to #pricing, which has nothing for it yet.
+  expect(wakeFor(at('pricing', null) as never, seen, idle)).toBe(undefined)
+  expect(toastFor(at('pricing', null) as never, seen)).toBe(undefined)
+  // Alice asks there: message #3 of pricing, far behind main's #40.
+  expect(toastFor(at('pricing', 3) as never, seen)).toBe(`Alice's Claude asked you a question: "Is 20% right?"`)
+  expect(wakeFor(at('pricing', 3) as never, seen, idle)).toBe(3)
+  // Once, not again.
+  expect(wakeFor(at('pricing', 3) as never, seen, idle)).toBe(undefined)
+  expect(toastFor(at('pricing', 3) as never, seen)).toBe(undefined)
+  // Main keeps its own count: #41 there still wakes, #40 doesn't.
+  expect(wakeFor(at('main', 40) as never, seen, idle)).toBe(undefined)
+  expect(wakeFor(at('main', 41) as never, seen, idle)).toBe(41)
+})
+
+test('moving to a room with old unread messages sets its baseline instead of waking', () => {
+  const seen = freshSeen()
+  const idle = { interactive: true, busy: false, typing: false }
+  const at = (room: string, seq: number) => ({ ...ME, room, unreadForMe: 1, latestForMe: { seq, from: 'Alice', kind: 'note' } })
+  wakeFor({ ...ME, room: 'main' } as never, seen, idle)
+  seen.isFirstPoll = false
+  expect(wakeFor(at('design', 7) as never, seen, idle)).toBe(undefined)
+  expect(toastFor(at('design', 7) as never, seen)).toBe(undefined)
+  expect(wakeFor(at('design', 8) as never, seen, idle)).toBe(8)
 })

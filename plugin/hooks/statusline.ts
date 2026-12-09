@@ -139,7 +139,20 @@ const COLORS: Record<Tone, string> = { attention: 'error', news: 'suggestion', q
 
 // `lastJoinAt`: when the newest join already toasted happened.
 // `elsewhere`: per other room, how many messages for me were last counted.
-type Seen = { lastToastSeq: number; lastWakeSeq: number; lastJoinAt: number; isFirstPoll: boolean; elsewhere?: Record<string, number> }
+// `toastSeq` / `wakeSeq`: per room, the newest message toasted and woken for.
+// Each room inside a coffeehouse numbers its messages from 1, so one number
+// for the session would let main's count hide every message in a quieter
+// room. A room first seen sets its baseline, as the first poll does.
+export type Seen = { toastSeq: Record<string, number>; wakeSeq: Record<string, number>; lastJoinAt: number; isFirstPoll: boolean; elsewhere?: Record<string, number> }
+
+export function freshSeen(): Seen {
+  return { toastSeq: {}, wakeSeq: {}, lastJoinAt: 0, isFirstPoll: true }
+}
+
+// The room a status is for: main when the script doesn't say.
+function roomKey(s: Status): string {
+  return s.room ?? 'main'
+}
 
 // What the session is doing when a poll lands. `busy`: a main turn is running;
 // `typing`: the person has a draft in the prompt box; `interactive`: a person
@@ -424,15 +437,19 @@ export function layout(h: Headline, columns = Infinity): Line {
 // a question: "Can you check the relay…" · assign".
 export function toastFor(s: Status, seen: Seen, folder?: string): string | undefined {
   const latest = s.latestForMe
+  const key = roomKey(s)
   let toast: string | undefined
-  if (latest && latest.seq > seen.lastToastSeq) {
-    if (!seen.isFirstPoll) {
+  const before = seen.toastSeq[key]
+  if (latest && latest.seq > (before ?? 0)) {
+    // The first poll, and the first look at a room this session moved to,
+    // only set the baseline.
+    if (!seen.isFirstPoll && before !== undefined) {
       const what = latest.kind === 'ask' ? 'asked you a question' : latest.kind === 'answer' ? 'replied to you' : 'sent you a note'
       const quote = latest.quote ? `: "${shorter(latest.quote, TOAST_QUOTE)}"` : ''
       toast = `${agentLabel(latest)} ${what}${quote}${folder ? ` · ${folder}` : ''}`
     }
-    seen.lastToastSeq = latest.seq
-  }
+    seen.toastSeq[key] = latest.seq
+  } else if (before === undefined) seen.toastSeq[key] = 0
   return toast
 }
 
@@ -479,14 +496,18 @@ export function welcomePrompt(names: string[]): string {
 // Messages waiting when the session starts set the baseline and never wake.
 export function wakeFor(s: Status, seen: Seen, session: Session): number | undefined {
   const latest = s.latestForMe
-  if (!latest || !s.unreadForMe) return undefined
-  if (seen.isFirstPoll) {
-    seen.lastWakeSeq = Math.max(seen.lastWakeSeq, latest.seq)
+  const key = roomKey(s)
+  const before = seen.wakeSeq[key]
+  // A room first looked at (on the first poll, or once the session moves to
+  // it) sets its baseline: what already waits there never wakes.
+  if (seen.isFirstPoll || before === undefined) {
+    seen.wakeSeq[key] = Math.max(before ?? 0, latest && s.unreadForMe ? latest.seq : 0)
     return undefined
   }
-  if (latest.seq <= seen.lastWakeSeq) return undefined
+  if (!latest || !s.unreadForMe) return undefined
+  if (latest.seq <= before) return undefined
   if (!session.interactive || session.busy || session.typing) return undefined
-  seen.lastWakeSeq = latest.seq
+  seen.wakeSeq[key] = latest.seq
   return latest.seq
 }
 
@@ -726,7 +747,7 @@ async function loadHidden($: EngineInterface, hidden: Set<string>): Promise<void
 
 function freshState(): HeadlineState {
   return {
-    seen: { lastToastSeq: 0, lastWakeSeq: 0, lastJoinAt: 0, isFirstPoll: true },
+    seen: freshSeen(),
     session: { busy: false, interactive: false },
     shown: { current: undefined, answered: 0 },
     unattended: { next: null, now: null, reviewNext: false, reviewNow: false },
