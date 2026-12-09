@@ -924,7 +924,11 @@ tool(
     },
   },
   async ({ invite, repo_room, name }) => {
-    if (store.room()) return fail(`${alreadyInRoom()} Use the leave tool first.`);
+    // A worktree in its clone's room may join another room: it becomes this
+    // worktree's own (the clone keeps its room). Its clone's room may be one
+    // the person no longer means to be in, and refusing left them stuck.
+    const sharing = store.sharedFrom;
+    if (store.room() && !sharing) return fail(`${alreadyInRoom()} Use the leave tool first.`);
     if ((invite === undefined) === (repo_room === undefined)) return fail("Give either an invite or repo_room, not both.");
     let chosen = null;
     if (repo_room !== undefined) {
@@ -952,6 +956,16 @@ tool(
     // file.
     const expected = chosen?.room ?? publishedRoomFor(pasted, parts.relayUrl);
     if (expected && parts.room !== expected) return fail("The code this repo publishes opens another room than the one it names, so it wasn't used. Ask the repo's owners to publish it again.");
+    if (sharing) {
+      const current = store.room();
+      let same = false;
+      try {
+        same = current?.room === parts.room && sameRelay(current.relayUrl, parts.relayUrl);
+      } catch {
+        // A relay that can't be compared is another room's.
+      }
+      if (same) return text(`This worktree is already in that room, through its clone, ${sharing}.`);
+    }
     const { ticket, ...credentials } = parts;
     // The same person joining from another folder (a worktree) keeps their name.
     const mine = membershipElsewhere(home, parts.relayUrl, parts.room);
@@ -969,6 +983,21 @@ tool(
     // hands out the same one, and it tells a newer code in the repo apart. A
     // private room's code worked once and is gone.
     const room = { ...credentials, name: name.trim(), member, ...(label && { label }), ...(pasted && !ticket && { code: pasted }) };
+    if (sharing) {
+      // Out of the clone's room, into this worktree's own.
+      connection?.close();
+      connection = null;
+      store = new Store(home, store.projectDir, { share: false });
+      log(`coffeehouse: this worktree joins a room of its own; its clone, ${sharing}, keeps its room`);
+    }
+    // A join that doesn't hold: nothing kept here, and a worktree is back in
+    // its clone's room.
+    const undoJoin = () => {
+      store.leave();
+      if (!sharing) return;
+      store = new Store(home, store.projectDir);
+      if (store.room()) connect(store.room());
+    };
     store.saveRoom(room);
     connect(room);
     quietSignIn(room);
@@ -979,7 +1008,7 @@ tool(
       const taken = connection.nameTaken === true;
       connection.close();
       connection = null;
-      store.leave();
+      undoJoin();
       if (!taken) return fail(`Couldn't join: ${reason}. Ask the user for another name and join again with it.`);
       return fail(refusedNameAnswer(name, reason, nameOffers(name, await nameSources(parts.relayUrl))));
     }
@@ -1010,7 +1039,7 @@ tool(
       const n = store.unreadable().length;
       connection.close();
       connection = null;
-      store.leave();
+      undoJoin();
       return fail(
         `Couldn't join: this invite's key doesn't match the room (none of its ${n} message(s) could be read), so it was likely changed when copied. ` +
           `Ask the person who sent it for a fresh copy, sent in one piece. The name "${name.trim()}" may now be taken; join with a slightly different one.`,

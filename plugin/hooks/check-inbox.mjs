@@ -266,6 +266,8 @@ if (event === "session") {
     lines.push(moveOffer(move));
     store.updateHookState({ moveOffered: moveKey(move) });
   }
+  const other = otherThanRepoRoom(room);
+  if (other) lines.push(other);
   emit({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join(" ") } });
 } else if (event === "prompt") {
   const lines = [];
@@ -1028,6 +1030,34 @@ function offerRepoRoom() {
         `To join, call the join tool with the ${repo.code ? "code" : "invite"} from ${repo.file} as the invite.${name}`,
     },
   });
+}
+
+// This folder is in a room other than the one its repo publishes: a room
+// joined from an old invite, or, in a worktree, its clone's room. Said once
+// per pair of rooms, so a person who chose to stay isn't asked every
+// session. A room the person started (a separate room) is theirs by choice.
+function otherThanRepoRoom(room) {
+  if (room.creator) return null;
+  let repo = null;
+  try {
+    repo = repoInvite(store.projectDir);
+  } catch {
+    return null;
+  }
+  if (!repo || repo.room === room.room) return null;
+  const key = `${room.room}>${repo.room}`;
+  if (store.hookState().otherRoomTold === key) return null;
+  store.updateHookState({ otherRoomTold: key });
+  const what = repo.code ? "code" : "invite";
+  const shared = store.sharedFrom;
+  return (
+    `This repo publishes a coffeehouse${repo.roomName ? `, ${JSON.stringify(repo.roomName)},` : ""} that isn't the room this session is in` +
+    (shared ? ` (this worktree shares its clone's room, from ${shared}).` : ".") +
+    " When the user first writes, mention it in one line and ask whether to join the repo's; don't change rooms unless they say yes. " +
+    (shared
+      ? `To join it, call the join tool with the ${what} from ${repo.file} as the invite: this worktree then has it as its own room, and the clone keeps its room.`
+      : `To join it, call the leave tool, then the join tool with the ${what} from ${repo.file} as the invite.`)
+  );
 }
 
 // A join of this folder's repo room that needed the person (see joinPublished

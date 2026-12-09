@@ -730,6 +730,26 @@ test("a session in a repo that publishes its room is offered it, and asked befor
   assert.doesNotMatch(sessionHook(home, repo), /This repo has a coffeehouse/);
 });
 
+test("a session in a room other than the one its repo publishes is told once, and asked before changing rooms", () => {
+  const home = tmpHome();
+  const invite = encodeInvite({ relayUrl: "https://relay.example", room: "repo111", token: "t", key: "k" });
+  const repo = repoWithInvite({ name: "assign", invite });
+  // Joined from an old invite: another room.
+  new Store(home, repo).saveRoom({ relayUrl: "https://relay.example", room: "stale22", token: "t", key: "k", name: "Tiff", member: "m" });
+  const out = JSON.parse(sessionHook(home, repo)).hookSpecificOutput.additionalContext;
+  assert.match(out, /This repo publishes a coffeehouse, "assign", that isn't the room this session is in\./);
+  assert.match(out, /don't change rooms unless they say yes/);
+  assert.match(out, /call the leave tool, then the join tool with the invite from \.claude\/coffeehouse\.json/);
+  assert.doesNotMatch(JSON.parse(sessionHook(home, repo)).hookSpecificOutput.additionalContext, /publishes a coffeehouse/, "once");
+  // The repo's own room, or a room this person started (a separate room): nothing said.
+  const own = tmpHome();
+  new Store(own, repo).saveRoom({ relayUrl: "https://relay.example", room: "repo111", token: "t", key: "k", name: "Tiff", member: "m" });
+  assert.doesNotMatch(sessionHook(own, repo), /publishes a coffeehouse/);
+  const started = tmpHome();
+  new Store(started, repo).saveRoom({ relayUrl: "https://relay.example", room: "mine333", token: "t", key: "k", name: "Tiff", member: "m", creator: true, label: "design" });
+  assert.doesNotMatch(sessionHook(started, repo), /publishes a coffeehouse/);
+});
+
 test("joining a room again from another folder (a worktree) keeps the same name and member", () => {
   const home = tmpHome();
   assert.equal(membershipElsewhere(home, "https://relay.example", "abc123"), null);

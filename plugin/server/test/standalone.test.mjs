@@ -271,7 +271,7 @@ const until = async (check, ms = 8000) => {
   return false;
 };
 
-test("a worktree's session is in its clone's room; start and join say so, and leave takes out only that worktree", async () => {
+test("a worktree's session is in its clone's room; start says so, and leave takes out only that worktree", async () => {
   const home = tmp("coffeehouse-wt-home-");
   const { main, one, two } = cloneWithWorktrees();
   const coffeehouse = path.join(home, ".coffeehouse");
@@ -285,9 +285,13 @@ test("a worktree's session is in its clone's room; start and join say so, and le
     const start = await s.call("start", { name: "Alex" });
     assert.equal(start.isError, true);
     assert.ok(start.text.includes(`already in the room of its clone, ${main}`), start.text);
+    // Join isn't refused here: another room becomes this worktree's own
+    // (worktree-e2e joins one). A bad invite still fails, and changes nothing.
     const join = await s.call("join", { invite: "x", name: "Alex" });
     assert.equal(join.isError, true);
-    assert.ok(join.text.includes(`already in the room of its clone, ${main}`), join.text);
+    assert.doesNotMatch(join.text, /already in the room of its clone/, join.text);
+    assert.equal(new Store(coffeehouse, main).room().room, "r1");
+    assert.match((await s.call("status")).text, /You are Alex in room r1/, "still in the clone's room");
 
     const left = await s.call("leave");
     assert.equal(left.isError, false);

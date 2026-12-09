@@ -41237,7 +41237,9 @@ function membershipElsewhere(home2, relayUrl, roomId) {
   return null;
 }
 var Store = class {
-  constructor(home2, projectDir) {
+  // share: false keeps a linked worktree to its own room state even while it
+  // has none (a worktree joining a room of its own; see join).
+  constructor(home2, projectDir, { share = true } = {}) {
     let real = projectDir;
     try {
       real = fs3.realpathSync(projectDir);
@@ -41246,7 +41248,7 @@ var Store = class {
     this.dir = projectStateDir(home2, real);
     this.projectDir = real;
     this.sharedFrom = null;
-    if (!fs3.existsSync(this.file("room.json")) && autoJoinNote(home2, real)?.state !== "left") {
+    if (share && !fs3.existsSync(this.file("room.json")) && autoJoinNote(home2, real)?.state !== "left") {
       const clone2 = cloneFolderOf(real);
       const dir = clone2 && projectStateDir(home2, clone2);
       if (dir && fs3.existsSync(path3.join(dir, "room.json"))) {
@@ -43743,7 +43745,8 @@ tool(
     }
   },
   async ({ invite, repo_room, name }) => {
-    if (store.room()) return fail(`${alreadyInRoom()} Use the leave tool first.`);
+    const sharing = store.sharedFrom;
+    if (store.room() && !sharing) return fail(`${alreadyInRoom()} Use the leave tool first.`);
     if (invite === void 0 === (repo_room === void 0)) return fail("Give either an invite or repo_room, not both.");
     let chosen = null;
     if (repo_room !== void 0) {
@@ -43763,6 +43766,15 @@ tool(
     }
     const expected = chosen?.room ?? publishedRoomFor(pasted, parts.relayUrl);
     if (expected && parts.room !== expected) return fail("The code this repo publishes opens another room than the one it names, so it wasn't used. Ask the repo's owners to publish it again.");
+    if (sharing) {
+      const current = store.room();
+      let same = false;
+      try {
+        same = current?.room === parts.room && sameRelay(current.relayUrl, parts.relayUrl);
+      } catch {
+      }
+      if (same) return text(`This worktree is already in that room, through its clone, ${sharing}.`);
+    }
     const { ticket, ...credentials } = parts;
     const mine = membershipElsewhere(home, parts.relayUrl, parts.room);
     const member = pending?.member ?? (mine && mine.name === name.trim() ? mine.member : newMemberSecret());
@@ -43776,6 +43788,18 @@ tool(
     }
     const label = joinedRoomName(parts, chosen);
     const room = { ...credentials, name: name.trim(), member, ...label && { label }, ...pasted && !ticket && { code: pasted } };
+    if (sharing) {
+      connection?.close();
+      connection = null;
+      store = new Store(home, store.projectDir, { share: false });
+      log(`coffeehouse: this worktree joins a room of its own; its clone, ${sharing}, keeps its room`);
+    }
+    const undoJoin = () => {
+      store.leave();
+      if (!sharing) return;
+      store = new Store(home, store.projectDir);
+      if (store.room()) connect(store.room());
+    };
     store.saveRoom(room);
     connect(room);
     quietSignIn(room);
@@ -43785,7 +43809,7 @@ tool(
       const taken = connection.nameTaken === true;
       connection.close();
       connection = null;
-      store.leave();
+      undoJoin();
       if (!taken) return fail(`Couldn't join: ${reason}. Ask the user for another name and join again with it.`);
       return fail(refusedNameAnswer(name, reason, nameOffers(name, await nameSources(parts.relayUrl))));
     }
@@ -43814,7 +43838,7 @@ ${await startSignIn(room)}`);
       const n = store.unreadable().length;
       connection.close();
       connection = null;
-      store.leave();
+      undoJoin();
       return fail(
         `Couldn't join: this invite's key doesn't match the room (none of its ${n} message(s) could be read), so it was likely changed when copied. Ask the person who sent it for a fresh copy, sent in one piece. The name "${name.trim()}" may now be taken; join with a slightly different one.`
       );

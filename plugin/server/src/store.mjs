@@ -566,7 +566,9 @@ export function membershipElsewhere(home, relayUrl, roomId) {
 }
 
 export class Store {
-  constructor(home, projectDir) {
+  // share: false keeps a linked worktree to its own room state even while it
+  // has none (a worktree joining a room of its own; see join).
+  constructor(home, projectDir, { share = true } = {}) {
     let real = projectDir;
     try {
       real = fs.realpathSync(projectDir);
@@ -581,7 +583,7 @@ export class Store {
     // its own keeps that one, and one the person left (its auto-join note
     // says "left") stays out: leaving must stick.
     this.sharedFrom = null;
-    if (!fs.existsSync(this.file("room.json")) && autoJoinNote(home, real)?.state !== "left") {
+    if (share && !fs.existsSync(this.file("room.json")) && autoJoinNote(home, real)?.state !== "left") {
       const clone = cloneFolderOf(real);
       const dir = clone && projectStateDir(home, clone);
       if (dir && fs.existsSync(path.join(dir, "room.json"))) {
