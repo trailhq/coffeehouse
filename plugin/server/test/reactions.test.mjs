@@ -96,10 +96,19 @@ test("the latest reaction per person wins", () => {
   ]);
 });
 
-test("a react to a missing message is kept but harmless", () => {
-  const { anay } = both(ask, { ...react(2, "done"), reply_to: 99 });
-  assert.deepEqual(anay.pending().toAnswer, [1]);
-  assert.deepEqual(anay.reactionsBySeq().get(99), [{ who: "Anay", what: "done" }]);
+test("a react naming a message after it counts for nothing, so it can't close a question not yet asked", () => {
+  const { anay } = both(ask, { ...react(2, "done"), reply_to: 3 }, { seq: 3, from: "Karthik", kind: "ask", to: ["Anay"], body: "later" });
+  assert.equal(anay.reactionsBySeq().get(3), undefined);
+  assert.deepEqual(anay.pending().toAnswer, [1, 3]);
+});
+
+test("a react arriving after an older session moved lastSeq past it is still kept", () => {
+  const { anay } = both(ask);
+  anay.updateState({ lastSeq: 5 }); // the older session dropped #2 and went on
+  assert.equal(anay.appendMessage({ ...react(2, "done"), ts: Date.now(), id: "m2" }), true);
+  assert.equal(anay.appendMessage({ ...react(2, "done"), ts: Date.now(), id: "m2b" }), false, "once");
+  assert.equal(anay.state().lastSeq, 5);
+  assert.deepEqual(anay.reactionsBySeq().get(1), [{ who: "Anay", what: "done" }]);
 });
 
 // A sealed react as it arrives from the relay: kept only with a known body
@@ -116,6 +125,11 @@ test("a sealed react with a known body is stored", async () => {
   const store = await arrive({});
   assert.equal(store.reactions().length, 1);
   assert.equal(store.reactions()[0].body, "done");
+});
+
+test("a sealed react naming its own or a later number is dropped", async () => {
+  assert.equal((await arrive({ reply_to: 2 })).reactions().length, 0);
+  assert.equal((await arrive({ reply_to: 7 })).reactions().length, 0);
 });
 
 test("a sealed react with an unknown body, or without reply_to, is dropped", async () => {
@@ -261,3 +275,18 @@ test("the inbox tells Claude, once, what the person marked in the pane", async (
   anay.appendMessage({ ...react(5, "done", { reply_to: 2 }), ts: Date.now(), id: "m5" });
   assert.equal(reactionsToTell(anay), "Your user marked these in the room pane, so don't call them waiting on them: #2 from Karthik ✓ done.");
 });
+
+test("what Claude was told of reactions is counted per room, since numbers are per room", async () => {
+  const { reactionsToTell } = await import("../src/inbox.mjs");
+  const { store } = roomOf("Anay");
+  store.saveRooms([{ id: "0123456789abcdef", name: "pricing", visibility: "public", joined: true, members: ["Anay", "Karthik"], lastSeq: 0, lastTs: 0, createdBy: "Karthik" }]);
+  const pricing = store.inner("0123456789abcdef");
+  const put = (s, m) => s.appendMessage({ ts: Date.now(), id: `${s.rid ?? "main"}-${m.seq}`, body: "x", reply_to: null, to: null, ...m });
+  for (const s of [store, pricing]) put(s, { seq: 1, from: "Karthik", kind: "ask", to: ["Anay"] });
+  put(store, { seq: 9, from: "Anay", kind: "react", reply_to: 1, body: "done" });
+  assert.match(reactionsToTell(store), /#1 from Karthik ✓ done/);
+  // Main's mark (9) doesn't hide pricing's #2.
+  put(pricing, { seq: 2, from: "Anay", kind: "react", reply_to: 1, body: "seen" });
+  assert.match(reactionsToTell(pricing), /#1 from Karthik 👀 on it/);
+});
+

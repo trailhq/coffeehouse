@@ -401,7 +401,8 @@ test('after ✓ Done, an Undo line takes the reaction back', async ($, on) => {
   await ui.press({ key: 'done-194' })
   expect(await ui.find({ type: 'Text', text: "✓ Done for Rushabh's #194" })).toBeTruthy()
   await ui.press({ key: 'undo-done' })
-  expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 194, what: 'none', room: 'main' } })
+  // Named with the sender, so a number that now means another message is refused.
+  expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 194, what: 'none', room: 'main', from: 'Rushabh' } })
   expect(await ui.find({ type: 'Button', key: 'undo-done' })).toBeFalsy()
   await ui.unmount()
 })

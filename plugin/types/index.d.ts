@@ -169,7 +169,7 @@ declare module 'claude-code' {
       peopleAll: boolean
       idleOpen: boolean
       // The last message marked ✓ done in the pane, for its Undo line.
-      lastDone: { seq: number; from: string; room?: string } | null
+      lastDone: { seq: number; from: string; room?: string; dir?: string | null } | null
       // The invite block, opened from the header or the people list.
       inviteOpen: boolean
       // The invite was copied since its code was made.

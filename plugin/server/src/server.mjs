@@ -1390,9 +1390,10 @@ tool(
       seq: z.number().int().positive().describe("The # of the teammate's message"),
       what: z.enum(REACTIONS).describe("done (✓), seen (👀), or none to take the reaction back"),
       room: z.string().trim().max(40).optional().describe('The room of this coffeehouse the message is in, when it isn\'t the one the user is in ("main" for its first room). Left out: the room the user is in.'),
+      from: z.string().trim().max(40).optional().describe("Who sent the message: when given, the reaction goes only if #seq is theirs"),
     },
   },
-  async ({ seq, what, room: inRoom }) => {
+  async ({ seq, what, room: inRoom, from }) => {
     let view;
     try {
       requireRoom();
@@ -1402,6 +1403,7 @@ tool(
     }
     const { target, why } = reactTarget(view, seq);
     if (!target) return fail(`Not sent: ${why}.`);
+    if (from !== undefined && target.from !== from) return fail(`Not sent: #${seq} here is from ${isPlainName(target.from) ? target.from : "a teammate"}, not ${isPlainName(from) ? from : "the person named"}.`);
     const who = isPlainName(target.from) ? target.from : "a teammate";
     const sent = await connection.send({ kind: REACT, body: what, reply_to: seq, to: isPlainName(target.from) ? [target.from] : [], room: view.rid });
     if (sent === null) return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);

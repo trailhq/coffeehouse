@@ -70,7 +70,7 @@ const ROOMS_SHOWN = 8
 const roomsAll = atom({ plugin: 'coffeehouse', key: 'roomsAll' } as const, false)
 // The last message marked ✓ done in the pane, for its Undo line, until undone
 // or the pane closes.
-const lastDone = atom({ plugin: 'coffeehouse', key: 'lastDone' } as const, null as { seq: number; from: string; room?: string } | null)
+const lastDone = atom({ plugin: 'coffeehouse', key: 'lastDone' } as const, null as { seq: number; from: string; room?: string; dir?: string | null } | null)
 // How many times the pane has said that a room's row can be pressed; a
 // terminal draws no pointer over a row, so it says so the first few times.
 const ROOMS_HINT = 'roomsHint'
@@ -402,7 +402,9 @@ async function sendSuggested($: EngineInterface, ask: Ask): Promise<void> {
 // sees it under their message; done also closes their question.
 // The room is named with the press: message numbers are per room, so a press
 // in a pane drawn before a room switch still lands on the message it showed.
-export async function reactTo($: EngineInterface, m: { seq: number; from: string }, what: 'done' | 'seen' | 'none', room?: string): Promise<void> {
+// `from`, on Undo: the server takes it back only from a message by that
+// person, so a number that now means another message is refused.
+export async function reactTo($: EngineInterface, m: { seq: number; from: string }, what: 'done' | 'seen' | 'none', room?: string, from?: string): Promise<void> {
   const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't react to ${m.from}'s message: ${why}`, { timeoutMs: 8000 })
   try {
     const tool = await findTool($, 'react')
@@ -411,17 +413,18 @@ export async function reactTo($: EngineInterface, m: { seq: number; from: string
       $,
       tool,
       'react',
-      { seq: m.seq, what, ...(room ? { room } : {}) },
+      { seq: m.seq, what, ...(room ? { room } : {}), ...(from ? { from } : {}) },
       `The user pressed ${what === 'done' ? 'Done' : what === 'seen' ? 'On it' : 'Undo'} on ${m.from}'s message #${m.seq} in the Coffeehouse room pane.`,
       // Only a press sent as a tool call needs it as consent: armed there
       // alone, so a direct call leaves nothing a chat react could use.
-      () => notePress({ seq: m.seq, what }),
+      () => notePress({ seq: m.seq, what, ...(room ? { room } : {}) }),
     )
     if (isError) return void failed(said || 'the server refused it')
     // The pane says it in its own words; the server's are for Claude.
     $.ui.toast(said.startsWith('Queued') ? `Queued for ${m.from}: it goes out when Coffeehouse reconnects` : what === 'done' ? `Marked ✓ done for ${m.from}` : what === 'seen' ? `Marked 👀 on it for ${m.from}` : `Took back your reaction on ${m.from}'s message`, { timeoutMs: 4000 })
     // ✓ takes the item out of Needs you: Undo stays in its place until used.
-    await update($, lastDone, () => (what === 'done' ? { seq: m.seq, from: m.from, ...(room ? { room } : {}) } : null))
+    const dir = what === 'done' ? await projectDir($) : null
+    await update($, lastDone, () => (what === 'done' ? { seq: m.seq, from: m.from, ...(room ? { room } : {}), dir } : null))
     await lookedNow($)
     await poll($)
   } catch (err) {
@@ -571,6 +574,8 @@ async function startCoffeehouse($: EngineInterface, typed: string): Promise<void
 // A room inside the coffeehouse, pressed in the switcher: this folder moves
 // to it (it already follows it), and the pane reads that room.
 async function switchRoom($: EngineInterface, name: string): Promise<void> {
+  // Undo belongs to the room it was marked in.
+  await update($, lastDone, () => null)
   try {
     // What the pane showed of the room being left was seen there.
     await lookedNow($)
@@ -649,6 +654,7 @@ async function createRoom($: EngineInterface, typed: string): Promise<void> {
 // folder is in it, as /room <name> would. Where the server can't be called,
 // the command goes in the prompt box.
 async function joinRoom($: EngineInterface, name: string): Promise<void> {
+  await update($, lastDone, () => null)
   try {
     const tool = await findTool($, 'room')
     if (!tool) return void (await $.prompt.fill({ text: `/room ${name}` }))
@@ -1763,7 +1769,14 @@ export const roomHooks: Hooks = on => {
           {undoable && (
             <Box key="undo-done" flexDirection="row" gap={2} alignItems="center">
               <Text dimColor>{`✓ Done for ${undoable.from}'s #${undoable.seq}`}</Text>
-              {quiet('undo-done', 'Undo', <Text>Undo</Text>, () => reactTo($, undoable, 'none', undoable.room))}
+              {quiet('undo-done', 'Undo', <Text>Undo</Text>, async () => {
+                // Only in the folder (so the coffeehouse) it was marked in.
+                if (undoable.dir !== undefined && (await projectDir($)) !== undoable.dir) {
+                  await update($, lastDone, () => null)
+                  return void $.ui.toast("That ✓ was in another coffeehouse: switch back there to take it back.", { timeoutMs: 6000 })
+                }
+                await reactTo($, undoable, 'none', undoable.room, undoable.from)
+              })}
             </Box>
           )}
           {needs.map(needItem)}

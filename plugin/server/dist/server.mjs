@@ -41315,7 +41315,7 @@ var ROOM_ID2 = /^[a-z0-9]{8,32}$/;
 function isRoomId(id) {
   return typeof id === "string" && ROOM_ID2.test(id);
 }
-var ROOM_STATE = ["lastSeq", "readSeq", "receiptSeq", "reads", "unreadable"];
+var ROOM_STATE = ["lastSeq", "readSeq", "receiptSeq", "reads", "unreadable", "reactionsTold"];
 var Store = class _Store {
   // rid: a room inside this folder's coffeehouse. The store is then that
   // room's: its messages, read marks and hook state live in rooms/<rid>/
@@ -41454,7 +41454,7 @@ var Store = class _Store {
   state() {
     const fresh = { lastSeq: 0, readSeq: 0, receiptSeq: 0, reads: {} };
     if (this.rid) {
-      const { unreadable, ...house } = this.house().state();
+      const { unreadable, reactionsTold, ...house } = this.house().state();
       const me = this.room()?.name;
       const followers = this.followers();
       const here = (names) => Array.isArray(names) ? names.filter((n) => n === me || followers.includes(n)) : names;
@@ -41531,7 +41531,7 @@ var Store = class _Store {
   reactionsBySeq() {
     const by = /* @__PURE__ */ new Map();
     for (const r of this.reactions()) {
-      if (!Number.isInteger(r.reply_to) || !REACTIONS.includes(r.body)) continue;
+      if (!Number.isInteger(r.reply_to) || r.reply_to >= r.seq || !REACTIONS.includes(r.body)) continue;
       const list = by.get(r.reply_to) ?? [];
       const had = list.findIndex((x) => x.who === r.from);
       if (r.body === "none") {
@@ -41565,10 +41565,11 @@ var Store = class _Store {
     this.ensureDir();
     return this.withLock("append.lock", () => {
       const { lastSeq } = this.state();
-      if (message.seq <= lastSeq) return false;
+      const isReaction = message.kind === REACT;
+      if (isReaction ? this.readLines("reactions.jsonl").some((r) => r.seq === message.seq) : message.seq <= lastSeq) return false;
       if (message.id && [...this.allMessages(), ...this.readLines("reactions.jsonl")].some((m) => m.id === message.id)) return false;
-      fs3.appendFileSync(this.file(message.kind === REACT ? "reactions.jsonl" : "messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
-      this.updateState({ lastSeq: message.seq });
+      fs3.appendFileSync(this.file(isReaction ? "reactions.jsonl" : "messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
+      if (message.seq > lastSeq) this.updateState({ lastSeq: message.seq });
       return true;
     });
   }
@@ -43161,7 +43162,7 @@ var RelayConnection = class {
       this.log(`coffeehouse: dropped message #${frame.seq}: its sealed sender or id doesn't match the relay's`);
       return;
     }
-    const reaction = body.kind === REACT && Number.isInteger(body.reply_to) && REACTIONS.includes(body.body);
+    const reaction = body.kind === REACT && Number.isInteger(body.reply_to) && body.reply_to > 0 && body.reply_to < frame.seq && REACTIONS.includes(body.body);
     if (!KINDS.includes(body.kind) && !reaction) {
       this.log(`coffeehouse: skipped message #${frame.seq}: a kind this plugin doesn't know`);
       return;
@@ -44483,10 +44484,11 @@ tool(
     inputSchema: {
       seq: external_exports.number().int().positive().describe("The # of the teammate's message"),
       what: external_exports.enum(REACTIONS).describe("done (\u2713), seen (\u{1F440}), or none to take the reaction back"),
-      room: external_exports.string().trim().max(40).optional().describe(`The room of this coffeehouse the message is in, when it isn't the one the user is in ("main" for its first room). Left out: the room the user is in.`)
+      room: external_exports.string().trim().max(40).optional().describe(`The room of this coffeehouse the message is in, when it isn't the one the user is in ("main" for its first room). Left out: the room the user is in.`),
+      from: external_exports.string().trim().max(40).optional().describe("Who sent the message: when given, the reaction goes only if #seq is theirs")
     }
   },
-  async ({ seq, what, room: inRoom }) => {
+  async ({ seq, what, room: inRoom, from }) => {
     let view;
     try {
       requireRoom();
@@ -44496,6 +44498,7 @@ tool(
     }
     const { target, why } = reactTarget(view, seq);
     if (!target) return fail(`Not sent: ${why}.`);
+    if (from !== void 0 && target.from !== from) return fail(`Not sent: #${seq} here is from ${isPlainName(target.from) ? target.from : "a teammate"}, not ${isPlainName(from) ? from : "the person named"}.`);
     const who = isPlainName(target.from) ? target.from : "a teammate";
     const sent = await connection.send({ kind: REACT, body: what, reply_to: seq, to: isPlainName(target.from) ? [target.from] : [], room: view.rid });
     if (sent === null) return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);

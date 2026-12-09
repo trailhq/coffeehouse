@@ -459,8 +459,10 @@ export class RelayConnection {
       this.log(`coffeehouse: dropped message #${frame.seq}: its sealed sender or id doesn't match the relay's`);
       return;
     }
-    // A reaction is kept only as done or seen, on a message by number.
-    const reaction = body.kind === REACT && Number.isInteger(body.reply_to) && REACTIONS.includes(body.body);
+    // A reaction is kept only as done, seen or none, on a message by number
+    // that came before it: one naming a later number could close a question
+    // not yet asked.
+    const reaction = body.kind === REACT && Number.isInteger(body.reply_to) && body.reply_to > 0 && body.reply_to < frame.seq && REACTIONS.includes(body.body);
     if (!KINDS.includes(body.kind) && !reaction) {
       this.log(`coffeehouse: skipped message #${frame.seq}: a kind this plugin doesn't know`);
       return;

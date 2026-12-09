@@ -643,7 +643,9 @@ export function isRoomId(id) {
 }
 // Kept per room; everything else in state.json (who is online, the
 // connection) is the coffeehouse's, and a room's view reads it from there.
-const ROOM_STATE = ["lastSeq", "readSeq", "receiptSeq", "reads", "unreadable"];
+// reactionsTold: how far the reactions Claude was told of go, by message
+// number, which each room counts on its own.
+const ROOM_STATE = ["lastSeq", "readSeq", "receiptSeq", "reads", "unreadable", "reactionsTold"];
 
 export class Store {
   // rid: a room inside this folder's coffeehouse. The store is then that
@@ -814,7 +816,8 @@ export class Store {
       // this room has been received and read is its own.
       // "Online" here means the people who follow this room: they are the
       // ones a message in it reaches.
-      const { unreadable, ...house } = this.house().state();
+      // A room's own marks never fall back to main's: numbers are per room.
+      const { unreadable, reactionsTold, ...house } = this.house().state();
       const me = this.room()?.name;
       const followers = this.followers();
       const here = (names) => (Array.isArray(names) ? names.filter((n) => n === me || followers.includes(n)) : names);
@@ -904,7 +907,8 @@ export class Store {
   reactionsBySeq() {
     const by = new Map();
     for (const r of this.reactions()) {
-      if (!Number.isInteger(r.reply_to) || !REACTIONS.includes(r.body)) continue;
+      // Only on a message that came before it.
+      if (!Number.isInteger(r.reply_to) || r.reply_to >= r.seq || !REACTIONS.includes(r.body)) continue;
       const list = by.get(r.reply_to) ?? [];
       const had = list.findIndex((x) => x.who === r.from);
       // none takes the person's reaction back.
@@ -947,12 +951,16 @@ export class Store {
     this.ensureDir();
     return this.withLock("append.lock", () => {
       const { lastSeq } = this.state();
-      if (message.seq <= lastSeq) return false;
+      const isReaction = message.kind === REACT;
+      // A reaction is checked against the reactions kept, not lastSeq: an
+      // older session sharing this folder drops it but moves lastSeq past it,
+      // and it would never be kept here.
+      if (isReaction ? this.readLines("reactions.jsonl").some((r) => r.seq === message.seq) : message.seq <= lastSeq) return false;
       if (message.id && [...this.allMessages(), ...this.readLines("reactions.jsonl")].some((m) => m.id === message.id)) return false;
       // A reaction goes in a file of its own, which an older plugin sharing
       // this folder never reads, so it never shows one as a message.
-      fs.appendFileSync(this.file(message.kind === REACT ? "reactions.jsonl" : "messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
-      this.updateState({ lastSeq: message.seq });
+      fs.appendFileSync(this.file(isReaction ? "reactions.jsonl" : "messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
+      if (message.seq > lastSeq) this.updateState({ lastSeq: message.seq });
       return true;
     });
   }

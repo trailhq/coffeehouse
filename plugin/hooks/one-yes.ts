@@ -179,17 +179,36 @@ export const NOT_SEEN = "Coffeehouse: you haven't seen this message's words yet.
 export const SEND_DENIED = "coffeehouse: not sent. Your user's own settings refuse Coffeehouse's send tool."
 
 // A reaction from the chat, held to the same rule as a send: nobody typing,
-// refused; one Claude proposed (its last answer named this message as #N and
-// this reaction, and the person then typed anything), it goes on to their
-// settings; anything else gets Claude Code's prompt, which shows it.
+// refused; one Claude offered, it goes on to their settings; anything else
+// gets Claude Code's prompt, which shows it. Offered, as for a draft: Claude's
+// last answer ends by asking whether to react ("React?", "Undo it?", in its
+// last two lines), and the paragraph that asks, its quoted lines left out
+// (a teammate's words are theirs to read, not a proposal), names this message
+// as #N, this reaction and no other, and the room when it isn't this one.
+const ASKS_REACT = /\b(?:react|undo|take (?:it |that )?back)\b[^?]*\?/i
+export function offeredReaction(text: string, r: { seq: number; what: string; room?: unknown }): boolean {
+  const lines = text.split('\n')
+  const filled = lines.map((l, i) => (l.trim() ? i : -1)).filter(i => i >= 0)
+  const asks = filled.slice(-2).find(i => ASKS_REACT.test(lines[i]!))
+  if (asks === undefined) return false
+  // The paragraph the question ends: back to the blank line before it.
+  let start = asks
+  while (start > 0 && lines[start - 1]!.trim()) start--
+  const para = lines.slice(start, asks + 1).filter(l => !/^\s*>/.test(l)).join(' ')
+  const numbers = [...para.matchAll(/#(\d+)(?!\d)/g)].map(m => Number(m[1]))
+  if (numbers.length === 0 || numbers.some(n => n !== r.seq)) return false
+  if (r.room !== undefined && !words(String(r.room)).every(w => words(para).includes(w))) return false
+  const back = /\bundo\b|\btake (?:it |that )?back\b/i.test(para)
+  const done = /✓|\bdone\b/i.test(para)
+  const seenIt = /👀|\bon it\b/i.test(para)
+  if (r.what === 'none') return back
+  if (back) return false
+  return r.what === 'done' ? done && !seenIt : r.what === 'seen' ? seenIt && !done : false
+}
 export function proposedReaction(input: unknown): boolean {
-  const { seq, what } = (input ?? {}) as { seq?: unknown; what?: unknown }
-  if (typeof seq !== 'number' || said.prompts === null || said.before === null) return false
-  if (!new RegExp(`#${seq}(?![0-9])`).test(said.before)) return false
-  const done = /✓|\bdone\b/i.test(said.before)
-  const seenIt = /👀|\bon it\b/i.test(said.before)
-  const back = /\bundo\b|\btake (it |that )?back\b|\btook back\b/i.test(said.before)
-  return what === 'done' ? done && !seenIt : what === 'seen' ? seenIt && !done : what === 'none' ? back : false
+  const { seq, what, room } = (input ?? {}) as { seq?: unknown; what?: unknown; room?: unknown }
+  if (typeof seq !== 'number' || typeof what !== 'string' || said.prompts === null || said.before === null) return false
+  return offeredReaction(said.before, { seq, what, room })
 }
 
 // A press of ✓ Done, 👀 On it or Undo in the room pane. Claude Code before
@@ -197,13 +216,14 @@ export function proposedReaction(input: unknown): boolean {
 // person's yes to exactly that reaction, taken once, within 30 s. Armed only
 // then (room.tsx), so a direct call leaves nothing behind.
 const PRESS_MS = 30_000
-let press: { seq: number; what: string; at: number } | null = null
-export function notePress(r: { seq: number; what: string }, now = Date.now()): void {
-  press = { seq: r.seq, what: r.what, at: now }
+let press: { seq: number; what: string; room?: string; at: number } | null = null
+export function notePress(r: { seq: number; what: string; room?: string }, now = Date.now()): void {
+  press = { seq: r.seq, what: r.what, ...(r.room !== undefined ? { room: r.room } : {}), at: now }
 }
+// The same message, reaction and room: numbers are per room.
 export function takePress(input: unknown, now = Date.now()): boolean {
-  const { seq, what } = (input ?? {}) as { seq?: unknown; what?: unknown }
-  const ok = press !== null && press.seq === seq && press.what === what && now - press.at <= PRESS_MS
+  const { seq, what, room } = (input ?? {}) as { seq?: unknown; what?: unknown; room?: unknown }
+  const ok = press !== null && press.seq === seq && press.what === what && press.room === room && now - press.at <= PRESS_MS
   if (ok) press = null
   return ok
 }
