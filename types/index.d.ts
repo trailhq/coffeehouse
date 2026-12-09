@@ -1,0 +1,172 @@
+// A teammate at their table in the room pane: what they last told the room,
+// how long ago, whether they're online, and whether that was in the last hour.
+// `who` is the name the room knows them by (yours, for your own table);
+// `fresh`, they sent something you haven't read; `waited`, you're waiting on
+// their answer. `agent`: the agent their latest message came from (one of
+// agentName's words); `colour` and `initials`: their badge, as check-inbox
+// works it out (see server/src/badge.mjs).
+export type Badge = { colour?: string; initials?: string }
+export type Seat = Badge & {
+  who: string
+  name: string
+  agent?: string
+  said: string
+  ago: string
+  away: boolean
+  steam: boolean
+  fresh: boolean
+  waited: boolean
+  // Online and active (a turn in the last ten minutes), online and idle, or
+  // not known (offline, or the relay doesn't say).
+  active: boolean | null
+}
+// A question waiting on the person's answer, and how long it has waited.
+// `draft`: a reply Claude wrote for it while nobody was at the keyboard, its
+// own words, waiting for the person's Send.
+export type Ask = Badge & { seq: number; from: string; body: string; ago?: string; draft?: string }
+// A teammate's message that came in since the person last pressed Mark all
+// read: who to (the room when empty), and `replyToMe`, an answer to one of
+// their own questions; `agent` and the badge as on a seat. Whole, as markdown, and never put in a prompt.
+export type Fresh = Badge & { seq: number; from: string; kind: string; to: string[]; replyToMe: boolean; body: string; ago: string; agent?: string }
+
+// What the pane draws: outside a room, the room itself, or why it can't be read.
+export type RoomView =
+  | { kind: 'outside' }
+  | { kind: 'error'; why: string }
+  | {
+      kind: 'room'
+      // What the header calls the room: its own name, else this folder's;
+      // null from an older script.
+      title: string | null
+      // The rooms inside the coffeehouse: the one this folder is in (null
+      // while there is only main), the ones it follows, with what is new in
+      // each, and the ones it could join.
+      room: string | null
+      mine: { name: string; here: boolean; unread: number }[]
+      joinable: { name: string; people: number; by: string | null }[]
+      // Every room, main included, in the order the list shows them.
+      list: { name: string; here: boolean; joined: boolean; unread: number }[]
+      // Everyone in this room, me first; empty from an older script. `apart`:
+      // members of the coffeehouse who aren't in it.
+      members: { name: string; me: boolean; state: 'active' | 'idle' | 'offline' | 'online' }[]
+      apart: number
+      connected: boolean
+      // How many teammates are online.
+      here: number
+      // How many of them had a turn in the last ten minutes; the rest are
+      // idle. Null when the relay doesn't tell them apart.
+      active: number | null
+      // Questions that need me, in red, and the ones I set aside (Later).
+      asks: Ask[]
+      later: Ask[]
+      // How many questions need me in all; `asks` holds the first few.
+      waiting: number
+      // What came in since I last looked: the newest few, how many in all,
+      // and up to which message Mark all read reaches.
+      fresh: Fresh[]
+      freshCount: number
+      freshUpTo: number | null
+      // Every new message's number, not only the few in `fresh`.
+      freshSeqs: number[]
+      // Online teammates at their tables, and the away ones folded into a line.
+      seats: Seat[]
+      // Every online teammate's seat, those asking you included.
+      onlineSeats: Seat[]
+      away: Seat[]
+      // Online, but heard nothing from in the last week.
+      quiet: string[]
+      // Teammates left off the list, and how many of those are offline
+      // (null when the store doesn't say).
+      more: number
+      moreOffline: number | null
+      me: Seat | null
+      // Everyone online, active first then idle, each by name; `active` null
+      // when the relay doesn't tell active from idle.
+      online: { name: string; active: boolean | null }[]
+      // Who spoke this week and is offline now, as seats, and how many more
+      // an older script counted without naming.
+      offline: Seat[]
+      offlineMore: number
+      // How many people the room has, or null from an older script.
+      memberCount: number | null
+      // Public or private, as the relay says: a private room's invites are
+      // for one person each, and it is never offered to the repo.
+      visibility: 'public' | 'private'
+      // Away notes by name: shown in place of a person's last message.
+      awayNotes: Record<string, string>
+    }
+
+// One thing a teammate told the room, as check-inbox's `person` prints it;
+// `answered`, on a question, whether anyone answered it.
+// `agent`: the agent it came from, one of agentName's words.
+export type Said = {
+  seq: number
+  kind: string
+  to: string[]
+  ago: string
+  minutes: number
+  body: string
+  answered?: boolean
+  agent?: string
+}
+// One thing anyone told the room, as check-inbox's `history` prints it, with
+// the sender's badge.
+export type Heard = Said & Badge & { from: string }
+// A folder as the room pane names it: its name, and its path with ~ for home.
+export type Place = { label: string; path: string; shown: string; roomName?: string }
+// A room a repo publishes, in the file it names; its invite only when the
+// repo is this session's folder.
+export type OpenRoom = Place & { file: string; here: boolean; invite?: string }
+// What the room pane lists in a folder with no room, as check-inbox's
+// `rooms` prints it: this folder, the name last used, the rooms the person
+// is in elsewhere and the repo rooms they could join.
+export type RoomsHere = {
+  here: Place & { noFolder: boolean; repo: boolean; published: boolean }
+  name: string | null
+  joined: Place[]
+  open: OpenRoom[]
+}
+// The invite made from the room pane in a room of one: the two messages a
+// teammate is sent (install steps, then the invite), and whether the code is
+// for one person (a private room's).
+export type MadeInvite = { install: string; join: string; oneTime: boolean }
+declare module 'claude-code' {
+  interface PluginState {
+    coffeehouse: {
+      // The rooms to open or join, read as the pane opens outside a room.
+      rooms: Shaped<RoomsHere | null>
+      // The repo room being joined from the pane, and the name typed for it.
+      joining: Shaped<OpenRoom | null>
+      joinName: string | null
+      // Folders whose room the person chose to keep invite-only.
+      keptPrivate: string[]
+      // The invite made from the pane in a room of one.
+      madeInvite: Shaped<MadeInvite | null>
+      room: Shaped<RoomView | null>
+      // The room's messages, for the feed, and which ones are opened whole.
+      history: Shaped<Heard[] | null>
+      expanded: Shaped<number[]>
+      // How many of the feed's messages show.
+      feedShown: number
+      // Unreads on: the feed shows only what's new.
+      unreadsOnly: boolean
+      // The Offline line under People, opened to list them.
+      offlineOpen: boolean
+      // The invite block, opened from the header or the people list.
+      inviteOpen: boolean
+      // The invite was copied since its code was made.
+      inviteCopied: boolean
+      // The Rooms list, opened past its first rows.
+      roomsAll: boolean
+      // New room's form in the pane: open, the name typed, what was wrong.
+      newRoomOpen: boolean
+      newRoomName: string
+      newRoomError: string | null
+      // What was wrong with the name typed to start a coffeehouse.
+      startError: string | null
+      // A field the pane couldn't put the keyboard in: it says to click it.
+      fieldNoKeys: string | null
+      home: string | null
+    }
+  }
+}

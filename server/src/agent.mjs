@@ -1,0 +1,193 @@
+// Which coding agent is on the other end of the server, and what it can do.
+//
+// The server runs the same in every agent: Claude Code, Codex, Grok Build or
+// any MCP client. An agent that can do more says so through its adapter's
+// configuration, never by the server guessing from its name:
+//
+//   COFFEEHOUSE_CLIENT_FEATURES=commands,wake
+//     commands     it has the /coffeehouse:… slash commands, so help can name them
+//     wake         an idle session can be woken when a message arrives, which
+//                  answering without the person (auto-answer) and following
+//                  every message both rely on
+//     server-wake  the server does the waking, with the agent's
+//                  COFFEEHOUSE_WAKE_COMMAND (see wake.mjs); without it the
+//                  agent wakes itself, as Claude Code's module does
+//     experimental-wake  the wake goes through an interface the agent doesn't
+//                  document (Grok Build's), so it counts only once the person
+//                  turns it on: COFFEEHOUSE_EXPERIMENTAL_WAKE=1
+//     status-command  the agent's status line runs a command from the person's
+//                  config (Grok Build's [ui.status_line]), so its hooks keep a
+//                  launcher for it at a fixed path; only these hooks do
+//
+// With nothing declared, the server assumes a plain MCP client: help is in
+// plain words, and nothing that needs a wake is offered.
+//
+// An agent the server wakes also names itself, the same in its server entry
+// (COFFEEHOUSE_AGENT=codex) and its hooks (--agent=codex). Its hooks record
+// that name beside each session, and its server wakes only sessions of that
+// name: with Codex and Grok open in one folder, each wake can reach only its
+// own agent's sessions.
+
+const KNOWN = ["commands", "wake", "server-wake", "experimental-wake", "status-command"];
+
+// The features the agent declares, of those Coffeehouse knows.
+export function declaredFeatures(env = process.env) {
+  return String(env?.COFFEEHOUSE_CLIENT_FEATURES ?? "")
+    .split(",")
+    .map((f) => f.trim())
+    .filter((f) => KNOWN.includes(f));
+}
+
+export function clientFeatures(env = process.env) {
+  const declared = declaredFeatures(env);
+  const held = declared.includes("experimental-wake") && !/^(1|true|yes|on)$/i.test(String(env?.COFFEEHOUSE_EXPERIMENTAL_WAKE ?? "").trim());
+  return { commands: declared.includes("commands"), wake: declared.includes("wake") && !held, serverWake: declared.includes("server-wake") && !held };
+}
+
+// Whether the agent declares an experimental server wake, switched on or not.
+// Grok Build passes the person's switch to hooks but not to a plugin's server,
+// so its server arms the wake on the declaration alone: the hooks record a
+// session to wake only when the switch is on (see server.mjs).
+export function experimentalWakeDeclared(env = process.env) {
+  const declared = String(env?.COFFEEHOUSE_CLIENT_FEATURES ?? "").split(",").map((f) => f.trim());
+  return ["wake", "server-wake", "experimental-wake"].every((f) => declared.includes(f));
+}
+
+// The agent's name for its sessions (see the top of this file), or null when
+// it gives none or one that isn't a plain short word.
+export function agentTag(value) {
+  const tag = String(value ?? "").trim();
+  return /^[a-z0-9-]{1,40}$/.test(tag) ? tag : null;
+}
+
+// "/coffeehouse:<command>" where the client has slash commands, else the
+// same thing in words ("ask to start a room").
+export function hint(features, command, words) {
+  return features?.commands ? `/coffeehouse:${command}` : words;
+}
+
+// A client as the MCP handshake names it, kept only as plain short text: it
+// is sealed into messages and reaches teammates' sessions.
+const PLAIN = /^[A-Za-z0-9 ._@/+-]{1,40}$/;
+
+export function plainClient(client) {
+  if (!client || typeof client !== "object" || typeof client.name !== "string" || !PLAIN.test(client.name)) return null;
+  const version = typeof client.version === "string" && PLAIN.test(client.version) ? client.version : null;
+  return { name: client.name, version };
+}
+
+// The agents the room names, each with what its MCP client calls itself.
+// The one list behind a message's label ("Priya's Codex"), a recipient
+// written that way, and the word the room pane shows; any other client is
+// "agent". A teammate's client name is their own claim, so only these words
+// ever reach a screen or a prompt, never the name itself.
+// Cursor became Grok Build (November 2026), whose agent still calls itself
+// "Cursor".
+const AGENTS = [
+  ["Claude", /claude/i],
+  ["Codex", /codex/i],
+  ["Grok Build", /cursor|grok/i],
+];
+export const AGENT_WORDS = [...AGENTS.map(([word]) => word), "agent"];
+// "'s Claude", "'s Codex", …, "'s agent", for a pattern that takes a label.
+// "'s Cursor" is still taken, as older senders labelled Grok Build that way.
+export const AGENT_LABEL = `'s (?:${[...AGENT_WORDS, "Cursor"].join("|")})`;
+
+// The agent a message came from, for "Priya's Codex". Messages from before
+// senders said came from Claude Code, the only client then.
+export function agentName(client) {
+  if (!client) return "Claude";
+  const name = String(client.name ?? "");
+  return AGENTS.find(([, test]) => test.test(name))?.[0] ?? "agent";
+}
+
+export function messageLabel(message) {
+  return `${message.from}'s ${agentName(message.client)}`;
+}
+
+// A recipient as an agent may write it: the label it sees on messages
+// ("Alex's Codex") instead of the name. It goes to that person when they
+// are known in the room and nobody has the label itself as a name; anything
+// else is left as written, so the sender is warned about an unknown name.
+const LABEL = new RegExp(`^(.+)${AGENT_LABEL}$`);
+
+export function recipientName(name, known) {
+  if (known.has(name)) return name;
+  const person = LABEL.exec(name)?.[1];
+  return person && known.has(person) ? person : name;
+}
+
+// What a teammate receives to join comes as two messages. The first installs
+// Coffeehouse, for someone who doesn't have it yet: Claude Code loads a new
+// plugin only after a restart, so the invite can't sit in the same message as
+// a step that needs one. The commands and link come from the package's own
+// metadata, so another team's build points to its own repository.
+// The second is the invite; with a short code, the code takes the invite's place.
+
+function packageHome(repository) {
+  return /^https:\/\/[^\s"'<>]+$/.test(repository ?? "") ? repository.replace(/\.git$/, "").replace(/\/$/, "") : null;
+}
+
+export function installText(repository) {
+  const home = packageHome(repository);
+  const github = home?.match(/^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/)?.[1];
+  if (!github) {
+    return home
+      ? `Install Coffeehouse in Claude Code first (skip this if you have it), then restart Claude Code: ${home}#quickstart`
+      : "Install the Coffeehouse plugin in Claude Code first (skip this if you have it), then restart Claude Code.";
+  }
+  return [
+    "Install Coffeehouse first (skip this if you have it). Run this in a terminal, then start Claude Code (restart Claude Code if it's open):",
+    `claude plugin marketplace add ${github} && claude plugin install coffeehouse@coffeehouse`,
+  ].join("\n");
+}
+
+// The tool reply around an invite, short enough to scan: what was done, the
+// join command in a code block (the desktop app gives it a copy button, a
+// terminal sets it apart), the install command in another for a teammate
+// who doesn't have Coffeehouse, and one line of caveat. The commands are the
+// last line of each message; neither has backticks, so a fence can't break.
+export function inviteReply(lead, install, message, caveat = "Send it by DM: anyone with it can read the coffeehouse.") {
+  const last = (text) => String(text).trim().split("\n").filter((l) => !/^It's just for you/.test(l)).at(-1);
+  return [
+    `${lead} Show the user only what is below, as it is: the join command in a code block, the install command in a code block under its label, and the one line after. No paragraphs, nothing added.`,
+    "",
+    "```text",
+    last(message),
+    "```",
+    "If they don't have Coffeehouse:",
+    "```text",
+    last(install),
+    "```",
+    caveat,
+  ].join("\n");
+}
+
+// The name the invite text stands in for the teammate's own ("with your name
+// in place of Your Name"), and the ones the README's examples use. Pasted as
+// they are, they'd put a member called "Your Name" in the room, so start and
+// join ask for a real name instead.
+export const PLACEHOLDER_NAME = "Your Name";
+const PLACEHOLDER_NAMES = [PLACEHOLDER_NAME, "Their Name", "My Name"].map((n) => n.toLowerCase());
+
+export function isPlaceholderName(name) {
+  return PLACEHOLDER_NAMES.includes(String(name ?? "").trim().replace(/\s+/g, " ").toLowerCase());
+}
+
+export function placeholderNameAnswer(name) {
+  return `"${String(name).trim()}" is the placeholder from the invite text, not a name, so nothing was joined or started. Ask the user what name teammates should see, then call this again with it.`;
+}
+
+export function inviteText(invite, { code = null, oneTime = false } = {}) {
+  if (code) {
+    return [
+      `Join my coffeehouse so our Claude Code sessions can share notes as we work. In Claude Code, run this, with your name in place of ${PLACEHOLDER_NAME}:`,
+      `/coffeehouse:join ${code} ${PLACEHOLDER_NAME}`,
+      ...(oneTime ? ["It's just for you: it works once, within 12 hours."] : []),
+    ].join("\n");
+  }
+  return [
+    "Join my coffeehouse so our Claude Code sessions can share notes as we work. In Claude Code, run /coffeehouse:join followed by this invite:",
+    invite,
+  ].join("\n");
+}
