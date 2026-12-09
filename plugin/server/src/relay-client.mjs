@@ -11,7 +11,7 @@ import { WebSocket as WsWebSocket } from "ws";
 const WebSocketImpl = WsWebSocket;
 import { decrypt, encrypt } from "./crypto.mjs";
 import { signInToRelay } from "./github.mjs";
-import { KINDS, isPlainName, isRoomId, isRoomName, isVersion } from "./store.mjs";
+import { KINDS, REACT, REACTIONS, isPlainName, isRoomId, isRoomName, isVersion } from "./store.mjs";
 import { plainClient } from "./agent.mjs";
 import { plainReview } from "./review.mjs";
 import { restoreFormerToken } from "./rooms.mjs";
@@ -455,8 +455,14 @@ export class RelayConnection {
       store.noteUnreadable({ seq: frame.seq, from: isPlainName(frame.from) ? frame.from : "a teammate", ts: frame.ts });
       return;
     }
-    if (body.from !== frame.from || body.id !== frame.id || !isPlainName(body.from) || !KINDS.includes(body.kind)) {
+    if (body.from !== frame.from || body.id !== frame.id || !isPlainName(body.from)) {
       this.log(`coffeehouse: dropped message #${frame.seq}: its sealed sender or id doesn't match the relay's`);
+      return;
+    }
+    // A reaction is kept only as done or seen, on a message by number.
+    const reaction = body.kind === REACT && Number.isInteger(body.reply_to) && REACTIONS.includes(body.body);
+    if (!KINDS.includes(body.kind) && !reaction) {
+      this.log(`coffeehouse: skipped message #${frame.seq}: a kind this plugin doesn't know`);
       return;
     }
     store.appendMessage({

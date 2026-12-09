@@ -16,6 +16,12 @@ import path from "node:path";
 import { repoInvite } from "./invite.mjs";
 
 export const KINDS = ["tell", "ask", "answer"];
+// A reaction to a teammate's message: done (✓, dealt with; it closes their
+// question) or seen (👀, on it). Sealed as a message of its own kind, which
+// plugins from before reactions drop, and kept out of messages(): it is
+// drawn under the message it reacts to, never as a message.
+export const REACT = "react";
+export const REACTIONS = ["done", "seen"];
 
 // How long an unanswered question counts as pending: a working day.
 const PENDING_MS = 8 * 60 * 60 * 1000;
@@ -866,7 +872,32 @@ export class Store {
     });
   }
 
+  // Every message, reactions left out: see reactions().
   messages() {
+    return this.allMessages().filter((m) => m.kind !== REACT);
+  }
+
+  // The reactions, oldest first.
+  reactions() {
+    return this.allMessages().filter((m) => m.kind === REACT);
+  }
+
+  // Each message's reactions by its seq: the latest from each person, in the
+  // order people first reacted.
+  reactionsBySeq() {
+    const by = new Map();
+    for (const r of this.reactions()) {
+      if (!Number.isInteger(r.reply_to) || !REACTIONS.includes(r.body)) continue;
+      const list = by.get(r.reply_to) ?? [];
+      const had = list.find((x) => x.who === r.from);
+      if (had) had.what = r.body;
+      else list.push({ who: r.from, what: r.body });
+      by.set(r.reply_to, list);
+    }
+    return by;
+  }
+
+  allMessages() {
     let text;
     try {
       text = fs.readFileSync(this.file("messages.jsonl"), "utf8");
@@ -893,7 +924,7 @@ export class Store {
     return this.withLock("append.lock", () => {
       const { lastSeq } = this.state();
       if (message.seq <= lastSeq) return false;
-      if (message.id && this.messages().some((m) => m.id === message.id)) return false;
+      if (message.id && this.allMessages().some((m) => m.id === message.id)) return false;
       fs.appendFileSync(this.file("messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
       this.updateState({ lastSeq: message.seq });
       return true;
@@ -998,7 +1029,9 @@ export class Store {
     if (!room) return { toAnswer: [], awaiting: [] };
     const messages = this.messages();
     const recent = messages.filter((m) => m.kind === "ask" && now - m.ts < PENDING_MS);
-    const answered = (ask) => messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from);
+    // A ✓ from someone else closes a question as an answer does; 👀 doesn't.
+    const done = this.reactions().filter((r) => r.body === "done");
+    const answered = (ask) => messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from) || done.some((r) => r.reply_to === ask.seq && r.from !== ask.from);
     // Replies often come as a plain message, not as an answer pointing at the
     // ask. So an ask is also closed once someone else has written after it
     // and its asker has since asked something new that did get answered.
