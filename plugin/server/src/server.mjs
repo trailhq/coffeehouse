@@ -19,9 +19,9 @@ import { newKey } from "./crypto.mjs";
 import { dropSession, nextWake, wakeCommand } from "./wake.mjs";
 import { clearAnswered, newRoomOffer, helloOfferText, helloPlan, inboxSections, presenceLine, roomPresence, statusLine } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
-import { MAX_ROUNDS, REVIEW_KINDS, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
+import { MAX_ROUNDS, REVIEW_KINDS, reviewAsksWaiting, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
 import { postReview, reviewRecord } from "./review-post.mjs";
-import { checkoutReview, removeCopy, reviewChecks, reviewDiff, reviewFile, runCheck } from "./review-copy.mjs";
+import { checkoutReview, reviewSearchRoots, removeCopy, reviewChecks, reviewDiff, reviewFile, runCheck } from "./review-copy.mjs";
 import { AGENT_LABEL, agentTag, clientFeatures, experimentalWakeDeclared, hint, installText, inviteReply, inviteText, isPlaceholderName, PLACEHOLDER_NAME, messageLabel, placeholderNameAnswer, plainClient, recipientName } from "./agent.mjs";
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
 import { moveKey, moveOffer, moveRoom, moveTarget, pendingMove, relayMove, undoMove } from "./relay-move.mjs";
@@ -1407,6 +1407,14 @@ tool(
     const also = other.length ? `\n\nIn your other rooms: ${other.join(", ")}. Read one with the inbox tool and its room name.` : "";
     const where = view.rid || store.rooms().list.some((r) => r.joined) ? `Room "${view.roomName()}". ` : "";
     const unread = view.unread();
+    // Review requests already read but not yet reviewed: a request read
+    // during a turn is still to do, and the turn Coffeehouse starts for it
+    // reads it here.
+    const unreadSeqs = new Set(unread.map((m) => m.seq));
+    const toReview = reviewAsksWaiting(view).filter((m) => !unreadSeqs.has(m.seq));
+    const reviewsLeft = toReview.length
+      ? `\n\n== Review requests not yet reviewed (${toReview.length}) ==\nRead before, still waiting for your review (review, action checkout, with its number).\n\n${formatMessages(toReview)}`
+      : "";
     if (grouped) {
       const sections = inboxSections(view);
       // The person opened their inbox: what was answered for them is seen.
@@ -1415,12 +1423,12 @@ tool(
         view.markRead(unread.at(-1).seq);
         connection.sendRead(unread.at(-1).seq, view.rid);
       }
-      return text(`${where}${formatSections(sections, view)}${also}`);
+      return text(`${where}${formatSections(sections, view)}${reviewsLeft}${also}`);
     }
-    if (unread.length === 0) return text(`${where}No new messages.${also}`);
+    if (unread.length === 0) return text(toReview.length ? `${where}No new messages.\n\n${PEER_FRAME}${reviewsLeft}${also}` : `${where}No new messages.${also}`);
     view.markRead(unread.at(-1).seq);
     connection.sendRead(unread.at(-1).seq, view.rid);
-    return text(`${where}${PEER_FRAME}\n\n${formatMessages(unread)}${also}`);
+    return text(`${where}${PEER_FRAME}\n\n${formatMessages(unread)}${reviewsLeft}${also}`);
   },
 );
 
@@ -1529,7 +1537,7 @@ tool(
       const progress = reviewProgress(view, review.pr, me);
       const checks = reviewChecks(settings(home));
       if (action === "checkout") {
-        const copy = checkoutReview(view, review);
+        const copy = checkoutReview(view, review, { roots: reviewSearchRoots({ projectDir: view.projectDir, settings: settings(home) }) });
         // A later round: what was found last time, and how to see only what
         // changed since, so each finding is checked against its fix.
         const again =
