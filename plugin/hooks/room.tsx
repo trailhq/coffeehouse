@@ -522,11 +522,14 @@ async function newRoom($: EngineInterface): Promise<void> {
 // given them, so it asks for them first (open with focus, which the surface
 // grants while the prompt box is empty), then moves the ring onto the field.
 // Refused, the field says to click it.
-async function focusField($: EngineInterface, key: string): Promise<boolean> {
-  await $.ui.open({ id: PANE, title: TITLE, focus: true }).catch(() => undefined)
+// `quiet`: a try as the pane opens (which asked for the keys itself);
+// refused, the form is left as drawn (the person may be typing in the prompt
+// box).
+async function focusField($: EngineInterface, key: string, quiet = false): Promise<boolean> {
+  if (!quiet) await $.ui.open({ id: PANE, title: TITLE, focus: true }).catch(() => undefined)
   const got = await $.ui.focus({ requestId: PANE, key }).catch((err: unknown) => ({ deny: String(err) }))
   const ok = !(got && typeof got === 'object' && 'deny' in got && got.deny)
-  await update($, fieldNoKeys, () => (ok ? null : key))
+  if (!quiet || ok) await update($, fieldNoKeys, () => (ok ? null : key))
   return ok
 }
 
@@ -697,7 +700,12 @@ export async function openRoom($: EngineInterface): Promise<void> {
   roomsReadFor = null
   const view = await poll($, true)
   paneOpen = true
-  await $.ui.open({ id: PANE, title: TITLE })
+  // Outside a coffeehouse the pane is a form: it asks for the keyboard and
+  // puts it in the first field (the name), so typing right after /house
+  // lands there.
+  const form = view.kind === 'outside'
+  await $.ui.open({ id: PANE, title: TITLE, ...(form ? { focus: true } : {}) })
+  if (form && !(await focusField($, 'start-name', true))) await focusField($, 'invite', true)
   // Alone in a coffeehouse anyone invited can join: its standing code is
   // fetched as the pane opens, so the invite is there to copy, not a press
   // away. A private one's codes are single-use, so each is asked for.
@@ -847,7 +855,11 @@ export const roomHooks: Hooks = on => {
               {...(f.value !== undefined ? { value: f.value } : {})}
               submitLabel={f.submitLabel}
               {...(f.focus ? { autoFocus: true as const } : {})}
-              {...(f.onInput ? { onInput: f.onInput } : {})}
+              onInput={(value: string) => {
+                // Typing reached the field: whatever focus said, it has the keys.
+                if (noKeys === f.key) void update($, fieldNoKeys, () => null)
+                f.onInput?.(value)
+              }}
               onSubmit={f.onSubmit}
             />
           </Box>
@@ -960,6 +972,9 @@ export const roomHooks: Hooks = on => {
       // coffeehouses this person could join or is in from other folders.
       const mine = found.open.find(r => r.here)
       const canStart = !found.here.noFolder && !found.here.published
+      // The pane's first field: your name when Start is offered with no name
+      // yet, else the invite code.
+      const nameFirst = !mine && canStart && !found.name
       const startName = (await read($, joinName)) ?? found.name ?? ''
       const startNameError = await read($, startError)
       const step = (n: string, title: string, dim = false) => (
@@ -1003,7 +1018,10 @@ export const roomHooks: Hooks = on => {
                     submitLabel: 'start',
                     focus: true,
                     error: startNameError,
-                    onInput: value => void update($, joinName, () => value),
+                    onInput: value => {
+                      void update($, joinName, () => value)
+                      if (startNameError) void update($, startError, () => null)
+                    },
                     onSubmit: value => void startCoffeehouse($, value),
                   })}
                 <Box flexDirection="row" gap={1} alignItems="center">
@@ -1021,7 +1039,7 @@ export const roomHooks: Hooks = on => {
           </Box>
           <Box flexDirection="column" gap="sm">
             {heading('have-invite', 'HAVE AN INVITE CODE?')}
-            {field({ key: 'invite', label: 'Code', placeholder: 'K7QM-4XPA-9RTW-HD3F', submitLabel: 'join', ...(found.name ? { focus: true } : {}), onSubmit: value => void joinInvite($, value, found.name) })}
+            {field({ key: 'invite', label: 'Code', placeholder: 'K7QM-4XPA-9RTW-HD3F', submitLabel: 'join', ...(!nameFirst ? { focus: true } : {}), onSubmit: value => void joinInvite($, value, found.name) })}
             {formKeys('have-invite')}
           </Box>
           {(elsewhere.length > 0 || joinedElsewhere.length > 0) && (
@@ -1440,7 +1458,10 @@ export const roomHooks: Hooks = on => {
                   submitLabel: 'create',
                   focus: true,
                   error: roomError,
-                  onInput: value => void update($, newRoomName, () => value),
+                  onInput: value => {
+                    void update($, newRoomName, () => value)
+                    void update($, newRoomError, () => null)
+                  },
                   onSubmit: value => void createRoom($, value),
                 })}
                 <Box flexDirection="row" gap={1} alignItems="center">
