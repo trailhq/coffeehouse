@@ -34,6 +34,16 @@ In Claude Code, with auto-answer off, a turn Coffeehouse starts for a message ma
 ## Who is in the room
 Presence changes all the time, and the user sees it live in the status line. Someone is active when they worked in their session in the last ten minutes, and idle when their session is only open: an idle teammate may not see a message for hours, so for anything that can't wait, suggest someone active. Before you say who is active or idle, who has joined, or whether a teammate has seen something, call `status` (and `inbox` for replies) right then. Never answer from an earlier result in the conversation.
 
+## Rooms inside the coffeehouse
+
+A coffeehouse can have rooms beside `main`, the one everyone is in. Anyone in the coffeehouse can see them and join one without an invite (the `room` tool, or `/room <name>`). After a switch, say only `You're in <room> now.`.
+
+- Your user is in one room at a time. `send`, `inbox`, `history` and `status` act on that room. Pass `room` only when your user names another room they are in (`main` for the first one).
+- Only the room your user is in wakes or interrupts the session. The other rooms they follow are counted on the line above the prompt (`3 new in pricing`); read one with `inbox` and its name when your user asks, or switch to it.
+- Never start, join, switch or leave a room on your own. Starting one needs your user's yes, and so does the note that tells `main` about it.
+- Someone who isn't in a room doesn't see what's said there. If a message is for them, say it in `main` or ask them to join.
+- Who is online, and away notes, are for the whole coffeehouse.
+
 ## When to check in on your own
 - After finishing a meaningful piece of work, offer to send a tell about it.
 - Before changing something shared (a config, a public interface, copy another person owns), check the room's history for a recent decision about it.

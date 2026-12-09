@@ -12,6 +12,9 @@
 #     organization library
 #   → with ORG_MARKETPLACE_REPO set, that organization's private marketplace
 #     pointed at the new tag, so its library syncs it instead
+#   → with NPM_PUBLISH set, the npm package (installer/, the npx line that
+#     sets the plugin up) published from the released commit, with the same
+#     version
 #
 # Main changes only once everything before it has passed, and only by a
 # fast-forward: if main moved during the run, nothing is published and the
@@ -37,6 +40,9 @@
 #                                     owner) a claude.ai organization syncs
 #                                     its plugin library from; set, each
 #                                     release points its entry at the new tag
+#              NPM_PUBLISH            "true" to publish installer/ to npm,
+#                                     through npm trusted publishing (no npm
+#                                     token is stored here)
 #   secrets    CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID,
 #              RELEASE_APP_PRIVATE_KEY (environment "relay", whose deployment
 #              branches should be limited to main)
@@ -116,7 +122,7 @@ jobs:
           if [ "$BUMP" != current ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add plugin
+            git add plugin installer/package.json
             git commit -q -m "Release ${VERSION}" -m "Sets the version to ${VERSION} everywhere it's written and rebuilds the bundle (Release workflow)."
             # The commit the rest of the run tests, deploys and publishes; a
             # rerun replaces it.
@@ -146,6 +152,9 @@ jobs:
       - name: Relay tests
         working-directory: relay
         run: npm ci && npm test
+      - name: Installer tests
+        working-directory: installer
+        run: npm run bundle && npm test
 
   staging:
     name: Relay to staging
@@ -254,7 +263,7 @@ jobs:
           # Only what set-version and the build change goes onto main this way.
           changed=$(git diff --name-only HEAD~1 HEAD)
           echo "$changed"
-          if echo "$changed" | grep -Ev '^plugin/(server/package(-lock)?\.json|server/dist/.*|\.[a-z]+-plugin/plugin\.json)$'; then
+          if echo "$changed" | grep -Ev '^(plugin/(server/package(-lock)?\.json|server/dist/.*|\.[a-z]+-plugin/plugin\.json)|installer/package\.json)$'; then
             echo "::error::The version commit changes more than the version and the bundle; nothing goes onto main."
             exit 1
           fi
@@ -276,6 +285,55 @@ jobs:
             --title "Coffeehouse ${VERSION}" \
             --generate-notes \
             --notes "Installs from this repository's marketplace get ${VERSION} when they update the marketplace. For a claude.ai organization library: download coffeehouse-${VERSION}.zip below, then in claude.ai open Organization settings, Plugins, Coffeehouse, and choose Upload new version."
+
+  npm:
+    name: Publish the npm package
+    # npx @trailhq/coffeehouse sets the plugin up and runs the server it
+    # carries, so it is published only from here, at the released commit,
+    # never from someone's folder (installer/scripts/bundle.mjs also refuses
+    # a server of another version, and the package asks for provenance, which
+    # npm gives only to a run like this one). npm trusted publishing: no npm
+    # token is stored; npm checks this job's identity, which only this job
+    # can ask for. The package's settings on npm name this workflow and the
+    # relay environment, which only main can deploy to, so a copy of this
+    # file edited on another branch can't publish.
+    needs: [prepare, release]
+    if: ${{ !cancelled() && needs.release.result == 'success' && vars.NPM_PUBLISH == 'true' }}
+    runs-on: ubuntu-latest
+    environment: relay
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: An npm that can publish as this workflow
+        # Trusted publishing needs npm 11.5.1 or later.
+        run: npm install -g npm@^11.5.1
+      - name: Test the package
+        working-directory: installer
+        run: npm run bundle && npm test
+      - name: Publish
+        working-directory: installer
+        run: |
+          name=$(node -p 'require("./package.json").name')
+          if [ "$(node -p 'require("./package.json").version')" != "$VERSION" ]; then
+            echo "::error::installer/package.json isn't at ${VERSION}."
+            exit 1
+          fi
+          # A rerun after it went up publishes nothing.
+          if npm view "${name}@${VERSION}" version > /dev/null 2>&1; then
+            echo "${name}@${VERSION} is already on npm."
+            exit 0
+          fi
+          npm publish
 
   marketplace:
     name: Point this repository's marketplace at it
