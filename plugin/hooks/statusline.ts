@@ -207,11 +207,11 @@ export function headline(s: Status): Headline | undefined {
   const unread = s.freshCount ?? s.unread ?? 0
   const rest = { unread, ...(s.update ? { update: s.update } : {}) }
   // Who a question of mine waits on: the people it named, else the room.
-  const on = (w: Waiting) => (w.who.length ? w.who : ['the room'])
+  const waitedOn = (w: Waiting) => (w.who.length ? w.who : ['the room'])
   const notes: Required<Omit<Notes, 'here'>> = {
     answered: `${answered.length} answered for you`,
     // Named, so it says whose answer is awaited, not just how many.
-    waiting: `you're waiting on ${someNames(waiting.flatMap(on))}`,
+    waiting: `you're waiting on ${someNames(waiting.flatMap(waitedOn))}`,
   }
   // Who is in the room is always said: it leads when nothing else does, and
   // is the last note otherwise.
@@ -258,8 +258,8 @@ export function headline(s: Status): Headline | undefined {
   if (waiting.length) {
     const main =
       waiting.length === 1
-        ? { lead: `You're waiting on ${someNames(on(waiting[0]!))}`, quote: waiting[0]!.quote, tail: waiting[0]!.seen ? 'seen' : 'not seen yet' }
-        : { lead: `You're waiting on ${someNames(waiting.flatMap(on))}` }
+        ? { lead: `You're waiting on ${someNames(waitedOn(waiting[0]!))}`, quote: waiting[0]!.quote, tail: waiting[0]!.seen ? 'seen' : 'not seen yet' }
+        : { lead: `You're waiting on ${someNames(waiting.flatMap(waitedOn))}` }
     return { ...rest, ...main, icon: '⏳', tone: 'quiet', notes: below() }
   }
   if (unread) return { ...rest, icon: '✉', lead: `${unread} new`, tone: 'news', notes: below(), unreadLeads: true }
