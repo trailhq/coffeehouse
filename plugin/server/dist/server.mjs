@@ -44425,7 +44425,7 @@ tool(
   {
     description: `Give the Markdown for this room's README badge, which shows how many people are active in the room and, for a public room, how many have joined it ("coffeehouse | 3 active \xB7 9 members"; active: those who worked in their session in the last ten minutes; a private room's badge shows only "3 active"). Use when the user asks for the badge. It shows counts only, never names or messages, and its URL can't be turned back into the invite.`,
     inputSchema: {
-      link: external_exports.string().url().optional().describe("Where the badge should link; omit for the default, the Coffeehouse site's page that opens this repo in Claude Code")
+      link: external_exports.string().url().optional().describe("Where the badge should link; omit for the default, the Coffeehouse site's page that opens this repo in Claude Code. Not a section of the same README: the badge is at its top, so a click would seem to do nothing")
     }
   },
   async ({ link }) => {
