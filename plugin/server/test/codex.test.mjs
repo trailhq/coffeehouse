@@ -182,8 +182,10 @@ test("Codex gets the same nudges at pauses as Claude Code, in a hooks file it ac
     const theirs = claude.hooks[event][0].hooks[0].command;
     const arg = (c) => /check-inbox\.mjs"? (\w+)/.exec(c)?.[1];
     assert.equal(arg(command), arg(theirs), `${event} runs the same step`);
-    const step = (c) => c.replace(/ --(?:features|agent)=\S*/g, "");
-    assert.equal(step(command), step(theirs), `${event}: the same command as Claude Code's, apart from which agent it is and what it can do`);
+    // Codex starts node through the launcher; Claude Code starts it itself
+    // (node-launcher.test.mjs says why).
+    const step = (c) => c.replace(/ --(?:features|agent)=\S*/g, "").replace(/^sh "\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/node\.sh" /, "node ");
+    assert.equal(step(command), step(theirs), `${event}: the same command as Claude Code's, apart from how node starts, which agent it is and what it can do`);
     assert.deepEqual(featuresIn(command), { commands: false, wake: true, serverWake: true }, `${event}: what Codex can do`);
     assert.deepEqual(featuresIn(theirs), { commands: true, wake: true, serverWake: false }, `${event}: what Claude Code can do`);
   }
