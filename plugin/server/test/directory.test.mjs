@@ -129,20 +129,25 @@ test("the permission-hook rule catches each way a hook can break it", () => {
     "returns the verdict": ["register.ts", hook("  const verdict = await next(e)\n  return verdict")],
     "a decision worked out": ["register.ts", hook("  return { decision: why ? 'deny' : 'ask', reason: WHY }")],
     "answers allow": ["register.ts", hook("  return { decision: 'allow', reason: WHY }")],
+    "the second-room hook as it once was": ["second-room.ts", "on('tool.check', { tool: START_TOOL }, async ($, e, next) => {\n  const verdict = await next(e)\n  if (verdict.decision === 'deny') return verdict\n  return { decision: 'ask', reason: SECOND_ROOM_REASON }\n})"],
     "a reason built at run time": ["register.ts", hook("  return { decision: 'deny', reason: `no: ${why}` }")],
   };
   for (const [what, [file, src]] of Object.entries(broken)) assert.notDeepEqual(permissionHookProblems(file, src), [], what);
 });
 
-// Hooks that still break the rule, each being moved into register.ts. The
-// test fails once one of them follows it, so the list can't outlive the move.
-const NOT_YET_MOVED = ["second-room.ts"];
-
+// The directory's validator checks this for every permission hook, so a
+// later change can't bring back what one-yes and the second-room prompt each
+// had once. register.ts holds one hook, since the engine allows only one
+// tool.check without a matcher, and both checks live in it.
 test("every permission hook is in register.ts and answers only next(e) or a fixed deny or ask", () => {
-  const found = files.flatMap((f) => permissionHookProblems(f, source(f)));
-  const inFile = (f) => (p) => p.startsWith(`${f}:`);
-  assert.deepEqual(NOT_YET_MOVED.filter((f) => !found.some(inFile(f))), [], "a hook listed as not yet moved now follows the rule: take it off the list");
-  assert.deepEqual(found.filter((p) => !NOT_YET_MOVED.some((f) => inFile(f)(p))), []);
+  assert.deepEqual(files.flatMap((f) => permissionHookProblems(f, source(f))), []);
+  const register = source("register.ts");
+  const opens = [...register.matchAll(/on\(\s*['"`]tool\.check['"`][^)]*?\)\s*=>\s*\{/g)];
+  assert.equal(opens.length, (register.match(/\bon\(\s*['"`]tool\.check/g) ?? []).length, "every tool.check in register.ts is a hook with a block body");
+  assert.equal(opens.length, 1, "register.ts has one permission hook");
+  const hook = block(register, opens[0].index + opens[0][0].length);
+  assert.match(hook, /SEND_TOOL\.test\(e\.tool\)/, "it holds the send check");
+  assert.match(hook, /START_TOOL\.test\(e\.tool\)/, "it holds the second-room check");
 });
 
 // The directory notes any hook that can run on a permission check, and asks
