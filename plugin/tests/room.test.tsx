@@ -1172,6 +1172,11 @@ test('the rooms are a list, one to a row, and IN THIS ROOM seats its members wit
   await ui.press({ key: 'offline' })
   const opened = (await ui.findAll({ type: 'Text' })).map(t => String(t.text))
   expect(opened.indexOf('offline')).toBeGreaterThan(opened.findIndex(t => t.startsWith('Dee')))
+  // The Unreads filter is the feed's own, under Rooms and above the messages; the header has only Invite.
+  expect(texts.indexOf('MESSAGES')).toBeGreaterThan(texts.indexOf('＋ New room'))
+  expect(texts.indexOf('Unreads ')).toBeGreaterThan(texts.indexOf('MESSAGES'))
+  expect(texts.indexOf('Unreads ')).toBeLessThan(texts.findIndex(t => /^IN THIS ROOM/.test(t)))
+  expect(texts.indexOf('＋ Invite')).toBeLessThan(texts.indexOf('ROOMS'))
   // The header has no compose button: a message is written in the prompt.
   expect(await ui.find({ type: 'Button', key: 'new-message' })).toBeFalsy()
   expect(texts.some(t => /New message|✎|^＋ New$/.test(t))).toBe(false)
@@ -1270,5 +1275,15 @@ test('You are listed in the room even before you have said anything', async ($, 
   expect(texts[texts.indexOf('IN THIS ROOM (1)') + 1]).toBe('You')
   // Alone, the invite block is simply there, with nothing to close.
   expect(await ui.find({ type: 'Button', key: 'close-invite' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('with nothing new, the row above the feed still has the Unreads filter', async ($, on) => {
+  await roomSession($, on, { status: () => ({ ...STATUS, fresh: [], freshCount: 0 }) })
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Button', key: 'unreads' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'MESSAGES' })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'looked' })).toBeFalsy()
   await ui.unmount()
 })

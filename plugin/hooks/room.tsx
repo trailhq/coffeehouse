@@ -12,8 +12,9 @@ import { coffeehouseTool } from './tool-names'
 // The Coffeehouse room as a pane beside the chat, read top to bottom:
 // - The header: the room's name (its own when it has one, else this
 //   folder's, so a person in two rooms can tell which this is), with who is
-//   active and idle and how many people under it, with Unreads and
-//   Invite beside them; below, how many messages are new, with Mark all read.
+//   active and idle and how many people under it, and Invite beside
+//   them. Above the feed, how many messages are new, with Mark all read,
+//   and the Unreads filter.
 // - The feed: the room's messages, newest first, five at a time with Show
 //   more. Nothing in it is a to-do: what was sent to you has a For you tag,
 //   as a mention does, and any message has Reply (on hover in an app), which
@@ -1192,24 +1193,13 @@ export const roomHooks: Hooks = on => {
               <Text weight="semibold" wrap="truncate-end">{view.title ?? 'Coffeehouse'}</Text>
               <Text dimColor size="footnote" wrap="truncate-end">{presence}</Text>
             </Box>
-            {/* Unreads, a toggle drawn in text (the kit has no switch): ○ off,
-                ● on, in the accent color. Invite opens the invite block. */}
+            {/* Invite opens the invite block. */}
             <Box flexDirection="row" gap={1} alignItems="center">
-              <Button key="unreads" label={onlyNew ? 'Unreads on' : 'Unreads off'} plain onPress={() => update($, unreadsOnly, was => !was)}>
-                <Text dimColor={!onlyNew}>Unreads </Text>
-                <Text color={onlyNew ? 'suggestion' : undefined} dimColor={!onlyNew}>{onlyNew ? '●' : '○'}</Text>
-              </Button>
               <Button key="invite-open" label="Invite a teammate" onPress={() => openInvite()}>
                 <Text>＋ Invite</Text>
               </Button>
             </Box>
           </Box>
-          {view.freshCount > 0 && view.freshUpTo !== null && (
-            <Box flexDirection="row" gap={1} alignItems="center">
-              <Text color="suggestion" size="footnote">{view.freshCount} new</Text>
-              <Button key="looked" label="Mark all read" plain dimColor onPress={() => markLooked($, view.freshUpTo as number)} />
-            </Box>
-          )}
         </Box>
         {/* The rooms inside the coffeehouse, one to a row: the one you're
             in marked, the others you follow with what's new there and a
@@ -1264,6 +1254,24 @@ export const roomHooks: Hooks = on => {
         <Box flexDirection="column" gap="sm">
           {/* In a room of one the invite above is the next step; "Nothing
               said yet" would only say it twice. */}
+          {/* The feed's own row: its heading, MESSAGES, what is new, with Mark all read, and the
+              Unreads filter, a toggle drawn in text (the kit has no switch):
+              ○ off, ● on, in the accent color. Not drawn over the empty feed
+              of a coffeehouse of one, where there is nothing to filter. */}
+          {!(alone && feed.length === 0 && !onlyNew) && (
+            <Box key="feed-head" flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
+              <Box flexDirection="row" gap={1} alignItems="center">
+                <Text key="messages" dimColor weight="semibold" size="footnote">MESSAGES</Text>
+                {view.freshCount > 0 && view.freshUpTo !== null && <Text color="suggestion" size="footnote">{view.freshCount} new</Text>}
+                {view.freshCount > 0 && view.freshUpTo !== null && <Text dimColor size="footnote">·</Text>}
+                {view.freshCount > 0 && view.freshUpTo !== null && <Button key="looked" label="Mark all read" plain dimColor onPress={() => markLooked($, view.freshUpTo as number)} />}
+              </Box>
+              <Button key="unreads" label={onlyNew ? 'Unreads on' : 'Unreads off'} plain onPress={() => update($, unreadsOnly, was => !was)}>
+                <Text dimColor={!onlyNew}>Unreads </Text>
+                <Text color={onlyNew ? 'suggestion' : undefined} dimColor={!onlyNew}>{onlyNew ? '●' : '○'}</Text>
+              </Button>
+            </Box>
+          )}
           {feed.length === 0 && !(alone && !onlyNew) && <Text dimColor>{onlyNew ? "You're all caught up." : 'Nothing said yet.'}</Text>}
           {page.map(item)}
           {hiddenCount > 0 && inPane('show-more', 'Show older messages', true, () => update($, feedShown, n => n + FEED_PAGE))}
