@@ -173,6 +173,18 @@ test("the status carries needs you, my reaction on each, and the headline follow
   assert.deepEqual(s.notesForMe, [{ who: "Rushabh", quote: "approved #124", kind: "tell" }]);
 });
 
+test("a question to me answered or ✓'d by someone else leaves needs you and the line", () => {
+  const answered = both(ask, { seq: 2, from: "Rushabh", kind: "answer", reply_to: 1, to: ["Karthik"], body: "I reviewed it" }).anay;
+  assert.deepEqual(needsYou(answered), []);
+  const s = hook(answered);
+  assert.deepEqual([s.needsYouCount, s.waitingOnMe], [0, []]);
+  const ticked = both(ask, react(2, "done", { from: "Rushabh" })).anay;
+  assert.deepEqual(needsYou(ticked), []);
+  assert.deepEqual(hook(ticked).waitingOnMe, []);
+  // A note to me still waits until I ✓ it or reply.
+  assert.deepEqual(needsYou(both({ seq: 1, from: "Rushabh", kind: "tell", to: ["Anay"], body: "approved #124" }, react(2, "done", { from: "Karthik" })).anay).map((m) => m.seq), [1]);
+});
+
 test("old set-aside state no longer hides a question", () => {
   const { anay } = both(ask);
   anay.updateHookState(() => ({ setAside: [1] }));

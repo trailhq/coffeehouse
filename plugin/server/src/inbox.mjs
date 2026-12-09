@@ -237,8 +237,11 @@ export function needsYou(store, now = Date.now()) {
   const repliedTo = new Set(all.filter((m) => m.from === ctx.me && Number.isInteger(m.reply_to)).map((m) => m.reply_to));
   // My latest reaction on each message: done takes it off.
   const done = new Set([...store.reactionsBySeq()].filter(([, rs]) => rs.some((r) => r.who === ctx.me && r.what === "done")).map(([seq]) => seq));
+  // A question only while it is still open: once someone answers or ✓s it,
+  // it leaves, addressed to me or not. A note or an answer to me stays until
+  // I ✓ it or reply, within the pending window.
   return all
-    .filter((m) => open.has(m.seq) || (now - (m.ts ?? 0) < PENDING_MS && !m.status && store.forMe(m, strict)))
+    .filter((m) => (m.kind === "ask" ? open.has(m.seq) : open.has(m.seq) || (now - (m.ts ?? 0) < PENDING_MS && !m.status && store.forMe(m, strict))))
     .filter((m) => !done.has(m.seq) && !repliedTo.has(m.seq))
     .sort((a, b) => b.seq - a.seq);
 }

@@ -349,7 +349,7 @@ async function callSend($: EngineInterface, tool: McpTool, args: Record<string, 
 // Straight to Coffeehouse's own server: a plugin's call to an MCP server asks
 // nothing more. Claude Code before 2.1.335 refuses that call, so there it goes
 // as a tool call instead, which that version asks about once more.
-async function callServer($: EngineInterface, tool: McpTool, name: string, args: Record<string, unknown>, consent: string): Promise<Sent> {
+async function callServer($: EngineInterface, tool: McpTool, name: string, args: Record<string, unknown>, consent: string, beforeToolCall?: () => void): Promise<Sent> {
   const server = tool.slice('mcp__'.length, -`__${name}`.length)
   let direct: Awaited<ReturnType<EngineInterface['mcp']['call']>> | undefined
   try {
@@ -362,6 +362,7 @@ async function callServer($: EngineInterface, tool: McpTool, name: string, args:
     direct = undefined
   }
   if (direct) return { said: direct.content.map(c => (c.type === 'text' ? c.text : '')).join(' ').trim(), isError: direct.isError }
+  beforeToolCall?.()
   const sent = await $.tool.call({ tool, ...args, consent })
   if (sent.deny !== undefined) return { said: sent.deny, isError: true }
   return { said: sent.text ?? '', isError: sent.isError === true }
@@ -395,18 +396,22 @@ async function sendSuggested($: EngineInterface, ask: Ask): Promise<void> {
 // ✓ Done or 👀 On it on a teammate's message: the press is the person's yes
 // to exactly that reaction, so it goes straight to the server. The sender
 // sees it under their message; done also closes their question.
-export async function reactTo($: EngineInterface, m: { seq: number; from: string }, what: 'done' | 'seen'): Promise<void> {
+// The room is named with the press: message numbers are per room, so a press
+// in a pane drawn before a room switch still lands on the message it showed.
+export async function reactTo($: EngineInterface, m: { seq: number; from: string }, what: 'done' | 'seen', room?: string): Promise<void> {
   const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't react to ${m.from}'s message: ${why}`, { timeoutMs: 8000 })
   try {
     const tool = await findTool($, 'react')
     if (!tool) return void failed("react isn't available in this session; update Coffeehouse")
-    notePress({ seq: m.seq, what })
     const { said, isError } = await callServer(
       $,
       tool,
       'react',
-      { seq: m.seq, what },
+      { seq: m.seq, what, ...(room ? { room } : {}) },
       `The user pressed ${what === 'done' ? 'Done' : 'On it'} on ${m.from}'s message #${m.seq} in the Coffeehouse room pane.`,
+      // Only a press sent as a tool call needs it as consent: armed there
+      // alone, so a direct call leaves nothing a chat react could use.
+      () => notePress({ seq: m.seq, what }),
     )
     if (isError) return void failed(said || 'the server refused it')
     // The pane says it in its own words; the server's are for Claude.
@@ -937,7 +942,8 @@ export const roomHooks: Hooks = on => {
   on('ui.close', async ($, e, next) => {
     if (e.id === PANE && e.origin.kind === 'person') await $.store.set(CLOSED, true)
     if (e.id === PANE) {
-      await lookedNow($)
+      // Read only when the person closed it, as for keeping it shut.
+      if (e.origin.kind === 'person') await lookedNow($)
       paneOpen = false
       await resetView($)
     }
@@ -1384,6 +1390,7 @@ export const roomHooks: Hooks = on => {
     // to you, with ✓ Done, 👀 On it and Reply always in view; a reply Claude
     // drafted comes first, with Send and Edit. One you're on is dimmed, says
     // so, and keeps Done. Other rooms' are a count on their row under ROOMS.
+    const hereRoom = view.list.find(r => r.here)?.name ?? view.room ?? undefined
     const needItem = (n: NeedsYou) => {
       const busy = n.mine === 'seen'
       const { cut, whole, node } = words(n.seq, n.body, !busy)
@@ -1393,8 +1400,8 @@ export const roomHooks: Hooks = on => {
         actions.push(<Button key={`send-${n.seq}`} label="Send" variant="primary" onPress={() => sendSuggested($, drafted)} />)
         actions.push(<Button key={`edit-${n.seq}`} label="Edit" onPress={() => editSuggested($, drafted)} />)
       }
-      actions.push(quiet(`done-${n.seq}`, 'Done', <Text color="success">✓ Done</Text>, () => reactTo($, n, 'done')))
-      if (!busy) actions.push(quiet(`seen-${n.seq}`, 'On it', <Text dimColor>👀 On it</Text>, () => reactTo($, n, 'seen')))
+      actions.push(quiet(`done-${n.seq}`, 'Done', <Text color="success">✓ Done</Text>, () => reactTo($, n, 'done', hereRoom)))
+      if (!busy) actions.push(quiet(`seen-${n.seq}`, 'On it', <Text dimColor>👀 On it</Text>, () => reactTo($, n, 'seen', hereRoom)))
       if (!n.draft) actions.push(quiet(`reply-${n.seq}`, 'Reply', <Text dimColor>Reply</Text>, () => replyPrompt($, n.from, n.kind, n.seq)))
       if (cut.hidden > 0) actions.push(readMore(n.seq, whole))
       return itemBox(`need-${n.seq}`, [
@@ -1555,8 +1562,12 @@ export const roomHooks: Hooks = on => {
     const besides = columns >= 60 && !creating
     const peopleColumns = besides ? Math.floor((columns - 2) / 2) : columns
     const perRow = gridColumns(peopleColumns, CELL)
+    // A first name two people share is drawn whole, so they don't look alike.
+    const firstOf = (name: string) => name.split(' ')[0] ?? name
+    const firsts = new Map<string, number>()
+    for (const name of [...onlineHere.map(p => p.name), ...offlineHere.map(seat => seat.name)]) firsts.set(firstOf(name), (firsts.get(firstOf(name)) ?? 0) + 1)
     const cell = (seat: Seat, key: string, self: boolean, online: boolean) => {
-      const first = (self ? 'You' : seat.name.split(' ')[0]) ?? seat.name
+      const first = self ? 'You' : (firsts.get(firstOf(seat.name)) ?? 0) > 1 ? seat.name : firstOf(seat.name)
       const label = (
         <Text wrap="truncate-end">
           {badge(seat)}
@@ -1743,6 +1754,7 @@ export const roomHooks: Hooks = on => {
           {heading('needs-you', needs.length ? `NEEDS YOU · ${view.needsYouCount}` : 'NEEDS YOU')}
           {needs.length === 0 && <Text dimColor>Nothing needs you</Text>}
           {needs.map(needItem)}
+          {view.needsYouCount > needs.length && <Text key="needs-more" dimColor>{`+${view.needsYouCount - needs.length} more need you: ✓ some of these to see them`}</Text>}
         </Box>
         {shareCard}
         <Box flexDirection="column" gap={between}>

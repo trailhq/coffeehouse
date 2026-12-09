@@ -1,6 +1,7 @@
 import { moreLine } from '../hooks/room-scene'
 import { breakable, inviteMessages, OLD_ENGINE_TEXT } from '../hooks/room'
 import { expect, test } from 'claude-code/testing'
+import { takePress } from '../hooks/one-yes'
 
 import { CLIP_ROWS, FEED_CLIP_ROWS, NO_BADGE, agentWord, badgeColour, clip, heardHow, hidesRoomText, historyText, HISTORY_TEXT_MAX, letters, roomText, roomView, rowsOf, saidHow, seatCells, seatSvg, SEAT_CELLS } from '../hooks/room-scene'
 
@@ -312,8 +313,11 @@ test('Done reacts, says who it was for, and what the pane showed as new is no lo
   }, 'terminal')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await ui.press({ key: 'done-194' })
-  expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 194, what: 'done' } })
+  // Named with the room it was pressed in: numbers are per room.
+  expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 194, what: 'done', room: 'main' } })
   expect(toasts.at(-1)).toBe('Marked ✓ done for Rushabh')
+  // Sent straight to the server, so no press is left armed for a chat react.
+  expect(takePress({ seq: 194, what: 'done' })).toBe(false)
   expect(looked).toEqual(['230'])
   await ui.press({ key: 'seen-194' })
   expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 194, what: 'seen' } })
@@ -381,6 +385,25 @@ test('wide, People sits beside Rooms above the messages; past five active a line
   const stacked = (await narrow.findAll({ type: 'Text' })).map(t => t.text)
   expect(stacked.findIndex(t => /^IN THIS ROOM/.test(t))).toBeLessThan(stacked.findIndex(t => /^ROOMS/.test(t)))
   await narrow.unmount()
+})
+
+test('past the eight drawn, Needs you says how many more', async ($, on) => {
+  const one = (seq: number) => ({ seq, from: 'Rushabh', kind: 'tell', to: ['Shrish'], body: `note ${seq}`, ago: '1m ago', mine: null, reactions: [] })
+  await roomSession($, on, { status: () => ({ ...STATUS, needsYou: Array.from({ length: 8 }, (_, n) => one(300 - n)), needsYouCount: 11 }) }, 'terminal')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: 'NEEDS YOU · 11' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: '+3 more need you: ✓ some of these to see them' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('two people with the same first name are drawn with their whole names', async ($, on) => {
+  const status = { ...STATUS, others: ['Prats Rao', 'Prats Shah'], active: ['Prats Rao', 'Prats Shah'], people: [STATUS.people[0], { name: 'Prats Rao', online: true, said: 'a', ago: '1m ago', minutes: 1 }, { name: 'Prats Shah', online: true, said: 'b', ago: '1m ago', minutes: 1 }] }
+  await roomSession($, on, { status: () => status }, 'terminal')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+  expect(texts.some(t => / Prats Rao$/.test(t))).toBe(true)
+  expect(texts.some(t => / Prats Shah$/.test(t))).toBe(true)
+  await ui.unmount()
 })
 
 test('nothing needs you says so', async ($, on) => {
