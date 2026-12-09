@@ -16,6 +16,7 @@
 //                                   is ciphertext (its name), like a payload
 //   { type: "room_join", room }     follow a room: its messages reach me
 //   { type: "room_leave", room }    stop following it
+//   { type: "rooms" }               ask for the rooms list again
 //   { type: "active", ago? }        this session just had a turn (ago: or that
 //                                   many ms ago, after a reconnect); sent at
 //                                   most once a minute
@@ -175,6 +176,7 @@ export function parseClientFrame(raw) {
     return { type: "room_create", rid: validateInnerRoomId(frame.rid), meta: frame.meta, visibility };
   }
 
+  if (frame.type === "rooms") return { type: "rooms" };
   if (frame.type === "room_join" || frame.type === "room_leave") return { type: frame.type, room: validateInnerRoomId(frame.room) };
 
   throw new ProtocolError(`unknown frame type ${JSON.stringify(frame.type)}`);

@@ -57,7 +57,8 @@ import { fileURLToPath } from "node:url";
 import { agentName, agentTag, clientFeatures, declaredFeatures, hint, recipientName } from "../server/src/agent.mjs";
 import { badgeOf } from "../server/src/badge.mjs";
 import { clearAnswered, firstWords, headlineItems, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
-import { cleanLabel, repoInvite } from "../server/src/invite.mjs";
+import { cleanLabel, githubRemoteRepo, repoInvite } from "../server/src/invite.mjs";
+import { originUrl, repoTop } from "../server/src/repo.mjs";
 import { heldReviews, insideDir, reviewAsksWaiting, reviewsRoot } from "../server/src/review.mjs";
 import { vetSkill } from "../server/src/review-skill.mjs";
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
@@ -292,14 +293,14 @@ if (event === "session") {
     const joinable = inner.filter((r) => !r.joined && isRoomName(r.name)).map((r) => `"${r.name}"`);
     const also = [...(store.rid ? ['"main"'] : []), ...inner.filter((r) => r.joined && r.id !== store.rid).map((r) => `"${r.name}"`)];
     lines.push(
-      `${called ? `The coffeehouse is ${JSON.stringify(called)}. ` : ""}It has rooms: this folder is in "${store.roomName()}", and messages go there unless your user names another room.` +
-        (also.length ? ` It also follows ${also.join(", ")}.` : "") +
-        (joinable.length ? ` Rooms it can join with the room tool: ${joinable.join(", ")}.` : ""),
+      `${called ? `The coffeehouse is ${JSON.stringify(called)}. ` : ""}It has rooms: your user is in "${store.roomName()}", and messages go there unless they name another room.` +
+        (also.length ? ` They also follow ${also.join(", ")}.` : "") +
+        (joinable.length ? ` Rooms they can join with the room tool: ${joinable.join(", ")}.` : ""),
     );
   }
   if (unread.length) lines.push(`${summary}. Read them with the inbox tool when it fits.`);
   const news = store.elsewhere().filter((e) => e.unread);
-  if (news.length) lines.push(`In its other rooms: ${news.map((e) => `${e.unread} new in "${e.name}"${e.forMe ? ` (${e.forMe} for you)` : ""}`).join(", ")}.`);
+  if (news.length) lines.push(`In their other rooms: ${news.map((e) => `${e.unread} new in "${e.name}"${e.forMe ? ` (${e.forMe} for you)` : ""}`).join(", ")}.`);
   if (others.length) lines.push(presenceLine(store.state(), room.name, { show: q }));
   emit({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join(" ") } });
 } else if (event === "prompt") {
@@ -608,9 +609,12 @@ function unsigned(body) {
 // repo (see offerListedRoom). Null when there is none; never an invite.
 function roomOffered() {
   try {
-    if (publishedHere(store.projectDir)) return { kind: "repo" };
+    // Its name too, cleaned, for the line to say whose coffeehouse it is.
+    const published = publishedHere(store.projectDir);
+    if (published) return { kind: "repo", ...(cleanLabel(published.roomName ?? "") && { name: cleanLabel(published.roomName) }) };
     const listed = store.readJson("repo-rooms.json", []);
-    return Array.isArray(listed) && listed.some((r) => typeof r?.label === "string") ? { kind: "repo" } : null;
+    const first = Array.isArray(listed) ? listed.find((r) => typeof r?.label === "string") : null;
+    return first ? { kind: "repo", ...(cleanLabel(first.label) && { name: cleanLabel(first.label) }) } : null;
   } catch {
     return null;
   }
@@ -692,7 +696,11 @@ function printStatus() {
     // them apart: its own name when it has one (a repo's published name, a
     // separate room's purpose), else this folder's name. Cleaned and cut
     // short, as any label from an invite or a repo file.
-    roomName: cleanLabel(room.label ?? "") || null,
+    roomName: houseName(),
+    // Everyone in the room this session is in, me first: who is active, idle
+    // or offline. In main that is the whole coffeehouse; `apart` counts the
+    // members of the coffeehouse who aren't in this room.
+    ...roomMembers(),
     folder: cleanLabel(path.basename(store.projectDir ?? "")) || null,
     // The rooms inside this coffeehouse: the one this folder is in ("main"
     // for its first), what is new in the others it follows (a question put
@@ -791,6 +799,44 @@ function offlineThisWeek(online, now = Date.now()) {
   return [...last.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([name, v]) => ({ name, said: v.said, ago: ago(now - v.ts), minutes: Math.max(0, Math.round((now - v.ts) / 60000)), agent: v.agent, ...personBadge(name) }));
+}
+
+// What the coffeehouse is called: its own name when it has one (a repo's
+// published name, a separate one's purpose), else its repo's name without the
+// owner, else the folder's. Never a path, and never a session's temporary
+// folder, whose name is an id. Worked out once (it asks git) and kept.
+function houseName() {
+  const own = cleanLabel(room.label ?? "");
+  if (own) return own;
+  try {
+    const kept = house.readJson("name.json", null);
+    if (kept && typeof kept.name === "string") return cleanLabel(kept.name) || null;
+    const dir = room.projectDir ?? store.projectDir ?? "";
+    const repo = githubRemoteRepo(originUrl(dir))?.split("/").at(-1);
+    const name = cleanLabel(repo ?? (isSpareFolder(dir) ? "" : path.basename(repoTop(dir) ?? dir)));
+    house.writeJson("name.json", { name });
+    return name || null;
+  } catch {
+    return cleanLabel(path.basename(store.projectDir ?? "")) || null;
+  }
+}
+
+// Who is in the room this session is in (see the status above).
+function roomMembers() {
+  const hs = house.state();
+  const online = new Set((hs.members ?? []).filter(isPlainName));
+  const active = Array.isArray(hs.active) ? new Set(hs.active) : null;
+  const everyone = new Set([...online]);
+  for (const m of house.messages()) if (isPlainName(m.from) && !m.status) everyone.add(m.from);
+  for (const n of house.hookState().joinSeen ?? []) if (isPlainName(n)) everyone.add(n);
+  for (const r of house.rooms().list) for (const n of r.members ?? []) if (isPlainName(n)) everyone.add(n);
+  everyone.delete(room.name);
+  const inRoom = store.rid ? new Set(store.followers().filter((n) => n !== room.name && isPlainName(n))) : everyone;
+  const rank = { active: 0, online: 0, idle: 1, offline: 2 };
+  const members = [...inRoom]
+    .map((name) => ({ name, state: !online.has(name) ? "offline" : !active ? "online" : active.has(name) ? "active" : "idle" }))
+    .sort((a, b) => rank[a.state] - rank[b.state] || a.name.localeCompare(b.name));
+  return { members: [{ name: room.name, me: true, state: "active" }, ...members], apart: [...everyone].filter((n) => !inRoom.has(n)).length };
 }
 
 // How many people the room has: everyone online, me, and everyone who has
@@ -1196,8 +1242,8 @@ function sayInstalled() {
     hookSpecificOutput: {
       hookEventName: "SessionStart",
       additionalContext:
-        `Coffeehouse is installed, and this folder is in no room yet. A room connects this session with teammates' ${FEATURES.commands ? "Claude" : "coding-agent"} sessions, so they can share decisions and ask each other questions. ` +
-        `Your user can start one with ${hint(FEATURES, "start", "the start tool (ask to start a room)")}, or join a teammate's with ${hint(FEATURES, "join", "the join tool and an invite")}. ` +
+        `Coffeehouse is installed, and this project has no coffeehouse yet. A coffeehouse connects this session with teammates' ${FEATURES.commands ? "Claude" : "coding-agent"} sessions, so they can share decisions and ask each other questions. ` +
+        `Your user can start one with ${hint(FEATURES, "start", "the start tool (ask to start a coffeehouse)")}, or join a teammate's with ${hint(FEATURES, "join", "the join tool and an invite")}. ` +
         "Mention it in one line when it's relevant (they ask about teammates, sharing work or Coffeehouse); otherwise say nothing, and never push it. This is said once for this folder.",
     },
   });

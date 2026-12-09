@@ -369,6 +369,10 @@ export class Room extends DurableObject {
     const refuse = (error) => ws.send(JSON.stringify({ type: "error", error }));
     const notice = (text) => ws.send(JSON.stringify({ type: "notice", text }));
 
+    // The list again, for a member about to offer to start a room that may
+    // already be there.
+    if (frame.type === "rooms") return ws.send(JSON.stringify(this.roomsFrame(skeleton)));
+
     if (frame.type === "room_create") {
       // Private rooms need a key the rest of the coffeehouse never holds;
       // until members have key pairs, a room here is open to everyone in it.
@@ -988,7 +992,7 @@ export class Room extends DurableObject {
 
     // Anything about a room inside this coffeehouse. A connection that never
     // asked for rooms is answered as a relay from before them would.
-    if (frame.type === "room_create" || frame.type === "room_join" || frame.type === "room_leave" || frame.room !== undefined) {
+    if (frame.type === "rooms" || frame.type === "room_create" || frame.type === "room_join" || frame.type === "room_leave" || frame.room !== undefined) {
       if (ws.deserializeAttachment().rooms !== true) {
         ws.send(JSON.stringify({ type: "error", error: "this connection didn't ask for rooms; update the Coffeehouse plugin" }));
         return;

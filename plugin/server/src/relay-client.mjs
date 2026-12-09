@@ -649,6 +649,15 @@ export class RelayConnection {
   // with the coffeehouse's key, or isn't a plain room name, is left out:
   // the name is a teammate's text. Then each room I follow is caught up,
   // once per connection.
+  // Asks the relay for the rooms list again and waits for it (a moment at
+  // most): before offering to start a room that someone may just have started.
+  async refreshRooms(maxMs = 2000) {
+    if (!this.roomsSupported || this.ws?.readyState !== 1 /* OPEN */) return false;
+    const got = new Promise((resolve) => (this.roomsWaiters ??= []).push(resolve));
+    this.ws.send(JSON.stringify({ type: "rooms" }));
+    return Promise.race([got.then(() => true), new Promise((r) => setTimeout(() => r(false), maxMs))]);
+  }
+
   async gotRooms(frame) {
     this.roomsSupported = true;
     const list = [];
@@ -673,6 +682,7 @@ export class RelayConnection {
       });
     }
     this.store.saveRooms(list);
+    for (const done of (this.roomsWaiters ?? []).splice(0)) done();
     if (this.ws?.readyState !== 1 /* OPEN */) return;
     for (const r of list) {
       if (!r.joined) {

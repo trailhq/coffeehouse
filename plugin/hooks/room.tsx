@@ -342,8 +342,8 @@ async function newMessage($: EngineInterface): Promise<void> {
 // an app Claude moves it, so it starts in the prompt box; in a terminal only
 // /cd moves a session, so that's what's filled in.
 async function openElsewhere($: EngineInterface, place: Place, graphic: boolean): Promise<void> {
-  if (!graphic) return void (await moveWithCd($, place, `Send it to move this session to ${place.label}, where its room is.`))
-  await $.prompt.fill({ text: `Move this session to ${place.path} and open its Coffeehouse room.` })
+  if (!graphic) return void (await moveWithCd($, place, `Send it to move this session to ${place.label}, where its coffeehouse is.`))
+  await $.prompt.fill({ text: `Move this session to ${place.path} and open its coffeehouse.` })
 }
 
 async function moveWithCd($: EngineInterface, place: Place, then: string): Promise<void> {
@@ -370,8 +370,8 @@ async function confirmJoin($: EngineInterface, entry: OpenRoom, typed: string, g
   if (!PLAIN_NAME.test(name)) return void $.ui.toast("A name is 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -", { timeoutMs: 6000 })
   if (!entry.here || !entry.invite) {
     await cancelJoin($)
-    if (!graphic) return void (await moveWithCd($, entry, `Send it to move this session to ${entry.label}, then join its room from /house.`))
-    await $.prompt.fill({ text: `Move this session to ${entry.path}, then join the Coffeehouse room it publishes in ${entry.file}, as ${name}.` })
+    if (!graphic) return void (await moveWithCd($, entry, `Send it to move this session to ${entry.label}, then join its coffeehouse from /house.`))
+    await $.prompt.fill({ text: `Move this session to ${entry.path}, then join the coffeehouse it publishes in ${entry.file}, as ${name}.` })
     return
   }
   const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't join ${entry.label}: ${why}`, { timeoutMs: 8000 })
@@ -392,10 +392,10 @@ async function confirmJoin($: EngineInterface, entry: OpenRoom, typed: string, g
       $.ui.log(said)
       $.ui.toast(`Joined ${entry.label} as ${name}. Sign in with GitHub to read and send: the code is in the chat.`, { timeoutMs: 10000 })
     } else if (/couldn't reach the relay/i.test(said)) {
-      $.ui.log(`Joined the Coffeehouse room ${entry.label} publishes, as ${name}. The relay can't be reached yet; Coffeehouse keeps trying.`)
+      $.ui.log(`Joined the coffeehouse ${entry.label} publishes, as ${name}. The relay can't be reached yet; Coffeehouse keeps trying.`)
       $.ui.toast(`Joined ${entry.label} as ${name}. Connecting when the relay can be reached.`, { timeoutMs: 8000 })
     } else {
-      $.ui.log(`Joined the Coffeehouse room ${entry.label} publishes, as ${name}.`)
+      $.ui.log(`Joined the coffeehouse ${entry.label} publishes, as ${name}.`)
       $.ui.toast(`Joined ${entry.label} as ${name}`, { timeoutMs: 4000 })
     }
     await resetView($)
@@ -409,14 +409,38 @@ async function confirmJoin($: EngineInterface, entry: OpenRoom, typed: string, g
 // with the name last used, for the person to send.
 async function joinInvite($: EngineInterface, value: string, name: string | null): Promise<void> {
   const invite = value.trim()
-  if (!/^up1\.[A-Za-z0-9_-]+$/.test(invite)) return void $.ui.toast('An invite starts with up1. Paste it whole.', { timeoutMs: 6000 })
+  if (!/^up1\.[A-Za-z0-9_-]+$/.test(invite) && !INVITE_CODE.test(invite)) return void $.ui.toast('Paste the invite code whole, like K7QM-4XPA-9RTW-HD3F.', { timeoutMs: 6000 })
   await $.prompt.fill({ text: `/coffeehouse:join ${invite}${name ? ` ${name}` : ''}` })
 }
 
-// Start, in the prompt box: the person sends it, and the invite comes back
-// in the chat to send by direct message.
-async function startHere($: EngineInterface, name: string | null): Promise<void> {
-  await $.prompt.fill({ text: `/coffeehouse:start${name ? ` ${name}` : ''}` })
+// An invite code as the relay makes them: four groups of four.
+const INVITE_CODE = /^[0-9A-HJKMNP-TV-Z]{4}(?:-[0-9A-HJKMNP-TV-Z]{4}){3}$/i
+
+// Start a coffeehouse, pressed: the press is the person's yes. It is made
+// here and now, open to whoever they invite (invite-only is a command away),
+// and the pane goes straight to the invite to send.
+async function startCoffeehouse($: EngineInterface, typed: string): Promise<void> {
+  const name = typed.trim()
+  if (!PLAIN_NAME.test(name)) return void $.ui.toast("First, the name teammates should see: 1 to 32 plain letters, digits, spaces or . ' _ -", { timeoutMs: 6000 })
+  const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't start one here: ${why}`, { timeoutMs: 8000 })
+  try {
+    const tool = await findTool($, 'start')
+    if (!tool) return void failed("start isn't available in this session yet; try again in a moment, or /coffeehouse:start")
+    const { said, isError } = await callServer($, tool, 'start', { name, visibility: 'public' }, `The user pressed Start as ${name} in the Coffeehouse pane.`)
+    if (isError) return void failed(said.replace(/\s+/g, ' ').trim().slice(0, 200) || 'the server refused it')
+    if (/^No coffeehouse was started/.test(said)) {
+      roomsReadFor = null
+      await poll($, true)
+      return void $.ui.toast('This repo already has a coffeehouse. Join it from the list.', { timeoutMs: 8000 })
+    }
+    $.ui.log(`Started a coffeehouse here as ${name}. Its first room is main. Next: invite a teammate (/house shows the code).`)
+    await resetView($)
+    await poll($, true)
+    const messages = inviteMessages(said)
+    if (messages) await update($, madeInvite, () => ({ ...messages, oneTime: false }))
+  } catch (err) {
+    failed(err instanceof Error ? err.message : String(err))
+  }
 }
 
 // A room inside the coffeehouse, pressed in the switcher: this folder moves
@@ -424,29 +448,35 @@ async function startHere($: EngineInterface, name: string | null): Promise<void>
 async function switchRoom($: EngineInterface, name: string): Promise<void> {
   try {
     const got = (await checkInbox($, ['switch', name], await projectDir($))) as { ok: boolean }
-    if (!got.ok) return void $.ui.toast(`Coffeehouse couldn't switch to ${name}. Try /coffeehouse:room ${name}.`, { timeoutMs: 6000 })
-    $.ui.toast(`This folder is in ${name} now: messages go there.`, { timeoutMs: 5000 })
+    if (!got.ok) return void $.ui.toast(`Coffeehouse couldn't switch to ${name}. Try /room ${name}.`, { timeoutMs: 6000 })
+    $.ui.toast(`You're in ${name} now.`, { timeoutMs: 4000 })
     await poll($, true)
   } catch (err) {
     $.ui.toast(`Coffeehouse couldn't switch rooms: ${err instanceof Error ? err.message : String(err)}`)
   }
 }
 
+// New room, pressed: the command goes in the prompt box, for the person to
+// finish with the room's name and send.
+async function newRoom($: EngineInterface): Promise<void> {
+  await $.prompt.fill({ text: '/room ' })
+}
+
 // Join, on a room this folder doesn't follow: joining goes through the
 // session (the relay is its to talk to), so the command is put in the prompt
 // box for the person to send.
 async function joinRoom($: EngineInterface, name: string): Promise<void> {
-  await $.prompt.fill({ text: `/coffeehouse:room ${name}` })
+  await $.prompt.fill({ text: `/room ${name}` })
 }
 
 // Share with the repo, pressed: the room's invite goes into the repo's
 // .coffeehouse.json, for the person to commit.
 async function shareWithRepo($: EngineInterface, label: string): Promise<void> {
-  const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't share the room: ${why}`, { timeoutMs: 8000 })
+  const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't share the coffeehouse: ${why}`, { timeoutMs: 8000 })
   try {
     const got = (await checkInbox($, ['publish', '--pane'], await projectDir($))) as { ok: boolean; file?: string; why?: string }
     if (!got.ok) return void failed(got.why ?? 'unknown reason')
-    $.ui.toast(`Added ${got.file} to ${label}. Commit it, and the room is offered to whoever works there.`, { timeoutMs: 8000 })
+    $.ui.toast(`Added ${got.file} to ${label}. Commit it, and the coffeehouse is offered to whoever works there.`, { timeoutMs: 8000 })
     roomsReadFor = null
     await poll($, true)
   } catch (err) {
@@ -454,21 +484,34 @@ async function shareWithRepo($: EngineInterface, label: string): Promise<void> {
   }
 }
 
-// The two messages in what the invite tool answers, each in a code block of
-// its own (see inviteReply in server/src/agent.mjs): the install steps, then
-// the invite. Null when it made none, and the answer says why.
+// The two commands in what the start and invite tools answer, each in a
+// code block of its own (see inviteReply in server/src/agent.mjs): the join
+// command, then the install command. Null when no invite was made, and the
+// answer says why.
 export function inviteMessages(said: string): { install: string; join: string } | null {
   const blocks = [...said.matchAll(/```text\n([\s\S]*?)\n```/g)].map(m => (m[1] ?? '').trim())
-  const [install, join] = blocks
+  const [join, install] = blocks
   return blocks.length === 2 && install && join ? { install, join } : null
+}
+
+// The code in a join command, to show on a line of its own; null for an
+// older, long invite, which is copied and not read.
+export function inviteCode(join: string): string | null {
+  return join.match(/[0-9A-HJKMNP-TV-Z]{4}(?:-[0-9A-HJKMNP-TV-Z]{4}){3}/)?.[0] ?? null
+}
+
+// The one message Copy invite copies, ready to paste to a teammate: how to
+// join, then the install command for someone who doesn't have Coffeehouse.
+export function inviteToPaste(made: { install: string; join: string }): string {
+  return `Join my coffeehouse in Claude Code:\n${made.join}\n\nNo Coffeehouse yet? Run this first, then restart Claude Code:\n${made.install}`
 }
 
 // Make an invite, pressed in a room of one: the invite tool makes it, as
 // /coffeehouse:invite does, and the pane shows its two messages to copy. A
 // private room's code is for one person and works once, so each press there
 // makes a new one; a public room's is the same code each time.
-async function makeInvite($: EngineInterface, oneTime: boolean): Promise<void> {
-  const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't make an invite: ${why}`, { timeoutMs: 8000 })
+async function makeInvite($: EngineInterface, oneTime: boolean, quiet = false): Promise<void> {
+  const failed = (why: string) => (quiet ? undefined : $.ui.toast(`Coffeehouse couldn't make an invite: ${why}`, { timeoutMs: 8000 }))
   try {
     const tool = await findTool($, 'invite')
     if (!tool) return void failed("invite isn't available in this session")
@@ -523,9 +566,15 @@ export async function openRoom($: EngineInterface): Promise<void> {
   await resetView($)
   await loadKeptPrivate($)
   roomsReadFor = null
-  await poll($, true)
+  const view = await poll($, true)
   paneOpen = true
   await $.ui.open({ id: PANE, title: TITLE })
+  // Alone in a coffeehouse anyone invited can join: its standing code is
+  // fetched as the pane opens, so the invite is there to copy, not a press
+  // away. A private one's codes are single-use, so each is asked for.
+  if (view.kind === 'room' && view.memberCount !== null && view.memberCount <= 1 && view.visibility !== 'private' && !(await read($, madeInvite))) {
+    await makeInvite($, false, true)
+  }
 }
 
 // The person read what's new: it leaves the pane and the line's count.
@@ -578,8 +627,11 @@ export const roomHooks: Hooks = on => {
   on('tool.call', { tool: ROOM_CHANGERS }, async ($, e, next) => {
     const done = await next(e)
     roomsReadFor = null
-    // Another room now, or none: the invite shown was the last room's.
-    await update($, madeInvite, () => null).catch(() => undefined)
+    // Another coffeehouse now, or none: the invite shown was the last one's.
+    // One just started comes with its invite, which the pane leads with.
+    const said = typeof (done as { text?: unknown })?.text === 'string' ? ((done as { text: string }).text) : ''
+    const fresh = inviteMessages(said)
+    await update($, madeInvite, () => (fresh ? { ...fresh, oneTime: /works once/.test(said) } : null)).catch(() => undefined)
     await poll($, true).catch(() => undefined)
     return done
   })
@@ -646,7 +698,7 @@ export const roomHooks: Hooks = on => {
       </Box>
     )
 
-    if (!view) return <Text dimColor>Reading the room…</Text>
+    if (!view) return <Text dimColor>Reading the coffeehouse…</Text>
     if (view.kind === 'outside') {
       // An older script, or one that couldn't read: what the pane said before.
       if (!found) {
@@ -666,14 +718,14 @@ export const roomHooks: Hooks = on => {
           <Box flexDirection="column" gap="lg">
             <Box flexDirection="column" gap="sm">
               <Box key="back-at" flexDirection="row" {...(graphic ? { position: 'relative' as const, left: -1.5 } : {})}>
-                <Button key="back" label="Back to rooms" plain onPress={() => cancelJoin($)} hover={{ color: 'text' }}>
-                  <Text dimColor>‹ Rooms</Text>
+                <Button key="back" label="Back" plain onPress={() => cancelJoin($)} hover={{ color: 'text' }}>
+                  <Text dimColor>‹ Back</Text>
                 </Button>
               </Box>
               <Box flexDirection="column">
                 <Text weight="semibold" wrap="truncate-end">{`Join ${entry.label}`}</Text>
                 <Box flexDirection="row" alignItems="center" gap={1}>
-                  {tag('repo-room', 'Repo room')}
+                  {tag('repo-room', 'From its repo')}
                   <Text dimColor size="footnote" wrap="truncate-end">{`Published in ${entry.file}`}</Text>
                 </Box>
               </Box>
@@ -689,7 +741,7 @@ export const roomHooks: Hooks = on => {
                 onInput={value => void update($, joinName, () => value)}
                 onSubmit={value => void confirmJoin($, entry, value, graphic)}
               />
-              <Text dimColor size="footnote">{found.name ? 'From your last room. Teammates see this.' : 'Teammates see this.'}</Text>
+              <Text dimColor size="footnote">{found.name ? 'From your last coffeehouse. Teammates see this.' : 'Teammates see this.'}</Text>
             </Box>
             <Box flexDirection="column" gap="sm">
               {heading('what-happens', 'WHAT HAPPENS')}
@@ -709,60 +761,87 @@ export const roomHooks: Hooks = on => {
           </Box>
         )
       }
-      // The rooms instead of an empty pane: the ones you're in (in other
-      // folders), the ones your repos publish, an invite, and Start, which a
-      // session with no folder can't keep a room in.
-      const firstRun = found.joined.length === 0 && found.open.length === 0
+      // No coffeehouse here: two steps, not a list. What Coffeehouse is for
+      // in a sentence; step 1 starts one with a single press (or joins the
+      // one this repo already has); step 2, inviting someone, waits on it.
+      // Under those, the quieter ways in: an invite code, and the
+      // coffeehouses this person could join or is in from other folders.
+      const mine = found.open.find(r => r.here)
       const canStart = !found.here.noFolder && !found.here.published
-      const lede = found.here.noFolder
-        ? "This session has no folder. Open or Join moves it to the room's folder."
-        : firstRun
-          ? 'Rooms you join, and rooms your repos publish, show up here.'
-          : `No room in ${found.here.label} yet.`
+      const startName = (await read($, joinName)) ?? found.name ?? ''
+      const step = (n: string, title: string, dim = false) => (
+        <Box flexDirection="row" gap={1}>
+          <Text dimColor={dim} weight="semibold">{n}</Text>
+          <Text dimColor={dim} weight="semibold" wrap="wrap">{title}</Text>
+        </Box>
+      )
+      const elsewhere = found.open.filter(r => r !== mine)
       return (
         <Box flexDirection="column" gap="lg">
           <Box flexDirection="column">
-            <Text weight="semibold">{firstRun ? 'No rooms yet' : 'Rooms'}</Text>
-            <Text dimColor size="footnote" wrap="wrap">{lede}</Text>
+            <Text weight="semibold">Coffeehouse</Text>
+            <Text wrap="wrap">Your Claude asks your teammate's Claude directly.</Text>
           </Box>
+          <Box key="step-1" flexDirection="column" gap="sm">
+            {step('1', mine ? `Join ${mine.roomName ?? mine.label}, this repo's coffeehouse` : 'Start a coffeehouse here')}
+            {mine ? (
+              <Box flexDirection="row" gap={1} alignItems="center">
+                <Button key={`join-${mine.path}`} label={`Join ${mine.roomName ?? mine.label}`} variant="primary" onPress={() => startJoin($, mine)} />
+              </Box>
+            ) : canStart ? (
+              <Box flexDirection="column" gap="sm">
+                {!found.name && (
+                  <Input
+                    key="start-name"
+                    placeholder="The name teammates see"
+                    value={startName}
+                    submitLabel="start"
+                    onInput={value => void update($, joinName, () => value)}
+                    onSubmit={value => void startCoffeehouse($, value)}
+                  />
+                )}
+                <Box flexDirection="row" gap={1} alignItems="center">
+                  <Button key="start" label={startName.trim() ? `Start as ${startName.trim()}` : 'Start a coffeehouse'} variant="primary" onPress={() => startCoffeehouse($, startName)} />
+                </Box>
+                <Text dimColor size="footnote" wrap="wrap">It starts with one room, main. Anyone you invite can join; /coffeehouse:make-private makes it invite-only later.</Text>
+              </Box>
+            ) : (
+              <Text dimColor size="footnote" wrap="wrap">{found.here.noFolder ? 'This session has no folder. Open a project folder first.' : 'This repo already has a coffeehouse: join it below.'}</Text>
+            )}
+          </Box>
+          <Box key="step-2" flexDirection="column">
+            {step('2', 'Invite a teammate', true)}
+            <Text dimColor size="footnote" wrap="wrap">You get a code to send them as soon as step 1 is done.</Text>
+          </Box>
+          <Box flexDirection="column" gap="sm">
+            {heading('have-invite', 'HAVE AN INVITE CODE?')}
+            <Input key="invite" placeholder="K7QM-4XPA-9RTW-HD3F" submitLabel="join" onSubmit={value => void joinInvite($, value, found.name)} />
+          </Box>
+          {elsewhere.length > 0 && (
+            <Box flexDirection="column" gap="sm">
+              {heading('can-join', 'COFFEEHOUSES YOU CAN JOIN')}
+              <Box flexDirection="column" gap="xs">
+                {elsewhere.map(r =>
+                  placeRow(`published-${r.path}`, r, tag(`tag-${r.path}`, 'From its repo'), <Button key={`join-${r.path}`} label="Join" onPress={() => startJoin($, r)} />),
+                )}
+              </Box>
+            </Box>
+          )}
           {found.joined.length > 0 && (
             <Box flexDirection="column" gap="sm">
-              {heading('your-rooms', 'YOUR ROOMS')}
+              {heading('your-rooms', 'YOUR COFFEEHOUSES, IN OTHER FOLDERS')}
               <Box flexDirection="column" gap="xs">
                 {found.joined.map(p => placeRow(`joined-${p.path}`, p, null, <Button key={`open-${p.path}`} label="Open" onPress={() => openElsewhere($, p, graphic)} />))}
               </Box>
             </Box>
           )}
-          {found.open.length > 0 && (
-            <Box flexDirection="column" gap="sm">
-              {heading('can-join', 'YOU CAN JOIN')}
-              <Box flexDirection="column" gap="xs">
-                {found.open.map(r =>
-                  placeRow(`published-${r.path}`, r, tag(`tag-${r.path}`, 'Repo room'), <Button key={`join-${r.path}`} label="Join" variant="primary" onPress={() => startJoin($, r)} />),
-                )}
-              </Box>
-              <Text dimColor size="footnote" wrap="wrap">Published by repos you've opened with Claude.</Text>
-            </Box>
-          )}
-          <Box flexDirection="column" gap="sm">
-            {heading('have-invite', 'HAVE AN INVITE?')}
-            <Input key="invite" placeholder="Paste an invite, up1.…" submitLabel="join" onSubmit={value => void joinInvite($, value, found.name)} />
-          </Box>
-          {canStart ? (
-            <Box flexDirection="column" gap="sm">
-              {heading('start-here', 'START ONE HERE')}
-              {placeRow('start-row', found.here, null, <Button key="start" label="Start" onPress={() => startHere($, found.name)} />)}
-            </Box>
-          ) : found.here.noFolder ? (
-            <Text dimColor size="footnote" wrap="wrap">To start a room, open a project folder first.</Text>
-          ) : null}
         </Box>
       )
     }
     if (view.kind === 'error') {
       return (
         <Box flexDirection="column">
-          <Text color="error">Can't read the room</Text>
+          <Text color="error">Can't read the coffeehouse</Text>
           <Text dimColor wrap="wrap">{view.why}</Text>
         </Box>
       )
@@ -1010,7 +1089,7 @@ export const roomHooks: Hooks = on => {
         <Box key="share" flexDirection="column" gap="sm" {...(graphic ? { backgroundColor: 'rgba(128,128,128,0.08)', padding: 1 } : {})}>
           <Text weight="semibold" wrap="wrap">{`Let everyone who works in ${found.here.label} join?`}</Text>
           <Text dimColor size="footnote" wrap="wrap">
-            Adds .coffeehouse.json with the room's invite. Once it's committed, anyone who can read the repo can join and read the room, and a teammate's next session there offers it.
+            Adds .coffeehouse.json with the invite. Once it's committed, anyone who can read the repo can join, and a teammate's next session there offers it.
           </Text>
           <Box flexDirection="row" gap={1} alignItems="center">
             <Button key="share-repo" label="Share with the repo" variant="primary" onPress={() => shareWithRepo($, found.here.label)} />
@@ -1026,35 +1105,25 @@ export const roomHooks: Hooks = on => {
     const alone = view.memberCount !== null && view.memberCount <= 1
     const made = alone ? await read($, madeInvite) : null
     const oneTime = view.visibility === 'private'
-    const copyable = (key: string, label: string, text: string, what: string) => (
-      <Box key={key} flexDirection="column" gap="xs">
-        <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
-          <Text dimColor size="footnote">{label}</Text>
-          <Button key={`copy-${key}`} label="Copy" onPress={() => copyMessage($, text, what, e.surface)} />
-        </Box>
-        <Markdown text={`\`\`\`text\n${text}\n\`\`\``} />
-      </Box>
-    )
+    // The code on a line of its own, one button that copies a message ready
+    // to paste (join line, and the install command for someone without
+    // Coffeehouse), and one line of caveat. Nothing else to read.
+    const code = made ? inviteCode(made.join) : null
     const inviteCard = alone ? (
       <Box key="invite" flexDirection="column" gap="sm" {...(graphic ? { backgroundColor: 'rgba(128,128,128,0.08)', padding: 1 } : {})}>
         <Text weight="semibold" wrap="wrap">Invite a teammate</Text>
+        {made && <Text key="invite-code" color="suggestion" weight="bold" wrap="wrap">{code ?? made.join}</Text>}
+        <Box flexDirection="row" gap={1} alignItems="center">
+          {made ? (
+            <Button key="copy-invite" label="Copy invite" variant="primary" onPress={() => copyMessage($, inviteToPaste(made), 'the invite', e.surface)} />
+          ) : (
+            <Button key="make-invite" label="Get an invite code" variant="primary" onPress={() => makeInvite($, oneTime)} />
+          )}
+          {made?.oneTime && <Button key="make-invite" label="Make another" onPress={() => makeInvite($, oneTime)} />}
+        </Box>
         <Text dimColor size="footnote" wrap="wrap">
-          {made
-            ? 'Send both to a teammate by direct message. Once they join, their Claude and yours can ask each other.'
-            : "It's just you here so far, and a room starts working with a second person. Make an invite and send it to a teammate by direct message."}
+          {!made ? "It's just you so far." : made.oneTime ? 'Send it by DM. It works once, within 12 hours: one code per teammate.' : 'Send it by DM: anyone with it can read the coffeehouse.'}
         </Text>
-        {made && copyable('invite-install', "1. If they don't have Coffeehouse yet", made.install, 'the install steps')}
-        {made && copyable('invite-join', '2. The invite', made.join, 'the invite')}
-        {made && (
-          <Text dimColor size="footnote" wrap="wrap">
-            {made.oneTime ? "It's for one person: it works once, within 12 hours. Make another for each teammate." : 'Anyone who has it can read the room, so keep it out of public channels.'}
-          </Text>
-        )}
-        {(!made || made.oneTime) && (
-          <Box flexDirection="row" gap={1} alignItems="center">
-            <Button key="make-invite" label={made ? 'Make another' : 'Make an invite'} variant={made ? undefined : 'primary'} onPress={() => makeInvite($, oneTime)} />
-          </Box>
-        )}
       </Box>
     ) : null
 
@@ -1082,7 +1151,7 @@ export const roomHooks: Hooks = on => {
         <Box flexDirection="column" gap="sm">
           <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
             <Box flexDirection="column" flexShrink={1}>
-              <Text weight="semibold" wrap="truncate-end">{view.title ?? 'Coffeehouse room'}</Text>
+              <Text weight="semibold" wrap="truncate-end">{view.title ?? 'Coffeehouse'}</Text>
               <Text dimColor size="footnote" wrap="truncate-end">{presence}</Text>
             </Box>
             {/* Unreads, a toggle drawn in text (the kit has no switch): ○ off,
@@ -1107,37 +1176,52 @@ export const roomHooks: Hooks = on => {
             </Box>
           )}
         </Box>
-        {/* The rooms inside the coffeehouse, once it has more than main: the
-            ones this folder follows, to switch between (the one it is in
-            marked, the others with what's new there), then the ones anyone
-            here can join. */}
-        {view.room !== null && (
+        {/* The rooms inside the coffeehouse, one to a row: the one you're
+            in marked, the others you follow with what's new there and a
+            press to switch, then the ones you can join, then a new one.
+            Shown once someone else is in, or once there is a second room. */}
+        {(view.room !== null || !alone) && (
           <Box flexDirection="column" gap="sm">
             <Text key="rooms" dimColor weight="semibold" size="footnote">ROOMS</Text>
-            <Box flexDirection="row" gap={1} alignItems="center" flexWrap="wrap">
-              {view.mine.map(r =>
+            <Box flexDirection="column">
+              {(view.room !== null ? view.mine : [{ name: 'main', here: true, unread: 0 }]).map(r =>
                 r.here ? (
-                  <Text key={`room-${r.name}`} weight="semibold">{`● ${r.name}`}</Text>
+                  <Box key={`room-${r.name}`} flexDirection="row" gap={1}>
+                    <Text color="suggestion">●</Text>
+                    <Text weight="semibold">{r.name}</Text>
+                    <Text dimColor>you're here</Text>
+                  </Box>
                 ) : (
-                  <Button key={`room-${r.name}`} label={`Switch to ${r.name}`} onPress={() => switchRoom($, r.name)}>
-                    <Text>{r.name}</Text>
-                    {r.unread > 0 ? <Text color="suggestion">{` ${r.unread} new`}</Text> : null}
-                  </Button>
+                  <Box key={`room-${r.name}`} flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
+                    <Box flexDirection="row" gap={1} flexShrink={1}>
+                      <Text dimColor>○</Text>
+                      <Text wrap="truncate-end">{r.name}</Text>
+                      {r.unread > 0 ? <Text color="suggestion">{`${r.unread} new`}</Text> : null}
+                    </Box>
+                    <Button key={`switch-${r.name}`} label={`Switch to ${r.name}`} onPress={() => switchRoom($, r.name)}>
+                      <Text>Switch</Text>
+                    </Button>
+                  </Box>
                 ),
               )}
-            </Box>
-            {view.joinable.map(r => (
-              <Box key={`joinable-${r.name}`} flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
-                <Text wrap="truncate-end">
-                  <Text>{r.name}</Text>
-                  <Text dimColor>{` · ${r.people === 1 ? '1 person' : `${r.people} people`}${r.by ? ` · started by ${r.by}` : ''}`}</Text>
-                </Text>
-                <Button key={`join-room-${r.name}`} label={`Join ${r.name}`} onPress={() => joinRoom($, r.name)}>
-                  <Text>Join</Text>
+              {view.joinable.map(r => (
+                <Box key={`joinable-${r.name}`} flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
+                  <Box flexDirection="row" gap={1} flexShrink={1}>
+                    <Text dimColor>○</Text>
+                    <Text wrap="truncate-end">{r.name}</Text>
+                    <Text dimColor wrap="truncate-end">{`${r.people === 1 ? '1 person' : `${r.people} people`}${r.by ? ` · by ${r.by}` : ''}`}</Text>
+                  </Box>
+                  <Button key={`join-room-${r.name}`} label={`Join ${r.name}`} onPress={() => joinRoom($, r.name)}>
+                    <Text>Join</Text>
+                  </Button>
+                </Box>
+              ))}
+              <Box key="new-room-at" flexDirection="row" {...(graphic ? { position: 'relative' as const, left: -1.5 } : {})}>
+                <Button key="new-room" label="New room" plain onPress={() => newRoom($)} hover={{ color: 'text' }}>
+                  <Text dimColor>＋ New room</Text>
                 </Button>
               </Box>
-            ))}
-            <Text dimColor size="footnote" wrap="wrap">{`Messages from here go to ${view.room}. /room <name> joins or starts another.`}</Text>
+            </Box>
           </Box>
         )}
         {inviteCard}
@@ -1149,16 +1233,33 @@ export const roomHooks: Hooks = on => {
           {page.map(item)}
           {hiddenCount > 0 && inPane('show-more', 'Show older messages', true, () => update($, feedShown, n => n + FEED_PAGE))}
         </Box>
-        {/* People, under its heading: you first, then everyone online, active then
-            idle, each with their picture and last words; then who is offline,
-            drawn the same but with no dot, under a line that opens them. */}
+        {/* Who is in this room, under the conversation: you first, then
+            everyone else in it, each on one row with a dot for active, idle
+            or offline. In main that is the whole coffeehouse; in another
+            room, a last line counts who isn't in it. A terminal gets the
+            names alone, so they read at a glance; an app keeps the seats. */}
         <Box flexDirection="column" gap="sm">
-          <Text key="people" dimColor weight="semibold" size="footnote">PEOPLE</Text>
-          {view.me && row(view.me, 'me', true)}
-          {view.online.map(p => row(seatBy.get(p.name) ?? quietSeat(p.name, p.active), `online-${p.name}`))}
-          {offlineCount > 0 && inPane('offline', `Offline · ${offlineCount}`, !offlineShown, () => update($, offlineOpen, was => !was))}
-          {offlineShown && view.offline.map(seat => row(seat, `offline-${seat.name}`))}
-          {offlineShown && view.offlineMore > 0 && <Text dimColor>{`+${view.offlineMore} more`}</Text>}
+          <Text key="people" dimColor weight="semibold" size="footnote">{`IN THIS ROOM (${view.members.length || 1 + view.online.length + offlineCount})`}</Text>
+          {graphic || view.members.length === 0 ? (
+            <Box flexDirection="column" gap="sm">
+              {view.me && row(view.me, 'me', true)}
+              {view.online.map(p => row(seatBy.get(p.name) ?? quietSeat(p.name, p.active), `online-${p.name}`))}
+              {offlineCount > 0 && inPane('offline', `Offline · ${offlineCount}`, !offlineShown, () => update($, offlineOpen, was => !was))}
+              {offlineShown && view.offline.map(seat => row(seat, `offline-${seat.name}`))}
+              {offlineShown && view.offlineMore > 0 && <Text dimColor>{`+${view.offlineMore} more`}</Text>}
+            </Box>
+          ) : (
+            <Box flexDirection="column">
+              {view.members.map(m => (
+                <Box key={`member-${m.name}`} flexDirection="row" gap={1}>
+                  <Text color={m.state === 'offline' ? undefined : m.state === 'idle' ? 'warning' : 'success'} dimColor={m.state === 'offline'}>{m.state === 'offline' ? '○' : '●'}</Text>
+                  <Text weight={m.me ? 'semibold' : undefined} dimColor={m.state === 'offline'} wrap="truncate-end">{m.me ? `You (${m.name})` : m.name}</Text>
+                  <Text dimColor>{m.me ? '' : view.awayNotes[m.name] ? `away · ${view.awayNotes[m.name]}` : m.state === 'online' ? 'online' : m.state}</Text>
+                </Box>
+              ))}
+            </Box>
+          )}
+          {view.apart > 0 && <Text key="apart" dimColor size="footnote">{`${view.apart === 1 ? '1 other person' : `${view.apart} other people`} in the coffeehouse ${view.apart === 1 ? "isn't" : "aren't"} in this room.`}</Text>}
         </Box>
       </Box>
     )

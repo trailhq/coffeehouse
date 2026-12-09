@@ -110,7 +110,7 @@ const clone = path.join(tmp("clone-"), "repo");
 execFileSync("git", ["clone", "-q", `file://${repo}`, clone], { stdio: "ignore" });
 const e = await session(clone);
 const offered = await e.call("start", { name: "Emil", visibility: "public" });
-assert.match(offered, /No room was started: this repo already has one/);
+assert.match(offered, /No coffeehouse was started: this repo already has one/);
 assert.match(offered, /0\. "[^"]+" \(public, listed on the relay by a member of that room\): join it with the join tool and repo_room: 0\./);
 assert.match(await e.call("join", { repo_room: 0, name: "Emil" }), /Joined as Emil/);
 console.log("directory ok");

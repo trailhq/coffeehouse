@@ -61,7 +61,7 @@ const outside = status(asha);
 assert.deepEqual(outside, { inRoom: false, dir: asha.dir, offer: null });
 say("1. Outside a room, what the line reads", JSON.stringify(outside));
 const note = JSON.parse(hook(asha, ["session"])).hookSpecificOutput.additionalContext;
-assert.match(note, /^Coffeehouse is installed, and this folder is in no room yet\./);
+assert.match(note, /^Coffeehouse is installed, and this project has no coffeehouse yet\./);
 assert.equal(hook(asha, ["session"]), "", "said once per folder");
 say("1. The note the agent gets at the folder's first session (the second session gets nothing)", note);
 
@@ -84,8 +84,8 @@ say("2. A room of one, what the line reads", JSON.stringify({ memberCount: alone
 const invited = await asha.call("invite");
 const blocks = [...invited.text.matchAll(/```text\n([\s\S]*?)\n```/g)].map((m) => m[1]);
 assert.equal(blocks.length, 2, invited.text);
-assert.match(blocks[1], CODE);
-say("2. The two messages the pane's Make an invite shows", blocks.join("\n\n"));
+assert.match(blocks[0], CODE);
+say("2. The join and install commands the pane's Copy invite carries", blocks.join("\n\n"));
 const code = inviteIn(invited.text);
 
 // 3. Someone joins: refused as Your Name, then in under their own.

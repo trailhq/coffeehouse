@@ -44,6 +44,10 @@ export type RoomView =
       room: string | null
       mine: { name: string; here: boolean; unread: number }[]
       joinable: { name: string; people: number; by: string | null }[]
+      // Everyone in this room, me first; empty from an older script. `apart`:
+      // members of the coffeehouse who aren't in it.
+      members: { name: string; me: boolean; state: 'active' | 'idle' | 'offline' | 'online' }[]
+      apart: number
       connected: boolean
       // How many teammates are online.
       here: number

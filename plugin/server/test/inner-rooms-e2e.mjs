@@ -97,7 +97,8 @@ const missing = await alice.call("room", { action: "open", name: "pricing" });
 assert.match(missing, /no room called "pricing"/);
 assert.match(missing, /Ask the user whether to start/);
 const started = await alice.call("room", { action: "create", name: "Pricing" });
-assert.match(started, /Started the room "pricing"/);
+assert.match(started, /^Started pricing\. You're in pricing now\./);
+assert.doesNotMatch(started, /folder/);
 assert.match(started, /only on their yes/);
 const tell = started.split("\n\n").at(-1);
 assert.match(tell, /\/coffeehouse:room pricing/);
@@ -117,13 +118,19 @@ assert.deepEqual(
 );
 const notYet = await bob.raw("history", { room: "pricing" });
 assert.equal(notYet.isError, true);
-assert.match(notYet.text, /doesn't follow the room "pricing" yet/);
+assert.match(notYet.text, /aren't in the room "pricing" yet/);
 const joined = await bob.call("room", { action: "open", name: "pricing" });
-assert.match(joined, /Joined "pricing"/);
-assert.match(joined, /In it: Alice/);
+assert.equal(joined, "Joined pricing. You're in pricing now. 1 unread: read them with the inbox tool. In it: Alice.");
 assert.match(await bob.call("history"), /Pricing page copy is in docs\/pricing\.md/);
 assert.equal(bob.status().room, "pricing");
 step("another member discovers the room, joins without an invite, and reads its history");
+
+// A room started a moment ago is found by asking the relay, not offered again.
+await alice.call("room", { action: "create", name: "pricing-test" });
+assert.match(await bob.call("room", { action: "open", name: "pricing-test" }), /^Joined pricing-test\. You're in pricing-test now\. Nothing said here yet\./);
+await bob.call("room", { action: "open", name: "pricing" });
+await alice.call("room", { action: "open", name: "pricing" });
+step("a room started seconds ago is joined, not offered as new");
 
 // 4. A question and its answer, in the room.
 const asked = await bob.call("send", { kind: "ask", body: "Is the annual discount still 20%?", to: ["Alice"] });
@@ -138,7 +145,9 @@ await until("Bob's answer", async () => /20% on annual/.test(await bob.call("his
 step("both exchange a question and an answer in the room");
 
 // 5. Bob goes back to main; Alice stays in pricing and gets a count.
-assert.match(await bob.call("room", { action: "open", name: "main" }), /is in "main" now/);
+assert.match(await bob.call("room", { action: "open", name: "main" }), /^You're in main now\./);
+assert.equal(await bob.call("room", { action: "open", name: "pricing" }), "You're in pricing now. 2 unread: read them with the inbox tool.");
+await bob.call("room", { action: "open", name: "main" });
 assert.equal(bob.status().room, "main");
 await bob.call("send", { kind: "tell", body: "Deploy freeze starts Friday" });
 await until("Alice's count for main", () => alice.status().elsewhere.find((e) => e.name === "main")?.unread >= 1);
@@ -152,7 +161,7 @@ assert.doesNotMatch(await bob.call("inbox"), /annual/);
 // Bob still follows pricing from main.
 await alice.call("send", { kind: "tell", body: "New tiers land Monday" });
 await until("Bob's count for pricing", () => bob.status().elsewhere.find((e) => e.name === "pricing")?.unread >= 1);
-assert.match(alice.hook("session"), /this folder is in \\"pricing\\", and messages go there unless your user names another room/);
+assert.match(alice.hook("session"), /your user is in \\"pricing\\", and messages go there unless they name another room/);
 step("switching back to main; the other room is counted, not interrupting");
 
 // 6. Carol, on the old plugin: main and only main.
@@ -181,7 +190,7 @@ step("a restarted session is still in its room, with its history");
 assert.match(await bob.call("room", { action: "leave", name: "pricing" }), /Left the room "pricing"/);
 await until("Bob no longer follows it", async () => /Rooms you can join: pricing/.test(await bob.call("room")));
 assert.match(await again.call("history"), /New tiers land Monday/);
-assert.match(await bob.call("room", { action: "open", name: "pricing" }), /Joined "pricing"/);
+assert.match(await bob.call("room", { action: "open", name: "pricing" }), /^Joined pricing\. You're in pricing now\./);
 assert.match(await bob.call("history"), /New tiers land Monday/);
 step("leaving a room keeps it for the others; joining again brings its history back");
 

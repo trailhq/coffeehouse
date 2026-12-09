@@ -37,6 +37,10 @@ export type Status = {
   room?: string
   elsewhere?: { name: string; unread: number; forMe?: number }[]
   rooms?: { name: string; joined: boolean; here?: boolean; people?: number; by?: string }[]
+  // Everyone in the room this session is in, me first, and how many members
+  // of the coffeehouse aren't in it.
+  members?: { name: string; me?: boolean; state?: string }[]
+  apart?: number
   folder?: string | null
   connected?: boolean
   others?: string[]
@@ -235,6 +239,8 @@ export function roomView(s: Status): RoomView {
     kind: 'room',
     title: named(s.roomName) ?? named(s.folder),
     ...innerRooms(s),
+    members: (s.members ?? []).filter(m => typeof m?.name === 'string').map(m => ({ name: m.name, me: m.me === true, state: (['active', 'idle', 'offline', 'online'] as const).find(k => k === m.state) ?? 'online' })),
+    apart: typeof s.apart === 'number' && s.apart > 0 ? s.apart : 0,
     connected: s.connected === true,
     here: (s.others ?? []).length,
     active: Array.isArray(s.active) ? s.active.length : null,

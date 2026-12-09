@@ -15,7 +15,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { REPO_ROOM_FILES, cleanLabel, decodeInvite, encodeInvite, repoInvite } from "./invite.mjs";
+import { REPO_ROOM_FILES, cleanLabel, decodeInvite, encodeInvite, githubRemoteRepo, repoInvite } from "./invite.mjs";
+import { originUrl } from "./repo.mjs";
 import { sameRelay } from "./store.mjs";
 import { autoJoinNote, isPlainName, isSpareFolder, membershipElsewhere, settings } from "./store.mjs";
 
@@ -358,9 +359,12 @@ function holds(a, b) {
 }
 
 // A folder as the pane shows it: its name, and its path with ~ for home.
+// Its name is the repo's, without the owner, when it has an origin: a
+// worktree's folder is named for the worktree, which says nothing to a person.
 function place(folder, userHome) {
   const shown = folder === userHome || folder.startsWith(userHome + path.sep) ? `~${folder.slice(userHome.length)}` : folder;
-  return { label: path.basename(folder) || folder, path: folder, shown };
+  const repo = cleanLabel(githubRemoteRepo(originUrl(folder))?.split("/").at(-1) ?? "");
+  return { label: repo || path.basename(folder) || folder, path: folder, shown };
 }
 
 function roomKey(relayUrl, room) {

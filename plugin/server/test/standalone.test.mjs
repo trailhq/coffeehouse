@@ -208,16 +208,26 @@ test("inviteText with a code shows the code and no up1", () => {
   assert.doesNotMatch(text, /or later/);
 });
 
-test("inviteReply gives the install steps and the invite as two code blocks, each copied on its own", async () => {
+test("inviteReply is short enough to scan: the join command, the install command under its label, one caveat", async () => {
   const { inviteReply, installText } = await import("../src/agent.mjs");
   const install = installText("https://github.com/acme/coffeehouse");
-  const message = inviteText(null, { repository: null, code: "K7QM-4XPA-9RTW-HD3F" });
-  const reply = inviteReply("Give the user this to send by direct message.", install, message);
-  const installAt = reply.indexOf("```text\n" + install + "\n```");
-  const inviteAt = reply.indexOf("```text\n" + message + "\n```");
-  assert.ok(installAt >= 0 && inviteAt > installAt, reply);
-  assert.match(reply, /each in its own code block/);
-  assert.match(reply, /restart/);
+  const message = inviteText(null, { repository: null, code: "K7QM-4XPA-9RTW-HD3F", oneTime: true });
+  const reply = inviteReply("Coffeehouse started.", install, message);
+  const [lead, blank, ...shown] = reply.split("\n");
+  assert.match(lead, /^Coffeehouse started\. Show the user only what is below/);
+  assert.equal(blank, "");
+  // What the person sees: nine lines, no sentence but the label and the caveat.
+  assert.deepEqual(shown, [
+    "```text",
+    "/coffeehouse:join K7QM-4XPA-9RTW-HD3F Your Name",
+    "```",
+    "If they don't have Coffeehouse:",
+    "```text",
+    "claude plugin marketplace add acme/coffeehouse && claude plugin install coffeehouse@coffeehouse",
+    "```",
+    "Send it by DM: anyone with it can read the coffeehouse.",
+  ]);
+  assert.match(inviteReply("x", install, message, "Send it by DM. It's for one person: it works once, within 12 hours.").split("\n").at(-1), /works once/);
 });
 
 test("a one-time invite says it works once", () => {

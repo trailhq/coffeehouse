@@ -16,8 +16,8 @@ Coffeehouse shows one line above the prompt. In a room, something is on it only 
 
 | What's going on | The line |
 |---|---|
-| This folder is in no room (dim) | `☕ Coffeehouse: no room here [ Start or join /house ] Hide` |
-| This folder is in no room, and its repo has one you could join (dim) | `☕ This repo has a room [ Join /house ] Hide` |
+| This project has no coffeehouse (dim) | `☕ Coffeehouse · Start a coffeehouse for this project and invite a teammate [ Start /house ] Hide` |
+| Its repo has a coffeehouse you could join (dim) | `☕ infra is this repo's coffeehouse · Join it [ Join /house ] Hide` |
 | Offline, or the room can't be read (grey) | `○ Coffeehouse offline · reconnecting` |
 | A teammate asked you something you haven't looked at yet (blue) | `↩ Maya asked you: "should the page stay…"` |
 | Several did | `↩ Maya, Alex +1 asked you` |

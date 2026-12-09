@@ -219,8 +219,8 @@ test('outside a room the line says Coffeehouse is here, and its button opens the
   await start($)
 
   const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
-  expect(await lineOf(ui)).toBe('☕ Coffeehouse: no room here')
-  expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Start or join /house')
+  expect(await lineOf(ui)).toBe('☕ Coffeehouse · Start a coffeehouse for this project and invite a teammate')
+  expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Start /house')
   await ui.press({ key: 'room' })
   expect(shown.opened).toEqual(['room'])
   expect(shown.toasts).toEqual([])
@@ -233,7 +233,7 @@ test('when the repo has a room to join, the line says that instead', async ($, o
   await start($)
 
   const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
-  expect(await lineOf(ui)).toBe('☕ This repo has a room')
+  expect(await lineOf(ui)).toBe('☕ This repo has a coffeehouse · Join it')
   expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Join /house')
   await ui.unmount()
 })
@@ -242,7 +242,7 @@ test('an older status script that only says it is outside a room still gets the 
   engine(on, [{ inRoom: false }], 0)
   await start($)
 
-  expect(await band($)).toBe('☕ Coffeehouse: no room here')
+  expect(await band($)).toBe('☕ Coffeehouse · Start a coffeehouse for this project and invite a teammate')
 })
 
 // Hide takes the line away for that folder, in this session and later ones,
@@ -270,7 +270,7 @@ test('a folder hidden in an earlier session draws nothing; another folder still 
   engine(on, [{ inRoom: false, dir: '/work/app', offer: null }, { inRoom: false, dir: '/work/other', offer: null }], 1)
   await start($)
 
-  expect(await band($)).toBe('☕ Coffeehouse: no room here')
+  expect(await band($)).toBe('☕ Coffeehouse · Start a coffeehouse for this project and invite a teammate')
 })
 
 test('a hidden folder still shows the room once it is in one', async ($, on) => {
@@ -342,6 +342,15 @@ test('a question to me outranks a join on the line, and the join is still toaste
 
   expect(shown.toasts).toEqual(['Maya joined the room · app'])
   expect((await band($))?.startsWith('↩ Shrish asked you')).toBe(true)
+})
+
+test("when the repo's coffeehouse has a name, the line says whose it is and what to do", async ($, on) => {
+  engine(on, [{ inRoom: false, dir: '/work/app', offer: { kind: 'repo', name: 'infra' } }], 0, { pane: true })
+  await start($)
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  expect(await lineOf(ui)).toBe("☕ infra is this repo's coffeehouse · Join it")
+  expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Join /house')
+  await ui.unmount()
 })
 
 // Welcome is beside the way into the coffeehouse, never in place of it.

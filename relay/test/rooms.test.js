@@ -247,3 +247,18 @@ test("a member removed from the coffeehouse is out of its rooms", opts, async ()
   room.broadcastRooms();
   assert.deepEqual(asha.last("rooms").rooms[0].members, ["Asha"]);
 });
+
+test("a member can ask for the rooms list again; a connection that didn't ask for rooms can't", opts, async () => {
+  const { join, say } = await setup();
+  const asha = join("Asha");
+  const ben = join("Ben");
+  const old = join("Old", { rooms: false });
+  await say(asha, { type: "room_create", rid: RID, meta: META });
+  const before = ben.of("rooms").length;
+  await say(ben, { type: "rooms" });
+  assert.equal(ben.of("rooms").length, before + 1);
+  assert.deepEqual(ben.last("rooms").rooms.map((r) => [r.id, r.joined]), [[RID, false]]);
+  await say(old, { type: "rooms" });
+  assert.equal(old.of("rooms").length, 0);
+  assert.match(old.last("error").error, /didn't ask for rooms/);
+});

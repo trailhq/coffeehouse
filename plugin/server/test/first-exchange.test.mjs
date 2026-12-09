@@ -41,7 +41,7 @@ test("outside a room, a session's start tells the agent Coffeehouse is installed
   const dir = tmp("coffeehouse-proj-");
   const said = JSON.parse(hook(home, dir, ["session", "--features=commands,wake"])).hookSpecificOutput;
   assert.equal(said.hookEventName, "SessionStart");
-  assert.match(said.additionalContext, /^Coffeehouse is installed, and this folder is in no room yet\./);
+  assert.match(said.additionalContext, /^Coffeehouse is installed, and this project has no coffeehouse yet\./);
   assert.match(said.additionalContext, /start one with \/coffeehouse:start, or join a teammate's with \/coffeehouse:join/);
   assert.match(said.additionalContext, /Mention it in one line when it's relevant .*never push it/);
   assert.equal(toldNoRoom(home, dir), true);
@@ -54,7 +54,7 @@ test("outside a room, a session's start tells the agent Coffeehouse is installed
 test("an agent without slash commands is told in plain words, and a repo's own room is offered instead", () => {
   const home = tmp("coffeehouse-test-");
   const plain = JSON.parse(hook(home, tmp("coffeehouse-proj-"), ["session"])).hookSpecificOutput.additionalContext;
-  assert.match(plain, /the start tool \(ask to start a room\)/);
+  assert.match(plain, /the start tool \(ask to start a coffeehouse\)/);
   assert.doesNotMatch(plain, /\/coffeehouse:/);
   // A repo that publishes a room: the offer to join it is the one thing said,
   // and the folder isn't marked as told.
@@ -80,13 +80,13 @@ test("outside a room, the status names the folder and whether its repo has a roo
   assert.deepEqual(status(home, dir), { inRoom: false, dir: fs.realpathSync(dir), offer: null });
   fs.writeFileSync(path.join(dir, ".coffeehouse.json"), JSON.stringify({ name: "Checkout team", invite: encodeInvite(INVITE) }));
   const offered = status(home, dir);
-  assert.deepEqual(offered.offer, { kind: "repo" });
+  assert.deepEqual(offered.offer, { kind: "repo", name: "Checkout team" });
   // Never the invite: the line only says there is a room.
   assert.doesNotMatch(JSON.stringify(offered), /up1\./);
   // A room the relay's directory listed for the repo counts too.
   const listed = tmp("coffeehouse-proj-");
   new Store(home, listed).writeJson("repo-rooms.json", [{ label: "infra", joinable: true }]);
-  assert.deepEqual(status(home, listed).offer, { kind: "repo" });
+  assert.deepEqual(status(home, listed).offer, { kind: "repo", name: "infra" });
 });
 
 // 2. A room of one, and 3. someone's first join.

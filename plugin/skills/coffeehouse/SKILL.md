@@ -37,10 +37,10 @@ Presence changes all the time, and the user sees it live in the status line. Som
 
 ## Rooms inside the coffeehouse
 
-A coffeehouse can have rooms beside `main`, the one everyone is in. Anyone in the coffeehouse can see them and join one without an invite (the `room` tool, or `/coffeehouse:room <name>`).
+A coffeehouse can have rooms beside `main`, the one everyone is in. Anyone in the coffeehouse can see them and join one without an invite (the `room` tool, or `/room <name>`). After a switch, say only `You're in <room> now.`.
 
-- This folder is in one room at a time. `send`, `inbox`, `history` and `status` act on that room. Pass `room` only when your user names another room they are in (`main` for the first one).
-- Only the room this folder is in wakes or interrupts the session. The other rooms it follows are counted on the line above the prompt (`3 new in pricing`); read one with `inbox` and its name when your user asks, or switch to it.
+- Your user is in one room at a time. `send`, `inbox`, `history` and `status` act on that room. Pass `room` only when your user names another room they are in (`main` for the first one).
+- Only the room your user is in wakes or interrupts the session. The other rooms they follow are counted on the line above the prompt (`3 new in pricing`); read one with `inbox` and its name when your user asks, or switch to it.
 - Never start, join, switch or leave a room on your own. Starting one needs your user's yes, and so does the note that tells `main` about it.
 - Someone who isn't in a room doesn't see what's said there. If a message is for them, say it in `main` or ask them to join.
 - Who is online, and away notes, are for the whole coffeehouse.

@@ -212,8 +212,8 @@ test("a session's start says which room the folder is in, and where messages go"
   store.setCurrentRoom(RID);
   store.appendMessage({ seq: 1, id: "m1", from: "Alex", kind: "tell", body: "main news", ts: Date.now() });
   const said = hook(store, ["session"]).hookSpecificOutput.additionalContext;
-  assert.match(said, /It has rooms: this folder is in "pricing", and messages go there unless your user names another room\. It also follows "main"\. Rooms it can join with the room tool: "design"\./);
-  assert.match(said, /In its other rooms: 1 new in "main"/);
+  assert.match(said, /It has rooms: your user is in "pricing", and messages go there unless they name another room\. They also follow "main"\. Rooms they can join with the room tool: "design"\./);
+  assert.match(said, /In their other rooms: 1 new in "main"/);
 });
 
 // Claude Code resolves a bare /name to a plugin's skill of that name before a
@@ -230,4 +230,43 @@ test("no skill has the name of the command that opens the pane", () => {
   const ran = [...source.matchAll(/on\('command\.run',\s*\{\s*command:\s*'([^']+)'/g)].map((m) => m[1]).filter((n) => n !== "cd");
   assert.deepEqual(ran, ["house"], "/room is the room skill's, not the pane's");
   assert.ok(skills.includes("room"));
+});
+
+test("the status lists everyone in the room, me first, and counts who in the coffeehouse isn't in it", () => {
+  const { store } = house();
+  store.saveRooms([listed(RID, "pricing", { members: ["Me", "Alex", "Dee"] })]);
+  store.updateState({ connected: true, members: ["Me", "Alex", "Sam"], active: ["Sam"] });
+  store.appendMessage({ seq: 1, id: "m1", from: "Kim", kind: "tell", body: "hi", ts: Date.now() });
+  const main = hook(store, ["status"]);
+  assert.deepEqual(main.members, [
+    { name: "Me", me: true, state: "active" },
+    { name: "Sam", state: "active" },
+    { name: "Alex", state: "idle" },
+    { name: "Dee", state: "offline" },
+    { name: "Kim", state: "offline" },
+  ]);
+  assert.equal(main.apart, 0, "main is everyone");
+  store.setCurrentRoom(RID);
+  const inner = hook(store, ["status"]);
+  assert.deepEqual(inner.members, [
+    { name: "Me", me: true, state: "active" },
+    { name: "Alex", state: "idle" },
+    { name: "Dee", state: "offline" },
+  ]);
+  assert.equal(inner.apart, 2, "Sam and Kim are in the coffeehouse, not in this room");
+});
+
+test("the room list is asked for again before a room is said to be missing", async () => {
+  const { store, room } = house();
+  const conn = new RelayConnection({ store, room });
+  assert.equal(await conn.refreshRooms(50), false, "nothing to ask while the relay keeps no rooms");
+  const sent = [];
+  conn.roomsSupported = true;
+  conn.ws = { readyState: 1, send: (wire) => sent.push(JSON.parse(wire)) };
+  const meta = await encrypt(room.key, { v: 1, name: "pricing-test" }, roomMetaContext("r1", RID));
+  const asked = conn.refreshRooms(2000);
+  assert.deepEqual(sent, [{ type: "rooms" }]);
+  await conn.handle(JSON.stringify({ type: "rooms", rooms: [{ id: RID, meta, visibility: "public", joined: false, members: ["Alex"], lastSeq: 0, lastTs: 0 }] }));
+  assert.equal(await asked, true);
+  assert.deepEqual(store.rooms().list.map((r) => r.name), ["pricing-test"]);
 });

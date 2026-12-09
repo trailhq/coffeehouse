@@ -48,7 +48,7 @@ type Status = {
   // Outside a room: the session's folder (what the person hides the line
   // for), and whether its repo has a room they could join.
   dir?: string | null
-  offer?: { kind?: string } | null
+  offer?: { kind?: string; name?: string } | null
   // How many people the room has ever had, me included; 1 is a room of one.
   memberCount?: number
   // Who came into the room for the first time, and when (see check-inbox).
@@ -227,9 +227,11 @@ function someNames(names: string[]): string {
 // Outside a room the line says Coffeehouse is here and what a press does:
 // join the room this folder's repo has, or start or join one. Dim, and it can
 // be hidden for the folder (see the Hide button), so it never nags.
-export const NO_ROOM = 'Coffeehouse: no room here'
-export const REPO_ROOM = 'This repo has a room'
-export const START_OR_JOIN = 'Start or join'
+// Outside a coffeehouse the line carries the next step in its own words,
+// never an absence: start one here, or join the one the repo has.
+export const NO_ROOM = 'Coffeehouse · Start a coffeehouse for this project and invite a teammate'
+export const REPO_ROOM = "This repo has a coffeehouse · Join it"
+export const START_OR_JOIN = 'Start'
 export const JOIN = 'Join'
 // A room of one: nothing happens in it until a second person is in.
 export const JUST_YOU = 'Just you so far'
@@ -237,7 +239,8 @@ export const INVITE = 'Invite a teammate'
 
 function outsideLine(s: Status): Headline {
   const offered = s.offer !== undefined && s.offer !== null
-  return { icon: '☕', lead: offered ? REPO_ROOM : NO_ROOM, action: offered ? JOIN : START_OR_JOIN, tone: 'quiet', notes: {}, unread: 0, outside: typeof s.dir === 'string' ? s.dir : '' }
+  const named = offered && typeof s.offer?.name === 'string' && s.offer.name.trim() ? `${s.offer.name.trim()} is this repo's coffeehouse · Join it` : REPO_ROOM
+  return { icon: '☕', lead: offered ? named : NO_ROOM, action: offered ? JOIN : START_OR_JOIN, tone: 'quiet', notes: {}, unread: 0, outside: typeof s.dir === 'string' ? s.dir : '' }
 }
 
 // The one thing to say, most pressing first, with a short note of each lower

@@ -18,7 +18,7 @@ import { formatStats, roomStats } from "./stats.mjs";
 import { MAX_ROUNDS, REVIEW_KINDS, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
 import { postReview, reviewRecord } from "./review-post.mjs";
 import { checkoutReview, removeCopy, reviewChecks, reviewDiff, reviewFile, runCheck } from "./review-copy.mjs";
-import { AGENT_LABEL, agentTag, clientFeatures, experimentalWakeDeclared, hint, installText, inviteReply, inviteText, isPlaceholderName, messageLabel, placeholderNameAnswer, plainClient, recipientName } from "./agent.mjs";
+import { AGENT_LABEL, agentTag, clientFeatures, experimentalWakeDeclared, hint, installText, inviteReply, inviteText, isPlaceholderName, PLACEHOLDER_NAME, messageLabel, placeholderNameAnswer, plainClient, recipientName } from "./agent.mjs";
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
 import { REPO_ROOM_FILES, badgeLink, badgeUrl, encodeInvite, githubRemoteRepo, newRoomRelay, repoInvite } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
@@ -293,7 +293,7 @@ function roomStore(named) {
   if (name === MAIN_ROOM) return store;
   const found = name && store.rooms().list.find((r) => r.name === name);
   if (!found) throw new Error(`There's no room called ${JSON.stringify(String(named).slice(0, 40))} in this coffeehouse. ${roomsLine()}`);
-  if (!found.joined) throw new Error(`This folder doesn't follow the room "${found.name}" yet. Join it with the room tool (action "open", name "${found.name}") first.`);
+  if (!found.joined) throw new Error(`You aren't in the room "${found.name}" yet. Join it with the room tool (action "open", name "${found.name}") first.`);
   return store.inner(found.id);
 }
 
@@ -304,7 +304,7 @@ function roomsLine() {
   const mine = list.filter((r) => r.joined);
   const open = list.filter((r) => !r.joined);
   const news = new Map(store.current().elsewhere().map((e) => [e.name, e.unread]));
-  const tag = (name, id) => `${name}${id === here ? " (this folder is in it)" : news.get(name) ? ` (${news.get(name)} new)` : ""}`;
+  const tag = (name, id) => `${name}${id === here ? " (you're here)" : news.get(name) ? ` (${news.get(name)} new)` : ""}`;
   return [
     `Rooms you're in: ${[tag(MAIN_ROOM, null), ...mine.map((r) => tag(r.name, r.id))].join(", ")}.`,
     open.length ? `Rooms you can join: ${open.map((r) => `${r.name} (${r.members.length} ${r.members.length === 1 ? "person" : "people"})`).join(", ")}.` : null,
@@ -314,6 +314,13 @@ function roomsLine() {
 }
 
 const inRoomWords = (view) => (view.rid ? ` in room "${view.roomName()}"` : "");
+
+// One short line on what waits in a room just entered.
+function hereLine(view) {
+  const unread = view.unread().length;
+  if (!view.messages().length) return " Nothing said here yet.";
+  return unread ? ` ${unread} unread: read them with the inbox tool.` : "";
+}
 
 // Waits until a room just joined has caught up with the relay's history.
 async function roomSettled(rid, maxMs = 4000) {
@@ -587,7 +594,7 @@ tool(
     quietSignIn(room);
     // A repo's file chose the relay: say so, since the person didn't.
     const where = REPO_ROOM_FILES.includes(chosen.source) ? `The room is on ${relayUrl}, the relay this repo names in ${chosen.source}.\n\n` : "";
-    const kind = visibility === "private" ? "Private room created: each invite works once, for one person. " : "Room created. ";
+    const kind = visibility === "private" ? "Private coffeehouse started, with its first room, main: each invite works once, for one person. " : "Coffeehouse started, with its first room, main. ";
     return text(where + kind + (await invitation()));
   },
 );
@@ -627,7 +634,7 @@ function repoRoomsAnswer(found) {
     return `${i}. ${label} (private${by}): ask ${ask} for an invite; they make one with /coffeehouse:invite.`;
   });
   return [
-    "No room was started: this repo already has one, and a second room splits the team.",
+    "No coffeehouse was started: this repo already has one, and a second splits the team.",
     ...lines,
     "",
     "Show the user these, and offer, in this order: join it (or ask for an invite, for a private one), or start a separate room anyway. Ask once and don't choose for them.",
@@ -702,16 +709,14 @@ async function invitation() {
   } catch (err) {
     got = { failed: err.message };
   }
-  const warning = isPrivate
-    ? "(it's for one person: it works once, within 12 hours, and nobody else can use it after them)"
-    : "(anyone who has it can read the room, so don't post it in a public channel)";
+  const caveat = isPrivate ? "Send it by DM. It's for one person: it works once, within 12 hours." : "Send it by DM: anyone with it can read the coffeehouse.";
   if (got.stale) return `No invite was made: ${STALE_INVITE}. Once the repo is pulled, ask again.`;
   if (got.code) {
-    return inviteReply(`Give the user this text to send their teammate by direct message ${warning}.`, installText(repository()), inviteText(null, { code: got.code, oneTime: got.oneTime === true }));
+    return inviteReply("Here is the invite for a teammate.", installText(repository()), inviteText(null, { code: got.code, oneTime: got.oneTime === true }), caveat);
   }
   if (isPrivate) {
     const why = got.notYet ? "the relay hasn't let this session in yet; try again in a moment" : got.failed;
-    return `Couldn't make an invite: ${why}. A private room has no other kind of invite.`;
+    return `Couldn't make an invite: ${why}. A private coffeehouse has no other kind of invite.`;
   }
   const why = got.unsupported
     ? "This relay doesn't support short codes yet, so here is the full invite."
@@ -719,7 +724,7 @@ async function invitation() {
       ? "The relay hasn't let this session in yet, so here is the full invite; /coffeehouse:invite gives a short code once it has."
       : `A short code couldn't be made (${got.failed}), so here is the full invite.`;
   const invite = encodeInvite({ ...room });
-  return inviteReply(`${why} Give the user this text to send their teammate by direct message ${warning}.`, installText(repository()), inviteText(invite));
+  return inviteReply(why, installText(repository()), `/coffeehouse:join ${invite} ${PLACEHOLDER_NAME}`, caveat);
 }
 
 tool(
@@ -1104,7 +1109,7 @@ tool(
         })
         .optional()
         .describe("Only for a message that is part of a pull request's review (see the coffeehouse skill): request and fixes are asks addressed to the reviewer; findings, waiting and decisions are answers"),
-      room: z.string().trim().max(40).optional().describe('Only when the user names another room of this coffeehouse that they are in ("main" for its first room). Left out, the message goes to the room this folder is in.'),
+      room: z.string().trim().max(40).optional().describe('Only when the user names another room of this coffeehouse that they are in ("main" for its first room). Left out, the message goes to the room the user is in.'),
     },
   },
   async ({ kind, body, reply_to, to, review, room: inRoom }) => {
@@ -1184,7 +1189,7 @@ tool(
       "grouped: true (when the user asks to see their inbox) returns them sorted into what's waiting on the user, replies to them, what was answered for them, and everything else.",
     inputSchema: {
       grouped: z.boolean().optional().describe("true to get the messages sorted into sections, when the user asks to see their inbox; leave out for the plain list"),
-      room: z.string().trim().max(40).optional().describe('Another room of this coffeehouse that the user is in ("main" for its first room). Left out: the room this folder is in.'),
+      room: z.string().trim().max(40).optional().describe('Another room of this coffeehouse that the user is in ("main" for its first room). Left out: the room the user is in.'),
     },
   },
   async ({ grouped, room: named }) => {
@@ -1430,7 +1435,7 @@ tool(
     description: "Show the room's recent messages from everyone, including your own, oldest first.",
     inputSchema: {
       limit: z.number().int().min(1).max(200).default(30),
-      room: z.string().trim().max(40).optional().describe('Another room of this coffeehouse that the user is in ("main" for its first room). Left out: the room this folder is in.'),
+      room: z.string().trim().max(40).optional().describe('Another room of this coffeehouse that the user is in ("main" for its first room). Left out: the room the user is in.'),
     },
   },
   async ({ limit, room: named }) => {
@@ -1525,7 +1530,7 @@ function roomStatusLines() {
   if (!connection?.roomsSupported && !store.rooms().list.length) return [];
   const view = store.current();
   return [
-    `This folder is in the room "${view.roomName()}"${view.rid ? `, with ${view.followers().join(", ") || "nobody else yet"}` : ", the one everyone in the coffeehouse is in"}: messages go there unless the user names another room.`,
+    `You're in the room "${view.roomName()}"${view.rid ? `, with ${view.followers().filter((n) => n !== store.room().name).join(", ") || "nobody else yet"}` : ", the one everyone in the coffeehouse is in"}: messages go there unless the user names another room.`,
     roomsLine(),
   ];
 }
@@ -1816,7 +1821,7 @@ tool(
   "room",
   {
     description:
-      'The rooms inside this project\'s coffeehouse. Everyone is in "main"; anyone in the coffeehouse can see the other rooms and join one without an invite. list: the rooms and which one this folder is in. open: join a room by name (nothing is sent, and its history comes with it) or switch this folder to one already joined; "main" switches back. create: start a new room, only after the user has said yes to starting it. leave: stop following a room. Messages go to the room this folder is in.',
+      'The rooms inside this project\'s coffeehouse. Everyone is in "main"; anyone in the coffeehouse can see the other rooms and join one without an invite. list: the rooms and which one the user is in. open: join a room by name (nothing is sent, and its history comes with it) or switch to one already joined; "main" switches back. create: start a new room, only after the user has said yes to starting it. leave: stop following a room. Messages go to the room the user is in. After a switch, tell the user only what the result says.',
     inputSchema: {
       action: z.enum(["list", "open", "create", "leave"]).default("list"),
       name: z.string().trim().max(40).optional().describe("The room's name: lowercase letters, digits and hyphens. Needed for open, create and leave."),
@@ -1834,12 +1839,15 @@ tool(
     }
     const name = roomNameFrom(typed);
     if (!name || (name !== MAIN_ROOM && !isRoomName(name))) return fail('Give the room\'s name: 1 to 32 lowercase letters, digits or hyphens, for example "pricing".');
-    const found = name === MAIN_ROOM ? null : store.rooms().list.find((r) => r.name === name);
+    let found = name === MAIN_ROOM ? null : store.rooms().list.find((r) => r.name === name);
     try {
+      // Someone may have started it a moment ago: ask the relay before
+      // saying there is no such room, or starting a second one by the name.
+      if (!found && name !== MAIN_ROOM && action !== "leave" && (await connection?.refreshRooms())) found = store.rooms().list.find((r) => r.name === name);
       if (action === "open") {
         if (name === MAIN_ROOM) {
           store.setCurrentRoom(null);
-          return text(`This folder is in "main" now, the room everyone in the coffeehouse is in. ${store.unread().length} unread there. Messages go to main from here on.`);
+          return text(`You're in main now.${hereLine(store)}`);
         }
         if (!found) return text(`There's no room called "${name}" in this coffeehouse yet. ${roomsLine()} Ask the user whether to start "${name}"; on a yes, call this tool with action "create".`);
         const joining = !found.joined;
@@ -1850,9 +1858,7 @@ tool(
         store.setCurrentRoom(found.id);
         const view = store.inner(found.id);
         const others = view.followers().filter((n) => n !== store.room().name);
-        return text(
-          `${joining ? `Joined "${name}"` : `Switched to "${name}"`}: this folder is in it now, and messages go there from here on. ${others.length ? `In it: ${others.join(", ")}.` : "Nobody else is in it yet."} ${view.messages().length} message(s) in its history, ${view.unread().length} unread; read them with the inbox or history tool. You still follow main and get a count of what's new there.`,
-        );
+        return text(`${joining ? `Joined ${name}. ` : ""}You're in ${name} now.${hereLine(view)}${joining && others.length ? ` In it: ${others.join(", ")}.` : ""}`);
       }
       if (action === "create") {
         if (name === MAIN_ROOM) return fail('"main" is the room every coffeehouse starts with. Pick another name.');
@@ -1862,17 +1868,17 @@ tool(
         store.setCurrentRoom(rid);
         const tell = `I started a room called "${name}" in this coffeehouse. Join it with /coffeehouse:room ${name} (update the Coffeehouse plugin if that command is missing).`;
         return text(
-          `Started the room "${name}"; this folder is in it now, and messages go there from here on. Anyone in the coffeehouse can see and join it; nobody has been told yet. Teammates on an older Coffeehouse only see main, so offer the user this note for main, and send it only on their yes (send tool, kind "tell", room "main"):\n\n${tell}`,
+          `Started ${name}. You're in ${name} now. Nobody has been told. Offer the user this note for main (teammates on an older Coffeehouse see only main), and send it only on their yes (send tool, kind "tell", room "main"):\n\n${tell}`,
         );
       }
       // leave
       if (name === MAIN_ROOM) return fail('Everyone in a coffeehouse is in "main". To leave the whole coffeehouse, use the leave tool, only when the user asks.');
-      if (!found?.joined) return text(`This folder doesn't follow a room called "${name}".`);
+      if (!found?.joined) return text(`You aren't in a room called "${name}".`);
       const wasHere = store.currentRoom() === found.id;
       await connection.leaveInnerRoom(found.id);
       store.inner(found.id).leave();
       if (wasHere) store.setCurrentRoom(null);
-      return text(`Left the room "${name}" and deleted its local messages.${wasHere ? ' This folder is back in "main".' : ""} The room stays for the others, and you can join it again.`);
+      return text(`Left the room "${name}" and deleted its local messages.${wasHere ? " You're in main now." : ""} The room stays for the others, and you can join it again.`);
     } catch (err) {
       return fail(`Couldn't ${action === "open" ? "open" : action} the room: ${err.message}.`);
     }
