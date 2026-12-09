@@ -1226,7 +1226,7 @@ test("the invite tool's answer is read as its two messages, and anything else as
   expect(inviteMessages('```text\nonly one\n```')).toBe(null)
 })
 
-test('a room of one leads with Invite a teammate: the code on its own line, one Copy invite, one line of caveat', async ($, on) => {
+test('a coffeehouse of one: Rooms with main and New room, then Messages, then IN THIS ROOM (1) with the invite open under you: the code, one Copy invite, one line of caveat', async ($, on) => {
   const calls: { server: string; tool: string }[] = []
   const copied: string[] = []
   const toasts: string[] = []
@@ -1243,7 +1243,7 @@ test('a room of one leads with Invite a teammate: the code on its own line, one 
     toasts.push(e.text)
     return { value: undefined }
   })
-  // A repo that publishes none yet: the share card is offered too, under the invite.
+  // A repo that publishes none yet: the share card is offered too.
   const rooms = { ...ROOMS, here: { ...ROOMS.here, published: false }, open: [] }
   await roomSession($, on, { status: () => ALONE, step: argv => (argv.includes('rooms') ? rooms : undefined) })
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
@@ -1251,10 +1251,19 @@ test('a room of one leads with Invite a teammate: the code on its own line, one 
   const texts = async () => (await ui.findAll({ type: 'Text' })).map(t => t.text)
   const before = await texts()
   expect(before).toContain('Invite a teammate')
-  expect(before.indexOf('Invite a teammate')).toBeLessThan(before.indexOf('Let everyone who works in infra join?'))
-  expect(before).not.toContain('Nothing said yet.')
-  // Alone in a coffeehouse with only main: no Rooms list to read past.
-  expect(before).not.toContain('ROOMS')
+  // Rooms is there from the start, with main and New room: a room can be
+  // started before anyone joins.
+  expect(before).toContain('ROOMS (1)')
+  expect(before).toContain('+ New room')
+  expect(before).toContain('main')
+  expect(await ui.find({ type: 'Button', key: 'new-room' })).toBeTruthy()
+  // Header, Rooms, Messages, then the people, the invite open as their empty state.
+  const at = (t: string) => before.indexOf(t)
+  expect(at('ROOMS (1)')).toBeLessThan(at('MESSAGES'))
+  expect(at('MESSAGES')).toBeLessThan(at('IN THIS ROOM (1)'))
+  expect(at('IN THIS ROOM (1)')).toBeLessThan(at('Invite a teammate'))
+  expect(before).not.toContain('+ Invite a teammate')
+  expect(before.filter(t => t === 'Invite a teammate')).toHaveLength(1)
   // Anyone invited can join this one, so its code was fetched as the pane opened.
   expect(calls.at(-1)).toMatchObject({ server: 'plugin_coffeehouse_coffeehouse', tool: 'invite' })
   const after = await texts()
@@ -1488,6 +1497,10 @@ test('with others in the coffeehouse, Invite in the header or under the people o
   expect(made).toBe(1)
   const open = await texts()
   expect(open.slice(open.indexOf('Invite a teammate'), open.indexOf('Invite a teammate') + 3)).toEqual(['Invite a teammate', 'K7QM-4XPA-9RTW-HD3F', 'Send it by DM: anyone with it can read the coffeehouse.'])
+  // Opened in the people's place, in place of their row: one block, never a second at the top.
+  expect(open.indexOf('Invite a teammate')).toBeGreaterThan(open.findIndex(t => /^IN THIS ROOM/.test(t)))
+  expect(open).not.toContain('+ Invite a teammate')
+  expect(open.filter(t => t === 'Invite a teammate')).toHaveLength(1)
   expect(await ui.find({ type: 'Button', key: 'copy-invite' })).toBeTruthy()
   await ui.press({ key: 'close-invite' })
   expect(await ui.find({ type: 'Button', key: 'copy-invite' })).toBeFalsy()

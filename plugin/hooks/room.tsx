@@ -1193,10 +1193,9 @@ export const roomHooks: Hooks = on => {
         </Box>
       ) : null
 
-    // A room of one, first: nothing happens in it until a second person is
-    // in, so the pane leads with the way to get one. One sentence and a
-    // button; pressed, the two messages to send, each with Copy. Above the
-    // share card, which is the slower way to the same end.
+    // In a coffeehouse of one, nothing happens until a second person is in,
+    // so the people section's empty state is the invite, open: the code, one
+    // Copy and one caveat line, in place of the Invite a teammate row.
     const alone = view.memberCount !== null && view.memberCount <= 1
     const inviting = alone || (await read($, inviteOpen))
     const made = inviting ? await read($, madeInvite) : null
@@ -1294,9 +1293,9 @@ export const roomHooks: Hooks = on => {
             if need be. The one you're in is first, then what has something
             new, then the others you're in, then the rest; past eight rows
             the list folds. New room is on the heading's row, so it is in
-            sight however long the list. Shown once someone else is in, or
-            once there is a second room. */}
-        {(view.room !== null || !alone) && (
+            sight however long the list. Shown in every coffeehouse, one of
+            one included: a room can be started before anyone joins. */}
+        {(
           <Box flexDirection="column" gap="sm">
             <Box key="rooms-head" flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
               <Text key="rooms" dimColor weight="semibold" size="footnote">{`ROOMS (${view.list.length})`}</Text>
@@ -1328,7 +1327,6 @@ export const roomHooks: Hooks = on => {
             </Box>
           </Box>
         )}
-        {inviteCard}
         {shareCard}
         <Box flexDirection="column" gap="sm">
           {/* In a room of one the invite above is the next step; "Nothing
@@ -1337,7 +1335,7 @@ export const roomHooks: Hooks = on => {
               Unreads filter, a toggle drawn in text (the kit has no switch):
               ○ off, ● on, in the accent color. Not drawn over the empty feed
               of a coffeehouse of one, where there is nothing to filter. */}
-          {!(alone && feed.length === 0 && !onlyNew) && (
+          {(
             <Box key="feed-head" flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
               <Box flexDirection="row" gap={1} alignItems="center">
                 <Text key="messages" dimColor weight="semibold" size="footnote">MESSAGES</Text>
@@ -1352,14 +1350,14 @@ export const roomHooks: Hooks = on => {
             </Box>
           )}
           {/* In a narrow pane what is new takes a row of its own, so the heading never wraps. */}
-          {narrow && view.freshCount > 0 && view.freshUpTo !== null && !(alone && feed.length === 0 && !onlyNew) && (
+          {narrow && view.freshCount > 0 && view.freshUpTo !== null && (
             <Box key="feed-new" flexDirection="row" gap={1} alignItems="center">
               <Text color="suggestion" size="footnote">{view.freshCount} new</Text>
               <Text dimColor size="footnote">·</Text>
               <Button key="looked" label="Mark all read" plain dimColor onPress={() => markLooked($, view.freshUpTo as number)} />
             </Box>
           )}
-          {feed.length === 0 && !(alone && !onlyNew) && <Text dimColor>{onlyNew ? "You're all caught up." : 'Nothing said yet.'}</Text>}
+          {feed.length === 0 && <Text dimColor>{onlyNew ? "You're all caught up." : 'Nothing said yet.'}</Text>}
           {page.map(item)}
           {hiddenCount > 0 && inPane('show-more', 'Show older messages', true, () => update($, feedShown, n => n + FEED_PAGE))}
         </Box>
@@ -1375,11 +1373,16 @@ export const roomHooks: Hooks = on => {
           {offlineCount > 0 && inPane('offline', `Offline · ${offlineCount}`, !offlineShown, () => update($, offlineOpen, was => !was))}
           {offlineShown && offlineHere.map(seat => row(seat, `offline-${seat.name}`, false, true))}
           {offlineShown && offlineMore > 0 && <Text dimColor>{`+${offlineMore} more`}</Text>}
-          <Box key="invite-row-at" flexDirection="row" {...(graphic ? { position: 'relative' as const, left: -1.5 } : {})}>
-            <Button key="invite-row" label="Invite a teammate" plain onPress={() => openInvite()} hover={{ color: 'text' }}>
-              <Text dimColor>+ Invite a teammate</Text>
-            </Button>
-          </Box>
+          {/* The people's empty state: in a coffeehouse of one, the invite
+              block, open; once someone else is in, a row that opens the same
+              block in this same place. */}
+          {inviteCard ?? (
+            <Box key="invite-row-at" flexDirection="row" {...(graphic ? { position: 'relative' as const, left: -1.5 } : {})}>
+              <Button key="invite-row" label="Invite a teammate" plain onPress={() => openInvite()} hover={{ color: 'text' }}>
+                <Text dimColor>+ Invite a teammate</Text>
+              </Button>
+            </Box>
+          )}
           {view.apart > 0 && <Text key="apart" dimColor size="footnote">{`${view.apart === 1 ? '1 other person' : `${view.apart} other people`} in the coffeehouse ${view.apart === 1 ? "isn't" : "aren't"} in this room.`}</Text>}
         </Box>
       </Box>
