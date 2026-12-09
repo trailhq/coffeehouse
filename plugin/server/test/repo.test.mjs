@@ -9,7 +9,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { openFromRepo, sealForRepo } from "../src/codes.mjs";
 import { listRepoRooms, registerRepoRoom } from "../src/relay-client.mjs";
-import { repoKeyOf, rootCommits, shouldRegister } from "../src/repo.mjs";
+import { repoKeyOf, rootCommits, sharedWithRepo, shouldRegister } from "../src/repo.mjs";
 
 const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 const git = (dir, ...args) => execFileSync("git", ["-C", dir, "-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -73,8 +73,11 @@ test("sealForRepo round-trips and fails with another commit", async () => {
   await assert.rejects(openFromRepo("beef", sealed));
 });
 
-test("shouldRegister: creator yes; member with the repo file yes; a non-creator without the repo file doesn't register", () => {
-  assert.equal(shouldRegister({ creator: true, repoFilePublishesThisRoom: false }), true);
+test("shouldRegister: creator who shared yes; member with the repo file yes; a non-creator without the repo file doesn't register", () => {
+  assert.equal(shouldRegister({ creator: true, shared: true, repoFilePublishesThisRoom: false }), true);
+  // Started with one press in the pane: found only by the people sent its code.
+  assert.equal(shouldRegister({ creator: true, repoFilePublishesThisRoom: false }), false);
+  assert.equal(shouldRegister({ creator: true, shared: false, repoFilePublishesThisRoom: true }), true);
   assert.equal(shouldRegister({ creator: false, repoFilePublishesThisRoom: true }), true);
   assert.equal(shouldRegister({ creator: false, repoFilePublishesThisRoom: false }), false);
 });
@@ -194,4 +197,12 @@ test("relayRooms reads which kinds of room a relay keeps; an older relay keeps p
   assert.deepEqual(await relayRooms(RELAY, async () => new Response(JSON.stringify({ rooms: { visibilities: ["private"], inviteTtlHours: 12 } }))), { visibilities: ["private"], inviteTtlHours: 12 });
   assert.deepEqual(await relayRooms(RELAY, async () => new Response(JSON.stringify({ github: null }))), { visibilities: ["public"] });
   assert.deepEqual(await relayRooms(RELAY, async () => new Response("no", { status: 404 })), { visibilities: ["public"] });
+});
+
+test("sharedWithRepo: the person's choice, or a room an older version already listed", () => {
+  assert.equal(sharedWithRepo({ repoShare: true }), true);
+  assert.equal(sharedWithRepo({ registered: ["abc:public"] }), true);
+  assert.equal(sharedWithRepo({ registered: [] }), false);
+  assert.equal(sharedWithRepo({}), false);
+  assert.equal(sharedWithRepo(null), false);
 });

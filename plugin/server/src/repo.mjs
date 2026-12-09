@@ -38,11 +38,21 @@ export function repoKeyOf(commit) {
   return createHash("sha256").update(`coffeehouse-repo:${commit}`).digest("base64url");
 }
 
-// Who lists a room under the repo they're in: its creator, or a member whose
-// repo publishes this very room. A member who joined from an unrelated
-// folder never does, or the room would show up under repos it isn't for.
-export function shouldRegister({ creator, repoFilePublishesThisRoom }) {
-  return creator === true || repoFilePublishesThisRoom === true;
+// Who lists a room under the repo they're in: its creator, once they chose
+// to share it with the repo (`shared`: the start skill's choice, or Share
+// with the repo in the pane), or a member whose repo publishes this very
+// room. A room started with one press in the pane is found only by the
+// people sent its code. A member who joined from an unrelated folder never
+// lists it, or the room would show up under repos it isn't for.
+export function shouldRegister({ creator, shared = false, repoFilePublishesThisRoom }) {
+  return (creator === true && shared === true) || repoFilePublishesThisRoom === true;
+}
+
+// Whether the person chose to share this room with its repo. A room already
+// listed (by a version from before this choice) counts as shared, so the
+// rooms people already find from their clones stay listed.
+export function sharedWithRepo(room) {
+  return room?.repoShare === true || (Array.isArray(room?.registered) && room.registered.length > 0);
 }
 
 // The repo's top folder, or null.
