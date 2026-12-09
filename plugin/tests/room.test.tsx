@@ -951,7 +951,8 @@ test('a room of one in a repo that publishes none is offered to the repo, once',
   })
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', text: 'Let everyone who works in infra join?' })).toBeTruthy()
+  // Who can join is said plainly; sharing with the repo is its own choice.
+  expect(await ui.find({ type: 'Text', text: 'Only people you send the code to can join.' })).toBeTruthy()
   await ui.press({ key: 'share-repo' })
   expect(ran.some(argv => argv.includes('publish'))).toBe(true)
   expect(toasts.at(-1)).toBe('Added .coffeehouse.json to infra. Commit it, and the coffeehouse is offered to whoever works there.')
@@ -1354,12 +1355,14 @@ test('with no coffeehouse, the pane is two steps: Start makes one here, open to 
     "Your Claude asks your teammate's Claude directly.",
     '1',
     'Start a coffeehouse here',
-    'Your name:',
-    'It starts with one room, main. Anyone you invite can join; /coffeehouse:make-private makes it invite-only later.',
+    'Your name',
+    'It starts with one room, main. Only people you send the code to can join.',
     '2',
     'Invite a teammate',
     'You get a code to send them as soon as step 1 is done.',
     'HAVE AN INVITE CODE?',
+    'Code',
+    'Tab moves · Enter confirms · Esc cancels',
   ])
   // The name is asked for only because none is known; nothing else is.
   await ui.press({ key: 'start' })
@@ -1367,7 +1370,7 @@ test('with no coffeehouse, the pane is two steps: Start makes one here, open to 
   await ui.input({ key: 'start-name', text: 'Asha', kind: 'change' })
   expect((await ui.find({ type: 'Button', key: 'start' }))?.props.label).toBe('Start as Asha')
   await ui.press({ key: 'start' })
-  expect(calls.at(-1)).toMatchObject({ tool: 'start', args: { name: 'Asha', visibility: 'public' } })
+  expect(calls.at(-1)).toMatchObject({ tool: 'start', args: { name: 'Asha', visibility: 'public', share_with_repo: false } })
   // Started: the pane leads with the invite, its code already there.
   const after = (await texts()).filter(t => t !== '●')
   expect(after.slice(after.indexOf('You'), after.indexOf('You') + 6)).toEqual(['You', 'active', 'just you so far', 'Coffeehouse code', 'K7QM-4XPA-9RTW-HD3F', 'Send it to a teammate by DM.'])
@@ -1453,8 +1456,9 @@ test('the rooms are a list, one to a row, and IN THIS ROOM seats its members wit
   // No server to call here, so joining falls back to the command in the prompt.
   await ui.press({ key: 'room-design' })
   expect(filled.at(-1)).toBe('/room design')
+  // New room opens a form in the pane, its name field first and focused.
   await ui.press({ key: 'new-room' })
-  expect(filled.at(-1)).toBe('/room ')
+  expect((await ui.find({ type: 'Input', key: 'new-room-name' }))?.props.autoFocus).toBe(true)
   void ran
   await ui.unmount()
 })
@@ -1609,5 +1613,46 @@ test('fifty rooms: eight rows, the one you are in first, then Show all 50; press
   expect(toasts.at(-1)).toBe("You're in room-49 now.")
   await ui.press({ key: 'rooms-all' })
   expect(await rows()).toHaveLength(8)
+  await ui.unmount()
+})
+
+// Every form's first field takes the keyboard as it opens, and every field is
+// drawn the same way: a label at its left, in a box, with a dim example.
+test('each form in the pane opens with the keyboard in its first field', async ($, on) => {
+  const fields = async (ui: { findAll: (q: object) => Promise<{ props: Record<string, unknown> }[]> }) => (await ui.findAll({ type: 'Input' })).map(i => ({ key: String(i.props.key ?? ''), focus: i.props.autoFocus === true }))
+  // Start: your name, first and focused.
+  {
+    const fresh = { here: { label: 'infra', path: '/work', shown: '~/work', noFolder: false, repo: true, published: false }, name: null, joined: [], open: [] }
+    await roomSession($, on, { status: () => ({ inRoom: false }), step: argv => (argv.includes('rooms') ? fresh : undefined) })
+    await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    const got = await fields(ui)
+    expect(got[0]).toEqual({ key: 'start-name', focus: true })
+    expect(got.filter(f => f.focus)).toHaveLength(1)
+    expect(await ui.find({ type: 'Text', text: 'Your name' })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: 'Tab moves · Enter confirms · Esc cancels' })).toBeTruthy()
+    await ui.unmount()
+  }
+})
+
+test('New room: the name field first and focused, Create dim until a name is typed, and an empty Create says why beside the field', async ($, on) => {
+  on('ui.toast', () => ({ value: undefined }))
+  await roomSession($, on, { status: () => ({ ...STATUS, room: 'main', rooms: [], elsewhere: [] }) })
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'new-room' })
+  const input = await ui.find({ type: 'Input', key: 'new-room-name' })
+  expect(input?.props.autoFocus).toBe(true)
+  // The pane asked for the keyboard; this test's surface holds none to give,
+  // so the field says to click it, in place of its example.
+  expect(input?.props.placeholder).toBe('Click here to type')
+  expect(await ui.find({ type: 'Text', text: 'Click the field, then type.' })).toBeTruthy()
+  const all = (await ui.findAll({ type: 'Input' })).map(i => i.props.key)
+  expect(all[0]).toBe('new-room-name')
+  expect((await ui.find({ type: 'Button', key: 'new-room-create' }))?.props.dimColor).toBe(true)
+  await ui.press({ key: 'new-room-create' })
+  expect(await ui.find({ type: 'Text', text: 'Type a name first.' })).toBeTruthy()
+  await ui.input({ key: 'new-room-name', text: 'pricing', kind: 'change' })
+  expect((await ui.find({ type: 'Button', key: 'new-room-create' }))?.props.dimColor).toBe(false)
   await ui.unmount()
 })

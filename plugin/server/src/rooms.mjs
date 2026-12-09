@@ -123,9 +123,12 @@ export function publishRoom(store, userHome = os.homedir()) {
     kept = parsed;
   }
   // The room's name goes in too, unless the file already names it: the
-  // room's own label (a separate room's purpose), else the repo's folder.
-  const name = cleanLabel(room.label ?? "") || cleanLabel(path.basename(folder));
+  // room's own label (a separate room's purpose), else the repo's name as
+  // the pane shows it (from origin), else its folder.
+  const name = cleanLabel(room.label ?? "") || cleanLabel(place(folder, userHome).label);
   fs.writeFileSync(file, `${JSON.stringify({ ...(name && { name }), ...kept, ...published(room) }, null, 2)}\n`);
+  // Shared by the person: the server lists it under the repo on the relay too.
+  store.saveRoom({ ...room, repoShare: true });
   return { ok: true, file: REPO_ROOM_FILES[0], folder };
 }
 

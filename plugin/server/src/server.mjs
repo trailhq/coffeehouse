@@ -28,7 +28,7 @@ import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./g
 import { RelayConnection, createRoom, fetchCode, listRepoRooms, redeemTicket, registerRepoRoom, relayRooms, uploadCode } from "./relay-client.mjs";
 import { codeLookup, newCode, parseCode, resolveInvite, sealForRepo, sealInvite } from "./codes.mjs";
 import { adoptRepoCode, adoptRepoToken, autoJoinPlan, republishRoom } from "./rooms.mjs";
-import { cleanLabel, findRepoRooms, originUrl, repoKeyOf, repoTop, rootCommits, shouldRegister } from "./repo.mjs";
+import { cleanLabel, findRepoRooms, originUrl, repoKeyOf, repoTop, rootCommits, sharedWithRepo, shouldRegister } from "./repo.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
 import { KINDS, MAIN_ROOM, Store, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, membershipElsewhere, noteAutoJoin, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 
@@ -181,6 +181,20 @@ async function checkRelayGone(room) {
 
 const relayGone = () => pendingMove(store.state(), store.room());
 
+// A room shared with its repo after it connected (Share with the repo in the
+// pane writes repoShare into the room): listed now, not at the next connect.
+// Tried once per room and kind, so a folder with no commits doesn't ask git
+// every two seconds.
+let registerTried = null;
+function registerIfShared() {
+  const room = store.room();
+  if (!room || room.repoShare !== true || !store.state().connected) return;
+  const key = `${store.dir}:${room.room}:${roomVisibility()}`;
+  if (registerTried === key || (room.registered ?? []).some((r) => r.endsWith(`:${roomVisibility()}`))) return;
+  registerTried = key;
+  void registerRoom().catch((err) => log(`coffeehouse: couldn't list the room under its repo: ${err.message}`));
+}
+
 // Lists this folder's room under its repo on the relay (the repo directory),
 // once per repo key and kind of room, so whoever starts Coffeehouse in a
 // clone of the repo later is offered this room instead of starting another.
@@ -195,7 +209,7 @@ async function registerRoom() {
   const published = (top && repoInvite(top)) || repoInvite(dir);
   const publishes = Boolean(published && published.room === room.room && sameRelay(published.relayUrl, room.relayUrl));
   const creator = store.state().creator ?? room.creator === true;
-  if (!shouldRegister({ creator, repoFilePublishesThisRoom: publishes })) return;
+  if (!shouldRegister({ creator, shared: sharedWithRepo(room), repoFilePublishesThisRoom: publishes })) return;
   const visibility = roomVisibility();
   const label = room.label ?? (publishes ? published.roomName : null) ?? githubRemoteRepo(originUrl(dir)) ?? path.basename(top ?? dir);
   const done = new Set(room.registered ?? []);
@@ -316,6 +330,7 @@ function followProject() {
 function safeFollow() {
   try {
     followProject();
+    registerIfShared();
   } catch (err) {
     log(`coffeehouse: couldn't follow the session's folder: ${err.message}`);
   }
@@ -589,6 +604,12 @@ tool(
         .describe(
           "Public: one invite that keeps working and can go in the repo. Private: a new invite per person, each working once within 12 hours. Ask the user every time; never choose for them. Left out (by older callers and scripts), the room is public.",
         ),
+      share_with_repo: z
+        .boolean()
+        .optional()
+        .describe(
+          "Only when the user chose to let people who work in this repo find the coffeehouse: it is then listed under the repo on the relay, so anyone with a clone is offered it (a private one: offered to ask for an invite). Left out, only people the user sends the code to can join.",
+        ),
       relay_url: z.string().url().optional().describe("Relay to use; defaults to the configured relay"),
       separate: z
         .boolean()
@@ -597,7 +618,7 @@ tool(
       purpose: z.string().trim().min(1).max(40).optional().describe("With separate: what the separate room is for, as the user put it (it becomes the room's label)"),
     },
   },
-  async ({ name, visibility = "public", relay_url, separate, purpose }) => {
+  async ({ name, visibility = "public", share_with_repo = false, relay_url, separate, purpose }) => {
     if (store.room()) return fail(`${alreadyInRoom()} Use the status tool, or the leave tool first.`);
     if (isPlaceholderName(name)) return fail(placeholderNameAnswer(name));
     if (separate) {
@@ -629,14 +650,16 @@ tool(
     } catch (err) {
       return fail(startFailure(err, relayUrl, BUILT_IN_RELAY));
     }
-    const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member, creator: true, visibility, ...(separate && { label: purpose }) };
+    const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member, creator: true, visibility, ...(share_with_repo && { repoShare: true }), ...(separate && { label: purpose }) };
     store.saveRoom(room);
     connect(room);
     quietSignIn(room);
     // A repo's file chose the relay: say so, since the person didn't.
     const where = REPO_ROOM_FILES.includes(chosen.source) ? `The room is on ${relayUrl}, the relay this repo names in ${chosen.source}.\n\n` : "";
     const kind = visibility === "private" ? "Private coffeehouse started, with its first room, main: each invite works once, for one person. " : "Coffeehouse started, with its first room, main. ";
-    return text(where + kind + (await invitation()));
+    // Who can find it, said plainly: listed under the repo only on the person's choice.
+    const found = share_with_repo && rootCommits(store.projectDir).length ? "People who work in this repo are offered it from their clones. " : "Only people you send the code to can join. ";
+    return text(where + kind + found + (await invitation()));
   },
 );
 

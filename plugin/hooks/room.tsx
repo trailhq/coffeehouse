@@ -88,6 +88,21 @@ const KEPT_PRIVATE = 'keptPrivate'
 const madeInvite = atom({ plugin: 'coffeehouse', key: 'madeInvite' } as const, null, { shape: 'madeInvite-1' })
 // The invite was copied: its hint says so until another code is made.
 const inviteCopied = atom({ plugin: 'coffeehouse', key: 'inviteCopied' } as const, false)
+// New room, pressed: its form is open, with the name typed so far and what
+// was wrong with the last try (said beside the field).
+const newRoomOpen = atom({ plugin: 'coffeehouse', key: 'newRoomOpen' } as const, false)
+const newRoomName = atom({ plugin: 'coffeehouse', key: 'newRoomName' } as const, '')
+const newRoomError = atom({ plugin: 'coffeehouse', key: 'newRoomError' } as const, null)
+// The field a form tried to put the keyboard in and couldn't (the prompt box
+// held text, or a dialog was up): it then says to click it.
+const fieldNoKeys = atom({ plugin: 'coffeehouse', key: 'fieldNoKeys' } as const, null)
+// What was wrong with the name typed to start a coffeehouse, beside its field.
+const startError = atom({ plugin: 'coffeehouse', key: 'startError' } as const, null)
+// A room's name: lowercase letters, digits and hyphens (the server's rule).
+const ROOM_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/
+// The one line under every form in the pane, so where to type and how to
+// leave read the same everywhere.
+export const FORM_KEYS = 'Tab moves · Enter confirms · Esc cancels'
 // A name start and join take.
 const PLAIN_NAME = /^[A-Za-z0-9 .'_-]{1,32}$/
 
@@ -452,12 +467,18 @@ async function joinInvite($: EngineInterface, value: string, name: string | null
 // and the pane goes straight to the invite to send.
 async function startCoffeehouse($: EngineInterface, typed: string): Promise<void> {
   const name = typed.trim()
-  if (!PLAIN_NAME.test(name)) return void $.ui.toast("First, the name teammates should see: 1 to 32 plain letters, digits, spaces or . ' _ -", { timeoutMs: 6000 })
+  if (!PLAIN_NAME.test(name)) {
+    // Said beside the field, with the keyboard back in it.
+    await update($, startError, () => (name ? "Use 1 to 32 plain letters, digits, spaces or . ' _ -" : 'Type the name teammates should see first.'))
+    await focusField($, 'start-name')
+    return
+  }
+  await update($, startError, () => null)
   const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't start: ${why}`, { timeoutMs: 8000 })
   try {
     const tool = await findTool($, 'start')
     if (!tool) return void failed("start isn't available in this session yet; try again in a moment, or /coffeehouse:start")
-    const { said, isError } = await callServer($, tool, 'start', { name, visibility: 'public' }, `The user pressed Start as ${name} in the Coffeehouse pane.`)
+    const { said, isError } = await callServer($, tool, 'start', { name, visibility: 'public', share_with_repo: false }, `The user pressed Start as ${name} in the Coffeehouse pane.`)
     // The server's own plain sentence, with the pane's way to try again.
     if (isError && /^Coffeehouse couldn't reach its server/.test(said)) return void $.ui.toast(said.trim().replace(/try again\.$/, 'press Start again.'), { timeoutMs: 8000 })
     if (isError) return void failed(said.replace(/\s+/g, ' ').trim().slice(0, 200) || 'the server refused it')
@@ -489,10 +510,55 @@ async function switchRoom($: EngineInterface, name: string): Promise<void> {
   }
 }
 
-// New room, pressed: the command goes in the prompt box, for the person to
-// finish with the room's name and send.
+// New room, pressed: its form opens with the keyboard in the name field, so
+// typing goes there at once.
 async function newRoom($: EngineInterface): Promise<void> {
-  await $.prompt.fill({ text: '/room ' })
+  await update($, newRoomOpen, () => true)
+  await update($, newRoomError, () => null)
+  await focusField($, 'new-room-name')
+}
+
+// Puts the keyboard in a field of the pane. A pane holds no keys until it is
+// given them, so it asks for them first (open with focus, which the surface
+// grants while the prompt box is empty), then moves the ring onto the field.
+// Refused, the field says to click it.
+async function focusField($: EngineInterface, key: string): Promise<boolean> {
+  await $.ui.open({ id: PANE, title: TITLE, focus: true }).catch(() => undefined)
+  const got = await $.ui.focus({ requestId: PANE, key }).catch((err: unknown) => ({ deny: String(err) }))
+  const ok = !(got && typeof got === 'object' && 'deny' in got && got.deny)
+  await update($, fieldNoKeys, () => (ok ? null : key))
+  return ok
+}
+
+async function closeNewRoom($: EngineInterface): Promise<void> {
+  await update($, newRoomOpen, () => false)
+  await update($, newRoomName, () => '')
+  await update($, newRoomError, () => null)
+}
+
+// Create, pressed (or Enter in the name field): the room tool starts it, as
+// /room <name> would after the person's yes; the press is the yes. With no
+// name, or a name the server won't take, the keyboard goes back to the field
+// and the reason is said beside it.
+async function createRoom($: EngineInterface, typed: string): Promise<void> {
+  const name = typed.trim().replace(/^#/, '').toLowerCase()
+  const refuse = async (why: string) => {
+    await update($, newRoomError, () => why)
+    await focusField($, 'new-room-name')
+  }
+  if (!name) return refuse('Type a name first.')
+  if (!ROOM_NAME.test(name) || name === 'main') return refuse(name === 'main' ? '"main" is taken: every coffeehouse has it.' : 'Use lowercase letters, digits and hyphens.')
+  try {
+    const tool = await findTool($, 'room')
+    if (!tool) return void (await $.prompt.fill({ text: `/room ${name}` }))
+    const { said, isError } = await callServer($, tool, 'room', { action: 'create', name }, `The user pressed Create for the room ${name} in the Coffeehouse pane.`)
+    if (isError || /^There's already a room/.test(said)) return refuse(said.replace(/\s+/g, ' ').trim().slice(0, 160))
+    await closeNewRoom($)
+    $.ui.toast(said.match(/^[^\n]*?now\./)?.[0] ?? `You're in ${name} now.`, { timeoutMs: 6000 })
+    await poll($, true)
+  } catch (err) {
+    await refuse(err instanceof Error ? err.message : String(err))
+  }
 }
 
 // A room this folder isn't in yet, pressed: the server joins it and this
@@ -735,6 +801,16 @@ export const roomHooks: Hooks = on => {
     return done
   })
 
+  // Esc in the pane cancels the form that is open (New room, a join, the
+  // invite block) instead of leaving the pane; with none open it goes on.
+  on('ui.key', { component: 'Pane', requestId: PANE, key: 'escape' }, async ($, e, next) => {
+    if (await read($, newRoomOpen)) await closeNewRoom($)
+    else if (await read($, joining)) await cancelJoin($)
+    else if (await read($, inviteOpen)) await update($, inviteOpen, () => false)
+    else return next(e)
+    return {}
+  })
+
   // The person closing the pane keeps it shut in later sessions.
   on('ui.close', async ($, e, next) => {
     if (e.id === PANE && e.origin.kind === 'person') await $.store.set(CLOSED, true)
@@ -755,6 +831,33 @@ export const roomHooks: Hooks = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Markdown, Input } = $.ui.resolve(e)
+    // Every text field in the pane is drawn by this: its label on the left,
+    // a box the width of the row around the field with a dim example in it,
+    // the keyboard in it as its form opens (autoFocus, and $.ui.focus on
+    // open), and what was wrong right under it. Buttons stay [ Label ], so a
+    // field never looks like something to press.
+    const field = (f: { key: string; label: string; placeholder: string; value?: string; submitLabel: string; focus?: boolean; error?: string | null; onInput?: (value: string) => void; onSubmit: (value: string) => void }) => (
+      <Box key={`${f.key}-field`} flexDirection="column" gap="xs">
+        <Box flexDirection="row" gap={1} alignItems="center">
+          <Text weight="semibold">{f.label}</Text>
+          <Box key={`${f.key}-box`} flexGrow={1} flexShrink={1} borderStyle="round" borderDimColor paddingX={1}>
+            <Input
+              key={f.key}
+              placeholder={noKeys === f.key ? 'Click here to type' : f.placeholder}
+              {...(f.value !== undefined ? { value: f.value } : {})}
+              submitLabel={f.submitLabel}
+              {...(f.focus ? { autoFocus: true as const } : {})}
+              {...(f.onInput ? { onInput: f.onInput } : {})}
+              onSubmit={f.onSubmit}
+            />
+          </Box>
+        </Box>
+        {f.error ? <Text key={`${f.key}-error`} color="error" size="footnote" wrap="wrap">{f.error}</Text> : null}
+        {!f.error && noKeys === f.key ? <Text key={`${f.key}-click`} color="suggestion" size="footnote">Click the field, then type.</Text> : null}
+      </Box>
+    )
+    const noKeys = await read($, fieldNoKeys)
+    const formKeys = (key: string) => <Text key={`${key}-keys`} dimColor size="footnote">{FORM_KEYS}</Text>
     const view = await read($, room)
     const heard = await read($, history)
     const opened = await read($, expanded)
@@ -829,16 +932,7 @@ export const roomHooks: Hooks = on => {
               </Box>
             </Box>
             <Box flexDirection="column" gap="sm">
-              {heading('your-name', 'YOUR NAME')}
-              <Input
-                key="join-name"
-                placeholder="The name teammates see"
-                value={name}
-                submitLabel="join"
-                autoFocus
-                onInput={value => void update($, joinName, () => value)}
-                onSubmit={value => void confirmJoin($, entry, value, graphic)}
-              />
+              {field({ key: 'join-name', label: 'Your name', placeholder: 'Asha', value: name, submitLabel: 'join', focus: true, onInput: value => void update($, joinName, () => value), onSubmit: value => void confirmJoin($, entry, value, graphic) })}
               <Text dimColor size="footnote">{found.name ? 'From your last coffeehouse. Teammates see this.' : 'Teammates see this.'}</Text>
             </Box>
             <Box flexDirection="column" gap="sm">
@@ -867,6 +961,7 @@ export const roomHooks: Hooks = on => {
       const mine = found.open.find(r => r.here)
       const canStart = !found.here.noFolder && !found.here.published
       const startName = (await read($, joinName)) ?? found.name ?? ''
+      const startNameError = await read($, startError)
       const step = (n: string, title: string, dim = false) => (
         <Box flexDirection="row" gap={1}>
           <Text dimColor={dim} weight="semibold">{n}</Text>
@@ -899,25 +994,22 @@ export const roomHooks: Hooks = on => {
               </Box>
             ) : canStart ? (
               <Box flexDirection="column" gap="sm">
-                {!found.name && (
-                  <Box key="start-name-row" flexDirection="row" gap={1} alignItems="center">
-                    <Text>Your name:</Text>
-                    <Box key="start-name-field" flexGrow={1}>
-                      <Input
-                        key="start-name"
-                        placeholder="what teammates see"
-                        value={startName}
-                        submitLabel="start"
-                        onInput={value => void update($, joinName, () => value)}
-                        onSubmit={value => void startCoffeehouse($, value)}
-                      />
-                    </Box>
-                  </Box>
-                )}
+                {!found.name &&
+                  field({
+                    key: 'start-name',
+                    label: 'Your name',
+                    placeholder: 'Asha',
+                    value: startName,
+                    submitLabel: 'start',
+                    focus: true,
+                    error: startNameError,
+                    onInput: value => void update($, joinName, () => value),
+                    onSubmit: value => void startCoffeehouse($, value),
+                  })}
                 <Box flexDirection="row" gap={1} alignItems="center">
                   <Button key="start" label={startName.trim() ? `Start as ${startName.trim()}` : 'Start a coffeehouse'} variant="primary" onPress={() => startCoffeehouse($, startName)} />
                 </Box>
-                <Text dimColor size="footnote" wrap="wrap">It starts with one room, main. Anyone you invite can join; /coffeehouse:make-private makes it invite-only later.</Text>
+                <Text dimColor size="footnote" wrap="wrap">It starts with one room, main. Only people you send the code to can join.</Text>
               </Box>
             ) : (
               <Text dimColor size="footnote" wrap="wrap">{found.here.noFolder ? 'This session has no folder. Open a project folder first.' : 'This repo already has a coffeehouse: join it below.'}</Text>
@@ -929,7 +1021,8 @@ export const roomHooks: Hooks = on => {
           </Box>
           <Box flexDirection="column" gap="sm">
             {heading('have-invite', 'HAVE AN INVITE CODE?')}
-            <Input key="invite" placeholder="K7QM-4XPA-9RTW-HD3F" submitLabel="join" onSubmit={value => void joinInvite($, value, found.name)} />
+            {field({ key: 'invite', label: 'Code', placeholder: 'K7QM-4XPA-9RTW-HD3F', submitLabel: 'join', ...(found.name ? { focus: true } : {}), onSubmit: value => void joinInvite($, value, found.name) })}
+            {formKeys('have-invite')}
           </Box>
           {(elsewhere.length > 0 || joinedElsewhere.length > 0) && (
             <Box flexDirection="column" gap="sm">
@@ -1198,13 +1291,13 @@ export const roomHooks: Hooks = on => {
     const shareCard =
       shareable && found ? (
         <Box key="share" flexDirection="column" gap="sm" {...(graphic ? { backgroundColor: 'rgba(128,128,128,0.08)', padding: 1 } : {})}>
-          <Text weight="semibold" wrap="wrap">{`Let everyone who works in ${found.here.label} join?`}</Text>
+          <Text weight="semibold" wrap="wrap">Only people you send the code to can join.</Text>
           <Text dimColor size="footnote" wrap="wrap">
-            Adds .coffeehouse.json with the coffeehouse's code. Once it's committed, anyone who can read the repo can join, and a teammate's next session there offers it.
+            {`Share with the repo to let everyone who works in ${found.here.label} find it: it's listed for the repo's clones, and .coffeehouse.json with the code is added for you to commit.`}
           </Text>
           <Box flexDirection="row" gap={1} alignItems="center">
-            <Button key="share-repo" label="Share with the repo" variant="primary" onPress={() => shareWithRepo($, found.here.label)} />
-            <Button key="keep-private" label="Keep invite-only" plain dimColor onPress={() => keepPrivate($, found.here.path)} />
+            <Button key="share-repo" label="Share with the repo" onPress={() => shareWithRepo($, found.here.label)} />
+            <Button key="keep-private" label="Not now" plain dimColor onPress={() => keepPrivate($, found.here.path)} />
           </Box>
         </Box>
       ) : null
@@ -1257,6 +1350,9 @@ export const roomHooks: Hooks = on => {
     const quietSeat = (name: string, active: boolean | null): Seat => ({ who: name, name, said: '', ago: '', away: false, steam: false, fresh: false, waited: false, active })
     const narrow = columns < 56
     const allRooms = await read($, roomsAll)
+    const creating = await read($, newRoomOpen)
+    const typedRoom = creating ? await read($, newRoomName) : ''
+    const roomError = creating ? await read($, newRoomError) : null
     const roomsHint = !graphic && roomsHintShown
     // Me, before I've said anything: a seat with my own initials on it.
     const myName = view.members.find(m => m.me)?.name ?? ''
@@ -1298,16 +1394,16 @@ export const roomHooks: Hooks = on => {
               <Text weight="semibold" wrap="truncate-end">{view.title ?? 'Coffeehouse'}</Text>
               <Text dimColor size="footnote" wrap="truncate-end">{presence}</Text>
             </Box>
-            {/* Invite opens the invite block under IN THIS ROOM. The pane
-                can't scroll to it, so the button says where it opened and
-                a toast says so too. */}
+            {/* Invite opens the invite block under IN THIS ROOM and scrolls
+                it into view; while open, the button says where it is. */}
             <Box flexDirection="row" gap={1} alignItems="center">
               <Button
                 key="invite-open"
                 label={inviting ? 'Invite open below' : 'Invite a teammate'}
                 onPress={async () => {
                   await openInvite()
-                  $.ui.toast('The invite is open under IN THIS ROOM.', { timeoutMs: 4000 })
+                  // The block is under IN THIS ROOM: brought into view.
+                  await $.ui.scroll({ in: PANE, to: { key: 'invite' }, block: 'center' }).catch(() => undefined)
                 }}
               >
                 <Text>{inviting ? '↓ Invite below' : '+ Invite'}</Text>
@@ -1332,6 +1428,28 @@ export const roomHooks: Hooks = on => {
                 <Text>+ New room</Text>
               </Button>
             </Box>
+            {/* New room's form: the name field first, with the keyboard in it,
+                then Create, drawn dim until a name is typed. */}
+            {creating && (
+              <Box key="new-room-form" flexDirection="column" gap="sm">
+                {field({
+                  key: 'new-room-name',
+                  label: 'Room name',
+                  placeholder: 'pricing',
+                  value: typedRoom,
+                  submitLabel: 'create',
+                  focus: true,
+                  error: roomError,
+                  onInput: value => void update($, newRoomName, () => value),
+                  onSubmit: value => void createRoom($, value),
+                })}
+                <Box flexDirection="row" gap={1} alignItems="center">
+                  <Button key="new-room-create" label="Create" variant="primary" dimColor={!typedRoom.trim()} onPress={() => createRoom($, typedRoom)} />
+                  <Button key="new-room-cancel" label="Cancel" onPress={() => closeNewRoom($)} />
+                </Box>
+                {formKeys('new-room')}
+              </Box>
+            )}
             {roomsHint && view.list.length > 1 && <Text key="rooms-hint" dimColor size="footnote">Press a room to switch to it.</Text>}
             <Box flexDirection="column">
               {(allRooms ? view.list : view.list.slice(0, ROOMS_SHOWN)).map(r =>

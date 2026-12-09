@@ -158,6 +158,14 @@ declare module 'claude-code' {
       inviteCopied: boolean
       // The Rooms list, opened past its first rows.
       roomsAll: boolean
+      // New room's form in the pane: open, the name typed, what was wrong.
+      newRoomOpen: boolean
+      newRoomName: string
+      newRoomError: string | null
+      // What was wrong with the name typed to start a coffeehouse.
+      startError: string | null
+      // A field the pane couldn't put the keyboard in: it says to click it.
+      fieldNoKeys: string | null
       home: string | null
     }
   }
