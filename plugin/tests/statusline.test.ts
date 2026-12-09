@@ -1362,3 +1362,15 @@ test("when the prompt hook never ran, the woken turn's first tool call is refuse
   expect(results[2].deny).toContain('none of those')
   expect(shown.late).toEqual([])
 })
+
+test('with no coffeehouse, the button keeps its word beside a docked pane and gives it up only on a narrow band', async ($, on) => {
+  engine(on, [{ inRoom: false, dir: '/work/app', offer: null }], 0, { pane: true })
+  await start($)
+  // 83 columns: the band beside a docked pane, where the sentence doesn't fit whole.
+  let ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: { ...BAND, bodyColumns: 83 } })
+  expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Start /house')
+  await ui.unmount()
+  ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: { ...BAND, bodyColumns: 48 } })
+  expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('/house')
+  await ui.unmount()
+})

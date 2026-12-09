@@ -10988,6 +10988,19 @@ var require_websocket_server = __commonJS({
   }
 });
 
+// src/start-failure.mjs
+function startFailure(err, relayUrl, builtIn) {
+  const why = String(err?.message ?? err);
+  const unreachable = err?.name === "TypeError" || err?.name === "AbortError" || err?.name === "TimeoutError" || /fetch failed|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|network|timed? ?out/i.test(why);
+  if (!unreachable) return `Nothing was started: ${why}`;
+  let host = "";
+  try {
+    if (new URL(relayUrl).origin !== new URL(builtIn).origin) host = ` (${new URL(relayUrl).host})`;
+  } catch {
+  }
+  return `Coffeehouse couldn't reach its server${host}, so nothing was started. Check your connection and try again.`;
+}
+
 // node_modules/zod/v3/helpers/util.js
 var util;
 (function(util2) {
@@ -43595,7 +43608,7 @@ tool(
       try {
         kinds = await relayRooms(relayUrl);
       } catch (err) {
-        return fail(`Couldn't create a room: ${err.message}`);
+        return fail(startFailure(err, relayUrl, BUILT_IN_RELAY));
       }
       if (!kinds.visibilities.includes("private")) return fail(`The relay at ${relayUrl} can't keep private rooms (it's older than them). Ask whoever runs it to update it, or start a public room.`);
     }
@@ -43603,7 +43616,7 @@ tool(
     try {
       created = await createRoom(relayUrl, createHash4("sha256").update(member).digest("base64url"), visibility);
     } catch (err) {
-      return fail(`Couldn't create a room: ${err.message}`);
+      return fail(startFailure(err, relayUrl, BUILT_IN_RELAY));
     }
     const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member, creator: true, visibility, ...separate && { label: purpose } };
     store.saveRoom(room);

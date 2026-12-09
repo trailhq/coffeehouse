@@ -839,7 +839,9 @@ test('outside a room, /house lists your rooms and the ones your repos publish, a
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
-  for (const shown of ['Coffeehouse', "Your Claude asks your teammate's Claude directly.", "Join infra, this repo's coffeehouse", 'Invite a teammate', 'HAVE AN INVITE CODE?', 'COFFEEHOUSES YOU CAN JOIN', 'docs', 'From its repo', 'YOUR COFFEEHOUSES, IN OTHER FOLDERS', 'coffeehouse', '~/code/coffeehouse']) expect(texts).toContain(shown)
+  for (const shown of ['Coffeehouse', "Your Claude asks your teammate's Claude directly.", "Join infra, this repo's coffeehouse", 'Invite a teammate', 'HAVE AN INVITE CODE?', 'COFFEEHOUSES YOU CAN JOIN', 'docs', '· From its repo', 'coffeehouse', "· You're in it from another folder: coffeehouse"]) expect(texts).toContain(shown)
+  // A name and where it comes from, and no folder paths to read past.
+  for (const t of texts) expect(/^~?\//.test(String(t))).toBe(false)
   // Nothing in the pane calls a coffeehouse a room, or states an absence.
   for (const t of texts) expect(/\bROOMS?\b|no room/.test(String(t))).toBe(false)
   // This repo publishes its coffeehouse, so step 1 joins it; there's no second one to start.
@@ -1108,6 +1110,7 @@ test('with no coffeehouse, the pane is two steps: Start makes one here, open to 
     "Your Claude asks your teammate's Claude directly.",
     '1',
     'Start a coffeehouse here',
+    'Your name:',
     'It starts with one room, main. Anyone you invite can join; /coffeehouse:make-private makes it invite-only later.',
     '2',
     'Invite a teammate',
@@ -1139,7 +1142,7 @@ test('with a name already known, Start asks for nothing', async ($, on) => {
 })
 
 // Rooms, one to a row, and who is in the room you're in.
-test('the rooms are a list, one to a row, and the terminal names everyone in this room on a row each', async ($, on) => {
+test('the rooms are a list, one to a row, and IN THIS ROOM seats its members with their pictures and a word for their state', async ($, on) => {
   const toasts: string[] = []
   on('ui.toast', (_, e) => {
     toasts.push(e.text)
@@ -1154,11 +1157,12 @@ test('the rooms are a list, one to a row, and the terminal names everyone in thi
       { name: 'design', joined: false, people: 1, by: 'Ben' },
     ],
     members: [
-      { name: 'Asha', me: true, state: 'active' },
-      { name: 'Ben', state: 'idle' },
+      { name: STATUS.name, me: true, state: 'active' },
+      { name: 'Prats', state: 'active' },
+      { name: 'Rushabh', state: 'idle' },
       { name: 'Dee', state: 'offline' },
     ],
-    apart: 2,
+    apart: 1,
   }
   const { filled, ran } = (await roomSession($, on, { status: () => two, step: argv => (argv.includes('switch') ? { ok: true } : undefined) })) as { filled: string[]; ran?: string[][] }
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
@@ -1166,7 +1170,24 @@ test('the rooms are a list, one to a row, and the terminal names everyone in thi
   const texts = (await ui.findAll({ type: 'Text' })).map(t => String(t.text))
   const from = (label: string, n: number) => texts.slice(texts.indexOf(label), texts.indexOf(label) + n)
   expect(from('ROOMS', 14)).toEqual(['ROOMS', '○', 'main', '2 new', 'Switch', '●', 'pricing', "you're here", '○', 'design', '1 person · by Ben', 'Join', '＋ New room', expect.anything()])
-  expect(from('IN THIS ROOM (3)', 11)).toEqual(['IN THIS ROOM (3)', '●', 'You (Asha)', '', '●', 'Ben', 'idle', '○', 'Dee', 'offline', "2 other people in the coffeehouse aren't in this room."])
+  const people = texts.slice(texts.indexOf('IN THIS ROOM (4)'))
+  // The seats as main draws them (picture, name, last words), each with its
+  // state in a word; karan, who isn't in this room, has no row, only a count.
+  expect(people[0]).toBe('IN THIS ROOM (4)')
+  expect(people[1]).toBe('You')
+  expect(people.indexOf('active')).toBeGreaterThan(people.findIndex(t => t.startsWith('Prats')))
+  expect(people.indexOf('idle')).toBeGreaterThan(people.findIndex(t => t.startsWith('Rushabh')))
+  expect(people.some(t => t.startsWith('karan'))).toBe(false)
+  expect(people).toContain('Offline · 1 ▾')
+  expect(people.at(-1)).toBe("1 other person in the coffeehouse isn't in this room.")
+  expect((await ui.findAll({ type: 'Raster' })).length).toBeGreaterThanOrEqual(3)
+  await ui.press({ key: 'offline' })
+  const opened = (await ui.findAll({ type: 'Text' })).map(t => String(t.text))
+  expect(opened.indexOf('offline')).toBeGreaterThan(opened.findIndex(t => t.startsWith('Dee')))
+  expect((await ui.find({ type: 'Button', key: 'new-message' }))?.props.label).toBe('New message')
+  // Named for what it starts, so it can't be taken for ＋ New room below it.
+  expect(texts.some(t => t === '✎ New message' || t === '✎ Message')).toBe(true)
+  expect(texts).not.toContain('＋ New')
   // Nothing about folders, or where messages are posted.
   for (const t of texts) expect(/folder|Messages from here/.test(t)).toBe(false)
   await ui.press({ key: 'switch-main' })
@@ -1176,5 +1197,91 @@ test('the rooms are a list, one to a row, and the terminal names everyone in thi
   await ui.press({ key: 'new-room' })
   expect(filled.at(-1)).toBe('/room ')
   void ran
+  await ui.unmount()
+})
+
+test("when Start can't reach the server, the toast says so plainly and names no room", async ($, on) => {
+  const START = 'mcp__plugin_coffeehouse_coffeehouse__start'
+  const toasts: string[] = []
+  ;(on as any)('tool.list', () => ({ value: [{ name: START }] }))
+  on('mcp.call', () => ({ value: { content: [{ type: 'text', text: "Coffeehouse couldn't reach its server, so nothing was started. Check your connection and try again." }], isError: true } }))
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  const known = { here: { label: 'infra', path: '/work', shown: '~/work', noFolder: false, repo: true, published: false }, name: 'Asha', joined: [], open: [] }
+  await roomSession($, on, { status: () => ({ inRoom: false }), step: argv => (argv.includes('rooms') ? known : undefined) })
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'start' })
+  expect(toasts.at(-1)).toBe("Coffeehouse couldn't reach its server, so nothing was started. Check your connection and press Start again.")
+  await ui.unmount()
+})
+
+// Once a second person is in, inviting more is still one press away.
+test('with others in the coffeehouse, Invite in the header or under the people opens the same block, and Close shuts it', async ($, on) => {
+  let made = 0
+  ;(on as any)('tool.list', () => ({ value: [{ name: INVITE_TOOL }] }))
+  on('mcp.call', () => {
+    made++
+    return { value: { content: [{ type: 'text', text: inviteSaid(INSTALL, JOIN_TEXT) }], isError: false } }
+  })
+  on('ui.toast', () => ({ value: undefined }))
+  await roomSession($, on, { status: () => STATUS })
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const texts = async () => (await ui.findAll({ type: 'Text' })).map(t => String(t.text))
+  // Not shown until asked for, and nothing is fetched.
+  expect(await ui.find({ type: 'Button', key: 'copy-invite' })).toBeFalsy()
+  expect(made).toBe(0)
+  expect(await texts()).toContain('＋ Invite')
+  expect(await texts()).toContain('＋ Invite a teammate')
+
+  await ui.press({ key: 'invite-open' })
+  expect(made).toBe(1)
+  const open = await texts()
+  expect(open.slice(open.indexOf('Invite a teammate'), open.indexOf('Invite a teammate') + 3)).toEqual(['Invite a teammate', 'K7QM-4XPA-9RTW-HD3F', 'Send it by DM: anyone with it can read the coffeehouse.'])
+  expect(await ui.find({ type: 'Button', key: 'copy-invite' })).toBeTruthy()
+  await ui.press({ key: 'close-invite' })
+  expect(await ui.find({ type: 'Button', key: 'copy-invite' })).toBeFalsy()
+
+  // The row under the people opens the same block; the code is kept, not fetched again.
+  await ui.press({ key: 'invite-row' })
+  expect(await ui.find({ type: 'Button', key: 'copy-invite' })).toBeTruthy()
+  expect(made).toBe(1)
+  await ui.unmount()
+})
+
+test('an invite-only coffeehouse with others: Invite opens the block, each press makes a single-use code', async ($, on) => {
+  let made = 0
+  ;(on as any)('tool.list', () => ({ value: [{ name: INVITE_TOOL }] }))
+  on('mcp.call', () => {
+    made++
+    return { value: { content: [{ type: 'text', text: inviteSaid(INSTALL, JOIN_TEXT, "Send it by DM. It's for one person: it works once, within 12 hours.") }], isError: false } }
+  })
+  on('ui.toast', () => ({ value: undefined }))
+  await roomSession($, on, { status: () => ({ ...STATUS, visibility: 'private' }) })
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'invite-row' })
+  // A single-use code is made only when asked for.
+  expect(made).toBe(0)
+  expect(await ui.find({ type: 'Text', text: 'Each code is for one person: it works once, within 12 hours.' })).toBeTruthy()
+  await ui.press({ key: 'make-invite' })
+  expect(await ui.find({ type: 'Text', text: 'Send it by DM. It works once, within 12 hours: one code per teammate.' })).toBeTruthy()
+  expect((await ui.find({ type: 'Button', key: 'make-invite' }))?.props.label).toBe('Make another')
+  expect(await ui.find({ type: 'Button', key: 'close-invite' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('You are listed in the room even before you have said anything', async ($, on) => {
+  const quiet = { ...ALONE, people: [], members: [{ name: 'Asha', me: true, state: 'active' }] }
+  await roomSession($, on, { status: () => quiet })
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const texts = (await ui.findAll({ type: 'Text' })).map(t => String(t.text))
+  expect(texts[texts.indexOf('IN THIS ROOM (1)') + 1]).toBe('You')
+  // Alone, the invite block is simply there, with nothing to close.
+  expect(await ui.find({ type: 'Button', key: 'close-invite' })).toBeFalsy()
   await ui.unmount()
 })

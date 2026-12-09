@@ -231,6 +231,9 @@ function someNames(names: string[]): string {
 // never an absence: start one here, or join the one the repo has.
 export const NO_ROOM = 'Coffeehouse · Start a coffeehouse for this project and invite a teammate'
 export const REPO_ROOM = "This repo has a coffeehouse · Join it"
+// Under this many columns a band is narrow, and the line's button is the
+// command alone.
+export const NARROW_BAND = 60
 export const START_OR_JOIN = 'Start'
 export const JOIN = 'Join'
 // A room of one: nothing happens in it until a second person is in.
@@ -790,7 +793,11 @@ export const headlineHooks: Hooks = on => {
     const welcome = headline.welcome
     const says = headline.action ?? OPEN_ROOM
     const wide = welcome ? says : command ? `${says} ${command}` : ''
-    const label = welcome || [...lineText(layout(headline))].length + 1 <= beside(wide) ? wide : command
+    // With no coffeehouse here the button is the whole point of the line, so
+    // it keeps its word (`Start /house`) unless the band is narrow indeed;
+    // the sentence gives way instead.
+    const keepWord = headline.outside !== undefined && e.props.bodyColumns >= NARROW_BAND
+    const label = welcome || keepWord || [...lineText(layout(headline))].length + 1 <= beside(wide) ? wide : command
     const line = layout(headline, beside(label))
     const dim = (text: string) => (text ? h(Text, { dimColor: true }, text) : null)
     const main = h(Text, { color: COLORS[headline.tone], bold: headline.tone === 'attention' }, line.main)

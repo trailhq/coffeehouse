@@ -148,6 +148,8 @@ declare module 'claude-code' {
       unreadsOnly: boolean
       // The Offline line under People, opened to list them.
       offlineOpen: boolean
+      // The invite block, opened from the header or the people list.
+      inviteOpen: boolean
       home: string | null
     }
   }

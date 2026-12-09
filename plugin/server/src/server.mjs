@@ -4,6 +4,7 @@
 // the hooks see them), gives the agent tools to start, join, send and read,
 // and, for an agent it wakes itself, wakes an idle session (see wake.mjs).
 
+import { startFailure } from "./start-failure.mjs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -578,7 +579,7 @@ tool(
       try {
         kinds = await relayRooms(relayUrl);
       } catch (err) {
-        return fail(`Couldn't create a room: ${err.message}`);
+        return fail(startFailure(err, relayUrl, BUILT_IN_RELAY));
       }
       if (!kinds.visibilities.includes("private")) return fail(`The relay at ${relayUrl} can't keep private rooms (it's older than them). Ask whoever runs it to update it, or start a public room.`);
     }
@@ -586,7 +587,7 @@ tool(
     try {
       created = await createRoom(relayUrl, createHash("sha256").update(member).digest("base64url"), visibility);
     } catch (err) {
-      return fail(`Couldn't create a room: ${err.message}`);
+      return fail(startFailure(err, relayUrl, BUILT_IN_RELAY));
     }
     const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member, creator: true, visibility, ...(separate && { label: purpose }) };
     store.saveRoom(room);

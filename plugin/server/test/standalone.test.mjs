@@ -329,3 +329,12 @@ test("a running worktree session follows its clone into a room, and out of it", 
     await s.client.close();
   }
 });
+
+test("start that can't reach the relay says so plainly, naming the host only when it isn't the built-in one", async () => {
+  const { startFailure } = await import("../src/start-failure.mjs");
+  const down = new TypeError("fetch failed");
+  assert.equal(startFailure(down, "https://coffeehouse.trailhq.workers.dev", "https://coffeehouse.trailhq.workers.dev"), "Coffeehouse couldn't reach its server, so nothing was started. Check your connection and try again.");
+  assert.equal(startFailure(down, "http://localhost:8790", "https://coffeehouse.trailhq.workers.dev"), "Coffeehouse couldn't reach its server (localhost:8790), so nothing was started. Check your connection and try again.");
+  assert.equal(startFailure(new Error("relay answered 503"), "http://localhost:8790", "https://coffeehouse.trailhq.workers.dev"), "Nothing was started: relay answered 503");
+  for (const said of [startFailure(down, "x", "y"), startFailure(new Error("no"), "x", "y")]) assert.doesNotMatch(said, /room/);
+});
