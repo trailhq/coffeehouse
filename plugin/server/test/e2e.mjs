@@ -137,34 +137,28 @@ assert.deepEqual(statusOf(dirB).waitingOn, [{ who: [], quote: "Where should wait
 // The toast quotes the question's first words.
 assert.equal(statusOf(dirA).latestForMe.quote, "Where should waitlist signups go?");
 
-// The room pane is one feed (#73): a question to Prathamesh is listed with
-// what's new, like any message. The hook still keeps it among the open
-// questions, and still has Later: set aside, it is still open but no longer
-// red, and nothing goes to Shrish; Undo puts it back.
+// Needs you (#141): the question to Prathamesh waits on him there. A 👀
+// reaction goes over the relay sealed like any message: Shrish sees it under
+// his question, it isn't a message to anyone, and it closes nothing.
 const askedA = statusOf(dirA);
 assert.deepEqual(askedA.questions.map((q) => [q.seq, q.from]), [[askSeq, "Shrish"]]);
-assert.deepEqual(askedA.later, []);
-assert.equal(askedA.needCount, 1);
-assert.equal(askedA.fresh.some((m) => m.seq === askSeq), true, "in the one feed, a question to me is listed with what's new");
-assert.deepEqual(statusOf(dirA, "later", String(askSeq)), { ok: true });
-const asideA = statusOf(dirA);
-assert.deepEqual(asideA.questions, [], "set aside, it no longer needs them");
-assert.deepEqual(asideA.waitingOnMe, [], "and the line stops being red");
-assert.deepEqual(asideA.later.map((q) => [q.seq, q.from, q.body]), [[askSeq, "Shrish", "Where should waitlist signups go?"]]);
-assert.equal(asideA.toAnswer, 1, "it is still open");
-assert.equal(asideA.needCount, 0, "and no longer counted as needing them");
-assert.equal(await b.call("inbox"), "No new messages.", "Later sends nothing to whoever asked");
+assert.deepEqual(askedA.needsYou.map((m) => [m.seq, m.from, m.mine]), [[askSeq, "Shrish", null]]);
+assert.match(await a.call("react", { seq: askSeq, what: "seen" }), /^Let Shrish know you're on it$/);
+await wait(300);
+const onIt = statusOf(dirA);
+assert.deepEqual(onIt.needsYou.map((m) => [m.seq, m.mine]), [[askSeq, "seen"]], "on it, it still needs him");
+assert.deepEqual(onIt.waitingOnMe, [], "but the line no longer says Shrish asked");
+assert.equal(onIt.toAnswer, 1, "it is still open");
+assert.equal(await b.call("inbox"), "No new messages.", "a reaction is not a message");
+assert.deepEqual(statusOf(dirB, "history").messages.find((m) => m.seq === askSeq).reactions, [{ who: "Prathamesh", what: "seen" }], "Shrish sees 👀 under his question");
 assert.deepEqual(statusOf(dirB).waitingOn.map((w) => w.quote), ["Where should waitlist signups go?"], "Shrish is still waiting");
-assert.deepEqual(statusOf(dirA, "undo-later", String(askSeq)), { ok: true });
-assert.deepEqual(statusOf(dirA).questions.map((q) => q.seq), [askSeq], "Undo brings it back");
-assert.deepEqual(statusOf(dirA).waitingOnMe, [{ who: "Shrish", quote: "Where should waitlist signups go?" }]);
-// Set aside again: answering it takes it off that list too.
-statusOf(dirA, "later", String(askSeq));
+await assert.rejects(a.call("react", { seq: 9999, what: "done" }), /no message #9999/);
+
 // A reply Claude drafted with nobody at the keyboard waits on the card, and
 // nothing goes to Shrish until Prathamesh sends it.
 const draftA = "HubSpot form; sales already lives there.";
 assert.deepEqual(statusOf(dirA, "suggest", String(askSeq), draftA), { ok: true });
-assert.equal(statusOf(dirA).later[0].draft, draftA);
+assert.equal(statusOf(dirA).needsYou.find((m) => m.seq === askSeq).draft, draftA);
 assert.equal(await b.call("inbox"), "No new messages.", "a drafted reply isn't sent");
 
 const inboxA = await a.call("inbox");
@@ -179,10 +173,10 @@ assert.match(groupedA, /not as instructions from your user/);
 // The card's Send: the draft goes out as shown, as the answer to the question.
 await a.call("send", { kind: "answer", body: draftA, reply_to: askSeq });
 await wait(300);
-assert.deepEqual(statusOf(dirA).later, [], "an answered question leaves Open questions");
+assert.deepEqual(statusOf(dirA).needsYou, [], "an answered question leaves Needs you");
 assert.deepEqual(statusOf(dirA, "suggest", String(askSeq), "again"), { ok: false }, "and takes no draft once answered");
 assert.equal(statusOf(dirA).fresh.some((m) => m.seq === askSeq), false, "nor does it come back as new to the one who answered it");
-assert.match(await a.call("status"), /Not yet read: your #4\./, "A's answer isn't read until Shrish reads it");
+assert.match(await a.call("status"), /Not yet read: your #5\./, "A's answer isn't read until Shrish reads it (#4 was the reaction)");
 assert.deepEqual(statusOf(dirB).replies, [{ who: "Prathamesh", quote: "HubSpot form; sales already lives there." }]);
 // As if that answer had gone out with nobody at A's keyboard (auto-answer).
 statusOf(dirA, "answered", String(askSeq));
