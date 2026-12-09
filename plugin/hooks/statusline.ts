@@ -292,12 +292,17 @@ export function headline(s: Status): Headline | undefined {
   // Needs you), else what is new there, most pressing first. The room it is
   // in is named once there is another to confuse it with.
   const pressing = (e: Elsewhere) => (counts && e.needsYou !== undefined ? e.needsYou : e.unread)
-  const others = (s.elsewhere ?? []).filter(e => pressing(e) > 0)
-  const elsewhere =
-    others
-      .slice(0, 2)
-      .map(e => (counts && e.needsYou !== undefined ? `${e.needsYou} for you in ${e.name}` : `${e.unread} new in ${e.name}`))
-      .join(' · ') + (others.length > 2 ? ` · +${others.length - 2} rooms` : '')
+  // `skip`: a room the lead already names, so it isn't counted twice.
+  const elsewhereText = (skip?: string) => {
+    const others = (s.elsewhere ?? []).filter(e => e.name !== skip && pressing(e) > 0)
+    return (
+      others
+        .slice(0, 2)
+        .map(e => (counts && e.needsYou !== undefined ? `${e.needsYou} for you in ${e.name}` : `${e.unread} new in ${e.name}`))
+        .join(' · ') + (others.length > 2 ? ` · +${others.length - 2} rooms` : '')
+    )
+  }
+  const elsewhere = elsewhereText()
   const inRoom = s.room && (s.room !== 'main' || (s.elsewhere ?? []).length) ? { room: s.room } : {}
   const rest = { unread, ...inRoom, ...(elsewhere ? { elsewhere } : {}), ...(s.update ? { update: s.update } : {}) }
   // Who a question of mine waits on: the people it named, else the room.
@@ -331,7 +336,10 @@ export function headline(s: Status): Headline | undefined {
   // the line says where it is.
   const there = (s.elsewhere ?? []).find(e => e.ask)
   if (there?.ask) {
-    return { ...rest, icon: '↩', tone: 'news', lead: `${there.ask.from} asked you in ${there.name}`, quote: there.ask.quote, tail: `/room ${there.name}`, notes: below('answered', 'waiting') }
+    // With Needs you the room's count is that same question: said once.
+    const besides = elsewhereText(counts ? there.name : undefined)
+    const { elsewhere: _named, ...restOf } = rest
+    return { ...restOf, ...(besides ? { elsewhere: besides } : {}), icon: '↩', tone: 'news', lead: `${there.ask.from} asked you in ${there.name}`, quote: there.ask.quote, tail: `/room ${there.name}`, notes: below('answered', 'waiting') }
   }
   // A review my agent did: what is left is mine alone to decide, and the
   // author is waiting on it.

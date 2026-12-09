@@ -31,6 +31,14 @@ test('with Needs you, the line counts what needs you in the other rooms, not wha
   expect(text).not.toContain('design')
 })
 
+test('a room whose question leads the line is not counted again after it', () => {
+  const s = { ...ME, room: 'main', needsYouCount: 0, elsewhere: [{ name: 'pricing', unread: 1, forMe: 1, needsYou: 1, ask: { from: 'Priya', quote: 'Annual plan?' } }, { name: 'ops', unread: 2, forMe: 1, needsYou: 1 }] }
+  const text = line(s)
+  expect(text).toContain('Priya asked you in pricing')
+  expect(text).not.toContain('for you in pricing')
+  expect(text).toContain('1 for you in ops')
+})
+
 test('a question put to you in another room leads the line, and says how to get there', () => {
   const s = { ...ME, room: 'main', elsewhere: [{ name: 'pricing', unread: 2, forMe: 1, ask: { from: 'Alex', quote: 'Is 20% right?' } }] }
   expect(line(s)).toBe('↩ #main · Alex asked you in pricing: "Is 20% right?" · /room pricing · 2 new in pricing · Active: Alex')
