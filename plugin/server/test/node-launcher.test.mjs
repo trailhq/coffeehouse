@@ -169,7 +169,7 @@ test("Claude Code starts its server and each hook with node itself, which its pl
     }
   }
   const skill = fs.readFileSync(path.join(pluginRoot, "skills", "start", "SKILL.md"), "utf8");
-  assert.match(skill, /If the `start` tool is missing/, "the line above the prompt sends a person with no Node here");
+  assert.match(skill, /If Coffeehouse.s `start` tool is missing/, "the line above the prompt sends a person with no Node here");
   assert.match(skill, /Node 18 or later/);
 });
 
