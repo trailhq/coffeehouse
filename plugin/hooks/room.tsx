@@ -1117,8 +1117,8 @@ export const roomHooks: Hooks = on => {
       const colour = badgeColour(w.colour)
       const svg =
         `<svg xmlns="http://www.w3.org/2000/svg" width="${AVATAR}" height="${AVATAR}" viewBox="0 0 22 22">` +
-        `<rect width="22" height="22" rx="6" fill="${colour}" fill-opacity=".55"/>` +
-        `<text x="11" y="14.6" text-anchor="middle" font-size="9.5" font-weight="600" font-family="system-ui,sans-serif" letter-spacing=".2" fill="${lighter(colour, 0.88)}">${letters(w.initials)}</text></svg>`
+        `<rect width="22" height="22" rx="6" fill="${colour}" fill-opacity=".22"/>` +
+        `<text x="11" y="14.6" text-anchor="middle" font-size="9.5" font-weight="600" font-family="system-ui,sans-serif" letter-spacing=".2" fill="${lighter(colour, 0.5)}">${letters(w.initials)}</text></svg>`
       return <Svg source={svg} alt={w.initials ?? ''} width={AVATAR} height={AVATAR} />
     }
 
@@ -1182,12 +1182,12 @@ export const roomHooks: Hooks = on => {
     // change and send. Nothing goes without their yes.
     const draftRow = (w: Work, draft: string) => {
       const use = () => $.prompt.fill({ text: `${replyStart(w.said?.from ?? w.for, w.said?.kind ?? 'tell', w.seq ?? 0)}${draft}` })
-      const first = draft.split('\n')[0] ?? ''
+      const first = draft.replace(/\s+/g, ' ').trim()
       return (
         <Box key={`draft-${w.id}`} flexDirection="row" alignItems="center" gap={1} marginTop="xs" {...rowGround}>
           <Box flexGrow={1} flexShrink={1} minWidth={0}>
             <Button key={`dtext-${w.id}`} label="Use draft" plain onPress={use}>
-              <Text dimColor>{`✎  ${first.length > 60 ? `${first.slice(0, 60)}…` : first}`}</Text>
+              <Text dimColor>{`✎  ${first.length > 70 ? `${first.slice(0, 70)}…` : first}`}</Text>
             </Button>
           </Box>
           <Button key={`use-${w.id}`} label="Use draft" plain onPress={use} hover={{ color: 'text' }} />
@@ -1204,8 +1204,11 @@ export const roomHooks: Hooks = on => {
       const quiet = w.dim || w.said?.kind === 'tell' || w.said?.kind === 'answer'
       const ask = () => update($, started, ids => (ids.includes(w.id) ? ids : [...ids, w.id]))
       const reply = <Button key={`reply-${w.id}`} label="Reply" plain dimColor onPress={prototype} hover={{ color: 'text' }} />
+      // A plain button carries side padding; pulled back so its word starts
+      // where the message does when it stands alone.
+      const flush = graphic && !review ? { position: 'relative' as const, left: -1 } : {}
       const buttons = s || w.draft || quiet ? null : (
-        <Box key={`acts-${w.id}`} flexDirection="row" gap={1} marginTop="xs">
+        <Box key={`acts-${w.id}`} flexDirection="row" gap={1} marginTop="xs" {...flush}>
           {review ? (
             <Button key={`ask-${w.id}`} label="Ask Claude" variant="secondary" onPress={ask}>
               <Text color="claude">✻ </Text>
