@@ -238,9 +238,13 @@ export function needsYou(store, now = Date.now()) {
   // My latest reaction on each message: done takes it off.
   const done = new Set([...store.reactionsBySeq()].filter(([, rs]) => rs.some((r) => r.who === ctx.me && r.what === "done")).map(([seq]) => seq));
   // A question only while it is still open: once someone answers or ✓s it,
-  // it leaves, addressed to me or not. A note or an answer to me stays until
-  // I ✓ it or reply, within the pending window.
+  // it leaves, addressed to me or not. An answer to a question I asked
+  // resolves that thread, so it isn't listed at all (it is in the feed). A
+  // note or any other answer to me stays until I ✓ it or reply, within the
+  // pending window.
+  const mine = new Set(all.filter((m) => m.from === ctx.me && m.kind === "ask").map((m) => m.seq));
   return all
+    .filter((m) => !(m.kind === "answer" && mine.has(m.reply_to)))
     .filter((m) => (m.kind === "ask" ? open.has(m.seq) : open.has(m.seq) || (now - (m.ts ?? 0) < PENDING_MS && !m.status && store.forMe(m, strict))))
     .filter((m) => !done.has(m.seq) && !repliedTo.has(m.seq))
     .sort((a, b) => b.seq - a.seq);

@@ -216,6 +216,16 @@ test("on a question to named people only their ✓ closes it; on one to the room
   assert.deepEqual(karthik.pending().awaiting, [1], "the room-wide one is closed; the one to Anay still waits on Anay");
 });
 
+test("an answer to a question I asked resolves it: it isn't in needs you; other answers to me are", () => {
+  const { anay } = both(
+    { seq: 1, from: "Anay", kind: "ask", to: ["Karthik"], body: "can you review #141?" },
+    { seq: 2, from: "Karthik", kind: "answer", reply_to: 1, to: ["Anay"], body: "approved" },
+    { seq: 3, from: "Rushabh", kind: "tell", body: "release is out" },
+    { seq: 4, from: "Karthik", kind: "answer", reply_to: 3, to: ["Anay"], body: "Anay, can you check the notes?" },
+  );
+  assert.deepEqual(needsYou(anay).map((m) => m.seq), [4]);
+});
+
 test("none takes a reaction back: the question waits on me again", () => {
   const { anay } = both(ask, react(2, "done"), react(3, "none"));
   assert.deepEqual(anay.reactionsBySeq().get(1), undefined);
