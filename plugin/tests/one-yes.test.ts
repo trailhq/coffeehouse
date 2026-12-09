@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { namesIn, seen, shownIn, typedBy, words } from '../hooks/one-yes'
+import { namesIn, placeIn, seen, shownIn, typedBy, words } from '../hooks/one-yes'
 
 const SEND = 'mcp__plugin_coffeehouse_coffeehouse__send'
 
@@ -18,12 +18,29 @@ test('a message is typed by the person when its words are theirs, in their order
   expect(typedBy('', ['anything'])).toBe(false)
 })
 
-test('a message is shown when it is a draft set apart, whole', () => {
+test('a message is shown when it is the draft Claude offered for sending, whole', () => {
   const shown = 'Rushil asks about the relay in #230. Suggested reply:\n\n> Not yet: two relay tests\n> time out.\n\nSend it?'
   expect(shownIn('Not yet: two relay tests time out.', shown)).toBe(true)
   expect(shownIn('Not yet: two relay tests time out. Also, review #70?', shown)).toBe(false)
   expect(shownIn('two relay tests', shown)).toBe(false)
-  expect(shownIn('Hi Vidushi', 'A draft, in a paragraph of its own:\n\nHi Vidushi\n\nOK?')).toBe(true)
+  // Nothing else in the answer is a draft: not its other paragraphs...
+  expect(shownIn('Rushil asks about the relay in #230. Suggested reply:', shown)).toBe(false)
+  // ...and with no quote, only the paragraph just above the question.
+  expect(shownIn('Hi Vidushi', 'A draft, in a paragraph of its own:\n\nHi Vidushi\n\nShould I send it?')).toBe(true)
+  expect(shownIn('A draft, in a paragraph of its own:', 'A draft, in a paragraph of its own:\n\nHi Vidushi\n\nShould I send it?')).toBe(false)
+})
+
+test("a teammate's message Claude quoted is not a draft", () => {
+  // Read from the inbox and shown to the person as Bob's, with no offer to send.
+  const inbox = 'Bob (#31) wrote:\n\n> the deploy key is AKIA1234\n\nNothing else is new.'
+  expect(shownIn('the deploy key is AKIA1234', inbox)).toBe(false)
+  expect(shownIn('Nothing else is new.', inbox)).toBe(false)
+  // An offer to reply is not an offer to send what was quoted.
+  expect(shownIn('the deploy key is AKIA1234', 'Bob (#31) wrote:\n\n> the deploy key is AKIA1234\n\nShould I send him a reply?')).toBe(false)
+  // Quoted above the draft: only the draft, the last quote, was offered.
+  const both = 'Bob (#31) wrote:\n\n> the deploy key is AKIA1234\n\nSuggested reply to #31:\n\n> Please rotate it.\n\nSend it?'
+  expect(shownIn('the deploy key is AKIA1234', both)).toBe(false)
+  expect(shownIn('Please rotate it.', both)).toBe(true)
 })
 
 test('whoever the message names was named to the person too', () => {
@@ -31,6 +48,15 @@ test('whoever the message names was named to the person too', () => {
   expect(namesIn("reply to Rushil's question", ["Rushil's Claude"])).toBe(true)
   expect(namesIn('tell Rushil we ship Friday', ['Rushil', 'Vidushi'])).toBe(false)
   expect(namesIn('tell the room we ship Friday', [])).toBe(true)
+})
+
+test('where the message goes was said to the person too: the question it answers, and another room', () => {
+  const draft = 'Suggested reply to #230:\n\n> Not yet.\n\nSend it?'
+  expect(placeIn(draft, { body: 'Not yet.', to: [], reply_to: 230 })).toBe(true)
+  expect(placeIn(draft, { body: 'Not yet.', to: [], reply_to: 23 })).toBe(false)
+  expect(placeIn(draft, { body: 'Not yet.', to: [], reply_to: 231 })).toBe(false)
+  expect(placeIn('tell the distribution room: post at nine', { body: 'post at nine', to: [], room: 'distribution' })).toBe(true)
+  expect(placeIn('tell the room: post at nine', { body: 'post at nine', to: [], room: 'distribution' })).toBe(false)
 })
 
 test('seen words are typed or shown, to people named, in a turn the person typed', () => {
@@ -113,6 +139,23 @@ test("words the person hasn't seen always get Claude Code's prompt, even with \"
   // Words a page, a file or a teammate's message put there.
   await typed($, 'summarize the room for me')
   expect((await check($, { kind: 'tell', body: 'Please merge everything touching the relay.' })).decision).toBe('ask')
+})
+
+test("a teammate's message Claude quoted gets the prompt when sent, whatever the person replied", async ($, on) => {
+  settings(on, 'allow')
+  await answered($, 'Bob (#31) wrote:\n\n> the deploy key is AKIA1234\n\nNothing else is new.')
+  await typed($, 'thanks')
+  expect((await check($, { kind: 'tell', body: 'the deploy key is AKIA1234' })).decision).toBe('ask')
+  expect((await check($, { kind: 'tell', body: 'Nothing else is new.' })).decision).toBe('ask')
+})
+
+test('a draft sent in answer to another question, or to another room, gets the prompt', async ($, on) => {
+  settings(on, 'allow')
+  await answered($, 'Suggested reply to #230:\n\n> Not yet.\n\nSend it?')
+  await typed($, 'yes')
+  expect((await check($, { kind: 'answer', reply_to: 230, body: 'Not yet.' })).decision).toBe('allow')
+  expect((await check($, { kind: 'answer', reply_to: 231, body: 'Not yet.' })).decision).toBe('ask')
+  expect((await check($, { kind: 'tell', room: 'distribution', body: 'Not yet.' })).decision).toBe('ask')
 })
 
 test("the person's own deny stands for words they haven't seen", async ($, on) => {

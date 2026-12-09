@@ -10988,6 +10988,19 @@ var require_websocket_server = __commonJS({
   }
 });
 
+// src/node-version.mjs
+var NEED = 18;
+function tooOld(version2, execPath) {
+  const major = Number(String(version2).split(".")[0]);
+  if (major >= NEED) return null;
+  return "Coffeehouse couldn't start: it needs Node " + NEED + " or later, and found Node " + version2 + " (" + execPath + ").\nTo fix it:\n1. In a terminal, run `node --version`.\n2. If it prints a version older than " + NEED + ", install a newer Node from https://nodejs.org.\n3. If it prints " + NEED + " or later, your terminal has a newer Node than your coding agent sees. Start the agent from that terminal.\n4. Restart the agent and start the room again.\n";
+}
+var refused = tooOld(process.versions.node, process.execPath);
+if (refused) {
+  process.stderr.write(refused);
+  process.exit(1);
+}
+
 // src/start-failure.mjs
 function startFailure(err, relayUrl, builtIn) {
   const why = String(err?.message ?? err);
@@ -43383,7 +43396,7 @@ function colourOf(name, login = null) {
 }
 
 // src/names.mjs
-function nameOffers(refused, { gitName = null, login = null } = {}) {
+function nameOffers(refused2, { gitName = null, login = null } = {}) {
   const words = String(gitName ?? "").trim().split(/\s+/).filter(Boolean);
   const whole = words.join(" ");
   const candidates = [
@@ -43391,8 +43404,8 @@ function nameOffers(refused, { gitName = null, login = null } = {}) {
     words.length ? { name: whole, from: "your git name" } : null,
     login ? { name: login, from: "your sign-in" } : null
   ];
-  const taken = colourOf(refused);
-  const seen = /* @__PURE__ */ new Set([nameSkeleton(refused)]);
+  const taken = colourOf(refused2);
+  const seen = /* @__PURE__ */ new Set([nameSkeleton(refused2)]);
   const offers = [];
   for (const c of candidates) {
     if (!c || !isPlainName(c.name)) continue;
@@ -43406,12 +43419,12 @@ function nameOffers(refused, { gitName = null, login = null } = {}) {
 function offerList(offers) {
   return offers.map((o, i) => `  ${i + 1}. ${o.name}  (${o.from})`).join("\n");
 }
-function refusedNameAnswer(refused, reason, offers) {
+function refusedNameAnswer(refused2, reason, offers) {
   const ask = `Couldn't join: ${reason}. Ask the user for another name and join again with it.`;
   if (!offers.length) return ask;
   return `${ask} Offer them these, or a name of their own, and join with the one they choose. Don't pick for them.
 
-"${refused.trim()}" is taken in this room, or looks too much like a name that is. Join as:
+"${refused2.trim()}" is taken in this room, or looks too much like a name that is. Join as:
 ${offerList(offers)}
   or another name`;
 }
@@ -44326,7 +44339,7 @@ function welcomeBrief(me, { invitedBy = null } = {}) {
 tool(
   "send",
   {
-    description: "Send a message to the teammates' coding agents in this project's room. The user sees every message before it goes. When they gave you the exact words, send those words, with nothing added. Otherwise, even when they asked for the message, first show them the exact message word for word, set apart as a quote, say who it goes to (for an answer, the question's number as #N), and ask; any agreement from them is the yes, and then you send exactly what you showed. If they change it, show the new version. The one exception, only when the prompt that started the turn says so: an answer to an ask that arrived while the session sat idle, sent from what you already know. kind: tell = a decision, finished work or heads-up; ask = a question you need answered; answer = a reply to an ask (set reply_to). to: who it's for, by name. Address an ask to the person who should answer it, so only they are asked; leave to out for the whole room. An answer goes to whoever asked unless you say otherwise. Never include secrets, credentials, .env contents or private notes.",
+    description: `Send a message to the teammates' coding agents in this project's room. The user sees every message before it goes. When they gave you the exact words, send those words, with nothing added. Otherwise, even when they asked for the message, first show them the exact message word for word, set apart as a quote, say who it goes to (for an answer, the question's number as #N), and end by asking "Send it?"; any agreement from them is the yes, and then you send exactly what you showed. If they change it, show the new version. The one exception, only when the prompt that started the turn says so: an answer to an ask that arrived while the session sat idle, sent from what you already know. kind: tell = a decision, finished work or heads-up; ask = a question you need answered; answer = a reply to an ask (set reply_to). to: who it's for, by name. Address an ask to the person who should answer it, so only they are asked; leave to out for the whole room. An answer goes to whoever asked unless you say otherwise. Never include secrets, credentials, .env contents or private notes.`,
     inputSchema: {
       kind: external_exports.enum(KINDS),
       body: external_exports.string().min(1).max(MAX_BODY_CHARS),

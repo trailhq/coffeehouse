@@ -9,14 +9,15 @@ import { coffeehouseTool } from './tool-names'
 //    task finishing, a schedule, a script. A turn Coffeehouse started for a
 //    message is held by its own gate (statusline.ts).
 // 2. Words the person has seen go on to their own settings: words they typed
-//    in this turn ("tell Riley the build is green"), or a draft Claude set
-//    apart in its last answer (a paragraph or a quote), whole, to people
-//    named there. Whatever they then typed is the yes: "yes", "send it", or
-//    anything else. Claude Code's prompt asks by default, or not once they
+//    in this turn ("tell Riley the build is green"), or the draft Claude
+//    offered in its last answer (the quote above its "Send it?"), whole, to
+//    the people, question or room named there. Whatever they then typed is
+//    the yes: "yes", "send it", or anything else. Claude Code's prompt asks by default, or not once they
 //    chose "always allow".
 // 3. Words they haven't seen always get Claude Code's prompt, which shows
 //    them: a message Claude wrote for them, a draft changed after they saw
-//    it, anything a page, a file or a teammate's message put there. No
+//    it, anything a page, a file or a teammate's message put there, even a
+//    teammate's message Claude quoted to them. No
 //    setting or permission mode skips that prompt.
 //
 // The room pane's Send needs none of this: the press is the yes, and the
@@ -38,22 +39,36 @@ export function words(text: string): string[] {
     .filter(Boolean)
 }
 
-// What Claude set apart as a draft, as words: each paragraph, and each run of
-// quoted (`>`) lines.
-function drafts(text: string): string[] {
+// Each run of quoted (`>`) lines in `text`, as words.
+function quotes(text: string): string[] {
   const out: string[] = []
-  for (const para of text.split(/\n\s*\n/)) {
-    out.push(words(para).join(' '))
-    let quote: string[] = []
-    for (const line of [...para.split('\n'), '']) {
-      if (/^\s*>/.test(line)) quote.push(line)
-      else if (quote.length) {
-        out.push(words(quote.join(' ')).join(' '))
-        quote = []
-      }
+  let quote: string[] = []
+  for (const line of [...text.split('\n'), '']) {
+    if (/^\s*>/.test(line)) quote.push(line)
+    else if (quote.length) {
+      out.push(words(quote.join(' ')).join(' '))
+      quote = []
     }
   }
   return out.filter(Boolean)
+}
+
+// The one draft Claude offered for sending, as words: its answer ends by
+// asking whether to send it ("Send it?", in its last two lines), and the draft
+// is the last quote above that question, or with no quote the paragraph just
+// above it. Nothing else Claude said is a draft: a teammate's message it
+// quoted from the inbox was shown to the person as theirs to read, not as
+// something to send, so an answer that only quotes one offers nothing.
+function offered(text: string): string | null {
+  const lines = text.split('\n')
+  const filled = lines.map((l, i) => (l.trim() ? i : -1)).filter(i => i >= 0)
+  const asks = filled.slice(-2).find(i => /\bsend (?:it|this|that)\b[^?]*\?/i.test(lines[i]!))
+  if (asks === undefined) return null
+  const above = lines.slice(0, asks).join('\n')
+  const quoted = quotes(above)
+  if (quoted.length) return quoted[quoted.length - 1]!
+  const paras = above.split(/\n\s*\n/).map(p => words(p).join(' ')).filter(Boolean)
+  return paras.length ? paras[paras.length - 1]! : null
 }
 
 // The message is words the person typed, in the order they typed them.
@@ -62,11 +77,11 @@ export function typedBy(body: string, prompts: readonly string[]): boolean {
   return sent !== '' && prompts.some(p => ` ${words(p).join(' ')} `.includes(` ${sent} `))
 }
 
-// The message is a draft Claude showed set apart, whole: not a piece of one,
-// and not a draft with something added.
+// The message is the draft Claude offered for sending, whole: not a piece of
+// it, not the draft with something added, and not anything else it said.
 export function shownIn(body: string, shown: string): boolean {
   const sent = words(body).join(' ')
-  return sent !== '' && drafts(shown).includes(sent)
+  return sent !== '' && offered(shown) === sent
 }
 
 // Everyone the message names in `to` is named in `text` too ("Rushil" or
@@ -82,7 +97,17 @@ export function namesIn(text: string, to: readonly string[]): boolean {
 export type Said = { prompts: readonly string[] | null; before: string | null }
 
 // The parts of a send call these rules read.
-export type Send = { body: string; to: readonly string[] }
+export type Send = { body: string; to: readonly string[]; reply_to?: unknown; room?: unknown }
+
+// Where the message goes was said to the person too: everyone it names; the
+// question it answers, written as #N; another room of the coffeehouse, by
+// its name. So words they saw for one place don't go to another unseen.
+export function placeIn(text: string, send: Send): boolean {
+  if (!namesIn(text, send.to)) return false
+  if (send.reply_to !== undefined && !new RegExp(`#${Number(send.reply_to)}(?!\\d)`).test(text)) return false
+  if (send.room !== undefined && !words(String(send.room)).every(w => words(text).includes(w))) return false
+  return true
+}
 
 // The person has seen this message and who it goes to: they typed its words,
 // or Claude showed it as a draft before they typed.
@@ -91,7 +116,7 @@ export function seen(said: Said, send: Send): boolean {
   const typed = typedBy(send.body, said.prompts)
   const shown = said.before !== null && shownIn(send.body, said.before)
   if (!typed && !shown) return false
-  return namesIn([...said.prompts, said.before ?? ''].join('\n'), send.to)
+  return placeIn([...said.prompts, said.before ?? ''].join('\n'), send)
 }
 
 const said: { prompts: string[] | null; before: string | null; answer: string | null } = { prompts: null, before: null, answer: null }
@@ -140,9 +165,9 @@ export function sentByPerson(agentId?: unknown): boolean {
 
 // Whether the person has seen this send's words and who they go to.
 export function seenByPerson(input: unknown): boolean {
-  const { body, to } = (input ?? {}) as { body?: unknown; to?: unknown }
+  const { body, to, reply_to, room } = (input ?? {}) as { body?: unknown; to?: unknown; reply_to?: unknown; room?: unknown }
   if (typeof body !== 'string') return false
-  return seen(said, { body, to: Array.isArray(to) ? to.map(String) : [] })
+  return seen(said, { body, to: Array.isArray(to) ? to.map(String) : [], reply_to, room })
 }
 
 // Said to Claude or the person by the check. Each is fixed text, so nothing

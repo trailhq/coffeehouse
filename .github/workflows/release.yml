@@ -10,6 +10,8 @@
 #   → the version commit onto main, tagged and published as a GitHub Release
 #     carrying the plugin as a zip, ready to upload to a claude.ai
 #     organization library
+#   → with DIRECTORY_BRANCH set, the plugin with only what Claude Code loads
+#     on that branch, for Claude Code's plugin directory to follow
 #   → with ORG_MARKETPLACE_REPO set, that organization's private marketplace
 #     pointed at the new tag, so its library syncs it instead
 #   → with NPM_PUBLISH set, the npm package (installer/, the npx line that
@@ -36,6 +38,11 @@
 #                                     to staging and passes the e2e there
 #                                     before production
 #              RELEASE_APP_CLIENT_ID  the release app's client id
+#              DIRECTORY_BRANCH       a branch each release puts the plugin
+#                                     on with only the files Claude Code
+#                                     loads, for Claude Code's plugin
+#                                     directory to follow; unset, none is
+#                                     published
 #              ORG_MARKETPLACE_REPO   a private repository (name only, same
 #                                     owner) a claude.ai organization syncs
 #                                     its plugin library from; set, each
@@ -387,6 +394,59 @@ jobs:
           done
           echo "::error::Couldn't push the pin to main after three tries; installs stay on the previous release. Re-run this job."
           exit 1
+
+  directory:
+    name: Publish the copy Claude Code's plugin directory reads
+    # Claude Code's plugin directory reads every file in the folder it follows
+    # and reports on each as if the plugin ran it, so plugin/, with its tests
+    # and the other agents' adapters, is judged on files Claude Code never
+    # runs. Set DIRECTORY_BRANCH to a branch name and each release puts the
+    # plugin with only what Claude Code loads (scripts/claude-code-copy.mjs)
+    # at that branch's root, one commit a release. Submit the repository to
+    # the directory with that branch and no path, and it follows releases.
+    # Unset, nothing is published.
+    #
+    # A job of its own, so "Re-run failed jobs" retries just this.
+    needs: [prepare, release]
+    if: ${{ !cancelled() && needs.release.result == 'success' && vars.DIRECTORY_BRANCH != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      BRANCH: ${{ vars.DIRECTORY_BRANCH }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Publish ${{ needs.prepare.outputs.version }} on ${{ vars.DIRECTORY_BRANCH }}
+        run: |
+          git check-ref-format --branch "$BRANCH" >/dev/null || { echo "::error::DIRECTORY_BRANCH isn't a branch name."; exit 1; }
+          case "$BRANCH" in
+            main | release/*) echo "::error::DIRECTORY_BRANCH can't be main or a release branch: the copy replaces everything on it."; exit 1 ;;
+          esac
+          copy="$RUNNER_TEMP/claude-code-copy"
+          node plugin/server/scripts/claude-code-copy.mjs "$copy"
+          # The copy becomes the branch's whole tree, on top of what the
+          # branch held, without touching this checkout.
+          export GIT_INDEX_FILE="$RUNNER_TEMP/claude-code-copy.index"
+          git --work-tree="$copy" add -A
+          tree=$(git write-tree)
+          set -- -m "Coffeehouse ${VERSION} for Claude Code" -m "plugin/ at coffeehouse--v${VERSION}, with only the files Claude Code loads."
+          if git fetch -q origin "refs/heads/${BRANCH}" 2>/dev/null; then
+            parent=$(git rev-parse FETCH_HEAD)
+            if [ "$(git rev-parse "${parent}^{tree}")" = "$tree" ]; then
+              echo "${BRANCH} already holds ${VERSION}."
+              exit 0
+            fi
+            set -- -p "$parent" "$@"
+          fi
+          commit=$(git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit-tree "$tree" "$@")
+          git push -q origin "${commit}:refs/heads/${BRANCH}"
+          echo "Published ${VERSION} on ${BRANCH}."
 
   org-library:
     name: Point the organization's plugin library at it

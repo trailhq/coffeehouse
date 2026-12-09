@@ -51,6 +51,8 @@
 // --features=commands,wake for Claude Code, --features=wake,server-wake for Codex. Notes
 // name /coffeehouse:… commands and the skill only where the agent has them.
 
+// First, so a Node too old to run the rest says so and stops.
+import "../server/src/node-version.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -322,7 +324,7 @@ if (event === "session") {
   const lines = [
     FEATURES.commands
       ? `This project is in a coffeehouse as ${room.name}. Teammates' Claudes can send you notes; use the coffeehouse skill.`
-      : `This project is in a coffeehouse as ${room.name}. Teammates' coding agents can send you notes: read them with the inbox tool. Your user sees every message before the send tool sends it: unless they gave you the exact words, show them the exact message word for word and ask first, even when they asked for it.`,
+      : `This project is in a coffeehouse as ${room.name}. Teammates' coding agents can send you notes: read them with the inbox tool. Your user sees every message before the send tool sends it: unless they gave you the exact words, show them the exact message word for word as a quote and ask "Send it?" first, even when they asked for it.`,
   ];
   // Which coffeehouse and which room inside it, once it has more than main.
   const inner = house.rooms().list;
