@@ -6,6 +6,7 @@ import { CARD, FEED_CLIP_ROWS, ON_BADGE, SEAT_CELLS, SEAT_SIZE, agentWord, badge
 import type { Pose, Status } from './room-scene'
 import type { Hooks } from './register'
 import { SEND_TOOL } from './one-yes'
+import { noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
 
 // The Coffeehouse room as a pane beside the chat, read top to bottom:
@@ -101,17 +102,26 @@ async function sessionRoot($: EngineInterface): Promise<string> {
   return await $.session.cwd()
 }
 
+// Runs one of the plugin's scripts through scripts/node.sh (node.ts says
+// why). Where there is no `sh` to run it (Windows outside Git Bash), it runs
+// `node` as it always did.
+async function runNode($: EngineInterface, args: string[], init: Parameters<EngineInterface['process']['run']>[1]) {
+  let ran
+  try {
+    ran = await $.process.run(['sh', `${$.plugin.root}/scripts/node.sh`, ...args], init)
+  } catch (err) {
+    if (!/ENOENT/.test(err instanceof Error ? err.message : String(err))) throw err
+    return await $.process.run(['node', ...args], init)
+  }
+  const noNode = noNodeIn(ran)
+  if (noNode) throw noNode
+  return ran
+}
+
 // Runs check-inbox from the project folder it finds the room from.
 async function checkInbox($: EngineInterface, args: string[], dir: string): Promise<unknown> {
   const env = { CLAUDE_PROJECT_DIR: dir }
-  const script = `${$.plugin.root}/hooks/check-inbox.mjs`
-  let ran
-  try {
-    ran = await $.process.run(['sh', `${$.plugin.root}/scripts/node.sh`, script, ...args], { env, timeoutMs: 5000 })
-  } catch (err) {
-    if (!/ENOENT/.test(err instanceof Error ? err.message : String(err))) throw err
-    ran = await $.process.run(['node', script, ...args], { env, timeoutMs: 5000 })
-  }
+  const ran = await runNode($, [`${$.plugin.root}/hooks/check-inbox.mjs`, ...args], { env, timeoutMs: 5000 })
   if (ran.exitCode !== 0) throw new Error(ran.stderr.trim() || `check-inbox exited ${ran.exitCode}`)
   return JSON.parse(ran.stdout)
 }
@@ -199,7 +209,7 @@ async function poll($: EngineInterface, withRooms = false): Promise<RoomView> {
 // session.state: older Claude Code (2.1.317, for one) has no such event, and
 // an event it doesn't know stops this whole hooks module loading, so the
 // pane, the headline and wakes would all be gone.
-export async function followFolder($: EngineInterface): Promise<void> {
+async function followFolder($: EngineInterface): Promise<void> {
   if (paneOpen && (await read($, room))?.kind !== 'room' && (await projectDir($)) !== roomsReadFor) {
     await poll($, true)
   }
@@ -487,7 +497,7 @@ export function roomCommand(): string | null {
 // first page. /room (and `/room history`, from when
 // History was its own view) and the button on the line above the prompt
 // all come through here, so they can't differ.
-export async function openRoom($: EngineInterface): Promise<void> {
+async function openRoom($: EngineInterface): Promise<void> {
   await $.store.delete(CLOSED)
   await resetView($)
   await loadKeptPrivate($)
@@ -508,11 +518,25 @@ async function markLooked($: EngineInterface, upTo: number): Promise<void> {
   }
 }
 
+// What the line above the prompt (statusline.ts) asks of the room: open the
+// pane when the line is pressed, and follow the session to a new folder after
+// a turn. The plugin directory refuses $ passed to another file's function,
+// so the room's start sets these with its own $; until then, open fails (the
+// line then puts /room in the prompt box) and follow does nothing.
+export const roomActions = {
+  open: async (): Promise<void> => {
+    throw new Error("the room hasn't started")
+  },
+  follow: async (): Promise<void> => {},
+}
+
 // The pane's part of the session's start. Opened unasked only in a room,
 // only where a pane docks beside the chat (an app), and not once the person
 // has closed it; the terminal, and anyone who closed it, open it with
 // /room.
 async function startRoom($: EngineInterface): Promise<void> {
+  roomActions.open = () => openRoom($)
+  roomActions.follow = () => followFolder($)
   const registered = await $.command.register({ name: 'room', description: 'Show the Coffeehouse room in a pane beside the chat (as text over Remote Control)' })
   command = registered.command
   // The line above the prompt drew before this: let it add its button.
