@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderNode } from 'claude-code'
 
 import type { Ask, Badge, Heard, MadeInvite, OpenRoom, Place, RoomView, RoomsHere, Seat } from '../types'
-import { CARD, FEED_CLIP_ROWS, ON_BADGE, SEAT_CELLS, SEAT_SIZE, agentWord, badgeColour, clip, heardHow, hidesRoomText, historyText, letters, roomText, roomView, seatCells, seatSvg, shortAgo } from './room-scene'
+import { CARD, FEED_CLIP_ROWS, ON_BADGE, SEAT_CELLS, SEAT_SIZE, agentWord, badgeColour, clip, initialsOf, heardHow, hidesRoomText, historyText, letters, roomText, roomView, seatCells, seatSvg, shortAgo } from './room-scene'
 import type { Pose, Status } from './room-scene'
 import type { Hooks } from './register'
 import { SEND_TOOL } from './one-yes'
@@ -83,6 +83,10 @@ const joinName = atom({ plugin: 'coffeehouse', key: 'joinName' } as const, null)
 // Folders whose room the person chose to keep invite-only: not offered again.
 const keptPrivate = atom({ plugin: 'coffeehouse', key: 'keptPrivate' } as const, [])
 const KEPT_PRIVATE = 'keptPrivate'
+// A coffeehouse started from this pane in this session: only then is Share
+// with the repo offered (once, under Rooms). Not after a New room, and not
+// in a coffeehouse joined or started some other time.
+const startedHere = atom({ plugin: 'coffeehouse', key: 'startedHere' } as const, false)
 // The invite made from the pane in a room of one: the two messages to send a
 // teammate, kept while the session lasts so a redraw doesn't make another.
 const madeInvite = atom({ plugin: 'coffeehouse', key: 'madeInvite' } as const, null, { shape: 'madeInvite-1' })
@@ -501,6 +505,7 @@ async function startCoffeehouse($: EngineInterface, typed: string): Promise<void
       return void $.ui.toast('This repo already has a coffeehouse. Join it from the list.', { timeoutMs: 8000 })
     }
     $.ui.log(`Started a coffeehouse here as ${name}. Its first room is main. Next: invite a teammate (/house shows the code).`)
+    await update($, startedHere, () => true)
     await resetView($)
     await poll($, true)
     const messages = inviteMessages(said)
@@ -682,6 +687,19 @@ async function copyMessage($: EngineInterface, text: string, what: string, surfa
   }
 }
 
+// Tell main about it, pressed in a room where you're alone and the
+// coffeehouse has others: the room's note for main is offered by the agent
+// for a yes (note-offer, as New room's Create does), and the request goes to
+// it as a prompt. Nothing is sent from here. A prompt the person is in the
+// middle of is left alone.
+async function tellMain($: EngineInterface, name: string): Promise<void> {
+  if ((await $.prompt.read()).text.trim() !== '') return void $.ui.toast("Send or clear what's in the prompt box, then press Tell main about it again.", { timeoutMs: 6000 })
+  await checkInbox($, ['note-offer', name], await projectDir($)).catch(() => null)
+  const text = `Tell main about #${name}.`
+  const entered = await $.prompt.submit({ text })
+  if (entered.drop !== undefined) await $.prompt.fill({ text })
+}
+
 // Keep invite-only, pressed: this folder's room isn't offered to its repo again.
 async function keepPrivate($: EngineInterface, folder: string): Promise<void> {
   const kept = [...new Set([...(await read($, keptPrivate)), folder])]
@@ -730,7 +748,7 @@ export async function openRoom($: EngineInterface): Promise<void> {
   // Alone in a coffeehouse anyone invited can join: its standing code is
   // fetched as the pane opens, so the invite is there to copy, not a press
   // away. A private one's codes are single-use, so each is asked for.
-  if (view.kind === 'room' && view.memberCount !== null && view.memberCount <= 1 && view.visibility !== 'private' && !(await read($, madeInvite))) {
+  if (view.kind === 'room' && view.memberCount !== null && view.memberCount <= 1 && view.apart === 0 && view.visibility !== 'private' && !(await read($, madeInvite))) {
     await makeInvite($, false, true)
   }
 }
@@ -1137,7 +1155,7 @@ export const roomHooks: Hooks = on => {
     // words beside it.
     const picture = (key: string, pose: Pose, steam: boolean, who: Badge & { name: string }) => {
       const colour = badgeColour(who.colour)
-      const initials = letters(who.initials)
+      const initials = letters(who.initials ?? initialsOf(who.name))
       if (e.surface === 'terminal') {
         if (columns < 36) return null
         const { Raster } = $.ui.resolve(e)
@@ -1153,8 +1171,8 @@ export const roomHooks: Hooks = on => {
     const pose = (seat: Seat): Pose => (seat.away ? 'away' : seat.waited ? 'waited' : 'here')
 
     // A person's badge in a line of text: their initials on their colour.
-    const badge = (who: Badge) => (
-      <Text backgroundColor={badgeColour(who.colour)} color={ON_BADGE} weight="semibold">{` ${letters(who.initials)} `}</Text>
+    const badge = (who: Badge, name?: string) => (
+      <Text backgroundColor={badgeColour(who.colour)} color={ON_BADGE} weight="semibold">{` ${letters(who.initials ?? initialsOf(name))} `}</Text>
     )
     // The agent beside a name, as a word: " · Codex". Nothing when unknown.
     const onAgent = (agent: string | undefined) => {
@@ -1310,7 +1328,7 @@ export const roomHooks: Hooks = on => {
                   not: it's what the eye looks for. Their agent, what they did
                   and to whom stay quiet. The badge sits outside the dimmed text,
                   so its white initials keep their contrast. */}
-              {badge(m)}
+              {badge(m, m.from)}
               <Text wrap="truncate-end">
                 <Text weight="semibold">{how.who}</Text>
                 <Text dimColor>{`${agentWord(m.agent) ? ` (${agentWord(m.agent)})` : ''} ${how.verb} ${how.to}`}</Text>
@@ -1335,10 +1353,15 @@ export const roomHooks: Hooks = on => {
       )
     }
 
-    // A room of one in a repo that doesn't publish a room yet: offer it to
-    // everyone who works there, once, until shared or kept invite-only.
+    // A coffeehouse just started from this pane, in a repo that doesn't
+    // publish one yet: offer it to everyone who works there, once, until
+    // shared or kept invite-only. Never in a room inside it (rooms are open
+    // to the whole coffeehouse), nor in one joined or started another time.
     const kept = await read($, keptPrivate)
     const shareable =
+      (await read($, startedHere)) &&
+      (view.room === null || view.room === 'main') &&
+      view.apart === 0 &&
       found !== null &&
       view.memberCount !== null &&
       view.memberCount <= 1 &&
@@ -1361,11 +1384,16 @@ export const roomHooks: Hooks = on => {
         </Box>
       ) : null
 
-    // In a coffeehouse of one, nothing happens until a second person is in,
-    // so the people section's empty state is the invite, open: the code, one
-    // Copy and one caveat line, in place of the Invite a teammate row.
+    // Alone in this room. In a coffeehouse of one (nobody outside the room
+    // either), nothing happens until a second person is in, so the people
+    // section's empty state is the invite, open: the code, one Copy and one
+    // caveat line, in place of the Invite a teammate row. Alone in a room
+    // of a coffeehouse with others, they are already in: the empty state
+    // says how many can join, and offers to tell main about it.
     const alone = view.memberCount !== null && view.memberCount <= 1
-    const inviting = alone || (await read($, inviteOpen))
+    const houseOfOne = alone && view.apart === 0
+    const roomOfOne = alone && view.apart > 0 && view.room !== null && view.room !== 'main'
+    const inviting = houseOfOne || (await read($, inviteOpen))
     const made = inviting ? await read($, madeInvite) : null
     const oneTime = view.visibility === 'private'
     // Invite, pressed in the header or under the people: the block opens,
@@ -1395,17 +1423,22 @@ export const roomHooks: Hooks = on => {
           )}
           {made?.oneTime && <Button key="make-invite" label="Make another" onPress={() => makeInvite($, oneTime)} />}
           {made && <Text dimColor size="footnote" wrap="wrap">{copiedNow ? 'Copied. Paste it to a teammate.' : 'Send it to a teammate by DM.'}</Text>}
-          {!alone && <Button key="close-invite" label="Close" plain dimColor onPress={() => update($, inviteOpen, () => false)} />}
+          {!houseOfOne && <Button key="close-invite" label="Close" plain dimColor onPress={() => update($, inviteOpen, () => false)} />}
         </Box>
         {oneTime && <Text dimColor size="footnote" wrap="wrap">Works once, for 12 hours.</Text>}
       </Box>
     ) : null
 
     const members = view.memberCount ?? (view.me ? 1 : 0) + view.online.length + view.offline.length + view.offlineMore
+    // The header is the coffeehouse's, in a room too: how many people it
+    // has and how many are active. IN THIS ROOM (n) counts the room. An older
+    // script says only the room's numbers, which in main are the same.
+    const housePeople = Math.max(view.house?.people ?? 0, view.room === null || view.room === 'main' ? members : 0, members + view.apart)
+    const houseActive = view.house ? (view.house.activeKnown ? `${view.house.active} active` : `${view.house.active} online`) : view.active === null ? `${view.here + 1} online` : `${view.active + 1} active`
     const presence = !view.connected
       ? 'reconnecting…'
       : // You count: you're here and active while this session is connected.
-        [view.active === null ? `${view.here + 1} online` : `${view.active + 1} active · ${view.here - view.active} idle`, plural(members, 'member', 'members')].join(' · ')
+        [plural(housePeople, 'person', 'people'), houseActive].join(' · ')
     const quietSeat = (name: string, active: boolean | null): Seat => ({ who: name, name, said: '', ago: '', away: false, steam: false, fresh: false, waited: false, active })
     const narrow = columns < 56
     const allRooms = await read($, roomsAll)
@@ -1415,7 +1448,7 @@ export const roomHooks: Hooks = on => {
     const roomsHint = !graphic && roomsHintShown
     // Me, before I've said anything: a seat with my own initials on it.
     const myName = view.members.find(m => m.me)?.name ?? ''
-    const myQuietSeat: Seat = { ...quietSeat('You', true), who: myName || 'You', initials: myName.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || undefined }
+    const myQuietSeat: Seat = { ...quietSeat('You', true), who: myName || 'You', initials: initialsOf(myName) }
     // Who is in this room: in main, everyone; in another room, only its
     // members (the status names them; an older script names nobody, and the
     // pane then shows everyone, as before). A member who is offline and never
@@ -1453,19 +1486,20 @@ export const roomHooks: Hooks = on => {
               <Text weight="semibold" wrap="truncate-end">{view.title ?? 'Coffeehouse'}</Text>
               <Text dimColor size="footnote" wrap="truncate-end">{presence}</Text>
             </Box>
-            {/* Invite opens the invite block under IN THIS ROOM and scrolls
-                it into view; while open, the button says where it is. */}
+            {/* Invite opens the invite block under IN THIS ROOM (the
+                coffeehouse's code, for people new to it) and scrolls it
+                into view. */}
             <Box flexDirection="row" gap={1} alignItems="center">
               <Button
                 key="invite-open"
-                label={inviting ? 'Invite open below' : 'Invite a teammate'}
+                label="Invite a teammate"
                 onPress={async () => {
                   await openInvite()
                   // The block is under IN THIS ROOM: brought into view.
                   await $.ui.scroll({ in: PANE, to: { key: 'invite' }, block: 'center' }).catch(() => undefined)
                 }}
               >
-                <Text>{inviting ? '↓ Invite below' : '+ Invite'}</Text>
+                <Text>+ Invite</Text>
               </Button>
             </Box>
           </Box>
@@ -1576,7 +1610,7 @@ export const roomHooks: Hooks = on => {
             room, a last line counts who isn't in it. A terminal gets the
             names alone, so they read at a glance; an app keeps the seats. */}
         <Box flexDirection="column" gap="sm">
-          <Text key="people" dimColor weight="semibold" size="footnote">{nobodyElse ? 'IN THIS ROOM' : `IN THIS ROOM (${1 + onlineHere.length + offlineCount})`}</Text>
+          <Text key="people" dimColor weight="semibold" size="footnote">{nobodyElse && houseOfOne ? 'IN THIS ROOM' : `IN THIS ROOM (${1 + onlineHere.length + offlineCount})`}</Text>
           {/* Your seat, picture and all; with nobody else here its second
               line says so, and the invite sits right under it. */}
           {nobodyElse ? row({ ...(view.me ?? myQuietSeat), ago: '' }, 'me', true, false, 'just you so far') : row(view.me ?? myQuietSeat, 'me', true)}
@@ -1587,14 +1621,26 @@ export const roomHooks: Hooks = on => {
           {/* The people's empty state: in a coffeehouse of one, the invite
               block, open; once someone else is in, a row that opens the same
               block in this same place. */}
-          {inviteCard ?? (
+          {/* Alone in a room of a coffeehouse with others: who can join,
+              and the note for main, drafted for a yes. */}
+          {roomOfOne && nobodyElse && (
+            <Box key="room-of-one" flexDirection="column" gap="sm">
+              <Text key="can-join" dimColor wrap="wrap">{`${view.apart === 1 ? '1 other' : `${view.apart} others`} in the coffeehouse can join.`}</Text>
+              {!view.toldMain && view.room && (
+                <Box flexDirection="row">
+                  <Button key="tell-main" label="Tell main about it" onPress={() => tellMain($, view.room as string)} />
+                </Box>
+              )}
+            </Box>
+          )}
+          {inviteCard ?? (roomOfOne && nobodyElse ? null : (
             <Box key="invite-row-at" flexDirection="row" {...(graphic ? { position: 'relative' as const, left: -1.5 } : {})}>
               <Button key="invite-row" label="Invite a teammate" plain onPress={() => openInvite()} hover={{ color: 'text' }}>
                 <Text dimColor>+ Invite a teammate</Text>
               </Button>
             </Box>
-          )}
-          {view.apart > 0 && <Text key="apart" dimColor size="footnote">{`${view.apart === 1 ? '1 other person' : `${view.apart} other people`} in the coffeehouse ${view.apart === 1 ? "isn't" : "aren't"} in this room.`}</Text>}
+          ))}
+          {view.apart > 0 && !(roomOfOne && nobodyElse) && <Text key="apart" dimColor size="footnote">{`${view.apart === 1 ? '1 other person' : `${view.apart} other people`} in the coffeehouse ${view.apart === 1 ? "isn't" : "aren't"} in this room.`}</Text>}
         </Box>
       </Box>
     )

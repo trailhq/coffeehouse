@@ -50,6 +50,11 @@ export type RoomView =
       // members of the coffeehouse who aren't in it.
       members: { name: string; me: boolean; state: 'active' | 'idle' | 'offline' | 'online' }[]
       apart: number
+      // Whether I already told main about this room (absent from an older
+      // script: false).
+      toldMain: boolean
+      // The whole coffeehouse, for the header; null from an older script.
+      house: { people: number; active: number; activeKnown: boolean } | null
       connected: boolean
       // How many teammates are online.
       here: number
@@ -140,6 +145,7 @@ declare module 'claude-code' {
       joinName: string | null
       // Folders whose room the person chose to keep invite-only.
       keptPrivate: string[]
+      startedHere: boolean
       // The invite made from the pane in a room of one.
       madeInvite: Shaped<MadeInvite | null>
       room: Shaped<RoomView | null>

@@ -932,7 +932,12 @@ function roomMembers() {
   const members = [...inRoom]
     .map((name) => ({ name, state: !online.has(name) ? "offline" : !active ? "online" : active.has(name) ? "active" : "idle" }))
     .sort((a, b) => rank[a.state] - rank[b.state] || a.name.localeCompare(b.name));
-  return { members: [{ name: room.name, me: true, state: "active" }, ...members], apart: [...everyone].filter((n) => !inRoom.has(n)).length };
+  // The whole coffeehouse, for the pane's header: everyone in it, me
+  // included, and who of them is active (online, when the relay doesn't tell
+  // active from idle). Me among them: this session is.
+  const others = [...online].filter((n) => n !== room.name);
+  const whole = { people: everyone.size + 1, active: (active ? others.filter((n) => active.has(n)).length : others.length) + 1, activeKnown: Boolean(active) };
+  return { members: [{ name: room.name, me: true, state: "active" }, ...members], apart: [...everyone].filter((n) => !inRoom.has(n)).length, house: whole };
 }
 
 // How many people the room has: everyone online, me, and everyone who has
