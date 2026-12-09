@@ -45,6 +45,11 @@ type Status = {
   // first), and the other rooms it follows. Absent from an older script.
   room?: string
   elsewhere?: Elsewhere[]
+  // Whether I told main about the room I'm in; absent from an older script.
+  toldMain?: boolean
+  // Members of the coffeehouse who aren't in this room; absent from an
+  // older script.
+  apart?: number
   // Outside a room: the session's folder (what the person hides the line
   // for), and whether its repo has a room they could join.
   dir?: string | null
@@ -352,7 +357,10 @@ export function headline(s: Status): Headline | undefined {
   // The only member the room has ever had: the next step is an invite.
   // Alone in a room other than main, the coffeehouse has people: the next
   // step is telling them the room is there, not inviting someone new.
-  if (!here && s.memberCount === 1 && s.room && s.room !== 'main') return { ...rest, icon: '○', lead: JUST_HERE, tail: `tell main about #${s.room}`, tone: 'quiet', notes: {} }
+  // Only once main has someone to tell, and until the note has gone out;
+  // in a coffeehouse of one the next step is still an invite.
+  const houseOfOne = s.apart === 0
+  if (!here && s.memberCount === 1 && s.room && s.room !== 'main' && !houseOfOne) return { ...rest, icon: '○', lead: JUST_HERE, ...(s.toldMain ? {} : { tail: `tell main about #${s.room}` }), tone: 'quiet', notes: {} }
   if (!here && s.memberCount === 1) return { ...rest, icon: '○', lead: JUST_YOU, tone: 'quiet', notes: {}, action: INVITE }
   if (!here) return { ...rest, icon: '○', lead: 'No one else online · all caught up', tone: 'quiet', notes: {} }
   return { ...rest, icon: here.anyone ? '●' : '○', lead: `${here.text} · all caught up`, tone: 'quiet', notes: {} }

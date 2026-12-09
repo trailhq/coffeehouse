@@ -41359,6 +41359,15 @@ var Store = class _Store {
     if (!isRoomId(rid)) return null;
     return house.rooms().list.some((r) => r.id === rid && r.joined) ? rid : null;
   }
+  // The room this folder was in when it was archived, by name: the pointer
+  // still names it while currentRoom() has fallen back to main, until the
+  // folder is moved (the pane does so once it has said it). Null otherwise.
+  archivedCurrent() {
+    const house = this.house();
+    const rid = house.readJson("current-room.json", {})[house.projectDir];
+    if (!isRoomId(rid)) return null;
+    return house.rooms().archived.find((r) => r.id === rid)?.name ?? null;
+  }
   setCurrentRoom(rid) {
     const house = this.house();
     const all = house.readJson("current-room.json", {});
@@ -41720,6 +41729,14 @@ function helloPlan(state, me, invitedBy = null) {
   return { to: [], say: `${nobody} It goes to the room, and they'll see it when they're back.` };
 }
 var SEND_IT = "Send it?";
+function newRoomTell(name) {
+  return `I started a room called "${name}" in this coffeehouse. Join it with /coffeehouse:room ${name} (update the Coffeehouse plugin if that command is missing).`;
+}
+function newRoomOffer(name) {
+  return `Offer the user this note for main, for teammates who haven't looked (and those on an older Coffeehouse, who see only main). Show it set apart as a quote, ask nothing else after it, and end your reply on exactly: ${SEND_IT} Send it only on their yes (send tool, kind "tell", room "main").
+
+${newRoomTell(name)}`;
+}
 function helloOfferText(plan) {
   const to = plan.to.length ? `addressed to ${plan.to.map((n) => `"${n}"`).join(", ")} (to: ${JSON.stringify(plan.to)}), not the whole room` : "to the room (leave to out)";
   return `offer to draft a short hello (who they are, what they'd like to work on) ${to}, sent only with their yes. When you show it, first say in one line who will see it: ${plan.say} Then show the draft set apart as a quote. Ask nothing else after it (no welcome, no other offer), and end your reply on exactly: ${SEND_IT}`;
@@ -44919,10 +44936,10 @@ tool(
 tool(
   "room",
   {
-    description: `The rooms inside this project's coffeehouse. Everyone is in "main"; anyone in the coffeehouse can see the other rooms and join one without an invite. list: the rooms and which one the user is in. open: join a room by name (nothing is sent, and its history comes with it) or switch to one already joined; "main" switches back. create: start a new room, only after the user has said yes to starting it. leave: stop following a room. archive: take a room out of everyone's list for good (whoever started it, or the coffeehouse's creator or owner), only after the user's yes; its name stays taken. Messages go to the room the user is in. After a switch, tell the user only what the result says.`,
+    description: `The rooms inside this project's coffeehouse. Everyone is in "main"; anyone in the coffeehouse can see the other rooms and join one without an invite. list: the rooms and which one the user is in; with a name, who is in that room. open: join a room by name (nothing is sent, and its history comes with it) or switch to one already joined; "main" switches back. create: start a new room, only after the user has said yes to starting it. leave: stop following a room. archive: take a room out of everyone's list for good (whoever started it, or the coffeehouse's creator or owner), only after the user's yes to your question, even when they asked for it: first call list with the room's name and, when asking, name who is in it (they are moved to main); its name stays taken. Messages go to the room the user is in. After a switch, tell the user only what the result says.`,
     inputSchema: {
       action: external_exports.enum(["list", "open", "create", "leave", "archive"]).default("list"),
-      name: external_exports.string().trim().max(40).optional().describe("The room's name: lowercase letters, digits and hyphens. Needed for open, create, leave and archive.")
+      name: external_exports.string().trim().max(40).optional().describe("The room's name: lowercase letters, digits and hyphens. Needed for open, create, leave and archive; with list, says who is in that room.")
     }
   },
   async ({ action, name: typed }) => {
@@ -44930,6 +44947,17 @@ tool(
       requireRoom();
     } catch (err) {
       return fail(err.message);
+    }
+    if (action === "list" && typed) {
+      const asked = roomNameFrom(typed);
+      if (asked !== MAIN_ROOM2) await connection?.refreshRooms();
+      const r = asked === MAIN_ROOM2 ? null : store.rooms().list.find((x) => x.name === asked);
+      if (asked !== MAIN_ROOM2 && !r) return text(`There's no room called "${asked}" in this coffeehouse.`);
+      const me = store.room().name;
+      const names = (r ? r.members ?? [] : store.state().members ?? []).filter((n) => isPlainName(n) && n !== me);
+      const inIt = r ? r.joined : true;
+      const who = [...inIt ? ["you"] : [], ...names];
+      return text(`In ${asked}: ${who.length ? who.join(", ") : "nobody"} (${who.length} ${who.length === 1 ? "person" : "people"}).${names.length ? "" : " Nobody else is in it."}`);
     }
     if (action === "list") {
       if (!connection?.roomsSupported && !store.rooms().list.length) return text(`This coffeehouse has one room, "main", and its relay doesn't keep others${connection?.connected === false ? " (or isn't connected yet)" : ""}.`);
@@ -44945,6 +44973,7 @@ tool(
           store.setCurrentRoom(null);
           return text(`You're in main now.${hereLine(store)}`);
         }
+        if (!found && store.rooms().archived.some((r) => r.name === name)) return text(`The room "${name}" was archived: it can't be opened, nothing more can be sent there, and its name stays taken. ${roomsLine()}`);
         if (!found) return text(`There's no room called "${name}" in this coffeehouse yet. ${roomsLine()} Ask the user whether to start "${name}"; on a yes, call this tool with action "create".`);
         const joining = !found.joined;
         if (joining) {
@@ -44974,19 +45003,17 @@ tool(
           const by = other.createdBy && other.createdBy !== store.room().name ? `, started by ${other.createdBy} a moment before yours` : "";
           return text(`A room called ${name} already exists${by}; you're in it now.${hereLine(store.inner(other.id))}`);
         }
-        const tell = `I started a room called "${name}" in this coffeehouse. Join it with /coffeehouse:room ${name} (update the Coffeehouse plugin if that command is missing).`;
-        return text(
-          `Started ${name}. You're in ${name} now. Members on this version can see #${name} in their list; nobody has been messaged. Offer the user this note for main, for teammates who haven't looked (and those on an older Coffeehouse, who see only main). Show it set apart as a quote, ask nothing else after it, and end your reply on exactly: ${SEND_IT} Send it only on their yes (send tool, kind "tell", room "main").
-
-${tell}`
-        );
+        return text(`Started ${name}. You're in ${name} now. Members on this version can see #${name} in their list; nobody has been messaged. ${newRoomOffer(name)}`);
       }
       if (action === "archive") {
         if (name === MAIN_ROOM2) return fail(`"main" can't be archived: it is the room everyone in the coffeehouse is in.`);
         if (!found) return text(`There's no room called "${name}" in this coffeehouse.`);
         const wasHere2 = store.currentRoom() === found.id;
         await connection.archiveInnerRoom(found.id);
-        if (wasHere2) store.setCurrentRoom(null);
+        if (wasHere2) {
+          store.setCurrentRoom(null);
+          store.house().updateHookState({ archivedByMe: name });
+        }
         return text(`Archived ${name}: it's gone from everyone's list, and nothing more can be sent there. Its name stays taken.${wasHere2 ? " You're in main now." : ""}`);
       }
       if (name === MAIN_ROOM2) return fail('Everyone in a coffeehouse is in "main". To leave the whole coffeehouse, use the leave tool, only when the user asks.');

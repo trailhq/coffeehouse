@@ -307,11 +307,9 @@ export class Room extends DurableObject {
     // newer code takes the place of their older one in the count. Added in
     // place rather than as a schema version: it needs no backfill (older
     // codes have no maker and keep counting), and a column that's there is fine.
-    try {
-      this.sql.exec(`ALTER TABLE codes ADD COLUMN member TEXT`);
-    } catch {
-      // Already there.
-    }
+    // Only a column already there is skipped: any other failure is real.
+    const hasMember = this.sql.exec(`PRAGMA table_info(codes)`).toArray().some((c) => c.name === "member");
+    if (!hasMember) this.sql.exec(`ALTER TABLE codes ADD COLUMN member TEXT`);
   }
 
   // ---- Rooms inside this coffeehouse ----

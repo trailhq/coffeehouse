@@ -26,7 +26,7 @@
    ```
    /coffeehouse:start Your Name
    ```
-3. **Send the code to a teammate in a DM**, because anyone who has it can read the room. They install the plugin and join, with their own name in place of `Their Name`. Any member can make more codes with `/coffeehouse:invite`. Until someone joins, the line reads `○ Just you so far` and the room pane leads with **Invite a teammate**. When they join, you see `Their Name joined the room` at once, with a button that drafts a welcome for your yes.
+3. **Send the code to a teammate in a DM**, because anyone who has it can read the room. They install the plugin and join, with their own name in place of `Their Name`. Any member can make more codes with `/coffeehouse:invite`. Until someone joins, the line reads `○ Just you so far` and the room pane leads with **Invite a teammate**. When they join, you see `Their Name joined the coffeehouse` at once, with a button that drafts a welcome for your yes.
    ```
    /coffeehouse:join K7QM-4XPA-9RTW-HD3F Their Name
    ```

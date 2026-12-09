@@ -216,6 +216,71 @@ test("after the pane switches room, the next prompt tells the agent the room it'
   assert.match(ctx(), /You're in "main" now/);
 });
 
+test("a room archived by someone else: the status says so until the pane moves the folder, and the next prompt tells the agent", () => {
+  const { store } = house();
+  store.saveRooms([listed(RID, "old-idea")]);
+  store.setCurrentRoom(RID);
+  const ctx = () => hook(store, ["prompt"], { prompt: "hi" }).hookSpecificOutput?.additionalContext ?? "";
+  ctx();
+  // Alex archives it: the relay's list drops it and names it archived.
+  store.saveRooms([], [{ id: RID, name: "old-idea" }]);
+  const st = hook(store, ["status"]);
+  assert.equal(st.room, "main");
+  assert.equal(st.archivedFrom, "old-idea");
+  assert.match(ctx(), /coffeehouse: The room "old-idea" was archived, so you're in main now/);
+  assert.doesNotMatch(ctx(), /archived/, "said once");
+  assert.deepEqual(hook(store, ["switch", "main"]), { ok: true });
+  assert.equal(hook(store, ["status"]).archivedFrom, null, "the pane said it and moved the folder");
+});
+
+test("a room joined with the room tool, then archived: the next prompt still says so", () => {
+  const { store } = house();
+  store.saveRooms([listed(RID, "launch")]);
+  const ctx = () => hook(store, ["prompt"], { prompt: "hi" }).hookSpecificOutput?.additionalContext ?? "";
+  ctx(); // told main
+  store.setCurrentRoom(RID); // the room tool joins it in the same turn
+  hook(store, ["tool"], { tool_name: "mcp__plugin_coffeehouse_coffeehouse__room" });
+  store.saveRooms([], [{ id: RID, name: "launch" }]);
+  hook(store, ["switch", "main"]); // the pane said so and moved the folder
+  assert.match(ctx(), /The room "launch" was archived, so you're in main now/);
+});
+
+test("whoever archived the room isn't told again on their next prompt", () => {
+  const { store } = house();
+  store.saveRooms([listed(RID, "old-idea")]);
+  store.setCurrentRoom(RID);
+  const ctx = () => hook(store, ["prompt"], { prompt: "hi" }).hookSpecificOutput?.additionalContext ?? "";
+  ctx();
+  store.setCurrentRoom(null);
+  store.updateHookState({ archivedByMe: "old-idea" });
+  store.saveRooms([], [{ id: RID, name: "old-idea" }]);
+  const said = ctx();
+  assert.doesNotMatch(said, /was archived/);
+  assert.match(said, /You're in "main" now/);
+});
+
+test("a room started from the pane: the next prompt has the agent offer its note for main, once", () => {
+  const { store } = house();
+  store.saveRooms([listed(RID, "pricing", { members: ["Me"] })]);
+  const ctx = () => hook(store, ["prompt"], { prompt: "hi" }).hookSpecificOutput?.additionalContext ?? "";
+  assert.deepEqual(hook(store, ["note-offer", "main"]), { ok: false });
+  assert.deepEqual(hook(store, ["note-offer", "pricing"]), { ok: true });
+  const said = ctx();
+  assert.match(said, /The user started the room "pricing" from the Coffeehouse pane\. After answering their prompt, offer the user this note for main/);
+  assert.match(said, /end your reply on exactly: Send it\?/);
+  assert.match(said, /I started a room called "pricing" in this coffeehouse\. Join it with \/coffeehouse:room pricing/);
+  assert.doesNotMatch(ctx(), /note for main/, "offered once");
+});
+
+test("the line stops asking to tell main once a note naming the room went there", () => {
+  const { store } = house();
+  store.saveRooms([listed(RID, "pricing", { members: ["Me"] })]);
+  store.setCurrentRoom(RID);
+  assert.equal(hook(store, ["status"]).toldMain, false);
+  store.appendMessage({ seq: 1, id: "m1", from: "Me", kind: "tell", body: 'I started a room called "pricing" in this coffeehouse. Join it with /coffeehouse:room pricing', ts: Date.now() });
+  assert.equal(hook(store, ["status"]).toldMain, true);
+});
+
 test("a session's start says which room the folder is in, and where messages go", () => {
   const { store } = house();
   const plain = hook(store, ["session"]).hookSpecificOutput.additionalContext;

@@ -703,6 +703,16 @@ export class Store {
     return house.rooms().list.some((r) => r.id === rid && r.joined) ? rid : null;
   }
 
+  // The room this folder was in when it was archived, by name: the pointer
+  // still names it while currentRoom() has fallen back to main, until the
+  // folder is moved (the pane does so once it has said it). Null otherwise.
+  archivedCurrent() {
+    const house = this.house();
+    const rid = house.readJson("current-room.json", {})[house.projectDir];
+    if (!isRoomId(rid)) return null;
+    return house.rooms().archived.find((r) => r.id === rid)?.name ?? null;
+  }
+
   setCurrentRoom(rid) {
     const house = this.house();
     const all = house.readJson("current-room.json", {});

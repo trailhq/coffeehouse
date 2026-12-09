@@ -215,10 +215,18 @@ step(`two starts of one name end in one room: ${raced.map((r) => r.split(".")[0]
 // gone from every list, and its name stays taken.
 assert.match(await bob.call("room", { action: "create", name: "old-idea" }), /^Started old-idea/);
 await until("Alice sees old-idea", async () => /old-idea/.test(await again.call("room")));
+assert.match(await again.call("room", { action: "open", name: "old-idea" }), /You're in old-idea now/);
+// Before asking for the yes, the starter's agent looks up who is in it.
+await until("Bob's list names Alice in old-idea", async () => /^In old-idea: you, Alice \(2 people\)\./.test(await bob.call("room", { action: "list", name: "old-idea" })));
 const archived = await bob.call("room", { action: "archive", name: "old-idea" });
 assert.match(archived, /^Archived old-idea: it's gone from everyone's list.*Its name stays taken\. You're in main now\./, archived);
 await until("gone from Alice's list", async () => !/old-idea/.test(await again.call("room")));
 assert.doesNotMatch(await bob.call("room"), /old-idea/);
+// Alice was in it: she is in main now, her status says which room was
+// archived (for the pane's notice), and opening it says it was archived.
+await until("Alice's status says old-idea was archived", () => again.status().archivedFrom === "old-idea");
+assert.equal(again.status().room, "main");
+assert.match(await again.call("room", { action: "open", name: "old-idea" }), /^The room "old-idea" was archived: it can't be opened/);
 const reuse = await again.raw("room", { action: "create", name: "old-idea" });
 assert.equal(reuse.isError, true);
 assert.match(reuse.text, /was archived, and an archived room's name stays taken/);

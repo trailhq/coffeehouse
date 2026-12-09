@@ -1656,3 +1656,78 @@ test('New room: the name field first and focused, Create dim until a name is typ
   expect((await ui.find({ type: 'Button', key: 'new-room-create' }))?.props.dimColor).toBe(false)
   await ui.unmount()
 })
+
+// A room started with New room: its note for main reaches the agent on the
+// next prompt (the hook's note-offer), as /room's create offers it.
+test('New room, Create: the note for main is passed on for the next prompt, and the toast says so', async ($, on) => {
+  const ROOM_TOOL = 'mcp__plugin_coffeehouse_coffeehouse__room'
+  const steps: string[][] = []
+  const toasts: string[] = []
+  ;(on as any)('tool.list', () => ({ value: [{ name: ROOM_TOOL }] }))
+  on('mcp.call', () => ({ value: { content: [{ type: 'text', text: "Started pricing. You're in pricing now. Members on this version can see #pricing in their list; nobody has been messaged. Offer the user this note for main." }], isError: false } }))
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  await roomSession($, on, {
+    status: () => ({ ...STATUS, room: 'main', rooms: [], elsewhere: [] }),
+    step: argv => {
+      if (!argv.includes('note-offer')) return undefined
+      steps.push(argv.slice(argv.indexOf('note-offer')))
+      return { ok: true }
+    },
+  })
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'new-room' })
+  await ui.input({ key: 'new-room-name', text: 'pricing', kind: 'change' })
+  await ui.press({ key: 'new-room-create' })
+  expect(steps).toEqual([['note-offer', 'pricing']])
+  expect(toasts.at(-1)).toBe("Started pricing. You're in pricing now. Claude offers a note for main with your next message.")
+  await ui.unmount()
+})
+
+test('New room, a name already taken: the pane says where to press, not the tool\'s words', async ($, on) => {
+  const ROOM_TOOL = 'mcp__plugin_coffeehouse_coffeehouse__room'
+  ;(on as any)('tool.list', () => ({ value: [{ name: ROOM_TOOL }] }))
+  on('mcp.call', () => ({ value: { content: [{ type: 'text', text: 'There\'s already a room called "pricing", started by Ben. Open it with action "open".' }], isError: false } }))
+  on('ui.toast', () => ({ value: undefined }))
+  await roomSession($, on, { status: () => ({ ...STATUS, room: 'main', rooms: [], elsewhere: [] }) })
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'new-room' })
+  await ui.input({ key: 'new-room-name', text: 'pricing', kind: 'change' })
+  await ui.press({ key: 'new-room-create' })
+  expect(await ui.find({ type: 'Text', text: 'There\'s already a room called "pricing", started by Ben. Pick it under Rooms to join it.' })).toBeTruthy()
+  await ui.unmount()
+})
+
+// Someone else archived the room this folder was in: said once, as a toast
+// and a line, and the folder is moved to main so it isn't said again.
+test('the room you were in was archived: a toast and a line say so, once, and the folder goes to main', async ($, on) => {
+  const toasts: string[] = []
+  const logs: string[] = []
+  let archived: string | null = 'old-idea'
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('ui.log', (_, e) => {
+    logs.push(e.text)
+    return { value: undefined }
+  })
+  await roomSession($, on, {
+    status: () => ({ ...STATUS, room: 'main', archivedFrom: archived }),
+    step: argv => {
+      if (!argv.includes('switch')) return undefined
+      archived = null
+      return { ok: true }
+    },
+  })
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const said = "#old-idea was archived; you're in main now."
+  expect(toasts.filter(t => t === said)).toHaveLength(1)
+  expect(logs.filter(t => t === said)).toHaveLength(1)
+  expect(archived).toBe(null)
+})
+

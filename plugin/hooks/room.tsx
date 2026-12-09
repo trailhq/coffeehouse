@@ -147,13 +147,26 @@ async function readRoom($: EngineInterface): Promise<RoomView> {
     const dir = await projectDir($)
     // `--pane` changes nothing in the script; it tells the pane's reads apart
     // from the headline's.
-    const view = roomView((await checkInbox($, ['status', '--pane'], dir)) as Status)
+    const status = (await checkInbox($, ['status', '--pane'], dir)) as Status
+    if (typeof status.archivedFrom === 'string' && status.archivedFrom) await sayArchived($, status.archivedFrom, dir)
+    const view = roomView(status)
     if (view.kind === 'room' && (await read($, home)) === null) await update($, home, () => dir)
     return view
   } catch (err) {
     const why = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim()
     return { kind: 'error', why: why.length > 120 ? `${why.slice(0, 119)}…` : why }
   }
+}
+
+// The room this folder was in was archived by someone else: the folder is
+// in main now. Said once, as a toast and a line in the transcript; then the
+// folder is moved to main for good, so it isn't said again. Its agent hears
+// it from the prompt hook.
+async function sayArchived($: EngineInterface, name: string, dir: string): Promise<void> {
+  const line = `#${name} was archived; you're in main now.`
+  $.ui.toast(line, { timeoutMs: 8000 })
+  $.ui.log(line)
+  await checkInbox($, ['switch', 'main'], dir).catch(() => undefined)
 }
 
 async function readRooms($: EngineInterface): Promise<RoomsHere | null> {
@@ -555,9 +568,17 @@ async function createRoom($: EngineInterface, typed: string): Promise<void> {
     const tool = await findTool($, 'room')
     if (!tool) return void (await $.prompt.fill({ text: `/room ${name}` }))
     const { said, isError } = await callServer($, tool, 'room', { action: 'create', name }, `The user pressed Create for the room ${name} in the Coffeehouse pane.`)
-    if (isError || /^There's already a room/.test(said)) return refuse(said.replace(/\s+/g, ' ').trim().slice(0, 160))
+    // The server's words are the tool's ("Open it with action …"): the
+    // pane says where to press instead.
+    if (isError || /^There's already a room/.test(said)) return refuse(said.replace(/\s+/g, ' ').trim().replace(/ Open it with action "open"\.$/, ' Pick it under Rooms to join it.').slice(0, 160))
     await closeNewRoom($)
-    $.ui.toast(said.match(/^[^\n]*?now\./)?.[0] ?? `You're in ${name} now.`, { timeoutMs: 6000 })
+    // Started here, not found already there: the server's note for main
+    // goes to the agent on the next prompt (as a switch does), so it offers
+    // the note for a yes, as /room's create does.
+    const started = /^Started /.test(said)
+    const offered = started && ((await checkInbox($, ['note-offer', name], await projectDir($)).catch(() => null)) as { ok?: boolean } | null)?.ok === true
+    const done = said.match(/^[^\n]*?now\./)?.[0] ?? `You're in ${name} now.`
+    $.ui.toast(offered ? `${done} Claude offers a note for main with your next message.` : done, { timeoutMs: 6000 })
     await poll($, true)
   } catch (err) {
     await refuse(err instanceof Error ? err.message : String(err))
@@ -705,12 +726,28 @@ export async function openRoom($: EngineInterface): Promise<void> {
   // lands there.
   const form = view.kind === 'outside'
   await $.ui.open({ id: PANE, title: TITLE, ...(form ? { focus: true } : {}) })
-  if (form && !(await focusField($, 'start-name', true))) await focusField($, 'invite', true)
+  if (form) await focusFirstField($)
   // Alone in a coffeehouse anyone invited can join: its standing code is
   // fetched as the pane opens, so the invite is there to copy, not a press
   // away. A private one's codes are single-use, so each is asked for.
   if (view.kind === 'room' && view.memberCount !== null && view.memberCount <= 1 && view.visibility !== 'private' && !(await read($, madeInvite))) {
     await makeInvite($, false, true)
+  }
+}
+
+// The keyboard into the outside form's first field: your name when Start is
+// offered with no name yet (as the drawing decides it), else the invite
+// code. On the pane's first open the form may not be drawn when the engine's
+// bounded wait ends, so the right field is tried again for a moment rather
+// than falling back to the code field (typing "Bob" then landed in Code).
+async function focusFirstField($: EngineInterface): Promise<void> {
+  const found = await read($, rooms)
+  const mine = found?.open.find(r => r.here)
+  const canStart = Boolean(found) && !found!.here.noFolder && !found!.here.published
+  const key = !mine && canStart && !found!.name ? 'start-name' : 'invite'
+  for (let tries = 0; tries < 8; tries++) {
+    if (await focusField($, key, true)) return
+    await $.clock.sleep(250).catch(() => undefined)
   }
 }
 
@@ -812,8 +849,12 @@ export const roomHooks: Hooks = on => {
   // Esc in the pane cancels the form that is open (New room, a join, the
   // invite block) instead of leaving the pane; with none open it goes on.
   on('ui.key', { component: 'Pane', requestId: PANE, key: 'escape' }, async ($, e, next) => {
-    if (await read($, newRoomOpen)) await closeNewRoom($)
-    else if (await read($, joining)) await cancelJoin($)
+    if (await read($, newRoomOpen)) {
+      await closeNewRoom($)
+      // The ring was on the name field, which is gone: put it on New room,
+      // so the pane keeps the keys and the next Esc is the pane's own again.
+      await $.ui.focus({ requestId: PANE, key: 'new-room' }).catch(() => undefined)
+    } else if (await read($, joining)) await cancelJoin($)
     else if (await read($, inviteOpen)) await update($, inviteOpen, () => false)
     else return next(e)
     return {}

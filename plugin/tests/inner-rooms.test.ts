@@ -118,4 +118,9 @@ test('alone in a new room, the line says to tell main about it, not to invite so
   expect(h.action).toBe(undefined)
   // In main, a coffeehouse of one still leads with the invite.
   expect(headline({ ...alone, room: 'main' } as never)!.action).toBe('Invite a teammate')
+  // Once the note has gone to main, the line stops asking for it.
+  const told = headline({ ...alone, room: 'pricing', apart: 2, toldMain: true } as never)!
+  expect(lineText(layout(told))).toBe('○ #pricing · Just you in this room so far')
+  // In a coffeehouse of one, main is empty too: the next step is an invite.
+  expect(headline({ ...alone, room: 'pricing', apart: 0 } as never)!.action).toBe('Invite a teammate')
 })

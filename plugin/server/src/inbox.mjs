@@ -55,6 +55,18 @@ export function helloPlan(state, me, invitedBy = null) {
 // reply's last lines.
 export const SEND_IT = "Send it?";
 
+// The note for main about a room just started, and what the agent is told
+// to do with it: the room tool's create answer and, for a room started from
+// the pane, the next prompt's line both use these, so they can't differ.
+export function newRoomTell(name) {
+  return `I started a room called "${name}" in this coffeehouse. Join it with /coffeehouse:room ${name} (update the Coffeehouse plugin if that command is missing).`;
+}
+export function newRoomOffer(name) {
+  return (
+    `Offer the user this note for main, for teammates who haven't looked (and those on an older Coffeehouse, who see only main). Show it set apart as a quote, ask nothing else after it, and end your reply on exactly: ${SEND_IT} Send it only on their yes (send tool, kind "tell", room "main").\n\n${newRoomTell(name)}`
+  );
+}
+
 // What a newcomer's agent is told about the hello: who will see it comes
 // first, then the draft, then "Send it?" and nothing after, so the person's
 // first yes sends it.

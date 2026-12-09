@@ -37,6 +37,9 @@ export type Status = {
   room?: string
   elsewhere?: { name: string; unread: number; forMe?: number }[]
   rooms?: { name: string; joined: boolean; here?: boolean; people?: number; by?: string; at?: number }[]
+  // The room this folder was in when someone archived it (it is in main
+  // now), until the pane has said so. Absent from an older script.
+  archivedFrom?: string | null
   // Everyone in the room this session is in, me first, and how many members
   // of the coffeehouse aren't in it.
   members?: { name: string; me?: boolean; state?: string }[]

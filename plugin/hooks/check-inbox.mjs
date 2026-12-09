@@ -56,7 +56,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentName, agentTag, clientFeatures, declaredFeatures, hint, recipientName } from "../server/src/agent.mjs";
 import { badgeOf } from "../server/src/badge.mjs";
-import { clearAnswered, firstWords, headlineItems, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
+import { clearAnswered, firstWords, headlineItems, newRoomOffer, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
 import { cleanLabel, githubRemoteRepo, repoInvite } from "../server/src/invite.mjs";
 import { originUrl, repoTop } from "../server/src/repo.mjs";
 import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
@@ -116,6 +116,10 @@ function roomChanged() {
   noteRoomTold();
   return told !== undefined && told !== name ? name : null;
 }
+
+// How long a note for main, offered by the pane's New room, waits for the
+// next prompt before it is dropped as stale.
+const NOTE_OFFER_MS = 60 * 60 * 1000;
 
 // How long after this machine first saw the coffeehouse (its own join) the
 // people in it count as already there, not as newcomers to welcome.
@@ -194,6 +198,15 @@ if (event === "switch") {
   const to = name === MAIN_ROOM ? null : house.rooms().list.find((r) => r.name === name && r.joined);
   const ok = Boolean(room) && (name === MAIN_ROOM || Boolean(to));
   if (ok) house.setCurrentRoom(to ? to.id : null);
+  emit({ ok });
+  process.exit(0);
+}
+// The room pane's New room, after Create: the note for main is offered by
+// the agent on the next prompt, as /room's create answer offers it.
+if (event === "note-offer") {
+  const name = roomNameFrom(args[1]);
+  const ok = Boolean(room) && isRoomName(name) && name !== MAIN_ROOM;
+  if (ok) house.updateHookState({ noteOffer: { room: name, at: Date.now(), dir: house.projectDir ?? null } });
   emit({ ok });
   process.exit(0);
 }
@@ -340,8 +353,23 @@ if (event === "session") {
   const lines = [];
   // The room this folder is in changed since this session's agent was last
   // told (the pane's room rows switch it without a turn): one line says so.
+  const toldRoom = room ? house.hookState().roomTold?.[sessionKey()] : undefined;
   const moved = room ? roomChanged() : null;
-  if (moved) lines.push(`coffeehouse: You're in "${moved}" now (the room changed since your last turn): messages go there, and the inbox and status tools read it.`);
+  // The room it was in was archived (by whoever started it, or the
+  // coffeehouse's owner): this folder fell back to main without a word.
+  const gone = moved === MAIN_ROOM && toldRoom && toldRoom !== house.hookState().archivedByMe && house.rooms().archived.some((r) => r.name === toldRoom) ? toldRoom : null;
+  if (gone) lines.push(`coffeehouse: The room "${gone}" was archived, so you're in main now: nothing more can be sent to "${gone}", and messages go to main. Tell the user this in one line before anything else.`);
+  else if (moved) lines.push(`coffeehouse: You're in "${moved}" now (the room changed since your last turn): messages go there, and the inbox and status tools read it.`);
+  // A room the person started from the pane: its note for main, offered
+  // now, once, as /room's create answer would have.
+  // Only in the folder whose pane started it (the coffeehouse's hook state
+  // is shared by its clone's worktrees).
+  const offer = room ? house.hookState().noteOffer : null;
+  const offerHere = offer && (offer.dir ?? null) === (house.projectDir ?? null);
+  if (offerHere && isRoomName(offer.room) && Date.now() - (offer.at ?? 0) < NOTE_OFFER_MS) {
+    lines.push(`coffeehouse: The user started the room "${offer.room}" from the Coffeehouse pane. After answering their prompt, ${newRoomOffer(offer.room).replace(/^Offer/, "offer")}`);
+  }
+  if (offerHere || (offer && Date.now() - (offer.at ?? 0) >= NOTE_OFFER_MS)) house.updateHookState({ noteOffer: null });
   // Claude Code's wake is one line, so that the person isn't shown a
   // paragraph of rules each time. The rules for the turn are given here, and
   // the module is told they were (it sends them itself if this never runs).
@@ -450,6 +478,10 @@ if (event === "session") {
     emit({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: lines.join(" ") } });
   }
 } else if (event === "tool") {
+  // The room tool moved this folder (open, create, leave, archive): the
+  // agent read where it is now in the tool's answer, so that is the room it
+  // was last told. A later fall back to main (an archive) is then news.
+  if (room && /(^|__)room$/.test(String(input.tool_name ?? ""))) noteRoomTold();
   const { toolNotifiedSeq = 0 } = store.hookState();
   const fresh = forMe.filter((m) => m.seq > toolNotifiedSeq);
   if (fresh.length) {
@@ -758,6 +790,12 @@ function printStatus() {
     // to me there first), and the ones it could join. Empty lists while the
     // coffeehouse has only main.
     room: store.roomName(),
+    // The room this folder was in when someone archived it, until the pane
+    // has said so (and moved the folder to main).
+    archivedFrom: house.archivedCurrent(),
+    // Whether I already told main about the room this folder is in (its
+    // note, or any message of mine there naming it): the line stops asking.
+    toldMain: store.rid ? toldMainAbout(store.roomName()) : false,
     roomsKept: house.rooms().supported,
     elsewhere: store
       .elsewhere()
@@ -876,6 +914,10 @@ function houseName() {
 }
 
 // Who is in the room this session is in (see the status above).
+function toldMainAbout(name) {
+  return house.messages().some((m) => m.from === room.name && !m.status && typeof m.body === "string" && (unsigned(m.body).includes(`/coffeehouse:room ${name}`) || unsigned(m.body).includes(`#${name}`)));
+}
+
 function roomMembers() {
   const hs = house.state();
   const online = new Set((hs.members ?? []).filter(isPlainName));
