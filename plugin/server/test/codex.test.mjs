@@ -37,6 +37,18 @@ const tmp = (prefix) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), pr
 const codexManifest = () => readJson(path.join(pluginRoot, ".codex-plugin", "plugin.json"));
 const claudeManifest = () => readJson(path.join(pluginRoot, ".claude-plugin", "plugin.json"));
 
+// The plugin directory refuses a command it can't follow, and a variable other
+// than ${CLAUDE_PLUGIN_ROOT} anywhere in the server's entry counts as one.
+// Claude Code gives the server CLAUDE_PROJECT_DIR in its environment itself,
+// and the server reads it there (projectDirFrom), so the entry names no
+// other variable.
+test("Claude Code's server entry names no variable but the plugin's own folder", () => {
+  const entry = fs.readFileSync(path.join(pluginRoot, "adapters", "claude-code", "mcp.json"), "utf8");
+  const named = [...entry.matchAll(/\$\{([^}]+)\}/g)].map((m) => m[1]);
+  assert.ok(named.length > 0, "the server's path is under the plugin's folder");
+  assert.deepEqual([...new Set(named)], ["CLAUDE_PLUGIN_ROOT"]);
+});
+
 test("each agent's own files sit in adapters/<agent>/, and its manifest points at them", () => {
   const claude = claudeManifest();
   const codex = codexManifest();
