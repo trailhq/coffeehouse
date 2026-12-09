@@ -122,3 +122,67 @@ test("react refuses an unknown seq and the person's own message", async () => {
   assert.match(reactTarget(anay, 99).why, /no message #99/);
   assert.match(reactTarget(anay, 2).why, /your own/);
 });
+
+// Needs you: what was addressed to me and is still open.
+import { needsYou } from "../src/inbox.mjs";
+import { settings, updateSettings } from "../src/store.mjs";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+test("needs you holds asks and notes to me, not room-wide ones, even when following the room", () => {
+  const { anay } = both(
+    ask,
+    { seq: 2, from: "Rushabh", kind: "tell", body: "launch post is up" },
+    { seq: 3, from: "Rushabh", kind: "tell", to: ["Anay"], body: "approved #124" },
+    { seq: 4, from: "Karthik", kind: "tell", body: "thanks @Anay, merged" },
+    { seq: 5, from: "Rushabh", kind: "away", status: "away", body: "lunch", to: ["Anay"] },
+  );
+  updateSettings(path.dirname(path.dirname(anay.dir)), { followAll: true });
+  assert.deepEqual(needsYou(anay).map((m) => m.seq), [4, 3, 1]);
+});
+
+test("done or a reply takes a message out of needs you; seen keeps it", () => {
+  const note = { seq: 2, from: "Rushabh", kind: "tell", to: ["Anay"], body: "approved #124" };
+  assert.deepEqual(needsYou(both(ask, note, react(3, "seen")).anay).map((m) => m.seq), [2, 1]);
+  assert.deepEqual(needsYou(both(ask, note, react(3, "done", { reply_to: 2 })).anay).map((m) => m.seq), [1]);
+  assert.deepEqual(needsYou(both(ask, note, { seq: 3, from: "Anay", kind: "answer", reply_to: 1, body: "on it" }).anay).map((m) => m.seq), [2]);
+});
+
+test("needs you leaves out what is older than a working day", () => {
+  const { anay } = both({ ...ask, ts: Date.now() - 9 * 60 * 60 * 1000 });
+  assert.deepEqual(needsYou(anay), []);
+});
+
+const HOOK = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../hooks/check-inbox.mjs");
+const hook = (store, ...args) =>
+  JSON.parse(
+    execFileSync(process.execPath, [HOOK, ...(args.length ? args : ["status"])], {
+      env: { ...process.env, COFFEEHOUSE_HOME: path.dirname(path.dirname(store.dir)), COFFEEHOUSE_PROJECT_DIR: "/projects/demo", CLAUDE_PID: "", CLAUDE_PLUGIN_DATA: "" },
+    }).toString(),
+  );
+
+test("the status carries needs you, my reaction on each, and the headline follows it", () => {
+  const { anay } = both(ask, { seq: 2, from: "Rushabh", kind: "tell", to: ["Anay"], body: "approved #124" }, react(3, "seen"));
+  const s = hook(anay);
+  assert.equal(s.needsYouCount, 2);
+  assert.deepEqual(s.needsYou.map((m) => [m.seq, m.from, m.kind, m.mine]), [[2, "Rushabh", "tell", null], [1, "Karthik", "ask", "seen"]]);
+  assert.deepEqual(s.needsYou[1].reactions, [{ who: "Anay", what: "seen" }]);
+  // The question I'm on no longer says it's waiting on me; the note to me is
+  // named on its own.
+  assert.deepEqual(s.waitingOnMe, []);
+  assert.deepEqual(s.notesForMe, [{ who: "Rushabh", quote: "approved #124" }]);
+});
+
+test("old set-aside state no longer hides a question", () => {
+  const { anay } = both(ask);
+  anay.updateHookState(() => ({ setAside: [1] }));
+  assert.deepEqual(hook(anay).needsYou.map((m) => m.seq), [1]);
+});
+
+test("history carries each message's reactions, and a done answers a question", () => {
+  const { karthik } = both(ask, react(2, "done"));
+  const [m] = hook(karthik, "history").messages;
+  assert.equal(m.seq, 1);
+  assert.equal(m.answered, true);
+  assert.deepEqual(m.reactions, [{ who: "Anay", what: "done" }]);
+});

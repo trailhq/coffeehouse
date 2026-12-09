@@ -24,7 +24,7 @@ export const REACT = "react";
 export const REACTIONS = ["done", "seen"];
 
 // How long an unanswered question counts as pending: a working day.
-const PENDING_MS = 8 * 60 * 60 * 1000;
+export const PENDING_MS = 8 * 60 * 60 * 1000;
 
 // Appending a message takes well under a millisecond; these bound a wait
 // on a lock held by a process that hung or died.

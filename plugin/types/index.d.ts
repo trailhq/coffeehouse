@@ -27,6 +27,12 @@ export type Ask = Badge & { seq: number; from: string; body: string; ago?: strin
 // A teammate's message that came in since the person last pressed Mark all
 // read: who to (the room when empty), and `replyToMe`, an answer to one of
 // their own questions; `agent` and the badge as on a seat. Whole, as markdown, and never put in a prompt.
+// A reaction on a message: who, and done (✓) or seen (👀).
+export type Reaction = { who: string; what: 'done' | 'seen' }
+// Something that still needs the person: a question to them, or a message
+// addressed to them, until they react done or reply. `mine`, their own
+// reaction on it; `draft`, a reply Claude drafted to a question.
+export type NeedsYou = Badge & { seq: number; from: string; kind: string; to: string[]; body: string; ago: string; agent?: string; mine: 'done' | 'seen' | null; reactions: Reaction[]; draft?: string }
 export type Fresh = Badge & { seq: number; from: string; kind: string; to: string[]; replyToMe: boolean; body: string; ago: string; agent?: string }
 
 // What the pane draws: outside a room, the room itself, or why it can't be read.
@@ -94,6 +100,10 @@ export type RoomView =
       visibility: 'public' | 'private'
       // Away notes by name: shown in place of a person's last message.
       awayNotes: Record<string, string>
+      // What still needs the person, newest first: the first few, and how
+      // many in all. Empty from an older script.
+      needsYou: NeedsYou[]
+      needsYouCount: number
     }
 
 // One thing a teammate told the room, as check-inbox's `person` prints it;
@@ -108,6 +118,8 @@ export type Said = {
   body: string
   answered?: boolean
   agent?: string
+  // Reactions on it, absent from an older script.
+  reactions?: Reaction[]
 }
 // One thing anyone told the room, as check-inbox's `history` prints it, with
 // the sender's badge.

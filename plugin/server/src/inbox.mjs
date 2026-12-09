@@ -4,7 +4,7 @@
 // local store, so the hooks can import it without the bundled server.
 
 import { heldReviews } from "./review.mjs";
-import { isPlainName, oneLine } from "./store.mjs";
+import { PENDING_MS, isPlainName, oneLine } from "./store.mjs";
 
 // Who else is in the room, split by whether they are really there. `active`
 // had a turn in the last ten minutes, as the relay says; `idle` are connected
@@ -220,4 +220,24 @@ export function reactTarget(store, seq) {
   if (!target) return { target: null, why: `there's no message #${seq} in this room` };
   if (target.from === store.room()?.name) return { target: null, why: `#${seq} is your own message` };
   return { target, why: null };
+}
+
+// What still needs the person, newest first: from the last working day,
+// teammates' messages addressed to them (named in `to`, an @mention, or an
+// answer to their own question; following the room doesn't count, nor does
+// a room-wide note in a pair), and the questions still waiting on them. Less
+// any they reacted done to or replied to, and away notes. A seen (👀) keeps
+// it here.
+export function needsYou(store, now = Date.now()) {
+  const ctx = store.forMeContext();
+  if (!ctx) return [];
+  const strict = { ...ctx, followAll: false, othersOnline: Infinity };
+  const open = new Set(store.pending(now).toAnswer);
+  const all = store.messages();
+  const repliedTo = new Set(all.filter((m) => m.from === ctx.me && Number.isInteger(m.reply_to)).map((m) => m.reply_to));
+  const done = new Set(store.reactions().filter((r) => r.from === ctx.me && r.body === "done").map((r) => r.reply_to));
+  return all
+    .filter((m) => open.has(m.seq) || (now - (m.ts ?? 0) < PENDING_MS && !m.status && store.forMe(m, strict)))
+    .filter((m) => !done.has(m.seq) && !repliedTo.has(m.seq))
+    .sort((a, b) => b.seq - a.seq);
 }

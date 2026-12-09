@@ -17,12 +17,11 @@
 //               JSON, for the room pane's History
 //   wake N   -> claim message N for waking an idle session, so that two
 //               sessions in one project folder don't both start a turn for it
-//   looked N -> the person pressed Mark all read in the room pane, up to
+//   looked N -> the person looked at the room pane (or, before Needs you,
+//               pressed Mark all read), up to
 //               message N: what came before it is no longer new to them
 //               (replies-read N is the same, from 0.1.44's pane)
-//   later N  -> the person set question N aside in the room pane (Later): it
-//               stops being red, on the line above the prompt and in the pane
-//   undo-later N -> put question N back with the ones that need the person
+//   later N, undo-later N -> from a room pane before Needs you; does nothing
 //   answerable N -> whether question N is waiting on the person, for a
 //               woken turn's answer (Claude Code's module asks before it goes)
 //   suggest N TEXT -> a reply Claude drafted to question N in a turn nobody
@@ -58,7 +57,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentName, agentTag, clientFeatures, declaredFeatures, hint, recipientName } from "../server/src/agent.mjs";
 import { badgeOf } from "../server/src/badge.mjs";
-import { clearAnswered, firstWords, headlineItems, newRoomOffer, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
+import { clearAnswered, firstWords, headlineItems, needsYou, newRoomOffer, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
 import { cleanLabel, githubRemoteRepo, repoInvite } from "../server/src/invite.mjs";
 import { originUrl, repoTop } from "../server/src/repo.mjs";
 import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
@@ -225,7 +224,7 @@ if (event === "replies-read" || event === "looked") {
   process.exit(0);
 }
 if (event === "later" || event === "undo-later") {
-  setAside(Number(args[1]), event === "later");
+  setAside(Number(args[1]));
   process.exit(0);
 }
 // Whether question N is waiting on the person: Claude Code's module asks
@@ -755,8 +754,14 @@ function printStatus() {
   const bySeq = new Map(store.messages().map((m) => [m.seq, m]));
   // The questions waiting on me: the ones that need me, in red, and the ones
   // I set aside (Later), still open but no longer pressing.
-  const aside = setAsideOpen(pending.toAnswer);
-  const needs = pending.toAnswer.filter((seq) => !aside.has(seq));
+  // Set aside (Later) is gone: Needs you replaced it, and old state from it
+  // must not hide a question.
+  const needs = pending.toAnswer;
+  // What still needs the person, with their own reaction on each.
+  const reactions = store.reactionsBySeq();
+  const need = needsYou(store);
+  const mineOn = (seq) => (reactions.get(seq) ?? []).find((r) => r.who === room.name)?.what ?? null;
+  const NEEDS_MAX = 8;
   // Replies Claude drafted while nobody was at the keyboard, by question.
   const drafts = suggestedOpen(pending.toAnswer);
   const asked = (seqs) =>
@@ -833,11 +838,29 @@ function printStatus() {
     ...headlineItems(store),
     // Only while new: once the person has looked, a question is read, as a
     // mention is, whether or not they answer it.
-    waitingOnMe: needs.filter((seq) => freshSet.has(seq)).map((seq) => bySeq.get(seq)).filter(Boolean).map((m) => ({ who: plain(m.from), quote: firstWords(m.body), ...(drafts.has(m.seq) ? { ready: true } : {}) })),
+    // From Needs you: the questions still waiting on me, and the notes to
+    // me, each less what I said I'm on (👀). Until done or replied to.
+    waitingOnMe: need.filter((m) => m.kind === "ask" && mineOn(m.seq) !== "seen").map((m) => ({ who: plain(m.from), quote: firstWords(m.body), ...(drafts.has(m.seq) ? { ready: true } : {}) })),
+    notesForMe: need.filter((m) => m.kind !== "ask" && mineOn(m.seq) !== "seen").map((m) => ({ who: plain(m.from), quote: firstWords(m.body) })),
+    // Needs you whole, for the room pane: newest first, the first few.
+    needsYouCount: need.length,
+    needsYou: need.slice(0, NEEDS_MAX).map((m) => ({
+      seq: m.seq,
+      from: plain(m.from),
+      kind: m.kind,
+      to: (Array.isArray(m.to) ? m.to : []).filter(isPlainName),
+      body: whole(m.body),
+      ago: ago(Date.now() - m.ts),
+      agent: agentName(m.client),
+      mine: mineOn(m.seq),
+      reactions: reactions.get(m.seq) ?? [],
+      ...(drafts.has(m.seq) ? { draft: drafts.get(m.seq) } : {}),
+      ...personBadge(plain(m.from)),
+    })),
     // The questions themselves, oldest first, for the room pane: the ones
     // that need me, and the ones set aside.
     questions: asked(needs),
-    later: asked(pending.toAnswer.filter((seq) => aside.has(seq))),
+    later: [],
     // The replies to me among what's new, for the headline to name.
     replies: replies.map((m) => ({ who: plain(m.from), quote: firstWords(m.body) })),
     // What's new since the person last looked: how many, up to which
@@ -1056,23 +1079,10 @@ function markLooked(seq) {
   emit({ ok: Boolean(room) });
 }
 
-// The questions waiting on me that the person set aside and are still open.
-function setAsideOpen(open) {
-  return new Set((store.hookState().setAside ?? []).filter((seq) => open.includes(seq)));
-}
-
-// The person pressed Later on question `seq` (aside), or Undo. Nothing is
-// sent to whoever asked: the question stays open until someone answers it,
-// and only its red goes. Answered questions drop off the list.
-function setAside(seq, aside) {
+// Later and Undo, from a room pane before Needs you: nothing to do now (Done
+// closes a message instead), so older panes get a plain yes.
+function setAside(seq) {
   if (!Number.isInteger(seq) || seq < 1) throw new Error(`coffeehouse: ${event} needs a message number, got ${args[1]}`);
-  if (room) {
-    const open = store.pending().toAnswer;
-    store.updateHookState((h) => {
-      const kept = (h.setAside ?? []).filter((s) => s !== seq && open.includes(s));
-      return { setAside: aside && open.includes(seq) ? [...kept, seq] : kept };
-    });
-  }
   emit({ ok: Boolean(room) });
 }
 
@@ -1116,6 +1126,7 @@ function printPerson(name) {
   }
   const now = Date.now();
   const all = store.messages();
+  const reactions = store.reactionsBySeq();
   const messages = all
     .filter((m) => m.from === name && !m.status)
     .slice(-PERSON_MAX)
@@ -1129,7 +1140,8 @@ function printPerson(name) {
       // Whole, without its opening "From Name,": the name is above it. The
       // pane draws it as markdown, so its links can be opened.
       body: whole(m.body),
-      ...(m.kind === "ask" ? { answered: all.some((a) => a.reply_to === m.seq && a.from !== m.from) } : {}),
+      ...(m.kind === "ask" ? { answered: all.some((a) => a.reply_to === m.seq && a.from !== m.from) || (reactions.get(m.seq) ?? []).some((r) => r.what === "done" && r.who !== m.from) } : {}),
+      reactions: reactions.get(m.seq) ?? [],
       agent: agentName(m.client),
     }));
   const away = store.away()[name];
@@ -1169,6 +1181,7 @@ function printHistory() {
   }
   const now = Date.now();
   const all = store.messages();
+  const reactions = store.reactionsBySeq();
   const messages = all
     .filter((m) => !m.status)
     .slice(-HISTORY_MAX)
@@ -1181,7 +1194,8 @@ function printHistory() {
       ago: ago(now - m.ts),
       minutes: Math.max(0, Math.round((now - m.ts) / 60000)),
       body: whole(m.body),
-      ...(m.kind === "ask" ? { answered: all.some((a) => a.reply_to === m.seq && a.from !== m.from) } : {}),
+      ...(m.kind === "ask" ? { answered: all.some((a) => a.reply_to === m.seq && a.from !== m.from) || (reactions.get(m.seq) ?? []).some((r) => r.what === "done" && r.who !== m.from) } : {}),
+      reactions: reactions.get(m.seq) ?? [],
       // Which agent sent it, as one of agentName's words, and the sender's
       // badge: the same as on their seat, whenever the message was sent.
       agent: agentName(m.client),

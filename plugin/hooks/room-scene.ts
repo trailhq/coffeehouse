@@ -1,4 +1,4 @@
-import type { Ask, Fresh, Heard, RoomView, Seat } from '../types'
+import type { Ask, Fresh, Heard, NeedsYou, RoomView, Seat } from '../types'
 
 // The room pane's pictures and seating, apart from the engine so they can be
 // tested alone. Each teammate sits at a table as their badge, initials on
@@ -54,6 +54,8 @@ export type Status = {
   // Questions waiting on me: the ones that need me, and the ones I set aside.
   questions?: Ask[]
   later?: Ask[]
+  needsYou?: NeedsYou[]
+  needsYouCount?: number
   // What came in since I last pressed Mark all read.
   fresh?: Fresh[]
   freshCount?: number
@@ -274,6 +276,8 @@ export function roomView(s: Status): RoomView {
     freshCount: s.freshCount ?? (s.fresh ?? []).length,
     freshUpTo: s.freshUpTo ?? ((s.fresh ?? []).length ? Math.max(...(s.fresh ?? []).map(m => m.seq)) : null),
     freshSeqs: s.freshSeqs ?? (s.fresh ?? []).map(m => m.seq),
+    needsYou: s.needsYou ?? [],
+    needsYouCount: s.needsYouCount ?? (s.needsYou ?? []).length,
     seats: seated.filter(p => p.online).map(p => seat(p, marks)),
     // Every online teammate's seat, those asking me included, for People.
     onlineSeats: others.filter(p => p.online).map(p => seat(p, marks)),
