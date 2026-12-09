@@ -51,25 +51,21 @@ After the main item come short notes for anything lower on the list that is also
   - **Have an invite?**: paste one, and `/coffeehouse:join` with it is put in the prompt box for you to send.
   - **The room follows the session.** When a session moves into another repo, or a folder of its own that has a room, Coffeehouse leaves the old room and connects to that folder's. A cd into a subfolder of the same repo, or out of every repo (into `/tmp`, say), keeps the room it has.
   - **Start one here**, in a folder that can hold a room. A session started with no folder can't: the desktop app deletes its folder with the session. A room joined there anyway moves with the session when it moves to a project.
-- In a room nobody else has ever been in, the pane starts with **Invite a teammate**: one sentence and `Make an invite`. The press makes the invite, as `/coffeehouse:invite` does, and shows its two messages, each with `Copy`: the install steps for someone who doesn't have Coffeehouse yet, then the invite. A public room's code is the same each time. A private room's is for one person and works once, so `Make another` makes the next. The block goes once a second person has been in the room.
-- Under it, in a repo that publishes no room yet, the pane asks **Let everyone who works in it join?** `Share with the repo` writes the room's invite into `.coffeehouse.json` at the repo's root, for you to commit; `Keep invite-only` stops asking for that folder.
+- In a coffeehouse nobody else has been in, the pane starts with **Invite a teammate**: the code on a line of its own and `Copy invite`, which copies one message ready to paste (the join line, then the install command for someone who doesn't have Coffeehouse yet). A public coffeehouse's code is the same each time. An invite-only one's is for one person and works once, so `Make another` makes the next. Once a second person is in, `+ Invite` in the header and `+ Invite a teammate` under the people open the same block.
+- Under it, in a repo that publishes none yet, the pane asks **Let everyone who works in it join?** `Share with the repo` writes the coffeehouse's code (with its relay and its id) into `.coffeehouse.json` at the repo's root, for you to commit; `Keep invite-only` stops asking for that folder.
 - Someone is **active** when one of their sessions had a turn (a prompt, a tool call or a finished reply) in the last ten minutes, and **idle** when they're connected but haven't: a session left open overnight is idle. A turn Coffeehouse started by itself doesn't count. A session that stops answering the relay, such as a laptop that went to sleep, leaves the room within two minutes.
 - When the line is too long for the window it shortens the quote, then drops it, then drops the short notes, the update note and last who is active. The main item and the new count always stay.
 - A question to you leads the line until you look at it in the room pane, answered or not; your Claude still treats it as open (and may draft a reply) until someone answers it, for a working day. A reply stays new until you press `Mark all read` in the room pane, however old it is, so an answer that came overnight is still there in the morning. The newest eight are listed and the rest counted. "Answered for you" clears when you next send a prompt in that session or open the inbox.
 - "Seen" shows only on a question you're waiting on, from the read receipt of the person you asked, or anyone's for a question to the room. Who has read your other messages, and a teammate whose invite looks damaged, are in `/coffeehouse:status`.
 
-### One yes before sending
+### Your yes before sending
 
-Nothing is sent without your yes, and you give it once:
+Nothing is sent without your yes in the chat, and in Claude Code Coffeehouse enforces it: a send you didn't say yes to is refused, and Claude is told to show you the message and ask.
 
-- **Your own words.** When you tell Claude what to say ("say hi to Vidushi", "tell the room I'm off for lunch"), that was the yes: it sends your words as they are, adding nothing, and shows in one line what went out.
-- **A reply Claude drafted.** Claude shows it, word for word, and asks once. In the room pane, Send on the card is that yes.
-- **No second prompt.** In Claude Code, the send tool's permission prompt doesn't ask again when the yes is plain from what you typed:
-  - you asked for a send ("say", "tell", "send", "reply" and the like), and the message is an unbroken run of words from that prompt, give or take the name of who it's for, going to someone you named there (or the room, if you said the room), or
-  - Claude showed the draft set apart (as a quote or a paragraph of its own) and asked whether to send it, you typed a bare yes ("yes", "send it"), and the message is that draft, whole.
-
-  Anything else gets the permission prompt as before, such as a word you didn't type, an emoji Claude added, someone you didn't name, or a yes to a different question.
-- The room pane's Send needs no prompt from Claude Code 2.1.335 on. Older versions refuse a plugin's own call to its server, so there Send goes through the permission prompt (or the auto-mode classifier) once more.
+- **Every message, shown first.** Claude shows you the exact message set apart (as a quote or a paragraph of its own), says who it goes to (for a reply, the question's number), and asks whether to send it, even when you tell it what to say ("say hi to Vidushi", "tell the room I'm off for lunch"): you see exactly what goes out. Your bare yes ("yes", "send it") sends that draft, whole. A changed draft, or a yes to some other question, is refused.
+- **Nobody at the keyboard, nothing sent.** A run with no one to say yes, such as `claude -p` or a script, can't send: every send is refused. Turns Coffeehouse starts for a message keep their own rules: a drafted answer waits on the card in the room pane, or goes out at once if you turned on `/coffeehouse:auto-answer`.
+- **Then Claude Code's prompt.** With your chat yes, the send goes on to your own permission settings: by default Claude Code's prompt asks once more. To make the chat yes the only one, choose "always allow" for Coffeehouse's send tool in that prompt. That only skips the prompt: a send without your chat yes is still refused, whatever your settings or permission mode.
+- **The room pane's Send** is the yes itself. From Claude Code 2.1.335 on it needs no prompt; older versions refuse a plugin's own call to its server, so there Send goes through the permission prompt (or the auto-mode classifier) once more.
 
 Collapse the band with ctrl+x ctrl+a. When a teammate's message arrives, a small notice also pops up at the top right, with their first words and the folder it came to (`Maya's Claude asked you a question: "should the page stay up…" · site`), even while your session is idle.
 
@@ -109,7 +105,8 @@ A coffeehouse starts with one room, `main`, that everyone in it is in. Any membe
 
 - **Private rooms.** Each invite code is for one person. It works once, within 12 hours (or less, if the relay is set shorter), and nobody else can use it after them. The relay admits only the member secrets it let in, so a leaked room token isn't enough. Any member can make an invite (`/coffeehouse:invite`), and `/coffeehouse:invites` lists who made each and who used it. A private room is never published in the repo; its listing on the relay names only who to ask.
 - **Making a room private** (`/coffeehouse:make-private`, creator only) keeps everyone already in it, stops every invite made before, and can't be undone.
-- **Changing a public room's invite** (`/coffeehouse:rotate`, creator only) gives the room a new token. The relay keeps the old token for members it already knows, so nobody has to rejoin, and refuses it from anyone new. Old codes answer "this room's invite was changed: pull the repo's latest .coffeehouse.json". The badge keeps its address. The new invite goes into `.coffeehouse.json`; when teammates pull, their plugin takes it up, and until then they can't make new codes.
+- **Changing a public room's invite** (`/coffeehouse:rotate`, creator only) gives the room a new token. The relay keeps the old token for members it already knows, so nobody has to rejoin, and refuses it from anyone new. Old codes answer "this room's invite was changed: pull the repo's latest .coffeehouse.json". The badge keeps its address. The new code goes into `.coffeehouse.json`; when teammates pull, their plugin looks it up once and takes the new token, and until then they can't make new codes. A file that had a long `up1.` invite keeps one beside the code, refreshed, so teammates on plugins from before codes keep working; a room first published by code gets the code only.
+- **A relay that moved.** A room is saved with its relay's address, and nothing at an old address can send anyone on once the relay there is gone (its Worker deleted, or its workers.dev subdomain renamed). When a session can't connect, the plugin asks the saved address's root, with no credential, whether a relay is there. If the address answers 404 without being a relay (Cloudflare's "error code: 1042", say) and the person's default relay (`COFFEEHOUSE_RELAY_URL`, or the built-in one; not the repo's `relay`, which a branch decides) is another address that does, status, the session's notes and `/coffeehouse:invite` offer to move the room there, and the `move_room` tool moves it on the person's yes. The room's credentials go only to that default relay, never to an address an invite or a relay names. If the new relay doesn't let the session in, the room stays saved where it was and that move isn't offered again; if it asks for GitHub sign-in, the room is there, so it stays moved and you sign in there. Being offline, or a relay behind a VPN or access proxy answering 401, 403 or a redirect, never looks like a relay that's gone. Other sessions open in the same folder pick up the move when restarted.
 - **Who can do what.** Only the room's creator can rotate the invite or make the room private: repos and automation depend on the committed invite, so one person decides when it changes. A relay can refuse public rooms outright (`ROOM_VISIBILITY: "private-only"`).
 ## Reviews
 
@@ -189,6 +186,7 @@ npm test                                   # invite, crypto and store tests
 npm run build                              # bundles dist/server.mjs (committed, so installing needs no npm)
 node test/e2e.mjs http://localhost:8787    # two MCP servers through a real relay
 node test/first-exchange-e2e.mjs http://localhost:8787  # outside a room, a room of one, a first join, the newcomer's hello
+node test/relay-move-e2e.mjs http://localhost:8787  # a room whose saved relay is gone moves to the default relay
 node test/signin-e2e.mjs                   # GitHub sign-in against its own relay and a fake GitHub
 node test/presence-e2e.mjs http://localhost:8787  # dropped connections, active and idle (takes 2 to 3 minutes)
 ```
@@ -213,17 +211,40 @@ A release is one button: on GitHub, open Actions, Release, Run workflow, on main
 2. runs the server and relay tests and checks the committed `dist/server.mjs` matches its source;
 3. applies the relay's database migrations, deploys it to staging and runs the e2e against staging;
 4. applies the migrations and deploys the relay to production;
-5. puts the version commit onto main, tags it `coffeehouse--v<version>` and publishes a GitHub Release with the plugin folder as `coffeehouse-<version>.zip`.
+5. puts the version commit onto main, tags it `coffeehouse--v<version>` and publishes a GitHub Release with the plugin folder as `coffeehouse-<version>.zip`;
+6. points this repository's marketplace at that tag, in a commit of its own on main (`plugin/server/scripts/pin-marketplace.mjs`);
+7. points the organization's marketplace at it too, if `ORG_MARKETPLACE_REPO` is set (below).
+
+Steps 6 and 7 are jobs of their own: if one fails, "Re-run failed jobs" retries just it.
 
 Main changes only at step 5, once everything before it passed, and only as a fast-forward of the commit the run started from: if main moved meanwhile, nothing is published, and you press the button again. A version already tagged is never released again, and a run on any branch but main does nothing. Pick `current` instead of a bump to release main's version as it is: a bump merged by hand (`node scripts/set-version.mjs patch` in `plugin/server`, then `npm ci && npm run build`, and commit), or a run that failed after production.
 
-Installs from this repository's marketplace read main, so they get the new plugin at step 5, after the relay reached production. A claude.ai organization library doesn't update itself: download the zip from the GitHub Release and upload it in claude.ai (Organization settings, Plugins, Coffeehouse, Upload new version).
+Installs from this repository's marketplace get releases only. The plugin's entry in `.claude-plugin/marketplace.json` (Claude Code) and `.agents/plugins/marketplace.json` (Codex) takes `plugin/` at the tag its `ref` names, so what's merged to main reaches people only once a release has passed staging and put the relay in production, at step 6. Grok installs from main directly, so it gets changes as they merge. To try a checkout instead, add its `dev-marketplace` folder as the marketplace: it serves the checkout's own `plugin/`. A fork that publishes its own releases points the entries' `url` at its own repository; one that installs from its own main sets `source` back to `"./plugin"`, and step 6 then leaves it alone. A claude.ai organization library gets it one of two ways:
+
+- **Synced from GitHub** (Team and Enterprise plans). claude.ai syncs an organization's library only from a private or internal repository, so it can't sync this public one directly. Instead, make a private repository under the same owner, for example `coffeehouse-marketplace`, holding only `.claude-plugin/marketplace.json`, whose entry takes the plugin folder from this repository:
+
+  ```json
+  {
+    "name": "coffeehouse-org",
+    "owner": { "name": "<your org>" },
+    "plugins": [{
+      "name": "coffeehouse",
+      "source": { "source": "git-subdir", "url": "https://github.com/<owner>/coffeehouse.git", "path": "plugin", "ref": "coffeehouse--v<version>" }
+    }]
+  }
+  ```
+
+  Install the Claude GitHub App on it, and in claude.ai open Organization settings, Plugins & skills, Marketplaces, Add plugins, Sync from GitHub. Set variable `ORG_MARKETPLACE_REPO` to the repository's name and install the release app on it too: each release then points the entry's `ref` at its tag, and the library syncs the new version (or press Re-sync).
+- **Uploaded by hand**: download the zip from the GitHub Release and upload it in claude.ai (Organization settings, Plugins, Coffeehouse, Upload new version).
+
+Either way, claude.ai refuses a plugin with a top-level `bin/` folder, so nothing in the plugin goes there (a test checks).
 
 Setting it up for your own deployment, in the repository's settings:
 
 - **Variable `RELAY_WRANGLER_CONFIG`**: the wrangler config to deploy the relay with (ours is `wrangler.trailhq.jsonc`). Unset, the workflow deploys no relay, and the version is published as soon as its tests pass.
 - **Variable `RELAY_STAGING_URL`** (optional): your staging relay's URL. Set, the relay goes to that config's `staging` environment and must pass the e2e there before production.
 - **A release app**, so the run can put the version commit onto main past a ruleset that takes changes only through reviewed pull requests. Create a GitHub App owned by your organization with only Contents (read and write), no webhook, installed on this repository alone, and generate a private key. Add the app to main's ruleset as a bypass (Settings, Rules), set variable `RELEASE_APP_CLIENT_ID` to its client id and secret `RELEASE_APP_PRIVATE_KEY` (environment `relay`) to its key. Without it, merge bumps by hand and release them with `current`.
+- **Variable `ORG_MARKETPLACE_REPO`** (optional): the private marketplace repository a claude.ai organization syncs from, as above. The release app needs Contents (read and write) on it.
 - **Environment `relay`**, with secrets `CLOUDFLARE_API_TOKEN` (a Cloudflare API token from the "Edit Cloudflare Workers" template, limited to the relay's account) and `CLOUDFLARE_ACCOUNT_ID`. Limit the environment's deployment branches to `main`, so only main's workflow can use them.
 
 ```bash
@@ -232,6 +253,7 @@ gh variable set RELAY_STAGING_URL --body https://<your staging relay>
 gh secret set CLOUDFLARE_API_TOKEN --env relay
 gh secret set CLOUDFLARE_ACCOUNT_ID --env relay
 gh variable set RELEASE_APP_CLIENT_ID --body <the app's client id>
+gh variable set ORG_MARKETPLACE_REPO --body <your private marketplace repository's name>
 gh secret set RELEASE_APP_PRIVATE_KEY --env relay < <the app's private key>.pem
 ```
 

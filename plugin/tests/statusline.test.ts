@@ -9,7 +9,7 @@ const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?'
 // `skill`: what check-inbox says of a skill such a turn wants to load.
 // `pane`: this client takes the /house command ('broken': but can't open the pane).
 // `roomShown`: the room pane is on screen when a wake starts.
-// `noNode`: what bin/node.sh says when it finds no Node. `noSh`: there is no sh to run it with.
+// `noNode`: what scripts/node.sh says when it finds no Node. `noSh`: there is no sh to run it with.
 type Options = { noNode?: string; noSh?: boolean; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail' }
 
 // What check-inbox's prompt hook gives the agent for a one-line wake: the
@@ -489,7 +489,7 @@ test('wakes for a message once the running turn ends', async ($, on) => {
   expect(shown.prompts.length).toBe(1)
 })
 
-// bin/node.sh found no Node: the headline is what went wrong, whole, and
+// scripts/node.sh found no Node: the headline is what went wrong, whole, and
 // where the steps are, not "can't read the room" cut short.
 test('says Coffeehouse needs Node, and where the steps to fix it are, when there is none to run with', async ($, on) => {
   const wrong = "Coffeehouse couldn't start: it needs Node 18 or later and couldn't find it."
@@ -497,7 +497,7 @@ test('says Coffeehouse needs Node, and where the steps to fix it are, when there
   await start($)
 
   expect(await band($)).toBe(`○ ${wrong} Run /coffeehouse:start for the steps to fix it.`)
-  expect(ran[0]!.slice(0, 2).join(' ')).toMatch(/^sh .*\/bin\/node\.sh$/)
+  expect(ran[0]!.slice(0, 2).join(' ')).toMatch(/^sh .*\/scripts\/node\.sh$/)
   expect(ran[0]![2]).toMatch(/\/hooks\/check-inbox\.mjs$/)
 })
 
@@ -800,7 +800,7 @@ test('a woken turn only drafts unless the person turned auto-answer on', async (
   expect(shown.prompts[0]).toContain("pass your reply to the send tool (kind answer, reply_to its number). It won't be sent")
   expect(shown.prompts[0]).toContain("waits on the question's card in the room pane, for me to send with one press")
   // The room isn't on screen: the reply is shown in the chat for one yes.
-  expect(shown.prompts[0]).toContain('show me the reply word for word as a quote (>) and ask "Send it?"')
+  expect(shown.prompts[0]).toContain('show me the reply word for word as a quote (>), with the number of the question it answers as #N, and ask "Send it?"')
   expect(shown.prompts[0]).toContain('call no tool but inbox and that send,')
   expect(shown.logs).toEqual([])
 })
@@ -851,7 +851,12 @@ test('with auto-answer on, a woken answer only answers a question waiting on the
 test('an answer the person sends themselves is not noted as answered for them', async ($, on) => {
   const shown = engine(on, [{ ...NONE, autoAnswer: true }, { ...QUESTION, autoAnswer: true }], 1)
   await wokenTurn($, on, [])
-  await $.turn.start({ text: 'answer them', turnId: 't2' })
+  // The person gives the answer themselves, Claude shows it, and they say yes.
+  await $.prompt.submit({ text: 'Reply to #1 with: HubSpot form.', turnId: 't2', wait: false, origin: { kind: 'composer' } })
+  await $.turn.start({ text: 'Reply to #1 with: HubSpot form.', turnId: 't2' })
+  await $.turn.complete({ answer: 'Your reply to Riley (#1):\n\n> HubSpot form.\n\nSend it?', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't2' })
+  await $.prompt.submit({ text: 'yes', turnId: 't3', wait: false, origin: { kind: 'composer' } })
+  await $.turn.start({ text: 'yes', turnId: 't3' })
   await $.tool.call({ tool: SEND, kind: 'answer', reply_to: 1, body: 'HubSpot form.' })
 
   expect(shown.sends).toEqual(['answer'])
@@ -908,7 +913,11 @@ test('with auto-answer on, a woken turn still cannot send a note or a question',
 test("sends in the person's own turns are left alone", async ($, on) => {
   const shown = engine(on, [{ ...NONE, autoAnswer: true }, { ...QUESTION, autoAnswer: true }], 1)
   await wokenTurn($, on, [])
-  await $.turn.start({ text: 'tell them', turnId: 't2' })
+  await $.prompt.submit({ text: 'tell the room I pushed the fix.', turnId: 't2', wait: false, origin: { kind: 'composer' } })
+  await $.turn.start({ text: 'tell the room I pushed the fix.', turnId: 't2' })
+  await $.turn.complete({ answer: 'To the room:\n\n> I pushed the fix.\n\nSend it?', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't2' })
+  await $.prompt.submit({ text: 'yes', turnId: 't3', wait: false, origin: { kind: 'composer' } })
+  await $.turn.start({ text: 'yes', turnId: 't3' })
   await $.tool.call({ tool: SEND, kind: 'tell', body: 'I pushed the fix.' })
 
   expect(shown.sends).toEqual(['tell'])

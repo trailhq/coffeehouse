@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderNode } from 'claude-code'
 
 import type { Ask, Badge, Heard, MadeInvite, OpenRoom, Place, RoomView, RoomsHere, Seat } from '../types'
-import { FEED_CLIP_ROWS, ON_BADGE, SEAT_CELLS, SEAT_SIZE, agentWord, badgeColour, clip, heardHow, letters, roomView, seatCells, seatSvg, shortAgo } from './room-scene'
+import { CARD, FEED_CLIP_ROWS, ON_BADGE, SEAT_CELLS, SEAT_SIZE, agentWord, badgeColour, clip, heardHow, hidesRoomText, historyText, letters, roomText, roomView, seatCells, seatSvg, shortAgo } from './room-scene'
 import type { Pose, Status } from './room-scene'
 import type { Hooks } from './register'
 import { SEND_TOOL } from './one-yes'
@@ -251,6 +251,24 @@ async function askPrompt($: EngineInterface, name: string, agent?: string): Prom
   await $.prompt.fill({ text: `Ask ${name}'s ${agentWord(agent) ?? 'agent'} ` })
 }
 
+// The room, or its messages, as /room prints it over Remote Control. It
+// reuses what opening the pane just read; only messages that failed to load
+// there are read again, so the phone doesn't wait on the same reads twice.
+async function roomAsText($: EngineInterface, view: RoomView, wantsHistory: boolean): Promise<string> {
+  if (!wantsHistory || view.kind !== 'room') return roomText(view)
+  const heard = await read($, history)
+  if (heard) return historyText(heard, view.me?.who)
+  try {
+    return historyText(await readHistory($), view.me?.who)
+  } catch (err) {
+    return `${CARD} · couldn't read the room's history: ${errorText(err)}`
+  }
+}
+
+function errorText(err: unknown): string {
+  return (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim() || 'unknown error'
+}
+
 // send as this session names Coffeehouse's server (mcp__<server>__send),
 // found once.
 type McpTool = `mcp__${string}__${string}`
@@ -325,8 +343,8 @@ async function sendSuggested($: EngineInterface, ask: Ask): Promise<void> {
 }
 
 // Edit puts the reply in the prompt box, named for the question it answers,
-// for the person to change and send. What they send is their own words, so
-// it goes out with no second question either (one-yes.ts).
+// for the person to change. Claude shows what they wrote and asks before it
+// goes, as for every message (one-yes.ts).
 async function editSuggested($: EngineInterface, ask: Ask): Promise<void> {
   await $.prompt.fill({ text: `${replyStart(ask.from, 'ask', ask.seq)}${ask.draft ?? ''}` })
 }
@@ -412,15 +430,20 @@ async function confirmJoin($: EngineInterface, entry: OpenRoom, typed: string, g
 }
 
 // An invite pasted into the pane goes to the join command in the prompt box,
-// with the name last used, for the person to send.
+// with the name last used, for the person to send: a code like
+// K7QM-4XPA-9RTW-HD3F (a relay may come in front of it, relay.example.com/…),
+// or the older up1. text. Only its shape is checked here; join reads it.
+// A relay's host names a domain (a dot), a port, or localhost, as join reads it.
+const CODE_SHAPE = /^(?:(?:https?:\/\/)?(?:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?::\d{1,5})?|[A-Za-z0-9.-]+:\d{1,5}|localhost)\/)?[0-9A-Za-z]{4}(?:[\s-]*[0-9A-Za-z]{4}){3}$/
 async function joinInvite($: EngineInterface, value: string, name: string | null): Promise<void> {
-  const invite = value.trim()
-  if (!/^up1\.[A-Za-z0-9_-]+$/.test(invite) && !INVITE_CODE.test(invite)) return void $.ui.toast('Paste the invite code whole, like K7QM-4XPA-9RTW-HD3F.', { timeoutMs: 6000 })
+  const pasted = value.trim()
+  // Spaces in a code would split the command's arguments: dashes instead.
+  const invite = CODE_SHAPE.test(pasted) ? pasted.replace(/\s+/g, '-') : pasted
+  if (!CODE_SHAPE.test(pasted) && !/^up1\.[A-Za-z0-9_-]+$/.test(pasted)) {
+    return void $.ui.toast('Paste the invite code, like K7QM-4XPA-9RTW-HD3F.', { timeoutMs: 6000 })
+  }
   await $.prompt.fill({ text: `/coffeehouse:join ${invite}${name ? ` ${name}` : ''}` })
 }
-
-// An invite code as the relay makes them: four groups of four.
-const INVITE_CODE = /^[0-9A-HJKMNP-TV-Z]{4}(?:-[0-9A-HJKMNP-TV-Z]{4}){3}$/i
 
 // Start a coffeehouse, pressed: the press is the person's yes. It is made
 // here and now, open to whoever they invite (invite-only is a command away),
@@ -618,7 +641,7 @@ async function markLooked($: EngineInterface, upTo: number): Promise<void> {
 // has closed it; the terminal, and anyone who closed it, open it with
 // /house.
 export async function startRoom($: EngineInterface): Promise<void> {
-  const registered = await $.command.register({ name: 'house', description: 'Show your coffeehouse in a pane beside the chat: the room you are in, the other rooms, and who is here' })
+  const registered = await $.command.register({ name: 'house', description: 'Show your coffeehouse in a pane beside the chat: the room you are in, the other rooms, and who is here (as text over Remote Control)' })
   command = registered.command
   // The line above the prompt drew before this: let it add its button.
   $.ui.invalidate('ui.render')
@@ -644,9 +667,45 @@ export const roomHooks: Hooks = on => {
   paneOpen = false
   toolNames.clear()
 
-  on('command.run', { command: 'house' }, async $ => {
-    await openRoom($)
-    return { text: 'Coffeehouse opened.' }
+  on('command.run', { command: 'house' }, async ($, e) => {
+    // Typed on a phone or the web over Remote Control, where no pane shows:
+    // the pane still opens on the computer, and the phone gets the room as
+    // text (`/house history`: the newest messages). It is teammates' words, so
+    // it is for the person alone and goes in no request to the model
+    // (principle 4).
+    const fromPhone = e.origin?.kind === 'bridge'
+    let paneTrouble: string | undefined
+    try {
+      await openRoom($)
+    } catch (err) {
+      // At the computer the pane is the whole answer, so its failure is the
+      // command's. The phone's answer doesn't need the pane: it says what
+      // went wrong under the room.
+      if (!fromPhone) throw err
+      paneTrouble = errorText(err)
+    }
+    if (!fromPhone) return { text: 'Coffeehouse opened.' }
+    // Only an engine known to keep a display-only answer out of the model's
+    // requests gets teammates' words; on any other the phone gets a line with
+    // none of them (fails closed).
+    if (!(await keepsTextFromModel($))) {
+      return { text: paneTrouble ? `${CARD} · the pane couldn't open on your computer: ${paneTrouble}` : OLD_ENGINE_TEXT, isTextDisplayOnly: true }
+    }
+    const wantsHistory = String(e.args ?? '').trim().toLowerCase() === 'history'
+    // The pane's own read when it opened; read again if opening it failed.
+    const view = (paneTrouble ? null : await read($, room)) ?? (await readRoom($))
+    const text = await roomAsText($, view, wantsHistory)
+    return { text: paneTrouble ? `${text}\n\n_The pane couldn't open on your computer: ${paneTrouble}_` : text, isTextDisplayOnly: true }
+  })
+
+  // The phone and the computer share one transcript, so the room's text would
+  // show on the computer too, under the pane that already says it. It is
+  // drawn as nothing only where the pane is drawn; the phone, which a plugin
+  // may draw on as `mobile` or which shows the row's raw text, keeps it.
+  on('ui.render', { component: 'CommandOutput' }, async ($, e, next) => {
+    if (!hidesRoomText(e.surface, e.props.command, e.props.text, $.plugin.name)) return next(e)
+    const { Box } = $.ui.resolve(e)
+    return <Box />
   })
 
   on('tool.call', { tool: ROOM_CHANGERS }, async ($, e, next) => {
@@ -1125,7 +1184,7 @@ export const roomHooks: Hooks = on => {
         <Box key="share" flexDirection="column" gap="sm" {...(graphic ? { backgroundColor: 'rgba(128,128,128,0.08)', padding: 1 } : {})}>
           <Text weight="semibold" wrap="wrap">{`Let everyone who works in ${found.here.label} join?`}</Text>
           <Text dimColor size="footnote" wrap="wrap">
-            Adds .coffeehouse.json with the invite. Once it's committed, anyone who can read the repo can join, and a teammate's next session there offers it.
+            Adds .coffeehouse.json with the coffeehouse's code. Once it's committed, anyone who can read the repo can join, and a teammate's next session there offers it.
           </Text>
           <Box flexDirection="row" gap={1} alignItems="center">
             <Button key="share-repo" label="Share with the repo" variant="primary" onPress={() => shareWithRepo($, found.here.label)} />
@@ -1326,4 +1385,22 @@ export const roomHooks: Hooks = on => {
       </Box>
     )
   })
+}
+
+// The first Claude Code that keeps a command's display-only answer out of the
+// model's requests for a plugin's own answer to a phone's /room. 2.1.335 is
+// the earliest whose engine types say so; older builds may not honour the
+// flag, so they never get teammates' words as command output.
+export const DISPLAY_ONLY_FROM = [2, 1, 335]
+
+export const OLD_ENGINE_TEXT = `${CARD} · the room is open on your computer. Update Claude Code to see it here too.`
+
+// Whether this engine keeps the phone's room text from the model: its release
+// is DISPLAY_ONLY_FROM or later. A version it can't read counts as older.
+async function keepsTextFromModel($: EngineInterface): Promise<boolean> {
+  const base = await $.session.version().then(v => v.base, () => undefined)
+  const parts = /^(\d+)\.(\d+)\.(\d+)/.exec(base ?? '')?.slice(1).map(Number)
+  if (!parts) return false
+  for (let i = 0; i < 3; i++) if (parts[i] !== DISPLAY_ONLY_FROM[i]) return parts[i]! > DISPLAY_ONLY_FROM[i]!
+  return true
 }

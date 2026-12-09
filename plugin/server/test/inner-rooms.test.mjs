@@ -286,3 +286,19 @@ test("the tool's room list is ordered and capped: 0, 3 and 50 rooms", async () =
   assert.match(said, /And 35 more: \/room <name> to join any\.$/);
   assert.equal(said.match(/room-\d\d/g).length, 14, "fifteen listed with main, the rest counted");
 });
+
+test("moving a coffeehouse to another relay address keeps its rooms, the one this folder is in and their messages", async () => {
+  const { moveRoom, undoMove } = await import("../src/relay-move.mjs");
+  const { store } = house();
+  store.saveRooms([listed(RID, "pricing", { members: ["Me", "Alex"] })]);
+  store.setCurrentRoom(RID);
+  store.inner(RID).appendMessage({ seq: 1, id: "p1", from: "Alex", kind: "tell", body: "20% it is", ts: Date.now() });
+  const before = moveRoom(store, "https://new-relay.example");
+  assert.equal(store.room().relayUrl, "https://new-relay.example");
+  assert.equal(store.room().room, before.room, "the same coffeehouse, at a new address");
+  assert.deepEqual(store.rooms().list.map((r) => [r.name, r.joined]), [["pricing", true]]);
+  assert.equal(store.currentRoom(), RID);
+  assert.deepEqual(store.inner(RID).messages().map((m) => m.body), ["20% it is"]);
+  undoMove(store, before);
+  assert.equal(store.currentRoom(), RID);
+});

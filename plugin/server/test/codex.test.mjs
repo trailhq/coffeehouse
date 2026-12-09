@@ -77,7 +77,13 @@ test("Codex installs the same plugin folder from the same marketplace, through i
     assert.ok(fs.existsSync(path.join(pluginRoot, manifest[key])), `${manifest[key]} exists`);
   }
   const market = readJson(path.join(repoRoot, ".agents", "plugins", "marketplace.json"));
-  assert.deepEqual(market.plugins.map((p) => [p.name, p.source]), [["coffeehouse", "./plugin"]], "one entry serves every agent");
+  assert.deepEqual(market.plugins.map((p) => p.name), ["coffeehouse"], "one entry serves every agent");
+  // Pinned to a release (pin-marketplace.test.mjs), as Codex 0.174 installs it:
+  // tried with a git-subdir entry, it copied the tag's plugin/, not main's.
+  const { source } = market.plugins[0];
+  assert.equal(source.source, "git-subdir");
+  assert.equal(source.path, "plugin");
+  assert.match(source.ref, /^coffeehouse--v\d+\.\d+\.\d+$/, "a release's tag, never a branch");
 });
 
 // Codex looks for .agents/plugins/marketplace.json before Claude Code's file,
@@ -97,7 +103,7 @@ test("Codex starts the server from the plugin folder", () => {
   assert.doesNotMatch(JSON.stringify(server), /\$\{/, "Codex fills in no placeholder");
   assert.equal(server.command, "sh", "through the launcher that finds Node (node-launcher.test.mjs)");
   assert.equal(server.cwd, ".", "relative to the plugin folder");
-  assert.equal(path.resolve(pluginRoot, server.cwd, server.args[0]), path.join(pluginRoot, "bin", "node.sh"));
+  assert.equal(path.resolve(pluginRoot, server.cwd, server.args[0]), path.join(pluginRoot, "scripts", "node.sh"));
   assert.equal(path.resolve(pluginRoot, server.cwd, server.args[1]), path.join(serverRoot, "dist", "server.mjs"));
   for (const name of ["COFFEEHOUSE_HOME", "COFFEEHOUSE_RELAY_URL"]) assert.ok(server.env_vars.includes(name), `forwards ${name}`);
   assert.ok(!server.env_vars.includes("PWD"), "the folder Codex's background server runs in isn't the session's");
@@ -145,7 +151,7 @@ test("the README walks a new user through Codex in order, status line included",
   }
   assert.doesNotMatch(codex, /optional/i, "the status line is part of setting up, not an option");
   assert.match(codex, /first prompt/, "a session can be woken, and offers the status line, only after its first prompt");
-  assert.match(codex, /add its folder as the marketplace/, "how to try a checkout, which AGENTS.md points to");
+  assert.match(codex, /add its `dev-marketplace` folder as the marketplace/, "how to try a checkout, which AGENTS.md points to");
   assert.match(codex, /approve each room tool the first few times/, "the approvals a new user meets are expected, so they say yes");
   assert.match(codex, /`\$coffeehouse:inbox`/, "Codex calls a skill by name with $, as tried in a real session");
   assert.equal(readme.split("codex plugin add coffeehouse@coffeehouse").length - 1, 1, "the steps are in one place");

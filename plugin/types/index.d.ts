@@ -59,6 +59,8 @@ export type RoomView =
       // Questions that need me, in red, and the ones I set aside (Later).
       asks: Ask[]
       later: Ask[]
+      // How many questions need me in all; `asks` holds the first few.
+      waiting: number
       // What came in since I last looked: the newest few, how many in all,
       // and up to which message Mark all read reaches.
       fresh: Fresh[]

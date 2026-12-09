@@ -11,19 +11,16 @@
 import { scrypt as scryptCb } from "node:crypto";
 import { promisify } from "node:util";
 import { decrypt, encrypt } from "./crypto.mjs";
-import { decodeInvite } from "./invite.mjs";
+import { ALPHABET, canonical, decodeInvite, format, parseCode } from "./invite.mjs";
 import { isPlainName, sameRelay } from "./store.mjs";
 import { repoKeyOf } from "./repo.mjs";
 
+export { parseCode };
+
 const scrypt = promisify(scryptCb);
 
-const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const SEAL_CONTEXT = "coffeehouse-code";
 const SCRYPT = { N: 2 ** 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
-
-function format(sixteen) {
-  return sixteen.match(/.{4}/g).join("-");
-}
 
 export function newCode() {
   const bytes = new Uint8Array(10);
@@ -34,37 +31,6 @@ export function newCode() {
   let out = "";
   for (let i = 15; i >= 0; i--) out += ALPHABET[Number((bits >> BigInt(i * 5)) & 31n)];
   return format(out);
-}
-
-// The 16 characters of a code as typed, or null: case, spaces and dashes
-// don't matter, I and L read as 1 and O as 0.
-function canonical(text) {
-  const chars = text.replace(/[\s-]/g, "").toUpperCase().replace(/[IL]/g, "1").replace(/O/g, "0");
-  if (chars.length !== 16) return null;
-  for (const c of chars) if (!ALPHABET.includes(c)) return null;
-  return chars;
-}
-
-// One code from what the person pasted: a bare code, a relay and a code
-// (relay.example.com/CODE, with or without its scheme), or a link that
-// carries the code after # (a site's join page, which names no relay).
-export function parseCode(text) {
-  const input = String(text ?? "").trim();
-  if (!input) return null;
-  let relayUrl = null;
-  let candidate = input;
-  const hash = input.lastIndexOf("#");
-  if (hash >= 0) {
-    candidate = input.slice(hash + 1);
-  } else {
-    const m = /^(https?:\/\/)?([A-Za-z0-9.-]+(?::\d{1,5})?)\/([^/]+)$/.exec(input);
-    if (m && (m[2].includes(".") || m[2].includes(":") || m[2] === "localhost")) {
-      relayUrl = `${m[1] ?? "https://"}${m[2].toLowerCase()}`;
-      candidate = m[3];
-    }
-  }
-  const sixteen = canonical(candidate);
-  return sixteen ? { code: format(sixteen), relayUrl } : null;
 }
 
 function sixteenOf(code) {
@@ -152,8 +118,9 @@ export async function resolveInvite(text, { fetchCode, defaultRelay }) {
   try {
     sealed = await fetchCode(relay, await codeLookup(parsed.code));
   } catch (err) {
-    if (err?.fromRelay) throw new Error(err.message);
-    throw new Error(`couldn't reach ${relay} to look up the code`);
+    // transient: worth trying again later (see fetchCode).
+    if (err?.fromRelay) throw Object.assign(new Error(err.message), { transient: err.transient === true });
+    throw Object.assign(new Error(`couldn't reach ${relay} to look up the code`), { transient: true });
   }
   if (!sealed) throw new Error(`no invite with that code on ${relay}: check it, or ask for a new one`);
   const invite = await openInvite(parsed.code, sealed);
