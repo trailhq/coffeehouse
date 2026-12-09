@@ -21,6 +21,16 @@ test('the line names the room this folder is in and counts what is new in the ot
   ).toBe('● #pricing · Active: Alex · all caught up · 1 new in main · 4 new in design · +1 rooms')
 })
 
+// With Needs you the line counts nothing new: another room shows only what
+// needs the person there, and a room with only news shows nothing.
+test('with Needs you, the line counts what needs you in the other rooms, not what is new there', () => {
+  const s = { ...ME, room: 'main', needsYouCount: 0, freshCount: 4, elsewhere: [{ name: 'pricing', unread: 3, forMe: 1, needsYou: 2 }, { name: 'design', unread: 5, forMe: 0, needsYou: 0 }] }
+  const text = line(s)
+  expect(text).toContain('2 for you in pricing')
+  expect(text).not.toContain('new')
+  expect(text).not.toContain('design')
+})
+
 test('a question put to you in another room leads the line, and says how to get there', () => {
   const s = { ...ME, room: 'main', elsewhere: [{ name: 'pricing', unread: 2, forMe: 1, ask: { from: 'Alex', quote: 'Is 20% right?' } }] }
   expect(line(s)).toBe('↩ #main · Alex asked you in pricing: "Is 20% right?" · /room pricing · 2 new in pricing · Active: Alex')
@@ -47,7 +57,7 @@ test('something new for you in another room is a toast once, never on the first 
 test('the pane lists the rooms you follow, to switch between, and the ones you can join', () => {
   const s = {
     room: 'pricing',
-    elsewhere: [{ name: 'main', unread: 2 }],
+    elsewhere: [{ name: 'main', unread: 2, needsYou: 1 }],
     rooms: [
       { name: 'pricing', joined: true, here: true, people: 2, by: 'Alex' },
       { name: 'design', joined: false, people: 1, by: 'a teammate' },
@@ -58,11 +68,12 @@ test('the pane lists the rooms you follow, to switch between, and the ones you c
     room: 'pricing',
     mine: [{ name: 'main', here: false, unread: 2 }, { name: 'pricing', here: true, unread: 0 }],
     joinable: [{ name: 'design', people: 1, by: null }],
-    // As the list shows them: where you are, what's new, then the rest.
+    // As the list shows them: where you are, what needs you, what's new,
+    // then the rest. What needs you elsewhere is a count on its row.
     list: [
-      { name: 'pricing', here: true, joined: true, unread: 0 },
-      { name: 'main', here: false, joined: true, unread: 2 },
-      { name: 'design', here: false, joined: false, unread: 0 },
+      { name: 'pricing', here: true, joined: true, unread: 0, needsYou: 0 },
+      { name: 'main', here: false, joined: true, unread: 2, needsYou: 1 },
+      { name: 'design', here: false, joined: false, unread: 0, needsYou: 0 },
     ],
   })
   const view = roomView({ inRoom: true, ...s })
@@ -70,7 +81,7 @@ test('the pane lists the rooms you follow, to switch between, and the ones you c
 })
 
 test('with only main, or from an older script, the pane shows no Rooms section', () => {
-  const onlyMain = { room: null, mine: [], joinable: [], list: [{ name: 'main', here: true, joined: true, unread: 0 }] }
+  const onlyMain = { room: null, mine: [], joinable: [], list: [{ name: 'main', here: true, joined: true, unread: 0, needsYou: 0 }] }
   expect(innerRooms({})).toEqual(onlyMain)
   expect(innerRooms({ room: 'main', rooms: [], elsewhere: [] })).toEqual(onlyMain)
   const view = roomView({ inRoom: true })

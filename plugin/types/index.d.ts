@@ -51,7 +51,8 @@ export type RoomView =
       mine: { name: string; here: boolean; unread: number }[]
       joinable: { name: string; people: number; by: string | null }[]
       // Every room, main included, in the order the list shows them.
-      list: { name: string; here: boolean; joined: boolean; unread: number }[]
+      // needsYou: what needs the person in that room, as a count.
+      list: { name: string; here: boolean; joined: boolean; unread: number; needsYou: number }[]
       // Everyone in this room, me first; empty from an older script. `apart`:
       // members of the coffeehouse who aren't in it.
       members: { name: string; me: boolean; state: 'active' | 'idle' | 'offline' | 'online' }[]
@@ -160,8 +161,6 @@ declare module 'claude-code' {
       expanded: Shaped<number[]>
       // How many of the feed's messages show.
       feedShown: number
-      // Unreads on: the feed shows only what's new.
-      unreadsOnly: boolean
       // The Offline line under People, opened to list them.
       offlineOpen: boolean
       // The invite block, opened from the header or the people list.

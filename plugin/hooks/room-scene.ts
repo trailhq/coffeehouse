@@ -35,7 +35,7 @@ export type Status = {
   // The rooms inside the coffeehouse (absent from older scripts): the one
   // this folder is in, what is new in the others it follows, and all of them.
   room?: string
-  elsewhere?: { name: string; unread: number; forMe?: number }[]
+  elsewhere?: { name: string; unread: number; forMe?: number; needsYou?: number }[]
   rooms?: { name: string; joined: boolean; here?: boolean; people?: number; by?: string; at?: number }[]
   // The room this folder was in when someone archived it (it is in main
   // now), until the pane has said so. Absent from an older script.
@@ -218,29 +218,33 @@ function named(text: unknown): string | null {
 // (null while the coffeehouse has only main), the ones it follows, to switch
 // between, each with what is new there, and the ones it could join.
 const ROOM_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/
-export type RoomRow = { name: string; here: boolean; joined: boolean; unread: number }
+// needsYou: what needs the person in that room (Needs you there), shown as a
+// count on its row; the room's own items show only once it's the one you're in.
+export type RoomRow = { name: string; here: boolean; joined: boolean; unread: number; needsYou: number }
 export type InnerRooms = { room: string | null; mine: { name: string; here: boolean; unread: number }[]; joinable: { name: string; people: number; by: string | null }[]; list: RoomRow[] }
 
 // The rooms in the order the list shows them: the one you're in, then the
-// ones with something new, then the others you're in, then the rest; in each
-// group the most recently active first, main ahead of a tie.
-export function orderRooms<T extends { name: string; here: boolean; joined: boolean; unread: number; at?: number }>(rooms: T[]): T[] {
-  const rank = (r: T) => (r.here ? 0 : r.unread > 0 ? 1 : r.joined ? 2 : 3)
+// ones where something needs you, then the ones with something new, then the
+// others you're in, then the rest; in each group the most recently active
+// first, main ahead of a tie.
+export function orderRooms<T extends { name: string; here: boolean; joined: boolean; unread: number; needsYou?: number; at?: number }>(rooms: T[]): T[] {
+  const rank = (r: T) => (r.here ? 0 : (r.needsYou ?? 0) > 0 ? 1 : r.unread > 0 ? 2 : r.joined ? 3 : 4)
   return [...rooms].sort((a, b) => rank(a) - rank(b) || (b.at ?? 0) - (a.at ?? 0) || Number(b.name === 'main') - Number(a.name === 'main') || a.name.localeCompare(b.name))
 }
 export function innerRooms(s: Pick<Status, 'room' | 'elsewhere' | 'rooms'>): InnerRooms {
   const rooms = (s.rooms ?? []).filter(r => ROOM_NAME.test(r.name) && r.name !== 'main')
-  if (!rooms.length) return { room: null, mine: [], joinable: [], list: [{ name: 'main', here: true, joined: true, unread: 0 }] }
+  if (!rooms.length) return { room: null, mine: [], joinable: [], list: [{ name: 'main', here: true, joined: true, unread: 0, needsYou: 0 }] }
   const room = typeof s.room === 'string' && (s.room === 'main' || ROOM_NAME.test(s.room)) ? s.room : 'main'
   const news = new Map((s.elsewhere ?? []).map(e => [e.name, e.unread]))
+  const needs = new Map((s.elsewhere ?? []).map(e => [e.name, e.needsYou ?? 0]))
   return {
     room,
     mine: [{ name: 'main', here: room === 'main', unread: news.get('main') ?? 0 }, ...rooms.filter(r => r.joined).map(r => ({ name: r.name, here: r.name === room, unread: news.get(r.name) ?? 0 }))],
     joinable: rooms.filter(r => !r.joined).map(r => ({ name: r.name, people: r.people ?? 0, by: r.by && r.by !== 'a teammate' ? r.by : null })),
     list: orderRooms([
-      { name: 'main', here: room === 'main', joined: true, unread: news.get('main') ?? 0, at: 0 },
-      ...rooms.map(r => ({ name: r.name, here: r.name === room, joined: Boolean(r.joined), unread: r.joined ? (news.get(r.name) ?? 0) : 0, at: r.at ?? 0 })),
-    ]).map(({ name, here, joined, unread }) => ({ name, here, joined, unread })),
+      { name: 'main', here: room === 'main', joined: true, unread: news.get('main') ?? 0, needsYou: needs.get('main') ?? 0, at: 0 },
+      ...rooms.map(r => ({ name: r.name, here: r.name === room, joined: Boolean(r.joined), unread: r.joined ? (news.get(r.name) ?? 0) : 0, needsYou: r.joined ? (needs.get(r.name) ?? 0) : 0, at: r.at ?? 0 })),
+    ]).map(({ name, here, joined, unread, needsYou }) => ({ name, here, joined, unread, needsYou })),
   }
 }
 
@@ -511,7 +515,7 @@ export function roomText(view: RoomView): string {
     if (n.draft) blocks.push('_Claude drafted a reply:_', quote(n.draft))
     blocks.push(...reacted(n.reactions.filter(r => r.who !== me)))
   }
-  if (view.needsYouCount > MAX_ASKS) blocks.push(`_+${view.needsYouCount - Math.min(view.needsYou.length, MAX_ASKS)} more need you: open /room on your computer_`)
+  if (view.needsYouCount > MAX_ASKS) blocks.push(`_+${view.needsYouCount - Math.min(view.needsYou.length, MAX_ASKS)} more need you: open /house on your computer_`)
   const needed = new Set(view.needsYou.map(n => n.seq))
   const fresh = view.fresh.filter(m => !needed.has(m.seq)).slice(0, FRESH_TEXT_MAX)
   if (fresh.length) {

@@ -291,8 +291,8 @@ export function headline(s: Status): Headline | undefined {
   // The other rooms this folder follows: what needs the person there (with
   // Needs you), else what is new there, most pressing first. The room it is
   // in is named once there is another to confuse it with.
-  const there = (e: Elsewhere) => (counts && e.needsYou !== undefined ? e.needsYou : e.unread)
-  const others = (s.elsewhere ?? []).filter(e => there(e) > 0)
+  const pressing = (e: Elsewhere) => (counts && e.needsYou !== undefined ? e.needsYou : e.unread)
+  const others = (s.elsewhere ?? []).filter(e => pressing(e) > 0)
   const elsewhere =
     others
       .slice(0, 2)
