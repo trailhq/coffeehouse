@@ -1732,11 +1732,11 @@ test('the room you were in was archived: a toast and a line say so, once, and th
 })
 
 
-// The room hooks session.start twice, once for each kind of session, so its
-// start sits in its own file (the plugin directory refuses $ passed to
-// another file's function). Both kinds must start it: the app's sessions as
-// well as the terminal's.
-for (const isInteractive of [true, false]) {
+// The room's start sits in its own file (the plugin directory refuses $
+// passed to another file's function), on a hook matched by the session's
+// folder, which every start has. Every kind of session must start it: the
+// app's, the terminal's, and one from a build that doesn't say which it is.
+for (const isInteractive of [true, false, undefined]) {
   test(`the room starts in a session where isInteractive is ${isInteractive}`, async ($, on) => {
     const registered: string[] = []
     const opened: string[] = []
@@ -1757,7 +1757,7 @@ for (const isInteractive of [true, false]) {
     on('store.delete', () => ({ value: undefined }))
     on('clock.every', () => ({ value: undefined }))
     on('session.start', (_, e) => ({ cwd: e.cwd }))
-    await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive })
+    await $.session.start({ cwd: '/work', surface: 'desktop', ...(isInteractive === undefined ? {} : { isInteractive }) } as Parameters<typeof $.session.start>[0])
     expect(registered).toContain('house')
     expect(opened.length).toBe(1)
   })

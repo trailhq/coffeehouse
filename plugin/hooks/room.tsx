@@ -783,12 +783,11 @@ async function markLooked($: EngineInterface, upTo: number): Promise<void> {
 // a turn. The plugin directory refuses $ passed to another file's function,
 // so the room's start sets these with its own $; until then, open fails (the
 // line then puts /room in the prompt box) and follow does nothing.
-export const roomActions = {
-  open: async (): Promise<void> => {
-    throw new Error("the room hasn't started")
-  },
-  follow: async (): Promise<void> => {},
+const notStarted = async (): Promise<void> => {
+  throw new Error("the room hasn't started")
 }
+const nothingToFollow = async (): Promise<void> => {}
+export const roomActions = { open: notStarted, follow: nothingToFollow }
 
 // The pane's part of the session's start. Opened unasked only in a room,
 // only where a pane docks beside the chat (an app), and not once the person
@@ -822,17 +821,15 @@ export const roomHooks: Hooks = on => {
   roomsReadFor = null
   paneOpen = false
   toolNames.clear()
+  // Until this load's start runs, nothing reaches the last load's session.
+  roomActions.open = notStarted
+  roomActions.follow = nothingToFollow
 
   // The pane's start, registered here so this file passes $ only to its own
   // functions, as the plugin directory requires. A module may hook
   // session.start once per matcher, and the headline's hook has none, so the
-  // room's is two, one for each kind of session, covering every start.
-  on('session.start', { isInteractive: true }, async ($, e, next) => {
-    const started = await next(e)
-    await startRoom($).catch(() => undefined)
-    return started
-  })
-  on('session.start', { isInteractive: false }, async ($, e, next) => {
+  // room's has one that every start meets: a session always has a folder.
+  on('session.start', { cwd: /^/ }, async ($, e, next) => {
     const started = await next(e)
     await startRoom($).catch(() => undefined)
     return started
