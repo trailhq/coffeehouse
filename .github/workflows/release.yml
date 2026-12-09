@@ -377,16 +377,16 @@ jobs:
           export GIT_INDEX_FILE="$RUNNER_TEMP/claude-code-copy.index"
           git --work-tree="$copy" add -A
           tree=$(git write-tree)
-          parent=""
+          set -- -m "Coffeehouse ${VERSION} for Claude Code" -m "plugin/ at coffeehouse--v${VERSION}, with only the files Claude Code loads."
           if git fetch -q origin "refs/heads/${BRANCH}"; then
             parent=$(git rev-parse FETCH_HEAD)
             if [ "$(git rev-parse "${parent}^{tree}")" = "$tree" ]; then
               echo "${BRANCH} already holds ${VERSION}."
               exit 0
             fi
+            set -- -p "$parent" "$@"
           fi
-          commit=$(git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            commit-tree "$tree" ${parent:+-p "$parent"} -m "Coffeehouse ${VERSION} for Claude Code" -m "plugin/ at coffeehouse--v${VERSION}, with only the files Claude Code loads.")
+          commit=$(git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit-tree "$tree" "$@")
           git push -q origin "${commit}:refs/heads/${BRANCH}"
           echo "Published ${VERSION} on ${BRANCH}."
 
