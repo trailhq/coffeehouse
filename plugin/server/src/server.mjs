@@ -1384,11 +1384,11 @@ tool(
   "react",
   {
     description:
-      "React to a teammate's message: done (✓, your user dealt with it; it closes their question) or seen (👀, your user is on it). The sender sees it under their message. " +
+      "React to a teammate's message: done (✓, your user dealt with it; it closes their question) or seen (👀, your user is on it), or none to take your user's reaction back. The sender sees it under their message. " +
       "Only when your user asks for it: say whose message (its number as #N) and which reaction, ask \"React?\", and call this after they say yes. Never on your own.",
     inputSchema: {
       seq: z.number().int().positive().describe("The # of the teammate's message"),
-      what: z.enum(REACTIONS).describe("done (✓) or seen (👀)"),
+      what: z.enum(REACTIONS).describe("done (✓), seen (👀), or none to take the reaction back"),
       room: z.string().trim().max(40).optional().describe('The room of this coffeehouse the message is in, when it isn\'t the one the user is in ("main" for its first room). Left out: the room the user is in.'),
     },
   },
@@ -1405,7 +1405,8 @@ tool(
     const who = isPlainName(target.from) ? target.from : "a teammate";
     const sent = await connection.send({ kind: REACT, body: what, reply_to: seq, to: isPlainName(target.from) ? [target.from] : [], room: view.rid });
     if (sent === null) return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
-    return text(what === "done" ? `Sent ✓ done to ${who} on #${seq}: it closes their question.` : `Sent 👀 on it to ${who} on #${seq}: they see you're on it.`);
+    // A reaction, not a message: said so, since "sent" reads like one.
+    return text(what === "done" ? `Reacted ✓ done on ${who}'s #${seq} (a reaction, not a message): it closes their question.` : what === "seen" ? `Reacted 👀 on it on ${who}'s #${seq} (a reaction, not a message): they see you're on it.` : `Took back your reaction on ${who}'s #${seq}.`);
   },
 );
 

@@ -68,6 +68,9 @@ const PEOPLE_SHOWN = 5
 // The Rooms list shows this many rows until it is opened.
 const ROOMS_SHOWN = 8
 const roomsAll = atom({ plugin: 'coffeehouse', key: 'roomsAll' } as const, false)
+// The last message marked ✓ done in the pane, for its Undo line, until undone
+// or the pane closes.
+const lastDone = atom({ plugin: 'coffeehouse', key: 'lastDone' } as const, null as { seq: number; from: string; room?: string } | null)
 // How many times the pane has said that a room's row can be pressed; a
 // terminal draws no pointer over a row, so it says so the first few times.
 const ROOMS_HINT = 'roomsHint'
@@ -271,6 +274,7 @@ async function resetView($: EngineInterface): Promise<void> {
   await update($, feedShown, () => FEED_PAGE)
   await update($, joining, () => null)
   await update($, joinName, () => null)
+  await update($, lastDone, () => null)
 }
 
 // A message's words as drawn: a run of 32 or more characters with no space
@@ -398,7 +402,7 @@ async function sendSuggested($: EngineInterface, ask: Ask): Promise<void> {
 // sees it under their message; done also closes their question.
 // The room is named with the press: message numbers are per room, so a press
 // in a pane drawn before a room switch still lands on the message it showed.
-export async function reactTo($: EngineInterface, m: { seq: number; from: string }, what: 'done' | 'seen', room?: string): Promise<void> {
+export async function reactTo($: EngineInterface, m: { seq: number; from: string }, what: 'done' | 'seen' | 'none', room?: string): Promise<void> {
   const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't react to ${m.from}'s message: ${why}`, { timeoutMs: 8000 })
   try {
     const tool = await findTool($, 'react')
@@ -408,14 +412,16 @@ export async function reactTo($: EngineInterface, m: { seq: number; from: string
       tool,
       'react',
       { seq: m.seq, what, ...(room ? { room } : {}) },
-      `The user pressed ${what === 'done' ? 'Done' : 'On it'} on ${m.from}'s message #${m.seq} in the Coffeehouse room pane.`,
+      `The user pressed ${what === 'done' ? 'Done' : what === 'seen' ? 'On it' : 'Undo'} on ${m.from}'s message #${m.seq} in the Coffeehouse room pane.`,
       // Only a press sent as a tool call needs it as consent: armed there
       // alone, so a direct call leaves nothing a chat react could use.
       () => notePress({ seq: m.seq, what }),
     )
     if (isError) return void failed(said || 'the server refused it')
     // The pane says it in its own words; the server's are for Claude.
-    $.ui.toast(said.startsWith('Queued') ? `Queued for ${m.from}: it goes out when Coffeehouse reconnects` : what === 'done' ? `Marked ✓ done for ${m.from}` : `Marked 👀 on it for ${m.from}`, { timeoutMs: 4000 })
+    $.ui.toast(said.startsWith('Queued') ? `Queued for ${m.from}: it goes out when Coffeehouse reconnects` : what === 'done' ? `Marked ✓ done for ${m.from}` : what === 'seen' ? `Marked 👀 on it for ${m.from}` : `Took back your reaction on ${m.from}'s message`, { timeoutMs: 4000 })
+    // ✓ takes the item out of Needs you: Undo stays in its place until used.
+    await update($, lastDone, () => (what === 'done' ? { seq: m.seq, from: m.from, ...(room ? { room } : {}) } : null))
     await lookedNow($)
     await poll($)
   } catch (err) {
@@ -997,6 +1003,7 @@ export const roomHooks: Hooks = on => {
     const shownCount = await read($, feedShown)
     const offlineShown = await read($, offlineOpen)
     const everyone = await read($, peopleAll)
+    const undoable = await read($, lastDone)
     const idleShown = await read($, idleOpen)
     const found = await read($, rooms)
     const columns = e.props.bodyColumns
@@ -1752,7 +1759,13 @@ export const roomHooks: Hooks = on => {
         {/* What needs you in the room you're in, under the rooms and who is here. */}
         <Box flexDirection="column" gap={between}>
           {heading('needs-you', needs.length ? `NEEDS YOU · ${view.needsYouCount}` : 'NEEDS YOU')}
-          {needs.length === 0 && <Text dimColor>Nothing needs you</Text>}
+          {needs.length === 0 && !undoable && <Text dimColor>Nothing needs you</Text>}
+          {undoable && (
+            <Box key="undo-done" flexDirection="row" gap={2} alignItems="center">
+              <Text dimColor>{`✓ Done for ${undoable.from}'s #${undoable.seq}`}</Text>
+              {quiet('undo-done', 'Undo', <Text>Undo</Text>, () => reactTo($, undoable, 'none', undoable.room))}
+            </Box>
+          )}
           {needs.map(needItem)}
           {view.needsYouCount > needs.length && <Text key="needs-more" dimColor>{`+${view.needsYouCount - needs.length} more need you: ✓ some of these to see them`}</Text>}
         </Box>

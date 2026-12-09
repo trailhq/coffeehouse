@@ -261,7 +261,7 @@ export function reactionsToTell(store) {
   for (const r of mine) latest.set(r.reply_to, r.body);
   const bySeq = new Map(store.messages().map((m) => [m.seq, m]));
   const items = [...latest]
-    .filter(([seq, what]) => bySeq.has(seq) && (what === "done" || what === "seen"))
-    .map(([seq, what]) => `#${seq} from ${isPlainName(bySeq.get(seq).from) ? bySeq.get(seq).from : "a teammate"} ${what === "done" ? "✓ done" : "👀 on it"}`);
+    .filter(([seq]) => bySeq.has(seq))
+    .map(([seq, what]) => `#${seq} from ${isPlainName(bySeq.get(seq).from) ? bySeq.get(seq).from : "a teammate"} ${what === "done" ? "✓ done" : what === "seen" ? "👀 on it" : "reaction taken back (it waits on them again)"}`);
   return items.length ? `Your user marked these in the room pane, so don't call them waiting on them: ${items.join("; ")}.` : null;
 }

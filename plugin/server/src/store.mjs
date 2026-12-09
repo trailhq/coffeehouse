@@ -20,11 +20,21 @@ import { repoInvite } from "./invite.mjs";
 
 export const KINDS = ["tell", "ask", "answer"];
 // A reaction to a teammate's message: done (✓, dealt with; it closes their
-// question) or seen (👀, on it). Sealed as a message of its own kind, which
-// plugins from before reactions drop, and kept out of messages(): it is
-// drawn under the message it reacts to, never as a message.
+// question) or seen (👀, on it); none takes the person's reaction back
+// (Undo). Sealed as a message of its own kind, which plugins from before
+// reactions drop, and kept out of messages(): it is drawn under the message
+// it reacts to, never as a message.
 export const REACT = "react";
-export const REACTIONS = ["done", "seen"];
+export const REACTIONS = ["done", "seen", "none"];
+
+// Whether a reaction closes a question, as an answer does: a ✓ from someone
+// other than the asker, and, when the question names who it is for, from one
+// of them. A question to the whole room anyone can close.
+export function closesAsk(ask, r) {
+  if (r.what !== "done" || r.who === ask.from) return false;
+  const to = Array.isArray(ask.to) ? ask.to : [];
+  return to.length === 0 || to.includes(r.who);
+}
 
 // How long an unanswered question counts as pending: a working day.
 export const PENDING_MS = 8 * 60 * 60 * 1000;
@@ -896,10 +906,14 @@ export class Store {
     for (const r of this.reactions()) {
       if (!Number.isInteger(r.reply_to) || !REACTIONS.includes(r.body)) continue;
       const list = by.get(r.reply_to) ?? [];
-      const had = list.find((x) => x.who === r.from);
-      if (had) had.what = r.body;
+      const had = list.findIndex((x) => x.who === r.from);
+      // none takes the person's reaction back.
+      if (r.body === "none") {
+        if (had >= 0) list.splice(had, 1);
+      } else if (had >= 0) list[had].what = r.body;
       else list.push({ who: r.from, what: r.body });
-      by.set(r.reply_to, list);
+      if (list.length) by.set(r.reply_to, list);
+      else by.delete(r.reply_to);
     }
     return by;
   }
@@ -1041,10 +1055,10 @@ export class Store {
     if (!room) return { toAnswer: [], awaiting: [] };
     const messages = this.messages();
     const recent = messages.filter((m) => m.kind === "ask" && now - m.ts < PENDING_MS);
-    // A ✓ from someone else closes a question as an answer does; 👀 doesn't.
+    // A ✓ closes a question as an answer does (see closesAsk); 👀 doesn't.
     // Each person's latest reaction counts.
     const reacted = this.reactionsBySeq();
-    const answered = (ask) => messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from) || (reacted.get(ask.seq) ?? []).some((r) => r.what === "done" && r.who !== ask.from);
+    const answered = (ask) => messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from) || (reacted.get(ask.seq) ?? []).some((r) => closesAsk(ask, r));
     // Replies often come as a plain message, not as an answer pointing at the
     // ask. So an ask is also closed once someone else has written after it
     // and its asker has since asked something new that did get answered.

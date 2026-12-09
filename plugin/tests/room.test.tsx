@@ -387,6 +387,25 @@ test('wide, People sits beside Rooms above the messages; past five active a line
   await narrow.unmount()
 })
 
+test('after ✓ Done, an Undo line takes the reaction back', async ($, on) => {
+  const calls: { tool: string; args: object }[] = []
+  ;(on as any)('tool.list', () => ({ value: [{ name: 'mcp__plugin_coffeehouse_coffeehouse__react' }] }))
+  on('mcp.call', (_, e) => {
+    calls.push(e as { tool: string; args: object })
+    return { value: { content: [{ type: 'text', text: 'ok' }], isError: false } }
+  })
+  on('ui.toast', () => ({ value: undefined }))
+  await roomSession($, on, { status: () => STATUS }, 'terminal')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Button', key: 'undo-done' })).toBeFalsy()
+  await ui.press({ key: 'done-194' })
+  expect(await ui.find({ type: 'Text', text: "✓ Done for Rushabh's #194" })).toBeTruthy()
+  await ui.press({ key: 'undo-done' })
+  expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 194, what: 'none', room: 'main' } })
+  expect(await ui.find({ type: 'Button', key: 'undo-done' })).toBeFalsy()
+  await ui.unmount()
+})
+
 test('past the eight drawn, Needs you says how many more', async ($, on) => {
   const one = (seq: number) => ({ seq, from: 'Rushabh', kind: 'tell', to: ['Shrish'], body: `note ${seq}`, ago: '1m ago', mine: null, reactions: [] })
   await roomSession($, on, { status: () => ({ ...STATUS, needsYou: Array.from({ length: 8 }, (_, n) => one(300 - n)), needsYouCount: 11 }) }, 'terminal')

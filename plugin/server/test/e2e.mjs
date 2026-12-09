@@ -143,7 +143,7 @@ assert.equal(statusOf(dirA).latestForMe.quote, "Where should waitlist signups go
 const askedA = statusOf(dirA);
 assert.deepEqual(askedA.questions.map((q) => [q.seq, q.from]), [[askSeq, "Shrish"]]);
 assert.deepEqual(askedA.needsYou.map((m) => [m.seq, m.from, m.mine]), [[askSeq, "Shrish", null]]);
-assert.match(await a.call("react", { seq: askSeq, what: "seen" }), /^Sent 👀 on it to Shrish on #\d+: they see you're on it\.$/);
+assert.match(await a.call("react", { seq: askSeq, what: "seen" }), /^Reacted 👀 on it on Shrish's #\d+ \(a reaction, not a message\): they see you're on it\.$/);
 await wait(300);
 const onIt = statusOf(dirA);
 assert.deepEqual(onIt.needsYou.map((m) => [m.seq, m.mine]), [[askSeq, "seen"]], "on it, it still needs him");

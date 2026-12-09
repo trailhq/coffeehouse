@@ -40984,7 +40984,12 @@ function badgeUrl({ relayUrl, room, token, badgeKey = null }) {
 // src/store.mjs
 var KINDS = ["tell", "ask", "answer"];
 var REACT = "react";
-var REACTIONS = ["done", "seen"];
+var REACTIONS = ["done", "seen", "none"];
+function closesAsk(ask, r) {
+  if (r.what !== "done" || r.who === ask.from) return false;
+  const to = Array.isArray(ask.to) ? ask.to : [];
+  return to.length === 0 || to.includes(r.who);
+}
 var PENDING_MS = 8 * 60 * 60 * 1e3;
 var LOCK_WAIT_MS = 2e3;
 var LOCK_STALE_MS = 5e3;
@@ -41528,10 +41533,13 @@ var Store = class _Store {
     for (const r of this.reactions()) {
       if (!Number.isInteger(r.reply_to) || !REACTIONS.includes(r.body)) continue;
       const list = by.get(r.reply_to) ?? [];
-      const had = list.find((x) => x.who === r.from);
-      if (had) had.what = r.body;
+      const had = list.findIndex((x) => x.who === r.from);
+      if (r.body === "none") {
+        if (had >= 0) list.splice(had, 1);
+      } else if (had >= 0) list[had].what = r.body;
       else list.push({ who: r.from, what: r.body });
-      by.set(r.reply_to, list);
+      if (list.length) by.set(r.reply_to, list);
+      else by.delete(r.reply_to);
     }
     return by;
   }
@@ -41655,7 +41663,7 @@ var Store = class _Store {
     const messages = this.messages();
     const recent = messages.filter((m) => m.kind === "ask" && now - m.ts < PENDING_MS);
     const reacted = this.reactionsBySeq();
-    const answered = (ask) => messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from) || (reacted.get(ask.seq) ?? []).some((r) => r.what === "done" && r.who !== ask.from);
+    const answered = (ask) => messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from) || (reacted.get(ask.seq) ?? []).some((r) => closesAsk(ask, r));
     const movedPast = (ask) => {
       const heardBack = messages.find((m) => m.seq > ask.seq && m.from !== ask.from);
       if (!heardBack) return false;
@@ -41857,7 +41865,7 @@ function reactionsToTell(store2) {
   const latest = /* @__PURE__ */ new Map();
   for (const r of mine) latest.set(r.reply_to, r.body);
   const bySeq = new Map(store2.messages().map((m) => [m.seq, m]));
-  const items = [...latest].filter(([seq, what]) => bySeq.has(seq) && (what === "done" || what === "seen")).map(([seq, what]) => `#${seq} from ${isPlainName(bySeq.get(seq).from) ? bySeq.get(seq).from : "a teammate"} ${what === "done" ? "\u2713 done" : "\u{1F440} on it"}`);
+  const items = [...latest].filter(([seq]) => bySeq.has(seq)).map(([seq, what]) => `#${seq} from ${isPlainName(bySeq.get(seq).from) ? bySeq.get(seq).from : "a teammate"} ${what === "done" ? "\u2713 done" : what === "seen" ? "\u{1F440} on it" : "reaction taken back (it waits on them again)"}`);
   return items.length ? `Your user marked these in the room pane, so don't call them waiting on them: ${items.join("; ")}.` : null;
 }
 
@@ -44471,10 +44479,10 @@ ${PEER_FRAME}
 tool(
   "react",
   {
-    description: `React to a teammate's message: done (\u2713, your user dealt with it; it closes their question) or seen (\u{1F440}, your user is on it). The sender sees it under their message. Only when your user asks for it: say whose message (its number as #N) and which reaction, ask "React?", and call this after they say yes. Never on your own.`,
+    description: `React to a teammate's message: done (\u2713, your user dealt with it; it closes their question) or seen (\u{1F440}, your user is on it), or none to take your user's reaction back. The sender sees it under their message. Only when your user asks for it: say whose message (its number as #N) and which reaction, ask "React?", and call this after they say yes. Never on your own.`,
     inputSchema: {
       seq: external_exports.number().int().positive().describe("The # of the teammate's message"),
-      what: external_exports.enum(REACTIONS).describe("done (\u2713) or seen (\u{1F440})"),
+      what: external_exports.enum(REACTIONS).describe("done (\u2713), seen (\u{1F440}), or none to take the reaction back"),
       room: external_exports.string().trim().max(40).optional().describe(`The room of this coffeehouse the message is in, when it isn't the one the user is in ("main" for its first room). Left out: the room the user is in.`)
     }
   },
@@ -44491,7 +44499,7 @@ tool(
     const who = isPlainName(target.from) ? target.from : "a teammate";
     const sent = await connection.send({ kind: REACT, body: what, reply_to: seq, to: isPlainName(target.from) ? [target.from] : [], room: view.rid });
     if (sent === null) return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
-    return text(what === "done" ? `Sent \u2713 done to ${who} on #${seq}: it closes their question.` : `Sent \u{1F440} on it to ${who} on #${seq}: they see you're on it.`);
+    return text(what === "done" ? `Reacted \u2713 done on ${who}'s #${seq} (a reaction, not a message): it closes their question.` : what === "seen" ? `Reacted \u{1F440} on it on ${who}'s #${seq} (a reaction, not a message): they see you're on it.` : `Took back your reaction on ${who}'s #${seq}.`);
   }
 );
 tool(

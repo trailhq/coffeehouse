@@ -66,7 +66,7 @@ import { vetSkill } from "../server/src/review-skill.mjs";
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
-import { MAIN_ROOM, Store, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings, toldNoRoom } from "../server/src/store.mjs";
+import { MAIN_ROOM, Store, closesAsk, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings, toldNoRoom } from "../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features and
 // --agent flags. --agent names the agent whose sessions these are, the same
@@ -1141,7 +1141,7 @@ function printPerson(name) {
       // Whole, without its opening "From Name,": the name is above it. The
       // pane draws it as markdown, so its links can be opened.
       body: whole(m.body),
-      ...(m.kind === "ask" ? { answered: all.some((a) => a.reply_to === m.seq && a.from !== m.from) || (reactions.get(m.seq) ?? []).some((r) => r.what === "done" && r.who !== m.from) } : {}),
+      ...(m.kind === "ask" ? { answered: all.some((a) => a.reply_to === m.seq && a.from !== m.from) || (reactions.get(m.seq) ?? []).some((r) => closesAsk(m, r)) } : {}),
       reactions: reactions.get(m.seq) ?? [],
       agent: agentName(m.client),
     }));
@@ -1195,7 +1195,7 @@ function printHistory() {
       ago: ago(now - m.ts),
       minutes: Math.max(0, Math.round((now - m.ts) / 60000)),
       body: whole(m.body),
-      ...(m.kind === "ask" ? { answered: all.some((a) => a.reply_to === m.seq && a.from !== m.from) || (reactions.get(m.seq) ?? []).some((r) => r.what === "done" && r.who !== m.from) } : {}),
+      ...(m.kind === "ask" ? { answered: all.some((a) => a.reply_to === m.seq && a.from !== m.from) || (reactions.get(m.seq) ?? []).some((r) => closesAsk(m, r)) } : {}),
       reactions: reactions.get(m.seq) ?? [],
       // Which agent sent it, as one of agentName's words, and the sender's
       // badge: the same as on their seat, whenever the message was sent.

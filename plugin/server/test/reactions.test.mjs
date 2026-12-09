@@ -49,8 +49,8 @@ test("a reaction is saved apart from messages, so an older plugin sharing the fo
   assert.deepEqual(anay.messages().map((m) => m.seq), [1]);
 });
 
-test("the reactions are done and seen", () => {
-  assert.deepEqual(REACTIONS, ["done", "seen"]);
+test("the reactions are done and seen, and none takes one back", () => {
+  assert.deepEqual(REACTIONS, ["done", "seen", "none"]);
 });
 
 test("a react is kept but never listed as a message", () => {
@@ -191,11 +191,35 @@ test("a question to me answered or ✓'d by someone else leaves needs you and th
   assert.deepEqual(needsYou(answered), []);
   const s = hook(answered);
   assert.deepEqual([s.needsYouCount, s.waitingOnMe], [0, []]);
-  const ticked = both(ask, react(2, "done", { from: "Rushabh" })).anay;
+  // ✓'d by another of the people it was for.
+  const ticked = both({ ...ask, to: ["Anay", "Rushabh"] }, react(2, "done", { from: "Rushabh" })).anay;
   assert.deepEqual(needsYou(ticked), []);
   assert.deepEqual(hook(ticked).waitingOnMe, []);
   // A note to me still waits until I ✓ it or reply.
   assert.deepEqual(needsYou(both({ seq: 1, from: "Rushabh", kind: "tell", to: ["Anay"], body: "approved #124" }, react(2, "done", { from: "Karthik" })).anay).map((m) => m.seq), [1]);
+});
+
+test("on a question to named people only their ✓ closes it; on one to the room anyone's does", () => {
+  const { anay } = both(
+    { seq: 1, from: "Karthik", kind: "ask", to: ["Anay"], body: "can you review #116?" },
+    { seq: 2, from: "Karthik", kind: "ask", body: "who knows the relay?" },
+    react(3, "done", { from: "Rushabh", reply_to: 1 }),
+    react(4, "done", { from: "Rushabh", reply_to: 2 }),
+  );
+  assert.deepEqual(needsYou(anay).map((m) => m.seq), [1], "Rushabh's ✓ doesn't close a question to Anay");
+  const { karthik } = both(
+    { seq: 1, from: "Karthik", kind: "ask", to: ["Anay"], body: "can you review #116?" },
+    { seq: 2, from: "Karthik", kind: "ask", body: "who knows the relay?" },
+    react(3, "done", { from: "Rushabh", reply_to: 1 }),
+    react(4, "done", { from: "Rushabh", reply_to: 2 }),
+  );
+  assert.deepEqual(karthik.pending().awaiting, [1], "the room-wide one is closed; the one to Anay still waits on Anay");
+});
+
+test("none takes a reaction back: the question waits on me again", () => {
+  const { anay } = both(ask, react(2, "done"), react(3, "none"));
+  assert.deepEqual(anay.reactionsBySeq().get(1), undefined);
+  assert.deepEqual(needsYou(anay).map((m) => m.seq), [1]);
 });
 
 test("old set-aside state no longer hides a question", () => {
