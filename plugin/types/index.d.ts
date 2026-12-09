@@ -128,11 +128,30 @@ export type Work = Badge & {
   // (`reply`), or a piece of work, which you or your agent pick up (`task`);
   // and its words, shown, never put in a prompt.
   kind?: 'reply' | 'task' | 'result'
+  // A status the sample states outright (a queue, an offline teammate), its
+  // light hover actions, and whether the row is dimmed (nothing to do).
+  status?: { icon?: 'spark' | 'check'; text: string }
+  hover?: string[]
+  dim?: boolean
+  // The room message it came as: who sent it ("you" for you), its kind,
+  // who it went to (empty: the room), and for a review, its stage and the
+  // pull request. The first line is said from this.
+  said?: { from: string; kind: 'tell' | 'ask' | 'answer'; to: string[]; review?: 'request' | 'findings' | 'fixes' | 'waiting' | 'decisions'; pr?: string }
   body?: string
+  // The grey label after the name, where the sample states it outright.
+  tag?: string
+  // Your Claude's session on it: its task, what it's doing now, a short
+  // detail ("1 of 2 fixed"), whether it stopped on a question for you, and
+  // the agent to show when the row is pressed.
+  session?: { title: string; action?: string; meta?: string; needsInput?: boolean; agentId?: string }
+  // Claude's reply, written and not sent: Use draft puts it in the message box.
+  draft?: string
 }
 // The work the pane shows: what you asked of others, what your agent is
 // doing, and what was sent to you and nobody picked up yet.
-export type WorkBoard = { asked: Work[]; onIt: Work[]; incoming: Work[] }
+// A person in the sample room, for People while the board is a prototype.
+export type SamplePerson = Badge & { name: string; me?: boolean; agent?: string; status: 'active' | 'idle' | 'away' | 'offline'; said?: string; ago?: string; note?: string }
+export type WorkBoard = { asked: Work[]; onIt: Work[]; incoming: Work[]; done?: Work[]; people?: SamplePerson[] }
 // A folder as the room pane names it: its name, and its path with ~ for home.
 export type Place = { label: string; path: string; shown: string; roomName?: string }
 // A room a repo publishes, in the file it names; its invite only when the
@@ -167,6 +186,11 @@ declare module 'claude-code' {
       unreadsOnly: boolean
       // The Offline line under People, opened to list them.
       offlineOpen: boolean
+      // Board items handed to your Claude, the room's messages opened under
+      // the board, and the Done fold opened.
+      started: string[]
+      feedOpen: boolean
+      doneOpen: boolean
       home: string | null
       // The work board, and the frame its spinners are on.
       work: Shaped<WorkBoard | null>

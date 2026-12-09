@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderNode } from 'claude-code'
 
-import type { Ask, Badge, Heard, OpenRoom, Place, RoomView, RoomsHere, Seat, Work, WorkBoard } from '../types'
+import type { Ask, Badge, Heard, OpenRoom, Place, RoomView, RoomsHere, SamplePerson, Seat, Work, WorkBoard } from '../types'
 import { CARD, FEED_CLIP_ROWS, ON_BADGE, SEAT_CELLS, SEAT_SIZE, agentWord, badgeColour, clip, heardHow, hidesRoomText, historyText, letters, roomText, roomView, seatCells, seatSvg, shortAgo } from './room-scene'
 import type { Pose, Status } from './room-scene'
 import type { Hooks } from './register'
@@ -65,13 +65,18 @@ const offlineOpen = atom({ plugin: 'coffeehouse', key: 'offlineOpen' } as const,
 // folder's pane shows no board.
 const work = atom({ plugin: 'coffeehouse', key: 'work' } as const, null, { shape: 'work-1' })
 const workTick = atom({ plugin: 'coffeehouse', key: 'workTick' } as const, 0)
+// Board items you handed to your Claude with →, for the session; the room's
+// messages, opened under the board; the Done fold, opened.
+const started = atom({ plugin: 'coffeehouse', key: 'started' } as const, [] as string[])
+const feedOpen = atom({ plugin: 'coffeehouse', key: 'feedOpen' } as const, false)
+const doneOpen = atom({ plugin: 'coffeehouse', key: 'doneOpen' } as const, false)
 const WORK_FRAME_MS = 150
 const SPIN = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
 let workTicking = false
 async function readWork($: EngineInterface): Promise<WorkBoard | null> {
   try {
     const got = JSON.parse(await $.fs.read(`${await projectDir($)}/plugin/dev/sample-work.json`)) as Partial<WorkBoard>
-    return { asked: got.asked ?? [], onIt: got.onIt ?? [], incoming: got.incoming ?? [] }
+    return { asked: got.asked ?? [], onIt: got.onIt ?? [], incoming: got.incoming ?? [], ...(got.done ? { done: got.done } : {}), ...(got.people ? { people: got.people } : {}) }
   } catch {
     return null
   }
@@ -636,6 +641,9 @@ export const roomHooks: Hooks = on => {
     const shownCount = await read($, feedShown)
     const onlyNew = await read($, unreadsOnly)
     const offlineShown = await read($, offlineOpen)
+    const startedIds = await read($, started)
+    const convosShown = await read($, feedOpen)
+    const doneShown = await read($, doneOpen)
     const found = await read($, rooms)
     const board = await read($, work)
     const tick = await read($, workTick)
@@ -866,7 +874,7 @@ export const roomHooks: Hooks = on => {
     // The line under a name: their away note when they set one, written for
     // just this; else the last thing they told the room this week.
     const subline = (seat: Seat) => {
-      const note = view.awayNotes[seat.who]
+      const note = view.awayNotes[seat.who] ?? board?.people?.find(p => p.name === seat.name)?.note
       return note ? `Away · ${note}` : seat.said || 'Nothing said this week'
     }
 
@@ -877,7 +885,9 @@ export const roomHooks: Hooks = on => {
     // on a teammate's row.
     const row = (seat: Seat, key: string, me = false) => (
       <Box key={key} flexDirection="row" gap={1}>
-        {picture(`pic-${key}`, pose(seat), seat.steam, seat)}
+        {/* With the sample board on, the board's tinted avatar, so People
+            matches it; otherwise the seat picture, as before. */}
+        {board ? <Box flexShrink={0}>{avatar(seat)}</Box> : picture(`pic-${key}`, pose(seat), seat.steam, seat)}
         <Box flexDirection="column" flexGrow={1} flexShrink={1}>
           <Box flexDirection="row" justifyContent="space-between" gap={1}>
             <Box flexDirection="row" alignItems="center" gap="xs" flexShrink={1}>
@@ -949,16 +959,10 @@ export const roomHooks: Hooks = on => {
     // stopped on a question only you can answer, and work you asked for that
     // came back. Then what your agent is doing, then what you asked of others.
     // A message For you lists isn't listed again in the feed.
-    // Your Claude's work needs you when it stopped on a question for you, or
-    // finished and waits for your review before anything is sent.
-    const stuckOnMe = (w: Work) => w.waiting?.on === 'you' || (w.result !== undefined && !w.waiting)
-    const forYouItems: Work[] = board
-      ? [
-          ...board.incoming,
-          ...board.asked.filter(w => w.delivered).map(w => ({ ...w, kind: 'result' as const })),
-          ...board.onIt.filter(stuckOnMe),
-        ]
-      : []
+    // Every card For you lists: what was sent to you, with your Claude's
+    // session or draft under it once there is one. Your Claude's work sits
+    // under the message it came from, not in a section of its own.
+    const forYouItems: Work[] = board ? [...board.incoming, ...board.onIt] : []
     const onBoard = new Set(forYouItems.flatMap(w => (typeof w.seq === 'number' ? [w.seq] : [])))
     const feed = [...bySeq.values()].filter(m => (!onlyNew || fresher.has(m.seq)) && !onBoard.has(m.seq)).sort((a, b) => b.seq - a.seq)
     const page = feed.slice(0, shownCount)
@@ -1069,131 +1073,213 @@ export const roomHooks: Hooks = on => {
       ? { paddingX: 1, paddingY: 'xs' as const, position: 'relative' as const, left: -1, hover: { backgroundColor: 'rgba(128,128,128,0.08)' } }
       : {}
     const prototype = () => $.ui.toast('Prototype: nothing happens yet')
-    // A row's actions show only under the pointer, as the feed's Reply does,
-    // all plain; the terminal, with no pointer, shows them always.
-    const onHover = (key: string, buttons: RenderNode[]) =>
-      buttons.length === 0 ? null : graphic ? (
-        // Unkeyed: hover belongs to the nearest keyed Box, the row, which the
-        // pointer can be over; a keyed Box drawn hidden never could be.
-        <Box display="none" hover={{ display: 'flex' }} flexDirection="row" gap={1}>
-          {buttons}
-        </Box>
-      ) : (
-        <Box key={key} flexDirection="row" gap={1}>
-          {buttons}
-        </Box>
+    // Hover actions as small symbols, as Slack shows icons: the action's name
+    // is the button's label, read out by a screen reader. A button holds
+    // text only, so each is a text symbol; the terminal gets the word.
+    const ICON: Record<string, string> = {
+      Reply: '↩',
+      'Ask Claude': '✻',
+      'Let Claude decide': '✻',
+      'Mark done': '✓',
+      Open: '↗',
+      Review: '↗',
+      Nudge: '↻',
+      'Show queue': '≡',
+    }
+    const act = (key: string, label: string) => {
+      const glyph = ICON[label]
+      if (!graphic || !glyph) return <Button key={key} label={label} plain dimColor onPress={prototype} />
+      return (
+        <Button key={key} label={label} plain onPress={prototype} hover={{ color: 'text' }}>
+          <Text dimColor>{glyph}</Text>
+        </Button>
       )
-    const act = (key: string, label: string) => <Button key={key} label={label} plain dimColor onPress={prototype} />
+    }
 
+    // A colour mixed toward white by `amount` (0 to 1), as a hex colour.
+    const lighter = (hex: string, amount: number) =>
+      '#' +
+      [1, 3, 5]
+        .map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) + (255 - parseInt(hex.slice(i, i + 2), 16)) * amount))
+        .map(n => n.toString(16).padStart(2, '0'))
+        .join('')
     // A person's avatar on the board: a rounded square in their colour with
     // their initials and room around the letters, where the surface draws
     // pictures; the text badge in a terminal.
     const AVATAR = 22
-    const avatar = (w: Work) => {
+    const avatar = (w: Badge) => {
       const elements = $.ui.resolve(e)
       if (!graphic || !('Svg' in elements)) return badge(w)
       const { Svg } = elements
+      // Tinted, not solid: a soft wash of their colour behind, and their
+      // colour, a little lighter, on the letters. Calmer than a block of
+      // colour, and still tells people apart.
+      const colour = badgeColour(w.colour)
       const svg =
         `<svg xmlns="http://www.w3.org/2000/svg" width="${AVATAR}" height="${AVATAR}" viewBox="0 0 22 22">` +
-        `<rect width="22" height="22" rx="6" fill="${badgeColour(w.colour)}"/>` +
-        `<text x="11" y="14.6" text-anchor="middle" font-size="9.5" font-weight="600" font-family="system-ui,sans-serif" letter-spacing=".2" fill="${ON_BADGE}">${letters(w.initials)}</text></svg>`
+        `<rect width="22" height="22" rx="6" fill="${colour}" fill-opacity=".55"/>` +
+        `<text x="11" y="14.6" text-anchor="middle" font-size="9.5" font-weight="600" font-family="system-ui,sans-serif" letter-spacing=".2" fill="${lighter(colour, 0.88)}">${letters(w.initials)}</text></svg>`
       return <Svg source={svg} alt={w.initials ?? ''} width={AVATAR} height={AVATAR} />
     }
 
     // How the board's text is set, one rule each:
-    // - bold and bright: names only, a person or their Claude;
-    // - regular and bright: words someone wrote to you (a message, a question);
-    // - grey: what the pane says (what it is, how it stands, when);
-    // - amber: only what waits on you; green ✓: done.
-    // Every row has the same shape, beside the avatar: the name and what it
-    // is, with the time at the right; their message; then how it stands,
-    // when there's something to say.
-    const boardItem = (key: string, w: Work, actions: RenderNode[], status: RenderNode | null) => (
-      // The avatar sits at the top, level with the first line.
-      <Box key={key} flexDirection="row" alignItems="flex-start" gap={1} minWidth={0} overflow="hidden" {...boardRow}>
-        <Box flexShrink={0}>{avatar(w)}</Box>
-        <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
-          <Box flexDirection="row" justifyContent="space-between" gap={1}>
-            <Text wrap="truncate-end">
-              <Text weight="semibold">{w.for}</Text>
-              <Text dimColor>{` ${w.title}`}</Text>
-            </Text>
-            <Box flexDirection="row" gap={1} alignItems="center">
-              {onHover(`${key}-acts`, actions)}
-              {w.ago ? <Text dimColor size="footnote">{shortAgo(w.ago)}</Text> : null}
-            </Box>
-          </Box>
-          {w.message ? <Text wrap="wrap">{breakable(clipped(w.message, FEED_CLIP_ROWS).text)}</Text> : null}
-          {status}
-        </Box>
-      </Box>
-    )
+    // - bold and bright: names only;
+    // - regular and bright: words someone wrote to you;
+    // - grey: what the pane says (what it is, when, what Claude is doing);
+    // - clay ✻: Claude at work; amber: Claude waits on you.
+    // The grey label after the name: what the message is.
+    const labelOf = (w: Work): string => {
+      const m = w.said
+      if (w.tag) return w.tag
+      if (!m) return w.title
+      const pr = m.pr ?? 'a pull request'
+      const anyone = m.to.includes('anyone online')
+      if (m.review === 'request') return anyone ? `Review · anyone · ${pr}` : `Review · ${pr}`
+      if (m.review === 'fixes') return `Recheck · ${pr}`
+      if (m.review === 'findings') return `Review of your ${pr}`
+      if (m.kind === 'answer') return 'Reply'
+      if (m.kind === 'tell') return m.to.length === 0 ? 'Announcement' : 'Heads-up'
+      const others = m.to.filter(n => n !== 'you')
+      return m.to.length === 0 ? 'Question · the room' : others.length > 0 ? `Question · you and ${others.join(', ')}` : 'Question'
+    }
     // Claude at work, as Claude Code shows it: its sparkle, turning through
-    // its shapes in clay, then who is on it. The sparkle is for an agent
-    // only; a person on it gets the words alone.
+    // its shapes in clay.
     const SPARKLE = ['·', '✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳', '✢']
-    const statusLine = (parts: RenderNode[]) => <Text wrap="wrap">{parts}</Text>
-
-    // One piece of work: who it's for (or who has yours), their message, and
-    // how it stands: Claude on it, waiting on someone, or done. Not what the
-    // agent is doing, nor how far along.
-    const workCard = (w: Work) => {
-      // Done once it has a result; until then it stays at work.
-      const finished = !w.byPerson && !w.waiting && w.result !== undefined
-      const mine = w.agentOf === 'you'
-      const doer = mine ? 'Your Claude' : w.byPerson ? w.agentOf : `${w.agentOf}'s Claude`
-      const since = w.since ? ` · ${shortAgo(w.since)}` : ''
-      const waitsOnMe = w.waiting?.on === 'you'
-      // In For you everything waits on you, so nothing says so: your Claude's
-      // part in a few words, then what it needs from you, in its own words.
-      const status = w.waiting
-        ? waitsOnMe
-          ? statusLine([<Text key="w" dimColor>{`${doer} asks: `}</Text>, <Text key="q">{w.waiting.question}</Text>])
-          : statusLine([<Text key="w" dimColor>{`Waiting on ${w.waiting.on}: ${w.waiting.question}`}</Text>])
-        : finished
-          ? statusLine([
-              <Text key="c" color="success">✓ </Text>,
-              <Text key="d" dimColor>{mine ? `${doer} finished it${w.result ? ` · ${w.result}` : ''}. Review it before it's sent.` : `Done. ${w.agentOf} checks it before it comes to you.`}</Text>,
-            ])
-          : w.byPerson
-            ? statusLine([<Text key="d" dimColor>{`${doer} is on it${since}`}</Text>])
-            : statusLine([<Text key="s" color="claude">{`${SPARKLE[tick % SPARKLE.length]} `}</Text>, <Text key="d" dimColor>{`${doer} is on it${since}`}</Text>])
-      // Let Claude decide only where the agent marked the question as safe to
-      // leave to it: a choice of scope, never a login, money or anything sent.
-      const actions = waitsOnMe
-        ? [act(`answer-${w.id}`, 'Reply'), ...(w.waiting?.claudeCanDecide ? [act(`decide-${w.id}`, 'Let Claude decide')] : [])]
-        : finished && mine
-          ? [act(`review-${w.id}`, 'Review')]
-          : []
-      return boardItem(`work-${w.id}`, w, actions, status)
-    }
-    // For you, not picked up: what was sent and what you can do with it.
-    // Anything can be replied to; a piece of work can also go to your Claude.
-    // Work you asked for that came back can be opened.
-    const incomingRow = (w: Work) => {
-      const actions =
-        w.kind === 'result'
-          ? [act(`open-${w.id}`, 'Open')]
-          : w.kind === 'task'
-            ? [act(`reply-in-${w.id}`, 'Reply'), act(`claude-${w.id}`, 'Ask Claude to pick up')]
-            : [act(`reply-in-${w.id}`, 'Reply')]
-      const status = w.kind === 'result' ? statusLine([<Text key="c" color="success">✓ </Text>, <Text key="d" dimColor>{`Done${w.result ? ` · ${w.result}` : ''}`}</Text>]) : null
-      return boardItem(`in-${w.id}`, w, actions, status)
-    }
-    // A section: its heading, then its rows. No counts: every row is shown.
-    // An empty For you says so rather than vanish.
-    const workSection = (key: string, label: string, items: Work[], draw: (w: Work) => RenderNode, empty?: string) =>
-      items.length === 0 && !empty ? null : (
-        <Box key={key} flexDirection="column" gap="xs">
-          {heading(`${key}-h`, label)}
-          {items.length === 0 ? <Text dimColor>{empty}</Text> : items.map(draw)}
+    // Your Claude's session on a card: the sample's, or one started here
+    // with Ask Claude.
+    const sessionOf = (w: Work): NonNullable<Work['session']> | undefined =>
+      w.session ?? (startedIds.includes(w.id) ? { title: `${w.said?.review === 'fixes' ? 'Recheck' : 'Review'} ${w.said?.pr ?? ''}`.trim(), action: 'Starting' } : undefined)
+    // A session row stands for Claude's own conversation: a press anywhere on
+    // it shows that conversation in the main view, as the tasks list does.
+    const openSession = (s: NonNullable<Work['session']>) => (s.agentId ? $.ui.view({ agentId: s.agentId }) : prototype())
+    // The row's ground: a faint grey with round corners, a little lighter
+    // under the pointer.
+    const rowGround = graphic
+      ? { backgroundColor: 'rgba(128,128,128,0.10)', borderStyle: 'round', borderColor: 'rgba(128,128,128,0.0)', paddingX: 1, paddingY: 'xs' as const, hover: { backgroundColor: 'rgba(128,128,128,0.16)' } }
+      : {}
+    const sessionRow = (w: Work, s: NonNullable<Work['session']>) => {
+      const open = () => openSession(s)
+      const press = (key: string, label: string, child: RenderNode) => (
+        <Button key={`${key}-${w.id}`} label={label} plain onPress={open}>
+          {child}
+        </Button>
+      )
+      return (
+        <Box key={`session-${w.id}`} flexDirection="row" alignItems="flex-start" gap={1} marginTop="xs" {...rowGround}>
+          {press('sicon', `Open ${s.title}`, <Text dimColor>{'>_'}</Text>)}
+          <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+            {press('stitle', `Open ${s.title}`, <Text>{s.title}</Text>)}
+            {press('saction', `Open ${s.title}`, s.needsInput ? <Text color="warning">Needs input</Text> : <Text dimColor>{s.action ?? 'Working'}</Text>)}
+          </Box>
+          {s.meta ? <Text dimColor size="footnote">{s.meta}</Text> : null}
+          {s.needsInput ? null : <Text color="claude">{SPARKLE[tick % SPARKLE.length]}</Text>}
+          {press('schev', `Open ${s.title}`, <Text dimColor>›</Text>)}
         </Box>
       )
+    }
+    // Claude's finished reply, not yet sent: Use draft puts it in the
+    // message box, named for the message it answers, for the person to
+    // change and send. Nothing goes without their yes.
+    const draftRow = (w: Work, draft: string) => {
+      const use = () => $.prompt.fill({ text: `${replyStart(w.said?.from ?? w.for, w.said?.kind ?? 'tell', w.seq ?? 0)}${draft}` })
+      const first = draft.split('\n')[0] ?? ''
+      return (
+        <Box key={`draft-${w.id}`} flexDirection="row" alignItems="center" gap={1} marginTop="xs" {...rowGround}>
+          <Box flexGrow={1} flexShrink={1} minWidth={0}>
+            <Button key={`dtext-${w.id}`} label="Use draft" plain onPress={use}>
+              <Text dimColor>{`✎  ${first.length > 60 ? `${first.slice(0, 60)}…` : first}`}</Text>
+            </Button>
+          </Box>
+          <Button key={`use-${w.id}`} label="Use draft" plain onPress={use} hover={{ color: 'text' }} />
+        </Box>
+      )
+    }
+    // One message For you: the avatar in its own column, level with the
+    // name; the name, what it is and when; their words; then Claude's session
+    // or draft, or the one or two things to do. Reply, Ask Claude and Done
+    // float on the card's top edge under the pointer, moving nothing.
+    const card = (w: Work) => {
+      const s = sessionOf(w)
+      const review = (w.said?.review === 'request' || w.said?.review === 'fixes') && !s
+      const quiet = w.dim || w.said?.kind === 'tell' || w.said?.kind === 'answer'
+      const ask = () => update($, started, ids => (ids.includes(w.id) ? ids : [...ids, w.id]))
+      const reply = <Button key={`reply-${w.id}`} label="Reply" plain dimColor onPress={prototype} hover={{ color: 'text' }} />
+      const buttons = s || w.draft || quiet ? null : (
+        <Box key={`acts-${w.id}`} flexDirection="row" gap={1} marginTop="xs">
+          {review ? (
+            <Button key={`ask-${w.id}`} label="Ask Claude" variant="secondary" onPress={ask}>
+              <Text color="claude">✻ </Text>
+              <Text>Ask Claude</Text>
+            </Button>
+          ) : null}
+          {reply}
+        </Box>
+      )
+      const tools = [act(`t-reply-${w.id}`, 'Reply'), act(`t-ask-${w.id}`, 'Ask Claude'), act(`t-done-${w.id}`, 'Mark done')]
+      const toolbar = graphic ? (
+        <Box position="absolute" top={-0.5} right={1} display="none" hover={{ display: 'flex' }} flexDirection="row" gap="xs" backgroundColor="rgba(40,40,40,0.96)" borderStyle="round" borderColor="inactive" paddingX="xs">
+          {tools}
+        </Box>
+      ) : null
+      return (
+        <Box key={`card-${w.id}`} flexDirection="row" alignItems="flex-start" gap={1} minWidth={0} {...boardRow}>
+          <Box flexShrink={0}>{avatar(w)}</Box>
+          <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+            <Box flexDirection="row" justifyContent="space-between" gap={1}>
+              <Text wrap="truncate-end">
+                <Text weight="semibold" dimColor={w.dim}>{w.said?.from ?? w.for}</Text>
+                <Text dimColor>{`  ${labelOf(w)}`}</Text>
+              </Text>
+              {w.ago ? <Text dimColor size="footnote">{shortAgo(w.ago)}</Text> : null}
+            </Box>
+            {w.message ? <Text wrap="wrap" dimColor={w.dim}>{breakable(clipped(w.message, FEED_CLIP_ROWS).text)}</Text> : null}
+            {s ? sessionRow(w, s) : w.draft ? draftRow(w, w.draft) : buttons}
+          </Box>
+          {toolbar}
+        </Box>
+      )
+    }
+    // What waits on you comes first: Claude stuck on a question, a draft to
+    // send; then requests nobody picked up; then the rest; Claude's work in
+    // progress and what needs nothing from you last.
+    const rank = (w: Work) => {
+      const s = sessionOf(w)
+      if (s?.needsInput || w.draft) return 0
+      if (w.dim) return 4
+      if (s) return 3
+      if (w.said?.review === 'request' || w.said?.review === 'fixes') return 1
+      return 2
+    }
+    // One line for what you asked of others: who, what, how it stands.
+    const askedRow = (w: Work) => (
+      <Box key={`asked-${w.id}`} flexDirection="row" alignItems="center" gap={1} minWidth={0} {...boardRow}>
+        <Box flexShrink={0}>{avatar(w)}</Box>
+        <Text wrap="truncate-end">{`${w.for} · ${w.title}`}</Text>
+        <Box flexGrow={1} />
+        <Text dimColor size="footnote" wrap="truncate-end">
+          {w.status?.icon === 'spark' ? <Text color="claude">{`${SPARKLE[tick % SPARKLE.length]} `}</Text> : null}
+          {w.status?.text ?? (w.waiting ? `waiting on ${w.waiting.on}` : '')}
+        </Text>
+      </Box>
+    )
     const boardView = board ? (
       <Box key="board" flexDirection="column" gap="lg">
-        {workSection('for-you', 'FOR YOU', forYouItems, w => (w.kind ? incomingRow(w) : workCard(w)), 'Nothing waiting on you.')}
-        {workSection('on-it', 'YOUR CLAUDE IS ON IT', board.onIt.filter(w => !stuckOnMe(w)), workCard)}
-        {workSection('asked', 'YOU ASKED', board.asked.filter(w => !w.delivered), workCard)}
+        <Box key="for-you" flexDirection="column" gap="xs">
+          {heading('for-you-h', 'FOR YOU')}
+          {forYouItems.length === 0 ? <Text dimColor>Nothing waiting on you.</Text> : [...forYouItems].sort((x, y) => rank(x) - rank(y)).map(card)}
+        </Box>
+        {board.asked.length > 0 && (
+          <Box key="asked" flexDirection="column" gap="xs">
+            {heading('asked-h', 'YOU ASKED')}
+            {board.asked.map(askedRow)}
+          </Box>
+        )}
+        {(board.done ?? []).length > 0 && (
+          <Box key="done" flexDirection="column" gap="xs">
+            {inPane('done-toggle', `Done today · ${(board.done ?? []).length}`, !doneShown, () => update($, doneOpen, was => !was))}
+            {doneShown && (board.done ?? []).map(askedRow)}
+          </Box>
+        )}
       </Box>
     ) : null
 
@@ -1201,11 +1287,19 @@ export const roomHooks: Hooks = on => {
     const presence = !view.connected
       ? 'reconnecting…'
       : [view.active === null ? `${view.here} online` : `${view.active} active · ${view.here - view.active} idle`, plural(members, 'member', 'members')].join(' · ')
-    const offlineCount = view.offline.length + view.offlineMore
     // Each online teammate's seat, where they spoke this week; one who didn't
     // gets a seat with nothing said.
     const seatBy = new Map(view.onlineSeats.map(seat => [seat.name, seat]))
     const quietSeat = (name: string, active: boolean | null): Seat => ({ who: name, name, said: '', ago: '', away: false, steam: false, fresh: false, waited: false, active })
+    // People: the room's, or the sample's while the sample board is on.
+    const sampleSeat = (p: SamplePerson): Seat => ({ who: p.name, name: p.name, agent: p.agent, said: p.said ?? '', ago: p.ago ?? '', away: p.status === 'away', steam: false, fresh: false, waited: false, active: p.status === 'active' ? true : p.status === 'idle' ? false : null, colour: p.colour, initials: p.initials })
+    const people = board?.people
+    const meSeat = people ? people.filter(p => p.me).map(sampleSeat)[0] ?? null : view.me
+    const onlineSeats = people
+      ? people.filter(p => !p.me && p.status !== 'offline').map(sampleSeat)
+      : view.online.map(p => seatBy.get(p.name) ?? quietSeat(p.name, p.active))
+    const offlineSeats = people ? people.filter(p => p.status === 'offline').map(sampleSeat) : view.offline
+    const offlineCount = offlineSeats.length + (people ? 0 : view.offlineMore)
 
     // Grouped by what belongs together: the header; the feed, each message a
     // tight block (who, words, actions) with more room between messages, and
@@ -1248,20 +1342,25 @@ export const roomHooks: Hooks = on => {
         </Box>
         {shareCard}
         {boardView}
-        <Box flexDirection="column" gap="sm">
-          {feed.length === 0 && <Text dimColor>{onlyNew ? "You're all caught up." : 'Nothing said yet.'}</Text>}
-          {page.map(item)}
-          {hiddenCount > 0 && inPane('show-more', 'Show older messages', true, () => update($, feedShown, n => n + FEED_PAGE))}
-        </Box>
+        {/* With the board on, the room's messages wait behind See all
+            conversations; without it, the feed shows as before. */}
+        {board && inPane('all-convos', convosShown ? 'Hide conversations' : 'See all conversations', !convosShown, () => update($, feedOpen, was => !was))}
+        {(!board || convosShown) && (
+          <Box flexDirection="column" gap="sm">
+            {feed.length === 0 && <Text dimColor>{onlyNew ? "You're all caught up." : 'Nothing said yet.'}</Text>}
+            {page.map(item)}
+            {hiddenCount > 0 && inPane('show-more', 'Show older messages', true, () => update($, feedShown, n => n + FEED_PAGE))}
+          </Box>
+        )}
         {/* People, under its heading: you first, then everyone online, active then
             idle, each with their picture and last words; then who is offline,
             drawn the same but with no dot, under a line that opens them. */}
         <Box flexDirection="column" gap="sm">
           <Text key="people" dimColor weight="semibold" size="footnote">PEOPLE</Text>
-          {view.me && row(view.me, 'me', true)}
-          {view.online.map(p => row(seatBy.get(p.name) ?? quietSeat(p.name, p.active), `online-${p.name}`))}
+          {meSeat && row(meSeat, 'me', true)}
+          {onlineSeats.map(seat => row(seat, `online-${seat.name}`))}
           {offlineCount > 0 && inPane('offline', `Offline · ${offlineCount}`, !offlineShown, () => update($, offlineOpen, was => !was))}
-          {offlineShown && view.offline.map(seat => row(seat, `offline-${seat.name}`))}
+          {offlineShown && offlineSeats.map(seat => row(seat, `offline-${seat.name}`))}
           {offlineShown && view.offlineMore > 0 && <Text dimColor>{`+${view.offlineMore} more`}</Text>}
         </Box>
       </Box>
