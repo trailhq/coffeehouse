@@ -293,6 +293,29 @@ export function breakable(text: string): string {
     .join('')
 }
 
+// The window stays where the person scrolled it. A pressed control keeps the
+// focus, and the desktop app finds the focused control again by its key after
+// every redraw and focuses it, which scrolls it back into view: once Show
+// older (or Read more, Done, Reply...) had been pressed, each poll or presence
+// change in a busy room pulled the window back to it, however far the person
+// had scrolled since. So a control whose press leaves it drawn is drawn under
+// a new key after each press: the redraw has nothing to focus again, and
+// nothing moves. The terminal keeps its ring by place, not by key, and
+// doesn't move the window on a redraw, so it is unchanged. Keys the pane
+// scrolls or focuses to itself (invite, new-room) keep theirs.
+const presses = new Map<string, number>()
+export function pressedKey(key: string): string {
+  const n = presses.get(key) ?? 0
+  return n === 0 ? key : `${key}~${n}`
+}
+// A press: counted before it runs, so the drawing it causes has the new key.
+export function pressing<T>(key: string, run: () => T): () => T {
+  return () => {
+    presses.set(key, (presses.get(key) ?? 0) + 1)
+    return run()
+  }
+}
+
 // Opens a long message whole, or clips it again.
 async function toggleOpen($: EngineInterface, seq: number): Promise<void> {
   await update($, expanded, opened => (opened.includes(seq) ? opened.filter(s => s !== seq) : [...opened, seq]))
@@ -869,6 +892,7 @@ export const roomHooks: Hooks = on => {
   roomsReadFor = null
   paneOpen = false
   toolNames.clear()
+  presses.clear()
   // Until this load's start runs, nothing reaches the last load's session.
   roomActions.open = notStarted
   roomActions.follow = nothingToFollow
@@ -1219,7 +1243,7 @@ export const roomHooks: Hooks = on => {
       // is a quiet grey, and turns to the text color under the pointer; a
       // small arrow after it says whether it opens more or closes it.
       <Box key={`${key}-at`} flexDirection="row" {...(graphic ? { position: 'relative' as const, left: -1.5 } : {})}>
-        <Button key={key} label={label} plain onPress={() => onPress()} hover={{ color: 'text' }}>
+        <Button key={pressedKey(key)} label={label} plain onPress={pressing(key, () => onPress())} hover={{ color: 'text' }}>
           <Text dimColor>{`${label} ${opens ? '▾' : '▴'}`}</Text>
         </Button>
       </Box>
@@ -1287,7 +1311,7 @@ export const roomHooks: Hooks = on => {
     // [ boxes ]: a quiet grey that turns to the text colour under the
     // pointer, with a glyph in front where it has one.
     const quiet = (key: string, label: string, shown: RenderNode, onPress: () => Promise<unknown>) => (
-      <Button key={key} label={label} plain onPress={() => onPress()} hover={{ color: 'text' }}>
+      <Button key={pressedKey(key)} label={label} plain onPress={pressing(key, () => onPress())} hover={{ color: 'text' }}>
         {shown}
       </Button>
     )
@@ -1451,7 +1475,7 @@ export const roomHooks: Hooks = on => {
       const { cut, whole, node } = words(m.seq, m.body, fresher.has(m.seq))
       const hoverReply = graphic ? (
         <Box display="none" hover={{ display: 'flex' }}>
-          <Button key={`reply-${m.seq}`} label="Reply" plain dimColor onPress={() => replyPrompt($, m.from, m.kind, m.seq, mine)} />
+          <Button key={pressedKey(`reply-${m.seq}`)} label="Reply" plain dimColor onPress={pressing(`reply-${m.seq}`, () => replyPrompt($, m.from, m.kind, m.seq, mine))} />
         </Box>
       ) : null
       return itemBox(`item-${m.seq}`, [
@@ -1518,11 +1542,11 @@ export const roomHooks: Hooks = on => {
         )}
         <Box flexDirection="row" gap={2} alignItems="center">
           {made ? (
-            <Button key="copy-invite" label="Copy invite" variant="primary" onPress={() => copyInvite($, made, e.surface)} />
+            <Button key={pressedKey('copy-invite')} label="Copy invite" variant="primary" onPress={pressing('copy-invite', () => copyInvite($, made, e.surface))} />
           ) : (
             <Button key="make-invite" label="Get an invite code" variant="primary" onPress={() => makeInvite($, oneTime)} />
           )}
-          {made?.oneTime && <Button key="make-invite" label="Make another" onPress={() => makeInvite($, oneTime)} />}
+          {made?.oneTime && <Button key={pressedKey('make-invite')} label="Make another" onPress={pressing('make-invite', () => makeInvite($, oneTime))} />}
           {made && <Text dimColor size="footnote" wrap="wrap">{copiedNow ? 'Copied. Paste it to a teammate.' : 'Send it to a teammate by DM.'}</Text>}
           {!alone && <Button key="close-invite" label="Close" plain dimColor onPress={() => update($, inviteOpen, () => false)} />}
         </Box>
@@ -1680,7 +1704,7 @@ export const roomHooks: Hooks = on => {
               </Box>
             ) : (
               <Box key={`room-${r.name}-at`} flexDirection="row" {...(graphic ? { position: 'relative' as const, left: -1.5 } : {})}>
-                <Button key={`room-${r.name}`} label={r.joined ? `Switch to ${r.name}` : `Join ${r.name}`} plain onPress={() => (r.joined ? switchRoom($, r.name) : joinRoom($, r.name))} hover={{ color: 'text' }}>
+                <Button key={pressedKey(`room-${r.name}`)} label={r.joined ? `Switch to ${r.name}` : `Join ${r.name}`} plain onPress={pressing(`room-${r.name}`, () => (r.joined ? switchRoom($, r.name) : joinRoom($, r.name)))} hover={{ color: 'text' }}>
                   <Text dimColor>○ </Text>
                   <Text dimColor={!r.joined ? true : undefined}>{r.name}</Text>
                   {r.needsYou > 0 ? <Text color="suggestion">{`  ${r.needsYou} for you`}</Text> : r.unread > 0 ? <Text dimColor>{`  ${r.unread} new`}</Text> : null}
@@ -1733,13 +1757,15 @@ export const roomHooks: Hooks = on => {
                 it into view; while open, the button says where it is. */}
             <Box flexDirection="row" gap={1} alignItems="center">
               <Button
-                key="invite-open"
+                key={pressedKey('invite-open')}
                 label={inviting ? 'Invite open below' : 'Invite a teammate'}
-                onPress={async () => {
+                // It stays drawn while the window scrolls down to the block:
+                // under a new key, a redraw doesn't pull it back up here.
+                onPress={pressing('invite-open', async () => {
                   await openInvite()
                   // The block is under IN THIS ROOM: brought into view.
                   await $.ui.scroll({ in: PANE, to: { key: 'invite' }, block: 'center' }).catch(() => undefined)
-                }}
+                })}
               >
                 <Text>{inviting ? '↓ Invite below' : '+ Invite'}</Text>
               </Button>
