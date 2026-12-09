@@ -339,6 +339,19 @@ if (event === "prompt" || event === "tool" || event === "stop") {
 const q = (name) => (isPlainName(name) ? `"${name}"` : '"(unnamed)"');
 // Who sent these, with the agent each came from: "Priya"'s Codex.
 const labels = (messages) => [...new Set(messages.map((m) => `${q(m.from)}'s ${agentName(m.client)}`))].join(", ");
+// What the agent is told mid-turn of a request to review a pull request among
+// `fresh`: reading it doesn't drop it (see reviewAsksWaiting), and the review
+// itself starts in a turn of its own once this one ends, unless the person
+// takes it up now. The numbers are the store's, never a teammate's text.
+function reviewLater(fresh) {
+  const waiting = new Set(reviewAsksWaiting(store).map((m) => m.seq));
+  const seqs = fresh.filter((m) => waiting.has(m.seq)).map((m) => `#${m.seq}`);
+  if (!seqs.length) return "";
+  return (
+    ` ${seqs.join(" and ")} ${seqs.length === 1 ? "asks" : "ask"} your user to review a pull request. Don't start that review in this turn unless your user asks you to: ` +
+    `once this turn ends, Coffeehouse starts a turn of its own in this session to review it, even though it was read. Tell your user so in the same line.`
+  );
+}
 const unread = store.unread();
 // Only messages meant for me (store.forMe) interrupt: the tool and stop hooks
 // and the wake. The rest wait for a prompt, where the summary counts them.
@@ -525,7 +538,8 @@ if (event === "session") {
         hookEventName: "PostToolUse",
         additionalContext:
           `coffeehouse: ${fresh.length} new message(s) from ${labels(fresh)} arrived while you work${asks ? `, including ${asks} question(s)` : ""}. ` +
-          `Finish your current step, then read them with the inbox tool and tell your user in a line.`,
+          `Finish your current step, then read them with the inbox tool and tell your user in a line.` +
+          reviewLater(fresh),
       },
     });
   }
@@ -540,7 +554,8 @@ if (event === "session") {
       decision: "block",
       reason:
         `coffeehouse: a teammate (${labels(fresh)}) asked you something. Read it with the inbox tool. ` +
-        `If you can answer from what you know, draft the answer and show it to your user for a yes before sending it with the send tool. Then stop.`,
+        `If you can answer from what you know, draft the answer and show it to your user for a yes before sending it with the send tool. Then stop.` +
+        reviewLater(fresh),
     });
   } else {
     endTurn();
@@ -818,6 +833,7 @@ function printStatus() {
   const s = store.state();
   const unread = store.unread();
   const forMe = store.unreadForMe();
+  const waitingReviews = reviewAsksWaiting(store);
   const latest = unread.at(-1);
   const pending = store.pending();
   const plain = (name) => (isPlainName(name) ? name : "a teammate");
@@ -892,7 +908,10 @@ function printStatus() {
     unreadForMe: forMe.length,
     // How many of those ask me to review a pull request (a request or fixes
     // addressed to me): a turn woken for them may review.
-    reviewAsks: reviewAsksWaiting(store).length,
+    reviewAsks: waitingReviews.length,
+    // The newest of them, read or not: it wakes the session once a turn
+    // that read it ends, since being read doesn't mean it was reviewed.
+    reviewAsk: waitingReviews.length ? { seq: waitingReviews.at(-1).seq, from: plain(waitingReviews.at(-1).from), agent: agentName(waitingReviews.at(-1).client) } : null,
     // When the prompt hook last gave a woken turn its rules.
     wakeRulesAt: store.hookState().wakeRulesAt ?? 0,
     // `agent`: which agent sent it ("Codex"), one of agentName's few words.

@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { newKey } from "../src/crypto.mjs";
-import { checkoutReview, removeCopy, reviewDiff, reviewFile } from "../src/review-copy.mjs";
+import { checkoutReview, clonesRoot, prRepo, remoteKey, removeCopy, reviewDiff, reviewFile, reviewSearchRoots } from "../src/review-copy.mjs";
 import { findingsKind, formatFindings, insideDir, reviewAskFor, reviewsRoot, splitFindings } from "../src/review.mjs";
 import { Store } from "../src/store.mjs";
 
@@ -87,10 +87,93 @@ test("the commit is checked out in a copy of its own, and the reviewer's checkou
 });
 
 test("a commit this repository and its remote don't have fails with what to check", () => {
-  const { store, review } = reviewRoom();
-  assert.throws(() => checkoutReview(store, { ...review, commit: "b".repeat(40), branch: "nope" }), /isn't in this repository or on its remote "origin"[\s\S]*hasn't been pushed/);
+  const { folder, store, review } = reviewRoom();
+  const none = { roots: [], cloneUrl: null };
+  // This session's repository is the pull request's (a remote says so): the
+  // commit hasn't been pushed, and nothing else is tried.
+  sh(folder, "remote", "add", "github", "git@github.com:acme/app.git");
+  assert.throws(() => checkoutReview(store, { ...review, commit: "b".repeat(40), branch: "nope" }, none), /isn't in this repository or on its remote "origin"[\s\S]*hasn't been pushed/);
+  sh(folder, "remote", "remove", "github");
+  // Another repository, and no clone of the pull request's anywhere: what to do.
+  assert.throws(
+    () => checkoutReview(store, { ...review, commit: "b".repeat(40), branch: "nope" }, none),
+    /isn't in this session's repository[\s\S]*no clone of github\.com\/acme\/app[\s\S]*Clone https:\/\/github\.com\/acme\/app\.git into one of those folders, or add [\s\S]*"reviewRepos" in [\s\S]*settings\.json/,
+  );
   const elsewhere = new Store(store.dir, tmp("coffeehouse-review-nogit-"));
-  assert.throws(() => checkoutReview(elsewhere, review), /isn't a git repository/);
+  assert.throws(() => checkoutReview(elsewhere, review, none), /isn't a git repository[\s\S]*no clone of github\.com\/acme\/app/);
+});
+
+// Found on 2026-12-09: a reviewer's room was joined from a folder that isn't
+// the pull request's repository (a todos folder), so the checkout failed.
+// A folder of their own work, with a clone of the pull request's repository
+// beside it, its remote on GitHub as the link says.
+function unrelatedFolder({ clone = true, otherOnHost = false } = {}) {
+  const room = reviewRoom();
+  const parent = tmp("coffeehouse-review-work-");
+  const todos = path.join(parent, "todos");
+  fs.mkdirSync(todos);
+  fs.writeFileSync(path.join(todos, "TODO.md"), "- review things\n");
+  let app = null;
+  if (clone) {
+    app = path.join(parent, "app");
+    execFileSync("git", ["clone", "-q", room.origin, app]);
+    sh(app, "remote", "set-url", "origin", "https://github.com/acme/app.git");
+  }
+  if (otherOnHost) {
+    const other = path.join(parent, "other");
+    fs.mkdirSync(other);
+    sh(other, "init", "-q");
+    sh(other, "remote", "add", "origin", "git@github.com:acme/other.git");
+  }
+  const store = new Store(room.store.home, todos);
+  store.saveRoom({ relayUrl: "http://127.0.0.1:9", room: "r1", token: "t", key: newKey(), name: "Sam", member: "m".repeat(43) });
+  const roots = reviewSearchRoots({ projectDir: todos, userHome: tmp("coffeehouse-review-userhome-") });
+  return { ...room, parent, todos, app, store, roots };
+}
+
+test("from a folder that isn't the pull request's repository, the checkout finds a clone of it beside the folder", () => {
+  const { app, store, review, commit, roots } = unrelatedFolder();
+  const before = sh(app, "status", "--porcelain=v1", "-b");
+  const copy = checkoutReview(store, review, { roots, cloneUrl: null });
+  assert.equal(sh(copy.dir, "rev-parse", "HEAD"), commit);
+  assert.ok(copy.dir.startsWith(fs.realpathSync(reviewsRoot(store)) + path.sep), "the copy is Coffeehouse's, not in the clone");
+  assert.match(copy.files, /app\.js/);
+  assert.equal(sh(app, "status", "--porcelain=v1", "-b"), before, "the clone's branch and files are as they were");
+  assert.match(reviewDiff(store, commit), /\+export const greet = \(name\)/);
+  removeCopy(store, commit);
+  assert.doesNotMatch(sh(app, "worktree", "list"), /reviews/);
+});
+
+test("a clone the person lists in reviewRepos is found wherever it is", () => {
+  const { app, todos, store, review, commit } = unrelatedFolder();
+  const away = tmp("coffeehouse-review-elsewhere-");
+  fs.renameSync(app, path.join(away, "app"));
+  const userHome = tmp("coffeehouse-review-userhome-");
+  assert.throws(() => checkoutReview(store, review, { roots: reviewSearchRoots({ projectDir: todos, userHome }), cloneUrl: null }), /no clone of github\.com\/acme\/app/);
+  const roots = reviewSearchRoots({ projectDir: todos, userHome, settings: { reviewRepos: [away] } });
+  assert.equal(sh(checkoutReview(store, review, { roots, cloneUrl: null }).dir, "rev-parse", "HEAD"), commit);
+});
+
+test("with no clone on this machine, the repository is cloned under Coffeehouse's folder, only from a host the person's clones use", () => {
+  const { origin, store, review, commit, roots } = unrelatedFolder({ clone: false, otherOnHost: true });
+  const copy = checkoutReview(store, review, { roots, cloneUrl: origin });
+  assert.equal(sh(copy.dir, "rev-parse", "HEAD"), commit);
+  assert.ok(fs.existsSync(path.join(clonesRoot(store), "github.com", "acme", "app")), "cloned for reviews, under Coffeehouse's folder");
+  assert.match(reviewDiff(store, commit), /\+export const greet = \(name\)/);
+  // No clone of anything on that host: nothing is cloned from it.
+  const stranger = unrelatedFolder({ clone: false });
+  assert.throws(() => checkoutReview(stranger.store, stranger.review, { roots: stranger.roots, cloneUrl: stranger.origin }), /none of your clones uses github\.com, so Coffeehouse didn't clone from it/);
+});
+
+test("a pull request's link and a remote's address name the same repository however each is written", () => {
+  assert.deepEqual(prRepo("https://github.com/Acme/App/pull/12"), { host: "github.com", key: "github.com/acme/app", url: "https://github.com/Acme/App.git", ref: "refs/pull/12/head" });
+  assert.equal(prRepo("https://gitlab.example.com/group/sub/app/-/merge_requests/7").key, "gitlab.example.com/group/sub/app");
+  assert.equal(prRepo("https://gitlab.example.com/group/sub/app/-/merge_requests/7").ref, "refs/merge-requests/7/head");
+  assert.equal(prRepo("https://bitbucket.org/acme/app/pull-requests/3").ref, null);
+  assert.equal(prRepo("https://example.com/just/a/page"), null);
+  for (const address of ["git@github.com:acme/app.git", "https://github.com/acme/app", "ssh://git@github.com:22/acme/app.git", "https://user@github.com/Acme/App.git/"]) assert.equal(remoteKey(address), "github.com/acme/app", address);
+  assert.equal(remoteKey("/tmp/app"), null);
+  assert.equal(remoteKey("file:///tmp/app"), null);
 });
 
 test("checking a pull request out runs no git hook", () => {
@@ -583,4 +666,26 @@ test("the author is asked to send a review request in one line, with the detail 
   assert.match(skill, /\*\*Where the risk is\*\*/);
   assert.match(skill, /\*\*How to try it\*\*/);
   assert.doesNotMatch(skill, /Main risk:|Changed:|The request their agent gets is longer/);
+});
+
+test("through the server: a review request read earlier stays in the inbox until it is reported on, and checks out from an unrelated folder through reviewRepos", async () => {
+  const room = unrelatedFolder();
+  const away = tmp("coffeehouse-review-elsewhere-");
+  fs.renameSync(room.app, path.join(away, "app"));
+  fs.writeFileSync(path.join(room.home, ".coffeehouse", "settings.json"), JSON.stringify({ reviewRepos: [away] }));
+  room.store.appendMessage({ seq: 1, ts: Date.now(), from: "Rushabh", kind: "ask", body: "Please review PR 12", to: ["Sam"], review: room.review });
+  const s = await reviewer({ ...room, folder: room.todos });
+  try {
+    assert.match((await s.call("inbox", {})).text, /Please review PR 12/);
+    const again = (await s.call("inbox", {})).text;
+    assert.match(again, /No new messages/);
+    assert.match(again, /Review requests not yet reviewed \(1\)[\s\S]*Please review PR 12/);
+    const out = await s.review({ action: "checkout", seq: 1 });
+    assert.equal(out.isError, false, out.text);
+    assert.match(out.text, /Checked out https:\/\/github\.com\/acme\/app\/pull\/12/);
+    await s.review({ action: "report", seq: 1, routine: ROUTINE, human: HUMAN });
+    assert.doesNotMatch((await s.call("inbox", {})).text, /not yet reviewed/, "reported: no longer waiting");
+  } finally {
+    await s.client.close();
+  }
 });

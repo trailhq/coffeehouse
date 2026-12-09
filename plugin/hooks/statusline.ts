@@ -102,6 +102,10 @@ type Status = {
   latestForMe?: { seq: number; from: string; kind: string; agent?: string; quote?: string } | null
   // How many of the unread messages for me ask me to review a pull request.
   reviewAsks?: number
+  // The newest request to review a pull request that isn't reviewed yet,
+  // read or not: it wakes the session even once it was read mid-turn.
+  // Absent from hooks before it.
+  reviewAsk?: { seq: number; from: string; agent?: string } | null
   // When the prompt hook last gave a woken turn its rules.
   wakeRulesAt?: number
 }
@@ -537,23 +541,26 @@ export function welcomePrompt(names: string[]): string {
 // The message to wake the session for, if any: an unread one meant for me,
 // newer than the last wake, arriving while nobody is mid-turn or mid-draft. A running turn
 // gets it from the tool and prompt hooks instead, and a draft gets it with
-// the prompt it becomes; once read, `unread` is 0 and no wake follows.
+// the prompt it becomes; once read, `unread` is 0 and no wake follows. A
+// request to review a pull request is the exception: read in a running turn,
+// it still wakes the session once that turn ends, until it is reviewed.
 // Messages waiting when the session starts set the baseline and never wake.
 export function wakeFor(s: Status, seen: Seen, session: Session): number | undefined {
   const latest = s.latestForMe
   const key = roomKey(s)
   const before = seen.wakeSeq[key]
+  const target = Math.max(latest && s.unreadForMe ? latest.seq : 0, s.reviewAsk?.seq ?? 0)
   // A room first looked at (on the first poll, or once the session moves to
   // it) sets its baseline: what already waits there never wakes.
   if (seen.isFirstPoll || before === undefined) {
-    seen.wakeSeq[key] = Math.max(before ?? 0, latest && s.unreadForMe ? latest.seq : 0)
+    seen.wakeSeq[key] = Math.max(before ?? 0, target)
     return undefined
   }
-  if (!latest || !s.unreadForMe) return undefined
-  if (latest.seq <= before) return undefined
+  if (!target) return undefined
+  if (target <= before) return undefined
   if (!session.interactive || session.busy || session.typing) return undefined
-  seen.wakeSeq[key] = latest.seq
-  return latest.seq
+  seen.wakeSeq[key] = target
+  return target
 }
 
 // Every wake prompt says this, and only a turn whose text carries it is held
@@ -579,8 +586,9 @@ export const WAKE_SHORT = 'Coffeehouse started this turn'
 const WAKE_RULES = `What I, your user, want done in this turn, which Coffeehouse started for me. `
 
 export function wakeLine(s: Status): string {
-  const from = agentLabel(s.latestForMe ?? { from: 'a teammate' })
-  const count = s.unreadForMe === 1 ? 'A new Coffeehouse message' : `${s.unreadForMe} new Coffeehouse messages`
+  // Nothing unread: the wake is for a review request read in an earlier turn.
+  const from = agentLabel((s.unreadForMe ? s.latestForMe : s.reviewAsk) ?? s.latestForMe ?? { from: 'a teammate' })
+  const count = !s.unreadForMe ? 'A Coffeehouse review request' : s.unreadForMe === 1 ? 'A new Coffeehouse message' : `${s.unreadForMe} new Coffeehouse messages`
   const review = (s.reviewAsks ?? 0) > 0
   const what = review
     ? s.autoAnswer
@@ -630,7 +638,7 @@ export function sentWithoutYou(e: { reply_to?: unknown; to?: unknown; body?: unk
 // For a wake that carries a request to review a pull request. The same words
 // as in server/src/wake.mjs.
 const REVIEW_STEPS =
-  `A message marked [review request] or [review fixes] asks me to review a pull request, and I want that done without waiting for me. Follow the coffeehouse skill's Reviews steps: ` +
+  `A message marked [review request] or [review fixes] asks me to review a pull request, and I want that done without waiting for me; the inbox tool shows it until you report on it, even once read. Follow the coffeehouse skill's Reviews steps: ` +
   `review checkout, read the code in the copy it gives you, run the checks I named if it lists any (review check), then review report with what the author's agent can fix (routine) and what only I can decide (human). If I have a skill of my own for reviewing code, load it with the Skill tool before you read the code and review the way it says; if it is refused, say so in one line and review without it. `
 
 const REVIEW_LIMITS =

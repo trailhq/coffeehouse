@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { headline, isWakeTurn, wakeLine, wakeRules, welcomePrompt } from '../hooks/statusline'
+import { freshSeen, headline, isWakeTurn, wakeFor, wakeLine, wakeRules, welcomePrompt } from '../hooks/statusline'
 
 const ME = { inRoom: true, name: 'Prathamesh', connected: true }
 const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?' }] }
@@ -1155,6 +1155,46 @@ test('a wake for a review request says to review it, and still carries the mark'
   expect(shown.prompts[0]).toContain('asks me to review a pull request')
   expect(shown.prompts[0]).toContain('I say yes before it is sent')
   expect(shown.prompts[0]).toContain("Don't change, push, run or share anything")
+})
+
+// A request read in a turn that was running when it came (the hooks tell the
+// agent to read it) is unread no more, and still not reviewed: it wakes the
+// session once that turn is over, once.
+const READ_REVIEW = { ...NONE, unread: 0, latest: null, reviewAsks: 1, reviewAsk: { seq: 1, from: 'Rushabh' } }
+
+test('a review request read during a running turn still wakes the session once it is idle, and only once', async ($, on) => {
+  const shown = engine(on, [NONE, READ_REVIEW, READ_REVIEW, READ_REVIEW], 3)
+  await start($)
+  expect(shown.claims).toEqual(['1'])
+  expect(shown.prompts.length).toBe(1)
+  expect(shown.prompts[0]).toContain("A Coffeehouse review request from Rushabh's Claude arrived while this session was idle")
+  expect(shown.prompts[0]).toContain('to review the pull request it asks about')
+})
+
+test('wakeFor: a review request that arrives mid-turn and is read there wakes once the turn ends', () => {
+  const seen = freshSeen()
+  const idle = { interactive: true, busy: false, typing: false }
+  const busy = { ...idle, busy: true }
+  const quiet = { ...ME, unreadForMe: 0, latestForMe: null }
+  expect(wakeFor(quiet as never, seen, idle)).toBe(undefined)
+  seen.isFirstPoll = false
+  const unread = { ...quiet, unreadForMe: 1, latestForMe: { seq: 4, from: 'Anay', kind: 'ask' }, reviewAsks: 1, reviewAsk: { seq: 4, from: 'Anay' } }
+  expect(wakeFor(unread as never, seen, busy)).toBe(undefined)
+  const read = { ...quiet, reviewAsks: 1, reviewAsk: { seq: 4, from: 'Anay' } }
+  expect(wakeFor(read as never, seen, busy)).toBe(undefined)
+  expect(wakeFor(read as never, seen, idle)).toBe(4)
+  expect(wakeFor(read as never, seen, idle)).toBe(undefined)
+  // An ordinary question read mid-turn never wakes, as before.
+  const seen2 = freshSeen()
+  wakeFor(quiet as never, seen2, idle)
+  seen2.isFirstPoll = false
+  expect(wakeFor({ ...quiet, unreadForMe: 1, latestForMe: { seq: 5, from: 'Anay', kind: 'ask' } } as never, seen2, busy)).toBe(undefined)
+  expect(wakeFor(quiet as never, seen2, idle)).toBe(undefined)
+  // One waiting when the session starts sets the baseline.
+  const seen3 = freshSeen()
+  expect(wakeFor(read as never, seen3, idle)).toBe(undefined)
+  seen3.isFirstPoll = false
+  expect(wakeFor(read as never, seen3, idle)).toBe(undefined)
 })
 
 test('with auto-answer on, a review wake sends the findings; a plain wake says nothing of reviews', async ($, on) => {

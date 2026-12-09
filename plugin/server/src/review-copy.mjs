@@ -12,6 +12,7 @@
 
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { insideDir, reviewDir, reviewsRoot } from "./review.mjs";
 
@@ -42,22 +43,237 @@ const tryGit = (cwd, args, opts) => {
 
 const has = (repo, commit) => tryGit(repo, ["cat-file", "-e", `${commit}^{commit}`]) !== null;
 const metaFile = (store, commit) => `${reviewDir(store, commit)}.json`;
+// Fetching a commit or cloning a repository can take a while on a big one.
+const FETCH_TIMEOUT_MS = 10 * 60 * 1000;
+
+// The repository a pull request's link names: its host and path, as a key to
+// compare remotes by ("github.com/acme/app"), the https address to clone it
+// from, and the pull request's number with the ref its host keeps it under,
+// when the link's shape says. GitHub's /owner/repo/pull/N, GitLab's
+// /group/repo/-/merge_requests/N and Bitbucket's /owner/repo/pull-requests/N.
+export function prRepo(pr) {
+  let url;
+  try {
+    url = new URL(pr);
+  } catch {
+    return null;
+  }
+  const parts = url.pathname.split("/").filter(Boolean);
+  const at = parts.findIndex((p, i) => i >= 2 && ["pull", "pulls", "merge_requests", "pull-requests"].includes(p));
+  if (at < 0) return null;
+  const repoParts = parts.slice(0, at).filter((p, i, all) => !(p === "-" && i === all.length - 1));
+  if (repoParts.length < 2) return null;
+  const repoPath = repoParts.join("/").replace(/\.git$/i, "");
+  const number = /^\d+$/.test(parts[at + 1] ?? "") ? parts[at + 1] : null;
+  const ref = number && (parts[at] === "pull" || parts[at] === "pulls") ? `refs/pull/${number}/head` : number && parts[at] === "merge_requests" ? `refs/merge-requests/${number}/head` : null;
+  return { host: url.hostname.toLowerCase(), key: `${url.hostname}/${repoPath}`.toLowerCase(), url: `https://${url.host}/${repoPath}.git`, ref };
+}
+
+// A remote's address as the same kind of key: https://host/a/b.git,
+// ssh://git@host:22/a/b and git@host:a/b all give "host/a/b". Null for a
+// local path, which names no host.
+export function remoteKey(address) {
+  const s = String(address ?? "").trim();
+  let host;
+  let p;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) {
+    try {
+      const u = new URL(s);
+      host = u.hostname;
+      p = u.pathname;
+    } catch {
+      return null;
+    }
+  } else {
+    const scp = s.match(/^(?:[^@/\s]+@)?([^:/\s]+):(?!\/)(.+)$/);
+    if (!scp) return null;
+    [, host, p] = scp;
+  }
+  if (!host || host === "file") return null;
+  const repoPath = p.replace(/^\/+|\/+$/g, "").replace(/\.git$/i, "");
+  return repoPath ? `${host}/${repoPath}`.toLowerCase() : null;
+}
+
+// The remotes of the git checkout at `dir` (a clone, a worktree or a bare
+// repository), read from its config without running git, so that looking
+// through a folder of many clones stays quick. Null when `dir` is no checkout.
+function remotesOf(dir) {
+  let gitDir = null;
+  try {
+    const dotGit = path.join(dir, ".git");
+    const stat = fs.statSync(dotGit, { throwIfNoEntry: false });
+    if (stat?.isDirectory()) gitDir = dotGit;
+    else if (stat?.isFile()) {
+      const linked = fs.readFileSync(dotGit, "utf8").match(/^gitdir:\s*(.+)$/m)?.[1]?.trim();
+      if (linked) {
+        gitDir = path.resolve(dir, linked);
+        const common = fs.readFileSync(path.join(gitDir, "commondir"), { encoding: "utf8", flag: "r" }).trim();
+        gitDir = path.resolve(gitDir, common);
+      }
+    } else if (fs.existsSync(path.join(dir, "HEAD")) && fs.existsSync(path.join(dir, "objects"))) gitDir = dir;
+  } catch {
+    // A worktree without commondir is its own: its config is in gitDir.
+  }
+  if (!gitDir) return null;
+  let config;
+  try {
+    config = fs.readFileSync(path.join(gitDir, "config"), "utf8");
+  } catch {
+    return null;
+  }
+  const remotes = [];
+  let current = null;
+  for (const line of config.split("\n")) {
+    const section = line.match(/^\s*\[\s*remote\s+"([^"]+)"\s*\]/);
+    if (section) current = section[1];
+    else if (/^\s*\[/.test(line)) current = null;
+    else if (current) {
+      const url = line.match(/^\s*url\s*=\s*(.+?)\s*$/)?.[1];
+      if (url) remotes.push({ name: current, url });
+    }
+  }
+  return remotes;
+}
+
+// Where to look for a clone of the pull request's repository when this
+// session's folder isn't one: the folders the person named in their settings
+// ("reviewRepos": a clone, or a folder of clones), the folders beside this
+// session's, and the usual places people keep code in their home folder.
+export function reviewSearchRoots({ projectDir, settings = {}, userHome = os.homedir() } = {}) {
+  const named = Array.isArray(settings?.reviewRepos) ? settings.reviewRepos.filter((d) => typeof d === "string" && d.trim()).map((d) => path.resolve(userHome, d.replace(/^~(?=$|\/)/, userHome))) : [];
+  const near = projectDir ? [path.dirname(projectDir), path.dirname(path.dirname(projectDir))] : [];
+  const usual = ["work", "code", "src", "projects", "dev", "repos", "git", "github", "Developer", "Documents/GitHub"].map((d) => path.join(userHome, d));
+  return [...new Set([...named, ...near, ...usual])].filter((d) => d !== userHome && !userHome.startsWith(d + path.sep) && d !== path.parse(d).root);
+}
+
+const MAX_DIRS_PER_ROOT = 400;
+
+// Clones of the repository `key` names in the roots, and the remote of each
+// that points at it; and every host a remote seen on the way uses.
+function findClones(roots, key, skip) {
+  const found = [];
+  const hosts = new Set();
+  const seen = new Set();
+  const look = (dir) => {
+    let real;
+    try {
+      real = fs.realpathSync(dir);
+    } catch {
+      return;
+    }
+    if (seen.has(real)) return;
+    seen.add(real);
+    const remotes = remotesOf(real);
+    if (!remotes) return false;
+    for (const r of remotes) {
+      const k = remoteKey(r.url);
+      if (k) hosts.add(k.split("/")[0]);
+      if (k === key && real !== skip && !found.some((f) => f.repo === real)) found.push({ repo: real, remote: r.name });
+    }
+    return true;
+  };
+  for (const root of roots) {
+    if (look(root)) continue;
+    let entries = [];
+    try {
+      entries = fs.readdirSync(root, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of entries.slice(0, MAX_DIRS_PER_ROOT)) if (e.isDirectory() && !e.name.startsWith(".")) look(path.join(root, e.name));
+  }
+  return { found, hosts };
+}
+
+// Fetches the commit into `repo` from `remote` unless it is there already:
+// the commit itself, else the pull request's branch, else the ref its host
+// keeps the pull request under (a pull request from a fork has no branch in
+// the repository). Whether the commit is there after.
+function obtain(repo, remote, review, ref) {
+  if (has(repo, review.commit)) return true;
+  if (!remote) return false;
+  const opts = { timeout: FETCH_TIMEOUT_MS };
+  for (const want of [review.commit, review.branch && `refs/heads/${review.branch}`, ref]) {
+    if (!want) continue;
+    tryGit(repo, ["fetch", "--no-tags", remote, want], opts);
+    if (has(repo, review.commit)) return true;
+  }
+  return false;
+}
+
+// Where a repository is cloned when this machine has no clone of it: under
+// Coffeehouse's own folder, one per repository, shared by every project.
+export function clonesRoot(store) {
+  return path.join(store.home, "clones");
+}
 
 // Checks the commit out, fetching it from the repository's remote if this
-// machine doesn't have it. Returns where the copy is, the commit the pull
-// request branched from, and the list of files it changes.
-export function checkoutReview(store, review, now = Date.now()) {
-  const repo = tryGit(store.projectDir, ["rev-parse", "--show-toplevel"]);
-  if (!repo) throw new Error(`this session's folder (${store.projectDir}) isn't a git repository, so there is nothing to check the commit out of`);
-  const remotes = (tryGit(repo, ["remote"]) ?? "").split("\n").filter(Boolean);
-  const remote = remotes.includes("origin") ? "origin" : (remotes[0] ?? null);
-  if (!has(repo, review.commit) && remote) {
-    if (tryGit(repo, ["fetch", "--no-tags", remote, review.commit]) === null && review.branch) tryGit(repo, ["fetch", "--no-tags", remote, `refs/heads/${review.branch}`]);
-  }
-  if (!has(repo, review.commit)) {
+// machine doesn't have it. The repository is this session's own when it has
+// the commit (or its remote does); else a clone of the pull request's
+// repository found beside it or where the person keeps code (see
+// reviewSearchRoots); else a clone Coffeehouse makes of it under its own
+// folder, from the pull request's host over https, and only from a host one
+// of the person's own clones already uses. Returns where the copy is, the
+// commit the pull request branched from, and the list of files it changes.
+//
+// `roots`: where to look for clones; `cloneUrl`: the address to clone the
+// repository from in place of its https one, or null not to clone (both for
+// tests).
+export function checkoutReview(store, review, { now = Date.now(), roots = reviewSearchRoots({ projectDir: store.projectDir }), cloneUrl } = {}) {
+  const target = prRepo(review.pr);
+  const own = tryGit(store.projectDir, ["rev-parse", "--show-toplevel"]);
+  const ownRemotes = own ? (tryGit(own, ["remote"]) ?? "").split("\n").filter(Boolean) : [];
+  const ownRemote = ownRemotes.includes("origin") ? "origin" : (ownRemotes[0] ?? null);
+  // Whether this session's own repository is the pull request's: then a
+  // commit it can't get hasn't been pushed, and nothing else is tried.
+  const ownIsIt = Boolean(own && target && (remotesOf(own) ?? []).some((r) => remoteKey(r.url) === target.key));
+  let repo = null;
+  let remote = null;
+  if (own && obtain(own, ownRemote, review, ownIsIt ? target.ref : null)) [repo, remote] = [own, ownRemote];
+  let searched = [];
+  let cloneFailed = null;
+  if (!repo && own && (ownIsIt || !target)) {
     throw new Error(
-      `commit ${review.commit.slice(0, 12)} isn't in this repository${remote ? ` or on its remote "${remote}"` : " and it has no remote"}. ` +
+      `commit ${review.commit.slice(0, 12)} isn't in this repository${ownRemote ? ` or on its remote "${ownRemote}"` : " and it has no remote"}. ` +
         "Either this session is in a different repository from the pull request, or the commit hasn't been pushed",
+    );
+  }
+  if (!repo && target) {
+    const cached = path.join(clonesRoot(store), target.key);
+    const { found, hosts } = findClones(roots, target.key, own);
+    for (const r of own ? (remotesOf(own) ?? []) : []) if (remoteKey(r.url)) hosts.add(remoteKey(r.url).split("/")[0]);
+    searched = roots.filter((d) => fs.existsSync(d));
+    const candidates = [...(remotesOf(cached) ? [{ repo: fs.realpathSync(cached), remote: "origin" }] : []), ...found];
+    for (const c of candidates) {
+      if (obtain(c.repo, c.remote, review, target.ref)) {
+        [repo, remote] = [c.repo, c.remote];
+        break;
+      }
+    }
+    // No clone here has it: clone the repository for reviews, if its host is
+    // one this person already works with.
+    const from = cloneUrl === undefined ? target.url : cloneUrl;
+    if (!repo && from && !remotesOf(cached) && hosts.has(target.host)) {
+      fs.mkdirSync(path.dirname(cached), { recursive: true, mode: 0o700 });
+      try {
+        git(path.dirname(cached), ["clone", "--bare", "--filter=blob:none", "--no-tags", "--quiet", from, cached], { timeout: FETCH_TIMEOUT_MS });
+        if (obtain(cached, "origin", review, target.ref)) [repo, remote] = [fs.realpathSync(cached), "origin"];
+        else cloneFailed = `the clone of ${target.key} doesn't have the commit`;
+      } catch (err) {
+        fs.rmSync(cached, { recursive: true, force: true });
+        cloneFailed = `cloning ${from} failed: ${String(err.stderr || err.message).trim().split("\n").at(-1)}`;
+      }
+    } else if (!repo && !remotesOf(cached)) cloneFailed = from && !hosts.has(target.host) ? `none of your clones uses ${target.host}, so Coffeehouse didn't clone from it` : null;
+  }
+  if (!repo) {
+    const where = own ? `this session's repository (${own})` : `this session's folder (${store.projectDir}), which isn't a git repository,`;
+    const settingsFile = path.join(store.home, "settings.json");
+    throw new Error(
+      `commit ${review.commit.slice(0, 12)} isn't in ${where} ` +
+        (target
+          ? `and no clone of ${target.key} that has it was found in ${searched.length ? searched.join(", ") : "the folders searched"}${cloneFailed ? `; ${cloneFailed}` : ""}. ` +
+            `Clone ${target.url} into one of those folders, or add the folder of a clone you have to "reviewRepos" in ${settingsFile} (a list of folders), then ask for the checkout again; if a clone has it already, the commit may not be pushed yet`
+          : `and the pull request's link doesn't say which repository it is in. Open this session in a clone of that repository and ask again`),
     );
   }
   // Where the pull request branched from: the base branch as the remote has

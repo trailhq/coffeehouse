@@ -550,6 +550,67 @@ test("a wake is a review wake only for a request or fixes addressed to me by nam
   }
 });
 
+// Found on 2026-12-09: a review request that came while the reviewer's turn
+// ran was read in that turn (the hooks tell the agent to read what arrives),
+// so nothing woke the session afterwards, and the review never started.
+test("a review request read during a running turn still wakes the session once the turn ends, once, as a review", () => {
+  const { home, folder, store } = room();
+  hook("session", { home, folder });
+  const seen = {};
+  nextWake({ store, seen });
+  hook("prompt", { home, folder, input: { prompt: "fix the flaky test" } });
+  store.appendMessage(ask(1, { review: REVIEW }));
+  assert.equal(nextWake({ store, seen }), null, "mid-turn: the hooks tell it instead");
+  // The tool hook tells the agent, and says the review comes after this turn.
+  const told = hook("tool", { home, folder, input: { tool_name: "Bash" } })?.hookSpecificOutput?.additionalContext ?? "";
+  assert.match(told, /#1 asks your user to review a pull request/);
+  assert.match(told, /once this turn ends, Coffeehouse starts a turn of its own/);
+  // The agent reads it, as told.
+  store.markRead(1);
+  assert.equal(store.unreadForMe().length, 0);
+  assert.equal(JSON.parse(execFileSync(process.execPath, [HOOK, "status"], { env: { PATH: process.env.PATH, HOME: home, COFFEEHOUSE_HOME: path.join(home, ".coffeehouse"), COFFEEHOUSE_PROJECT_DIR: folder } }).toString()).reviewAsk?.seq, 1, "the status still names it for Claude Code's wake");
+  assert.equal(nextWake({ store, seen }), null, "still mid-turn");
+  hook("stop", { home, folder, input: { stop_hook_active: true } });
+  const wake = nextWake({ store, seen });
+  assert.equal(wake?.seq, 1);
+  assert.equal(wake.review, true);
+  assert.match(wake.prompt, /^A Coffeehouse review request from "Priya"'s Codex arrived while this session was idle/);
+  assert.match(wake.prompt, /the inbox tool shows it until you report on it, even once read/);
+  assert.equal(store.hookState().pendingWake?.review, true, "its turn may review");
+  assert.equal(nextWake({ store, seen }), null, "once");
+});
+
+test("an ordinary question read during a running turn doesn't wake the session afterwards", () => {
+  const { home, folder, store } = room();
+  hook("session", { home, folder });
+  const seen = {};
+  nextWake({ store, seen });
+  hook("prompt", { home, folder, input: { prompt: "fix the flaky test" } });
+  store.appendMessage(ask(1));
+  const told = hook("tool", { home, folder, input: { tool_name: "Bash" } })?.hookSpecificOutput?.additionalContext ?? "";
+  assert.doesNotMatch(told, /review/);
+  store.markRead(1);
+  hook("stop", { home, folder, input: { stop_hook_active: true } });
+  assert.equal(nextWake({ store, seen }), null);
+});
+
+test("a review request is done once answered, reported or replaced by a later one, and a read one is let go after a few days", async () => {
+  const { reviewAsksWaiting, holdReview, REVIEW_OPEN_MS } = await import("../src/review.mjs");
+  const { store } = room();
+  store.appendMessage(ask(1, { review: REVIEW }));
+  store.appendMessage(ask(2, { review: { ...REVIEW, pr: "https://github.com/acme/app/pull/13" } }));
+  store.appendMessage(ask(3, { review: { ...REVIEW, pr: "https://github.com/acme/app/pull/14" } }));
+  store.markRead(3);
+  assert.deepEqual(reviewAsksWaiting(store).map((m) => m.seq), [1, 2, 3], "read or not, none is reviewed yet");
+  store.appendMessage({ seq: 4, ts: Date.now(), from: "Alex", kind: "answer", reply_to: 1, body: "findings", review: { ...REVIEW, kind: "findings" } });
+  holdReview(store, { review: { ...REVIEW, pr: "https://github.com/acme/app/pull/13" }, seq: 2, author: "Priya", human: [], rounds: 0 });
+  assert.deepEqual(reviewAsksWaiting(store).map((m) => m.seq), [3]);
+  store.appendMessage(ask(5, { review: { ...REVIEW, pr: "https://github.com/acme/app/pull/14", kind: "fixes", commit: "b".repeat(40) } }));
+  assert.deepEqual(reviewAsksWaiting(store).map((m) => m.seq), [5], "the fixes take the request's place");
+  store.markRead(5);
+  assert.deepEqual(reviewAsksWaiting(store, Date.now() + REVIEW_OPEN_MS + 1000).map((m) => m.seq), [], "read, and days old");
+});
+
 function wokenFor(extra, { autoAnswer = false } = {}) {
   const r = room();
   if (autoAnswer) updateSettings(path.join(r.home, ".coffeehouse"), { autoAnswer: true });
