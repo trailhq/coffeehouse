@@ -191,6 +191,8 @@ declare module 'claude-code' {
       started: string[]
       feedOpen: boolean
       doneOpen: boolean
+      // Board cards marked done, which leave For you for Done today.
+      markedDone: string[]
       home: string | null
       // The work board, and the frame its spinners are on.
       work: Shaped<WorkBoard | null>

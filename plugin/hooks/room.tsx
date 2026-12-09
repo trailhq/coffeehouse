@@ -70,6 +70,8 @@ const workTick = atom({ plugin: 'coffeehouse', key: 'workTick' } as const, 0)
 const started = atom({ plugin: 'coffeehouse', key: 'started' } as const, [] as string[])
 const feedOpen = atom({ plugin: 'coffeehouse', key: 'feedOpen' } as const, false)
 const doneOpen = atom({ plugin: 'coffeehouse', key: 'doneOpen' } as const, false)
+// Board cards the person marked done: they leave For you for Done today.
+const markedDone = atom({ plugin: 'coffeehouse', key: 'markedDone' } as const, [] as string[])
 const WORK_FRAME_MS = 150
 const SPIN = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
 let workTicking = false
@@ -644,6 +646,7 @@ export const roomHooks: Hooks = on => {
     const startedIds = await read($, started)
     const convosShown = await read($, feedOpen)
     const doneShown = await read($, doneOpen)
+    const doneIds = await read($, markedDone)
     const found = await read($, rooms)
     const board = await read($, work)
     const tick = await read($, workTick)
@@ -962,7 +965,7 @@ export const roomHooks: Hooks = on => {
     // Every card For you lists: what was sent to you, with your Claude's
     // session or draft under it once there is one. Your Claude's work sits
     // under the message it came from, not in a section of its own.
-    const forYouItems: Work[] = board ? [...board.incoming, ...board.onIt] : []
+    const forYouItems: Work[] = board ? [...board.incoming, ...board.onIt].filter(w => !doneIds.includes(w.id)) : []
     const onBoard = new Set(forYouItems.flatMap(w => (typeof w.seq === 'number' ? [w.seq] : [])))
     const feed = [...bySeq.values()].filter(m => (!onlyNew || fresher.has(m.seq)) && !onBoard.has(m.seq)).sort((a, b) => b.seq - a.seq)
     const page = feed.slice(0, shownCount)
@@ -1086,13 +1089,40 @@ export const roomHooks: Hooks = on => {
       Nudge: '↻',
       'Show queue': '≡',
     }
-    const act = (key: string, label: string) => {
+    const act = (key: string, label: string, onPress: () => unknown = prototype) => {
       const glyph = ICON[label]
-      if (!graphic || !glyph) return <Button key={key} label={label} plain dimColor onPress={prototype} />
+      if (!graphic || !glyph) return <Button key={key} label={label} plain dimColor onPress={onPress} />
       return (
-        <Button key={key} label={label} plain onPress={prototype} hover={{ color: 'text' }}>
-          <Text dimColor>{glyph}</Text>
+        <Button key={key} label={label} plain onPress={onPress} hover={{ color: 'text' }}>
+          {label === 'Ask Claude' || label === 'Let Claude decide' ? <Text color="claude">{glyph}</Text> : <Text dimColor>{glyph}</Text>}
         </Button>
+      )
+    }
+
+    // The card toolbar's icons, drawn as the design draws them: a picture
+    // can't sit inside a button, so each is a picture with a button of its
+    // own size laid over it, which takes the press.
+    const TOOL_SVG: Record<string, string> = {
+      Reply: '<path d="M6.5 4 3 7.5 6.5 11"/><path d="M3.5 7.5h6a3.5 3.5 0 0 1 3.5 3.5v1"/>',
+      'Ask Claude': '<path d="M8 2.5v11M2.5 8h11M4.1 4.1l7.8 7.8M11.9 4.1l-7.8 7.8"/>',
+      'Mark done': '<circle cx="8" cy="8" r="5.75"/><path d="M5.6 8.1 7.3 9.8 10.5 6.4"/>',
+    }
+    const tool = (key: string, label: string, onPress: () => unknown) => {
+      const elements = $.ui.resolve(e)
+      const path = TOOL_SVG[label]
+      if (!graphic || !path || !('Svg' in elements)) return act(key, label, onPress)
+      const { Svg } = elements
+      const stroke = label === 'Ask Claude' ? '#D97757' : '#bdbdbd'
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="${stroke}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`
+      return (
+        <Box key={`${key}-box`} position="relative" alignItems="center" justifyContent="center" paddingX="xs" hover={{ backgroundColor: 'rgba(128,128,128,0.18)' }}>
+          <Svg source={svg} alt="" width={16} height={16} />
+          <Box position="absolute" top={0} left={0} right={0} bottom={0}>
+            <Button key={key} label={label} plain onPress={onPress}>
+              {'   '}
+            </Button>
+          </Box>
+        </Box>
       )
     }
 
@@ -1172,7 +1202,7 @@ export const roomHooks: Hooks = on => {
             {press('saction', `Open ${s.title}`, s.needsInput ? <Text color="warning">Needs input</Text> : <Text dimColor>{s.action ?? 'Working'}</Text>)}
           </Box>
           {s.meta ? <Text dimColor size="footnote">{s.meta}</Text> : null}
-          {s.needsInput ? null : <Text color="claude">{SPARKLE[tick % SPARKLE.length]}</Text>}
+          {s.needsInput ? <Text color="warning">●</Text> : <Text color="claude">{SPARKLE[tick % SPARKLE.length]}</Text>}
           {press('schev', `Open ${s.title}`, <Text dimColor>›</Text>)}
         </Box>
       )
@@ -1203,7 +1233,17 @@ export const roomHooks: Hooks = on => {
       const review = (w.said?.review === 'request' || w.said?.review === 'fixes') && !s
       const quiet = w.dim || w.said?.kind === 'tell' || w.said?.kind === 'answer'
       const ask = () => update($, started, ids => (ids.includes(w.id) ? ids : [...ids, w.id]))
-      const reply = <Button key={`reply-${w.id}`} label="Reply" plain dimColor onPress={prototype} hover={{ color: 'text' }} />
+      // Reply starts the answer in the message box, named for this message;
+      // Ask Claude hands a review to your Claude, opens its session once it
+      // has one, or asks it to draft a reply; Done moves the card to Done
+      // today. Nothing is sent from here.
+      const from = w.said?.from ?? w.for
+      const kind = w.said?.kind ?? 'tell'
+      const startReply = () => replyPrompt($, from, kind, w.seq ?? 0)
+      const askClaude = () =>
+        s ? openSession(s) : w.said?.review === 'request' || w.said?.review === 'fixes' ? ask() : $.prompt.fill({ text: `Draft my reply to ${from}'s ${kind === 'ask' ? 'question' : 'message'} #${w.seq ?? 0}` })
+      const markDone = () => update($, markedDone, ids => (ids.includes(w.id) ? ids : [...ids, w.id]))
+      const reply = <Button key={`reply-${w.id}`} label="Reply" plain dimColor onPress={startReply} hover={{ color: 'text' }} />
       // A plain button carries side padding; pulled back so its word starts
       // where the message does when it stands alone.
       const flush = graphic && !review ? { position: 'relative' as const, left: -1 } : {}
@@ -1218,9 +1258,9 @@ export const roomHooks: Hooks = on => {
           {reply}
         </Box>
       )
-      const tools = [act(`t-reply-${w.id}`, 'Reply'), act(`t-ask-${w.id}`, 'Ask Claude'), act(`t-done-${w.id}`, 'Mark done')]
+      const tools = [tool(`t-reply-${w.id}`, 'Reply', startReply), tool(`t-ask-${w.id}`, 'Ask Claude', askClaude), tool(`t-done-${w.id}`, 'Mark done', markDone)]
       const toolbar = graphic ? (
-        <Box position="absolute" top={-0.5} right={1} display="none" hover={{ display: 'flex' }} flexDirection="row" gap="xs" backgroundColor="rgba(40,40,40,0.96)" borderStyle="round" borderColor="inactive" paddingX="xs">
+        <Box position="absolute" top={-1} right={1} display="none" hover={{ display: 'flex' }} flexDirection="row" alignItems="center" backgroundColor="#262626" borderStyle="round" borderColor="rgba(128,128,128,0.28)" paddingX="xs">
           {tools}
         </Box>
       ) : null
@@ -1265,6 +1305,15 @@ export const roomHooks: Hooks = on => {
         </Text>
       </Box>
     )
+    // Done today: the sample's, then the cards marked done here, newest last.
+    const doneItems: Work[] = board
+      ? [
+          ...(board.done ?? []),
+          ...[...board.incoming, ...board.onIt]
+            .filter(w => doneIds.includes(w.id))
+            .map(w => ({ ...w, for: w.said?.from ?? w.for, title: labelOf(w), status: { text: 'done' } })),
+        ]
+      : []
     const boardView = board ? (
       <Box key="board" flexDirection="column" gap="lg">
         <Box key="for-you" flexDirection="column" gap="xs">
@@ -1277,10 +1326,10 @@ export const roomHooks: Hooks = on => {
             {board.asked.map(askedRow)}
           </Box>
         )}
-        {(board.done ?? []).length > 0 && (
+        {doneItems.length > 0 && (
           <Box key="done" flexDirection="column" gap="xs">
-            {inPane('done-toggle', `Done today · ${(board.done ?? []).length}`, !doneShown, () => update($, doneOpen, was => !was))}
-            {doneShown && (board.done ?? []).map(askedRow)}
+            {inPane('done-toggle', `Done today · ${doneItems.length}`, !doneShown, () => update($, doneOpen, was => !was))}
+            {doneShown && doneItems.map(askedRow)}
           </Box>
         )}
       </Box>
