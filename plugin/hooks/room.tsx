@@ -1547,7 +1547,8 @@ export const roomHooks: Hooks = on => {
       )
     }
     const onlineCells = [
-      cell(view.me ?? myQuietSeat, 'me', true, view.connected),
+      // Before I've said anything my seat has no badge of its own: my initials, from my name.
+      cell(view.me ? { ...view.me, initials: view.me.initials ?? myQuietSeat.initials } : myQuietSeat, 'me', true, view.connected),
       ...onlineHere.map(p => cell(seatBy.get(p.name) ?? quietSeat(p.name, p.active), `online-${p.name}`, false, true)),
     ]
 

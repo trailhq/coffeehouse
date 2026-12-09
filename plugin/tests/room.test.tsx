@@ -1559,12 +1559,15 @@ test('an invite-only coffeehouse with others: Invite opens the block, each press
 })
 
 test('You are listed in the room even before you have said anything', async ($, on) => {
-  const quiet = { ...STATUS, people: [], members: [{ name: 'Asha', me: true, state: 'active' }, { name: 'Prats', state: 'offline' }] }
+  // My seat is listed (online) but carries no badge, as before my first message.
+  const quiet = { ...STATUS, people: [{ name: 'You', me: true, online: true, said: '', ago: '', minutes: 0 }], members: [{ name: 'Asha', me: true, state: 'active' }, { name: 'Prats', state: 'offline' }] }
   await roomSession($, on, { status: () => quiet })
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   const texts = (await ui.findAll({ type: 'Text' })).map(t => String(t.text))
   expect(texts[texts.findIndex(t => /^IN THIS ROOM \(/.test(t)) + 1]).toMatch(/ You$/)
+  // With my own initials on my badge, not a question mark.
+  expect(texts[texts.findIndex(t => /^IN THIS ROOM \(/.test(t)) + 1]).toMatch(/^ AS  You$/)
   expect(await ui.find({ type: 'Button', key: 'close-invite' })).toBeFalsy()
   await ui.unmount()
 })
