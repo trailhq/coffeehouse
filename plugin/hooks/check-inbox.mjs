@@ -198,7 +198,14 @@ if (event === "switch") {
   const name = roomNameFrom(args[1]);
   const to = name === MAIN_ROOM ? null : house.rooms().list.find((r) => r.name === name && r.joined);
   const ok = Boolean(room) && (name === MAIN_ROOM || Boolean(to));
-  if (ok) house.setCurrentRoom(to ? to.id : null);
+  if (ok) {
+    // Only the pane switches this way: the person was in the room they
+    // leave, so it is seen to its last message, and its row under ROOMS
+    // counts from there. (The room entered keeps what's new drawn as new in
+    // its feed.) Claude's own read mark is untouched.
+    seenAll(store);
+    house.setCurrentRoom(to ? to.id : null);
+  }
   emit({ ok });
   process.exit(0);
 }
@@ -806,7 +813,7 @@ function printStatus() {
     roomsKept: house.rooms().supported,
     elsewhere: store
       .elsewhere()
-      .map((e) => ({ name: e.name, unread: e.unread, forMe: e.forMe, needsYou: needsYou(e.id ? house.inner(e.id) : house).length, ask: e.ask ? { from: plain(e.ask.from), quote: firstWords(e.ask.body) } : null }))
+      .map((e) => ({ name: e.name, unread: unseen(e.id ? house.inner(e.id) : house), forMe: e.forMe, needsYou: needsYou(e.id ? house.inner(e.id) : house).length, ask: e.ask ? { from: plain(e.ask.from), quote: firstWords(e.ask.body) } : null }))
       .sort((a, b) => Boolean(b.ask) - Boolean(a.ask) || b.needsYou - a.needsYou || b.forMe - a.forMe || b.unread - a.unread),
     rooms: house.rooms().list.map((r) => ({ name: r.name, joined: Boolean(r.joined), here: r.id === store.rid, people: (r.members ?? []).filter(isPlainName).length, by: plain(r.createdBy), at: Number.isFinite(r.lastTs) ? r.lastTs : 0 })),
     connected: Boolean(s.connected),
@@ -1066,6 +1073,20 @@ function orderFresh(fresh) {
 }
 
 // The person pressed Mark all read in the room pane, up to `seq`.
+// What's new in another room for its row: unread by Claude and not yet seen
+// in the pane, others' messages only.
+function unseen(s) {
+  const looked = s.hookState().lookedSeq ?? 0;
+  return s.unread().filter((m) => m.seq > looked).length;
+}
+
+// A room seen to its last message, as the pane's own mark (lookedSeq).
+function seenAll(s) {
+  const last = s.messages().at(-1)?.seq;
+  if (!Number.isInteger(last)) return;
+  s.updateHookState((h) => (last > (h.lookedSeq ?? 0) ? { lookedSeq: last } : null));
+}
+
 function markLooked(seq) {
   if (!Number.isInteger(seq) || seq < 1) throw new Error(`coffeehouse: ${event} needs a message number, got ${args[1]}`);
   if (room) {
