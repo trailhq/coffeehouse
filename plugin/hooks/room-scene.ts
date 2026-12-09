@@ -186,8 +186,18 @@ export function heardHow(
 ): { who: string; verb: string; to: string; mine: boolean; forMe: boolean } {
   const mine = me !== undefined && from === me
   const verb = kind === 'ask' ? 'asked' : kind === 'answer' ? 'answered' : 'told'
-  const names = to.map(n => (n === me ? 'you' : n))
-  return { who: mine ? 'You' : from, verb, to: names.length ? names.join(', ') : 'the room', mine, forMe: !mine && me !== undefined && to.includes(me) }
+  return { who: mine ? 'You' : from, verb, to: toWhom(to, me), mine, forMe: !mine && me !== undefined && to.includes(me) }
+}
+
+// Who a message went to, as a reader says it: you first when you're among
+// them, then the others, the last after "and": "you", "you and Prats",
+// "you, Prats and Kim", "Rushil"; nobody named is the room.
+export function toWhom(to: string[], me: string | undefined): string {
+  const names = [...new Set(to)]
+  const mine = me !== undefined && names.includes(me)
+  const list = mine ? ['you', ...names.filter(n => n !== me)] : names
+  if (!list.length) return 'the room'
+  return list.length === 1 ? list[0]! : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`
 }
 
 // Who a new message came from and went to, as the pane heads it: "Aarsh
@@ -195,9 +205,8 @@ export function heardHow(
 // "Vidushi asked Rushil", "Prats answered you".
 export function freshHow(m: Pick<Fresh, 'from' | 'kind' | 'to' | 'replyToMe'>, me: string | undefined): { who: string; rest: string; replyToMe: boolean } {
   if (m.replyToMe) return { who: m.from, rest: ' replied to you', replyToMe: true }
-  const to = m.to.map(n => (n === me ? 'you' : n))
-  const verb = m.kind === 'ask' ? 'asked' : m.kind === 'answer' ? 'answered' : 'to'
-  return { who: m.from, rest: ` ${verb} ${to.length ? to.join(', ') : 'the room'}`, replyToMe: false }
+  const verb = m.kind === 'ask' ? 'asked' : m.kind === 'answer' ? 'answered' : m.to.length ? 'told' : 'to'
+  return { who: m.from, rest: ` ${verb} ${toWhom(m.to, me)}`, replyToMe: false }
 }
 
 // What a teammate's message was, as a few words: "Asked Karthik Ravi",
@@ -268,6 +277,9 @@ export function roomView(s: Status): RoomView {
     members: (s.members ?? []).filter(m => typeof m?.name === 'string').map(m => ({ name: m.name, me: m.me === true, state: (['active', 'idle', 'offline', 'online'] as const).find(k => k === m.state) ?? 'online' })),
     apart: typeof s.apart === 'number' && s.apart > 0 ? s.apart : 0,
     toldMain: s.toldMain === true,
+    // My name in the coffeehouse, known before I've said anything (`me`
+    // is only there once I have): what tells "you" apart in the feed.
+    myName: s.name ?? me?.name ?? (s.members ?? []).find(m => m?.me === true)?.name ?? null,
     house: s.house && typeof s.house.people === 'number' && typeof s.house.active === 'number' ? { people: s.house.people, active: s.house.active, activeKnown: s.house.activeKnown !== false } : null,
     connected: s.connected === true,
     here: (s.others ?? []).length,
@@ -517,7 +529,7 @@ export function roomText(view: RoomView): string {
   if (fresh.length) {
     blocks.push(`**New since you looked (${view.freshCount})**`)
     for (const m of fresh) {
-      const how = freshHow(m, view.me?.who)
+      const how = freshHow(m, view.me?.who ?? view.myName ?? undefined)
       const cut = clip(m.body, TEXT_WIDTH, CLIP_ROWS)
       const agent = agentWord(m.agent)
       blocks.push(`**${how.who}**${agent ? ` (${agent})` : ''}${how.rest} · ${shortAgo(m.ago)} · #${m.seq}`, quote(cut.text))

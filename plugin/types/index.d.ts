@@ -53,6 +53,8 @@ export type RoomView =
       // Whether I already told main about this room (absent from an older
       // script: false).
       toldMain: boolean
+      // My name here, whether or not I've spoken; null from an older script.
+      myName: string | null
       // The whole coffeehouse, for the header; null from an older script.
       house: { people: number; active: number; activeKnown: boolean } | null
       connected: boolean

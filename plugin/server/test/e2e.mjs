@@ -345,7 +345,7 @@ await wait(800);
 assert.match(await a.call("history", { limit: 3 }), /TELL from Alex's Codex[\s\S]*Hello from Codex\./, "Claude Code sees the note came from Codex");
 await a.call("send", { kind: "ask", body: "Which agent are you in?", to: ["Alex"] });
 await wait(800);
-assert.match(await x.call("inbox"), /ASK from Prathamesh's Claude to Alex[\s\S]*Which agent are you in\?/, "Codex reads Claude Code's question");
+assert.match(await x.call("inbox"), /ASK from Prathamesh's Claude to you[\s\S]*Which agent are you in\?/, "Codex reads Claude Code's question");
 const toLabel = await x.call("send", { kind: "tell", body: "Codex here.", to: ["Prathamesh's Claude"] });
 assert.match(toLabel, /to Prathamesh\./, "addressed by the label Codex saw, it goes to Prathamesh");
 assert.doesNotMatch(toLabel, /hasn't been seen/);

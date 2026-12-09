@@ -2,7 +2,7 @@ import { moreLine } from '../hooks/room-scene'
 import { breakable, inviteMessages, OLD_ENGINE_TEXT } from '../hooks/room'
 import { expect, test } from 'claude-code/testing'
 
-import { CLIP_ROWS, FEED_CLIP_ROWS, NO_BADGE, agentWord, badgeColour, clip, initialsOf, heardHow, hidesRoomText, historyText, HISTORY_TEXT_MAX, letters, roomText, roomView, rowsOf, saidHow, seatCells, seatSvg, SEAT_CELLS } from '../hooks/room-scene'
+import { CLIP_ROWS, FEED_CLIP_ROWS, NO_BADGE, agentWord, badgeColour, clip, freshHow, initialsOf, toWhom, heardHow, hidesRoomText, historyText, HISTORY_TEXT_MAX, letters, roomText, roomView, rowsOf, saidHow, seatCells, seatSvg, SEAT_CELLS } from '../hooks/room-scene'
 
 const PANE = {
   plugin: 'coffeehouse',
@@ -110,9 +110,14 @@ test('a clipped message keeps whole lines up to five rows, cuts the next at a wo
 
 test('who said what to whom, as a sentence, with you for me', () => {
   expect(heardHow('Rushabh', 'answer', ['Anay'], 'Anay')).toEqual({ who: 'Rushabh', verb: 'answered', to: 'you', mine: false, forMe: true })
-  expect(heardHow('Anay', 'ask', ['Rushabh', 'Prats'], 'Anay')).toEqual({ who: 'You', verb: 'asked', to: 'Rushabh, Prats', mine: true, forMe: false })
+  expect(heardHow('Anay', 'ask', ['Rushabh', 'Prats'], 'Anay')).toEqual({ who: 'You', verb: 'asked', to: 'Rushabh and Prats', mine: true, forMe: false })
   expect(heardHow('Prats', 'tell', [], 'Anay')).toEqual({ who: 'Prats', verb: 'told', to: 'the room', mine: false, forMe: false })
-  expect(heardHow('Sam', 'tell', ['Anay', 'Prats'], 'Anay').to).toBe('you, Prats')
+  expect(heardHow('Sam', 'tell', ['Anay', 'Prats'], 'Anay').to).toBe('you and Prats')
+  // You first, wherever you are in the list; the last after "and".
+  expect(heardHow('Sam', 'ask', ['Prats', 'Kim', 'Anay'], 'Anay').to).toBe('you, Prats and Kim')
+  expect(toWhom([], 'Anay')).toBe('the room')
+  expect(freshHow({ from: 'Shubhra', kind: 'tell', to: ['Rushabh'], replyToMe: false }, 'Rushabh').rest).toBe(' told you')
+  expect(freshHow({ from: 'Shubhra', kind: 'ask', to: ['Prats', 'Rushabh'], replyToMe: false }, 'Rushabh').rest).toBe(' asked you and Prats')
 })
 
 test("the header names the room: its own name, else the folder's, else what it is", () => {
@@ -231,8 +236,8 @@ test('the feed lists the room newest first, five at a time, new in full and read
   // New in full, as markdown; read, dimmed text.
   expect(await ui.find({ type: 'Markdown', text: /launch post/ })).toBeTruthy()
   expect((await ui.find({ type: 'Text', text: 'old note' }))?.props.dimColor).toBe(true)
-  // For you, with Reply, on the reply to me and the question to me only.
-  expect(texts.filter(t => t === 'For you')).toHaveLength(2)
+  // No For you tag: the heading says "you". Reply on the reply to me and the question to me only.
+  expect(texts).not.toContain('For you')
   expect(await ui.find({ type: 'Button', key: 'reply-201' })).toBeTruthy()
   expect(await ui.find({ type: 'Button', key: 'reply-194' })).toBeTruthy()
   expect(await ui.find({ type: 'Button', key: 'reply-207' })).toBeFalsy()
@@ -337,12 +342,12 @@ test('every message has Reply on hover in an app, mine as a follow-up; the termi
 
 // Nothing is forced: a question to me that someone answered stays For you,
 // as a mention does, and can still be replied to; Claude's draft goes.
-test('an answered question keeps For you and Reply, and drops its draft', async ($, on) => {
+test('an answered question still says asked you, keeps Reply, and drops its draft', async ($, on) => {
   const status = { ...STATUS, questions: [{ seq: 300, from: 'Prats', body: EIGHT, ago: '5h ago', draft: 'Sure.' }] }
   await roomSession($, on, { status: () => status, history: () => HISTORY }, 'terminal')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await ui.find({ type: 'Text', text: /^Prats asked/ }))?.text).toBe('Prats asked you · answered')
-  expect(await ui.find({ type: 'Text', text: 'For you' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'For you' })).toBeFalsy()
   expect(await ui.find({ type: 'Button', key: 'reply-300' })).toBeTruthy()
   for (const key of ['later-300', 'send-300', 'edit-300']) expect(await ui.find({ type: 'Button', key })).toBeFalsy()
   expect(await ui.find({ type: 'Text', text: /^Suggested reply/ })).toBeFalsy()
@@ -1889,4 +1894,18 @@ test('initials come from the name as the server makes them', () => {
   expect(initialsOf('Karthik Ravi')).toBe('KR')
   expect(initialsOf('Prats - Grok')).toBe('PG')
   expect(initialsOf('')).toBe(undefined)
+})
+
+test("a message to me says you in the feed even before I've spoken (no seat of my own yet)", async ($, on) => {
+  const status = { ...STATUS, name: 'Rushabh', people: STATUS.people.filter(p => !p.me), questions: [], waitingOn: [], members: [{ name: 'Rushabh', me: true, state: 'active' }, { name: 'Shubhra', state: 'active' }, { name: 'Prats', state: 'active' }] }
+  const history = { messages: [heardMsg(5, 'Shubhra', 'ask', ['Rushabh', 'Prats'], 'Can you two look at the pricing copy?', { agent: 'claude' }), heardMsg(4, 'Shubhra', 'tell', ['Rushabh'], 'Pushed the fix.', { agent: 'claude' })] }
+  await roomSession($, on, { status: () => status, history: () => history }, 'terminal')
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const texts = (await ui.findAll({ type: 'Text' })).map(t => String(t.text))
+  expect(texts.some(t => /^Shubhra .*asked you and Prats$/.test(t))).toBe(true)
+  expect(texts.some(t => /^Shubhra .*told you$/.test(t))).toBe(true)
+  expect(texts.some(t => /Rushabh/.test(t) && /asked|told/.test(t))).toBe(false)
+  expect(texts).not.toContain('For you')
+  await ui.unmount()
 })

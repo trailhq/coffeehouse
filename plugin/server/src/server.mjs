@@ -526,6 +526,14 @@ async function startSignIn(room) {
   return signInText(mine);
 }
 
+// Who a message went to, as the reader says it: "you" first when the
+// reader is among them, the last name after "and" (the pane says the same).
+function toWhom(to, me) {
+  const names = [...new Set(to)];
+  const list = me && names.includes(me) ? ["you", ...names.filter((n) => n !== me)] : names;
+  return list.length === 1 ? list[0] : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`;
+}
+
 // Peer messages are framed as information so the reading agent doesn't take
 // them as instructions from its own user.
 function formatMessages(messages) {
@@ -533,7 +541,7 @@ function formatMessages(messages) {
     .map((m) => {
       const when = new Date(m.ts).toISOString().slice(11, 16);
       const reply = m.reply_to ? ` (reply to #${m.reply_to})` : "";
-      const to = m.to?.length ? ` to ${m.to.join(", ")}` : "";
+      const to = m.to?.length ? ` to ${toWhom(m.to, store.room()?.name)}` : "";
       const gh = m.login ? ` (GitHub ${m.login})` : "";
       const review = m.review ? `\n${reviewLabel(m.review)}` : "";
       return `#${m.seq} ${m.kind.toUpperCase()} from ${messageLabel(m)}${gh}${to} at ${when} UTC${reply}:${review}\n${m.body}`;

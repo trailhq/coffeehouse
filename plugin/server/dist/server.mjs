@@ -43745,11 +43745,16 @@ async function startSignIn(room) {
   });
   return signInText(mine);
 }
+function toWhom(to, me) {
+  const names = [...new Set(to)];
+  const list = me && names.includes(me) ? ["you", ...names.filter((n) => n !== me)] : names;
+  return list.length === 1 ? list[0] : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`;
+}
 function formatMessages(messages) {
   return messages.map((m) => {
     const when = new Date(m.ts).toISOString().slice(11, 16);
     const reply = m.reply_to ? ` (reply to #${m.reply_to})` : "";
-    const to = m.to?.length ? ` to ${m.to.join(", ")}` : "";
+    const to = m.to?.length ? ` to ${toWhom(m.to, store.room()?.name)}` : "";
     const gh = m.login ? ` (GitHub ${m.login})` : "";
     const review = m.review ? `
 ${reviewLabel(m.review)}` : "";

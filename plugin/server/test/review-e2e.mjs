@@ -84,7 +84,7 @@ await wait(500);
 assert.equal(status(reviewerDir, homes.reviewer).reviewAsks, 1, "a wake for this is a review wake");
 assert.equal(status(authorDir, homes.author).reviewAsks, 0);
 const inbox = await reviewer.call("inbox");
-assert.match(inbox, new RegExp(`ASK from Rushabh's Claude to Saxena[^\\n]*\\n\\[review request: ${pr} at commit ${first}, branch fix/greeting into main\\]\\nPlease review PR 12`));
+assert.match(inbox, new RegExp(`ASK from Rushabh's Claude to you[^\\n]*\\n\\[review request: ${pr} at commit ${first}, branch fix/greeting into main\\]\\nPlease review PR 12`));
 console.log("ask ok: the request reached the reviewer marked as a review");
 
 // 2. Reviewing, in a copy of its own.

@@ -16,7 +16,7 @@ import { coffeehouseTool } from './tool-names'
 //   them. Above the feed, how many messages are new, with Mark all read,
 //   and the Unreads filter.
 // - The feed: the room's messages, newest first, five at a time with Show
-//   more. Nothing in it is a to-do: what was sent to you has a For you tag,
+//   more. Nothing in it is a to-do: what was sent to you says so ("asked you"),
 //   as a mention does, and any message has Reply (on hover in an app), which
 //   starts the answer in the prompt box ("Reply to Anirudh's question #12
 //   with: ") for the person to finish; Claude drafts it and nothing is sent
@@ -945,7 +945,7 @@ export const roomHooks: Hooks = on => {
         {label}
       </Text>
     )
-    // A small tag on a faint grey, as For you is drawn.
+    // A small tag on a faint grey.
     const tag = (key: string, label: string) =>
       graphic ? (
         <Box key={key} backgroundColor="rgba(128,128,128,0.16)" paddingX={1}>
@@ -1247,25 +1247,11 @@ export const roomHooks: Hooks = on => {
 
     const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-    // "For you": a small tag on what was sent to you or waits on you, in
-    // place of a section of its own. A badge: small, medium weight, on a
-    // faint grey that sits on a light or a dark theme alike, in the theme's
-    // own text color, so no team's brand is built in. The kit has no corner
-    // radius.
-    const forYou = (key: string) =>
-      graphic ? (
-        <Box key={key} backgroundColor="rgba(128,128,128,0.16)" paddingX={1}>
-          <Text size="footnote" weight="medium">For you</Text>
-        </Box>
-      ) : (
-        <Text key={key} color="claude" weight="semibold">For you</Text>
-      )
-
     // The feed: the room's messages, newest first, as one list. Nothing in it
-    // is a to-do: what was sent to you is marked For you, as a mention is, and
+    // is a to-do: what was sent to you says so in its heading ("asked you"), and
     // any message can be replied to; what you haven't looked at yet is drawn
     // in full, what you have, dimmed.
-    const me = view.me?.who
+    const me = view.me?.who ?? view.myName ?? undefined
     const asks = new Map(view.asks.map(a => [a.seq, a]))
     const fresh = new Map(view.fresh.map(m => [m.seq, m]))
     const fresher = new Set(view.freshSeqs)
@@ -1334,7 +1320,6 @@ export const roomHooks: Hooks = on => {
                 <Text dimColor>{`${agentWord(m.agent) ? ` (${agentWord(m.agent)})` : ''} ${how.verb} ${how.to}`}</Text>
                 {m.answered ? <Text dimColor> · answered</Text> : ''}
               </Text>
-              {forMe ? forYou(`for-you-${m.seq}`) : null}
             </Box>
             <Box flexDirection="row" gap={1}>
               {hoverReply}
