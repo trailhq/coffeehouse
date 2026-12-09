@@ -173,5 +173,26 @@ assert.equal(note?.state, "failed", JSON.stringify(note));
 assert.match(note.why, /the name "Ana" is taken there/);
 await clash.client.close();
 
+// A folder whose published code can't be looked up yet (its relay doesn't
+// answer) waits to try again; a session that moves on meanwhile still joins
+// the next folder's room by itself (reported on #124).
+const stuckHome = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-stuck-"));
+const dead = "https://127.0.0.1:9";
+new Store(stuckHome, path.join(root, "on-dead")).saveRoom({ relayUrl: dead, room: "f".repeat(24), token: "t", key: "k", name: "Ravi", member: "m-dead" });
+new Store(stuckHome, path.join(root, "on-relay")).saveRoom({ relayUrl: relay, room: "g".repeat(24), token: "t", key: "k", name: "Ravi", member: "m-relay" });
+const stuck = path.join(root, "work", "stuck");
+fs.mkdirSync(path.join(stuck, ".git"), { recursive: true });
+fs.writeFileSync(path.join(stuck, ".coffeehouse.json"), JSON.stringify({ room: "e".repeat(24), code: "127.0.0.1:9/K7QM-4XPA-9RTW-HD3F" }));
+const stuckHook = (event, cwd) =>
+  execFileSync(process.execPath, [hookJs, event], { cwd, input: JSON.stringify({ cwd }), env: { ...base, COFFEEHOUSE_HOME: stuckHome, CLAUDE_PROJECT_DIR: stuck, CLAUDE_PID: String(process.pid) } });
+stuckHook("session", stuck);
+const mover = await session({ COFFEEHOUSE_HOME: stuckHome, CLAUDE_PROJECT_DIR: stuck });
+await sleep(1500); // its lookup has failed and waits to try again
+assert.match((await mover.call("status")).out, /^Not in a room/, "the dead relay's room isn't joined");
+stuckHook("prompt", shared);
+status = await statusOnceIn(mover.call);
+assert.match(status, new RegExp(`^You are Ravi in room ${billingRoom} on `), `moved on: the next folder's room is joined by itself: ${status}`);
+await mover.client.close();
+
 console.log("MOVED SESSION PASS");
 process.exit(0);

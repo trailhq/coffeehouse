@@ -25,7 +25,7 @@ import { REPO_ROOM_FILES, badgeLink, badgeUrl, encodeInvite, githubRemoteRepo, n
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
 import { RelayConnection, createRoom, fetchCode, listRepoRooms, redeemTicket, registerRepoRoom, relayRooms, uploadCode } from "./relay-client.mjs";
 import { codeLookup, newCode, parseCode, resolveInvite, sealForRepo, sealInvite } from "./codes.mjs";
-import { adoptRepoToken, autoJoinPlan, republishRoom } from "./rooms.mjs";
+import { adoptRepoCode, adoptRepoToken, autoJoinPlan, republishRoom } from "./rooms.mjs";
 import { cleanLabel, findRepoRooms, originUrl, repoKeyOf, repoTop, rootCommits, shouldRegister } from "./repo.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
 import { KINDS, Store, sameRelay, githubSignIn, isPlainName, membershipElsewhere, noteAutoJoin, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
@@ -65,7 +65,7 @@ let sessionDir = null;
 let store = new Store(home, currentProjectDir());
 let connection = null;
 // A join of this folder's repo room is under way (see autoJoin).
-let autoJoining = false;
+let autoJoining = null; // the folder's store auto-join is busy with, if any
 
 // The folder this session is in.
 // - An agent the server wakes (Codex) starts it from a background process
@@ -104,12 +104,28 @@ function countsOff() {
 
 const newMemberSecret = () => randomBytes(32).toString("base64url");
 
+// A code a repo publishes, looked up on the relay the repo names with it.
+const resolvePublished = (text, relayUrl) => resolveInvite(text, { fetchCode, defaultRelay: relayUrl });
+
 function connect(room) {
   // A token the creator rotated away still connects, but its codes let
   // nobody in: take the repo's newer invite first, when it has one.
-  if (store.state().tokenCurrent === false && adoptRepoToken(store)) {
-    store.updateState({ tokenCurrent: true });
-    room = store.room();
+  if (store.state().tokenCurrent === false) {
+    if (adoptRepoToken(store)) {
+      store.updateState({ tokenCurrent: true });
+      room = store.room();
+    } else {
+      // A repo that publishes a code: looked up, then connected again with
+      // the token it opens.
+      const target = store;
+      void adoptRepoCode(target, resolvePublished)
+        .then((changed) => {
+          if (!changed || store !== target || target.room()?.room !== room.room) return;
+          target.updateState({ tokenCurrent: true });
+          connect(target.room());
+        })
+        .catch((err) => log(`coffeehouse: couldn't look up the repo's newer room code: ${err.message}`));
+    }
   }
   if (!room.member) {
     room = { ...room, member: newMemberSecret() };
@@ -137,6 +153,11 @@ function connect(room) {
       return registerRoom();
     })
     .catch((err) => log(`coffeehouse: after connecting: ${err.message}`));
+  // A public room's creator keeps a code, so the room can go in the repo by
+  // its code (see publishRoom) even when start couldn't make one.
+  void connected(15_000)
+    .then((ok) => (ok && !store.room()?.code && store.state().creator && roomVisibility() === "public" ? standingCode() : null))
+    .catch((err) => log(`coffeehouse: couldn't make the room's code: ${err.message}`));
 }
 
 // Where a gone room may move: the person's own setting or the built-in
@@ -661,8 +682,29 @@ const UNREACHABLE = (relayUrl) =>
   `no Coffeehouse relay answers at this room's address, ${relayUrl}. If your team's relay moved, ask a member which address the room is at now.`;
 const STALE_INVITE = "this room's invite was changed: pull the repo's latest .coffeehouse.json, or ask a member for the new invite";
 
-async function standingCode() {
-  if (store.state().tokenCurrent === false && !adoptRepoToken(store)) return { stale: true };
+// Calls at the same time (start's reply, and the one made once connected)
+// share one answer, so a room gets one code, not two.
+let standingCodeRun = null;
+function standingCode() {
+  standingCodeRun ??= makeStandingCode().finally(() => {
+    standingCodeRun = null;
+  });
+  return standingCodeRun;
+}
+
+async function makeStandingCode() {
+  if (store.state().tokenCurrent === false) {
+    let adopted;
+    try {
+      adopted = adoptRepoToken(store) || (await adoptRepoCode(store, resolvePublished));
+    } catch (err) {
+      return { lookup: err.message };
+    }
+    if (!adopted) return { stale: true };
+    // In with the repo's newer token, as connect() does.
+    store.updateState({ tokenCurrent: true });
+    connect(store.room());
+  }
   const room = store.room();
   if (room.code) return { code: room.code };
   if (!(await connected())) return { notYet: true };
@@ -699,6 +741,7 @@ async function invitation() {
     const gone = relayGone();
     return `No invite was made: ${UNREACHABLE(room.relayUrl)}${gone ? `\n${moveOffer(gone)} Once it's moved, ask for the invite again.` : ""}`;
   }
+  if (got.lookup) return `No invite was made: this room's invite was changed, and the newer code in the repo couldn't be looked up yet (${got.lookup}). Try again in a moment.`;
   if (got.code) {
     return inviteReply(`Give the user this text to send their teammate by direct message ${warning}.`, installText(repository()), inviteText(null, { code: got.code, oneTime: got.oneTime === true }));
   }
@@ -822,7 +865,7 @@ tool(
     const file = republishRoom(store);
     if (file.ok) {
       lines.push(
-        `${file.file} in ${file.folder} now has the new invite. Show the user the change (git diff ${file.file}) and ask once: "Commit and push the new invite?"`,
+        `${file.file} in ${file.folder} now has the room's new ${file.wrote}. Show the user the change (git diff ${file.file}) and ask once: "Commit and push the new invite?"`,
         `On a yes, run: git -C "${file.folder}" add ${file.file} && git -C "${file.folder}" commit -m "Coffeehouse: new room invite" && git -C "${file.folder}" push. If the push is refused (a protected branch), offer a pull request instead.`,
         "Until it's pushed, people with the repo's old invite can't join.",
       );
@@ -890,7 +933,7 @@ tool(
       chosen = found[repo_room];
       if (!chosen) return fail("There's no such room in this repo's list; call the start tool to see it again.");
       if (!chosen.joinable) return fail(`That room is private: ask ${chosen.ask?.join(" or ") || "someone in it"} for an invite.`);
-      invite = encodeInvite(chosen.invite);
+      invite = typeof chosen.invite === "string" ? chosen.invite : encodeInvite(chosen.invite);
     }
     let parts;
     // A private invite already redeemed in this session (a join refused for
@@ -904,6 +947,11 @@ tool(
     } catch (err) {
       return fail(err.message);
     }
+    // A repo's published code must open the room the repo names beside it,
+    // however it came: start's list, the room pane, or the agent reading the
+    // file.
+    const expected = chosen?.room ?? publishedRoomFor(pasted, parts.relayUrl);
+    if (expected && parts.room !== expected) return fail("The code this repo publishes opens another room than the one it names, so it wasn't used. Ask the repo's owners to publish it again.");
     const { ticket, ...credentials } = parts;
     // The same person joining from another folder (a worktree) keeps their name.
     const mine = membershipElsewhere(home, parts.relayUrl, parts.room);
@@ -917,7 +965,10 @@ tool(
       if (pasted) pendingJoins.set(pasted, { parts, member });
     }
     const label = joinedRoomName(parts, chosen);
-    const room = { ...credentials, name: name.trim(), member, ...(label && { label }) };
+    // A public room's code is kept as this member's own: /coffeehouse:invite
+    // hands out the same one, and it tells a newer code in the repo apart. A
+    // private room's code worked once and is gone.
+    const room = { ...credentials, name: name.trim(), member, ...(label && { label }), ...(pasted && !ticket && { code: pasted }) };
     store.saveRoom(room);
     connect(room);
     quietSignIn(room);
@@ -980,7 +1031,9 @@ tool(
 // room, noted as failed, and the session offers the room instead. Its hooks
 // tell the agent what happened, so the person hears it (see check-inbox).
 function autoJoin() {
-  if (autoJoining || store.room()) return;
+  // Busy only for this folder: one still waiting to look its code up again
+  // doesn't hold up the folder the session moved to.
+  if (autoJoining === store || store.room()) return;
   let plan;
   try {
     plan = autoJoinPlan({ home, projectDir: store.projectDir });
@@ -989,18 +1042,47 @@ function autoJoin() {
     return;
   }
   if (!plan) return;
-  autoJoining = true;
-  joinPublished(store, plan)
+  const target = store;
+  autoJoining = target;
+  joinPublished(target, plan)
     .catch((err) => log(`coffeehouse: couldn't join this repo's room by itself: ${err.message}`))
     .finally(() => {
-      autoJoining = false;
+      if (autoJoining === target) autoJoining = null;
     });
 }
 
+// How long auto-join waits before looking a published code up again, at
+// first and at most (COFFEEHOUSE_AUTO_JOIN_RETRY_MS shortens it in tests).
+const AUTO_JOIN_RETRY_MS = Number(process.env.COFFEEHOUSE_AUTO_JOIN_RETRY_MS) || 5_000;
+const AUTO_JOIN_RETRY_MAX_MS = Math.max(AUTO_JOIN_RETRY_MS, 5 * 60_000);
+
 async function joinPublished(target, { published, name, member }) {
-  const { invite, file, roomName, ...credentials } = published;
+  const { invite, file, roomName, code, ...rest } = published;
   const note = (state, why) =>
-    noteAutoJoin(home, target.projectDir, { state, room: credentials.room, roomName, name, file, at: Date.now(), told: false, ...(why && { why }) });
+    noteAutoJoin(home, target.projectDir, { state, room: published.room, roomName, name, file, at: Date.now(), told: false, ...(why && { why }) });
+  let credentials = rest;
+  if (code) {
+    // A published code is looked up on the relay the file names. A relay
+    // that can't be reached, or answers "too many" or an error, may answer
+    // later: tried again, less often each time, while the session is still
+    // in this folder, as a saved room keeps reconnecting. Only a code the
+    // relay doesn't have, or retired, is a join that needs the person.
+    let parts;
+    for (let wait = AUTO_JOIN_RETRY_MS; ; wait = Math.min(wait * 2, AUTO_JOIN_RETRY_MAX_MS)) {
+      try {
+        parts = await resolvePublished(invite, published.relayUrl);
+        break;
+      } catch (err) {
+        if (!err.transient) return note("failed", "the code the repo publishes didn't work");
+        log(`coffeehouse: couldn't look up this repo's room code yet (${err.message}); trying again in ${Math.round(wait / 1000)}s`);
+      }
+      await new Promise((r) => setTimeout(r, wait).unref?.());
+      if (store !== target || target.room()) return; // the session moved on, or joined, meanwhile
+    }
+    if (parts.room !== published.room || parts.ticket) return note("failed", "the code the repo publishes opens another room");
+    credentials = { relayUrl: parts.relayUrl, room: parts.room, token: parts.token, key: parts.key, code };
+    if (store !== target || target.room()) return; // the session moved on, or joined, while it was looked up
+  }
   const room = { ...credentials, name, member: member ?? newMemberSecret(), ...(roomName && { label: roomName }) };
   target.saveRoom(room);
   connect(room);
@@ -1034,6 +1116,20 @@ async function joinPublished(target, { published, name, member }) {
   if (!target.messages().length && target.unreadable().length) return giveUp("the published invite's key doesn't match the room");
   // A newcomer starts caught up: the history is context, not news.
   target.markRead(target.state().lastSeq);
+}
+
+// The room this folder's repo names beside `code`, when that's the code it
+// publishes on that relay; else null.
+function publishedRoomFor(code, relayUrl) {
+  if (!code) return null;
+  const top = repoTop(store.projectDir);
+  const published = repoInvite(store.projectDir) ?? (top ? repoInvite(top) : null);
+  if (published?.code !== code) return null;
+  try {
+    return sameRelay(published.relayUrl, relayUrl) ? published.room : null;
+  } catch {
+    return null;
+  }
 }
 
 // What a room just joined is called: the name this folder's repo publishes
