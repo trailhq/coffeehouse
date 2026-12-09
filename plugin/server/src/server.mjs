@@ -5,6 +5,7 @@
 // and, for an agent it wakes itself, wakes an idle session (see wake.mjs).
 
 import { startFailure } from "./start-failure.mjs";
+import { roomsSentence } from "./rooms-line.mjs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -298,20 +299,12 @@ function roomStore(named) {
   return store.inner(found.id);
 }
 
-// The rooms of this coffeehouse in a sentence or two, for a tool's answer.
+// The rooms of this coffeehouse in a sentence or two, for a tool's answer:
+// the one you're in, then what has something new, then the others you're
+// in, then the rest, most recently active first. Past ROOMS_LISTED of them
+// the answer counts the rest, so fifty rooms don't fill it.
 function roomsLine() {
-  const { list } = store.rooms();
-  const here = store.currentRoom();
-  const mine = list.filter((r) => r.joined);
-  const open = list.filter((r) => !r.joined);
-  const news = new Map(store.current().elsewhere().map((e) => [e.name, e.unread]));
-  const tag = (name, id) => `${name}${id === here ? " (you're here)" : news.get(name) ? ` (${news.get(name)} new)` : ""}`;
-  return [
-    `Rooms you're in: ${[tag(MAIN_ROOM, null), ...mine.map((r) => tag(r.name, r.id))].join(", ")}.`,
-    open.length ? `Rooms you can join: ${open.map((r) => `${r.name} (${r.members.length} ${r.members.length === 1 ? "person" : "people"})`).join(", ")}.` : null,
-  ]
-    .filter(Boolean)
-    .join(" ");
+  return roomsSentence({ list: store.rooms().list, here: store.currentRoom(), news: new Map(store.current().elsewhere().map((e) => [e.name, e.unread])) });
 }
 
 const inRoomWords = (view) => (view.rid ? ` in room "${view.roomName()}"` : "");

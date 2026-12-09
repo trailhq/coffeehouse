@@ -11001,6 +11001,25 @@ function startFailure(err, relayUrl, builtIn) {
   return `Coffeehouse couldn't reach its server${host}, so nothing was started. Check your connection and try again.`;
 }
 
+// src/rooms-line.mjs
+var MAIN_ROOM = "main";
+var ROOMS_LISTED = 15;
+function roomsSentence({ list, here, news }, max = ROOMS_LISTED) {
+  const all = [{ name: MAIN_ROOM, id: null, joined: true, members: [], lastTs: 0 }, ...list].map((r) => ({ ...r, here: r.id === here, unread: r.joined ? news.get(r.name) ?? 0 : 0 }));
+  const rank = (r) => r.here ? 0 : r.unread ? 1 : r.joined ? 2 : 3;
+  all.sort((a, b) => rank(a) - rank(b) || (b.lastTs ?? 0) - (a.lastTs ?? 0) || Number(b.name === MAIN_ROOM) - Number(a.name === MAIN_ROOM) || a.name.localeCompare(b.name));
+  const shown = all.slice(0, max);
+  const mine = shown.filter((r) => r.joined);
+  const open2 = shown.filter((r) => !r.joined);
+  const tag = (r) => `${r.name}${r.here ? " (you're here)" : r.unread ? ` (${r.unread} new)` : ""}`;
+  const people = (r) => `${r.name} (${(r.members ?? []).length} ${(r.members ?? []).length === 1 ? "person" : "people"})`;
+  return [
+    mine.length ? `Rooms you're in: ${mine.map(tag).join(", ")}.` : null,
+    open2.length ? `Rooms you can join: ${open2.map(people).join(", ")}.` : null,
+    all.length > shown.length ? `And ${all.length - shown.length} more: /room <name> to join any.` : null
+  ].filter(Boolean).join(" ");
+}
+
 // node_modules/zod/v3/helpers/util.js
 var util;
 (function(util2) {
@@ -41208,14 +41227,14 @@ function membershipElsewhere(home2, relayUrl, roomId) {
   }
   return null;
 }
-var MAIN_ROOM = "main";
+var MAIN_ROOM2 = "main";
 var ROOM_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
 function isRoomName(name) {
-  return typeof name === "string" && ROOM_NAME.test(name) && name !== MAIN_ROOM;
+  return typeof name === "string" && ROOM_NAME.test(name) && name !== MAIN_ROOM2;
 }
 function roomNameFrom(typed) {
   const name = String(typed ?? "").trim().replace(/^#/, "").toLowerCase().replace(/[\s_]+/g, "-");
-  return name === MAIN_ROOM || isRoomName(name) ? name : null;
+  return name === MAIN_ROOM2 || isRoomName(name) ? name : null;
 }
 var ROOM_ID = /^[a-z0-9]{8,32}$/;
 function isRoomId(id) {
@@ -41299,7 +41318,7 @@ var Store = class _Store {
   }
   // What this store's room is called.
   roomName() {
-    if (!this.rid) return MAIN_ROOM;
+    if (!this.rid) return MAIN_ROOM2;
     return this.rooms().list.find((r) => r.id === this.rid)?.name ?? "a room";
   }
   // The rooms I follow other than this one, each with what is new for me
@@ -41309,7 +41328,7 @@ var Store = class _Store {
     const house = this.house();
     if (!house.room()) return [];
     const followed = house.rooms().list.filter((r) => r.joined);
-    const views = [{ id: null, name: MAIN_ROOM, store: house }, ...followed.map((r) => ({ id: r.id, name: r.name, store: house.inner(r.id) }))];
+    const views = [{ id: null, name: MAIN_ROOM2, store: house }, ...followed.map((r) => ({ id: r.id, name: r.name, store: house.inner(r.id) }))];
     return views.filter((v) => v.id !== this.rid).map((v) => {
       const unread = v.store.unread();
       const ctx = v.store.forMeContext();
@@ -43411,23 +43430,14 @@ function requireRoom() {
 function roomStore(named) {
   if (named === void 0 || named === null || named === "") return store.current();
   const name = roomNameFrom(named);
-  if (name === MAIN_ROOM) return store;
+  if (name === MAIN_ROOM2) return store;
   const found = name && store.rooms().list.find((r) => r.name === name);
   if (!found) throw new Error(`There's no room called ${JSON.stringify(String(named).slice(0, 40))} in this coffeehouse. ${roomsLine()}`);
   if (!found.joined) throw new Error(`You aren't in the room "${found.name}" yet. Join it with the room tool (action "open", name "${found.name}") first.`);
   return store.inner(found.id);
 }
 function roomsLine() {
-  const { list } = store.rooms();
-  const here = store.currentRoom();
-  const mine = list.filter((r) => r.joined);
-  const open2 = list.filter((r) => !r.joined);
-  const news = new Map(store.current().elsewhere().map((e) => [e.name, e.unread]));
-  const tag = (name, id) => `${name}${id === here ? " (you're here)" : news.get(name) ? ` (${news.get(name)} new)` : ""}`;
-  return [
-    `Rooms you're in: ${[tag(MAIN_ROOM, null), ...mine.map((r) => tag(r.name, r.id))].join(", ")}.`,
-    open2.length ? `Rooms you can join: ${open2.map((r) => `${r.name} (${r.members.length} ${r.members.length === 1 ? "person" : "people"})`).join(", ")}.` : null
-  ].filter(Boolean).join(" ");
+  return roomsSentence({ list: store.rooms().list, here: store.currentRoom(), news: new Map(store.current().elsewhere().map((e) => [e.name, e.unread])) });
 }
 var inRoomWords = (view) => view.rid ? ` in room "${view.roomName()}"` : "";
 function hereLine(view) {
@@ -44643,12 +44653,12 @@ tool(
       return text(`${roomsLine()} Open one with action "open" and its name; start one with action "create" once the user says yes.`);
     }
     const name = roomNameFrom(typed);
-    if (!name || name !== MAIN_ROOM && !isRoomName(name)) return fail(`Give the room's name: 1 to 32 lowercase letters, digits or hyphens, for example "pricing".`);
-    let found = name === MAIN_ROOM ? null : store.rooms().list.find((r) => r.name === name);
+    if (!name || name !== MAIN_ROOM2 && !isRoomName(name)) return fail(`Give the room's name: 1 to 32 lowercase letters, digits or hyphens, for example "pricing".`);
+    let found = name === MAIN_ROOM2 ? null : store.rooms().list.find((r) => r.name === name);
     try {
-      if (!found && name !== MAIN_ROOM && action !== "leave" && await connection?.refreshRooms()) found = store.rooms().list.find((r) => r.name === name);
+      if (!found && name !== MAIN_ROOM2 && action !== "leave" && await connection?.refreshRooms()) found = store.rooms().list.find((r) => r.name === name);
       if (action === "open") {
-        if (name === MAIN_ROOM) {
+        if (name === MAIN_ROOM2) {
           store.setCurrentRoom(null);
           return text(`You're in main now.${hereLine(store)}`);
         }
@@ -44664,7 +44674,7 @@ tool(
         return text(`${joining ? `Joined ${name}. ` : ""}You're in ${name} now.${hereLine(view)}${joining && others.length ? ` In it: ${others.join(", ")}.` : ""}`);
       }
       if (action === "create") {
-        if (name === MAIN_ROOM) return fail('"main" is the room every coffeehouse starts with. Pick another name.');
+        if (name === MAIN_ROOM2) return fail('"main" is the room every coffeehouse starts with. Pick another name.');
         if (found) return text(`There's already a room called "${name}"${found.joined ? "" : ", started by " + (found.createdBy || "a teammate")}. Open it with action "open".`);
         const rid = await connection.createInnerRoom(name);
         await roomSettled(rid, 1500);
@@ -44676,7 +44686,7 @@ tool(
 ${tell}`
         );
       }
-      if (name === MAIN_ROOM) return fail('Everyone in a coffeehouse is in "main". To leave the whole coffeehouse, use the leave tool, only when the user asks.');
+      if (name === MAIN_ROOM2) return fail('Everyone in a coffeehouse is in "main". To leave the whole coffeehouse, use the leave tool, only when the user asks.');
       if (!found?.joined) return text(`You aren't in a room called "${name}".`);
       const wasHere = store.currentRoom() === found.id;
       await connection.leaveInnerRoom(found.id);

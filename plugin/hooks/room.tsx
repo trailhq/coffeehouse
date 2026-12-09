@@ -62,6 +62,14 @@ const unreadsOnly = atom({ plugin: 'coffeehouse', key: 'unreadsOnly' } as const,
 const offlineOpen = atom({ plugin: 'coffeehouse', key: 'offlineOpen' } as const, false)
 // The invite block, opened from the header or the people list once the
 // coffeehouse has a second person (with one, it is always shown).
+// The Rooms list shows this many rows until it is opened.
+const ROOMS_SHOWN = 8
+const roomsAll = atom({ plugin: 'coffeehouse', key: 'roomsAll' } as const, false)
+// How many times the pane has said that a room's row can be pressed; a
+// terminal draws no pointer over a row, so it says so the first few times.
+const ROOMS_HINT = 'roomsHint'
+const ROOMS_HINT_TIMES = 3
+let roomsHintShown = false
 const inviteOpen = atom({ plugin: 'coffeehouse', key: 'inviteOpen' } as const, false)
 // The folder the room was found from. The session's folder moves when Claude
 // changes into a subfolder or another checkout; the room stays where it was.
@@ -462,11 +470,20 @@ async function newRoom($: EngineInterface): Promise<void> {
   await $.prompt.fill({ text: '/room ' })
 }
 
-// Join, on a room this folder doesn't follow: joining goes through the
-// session (the relay is its to talk to), so the command is put in the prompt
-// box for the person to send.
+// A room this folder isn't in yet, pressed: the server joins it and this
+// folder is in it, as /room <name> would. Where the server can't be called,
+// the command goes in the prompt box.
 async function joinRoom($: EngineInterface, name: string): Promise<void> {
-  await $.prompt.fill({ text: `/room ${name}` })
+  try {
+    const tool = await findTool($, 'room')
+    if (!tool) return void (await $.prompt.fill({ text: `/room ${name}` }))
+    const { said, isError } = await callServer($, tool, 'room', { action: 'open', name }, `The user pressed the room ${name} in the Coffeehouse pane.`)
+    if (isError) return void $.ui.toast(`Coffeehouse couldn't join ${name}: ${said.replace(/\s+/g, ' ').trim().slice(0, 160)}`, { timeoutMs: 8000 })
+    $.ui.toast(`You're in ${name} now.`, { timeoutMs: 4000 })
+    await poll($, true)
+  } catch (err) {
+    $.ui.toast(`Coffeehouse couldn't join ${name}: ${err instanceof Error ? err.message : String(err)}`)
+  }
 }
 
 // Share with the repo, pressed: the room's invite goes into the repo's
@@ -562,6 +579,14 @@ export function roomCommand(): string | null {
 // History was its own view) and the button on the line above the prompt
 // all come through here, so they can't differ.
 export async function openRoom($: EngineInterface): Promise<void> {
+  // The hint under Rooms, the first few times the pane is opened.
+  try {
+    const seen = Number((await $.store.get(ROOMS_HINT)) ?? 0) || 0
+    roomsHintShown = seen < ROOMS_HINT_TIMES
+    if (roomsHintShown) await $.store.set(ROOMS_HINT, seen + 1).catch(() => undefined)
+  } catch {
+    roomsHintShown = false
+  }
   await $.store.delete(CLOSED)
   await resetView($)
   await loadKeptPrivate($)
@@ -1154,6 +1179,8 @@ export const roomHooks: Hooks = on => {
       : [view.active === null ? `${view.here} online` : `${view.active} active · ${view.here - view.active} idle`, plural(members, 'member', 'members')].join(' · ')
     const quietSeat = (name: string, active: boolean | null): Seat => ({ who: name, name, said: '', ago: '', away: false, steam: false, fresh: false, waited: false, active })
     const narrow = columns < 56
+    const allRooms = await read($, roomsAll)
+    const roomsHint = !graphic && roomsHintShown
     // Me, before I've said anything: a seat with my own initials on it.
     const myName = view.members.find(m => m.me)?.name ?? ''
     const myQuietSeat: Seat = { ...quietSeat('You', true), who: myName || 'You', initials: myName.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || undefined }
@@ -1196,56 +1223,49 @@ export const roomHooks: Hooks = on => {
             {/* Invite opens the invite block. */}
             <Box flexDirection="row" gap={1} alignItems="center">
               <Button key="invite-open" label="Invite a teammate" onPress={() => openInvite()}>
-                <Text>＋ Invite</Text>
+                <Text>+ Invite</Text>
               </Button>
             </Box>
           </Box>
         </Box>
-        {/* The rooms inside the coffeehouse, one to a row: the one you're
-            in marked, the others you follow with what's new there and a
-            press to switch, then the ones you can join, then a new one.
-            Shown once someone else is in, or once there is a second room. */}
+        {/* The rooms inside the coffeehouse, one to a row, and each row is
+            the control (every row starts at the same column, with a
+            plain + where a wide one would throw the right edge off in
+            some terminals): pressing it switches to that room, joining it first
+            if need be. The one you're in is first, then what has something
+            new, then the others you're in, then the rest; past eight rows
+            the list folds. New room is on the heading's row, so it is in
+            sight however long the list. Shown once someone else is in, or
+            once there is a second room. */}
         {(view.room !== null || !alone) && (
           <Box flexDirection="column" gap="sm">
-            <Text key="rooms" dimColor weight="semibold" size="footnote">ROOMS</Text>
+            <Box key="rooms-head" flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
+              <Text key="rooms" dimColor weight="semibold" size="footnote">{`ROOMS (${view.list.length})`}</Text>
+              <Button key="new-room" label="New room" onPress={() => newRoom($)}>
+                <Text>+ New room</Text>
+              </Button>
+            </Box>
+            {roomsHint && view.list.length > 1 && <Text key="rooms-hint" dimColor size="footnote">Press a room to switch to it.</Text>}
             <Box flexDirection="column">
-              {(view.room !== null ? view.mine : [{ name: 'main', here: true, unread: 0 }]).map(r =>
+              {(allRooms ? view.list : view.list.slice(0, ROOMS_SHOWN)).map(r =>
                 r.here ? (
                   <Box key={`room-${r.name}`} flexDirection="row" gap={1}>
                     <Text color="suggestion">●</Text>
-                    <Text weight="semibold">{r.name}</Text>
+                    <Text weight="semibold" wrap="truncate-end">{r.name}</Text>
                     <Text dimColor>you're here</Text>
                   </Box>
                 ) : (
-                  <Box key={`room-${r.name}`} flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
-                    <Box flexDirection="row" gap={1} flexShrink={1}>
-                      <Text dimColor>○</Text>
-                      <Text wrap="truncate-end">{r.name}</Text>
-                      {r.unread > 0 ? <Text color="suggestion">{`${r.unread} new`}</Text> : null}
-                    </Box>
-                    <Button key={`switch-${r.name}`} label={`Switch to ${r.name}`} onPress={() => switchRoom($, r.name)}>
-                      <Text>Switch</Text>
+                  <Box key={`room-${r.name}-at`} flexDirection="row" {...(graphic ? { position: 'relative' as const, left: -1.5 } : {})}>
+                    <Button key={`room-${r.name}`} label={r.joined ? `Switch to ${r.name}` : `Join ${r.name}`} plain onPress={() => (r.joined ? switchRoom($, r.name) : joinRoom($, r.name))} hover={{ color: 'text' }}>
+                      <Text dimColor>○ </Text>
+                      <Text dimColor={!r.joined ? true : undefined}>{r.name}</Text>
+                      {r.unread > 0 ? <Text color="suggestion">{`  ${r.unread} new`}</Text> : null}
+                      {!r.joined ? <Text dimColor>{'  not joined'}</Text> : null}
                     </Button>
                   </Box>
                 ),
               )}
-              {view.joinable.map(r => (
-                <Box key={`joinable-${r.name}`} flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
-                  <Box flexDirection="row" gap={1} flexShrink={1}>
-                    <Text dimColor>○</Text>
-                    <Text wrap="truncate-end">{r.name}</Text>
-                    <Text dimColor wrap="truncate-end">{`${r.people === 1 ? '1 person' : `${r.people} people`}${r.by ? ` · by ${r.by}` : ''}`}</Text>
-                  </Box>
-                  <Button key={`join-room-${r.name}`} label={`Join ${r.name}`} onPress={() => joinRoom($, r.name)}>
-                    <Text>Join</Text>
-                  </Button>
-                </Box>
-              ))}
-              <Box key="new-room-at" flexDirection="row" {...(graphic ? { position: 'relative' as const, left: -1.5 } : {})}>
-                <Button key="new-room" label="New room" plain onPress={() => newRoom($)} hover={{ color: 'text' }}>
-                  <Text dimColor>＋ New room</Text>
-                </Button>
-              </Box>
+              {view.list.length > ROOMS_SHOWN && inPane('rooms-all', allRooms ? 'Show fewer' : `Show all ${view.list.length}`, !allRooms, () => update($, roomsAll, was => !was))}
             </Box>
           </Box>
         )}
@@ -1262,14 +1282,22 @@ export const roomHooks: Hooks = on => {
             <Box key="feed-head" flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
               <Box flexDirection="row" gap={1} alignItems="center">
                 <Text key="messages" dimColor weight="semibold" size="footnote">MESSAGES</Text>
-                {view.freshCount > 0 && view.freshUpTo !== null && <Text color="suggestion" size="footnote">{view.freshCount} new</Text>}
-                {view.freshCount > 0 && view.freshUpTo !== null && <Text dimColor size="footnote">·</Text>}
-                {view.freshCount > 0 && view.freshUpTo !== null && <Button key="looked" label="Mark all read" plain dimColor onPress={() => markLooked($, view.freshUpTo as number)} />}
+                {!narrow && view.freshCount > 0 && view.freshUpTo !== null && <Text color="suggestion" size="footnote">{view.freshCount} new</Text>}
+                {!narrow && view.freshCount > 0 && view.freshUpTo !== null && <Text dimColor size="footnote">·</Text>}
+                {!narrow && view.freshCount > 0 && view.freshUpTo !== null && <Button key="looked" label="Mark all read" plain dimColor onPress={() => markLooked($, view.freshUpTo as number)} />}
               </Box>
               <Button key="unreads" label={onlyNew ? 'Unreads on' : 'Unreads off'} plain onPress={() => update($, unreadsOnly, was => !was)}>
                 <Text dimColor={!onlyNew}>Unreads </Text>
                 <Text color={onlyNew ? 'suggestion' : undefined} dimColor={!onlyNew}>{onlyNew ? '●' : '○'}</Text>
               </Button>
+            </Box>
+          )}
+          {/* In a narrow pane what is new takes a row of its own, so the heading never wraps. */}
+          {narrow && view.freshCount > 0 && view.freshUpTo !== null && !(alone && feed.length === 0 && !onlyNew) && (
+            <Box key="feed-new" flexDirection="row" gap={1} alignItems="center">
+              <Text color="suggestion" size="footnote">{view.freshCount} new</Text>
+              <Text dimColor size="footnote">·</Text>
+              <Button key="looked" label="Mark all read" plain dimColor onPress={() => markLooked($, view.freshUpTo as number)} />
             </Box>
           )}
           {feed.length === 0 && !(alone && !onlyNew) && <Text dimColor>{onlyNew ? "You're all caught up." : 'Nothing said yet.'}</Text>}
@@ -1290,7 +1318,7 @@ export const roomHooks: Hooks = on => {
           {offlineShown && offlineMore > 0 && <Text dimColor>{`+${offlineMore} more`}</Text>}
           <Box key="invite-row-at" flexDirection="row" {...(graphic ? { position: 'relative' as const, left: -1.5 } : {})}>
             <Button key="invite-row" label="Invite a teammate" plain onPress={() => openInvite()} hover={{ color: 'text' }}>
-              <Text dimColor>＋ Invite a teammate</Text>
+              <Text dimColor>+ Invite a teammate</Text>
             </Button>
           </Box>
           {view.apart > 0 && <Text key="apart" dimColor size="footnote">{`${view.apart === 1 ? '1 other person' : `${view.apart} other people`} in the coffeehouse ${view.apart === 1 ? "isn't" : "aren't"} in this room.`}</Text>}

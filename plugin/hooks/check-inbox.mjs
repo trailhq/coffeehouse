@@ -712,7 +712,7 @@ function printStatus() {
       .elsewhere()
       .map((e) => ({ name: e.name, unread: e.unread, forMe: e.forMe, ask: e.ask ? { from: plain(e.ask.from), quote: firstWords(e.ask.body) } : null }))
       .sort((a, b) => Boolean(b.ask) - Boolean(a.ask) || b.forMe - a.forMe || b.unread - a.unread),
-    rooms: house.rooms().list.map((r) => ({ name: r.name, joined: Boolean(r.joined), here: r.id === store.rid, people: (r.members ?? []).filter(isPlainName).length, by: plain(r.createdBy) })),
+    rooms: house.rooms().list.map((r) => ({ name: r.name, joined: Boolean(r.joined), here: r.id === store.rid, people: (r.members ?? []).filter(isPlainName).length, by: plain(r.createdBy), at: Number.isFinite(r.lastTs) ? r.lastTs : 0 })),
     connected: Boolean(s.connected),
     others,
     // Who came into the room for the first time, and when: the line above

@@ -44,6 +44,8 @@ export type RoomView =
       room: string | null
       mine: { name: string; here: boolean; unread: number }[]
       joinable: { name: string; people: number; by: string | null }[]
+      // Every room, main included, in the order the list shows them.
+      list: { name: string; here: boolean; joined: boolean; unread: number }[]
       // Everyone in this room, me first; empty from an older script. `apart`:
       // members of the coffeehouse who aren't in it.
       members: { name: string; me: boolean; state: 'active' | 'idle' | 'offline' | 'online' }[]
@@ -150,6 +152,8 @@ declare module 'claude-code' {
       offlineOpen: boolean
       // The invite block, opened from the header or the people list.
       inviteOpen: boolean
+      // The Rooms list, opened past its first rows.
+      roomsAll: boolean
       home: string | null
     }
   }

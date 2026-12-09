@@ -189,8 +189,8 @@ test("the status the line and pane read follows the room the folder is in", () =
   assert.equal(inMain.unread, 1);
   assert.deepEqual(inMain.elsewhere, [{ name: "pricing", unread: 1, forMe: 1, ask: { from: "Alex", quote: "Is 20% right?" } }]);
   assert.deepEqual(inMain.rooms, [
-    { name: "pricing", joined: true, here: false, people: 2, by: "Alex" },
-    { name: "design", joined: false, here: false, people: 1, by: "Alex" },
+    { name: "pricing", joined: true, here: false, people: 2, by: "Alex", at: inMain.rooms[0].at },
+    { name: "design", joined: false, here: false, people: 1, by: "Alex", at: inMain.rooms[1].at },
   ]);
   assert.equal(inMain.toAnswer, 0, "a question in another room isn't waiting in this one");
 
@@ -269,4 +269,20 @@ test("the room list is asked for again before a room is said to be missing", asy
   await conn.handle(JSON.stringify({ type: "rooms", rooms: [{ id: RID, meta, visibility: "public", joined: false, members: ["Alex"], lastSeq: 0, lastTs: 0 }] }));
   assert.equal(await asked, true);
   assert.deepEqual(store.rooms().list.map((r) => r.name), ["pricing-test"]);
+});
+
+test("the tool's room list is ordered and capped: 0, 3 and 50 rooms", async () => {
+  const { roomsSentence } = await import("../src/rooms-line.mjs");
+  const room = (i, extra = {}) => ({ id: `r${i}`, name: `room-${String(i).padStart(2, "0")}`, joined: false, members: ["Alex"], lastTs: i, ...extra });
+  assert.equal(roomsSentence({ list: [], here: null, news: new Map() }), "Rooms you're in: main (you're here).");
+  const three = [room(1, { joined: true }), room(2), room(3, { joined: true })];
+  assert.equal(
+    roomsSentence({ list: three, here: "r1", news: new Map([["room-03", 2]]) }),
+    "Rooms you're in: room-01 (you're here), room-03 (2 new), main. Rooms you can join: room-02 (1 person).",
+  );
+  const fifty = Array.from({ length: 49 }, (_, i) => room(i + 1, { joined: i < 3 }));
+  const said = roomsSentence({ list: fifty, here: "r2", news: new Map([["main", 4]]) });
+  assert.match(said, /^Rooms you're in: room-02 \(you're here\), main \(4 new\), room-03, room-01\. Rooms you can join: room-49 \(1 person\), room-48/);
+  assert.match(said, /And 35 more: \/room <name> to join any\.$/);
+  assert.equal(said.match(/room-\d\d/g).length, 14, "fifteen listed with main, the rest counted");
 });

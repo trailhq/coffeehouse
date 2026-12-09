@@ -58,14 +58,21 @@ test('the pane lists the rooms you follow, to switch between, and the ones you c
     room: 'pricing',
     mine: [{ name: 'main', here: false, unread: 2 }, { name: 'pricing', here: true, unread: 0 }],
     joinable: [{ name: 'design', people: 1, by: null }],
+    // As the list shows them: where you are, what's new, then the rest.
+    list: [
+      { name: 'pricing', here: true, joined: true, unread: 0 },
+      { name: 'main', here: false, joined: true, unread: 2 },
+      { name: 'design', here: false, joined: false, unread: 0 },
+    ],
   })
   const view = roomView({ inRoom: true, ...s })
   expect(view.kind === 'room' && view.room).toBe('pricing')
 })
 
 test('with only main, or from an older script, the pane shows no Rooms section', () => {
-  expect(innerRooms({})).toEqual({ room: null, mine: [], joinable: [] })
-  expect(innerRooms({ room: 'main', rooms: [], elsewhere: [] })).toEqual({ room: null, mine: [], joinable: [] })
+  const onlyMain = { room: null, mine: [], joinable: [], list: [{ name: 'main', here: true, joined: true, unread: 0 }] }
+  expect(innerRooms({})).toEqual(onlyMain)
+  expect(innerRooms({ room: 'main', rooms: [], elsewhere: [] })).toEqual(onlyMain)
   const view = roomView({ inRoom: true })
   expect(view.kind === 'room' && view.room).toBe(null)
 })

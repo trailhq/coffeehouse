@@ -1131,6 +1131,7 @@ test('with a name already known, Start asks for nothing', async ($, on) => {
 
 // Rooms, one to a row, and who is in the room you're in.
 test('the rooms are a list, one to a row, and IN THIS ROOM seats its members with their pictures and a word for their state', async ($, on) => {
+  ;(on as any)('tool.list', () => ({ value: [] }))
   const toasts: string[] = []
   on('ui.toast', (_, e) => {
     toasts.push(e.text)
@@ -1157,7 +1158,14 @@ test('the rooms are a list, one to a row, and IN THIS ROOM seats its members wit
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   const texts = (await ui.findAll({ type: 'Text' })).map(t => String(t.text))
   const from = (label: string, n: number) => texts.slice(texts.indexOf(label), texts.indexOf(label) + n)
-  expect(from('ROOMS', 14)).toEqual(['ROOMS', '○', 'main', '2 new', 'Switch', '●', 'pricing', "you're here", '○', 'design', '1 person · by Ben', 'Join', '＋ New room', expect.anything()])
+  // New room is on the heading's row; each row is the control, with no button of its own.
+  expect(from('ROOMS (3)', 12)).toEqual(['ROOMS (3)', '+ New room', 'Press a room to switch to it.', '●', 'pricing', "you're here", '○ ', 'main', '  2 new', '○ ', 'design', '  not joined'])
+  expect(texts).not.toContain('Switch')
+  expect(texts).not.toContain('Join')
+  expect((await ui.find({ type: 'Button', key: 'room-main' }))?.props.label).toBe('Switch to main')
+  expect((await ui.find({ type: 'Button', key: 'room-design' }))?.props.label).toBe('Join design')
+  expect(await ui.find({ type: 'Button', key: 'room-pricing' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'rooms-all' })).toBeFalsy()
   const people = texts.slice(texts.indexOf('IN THIS ROOM (4)'))
   // The seats as main draws them (picture, name, last words), each with its
   // state in a word; karan, who isn't in this room, has no row, only a count.
@@ -1173,18 +1181,19 @@ test('the rooms are a list, one to a row, and IN THIS ROOM seats its members wit
   const opened = (await ui.findAll({ type: 'Text' })).map(t => String(t.text))
   expect(opened.indexOf('offline')).toBeGreaterThan(opened.findIndex(t => t.startsWith('Dee')))
   // The Unreads filter is the feed's own, under Rooms and above the messages; the header has only Invite.
-  expect(texts.indexOf('MESSAGES')).toBeGreaterThan(texts.indexOf('＋ New room'))
+  expect(texts.indexOf('MESSAGES')).toBeGreaterThan(texts.indexOf('design'))
   expect(texts.indexOf('Unreads ')).toBeGreaterThan(texts.indexOf('MESSAGES'))
   expect(texts.indexOf('Unreads ')).toBeLessThan(texts.findIndex(t => /^IN THIS ROOM/.test(t)))
-  expect(texts.indexOf('＋ Invite')).toBeLessThan(texts.indexOf('ROOMS'))
+  expect(texts.indexOf('+ Invite')).toBeLessThan(texts.indexOf('ROOMS (3)'))
   // The header has no compose button: a message is written in the prompt.
   expect(await ui.find({ type: 'Button', key: 'new-message' })).toBeFalsy()
-  expect(texts.some(t => /New message|✎|^＋ New$/.test(t))).toBe(false)
+  expect(texts.some(t => /New message|✎/.test(t))).toBe(false)
   // Nothing about folders, or where messages are posted.
   for (const t of texts) expect(/folder|Messages from here/.test(t)).toBe(false)
-  await ui.press({ key: 'switch-main' })
+  await ui.press({ key: 'room-main' })
   expect(toasts.at(-1)).toBe("You're in main now.")
-  await ui.press({ key: 'join-room-design' })
+  // No server to call here, so joining falls back to the command in the prompt.
+  await ui.press({ key: 'room-design' })
   expect(filled.at(-1)).toBe('/room design')
   await ui.press({ key: 'new-room' })
   expect(filled.at(-1)).toBe('/room ')
@@ -1226,8 +1235,8 @@ test('with others in the coffeehouse, Invite in the header or under the people o
   // Not shown until asked for, and nothing is fetched.
   expect(await ui.find({ type: 'Button', key: 'copy-invite' })).toBeFalsy()
   expect(made).toBe(0)
-  expect(await texts()).toContain('＋ Invite')
-  expect(await texts()).toContain('＋ Invite a teammate')
+  expect(await texts()).toContain('+ Invite')
+  expect(await texts()).toContain('+ Invite a teammate')
 
   await ui.press({ key: 'invite-open' })
   expect(made).toBe(1)
@@ -1285,5 +1294,59 @@ test('with nothing new, the row above the feed still has the Unreads filter', as
   expect(await ui.find({ type: 'Button', key: 'unreads' })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: 'MESSAGES' })).toBeTruthy()
   expect(await ui.find({ type: 'Button', key: 'looked' })).toBeFalsy()
+  await ui.unmount()
+})
+
+// The Rooms list with none, and with fifty.
+test('with only main, Rooms is one row and the heading still offers New room', async ($, on) => {
+  await roomSession($, on, { status: () => STATUS })
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const texts = (await ui.findAll({ type: 'Text' })).map(t => String(t.text))
+  expect(texts.slice(texts.indexOf('ROOMS (1)'), texts.indexOf('ROOMS (1)') + 5)).toEqual(['ROOMS (1)', '+ New room', '●', 'main', "you're here"])
+  // One room: nothing to press, so no hint.
+  expect(texts).not.toContain('Press a room to switch to it.')
+  await ui.unmount()
+})
+
+test('fifty rooms: eight rows, the one you are in first, then Show all 50; pressing a room not joined joins it', async ($, on) => {
+  const ROOM_TOOL = 'mcp__plugin_coffeehouse_coffeehouse__room'
+  const calls: { tool: string; args: object }[] = []
+  const toasts: string[] = []
+  ;(on as any)('tool.list', () => ({ value: [{ name: ROOM_TOOL }] }))
+  on('mcp.call', (_, e) => {
+    calls.push(e as unknown as { tool: string; args: object })
+    return { value: { content: [{ type: 'text', text: "Joined room-49. You're in room-49 now." }], isError: false } }
+  })
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  const name = (i: number) => `room-${String(i).padStart(2, '0')}`
+  const fifty = {
+    ...STATUS,
+    room: name(7),
+    elsewhere: [{ name: name(3), unread: 4, forMe: 0 }],
+    rooms: Array.from({ length: 49 }, (_, i) => ({ name: name(i + 1), joined: i < 10, here: i + 1 === 7, people: 2, by: 'Ben', at: i + 1 })),
+  }
+  await roomSession($, on, { status: () => fifty })
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const rows = async () => (await ui.findAll({ type: 'Text' })).map(t => String(t.text)).filter(t => /^(room-\d\d|main)$/.test(t))
+  // Where you are, what has something new, the others you're in by latest activity.
+  expect(await rows()).toEqual([name(7), name(3), name(10), name(9), name(8), name(6), name(5), name(4)])
+  expect(await ui.find({ type: 'Text', text: 'ROOMS (50)' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'Show all 50 ▾' })).toBeTruthy()
+  await ui.press({ key: 'rooms-all' })
+  const all = await rows()
+  expect(all).toHaveLength(50)
+  // Then the ones not joined, most recently active first.
+  expect(all.slice(10, 13)).toEqual(['main', name(49), name(48)])
+  expect(await ui.find({ type: 'Text', text: 'Show fewer ▴' })).toBeTruthy()
+  await ui.press({ key: `room-${name(49)}` })
+  expect(calls.at(-1)).toMatchObject({ tool: 'room', args: { action: 'open', name: name(49) } })
+  expect(toasts.at(-1)).toBe("You're in room-49 now.")
+  await ui.press({ key: 'rooms-all' })
+  expect(await rows()).toHaveLength(8)
   await ui.unmount()
 })
