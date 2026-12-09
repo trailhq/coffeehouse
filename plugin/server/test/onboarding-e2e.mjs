@@ -7,7 +7,11 @@
 // 3. The repo directory: a room started in a repo, with no file committed,
 //    is offered to whoever starts in a clone, and joins by its number.
 // 4. Rotation: members stay, the old code says to pull the repo, the badge
-//    keeps working, and .coffeehouse.json gets the new invite.
+//    keeps working, and .coffeehouse.json gets the new code in place of the
+//    up1. invite it had.
+// 5. A repo that publishes its room by code: a clone joins from the file, a
+//    session joins it by itself, and after a rotation a member who pulls
+//    takes the new token from the newer code.
 //
 // Usage: node test/onboarding-e2e.mjs [relayUrl]
 
@@ -19,7 +23,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { decodeInvite, encodeInvite } from "../src/invite.mjs";
+import { codeForRepo, decodeInvite, encodeInvite } from "../src/invite.mjs";
+import { repoKeyOf, rootCommits } from "../src/repo.mjs";
+import { publishRoom } from "../src/rooms.mjs";
 import { Store } from "../src/store.mjs";
 import { CODE, inviteIn } from "./invite-of.mjs";
 
@@ -103,14 +109,26 @@ fs.writeFileSync(path.join(repo, "README.md"), "hi");
 git(repo, "add", ".");
 git(repo, "commit", "-q", "-m", "first");
 const r = await session(repo);
-const rStarted = await r.call("start", { name: "Rhea", visibility: "public" });
+// Started as the pane starts it (share_with_repo left false): open to anyone
+// sent the code, and not listed under the repo.
+const rStarted = await r.call("start", { name: "Rhea", visibility: "public", share_with_repo: false });
+assert.match(rStarted, /Only people you send the code to can join\./);
 const rCode = inviteIn(rStarted);
+const repoRooms = async () => (await (await fetch(`${relay}/repos/${repoKeyOf(rootCommits(repo)[0])}/rooms`)).json()).rooms;
+await until("Rhea connected", () => new Store(r.home, repo).state().connected);
+await wait(4000); // well past the connect, when a listing used to happen
+assert.deepEqual(await repoRooms(), [], "a pane Start isn't in the repo's directory");
+assert.deepEqual(new Store(r.home, repo).room().registered ?? [], []);
+// Share with the repo, pressed: listed within seconds, without a reconnect.
+assert.equal(publishRoom(new Store(r.home, repo), os.tmpdir()).ok, true);
 await until("the room listed under its repo", () => (new Store(r.home, repo).room()?.registered ?? []).length > 0);
+assert.equal((await repoRooms()).length, 1, "listed once shared");
+console.log("pane start unlisted, listed after Share ok");
 const clone = path.join(tmp("clone-"), "repo");
 execFileSync("git", ["clone", "-q", `file://${repo}`, clone], { stdio: "ignore" });
 const e = await session(clone);
 const offered = await e.call("start", { name: "Emil", visibility: "public" });
-assert.match(offered, /No room was started: this repo already has one/);
+assert.match(offered, /No coffeehouse was started: this repo already has one/);
 assert.match(offered, /0\. "[^"]+" \(public, listed on the relay by a member of that room\): join it with the join tool and repo_room: 0\./);
 assert.match(await e.call("join", { repo_room: 0, name: "Emil" }), /Joined as Emil/);
 console.log("directory ok");
@@ -123,7 +141,11 @@ const rotated = await r.call("rotate");
 assert.match(rotated, /invite was changed/);
 const after = new Store(r.home, repo).room();
 assert.notEqual(after.token, before.token);
-assert.equal(decodeInvite(JSON.parse(fs.readFileSync(path.join(repo, ".coffeehouse.json"), "utf8")).invite).token, after.token, "the repo file has the new invite");
+// The file had an up1. invite: it gets the new code, and keeps an invite,
+// the new one, for plugins from before codes.
+const rotatedFile = JSON.parse(fs.readFileSync(path.join(repo, ".coffeehouse.json"), "utf8"));
+assert.deepEqual({ ...rotatedFile, invite: undefined }, { room: after.room, code: codeForRepo(after.relayUrl, after.code), invite: undefined }, "the repo file has the new code");
+assert.equal(decodeInvite(rotatedFile.invite).token, after.token, "and the new invite beside it");
 await assert.rejects(x.call("join", { invite: rCode, name: "Late" }), /invite was changed: pull the repo/);
 const badgeRes = await fetch(`${badge}.json`);
 assert.equal(badgeRes.status, 200, "the badge from before still answers");
@@ -133,5 +155,68 @@ assert.equal(new Store(e.home, clone).room().token, before.token, "Emil still ho
 await until("Emil back in with the old token", async () => /Rhea/.test(await e2.call("status")));
 console.log("rotation ok");
 
-for (const s of [a, b2, c, d, x, p, q, r, e2]) await s.close();
+// 5. A repo that publishes its room by code.
+const pub = tmp("repo-");
+git(pub, "init", "-q", "-b", "main");
+fs.writeFileSync(path.join(pub, "README.md"), "hi");
+git(pub, "add", ".");
+git(pub, "commit", "-q", "-m", "first");
+const s1 = await session(pub);
+const s1Code = inviteIn(await s1.call("start", { name: "Sana", visibility: "public" }));
+const s1Room = await until("Sana's code saved", () => new Store(s1.home, pub).room()?.code && new Store(s1.home, pub).room());
+await wait(2000); // past the code made once connected
+assert.equal(new Store(s1.home, pub).room().code, s1Code, "one code: the one start showed is the one the room keeps");
+const shared = publishRoom(new Store(s1.home, pub), os.tmpdir());
+assert.equal(shared.ok, true, JSON.stringify(shared));
+const pubFile = JSON.parse(fs.readFileSync(path.join(pub, ".coffeehouse.json"), "utf8"));
+assert.deepEqual(Object.keys(pubFile).sort(), ["code", "name", "room"], "the room goes in by its code");
+assert.equal(pubFile.code, codeForRepo(s1Room.relayUrl, s1Room.code));
+assert.doesNotMatch(JSON.stringify(pubFile), /up1\./);
+git(pub, "add", ".");
+git(pub, "commit", "-q", "-m", "publish the room");
+const pubClone = path.join(tmp("clone-"), "repo");
+execFileSync("git", ["clone", "-q", `file://${pub}`, pubClone], { stdio: "ignore" });
+const f = await session(pubClone);
+const fOffered = await f.call("start", { name: "Farid", visibility: "public" });
+assert.match(fOffered, /0\. "[^"]+" \(public[^)]*\): join it with the join tool and repo_room: 0\./, fOffered);
+assert.match(await f.call("join", { repo_room: 0, name: "Farid" }), /Joined as Farid/);
+assert.equal(new Store(f.home, pubClone).room().code, s1Room.code, "Farid keeps the code he joined with");
+assert.match(await until("Farid to see Sana", async () => ((await f.call("status")).includes("Sana") ? "Sana" : null)), /Sana/);
+// Someone who already uses Coffeehouse on this relay (Chen) opens a clone:
+// joined by itself, the code looked up for them.
+const autoClone = path.join(tmp("clone-"), "repo");
+execFileSync("git", ["clone", "-q", `file://${pub}`, autoClone], { stdio: "ignore" });
+const g = await session(autoClone, c.home);
+await g.call("status").catch(() => null);
+const gRoom = await until("Chen to join the repo's room by itself", () => new Store(c.home, autoClone).room());
+assert.equal(gRoom.room, s1Room.room);
+assert.equal(gRoom.name, "Chen");
+// Rotation: the file gets a new code; Farid, still on the old token, pulls
+// and takes the new one through it.
+const sBefore = new Store(s1.home, pub).room();
+assert.match(await s1.call("rotate"), /now has the room's new code/);
+const sAfter = new Store(s1.home, pub).room();
+assert.notEqual(sAfter.code, sBefore.code);
+assert.equal(JSON.parse(fs.readFileSync(path.join(pub, ".coffeehouse.json"), "utf8")).code, codeForRepo(sAfter.relayUrl, sAfter.code));
+git(pub, "commit", "-q", "-am", "new room code");
+await until("Farid told his token was rotated away", () => new Store(f.home, pubClone).state().tokenCurrent === false);
+await f.close();
+execFileSync("git", ["-C", pubClone, "pull", "-q"], { stdio: "ignore" });
+const f2 = await session(pubClone, f.home);
+await f2.call("status").catch(() => null);
+await until("Farid to take the new token from the newer code", () => new Store(f.home, pubClone).room()?.token === sAfter.token);
+assert.equal(new Store(f.home, pubClone).room().code, sAfter.code);
+await until("Farid back in with the new token", async () => /Sana/.test(await f2.call("status")));
+// A file whose room doesn't match the room its code opens is refused, also
+// when the code is pasted (the room pane, or the agent reading the file).
+const odd = tmp("odd-");
+git(odd, "init", "-q", "-b", "main");
+fs.writeFileSync(path.join(odd, ".coffeehouse.json"), JSON.stringify({ room: "z".repeat(24), code: codeForRepo(sAfter.relayUrl, sAfter.code) }));
+const h = await session(odd);
+await assert.rejects(h.call("join", { invite: codeForRepo(sAfter.relayUrl, sAfter.code), name: "Hana" }), /opens another room than the one it names/);
+assert.equal(new Store(h.home, odd).room(), null, "nothing kept");
+await h.close();
+console.log("published code ok");
+
+for (const s of [a, b2, c, d, x, p, q, r, e2, s1, f2, g]) await s.close();
 console.log("ONBOARDING E2E PASS");

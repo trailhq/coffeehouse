@@ -35,3 +35,8 @@ jobs:
       - name: Relay tests
         working-directory: relay
         run: npm ci && npm test
+      # The npm package runs the server's own tools and reads their answers,
+      # against the bundle this checkout builds.
+      - name: Installer tests
+        working-directory: installer
+        run: npm run bundle && npm test

@@ -29,5 +29,8 @@ export function roomsConfig(policy) {
     visibilities: policy.privateOnly ? ["private"] : ["public", "private"],
     inviteTtlHours: policy.ttlHours,
     repoDirectory: policy.repoDirectory,
+    // This relay keeps rooms inside a coffeehouse (the `rooms` frames); a
+    // plugin sends their frames only to a relay that says so.
+    inner: true,
   };
 }

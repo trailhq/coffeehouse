@@ -8,9 +8,11 @@ import { VERSION_FILES, nextVersion, setVersion } from "../scripts/set-version.m
 
 const plugin = path.join(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
-// A copy of the plugin's version files, to change without touching the repo's.
+// A copy of the plugin's version files, to change without touching the
+// repo's: the plugin folder inside a repo folder of its own, since one file
+// (the npm package's) is beside the plugin, not in it.
 function copyOfVersionFiles() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-version-"));
+  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-version-")), "plugin");
   for (const f of VERSION_FILES) {
     fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
     fs.copyFileSync(path.join(plugin, f), path.join(dir, f));

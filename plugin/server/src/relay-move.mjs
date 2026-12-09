@@ -58,7 +58,7 @@ export async function relayMove({ relayUrl, defaultRelay, probe = relayAt }) {
 // everything else stay. Gives back the room as it was, for undoMove.
 export function moveRoom(store, to) {
   const before = store.room();
-  const { code, registered, ...rest } = before;
+  const { code, myCode, registered, ...rest } = before;
   store.saveRoom({ ...rest, relayUrl: to, movedFrom: before.relayUrl });
   return before;
 }

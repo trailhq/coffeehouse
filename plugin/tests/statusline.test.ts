@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { isWakeTurn, wakeLine, wakeRules } from '../hooks/statusline'
+import { headline, isWakeTurn, wakeLine, wakeRules, welcomePrompt } from '../hooks/statusline'
 
 const ME = { inRoom: true, name: 'Prathamesh', connected: true }
 const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?' }] }
@@ -7,9 +7,9 @@ const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?'
 // `inside`: what check-inbox says of a path a woken review turn wants to
 // read (whether it is inside the review copies); 'fail' is the check failing.
 // `skill`: what check-inbox says of a skill such a turn wants to load.
-// `pane`: this client takes the /room command ('broken': but can't open the pane).
+// `pane`: this client takes the /house command ('broken': but can't open the pane).
 // `roomShown`: the room pane is on screen when a wake starts.
-// `noNode`: what bin/node.sh says when it finds no Node. `noSh`: there is no sh to run it with.
+// `noNode`: what scripts/node.sh says when it finds no Node. `noSh`: there is no sh to run it with.
 type Options = { noNode?: string; noSh?: boolean; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail' }
 
 // What check-inbox's prompt hook gives the agent for a one-line wake: the
@@ -42,7 +42,7 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
   let period = 0
   on('session.cwd', () => ({ value: '/work/app' }))
   if (opts.pane) {
-    on('command.register', () => ({ value: { command: 'room' } }))
+    on('command.register', () => ({ value: { command: 'house' } }))
     on('session.surfaces', () => ({ value: ['terminal'] }))
     on('store.get', () => ({ value: undefined }))
     on('store.delete', () => ({ value: undefined }))
@@ -98,6 +98,7 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
       shown.suggested.push(e.argv.slice(-2).join(' '))
       return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
     }
+    if (e.argv.at(-1) === 'welcomed') return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
     if (e.argv.at(-2) === 'answered' || e.argv.at(-1) === 'seen') {
       shown.notes.push(e.argv.slice(e.argv.at(-1) === 'seen' ? -1 : -2).join(' '))
       return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
@@ -211,12 +212,188 @@ test('says offline when the room is not connected', async ($, on) => {
   expect(await band($)).toBe('○ Coffeehouse offline · reconnecting')
 })
 
-test('shows nothing in a folder that is not in a room', async ($, on) => {
-  const shown = engine(on, [{ inRoom: false }], 0)
+// Outside a room the line says Coffeehouse is here, dim, with the way in;
+// before, a new install showed nothing at all.
+test('outside a room the line says Coffeehouse is here, and its button opens the pane to start or join', async ($, on) => {
+  const shown = engine(on, [{ inRoom: false, dir: '/work/app', offer: null }], 0, { pane: true })
   await start($)
 
-  expect(await band($)).toBe(undefined)
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  expect(await lineOf(ui)).toBe('☕ Coffeehouse · Start a coffeehouse for this project and invite a teammate')
+  expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Start /house')
+  await ui.press({ key: 'room' })
+  expect(shown.opened).toEqual(['room'])
   expect(shown.toasts).toEqual([])
+  expect(shown.prompts).toEqual([])
+  await ui.unmount()
+})
+
+test('when the repo has a room to join, the line says that instead', async ($, on) => {
+  engine(on, [{ inRoom: false, dir: '/work/app', offer: { kind: 'repo' } }], 0, { pane: true })
+  await start($)
+
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  expect(await lineOf(ui)).toBe('☕ This repo has a coffeehouse · Join it')
+  expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Join /house')
+  await ui.unmount()
+})
+
+test('an older status script that only says it is outside a room still gets the line', async ($, on) => {
+  engine(on, [{ inRoom: false }], 0)
+  await start($)
+
+  expect(await band($)).toBe('☕ Coffeehouse · Start a coffeehouse for this project and invite a teammate')
+})
+
+// Hide takes the line away for that folder, in this session and later ones,
+// so it never nags; another folder still has it.
+test('Hide removes the outside-a-room line for that folder for good, and says how to get back', async ($, on) => {
+  const kept: Record<string, unknown> = {}
+  on('store.set', (_: unknown, e: { key: string; value: unknown }) => {
+    kept[e.key] = e.value
+    return { value: undefined }
+  })
+  const shown = engine(on, [{ inRoom: false, dir: '/work/app', offer: null }], 0, { pane: true })
+  await start($)
+
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  expect((await ui.find({ type: 'Button', key: 'hide-line' }))?.props.label).toBe('Hide')
+  await ui.press({ key: 'hide-line' })
+  expect(kept.hiddenOutside).toEqual(['/work/app'])
+  expect(shown.toasts).toEqual(['Hidden in this folder. /house still opens Coffeehouse.'])
+  await ui.unmount()
+  expect(await band($)).toBe(undefined)
+})
+
+test('a folder hidden in an earlier session draws nothing; another folder still has the line', async ($, on) => {
+  on('store.get', (_: unknown, e: { key: string }) => ({ value: e.key === 'hiddenOutside' ? ['/work/app'] : undefined }))
+  engine(on, [{ inRoom: false, dir: '/work/app', offer: null }, { inRoom: false, dir: '/work/other', offer: null }], 1)
+  await start($)
+
+  expect(await band($)).toBe('☕ Coffeehouse · Start a coffeehouse for this project and invite a teammate')
+})
+
+test('a hidden folder still shows the room once it is in one', async ($, on) => {
+  on('store.get', (_: unknown, e: { key: string }) => ({ value: e.key === 'hiddenOutside' ? ['/work/app'] : undefined }))
+  engine(on, [{ inRoom: false, dir: '/work/app', offer: null }, { ...ME, others: [], unread: 0, latest: null, memberCount: 1 }], 1)
+  await start($)
+  expect(await band($)).toBe('○ Just you so far')
+})
+
+// A room nobody else has ever been in: the line leads with the next step.
+test('a room of one leads with inviting a teammate; once anyone has been in it, it reads as before', async ($, on) => {
+  engine(on, [{ ...ME, others: [], unread: 0, latest: null, memberCount: 1 }], 0, { pane: true })
+  await start($)
+
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  expect(await lineOf(ui)).toBe('○ Just you so far')
+  expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Invite a teammate /house')
+  expect(await ui.find({ type: 'Button', key: 'hide-line' })).toBeFalsy()
+  await ui.unmount()
+  expect(headline({ ...ME, others: [], memberCount: 2 })?.lead).toBe('No one else online · all caught up')
+  // An older status script doesn't count members.
+  expect(headline({ ...ME, others: [] })?.lead).toBe('No one else online · all caught up')
+  expect(headline({ ...ME, others: ['Maya'], memberCount: 2 })?.action).toBe(undefined)
+})
+
+// Someone's first join: a toast at once, and the line says so with Welcome,
+// which has the person's own agent draft a welcome for their yes.
+test('a first join toasts at once and leads the line; Welcome drafts a welcome and sends nothing', async ($, on) => {
+  const alone = { ...ME, others: [], unread: 0, latest: null, memberCount: 1 }
+  const joined = { ...ME, others: ['Maya'], unread: 0, latest: null, memberCount: 2, joined: [{ name: 'Maya', at: 1000 }] }
+  const after = { ...ME, others: ['Maya'], unread: 0, latest: null, memberCount: 2, joined: [] }
+  const shown = engine(on, [alone, joined, joined, after], 2)
+  await start($)
+
+  expect(shown.toasts).toEqual(['Maya joined the coffeehouse · app'])
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  expect(await lineOf(ui)).toBe('● Maya joined the coffeehouse · Online: Maya')
+  expect((await ui.find({ type: 'Button', key: 'welcome' }))?.props.label).toBe('Welcome Maya')
+  await ui.press({ key: 'welcome' })
+  expect(shown.late).toEqual([
+    'Draft a short welcome to "Maya", who just joined the coffeehouse, addressed to them: what it\'s working on, who\'s on what, and what\'s open to pick up. Show me the draft set apart as a quote and end on exactly: Send it?',
+  ])
+  // The notice is cleared in the store, and nothing was sent or woken.
+  expect(shown.ran.some(argv => argv.at(-1) === 'welcomed')).toBe(true)
+  expect(shown.sends).toEqual([])
+  expect(shown.prompts).toEqual([])
+  await ui.unmount()
+  expect(await band($)).toBe('● Online: Maya · all caught up')
+})
+
+test('someone already in the room when the session starts is not toasted; several joins are named together', async ($, on) => {
+  const waiting = { ...ME, others: ['Maya'], unread: 0, latest: null, joined: [{ name: 'Maya', at: 1000 }] }
+  const more = { ...ME, others: ['Maya', 'Sam'], unread: 0, latest: null, joined: [{ name: 'Maya', at: 1000 }, { name: 'Sam', at: 2000 }] }
+  const shown = engine(on, [waiting, more, more], 2)
+  await start($)
+
+  expect(shown.toasts).toEqual(['Sam joined the coffeehouse · app'])
+  const line = headline(more)
+  expect(line?.lead).toBe('Maya, Sam joined the coffeehouse')
+  expect(line?.action).toBe('Welcome them')
+  expect(welcomePrompt(['Maya', 'Sam'])).toContain('Draft a short welcome to "Maya" and "Sam", who just joined')
+})
+
+test('a question to me outranks a join on the line, and the join is still toasted', async ($, on) => {
+  const quiet = { ...ME, others: [], unread: 0, latest: null }
+  const both = { ...ME, ...ASKED, others: ['Shrish', 'Maya'], unread: 1, toAnswer: 1, latest: null, latestForMe: null, unreadForMe: 0, joined: [{ name: 'Maya', at: 5 }] }
+  const shown = engine(on, [quiet, both], 1)
+  await start($)
+
+  expect(shown.toasts).toEqual(['Maya joined the coffeehouse · app'])
+  expect((await band($))?.startsWith('↩ Shrish asked you')).toBe(true)
+})
+
+test("when the repo's coffeehouse has a name, the line says whose it is and what to do", async ($, on) => {
+  engine(on, [{ inRoom: false, dir: '/work/app', offer: { kind: 'repo', name: 'infra' } }], 0, { pane: true })
+  await start($)
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  expect(await lineOf(ui)).toBe("☕ infra is this repo's coffeehouse · Join it")
+  expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Join /house')
+  await ui.unmount()
+})
+
+// Welcome is beside the way into the coffeehouse, never in place of it.
+test('with Welcome on the line, the line still opens the pane and /house keeps its button', async ($, on) => {
+  const joined = { ...ME, room: 'pricing', elsewhere: [{ name: 'main', unread: 0, forMe: 0 }], others: ['Maya'], unread: 0, latest: null, memberCount: 2, joined: [{ name: 'Maya', at: 1000 }] }
+  const shown = engine(on, [joined], 0, { pane: true })
+  await start($)
+
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  expect(await lineOf(ui)).toBe('● #pricing · Maya joined the coffeehouse · Online: Maya')
+  expect((await ui.find({ type: 'Button', key: 'welcome' }))?.props.label).toBe('Welcome Maya')
+  expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('/house')
+  await ui.press({ key: 'room' })
+  await ui.press({ key: 'room-line' })
+  expect(shown.opened).toEqual(['room', 'room'])
+  expect(shown.late).toEqual([])
+  await ui.unmount()
+})
+
+test('in a room inside the coffeehouse, the line keeps Open the coffeehouse /house', async ($, on) => {
+  const s = { ...ME, room: 'pricing', elsewhere: [{ name: 'main', unread: 2, forMe: 0 }], others: ['Asha'], active: ['Asha'], unread: 0, latest: null, memberCount: 2 }
+  const shown = engine(on, [s], 0, { pane: true })
+  await start($)
+
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  expect(await lineOf(ui)).toBe('● #pricing · Active: Asha · all caught up · 2 new in main')
+  expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Open the coffeehouse /house')
+  await ui.press({ key: 'room' })
+  expect(shown.opened).toEqual(['room'])
+  await ui.unmount()
+})
+
+test('Welcome leaves a prompt the person is writing alone', async ($, on) => {
+  const joined = { ...ME, others: ['Maya'], unread: 0, latest: null, joined: [{ name: 'Maya', at: 1000 }] }
+  const shown = engine(on, [joined], 0, { draft: 'half a thought' })
+  await start($)
+
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+  await ui.press({ key: 'welcome' })
+  expect(shown.late).toEqual([])
+  expect(shown.toasts).toEqual(["Send or clear what's in the prompt box, then press Welcome Maya again."])
+  expect(shown.ran.some(argv => argv.at(-1) === 'welcomed')).toBe(false)
+  await ui.unmount()
 })
 
 test('says so when the status script fails', async ($, on) => {
@@ -312,7 +489,7 @@ test('wakes for a message once the running turn ends', async ($, on) => {
   expect(shown.prompts.length).toBe(1)
 })
 
-// bin/node.sh found no Node: the headline is what went wrong, whole, and
+// scripts/node.sh found no Node: the headline is what went wrong, whole, and
 // where the steps are, not "can't read the room" cut short.
 test('says Coffeehouse needs Node, and where the steps to fix it are, when there is none to run with', async ($, on) => {
   const wrong = "Coffeehouse couldn't start: it needs Node 18 or later and couldn't find it."
@@ -320,7 +497,7 @@ test('says Coffeehouse needs Node, and where the steps to fix it are, when there
   await start($)
 
   expect(await band($)).toBe(`○ ${wrong} Run /coffeehouse:start for the steps to fix it.`)
-  expect(ran[0]!.slice(0, 2).join(' ')).toMatch(/^sh .*\/bin\/node\.sh$/)
+  expect(ran[0]!.slice(0, 2).join(' ')).toMatch(/^sh .*\/scripts\/node\.sh$/)
   expect(ran[0]![2]).toMatch(/\/hooks\/check-inbox\.mjs$/)
 })
 
@@ -476,7 +653,7 @@ test('a narrow band keeps whether my question was seen, without its quote', asyn
 // active and what waits on me, and a press anywhere on it opens the pane: the
 // line is a button, and so is the label at its end, which names the command.
 // Nothing opens in the bar itself.
-test('the whole line opens the pane, and so does its label, Open the room /room', async ($, on) => {
+test('the whole line opens the pane, and so does its label, Open the coffeehouse /house', async ($, on) => {
   const questions = [{ seq: 1, from: 'Prats', body: 'should the page stay up?' }]
   const people = [{ name: 'Prats', online: true, said: 'should the page stay up?', ago: '1m ago' }]
   const fresh = [{ seq: 3, from: 'Nithin', kind: 'answer', to: ['Prathamesh'], replyToMe: true, body: 'yes, taking track 4', ago: '1m ago' }]
@@ -488,7 +665,7 @@ test('the whole line opens the pane, and so does its label, Open the room /room'
   const line = '↩ Prats asked you: "should the page stay…" · 7 new · Active: Prats, Aarsh · 4 idle'
   expect(await lineOf(ui)).toBe(line)
   const go = await ui.find({ type: 'Button', key: 'room' })
-  expect(go?.props.label).toBe('Open the room /room')
+  expect(go?.props.label).toBe('Open the coffeehouse /house')
   // The label is the way in, so it is drawn at full strength, not dim.
   expect(go?.props.dimColor).toBeFalsy()
   expect((await ui.find({ type: 'Button', key: 'room-line' }))?.props.label).toBe(line)
@@ -516,7 +693,7 @@ test("where the room command isn't taken, the bar has no button and the line sta
 
 // The label's words are the first thing a narrow band gives up: it goes back
 // to the command alone before the line loses a word.
-test('on a band too narrow for Open the room, the label is the command alone and the line is whole', async ($, on) => {
+test('on a band too narrow for Open the coffeehouse, the label is the command alone and the line is whole', async ($, on) => {
   engine(on, [{ ...ROOM, waitingOnMe: [Q_PRATS], active: ['Prats'], unread: 4 }], 0, { pane: true })
   await start($)
   const whole = '↩ Prats asked you: "should the page stay…" · 4 new · Active: Prats · 5 idle'
@@ -526,10 +703,10 @@ test('on a band too narrow for Open the room, the label is the command alone and
     await ui.unmount()
     return got
   }
-  const fits = [...whole].length + 1 + 'Open the room /room'.length + 5
-  expect(await at(fits)).toEqual({ label: 'Open the room /room', line: whole })
-  expect(await at(fits - 1)).toEqual({ label: '/room', line: whole })
-  expect(await at(75)).toEqual({ label: '/room', line: '↩ Prats asked you · 4 new · Active: Prats · 5 idle' })
+  const fits = [...whole].length + 1 + 'Open the coffeehouse /house'.length + 5
+  expect(await at(fits)).toEqual({ label: 'Open the coffeehouse /house', line: whole })
+  expect(await at(fits - 1)).toEqual({ label: '/house', line: whole })
+  expect(await at(75)).toEqual({ label: '/house', line: '↩ Prats asked you · 4 new · Active: Prats · 5 idle' })
 })
 
 test("if the pane can't open, the button puts the command in the prompt box", async ($, on) => {
@@ -539,7 +716,7 @@ test("if the pane can't open, the button puts the command in the prompt box", as
   const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: BAND })
   await ui.press({ key: 'room' })
   expect(shown.opened).toEqual([])
-  expect(shown.filled).toEqual(['/room'])
+  expect(shown.filled).toEqual(['/house'])
   await ui.unmount()
 })
 
@@ -623,7 +800,7 @@ test('a woken turn only drafts unless the person turned auto-answer on', async (
   expect(shown.prompts[0]).toContain("pass your reply to the send tool (kind answer, reply_to its number). It won't be sent")
   expect(shown.prompts[0]).toContain("waits on the question's card in the room pane, for me to send with one press")
   // The room isn't on screen: the reply is shown in the chat for one yes.
-  expect(shown.prompts[0]).toContain('show me the reply word for word as a quote (>) and ask "Send it?"')
+  expect(shown.prompts[0]).toContain('show me the reply word for word as a quote (>), with the number of the question it answers as #N, and ask "Send it?"')
   expect(shown.prompts[0]).toContain('call no tool but inbox and that send,')
   expect(shown.logs).toEqual([])
 })
@@ -674,7 +851,12 @@ test('with auto-answer on, a woken answer only answers a question waiting on the
 test('an answer the person sends themselves is not noted as answered for them', async ($, on) => {
   const shown = engine(on, [{ ...NONE, autoAnswer: true }, { ...QUESTION, autoAnswer: true }], 1)
   await wokenTurn($, on, [])
-  await $.turn.start({ text: 'answer them', turnId: 't2' })
+  // The person gives the answer themselves, Claude shows it, and they say yes.
+  await $.prompt.submit({ text: 'Reply to #1 with: HubSpot form.', turnId: 't2', wait: false, origin: { kind: 'composer' } })
+  await $.turn.start({ text: 'Reply to #1 with: HubSpot form.', turnId: 't2' })
+  await $.turn.complete({ answer: 'Your reply to Riley (#1):\n\n> HubSpot form.\n\nSend it?', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't2' })
+  await $.prompt.submit({ text: 'yes', turnId: 't3', wait: false, origin: { kind: 'composer' } })
+  await $.turn.start({ text: 'yes', turnId: 't3' })
   await $.tool.call({ tool: SEND, kind: 'answer', reply_to: 1, body: 'HubSpot form.' })
 
   expect(shown.sends).toEqual(['answer'])
@@ -731,7 +913,11 @@ test('with auto-answer on, a woken turn still cannot send a note or a question',
 test("sends in the person's own turns are left alone", async ($, on) => {
   const shown = engine(on, [{ ...NONE, autoAnswer: true }, { ...QUESTION, autoAnswer: true }], 1)
   await wokenTurn($, on, [])
-  await $.turn.start({ text: 'tell them', turnId: 't2' })
+  await $.prompt.submit({ text: 'tell the room I pushed the fix.', turnId: 't2', wait: false, origin: { kind: 'composer' } })
+  await $.turn.start({ text: 'tell the room I pushed the fix.', turnId: 't2' })
+  await $.turn.complete({ answer: 'To the room:\n\n> I pushed the fix.\n\nSend it?', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't2' })
+  await $.prompt.submit({ text: 'yes', turnId: 't3', wait: false, origin: { kind: 'composer' } })
+  await $.turn.start({ text: 'yes', turnId: 't3' })
   await $.tool.call({ tool: SEND, kind: 'tell', body: 'I pushed the fix.' })
 
   expect(shown.sends).toEqual(['tell'])
@@ -976,7 +1162,7 @@ test("a turn woken for a review may review it: the review tool's reading actions
     { tool: REVIEW_TOOL, action: 'post', seq: 1 },
     { tool: REVIEW_TOOL, seq: 1 },
     { tool: 'Read', file_path: '/home/me/.ssh/id_rsa' },
-    { tool: 'Read', file_path: `${COPY}/../../room.json` },
+    { tool: 'Read', file_path: `${COPY}/../../house.json` },
     { tool: 'Read' },
     { tool: 'Grep', pattern: 'token' },
     { tool: 'Glob', pattern: '**/*' },
@@ -1141,6 +1327,16 @@ test('a woken turn cannot send a review\'s decisions, or any review message but 
   expect(shown.logs.length).toBe(1)
 })
 
+test('a woken turn reads and answers only in the room it was woken in', async ($, on) => {
+  engine(on, [{ ...NONE, autoAnswer: true }, { ...REVIEW_ASK, autoAnswer: true }], 1, { inside: insideCopy })
+  const results = await wokenTurn($, on, [
+    { kind: 'answer', reply_to: 1, to: ['Rushabh'], body: 'Yes.', room: 'pricing' },
+    { kind: 'answer', reply_to: 1, to: ['Rushabh'], body: 'Yes.' },
+  ])
+  expect(results[0].deny).toContain('only in the room it was woken in')
+  expect(results[1].deny).toBe(undefined)
+})
+
 test('the wake the person sees is one line: what arrived, what the turn is for, and how to take over', async ($, on) => {
   const shown = engine(on, [{ ...NONE, autoAnswer: true }, { ...REVIEW_ASK, autoAnswer: true }], 1)
   await start($)
@@ -1174,4 +1370,16 @@ test("when the prompt hook never ran, the woken turn's first tool call is refuse
   expect(results[1].deny).toBe(undefined)
   expect(results[2].deny).toContain('none of those')
   expect(shown.late).toEqual([])
+})
+
+test('with no coffeehouse, the button keeps its word beside a docked pane and gives it up only on a narrow band', async ($, on) => {
+  engine(on, [{ inRoom: false, dir: '/work/app', offer: null }], 0, { pane: true })
+  await start($)
+  // 83 columns: the band beside a docked pane, where the sentence doesn't fit whole.
+  let ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: { ...BAND, bodyColumns: 83 } })
+  expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Start /house')
+  await ui.unmount()
+  ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: { ...BAND, bodyColumns: 48 } })
+  expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('/house')
+  await ui.unmount()
 })

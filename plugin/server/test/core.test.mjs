@@ -723,8 +723,11 @@ test("a session in a repo that publishes its room is offered it, and asked befor
   assert.match(out, /This repo has a coffeehouse/);
   assert.match(out, /don't join unless they say yes/);
   assert.match(out, /Ask what name/);
-  // No room published: nothing to say.
-  assert.equal(sessionHook(home, fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-repo-"))), "");
+  // No room published: no offer; that Coffeehouse is installed is said once
+  // for the folder (see first-exchange.test.mjs), then nothing.
+  const bare = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-repo-"));
+  assert.doesNotMatch(sessionHook(home, bare), /This repo has a coffeehouse/);
+  assert.equal(sessionHook(home, bare), "");
   // Already in a room: the usual line, no offer.
   new Store(home, repo).saveRoom({ relayUrl: "https://relay.example", room: "abc123", token: "t", key: "k", name: "Prats", member: "m" });
   assert.doesNotMatch(sessionHook(home, repo), /This repo has a coffeehouse/);
@@ -1134,10 +1137,25 @@ test("status names the room for the pane: its own name, else the folder's", () =
   const status = () =>
     JSON.parse(execFileSync(process.execPath, [HOOK, "status"], { env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, CLAUDE_PID: "", CLAUDE_PLUGIN_DATA: "" } }).toString());
   store.saveRoom({ relayUrl: "https://relay.example", room: "r1", token: "t", key: "k", name: "Rushabh" });
-  assert.equal(status().roomName, null, "a room with no name of its own");
+  assert.equal(status().roomName, "billing", "with no name of its own, the folder's, never a path");
   assert.equal(status().folder, "billing");
   store.saveRoom({ ...store.room(), label: "Billing <crew>\n" });
   assert.equal(status().roomName, "Billing crew", "cleaned, as any label from an invite or a repo file");
+});
+
+test("a coffeehouse is called by its repo's name without the owner, and never by a temporary folder's id", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-home-"));
+  const status = (dir) => JSON.parse(execFileSync(process.execPath, [HOOK, "status"], { env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, CLAUDE_PID: "", CLAUDE_PLUGIN_DATA: "" } }).toString());
+  const repo = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-")), "checkout-7f3a");
+  fs.mkdirSync(repo);
+  execFileSync("git", ["init", "-q"], { cwd: repo });
+  execFileSync("git", ["remote", "add", "origin", "git@github.com:acme/storefront.git"], { cwd: repo });
+  new Store(home, repo).saveRoom({ relayUrl: "https://relay.example", room: "r1", token: "t", key: "k", name: "Rushabh" });
+  assert.equal(status(repo).roomName, "storefront");
+  const spare = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-")), "Claude", "scratch-workspaces", "0b5e9c1d");
+  fs.mkdirSync(spare, { recursive: true });
+  new Store(home, spare).saveRoom({ relayUrl: "https://relay.example", room: "r2", token: "t", key: "k", name: "Rushabh" });
+  assert.equal(status(spare).roomName, null, "the pane then says Coffeehouse");
 });
 
 test("a badge links to the site's /open page for the repo its origin names", () => {

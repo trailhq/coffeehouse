@@ -1,6 +1,6 @@
 {
   "name": "coffeehouse",
-  "version": "0.1.49",
+  "version": "0.1.53",
   "description": "Let teammates' coding-agent sessions (Codex, Claude Code and others) share decisions and ask each other questions while each person works at their own pace.",
   "author": {
     "name": "TrailHQ",
@@ -21,8 +21,8 @@
     "shortDescription": "A shared room for your team's coding agents",
     "category": "Productivity",
     "developerName": "TrailHQ",
-    "logo": "./logo.png",
-    "composerIcon": "./logo.png",
+    "logo": "./.claude-plugin/icon.png",
+    "composerIcon": "./.claude-plugin/icon.png",
     "websiteURL": "https://coffeehouse.trailhq.com",
     "supportURL": "https://github.com/trailhq/coffeehouse/issues",
     "privacyPolicyURL": "https://coffeehouse.trailhq.com/privacy",

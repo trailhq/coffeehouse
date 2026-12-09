@@ -38,11 +38,21 @@ export function repoKeyOf(commit) {
   return createHash("sha256").update(`coffeehouse-repo:${commit}`).digest("base64url");
 }
 
-// Who lists a room under the repo they're in: its creator, or a member whose
-// repo publishes this very room. A member who joined from an unrelated
-// folder never does, or the room would show up under repos it isn't for.
-export function shouldRegister({ creator, repoFilePublishesThisRoom }) {
-  return creator === true || repoFilePublishesThisRoom === true;
+// Who lists a room under the repo they're in: its creator, once they chose
+// to share it with the repo (`shared`: the start skill's choice, or Share
+// with the repo in the pane), or a member whose repo publishes this very
+// room. A room started with one press in the pane is found only by the
+// people sent its code. A member who joined from an unrelated folder never
+// lists it, or the room would show up under repos it isn't for.
+export function shouldRegister({ creator, shared = false, repoFilePublishesThisRoom }) {
+  return (creator === true && shared === true) || repoFilePublishesThisRoom === true;
+}
+
+// Whether the person chose to share this room with its repo. A room already
+// listed (by a version from before this choice) counts as shared, so the
+// rooms people already find from their clones stay listed.
+export function sharedWithRepo(room) {
+  return room?.repoShare === true || (Array.isArray(room?.registered) && room.registered.length > 0);
 }
 
 // The repo's top folder, or null.
@@ -67,9 +77,10 @@ export function originUrl(dir) {
 // (in order) the relay's repo directory, the repo's .coffeehouse.json, and
 // rooms this person is in from another clone or worktree of the same repo.
 // One entry per room. Each is { source, label, visibility, joinable, ask?,
-// name?, invite? }; `invite` stays in the server, which joins with it, and
-// is never shown. A directory entry whose room is on another relay than the
-// one asked is dropped: it can't send credentials elsewhere.
+// name?, room?, invite? }; `invite` (credentials, or a published code's
+// text) stays in the server, which joins with it, and is never shown. A
+// directory entry whose room is on another relay than the one asked is
+// dropped: it can't send credentials elsewhere.
 export async function findRepoRooms({ projectDir, home, listRepoRooms, defaultRelay }) {
   const commits = rootCommits(projectDir);
   if (!commits.length) return [];
@@ -85,8 +96,11 @@ export async function findRepoRooms({ projectDir, home, listRepoRooms, defaultRe
   const top = repoTop(projectDir) ?? projectDir;
   const published = repoInvite(top);
   if (published) {
-    const { invite, file, roomName, ...credentials } = published;
-    add(credentials.relayUrl, credentials.room, { source: "file", label: roomName ?? path.basename(top), visibility: "public", joinable: true, invite: credentials });
+    // A published code is passed on as the text to join with, looked up only
+    // then; an up1. invite as its credentials.
+    const { invite, file, roomName, code, ...credentials } = published;
+    const how = code ? invite : credentials;
+    add(published.relayUrl, published.room, { source: "file", label: roomName ?? path.basename(top), visibility: "public", joinable: true, ...(code && { room: published.room }), invite: how });
   }
   for (const marker of privateMarkers(top)) {
     add(marker.relay, marker.room, { source: "file", label: marker.label, visibility: "private", joinable: false, ask: marker.ask });
