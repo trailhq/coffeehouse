@@ -1030,8 +1030,9 @@ export class Store {
     const messages = this.messages();
     const recent = messages.filter((m) => m.kind === "ask" && now - m.ts < PENDING_MS);
     // A ✓ from someone else closes a question as an answer does; 👀 doesn't.
-    const done = this.reactions().filter((r) => r.body === "done");
-    const answered = (ask) => messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from) || done.some((r) => r.reply_to === ask.seq && r.from !== ask.from);
+    // Each person's latest reaction counts.
+    const reacted = this.reactionsBySeq();
+    const answered = (ask) => messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from) || (reacted.get(ask.seq) ?? []).some((r) => r.what === "done" && r.who !== ask.from);
     // Replies often come as a plain message, not as an answer pointing at the
     // ask. So an ask is also closed once someone else has written after it
     // and its asker has since asked something new that did get answered.

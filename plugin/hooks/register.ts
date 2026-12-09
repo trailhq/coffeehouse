@@ -2,7 +2,7 @@ import type { On, Register } from 'claude-code'
 
 import { headlineHooks, headlineStartHooks, inWokenTurn } from './statusline'
 import { roomHooks } from './room'
-import { NO_CHAT_YES, NO_REACT_YES, REACT_TOOL, SEND_TOOL, forgetSaid, saidYesInChat, saidYesToReact } from './one-yes'
+import { NO_CHAT_YES, NO_REACT_YES, REACT_TOOL, SEND_TOOL, forgetSaid, saidYesInChat, saidYesToReact, takePress } from './one-yes'
 import { SECOND_ROOM_REASON, START_DENIED, START_TOOL, SUBAGENT_SECOND_ROOM, wantsSecondRoom } from './second-room'
 
 export type Hooks = (on: On) => void
@@ -39,9 +39,10 @@ export const register: Register = on => {
       return { decision: 'deny', reason: NO_CHAT_YES }
     }
     // A reaction too: the room pane's press calls the server itself and never
-    // comes here; from the chat it needs a yes to the one Claude proposed. A
+    // comes here, except before Claude Code 2.1.335, where it leaves a token; from the chat it needs a yes to the one Claude proposed. A
     // woken turn can't call it at all (statusline.ts).
     if (REACT_TOOL.test(e.tool)) {
+      if (e.agentId === undefined && takePress(e.input)) return next(e)
       if (saidYesToReact(e.input, e.agentId)) return next(e)
       return { decision: 'deny', reason: NO_REACT_YES }
     }

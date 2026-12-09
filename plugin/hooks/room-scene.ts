@@ -505,7 +505,7 @@ export function roomText(view: RoomView): string {
     if (n.draft) blocks.push('_Claude drafted a reply:_', quote(n.draft))
     blocks.push(...reacted(n.reactions.filter(r => r.who !== me)))
   }
-  if (view.needsYouCount > MAX_ASKS) blocks.push(`_+${view.needsYouCount - Math.min(view.needsYou.length, MAX_ASKS)} more in /coffeehouse:inbox_`)
+  if (view.needsYouCount > MAX_ASKS) blocks.push(`_+${view.needsYouCount - Math.min(view.needsYou.length, MAX_ASKS)} more need you: open /room on your computer_`)
   const needed = new Set(view.needsYou.map(n => n.seq))
   const fresh = view.fresh.filter(m => !needed.has(m.seq)).slice(0, FRESH_TEXT_MAX)
   if (fresh.length) {

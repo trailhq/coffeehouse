@@ -82,7 +82,7 @@ type Status = {
   // Messages addressed to me, not questions, that I haven't marked done or
   // replied to; and how many things need me in all. Absent from a script
   // before Needs you.
-  notesForMe?: Quoted[]
+  notesForMe?: (Quoted & { kind?: string })[]
   needsYouCount?: number
   // Reviews my agent did where items wait on my decision: whose pull
   // request and how many items. Absent from hooks before reviews.
@@ -352,7 +352,7 @@ export function headline(s: Status): Headline | undefined {
     const senders = [...new Set(notes4me.map(n => n.who))]
     const main =
       notes4me.length === 1
-        ? { lead: `${senders[0]} sent you a note`, quote: notes4me[0]!.quote }
+        ? { lead: `${senders[0]} ${notes4me[0]!.kind === 'answer' ? 'replied to you' : 'sent you a note'}`, quote: notes4me[0]!.quote }
         : { lead: `${someNames(senders)} sent you notes` }
     return { ...rest, ...main, icon: '✉', tone: 'news', notes: below('answered', 'waiting') }
   }

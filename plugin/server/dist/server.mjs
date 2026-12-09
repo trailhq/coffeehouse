@@ -41649,8 +41649,8 @@ var Store = class _Store {
     if (!room) return { toAnswer: [], awaiting: [] };
     const messages = this.messages();
     const recent = messages.filter((m) => m.kind === "ask" && now - m.ts < PENDING_MS);
-    const done = this.reactions().filter((r) => r.body === "done");
-    const answered = (ask) => messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from) || done.some((r) => r.reply_to === ask.seq && r.from !== ask.from);
+    const reacted = this.reactionsBySeq();
+    const answered = (ask) => messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from) || (reacted.get(ask.seq) ?? []).some((r) => r.what === "done" && r.who !== ask.from);
     const movedPast = (ask) => {
       const heardBack = messages.find((m) => m.seq > ask.seq && m.from !== ask.from);
       if (!heardBack) return false;

@@ -170,7 +170,7 @@ test("the status carries needs you, my reaction on each, and the headline follow
   // The question I'm on no longer says it's waiting on me; the note to me is
   // named on its own.
   assert.deepEqual(s.waitingOnMe, []);
-  assert.deepEqual(s.notesForMe, [{ who: "Rushabh", quote: "approved #124" }]);
+  assert.deepEqual(s.notesForMe, [{ who: "Rushabh", quote: "approved #124", kind: "tell" }]);
 });
 
 test("old set-aside state no longer hides a question", () => {
@@ -185,4 +185,11 @@ test("history carries each message's reactions, and a done answers a question", 
   assert.equal(m.seq, 1);
   assert.equal(m.answered, true);
   assert.deepEqual(m.reactions, [{ who: "Anay", what: "done" }]);
+});
+
+test("a person's latest reaction decides everywhere: done then seen reopens it", () => {
+  const { anay, karthik } = both(ask, react(2, "done"), react(3, "seen"));
+  assert.deepEqual(anay.pending().toAnswer, [1]);
+  assert.deepEqual(karthik.pending().awaiting, [1]);
+  assert.deepEqual(needsYou(anay).map((m) => m.seq), [1]);
 });

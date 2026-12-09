@@ -139,15 +139,37 @@ export function saidYesInChat(input: unknown, agentId?: unknown): boolean {
 }
 
 // Whether the person said yes in the chat to this reaction: Claude named the
-// message by its number (#N) in what it said last, ending in a question, and
-// the person answered with a bare yes. A subagent's reaction never has one.
+// message by its number (#N) and this reaction (✓ done or 👀 on it, not the
+// other) in what it said last, ending in a question about reacting, and the
+// person answered with a bare yes. A subagent's reaction never has one.
 export function saidYesToReact(input: unknown, agentId?: unknown): boolean {
   if (agentId !== undefined) return false
-  const { seq } = (input ?? {}) as { seq?: unknown }
+  const { seq, what } = (input ?? {}) as { seq?: unknown; what?: unknown }
   if (typeof seq !== 'number' || !said.prompt || !said.before || !isBareYes(said.prompt)) return false
   const lines = said.before.split('\n').map(l => l.trim()).filter(Boolean)
-  if (!lines.slice(-2).some(l => l.endsWith('?'))) return false
+  // The question asked is about reacting, not about some other thing to do
+  // with the message (a draft, a summary).
+  if (!lines.slice(-2).some(l => l.endsWith('?') && /\breact\b|✓|👀|\bdone\b|\bon it\b/i.test(l))) return false
+  // And it named this reaction and not the other.
+  const done = /✓|\bdone\b/i.test(said.before)
+  const seen = /👀|\bon it\b|\bseen\b/i.test(said.before)
+  if (what === 'done' ? !done || seen : what === 'seen' ? !seen || done : true) return false
   return new RegExp(`#${seq}(?![0-9])`).test(said.before)
+}
+
+// A press of ✓ Done or 👀 On it in the room pane. Claude Code before
+// 2.1.335 sends it as a tool call, which register.ts checks: the press
+// is the person's yes to exactly that reaction, taken once, within 30 s.
+const PRESS_MS = 30_000
+let press: { seq: number; what: string; at: number } | null = null
+export function notePress(r: { seq: number; what: string }, now = Date.now()): void {
+  press = { seq: r.seq, what: r.what, at: now }
+}
+export function takePress(input: unknown, now = Date.now()): boolean {
+  const { seq, what } = (input ?? {}) as { seq?: unknown; what?: unknown }
+  const ok = press !== null && press.seq === seq && press.what === what && now - press.at <= PRESS_MS
+  if (ok) press = null
+  return ok
 }
 
 export const NO_REACT_YES =

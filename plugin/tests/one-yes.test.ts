@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { alreadyYes, isBareYes, namesIn, recipientIn, words, yesToShown } from '../hooks/one-yes'
+import { alreadyYes, isBareYes, namesIn, notePress, recipientIn, takePress, words, yesToShown } from '../hooks/one-yes'
 
 const SEND = 'mcp__plugin_coffeehouse_coffeehouse__send'
 
@@ -173,6 +173,25 @@ test('a reaction from the chat needs a yes to one Claude proposed, naming the me
   expect((await reactCheck($, { seq: 116, what: 'done' }, 'agent-1')).decision).toBe('deny')
 })
 
+async function proposed($: any, answer: string, id: string) {
+  await $.turn.start({ text: 'propose', turnId: id })
+  await $.turn.complete({ answer, durationMs: 1, isAborted: false, reason: 'answer', turnId: id })
+  await typed($, 'yes')
+}
+
+test('a yes to something else about the message is not a yes to react', async ($, on) => {
+  settings(on, 'allow')
+  await proposed($, '#42 Rushabh asks about the deploy. Want me to draft a reply?', 'q1')
+  expect((await reactCheck($, { seq: 42, what: 'done' })).decision).toBe('deny')
+})
+
+test('a yes to one reaction is not a yes to the other', async ($, on) => {
+  settings(on, 'allow')
+  await proposed($, "I'll mark Rushabh's #42 👀 on it. React?", 'q2')
+  expect((await reactCheck($, { seq: 42, what: 'done' })).decision).toBe('deny')
+  expect((await reactCheck($, { seq: 42, what: 'seen' })).decision).toBe('allow')
+})
+
 test("another tool, and another server's send, are left to the person's settings", async ($, on) => {
   settings(on, 'allow')
   expect((await $.tool.check({ tool: 'Bash', input: { command: 'ls' }, tool_use_id: 'tu2' })).decision).toBe('allow')
@@ -186,4 +205,17 @@ test('a deny from the engine stands', async ($, on) => {
   on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }))
   await shownAndYes($, 'Hi Vidushi', 'To Vidushi:')
   expect((await check($, { kind: 'tell', body: 'Hi Vidushi', to: ['Vidushi'] })).decision).toBe('deny')
+})
+
+// Before Claude Code 2.1.335 the room pane's press goes through tool.check
+// as a tool call: the press leaves a one-time token for exactly that
+// reaction, which the check takes once.
+test('a press in the pane covers exactly that reaction, once, for a short while', () => {
+  notePress({ seq: 42, what: 'done' }, 1000)
+  expect(takePress({ seq: 42, what: 'seen' }, 1001)).toBe(false)
+  expect(takePress({ seq: 43, what: 'done' }, 1001)).toBe(false)
+  expect(takePress({ seq: 42, what: 'done' }, 1002)).toBe(true)
+  expect(takePress({ seq: 42, what: 'done' }, 1003)).toBe(false)
+  notePress({ seq: 42, what: 'done' }, 1000)
+  expect(takePress({ seq: 42, what: 'done' }, 1000 + 31_000)).toBe(false)
 })

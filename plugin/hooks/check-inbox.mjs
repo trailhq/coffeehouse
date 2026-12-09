@@ -841,7 +841,7 @@ function printStatus() {
     // From Needs you: the questions still waiting on me, and the notes to
     // me, each less what I said I'm on (👀). Until done or replied to.
     waitingOnMe: need.filter((m) => m.kind === "ask" && mineOn(m.seq) !== "seen").map((m) => ({ who: plain(m.from), quote: firstWords(m.body), ...(drafts.has(m.seq) ? { ready: true } : {}) })),
-    notesForMe: need.filter((m) => m.kind !== "ask" && mineOn(m.seq) !== "seen").map((m) => ({ who: plain(m.from), quote: firstWords(m.body) })),
+    notesForMe: need.filter((m) => m.kind !== "ask" && mineOn(m.seq) !== "seen").map((m) => ({ who: plain(m.from), quote: firstWords(m.body), kind: m.kind })),
     // Needs you whole, for the room pane: newest first, the first few.
     needsYouCount: need.length,
     needsYou: need.slice(0, NEEDS_MAX).map((m) => ({

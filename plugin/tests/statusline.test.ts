@@ -595,6 +595,11 @@ test('a note to me says sent you a note, and no count of new is shown', async ($
   expect(await says($, on, status)).toBe('✉ Rushabh sent you a note: "approved #124 at 33d5221" · Online: Aarsh, Nithin +4')
 })
 
+test('an answer to my question in Needs you says replied to you', async ($, on) => {
+  const status = { needsYouCount: 1, notesForMe: [{ who: 'Rushabh', quote: 'yes, merged', kind: 'answer' }] }
+  expect(await says($, on, status)).toBe('✉ Rushabh replied to you: "yes, merged" · Online: Aarsh, Nithin +4')
+})
+
 test('notes from two people name them both', async ($, on) => {
   const status = { needsYouCount: 2, notesForMe: [{ who: 'Rushabh', quote: 'a' }, { who: 'Karthik Ravi', quote: 'b' }] }
   expect(await says($, on, status)).toBe('✉ Rushabh, Karthik Ravi sent you notes · Online: Aarsh, Nithin +4')
