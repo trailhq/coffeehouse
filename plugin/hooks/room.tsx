@@ -224,9 +224,55 @@ export function breakable(text: string): string {
     .join('')
 }
 
-// Opens a long message whole, or clips it again.
+// The window stays on what the person was reading. A pressed control keeps
+// the focus ring, and the pane keeps that control in view as a redraw lands,
+// so a press that changes the feed's height (Unreads, Read more, Show older
+// messages) drags the window to wherever the control ended up. Each of those
+// presses names a mark only its new drawing has: an empty Box, no rows tall,
+// at the place the person should be looking. Once the pane has drawn it, the
+// window moves there, last, so it lands after the drag.
+//
+// Asked before the pane has drawn the mark, the scroll is refused, so it asks
+// again for a moment. Where the surface can't scroll a pane, or on a Claude
+// Code older than $.ui.scroll, nothing moves.
+const REVEAL_TRIES = 20
+const REVEAL_WAIT_MS = 25
+export async function revealOnceDrawn($: EngineInterface, key: string, block: 'start' | 'nearest'): Promise<void> {
+  for (let tries = 0; tries < REVEAL_TRIES; tries++) {
+    try {
+      if ((await $.ui.scroll({ in: PANE, to: { key }, block })).deny === undefined) return
+    } catch {
+      return
+    }
+    await $.clock.sleep(REVEAL_WAIT_MS)
+  }
+}
+
+// The marks: the top of the pane for each Unreads setting, and the top of a
+// message for each of its states (clipped or whole), so each press's mark is
+// new to its drawing.
+export const feedMark = (onlyNew: boolean) => `top-${onlyNew ? 'unreads' : 'all'}`
+export const itemMark = (seq: number, whole: boolean) => `item-top-${seq}-${whole ? 'whole' : 'clipped'}`
+
+// Unreads swaps the whole feed: the window goes to the top, where the toggle
+// and the newest messages are.
+async function toggleUnreads($: EngineInterface): Promise<void> {
+  await update($, unreadsOnly, was => !was)
+  await revealOnceDrawn($, feedMark(await read($, unreadsOnly)), 'start')
+}
+
+// Opens a long message whole, or clips it again, keeping its first line in
+// view rather than the Read more or Show less under it.
 async function toggleOpen($: EngineInterface, seq: number): Promise<void> {
   await update($, expanded, opened => (opened.includes(seq) ? opened.filter(s => s !== seq) : [...opened, seq]))
+  await revealOnceDrawn($, itemMark(seq, (await read($, expanded)).includes(seq)), 'nearest')
+}
+
+// Adds a page of older messages, keeping the first of them in view rather
+// than the Show older messages button, which the page pushed down.
+async function showOlder($: EngineInterface, firstOlder: string | null): Promise<void> {
+  await update($, feedShown, n => n + FEED_PAGE)
+  if (firstOlder) await revealOnceDrawn($, firstOlder, 'nearest')
 }
 
 // Starts a question to a teammate in the prompt box; the person finishes it
@@ -909,6 +955,11 @@ export const roomHooks: Hooks = on => {
     const feed = [...bySeq.values()].filter(m => !onlyNew || fresher.has(m.seq)).sort((a, b) => b.seq - a.seq)
     const page = feed.slice(0, shownCount)
     const hiddenCount = feed.length - page.length
+    // Whether a message shows whole: short enough, or opened with Read more.
+    const isWhole = (m: Heard) => clipped(m.body, FEED_CLIP_ROWS).hidden === 0 || opened.includes(m.seq)
+    // Where Show older messages leaves the window: the first message it adds.
+    const firstOlder = feed[page.length]
+    const olderMark = firstOlder ? itemMark(firstOlder.seq, isWhole(firstOlder)) : null
 
     const item = (m: Heard) => {
       const ask = asks.get(m.seq)
@@ -917,7 +968,7 @@ export const roomHooks: Hooks = on => {
       const forMe = !mine && (ask !== undefined || fresh.get(m.seq)?.replyToMe === true || (me !== undefined && m.to.includes(me)))
       const how = heardHow(m.from, m.kind, m.to, me)
       const cut = clipped(m.body, FEED_CLIP_ROWS)
-      const whole = cut.hidden === 0 || opened.includes(m.seq)
+      const whole = isWhole(m)
       const reply = () => replyPrompt($, m.from, m.kind, m.seq, mine)
       const actions: RenderNode[] = []
       // A reply Claude drafted is an offer: Send sends it as shown, Edit puts
@@ -951,6 +1002,9 @@ export const roomHooks: Hooks = on => {
           overflow="hidden"
           {...(graphic ? { paddingX: 1, paddingY: 'xs' as const, position: 'relative' as const, left: -1, hover: { backgroundColor: 'rgba(128,128,128,0.08)' } } : {})}
         >
+          {/* Where the window goes after Read more, Show less or Show older
+              messages: the message's first line. */}
+          <Box key={itemMark(m.seq, whole)} />
           <Box flexDirection="row" justifyContent="space-between" gap={1}>
             <Box flexDirection="row" gap={1} flexShrink={1}>
               {/* Their badge, then the name first and at full strength, read or
@@ -1032,6 +1086,8 @@ export const roomHooks: Hooks = on => {
         <Box flexDirection="column" gap="sm">
           <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
             <Box flexDirection="column" flexShrink={1}>
+              {/* Where the window goes after Unreads: the top. */}
+              <Box key={feedMark(onlyNew)} />
               <Text weight="semibold" wrap="truncate-end">{view.title ?? 'Coffeehouse room'}</Text>
               <Text dimColor size="footnote" wrap="truncate-end">{presence}</Text>
             </Box>
@@ -1039,7 +1095,7 @@ export const roomHooks: Hooks = on => {
                 ● on, in the accent color. ＋ New starts a new message, as a
                 compose button does; its label names it for a screen reader. */}
             <Box flexDirection="row" gap={1} alignItems="center">
-              <Button key="unreads" label={onlyNew ? 'Unreads on' : 'Unreads off'} plain onPress={() => update($, unreadsOnly, was => !was)}>
+              <Button key="unreads" label={onlyNew ? 'Unreads on' : 'Unreads off'} plain onPress={() => toggleUnreads($)}>
                 <Text dimColor={!onlyNew}>Unreads </Text>
                 <Text color={onlyNew ? 'suggestion' : undefined} dimColor={!onlyNew}>{onlyNew ? '●' : '○'}</Text>
               </Button>
@@ -1061,7 +1117,7 @@ export const roomHooks: Hooks = on => {
         <Box flexDirection="column" gap="sm">
           {feed.length === 0 && <Text dimColor>{onlyNew ? "You're all caught up." : 'Nothing said yet.'}</Text>}
           {page.map(item)}
-          {hiddenCount > 0 && inPane('show-more', 'Show older messages', true, () => update($, feedShown, n => n + FEED_PAGE))}
+          {hiddenCount > 0 && inPane('show-more', 'Show older messages', true, () => showOlder($, olderMark))}
         </Box>
         {/* People, under its heading: you first, then everyone online, active then
             idle, each with their picture and last words; then who is offline,

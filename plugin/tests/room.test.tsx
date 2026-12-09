@@ -1,5 +1,5 @@
 import { moreLine } from '../hooks/room-scene'
-import { breakable, OLD_ENGINE_TEXT } from '../hooks/room'
+import { breakable, feedMark, itemMark, OLD_ENGINE_TEXT, revealOnceDrawn } from '../hooks/room'
 import { expect, test } from 'claude-code/testing'
 
 import { CLIP_ROWS, FEED_CLIP_ROWS, NO_BADGE, agentWord, badgeColour, clip, heardHow, hidesRoomText, historyText, HISTORY_TEXT_MAX, letters, roomText, roomView, rowsOf, saidHow, seatCells, seatSvg, SEAT_CELLS } from '../hooks/room-scene'
@@ -257,6 +257,81 @@ test('a long message takes two rows in the feed, says how much is left, and open
   expect((await ui.find({ type: 'Text', text: /^one/ }))?.text).toBe(EIGHT)
   expect((await ui.find({ type: 'Button', key: 'more-300' }))?.props.label).toBe('Show less')
   await ui.unmount()
+})
+
+// A press that changes the feed's height draws a mark only its new drawing
+// has, where the window should land: the top for each Unreads setting, a
+// message's first line for each of its states, and so the first message Show
+// older messages adds. Presses work the same where nothing can scroll.
+test("a press that changes the feed's height draws a new mark where the window should land", async ($, on) => {
+  const messages = [...HISTORY.messages, ...[1, 2, 3, 4, 5].map(n => heardMsg(200 + n, 'Prats', 'tell', [], `note ${n}`))]
+  const status = { ...STATUS, questions: [], fresh: [{ seq: 301, from: 'Rushabh', kind: 'tell', to: [], replyToMe: false, body: 'short note', ago: '1m ago' }], freshSeqs: [301], freshCount: 1, freshUpTo: 301 }
+  await roomSession($, on, { status: () => status, history: () => ({ messages }) })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const marked = async (key: string) => Boolean(await ui.find({ type: 'Box', key }))
+
+  expect(await marked(feedMark(false))).toBe(true)
+  await ui.press({ key: 'unreads' })
+  expect(await marked(feedMark(true))).toBe(true)
+  expect(await marked(feedMark(false))).toBe(false)
+  await ui.press({ key: 'unreads' })
+  expect(await marked(feedMark(false))).toBe(true)
+
+  expect(await marked(itemMark(300, false))).toBe(true)
+  await ui.press({ key: 'more-300' })
+  expect(await marked(itemMark(300, true))).toBe(true)
+  expect(await marked(itemMark(300, false))).toBe(false)
+  await ui.press({ key: 'more-300' })
+  expect(await marked(itemMark(300, false))).toBe(true)
+
+  // Five show: 302, 301, 300, 205, 204. Show older adds 203 first.
+  expect(await marked(itemMark(203, true))).toBe(false)
+  await ui.press({ key: 'show-more' })
+  expect(await marked(itemMark(203, true))).toBe(true)
+  await ui.unmount()
+})
+
+// The window moves to a mark once the pane has drawn it: refused before
+// that, it asks again for a moment, and gives up where nothing scrolls.
+test('the window moves to a mark once drawn, asking again while it is not', async () => {
+  const fake = (answers: (() => object)[]) => {
+    const asked: unknown[] = []
+    let slept = 0
+    const engine = {
+      ui: {
+        scroll: async (args: unknown) => {
+          asked.push(args)
+          return (answers.shift() ?? (() => ({ deny: 'no element of its own is drawn under that key' })))()
+        },
+      },
+      clock: { sleep: async () => void slept++ },
+    }
+    return { engine: engine as unknown as Parameters<typeof revealOnceDrawn>[0], asked, slept: () => slept }
+  }
+  const refused = () => ({ deny: 'no element of its own is drawn under that key' })
+
+  const drawnLate = fake([refused, refused, () => ({})])
+  await revealOnceDrawn(drawnLate.engine, itemMark(300, true), 'nearest')
+  expect(drawnLate.asked).toEqual(Array(3).fill({ in: 'room', to: { key: 'item-top-300-whole' }, block: 'nearest' }))
+  expect(drawnLate.slept()).toBe(2)
+
+  const atOnce = fake([() => ({})])
+  await revealOnceDrawn(atOnce.engine, feedMark(true), 'start')
+  expect(atOnce.asked).toEqual([{ in: 'room', to: { key: 'top-unreads' }, block: 'start' }])
+  expect(atOnce.slept()).toBe(0)
+
+  // An older Claude Code with no $.ui.scroll: one try, nothing more.
+  const older = fake([() => {
+    throw new TypeError('$.ui.scroll is not a function')
+  }])
+  await revealOnceDrawn(older.engine, feedMark(true), 'start')
+  expect(older.asked).toHaveLength(1)
+  expect(older.slept()).toBe(0)
+
+  // Never drawn, or nothing scrolls a pane here: it stops after a moment.
+  const never = fake([])
+  await revealOnceDrawn(never.engine, feedMark(true), 'start')
+  expect(never.asked).toHaveLength(20)
 })
 
 // Read more takes a line itself, so a message one line too long shows whole.
