@@ -1035,7 +1035,7 @@ export const roomHooks: Hooks = on => {
     // relay doesn't tell; yellow when idle; none when offline), when they last
     // spoke, and the first line of what they said. In an app, Ask shows while the pointer is
     // on a teammate's row.
-    const row = (seat: Seat, key: string, me = false, offline = false) => (
+    const row = (seat: Seat, key: string, me = false, offline = false, under?: string) => (
       <Box key={key} flexDirection="row" gap={1}>
         {picture(`pic-${key}`, pose(seat), seat.steam, seat)}
         <Box flexDirection="column" flexGrow={1} flexShrink={1}>
@@ -1046,7 +1046,8 @@ export const roomHooks: Hooks = on => {
                 {onAgent(seat.agent)}
               </Text>
               {seat.away || offline ? null : dot(seat.active !== false)}
-              {me ? null : <Text dimColor size="footnote">{seat.away ? 'away' : offline ? 'offline' : seat.active === false ? 'idle' : 'active'}</Text>}
+              {/* You get a state word too: you're active while the session is connected. */}
+              <Text dimColor size="footnote">{seat.away ? 'away' : offline || (me && !view.connected) ? 'offline' : seat.active === false ? 'idle' : 'active'}</Text>
             </Box>
             <Box flexDirection="row" gap={1}>
               {graphic && !me && (
@@ -1057,7 +1058,7 @@ export const roomHooks: Hooks = on => {
               {seat.ago ? <Text dimColor size="footnote">{seat.ago}</Text> : null}
             </Box>
           </Box>
-          <Text dimColor wrap="truncate-end">{subline(seat)}</Text>
+          <Text dimColor wrap="truncate-end">{under ?? subline(seat)}</Text>
         </Box>
       </Box>
     )
@@ -1251,7 +1252,8 @@ export const roomHooks: Hooks = on => {
     const members = view.memberCount ?? (view.me ? 1 : 0) + view.online.length + view.offline.length + view.offlineMore
     const presence = !view.connected
       ? 'reconnecting…'
-      : [view.active === null ? `${view.here} online` : `${view.active} active · ${view.here - view.active} idle`, plural(members, 'member', 'members')].join(' · ')
+      : // You count: you're here and active while this session is connected.
+        [view.active === null ? `${view.here + 1} online` : `${view.active + 1} active · ${view.here - view.active} idle`, plural(members, 'member', 'members')].join(' · ')
     const quietSeat = (name: string, active: boolean | null): Seat => ({ who: name, name, said: '', ago: '', away: false, steam: false, fresh: false, waited: false, active })
     const narrow = columns < 56
     const allRooms = await read($, roomsAll)
@@ -1296,10 +1298,19 @@ export const roomHooks: Hooks = on => {
               <Text weight="semibold" wrap="truncate-end">{view.title ?? 'Coffeehouse'}</Text>
               <Text dimColor size="footnote" wrap="truncate-end">{presence}</Text>
             </Box>
-            {/* Invite opens the invite block. */}
+            {/* Invite opens the invite block under IN THIS ROOM. The pane
+                can't scroll to it, so the button says where it opened and
+                a toast says so too. */}
             <Box flexDirection="row" gap={1} alignItems="center">
-              <Button key="invite-open" label="Invite a teammate" onPress={() => openInvite()}>
-                <Text>+ Invite</Text>
+              <Button
+                key="invite-open"
+                label={inviting ? 'Invite open below' : 'Invite a teammate'}
+                onPress={async () => {
+                  await openInvite()
+                  $.ui.toast('The invite is open under IN THIS ROOM.', { timeoutMs: 4000 })
+                }}
+              >
+                <Text>{inviting ? '↓ Invite below' : '+ Invite'}</Text>
               </Button>
             </Box>
           </Box>
@@ -1386,16 +1397,9 @@ export const roomHooks: Hooks = on => {
             names alone, so they read at a glance; an app keeps the seats. */}
         <Box flexDirection="column" gap="sm">
           <Text key="people" dimColor weight="semibold" size="footnote">{nobodyElse ? 'IN THIS ROOM' : `IN THIS ROOM (${1 + onlineHere.length + offlineCount})`}</Text>
-          {/* Nobody but you: one compact line instead of your seat. */}
-          {nobodyElse ? (
-            <Box key="just-you" flexDirection="row" gap={1} alignItems="center">
-              {view.connected ? dot(true) : <Text dimColor>○</Text>}
-              <Text>You</Text>
-              <Text dimColor>· just you so far</Text>
-            </Box>
-          ) : (
-            row(view.me ?? myQuietSeat, 'me', true)
-          )}
+          {/* Your seat, picture and all; with nobody else here its second
+              line says so, and the invite sits right under it. */}
+          {nobodyElse ? row({ ...(view.me ?? myQuietSeat), ago: '' }, 'me', true, false, 'just you so far') : row(view.me ?? myQuietSeat, 'me', true)}
           {onlineHere.map(p => row(seatBy.get(p.name) ?? quietSeat(p.name, p.active), `online-${p.name}`))}
           {offlineCount > 0 && inPane('offline', `Offline · ${offlineCount}`, !offlineShown, () => update($, offlineOpen, was => !was))}
           {offlineShown && offlineHere.map(seat => row(seat, `offline-${seat.name}`, false, true))}

@@ -209,7 +209,8 @@ test('the feed lists the room newest first, five at a time, new in full and read
   // The header: the room by this folder's name (it has none of its own),
   // who is here and what is new.
   expect(texts[0]).toBe('work')
-  expect(texts.find(t => /active · /.test(t))).toMatch(/^1 active · 2 idle · \d+ members$/)
+  // You count among the active.
+  expect(texts.find(t => /active · /.test(t))).toMatch(/^2 active · 2 idle · \d+ members$/)
   expect(texts).toContain('3 new')
   expect(await ui.find({ type: 'Button', key: 'looked' })).toBeTruthy()
   // Newest first, the question that waits on me among them, then People.
@@ -1226,7 +1227,7 @@ test("the invite tool's answer is read as its two messages, and anything else as
   expect(inviteMessages('```text\nonly one\n```')).toBe(null)
 })
 
-test('a coffeehouse of one: Rooms with main and New room, then Messages, then IN THIS ROOM with you on one line and the invite under it: the labelled code and Copy invite', async ($, on) => {
+test('a coffeehouse of one: Rooms with main and New room, then Messages, then IN THIS ROOM with your seat and the invite under it: the labelled code and Copy invite', async ($, on) => {
   const calls: { server: string; tool: string }[] = []
   const copied: string[] = []
   const toasts: string[] = []
@@ -1260,15 +1261,15 @@ test('a coffeehouse of one: Rooms with main and New room, then Messages, then IN
   const at = (t: string) => before.indexOf(t)
   expect(at('ROOMS (1)')).toBeLessThan(at('MESSAGES'))
   expect(at('MESSAGES')).toBeLessThan(at('IN THIS ROOM'))
-  // Just you: no count and no big seat, one compact line.
+  // Just you: no count; your seat, picture and all, says it's just you so far.
   expect(before).not.toContain('IN THIS ROOM (1)')
-  expect(before.slice(at('IN THIS ROOM') + 1, at('IN THIS ROOM') + 3)).toEqual(['You', '· just you so far'])
+  expect(before.slice(at('IN THIS ROOM') + 1, at('IN THIS ROOM') + 4)).toEqual(['You', 'active', 'just you so far'])
   expect(before).not.toContain('+ Invite a teammate')
   // Anyone invited can join this one, so its code was fetched as the pane opened.
   expect(calls.at(-1)).toMatchObject({ server: 'plugin_coffeehouse_coffeehouse', tool: 'invite' })
   const after = await texts()
   // The whole block: the code, labelled, and what Copy invite is for. No caveat, no paragraphs.
-  expect(after.slice(after.indexOf('IN THIS ROOM') + 1)).toEqual(['You', '· just you so far', 'Coffeehouse code', 'K7QM-4XPA-9RTW-HD3F', 'Send it to a teammate by DM.'])
+  expect(after.slice(after.indexOf('IN THIS ROOM') + 1)).toEqual(['You', 'active', 'just you so far', 'Coffeehouse code', 'K7QM-4XPA-9RTW-HD3F', 'Send it to a teammate by DM.'])
   expect(await ui.findAll({ type: 'Markdown' })).toHaveLength(0)
   expect(await ui.find({ type: 'Button', key: 'make-invite' })).toBeFalsy()
 
@@ -1368,8 +1369,8 @@ test('with no coffeehouse, the pane is two steps: Start makes one here, open to 
   await ui.press({ key: 'start' })
   expect(calls.at(-1)).toMatchObject({ tool: 'start', args: { name: 'Asha', visibility: 'public' } })
   // Started: the pane leads with the invite, its code already there.
-  const after = await texts()
-  expect(after.slice(after.indexOf('You'), after.indexOf('You') + 5)).toEqual(['You', '· just you so far', 'Coffeehouse code', 'K7QM-4XPA-9RTW-HD3F', 'Send it to a teammate by DM.'])
+  const after = (await texts()).filter(t => t !== '●')
+  expect(after.slice(after.indexOf('You'), after.indexOf('You') + 6)).toEqual(['You', 'active', 'just you so far', 'Coffeehouse code', 'K7QM-4XPA-9RTW-HD3F', 'Send it to a teammate by DM.'])
   expect(await ui.find({ type: 'Button', key: 'copy-invite' })).toBeTruthy()
   await ui.unmount()
 })
@@ -1426,7 +1427,9 @@ test('the rooms are a list, one to a row, and IN THIS ROOM seats its members wit
   // state in a word; karan, who isn't in this room, has no row, only a count.
   expect(people[0]).toBe('IN THIS ROOM (4)')
   expect(people[1]).toBe('You')
-  expect(people.indexOf('active')).toBeGreaterThan(people.findIndex(t => t.startsWith('Prats')))
+  // You get a state word too.
+  expect(people.slice(1, 4)).toContain('active')
+  expect(people.indexOf('active', people.findIndex(t => t.startsWith('Prats')))).toBeGreaterThan(people.findIndex(t => t.startsWith('Prats')))
   expect(people.indexOf('idle')).toBeGreaterThan(people.findIndex(t => t.startsWith('Rushabh')))
   expect(people.some(t => t.startsWith('karan'))).toBe(false)
   expect(people).toContain('Offline · 1 ▾')
