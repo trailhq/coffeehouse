@@ -154,6 +154,8 @@ declare module 'claude-code' {
       offlineOpen: boolean
       // The invite block, opened from the header or the people list.
       inviteOpen: boolean
+      // The invite was copied since its code was made.
+      inviteCopied: boolean
       // The Rooms list, opened past its first rows.
       roomsAll: boolean
       home: string | null

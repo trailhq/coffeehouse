@@ -86,6 +86,8 @@ const KEPT_PRIVATE = 'keptPrivate'
 // The invite made from the pane in a room of one: the two messages to send a
 // teammate, kept while the session lasts so a redraw doesn't make another.
 const madeInvite = atom({ plugin: 'coffeehouse', key: 'madeInvite' } as const, null, { shape: 'madeInvite-1' })
+// The invite was copied: its hint says so until another code is made.
+const inviteCopied = atom({ plugin: 'coffeehouse', key: 'inviteCopied' } as const, false)
 // A name start and join take.
 const PLAIN_NAME = /^[A-Za-z0-9 .'_-]{1,32}$/
 
@@ -543,7 +545,19 @@ export function inviteCode(join: string): string | null {
 // The one message Copy invite copies, ready to paste to a teammate: how to
 // join, then the install command for someone who doesn't have Coffeehouse.
 export function inviteToPaste(made: { install: string; join: string }): string {
-  return `Join my coffeehouse in Claude Code:\n${made.join}\n\nNo Coffeehouse yet? Run this first, then restart Claude Code:\n${made.install}`
+  return `Join my coffeehouse in Claude Code: Coffeehouse lets our Claude Code sessions share what they're doing and ask each other questions.\n\nNo Coffeehouse yet? Run this first, then restart Claude Code:\n${made.install}\n\nThen join with:\n${made.join}`
+}
+
+// Copy invite, pressed: the code with how to join, on the clipboard; the
+// hint under it then says it was copied.
+async function copyInvite($: EngineInterface, made: { install: string; join: string }, surface: Parameters<EngineInterface['ui']['copy']>[0]['surface']): Promise<void> {
+  try {
+    const copied = await $.ui.copy({ text: inviteToPaste(made), surface })
+    if (copied.isCopied) return void (await update($, inviteCopied, () => true))
+  } catch {
+    // Said below.
+  }
+  $.ui.toast("Couldn't copy the invite: select the code in the pane instead", { timeoutMs: 4000 })
 }
 
 // Make an invite, pressed in a room of one: the invite tool makes it, as
@@ -561,6 +575,7 @@ async function makeInvite($: EngineInterface, oneTime: boolean, quiet = false): 
     // No invite: what the server said instead is the reason, in its words.
     if (!messages) return void failed(said.replace(/^(Couldn't make an invite|No invite was made): /, '').replace(/\s+/g, ' ').trim().slice(0, 200) || 'nothing came back')
     await update($, madeInvite, () => ({ ...messages, oneTime }))
+    await update($, inviteCopied, () => false)
   } catch (err) {
     failed(err instanceof Error ? err.message : String(err))
   }
@@ -1210,24 +1225,26 @@ export const roomHooks: Hooks = on => {
     // to paste (join line, and the install command for someone without
     // Coffeehouse), and one line of caveat. Nothing else to read.
     const code = made ? inviteCode(made.join) : null
+    const copiedNow = made ? await read($, inviteCopied) : false
     const inviteCard = inviting ? (
-      <Box key="invite" flexDirection="column" gap="sm" {...(graphic ? { backgroundColor: 'rgba(128,128,128,0.08)', padding: 1 } : {})}>
-        <Box key="invite-head" flexDirection="row" justifyContent="space-between" gap={1}>
-          <Text weight="semibold" wrap="wrap">Invite a teammate</Text>
-          {!alone && <Button key="close-invite" label="Close" plain dimColor onPress={() => update($, inviteOpen, () => false)} />}
-        </Box>
-        {made && <Text key="invite-code" color="suggestion" weight="bold" wrap="wrap">{code ?? made.join}</Text>}
-        <Box flexDirection="row" gap={1} alignItems="center">
+      <Box key="invite" flexDirection="column" gap="sm">
+        {made && (
+          <Box key="invite-code-row" flexDirection="row" gap={2} alignItems="center">
+            <Text dimColor>Coffeehouse code</Text>
+            <Text key="invite-code" color="suggestion" weight="bold" wrap="wrap">{code ?? made.join}</Text>
+          </Box>
+        )}
+        <Box flexDirection="row" gap={2} alignItems="center">
           {made ? (
-            <Button key="copy-invite" label="Copy invite" variant="primary" onPress={() => copyMessage($, inviteToPaste(made), 'the invite', e.surface)} />
+            <Button key="copy-invite" label="Copy invite" variant="primary" onPress={() => copyInvite($, made, e.surface)} />
           ) : (
             <Button key="make-invite" label="Get an invite code" variant="primary" onPress={() => makeInvite($, oneTime)} />
           )}
           {made?.oneTime && <Button key="make-invite" label="Make another" onPress={() => makeInvite($, oneTime)} />}
+          {made && <Text dimColor size="footnote" wrap="wrap">{copiedNow ? 'Copied. Paste it to a teammate.' : 'Send it to a teammate by DM.'}</Text>}
+          {!alone && <Button key="close-invite" label="Close" plain dimColor onPress={() => update($, inviteOpen, () => false)} />}
         </Box>
-        <Text dimColor size="footnote" wrap="wrap">
-          {!made ? (alone ? "It's just you so far." : oneTime ? 'Each code is for one person: it works once, within 12 hours.' : 'Anyone with the code can join and read the coffeehouse.') : made.oneTime ? 'Send it by DM. It works once, within 12 hours: one code per teammate.' : 'Send it by DM: anyone with it can read the coffeehouse.'}
-        </Text>
+        {oneTime && <Text dimColor size="footnote" wrap="wrap">Works once, for 12 hours.</Text>}
       </Box>
     ) : null
 
@@ -1255,6 +1272,7 @@ export const roomHooks: Hooks = on => {
     ]
     const offlineMore = inRoom && view.room !== null ? 0 : view.offlineMore
     const offlineCount = offlineHere.length + offlineMore
+    const nobodyElse = onlineHere.length + offlineCount === 0 && alone
     // Each online teammate's seat, where they spoke this week; one who didn't
     // gets a seat with nothing said.
     const seatBy = new Map(view.onlineSeats.map(seat => [seat.name, seat]))
@@ -1367,8 +1385,17 @@ export const roomHooks: Hooks = on => {
             room, a last line counts who isn't in it. A terminal gets the
             names alone, so they read at a glance; an app keeps the seats. */}
         <Box flexDirection="column" gap="sm">
-          <Text key="people" dimColor weight="semibold" size="footnote">{`IN THIS ROOM (${1 + onlineHere.length + offlineCount})`}</Text>
-          {row(view.me ?? myQuietSeat, 'me', true)}
+          <Text key="people" dimColor weight="semibold" size="footnote">{nobodyElse ? 'IN THIS ROOM' : `IN THIS ROOM (${1 + onlineHere.length + offlineCount})`}</Text>
+          {/* Nobody but you: one compact line instead of your seat. */}
+          {nobodyElse ? (
+            <Box key="just-you" flexDirection="row" gap={1} alignItems="center">
+              {view.connected ? dot(true) : <Text dimColor>○</Text>}
+              <Text>You</Text>
+              <Text dimColor>· just you so far</Text>
+            </Box>
+          ) : (
+            row(view.me ?? myQuietSeat, 'me', true)
+          )}
           {onlineHere.map(p => row(seatBy.get(p.name) ?? quietSeat(p.name, p.active), `online-${p.name}`))}
           {offlineCount > 0 && inPane('offline', `Offline · ${offlineCount}`, !offlineShown, () => update($, offlineOpen, was => !was))}
           {offlineShown && offlineHere.map(seat => row(seat, `offline-${seat.name}`, false, true))}
