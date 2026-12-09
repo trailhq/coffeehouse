@@ -39,6 +39,8 @@ test("the guide describes what always allow does and what is refused", () => {
   const section = guide.slice(start, guide.indexOf("\n### ", start + 1));
   assert.match(section, /always allow/i);
   assert.match(section, /refuses a send that isn't made in a turn you typed/);
+  assert.match(section, /haven't seen always get Claude Code's prompt/);
+  assert.match(section, /auto mode and bypass mode/);
   assert.doesNotMatch(section, /No second prompt/);
 });
 
