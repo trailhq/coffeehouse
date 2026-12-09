@@ -54,9 +54,9 @@ It runs `git remote get-url origin` only when you ask for a README badge, to lin
   - In a turn it started for a message, with nobody at the keyboard, every tool but Coffeehouse's own reading and replying is refused. A turn started for a review request also lets through the `review` tool's reading actions, `Read`, `Grep` and `Glob` inside the review copy, and `Skill` for one of your skills that is instructions alone. There, `inbox` with `grouped: true` is read as `grouped: false`, so "answered for you" stays until you read it. A `send` is kept as a suggested reply on the question's card instead of going out, unless you turned on `/coffeehouse:auto-answer`; then only an answer to a question waiting on you can go, back to whoever asked.
   - In any turn, `feedback` with `file: true` and `review` with `action: post, confirm: true` are refused in the same turn that drafted them, so you've read the text before it is filed or posted.
   - After `start`, `join` or `leave`, it reads the room again to redraw the pane. After `/cd`, it follows the session to its new folder.
-- **What it keeps:** two values in Claude Code's plugin store: `roomClosed` (you closed the pane, so it doesn't open unasked) and `keptPrivate` (folders whose room you kept invite-only, so it isn't offered to the repo again).
+- **What it keeps:** two values in Claude Code's plugin store: `roomClosed` (you closed the pane, so it doesn't open unasked) and `keptPrivate` (folders where you pressed Not now on Share with the repo, so it isn't offered again).
 - **Lines it writes into the transcript:** what it sent or queued for you from the pane ("Sent to Sam: …"), and what auto-answer sent while you were away ("Coffeehouse answered #N without you: …").
-- **What it adds:** the `/room` command, which opens the room pane, plus the line above the prompt, the pane and short notices (toasts).
+- **What it adds:** the `/house` command, which opens the coffeehouse pane (`/room` lists, switches and starts rooms inside the coffeehouse), plus the line above the prompt, the pane and short notices (toasts). In the pane, Esc closes a form that is open (New room, a join, the invite block) instead of the pane.
 
 ## What it sends, and where
 

@@ -336,5 +336,8 @@ test("start that can't reach the relay says so plainly, naming the host only whe
   assert.equal(startFailure(down, "https://coffeehouse.trailhq.workers.dev", "https://coffeehouse.trailhq.workers.dev"), "Coffeehouse couldn't reach its server, so nothing was started. Check your connection and try again.");
   assert.equal(startFailure(down, "http://localhost:8790", "https://coffeehouse.trailhq.workers.dev"), "Coffeehouse couldn't reach its server (localhost:8790), so nothing was started. Check your connection and try again.");
   assert.equal(startFailure(new Error("relay answered 503"), "http://localhost:8790", "https://coffeehouse.trailhq.workers.dev"), "Nothing was started: relay answered 503");
+  // A TypeError that isn't a network error is a bug, said as it is.
+  assert.equal(startFailure(new TypeError("Cannot read properties of undefined (reading 'room')"), "x", "y"), "Nothing was started: Cannot read properties of undefined (reading 'room')");
+  assert.match(startFailure(Object.assign(new TypeError("terminated"), { cause: { code: "ECONNRESET" } }), "x", "y"), /couldn't reach its server/);
   for (const said of [startFailure(down, "x", "y"), startFailure(new Error("no"), "x", "y")]) assert.doesNotMatch(said, /room/);
 });

@@ -778,7 +778,8 @@ async function makeStandingCode() {
   // The code this member hands out says who it is from, so a newcomer's
   // hello goes to the person who invited them. Someone who joined with a
   // teammate's code keeps that one (`code`: what the repo's is compared
-  // with) and makes one of their own to give out (`myCode`).
+  // with) and makes one of their own to give out (`myCode`), once: the relay
+  // counts each member's codes as one against the room's cap.
   const mine = room.invitedBy ? "myCode" : "code";
   if (room[mine]) return { code: room[mine] };
   if (!(await connected())) return { notYet: true };
@@ -2018,10 +2019,10 @@ tool(
   "room",
   {
     description:
-      'The rooms inside this project\'s coffeehouse. Everyone is in "main"; anyone in the coffeehouse can see the other rooms and join one without an invite. list: the rooms and which one the user is in. open: join a room by name (nothing is sent, and its history comes with it) or switch to one already joined; "main" switches back. create: start a new room, only after the user has said yes to starting it. leave: stop following a room. Messages go to the room the user is in. After a switch, tell the user only what the result says.',
+      'The rooms inside this project\'s coffeehouse. Everyone is in "main"; anyone in the coffeehouse can see the other rooms and join one without an invite. list: the rooms and which one the user is in. open: join a room by name (nothing is sent, and its history comes with it) or switch to one already joined; "main" switches back. create: start a new room, only after the user has said yes to starting it. leave: stop following a room. archive: take a room out of everyone\'s list for good (whoever started it, or the coffeehouse\'s creator or owner), only after the user\'s yes; its name stays taken. Messages go to the room the user is in. After a switch, tell the user only what the result says.',
     inputSchema: {
-      action: z.enum(["list", "open", "create", "leave"]).default("list"),
-      name: z.string().trim().max(40).optional().describe("The room's name: lowercase letters, digits and hyphens. Needed for open, create and leave."),
+      action: z.enum(["list", "open", "create", "leave", "archive"]).default("list"),
+      name: z.string().trim().max(40).optional().describe("The room's name: lowercase letters, digits and hyphens. Needed for open, create, leave and archive."),
     },
   },
   async ({ action, name: typed }) => {
@@ -2060,13 +2061,38 @@ tool(
       if (action === "create") {
         if (name === MAIN_ROOM) return fail('"main" is the room every coffeehouse starts with. Pick another name.');
         if (found) return text(`There's already a room called "${name}"${found.joined ? "" : ", started by " + (found.createdBy || "a teammate")}. Open it with action "open".`);
+        if (store.rooms().archived.some((r) => r.name === name)) return fail(`A room called "${name}" was archived, and an archived room's name stays taken. Pick another name.`);
         const rid = await connection.createInnerRoom(name);
         await roomSettled(rid, 1500);
         store.setCurrentRoom(rid);
+        // Two people starting the same name at once: the relay keeps both,
+        // and every client lists the older one only, so this one may not be
+        // the room this folder is in now. Never say "you're in it" then.
+        if (store.currentRoom() !== rid) {
+          const other = store.rooms().list.find((r) => r.name === name);
+          // Ours was dropped from every list: take it away on the relay too.
+          await connection.archiveInnerRoom(rid).catch((err) => log(`coffeehouse: couldn't archive the duplicate room ${name}: ${err.message}`));
+          if (!other) return fail(`Couldn't start ${name}: the relay didn't list it. You're still in ${store.current().roomName()}. Try again in a moment.`);
+          if (!other.joined) await connection.joinInnerRoom(other.id);
+          await roomSettled(other.id);
+          store.setCurrentRoom(other.id);
+          if (store.currentRoom() !== other.id) return fail(`A room called ${name} already exists, but this folder couldn't join it. You're still in ${store.current().roomName()}.`);
+          const by = other.createdBy && other.createdBy !== store.room().name ? `, started by ${other.createdBy} a moment before yours` : "";
+          return text(`A room called ${name} already exists${by}; you're in it now.${hereLine(store.inner(other.id))}`);
+        }
         const tell = `I started a room called "${name}" in this coffeehouse. Join it with /coffeehouse:room ${name} (update the Coffeehouse plugin if that command is missing).`;
         return text(
-          `Started ${name}. You're in ${name} now. Nobody has been told. Offer the user this note for main (teammates on an older Coffeehouse see only main), and send it only on their yes (send tool, kind "tell", room "main"):\n\n${tell}`,
+          `Started ${name}. You're in ${name} now. Members on this version can see #${name} in their list; nobody has been messaged. ` +
+            `Offer the user this note for main, for teammates who haven't looked (and those on an older Coffeehouse, who see only main). Show it set apart as a quote, ask nothing else after it, and end your reply on exactly: ${SEND_IT} Send it only on their yes (send tool, kind "tell", room "main").\n\n${tell}`,
         );
+      }
+      if (action === "archive") {
+        if (name === MAIN_ROOM) return fail('"main" can\'t be archived: it is the room everyone in the coffeehouse is in.');
+        if (!found) return text(`There's no room called "${name}" in this coffeehouse.`);
+        const wasHere = store.currentRoom() === found.id;
+        await connection.archiveInnerRoom(found.id);
+        if (wasHere) store.setCurrentRoom(null);
+        return text(`Archived ${name}: it's gone from everyone's list, and nothing more can be sent there. Its name stays taken.${wasHere ? " You're in main now." : ""}`);
       }
       // leave
       if (name === MAIN_ROOM) return fail('Everyone in a coffeehouse is in "main". To leave the whole coffeehouse, use the leave tool, only when the user asks.');

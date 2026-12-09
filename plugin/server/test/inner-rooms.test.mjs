@@ -55,7 +55,7 @@ test("a room's messages are kept in a folder of their own, beside main's and nev
 test("a coffeehouse from before rooms needs no migration: it is in main, with no rooms", () => {
   const { store } = house();
   store.appendMessage({ seq: 1, id: "m1", from: "Alex", body: "hello" });
-  assert.deepEqual(store.rooms(), { supported: false, list: [] });
+  assert.deepEqual(store.rooms(), { supported: false, list: [], archived: [] });
   assert.equal(store.currentRoom(), null);
   assert.equal(store.current(), store);
   assert.deepEqual(store.elsewhere(), []);
@@ -146,7 +146,7 @@ test("the relay's list of rooms is saved with names unsealed; one whose name can
     { id: "nope", meta, joined: true },
   ] }));
   assert.equal(conn.roomsSupported, true);
-  assert.deepEqual(store.rooms(), { supported: true, list: [{ id: RID, name: "pricing", visibility: "public", joined: true, members: ["Me"], lastSeq: 3, lastTs: 5, createdBy: "Alex" }] });
+  assert.deepEqual(store.rooms(), { supported: true, list: [{ id: RID, name: "pricing", visibility: "public", joined: true, members: ["Me"], lastSeq: 3, lastTs: 5, createdBy: "Alex" }], archived: [] });
 });
 
 test("a room's message lands in that room; one moved from another room, or from main, is dropped", async () => {

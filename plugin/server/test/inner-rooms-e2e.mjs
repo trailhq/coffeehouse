@@ -100,6 +100,8 @@ const started = await alice.call("room", { action: "create", name: "Pricing" });
 assert.match(started, /^Started pricing\. You're in pricing now\./);
 assert.doesNotMatch(started, /folder/);
 assert.match(started, /only on their yes/);
+assert.match(started, /Members on this version can see #pricing in their list; nobody has been messaged\./);
+assert.match(started, /end your reply on exactly: Send it\?/);
 const tell = started.split("\n\n").at(-1);
 assert.match(tell, /\/coffeehouse:room pricing/);
 assert.equal(alice.status().room, "pricing");
@@ -193,6 +195,34 @@ assert.match(await again.call("history"), /New tiers land Monday/);
 assert.match(await bob.call("room", { action: "open", name: "pricing" }), /^Joined pricing\. You're in pricing now\./);
 assert.match(await bob.call("history"), /New tiers land Monday/);
 step("leaving a room keeps it for the others; joining again brings its history back");
+
+// 9. Two people start the same name at once: whoever lost is told so and
+// is in the one room by that name, never told "You're in launch now" while
+// their messages would go to main.
+const raced = await Promise.all([again.call("room", { action: "create", name: "launch" }), bob.call("room", { action: "create", name: "launch" })]);
+for (const [said, who] of [[raced[0], again], [raced[1], bob]]) {
+  assert.match(said, /^(Started launch\. You're in launch now\.|A room called launch already exists(, started by \w+ a moment before yours)?; you're in it now\.|There's already a room called "launch")/, said);
+  if (!/^There's already/.test(said)) assert.equal(who.status().room, "launch", said);
+}
+await bob.call("room", { action: "open", name: "launch" });
+await again.call("room", { action: "open", name: "launch" });
+await until("one launch room for both", async () => (await bob.call("room")).match(/launch/g)?.length === 1);
+assert.match(await again.call("send", { kind: "tell", body: "Launch checklist is up" }), /in room "launch"/);
+await until("Bob gets it in launch", async () => /Launch checklist is up/.test(await bob.call("history")));
+step(`two starts of one name end in one room: ${raced.map((r) => r.split(".")[0]).join(" / ")}`);
+
+// 10. Archiving: only whoever started a room (or the coffeehouse's creator);
+// gone from every list, and its name stays taken.
+assert.match(await bob.call("room", { action: "create", name: "old-idea" }), /^Started old-idea/);
+await until("Alice sees old-idea", async () => /old-idea/.test(await again.call("room")));
+const archived = await bob.call("room", { action: "archive", name: "old-idea" });
+assert.match(archived, /^Archived old-idea: it's gone from everyone's list.*Its name stays taken\. You're in main now\./, archived);
+await until("gone from Alice's list", async () => !/old-idea/.test(await again.call("room")));
+assert.doesNotMatch(await bob.call("room"), /old-idea/);
+const reuse = await again.raw("room", { action: "create", name: "old-idea" });
+assert.equal(reuse.isError, true);
+assert.match(reuse.text, /was archived, and an archived room's name stays taken/);
+step("a room's starter archives it: gone from every list, name kept");
 
 await Promise.all([again, bob, carol].filter(Boolean).map((p) => p.client.close()));
 fs.rmSync(root, { recursive: true, force: true });

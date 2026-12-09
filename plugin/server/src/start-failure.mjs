@@ -3,7 +3,12 @@
 // its host is named only when it isn't the built-in one.
 export function startFailure(err, relayUrl, builtIn) {
   const why = String(err?.message ?? err);
-  const unreachable = err?.name === "TypeError" || err?.name === "AbortError" || err?.name === "TimeoutError" || /fetch failed|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|network|timed? ?out/i.test(why);
+  // Only a network error counts: fetch's "fetch failed" (a TypeError whose
+  // cause names the socket error), a timeout or abort. Any other TypeError is
+  // a bug and is said as it is.
+  const cause = String(err?.cause?.code ?? err?.cause?.message ?? "");
+  const NET = /fetch failed|ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|UND_ERR_|network error|timed? ?out/i;
+  const unreachable = err?.name === "AbortError" || err?.name === "TimeoutError" || NET.test(why) || (err?.name === "TypeError" && NET.test(cause));
   if (!unreachable) return `Nothing was started: ${why}`;
   let host = "";
   try {

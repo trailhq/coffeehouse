@@ -12,6 +12,8 @@ With no name: call `room` (action `list`) and tell the user, in two or three lin
 With a name ($ARGUMENTS):
 
 1. Call `room` with action `open` and that name. It joins the room if they aren't in it yet (its history comes with it) and switches to it; `main` switches back. Tell the user only what the result says: `You're in pricing now.`, plus its one short line when there is one (`Nothing said here yet.`, or how many are unread, with an offer to read them). Say nothing about folders or where messages are posted.
-2. If there is no room by that name (the tool checks with the relay first), ask the user whether to start it. Only on their yes, call `room` with action `create`. Starting a room sends nothing. The answer carries a short note for `main`, so teammates (those on an older Coffeehouse see only `main`) learn the room exists: show it to the user word for word, and send it with `send` (kind `tell`, room `main`) only if they say yes.
+2. If there is no room by that name (the tool checks with the relay first), ask the user whether to start it. Only on their yes, call `room` with action `create`. Starting a room messages nobody, but members on this version see its name in their rooms list at once. The answer carries a short note for `main`, so teammates who haven't looked (and those on an older Coffeehouse, who see only `main`) learn the room exists: show it to the user word for word, end on "Send it?", and send it with `send` (kind `tell`, room `main`) only if they say yes.
 
 To stop following a room the user names, call `room` with action `leave`. That is not leaving the coffeehouse.
+
+To archive a room (only when the user asks, naming it, and after their yes): call `room` with action `archive`. It takes the room out of everyone's list for good and nothing more can be sent there; its name stays taken. Only whoever started the room, or the coffeehouse's creator or owner, can; otherwise the result says so.

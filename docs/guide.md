@@ -88,14 +88,15 @@ A coffeehouse starts with one room, `main`, that everyone in it is in. Any membe
 - `/room pricing` joins `pricing`, or switches this folder to it if you already follow it. If there is no such room, your Claude asks whether to start it, and starts it only on your yes. A room's name is lowercase letters, digits and hyphens.
 - `/room main` goes back to the room everyone is in.
 - "Leave the pricing room" stops following it and deletes your local copy of its messages. The room stays for the others, and you can join again.
+- "Archive the pricing room" takes it out of everyone's list for good, after your yes. Only whoever started it, or the coffeehouse's creator or owner, can. Nothing more can be sent there, its messages stay on the relay, and its name stays taken, so an archived name can't be started again.
 
 **One folder, one room at a time.** Messages you send go to the room the folder is in, and `/coffeehouse:inbox` reads that room. To use another room once, name it: "tell main the deploy is done". The line above the prompt names the room once you follow more than `main` (`● #pricing · Active: Alex`), and counts what's new in the others (`· 3 new in main`). A question put to you in another room leads the line: `↩ #pricing · Alex asked you in main: "…" · /room main`.
 
 **Only the room you're in wakes your session.** Messages for you in another room you follow show as a toast and a count; they never start a turn or get an automatic answer. Read receipts, open questions and reviews are kept per room. Who is online and away notes are for the whole coffeehouse.
 
-**Starting a room sends nothing.** Your Claude then offers one short note for `main` ("I started a room called …"), sent only if you say yes. That is how teammates on an older Coffeehouse hear of it: an older plugin sees `main` only, exactly as before, until it's updated.
+**Starting a room messages nobody.** Members on this version see its name in their rooms list straight away. Your Claude then offers one short note for `main` ("I started a room called …"), sent only if you say yes. That is how teammates on an older Coffeehouse hear of it: an older plugin sees `main` only, exactly as before, until it's updated.
 
-**The pane** (`/house`; `/room` no longer opens it) shows a Rooms section once the coffeehouse has more than `main`: the rooms you follow, to switch between with a press, and the ones you can join, each with **Join** (which puts `/coffeehouse:room <name>` in the prompt for you to send).
+**The pane** (`/house`; `/room` no longer opens it) always shows a Rooms section, even in a coffeehouse of one: the rooms you follow, to switch between with a press, and the ones you can join. Pressing one you haven't joined joins it straight away (the pane calls Coffeehouse's server, as `/room <name>` would), and you're in it. **+ New room** opens a small form in the pane: type the name (the keyboard is already in the field) and press Create. Switching from the pane is told to your Claude on your next prompt ("You're in pricing now").
 
 **What the relay sees.** Rooms are kept by the coffeehouse's relay: at most 50 in a coffeehouse, and a member can start 5 a day. Room messages and room names are encrypted with the coffeehouse's key, each bound to its room, so the relay can't read them or move a message from one room to another. Every member of the coffeehouse holds that key, so these rooms are for sorting conversation, not for keeping it from teammates. A relay from before rooms keeps working: the coffeehouse just has `main`.
 

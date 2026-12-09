@@ -110,3 +110,12 @@ test('moving to a room with old unread messages sets its baseline instead of wak
   expect(toastFor(at('design', 7) as never, seen)).toBe(undefined)
   expect(wakeFor(at('design', 8) as never, seen, idle)).toBe(8)
 })
+
+test('alone in a new room, the line says to tell main about it, not to invite someone', () => {
+  const alone = { inRoom: true, name: 'Me', connected: true, others: [], active: [], memberCount: 1 }
+  const h = headline({ ...alone, room: 'pricing', elsewhere: [{ name: 'main', unread: 0, forMe: 0 }] } as never)!
+  expect(lineText(layout(h))).toBe('○ #pricing · Just you in this room so far · tell main about #pricing')
+  expect(h.action).toBe(undefined)
+  // In main, a coffeehouse of one still leads with the invite.
+  expect(headline({ ...alone, room: 'main' } as never)!.action).toBe('Invite a teammate')
+})

@@ -167,6 +167,10 @@ export { Directory };
 // Not exported: the Workers runtime takes every export of this module for a
 // handler, and refuses to start on anything else.
 const MAX_CODES_PER_ROOM = 100;
+// How many codes one member may make for a room. A client keeps the one it
+// made, so more than one means it lost it; each member counts once against
+// MAX_CODES_PER_ROOM.
+const MAX_CODES_PER_MEMBER = 20;
 // A private room's invites that are neither used nor expired.
 const MAX_OPEN_TICKETS = 100;
 
@@ -299,6 +303,15 @@ export class Room extends DurableObject {
       this.sql.exec(`CREATE TABLE IF NOT EXISTS room_reads (rid TEXT NOT NULL, name TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (rid, name))`);
       this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '9')`);
     }
+    // Who made each standing code (their member-secret hash), so a member's
+    // newer code takes the place of their older one in the count. Added in
+    // place rather than as a schema version: it needs no backfill (older
+    // codes have no maker and keep counting), and a column that's there is fine.
+    try {
+      this.sql.exec(`ALTER TABLE codes ADD COLUMN member TEXT`);
+    } catch {
+      // Already there.
+    }
   }
 
   // ---- Rooms inside this coffeehouse ----
@@ -332,7 +345,14 @@ export class Room extends DurableObject {
         createdBy: r.created_by_name,
       });
     }
-    return { type: "rooms", rooms };
+    // Archived rooms: gone from every list, their sealed names sent apart so
+    // clients keep the names taken. Older clients ignore the field.
+    const archived = this.sql
+      .exec(`SELECT rid, meta, visibility FROM rooms WHERE archived_at IS NOT NULL ORDER BY created_at, rid`)
+      .toArray()
+      .filter((r) => r.visibility !== "private" || this.follows(r.rid, skeleton))
+      .map((r) => ({ id: r.rid, meta: r.meta }));
+    return { type: "rooms", rooms, ...(archived.length && { archived }) };
   }
 
   // Tells every connection that asked for rooms how they now stand.
@@ -409,6 +429,19 @@ export class Room extends DurableObject {
         this.broadcastRooms();
       }
       return notice("Joined the room.");
+    }
+
+    // Archive: the room's creator, or the coffeehouse's creator or owner.
+    // Hidden from every list and closed to sends; its messages and its name
+    // stay (archived_at is set, nothing is deleted).
+    if (frame.type === "room_archive") {
+      const { secretHash, githubId } = ws.deserializeAttachment();
+      const row = this.sql.exec(`SELECT created_by FROM rooms WHERE rid = ?`, rid).one();
+      const allowed = row.created_by === skeleton || this.isCreator(secretHash) || (githubId != null && this.isOwner(githubId, login));
+      if (!allowed) return refuse("only whoever started that room, or the coffeehouse's creator or owner, can archive it");
+      this.sql.exec(`UPDATE rooms SET archived_at = ? WHERE rid = ?`, Date.now(), rid);
+      this.broadcastRooms();
+      return notice("Room archived.");
     }
 
     if (frame.type === "room_leave") {
@@ -777,14 +810,26 @@ export class Room extends DurableObject {
       );
       return Response.json({ ok: true, expiresAt });
     }
-    const count = this.sql.exec(`SELECT COUNT(*) AS n FROM codes`).toArray()[0].n;
+    // Each member's standing codes count once: a member's newer code takes
+    // the place of their older one in the count. Every code stays in the
+    // table, so the older one still works (an invite already sent isn't
+    // broken) and a rotation still retires it.
+    const count = this.sql
+      .exec(`SELECT (SELECT COUNT(*) FROM codes WHERE member IS NULL) + (SELECT COUNT(DISTINCT member) FROM codes WHERE member IS NOT NULL AND member != ?) AS n`, secretHash)
+      .toArray()[0].n;
     if (count >= MAX_CODES_PER_ROOM) {
       return new Response(`this room has ${MAX_CODES_PER_ROOM} invite codes; rotate it to start over`, { status: 409 });
+    }
+    // One member making codes over and over (a client that lost its saved
+    // one) still can't fill the directory.
+    const mine = this.sql.exec(`SELECT COUNT(*) AS n FROM codes WHERE member = ?`, secretHash).toArray()[0].n;
+    if (mine >= MAX_CODES_PER_MEMBER) {
+      return new Response(`you have made ${MAX_CODES_PER_MEMBER} invite codes for this room; use one you have, or ask its creator to rotate it`, { status: 409 });
     }
     // Claimed in the directory first, so a code taken by another room is
     // never recorded here.
     if (!(await this.env.DIRECTORY.getByName(`code:${lookup}`).put({ room, sealed }))) return new Response("that code is taken; make a new one", { status: 409 });
-    this.sql.exec(`INSERT OR REPLACE INTO codes (lookup, created_at) VALUES (?, ?)`, lookup, Date.now());
+    this.sql.exec(`INSERT OR REPLACE INTO codes (lookup, created_at, member) VALUES (?, ?, ?)`, lookup, Date.now(), secretHash);
     return Response.json({ ok: true });
   }
 

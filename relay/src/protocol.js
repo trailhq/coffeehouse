@@ -16,6 +16,9 @@
 //                                   is ciphertext (its name), like a payload
 //   { type: "room_join", room }     follow a room: its messages reach me
 //   { type: "room_leave", room }    stop following it
+//   { type: "room_archive", room }  the room's creator, or the coffeehouse's
+//                                   creator or owner: hide it from every list;
+//                                   its name stays taken (listed in `archived`)
 //   { type: "rooms" }               ask for the rooms list again
 //   { type: "active", ago? }        this session just had a turn (ago: or that
 //                                   many ms ago, after a reconnect); sent at
@@ -91,10 +94,12 @@ export function nameSkeleton(name) {
 }
 export const MAX_ID_CHARS = 64;
 export const MAX_MESSAGES_PER_ROOM = 10_000;
-// Rooms inside one coffeehouse, how long a room's sealed name and brief may
-// be, and how many rooms one member may start in a day.
+// Rooms inside one coffeehouse, how long a room's sealed meta may be, and
+// how many rooms one member may start in a day. The meta seals a name of 32
+// characters at most and a version (about 150 characters once sealed and
+// encoded); 1024 leaves room for a field or two more, not for a payload.
 export const MAX_INNER_ROOMS = 50;
-export const MAX_ROOM_META_CHARS = 8 * 1024;
+export const MAX_ROOM_META_CHARS = 1024;
 export const MAX_ROOMS_PER_SEAT_PER_DAY = 5;
 const INNER_ROOM_ID = /^[a-z0-9]{8,32}$/;
 
@@ -177,7 +182,7 @@ export function parseClientFrame(raw) {
   }
 
   if (frame.type === "rooms") return { type: "rooms" };
-  if (frame.type === "room_join" || frame.type === "room_leave") return { type: frame.type, room: validateInnerRoomId(frame.room) };
+  if (frame.type === "room_join" || frame.type === "room_leave" || frame.type === "room_archive") return { type: frame.type, room: validateInnerRoomId(frame.room) };
 
   throw new ProtocolError(`unknown frame type ${JSON.stringify(frame.type)}`);
 }

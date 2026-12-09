@@ -252,6 +252,7 @@ export const JOIN = 'Join'
 // A room of one: nothing happens in it until a second person is in.
 export const JUST_YOU = 'Just you so far'
 export const INVITE = 'Invite a teammate'
+export const JUST_HERE = 'Just you in this room so far'
 
 function outsideLine(s: Status): Headline {
   const offered = s.offer !== undefined && s.offer !== null
@@ -349,6 +350,9 @@ export function headline(s: Status): Headline | undefined {
   }
   if (unread) return { ...rest, icon: '✉', lead: `${unread} new`, tone: 'news', notes: below(), unreadLeads: true }
   // The only member the room has ever had: the next step is an invite.
+  // Alone in a room other than main, the coffeehouse has people: the next
+  // step is telling them the room is there, not inviting someone new.
+  if (!here && s.memberCount === 1 && s.room && s.room !== 'main') return { ...rest, icon: '○', lead: JUST_HERE, tail: `tell main about #${s.room}`, tone: 'quiet', notes: {} }
   if (!here && s.memberCount === 1) return { ...rest, icon: '○', lead: JUST_YOU, tone: 'quiet', notes: {}, action: INVITE }
   if (!here) return { ...rest, icon: '○', lead: 'No one else online · all caught up', tone: 'quiet', notes: {} }
   return { ...rest, icon: here.anyone ? '●' : '○', lead: `${here.text} · all caught up`, tone: 'quiet', notes: {} }

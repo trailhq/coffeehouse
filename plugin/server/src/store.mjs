@@ -683,11 +683,14 @@ export class Store {
   rooms() {
     const saved = this.house().readJson("rooms.json", null);
     const list = Array.isArray(saved?.list) ? saved.list.filter((r) => isRoomId(r?.id) && isRoomName(r?.name)) : [];
-    return { supported: saved?.supported === true, list };
+    // archived: rooms archived on the relay, by name: gone from the list,
+    // their names still taken.
+    const archived = Array.isArray(saved?.archived) ? saved.archived.filter((r) => isRoomId(r?.id) && isRoomName(r?.name)) : [];
+    return { supported: saved?.supported === true, list, archived };
   }
 
-  saveRooms(list) {
-    this.house().writeJson("rooms.json", { supported: true, list });
+  saveRooms(list, archived = []) {
+    this.house().writeJson("rooms.json", { supported: true, list, archived });
   }
 
   // The room this folder is in right now: null for main. A worktree that

@@ -25,9 +25,9 @@ async function setup() {
   const sockets = [];
   room.ctx.getWebSockets = () => sockets;
   // A connection, as fetch() leaves one: `rooms` only when it asked for them.
-  const join = (name, { rooms = true } = {}) => {
+  const join = (name, { rooms = true, secretHash = "h" } = {}) => {
     const ws = {
-      attachment: { name, login: null, githubId: null, room: HOUSE, counted: false, connectedAt: START, activeAt: 0, secretHash: "h", tokenHash: "t", ...(rooms && { rooms: true }) },
+      attachment: { name, login: null, githubId: null, room: HOUSE, counted: false, connectedAt: START, activeAt: 0, secretHash, tokenHash: "t", ...(rooms && { rooms: true }) },
       sent: [],
       serializeAttachment(v) {
         this.attachment = structuredClone(v);
@@ -261,4 +261,38 @@ test("a member can ask for the rooms list again; a connection that didn't ask fo
   await say(old, { type: "rooms" });
   assert.equal(old.of("rooms").length, 0);
   assert.match(old.last("error").error, /didn't ask for rooms/);
+});
+
+test("a room's starter, or the coffeehouse's creator, archives it: gone from lists and closed, its name kept taken", opts, async () => {
+  const { join, say } = await setup();
+  const asha = join("Asha");
+  const ben = join("Ben");
+  const owner = join("Cleo", { secretHash: await sha256("c".repeat(43)) });
+  await say(asha, { type: "room_create", rid: RID, meta: META });
+  await say(ben, { type: "room_join", room: RID });
+  // Someone who neither started it nor made the coffeehouse can't.
+  await say(ben, { type: "room_archive", room: RID });
+  assert.match(ben.last("error").error, /only whoever started that room/);
+  assert.equal(ben.last("rooms").rooms.length, 1);
+  // Whoever started it can.
+  await say(asha, { type: "room_archive", room: RID });
+  assert.equal(asha.last("notice").text, "Room archived.");
+  for (const ws of [asha, ben, owner]) {
+    assert.deepEqual(ws.last("rooms").rooms, [], "gone from every list");
+    assert.deepEqual(ws.last("rooms").archived, [{ id: RID, meta: META }], "its sealed name stays, so the name stays taken");
+  }
+  await say(ben, { type: "send", id: "late", payload: "x", room: RID });
+  assert.equal(ben.last("error").error, "no such room in this coffeehouse");
+  // The coffeehouse's creator can archive a room someone else started.
+  await say(ben, { type: "room_create", rid: "design00001", meta: META });
+  await say(owner, { type: "room_archive", room: "design00001" });
+  assert.equal(owner.last("notice").text, "Room archived.");
+  assert.equal(owner.last("rooms").archived.length, 2);
+});
+
+test("a room's sealed meta is capped for a short name, not kilobytes", opts, async () => {
+  const { MAX_ROOM_META_CHARS } = await import("../src/protocol.js");
+  assert.equal(MAX_ROOM_META_CHARS, 1024);
+  assert.throws(() => parseClientFrame(JSON.stringify({ type: "room_create", rid: RID, meta: "x".repeat(1025) })), ProtocolError);
+  assert.equal(parseClientFrame(JSON.stringify({ type: "room_archive", room: RID })).type, "room_archive");
 });

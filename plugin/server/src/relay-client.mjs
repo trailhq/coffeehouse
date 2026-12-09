@@ -684,7 +684,18 @@ export class RelayConnection {
         createdBy: isPlainName(r.createdBy) ? r.createdBy : null,
       });
     }
-    this.store.saveRooms(list);
+    // Archived rooms' names stay taken: kept (unsealed) so create refuses them.
+    const archived = [];
+    for (const r of Array.isArray(frame.archived) ? frame.archived : []) {
+      if (!isRoomId(r?.id) || typeof r.meta !== "string") continue;
+      try {
+        const meta = await decrypt(this.room.key, r.meta, roomMetaContext(this.room.room, r.id));
+        if (isRoomName(meta?.name)) archived.push({ id: r.id, name: meta.name });
+      } catch {
+        // Not ours to read.
+      }
+    }
+    this.store.saveRooms(list, archived);
     for (const done of (this.roomsWaiters ?? []).splice(0)) done();
     if (this.ws?.readyState !== 1 /* OPEN */) return;
     for (const r of list) {
@@ -718,6 +729,14 @@ export class RelayConnection {
   joinInnerRoom(rid) {
     if (!this.roomsSupported) return Promise.reject(new Error("this coffeehouse's relay doesn't keep rooms, or isn't connected yet"));
     return this.admin({ type: "room_join", room: rid });
+  }
+
+  // Archives a room (its starter, or the coffeehouse's creator or owner):
+  // gone from every list, its name kept taken. Resolves with the relay's notice.
+  archiveInnerRoom(rid) {
+    if (!this.roomsSupported) return Promise.reject(new Error("this coffeehouse's relay doesn't keep rooms, or isn't connected yet"));
+    this.synced.delete(rid);
+    return this.admin({ type: "room_archive", room: rid });
   }
 
   leaveInnerRoom(rid) {
