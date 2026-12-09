@@ -60,10 +60,26 @@ test("refuses a wrong room token", opts, async () => {
 
 test("refuses the 101st code", opts, async () => {
   const { room } = await setup();
-  for (let i = 0; i < 100; i++) assert.equal((await addCode(room, { lookup: lookup(i) })).status, 200);
+  // A hundred codes from a hundred makers (or from before codes had makers).
+  for (let i = 0; i < 100; i++) room.sql.exec(`INSERT INTO codes (lookup, created_at, member) VALUES (?, ?, ?)`, lookup(i), 1, i % 2 ? `maker-${i}` : null);
   const res = await addCode(room, { lookup: lookup(100) });
   assert.equal(res.status, 409);
   assert.equal(await res.text(), "this room has 100 invite codes; rotate it to start over");
+});
+
+test("each member's codes count once against the room's cap, so codes don't grow with each invite", opts, async () => {
+  const { env, room } = await setup();
+  // 99 other members have a code each: this member's first and later codes
+  // count once, so they still fit.
+  for (let i = 0; i < 99; i++) room.sql.exec(`INSERT INTO codes (lookup, created_at, member) VALUES (?, ?, ?)`, lookup(200 + i), 1, `maker-${i}`);
+  for (let i = 0; i < 20; i++) assert.equal((await addCode(room, { lookup: lookup(i) })).status, 200, `code ${i}`);
+  // Every one still opens, and is still in the room's list, so a rotation retires it.
+  assert.deepEqual(await env.DIRECTORY.getByName(`code:${lookup(0)}`).get(), { sealed: SEALED });
+  assert.equal(room.sql.exec(`SELECT COUNT(*) AS n FROM codes`).one().n, 119);
+  // A member who keeps making codes stops at twenty.
+  const more = await addCode(room, { lookup: lookup(20) });
+  assert.equal(more.status, 409);
+  assert.match(await more.text(), /you have made 20 invite codes/);
 });
 
 test("validateLookup rejects 42 characters and /", { skip: opts.skip }, () => {

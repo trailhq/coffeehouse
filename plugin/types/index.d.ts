@@ -38,6 +38,18 @@ export type RoomView =
       // What the header calls the room: its own name, else this folder's;
       // null from an older script.
       title: string | null
+      // The rooms inside the coffeehouse: the one this folder is in (null
+      // while there is only main), the ones it follows, with what is new in
+      // each, and the ones it could join.
+      room: string | null
+      mine: { name: string; here: boolean; unread: number }[]
+      joinable: { name: string; people: number; by: string | null }[]
+      // Every room, main included, in the order the list shows them.
+      list: { name: string; here: boolean; joined: boolean; unread: number }[]
+      // Everyone in this room, me first; empty from an older script. `apart`:
+      // members of the coffeehouse who aren't in it.
+      members: { name: string; me: boolean; state: 'active' | 'idle' | 'offline' | 'online' }[]
+      apart: number
       connected: boolean
       // How many teammates are online.
       here: number
@@ -77,6 +89,9 @@ export type RoomView =
       offlineMore: number
       // How many people the room has, or null from an older script.
       memberCount: number | null
+      // Public or private, as the relay says: a private room's invites are
+      // for one person each, and it is never offered to the repo.
+      visibility: 'public' | 'private'
       // Away notes by name: shown in place of a person's last message.
       awayNotes: Record<string, string>
     }
@@ -111,6 +126,10 @@ export type RoomsHere = {
   joined: Place[]
   open: OpenRoom[]
 }
+// The invite made from the room pane in a room of one: the two messages a
+// teammate is sent (install steps, then the invite), and whether the code is
+// for one person (a private room's).
+export type MadeInvite = { install: string; join: string; oneTime: boolean }
 declare module 'claude-code' {
   interface PluginState {
     coffeehouse: {
@@ -121,6 +140,8 @@ declare module 'claude-code' {
       joinName: string | null
       // Folders whose room the person chose to keep invite-only.
       keptPrivate: string[]
+      // The invite made from the pane in a room of one.
+      madeInvite: Shaped<MadeInvite | null>
       room: Shaped<RoomView | null>
       // The room's messages, for the feed, and which ones are opened whole.
       history: Shaped<Heard[] | null>
@@ -131,6 +152,20 @@ declare module 'claude-code' {
       unreadsOnly: boolean
       // The Offline line under People, opened to list them.
       offlineOpen: boolean
+      // The invite block, opened from the header or the people list.
+      inviteOpen: boolean
+      // The invite was copied since its code was made.
+      inviteCopied: boolean
+      // The Rooms list, opened past its first rows.
+      roomsAll: boolean
+      // New room's form in the pane: open, the name typed, what was wrong.
+      newRoomOpen: boolean
+      newRoomName: string
+      newRoomError: string | null
+      // What was wrong with the name typed to start a coffeehouse.
+      startError: string | null
+      // A field the pane couldn't put the keyboard in: it says to click it.
+      fieldNoKeys: string | null
       home: string | null
     }
   }

@@ -150,11 +150,12 @@ test("private-only policy refuses a public room and treats an unmarked room as p
 });
 
 test("config reports the policy", { skip: opts.skip }, () => {
-  assert.deepEqual(roomsConfig(policyOf({})), { visibilities: ["public", "private"], inviteTtlHours: 12, repoDirectory: true });
+  assert.deepEqual(roomsConfig(policyOf({})), { visibilities: ["public", "private"], inviteTtlHours: 12, repoDirectory: true, inner: true });
   assert.deepEqual(roomsConfig(policyOf({ ROOM_VISIBILITY: "private-only", INVITE_TTL_HOURS: "4", REPO_DIRECTORY: "off" })), {
     visibilities: ["private"],
     inviteTtlHours: 4,
     repoDirectory: false,
+    inner: true,
   });
 });
 

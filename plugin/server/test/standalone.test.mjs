@@ -208,16 +208,26 @@ test("inviteText with a code shows the code and no up1", () => {
   assert.doesNotMatch(text, /or later/);
 });
 
-test("inviteReply gives the install steps and the invite as two code blocks, each copied on its own", async () => {
+test("inviteReply is short enough to scan: the join command, the install command under its label, one caveat", async () => {
   const { inviteReply, installText } = await import("../src/agent.mjs");
   const install = installText("https://github.com/acme/coffeehouse");
-  const message = inviteText(null, { repository: null, code: "K7QM-4XPA-9RTW-HD3F" });
-  const reply = inviteReply("Give the user this to send by direct message.", install, message);
-  const installAt = reply.indexOf("```text\n" + install + "\n```");
-  const inviteAt = reply.indexOf("```text\n" + message + "\n```");
-  assert.ok(installAt >= 0 && inviteAt > installAt, reply);
-  assert.match(reply, /each in its own code block/);
-  assert.match(reply, /restart/);
+  const message = inviteText(null, { repository: null, code: "K7QM-4XPA-9RTW-HD3F", oneTime: true });
+  const reply = inviteReply("Coffeehouse started.", install, message);
+  const [lead, blank, ...shown] = reply.split("\n");
+  assert.match(lead, /^Coffeehouse started\. Show the user only what is below/);
+  assert.equal(blank, "");
+  // What the person sees: nine lines, no sentence but the label and the caveat.
+  assert.deepEqual(shown, [
+    "```text",
+    "/coffeehouse:join K7QM-4XPA-9RTW-HD3F Your Name",
+    "```",
+    "If they don't have Coffeehouse:",
+    "```text",
+    "claude plugin marketplace add acme/coffeehouse && claude plugin install coffeehouse@coffeehouse",
+    "```",
+    "Send it by DM: anyone with it can read the coffeehouse.",
+  ]);
+  assert.match(inviteReply("x", install, message, "Send it by DM. It's for one person: it works once, within 12 hours.").split("\n").at(-1), /works once/);
 });
 
 test("a one-time invite says it works once", () => {
@@ -235,7 +245,7 @@ test("the tools are named for what they do in a room, with no pair_ prefix left 
   const s = await plainSession({ home, cwd: tmp("coffeehouse-names-proj-") });
   try {
     const tools = (await s.client.listTools()).tools.map((t) => t.name).sort();
-    assert.deepEqual(tools, ["auto_answer", "away", "badge", "feedback", "follow", "history", "inbox", "invite", "invites", "join", "leave", "make_private", "move_room", "remove", "require_sign_in", "review", "rotate", "send", "start", "stats", "status", "verify"]);
+    assert.deepEqual(tools, ["auto_answer", "away", "badge", "feedback", "follow", "history", "inbox", "invite", "invites", "join", "leave", "make_private", "move_room", "remove", "require_sign_in", "review", "room", "rotate", "send", "start", "stats", "status", "verify"]);
   } finally {
     await s.client.close();
   }
@@ -318,4 +328,16 @@ test("a running worktree session follows its clone into a room, and out of it", 
   } finally {
     await s.client.close();
   }
+});
+
+test("start that can't reach the relay says so plainly, naming the host only when it isn't the built-in one", async () => {
+  const { startFailure } = await import("../src/start-failure.mjs");
+  const down = new TypeError("fetch failed");
+  assert.equal(startFailure(down, "https://coffeehouse.trailhq.workers.dev", "https://coffeehouse.trailhq.workers.dev"), "Coffeehouse couldn't reach its server, so nothing was started. Check your connection and try again.");
+  assert.equal(startFailure(down, "http://localhost:8790", "https://coffeehouse.trailhq.workers.dev"), "Coffeehouse couldn't reach its server (localhost:8790), so nothing was started. Check your connection and try again.");
+  assert.equal(startFailure(new Error("relay answered 503"), "http://localhost:8790", "https://coffeehouse.trailhq.workers.dev"), "Nothing was started: relay answered 503");
+  // A TypeError that isn't a network error is a bug, said as it is.
+  assert.equal(startFailure(new TypeError("Cannot read properties of undefined (reading 'room')"), "x", "y"), "Nothing was started: Cannot read properties of undefined (reading 'room')");
+  assert.match(startFailure(Object.assign(new TypeError("terminated"), { cause: { code: "ECONNRESET" } }), "x", "y"), /couldn't reach its server/);
+  for (const said of [startFailure(down, "x", "y"), startFailure(new Error("no"), "x", "y")]) assert.doesNotMatch(said, /room/);
 });
