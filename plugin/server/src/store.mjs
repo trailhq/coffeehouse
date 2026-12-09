@@ -4,6 +4,9 @@
 // <home>/projects/<project-key>/   (home is ~/.coffeehouse, see homeDir)
 //   room.json         the room this project is in: invite, my name
 //   messages.jsonl    every decrypted message, in seq order
+//   reactions.jsonl   every reaction (✓ done, 👀 seen), in seq order: kept
+//                     apart so an older plugin reading this folder (another
+//                     session not yet updated) never shows one as a message
 //   state.json        lastSeq, readSeq, members, presenceKnown, connected,
 //                     receiptSeq (my read mark sent to the room),
 //                     reads (teammate name -> how far they've read)  (written by the server)
@@ -872,14 +875,18 @@ export class Store {
     });
   }
 
-  // Every message, reactions left out: see reactions().
+  // Every message, reactions left out: see reactions(). (A plugin before
+  // reactions.jsonl wrote them here; they are still read as reactions.)
   messages() {
     return this.allMessages().filter((m) => m.kind !== REACT);
   }
 
   // The reactions, oldest first.
   reactions() {
-    return this.allMessages().filter((m) => m.kind === REACT);
+    const seen = new Set();
+    return [...this.allMessages().filter((m) => m.kind === REACT), ...this.readLines("reactions.jsonl")]
+      .filter((r) => !seen.has(r.seq) && seen.add(r.seq))
+      .sort((a, b) => a.seq - b.seq);
   }
 
   // Each message's reactions by its seq: the latest from each person, in the
@@ -898,21 +905,24 @@ export class Store {
   }
 
   allMessages() {
+    // A seq stored twice (two servers racing, before appends took a lock)
+    // is one message: keep the first copy.
+    const seen = new Set();
+    return this.readLines("messages.jsonl").filter((m) => !seen.has(m.seq) && seen.add(m.seq));
+  }
+
+  readLines(name) {
     let text;
     try {
-      text = fs.readFileSync(this.file("messages.jsonl"), "utf8");
+      text = fs.readFileSync(this.file(name), "utf8");
     } catch (err) {
       if (err.code === "ENOENT") return [];
       throw err;
     }
-    // A seq stored twice (two servers racing, before appends took a lock)
-    // is one message: keep the first copy.
-    const seen = new Set();
     return text
       .split("\n")
       .filter(Boolean)
-      .map((line) => JSON.parse(line))
-      .filter((m) => !seen.has(m.seq) && seen.add(m.seq));
+      .map((line) => JSON.parse(line));
   }
 
   // Appends a message once; returns false if that seq or message id is
@@ -924,8 +934,10 @@ export class Store {
     return this.withLock("append.lock", () => {
       const { lastSeq } = this.state();
       if (message.seq <= lastSeq) return false;
-      if (message.id && this.allMessages().some((m) => m.id === message.id)) return false;
-      fs.appendFileSync(this.file("messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
+      if (message.id && [...this.allMessages(), ...this.readLines("reactions.jsonl")].some((m) => m.id === message.id)) return false;
+      // A reaction goes in a file of its own, which an older plugin sharing
+      // this folder never reads, so it never shows one as a message.
+      fs.appendFileSync(this.file(message.kind === REACT ? "reactions.jsonl" : "messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
       this.updateState({ lastSeq: message.seq });
       return true;
     });

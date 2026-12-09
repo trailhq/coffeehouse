@@ -36,6 +36,19 @@ function both(...messages) {
 const ask = { seq: 1, from: "Karthik", kind: "ask", to: ["Anay"], body: "can you review #116?" };
 const react = (seq, what, extra = {}) => ({ seq, from: "Anay", kind: "react", reply_to: 1, to: ["Karthik"], body: what, ...extra });
 
+test("a reaction is saved apart from messages, so an older plugin sharing the folder never shows it as one", () => {
+  const { anay } = both(ask, react(2, "done"));
+  const lines = (name) => fs.readFileSync(anay.file(name), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  assert.deepEqual(lines("messages.jsonl").map((m) => m.kind), ["ask"]);
+  assert.deepEqual(lines("reactions.jsonl").map((m) => [m.seq, m.body]), [[2, "done"]]);
+  assert.deepEqual(anay.reactions().map((r) => r.seq), [2]);
+  assert.equal(anay.appendMessage({ ...react(2, "done"), seq: 3, id: "m2", ts: Date.now() }), false, "the same reaction by id is stored once");
+  // One saved in messages.jsonl by a plugin before this is still a reaction.
+  fs.appendFileSync(anay.file("messages.jsonl"), JSON.stringify({ ...react(4, "seen"), ts: Date.now(), id: "m4" }) + "\n");
+  assert.deepEqual(anay.reactions().map((r) => r.seq), [2, 4]);
+  assert.deepEqual(anay.messages().map((m) => m.seq), [1]);
+});
+
 test("the reactions are done and seen", () => {
   assert.deepEqual(REACTIONS, ["done", "seen"]);
 });

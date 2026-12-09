@@ -41511,13 +41511,15 @@ var Store = class _Store {
       return change;
     });
   }
-  // Every message, reactions left out: see reactions().
+  // Every message, reactions left out: see reactions(). (A plugin before
+  // reactions.jsonl wrote them here; they are still read as reactions.)
   messages() {
     return this.allMessages().filter((m) => m.kind !== REACT);
   }
   // The reactions, oldest first.
   reactions() {
-    return this.allMessages().filter((m) => m.kind === REACT);
+    const seen = /* @__PURE__ */ new Set();
+    return [...this.allMessages().filter((m) => m.kind === REACT), ...this.readLines("reactions.jsonl")].filter((r) => !seen.has(r.seq) && seen.add(r.seq)).sort((a, b) => a.seq - b.seq);
   }
   // Each message's reactions by its seq: the latest from each person, in the
   // order people first reacted.
@@ -41534,15 +41536,18 @@ var Store = class _Store {
     return by;
   }
   allMessages() {
+    const seen = /* @__PURE__ */ new Set();
+    return this.readLines("messages.jsonl").filter((m) => !seen.has(m.seq) && seen.add(m.seq));
+  }
+  readLines(name) {
     let text2;
     try {
-      text2 = fs3.readFileSync(this.file("messages.jsonl"), "utf8");
+      text2 = fs3.readFileSync(this.file(name), "utf8");
     } catch (err) {
       if (err.code === "ENOENT") return [];
       throw err;
     }
-    const seen = /* @__PURE__ */ new Set();
-    return text2.split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((m) => !seen.has(m.seq) && seen.add(m.seq));
+    return text2.split("\n").filter(Boolean).map((line) => JSON.parse(line));
   }
   // Appends a message once; returns false if that seq or message id is
   // already stored (a replayed message gets a new seq but keeps its id).
@@ -41553,8 +41558,8 @@ var Store = class _Store {
     return this.withLock("append.lock", () => {
       const { lastSeq } = this.state();
       if (message.seq <= lastSeq) return false;
-      if (message.id && this.allMessages().some((m) => m.id === message.id)) return false;
-      fs3.appendFileSync(this.file("messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
+      if (message.id && [...this.allMessages(), ...this.readLines("reactions.jsonl")].some((m) => m.id === message.id)) return false;
+      fs3.appendFileSync(this.file(message.kind === REACT ? "reactions.jsonl" : "messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
       this.updateState({ lastSeq: message.seq });
       return true;
     });
