@@ -15,6 +15,7 @@ import { KINDS, isPlainName, isVersion } from "./store.mjs";
 import { plainClient } from "./agent.mjs";
 import { plainReview } from "./review.mjs";
 import { restoreFormerToken } from "./rooms.mjs";
+import { RELAY_FALLBACK } from "./relay-move.mjs";
 
 // A request to the relay, at a path on its address.
 const relayFetch = (relayUrl, path, init, fetchImpl = fetch) => fetchImpl(new URL(path, relayUrl), init);
@@ -97,7 +98,8 @@ export async function redeemTicket(invite, { ticket, member, name }, fetchImpl =
 }
 
 // Stores an invite code's sealed copy on the room's relay, as a member.
-// "unsupported" when the relay is older than codes (it has no such route).
+// "unsupported" when the relay is older than codes (it has no such route),
+// "unreachable" when no relay answers at the room's address.
 // A private room's code also carries the hash of its one-time ticket, and
 // the name of who made it, for the room's record of invites.
 export async function uploadCode(room, { lookup, sealed, ticketHash = null }, fetchImpl = fetch) {
@@ -110,7 +112,7 @@ export async function uploadCode(room, { lookup, sealed, ticketHash = null }, fe
   );
   if (res.ok) return "ok";
   const why = await res.text();
-  if (res.status === 404 && !/no such room/.test(why)) return "unsupported";
+  if (res.status === 404 && !/no such room/.test(why)) return RELAY_FALLBACK.test(why) ? "unsupported" : "unreachable";
   throw new Error(why || `the relay answered ${res.status}`);
 }
 
@@ -120,11 +122,12 @@ export async function fetchCode(relayUrl, lookup, fetchImpl = fetch) {
   try {
     res = await relayFetch(relayUrl, `/codes/${lookup}`, { method: "GET" }, fetchImpl);
   } catch {
-    throw new Error(`couldn't reach ${relayUrl}`);
+    throw Object.assign(new Error(`couldn't reach ${relayUrl}`), { transient: true });
   }
   if (res.status === 404) return null;
-  // 410: used up, or the room's invite changed; the relay says which.
-  if (!res.ok) throw Object.assign(new Error((await res.text()).slice(0, 200) || `the relay answered ${res.status}`), { fromRelay: true });
+  // 410: used up, or the room's invite changed; the relay says which. Too
+  // many lookups (429) or a relay error (5xx) may pass: transient.
+  if (!res.ok) throw Object.assign(new Error((await res.text()).slice(0, 200) || `the relay answered ${res.status}`), { fromRelay: true, transient: res.status === 429 || res.status >= 500 });
   const body = await res.json();
   return typeof body?.sealed === "string" ? body.sealed : null;
 }

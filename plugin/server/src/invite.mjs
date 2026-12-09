@@ -9,11 +9,59 @@ import path from "node:path";
 
 const PREFIX = "up1.";
 
+// Invite codes (see codes.mjs): 16 characters of Crockford base32, shown
+// in fours, like K7QM-4XPA-9RTW-HD3F.
+export const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+export function format(sixteen) {
+  return sixteen.match(/.{4}/g).join("-");
+}
+
+// The 16 characters of a code as typed, or null: case, spaces and dashes
+// don't matter, I and L read as 1 and O as 0.
+export function canonical(text) {
+  const chars = text.replace(/[\s-]/g, "").toUpperCase().replace(/[IL]/g, "1").replace(/O/g, "0");
+  if (chars.length !== 16) return null;
+  for (const c of chars) if (!ALPHABET.includes(c)) return null;
+  return chars;
+}
+
+// One code from what the person pasted: a bare code, a relay and a code
+// (relay.example.com/CODE, with or without its scheme), or a link that
+// carries the code after # (a site's join page, which names no relay).
+export function parseCode(text) {
+  const input = String(text ?? "").trim();
+  if (!input) return null;
+  let relayUrl = null;
+  let candidate = input;
+  const hash = input.lastIndexOf("#");
+  if (hash >= 0) {
+    candidate = input.slice(hash + 1);
+  } else {
+    const m = /^(https?:\/\/)?([A-Za-z0-9.-]+(?::\d{1,5})?)\/([^/]+)$/.exec(input);
+    if (m && (m[2].includes(".") || m[2].includes(":") || m[2] === "localhost")) {
+      relayUrl = `${m[1] ?? "https://"}${m[2].toLowerCase()}`;
+      candidate = m[3];
+    }
+  }
+  const sixteen = canonical(candidate);
+  return sixteen ? { code: format(sixteen), relayUrl } : null;
+}
+
 // Where a repo publishes its room, so that everyone working in it is offered
-// the same room: { "invite": "up1..." }, and the relay its new rooms use,
-// { "relay": "https://..." }. Committing an invite shares the room with
-// everyone who can read the repo, which is the point; keep it out of repos
-// you wouldn't share the room with.
+// the same room, and the relay its new rooms use, { "relay": "https://..." }.
+// The room is published by its code, the same 16 characters a teammate is
+// sent, with the relay in front and the room's id beside it:
+//   { "name": "Checkout team", "room": "<id>", "code": "relay.example.com/K7QM-4XPA-9RTW-HD3F" }
+// The relay and the room id are read without asking anyone, so whether this
+// person is in the room, and which relay it's on, is known offline; the code
+// is looked up only to join. Older repos publish the whole invite instead,
+// { "invite": "up1..." }, which is still read, and is what's written for a
+// relay that keeps no codes. "name" is what the room is called wherever it's
+// offered or listed; without one, the repo's folder name is shown, as older
+// versions do. Committing a code or an invite shares the room with everyone
+// who can read the repo, which is the point; keep it out of repos you
+// wouldn't share the room with.
 //
 // Read in this order. New repos publish .coffeehouse.json at their root,
 // where any coding agent's session finds it. .claude/coffeehouse.json came
@@ -56,25 +104,76 @@ export function decodeInvite(invite) {
   return { relayUrl: u, room: r, token: t, key: k };
 }
 
-// The invite a repo publishes (see REPO_ROOM_FILES), with the file it came
-// from; null when there is none or it isn't a well-formed invite. The file
-// comes from the repo, so only a decodable invite is passed on, never other
-// text.
+// The room a repo publishes (see REPO_ROOM_FILES): its relayUrl and room,
+// the file it came from and the room's name (roomName, null without one),
+// and how to join it: `invite`, the text to give the join tool (the code
+// with its relay, or the older up1. invite). An up1. invite also gives the
+// room's token and key; a code gives `code`, and is looked up only to join.
+// Null when there is none or it isn't well formed. The file comes from the
+// repo, so only a well-formed code or a decodable invite is passed on, and
+// its name only as a cleaned label (see cleanLabel).
 export function repoInvite(projectDir) {
   for (const file of REPO_ROOM_FILES) {
     const parsed = readRoomFile(projectDir, file);
     // A file that only names a relay (see repoRelay) doesn't hide a later
-    // file's invite.
-    if (parsed?.invite === undefined) continue;
+    // file's room.
+    if (parsed?.invite === undefined && parsed?.code === undefined) continue;
+    const roomName = cleanLabel(typeof parsed.name === "string" ? parsed.name : "") || null;
+    if (parsed.code !== undefined) {
+      const published = publishedCode(parsed);
+      if (published) return { ...published, file, roomName };
+      // A code that can't be read doesn't hide a good invite beside it.
+      if (parsed.invite === undefined) return null;
+    }
     const invite = typeof parsed.invite === "string" ? parsed.invite.trim() : "";
     if (!/^up1\.[A-Za-z0-9_-]+$/.test(invite)) return null;
     try {
-      return { invite, file, ...decodeInvite(invite) };
+      return { invite, file, roomName, ...decodeInvite(invite) };
     } catch {
       return null;
     }
   }
   return null;
+}
+
+// A published code: it must name its relay (https, or plain http on this
+// machine) and sit beside its room's id. Null otherwise.
+export function publishedCode({ code, room }) {
+  if (typeof code !== "string" || typeof room !== "string" || !ROOM_ID.test(room)) return null;
+  const parsed = parseCode(code);
+  const relayUrl = parsed?.relayUrl ? relayUrlOrNull(parsed.relayUrl) : null;
+  if (!relayUrl) return null;
+  const invite = codeForRepo(relayUrl, parsed.code);
+  return invite && { invite, code: parsed.code, relayUrl, room };
+}
+
+// The same room ids the relay takes (relay/src/protocol.js).
+const ROOM_ID = /^[a-z0-9]{16,64}$/;
+
+// A code as a repo file holds it, and as the join tool takes it: the relay's
+// host in front (its scheme too when it isn't https, a relay on this
+// machine), so the code is looked up where the room is. Null for a relay
+// served under a path, which a code can't name: such a repo publishes the
+// up1. invite.
+export function codeForRepo(relayUrl, code) {
+  let url;
+  try {
+    url = new URL(relayUrl);
+  } catch {
+    return null;
+  }
+  if (url.pathname.replace(/\/+$/, "") !== "") return null;
+  return `${url.protocol === "https:" ? url.host : `${url.protocol}//${url.host}`}/${code}`;
+}
+
+// A label as the agent may see it: what a room's member typed, so plain
+// characters only, on one line, at most 60.
+export function cleanLabel(text) {
+  return String(text ?? "")
+    .replace(/[^\w ./'@:#();,!?-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 60);
 }
 
 // The relay a repo names for new rooms, and the file it names it in, so a

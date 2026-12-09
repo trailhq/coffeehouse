@@ -28,7 +28,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { decodeInvite } from "../src/invite.mjs";
+import { codeForRepo } from "../src/invite.mjs";
 import { Store, bindSession } from "../src/store.mjs";
 
 const relay = process.argv[2] || "http://localhost:8787";
@@ -95,7 +95,10 @@ assert.equal(aliceRooms.here.published, false, "it doesn't publish a room yet");
 const shared = hook("alice", repo, "publish");
 assert.deepEqual(shared, { ok: true, file: ".coffeehouse.json", folder: repo }, JSON.stringify(shared));
 const published = JSON.parse(fs.readFileSync(path.join(repo, ".coffeehouse.json"), "utf8"));
-assert.equal(decodeInvite(published.invite).room, new Store(homeOf("alice"), repo).room().room, "the file carries the room's own invite");
+const aliceRoom = new Store(homeOf("alice"), repo).room();
+assert.equal(published.room, aliceRoom.room, "the file names the room");
+assert.equal(published.code, codeForRepo(aliceRoom.relayUrl, aliceRoom.code), "by the code a teammate is sent");
+assert.equal(published.invite, undefined, "not the up1. invite");
 assert.equal(hook("alice", repo, "publish").ok, false, "a repo that publishes a room isn't given a second");
 
 // 2. Bob, in a session with no folder: the repo's room is one he can join.
@@ -111,11 +114,11 @@ assert.equal(fromNowhere.open[0].file, ".coffeehouse.json");
 assert.equal(fromNowhere.open[0].here, false);
 assert.equal(fromNowhere.open[0].invite, undefined, "a room in another folder is joined from there, so its invite isn't passed on");
 
-// 3. In the repo, the room comes with its invite, and Bob joins it.
+// 3. In the repo, the room comes with its code, and Bob joins it.
 const inRepo = hook("bob", repo, "rooms");
 assert.equal(inRepo.here.published, true);
 assert.equal(inRepo.open[0].here, true);
-assert.equal(inRepo.open[0].invite, published.invite);
+assert.equal(inRepo.open[0].invite, published.code, "the pane joins with the published code");
 const bob = await session("bob", repo);
 const joined = await bob.call("join", { invite: inRepo.open[0].invite, name: "Bob" });
 assert.ok(joined.ok, joined.out);
@@ -140,7 +143,7 @@ const carolScratch = noFolder("carol-1");
 const carolProject = made("code", "carol-app");
 bindSession(homeOf("carol"), process.pid, carolScratch);
 const carol = await session("carol", null, { CLAUDE_PROJECT_DIR: carolScratch });
-const carolJoined = await carol.call("join", { invite: published.invite, name: "Carol" });
+const carolJoined = await carol.call("join", { invite: published.code, name: "Carol" });
 assert.ok(carolJoined.ok, carolJoined.out);
 assert.ok(new Store(homeOf("carol"), carolScratch).room(), "joined in the temporary folder");
 bindSession(homeOf("carol"), process.pid, carolProject);
@@ -158,7 +161,7 @@ assert.deepEqual(inWorktree.joined.map((r) => r.path), [repo], "the room Bob is 
 assert.equal(inWorktree.open.length, 1, JSON.stringify(inWorktree.open));
 assert.equal(inWorktree.open[0].path, worktree, "and the same room, to join here");
 assert.equal(inWorktree.open[0].here, true);
-assert.equal(inWorktree.open[0].invite, published.invite);
+assert.equal(inWorktree.open[0].invite, published.code);
 assert.equal(hook("bob", noFolder("bob-3"), "rooms").open.length, 0, "elsewhere the worktree's copy isn't offered: Bob is in that room");
 
 // 7. A monorepo whose package publishes a room.
@@ -166,14 +169,14 @@ const mono = made("code", "mono");
 made("code", "mono", ".git");
 const pkg = made("code", "mono", "apps", "web");
 const deeper = made("code", "mono", "apps", "web", "src");
-fs.writeFileSync(path.join(pkg, ".coffeehouse.json"), `${JSON.stringify({ invite: published.invite })}\n`);
+fs.writeFileSync(path.join(pkg, ".coffeehouse.json"), `${JSON.stringify({ room: published.room, code: published.code })}\n`);
 for (const dir of [pkg, deeper]) {
   const seen = hook("dan", dir, "rooms");
   assert.equal(seen.here.published, true, `${dir} is covered by the package's room`);
   assert.equal(seen.open.length, 1, JSON.stringify(seen.open));
   assert.equal(seen.open[0].path, pkg);
   assert.equal(seen.open[0].here, true);
-  assert.equal(seen.open[0].invite, published.invite);
+  assert.equal(seen.open[0].invite, published.code);
 }
 assert.equal(hook("dan", mono, "rooms").here.published, false, "the package's room isn't the whole repo's");
 

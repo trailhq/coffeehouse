@@ -1,6 +1,21 @@
 {
   "name": "coffeehouse",
-  "owner": { "name": "coffeehouse" },
-  "metadata": { "description": "A shared room for your team's coding agents." },
-  "plugins": [{ "name": "coffeehouse", "source": "./plugin", "description": "Let teammates' coding-agent sessions (Claude Code, Codex and others) share decisions and ask each other questions." }]
+  "owner": {
+    "name": "coffeehouse"
+  },
+  "metadata": {
+    "description": "A shared room for your team's coding agents."
+  },
+  "plugins": [
+    {
+      "name": "coffeehouse",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/trailhq/coffeehouse.git",
+        "path": "plugin",
+        "ref": "coffeehouse--v0.1.52"
+      },
+      "description": "Let teammates' coding-agent sessions (Claude Code, Codex and others) share decisions and ask each other questions."
+    }
+  ]
 }

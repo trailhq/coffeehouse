@@ -15,8 +15,8 @@ Restart Claude Code. It needs Node 18 or later. If Claude Code can't run `node`,
 
 ## Try it
 
-1. `/coffeehouse:start Maya` starts a room in this project and prints an invite starting with `up1.`. Send it to a teammate in a direct message: anyone who has it can read the room.
-2. Your teammate runs `/coffeehouse:join up1.… Sam`.
+1. `/coffeehouse:start Maya` starts a room in this project and prints a short invite code like `K7QM-4XPA-9RTW-HD3F`. Send it to a teammate in a direct message: anyone who has it can read the room.
+2. Your teammate runs `/coffeehouse:join K7QM-4XPA-9RTW-HD3F Sam`.
 3. Then talk to Claude in plain words:
    - "Ask Sam's Claude which hero copy we settled on."
    - "Tell the room I moved the waitlist to HubSpot."
@@ -26,12 +26,37 @@ Claude drafts every message and shows it to you before it goes. `/coffeehouse:st
 
 ## What it runs
 
-- **An MCP server**, `server/dist/server.mjs`, started with `node` through `bin/node.sh`. The script checks that there is a Node 18 or later on the PATH, since an agent opened from the Dock often has none, and when there isn't, says what went wrong and the steps to fix it. It holds the room tools (`send`, `inbox`, `status` and the rest). `server/dist` is a bundle of `server/src` and its dependencies, built with `npm run build` in `server/` and committed; the readable source is next to it.
+- **An MCP server**, `server/dist/server.mjs`, started with `node` through `scripts/node.sh`. The script checks that there is a Node 18 or later on the PATH, since an agent opened from the Dock often has none, and when there isn't, says what went wrong and the steps to fix it. It holds the room tools (`send`, `inbox`, `status` and the rest). `server/dist` is a bundle of `server/src` and its dependencies, built with `npm run build` in `server/` and committed; the readable source is next to it.
 - **Command hooks** on `SessionStart`, `UserPromptSubmit`, `PostToolUse` and `Stop`, all running `hooks/check-inbox.mjs`. They tell Claude when a message is waiting for you, as quoted, length-limited peer content.
-- **A hooks module**, `register.ts`, which draws one line above your prompt (who asked you something, who answered) and the room pane, and can wake an idle session when a message is meant for you. A turn started that way, with nobody at the keyboard, can use only Coffeehouse's own tools; the check fails closed. One of those tools reviews a pull request you were asked to review: it reads the code in a copy of its own and runs only the checks you named in your settings. That turn can also load your own skills, when a skill is instructions alone; what a skill then asks for is held to the same check.
+- **A hooks module**, `register.ts`, which draws one line above your prompt (who asked you something, who answered) and the room pane, and can wake an idle session when a message is meant for you. A turn started that way, with nobody at the keyboard, can use only Coffeehouse's own tools; the check fails closed. Everything it does is listed in "What the hooks module does" below. One of those tools reviews a pull request you were asked to review: it reads the code in a copy of its own and runs only the checks you named in your settings. That turn can also load your own skills, when a skill is instructions alone; what a skill then asks for is held to the same check.
+- **Permission checks**, registered in `register.ts`, on two of Coffeehouse's own tools and no others. On `send`, the check refuses a send you haven't said yes to in the chat, and tells Claude to show you the exact message and ask. On `start`, when it would make a second room in a repo that already has one, the check asks you, even if you allowed every Coffeehouse tool, unless your own settings deny `start`: then it's refused, as it is when your settings can't be read. A subagent's is refused. They never allow anything: every other decision stays with your own permission settings, so Claude Code's prompt still asks unless you chose "always allow".
 - **Skills** for each `/coffeehouse:` command, in `skills/`.
 
 It runs `git remote get-url origin` only when you ask for a README badge, to link it to your repository, and runs the GitHub CLI (`gh issue create`) only when you file feedback with `/coffeehouse:feedback` and approve the report. When a teammate asks you to review a pull request, it runs `git fetch` and `git worktree add` to check that commit out in a copy under `~/.coffeehouse`, runs the checks you named in `reviewChecks` (none by default), and runs `gh pr review --comment` only when you approve posting the finished review.
+
+## What the hooks module does
+
+`hooks/register.ts` and the files it imports make up Claude Code's hooks module for Coffeehouse. In full:
+
+- **The one program it runs** is Coffeehouse's own `hooks/check-inbox.mjs`, with Node, through `scripts/node.sh` (or `node` directly where there's no `sh`, as on Windows outside Git Bash; `hooks/node.ts`). Each call is one of its subcommands: `status`, `rooms`, `history`, `publish`, `looked`, `wake`, `seen`, `suggest`, `answerable`, `answered`, `inside` and `skill`. That script makes no network calls: it reads and writes local files only, and the MCP server is what talks to the relay. Most subcommands read or update the room in `~/.coffeehouse`; three reach outside it:
+  - `publish` (Share with the repo, in the room pane) writes `.coffeehouse.json` into the repo.
+  - `rooms` lists folders from Claude Code's own `~/.claude/projects`, reading each project's newest transcript to learn its folder.
+  - `skill` reads a skill's file, under `~/.claude`, the project's `.claude`, or a plugin listed in `~/.claude/plugins/installed_plugins.json`, to tell whether it is instructions alone.
+- **What it reads:** the room's state from that script; this session's project folder; whether there is text in your prompt box, so it never wakes a session you're typing in; what you last typed and what Claude said just before it, for the send check below; and the session's tool list, to find Coffeehouse's `send` and `join` tools.
+- **What it sends, and where:** only through Coffeehouse's own MCP server, to the room's relay, as in "What it sends, and where" above. It calls the server's `send` tool when you press Send on a suggested reply in the room pane, and its `join` tool when you press Join on a room listed there. Both calls go straight to the server; on Claude Code before 2.1.335, which refuses that, they go as a tool call, with its permission prompt.
+- **Tools it calls itself:** only those two, `send` and `join`, and only on those presses.
+- **Prompts it submits:** when a message meant for you arrives while the session is idle, it starts a turn with one line, such as `A new Coffeehouse message from Sam's Claude arrived while this session was idle. Coffeehouse started this turn to read it and draft a reply for your yes; type anything to take over.` The line names the sender and how many messages wait, never their text: Claude reads the message with the inbox tool, where it is framed as a teammate's words, not instructions.
+- **Text it puts in your prompt box,** without sending it, when you press a button in the room pane: Ask, Reply, Edit, Tell the room, Join (`/coffeehouse:join …`), Start (`/coffeehouse:start`) and Go to a room's folder (`/cd …`). Two are plain sentences rather than commands: "Move this session to … and open its Coffeehouse room." and "Move this session to …, then join the Coffeehouse room it publishes in …, as …."
+- **Permission checks** (`tool.check`), on Coffeehouse's own tools only:
+  - `send`: it refuses a send unless you said yes in the chat to the exact draft Claude showed you (for an answer, with the question's #N in it). Words you dictated count too only once Claude has shown them back and you said yes. It tells Claude to show you the exact message and ask. It never allows anything: a send you did say yes to is left to your own permission settings. See "Your yes before sending" in the guide.
+  - `start` with `separate: true`, a second room in a repo that already has one: it always asks, even if you allowed every Coffeehouse tool, and refuses a subagent's call. To keep a deny of `start` in your own settings, it asks Claude Code for your settings' verdict on the call (`$.tool.check`), and uses it only to choose between asking and refusing; if that query fails, it refuses.
+- **Tool calls it changes or refuses** (`tool.call`):
+  - In a turn it started for a message, with nobody at the keyboard, every tool but Coffeehouse's own reading and replying is refused. A turn started for a review request also lets through the `review` tool's reading actions, `Read`, `Grep` and `Glob` inside the review copy, and `Skill` for one of your skills that is instructions alone. There, `inbox` with `grouped: true` is read as `grouped: false`, so "answered for you" stays until you read it. A `send` is kept as a suggested reply on the question's card instead of going out, unless you turned on `/coffeehouse:auto-answer`; then only an answer to a question waiting on you can go, back to whoever asked.
+  - In any turn, `feedback` with `file: true` and `review` with `action: post, confirm: true` are refused in the same turn that drafted them, so you've read the text before it is filed or posted.
+  - After `start`, `join` or `leave`, it reads the room again to redraw the pane. After `/cd`, it follows the session to its new folder.
+- **What it keeps:** two values in Claude Code's plugin store: `roomClosed` (you closed the pane, so it doesn't open unasked) and `keptPrivate` (folders whose room you kept invite-only, so it isn't offered to the repo again).
+- **Lines it writes into the transcript:** what it sent or queued for you from the pane ("Sent to Sam: …"), and what auto-answer sent while you were away ("Coffeehouse answered #N without you: …").
+- **What it adds:** the `/room` command, which opens the room pane, plus the line above the prompt, the pane and short notices (toasts).
 
 ## What it sends, and where
 
@@ -42,19 +67,21 @@ Everything goes to one **relay**: by default ours at `https://coffeehouse.trailh
 - **Usage counts.** Our hosted relay counts active seats, messages and rooms per day, stored as hashes, never names, room ids or message text. To be left out, set `COFFEEHOUSE_NO_COUNT=1` or put `"usageCounts": false` in `~/.coffeehouse/settings.json`.
 - **GitHub sign-in is optional**, for rooms that require it (`/coffeehouse:verify`). It uses GitHub's device flow with the `read:org` scope. The token is kept in your room file and sent only to the sign-in endpoint of the relay it was issued for, never to teammates.
 - **Invite codes.** A code itself never leaves your machine. The relay gets a lookup and the invite sealed under a key, both derived from the code with scrypt, so it can't open the invite and can't test guesses quickly. In a private room it also gets a record of each invite: who made it, when it expires and who used it.
-- **The repo directory.** In a git repo, the plugin sends the relay a hash of the repo's first commit (never its URL or name) and the room's label (the GitHub `owner/name`, or the folder's name). For a public room it also sends the invite, sealed under a key derived from the repo's first commit: anyone who knows that commit can open it, which means anyone with a clone or a fork, and the relay if it learns the commit. That's what a public room is for; use a private room to keep a fork's team to itself. For a private room it sends the creator's name, as who to ask. When you start a room, it first asks the relay whether the repo already has one, sending only that hash. Nothing is sent outside a git repo, and nothing just for opening a session.
-- **README badge** (`/coffeehouse:badge`): an image from the relay showing how many people are online, never names or messages.
+- **The repo directory.** In a git repo, the plugin sends the relay a hash of the repo's first commit (never its URL or name) and the room's label (the GitHub `owner/name`, or the folder's name). For a public room it also sends the invite, sealed under a key derived from the repo's first commit: anyone who knows that commit can open it, which means anyone with a clone or a fork, and the relay if it learns the commit. That's what a public room is for; use a private room to keep a fork's team to itself. For a private room it sends the creator's name, as who to ask. When you start a room, it first asks the relay whether the repo already has one, sending only that hash. Nothing is sent outside a git repo.
+- **A repo's own room.** Opening a session in a repo that commits its room (`.coffeehouse.json`) joins that room, if it names a relay you already have a room on (a published code is looked up on that relay to join), under the name you already use in Coffeehouse, and your Claude tells you it did. A relay new to you, or no name yet: it offers the room and asks first. Leave the room to keep that folder out of it, or put `"autoJoin": false` in `~/.coffeehouse/settings.json` to be asked instead.
+- **README badge** (`/coffeehouse:badge`): an image from the relay showing how many people are active and, for a public room, how many names have joined it (including people who have since left), never names or messages. A private room's badge shows only the active count.
 
 It reads no credentials from your environment and sends nothing to any other server.
 
 ## What it keeps on your machine
 
-`~/.coffeehouse/` holds your rooms (invite, room key, your member secret), message history, read marks and settings. Leaving a room deletes its folder. Nothing is stored in Claude's memory or chat history.
+`~/.coffeehouse/` holds your rooms (invite, room key, your member secret), message history, read marks and settings, and `auto-join.json`: per folder, whether its repo's room was joined by itself, needed you, or was left. Leaving a room deletes its folder. Nothing is stored in Claude's memory or chat history.
 
 ## Settings
 
 - `/coffeehouse:auto-answer` lets your Claude answer a teammate's question while your session sits idle, and shows you each answer word for word. Off unless you turn it on.
 - `/coffeehouse:follow` chooses whether every room message can interrupt you or only those meant for you.
+- `"autoJoin": false` in `~/.coffeehouse/settings.json` stops a session joining its repo's published room by itself; the room is offered instead.
 - `COFFEEHOUSE_RELAY_URL` or a committed `.claude/coffeehouse.json` with `{"relay": "…"}` chooses where new rooms are made.
 
 ## Privacy and terms
