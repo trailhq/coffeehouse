@@ -97,6 +97,26 @@ const MAX_DRAFT_CHARS = 8000;
 const event = args[0];
 // Whether this run has answered already (see emit): a session's start says
 // one thing, not two.
+// Which room each session's agent was last told it is in, in the
+// coffeehouse's hook state (the current room is the folder's, so the record
+// is the coffeehouse's too), by session (Codex) or Claude Code process.
+function sessionKey() {
+  return session ?? claudePid ?? "any";
+}
+function noteRoomTold() {
+  if (!room) return;
+  const name = store.roomName();
+  house.updateHookState((h) => (h.roomTold?.[sessionKey()] === name ? null : { roomTold: { ...(h.roomTold ?? {}), [sessionKey()]: name } }));
+}
+// The room's name when it changed since the agent was last told; null when
+// it didn't, or on the first look (which only records it).
+function roomChanged() {
+  const name = store.roomName();
+  const told = house.hookState().roomTold?.[sessionKey()];
+  noteRoomTold();
+  return told !== undefined && told !== name ? name : null;
+}
+
 // How long after this machine first saw the coffeehouse (its own join) the
 // people in it count as already there, not as newcomers to welcome.
 const NEWCOMER_MS = 10 * 60 * 1000;
@@ -314,9 +334,14 @@ if (event === "session") {
     lines.push(moveOffer(move));
     store.updateHookState({ moveOffered: moveKey(move) });
   }
+  noteRoomTold();
   emit({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join(" ") } });
 } else if (event === "prompt") {
   const lines = [];
+  // The room this folder is in changed since this session's agent was last
+  // told (the pane's room rows switch it without a turn): one line says so.
+  const moved = room ? roomChanged() : null;
+  if (moved) lines.push(`coffeehouse: You're in "${moved}" now (the room changed since your last turn): messages go there, and the inbox and status tools read it.`);
   // Claude Code's wake is one line, so that the person isn't shown a
   // paragraph of rules each time. The rules for the turn are given here, and
   // the module is told they were (it sends them itself if this never runs).

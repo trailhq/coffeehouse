@@ -204,6 +204,18 @@ test("the status the line and pane read follows the room the folder is in", () =
   assert.equal(hook(store, ["status"]).room, "main");
 });
 
+test("after the pane switches room, the next prompt tells the agent the room it's in now, once", () => {
+  const { store } = house();
+  store.saveRooms([listed(RID, "pricing")]);
+  const ctx = () => hook(store, ["prompt"], { prompt: "hi" }).hookSpecificOutput?.additionalContext ?? "";
+  assert.doesNotMatch(ctx(), /You're in/, "the first prompt only records the room");
+  assert.deepEqual(hook(store, ["switch", "pricing"]), { ok: true });
+  assert.match(ctx(), /coffeehouse: You're in "pricing" now \(the room changed since your last turn\)/);
+  assert.doesNotMatch(ctx(), /You're in "pricing" now/, "said once");
+  hook(store, ["switch", "main"]);
+  assert.match(ctx(), /You're in "main" now/);
+});
+
 test("a session's start says which room the folder is in, and where messages go", () => {
   const { store } = house();
   const plain = hook(store, ["session"]).hookSpecificOutput.additionalContext;
