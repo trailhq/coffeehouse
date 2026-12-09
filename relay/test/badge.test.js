@@ -13,11 +13,12 @@ test("the badge key comes from the room token's hash, the same way the plugin ma
   assert.ok(!isBadgeKey("U9HEtf4LNWgP1uvzTllv.9"));
 });
 
-test("the badge shows a count and nothing else", () => {
-  const svg = badgeSvg(3);
-  assert.match(svg, /coffeehouse: 3 active/);
+test("the badge shows counts and nothing else", () => {
+  const svg = badgeSvg(3, 9);
+  assert.match(svg, /coffeehouse: 3 active · 9 members/);
   assert.match(svg, /#2ea44f/, "green when someone is active");
-  assert.match(badgeSvg(0), /0 active/);
-  assert.match(badgeSvg(0), /#9f9f9f/, "grey when nobody is");
-  assert.deepEqual(badgeJson(2), { schemaVersion: 1, label: "coffeehouse", message: "2 active", color: "2ea44f" });
+  assert.match(svg, /fill="#000"/, "black label");
+  assert.match(badgeSvg(0, 1), /0 active · 1 member</);
+  assert.match(badgeSvg(0, 1), /#9f9f9f/, "grey when nobody is");
+  assert.deepEqual(badgeJson(2, 5), { schemaVersion: 1, label: "coffeehouse", message: "2 active · 5 members", color: "2ea44f", labelColor: "000000" });
 });

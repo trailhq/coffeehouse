@@ -54,24 +54,25 @@ const host = await session("host");
 const invite = inviteIn((await host.call("start", { name: "Host", visibility: "public" })));
 const out = await host.call("badge", { link: "https://example.com/join" });
 const url = out.match(/https?:\/\/\S+\/badge\/[A-Za-z0-9_-]{22}/)[0];
-assert.match(out, /\[!\[Coffeehouse\]\(.+\)\]\(https:\/\/example\.com\/join\)/);
+assert.match(out, /<p align="center"><a href="https:\/\/example\.com\/join"><img src="https?:\/\/\S+\/badge\/[A-Za-z0-9_-]{22}" alt="[^"]+"><\/a><\/p>/);
 assert.doesNotMatch(out, new RegExp(invite.slice(4, 30)), "the badge gives nothing of the invite away");
-await until(url, "1 active");
+await until(url, "1 active · 1 member");
 
 const svg = await fetch(url);
 assert.equal(svg.status, 200);
 assert.match(svg.headers.get("content-type"), /image\/svg\+xml/);
-assert.match(await svg.text(), /coffeehouse: 1 active/);
+assert.match(await svg.text(), /coffeehouse: 1 active · 1 member/);
 
 const guest = await session("guest");
 await guest.call("join", { invite, name: "Guest" });
-await until(url, "2 active");
+await until(url, "2 active · 2 members");
 
 const wrong = await fetch(url.replace(/.$/, (c) => (c === "A" ? "B" : "A")));
 assert.equal(wrong.status, 404, "a wrong key gets nothing");
 
+// Gone from the room, but still a member.
 await guest.client.close();
-await until(url, "1 active");
+await until(url, "1 active · 2 members");
 await host.client.close();
 console.log("BADGE PASS");
 process.exit(0);

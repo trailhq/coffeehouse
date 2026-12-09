@@ -4,7 +4,7 @@
 //   GET  /rooms/:room/ws                        -> WebSocket (see protocol.js), credentials in headers (credentials.js)
 //   GET  /config                                -> { github, credentials, rooms } (sign-in settings, see credentials.js; room policy, see rooms-policy.js)
 //   POST /rooms/:room/sign-in                   -> { login } (see github.js)
-//   GET  /rooms/:room/badge/:key[.json]         -> "coffeehouse | N active" (see badge.js)
+//   GET  /rooms/:room/badge/:key[.json]         -> "coffeehouse | N active · M members" (see badge.js)
 //   GET  /metrics                               -> usage counts, when enabled (see metrics.js)
 //   POST /rooms/:room/codes                     -> { ok } (a member stores an invite code's sealed copy)
 //   GET  /codes/:lookup                         -> { sealed } (see directory.js)
@@ -494,8 +494,9 @@ export class Room extends DurableObject {
     return Response.json({ login: who.login, via: who.via, owner: this.isOwner(who.id, who.login) });
   }
 
-  // The README badge: how many people are active, nothing else. Same
-  // answer for a wrong key and a missing room, so it reveals neither.
+  // The README badge: how many people are active and how many have joined,
+  // nothing else. Same answer for a wrong key and a missing room, so it
+  // reveals neither.
   async badge(url) {
     const [, key, ext] = url.pathname.match(/\/badge\/([^/.]+)(\.json|\.svg)?$/) ?? [];
     const tokenHash = this.meta("token_hash");
@@ -510,10 +511,11 @@ export class Room extends DurableObject {
         .filter((a) => isActive(a, now))
         .map((a) => a.name),
     ).size;
+    const members = this.sql.exec(`SELECT COUNT(*) AS n FROM members`).one().n;
     const room = url.pathname.match(/^\/rooms\/([^/]+)\//)?.[1];
     if (room) void record(this.metrics.badgeViewed(room));
-    if (ext === ".json") return Response.json(badgeJson(active), { headers: BADGE_HEADERS });
-    return new Response(badgeSvg(active), { headers: { ...BADGE_HEADERS, "Content-Type": "image/svg+xml; charset=utf-8" } });
+    if (ext === ".json") return Response.json(badgeJson(active, members), { headers: BADGE_HEADERS });
+    return new Response(badgeSvg(active, members), { headers: { ...BADGE_HEADERS, "Content-Type": "image/svg+xml; charset=utf-8" } });
   }
 
   // POST /rooms/:room/codes { token, member, lookup, sealed }

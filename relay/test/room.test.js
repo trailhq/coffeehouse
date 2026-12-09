@@ -213,7 +213,19 @@ test("the badge counts active people, not open sessions", opts, async (t) => {
   const { room } = roomWith([prats, socket("Prats"), socket("Anay"), socket("Shrish")]);
   await room.init("token-hash");
   const url = new URL(`https://relay.example/rooms/${"r".repeat(24)}/badge/${await badgeKey("token-hash")}.json`);
-  assert.equal((await (await room.badge(url)).json()).message, "0 active");
+  assert.equal((await (await room.badge(url)).json()).message, "0 active · 0 members");
   await room.webSocketMessage(prats, JSON.stringify({ type: "active" }));
-  assert.equal((await (await room.badge(url)).json()).message, "1 active");
+  assert.equal((await (await room.badge(url)).json()).message, "1 active · 0 members");
+});
+
+test("the badge counts everyone who has joined, connected or not", opts, async (t) => {
+  clock(t);
+  const prats = socket("Prats");
+  const { room } = roomWith([prats]);
+  await room.init("token-hash");
+  for (const name of ["prats", "anay", "shrish"]) room.sql.exec(`INSERT INTO members (name, secret_hash) VALUES (?, ?)`, name, `h-${name}`);
+  await room.webSocketMessage(prats, JSON.stringify({ type: "active" }));
+  const url = `https://relay.example/rooms/${"r".repeat(24)}/badge/${await badgeKey("token-hash")}`;
+  assert.equal((await (await room.badge(new URL(`${url}.json`))).json()).message, "1 active · 3 members");
+  assert.match(await (await room.badge(new URL(url))).text(), /1 active · 3 members/);
 });
