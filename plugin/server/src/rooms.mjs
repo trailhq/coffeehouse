@@ -1,4 +1,4 @@
-// What the /room pane lists in a folder that has no room of its own, read
+// What the /house pane lists in a folder that has no room of its own, read
 // from this computer alone (no relay is asked):
 // - the rooms this person is in, one line per room, from each project's
 //   room.json, with the folder it lives in;
@@ -15,7 +15,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { REPO_ROOM_FILES, cleanLabel, codeForRepo, decodeInvite, encodeInvite, parseCode, publishedCode, repoInvite } from "./invite.mjs";
+import { REPO_ROOM_FILES, cleanLabel, codeForRepo, decodeInvite, encodeInvite, githubRemoteRepo, parseCode, publishedCode, repoInvite } from "./invite.mjs";
+import { originUrl } from "./repo.mjs";
 import { sameRelay } from "./store.mjs";
 import { autoJoinNote, isPlainName, isSpareFolder, membershipElsewhere, settings } from "./store.mjs";
 
@@ -122,9 +123,12 @@ export function publishRoom(store, userHome = os.homedir()) {
     kept = parsed;
   }
   // The room's name goes in too, unless the file already names it: the
-  // room's own label (a separate room's purpose), else the repo's folder.
-  const name = cleanLabel(room.label ?? "") || cleanLabel(path.basename(folder));
+  // room's own label (a separate room's purpose), else the repo's name as
+  // the pane shows it (from origin), else its folder.
+  const name = cleanLabel(room.label ?? "") || cleanLabel(place(folder, userHome).label);
   fs.writeFileSync(file, `${JSON.stringify({ ...(name && { name }), ...kept, ...published(room) }, null, 2)}\n`);
+  // Shared by the person: the server lists it under the repo on the relay too.
+  store.saveRoom({ ...room, repoShare: true });
   return { ok: true, file: REPO_ROOM_FILES[0], folder };
 }
 
@@ -233,7 +237,7 @@ export function adoptRepoToken(store, userHome = os.homedir()) {
     if (invite.token === room.token) return false;
     // The token it replaces is kept until the relay takes the new one: a
     // file from an old branch, or a mistake, must not lose a working token.
-    const { code, ...rest } = room;
+    const { code, myCode, ...rest } = room;
     store.saveRoom({ ...rest, token: invite.token, formerToken: room.token });
     return true;
   }
@@ -263,7 +267,7 @@ export async function adoptRepoCode(store, resolve, userHome = os.homedir()) {
   const now = store.room();
   if (now?.room !== room.room || now.token !== room.token) return false; // changed meanwhile
   if (parts.ticket || parts.room !== room.room || parts.key !== room.key || !sameRelay(parts.relayUrl, room.relayUrl) || parts.token === room.token) return false;
-  const { code, ...rest } = now;
+  const { code, myCode, ...rest } = now;
   store.saveRoom({ ...rest, token: parts.token, formerToken: room.token, code: published.code });
   return true;
 }
@@ -314,6 +318,15 @@ function publishedNear(dir, userHome) {
     if (up === at) return null;
     at = up;
   }
+}
+
+// The room this folder could join, for the line above the prompt outside a
+// room: the one its repo publishes, by name when it has one. Null without
+// one, and in a session's temporary folder.
+export function publishedHere(dir, userHome = os.homedir()) {
+  if (isSpareFolder(dir)) return null;
+  const found = publishedNear(dir, userHome);
+  return found ? { roomName: found.roomName ?? null, file: found.file } : null;
 }
 
 // A repo's room as the pane lists it; its invite only when it's this
@@ -437,9 +450,12 @@ function holds(a, b) {
 }
 
 // A folder as the pane shows it: its name, and its path with ~ for home.
+// Its name is the repo's, without the owner, when it has an origin: a
+// worktree's folder is named for the worktree, which says nothing to a person.
 function place(folder, userHome) {
   const shown = folder === userHome || folder.startsWith(userHome + path.sep) ? `~${folder.slice(userHome.length)}` : folder;
-  return { label: path.basename(folder) || folder, path: folder, shown };
+  const repo = cleanLabel(githubRemoteRepo(originUrl(folder))?.split("/").at(-1) ?? "");
+  return { label: repo || path.basename(folder) || folder, path: folder, shown };
 }
 
 function roomKey(relayUrl, room) {

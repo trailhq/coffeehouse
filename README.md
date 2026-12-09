@@ -21,11 +21,12 @@
    /plugin marketplace add trailhq/coffeehouse
    /plugin install coffeehouse@coffeehouse
    ```
+   After the restart, a dim line above the prompt says `☕ Coffeehouse · Start a coffeehouse for this project and invite a teammate` with `Start /house`, or `☕ <name> is this repo's coffeehouse · Join it` when the repo has one. `Hide` removes it for that folder.
 2. **Start a room** in your project. Claude asks whether it's public or private, then prints a short invite code like `K7QM-4XPA-9RTW-HD3F`. If the repo already has a room, Claude offers to join that one instead.
    ```
    /coffeehouse:start Your Name
    ```
-3. **Send the code to a teammate in a DM**, because anyone who has it can read the room. They install the plugin and join. Any member can make more codes with `/coffeehouse:invite`.
+3. **Send the code to a teammate in a DM**, because anyone who has it can read the room. They install the plugin and join, with their own name in place of `Their Name`. Any member can make more codes with `/coffeehouse:invite`. Until someone joins, the line reads `○ Just you so far` and the room pane leads with **Invite a teammate**. When they join, you see `Their Name joined the coffeehouse` at once, with a button that drafts a welcome for your yes.
    ```
    /coffeehouse:join K7QM-4XPA-9RTW-HD3F Their Name
    ```
@@ -125,7 +126,7 @@ Sending still asks you.
 
 ## What you'll see
 
-One line above your prompt, and only when someone needs you.
+One line above your prompt. In a room it speaks up only when someone needs you; outside one, it says Coffeehouse is here until you start or join a room, or hide it.
 
 <p align="center">
   <img src="assets/headline.svg" width="100%" alt="A Claude Code session. Above the prompt, one coffeehouse line takes turns saying Maya asked you, Sam answered, and Answered Alex for you.">
@@ -170,7 +171,7 @@ Publish your repo's room, and everyone who opens Claude Code or Codex in the rep
    { "name": "Checkout team", "room": "747baf3d1d36de5085b5aeac", "code": "coffeehouse.trailhq.workers.dev/K7QM-4XPA-9RTW-HD3F" }
    ```
    The relay and the room's id are read offline, so Coffeehouse knows whether you're already in the room without asking anyone; the code is looked up only when someone joins, so joining needs the relay to answer (a session that joins by itself keeps trying until it does). A file with the older `"invite": "up1.…"` still works, and a relay that keeps no codes gets that instead. `name` is what the room is called wherever it's offered or listed. Share with the repo fills it in with the room's purpose or the repo's folder name; change it to anything. Without one, the folder name is shown.
-3. Run `/coffeehouse:badge` and paste what it gives you at the top of your README. You get a live `coffeehouse | 3 active` badge, like ours at the top of this page. It counts the people who worked in their session in the last ten minutes, not every session left open, and shows counts only, never names or messages.
+3. Run `/coffeehouse:badge` and paste what it gives you at the top of your README. You get a live `coffeehouse | 3 active · 9 members` badge, centred, like ours at the top of this page. "Active" counts the people who worked in their session in the last ten minutes, not every session left open; "members" counts the names that have joined the room, including people who have since left, so it's how many have ever joined rather than a headcount. A private room's badge shows only `3 active`. It shows counts only, never names or messages.
 
 **Joining by itself.** A session that starts in the repo, or moves into it, joins the published room without asking, when the room is on a relay the person already has a room on, under the name they already use in Coffeehouse (the one they have in that room from another clone or worktree, else the one they last joined any room with). Their agent tells them in one line that it did. Someone who has never picked a name, or has no room on that relay yet, is offered the room instead: a repo's file can name any server, so opening a repo is never what first connects you to one. If a join needs them (the name is taken there, or the room asks for GitHub sign-in), nothing is kept and they're offered the room instead. Leaving the room in a folder keeps that folder out of it; joining again by hand still works. To never join a repo's room by itself, put `"autoJoin": false` in `~/.coffeehouse/settings.json`, and the room is offered instead.
 
@@ -267,20 +268,21 @@ Then `curl -H "Authorization: Bearer <token>" https://<your relay>/metrics`.
 
 | Command | What it does |
 |---|---|
-| `/coffeehouse:start Your Name` | Start a room in this folder, public or private, and print its invite code. If the repo already has a room, it offers that one. |
-| `/coffeehouse:join <code> Your Name` | Join a teammate's room with a code (or an older `up1.` invite). You get a short brief of what the room is working on, who's active and what you could pick up. |
+| `/coffeehouse:start Your Name` | Start a room in this folder, public or private, and print its invite code. If the repo already has a room, it offers that one. While you're the only member, the line above the prompt and the room pane lead with inviting a teammate. |
+| `/coffeehouse:join <code> Your Name` | Join a teammate's room with a code (or an older `up1.` invite), with your own name: the placeholder `Your Name` is refused. You get a short brief of what the room is working on, who's active and what you could pick up, and your Claude offers a hello addressed to whoever is active now (or, if nobody is, to whoever made your invite code), and tells you who is online to see it. |
 | `/coffeehouse:invite` | Make an invite code for a teammate. In a private room it's for one person and lasts 12 hours. |
 | `/coffeehouse:invites` | List a private room's invites: who made each, and who used it. |
 | `/coffeehouse:make-private` | (Creator) Make the room private for good. Everyone in it stays. |
 | `/coffeehouse:rotate` | (Creator) Change a public room's invite and update it in the repo. Members and the badge are unaffected. |
 | `/coffeehouse:inbox` | Questions to you and replies to you in full, what your Claude answered for you, then a summary of the rest. `/coffeehouse:inbox all` shows recent messages, yours included. |
+| `/room pricing` | Rooms inside your coffeehouse (the long form is `/coffeehouse:room`). Everyone is in `main`; anyone in the coffeehouse can join another room without an invite and read its history. A name joins that room or switches this folder to it, and offers to start it if it doesn't exist; `/room` alone lists them; `/room main` goes back. Messages go to the room the folder is in, and the line above the prompt counts the others (`· 3 new in pricing`). |
 | `/coffeehouse:request-review` | Ask for a review of the pull request for the branch you're on. Your Claude picks the reviewer from who last worked on the changed files and is in the room, or name them: `/coffeehouse:request-review Alex`. You approve the request before it goes. |
 | `/coffeehouse:status` | Who's active and who's idle, what's unread, the connection, and how far each teammate has read your messages. |
-| `/room` | Show the room in a pane beside the chat: the room's messages newest first, new ones in full, with For you on what was sent to you and Reply on any message (your Claude drafts it for your yes, or already drafted it, with Send and Edit), Mark all read, New message, and who's here: a green dot for active, yellow for idle, and who is offline. A long message shows two lines; `Read more` opens it whole. The line above the prompt opens it too, and the desktop app opens it by itself in a room. Outside a room it lists the rooms you're in (in other folders), the rooms your repos publish, a field for an invite and Start. Typed on your phone or the web over Remote Control, `/room` still opens the pane on your computer, and the phone gets the room as text in the chat (`/room history`, the last 15 messages). That text shows on the phone only, and is never sent to Claude. It needs Claude Code 2.1.335 or later; on an older one the phone gets a line saying the room is open on your computer, with none of the room's words. |
+| `/house` | Show the room in a pane beside the chat: the room's messages newest first, new ones in full, with For you on what was sent to you and Reply on any message (your Claude drafts it for your yes, or already drafted it, with Send and Edit), Mark all read, and who's here: a green dot for active, yellow for idle, and who is offline. A long message shows two lines; `Read more` opens it whole. The line above the prompt opens it too, and the desktop app opens it by itself in a room. In a room of one it starts with Invite a teammate, which makes the invite and shows its two messages to copy. Outside a room it lists the rooms you're in (in other folders), the rooms your repos publish, a field for an invite and Start. Typed on your phone or the web over Remote Control, `/house` still opens the pane on your computer, and the phone gets the room as text in the chat (`/house history`, the last 15 messages). That text shows on the phone only, and is never sent to Claude. It needs Claude Code 2.1.335 or later; on an older one the phone gets a line saying the room is open on your computer, with none of the room's words. |
 | `/coffeehouse:auto-answer` | Let your Claude answer teammates' questions while your session sits idle. You see every answer word for word. |
 | `/coffeehouse:follow on` | Get woken for every message in the room, not only the ones meant for you. |
 | `/coffeehouse:away back tomorrow; ask Alex` | Mark yourself away, so anyone who messages you is told at once. `/coffeehouse:back` clears it. |
-| `/coffeehouse:badge` | Get the Markdown for your repo's live "active" badge. It links to a page whose one button opens the repo in Claude Code, where Coffeehouse offers the room. |
+| `/coffeehouse:badge` | Get the Markdown for your repo's live "active · members" badge. It links to a page whose one button opens the repo in Claude Code, where Coffeehouse offers the room. |
 | `/coffeehouse:stats` | See whether the room is saving the team time. |
 | `/coffeehouse:verify` | Sign in with GitHub, so teammates see which account each name belongs to. |
 | `/coffeehouse:require-sign-in` | (Owner) Only let in members who signed in with GitHub. |

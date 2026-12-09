@@ -55,7 +55,7 @@ async function until(what, done, ms) {
   log(what);
 }
 const sorted = (list) => [...(list ?? [])].sort();
-const badge = async () => (await (await fetch(`${badgeUrl({ relayUrl: relay, room, token })}.json`)).json()).message;
+const badge = async () => (await (await fetch(`${badgeUrl({ relayUrl: relay, room, token })}.json`)).json()).message.split(" · ")[0];
 
 const live = await join("Live");
 const idle = await join("Idle");

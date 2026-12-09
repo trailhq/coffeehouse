@@ -69,7 +69,7 @@ const a = await session(dirA);
 const b = await session(dirB);
 
 const tools = (await a.client.listTools()).tools.map((t) => t.name).sort();
-assert.deepEqual(tools, ["auto_answer", "away", "badge", "feedback", "follow", "history", "inbox", "invite", "invites", "join", "leave", "make_private", "move_room", "remove", "require_sign_in", "review", "rotate", "send", "start", "stats", "status", "verify"]);
+assert.deepEqual(tools, ["auto_answer", "away", "badge", "feedback", "follow", "history", "inbox", "invite", "invites", "join", "leave", "make_private", "move_room", "remove", "require_sign_in", "review", "room", "rotate", "send", "start", "stats", "status", "verify"]);
 
 const started = await a.call("start", { name: "Prathamesh", visibility: "public" });
 const invite = inviteIn(started);
@@ -98,7 +98,7 @@ console.log("join ok: welcome brief of", joined.length, "chars");
 // A hears Shrish came online, and that Shrish is new here, once.
 const firstA = hook("prompt", dirA);
 assert.match(firstA.hookSpecificOutput.additionalContext, /"Shrish" came online/);
-assert.match(firstA.hookSpecificOutput.additionalContext, /"Shrish" joined the room for the first time\. Offer your user to welcome them/);
+assert.match(firstA.hookSpecificOutput.additionalContext, /"Shrish" joined the coffeehouse for the first time\. Offer your user to welcome them/);
 assert.equal(hook("prompt", dirA), null, "no change, nothing unread: nothing to say");
 const promptB = hook("prompt", dirB);
 assert.doesNotMatch(promptB.hookSpecificOutput.additionalContext, /unread|first time/, "a newcomer starts caught up");

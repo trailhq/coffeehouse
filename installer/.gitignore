@@ -1,0 +1,4 @@
+# Copied from plugin/ at pack time (scripts/bundle.mjs).
+server/
+LICENSE
+*.tgz
