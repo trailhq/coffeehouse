@@ -42244,6 +42244,7 @@ async function fileIssue({ repo, title, body }, runner = run2) {
 }
 
 // src/relay-move.mjs
+var BUILT_IN_RELAY = "https://coffeehouse.trailhq.workers.dev";
 var RELAY_FALLBACK = /relay\. POST \/rooms/i;
 async function relayAt(relayUrl, fetchImpl = fetch) {
   let res;
@@ -42280,6 +42281,17 @@ function pendingMove(state, room) {
 }
 var moveKey = (move) => move ? `${move.from} ${move.to}` : null;
 var moveOffer = (gone) => `No Coffeehouse relay answers at this room's saved address, ${gone.from}, so this session can't reach the room. Your default relay, ${gone.to}, answers. Ask your user, once, whether to move this room there (its credentials go to that relay); on a yes, use the move_room tool.`;
+
+// src/pr-report.mjs
+var MAX_PR_MINUTES = 7 * 24 * 60;
+function countsOff(home2, env = process.env) {
+  if (env.COFFEEHOUSE_NO_COUNT === "1") return true;
+  try {
+    return settings(home2).usageCounts === false;
+  } catch {
+    return true;
+  }
+}
 
 // src/github.mjs
 var GITHUB = (process.env.COFFEEHOUSE_GITHUB_URL || process.env.UNPAIR_GITHUB_URL || "https://github.com").replace(/\/+$/, "");
@@ -43430,7 +43442,6 @@ ${offerList(offers)}
 }
 
 // src/server.mjs
-var BUILT_IN_RELAY = "https://coffeehouse.trailhq.workers.dev";
 var MAX_BODY_CHARS = 8e3;
 var log = (line) => process.stderr.write(line + "\n");
 var home = homeDir();
@@ -43465,8 +43476,8 @@ function followRequestSession(meta3) {
   if (dir) sessionDir = dir;
 }
 var NO_FOLDER = "Coffeehouse doesn't know which folder this session is in yet: its hooks tell it. Ask your user to trust Coffeehouse's hooks (/hooks in Codex), then send any prompt.";
-function countsOff() {
-  return process.env.COFFEEHOUSE_NO_COUNT === "1" || settings(home).usageCounts === false;
+function countsOff2() {
+  return countsOff(home);
 }
 var newMemberSecret = () => randomBytes2(32).toString("base64url");
 var resolvePublished = (text2, relayUrl) => resolveInvite(text2, { fetchCode, defaultRelay: relayUrl });
@@ -43497,7 +43508,7 @@ function connect(room) {
     githubToken: () => tokenFor(store.room() ?? room),
     client: () => plainClient(server.server.getClientVersion()),
     commands: FEATURES.commands,
-    noCount: countsOff()
+    noCount: countsOff2()
   });
   connection.connect();
   void connected(15e3).then((ok) => {

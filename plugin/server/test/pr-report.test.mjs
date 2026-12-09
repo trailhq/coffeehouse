@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { MAX_PR_MINUTES, countsOff, prMinutes, prReport, sendPrReport } from "../src/pr-report.mjs";
+
+const home = (settings) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pr-report-"));
+  if (settings !== undefined) fs.writeFileSync(path.join(dir, "settings.json"), typeof settings === "string" ? settings : JSON.stringify(settings));
+  return dir;
+};
+const BUILT_IN = "https://relay.example";
+
+test("minutes are whole, from the first prompt, capped at a week", () => {
+  assert.equal(prMinutes(0, 29_000), 0);
+  assert.equal(prMinutes(0, 31_000), 1);
+  assert.equal(prMinutes(1000, 1000 + 47 * 60_000), 47);
+  assert.equal(prMinutes(0, 30 * 24 * 60 * 60_000), MAX_PR_MINUTES);
+  assert.equal(prMinutes(5000, 1000), null);
+  assert.equal(prMinutes(undefined, 1000), null);
+});
+
+test("an opted-out person sends nothing, by setting or environment, and an unreadable setting counts as out", () => {
+  assert.equal(countsOff(home(), {}), false);
+  assert.equal(countsOff(home({ usageCounts: false }), {}), true);
+  assert.equal(countsOff(home(), { COFFEEHOUSE_NO_COUNT: "1" }), true);
+  assert.equal(countsOff(home("{not json"), {}), true);
+  assert.equal(prReport({ minutes: 5, room: null, home: home({ usageCounts: false }), env: {}, builtIn: BUILT_IN }), null);
+  assert.equal(prReport({ minutes: 5, room: null, home: home(), env: { COFFEEHOUSE_NO_COUNT: "1" }, builtIn: BUILT_IN }), null);
+});
+
+test("in a room it goes to that room's relay, with nothing of the room in it", () => {
+  const room = { relayUrl: "https://team-relay.example", room: "5103f186d25614636c5996de", token: "t", name: "prats", key: "k" };
+  const r = prReport({ minutes: 12, room, home: home(), env: { COFFEEHOUSE_RELAY_URL: "https://mine.example" }, builtIn: BUILT_IN });
+  assert.deepEqual(r, { url: "https://team-relay.example/metrics/pr", body: { minutes: 12, inRoom: true } });
+});
+
+test("outside a room it goes to the person's own default relay, else the built-in one", () => {
+  assert.deepEqual(prReport({ minutes: 3, room: null, home: home(), env: {}, builtIn: BUILT_IN }), { url: `${BUILT_IN}/metrics/pr`, body: { minutes: 3, inRoom: false } });
+  assert.equal(prReport({ minutes: 3, room: null, home: home(), env: { COFFEEHOUSE_RELAY_URL: "https://mine.example/" }, builtIn: BUILT_IN }).url, "https://mine.example/metrics/pr");
+});
+
+test("bad minutes or a relay address that isn't one send nothing", () => {
+  for (const minutes of [NaN, -1, 1.5, MAX_PR_MINUTES + 1]) assert.equal(prReport({ minutes, room: null, home: home(), env: {}, builtIn: BUILT_IN }), null);
+  assert.equal(prReport({ minutes: 3, room: { relayUrl: "http://plain.example" }, home: home(), env: {}, builtIn: BUILT_IN }), null);
+});
+
+test("sending posts the two fields as JSON and never throws", async () => {
+  const calls = [];
+  const ok = await sendPrReport({ url: "https://relay.example/metrics/pr", body: { minutes: 3, inRoom: false } }, async (url, init) => {
+    calls.push({ url, method: init.method, body: JSON.parse(init.body), redirect: init.redirect });
+    return { ok: true };
+  });
+  assert.equal(ok, true);
+  assert.deepEqual(calls, [{ url: "https://relay.example/metrics/pr", method: "POST", body: { minutes: 3, inRoom: false }, redirect: "error" }]);
+  assert.equal(await sendPrReport({ url: "https://relay.example/metrics/pr", body: {} }, async () => { throw new Error("offline"); }), false);
+  assert.equal(await sendPrReport(null, async () => assert.fail("sent")), false);
+});
+
+test("the script prints nothing and exits 0 when opted out", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const script = new URL("../../hooks/report-pr.mjs", import.meta.url).pathname;
+  const ran = spawnSync(process.execPath, [script, "5"], { env: { ...process.env, COFFEEHOUSE_HOME: home(), COFFEEHOUSE_NO_COUNT: "1", CLAUDE_PROJECT_DIR: os.tmpdir() }, encoding: "utf8" });
+  assert.equal(ran.status, 0);
+  assert.equal(ran.stdout, "");
+});

@@ -3,6 +3,7 @@ import type { EngineInterface, RenderElement, RenderNode, SessionStartInput } fr
 import type { Hooks } from './register'
 import { roomActions, roomCommand } from './room'
 import { heardAnswer, heardPrompt } from './one-yes'
+import { heardPromptForPr, startPrClock } from './pr-time'
 import { NoNode, noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
 
@@ -809,6 +810,8 @@ async function startHeadline($: EngineInterface, e: SessionStartInput): Promise<
 // Neither start's failure stops the other.
 export const headlineStartHooks: Hooks = on => {
   on('session.start', async ($, e, next) => {
+    // A new session's clock for its first pull request (pr-time.ts).
+    startPrClock()
     const started = await next(e)
     await startHeadline($, e).catch(() => undefined)
     return started
@@ -965,6 +968,7 @@ export const headlineHooks: Hooks = on => {
   // is at the keyboard: the turn is theirs again, with every tool.
   on('prompt.submit', async ($, e, next) => {
     heardPrompt(e)
+    heardPromptForPr(e)
     if (e.origin.kind === 'composer' || e.origin.kind === 'bridge') {
       unattended.now = null
       unattended.next = null

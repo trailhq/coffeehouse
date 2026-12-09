@@ -6,6 +6,7 @@
 //   POST /rooms/:room/sign-in                   -> { login } (see github.js)
 //   GET  /rooms/:room/badge/:key[.json]         -> "coffeehouse | N active · M members" (see badge.js)
 //   GET  /metrics                               -> usage counts, when enabled (see metrics.js)
+//   POST /metrics/pr                            -> 204 (a session's time to its first PR, see metrics.js)
 //   POST /rooms/:room/codes                     -> { ok } (a member stores an invite code's sealed copy)
 //   GET  /codes/:lookup                         -> { sealed } (see directory.js)
 //   POST /rooms/:room/redeem                    -> { ok } (a private room's one-time invite admits a member)
@@ -20,7 +21,7 @@ import { Directory, MAX_REPO_ROOMS, validateLookup, validateRepoKey, validateSea
 import { effectiveVisibility, policyOf, roomsConfig } from "./rooms-policy.js";
 import { BADGE_HEADERS, badgeJson, badgeKey, badgeSvg, isBadgeKey } from "./badge.js";
 import { allowed, clientKey, tooMany } from "./limits.js";
-import { Metrics, metricsResponse } from "./metrics.js";
+import { Metrics, metricsResponse, prResponse } from "./metrics.js";
 import { SignInError, admit, checkGitHubUser, claim, githubConfig, isOwner, publicConfig } from "./github.js";
 import { SILENT_CLOSE, SWEEP_MS, isActive, isSilent, presenceOf, turnTime } from "./presence.js";
 import {
@@ -69,6 +70,12 @@ export default {
 
     if (request.method === "GET" && url.pathname === "/metrics") {
       return metricsResponse(request, env);
+    }
+
+    if (request.method === "POST" && url.pathname === "/metrics/pr") {
+      if (!env.METRICS) return new Response("not found", { status: 404 });
+      if (!(await allowed(env.LIMIT_PRS, clientKey(request)))) return tooMany("reports");
+      return prResponse(request, env);
     }
 
     if (request.method === "GET" && url.pathname === "/config") {

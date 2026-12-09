@@ -24,7 +24,8 @@ import { postReview, reviewRecord } from "./review-post.mjs";
 import { checkoutReview, removeCopy, reviewChecks, reviewDiff, reviewFile, runCheck } from "./review-copy.mjs";
 import { AGENT_LABEL, agentTag, clientFeatures, experimentalWakeDeclared, hint, installText, inviteReply, inviteText, isPlaceholderName, PLACEHOLDER_NAME, messageLabel, placeholderNameAnswer, plainClient, recipientName } from "./agent.mjs";
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
-import { moveKey, moveOffer, moveRoom, moveTarget, pendingMove, relayMove, undoMove } from "./relay-move.mjs";
+import { BUILT_IN_RELAY, moveKey, moveOffer, moveRoom, moveTarget, pendingMove, relayMove, undoMove } from "./relay-move.mjs";
+import { countsOff as countsOffIn } from "./pr-report.mjs";
 import { REPO_ROOM_FILES, badgeLink, badgeUrl, encodeInvite, githubRemoteRepo, newRoomRelay, repoInvite } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
 import { RelayConnection, createRoom, fetchCode, listRepoRooms, redeemTicket, registerRepoRoom, relayRooms, uploadCode } from "./relay-client.mjs";
@@ -34,8 +35,6 @@ import { cleanLabel, findRepoRooms, originUrl, repoKeyOf, repoTop, rootCommits, 
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
 import { KINDS, MAIN_ROOM, Store, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, membershipElsewhere, noteAutoJoin, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 
-// Our hosted relay: where new rooms go unless the person or the repo names another.
-const BUILT_IN_RELAY = "https://coffeehouse.trailhq.workers.dev";
 // How long one message to the room can be.
 const MAX_BODY_CHARS = 8000;
 const log = (line) => process.stderr.write(line + "\n");
@@ -103,7 +102,7 @@ const NO_FOLDER =
 // Whether the person opted out of the relay's usage counts: the environment
 // variable COFFEEHOUSE_NO_COUNT=1, or "usageCounts": false in settings.json.
 function countsOff() {
-  return process.env.COFFEEHOUSE_NO_COUNT === "1" || settings(home).usageCounts === false;
+  return countsOffIn(home);
 }
 
 const newMemberSecret = () => randomBytes(32).toString("base64url");
