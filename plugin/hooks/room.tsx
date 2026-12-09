@@ -1113,10 +1113,17 @@ export const roomHooks: Hooks = on => {
       if (!graphic || !path || !('Svg' in elements)) return act(key, label, onPress)
       const { Svg } = elements
       const stroke = label === 'Ask Claude' ? '#D97757' : '#bdbdbd'
-      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="${stroke}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`
+      // A 26px square with the icon in its middle; under the pointer the same
+      // square on a rounded grey, drawn over it.
+      const drawn = (ground: string) =>
+        `<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 26 26">${ground}` +
+        `<g transform="translate(5 5)" fill="none" stroke="${stroke}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${path}</g></svg>`
       return (
-        <Box key={`${key}-box`} position="relative" alignItems="center" justifyContent="center" paddingX="xs" hover={{ backgroundColor: 'rgba(128,128,128,0.18)' }}>
-          <Svg source={svg} alt="" width={16} height={16} />
+        <Box key={`${key}-box`} position="relative">
+          <Svg source={drawn('')} alt="" width={26} height={26} />
+          <Box position="absolute" top={0} left={0} display="none" hover={{ display: 'flex' }}>
+            <Svg source={drawn('<rect width="26" height="26" rx="6" fill="#3a3a3a"/>')} alt="" width={26} height={26} />
+          </Box>
           <Box position="absolute" top={0} left={0} right={0} bottom={0}>
             <Button key={key} label={label} plain onPress={onPress}>
               {'   '}
@@ -1260,7 +1267,7 @@ export const roomHooks: Hooks = on => {
       )
       const tools = [tool(`t-reply-${w.id}`, 'Reply', startReply), tool(`t-ask-${w.id}`, 'Ask Claude', askClaude), tool(`t-done-${w.id}`, 'Mark done', markDone)]
       const toolbar = graphic ? (
-        <Box position="absolute" top={-1} right={1} display="none" hover={{ display: 'flex' }} flexDirection="row" alignItems="center" backgroundColor="#262626" borderStyle="round" borderColor="rgba(128,128,128,0.28)" paddingX="xs">
+        <Box position="absolute" top={-1} right={1} display="none" hover={{ display: 'flex' }} flexDirection="row" alignItems="center" backgroundColor="#262626" borderStyle="round" borderColor="rgba(128,128,128,0.28)" padding="xs">
           {tools}
         </Box>
       ) : null
