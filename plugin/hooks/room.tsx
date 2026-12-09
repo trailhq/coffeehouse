@@ -6,7 +6,7 @@ import { CARD, FEED_CLIP_ROWS, ON_BADGE, SEAT_CELLS, SEAT_SIZE, agentWord, badge
 import type { Pose, Status } from './room-scene'
 import type { Hooks } from './register'
 import { SEND_TOOL } from './one-yes'
-import { runNode } from './node'
+import { noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
 
 // The Coffeehouse room as a pane beside the chat, read top to bottom:
@@ -134,6 +134,22 @@ async function sessionRoot($: EngineInterface): Promise<string> {
   return await $.session.cwd()
 }
 
+// Runs one of the plugin's scripts through scripts/node.sh (node.ts says
+// why). Where there is no `sh` to run it (Windows outside Git Bash), it runs
+// `node` as it always did.
+async function runNode($: EngineInterface, args: string[], init: Parameters<EngineInterface['process']['run']>[1]) {
+  let ran
+  try {
+    ran = await $.process.run(['sh', `${$.plugin.root}/scripts/node.sh`, ...args], init)
+  } catch (err) {
+    if (!/ENOENT/.test(err instanceof Error ? err.message : String(err))) throw err
+    return await $.process.run(['node', ...args], init)
+  }
+  const noNode = noNodeIn(ran)
+  if (noNode) throw noNode
+  return ran
+}
+
 // Runs check-inbox from the project folder it finds the room from.
 async function checkInbox($: EngineInterface, args: string[], dir: string): Promise<unknown> {
   const env = { CLAUDE_PROJECT_DIR: dir }
@@ -238,7 +254,7 @@ async function poll($: EngineInterface, withRooms = false): Promise<RoomView> {
 // session.state: older Claude Code (2.1.317, for one) has no such event, and
 // an event it doesn't know stops this whole hooks module loading, so the
 // pane, the headline and wakes would all be gone.
-export async function followFolder($: EngineInterface): Promise<void> {
+async function followFolder($: EngineInterface): Promise<void> {
   if (paneOpen && (await read($, room))?.kind !== 'room' && (await projectDir($)) !== roomsReadFor) {
     await poll($, true)
   }
@@ -706,7 +722,7 @@ export function roomCommand(): string | null {
 // first page. /house (and `/house history`, from when
 // History was its own view) and the button on the line above the prompt
 // all come through here, so they can't differ.
-export async function openRoom($: EngineInterface): Promise<void> {
+async function openRoom($: EngineInterface): Promise<void> {
   // The hint under Rooms, the first few times the pane is opened.
   try {
     const seen = Number((await $.store.get(ROOMS_HINT)) ?? 0) || 0
@@ -762,11 +778,24 @@ async function markLooked($: EngineInterface, upTo: number): Promise<void> {
   }
 }
 
+// What the line above the prompt (statusline.ts) asks of the room: open the
+// pane when the line is pressed, and follow the session to a new folder after
+// a turn. The plugin directory refuses $ passed to another file's function,
+// so the room's start sets these with its own $; until then, open fails (the
+// line then puts /room in the prompt box) and follow does nothing.
+const notStarted = async (): Promise<void> => {
+  throw new Error("the room hasn't started")
+}
+const nothingToFollow = async (): Promise<void> => {}
+export const roomActions = { open: notStarted, follow: nothingToFollow }
+
 // The pane's part of the session's start. Opened unasked only in a room,
 // only where a pane docks beside the chat (an app), and not once the person
 // has closed it; the terminal, and anyone who closed it, open it with
 // /house.
-export async function startRoom($: EngineInterface): Promise<void> {
+async function startRoom($: EngineInterface): Promise<void> {
+  roomActions.open = () => openRoom($)
+  roomActions.follow = () => followFolder($)
   const registered = await $.command.register({ name: 'house', description: 'Show your coffeehouse in a pane beside the chat: the room you are in, the other rooms, and who is here (as text over Remote Control)' })
   command = registered.command
   // The line above the prompt drew before this: let it add its button.
@@ -792,6 +821,19 @@ export const roomHooks: Hooks = on => {
   roomsReadFor = null
   paneOpen = false
   toolNames.clear()
+  // Until this load's start runs, nothing reaches the last load's session.
+  roomActions.open = notStarted
+  roomActions.follow = nothingToFollow
+
+  // The pane's start, registered here so this file passes $ only to its own
+  // functions, as the plugin directory requires. A module may hook
+  // session.start once per matcher, and the headline's hook has none, so the
+  // room's has one that every start meets: a session always has a folder.
+  on('session.start', { cwd: /^/ }, async ($, e, next) => {
+    const started = await next(e)
+    await startRoom($).catch(() => undefined)
+    return started
+  })
 
   on('command.run', { command: 'house' }, async ($, e) => {
     // Typed on a phone or the web over Remote Control, where no pane shows:

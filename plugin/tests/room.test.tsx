@@ -1731,3 +1731,34 @@ test('the room you were in was archived: a toast and a line say so, once, and th
   expect(archived).toBe(null)
 })
 
+
+// The room's start sits in its own file (the plugin directory refuses $
+// passed to another file's function), on a hook matched by the session's
+// folder, which every start has. Every kind of session must start it: the
+// app's, the terminal's, and one from a build that doesn't say which it is.
+for (const isInteractive of [true, false, undefined]) {
+  test(`the room starts in a session where isInteractive is ${isInteractive}`, async ($, on) => {
+    const registered: string[] = []
+    const opened: string[] = []
+    on('session.version', () => ({ value: { version: '2.1.340', base: '2.1.340' } }))
+    on('process.run', () => ({ value: { exitCode: 0, stdout: JSON.stringify(STATUS), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+    on('session.cwd', () => ({ value: '/work' }))
+    on('session.root', () => ({ value: '/work' }))
+    on('session.surfaces', () => ({ value: ['desktop'] }))
+    on('command.register', (_, e) => {
+      registered.push(e.name)
+      return { value: { command: e.name } }
+    })
+    on('ui.open', (_, e) => {
+      opened.push(e.id)
+      return { value: { isPlaced: true } }
+    })
+    on('store.get', () => ({ value: undefined }))
+    on('store.delete', () => ({ value: undefined }))
+    on('clock.every', () => ({ value: undefined }))
+    on('session.start', (_, e) => ({ cwd: e.cwd }))
+    await $.session.start({ cwd: '/work', surface: 'desktop', ...(isInteractive === undefined ? {} : { isInteractive }) } as Parameters<typeof $.session.start>[0])
+    expect(registered).toContain('house')
+    expect(opened.length).toBe(1)
+  })
+}
