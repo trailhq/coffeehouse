@@ -77,6 +77,9 @@ export type RoomView =
       offlineMore: number
       // How many people the room has, or null from an older script.
       memberCount: number | null
+      // Whether anyone with a clone of the repo can join; an older script
+      // doesn't say, and its room counts as public.
+      visibility: 'public' | 'private'
       // Away notes by name: shown in place of a person's last message.
       awayNotes: Record<string, string>
     }

@@ -146,8 +146,8 @@ test('the people left off the list are counted as who they are: mostly offline',
 // A session in a room whose check-inbox answers from what the test holds:
 // status, history (the feed) and person. Records what was filled into the
 // prompt and which steps ran.
-type Kit = Parameters<Parameters<typeof test>[1]>
-async function roomSession($: Kit[0], on: Kit[1], said: { status: () => object; history?: () => object; person?: object; step?: (argv: string[]) => object | undefined }, surface: 'desktop' | 'terminal' = 'desktop') {
+type Kit = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>
+async function roomSession($: Kit[0], on: Kit[1], said: { status: () => object; history?: () => object; person?: object; step?: (argv: readonly string[]) => object | undefined }, surface: 'desktop' | 'terminal' = 'desktop') {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   const filled: string[] = []
   on('process.run', (_, e) => {
@@ -975,7 +975,7 @@ const run = ($: Kit[0], args: string, from: object) => $.command.run({ command: 
 
 // A desktop session in a room, as roomSession, that also records which panes
 // opened and the scripts run, and can make the pane or the history fail.
-async function inRoom($: Kit[0], on: Kit[1], said: { reads?: string[][]; opened?: string[]; openFails?: boolean; historyFails?: boolean; version?: string | null }) {
+async function inRoom($: Kit[0], on: Kit[1], said: { reads?: (readonly string[])[]; opened?: string[]; openFails?: boolean; historyFails?: boolean; version?: string | null }) {
   // The engine's release: a current one unless the test names another, or
   // null for an engine that can't say.
   on('session.version', () => {
@@ -1197,7 +1197,7 @@ test('"Waiting on you" takes the count of questions that need you from the statu
 
 test('People as text lists the first eight online, active first, and names the rest', () => {
   const others = Array.from({ length: 12 }, (_, i) => `mate${String(i).padStart(2, '0')}`)
-  const text = roomText(roomView({ ...STATUS, others, active: ['mate11'], people: [STATUS.people[0]] }))
+  const text = roomText(roomView({ ...STATUS, others, active: ['mate11'], people: [STATUS.people[0]!] }))
   const listed = others.filter(name => text.includes(`**${name}**`))
   expect(listed).toEqual(['mate00', 'mate01', 'mate02', 'mate03', 'mate04', 'mate05', 'mate06', 'mate11'])
   expect(text).toContain('Also online (4) · mate07, mate08, mate09 +1')

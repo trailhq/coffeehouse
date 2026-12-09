@@ -939,7 +939,7 @@ test('a report redrafted after the yes has to be shown again before it is filed'
 
 // --- A turn woken by a request to review a pull request ---
 
-const REVIEW_TOOL = 'mcp__plugin_coffeehouse_coffeehouse__review'
+const REVIEW_TOOL = 'mcp__plugin_coffeehouse_coffeehouse__review' as const
 const REVIEW_ASK = { ...QUESTION, reviewAsks: 1 }
 const COPY = '/home/me/.coffeehouse/projects/abc/reviews/a1b2c3d4e5f60000'
 // Stands in for check-inbox's `inside`, which resolves the path and follows

@@ -44,12 +44,12 @@ jobs:
         run: npm run bundle && npm test
       # The checks the plugin directory runs on a submitted plugin (manifests,
       # skill frontmatter, declared hosts, icon, layout), so a change that the
-      # directory would refuse shows up here. It needs no sign-in. Not
-      # --strict yet: the hooks module still has TypeScript warnings, which
-      # --strict counts as failures. Once those are fixed, add --strict.
+      # directory would refuse shows up here. It needs no sign-in. --strict
+      # also fails on a warning, which includes a TypeScript error in the
+      # hooks module or its tests.
       # It doesn't apply the directory's rules for hooks modules; the portal's
       # Validate does (see plugin/server/test/directory.test.mjs for ours).
       - name: Plugin directory checks
         run: |
           npm install -g @anthropic-ai/claude-code
-          claude plugin validate --profile directory plugin
+          claude plugin validate --profile directory --strict plugin
