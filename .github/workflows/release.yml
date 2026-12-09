@@ -378,7 +378,7 @@ jobs:
           git --work-tree="$copy" add -A
           tree=$(git write-tree)
           set -- -m "Coffeehouse ${VERSION} for Claude Code" -m "plugin/ at coffeehouse--v${VERSION}, with only the files Claude Code loads."
-          if git fetch -q origin "refs/heads/${BRANCH}"; then
+          if git fetch -q origin "refs/heads/${BRANCH}" 2>/dev/null; then
             parent=$(git rev-parse FETCH_HEAD)
             if [ "$(git rev-parse "${parent}^{tree}")" = "$tree" ]; then
               echo "${BRANCH} already holds ${VERSION}."
