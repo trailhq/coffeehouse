@@ -3,6 +3,7 @@
 // here, so the bar and the inbox never disagree. Only Node built-ins and the
 // local store, so the hooks can import it without the bundled server.
 
+import { heldReviews } from "./review.mjs";
 import { isPlainName, oneLine } from "./store.mjs";
 
 // Who else is in the room, split by whether they are really there. `active`
@@ -26,6 +27,56 @@ export function presenceLine(state, me, { show = (n) => n, full = false } = {}) 
   if (!active) return `Online: ${others.map(show).join(", ")}.`;
   const idleWords = full || idle.length <= IDLE_NAMED ? idle.map(show).join(", ") : `${idle.length} ${active.length ? "others" : "teammates"}`;
   return [active.length ? `Active: ${active.map(show).join(", ")}.` : "Nobody else is active.", idle.length ? `Idle: ${idleWords}.` : null].filter(Boolean).join(" ");
+}
+
+// Where a newcomer's first hello goes, so that someone sees it: a message to
+// the whole room interrupts nobody in a room of more than two. To whoever is
+// active now; with nobody active, to whoever made the invite they joined
+// with, when the invite says (see sealInvite); else to the room. `to` is the
+// names to address it to (none: the room), `say` is what the newcomer is told
+// about who will see it, and when.
+const HELLO_MAX = 5;
+export function helloPlan(state, me, invitedBy = null) {
+  const { others, active, idle } = roomPresence(state, me);
+  const list = (names) => (names.length <= 2 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+  const are = (names) => (names.length === 1 ? "is" : "are");
+  // A relay that doesn't tell active from idle: whoever is online counts.
+  const now = (active ?? others).slice(0, HELLO_MAX);
+  if (now.length) return { to: now, say: `${list(now)} ${are(now)} ${active ? "active" : "online"} now and will see it.` };
+  const inviter = isPlainName(invitedBy) && invitedBy !== me ? invitedBy : null;
+  const idlers = (idle ?? []).slice(0, HELLO_MAX);
+  const nobody = idlers.length ? `Nobody is active right now (${list(idlers)} ${are(idlers)} online but idle).` : "Nobody is online right now.";
+  if (inviter) return { to: [inviter], say: `${nobody} It goes to ${inviter}, who invited you, and they'll see it when they're back.` };
+  return { to: [], say: `${nobody} It goes to the room, and they'll see it when they're back.` };
+}
+
+// The one question every draft for the person's yes ends on: the one-yes
+// guard (hooks/one-yes.ts) takes a bare yes only after a "Send …?" in the
+// reply's last lines.
+export const SEND_IT = "Send it?";
+
+// The note for main about a room just started, and what the agent is told
+// to do with it: the room tool's create answer and, for a room started from
+// the pane, the next prompt's line both use these, so they can't differ.
+export function newRoomTell(name) {
+  return `I started a room called "${name}" in this coffeehouse. Join it with /coffeehouse:room ${name} (update the Coffeehouse plugin if that command is missing).`;
+}
+export function newRoomOffer(name) {
+  return (
+    `Offer the user this note for main, for teammates who haven't looked (and those on an older Coffeehouse, who see only main). Show it set apart as a quote, ask nothing else after it, and end your reply on exactly: ${SEND_IT} Send it only on their yes (send tool, kind "tell", room "main").\n\n${newRoomTell(name)}`
+  );
+}
+
+// What a newcomer's agent is told about the hello: who will see it comes
+// first, then the draft, then "Send it?" and nothing after, so the person's
+// first yes sends it.
+export function helloOfferText(plan) {
+  const to = plan.to.length ? `addressed to ${plan.to.map((n) => `"${n}"`).join(", ")} (to: ${JSON.stringify(plan.to)}), not the whole room` : "to the room (leave to out)";
+  return (
+    `offer to draft a short hello (who they are, what they'd like to work on) ${to}, sent only with their yes. ` +
+    `When you show it, first say in one line who will see it: ${plan.say} Then show the draft set apart as a quote. ` +
+    `Ask nothing else after it (no welcome, no other offer), and end your reply on exactly: ${SEND_IT}`
+  );
 }
 
 // How much of a message the headline quotes.
@@ -85,6 +136,7 @@ export function answeredForMe(store, now = Date.now()) {
 }
 
 // Everything new, in the order /coffeehouse:inbox shows it:
+//   decisions       reviews my agent did where something waits on my decision
 //   waitingOnYou    questions asked of me that are still open (read or not), oldest first
 //   replies         unread answers to my messages
 //   answeredForYou  what my Claude sent in my name while I was away
@@ -99,7 +151,7 @@ export function inboxSections(store, now = Date.now()) {
   const waitingOnYou = open.size ? store.messages().filter((m) => open.has(m.seq)) : [];
   const replies = unread.filter((m) => m.kind === "answer" && ctx.mine.has(m.reply_to));
   const taken = new Set([...waitingOnYou, ...replies].map((m) => m.seq));
-  return { waitingOnYou, replies, answeredForYou: answeredForMe(store, now), rest: unread.filter((m) => !taken.has(m.seq)) };
+  return { decisions: heldReviews(store), waitingOnYou, replies, answeredForYou: answeredForMe(store, now), rest: unread.filter((m) => !taken.has(m.seq)) };
 }
 
 // How much of a waiting question fits in a status line beside the rest.
@@ -108,12 +160,16 @@ const STATUS_QUOTE_CHARS = 48;
 // The room in one line, for an agent that shows a status line from an MCP
 // server (Codex's custom status line), or null outside a room. It reads only
 // this machine's store, so it's quick enough to be read every second.
-export function statusLine(store) {
-  const room = store.room();
+export function statusLine(house) {
+  const room = house.room();
   if (!room) return null;
+  // The room inside the coffeehouse this folder is in; the others it follows
+  // are counted at the end.
+  const store = house.current();
+  const elsewhere = store.elsewhere();
   const s = store.state();
   const online = (s.members ?? []).filter((m) => m !== room.name).length;
-  const parts = [`coffeehouse: ${room.name}`, s.connected ? `${online} online` : "offline"];
+  const parts = [`coffeehouse: ${room.name}${store.rid || elsewhere.length ? ` in ${store.roomName()}` : ""}`, s.connected ? `${online} online` : "offline"];
   const waiting = store.pending().toAnswer;
   const forMe = store.unreadForMe().length;
   const unread = store.unread().length;
@@ -125,6 +181,7 @@ export function statusLine(store) {
     if (oldest && isPlainName(oldest.from)) parts.push(`${oldest.from} asks: ${firstWords(oldest.body, STATUS_QUOTE_CHARS)}`);
   } else if (forMe) parts.push(`${forMe} new for you`);
   else if (unread) parts.push(`${unread} unread`);
+  for (const e of elsewhere.filter((e) => e.unread).slice(0, 2)) parts.push(`${e.unread} new in ${e.name}`);
   return parts.join(" · ");
 }
 
@@ -141,6 +198,9 @@ export function headlineItems(store, now = Date.now()) {
   const awaiting = new Set(store.pending(now).awaiting);
   const mine = awaiting.size ? store.messages().filter((m) => awaiting.has(m.seq)) : [];
   return {
+    // Reviews where something waits on my decision: whose pull request, how
+    // many items, and whether I have been shown the list.
+    decisions: sections.decisions.filter((e) => e.human.length).map((e) => ({ who: plain(e.author), count: e.human.length, seen: e.seen === true })),
     waitingOnMe: sections.waitingOnYou.map((m) => ({ who: plain(m.from), quote: firstWords(m.body) })),
     replies: sections.replies.map((m) => ({ who: plain(m.from), quote: firstWords(m.body) })),
     answeredForYou: sections.answeredForYou.map(({ ask, answer }) => ({ who: plain(ask.from), quote: firstWords(answer.body) })),

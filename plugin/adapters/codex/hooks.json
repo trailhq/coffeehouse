@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" session --agent=codex --features=wake,server-wake"
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/node.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" session --agent=codex --features=wake,server-wake"
           }
         ]
       }
@@ -15,7 +15,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" prompt --agent=codex --features=wake,server-wake"
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/node.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" prompt --agent=codex --features=wake,server-wake"
           }
         ]
       }
@@ -25,7 +25,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" pretool --agent=codex --features=wake,server-wake"
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/node.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" pretool --agent=codex --features=wake,server-wake"
           }
         ]
       }
@@ -35,7 +35,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" tool --agent=codex --features=wake,server-wake"
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/node.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" tool --agent=codex --features=wake,server-wake"
           }
         ]
       }
@@ -45,7 +45,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" stop --agent=codex --features=wake,server-wake"
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/node.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" stop --agent=codex --features=wake,server-wake"
           }
         ]
       }
@@ -55,7 +55,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" end --agent=codex --features=wake,server-wake"
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/node.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/check-inbox.mjs\" end --agent=codex --features=wake,server-wake"
           }
         ]
       }

@@ -20,7 +20,7 @@ jobs:
     name: Test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
@@ -31,7 +31,23 @@ jobs:
         working-directory: plugin/server
         run: |
           npm run build
-          git diff --exit-code -- dist/ || { echo "::error::dist/server.mjs is out of date: run npm run build in plugin/server and commit it."; exit 1; }
+          git diff --exit-code -- dist/ ../THIRD_PARTY_NOTICES.md || { echo "::error::dist/server.mjs or THIRD_PARTY_NOTICES.md is out of date: run npm run build in plugin/server and commit both."; exit 1; }
       - name: Relay tests
         working-directory: relay
         run: npm ci && npm test
+      # The npm package runs the server's own tools and reads their answers,
+      # against the bundle this checkout builds.
+      - name: Installer tests
+        working-directory: installer
+        run: npm run bundle && npm test
+      # The checks the plugin directory runs on a submitted plugin (manifests,
+      # skill frontmatter, declared hosts, icon, layout), so a change that the
+      # directory would refuse shows up here. It needs no sign-in. --strict
+      # also fails on a warning, which includes a TypeScript error in the
+      # hooks module or its tests.
+      # It doesn't apply the directory's rules for hooks modules; the portal's
+      # Validate does (see plugin/server/test/directory.test.mjs for ours).
+      - name: Plugin directory checks
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          claude plugin validate --profile directory --strict plugin

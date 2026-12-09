@@ -1,22 +1,32 @@
 // Coffeehouse relay: one Durable Object per room.
 //
 //   POST /rooms                                 -> { room, token }
-//   GET  /rooms/:room/ws?token=...&name=...     -> WebSocket (see protocol.js)
-//   GET  /config                                -> { github } (sign-in settings)
+//   GET  /rooms/:room/ws                        -> WebSocket (see protocol.js), credentials in headers (credentials.js)
+//   GET  /config                                -> { github, credentials, rooms } (sign-in settings, see credentials.js; room policy, see rooms-policy.js)
 //   POST /rooms/:room/sign-in                   -> { login } (see github.js)
-//   GET  /rooms/:room/badge/:key[.json]         -> "coffeehouse | N active" (see badge.js)
+//   GET  /rooms/:room/badge/:key[.json]         -> "coffeehouse | N active · M members" (see badge.js)
 //   GET  /metrics                               -> usage counts, when enabled (see metrics.js)
+//   POST /rooms/:room/codes                     -> { ok } (a member stores an invite code's sealed copy)
+//   GET  /codes/:lookup                         -> { sealed } (see directory.js)
+//   POST /rooms/:room/redeem                    -> { ok } (a private room's one-time invite admits a member)
+//   POST /repos/:repoKey/rooms                  -> { ok } (a member lists the room under its repo)
+//   DELETE /repos/:repoKey/rooms/:room          -> { ok } (the creator takes it off)
+//   GET  /repos/:repoKey/rooms                  -> { rooms } (a repo's rooms, by its first commit)
 //
 // The room token is checked on every connection; only its SHA-256 is stored.
 
 import { DurableObject } from "cloudflare:workers";
+import { Directory, MAX_REPO_ROOMS, validateLookup, validateRepoKey, validateSealed } from "./directory.js";
+import { effectiveVisibility, policyOf, roomsConfig } from "./rooms-policy.js";
 import { BADGE_HEADERS, badgeJson, badgeKey, badgeSvg, isBadgeKey } from "./badge.js";
 import { allowed, clientKey, tooMany } from "./limits.js";
 import { Metrics, metricsResponse } from "./metrics.js";
 import { SignInError, admit, checkGitHubUser, claim, githubConfig, isOwner, publicConfig } from "./github.js";
 import { SILENT_CLOSE, SWEEP_MS, isActive, isSilent, presenceOf, turnTime } from "./presence.js";
 import {
+  MAX_INNER_ROOMS,
   MAX_MESSAGES_PER_ROOM,
+  MAX_ROOMS_PER_SEAT_PER_DAY,
   ProtocolError,
   parseClientFrame,
   randomRoomId,
@@ -28,6 +38,7 @@ import {
   validateName,
   validateRoomId,
 } from "./protocol.js";
+import { credentialsFrom, relayConfig } from "./credentials.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -41,13 +52,17 @@ export default {
       // The creator's member-secret hash, if the client sent it: their first
       // GitHub sign-in from that device makes them the room's owner.
       let creator = null;
+      let visibility = null;
       try {
         const body = await request.json();
         if (typeof body?.creator === "string" && /^[A-Za-z0-9_-]{43}$/.test(body.creator)) creator = body.creator;
+        if (body?.visibility === "public" || body?.visibility === "private") visibility = body.visibility;
       } catch {
         // No body: a client from before sign-in.
       }
-      await stub.init(await sha256(token), creator);
+      const policy = policyOf(env);
+      if (policy.privateOnly && visibility === "public") return new Response("this relay allows private rooms only", { status: 400 });
+      await stub.init(await sha256(token), creator, policy.privateOnly ? "private" : visibility);
       ctx.waitUntil(record(new Metrics(env.METRICS).roomCreated(room)));
       return Response.json({ room, token });
     }
@@ -57,7 +72,53 @@ export default {
     }
 
     if (request.method === "GET" && url.pathname === "/config") {
-      return Response.json(publicConfig(githubConfig(env)));
+      return Response.json({ ...relayConfig(publicConfig(githubConfig(env))), rooms: roomsConfig(policyOf(env)) });
+    }
+
+    const codes = url.pathname.match(/^\/rooms\/([^/]+)\/(?:codes|redeem)$/);
+    if (codes && request.method === "POST") {
+      if (!(await allowed(env.LIMIT_CONNECTS, clientKey(request)))) return tooMany("invite requests");
+      try {
+        validateRoomId(codes[1]);
+      } catch (err) {
+        return new Response(err.message, { status: 400 });
+      }
+      return env.ROOMS.getByName(codes[1]).fetch(request);
+    }
+
+    const code = url.pathname.match(/^\/codes\/([^/]+)$/);
+    if (code && request.method === "GET") {
+      if (!(await allowed(env.LIMIT_CONNECTS, clientKey(request)))) return tooMany("code lookups");
+      try {
+        validateLookup(code[1]);
+      } catch {
+        return new Response("no such code", { status: 404 });
+      }
+      const found = await env.DIRECTORY.getByName(`code:${code[1]}`).get();
+      if (found?.retired) return new Response(found.retired, { status: 410 });
+      return found ? Response.json(found) : new Response("no such code", { status: 404 });
+    }
+
+    const repo = url.pathname.match(/^\/repos\/([^/]+)\/rooms(?:\/([^/]+))?$/);
+    if (repo) {
+      if (!policyOf(env).repoDirectory) return new Response("this relay has no repo directory", { status: 404 });
+      try {
+        validateRepoKey(repo[1]);
+      } catch (err) {
+        return new Response(err.message, { status: 400 });
+      }
+      if (request.method === "GET" && !repo[2]) {
+        if (!(await allowed(env.LIMIT_CONNECTS, clientKey(request)))) return tooMany("repo lookups");
+        return Response.json({ rooms: await env.DIRECTORY.getByName(`repo:${repo[1]}`).listRooms() });
+      }
+      if (!(await allowed(env.LIMIT_CONNECTS, clientKey(request)))) return tooMany("repo listings");
+      let roomId;
+      try {
+        roomId = validateRoomId(request.method === "DELETE" ? repo[2] : (await request.clone().json())?.room);
+      } catch {
+        return new Response("bad room id", { status: 400 });
+      }
+      if ((request.method === "POST" && !repo[2]) || request.method === "DELETE") return env.ROOMS.getByName(roomId).fetch(request);
     }
 
     const signIn = url.pathname.match(/^\/rooms\/([^/]+)\/sign-in$/);
@@ -100,6 +161,19 @@ export default {
   },
 };
 
+export { Directory };
+
+// How many invite codes a public room keeps before it must be rotated.
+// Not exported: the Workers runtime takes every export of this module for a
+// handler, and refuses to start on anything else.
+const MAX_CODES_PER_ROOM = 100;
+// How many codes one member may make for a room. A client keeps the one it
+// made, so more than one means it lost it; each member counts once against
+// MAX_CODES_PER_ROOM.
+const MAX_CODES_PER_MEMBER = 20;
+// A private room's invites that are neither used nor expired.
+const MAX_OPEN_TICKETS = 100;
+
 export class Room extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -123,6 +197,15 @@ export class Room extends DurableObject {
   //      Rows are rewritten in insertion order; when two old names share a
   //      skeleton, the first owner keeps it.
   //   3: reads, how far each member has read (read receipts).
+  //   4: GitHub sign-in (devices, removed, sender_login).
+  //   5: codes, the invite codes this room's members made (directory.js).
+  //   6: admitted and tickets, for private rooms.
+  //   7: repos, the repo keys this room is listed under (directory.js).
+  //   8: former_tokens, the room tokens rotated away (members keep using them).
+  //   9: rooms inside this coffeehouse (rooms, room_messages, room_members,
+  //      room_reads). The tables above stay as they are: they are the main
+  //      room. visibility and epoch are kept for private rooms, which come
+  //      later; only public ones can be made now.
   migrate() {
     const row = this.sql.exec(`SELECT value FROM meta WHERE key = 'schema'`).toArray();
     const version = row.length ? Number(row[0].value) : 1;
@@ -159,11 +242,337 @@ export class Room extends DurableObject {
       this.sql.exec(`ALTER TABLE messages ADD COLUMN sender_login TEXT`);
       this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '4')`);
     }
+    if (version < 5) {
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS codes (lookup TEXT PRIMARY KEY, created_at INTEGER NOT NULL)`);
+      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '5')`);
+    }
+    if (version < 6) {
+      // A private room lets in only the member secrets in admitted: its
+      // members when it went private, and whoever redeemed a ticket since.
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS admitted (secret_hash TEXT PRIMARY KEY, via TEXT NOT NULL, at INTEGER NOT NULL)`);
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS tickets (
+        hash TEXT PRIMARY KEY,
+        lookup TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        redeemed_by TEXT,
+        redeemed_name TEXT,
+        redeemed_at INTEGER
+      )`);
+      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '6')`);
+    }
+    if (version < 7) {
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS repos (repo_key TEXT PRIMARY KEY)`);
+      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '7')`);
+    }
+    if (version < 8) {
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS former_tokens (hash TEXT PRIMARY KEY, until INTEGER NOT NULL)`);
+      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '8')`);
+    }
+    if (version < 9) {
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS rooms (
+        rid TEXT PRIMARY KEY,
+        meta TEXT NOT NULL,
+        visibility TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        archived_at INTEGER,
+        epoch INTEGER NOT NULL DEFAULT 0
+      )`);
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS room_messages (
+        rid TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        sender TEXT NOT NULL,
+        sender_login TEXT,
+        ts INTEGER NOT NULL,
+        cid TEXT NOT NULL UNIQUE,
+        payload TEXT NOT NULL,
+        epoch INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (rid, seq)
+      )`);
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS room_members (
+        rid TEXT NOT NULL,
+        name TEXT NOT NULL,
+        display TEXT NOT NULL,
+        added_by TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (rid, name)
+      )`);
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS room_reads (rid TEXT NOT NULL, name TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (rid, name))`);
+      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '9')`);
+    }
+    // Who made each standing code (their member-secret hash), so a member's
+    // newer code takes the place of their older one in the count. Added in
+    // place rather than as a schema version: it needs no backfill (older
+    // codes have no maker and keep counting), and a column that's there is fine.
+    // Only a column already there is skipped: any other failure is real.
+    const hasMember = this.sql.exec(`PRAGMA table_info(codes)`).toArray().some((c) => c.name === "member");
+    if (!hasMember) this.sql.exec(`ALTER TABLE codes ADD COLUMN member TEXT`);
+  }
+
+  // ---- Rooms inside this coffeehouse ----
+
+  innerRoom(rid) {
+    return this.sql.exec(`SELECT rid, visibility, epoch FROM rooms WHERE rid = ? AND archived_at IS NULL`, rid).toArray()[0] ?? null;
+  }
+
+  follows(rid, skeleton) {
+    return this.sql.exec(`SELECT 1 FROM room_members WHERE rid = ? AND name = ?`, rid, skeleton).toArray().length > 0;
+  }
+
+  // The rooms as one member sees them. A private room is left out for
+  // anyone who isn't in it.
+  roomsFrame(skeleton) {
+    const rooms = [];
+    for (const r of this.sql.exec(`SELECT rid, meta, visibility, created_by_name, epoch FROM rooms WHERE archived_at IS NULL ORDER BY created_at, rid`).toArray()) {
+      const members = this.sql.exec(`SELECT name, display FROM room_members WHERE rid = ? ORDER BY at, name`, r.rid).toArray();
+      const joined = members.some((m) => m.name === skeleton);
+      if (r.visibility === "private" && !joined) continue;
+      const last = this.sql.exec(`SELECT COALESCE(MAX(seq), 0) AS seq, COALESCE(MAX(ts), 0) AS ts FROM room_messages WHERE rid = ?`, r.rid).toArray()[0];
+      rooms.push({
+        id: r.rid,
+        meta: r.meta,
+        visibility: r.visibility,
+        joined,
+        members: members.map((m) => m.display),
+        lastSeq: last.seq,
+        lastTs: last.ts,
+        epoch: r.epoch,
+        createdBy: r.created_by_name,
+      });
+    }
+    // Archived rooms: gone from every list, their sealed names sent apart so
+    // clients keep the names taken. Older clients ignore the field.
+    const archived = this.sql
+      .exec(`SELECT rid, meta, visibility FROM rooms WHERE archived_at IS NOT NULL ORDER BY created_at, rid`)
+      .toArray()
+      .filter((r) => r.visibility !== "private" || this.follows(r.rid, skeleton))
+      .map((r) => ({ id: r.rid, meta: r.meta }));
+    return { type: "rooms", rooms, ...(archived.length && { archived }) };
+  }
+
+  // Tells every connection that asked for rooms how they now stand.
+  broadcastRooms() {
+    for (const ws of this.live()) {
+      const a = ws.deserializeAttachment();
+      if (a.rooms !== true) continue;
+      try {
+        ws.send(JSON.stringify(this.roomsFrame(nameSkeleton(a.name))));
+      } catch {
+        // Closing.
+      }
+    }
+  }
+
+  // To the connections that asked for rooms and follow this one.
+  sendRoom(rid, wire) {
+    for (const ws of this.live()) {
+      const a = ws.deserializeAttachment();
+      if (a.rooms !== true || !this.follows(rid, nameSkeleton(a.name))) continue;
+      try {
+        ws.send(wire);
+      } catch {
+        // Closing.
+      }
+    }
+  }
+
+  // A room frame (create, join, leave), or a send, sync or read that names
+  // a room. Returns once it has answered.
+  async innerFrame(ws, frame) {
+    const { name, login, room: house, counted } = ws.deserializeAttachment();
+    const skeleton = nameSkeleton(name);
+    const refuse = (error) => ws.send(JSON.stringify({ type: "error", error }));
+    const notice = (text) => ws.send(JSON.stringify({ type: "notice", text }));
+
+    // The list again, for a member about to offer to start a room that may
+    // already be there.
+    if (frame.type === "rooms") return ws.send(JSON.stringify(this.roomsFrame(skeleton)));
+
+    if (frame.type === "room_create") {
+      // Private rooms need a key the rest of the coffeehouse never holds;
+      // until members have key pairs, a room here is open to everyone in it.
+      if (frame.visibility !== "public") return refuse("private rooms aren't available yet; start a public one");
+      if (this.sql.exec(`SELECT 1 FROM rooms WHERE rid = ?`, frame.rid).toArray().length) return refuse("that room id is taken; make a new one");
+      const live = this.sql.exec(`SELECT COUNT(*) AS n FROM rooms WHERE archived_at IS NULL`).one().n;
+      if (live >= MAX_INNER_ROOMS) return refuse(`this coffeehouse has ${MAX_INNER_ROOMS} rooms; that is the most it holds`);
+      const now = Date.now();
+      const mine = this.sql.exec(`SELECT COUNT(*) AS n FROM rooms WHERE created_by = ? AND created_at > ?`, skeleton, now - 24 * 60 * 60 * 1000).one().n;
+      if (mine >= MAX_ROOMS_PER_SEAT_PER_DAY) return refuse(`you started ${MAX_ROOMS_PER_SEAT_PER_DAY} rooms in the last day; that is the most one member can`);
+      this.sql.exec(
+        `INSERT INTO rooms (rid, meta, visibility, created_by, created_by_name, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+        frame.rid,
+        frame.meta,
+        frame.visibility,
+        skeleton,
+        name,
+        now,
+      );
+      this.sql.exec(`INSERT INTO room_members (rid, name, display, added_by, at) VALUES (?, ?, ?, ?, ?)`, frame.rid, skeleton, name, skeleton, now);
+      this.broadcastRooms();
+      return notice("Room started.");
+    }
+
+    const rid = frame.room;
+    const inner = this.innerRoom(rid);
+    if (!inner) return refuse("no such room in this coffeehouse");
+    const following = this.follows(rid, skeleton);
+
+    if (frame.type === "room_join") {
+      if (inner.visibility === "private" && !following) return refuse("that room is private: someone in it has to add you");
+      if (!following) {
+        this.sql.exec(`INSERT INTO room_members (rid, name, display, added_by, at) VALUES (?, ?, ?, ?, ?)`, rid, skeleton, name, skeleton, Date.now());
+        this.broadcastRooms();
+      }
+      return notice("Joined the room.");
+    }
+
+    // Archive: the room's creator, or the coffeehouse's creator or owner.
+    // Hidden from every list and closed to sends; its messages and its name
+    // stay (archived_at is set, nothing is deleted).
+    if (frame.type === "room_archive") {
+      const { secretHash, githubId } = ws.deserializeAttachment();
+      const row = this.sql.exec(`SELECT created_by FROM rooms WHERE rid = ?`, rid).one();
+      const allowed = row.created_by === skeleton || this.isCreator(secretHash) || (githubId != null && this.isOwner(githubId, login));
+      if (!allowed) return refuse("only whoever started that room, or the coffeehouse's creator or owner, can archive it");
+      this.sql.exec(`UPDATE rooms SET archived_at = ? WHERE rid = ?`, Date.now(), rid);
+      this.broadcastRooms();
+      return notice("Room archived.");
+    }
+
+    if (frame.type === "room_leave") {
+      if (following) {
+        this.sql.exec(`DELETE FROM room_members WHERE rid = ? AND name = ?`, rid, skeleton);
+        this.broadcastRooms();
+      }
+      return notice("Left the room.");
+    }
+
+    if (!following) return refuse("join that room first");
+
+    if (frame.type === "sync") {
+      const rows = this.sql
+        .exec(`SELECT rid, seq, sender, sender_login, ts, cid, payload FROM room_messages WHERE rid = ? AND seq > ? ORDER BY seq`, rid, frame.since)
+        .toArray();
+      for (const row of rows) ws.send(JSON.stringify(toWire(row)));
+      for (const r of this.sql.exec(`SELECT name, seq FROM room_reads WHERE rid = ?`, rid).toArray()) {
+        ws.send(JSON.stringify({ type: "read", room: rid, name: r.name, seq: r.seq }));
+      }
+      return;
+    }
+
+    if (frame.type === "read") {
+      const last = this.sql.exec(`SELECT COALESCE(MAX(seq), 0) AS n FROM room_messages WHERE rid = ?`, rid).one().n;
+      const seq = Math.min(frame.seq, last);
+      const prev = this.sql.exec(`SELECT seq FROM room_reads WHERE rid = ? AND name = ?`, rid, name).toArray();
+      if (prev.length && prev[0].seq >= seq) return;
+      this.sql.exec(`INSERT OR REPLACE INTO room_reads (rid, name, seq) VALUES (?, ?, ?)`, rid, name, seq);
+      this.sendRoom(rid, JSON.stringify({ type: "read", room: rid, name, seq }));
+      return;
+    }
+
+    // frame.type === "send"
+    const dup = this.sql.exec(`SELECT rid, seq, sender, sender_login, ts, cid, payload FROM room_messages WHERE cid = ?`, frame.id).toArray();
+    if (dup.length > 0) {
+      ws.send(JSON.stringify(toWire(dup[0])));
+      return;
+    }
+    if (!(await allowed(this.env.LIMIT_SENDS, `${house ?? "room"}:${skeleton}`))) return refuse("sending too fast; wait a minute and send again");
+    const stats = this.sql.exec(`SELECT COUNT(*) AS n, COALESCE(MAX(seq), 0) AS last FROM room_messages WHERE rid = ?`, rid).one();
+    if (stats.n >= MAX_MESSAGES_PER_ROOM) return refuse("room is full; start a new room");
+    const row = this.sql
+      .exec(
+        `INSERT INTO room_messages (rid, seq, sender, sender_login, ts, cid, payload, epoch) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING rid, seq, sender, sender_login, ts, cid, payload`,
+        rid,
+        stats.last + 1,
+        name,
+        login ?? null,
+        Date.now(),
+        frame.id,
+        frame.payload,
+        inner.epoch,
+      )
+      .one();
+    this.sendRoom(rid, JSON.stringify(toWire(row)));
+    // Counted against the coffeehouse and the seat, as a main-room message
+    // is: the counts never say which room.
+    if (house && counted !== false) void record(this.metrics.seatActive(house, skeleton, { messages: 1 }));
   }
 
   meta(key) {
     const row = this.sql.exec(`SELECT value FROM meta WHERE key = ?`, key).toArray();
     return row.length ? row[0].value : null;
+  }
+
+  visibility() {
+    return effectiveVisibility(this.meta("visibility") ?? undefined, policyOf(this.env));
+  }
+
+  // Why a private room won't let this member secret in, or null.
+  privateRefusal(secretHash) {
+    if (this.visibility() !== "private") return null;
+    const admitted = this.sql.exec(`SELECT 1 FROM admitted WHERE secret_hash = ?`, secretHash).toArray().length > 0;
+    // A room the relay's policy (ROOM_VISIBILITY) made private, from before
+    // visibility or stored as public: nobody was admitted, so the members it
+    // knew stay.
+    const before = this.meta("visibility") !== "private" && this.isMemberSecret(secretHash);
+    return admitted || before ? null : "this is a private room: join with an invite code";
+  }
+
+  // Why this token won't do for this member secret, or null. The current
+  // token admits anyone; a token rotated away admits only members the room
+  // already knows, so a leaked old invite lets nobody new in.
+  async tokenRefusal(tokenHash, secretHash) {
+    const current = this.meta("token_hash");
+    if (current && safeEqual(tokenHash, current)) return null;
+    const former = this.sql.exec(`SELECT 1 FROM former_tokens WHERE hash = ?`, tokenHash).toArray().length > 0;
+    if (!former) return { status: 403, reason: "wrong room token" };
+    return this.isMemberSecret(secretHash) ? null : { status: 403, reason: "this room's invite was changed; ask a member for the new one" };
+  }
+
+  isCreator(secretHash) {
+    const creator = this.meta("creator_hash");
+    return Boolean(creator && secretHash && safeEqual(creator, secretHash));
+  }
+
+  // The room as a connection sees it. The badge key is the pinned one when
+  // there is one (a rotated room), else derived from the token as always.
+  // tokenCurrent: false when this connection used a token rotated away, so
+  // its plugin can pick up the new invite (from the repo) before it makes
+  // codes that would carry the old one.
+  async roomFrame(secretHash, tokenHash = null) {
+    const current = this.meta("token_hash");
+    const badge = this.meta("badge_key") ?? (await badgeKey(current));
+    const tokenCurrent = tokenHash ? safeEqual(tokenHash, current) : true;
+    return { type: "room", visibility: this.visibility(), creator: this.isCreator(secretHash), badgeKey: badge, tokenCurrent };
+  }
+
+  async broadcastRoom() {
+    for (const ws of this.live()) {
+      try {
+        const { secretHash, tokenHash } = ws.deserializeAttachment();
+        ws.send(JSON.stringify(await this.roomFrame(secretHash, tokenHash)));
+      } catch {
+        // Closing.
+      }
+    }
+  }
+
+  // Retires every standing code this room made (a room going private, or
+  // rotated): each keeps its reason, so nobody learns a code never existed
+  // and no other room can claim it. One that can't be reached now is still
+  // forgotten here; the room has moved on either way.
+  async retireCodes(reason) {
+    for (const { lookup } of this.sql.exec(`SELECT lookup FROM codes`).toArray()) {
+      try {
+        await this.env.DIRECTORY.getByName(`code:${lookup}`).retire(reason);
+      } catch (err) {
+        console.error(`retiring a code failed: ${err?.message ?? err}`);
+      }
+    }
+    this.sql.exec(`DELETE FROM codes`);
   }
 
   requireSignIn() {
@@ -258,11 +667,7 @@ export class Room extends DurableObject {
     } catch {
       return new Response("expected a JSON body", { status: 400 });
     }
-    const stored = this.meta("token_hash");
-    if (!stored) return new Response("no such room", { status: 404 });
-    if (!safeEqual(await sha256(String(body?.token ?? "")), stored)) {
-      return new Response("wrong room token", { status: 403 });
-    }
+    if (!this.meta("token_hash")) return new Response("no such room", { status: 404 });
     let name, secretHash;
     try {
       name = validateName(body.name);
@@ -270,6 +675,9 @@ export class Room extends DurableObject {
     } catch (err) {
       return new Response(err.message, { status: 400 });
     }
+    // As for connecting: a token rotated away still serves members it knew.
+    const refused = await this.tokenRefusal(await sha256(String(body?.token ?? "")), secretHash);
+    if (refused) return new Response(refused.reason, { status: refused.status });
 
     let who;
     try {
@@ -325,12 +733,15 @@ export class Room extends DurableObject {
     return Response.json({ login: who.login, via: who.via, owner: this.isOwner(who.id, who.login) });
   }
 
-  // The README badge: how many people are active, nothing else. Same
-  // answer for a wrong key and a missing room, so it reveals neither.
+  // The README badge: how many people are active and, in a public room, how
+  // many have joined; nothing else. A private room was made private to control
+  // who knows about it, so its badge doesn't say how big it is. Same answer for a wrong key and a missing room, so it
+  // reveals neither.
   async badge(url) {
     const [, key, ext] = url.pathname.match(/\/badge\/([^/.]+)(\.json|\.svg)?$/) ?? [];
     const tokenHash = this.meta("token_hash");
-    if (!tokenHash || !key || !safeEqual(key, await badgeKey(tokenHash))) {
+    const expected = this.meta("badge_key") ?? (tokenHash ? await badgeKey(tokenHash) : null);
+    if (!tokenHash || !key || !expected || !safeEqual(key, expected)) {
       return new Response("no such badge", { status: 404, headers: BADGE_HEADERS });
     }
     const now = Date.now();
@@ -340,38 +751,232 @@ export class Room extends DurableObject {
         .filter((a) => isActive(a, now))
         .map((a) => a.name),
     ).size;
+    const members = this.visibility() === "private" ? null : this.sql.exec(`SELECT COUNT(*) AS n FROM members`).one().n;
     const room = url.pathname.match(/^\/rooms\/([^/]+)\//)?.[1];
     if (room) void record(this.metrics.badgeViewed(room));
-    if (ext === ".json") return Response.json(badgeJson(active), { headers: BADGE_HEADERS });
-    return new Response(badgeSvg(active), { headers: { ...BADGE_HEADERS, "Content-Type": "image/svg+xml; charset=utf-8" } });
+    if (ext === ".json") return Response.json(badgeJson(active, members), { headers: BADGE_HEADERS });
+    return new Response(badgeSvg(active, members), { headers: { ...BADGE_HEADERS, "Content-Type": "image/svg+xml; charset=utf-8" } });
   }
 
-  async init(tokenHash, creatorHash = null) {
+  // POST /rooms/:room/codes { token, member, lookup, sealed }
+  // A member stores an invite code's sealed copy; the room keeps the lookup
+  // so it can count its codes and drop them on rotation.
+  async addCode(request) {
+    const room = new URL(request.url).pathname.match(/^\/rooms\/([^/]+)\/codes$/)?.[1];
+    let body, lookup, sealed, secretHash;
+    try {
+      body = await request.json();
+      lookup = validateLookup(body?.lookup);
+      sealed = validateSealed(body?.sealed);
+      secretHash = await sha256(validateMemberSecret(body?.member));
+    } catch (err) {
+      return new Response(err instanceof ProtocolError ? err.message : "bad request", { status: 400 });
+    }
+    if (!this.meta("token_hash")) return new Response("no such room", { status: 404 });
+    const codeToken = await sha256(String(body?.token ?? ""));
+    const refused = await this.tokenRefusal(codeToken, secretHash);
+    if (refused) return new Response(refused.reason, { status: refused.status });
+    if (!this.isMemberSecret(secretHash)) return new Response("not a member of this room", { status: 403 });
+    // A code seals the invite its maker has: with a rotated-away token, it
+    // would let nobody in.
+    if (!safeEqual(codeToken, this.meta("token_hash"))) return new Response("this room's invite was changed: pull the repo's latest .coffeehouse.json, or ask a member for the new invite", { status: 409 });
+    if (this.visibility() === "private") {
+      // A private room's invite is one-time: a ticket the joiner redeems, and
+      // a code that lasts the policy's hours. It is never a standing code.
+      const ticketHash = body?.ticketHash;
+      if (typeof ticketHash !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(ticketHash)) {
+        return new Response("a private room's invites are one-time; update Coffeehouse", { status: 400 });
+      }
+      let by = "a member";
+      try {
+        if (body?.name !== undefined) by = validateName(body.name);
+      } catch {
+        // Recorded without a name.
+      }
+      const now = Date.now();
+      // Unused invites that expired over a week ago are forgotten.
+      this.sql.exec(`DELETE FROM tickets WHERE redeemed_by IS NULL AND expires_at < ?`, now - 7 * 24 * 60 * 60 * 1000);
+      if (this.sql.exec(`SELECT 1 FROM tickets WHERE hash = ?`, ticketHash).toArray().length) return new Response("that invite already exists; make a new one", { status: 409 });
+      const open = this.sql.exec(`SELECT COUNT(*) AS n FROM tickets WHERE redeemed_by IS NULL AND expires_at > ?`, now).toArray()[0].n;
+      if (open >= MAX_OPEN_TICKETS) return new Response(`this room has ${MAX_OPEN_TICKETS} open invites; wait for some to be used or expire`, { status: 409 });
+      const expiresAt = now + policyOf(this.env).ttlHours * 60 * 60 * 1000;
+      if (!(await this.env.DIRECTORY.getByName(`code:${lookup}`).put({ room, sealed, expiresAt }))) return new Response("that code is taken; make a new one", { status: 409 });
+      this.sql.exec(
+        `INSERT INTO tickets (hash, lookup, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
+        ticketHash,
+        lookup,
+        by,
+        Date.now(),
+        expiresAt,
+      );
+      return Response.json({ ok: true, expiresAt });
+    }
+    // Each member's standing codes count once: a member's newer code takes
+    // the place of their older one in the count. Every code stays in the
+    // table, so the older one still works (an invite already sent isn't
+    // broken) and a rotation still retires it.
+    const count = this.sql
+      .exec(`SELECT (SELECT COUNT(*) FROM codes WHERE member IS NULL) + (SELECT COUNT(DISTINCT member) FROM codes WHERE member IS NOT NULL AND member != ?) AS n`, secretHash)
+      .toArray()[0].n;
+    if (count >= MAX_CODES_PER_ROOM) {
+      return new Response(`this room has ${MAX_CODES_PER_ROOM} invite codes; rotate it to start over`, { status: 409 });
+    }
+    // One member making codes over and over (a client that lost its saved
+    // one) still can't fill the directory.
+    const mine = this.sql.exec(`SELECT COUNT(*) AS n FROM codes WHERE member = ?`, secretHash).toArray()[0].n;
+    if (mine >= MAX_CODES_PER_MEMBER) {
+      return new Response(`you have made ${MAX_CODES_PER_MEMBER} invite codes for this room; use one you have, or ask its creator to rotate it`, { status: 409 });
+    }
+    // Claimed in the directory first, so a code taken by another room is
+    // never recorded here.
+    if (!(await this.env.DIRECTORY.getByName(`code:${lookup}`).put({ room, sealed }))) return new Response("that code is taken; make a new one", { status: 409 });
+    this.sql.exec(`INSERT OR REPLACE INTO codes (lookup, created_at, member) VALUES (?, ?, ?)`, lookup, Date.now(), secretHash);
+    return Response.json({ ok: true });
+  }
+
+  // POST   /repos/:repoKey/rooms        { room, token, member, label, sealed?, ask? }
+  // DELETE /repos/:repoKey/rooms/:room  { token, member }
+  // A member lists this room under a repo; only the creator takes it off.
+  async repoEntry(request) {
+    const [, repoKey, roomInPath] = new URL(request.url).pathname.match(/^\/repos\/([^/]+)\/rooms(?:\/([^/]+))?$/);
+    let body, secretHash;
+    try {
+      body = await request.json();
+      secretHash = await sha256(validateMemberSecret(body?.member));
+    } catch (err) {
+      return new Response(err instanceof ProtocolError ? err.message : "bad request", { status: 400 });
+    }
+    if (!this.meta("token_hash")) return new Response("no such room", { status: 404 });
+    const refused = await this.tokenRefusal(await sha256(String(body?.token ?? "")), secretHash);
+    if (refused) return new Response(refused.reason, { status: refused.status });
+    if (!this.isMemberSecret(secretHash)) return new Response("not a member of this room", { status: 403 });
+    const room = roomInPath ?? body.room;
+    this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('room_id', ?)`, room);
+    const entry = this.env.DIRECTORY.getByName(`repo:${repoKey}`);
+    if (request.method === "DELETE") {
+      if (!this.isCreator(secretHash)) return new Response("only the room's creator can take it out of the repo's list", { status: 403 });
+      await entry.dropRoom(room);
+      this.sql.exec(`DELETE FROM repos WHERE repo_key = ?`, repoKey);
+      return Response.json({ ok: true });
+    }
+    const visibility = this.visibility();
+    const label = typeof body.label === "string" ? body.label.trim() : "";
+    if (label.length < 1 || label.length > 60 || /[\u0000-\u001f\u007f]/.test(label)) return new Response("a label is 1 to 60 characters", { status: 400 });
+    const ask = body.ask ?? [];
+    let names;
+    try {
+      if (!Array.isArray(ask) || ask.length > 10) throw new ProtocolError("ask is up to 10 names");
+      names = ask.map(validateName);
+    } catch (err) {
+      return new Response(err.message, { status: 400 });
+    }
+    let sealed = null;
+    if (body.sealed !== undefined && body.sealed !== null) {
+      if (visibility === "private") return new Response("a private room's entry can't carry an invite", { status: 400 });
+      if (!safeEqual(await sha256(String(body?.token ?? "")), this.meta("token_hash"))) {
+        return new Response("this room's invite was changed: pull the repo's latest .coffeehouse.json, or ask a member for the new invite", { status: 409 });
+      }
+      try {
+        sealed = validateSealed(body.sealed);
+      } catch (err) {
+        return new Response(err.message, { status: 400 });
+      }
+    }
+    if (!(await entry.setRoom({ room, visibility, label, sealed, ask: names }))) {
+      return new Response(`this repo already lists ${MAX_REPO_ROOMS} rooms`, { status: 409 });
+    }
+    this.sql.exec(`INSERT OR IGNORE INTO repos (repo_key) VALUES (?)`, repoKey);
+    return Response.json({ ok: true });
+  }
+
+  // Every repo entry of this room keeps no invite from now on.
+  async clearRepoInvites() {
+    const room = this.meta("room_id");
+    if (!room) return;
+    for (const { repo_key } of this.sql.exec(`SELECT repo_key FROM repos`).toArray()) {
+      await this.env.DIRECTORY.getByName(`repo:${repo_key}`).clearInvite(room, this.visibility());
+    }
+  }
+
+  // POST /rooms/:room/redeem { ticket, member, name }
+  // A private room's one-time invite admits the member secret that redeems
+  // it. The same secret may redeem it again (a join retried under another
+  // name); anyone else is refused.
+  async redeem(request) {
+    let body, secretHash, name;
+    try {
+      body = await request.json();
+      secretHash = await sha256(validateMemberSecret(body?.member));
+      name = validateName(body?.name);
+    } catch (err) {
+      return new Response(err instanceof ProtocolError ? err.message : "bad request", { status: 400 });
+    }
+    if (typeof body?.ticket !== "string" || body.ticket.length < 32 || body.ticket.length > 128) {
+      return new Response("not an invite to this room", { status: 403 });
+    }
+    const row = this.sql.exec(`SELECT * FROM tickets WHERE hash = ?`, await sha256(body.ticket)).toArray()[0];
+    if (!row) return new Response("not an invite to this room", { status: 403 });
+    if (row.redeemed_by && !safeEqual(row.redeemed_by, secretHash)) {
+      return new Response("this invite was already used; ask for a new one", { status: 410 });
+    }
+    if (!row.redeemed_by && Date.now() > row.expires_at) {
+      const hours = Math.round((row.expires_at - row.created_at) / (60 * 60 * 1000));
+      return new Response(`this invite expired (they last ${hours} hours); ask for a new one`, { status: 410 });
+    }
+    if (!row.redeemed_by) {
+      this.sql.exec(`UPDATE tickets SET redeemed_by = ?, redeemed_name = ?, redeemed_at = ? WHERE hash = ?`, secretHash, name, Date.now(), row.hash);
+      await this.env.DIRECTORY.getByName(`code:${row.lookup}`).retire("this invite was already used; ask for a new one");
+    }
+    this.sql.exec(`INSERT OR IGNORE INTO admitted (secret_hash, via, at) VALUES (?, 'invite', ?)`, secretHash, Date.now());
+    return Response.json({ ok: true });
+  }
+
+  // Whether a member secret holds a name in this room, or signed in from
+  // a device of one that does.
+  isMemberSecret(secretHash) {
+    if (this.sql.exec(`SELECT 1 FROM members WHERE secret_hash = ?`, secretHash).toArray().length) return true;
+    return this.sql.exec(`SELECT 1 FROM devices WHERE secret_hash = ?`, secretHash).toArray().length > 0;
+  }
+
+  async init(tokenHash, creatorHash = null, visibility = null) {
     const existing = this.sql.exec(`SELECT value FROM meta WHERE key = 'token_hash'`).toArray();
     if (existing.length > 0) throw new Error("room already exists");
     this.sql.exec(`INSERT INTO meta (key, value) VALUES ('token_hash', ?)`, tokenHash);
     if (creatorHash) this.sql.exec(`INSERT INTO meta (key, value) VALUES ('creator_hash', ?)`, creatorHash);
+    if (visibility) this.sql.exec(`INSERT INTO meta (key, value) VALUES ('visibility', ?)`, visibility);
+    // A private room's creator is its first admitted member.
+    if (visibility === "private" && creatorHash) this.sql.exec(`INSERT INTO admitted (secret_hash, via, at) VALUES (?, 'creator', ?)`, creatorHash, Date.now());
   }
 
   async fetch(request) {
     const url = new URL(request.url);
     if (request.method === "POST" && url.pathname.endsWith("/sign-in")) return this.signIn(request);
+    if (request.method === "POST" && url.pathname.endsWith("/codes")) return this.addCode(request);
+    if (request.method === "POST" && url.pathname.endsWith("/redeem")) return this.redeem(request);
+    if (url.pathname.startsWith("/repos/")) return this.repoEntry(request);
     if (request.method === "GET" && url.pathname.includes("/badge/")) return this.badge(url);
     const stored = this.sql.exec(`SELECT value FROM meta WHERE key = 'token_hash'`).toArray();
     if (stored.length === 0) return new Response("no such room", { status: 404 });
 
-    const token = url.searchParams.get("token") ?? "";
-    if (!safeEqual(await sha256(token), stored[0].value)) {
+    const credentials = credentialsFrom(request);
+    const tokenHash = await sha256(credentials.token);
+    // A token that was never this room's is refused before anything else.
+    if ((await this.tokenRefusal(tokenHash, null))?.reason === "wrong room token") {
       return new Response("wrong room token", { status: 403 });
     }
 
     let name, secretHash;
     try {
-      name = validateName(url.searchParams.get("name"));
-      secretHash = await sha256(validateMemberSecret(url.searchParams.get("member")));
+      name = validateName(credentials.name);
+      secretHash = await sha256(validateMemberSecret(credentials.member));
     } catch (err) {
       return new Response(err.message, { status: 400 });
     }
+    const refused = await this.tokenRefusal(tokenHash, secretHash);
+    if (refused) return new Response(refused.reason, { status: refused.status });
+
+    const closed = this.privateRefusal(secretHash);
+    if (closed) return new Response(closed, { status: 403 });
 
     // A name belongs to the first member secret that used it, or, once
     // signed in, to a GitHub account and the devices it signed in from.
@@ -406,9 +1011,14 @@ export class Room extends DurableObject {
     // A client can ask to be left out of the usage counts (count=0): its seat
     // is then never recorded, connecting or sending.
     const counted = url.searchParams.get("count") !== "0";
+    // A client that knows about the rooms inside a coffeehouse asks for
+    // them (rooms=1). One that doesn't gets exactly what it always got.
+    const inner = url.searchParams.get("rooms") === "1";
     // connectedAt: for the sweep, until the first ping. activeAt: when this
     // session last had a turn; none yet, so a new connection starts idle.
-    server.serializeAttachment({ name, login, githubId, room, counted, connectedAt: Date.now(), activeAt: 0 });
+    server.serializeAttachment({ name, login, githubId, room, counted, connectedAt: Date.now(), activeAt: 0, secretHash, tokenHash, ...(inner && { rooms: true }) });
+    server.send(JSON.stringify(await this.roomFrame(secretHash, tokenHash)));
+    if (inner) server.send(JSON.stringify(this.roomsFrame(skeleton)));
     if (room && counted) void record(this.metrics.seatActive(room, skeleton));
     await this.scheduleSweep();
     this.broadcastPresence();
@@ -424,6 +1034,16 @@ export class Room extends DurableObject {
       if (!(err instanceof ProtocolError)) throw err;
       ws.send(JSON.stringify({ type: "error", error: err.message }));
       return;
+    }
+
+    // Anything about a room inside this coffeehouse. A connection that never
+    // asked for rooms is answered as a relay from before them would.
+    if (frame.type === "rooms" || frame.type === "room_create" || frame.type === "room_join" || frame.type === "room_leave" || frame.room !== undefined) {
+      if (ws.deserializeAttachment().rooms !== true) {
+        ws.send(JSON.stringify({ type: "error", error: "this connection didn't ask for rooms; update the Coffeehouse plugin" }));
+        return;
+      }
+      return this.innerFrame(ws, frame);
     }
 
     if (frame.type === "sync") {
@@ -457,6 +1077,76 @@ export class Room extends DurableObject {
       const now = Date.now();
       ws.serializeAttachment({ ...a, activeAt: turnTime(a.activeAt, frame.ago, now) });
       if (this.activeNow(now) !== this.meta("active_shown")) this.broadcastPresence();
+      return;
+    }
+
+    if (frame.type === "make_private") {
+      const { secretHash } = ws.deserializeAttachment();
+      if (!this.isCreator(secretHash)) {
+        ws.send(JSON.stringify({ type: "error", error: "only the room's creator can make it private" }));
+        return;
+      }
+      if (this.visibility() === "private") {
+        ws.send(JSON.stringify({ type: "notice", text: "This room is already private." }));
+        return;
+      }
+      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('visibility', 'private')`);
+      const now = Date.now();
+      for (const table of ["members", "devices"]) {
+        for (const { secret_hash } of this.sql.exec(`SELECT secret_hash FROM ${table}`).toArray()) {
+          this.sql.exec(`INSERT OR IGNORE INTO admitted (secret_hash, via, at) VALUES (?, 'before private', ?)`, secret_hash, now);
+        }
+      }
+      await this.retireCodes("this room is now private: ask a member for a new invite");
+      await this.clearRepoInvites();
+      for (const peer of this.live()) {
+        try {
+          peer.send(JSON.stringify({ type: "notice", text: `${name} made this room private. Everyone in it stays in; each new invite works once.` }));
+        } catch {
+          // Closing.
+        }
+      }
+      await this.broadcastRoom();
+      return;
+    }
+
+    if (frame.type === "rotate") {
+      const { secretHash } = ws.deserializeAttachment();
+      if (!this.isCreator(secretHash)) {
+        ws.send(JSON.stringify({ type: "error", error: "only the room's creator can rotate its invite" }));
+        return;
+      }
+      if (this.visibility() === "private") {
+        ws.send(JSON.stringify({ type: "error", error: "a private room has no standing invite to rotate" }));
+        return;
+      }
+      const current = this.meta("token_hash");
+      // The README badge's URL is derived from the token: pin it first, so
+      // published badges keep working.
+      if (!this.meta("badge_key")) this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('badge_key', ?)`, await badgeKey(current));
+      this.sql.exec(`INSERT OR IGNORE INTO former_tokens (hash, until) VALUES (?, ?)`, current, Date.now());
+      this.sql.exec(`UPDATE meta SET value = ? WHERE key = 'token_hash'`, frame.tokenHash);
+      await this.retireCodes("this room's invite was changed: pull the repo's latest .coffeehouse.json, or ask a member for the new invite");
+      try {
+        await this.clearRepoInvites();
+      } catch (err) {
+        console.error(`clearing repo invites failed: ${err?.message ?? err}`);
+      }
+      for (const peer of this.live()) {
+        try {
+          peer.send(JSON.stringify({ type: "notice", text: `${name} changed this room's invite` }));
+        } catch {
+          // Closing.
+        }
+      }
+      await this.broadcastRoom();
+      return;
+    }
+
+    if (frame.type === "invites") {
+      const rows = this.sql.exec(`SELECT created_by, expires_at, redeemed_name, redeemed_at FROM tickets ORDER BY created_at DESC LIMIT 100`).toArray();
+      const invites = rows.map((r) => ({ createdBy: r.created_by, expiresAt: r.expires_at, usedBy: r.redeemed_name ?? null, usedAt: r.redeemed_at ?? null }));
+      ws.send(JSON.stringify({ type: "invites", invites }));
       return;
     }
 
@@ -515,6 +1205,10 @@ export class Room extends DurableObject {
         this.sql.exec(`DELETE FROM members WHERE github_id = ?`, target.github_id);
       }
       this.sql.exec(`DELETE FROM members WHERE name = ?`, skeleton);
+      // Out of the coffeehouse is out of every room in it.
+      const followed = this.sql.exec(`SELECT 1 FROM room_members WHERE name = ?`, skeleton).toArray().length > 0;
+      this.sql.exec(`DELETE FROM room_members WHERE name = ?`, skeleton);
+      if (followed) this.broadcastRooms();
       this.closeWhere(
         (a) => nameSkeleton(a.name) === skeleton || (target.github_id != null && a.githubId === target.github_id),
         4003,
@@ -615,7 +1309,9 @@ function record(promise) {
 }
 
 function toWire(row) {
-  const wire = { type: "msg", seq: row.seq, from: row.sender, ts: row.ts, id: row.cid, payload: row.payload };
+  // `room` only on a message from a room inside the coffeehouse: a main-room
+  // message is the frame it always was.
+  const wire = { type: "msg", ...(row.rid && { room: row.rid }), seq: row.seq, from: row.sender, ts: row.ts, id: row.cid, payload: row.payload };
   // The sender's GitHub login when they were signed in: the relay vouches
   // for it, the ciphertext can't.
   if (row.sender_login) wire.login = row.sender_login;

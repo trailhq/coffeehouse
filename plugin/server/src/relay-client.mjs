@@ -2,7 +2,7 @@
 // Reconnects with backoff, catches up with a sync on every (re)connect, and
 // resends anything still unconfirmed. The relay de-duplicates by message id.
 
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { WebSocket as WsWebSocket } from "ws";
 
 // The bundled `ws` client, not Node's global WebSocket (22 and later only):
@@ -11,9 +11,14 @@ import { WebSocket as WsWebSocket } from "ws";
 const WebSocketImpl = WsWebSocket;
 import { decrypt, encrypt } from "./crypto.mjs";
 import { signInToRelay } from "./github.mjs";
-import { KINDS, isPlainName, isVersion } from "./store.mjs";
+import { KINDS, isPlainName, isRoomId, isRoomName, isVersion } from "./store.mjs";
 import { plainClient } from "./agent.mjs";
-import { currentAddress, noteAnswered, noteUnreachable, relayFetch } from "./relays.mjs";
+import { plainReview } from "./review.mjs";
+import { restoreFormerToken } from "./rooms.mjs";
+import { RELAY_FALLBACK } from "./relay-move.mjs";
+
+// A request to the relay, at a path on its address.
+const relayFetch = (relayUrl, path, init, fetchImpl = fetch) => fetchImpl(new URL(path, relayUrl), init);
 
 const MAX_BACKOFF_MS = 30_000;
 // A connection can die without closing (a laptop asleep, a network change):
@@ -28,15 +33,110 @@ const DEAD_AFTER = 2;
 // `creator`: the SHA-256 of the creator's member secret (base64url, as the
 // relay hashes it). Their first GitHub sign-in from this device makes them
 // the room's owner.
-export async function createRoom(relayUrl, creator) {
-  const res = await relayFetch(relayUrl, "/rooms", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(creator ? { creator } : {}),
-  });
+// `visibility`: "public" or "private", as the person chose; a relay from
+// before private rooms ignores it.
+export async function createRoom(relayUrl, creator, visibility = null, fetchImpl = fetch) {
+  const res = await relayFetch(
+    relayUrl,
+    "/rooms",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...(creator && { creator }), ...(visibility && { visibility }) }),
+    },
+    fetchImpl,
+  );
   if (!res.ok) throw new Error(`relay at ${relayUrl} refused to create a room: ${res.status} ${await res.text()}`);
   return res.json();
 }
+
+// Which kinds of room a relay keeps (its GET /config's rooms). A relay from
+// before private rooms says nothing, and keeps only public ones.
+export async function relayRooms(relayUrl, fetchImpl = fetch) {
+  let res;
+  try {
+    res = await relayFetch(relayUrl, "/config", undefined, fetchImpl);
+  } catch {
+    throw new Error(`couldn't reach ${relayUrl}`);
+  }
+  if (!res.ok) return { visibilities: ["public"] };
+  const rooms = (await res.json().catch(() => null))?.rooms;
+  return Array.isArray(rooms?.visibilities) ? rooms : { visibilities: ["public"] };
+}
+
+// Lists a room under a repo, as one of its members. "off" when the relay
+// keeps no repo directory, "unsupported" when it's older than one.
+export async function registerRepoRoom(room, repoKey, { label, sealed = null, ask = null }, fetchImpl = fetch) {
+  const body = { room: room.room, token: room.token, member: room.member, label, ...(sealed && { sealed }), ...(ask && { ask }) };
+  const res = await relayFetch(room.relayUrl, `/repos/${repoKey}/rooms`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, fetchImpl);
+  if (res.ok) return "ok";
+  const why = await res.text();
+  if (res.status === 404) return /no repo directory/.test(why) ? "off" : "unsupported";
+  throw new Error(why || `the relay answered ${res.status}`);
+}
+
+// A repo's rooms on a relay: [{ room, visibility, label, ask, sealed? }],
+// or "off" / "unsupported" as above.
+export async function listRepoRooms(relayUrl, repoKey, fetchImpl = fetch) {
+  const res = await relayFetch(relayUrl, `/repos/${repoKey}/rooms`, { method: "GET" }, fetchImpl);
+  if (res.status === 404) return /no repo directory/.test(await res.text()) ? "off" : "unsupported";
+  if (!res.ok) throw new Error((await res.text()) || `the relay answered ${res.status}`);
+  const body = await res.json();
+  return Array.isArray(body?.rooms) ? body.rooms : [];
+}
+
+// Redeems a private room's one-time ticket, so the relay admits this
+// member secret. Throws with the relay's own words when it refuses.
+export async function redeemTicket(invite, { ticket, member, name }, fetchImpl = fetch) {
+  const res = await relayFetch(
+    invite.relayUrl,
+    `/rooms/${invite.room}/redeem`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ticket, member, name }) },
+    fetchImpl,
+  );
+  if (!res.ok) throw new Error((await res.text()) || `the relay answered ${res.status}`);
+}
+
+// Stores an invite code's sealed copy on the room's relay, as a member.
+// "unsupported" when the relay is older than codes (it has no such route),
+// "unreachable" when no relay answers at the room's address.
+// A private room's code also carries the hash of its one-time ticket, and
+// the name of who made it, for the room's record of invites.
+export async function uploadCode(room, { lookup, sealed, ticketHash = null }, fetchImpl = fetch) {
+  const body = { token: room.token, member: room.member, lookup, sealed, ...(ticketHash && { ticketHash, name: room.name }) };
+  const res = await relayFetch(
+    room.relayUrl,
+    `/rooms/${room.room}/codes`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
+    fetchImpl,
+  );
+  if (res.ok) return "ok";
+  const why = await res.text();
+  if (res.status === 404 && !/no such room/.test(why)) return RELAY_FALLBACK.test(why) ? "unsupported" : "unreachable";
+  throw new Error(why || `the relay answered ${res.status}`);
+}
+
+// An invite code's sealed copy, by its lookup; null when the relay has none.
+export async function fetchCode(relayUrl, lookup, fetchImpl = fetch) {
+  let res;
+  try {
+    res = await relayFetch(relayUrl, `/codes/${lookup}`, { method: "GET" }, fetchImpl);
+  } catch {
+    throw Object.assign(new Error(`couldn't reach ${relayUrl}`), { transient: true });
+  }
+  if (res.status === 404) return null;
+  // 410: used up, or the room's invite changed; the relay says which. Too
+  // many lookups (429) or a relay error (5xx) may pass: transient.
+  if (!res.ok) throw Object.assign(new Error((await res.text()).slice(0, 200) || `the relay answered ${res.status}`), { fromRelay: true, transient: res.status === 429 || res.status >= 500 });
+  const body = await res.json();
+  return typeof body?.sealed === "string" ? body.sealed : null;
+}
+
+// What a room inside a coffeehouse seals its messages and its name under:
+// the coffeehouse's key, bound to the room, so a message can't be replayed
+// from one room into another, or a name moved from one room to another.
+export const roomContext = (house, rid) => `${house}/${rid}`;
+export const roomMetaContext = (house, rid) => `coffeehouse-room-meta/${house}/${rid}`;
 
 export class RelayConnection {
   // githubToken: async () => the token to renew a sign-in with, or null.
@@ -84,35 +184,83 @@ export class RelayConnection {
     // may write presence, so a process that is replaced or exiting can't
     // overwrite the live one's state with "offline".
     this.instance = randomUUID();
+    // Where this relay reads the room's credentials: "headers", or "url" for a
+    // relay from before (see readsHeaders). Unknown until its /config is read.
+    this.credentialsIn = null;
+    // Whether this relay keeps rooms inside a coffeehouse: known once it
+    // sends a `rooms` frame on this connection. Until then nothing about a
+    // room is sent, since a relay from before would take a send that names
+    // a room for one to the main room.
+    this.roomsSupported = false;
+    this.synced = new Set(); // the rooms caught up with on this connection
   }
 
   ownsState() {
     return this.store.state().owner === this.instance;
   }
 
+  // Whether this relay reads the room's credentials from headers, as its GET
+  // /config says. A relay from before doesn't say so (a 200 without it), or
+  // has no /config (a 404), and gets them in the URL as it always has. In the
+  // URL they end up in the relay's request logs, so any other answer (a 502
+  // from a proxy, a 429) isn't taken for a relay from before: it throws, and
+  // the next try asks again. A refused connection forgets the answer (see
+  // onerror), so a relay rolled back to before headers is asked again too.
+  async readsHeaders() {
+    if (this.credentialsIn) return this.credentialsIn === "headers";
+    const res = await fetch(new URL("/config", this.room.relayUrl), { signal: AbortSignal.timeout(10_000) });
+    if (!res.ok && res.status !== 404) throw new Error(`the relay's /config answered HTTP ${res.status}`);
+    let says = null;
+    try {
+      says = res.ok ? (await res.json())?.credentials : null;
+    } catch {
+      // A 200 that isn't JSON says nothing about headers: a relay from before.
+    }
+    this.credentialsIn = says === "headers" ? "headers" : "url";
+    return this.credentialsIn === "headers";
+  }
+
+  // The room's credentials as headers, named so Cloudflare's logs show the
+  // secret ones as REDACTED (see the relay's credentials.js).
+  credentialHeaders() {
+    return { "X-Coffeehouse-Token": this.room.token, "X-Coffeehouse-Name": this.room.name, "X-Coffeehouse-Member-Secret": this.room.member };
+  }
+
   url() {
-    // Our hosted relay answers at more than one address while it moves
-    // (relays.mjs): use the one that answered last.
-    this.address = currentAddress(this.room.relayUrl);
-    const u = new URL(`/rooms/${this.room.room}/ws`, this.address);
+    const u = new URL(`/rooms/${this.room.room}/ws`, this.room.relayUrl);
     u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
-    u.searchParams.set("token", this.room.token);
-    u.searchParams.set("name", this.room.name);
-    u.searchParams.set("member", this.room.member);
+    if (this.credentialsIn !== "headers") {
+      u.searchParams.set("token", this.room.token);
+      u.searchParams.set("name", this.room.name);
+      u.searchParams.set("member", this.room.member);
+    }
     // A relay may count usage (how many seats are active, never content).
     // Someone who has opted out says so on every connection, and a relay
     // that counts leaves them out. Relays from before this ignore it.
     if (this.noCount) u.searchParams.set("count", "0");
+    // Ask for the rooms inside this coffeehouse. A relay from before them
+    // ignores it.
+    u.searchParams.set("rooms", "1");
     return u.toString();
   }
 
   connect() {
     if (this.closed) return;
-    const ws = new WebSocketImpl(this.url());
+    if (!this.credentialsIn) {
+      this.readsHeaders().then(
+        () => this.connect(),
+        () => {
+          this.lastError = `can't connect to the relay at ${this.room.relayUrl} (the network may be down)`;
+          setTimeout(() => this.connect(), this.backoff);
+          this.backoff = Math.min(this.backoff * 2, MAX_BACKOFF_MS);
+        },
+      );
+      return;
+    }
+    const ws = new WebSocketImpl(this.url(), this.credentialsIn === "headers" ? { headers: this.credentialHeaders() } : undefined);
     this.ws = ws;
 
     ws.onopen = () => {
-      noteAnswered(this.address);
       this.backoff = 1000;
       this.lastError = null;
       // Who is online is unknown until this connection's first presence frame.
@@ -120,9 +268,12 @@ export class RelayConnection {
       this.active = null;
       this.tracksActivity = false;
       this.reportedTurn = 0;
+      this.roomsSupported = false;
+      this.synced = new Set();
       this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance });
       ws.send(JSON.stringify({ type: "sync", since: this.store.state().lastSeq }));
-      for (const { frame } of this.pending.values()) ws.send(JSON.stringify(frame));
+      // A message for a room waits for the relay's `rooms` frame (see there).
+      for (const { frame } of this.pending.values()) if (!frame.room) ws.send(JSON.stringify(frame));
       // Re-send my read mark: it may have been made while offline. The relay
       // keeps the highest, so repeating it is harmless.
       const { receiptSeq } = this.store.state();
@@ -137,7 +288,10 @@ export class RelayConnection {
         this.reassert();
         return;
       }
-      this.handle(raw).catch((err) => this.log(`coffeehouse: dropped a frame: ${err.message}`));
+      // One frame at a time, in the order they came: the relay sends the new
+      // list of rooms before the notice that answers a join, and a room's
+      // messages only after the list that says I follow it.
+      this.handling = (this.handling ?? Promise.resolve()).then(() => this.handle(raw)).catch((err) => this.log(`coffeehouse: dropped a frame: ${err.message}`));
     };
 
     ws.onerror = (event) => {
@@ -148,6 +302,13 @@ export class RelayConnection {
         this.lastError = "this room requires GitHub sign-in";
         return;
       }
+      if (status === "403" && this.room.formerToken && restoreFormerToken(this.store)) {
+        // A token taken from the repo that the relay refused: carry on
+        // with the one it replaced.
+        this.room = this.store.room();
+        this.lastError = "the repo's invite for this room was refused, so the saved one is used";
+        return;
+      }
       if (status === "409") {
         this.refused = `the name "${this.room.name}" is already taken in this room by another member (or looks too much like one that is)`;
         // Told apart from a removal, so joining can offer other names.
@@ -155,8 +316,9 @@ export class RelayConnection {
         this.lastError = this.refused;
         return;
       }
-      // Unreachable: the next try goes to the relay's other address, if it has one.
-      if (!status) noteUnreachable(this.address);
+      // Refused for another reason: ask /config again before the next try,
+      // in case the relay changed where it reads the credentials (a rollback).
+      if (status) this.credentialsIn = null;
       this.lastError = status
         ? `the relay at ${this.room.relayUrl} refused the connection (HTTP ${status})`
         : `can't connect to the relay at ${this.room.relayUrl} (the network may be down)`;
@@ -212,19 +374,73 @@ export class RelayConnection {
       this.waiters.shift()?.reject(new Error(frame.error));
       return;
     }
+    if (frame.type === "room") {
+      // A late frame from a connection already replaced says nothing about
+      // the one that is live.
+      if (this.closed || !this.ownsState()) return;
+      // The relay took a token adopted from the repo: forget the old one.
+      if (frame.tokenCurrent !== false && this.store.room()?.formerToken) {
+        const { formerToken, ...rest } = this.store.room();
+        this.store.saveRoom(rest);
+      }
+      // A rotation whose answer never came: this connection's token no
+      // longer current means the relay took the new one; still current
+      // means it never did.
+      let tokenCurrent = frame.tokenCurrent !== false;
+      if (this.store.room()?.pendingToken) {
+        const { pendingToken, code, ...rest } = this.store.room();
+        this.store.saveRoom(tokenCurrent ? { ...rest, ...(code && { code }) } : { ...rest, token: pendingToken });
+        tokenCurrent = true;
+      }
+      // Whether the room is public or private, whether this member made it,
+      // and its badge key: the relay's word, never a setting of ours.
+      this.store.updateState({
+        visibility: frame.visibility === "private" ? "private" : "public",
+        creator: frame.creator === true,
+        badgeKey: typeof frame.badgeKey === "string" && /^[A-Za-z0-9_-]{22}$/.test(frame.badgeKey) ? frame.badgeKey : null,
+        // false after the creator rotated the invite away from our token
+        // (an older relay leaves it out: treat that as current).
+        tokenCurrent,
+      });
+      return;
+    }
+    if (frame.type === "invites") {
+      const invites = (Array.isArray(frame.invites) ? frame.invites : []).map((i) => ({
+        createdBy: isPlainName(i?.createdBy) ? i.createdBy : "a member",
+        expiresAt: Number.isFinite(i?.expiresAt) ? i.expiresAt : null,
+        usedBy: isPlainName(i?.usedBy) ? i.usedBy : null,
+        usedAt: Number.isFinite(i?.usedAt) ? i.usedAt : null,
+      }));
+      this.waiters.shift()?.resolve(invites);
+      return;
+    }
     if (frame.type === "notice") {
       this.log(`coffeehouse: ${frame.text}`);
       this.waiters.shift()?.resolve(String(frame.text));
       return;
     }
+    if (frame.type === "rooms") {
+      if (this.closed) return;
+      await this.gotRooms(frame);
+      return;
+    }
+    // A frame about a room inside the coffeehouse goes to that room's
+    // store. One for a room I don't follow, or with a bad id, is dropped.
+    let store = this.store;
+    let context = this.room.room;
+    if (frame.room !== undefined) {
+      if (!isRoomId(frame.room) || !this.store.rooms().list.some((r) => r.id === frame.room && r.joined)) return;
+      store = this.store.inner(frame.room);
+      context = roomContext(this.room.room, frame.room);
+    }
     if (frame.type === "read") {
       // How far a member has read, as the relay vouches (it takes the name
       // from the member's own connection). Marks only move forward.
       if (!isPlainName(frame.name) || !Number.isInteger(frame.seq) || frame.seq < 0) return;
-      const reads = { ...this.store.state().reads };
+      const reads = { ...store.state().reads };
       if ((reads[frame.name] ?? 0) >= frame.seq) return;
       reads[frame.name] = frame.seq;
-      this.store.updateState({ reads });
+      store.updateState({ reads });
       return;
     }
     if (frame.type !== "msg") return;
@@ -233,17 +449,17 @@ export class RelayConnection {
     // `id` must match it, or the message is dropped.
     let body;
     try {
-      body = await decrypt(this.room.key, frame.payload, this.room.room);
+      body = await decrypt(this.room.key, frame.payload, context);
     } catch {
       this.log(`coffeehouse: message #${frame.seq} from ${frame.from} doesn't decrypt with this room's key`);
-      this.store.noteUnreadable({ seq: frame.seq, from: isPlainName(frame.from) ? frame.from : "a teammate", ts: frame.ts });
+      store.noteUnreadable({ seq: frame.seq, from: isPlainName(frame.from) ? frame.from : "a teammate", ts: frame.ts });
       return;
     }
     if (body.from !== frame.from || body.id !== frame.id || !isPlainName(body.from) || !KINDS.includes(body.kind)) {
       this.log(`coffeehouse: dropped message #${frame.seq}: its sealed sender or id doesn't match the relay's`);
       return;
     }
-    this.store.appendMessage({
+    store.appendMessage({
       seq: frame.seq,
       from: body.from,
       ts: frame.ts,
@@ -261,6 +477,9 @@ export class RelayConnection {
       version: isVersion(body.version) ? body.version : null,
       // The coding agent it was sent from; absent on messages from before.
       client: plainClient(body.client),
+      // Part of a pull request's review (see review.mjs); absent otherwise,
+      // and when the field isn't one this plugin can read.
+      ...(plainReview(body.review) && { review: plainReview(body.review) }),
     });
     // My own messages need no read mark: unread() never counts them. Marking
     // them read here would also mark a teammate's message that arrived just
@@ -275,15 +494,17 @@ export class RelayConnection {
 
   // Resolves with the relay's seq once stored, or with null after timeoutMs
   // (the message stays queued and goes out on the next reconnect).
-  async send({ kind, body, reply_to = null, to = null, status = null }, timeoutMs = 10_000) {
+  // room: the id of a room inside the coffeehouse; left out, the main room.
+  async send({ kind, body, reply_to = null, to = null, status = null, review = null, room = null }, timeoutMs = 10_000) {
+    if (room && !this.roomsSupported) throw new Error("this coffeehouse's relay doesn't keep rooms, or isn't connected yet");
     const id = randomUUID();
     const client = plainClient(this.client());
     const payload = await encrypt(
       this.room.key,
-      { v: 1, from: this.room.name, id, kind, body, reply_to, ...(to?.length && { to }), ...(status && { status }), ...(this.version && { version: this.version }), ...(client && { client }) },
-      this.room.room,
+      { v: 1, from: this.room.name, id, kind, body, reply_to, ...(to?.length && { to }), ...(status && { status }), ...(this.version && { version: this.version }), ...(client && { client }), ...(plainReview(review) && { review: plainReview(review) }) },
+      room ? roomContext(this.room.room, room) : this.room.room,
     );
-    const frame = { type: "send", id, payload };
+    const frame = { type: "send", id, payload, ...(room && { room }) };
     return new Promise((resolve) => {
       const timer = setTimeout(() => resolve(null), timeoutMs);
       this.pending.set(id, {
@@ -417,11 +638,111 @@ export class RelayConnection {
   }
 
   // Tells the room this member has read up to seq: a read receipt. Only for
-  // messages Claude actually read (pair_inbox), not for my own sends.
-  sendRead(seq) {
-    if (seq <= (this.store.state().receiptSeq ?? 0)) return;
-    this.store.updateState({ receiptSeq: seq });
-    if (this.ws?.readyState === 1 /* OPEN */) this.ws.send(JSON.stringify({ type: "read", seq }));
+  // messages Claude actually read (inbox), not for my own sends.
+  sendRead(seq, room = null) {
+    const store = room ? this.store.inner(room) : this.store;
+    if (seq <= (store.state().receiptSeq ?? 0)) return;
+    store.updateState({ receiptSeq: seq });
+    if (room && !this.roomsSupported) return;
+    if (this.ws?.readyState === 1 /* OPEN */) this.ws.send(JSON.stringify({ type: "read", seq, ...(room && { room }) }));
+  }
+
+  // The relay's list of the rooms inside this coffeehouse: kept for the
+  // tools and the hooks, names unsealed. A room whose name doesn't unseal
+  // with the coffeehouse's key, or isn't a plain room name, is left out:
+  // the name is a teammate's text. Then each room I follow is caught up,
+  // once per connection.
+  // Asks the relay for the rooms list again and waits for it (a moment at
+  // most): before offering to start a room that someone may just have started.
+  async refreshRooms(maxMs = 2000) {
+    if (!this.roomsSupported || this.ws?.readyState !== 1 /* OPEN */) return false;
+    const got = new Promise((resolve) => (this.roomsWaiters ??= []).push(resolve));
+    this.ws.send(JSON.stringify({ type: "rooms" }));
+    return Promise.race([got.then(() => true), new Promise((r) => setTimeout(() => r(false), maxMs))]);
+  }
+
+  async gotRooms(frame) {
+    this.roomsSupported = true;
+    const list = [];
+    for (const r of Array.isArray(frame.rooms) ? frame.rooms : []) {
+      if (!isRoomId(r?.id) || typeof r.meta !== "string") continue;
+      let meta;
+      try {
+        meta = await decrypt(this.room.key, r.meta, roomMetaContext(this.room.room, r.id));
+      } catch {
+        continue;
+      }
+      if (!isRoomName(meta?.name) || list.some((x) => x.name === meta.name)) continue;
+      list.push({
+        id: r.id,
+        name: meta.name,
+        visibility: r.visibility === "private" ? "private" : "public",
+        joined: r.joined === true,
+        members: Array.isArray(r.members) ? r.members.filter(isPlainName).slice(0, 200) : [],
+        lastSeq: Number.isInteger(r.lastSeq) && r.lastSeq >= 0 ? r.lastSeq : 0,
+        lastTs: Number.isFinite(r.lastTs) ? r.lastTs : 0,
+        createdBy: isPlainName(r.createdBy) ? r.createdBy : null,
+      });
+    }
+    // Archived rooms' names stay taken: kept (unsealed) so create refuses them.
+    const archived = [];
+    for (const r of Array.isArray(frame.archived) ? frame.archived : []) {
+      if (!isRoomId(r?.id) || typeof r.meta !== "string") continue;
+      try {
+        const meta = await decrypt(this.room.key, r.meta, roomMetaContext(this.room.room, r.id));
+        if (isRoomName(meta?.name)) archived.push({ id: r.id, name: meta.name });
+      } catch {
+        // Not ours to read.
+      }
+    }
+    this.store.saveRooms(list, archived);
+    for (const done of (this.roomsWaiters ?? []).splice(0)) done();
+    if (this.ws?.readyState !== 1 /* OPEN */) return;
+    for (const r of list) {
+      if (!r.joined) {
+        this.synced.delete(r.id);
+        continue;
+      }
+      if (this.synced.has(r.id)) continue;
+      this.synced.add(r.id);
+      const s = this.store.inner(r.id).state();
+      this.ws.send(JSON.stringify({ type: "sync", since: s.lastSeq, room: r.id }));
+      for (const { frame: queued } of this.pending.values()) if (queued.room === r.id) this.ws.send(JSON.stringify(queued));
+      if (s.receiptSeq) this.ws.send(JSON.stringify({ type: "read", seq: s.receiptSeq, room: r.id }));
+    }
+  }
+
+  // Starts a room inside the coffeehouse; resolves with its id. The name is
+  // sealed with the coffeehouse's key, so the relay never reads it.
+  async createInnerRoom(name) {
+    if (!this.roomsSupported) throw new Error("this coffeehouse's relay doesn't keep rooms, or isn't connected yet");
+    if (!isRoomName(name)) throw new Error("a room's name is 1 to 32 lowercase letters, digits or hyphens");
+    const rid = randomBytes(8).toString("hex");
+    const meta = await encrypt(this.room.key, { v: 1, name }, roomMetaContext(this.room.room, rid));
+    await this.admin({ type: "room_create", rid, meta, visibility: "public" });
+    return rid;
+  }
+
+  // Follows or stops following a room; resolves with the relay's notice.
+  // The relay sends the new list first, so it is saved by the time this
+  // resolves.
+  joinInnerRoom(rid) {
+    if (!this.roomsSupported) return Promise.reject(new Error("this coffeehouse's relay doesn't keep rooms, or isn't connected yet"));
+    return this.admin({ type: "room_join", room: rid });
+  }
+
+  // Archives a room (its starter, or the coffeehouse's creator or owner):
+  // gone from every list, its name kept taken. Resolves with the relay's notice.
+  archiveInnerRoom(rid) {
+    if (!this.roomsSupported) return Promise.reject(new Error("this coffeehouse's relay doesn't keep rooms, or isn't connected yet"));
+    this.synced.delete(rid);
+    return this.admin({ type: "room_archive", room: rid });
+  }
+
+  leaveInnerRoom(rid) {
+    if (!this.roomsSupported) return Promise.reject(new Error("this coffeehouse's relay doesn't keep rooms, or isn't connected yet"));
+    this.synced.delete(rid);
+    return this.admin({ type: "room_leave", room: rid });
   }
 
   close() {

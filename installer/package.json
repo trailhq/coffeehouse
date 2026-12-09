@@ -1,0 +1,36 @@
+{
+  "name": "@trailhq/coffeehouse",
+  "version": "0.1.55",
+  "description": "Set up Coffeehouse in every coding agent on this machine (Claude Code, Codex, Grok Build) and join a room in one command.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/trailhq/coffeehouse.git",
+    "directory": "installer"
+  },
+  "homepage": "https://coffeehouse.trailhq.com",
+  "type": "module",
+  "bin": {
+    "coffeehouse": "bin/coffeehouse.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "server",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "bundle": "node scripts/bundle.mjs",
+    "prepack": "node scripts/bundle.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "keywords": ["coffeehouse", "claude-code", "codex", "grok", "coding-agents", "collaboration"]
+}

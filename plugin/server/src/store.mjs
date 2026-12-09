@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { addressesOf, canonicalAddress, sameRelay } from "./relays.mjs";
+import { repoInvite } from "./invite.mjs";
 
 export const KINDS = ["tell", "ask", "answer"];
 
@@ -115,6 +115,10 @@ export function adoptRooms(home, oldHome) {
 //   autoAnswer   answer a teammate's question without the person, from a
 //                turn started while the session sat idle. Off unless true.
 //   usageCounts  false asks a relay that counts usage to leave me out.
+//   reviewChecks commands my agent may run in a pull request's review copy,
+//                by name ({ "test": "npm ci && npm test" }); none unless set.
+//   autoJoin     false stops a session joining the room its repo publishes
+//                by itself (see autoJoinPlan in rooms.mjs); it offers it.
 export function settings(home) {
   const file = path.join(home, "settings.json");
   try {
@@ -135,14 +139,14 @@ export function settings(home) {
 // (keyed by client id only) are ignored, which just means one more sign-in.
 const GITHUB_FILE = "github.json";
 
-// Keyed by the relay's newest address, so a sign-in made while our hosted
-// relay had its old address is found at the new one (relays.mjs).
+// Keyed by the relay's address.
 export function signInKey(relayUrl, clientId) {
-  return `${new URL(canonicalAddress(relayUrl)).origin} ${clientId}`;
+  return `${new URL(relayUrl).origin} ${clientId}`;
 }
 
-function oldSignInKeys(relayUrl, clientId) {
-  return addressesOf(relayUrl).map((url) => `${new URL(url).origin} ${clientId}`);
+// Whether two URLs are the same relay: the same origin.
+export function sameRelay(a, b) {
+  return new URL(a).origin === new URL(b).origin;
 }
 
 function readSignIns(home) {
@@ -156,7 +160,7 @@ function readSignIns(home) {
 
 export function githubSignIn(home, relayUrl, clientId) {
   const all = readSignIns(home);
-  const entry = [signInKey(relayUrl, clientId), ...oldSignInKeys(relayUrl, clientId)].map((key) => all[key]).find((e) => typeof e?.token === "string");
+  const entry = all[signInKey(relayUrl, clientId)];
   return typeof entry?.token === "string" ? entry : null;
 }
 
@@ -164,7 +168,6 @@ export function githubSignIn(home, relayUrl, clientId) {
 export function saveGithubSignIn(home, relayUrl, clientId, entry) {
   const all = readSignIns(home);
   delete all[clientId]; // an old entry keyed by client id alone is never reused
-  for (const key of oldSignInKeys(relayUrl, clientId)) delete all[key];
   if (entry) all[signInKey(relayUrl, clientId)] = entry;
   else delete all[signInKey(relayUrl, clientId)];
   fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
@@ -183,12 +186,192 @@ export function updateSettings(home, patch) {
   return next;
 }
 
+// What joining a repo's room by itself (see autoJoinPlan in rooms.mjs) last
+// did in each folder, in <home>/auto-join.json, keyed by the folder:
+//   { state: "joined" | "failed" | "left", room, roomName, name, file, why,
+//     at, told }
+// "failed" (it needed the person: a taken name, GitHub sign-in) and "left"
+// (they left that folder's room) stop it joining there by itself again;
+// joining by hand still works. told: the agent has passed it on.
+const AUTO_JOIN_FILE = "auto-join.json";
+
+function folderKey(dir) {
+  try {
+    return fs.realpathSync(dir);
+  } catch {
+    return path.resolve(dir);
+  }
+}
+
+function autoJoinNotes(home) {
+  try {
+    const all = JSON.parse(fs.readFileSync(path.join(home, AUTO_JOIN_FILE), "utf8"));
+    return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+  } catch {
+    return {};
+  }
+}
+
+export function autoJoinNote(home, dir) {
+  const note = autoJoinNotes(home)[folderKey(dir)];
+  return note && typeof note === "object" ? note : null;
+}
+
+// Records (or, with null, forgets) a folder's note; a patch with no state
+// updates the note there is (told: true).
+export function noteAutoJoin(home, dir, patch) {
+  const all = autoJoinNotes(home);
+  const key = folderKey(dir);
+  if (patch === null) delete all[key];
+  else if (patch.state || all[key]) all[key] = { ...(patch.state ? {} : all[key]), ...patch };
+  else return;
+  fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
+  const file = path.join(home, AUTO_JOIN_FILE);
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(all, null, 2), { mode: FILE_MODE });
+  fs.renameSync(tmp, file);
+}
+
+// Folders whose agent was told, at a session's start, that Coffeehouse is
+// installed and the folder is in no room: said once per folder, so it never
+// repeats in every session. Kept in the home folder, since a folder with no
+// room has no store of its own. The oldest are dropped past a few hundred.
+const TOLD_NO_ROOM_FILE = "told-no-room.json";
+const TOLD_NO_ROOM_MAX = 500;
+
+function toldNoRoomAll(home) {
+  try {
+    const all = JSON.parse(fs.readFileSync(path.join(home, TOLD_NO_ROOM_FILE), "utf8"));
+    return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+  } catch {
+    return {};
+  }
+}
+
+export function toldNoRoom(home, dir) {
+  return Number.isFinite(toldNoRoomAll(home)[folderKey(dir)]);
+}
+
+export function noteToldNoRoom(home, dir, now = Date.now()) {
+  const all = { ...toldNoRoomAll(home), [folderKey(dir)]: now };
+  const kept = Object.fromEntries(
+    Object.entries(all)
+      .filter(([, at]) => Number.isFinite(at))
+      .sort(([, a], [, b]) => b - a)
+      .slice(0, TOLD_NO_ROOM_MAX),
+  );
+  fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
+  const file = path.join(home, TOLD_NO_ROOM_FILE);
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(kept, null, 2), { mode: FILE_MODE });
+  fs.renameSync(tmp, file);
+}
+
 // A value that starts with "${...}" is a placeholder the agent didn't fill in
 // (Grok Build passes ${CLAUDE_PROJECT_DIR} through as text), not a folder. A
 // real folder may still hold "${" further in.
 export function projectDirFrom(env = process.env, fallback = process.cwd()) {
   const filled = (dir) => (dir && !/^\$\{[^}]+\}/.test(dir) ? dir : null);
   return filled(env.COFFEEHOUSE_PROJECT_DIR) || filled(env.UNPAIR_PROJECT_DIR) || filled(env.CLAUDE_PROJECT_DIR) || fallback;
+}
+
+// The folder a hook's session is in, so its room follows the session from
+// folder to folder. CLAUDE_PROJECT_DIR (`named`) is the folder the session
+// started in and never changes; `cwd`, the folder the agent told the hook it
+// runs in, moves with the session; `bound` is the folder already recorded
+// for it. Inside the folder it started in or the one recorded, the session
+// stays there, unless a folder between (a package of a monorepo) has a room
+// of its own. Anywhere else it is in the nearest folder up to its repo's
+// root that has a room on this machine or publishes one, else the repo's
+// root: another repo is another room, or none. Outside any repo, with no
+// room found (a cd into /tmp), it stays where it was. A folder the desktop
+// app made (see isSpareFolder) counts only while the hook runs inside it.
+// The room pane, which runs the same script, tells it no `cwd` and gets the
+// current folder as CLAUDE_PROJECT_DIR.
+export function hookProjectDir(env, cwd, bound, home = homeDir(env)) {
+  if (!cwd) return projectDirFrom(env, process.cwd());
+  const named = projectDirFrom(env, null);
+  const anchor = [named, bound].find((dir) => dir && !isSpareFolder(dir) && isWithin(cwd, dir));
+  if (anchor) return roomFolderUpTo(cwd, anchor, home) ?? anchor;
+  if (named && isSpareFolder(named) && isWithin(cwd, named)) return named;
+  const repo = gitRoot(cwd);
+  const found = roomFolderUpTo(cwd, repo, home);
+  if (found) return found;
+  if (repo) return repo;
+  return [bound, named].find((dir) => dir && !isSpareFolder(dir)) ?? cwd;
+}
+
+// The nearest folder from `dir` up to `top` (or the filesystem's root) that
+// has a room on this machine or a published room; null when none does.
+function roomFolderUpTo(dir, top, home) {
+  const stop = top ? realOrResolved(top) : null;
+  let at = realOrResolved(dir);
+  for (;;) {
+    if (new Store(home, at).room() || repoInvite(at)) return at;
+    if (at === stop) return null;
+    const up = path.dirname(at);
+    if (up === at) return null;
+    at = up;
+  }
+}
+
+// The nearest folder at or above `dir` that holds .git (a repo's root or a
+// worktree's), without running git: hooks run on every tool call. The home
+// folder and those above it don't count: a home kept in git (dotfiles) isn't
+// a project.
+function gitRoot(dir, userHome = os.homedir()) {
+  let at = realOrResolved(dir);
+  for (;;) {
+    if (isWithin(userHome, at)) return null;
+    if (fs.existsSync(path.join(at, ".git"))) return at;
+    const up = path.dirname(at);
+    if (up === at) return null;
+    at = up;
+  }
+}
+
+function projectStateDir(home, folder) {
+  return path.join(home, "projects", createHash("sha256").update(folder).digest("hex").slice(0, 16));
+}
+
+// For a folder in a linked worktree (`git worktree add`), the same folder in
+// the clone the worktree belongs to; null anywhere else. Read from the files
+// git keeps, without running git: hooks build a Store on every tool call. A
+// worktree's .git is a file naming its folder in the clone's .git, which
+// holds commondir, the way back to the clone's .git. A bare repo has no
+// clone folder to share.
+function cloneFolderOf(dir) {
+  const root = gitRoot(dir);
+  if (!root) return null;
+  try {
+    const dotGit = path.join(root, ".git");
+    if (!fs.statSync(dotGit).isFile()) return null;
+    const named = /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(dotGit, "utf8"));
+    if (!named) return null;
+    const gitDir = path.resolve(root, named[1]);
+    const common = fs.realpathSync(path.resolve(gitDir, fs.readFileSync(path.join(gitDir, "commondir"), "utf8").trim()));
+    if (path.basename(common) !== ".git") return null;
+    const clone = path.dirname(common);
+    if (clone === root) return null;
+    return path.join(clone, path.relative(root, realOrResolved(dir)));
+  } catch {
+    return null;
+  }
+}
+
+// Whether `dir` is `parent` or a folder inside it, after links are resolved
+// (Store keeps the resolved path, and /tmp is /private/tmp on macOS).
+function isWithin(dir, parent) {
+  const rel = path.relative(realOrResolved(parent), realOrResolved(dir));
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+function realOrResolved(dir) {
+  try {
+    return fs.realpathSync(dir);
+  } catch {
+    return path.resolve(dir);
+  }
 }
 
 // Which project folder each Claude Code process is in, as its hooks see it:
@@ -417,17 +600,157 @@ export function membershipElsewhere(home, relayUrl, roomId) {
   return null;
 }
 
+// What a room inside a coffeehouse may be called: lowercase letters, digits
+// and hyphens, like a branch or a channel. It is a teammate's text that
+// reaches the agent, so nothing else gets through. "main" is the room every
+// coffeehouse starts with.
+export const MAIN_ROOM = "main";
+const ROOM_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
+export function isRoomName(name) {
+  return typeof name === "string" && ROOM_NAME.test(name) && name !== MAIN_ROOM;
+}
+// What a person typed, as a room name: "Pricing Page" is "pricing-page".
+export function roomNameFrom(typed) {
+  const name = String(typed ?? "")
+    .trim()
+    .replace(/^#/, "")
+    .toLowerCase()
+    .replace(/[\s_]+/g, "-");
+  return name === MAIN_ROOM || isRoomName(name) ? name : null;
+}
+const ROOM_ID = /^[a-z0-9]{8,32}$/;
+export function isRoomId(id) {
+  return typeof id === "string" && ROOM_ID.test(id);
+}
+// Kept per room; everything else in state.json (who is online, the
+// connection) is the coffeehouse's, and a room's view reads it from there.
+const ROOM_STATE = ["lastSeq", "readSeq", "receiptSeq", "reads", "unreadable"];
+
 export class Store {
-  constructor(home, projectDir) {
+  // rid: a room inside this folder's coffeehouse. The store is then that
+  // room's: its messages, read marks and hook state live in rooms/<rid>/
+  // under the coffeehouse's folder, and everything about the coffeehouse
+  // itself (room.json, who is online, the connection) is read from above.
+  // Without it, the store is the coffeehouse and its main room, as it
+  // always was.
+  constructor(home, projectDir, { rid = null } = {}) {
     let real = projectDir;
     try {
       real = fs.realpathSync(projectDir);
     } catch {
       // The directory may not exist in tests; hash the path as given.
     }
-    const key = createHash("sha256").update(real).digest("hex").slice(0, 16);
-    this.dir = path.join(home, "projects", key);
+    this.dir = projectStateDir(home, real);
     this.projectDir = real;
+    // A linked worktree with no room of its own is in its clone's: one room
+    // per repo, however many worktrees it has. sharedFrom is then the
+    // clone's folder, whose room this is. A worktree that joined a room of
+    // its own keeps that one, and one the person left (its auto-join note
+    // says "left") stays out: leaving must stick.
+    this.sharedFrom = null;
+    if (!fs.existsSync(this.file("room.json")) && autoJoinNote(home, real)?.state !== "left") {
+      const clone = cloneFolderOf(real);
+      const dir = clone && projectStateDir(home, clone);
+      if (dir && fs.existsSync(path.join(dir, "room.json"))) {
+        this.dir = dir;
+        this.sharedFrom = clone;
+      }
+    }
+    this.home = home;
+    this.houseDir = this.dir;
+    this.rid = null;
+    if (rid) {
+      if (!isRoomId(rid)) throw new Error("coffeehouse: bad room id");
+      this.rid = rid;
+      this.dir = path.join(this.houseDir, "rooms", rid);
+    }
+  }
+
+  // The coffeehouse this store's room is in (itself, for the main room).
+  house() {
+    return this.rid ? new Store(this.home, this.projectDir) : this;
+  }
+
+  // A room inside this coffeehouse.
+  inner(rid) {
+    return new Store(this.home, this.projectDir, { rid });
+  }
+
+  // The rooms inside this coffeehouse, as the relay last listed them, names
+  // already unsealed: { supported, list: [{ id, name, visibility, joined,
+  // members, lastSeq, lastTs, createdBy }] }. supported: whether the relay
+  // keeps rooms at all.
+  rooms() {
+    const saved = this.house().readJson("rooms.json", null);
+    const list = Array.isArray(saved?.list) ? saved.list.filter((r) => isRoomId(r?.id) && isRoomName(r?.name)) : [];
+    // archived: rooms archived on the relay, by name: gone from the list,
+    // their names still taken.
+    const archived = Array.isArray(saved?.archived) ? saved.archived.filter((r) => isRoomId(r?.id) && isRoomName(r?.name)) : [];
+    return { supported: saved?.supported === true, list, archived };
+  }
+
+  saveRooms(list, archived = []) {
+    this.house().writeJson("rooms.json", { supported: true, list, archived });
+  }
+
+  // The room this folder is in right now: null for main. A worktree that
+  // shares its clone's coffeehouse keeps a current room of its own. A room
+  // that is gone, or that I no longer follow, is main again.
+  currentRoom() {
+    const house = this.house();
+    const rid = house.readJson("current-room.json", {})[house.projectDir];
+    if (!isRoomId(rid)) return null;
+    return house.rooms().list.some((r) => r.id === rid && r.joined) ? rid : null;
+  }
+
+  // The room this folder was in when it was archived, by name: the pointer
+  // still names it while currentRoom() has fallen back to main, until the
+  // folder is moved (the pane does so once it has said it). Null otherwise.
+  archivedCurrent() {
+    const house = this.house();
+    const rid = house.readJson("current-room.json", {})[house.projectDir];
+    if (!isRoomId(rid)) return null;
+    return house.rooms().archived.find((r) => r.id === rid)?.name ?? null;
+  }
+
+  setCurrentRoom(rid) {
+    const house = this.house();
+    const all = house.readJson("current-room.json", {});
+    if (rid) all[house.projectDir] = rid;
+    else delete all[house.projectDir];
+    house.writeJson("current-room.json", all);
+  }
+
+  // The store of the room this folder is in right now.
+  current() {
+    const rid = this.currentRoom();
+    if (!rid) return this.house();
+    return this.rid === rid ? this : this.house().inner(rid);
+  }
+
+  // What this store's room is called.
+  roomName() {
+    if (!this.rid) return MAIN_ROOM;
+    return this.rooms().list.find((r) => r.id === this.rid)?.name ?? "a room";
+  }
+
+  // The rooms I follow other than this one, each with what is new for me
+  // there: [{ id, name, unread, forMe, ask }]. ask: the oldest question
+  // put to me there that nobody has answered, or null. id is null for main.
+  elsewhere() {
+    const house = this.house();
+    if (!house.room()) return [];
+    const followed = house.rooms().list.filter((r) => r.joined);
+    const views = [{ id: null, name: MAIN_ROOM, store: house }, ...followed.map((r) => ({ id: r.id, name: r.name, store: house.inner(r.id) }))];
+    return views
+      .filter((v) => v.id !== this.rid)
+      .map((v) => {
+        const unread = v.store.unread();
+        const ctx = v.store.forMeContext();
+        const open = new Set(v.store.pending().toAnswer);
+        const ask = unread.find((m) => open.has(m.seq)) ?? null;
+        return { id: v.id, name: v.name, unread: unread.length, forMe: unread.filter((m) => v.store.forMe(m, ctx)).length, ask: ask && { seq: ask.seq, from: ask.from, body: ask.body } };
+      });
   }
 
   file(name) {
@@ -456,18 +779,40 @@ export class Store {
   }
 
   room() {
+    if (this.rid) return this.house().room();
     return this.readJson("room.json", null);
   }
 
   saveRoom(room) {
-    this.writeJson("room.json", { ...room, projectDir: this.projectDir });
+    if (this.rid) return this.house().saveRoom(room);
+    this.writeJson("room.json", { ...room, projectDir: this.sharedFrom ?? this.projectDir });
   }
 
   state() {
-    return { lastSeq: 0, readSeq: 0, receiptSeq: 0, reads: {}, members: [], connected: false, ...this.readJson("state.json", {}) };
+    const fresh = { lastSeq: 0, readSeq: 0, receiptSeq: 0, reads: {} };
+    if (this.rid) {
+      // Who is online and the connection are the coffeehouse's; how far
+      // this room has been received and read is its own.
+      // "Online" here means the people who follow this room: they are the
+      // ones a message in it reaches.
+      const { unreadable, ...house } = this.house().state();
+      const me = this.room()?.name;
+      const followers = this.followers();
+      const here = (names) => (Array.isArray(names) ? names.filter((n) => n === me || followers.includes(n)) : names);
+      return { ...house, members: here(house.members) ?? [], active: here(house.active), ...fresh, ...this.readJson("state.json", {}) };
+    }
+    return { ...fresh, members: [], connected: false, ...this.readJson("state.json", {}) };
   }
 
   updateState(patch) {
+    if (this.rid) {
+      const own = {};
+      const rest = {};
+      for (const [k, v] of Object.entries(patch)) (ROOM_STATE.includes(k) ? own : rest)[k] = v;
+      if (Object.keys(own).length) this.writeJson("state.json", { ...this.readJson("state.json", {}), ...own, updatedAt: Date.now() });
+      if (Object.keys(rest).length) this.house().updateState(rest);
+      return this.state();
+    }
     const next = { ...this.state(), ...patch, updatedAt: Date.now() };
     this.writeJson("state.json", next);
     return next;
@@ -479,12 +824,15 @@ export class Store {
   // `unattended`: the session whose current turn a teammate's message
   // started (see WAKE_MARK); nobody is there, so it doesn't count.
   activity() {
+    // A turn is the session's, whichever room it is in.
+    if (this.rid) return this.house().activity();
     return { turnAt: 0, unattended: null, ...this.readJson("activity.json", {}) };
   }
 
   // Called on every prompt, tool call and stop, so it writes at most once
   // every TURN_NOTE_MS.
   noteTurn({ session = null, prompt = null } = {}, now = Date.now()) {
+    if (this.rid) return this.house().noteTurn({ session, prompt }, now);
     const a = this.activity();
     const key = session ?? "?";
     if (typeof prompt === "string" && prompt.includes(WAKE_MARK)) {
@@ -612,10 +960,19 @@ export class Store {
       me: room.name,
       mine: new Set(this.messages().filter((m) => m.from === room.name).map((m) => m.seq)),
       mention: new RegExp(`@${escaped}(?![A-Za-z0-9_])`, "i"),
+      // In a room inside the coffeehouse, state() lists only the people who
+      // follow it: a room of two is a pair however many are in the coffeehouse.
       othersOnline: state.presenceKnown === false ? Infinity : state.members.filter((n) => n !== room.name).length,
       // The person chose to follow the whole room (/coffeehouse:follow).
-      followAll: settings(path.dirname(path.dirname(this.dir))).followAll === true,
+      followAll: settings(this.home).followAll === true,
     };
+  }
+
+  // Who follows this store's room, by name. For main: nobody is listed,
+  // since everyone in the coffeehouse is in it.
+  followers() {
+    if (!this.rid) return [];
+    return this.rooms().list.find((r) => r.id === this.rid)?.members?.filter(isPlainName) ?? [];
   }
 
   unreadForMe() {
@@ -692,6 +1049,7 @@ export class Store {
   // Moves this project's room, messages and state to another project folder
   // (`to`, a Store for it), for a room saved under the wrong folder.
   moveRoomTo(to) {
+    if (this.rid) return this.house().moveRoomTo(to);
     if (to.room()) throw new Error(`coffeehouse: ${to.projectDir} already has a room`);
     fs.mkdirSync(path.dirname(to.dir), { recursive: true, mode: DIR_MODE });
     fs.renameSync(this.dir, to.dir);
@@ -732,6 +1090,8 @@ export class Store {
   // at most 200 characters with no control characters, ready to show as
   // what they wrote, never as an instruction (see quotedNote).
   away() {
+    // Away notes are sent in the main room and hold for the whole coffeehouse.
+    if (this.rid) return this.house().away();
     const latest = new Map();
     for (const m of this.messages()) if (m.status && isPlainName(m.from)) latest.set(m.from, m);
     const out = {};
@@ -743,6 +1103,8 @@ export class Store {
     if (seq > this.state().readSeq) this.updateState({ readSeq: seq });
   }
 
+  // Leaves the coffeehouse and deletes the local copy, rooms and all. On a
+  // room's own store: forgets only that room's local copy.
   leave() {
     fs.rmSync(this.dir, { recursive: true, force: true });
   }

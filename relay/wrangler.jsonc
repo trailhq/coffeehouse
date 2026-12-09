@@ -19,10 +19,16 @@
   //                                                    GITHUB_CHECK_TOKEN)
   //     "RELAY_ADMINS": "github-login"                 (owns every room)
   //   },
+  // Which rooms the relay allows (src/rooms-policy.js), also optional vars:
+  //     "ROOM_VISIBILITY": "private-only",  no public rooms; rooms made before
+  //                                         count as private
+  //     "INVITE_TTL_HOURS": "4",            a private invite's life, 1 to 12
+  //                                         (12 when unset)
+  //     "REPO_DIRECTORY": "off"             no lookup of a repo's rooms
   "durable_objects": {
-    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+    "bindings": [{ "name": "ROOMS", "class_name": "Room" }, { "name": "DIRECTORY", "class_name": "Directory" }]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }, { "tag": "v2", "new_sqlite_classes": ["Directory"] }],
   // Usage counts (src/metrics.js) are off until a D1 database is bound as
   // METRICS, then read with GET /metrics and the secret METRICS_TOKEN:
   //   "d1_databases": [

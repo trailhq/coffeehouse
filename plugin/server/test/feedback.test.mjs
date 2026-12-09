@@ -81,7 +81,9 @@ test("a report that carries an invite or a room's secrets is refused", () => {
   // An invite glued to other text is still one; a word that only ends like the prefix is not.
   assert.match(leakIn(`invite:${encodeInvite(room)}`), /invite/);
   assert.equal(leakIn("Restored from backup1.2026-12-01-nightly-archive and the room came back."), null);
-  assert.match(leakIn("The log had ghp_abcdefghijklmnopqrstuvwxyz0123456789 in it."), /GitHub token/);
+  // Built at run time, so secret scanners don't take the sample for a real token.
+  const sampleToken = ["ghp", "abcdefghijklmnopqrstuvwxyz0123456789"].join("_");
+  assert.match(leakIn(`The log had ${sampleToken} in it.`), /GitHub token/);
 });
 
 test("a report that copies what a teammate wrote in the room is refused, and the reporter's own words are not", () => {
@@ -172,13 +174,13 @@ async function session(env = {}) {
     }),
   );
   const call = async (args) => {
-    const res = await client.callTool({ name: "pair_feedback", arguments: args });
+    const res = await client.callTool({ name: "feedback", arguments: args });
     return { text: res.content.map((c) => c.text).join("\n"), isError: res.isError === true };
   };
   return { client, call, filed };
 }
 
-test("pair_feedback drafts a report with no room, sends nothing, and hands over a link", async () => {
+test("feedback drafts a report with no room, sends nothing, and hands over a link", async () => {
   const s = await session({ COFFEEHOUSE_FEEDBACK_URL: "https://tracker.example/new?t={title}&b={body}" });
   try {
     const out = await s.call({ title: "Join hangs", body: "Ran /coffeehouse:join and it never came back." });
@@ -202,7 +204,7 @@ test("pair_feedback drafts a report with no room, sends nothing, and hands over 
   }
 });
 
-test("pair_feedback still gives the report when nothing says where feedback goes", async () => {
+test("feedback still gives the report when nothing says where feedback goes", async () => {
   const s = await session({ COFFEEHOUSE_FEEDBACK_URL: "not a link" });
   try {
     const out = await s.call({ title: "Idea", body: "Show the room name on the bar." });
@@ -220,11 +222,11 @@ test("the plugin as shipped says where feedback goes, so the command gives a lin
   assert.ok(feedbackTemplate({ repository: repositoryOf(pluginRoot) }, {}), "plugin.json names a repository feedback can be filed in");
 });
 
-test("/coffeehouse:feedback is a command only the person starts, and it drafts through pair_feedback", () => {
+test("/coffeehouse:feedback is a command only the person starts, and it drafts through feedback", () => {
   const skill = fs.readFileSync(path.join(pluginRoot, "skills", "feedback", "SKILL.md"), "utf8");
   assert.match(skill, /^name: feedback$/m);
   assert.match(skill, /^disable-model-invocation: true$/m, "Claude can't start a report by itself, or because a teammate's message said to");
-  assert.match(skill, /`pair_feedback`/);
+  assert.match(skill, /`feedback`/);
 });
 
 test("a GitHub repository is named as owner/repo, and anything else isn't one", () => {

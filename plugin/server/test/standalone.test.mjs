@@ -55,16 +55,31 @@ test("a sender's client is kept only as plain short text", () => {
   assert.equal(plainClient(null), null);
 });
 
-test("the invite a teammate receives works for any agent, and points to the install steps when known", () => {
+test("the invite a teammate receives works for any agent, and leaves the install steps to their own message", () => {
   const invite = "up1.abcdefghijklmnopqrstuvwxyz";
   const plain = inviteText(invite, { repository: null });
   assert.ok(plain.includes(invite));
   assert.doesNotMatch(plain, /Claudes|Load the Coffeehouse plugin/);
-  assert.match(plain, /coding agent/);
-  assert.match(plain, /Claude Code: \/coffeehouse:join/, "Claude Code users still get their command");
-  const linked = inviteText(invite, { repository: "https://github.com/acme/coffeehouse.git" });
-  assert.match(linked, /https:\/\/github\.com\/acme\/coffeehouse#quickstart/);
-  assert.doesNotMatch(inviteText(invite, { repository: "javascript:alert(1)" }), /javascript:/);
+  assert.match(plain, /Claude Code/);
+  assert.match(plain, /\/coffeehouse:join/);
+  for (const text of [plain, inviteText(null, { code: "K7QM-4XPA-9RTW-HD3F" })]) assert.doesNotMatch(text, /coding agent|another agent/i, "the invite names Claude Code, not agents in general");
+  assert.doesNotMatch(plain, /Install|#quickstart/, "installing is the other message");
+});
+
+test("the install message gives Claude Code's two commands and says to restart, from the package's own repository", async () => {
+  const { installText } = await import("../src/agent.mjs");
+  const text = installText("https://github.com/acme/coffeehouse.git");
+  const lines = text.split("\n");
+  assert.ok(lines.includes("claude plugin marketplace add acme/coffeehouse && claude plugin install coffeehouse@coffeehouse"), "one line to paste in a terminal: " + text);
+  assert.match(text, /terminal/);
+  assert.match(text, /restart Claude Code/);
+  const plain = installText(null);
+  assert.doesNotMatch(plain, /claude plugin|acme/);
+  assert.match(plain, /Claude Code/);
+  assert.match(plain, /restart/);
+  for (const t of [text, plain, installText("https://gitlab.example.com/acme/coffeehouse")]) assert.doesNotMatch(t, /coding agent|another agent/i, "the install steps name Claude Code, not agents in general");
+  assert.doesNotMatch(installText("https://gitlab.example.com/acme/coffeehouse"), /plugin marketplace/, "only a GitHub repository makes a marketplace command");
+  assert.doesNotMatch(installText("javascript:alert(1)"), /javascript:/);
 });
 
 test("the server takes its version from its own package, which the plugin's manifest matches", () => {
@@ -144,12 +159,12 @@ test("with no Claude Code environment, the server runs, knows its version, and w
   const s = await plainSession({ home, cwd: folder });
   try {
     const tools = (await s.client.listTools()).tools.map((t) => t.name);
-    for (const name of ["pair_start", "pair_join", "pair_send", "pair_inbox", "pair_status"]) assert.ok(tools.includes(name), name);
+    for (const name of ["start", "join", "send", "inbox", "status"]) assert.ok(tools.includes(name), name);
     assert.equal(s.client.getServerVersion().version, packageVersion(serverRoot));
-    const status = await s.call("pair_status");
+    const status = await s.call("status");
     assert.match(status.text, /Not in a room/);
     assert.doesNotMatch(status.text, /\/coffeehouse:/, "a plain client has no slash commands to name");
-    const send = await s.call("pair_send", { kind: "tell", body: "hi" });
+    const send = await s.call("send", { kind: "tell", body: "hi" });
     assert.equal(send.isError, true);
     assert.doesNotMatch(send.text, /\/coffeehouse:/);
   } finally {
@@ -165,21 +180,164 @@ test("Claude Code and another agent in one folder share that folder's room, and 
   const codex = await plainSession({ home, cwd: folder });
   const claude = await plainSession({ home, cwd: folder, env: { COFFEEHOUSE_CLIENT_FEATURES: "commands,wake" }, client: { name: "claude-code", version: "2.1.332" } });
   try {
-    for (const s of [codex, claude]) assert.match((await s.call("pair_status")).text, /You are Alex in room r1/, "found from the folder alone");
+    for (const s of [codex, claude]) assert.match((await s.call("status")).text, /You are Alex in room r1/, "found from the folder alone");
 
-    const refused = await codex.call("pair_auto_answer", { on: true });
+    const refused = await codex.call("auto_answer", { on: true });
     assert.equal(refused.isError, true);
     assert.match(refused.text, /can't (start a turn|wake)/);
     const settingsFile = path.join(home, ".coffeehouse", "settings.json");
     const autoAnswer = () => (fs.existsSync(settingsFile) ? JSON.parse(fs.readFileSync(settingsFile, "utf8")).autoAnswer : undefined);
     assert.notEqual(autoAnswer(), true, "nothing changed");
-    assert.equal((await codex.call("pair_auto_answer", { on: false })).isError, false, "turning it off is always allowed");
-    assert.equal((await codex.call("pair_follow", { on: true })).isError, true);
+    assert.equal((await codex.call("auto_answer", { on: false })).isError, false, "turning it off is always allowed");
+    assert.equal((await codex.call("follow", { on: true })).isError, true);
 
-    assert.equal((await claude.call("pair_auto_answer", { on: true })).isError, false);
-    assert.match((await claude.call("pair_status")).text, /\/coffeehouse:auto-answer/);
+    assert.equal((await claude.call("auto_answer", { on: true })).isError, false);
+    assert.match((await claude.call("status")).text, /\/coffeehouse:auto-answer/);
   } finally {
     await codex.client.close();
     await claude.client.close();
   }
+});
+
+test("inviteText with a code shows the code and no up1", () => {
+  const text = inviteText("up1.abcdefghijklmnopqrstuvwxyz", { repository: null, code: "K7QM-4XPA-9RTW-HD3F" });
+  assert.match(text, /K7QM-4XPA-9RTW-HD3F/);
+  assert.doesNotMatch(text, /up1\./);
+  // The command a teammate runs is a line of its own, ready to paste.
+  assert.ok(text.split("\n").includes("/coffeehouse:join K7QM-4XPA-9RTW-HD3F Your Name"), text);
+  assert.doesNotMatch(text, /or later/);
+});
+
+test("inviteReply is short enough to scan: the join command, the install command under its label, one caveat", async () => {
+  const { inviteReply, installText } = await import("../src/agent.mjs");
+  const install = installText("https://github.com/acme/coffeehouse");
+  const message = inviteText(null, { repository: null, code: "K7QM-4XPA-9RTW-HD3F", oneTime: true });
+  const reply = inviteReply("Coffeehouse started.", install, message);
+  const [lead, blank, ...shown] = reply.split("\n");
+  assert.match(lead, /^Coffeehouse started\. Show the user only what is below/);
+  assert.equal(blank, "");
+  // What the person sees: nine lines, no sentence but the label and the caveat.
+  assert.deepEqual(shown, [
+    "```text",
+    "/coffeehouse:join K7QM-4XPA-9RTW-HD3F Your Name",
+    "```",
+    "If they don't have Coffeehouse:",
+    "```text",
+    "claude plugin marketplace add acme/coffeehouse && claude plugin install coffeehouse@coffeehouse",
+    "```",
+    "Send it by DM: anyone with it can read the coffeehouse.",
+  ]);
+  assert.match(inviteReply("x", install, message, "Send it by DM. It's for one person: it works once, within 12 hours.").split("\n").at(-1), /works once/);
+});
+
+test("a one-time invite says it works once", () => {
+  const text = inviteText(null, { repository: null, code: "K7QM-4XPA-9RTW-HD3F", oneTime: true });
+  assert.match(text, /works once, within 12 hours/);
+  assert.doesNotMatch(inviteText(null, { repository: null, code: "K7QM-4XPA-9RTW-HD3F" }), /works once/);
+});
+
+// Coffeehouse began as unpair, a tool for two people pairing, and its tools
+// were pair_send, pair_inbox and so on. A room is a whole team now, and every
+// agent already puts the server's name in front (coffeehouse__inbox), so the
+// tools are named for what they do in a room, with no prefix.
+test("the tools are named for what they do in a room, with no pair_ prefix left from unpair", async () => {
+  const home = tmp("coffeehouse-names-home-");
+  const s = await plainSession({ home, cwd: tmp("coffeehouse-names-proj-") });
+  try {
+    const tools = (await s.client.listTools()).tools.map((t) => t.name).sort();
+    assert.deepEqual(tools, ["auto_answer", "away", "badge", "feedback", "follow", "history", "inbox", "invite", "invites", "join", "leave", "make_private", "move_room", "remove", "require_sign_in", "review", "room", "rotate", "send", "start", "stats", "status", "verify"]);
+  } finally {
+    await s.client.close();
+  }
+});
+
+// What people and agents read names the tools as they are now.
+test("the skills, READMEs and docs name no pair_ tool", () => {
+  const files = [
+    ...fs.readdirSync(path.join(pluginRoot, "skills"), { recursive: true }).filter((f) => f.endsWith(".md")).map((f) => path.join(pluginRoot, "skills", f)),
+    path.join(pluginRoot, "..", "README.md"),
+    path.join(pluginRoot, "README.md"),
+    ...fs.readdirSync(path.join(pluginRoot, "..", "docs")).filter((f) => f.endsWith(".md")).map((f) => path.join(pluginRoot, "..", "docs", f)),
+  ];
+  for (const file of files) assert.doesNotMatch(fs.readFileSync(file, "utf8"), /\bpair_[a-z]/, path.relative(path.join(pluginRoot, ".."), file));
+});
+
+// A clone and two linked worktrees of it, made with git itself, outside the
+// session's home.
+function cloneWithWorktrees() {
+  const top = fs.realpathSync(tmp("coffeehouse-clone-"));
+  const main = path.join(top, "main");
+  fs.mkdirSync(main);
+  const git = (...args) => execFileSync("git", args, { cwd: main, stdio: "ignore" });
+  git("init", "-q");
+  git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "start");
+  git("worktree", "add", "-q", "-b", "one", path.join(top, "one"));
+  git("worktree", "add", "-q", "-b", "two", path.join(top, "two"));
+  return { main, one: path.join(top, "one"), two: path.join(top, "two") };
+}
+
+const until = async (check, ms = 8000) => {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 200))) if (await check()) return true;
+  return false;
+};
+
+test("a worktree's session is in its clone's room; start and join say so, and leave takes out only that worktree", async () => {
+  const home = tmp("coffeehouse-wt-home-");
+  const { main, one, two } = cloneWithWorktrees();
+  const coffeehouse = path.join(home, ".coffeehouse");
+  new Store(coffeehouse, main).saveRoom({ relayUrl: "http://127.0.0.1:9", room: "r1", token: "t", key: newKey(), name: "Alex", member: "m".repeat(43) });
+  const s = await plainSession({ home, cwd: one });
+  const other = await plainSession({ home, cwd: two });
+  try {
+    const status = (await s.call("status")).text;
+    assert.match(status, /You are Alex in room r1/);
+    assert.ok(status.includes(`This worktree is in the room of its clone, ${main}.`), status);
+    const start = await s.call("start", { name: "Alex" });
+    assert.equal(start.isError, true);
+    assert.ok(start.text.includes(`already in the room of its clone, ${main}`), start.text);
+    const join = await s.call("join", { invite: "x", name: "Alex" });
+    assert.equal(join.isError, true);
+    assert.ok(join.text.includes(`already in the room of its clone, ${main}`), join.text);
+
+    const left = await s.call("leave");
+    assert.equal(left.isError, false);
+    assert.match(left.text, /This worktree left the room/);
+    assert.match((await s.call("status")).text, /Not in a room/);
+    // The server re-checks its folder every 2 seconds: leaving has to stick.
+    await new Promise((r) => setTimeout(r, 2500));
+    assert.match((await s.call("status")).text, /Not in a room/, "still out after the server re-checks its folder");
+    assert.equal(new Store(coffeehouse, main).room().room, "r1", "the clone keeps its room");
+    assert.match((await other.call("status")).text, /You are Alex in room r1/, "the other worktree stays in it");
+  } finally {
+    await s.client.close();
+    await other.client.close();
+  }
+});
+
+test("a running worktree session follows its clone into a room, and out of it", async () => {
+  const home = tmp("coffeehouse-wt-home-");
+  const { main, one } = cloneWithWorktrees();
+  const coffeehouse = path.join(home, ".coffeehouse");
+  const s = await plainSession({ home, cwd: one });
+  try {
+    assert.match((await s.call("status")).text, /Not in a room/);
+    new Store(coffeehouse, main).saveRoom({ relayUrl: "http://127.0.0.1:9", room: "r1", token: "t", key: newKey(), name: "Alex", member: "m".repeat(43) });
+    assert.ok(await until(async () => /You are Alex in room r1/.test((await s.call("status")).text)), "joins the clone's room once the clone has one");
+    new Store(coffeehouse, main).leave();
+    assert.ok(await until(async () => /Not in a room/.test((await s.call("status")).text)), "out once the clone leaves");
+  } finally {
+    await s.client.close();
+  }
+});
+
+test("start that can't reach the relay says so plainly, naming the host only when it isn't the built-in one", async () => {
+  const { startFailure } = await import("../src/start-failure.mjs");
+  const down = new TypeError("fetch failed");
+  assert.equal(startFailure(down, "https://coffeehouse.trailhq.workers.dev", "https://coffeehouse.trailhq.workers.dev"), "Coffeehouse couldn't reach its server, so nothing was started. Check your connection and try again.");
+  assert.equal(startFailure(down, "http://localhost:8790", "https://coffeehouse.trailhq.workers.dev"), "Coffeehouse couldn't reach its server (localhost:8790), so nothing was started. Check your connection and try again.");
+  assert.equal(startFailure(new Error("relay answered 503"), "http://localhost:8790", "https://coffeehouse.trailhq.workers.dev"), "Nothing was started: relay answered 503");
+  // A TypeError that isn't a network error is a bug, said as it is.
+  assert.equal(startFailure(new TypeError("Cannot read properties of undefined (reading 'room')"), "x", "y"), "Nothing was started: Cannot read properties of undefined (reading 'room')");
+  assert.match(startFailure(Object.assign(new TypeError("terminated"), { cause: { code: "ECONNRESET" } }), "x", "y"), /couldn't reach its server/);
+  for (const said of [startFailure(down, "x", "y"), startFailure(new Error("no"), "x", "y")]) assert.doesNotMatch(said, /room/);
 });

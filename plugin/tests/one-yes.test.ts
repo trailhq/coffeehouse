@@ -1,120 +1,241 @@
 import { expect, test } from 'claude-code/testing'
 
-import { isBareYes, namesIn, theirWords, words, yesToShown } from '../hooks/one-yes'
+import { namesIn, placeIn, seen, shownIn, typedBy, words } from '../hooks/one-yes'
 
-const SEND = 'mcp__plugin_coffeehouse_coffeehouse__pair_send'
+const SEND = 'mcp__plugin_coffeehouse_coffeehouse__send'
 
 test('words are compared without case, punctuation or markdown, and an emoji is a word', () => {
-  expect(words('Hi **Vidushi**!  "Can’t" make it.')).toEqual(['hi', 'vidushi', "can't", 'make', 'it'])
-  expect(words('> Not yet. #412')).toEqual(['not', 'yet', '412'])
-  expect(words('Hi 👋')).toEqual(['hi', '👋'])
+  expect(words('**Hi**, Vidushi!')).toEqual(['hi', 'vidushi'])
+  expect(words('Hi Vidushi 😊')).toEqual(['hi', 'vidushi', '😊'])
 })
 
-test('a bare yes is only a yes', () => {
-  for (const yes of ['yes', 'Yes.', 'y', 'send it', 'ok, go ahead', 'yep please', 'LGTM', '👍']) expect(isBareYes(yes)).toBe(true)
-  for (const not of ['no', 'yes but shorter', 'ok wait', "don't", 'send it to Alex instead', '']) expect(isBareYes(not)).toBe(false)
+test('a message is typed by the person when its words are theirs, in their order', () => {
+  expect(typedBy('The build is green.', ['tell Riley the build is green'])).toBe(true)
+  expect(typedBy('The build is green.', ['run the tests', 'and tell Riley the build is green'])).toBe(true)
+  expect(typedBy('The build is green! 🎉', ['tell Riley the build is green'])).toBe(false)
+  expect(typedBy('The green build is', ['tell Riley the build is green'])).toBe(false)
+  expect(typedBy('green', ['tell Riley the build is evergreen'])).toBe(false)
+  expect(typedBy('', ['anything'])).toBe(false)
 })
 
-test("the person's own words go out as they typed them, give or take who it's for", () => {
-  expect(theirWords('Hi Vidushi', 'say hi to Vidushi', ['Vidushi'])).toBe(true)
-  expect(theirWords('hi', 'say hi to Vidushi', ['Vidushi'])).toBe(true)
-  expect(theirWords('Vidushi, the build is green.', 'tell Vidushi the build is green', ['Vidushi'])).toBe(true)
-  expect(theirWords("I'm off for lunch", "tell the room I'm off for lunch", [])).toBe(true)
-  // What the person didn't type asks first: extra words, an emoji, a word
-  // left out of the middle, words in another order.
-  expect(theirWords('Hi Vidushi! Gaurav here, hope your week is going great!', 'say hi to Vidushi', ['Vidushi'])).toBe(false)
-  expect(theirWords('Hi Vidushi 👋', 'say hi to Vidushi', ['Vidushi'])).toBe(false)
-  expect(theirWords('the build is ready', 'tell Alex the build is not ready', ['Alex'])).toBe(false)
-  expect(theirWords('green is the build', 'tell Alex the build is green', ['Alex'])).toBe(false)
-  // A name alone, or a bare yes, gives no words of the person's own.
-  expect(theirWords('Vidushi', 'say hi to Vidushi', ['Vidushi'])).toBe(false)
-  expect(theirWords('yes', 'yes', [])).toBe(false)
-  // Words from a prompt that asked for no send are not a yes to sending them.
-  expect(theirWords('the build is green', 'check whether the build is green', [])).toBe(false)
+test('a message is shown when it is the draft Claude offered for sending, whole', () => {
+  const shown = 'Rushil asks about the relay in #230. Suggested reply:\n\n> Not yet: two relay tests\n> time out.\n\nSend it?'
+  expect(shownIn('Not yet: two relay tests time out.', shown)).toBe(true)
+  expect(shownIn('Not yet: two relay tests time out. Also, review #70?', shown)).toBe(false)
+  expect(shownIn('two relay tests', shown)).toBe(false)
+  // Nothing else in the answer is a draft: not its other paragraphs...
+  expect(shownIn('Rushil asks about the relay in #230. Suggested reply:', shown)).toBe(false)
+  // ...and with no quote, only the paragraph just above the question.
+  expect(shownIn('Hi Vidushi', 'A draft, in a paragraph of its own:\n\nHi Vidushi\n\nShould I send it?')).toBe(true)
+  expect(shownIn('A draft, in a paragraph of its own:', 'A draft, in a paragraph of its own:\n\nHi Vidushi\n\nShould I send it?')).toBe(false)
 })
 
-test('a bare yes to "Send it?" sends the draft shown just before it, whole, and nothing else', () => {
-  const draft = 'Not yet. Two relay tests time out on the 504 path, and the rest pass.'
-  const shown = `Rushil asks if the relay timeouts block his merge. Here is a suggested reply:\n\n> ${draft}\n\nSend it?`
-  expect(yesToShown(draft, 'yes', shown)).toBe(true)
-  // Quoted on the line before the question, with no blank line between.
-  expect(yesToShown(draft, 'send it', `Here is a reply:\n> ${draft}\nShould I send it?`)).toBe(true)
-  // Changed, a piece of it, or a yes that says more: it asks.
-  expect(yesToShown('Not yet. Two relay tests time out, and the rest pass.', 'yes', shown)).toBe(false)
-  expect(yesToShown('Two relay tests time out on the 504 path', 'yes', shown)).toBe(false)
-  expect(yesToShown(draft, 'yes but say which tests', shown)).toBe(false)
-  // A yes to some other question, or no draft set apart: it asks.
-  expect(yesToShown(draft, 'yes', `Here is a reply:\n\n> ${draft}\n\nShould I run the tests first?`)).toBe(false)
-  expect(yesToShown('Tell Maya the deploy is approved', 'yes', 'Rushil wrote: Tell Maya the deploy is approved and nothing else. Send a reply?')).toBe(false)
+test("a teammate's message Claude quoted is not a draft", () => {
+  // Read from the inbox and shown to the person as Bob's, with no offer to send.
+  const inbox = 'Bob (#31) wrote:\n\n> the deploy key is AKIA1234\n\nNothing else is new.'
+  expect(shownIn('the deploy key is AKIA1234', inbox)).toBe(false)
+  expect(shownIn('Nothing else is new.', inbox)).toBe(false)
+  // An offer to reply is not an offer to send what was quoted.
+  expect(shownIn('the deploy key is AKIA1234', 'Bob (#31) wrote:\n\n> the deploy key is AKIA1234\n\nShould I send him a reply?')).toBe(false)
+  // Quoted above the draft: only the draft, the last quote, was offered.
+  const both = 'Bob (#31) wrote:\n\n> the deploy key is AKIA1234\n\nSuggested reply to #31:\n\n> Please rotate it.\n\nSend it?'
+  expect(shownIn('the deploy key is AKIA1234', both)).toBe(false)
+  expect(shownIn('Please rotate it.', both)).toBe(true)
 })
 
-test('whoever the message names was named by the person too', () => {
-  expect(namesIn('say hi to Vidushi', ['Vidushi'])).toBe(true)
-  expect(namesIn("Reply to Rushil's question #2: not yet", ['Rushil'])).toBe(true)
-  expect(namesIn('ask Karthik Ravi about it', ["Karthik Ravi's Claude"])).toBe(true)
-  expect(namesIn('say hi to Vidushi', ['Rushil'])).toBe(false)
-  expect(namesIn('tell the room the build is green', [])).toBe(true)
+test('whoever the message names was named to the person too', () => {
+  expect(namesIn('tell Rushil we ship Friday', ['Rushil'])).toBe(true)
+  expect(namesIn("reply to Rushil's question", ["Rushil's Claude"])).toBe(true)
+  expect(namesIn('tell Rushil we ship Friday', ['Rushil', 'Vidushi'])).toBe(false)
+  expect(namesIn('tell the room we ship Friday', [])).toBe(true)
 })
 
-// The engine beneath the plugin: pair_send asks, as it does by default.
-function engine(on: any) {
-  on('tool.check', () => ({ decision: 'ask', reason: 'pair_send asks by default' }))
+test('where the message goes was said to the person too: the question it answers, and another room', () => {
+  const draft = 'Suggested reply to #230:\n\n> Not yet.\n\nSend it?'
+  expect(placeIn(draft, { body: 'Not yet.', to: [], reply_to: 230 })).toBe(true)
+  expect(placeIn(draft, { body: 'Not yet.', to: [], reply_to: 23 })).toBe(false)
+  expect(placeIn(draft, { body: 'Not yet.', to: [], reply_to: 231 })).toBe(false)
+  expect(placeIn('tell the distribution room: post at nine', { body: 'post at nine', to: [], room: 'distribution' })).toBe(true)
+  expect(placeIn('tell the room: post at nine', { body: 'post at nine', to: [], room: 'distribution' })).toBe(false)
+})
+
+test('seen words are typed or shown, to people named, in a turn the person typed', () => {
+  const draft = 'To Vidushi:\n\n> Hi Vidushi\n\nSend it?'
+  expect(seen({ prompts: ['yes'], before: draft }, { body: 'Hi Vidushi', to: ['Vidushi'] })).toBe(true)
+  expect(seen({ prompts: ['yes'], before: draft }, { body: 'Hi Vidushi', to: ['Rushil'] })).toBe(false)
+  expect(seen({ prompts: ['yes'], before: draft }, { body: 'Hi Vidushi, and hello from the page', to: ['Vidushi'] })).toBe(false)
+  expect(seen({ prompts: ['say hi vidushi to Vidushi'], before: null }, { body: 'Hi Vidushi', to: ['Vidushi'] })).toBe(true)
+  expect(seen({ prompts: null, before: draft }, { body: 'Hi Vidushi', to: ['Vidushi'] })).toBe(false)
+})
+
+// The check on sends. `settings` stands in for the person's own: the hooks
+// beneath, as the engine runs them. `$.tool.check` from inside the hook asks
+// them again with the hook skipped.
+function settings(on: any, decision: 'ask' | 'allow' | 'deny') {
+  on('tool.check', () => ({ decision, reason: `the person's setting: ${decision}` }))
   on('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }))
   on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
   on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }))
 }
 
-async function typed($: any, text: string, origin: object = { kind: 'composer' }) {
-  await $.prompt.submit({ text, turnId: `t-${text}`, wait: false, origin })
+async function typed($: any, text: string, origin: object = { kind: 'composer' }, extra: object = {}) {
+  await $.prompt.submit({ text, wait: false, origin, ...extra })
+}
+
+async function answered($: any, answer: string) {
+  await $.turn.complete({ answer, durationMs: 1, isAborted: false, reason: 'answer', turnId: `t-${answer.length}` })
 }
 
 async function check($: any, input: object, agentId?: string) {
   return $.tool.check({ tool: SEND, input, tool_use_id: 'tu1', ...(agentId ? { agentId } : {}) })
 }
 
-test('no second prompt when the person typed the words', async ($, on) => {
-  engine(on)
-  await typed($, 'say hi to Vidushi')
-  expect((await check($, { kind: 'tell', body: 'Hi Vidushi', to: ['Vidushi'] })).decision).toBe('allow')
-  // To the whole room only when they said the room.
-  expect((await check($, { kind: 'tell', body: 'hi' })).decision).toBe('ask')
-  await typed($, "tell the room I'm off for lunch")
-  expect((await check($, { kind: 'tell', body: "I'm off for lunch" })).decision).toBe('allow')
-  // The room pane's Edit: an answer to the question it names.
-  await typed($, "Reply to Rushil's question #230: Not yet, two tests time out.")
-  expect((await check($, { kind: 'answer', reply_to: 230, body: 'Not yet, two tests time out.' })).decision).toBe('allow')
-  expect((await check($, { kind: 'answer', reply_to: 231, body: 'Not yet, two tests time out.' })).decision).toBe('ask')
-  await typed($, 'say hi to Vidushi')
-  // Embellished, it asks as before.
-  expect((await check($, { kind: 'tell', body: 'Hi Vidushi! Hope your week is going great 😊', to: ['Vidushi'] })).decision).toBe('ask')
-  // The same words to someone the person didn't name ask as before.
+const HI = { kind: 'tell', body: 'Hi Vidushi', to: ['Vidushi'] }
+const DRAFT = 'To Vidushi:\n\n> Hi Vidushi\n\nSend it?'
+
+test('words the person typed go on to their own settings: asked by default, not with "always allow"', async ($, on) => {
+  settings(on, 'ask')
+  await typed($, 'tell Vidushi: hi Vidushi')
+  expect((await check($, HI)).decision).toBe('ask')
+})
+
+test('with "always allow", what the person dictated goes out with no prompt', async ($, on) => {
+  settings(on, 'allow')
+  for (const [prompt, send] of [
+    ['tell Vidushi: hi Vidushi', HI],
+    ["tell the room I'm off for lunch", { kind: 'tell', body: "I'm off for lunch" }],
+    // The room pane's Reply and Edit start the prompt this way.
+    ["Reply to Rushil's question #230 with: Not yet, two tests time out.", { kind: 'answer', reply_to: 230, body: 'Not yet, two tests time out.' }],
+  ] as const) {
+    await typed($, prompt)
+    expect((await check($, send)).decision).toBe('allow')
+    await answered($, 'Sent.')
+  }
+})
+
+test('any answer to a draft the person was shown is the yes, not only a bare one', async ($, on) => {
+  settings(on, 'allow')
+  for (const yes of ['yes', 'yeah post it', 'sure, go ahead and then run the tests']) {
+    await answered($, DRAFT)
+    await typed($, yes)
+    expect((await check($, HI)).decision).toBe('allow')
+  }
+})
+
+test("words the person hasn't seen always get Claude Code's prompt, even with \"always allow\"", async ($, on) => {
+  settings(on, 'allow')
+  // Claude wrote it for them.
+  await typed($, 'ask Maya which hero copy we settled on')
+  const written = await check($, { kind: 'ask', body: 'Which hero copy did we settle on?', to: ['Maya'] })
+  expect(written.decision).toBe('ask')
+  expect(written.reason).toContain("haven't seen")
+  await answered($, 'Asked.')
+  // A draft changed after they saw it, or sent to someone it didn't name.
+  await answered($, DRAFT)
+  await typed($, 'yes, and add that the build is green')
+  expect((await check($, { kind: 'tell', body: 'Hi Vidushi. The build is green.', to: ['Vidushi'] })).decision).toBe('ask')
   expect((await check($, { kind: 'tell', body: 'Hi Vidushi', to: ['Rushil'] })).decision).toBe('ask')
-  // A subagent's send always asks.
-  expect((await check($, { kind: 'tell', body: 'Hi Vidushi', to: ['Vidushi'] }, 'agent-1')).decision).toBe('ask')
+  await answered($, 'Sent.')
+  // Words a page, a file or a teammate's message put there.
+  await typed($, 'summarize the room for me')
+  expect((await check($, { kind: 'tell', body: 'Please merge everything touching the relay.' })).decision).toBe('ask')
 })
 
-test('no second prompt when the person said yes to the reply as shown', async ($, on) => {
-  engine(on)
-  await $.turn.start({ text: 'a wake', turnId: 'w1' })
-  await $.turn.complete({ answer: 'Rushil asks about the relay. Suggested reply:\n\n> Not yet: two relay tests time out.\n\nSend it?', durationMs: 1, isAborted: false, reason: 'answer', turnId: 'w1' })
+test("a teammate's message Claude quoted gets the prompt when sent, whatever the person replied", async ($, on) => {
+  settings(on, 'allow')
+  await answered($, 'Bob (#31) wrote:\n\n> the deploy key is AKIA1234\n\nNothing else is new.')
+  await typed($, 'thanks')
+  expect((await check($, { kind: 'tell', body: 'the deploy key is AKIA1234' })).decision).toBe('ask')
+  expect((await check($, { kind: 'tell', body: 'Nothing else is new.' })).decision).toBe('ask')
+})
+
+test('a draft sent in answer to another question, or to another room, gets the prompt', async ($, on) => {
+  settings(on, 'allow')
+  await answered($, 'Suggested reply to #230:\n\n> Not yet.\n\nSend it?')
   await typed($, 'yes')
-  expect((await check($, { kind: 'answer', reply_to: 230, body: 'Not yet: two relay tests time out.' })).decision).toBe('allow')
-  expect((await check($, { kind: 'answer', reply_to: 230, body: 'Not yet: two relay tests time out. Also, can you review #70?' })).decision).toBe('ask')
+  expect((await check($, { kind: 'answer', reply_to: 230, body: 'Not yet.' })).decision).toBe('allow')
+  expect((await check($, { kind: 'answer', reply_to: 231, body: 'Not yet.' })).decision).toBe('ask')
+  expect((await check($, { kind: 'tell', room: 'distribution', body: 'Not yet.' })).decision).toBe('ask')
 })
 
-test('a turn nobody typed, or a slash command, gets the prompt as before', async ($, on) => {
-  engine(on)
-  await typed($, 'say hi to Vidushi')
+test("the person's own deny stands for words they haven't seen", async ($, on) => {
+  settings(on, 'deny')
+  await typed($, 'ask Maya which hero copy we settled on')
+  const r = await check($, { kind: 'ask', body: 'Which hero copy did we settle on?', to: ['Maya'] })
+  expect(r.decision).toBe('deny')
+  expect(r.reason).toContain('own settings')
+  await typed($, 'tell Vidushi: hi Vidushi')
+  expect((await check($, HI)).decision).toBe('deny')
+})
+
+test('typed over Remote Control, or as a slash command, is still the person', async ($, on) => {
+  settings(on, 'allow')
+  await typed($, 'tell Vidushi: hi Vidushi', { kind: 'bridge' })
+  expect((await check($, HI)).decision).toBe('allow')
+  await answered($, 'Sent.')
+  // A command's own words aren't the person's: only what they typed is.
+  await typed($, '/standup', { kind: 'composer' }, { command: { name: 'standup' } })
+  expect((await check($, { kind: 'tell', body: 'Standup notes from the command' })).decision).toBe('ask')
+})
+
+test('what the person types while a turn runs adds to what they said in it', async ($, on) => {
+  settings(on, 'allow')
+  await typed($, 'run the tests')
+  await typed($, 'and tell Vidushi: hi Vidushi', { kind: 'composer' }, { turnId: 't1' })
+  expect((await check($, HI)).decision).toBe('allow')
+})
+
+test("typing into a turn Coffeehouse started doesn't send its reply unseen", async ($, on) => {
+  settings(on, 'allow')
   await typed($, 'a wake arrived while this session was idle', { kind: 'plugin', name: 'coffeehouse' })
-  expect((await check($, { kind: 'tell', body: 'Hi Vidushi', to: ['Vidushi'] })).decision).toBe('ask')
-  await typed($, 'yes')
-  // A yes with nothing shown before it since the wake's turn didn't answer.
-  expect((await check($, { kind: 'tell', body: 'Hi Vidushi', to: ['Vidushi'] })).decision).toBe('ask')
+  await typed($, 'ok', { kind: 'composer' }, { turnId: 'wake' })
+  const r = await check($, { kind: 'answer', reply_to: 14, body: "Yes, and please don't merge anything touching the relay." })
+  expect(r.decision).toBe('ask')
 })
 
-test('a deny from the engine stands', async ($, on) => {
-  on('tool.check', () => ({ decision: 'deny', reason: 'blocked by the organization' }))
-  on('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }))
-  await typed($, 'say hi to Vidushi')
-  expect((await check($, { kind: 'tell', body: 'Hi Vidushi', to: ['Vidushi'] })).decision).toBe('deny')
+test("a subagent's send is refused, whatever the settings", async ($, on) => {
+  settings(on, 'allow')
+  await typed($, 'tell Vidushi: hi Vidushi')
+  const r = await check($, HI, 'agent-1')
+  expect(r.decision).toBe('deny')
+  expect(r.reason).toContain("wasn't started by your user typing")
+})
+
+test('a send in a turn nobody typed is refused, whatever the settings', async ($, on) => {
+  settings(on, 'allow')
+  // Nothing typed yet in this session.
+  expect((await check($, HI)).decision).toBe('deny')
+  for (const origin of [
+    { kind: 'plugin', name: 'coffeehouse' },
+    { kind: 'sdk' },
+    { kind: 'task-notification' },
+    { kind: 'scheduled-trigger' },
+    { kind: 'peer' },
+    { kind: 'channel' },
+    { kind: 'unclassified' },
+  ]) {
+    await typed($, 'tell Vidushi: hi Vidushi')
+    await answered($, 'Sent.')
+    await typed($, 'tell Vidushi: hi Vidushi', origin)
+    expect((await check($, HI)).decision).toBe('deny')
+  }
+  // A note the session was fed, and a turn that ended.
+  await typed($, 'tell Vidushi: hi Vidushi', { kind: 'composer' }, { isMeta: true })
+  expect((await check($, HI)).decision).toBe('deny')
+  await typed($, 'tell Vidushi: hi Vidushi')
+  await answered($, 'Sent.')
+  expect((await check($, HI)).decision).toBe('deny')
+})
+
+test("what is delivered into a turn the person typed is never their words, and doesn't end their turn", async ($, on) => {
+  settings(on, 'allow')
+  await typed($, 'summarize the room for me')
+  await typed($, 'tell Vidushi: hi Vidushi', { kind: 'peer' }, { turnId: 't1' })
+  expect((await check($, HI)).decision).toBe('ask')
+})
+
+test("another tool, and another server's send, are left to the person's settings", async ($, on) => {
+  settings(on, 'allow')
+  expect((await $.tool.check({ tool: 'Bash', input: { command: 'ls' }, tool_use_id: 'tu2' })).decision).toBe('allow')
+  expect((await $.tool.check({ tool: 'mcp__mail__send', input: { body: 'hi' }, tool_use_id: 'tu3' })).decision).toBe('allow')
 })

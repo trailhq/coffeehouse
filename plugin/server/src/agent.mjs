@@ -117,15 +117,77 @@ export function recipientName(name, known) {
   return person && known.has(person) ? person : name;
 }
 
-// What a teammate receives to join: install steps for whatever agent they
-// use, then the invite. The link comes from the package's own metadata, so
-// another team's build points to its own instructions.
-export function inviteText(invite, { repository = null } = {}) {
-  const home = /^https:\/\/[^\s"'<>]+$/.test(repository ?? "") ? repository.replace(/\.git$/, "").replace(/\/$/, "") : null;
+// What a teammate receives to join comes as two messages. The first installs
+// Coffeehouse, for someone who doesn't have it yet: Claude Code loads a new
+// plugin only after a restart, so the invite can't sit in the same message as
+// a step that needs one. The commands and link come from the package's own
+// metadata, so another team's build points to its own repository.
+// The second is the invite; with a short code, the code takes the invite's place.
+
+function packageHome(repository) {
+  return /^https:\/\/[^\s"'<>]+$/.test(repository ?? "") ? repository.replace(/\.git$/, "").replace(/\/$/, "") : null;
+}
+
+export function installText(repository) {
+  const home = packageHome(repository);
+  const github = home?.match(/^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/)?.[1];
+  if (!github) {
+    return home
+      ? `Install Coffeehouse in Claude Code first (skip this if you have it), then restart Claude Code: ${home}#quickstart`
+      : "Install the Coffeehouse plugin in Claude Code first (skip this if you have it), then restart Claude Code.";
+  }
   return [
-    "Join my coffeehouse so our coding agents can share notes as we work.",
-    home ? `1. Install Coffeehouse in your coding agent: ${home}#quickstart` : "1. Install Coffeehouse in your coding agent (Claude Code, Codex, Grok Build or another).",
-    "2. Ask your agent to join with this invite (in Claude Code: /coffeehouse:join followed by the invite):",
+    "Install Coffeehouse first (skip this if you have it). Run this in a terminal, then start Claude Code (restart Claude Code if it's open):",
+    `claude plugin marketplace add ${github} && claude plugin install coffeehouse@coffeehouse`,
+  ].join("\n");
+}
+
+// The tool reply around an invite, short enough to scan: what was done, the
+// join command in a code block (the desktop app gives it a copy button, a
+// terminal sets it apart), the install command in another for a teammate
+// who doesn't have Coffeehouse, and one line of caveat. The commands are the
+// last line of each message; neither has backticks, so a fence can't break.
+export function inviteReply(lead, install, message, caveat = "Send it by DM: anyone with it can read the coffeehouse.") {
+  const last = (text) => String(text).trim().split("\n").filter((l) => !/^It's just for you/.test(l)).at(-1);
+  return [
+    `${lead} Show the user only what is below, as it is: the join command in a code block, the install command in a code block under its label, and the one line after. No paragraphs, nothing added.`,
+    "",
+    "```text",
+    last(message),
+    "```",
+    "If they don't have Coffeehouse:",
+    "```text",
+    last(install),
+    "```",
+    caveat,
+  ].join("\n");
+}
+
+// The name the invite text stands in for the teammate's own ("with your name
+// in place of Your Name"), and the ones the README's examples use. Pasted as
+// they are, they'd put a member called "Your Name" in the room, so start and
+// join ask for a real name instead.
+export const PLACEHOLDER_NAME = "Your Name";
+const PLACEHOLDER_NAMES = [PLACEHOLDER_NAME, "Their Name", "My Name"].map((n) => n.toLowerCase());
+
+export function isPlaceholderName(name) {
+  return PLACEHOLDER_NAMES.includes(String(name ?? "").trim().replace(/\s+/g, " ").toLowerCase());
+}
+
+export function placeholderNameAnswer(name) {
+  return `"${String(name).trim()}" is the placeholder from the invite text, not a name, so nothing was joined or started. Ask the user what name teammates should see, then call this again with it.`;
+}
+
+export function inviteText(invite, { code = null, oneTime = false } = {}) {
+  if (code) {
+    return [
+      `Join my coffeehouse so our Claude Code sessions can share notes as we work. In Claude Code, run this, with your name in place of ${PLACEHOLDER_NAME}:`,
+      `/coffeehouse:join ${code} ${PLACEHOLDER_NAME}`,
+      ...(oneTime ? ["It's just for you: it works once, within 12 hours."] : []),
+    ].join("\n");
+  }
+  return [
+    "Join my coffeehouse so our Claude Code sessions can share notes as we work. In Claude Code, run /coffeehouse:join followed by this invite:",
     invite,
   ].join("\n");
 }

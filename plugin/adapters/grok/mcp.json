@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "coffeehouse": {
-      "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/server/dist/server.mjs"],
+      "command": "sh",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/node.sh", "${CLAUDE_PLUGIN_ROOT}/server/dist/server.mjs"],
       "env": {
         "COFFEEHOUSE_AGENT": "grok",
         "COFFEEHOUSE_CLIENT_FEATURES": "wake,server-wake,experimental-wake",
