@@ -1253,11 +1253,11 @@ export const roomHooks: Hooks = on => {
       const reply = <Button key={`reply-${w.id}`} label="Reply" plain dimColor onPress={startReply} hover={{ color: 'text' }} />
       // A plain button carries side padding; pulled back so its word starts
       // where the message does when it stands alone.
-      const flush = graphic && !review ? { position: 'relative' as const, left: -1 } : {}
+      const flush = graphic ? { position: 'relative' as const, left: -1 } : {}
       const buttons = s || w.draft || quiet ? null : (
         <Box key={`acts-${w.id}`} flexDirection="row" gap={1} marginTop="xs" {...flush}>
           {review ? (
-            <Button key={`ask-${w.id}`} label="Ask Claude" variant="secondary" onPress={ask}>
+            <Button key={`ask-${w.id}`} label="Ask Claude" plain onPress={ask}>
               <Text color="claude">✻ </Text>
               <Text>Ask Claude</Text>
             </Button>
