@@ -20,5 +20,7 @@ test("the badge shows counts and nothing else", () => {
   assert.match(svg, /fill="#000"/, "black label");
   assert.match(badgeSvg(0, 1), /0 active · 1 member</);
   assert.match(badgeSvg(0, 1), /#9f9f9f/, "grey when nobody is");
+  assert.equal(badgeJson(2).message, "2 active", "no member count for a private room");
+  assert.doesNotMatch(badgeSvg(2), /member/);
   assert.deepEqual(badgeJson(2, 5), { schemaVersion: 1, label: "coffeehouse", message: "2 active · 5 members", color: "2ea44f", labelColor: "000000" });
 });

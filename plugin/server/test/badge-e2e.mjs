@@ -1,6 +1,7 @@
 // The README badge against a relay: it counts who's active (here, each
 // session's tool calls are its turns), follows joins and leaves, and a wrong
-// key gets nothing. presence-e2e.mjs covers active against idle.
+// key gets nothing; a private room's badge leaves the member count off.
+// presence-e2e.mjs covers active against idle.
 //
 // Usage: node test/badge-e2e.mjs [relayUrl]
 import assert from "node:assert/strict";
@@ -74,5 +75,15 @@ assert.equal(wrong.status, 404, "a wrong key gets nothing");
 await guest.client.close();
 await until(url, "1 active · 2 members");
 await host.client.close();
+
+// A private room's badge says who's active, not how big the room is.
+const owner = await session("private");
+await owner.call("start", { name: "Owner", visibility: "private" });
+const privateOut = await owner.call("badge", {});
+assert.match(privateOut, /This room is private, so the badge doesn't show how many members it has/);
+const privateUrl = privateOut.match(/https?:\/\/\S+\/badge\/[A-Za-z0-9_-]{22}/)[0];
+await until(privateUrl, "1 active");
+assert.doesNotMatch(await (await fetch(privateUrl)).text(), /member/);
+await owner.client.close();
 console.log("BADGE PASS");
 process.exit(0);

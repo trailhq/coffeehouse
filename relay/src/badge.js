@@ -4,8 +4,11 @@
 //   GET /rooms/:room/badge/:key.json  -> the same, for shields.io's endpoint badge
 //
 // "Active" counts the people with a turn in the last 10 minutes (see
-// presence.js), not everyone with a session left open; "members" counts
-// everyone who has joined the room and not been removed. It shows counts only, never names or messages. The key is derived from the
+// presence.js), not everyone with a session left open; "members" counts the
+// names that have joined the room and not been removed, so people who have
+// since left still count. A private room's badge shows only "3 active": its
+// size is for its members to know. It shows counts only, never names or
+// messages. The key is derived from the
 // room token's hash, so only someone with the invite can make the URL, and
 // publishing the URL is how a room turns its badge on. The URL can't be turned
 // back into the token or the invite.
@@ -22,7 +25,9 @@ export function isBadgeKey(key) {
   return typeof key === "string" && key.length === KEY_LENGTH && /^[A-Za-z0-9_-]+$/.test(key);
 }
 
-export function badgeMessage(active, members) {
+// members is null for a private room, whose badge leaves the count off.
+export function badgeMessage(active, members = null) {
+  if (members === null) return `${active} active`;
   return `${active} active · ${members} ${members === 1 ? "member" : "members"}`;
 }
 
@@ -30,14 +35,14 @@ const GREEN = "#2ea44f";
 const GREY = "#9f9f9f";
 const LABEL_BG = "#000";
 
-export function badgeJson(active, members) {
+export function badgeJson(active, members = null) {
   return { schemaVersion: 1, label: "coffeehouse", message: badgeMessage(active, members), color: active > 0 ? "2ea44f" : "9f9f9f", labelColor: "000000" };
 }
 
 // Roughly Verdana 11px, as shields.io badges use; close enough to size the box.
 const textWidth = (text) => Math.round(text.length * 6.6 + 10);
 
-export function badgeSvg(active, members) {
+export function badgeSvg(active, members = null) {
   const label = "coffeehouse";
   const message = badgeMessage(active, members);
   const lw = textWidth(label);

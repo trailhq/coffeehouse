@@ -494,8 +494,9 @@ export class Room extends DurableObject {
     return Response.json({ login: who.login, via: who.via, owner: this.isOwner(who.id, who.login) });
   }
 
-  // The README badge: how many people are active and how many have joined,
-  // nothing else. Same answer for a wrong key and a missing room, so it
+  // The README badge: how many people are active and, in a public room, how
+  // many have joined; nothing else. A private room was made private to control
+  // who knows about it, so its badge doesn't say how big it is. Same answer for a wrong key and a missing room, so it
   // reveals neither.
   async badge(url) {
     const [, key, ext] = url.pathname.match(/\/badge\/([^/.]+)(\.json|\.svg)?$/) ?? [];
@@ -511,7 +512,7 @@ export class Room extends DurableObject {
         .filter((a) => isActive(a, now))
         .map((a) => a.name),
     ).size;
-    const members = this.sql.exec(`SELECT COUNT(*) AS n FROM members`).one().n;
+    const members = this.visibility() === "private" ? null : this.sql.exec(`SELECT COUNT(*) AS n FROM members`).one().n;
     const room = url.pathname.match(/^\/rooms\/([^/]+)\//)?.[1];
     if (room) void record(this.metrics.badgeViewed(room));
     if (ext === ".json") return Response.json(badgeJson(active, members), { headers: BADGE_HEADERS });
