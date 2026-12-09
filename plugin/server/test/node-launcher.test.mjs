@@ -137,8 +137,8 @@ test("with no Node, the session hook shows the person the message and gives the 
   assert.ok(quoted.systemMessage.startsWith(`Coffeehouse couldn't start: it needs Node 18 or later, and Claude Code found Node 12.0.0 (${odd}/node).\nTo fix it:\n1. `));
 });
 
-test("every adapter starts its server and each hook through the launcher, never a bare node", () => {
-  for (const adapter of ["claude-code", "codex", "grok"]) {
+test("Codex and Grok start their server and each hook through the launcher, never a bare node", () => {
+  for (const adapter of ["codex", "grok"]) {
     const server = readJson(path.join(pluginRoot, "adapters", adapter, "mcp.json")).mcpServers.coffeehouse;
     assert.equal(server.command, "sh", adapter);
     assert.match(server.args[0], /(^\.|^\$\{CLAUDE_PLUGIN_ROOT\})\/scripts\/node\.sh$/, adapter);
@@ -150,6 +150,27 @@ test("every adapter starts its server and each hook through the launcher, never 
       }
     }
   }
+});
+
+// Claude Code's plugin directory refuses a command it can't follow, and it
+// follows a shell script only when the script has no variable of its own and
+// no command substitution; the launcher needs both to find Node. So Claude
+// Code starts node itself. There the hooks module runs the launcher instead
+// (runNode), and the line above the prompt says when there is no Node; the
+// start skill has the steps.
+test("Claude Code starts its server and each hook with node itself, which its plugin directory can follow", () => {
+  const server = readJson(path.join(pluginRoot, "adapters", "claude-code", "mcp.json")).mcpServers.coffeehouse;
+  assert.equal(server.command, "node");
+  assert.deepEqual(server.args, ["${CLAUDE_PLUGIN_ROOT}/server/dist/server.mjs"]);
+  const hooks = readJson(path.join(pluginRoot, "adapters", "claude-code", "hooks.json")).hooks;
+  for (const [event, groups] of Object.entries(hooks)) {
+    for (const hook of groups.flatMap((g) => g.hooks)) {
+      assert.match(hook.command, /^node "\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/check-inbox\.mjs" \w+ /, event);
+    }
+  }
+  const skill = fs.readFileSync(path.join(pluginRoot, "skills", "start", "SKILL.md"), "utf8");
+  assert.match(skill, /If Coffeehouse.s `start` tool is missing/, "the line above the prompt sends a person with no Node here");
+  assert.match(skill, /Node 18 or later/);
 });
 
 test("the real thing: the launcher starts this Node on a script", opts, () => {

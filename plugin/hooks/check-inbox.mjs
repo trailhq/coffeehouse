@@ -51,6 +51,8 @@
 // --features=commands,wake for Claude Code, --features=wake,server-wake for Codex. Notes
 // name /coffeehouse:… commands and the skill only where the agent has them.
 
+// First, so a Node too old to run the rest says so and stops.
+import "../server/src/node-version.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
