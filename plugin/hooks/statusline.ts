@@ -617,11 +617,24 @@ export function inWokenTurn(): boolean {
 
 // The headline's part of the session's start: the first poll sets the
 // baseline, then the room is read every few seconds.
-export async function startHeadline($: EngineInterface, e: SessionStartInput): Promise<void> {
+async function startHeadline($: EngineInterface, e: SessionStartInput): Promise<void> {
   const { seen, session, shown, unattended } = state
   session.interactive = e.isInteractive === true
   await safePoll($, seen, session, shown, unattended)
   $.clock.every(POLL_MS, () => safePoll($, seen, session, shown, unattended))
+}
+
+// The headline's start, in this file so it passes $ only to its own
+// functions, as the plugin directory requires. register.ts adds it after the
+// room's hooks, so the headline starts first, as it always has: a hook added
+// later runs nearer the engine and finishes before the ones added earlier.
+// Neither start's failure stops the other.
+export const headlineStartHooks: Hooks = on => {
+  on('session.start', async ($, e, next) => {
+    const started = await next(e)
+    await startHeadline($, e).catch(() => undefined)
+    return started
+  })
 }
 
 export const headlineHooks: Hooks = on => {

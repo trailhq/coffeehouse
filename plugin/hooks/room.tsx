@@ -6,7 +6,6 @@ import { CARD, FEED_CLIP_ROWS, ON_BADGE, SEAT_CELLS, SEAT_SIZE, agentWord, badge
 import type { Pose, Status } from './room-scene'
 import type { Hooks } from './register'
 import { SEND_TOOL } from './one-yes'
-import { runNode } from './node'
 import { coffeehouseTool } from './tool-names'
 
 // The Coffeehouse room as a pane beside the chat, read top to bottom:
@@ -105,7 +104,14 @@ async function sessionRoot($: EngineInterface): Promise<string> {
 // Runs check-inbox from the project folder it finds the room from.
 async function checkInbox($: EngineInterface, args: string[], dir: string): Promise<unknown> {
   const env = { CLAUDE_PROJECT_DIR: dir }
-  const ran = await runNode($, [`${$.plugin.root}/hooks/check-inbox.mjs`, ...args], { env, timeoutMs: 5000 })
+  const script = `${$.plugin.root}/hooks/check-inbox.mjs`
+  let ran
+  try {
+    ran = await $.process.run(['sh', `${$.plugin.root}/scripts/node.sh`, script, ...args], { env, timeoutMs: 5000 })
+  } catch (err) {
+    if (!/ENOENT/.test(err instanceof Error ? err.message : String(err))) throw err
+    ran = await $.process.run(['node', script, ...args], { env, timeoutMs: 5000 })
+  }
   if (ran.exitCode !== 0) throw new Error(ran.stderr.trim() || `check-inbox exited ${ran.exitCode}`)
   return JSON.parse(ran.stdout)
 }
@@ -506,7 +512,7 @@ async function markLooked($: EngineInterface, upTo: number): Promise<void> {
 // only where a pane docks beside the chat (an app), and not once the person
 // has closed it; the terminal, and anyone who closed it, open it with
 // /room.
-export async function startRoom($: EngineInterface): Promise<void> {
+async function startRoom($: EngineInterface): Promise<void> {
   const registered = await $.command.register({ name: 'room', description: 'Show the Coffeehouse room in a pane beside the chat (as text over Remote Control)' })
   command = registered.command
   // The line above the prompt drew before this: let it add its button.
@@ -532,6 +538,21 @@ export const roomHooks: Hooks = on => {
   roomsReadFor = null
   paneOpen = false
   toolNames.clear()
+
+  // The pane's start, registered here so this file passes $ only to its own
+  // functions, as the plugin directory requires. A module may hook
+  // session.start once per matcher, and the headline's hook has none, so the
+  // room's is two, one for each kind of session, covering every start.
+  on('session.start', { isInteractive: true }, async ($, e, next) => {
+    const started = await next(e)
+    await startRoom($).catch(() => undefined)
+    return started
+  })
+  on('session.start', { isInteractive: false }, async ($, e, next) => {
+    const started = await next(e)
+    await startRoom($).catch(() => undefined)
+    return started
+  })
 
   on('command.run', { command: 'room' }, async ($, e) => {
     // Typed on a phone or the web over Remote Control, where no pane shows:

@@ -1216,3 +1216,34 @@ test('no share card in a private room: its invites are one-time and never go in 
   expect(await ui.find({ type: 'Button', key: 'share-repo' })).toBeFalsy()
   await ui.unmount()
 })
+
+// The room hooks session.start twice, once for each kind of session, so its
+// start sits in its own file (the plugin directory refuses $ passed to
+// another file's function). Both kinds must start it: the app's sessions as
+// well as the terminal's.
+for (const isInteractive of [true, false]) {
+  test(`the room starts in a session where isInteractive is ${isInteractive}`, async ($, on) => {
+    const registered: string[] = []
+    const opened: string[] = []
+    on('session.version', () => ({ value: { version: '2.1.340', base: '2.1.340' } }))
+    on('process.run', () => ({ value: { exitCode: 0, stdout: JSON.stringify(STATUS), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+    on('session.cwd', () => ({ value: '/work' }))
+    on('session.root', () => ({ value: '/work' }))
+    on('session.surfaces', () => ({ value: ['desktop'] }))
+    on('command.register', (_, e) => {
+      registered.push(e.name)
+      return { value: { command: e.name } }
+    })
+    on('ui.open', (_, e) => {
+      opened.push(e.id)
+      return { value: { isPlaced: true } }
+    })
+    on('store.get', () => ({ value: undefined }))
+    on('store.delete', () => ({ value: undefined }))
+    on('clock.every', () => ({ value: undefined }))
+    on('session.start', (_, e) => ({ cwd: e.cwd }))
+    await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive })
+    expect(registered).toEqual(['room'])
+    expect(opened.length).toBe(1)
+  })
+}
