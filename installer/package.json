@@ -1,6 +1,6 @@
 {
   "name": "@trailhq/coffeehouse",
-  "version": "0.1.55",
+  "version": "0.1.56",
   "description": "Set up Coffeehouse in every coding agent on this machine (Claude Code, Codex, Grok Build) and join a room in one command.",
   "license": "MIT",
   "repository": {
