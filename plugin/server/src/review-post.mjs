@@ -20,8 +20,10 @@ export function reviewRecord(store, pr, reviewer) {
   const decisions = mine.filter((m) => m.review.kind === "decisions").at(-1) ?? null;
   const rounds = mine.filter((m) => m.review.kind === "findings" || m.review.kind === "waiting");
   if (!decisions && !rounds.length) return null;
-  // The reviewer's latest verdict, given in their own words (last touch).
-  const verdict = rounds.map((m) => ownedVerdict(m.body)).filter(Boolean).at(-1) ?? null;
+  // The reviewer's verdict, given in their own words (last touch), only when
+  // the last round carries it: a later round without one (the agent's report,
+  // sent by auto-answer) means the review now stands where that round left it.
+  const verdict = ownedVerdict(rounds.at(-1)?.body);
   const parts = [];
   if (verdict) parts.push(`**Verdict:** ${verdict.verdict}\n**Reason:** ${verdict.reason}`);
   if (decisions) parts.push(decisions.body);

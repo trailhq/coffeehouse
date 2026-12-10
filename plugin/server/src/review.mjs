@@ -58,10 +58,14 @@ const SECTION_LINE = new RegExp(`^\\s*\\*\\*(${SECTION_NAMES.join("|")}):\\*\\*[
 // Every PR message opens with its human-first part, which the other person
 // reads word for word, and keeps what the agents act on below this line.
 export const EXTRAS = "**Agent extras:**";
+// The marker line however an agent capitalises it, and with words after it:
+// a marker that isn't recognised would let the agents' part pass as the
+// person's, and a required section hide below it.
+const EXTRAS_LINE = /^\s*\*\*agent extras:\*\*/i;
 export function humanPart(body) {
-  const text = String(body ?? "");
-  const at = text.split("\n").findIndex((l) => l.trim() === EXTRAS);
-  return at < 0 ? text : text.split("\n").slice(0, at).join("\n");
+  const lines = String(body ?? "").split("\n");
+  const at = lines.findIndex((l) => EXTRAS_LINE.test(l));
+  return at < 0 ? lines.join("\n") : lines.slice(0, at).join("\n");
 }
 
 // A request's sections by name, each running from its label to the next one
@@ -100,7 +104,8 @@ export function reviewSendError(review, { kind, to, reply_to, body }) {
         return (
           `a review request carries the author's request in sections, each on its own line starting with its label in bold, such as "**Why:** …". ` +
           `Required: ${REQUEST_SECTIONS.required.join(", ")}; missing: ${missing.join(", ")}. ` +
-          `Ask your user for what you don't know from the pull request or this session (why it's needed, what they want looked at), in their own words, then show them the whole request again`
+          `Ask your user for what you don't know from the pull request or this session (why it's needed, what they want looked at), in their own words, then show them the whole request again` +
+          (missing.includes("What to look at") ? `. If they have nothing in particular for the reviewer to look at, "nothing specific" is a fine answer: **What to look at:** nothing specific` : "")
         );
       }
     }
@@ -123,12 +128,19 @@ export function ownedVerdict(body) {
 // Coffeehouse started with nobody there. A request or fixes are the author's
 // words; findings with a verdict are the reviewer's. An agent's report has no
 // person's words to put first.
-export function reviewNote(m) {
+// `history` is the room's messages, so a note on fixes can say which round
+// it is: one more than the feedback its reviewer sent on that pull request
+// before it, whatever that feedback held.
+export function reviewNote(m, history = []) {
   const review = plainReview(m?.review);
   if (!review) return "";
   const who = m.from;
   if (review.kind === "request") return `This is ${who}'s request: show it to your user word for word (everything above ${EXTRAS}), set apart as a quote, before you review it or say anything about it.`;
-  if (review.kind === "fixes") return `This is ${who}'s note on the fixes: show it to your user word for word (everything above ${EXTRAS}), set apart as a quote, before you look at the fixes or say anything about them.`;
+  if (review.kind === "fixes") {
+    const reviewer = m.to?.[0];
+    const before = history.filter((h) => h.seq < m.seq && h.from === reviewer && plainReview(h.review)?.pr === review.pr && ["findings", "waiting"].includes(h.review.kind)).length;
+    return `This is ${who}'s note on the fixes${before ? `, for round ${before + 1}` : ""}: show it to your user word for word (everything above ${EXTRAS}), set apart as a quote, before you look at the fixes or say anything about them.`;
+  }
   if (ownedVerdict(m.body)) return `It leads with ${who}'s own verdict and reason: show them to your user word for word, before anything else, then the points (everything above ${EXTRAS}).`;
   return "";
 }
@@ -195,7 +207,9 @@ export const MAX_ROUNDS = 3;
 export function reviewProgress(store, pr, reviewer) {
   const sent = store.messages().filter((m) => m.from === reviewer && m.review?.pr === pr && ["findings", "waiting"].includes(plainReview(m.review)?.kind));
   const last = sent.at(-1) ?? null;
-  return { rounds: sent.filter((m) => m.review.kind === "findings").length, last, lastCommit: last?.review.commit ?? null };
+  // `rounds` counts routine rounds, for the limit; `feedback` counts every
+  // piece of feedback sent, for saying which round the next one is.
+  return { rounds: sent.filter((m) => m.review.kind === "findings").length, feedback: sent.length, last, lastCommit: last?.review.commit ?? null };
 }
 
 // Where this project's review copies are kept: one folder per commit, under
@@ -243,7 +257,10 @@ function finding(f, n, list) {
   if (f.line !== undefined && f.line !== null && !(Number.isInteger(f.line) && f.line >= 1)) throw new Error(`${list} finding ${n}: line is a line number, or left out for a whole file`);
   const what = line1(f.what);
   if (!what) throw new Error(`${list} finding ${n} needs what is wrong, in a sentence`);
-  return { file: f.file, line: f.line ?? null, what };
+  // The finding as the reviewer kept it, in plain words: what the author
+  // reads first. `what` stays the agent's own wording, for the agents.
+  const point = line1(f.point);
+  return { file: f.file, line: f.line ?? null, what, ...(point && { point }) };
 }
 
 // The reviewing agent's findings as two checked lists. `routine` is what the
@@ -302,32 +319,38 @@ export function formatFindings({ review, reviewer, round = 1, routine, human, ve
   return lines.join("\n");
 }
 
-// The reviewer's own feedback (send-feedback): their verdict, reason and
-// points in plain words first, numbered once across both lists, then the
-// same numbers with what the agents need. A point that needs the reviewer's
-// decision stays theirs to decide.
+// The reviewer's own feedback (send-feedback). The author reads, first and
+// word for word: the verdict and reason, then each point as the reviewer
+// kept it in plain words, numbered once across both lists, with the
+// reviewer's own decision on the point when they made one, and what they
+// decided is fine as it is. Below the extras line, for the author's agent:
+// which review this is, then the same numbers with where each point is, the
+// agent's own wording when it differs from the plain line, and the fix. Each
+// thing is said once.
 function formatFeedback({ at, reviewer, routine, human, verdict, reason, decided }) {
   // What needed the reviewer, once they've decided it: a change is a point to
   // fix, with their decision as the fix; fine as it is leaves the points.
   const theirs = decided ?? human.map((f) => ({ ...f, verdict: null }));
   const points = [...routine.map((f) => ({ f, kind: "routine" })), ...theirs.filter((f) => f.verdict !== "ok").map((f) => ({ f, kind: f.verdict === "change" ? "changed" : "open" }))];
   const fine = theirs.filter((f) => f.verdict === "ok");
-  const lines = [`${at}, by ${reviewer}.`, `**Verdict:** ${verdict}`, `**Reason:** ${String(reason).replace(/\s+/g, " ").trim()}`];
+  const said = (f) => f.point ?? f.what;
+  const lines = [`**Verdict:** ${verdict}`, `**Reason:** ${String(reason).replace(/\s+/g, " ").trim()}`];
   lines.push(points.length ? "**Points:**" : "**Points:** none.");
-  points.forEach(({ f }, i) => lines.push(`${i + 1}. ${f.what}`));
+  points.forEach(({ f, kind }, i) => lines.push(`${i + 1}. ${said(f)}${kind === "changed" ? ` ${reviewer}: ${f.note}` : ""}`));
+  fine.forEach((f) => lines.push(`${reviewer} is fine with: ${said(f)}`));
   const open = points.map((p, i) => (p.kind === "open" ? i + 1 : null)).filter(Boolean);
   lines.push("", open.length ? `${reviewer} still decides (${open.length}), each on its own; nothing here is approved yet: ${open.length === 1 ? "point" : "points"} ${open.join(", ")}.` : `Nothing left for ${reviewer} to decide.`);
+  // The agent's wording only where the author read the reviewer's plain line.
+  const agents = (f) => (f.point ? `: ${f.what}` : "");
   const extras = [
+    `${at}, by ${reviewer}.`,
     ...points.map(({ f, kind }, i) =>
       kind === "open"
-        ? `${i + 1}. ${where(f)} [${HUMAN_REASONS[f.why]}]: ${f.what} Recommendation: ${f.recommendation} (${reviewer} decides this one)`
-        : kind === "changed"
-          ? `${i + 1}. ${where(f)}: ${f.what} ${reviewer} decided: change it: ${f.note}`
-          : `${i + 1}. ${where(f)}: ${f.what}${f.fix ? ` Suggested fix: ${f.fix}` : ""}`,
+        ? `${i + 1}. ${where(f)} [${HUMAN_REASONS[f.why]}]${agents(f)} Recommendation: ${f.recommendation} (${reviewer} decides this one)`
+        : `${i + 1}. ${where(f)}${agents(f)}${kind === "routine" && f.fix ? ` Suggested fix: ${f.fix}` : ""}`,
     ),
-    ...fine.map((f) => `Fine as it is, ${reviewer} decided: ${where(f)}: ${f.what}`),
   ];
-  if (extras.length) lines.push("", EXTRAS, ...extras);
+  lines.push("", EXTRAS, ...extras);
   return lines.join("\n");
 }
 
@@ -350,8 +373,18 @@ export function feedbackPoints(body) {
 export function reviewRoundError(store, review, { to, body }) {
   const r = plainReview(review);
   if (!r || !["request", "fixes"].includes(r.kind)) return null;
+  const feedbackFrom = (reviewer) => store.messages().filter((m) => m.from === reviewer && plainReview(m.review)?.pr === r.pr && ["findings", "waiting", "decisions"].includes(m.review.kind));
+  // Fixes answer a reviewer's points by their numbers, and two reviewers'
+  // numbers can't share one list: each gets a message of their own.
+  if (r.kind === "fixes") {
+    const numbered = [...new Set(to ?? [])].filter((n) => {
+      const last = feedbackFrom(n).at(-1);
+      return last && ownedVerdict(last.body) && feedbackPoints(last.body) > 0;
+    });
+    if (numbered.length > 1) return `fixes answer one reviewer's points by their numbers, so send one message for each reviewer (${numbered.join(", ")}), each answering only their points`;
+  }
   for (const reviewer of to ?? []) {
-    const theirs = store.messages().filter((m) => m.from === reviewer && plainReview(m.review)?.pr === r.pr && ["findings", "waiting", "decisions"].includes(m.review.kind));
+    const theirs = feedbackFrom(reviewer);
     const last = theirs.at(-1);
     if (!last) continue;
     const round = 1 + theirs.filter((m) => m.review.kind !== "decisions").length;
