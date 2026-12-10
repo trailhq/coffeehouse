@@ -763,7 +763,7 @@ test('the room stays where it was found when the session moves to another folder
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', text: / Prats$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /(^| )Prats$/ })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -1443,7 +1443,7 @@ test('a coffeehouse of one: Rooms with main and New room, then Messages, then IN
   expect(at('ROOMS (1)')).toBeLessThan(at('MESSAGES'))
   // Just you: no count; your cell in the grid, and a line that says it's just you so far.
   expect(before).not.toContain('IN THIS ROOM (1)')
-  expect(before.slice(at('IN THIS ROOM') + 1).some(t => / You$/.test(t))).toBe(true)
+  expect(before.slice(at('IN THIS ROOM') + 1).some(t => /(^| )You$/.test(t))).toBe(true)
   expect(at('Just you so far.')).toBeGreaterThan(at('IN THIS ROOM'))
   expect(before).not.toContain('+ Invite a teammate')
   // Anyone invited can join this one, so its code was fetched as the pane opened.

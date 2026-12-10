@@ -1960,10 +1960,15 @@ export const roomHooks: Hooks = on => {
     for (const name of [...onlineHere.map(p => p.name), ...offlineHere.map(seat => seat.name)]) firsts.set(firstOf(name), (firsts.get(firstOf(name)) ?? 0) + 1)
     const cell = (seat: Seat, key: string, self: boolean, online: boolean) => {
       const first = self ? 'You' : (firsts.get(firstOf(seat.name)) ?? 0) > 1 ? seat.name : firstOf(seat.name)
+      // Their picture at the table, where the app draws one; then the badge
+      // beside the name only where there's no picture to carry it: tinted in
+      // an app, a text badge in the terminal.
+      const pic = graphic ? picture(`pic-${key}`, pose(seat), seat.steam, seat) : null
+      const tinted = graphic && !pic ? avatar(seat) : null
       const label = (
         <Text wrap="truncate-end">
-          {badge(seat)}
-          <Text weight={self ? 'semibold' : undefined}>{` ${first}`}</Text>
+          {graphic ? null : badge(seat)}
+          <Text weight={self ? 'semibold' : undefined}>{graphic ? first : ` ${first}`}</Text>
         </Text>
       )
       // Away when they left a note saying so (an offline seat's `away` only
@@ -1972,8 +1977,9 @@ export const roomHooks: Hooks = on => {
       const state = !online ? null : away ? <Text dimColor size="footnote">away</Text> : dot(seat.active !== false)
       return (
         <Box key={key} width={Math.min(CELL, peopleColumns)} flexDirection={graphic ? 'column' : 'row'} alignItems={graphic ? 'flex-start' : 'center'} gap="xs" flexShrink={0}>
-          {graphic ? picture(`pic-${key}`, pose(seat), seat.steam, seat) : null}
+          {pic}
           <Box flexDirection="row" alignItems="center" gap="xs" minWidth={0} flexShrink={1}>
+            {tinted}
             {self ? label : quiet(`ask-${seat.name}`, `Ask ${seat.name}`, label, () => askPrompt($, seat.name, seat.agent))}
             {state}
           </Box>
