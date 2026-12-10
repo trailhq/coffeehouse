@@ -19,6 +19,18 @@ const PANE = {
   },
 } as const
 
+// A control the pane draws under a new key after each press (pressedKey in
+// room.tsx): found by its first key, whatever press it's on.
+type Mounted = { findAll: (q: { type: string }) => Promise<{ key?: unknown }[]>; press: (q: { key: string }) => Promise<unknown> }
+async function keyed(ui: Mounted, base: string): Promise<any> {
+  const at = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&')}(~\\d+)?$`)
+  return (await ui.findAll({ type: 'Button' })).find(b => at.test(String(b.key)))
+}
+async function pressKeyed(ui: Mounted, base: string): Promise<void> {
+  const b = await keyed(ui, base)
+  await ui.press({ key: String(b?.key ?? base) })
+}
+
 const STATUS = {
   inRoom: true,
   name: 'Shrish',
@@ -244,8 +256,8 @@ test('People and the rooms first, then Needs you, then the room newest first, fi
   expect((await ui.find({ type: 'Text', text: 'old note' }))?.props.dimColor).toBe(true)
   // The sixth waits behind Show older.
   expect(texts.includes('oldest note')).toBe(false)
-  expect((await ui.find({ type: 'Button', key: 'show-more' }))?.props.label).toBe('Show older')
-  await ui.press({ key: 'show-more' })
+  expect((await keyed(ui, 'show-more'))?.props.label).toBe('Show older')
+  await pressKeyed(ui, 'show-more')
   expect(await ui.find({ type: 'Text', text: 'oldest note' })).toBeTruthy()
   await ui.unmount()
 })
@@ -270,15 +282,41 @@ test('a long message takes two rows in the feed, says how much is left, and open
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   // Read, so dimmed text rather than markdown, but clipped all the same.
   expect((await ui.find({ type: 'Text', text: /^one/ }))?.text).toBe('one\ntwo…')
-  expect((await ui.find({ type: 'Button', key: 'more-300' }))?.props.label).toBe('Read more')
+  expect((await keyed(ui, 'more-300'))?.props.label).toBe('Read more')
   expect(await ui.find({ type: 'Button', key: 'more-301' })).toBeFalsy()
-  await ui.press({ key: 'more-300' })
+  await pressKeyed(ui, 'more-300')
   expect((await ui.find({ type: 'Text', text: /^one/ }))?.text).toBe(EIGHT)
-  expect((await ui.find({ type: 'Button', key: 'more-300' }))?.props.label).toBe('Show less')
+  expect((await keyed(ui, 'more-300'))?.props.label).toBe('Show less')
   await ui.unmount()
 })
 
 // Read more takes a line itself, so a message one line too long shows whole.
+// The desktop app focuses the pressed control again by its key after every
+// redraw, which scrolls it back into view: a busy room's polls pulled the
+// window back to Show older however far the person had scrolled. So a
+// control a press leaves drawn comes back under a new key, which later
+// redraws can't find, and it still works when pressed again.
+test('a pressed control is drawn again under a new key, so redraws never pull the window back to it', async ($, on) => {
+  const messages = [...HISTORY.messages, ...Array.from({ length: 20 }, (_, n) => heardMsg(210 + n, 'Prats', 'tell', [], `note ${n}`))]
+  on('ui.toast', () => ({ value: undefined }))
+  await roomSession($, on, { status: () => ({ ...STATUS, questions: [] }), history: () => ({ messages }) })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const keys = async () => (await ui.findAll({ type: 'Button' })).map(b => String(b.key))
+  for (const [key, again] of [['show-more', 'show-more~1'], ['show-more~1', 'show-more~2'], ['offline', 'offline~1'], ['invite-open', 'invite-open~1']] as const) {
+    await ui.press({ key })
+    expect(await keys()).not.toContain(key)
+    expect(await keys()).toContain(again)
+  }
+  // Another press redraws the pane: the ones pressed earlier stay rekeyed.
+  await ui.press({ key: 'reply-229' })
+  const drawn = await keys()
+  expect(drawn).toEqual(expect.arrayContaining(['show-more~2', 'offline~1', 'invite-open~1', 'reply-229~1']))
+  expect(drawn.filter(k => /^(show-more|offline|invite-open|reply-229)$/.test(k))).toEqual([])
+  // A control never pressed keeps its own key.
+  expect(drawn).toContain('reply-228')
+  await ui.unmount()
+})
+
 test('a message only one line over shows whole, with no Read more', async ($, on) => {
   const three = 'one\ntwo\nthree'
   await roomSession($, on, { status: () => ({ ...STATUS, questions: [] }), history: () => ({ messages: [heardMsg(310, 'Rushabh', 'tell', [], three)] }) })
@@ -349,13 +387,13 @@ test('a reply in Needs you shows a line of what it answers, and Show original op
   // Not in the feed, even on a reply there that carries what it answers.
   expect(await ui.find({ type: 'Text', text: '↳ Rushabh: Can you merge #142?' })).toBeFalsy()
   expect((await ui.findAll({ type: 'Text' })).filter(t => /^↳ \S/.test(t.text))).toHaveLength(1)
-  expect((await ui.find({ type: 'Button', key: 'original-546' }))?.props.label).toBe('Show original')
-  await ui.press({ key: 'original-546' })
-  expect((await ui.find({ type: 'Button', key: 'original-546' }))?.props.label).toBe('Hide original')
+  expect((await keyed(ui, 'original-546'))?.props.label).toBe('Show original')
+  await pressKeyed(ui, 'original-546')
+  expect((await keyed(ui, 'original-546'))?.props.label).toBe('Hide original')
   expect(await ui.find({ type: 'Text', text: original })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: '↳ You: #543' })).toBeTruthy()
   // Opening the original doesn't open the reply's own Read more, and back.
-  await ui.press({ key: 'original-546' })
+  await pressKeyed(ui, 'original-546')
   expect(await ui.find({ type: 'Text', text: original })).toBeFalsy()
   await ui.unmount()
 })
@@ -375,10 +413,10 @@ test('wide, People sits beside Rooms above the messages; past five active a line
   const cells = async (ui: typeof wide) => ((await ui.findAll({ type: 'Box' })).find(b => b.props.key === 'online-grid')?.children as { children?: unknown[] }[]).flatMap(r => r.children ?? []).length
   // You and four more; then the other six behind a line.
   expect(await cells(wide)).toBe(5)
-  expect((await wide.find({ type: 'Button', key: 'people-all' }))?.props.label).toBe('+6 more active')
-  await wide.press({ key: 'people-all' })
+  expect((await keyed(wide, 'people-all'))?.props.label).toBe('+6 more active')
+  await pressKeyed(wide, 'people-all')
   expect(await cells(wide)).toBe(11)
-  expect((await wide.find({ type: 'Button', key: 'people-all' }))?.props.label).toBe('Show fewer')
+  expect((await keyed(wide, 'people-all'))?.props.label).toBe('Show fewer')
   await wide.unmount()
   const narrow = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await narrow.findAll({ type: 'Box' })).some(b => b.props.key === 'rooms-people')).toBe(false)
@@ -397,13 +435,13 @@ test('after ✓ Done, an Undo line takes the reaction back', async ($, on) => {
   on('ui.toast', () => ({ value: undefined }))
   await roomSession($, on, { status: () => STATUS }, 'terminal')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ type: 'Button', key: 'undo-done' })).toBeFalsy()
+  expect(await keyed(ui, 'undo-done')).toBeFalsy()
   await ui.press({ key: 'done-194' })
   expect(await ui.find({ type: 'Text', text: "✓ Done for Rushabh's #194" })).toBeTruthy()
-  await ui.press({ key: 'undo-done' })
+  await pressKeyed(ui, 'undo-done')
   // Named with the sender, so a number that now means another message is refused.
   expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 194, what: 'none', room: 'main', from: 'Rushabh' } })
-  expect(await ui.find({ type: 'Button', key: 'undo-done' })).toBeFalsy()
+  expect(await keyed(ui, 'undo-done')).toBeFalsy()
   await ui.unmount()
 })
 
@@ -656,12 +694,12 @@ test('the pane shows the room on every surface', async ($, on) => {
     expect(await ui.find({ type: 'Button', key: 'reply-194' })).toBeTruthy()
     // Prats is active, a tile; karan and Rushabh are idle, folded under Idle.
     expect(await ui.find({ type: 'Button', key: 'ask-Prats' })).toBeTruthy()
-    expect((await ui.find({ type: 'Button', key: 'idle' }))?.props.label).toBe('Idle · 2')
-    await ui.press({ key: 'idle' })
+    expect((await keyed(ui, 'idle'))?.props.label).toBe('Idle · 2')
+    await pressKeyed(ui, 'idle')
     expect(await ui.find({ type: 'Button', key: 'ask-karan' })).toBeTruthy()
     expect(await ui.find({ type: 'Button', key: 'ask-Rushabh' })).toBeTruthy()
-    await ui.press({ key: 'idle' })
-    expect((await ui.find({ type: 'Button', key: 'offline' }))?.props.label).toBe('Offline · 1')
+    await pressKeyed(ui, 'idle')
+    expect((await keyed(ui, 'offline'))?.props.label).toBe('Offline · 1')
     await ui.unmount()
   }
 })
@@ -776,8 +814,8 @@ test('People are a grid: you first, then active; idle and offline each folded un
   // A 6px dot after each name: green for active, amber for idle, once Idle is opened.
   const alts = async () => (await desk.findAll({ type: 'Svg' })).map(svg => svg.props.alt as string)
   expect((await alts()).filter(alt => alt === 'Active' || alt === 'Idle')).toEqual(['Active', 'Active'])
-  expect((await desk.find({ type: 'Button', key: 'idle' }))?.props.label).toBe('Idle · 2')
-  await desk.press({ key: 'idle' })
+  expect((await keyed(desk, 'idle'))?.props.label).toBe('Idle · 2')
+  await pressKeyed(desk, 'idle')
   expect(await keys()).toEqual(['ask-Prats', 'ask-karan', 'ask-Rushabh'])
   expect((await alts()).filter(alt => alt === 'Active' || alt === 'Idle')).toEqual(['Active', 'Active', 'Idle', 'Idle'])
   // Each with their picture above the name in an app; no last words.
@@ -786,8 +824,8 @@ test('People are a grid: you first, then active; idle and offline each folded un
   expect(await desk.find({ type: 'Button', key: 'invite-row' })).toBeFalsy()
   expect(await desk.find({ type: 'Text', text: '#37 is reviewed and merged' })).toBeFalsy()
   expect(await desk.find({ type: 'Button', key: 'ask-Aarsh' })).toBeFalsy()
-  await desk.press({ key: 'offline' })
-  expect((await desk.find({ type: 'Button', key: 'offline' }))?.props.label).toBe('Offline · 2')
+  await pressKeyed(desk, 'offline')
+  expect((await keyed(desk, 'offline'))?.props.label).toBe('Offline · 2')
   expect(await desk.find({ type: 'Button', key: 'ask-Aarsh' })).toBeTruthy()
   expect((await alts()).filter(alt => alt === 'Active' || alt === 'Idle')).toHaveLength(4)
   await desk.press({ key: 'ask-Prats' })
@@ -888,7 +926,7 @@ test('/house history, from when History was its own view, opens the room', async
 test('a plain /house opens at the room, clipped and at the first five', async ($, on) => {
   await roomSession($, on, { status: () => ({ ...STATUS, questions: [] }), history: () => HISTORY })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await ui.press({ key: 'more-300' })
+  await pressKeyed(ui, 'more-300')
   expect((await ui.find({ type: 'Text', text: /^one/ }))?.text).toBe(EIGHT)
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   expect(await ui.find({ type: 'Button', key: 'ask-Prats' })).toBeTruthy()
@@ -914,7 +952,7 @@ test("the bar's button brings the pane back to the top of the room, where the re
   const onRoom = async () => Boolean(await pane.find({ type: 'Text', text: /^NEEDS YOU/ })) && Boolean(await pane.find({ type: 'Text', text: /^Prats → You$/ }))
   expect(await onRoom()).toBe(true)
 
-  await pane.press({ key: 'more-300' })
+  await pressKeyed(pane, 'more-300')
   expect((await pane.find({ type: 'Text', text: /^one/ }))?.text).toBe(EIGHT)
   await bar.press({ key: 'room' })
   expect(await onRoom()).toBe(true)
@@ -1405,7 +1443,7 @@ test('a coffeehouse of one: Rooms with main and New room, then Messages, then IN
   expect(await ui.find({ type: 'Button', key: 'make-invite' })).toBeFalsy()
 
   // One button copies one message, ready to paste.
-  await ui.press({ key: 'copy-invite' })
+  await pressKeyed(ui, 'copy-invite')
   expect(copied).toEqual([`Join my coffeehouse in Claude Code: Coffeehouse lets our Claude Code sessions share what they're doing and ask each other questions.\n\nNo Coffeehouse yet? Run this first, then restart Claude Code:\n${INSTALL}\n\nThen join with:\n${JOIN_TEXT}`])
   // Said in the invite block, which now sits above the rooms and messages.
   const copiedTexts = await texts()
@@ -1453,7 +1491,7 @@ test('when no invite could be made the pane says why, and a room with a second p
   let ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await ui.press({ key: 'make-invite' })
   expect(toasts.at(-1)).toBe("Coffeehouse couldn't make an invite: the relay hasn't let this session in yet; try again in a moment. A private room has no other kind of invite.")
-  expect(await ui.find({ type: 'Button', key: 'copy-invite' })).toBeFalsy()
+  expect(await keyed(ui, 'copy-invite')).toBeFalsy()
   await ui.unmount()
 
   // Someone joined: the block is gone, and an empty feed reads as before.
@@ -1507,7 +1545,7 @@ test('with no coffeehouse, the pane is two steps: Start makes one here, open to 
   // Started: the pane leads with the invite, its code already there.
   const after = await texts()
   expect(after.slice(after.indexOf('Just you so far.'), after.indexOf('Just you so far.') + 4)).toEqual(['Just you so far.', 'Coffeehouse code', 'K7QM-4XPA-9RTW-HD3F', 'Send it to a teammate by DM.'])
-  expect(await ui.find({ type: 'Button', key: 'copy-invite' })).toBeTruthy()
+  expect(await keyed(ui, 'copy-invite')).toBeTruthy()
   await ui.unmount()
 })
 
@@ -1557,7 +1595,7 @@ test('the rooms are a list, one to a row, with what needs you elsewhere as a cou
   expect((await ui.find({ type: 'Button', key: 'room-main' }))?.props.label).toBe('Switch to main')
   expect((await ui.find({ type: 'Button', key: 'room-design' }))?.props.label).toBe('Join design')
   expect(await ui.find({ type: 'Button', key: 'room-pricing' })).toBeFalsy()
-  expect(await ui.find({ type: 'Button', key: 'rooms-all' })).toBeFalsy()
+  expect(await keyed(ui, 'rooms-all')).toBeFalsy()
   // People, above the rooms in a pane this narrow, up to the ROOMS heading.
   const people = texts.slice(texts.indexOf('IN THIS ROOM (4)'), texts.indexOf('ROOMS (3)'))
   // A grid: you first, then who is in this room online, each a first name
@@ -1571,7 +1609,7 @@ test('the rooms are a list, one to a row, with what needs you elsewhere as a cou
   expect(people.some(t => /karan/.test(t))).toBe(false)
   expect(people).toContain('Offline · 1 ▾')
   expect(people.at(-1)).toBe("1 other person in the coffeehouse isn't in this room.")
-  await ui.press({ key: 'offline' })
+  await pressKeyed(ui, 'offline')
   const opened = (await ui.findAll({ type: 'Text' })).map(t => String(t.text))
   expect(opened.some(t => / Dee$/.test(t))).toBe(true)
   // Messages under Rooms, with no Unreads filter; the header has only Invite.
@@ -1627,26 +1665,26 @@ test('with others in the coffeehouse, Invite in the header opens the block under
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   const texts = async () => (await ui.findAll({ type: 'Text' })).map(t => String(t.text))
   // Not shown until asked for, and nothing is fetched.
-  expect(await ui.find({ type: 'Button', key: 'copy-invite' })).toBeFalsy()
+  expect(await keyed(ui, 'copy-invite')).toBeFalsy()
   expect(made).toBe(0)
   expect(await texts()).toContain('+ Invite')
   // Only the header's: no second invite row under the people.
   expect(await texts()).not.toContain('+ Invite a teammate')
 
-  await ui.press({ key: 'invite-open' })
+  await pressKeyed(ui, 'invite-open')
   expect(made).toBe(1)
   const open = await texts()
   expect(open.slice(open.indexOf('Coffeehouse code'), open.indexOf('Coffeehouse code') + 3)).toEqual(['Coffeehouse code', 'K7QM-4XPA-9RTW-HD3F', 'Send it to a teammate by DM.'])
   // Opened under the people: one block, never a second at the top.
   expect(open.indexOf('Coffeehouse code')).toBeGreaterThan(open.findIndex(t => /^IN THIS ROOM/.test(t)))
   expect(open.filter(t => t === 'Coffeehouse code')).toHaveLength(1)
-  expect(await ui.find({ type: 'Button', key: 'copy-invite' })).toBeTruthy()
+  expect(await keyed(ui, 'copy-invite')).toBeTruthy()
   await ui.press({ key: 'close-invite' })
-  expect(await ui.find({ type: 'Button', key: 'copy-invite' })).toBeFalsy()
+  expect(await keyed(ui, 'copy-invite')).toBeFalsy()
 
   // Opened again, the code is kept, not fetched again.
-  await ui.press({ key: 'invite-open' })
-  expect(await ui.find({ type: 'Button', key: 'copy-invite' })).toBeTruthy()
+  await pressKeyed(ui, 'invite-open')
+  expect(await keyed(ui, 'copy-invite')).toBeTruthy()
   expect(made).toBe(1)
   await ui.unmount()
 })
@@ -1662,7 +1700,7 @@ test('an invite-only coffeehouse with others: Invite opens the block, each press
   await roomSession($, on, { status: () => ({ ...STATUS, visibility: 'private' }) })
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await ui.press({ key: 'invite-open' })
+  await pressKeyed(ui, 'invite-open')
   // A single-use code is made only when asked for.
   expect(made).toBe(0)
   expect(await ui.find({ type: 'Text', text: 'Works once, for 12 hours.' })).toBeTruthy()
@@ -1737,7 +1775,7 @@ test('fifty rooms: eight rows, the one you are in first, then Show all 50; press
   expect(await rows()).toEqual([name(7), name(3), name(10), name(9), name(8), name(6), name(5), name(4)])
   expect(await ui.find({ type: 'Text', text: 'ROOMS (50)' })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: 'Show all 50 ▾' })).toBeTruthy()
-  await ui.press({ key: 'rooms-all' })
+  await pressKeyed(ui, 'rooms-all')
   const all = await rows()
   expect(all).toHaveLength(50)
   // Then the ones not joined, most recently active first.
@@ -1746,7 +1784,7 @@ test('fifty rooms: eight rows, the one you are in first, then Show all 50; press
   await ui.press({ key: `room-${name(49)}` })
   expect(calls.at(-1)).toMatchObject({ tool: 'room', args: { action: 'open', name: name(49) } })
   expect(toasts.at(-1)).toBe("You're in room-49 now.")
-  await ui.press({ key: 'rooms-all' })
+  await pressKeyed(ui, 'rooms-all')
   expect(await rows()).toHaveLength(8)
   await ui.unmount()
 })
