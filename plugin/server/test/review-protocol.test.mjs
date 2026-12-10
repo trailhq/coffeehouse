@@ -445,3 +445,39 @@ test("an author with nothing in particular to look at can say so; the refusal sa
   assert.match(reviewSendError(REVIEW, { ...ask, body: missing }), /"nothing specific"/);
   assert.equal(reviewSendError(REVIEW, { ...ask, body: `${missing}\n**What to look at:** nothing specific.` }), null);
 });
+
+// One yes from the reviewer (Anay's ask, decided 2026-12-10): with their
+// verdict and reason, the report drafts the comment for the pull request as
+// well, so the person is asked once, "send it and post it?". Their reason
+// stays their own words; the agent only proposes.
+test("with the reviewer's verdict, one yes sends the feedback and posts it: the report drafts the pull request's text too", async () => {
+  const room = reviewRoom();
+  const s = await startServer({ home: room.home, cwd: room.folder, env: { COFFEEHOUSE_REVIEW_DRY_RUN: "1" }, client: { name: "claude-code", version: "2.1.0" } });
+  try {
+    // The agent's own report drafts nothing for the pull request.
+    await s.call("review", { action: "report", seq: 1, routine: [{ file: "app.js", line: 1, what: "an empty name prints a trailing space" }] });
+    assert.match((await s.call("review", { action: "post", seq: 1, confirm: true })).text, /nothing is drafted to post/);
+    const out = await s.call("review", { action: "report", seq: 1, routine: [{ file: "app.js", line: 1, what: "an empty name prints a trailing space" }], verdict: "request changes", reason: "the empty name needs handling" });
+    assert.equal(out.isError, false, out.text);
+    assert.match(out.text, /ask one question: send it to Rushabh and post it on https:\/\/github\.com\/acme\/app\/pull\/12\?/);
+    assert.match(out.text, /On their yes, send it, then call the review tool with action post, seq 1 and confirm: true/);
+    // On the yes: the message goes out as shown, then the post, with no second draft.
+    const body = out.text.slice(out.text.indexOf("**Verdict:**"));
+    room.store.appendMessage({ seq: 2, ts: Date.now(), from: "Sam", kind: "answer", reply_to: 1, to: ["Rushabh"], body, review: { ...room.review, kind: "findings" } });
+    const dry = await s.call("review", { action: "post", seq: 1, confirm: true });
+    assert.equal(dry.isError, false, dry.text);
+    assert.match(dry.text, /^Dry run \(COFFEEHOUSE_REVIEW_DRY_RUN=1\)/);
+    assert.match(dry.text, /\*\*Verdict:\*\* request changes\n\*\*Reason:\*\* the empty name needs handling/);
+  } finally {
+    await s.client.close();
+  }
+});
+
+test("after feedback the person said yes to posting too, the send says to post it now, not to ask again", () => {
+  const owned = formatFindings({ review: REVIEW, reviewer: "Sam", round: 1, ...FOUND, verdict: "approve", reason: "covers every case" });
+  const now = postOffer({ ...REVIEW, kind: "findings" }, owned, 3, { drafted: true });
+  assert.match(now, /your user's yes covered posting it too/);
+  assert.match(now, /action post, seq 3, confirm: true/);
+  assert.doesNotMatch(now, /its own yes/);
+  assert.match(postOffer({ ...REVIEW, kind: "findings" }, owned, 3), /its own yes/, "without a draft, posting is still offered on its own");
+});

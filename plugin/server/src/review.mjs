@@ -149,9 +149,12 @@ export function reviewNote(m, history = []) {
 // belongs on the pull request, where everyone else reads it. Posting is
 // public, so it is offered with a yes of its own. An agent's report, or any
 // other review message, is not offered.
-export function postOffer(review, body, requestSeq) {
+// `drafted`: the report already drafted the post and the person's one yes
+// covered sending and posting, so it is posted now rather than offered.
+export function postOffer(review, body, requestSeq, { drafted = false } = {}) {
   const r = plainReview(review);
   if (!r || !["findings", "waiting"].includes(r.kind) || !ownedVerdict(body) || !Number.isInteger(requestSeq)) return "";
+  if (drafted) return ` Now post it on ${r.pr}: your user's yes covered posting it too. Call the review tool with action post, seq ${requestSeq}, confirm: true.`;
   return ` Now offer to post it on ${r.pr} too, so it is on record where the code is: call the review tool with action post, seq ${requestSeq}, show your user the text it returns, and say that everyone who can see the pull request will read it. Posting needs its own yes.`;
 }
 

@@ -1386,7 +1386,7 @@ tool(
     const outside = view.rid ? recipients.filter((n) => !unknown.includes(n) && !view.followers().includes(n)) : [];
     const absent = outside.length ? ` Note: ${outside.join(", ")} ${outside.length === 1 ? "isn't" : "aren't"} in room "${view.roomName()}" and won't see it there; they can join it, or send it in main.` : "";
     const frame = awayNotes ? `\n\n${PEER_FRAME}\n` : "";
-    const offer = review ? postOffer(review, body, reply_to) : "";
+    const offer = review ? postOffer(review, body, reply_to, { drafted: draftedPost?.pr === review.pr && draftedPost?.fromReport === true }) : "";
     return text(`Sent as #${seq}${inRoomWords(view)}${forWhom}. ${online.length ? presenceLine(view.state(), me) : "Nobody else is online; they'll get it when they reconnect."}${warn}${absent}${offer}${frame}${awayNotes}`);
   },
 );
@@ -1555,7 +1555,7 @@ tool(
         if (!confirm) {
           const record = reviewRecord(view, review.pr, me);
           if (!record) throw new Error(`nothing has been sent on ${review.pr} from this session yet, so there is nothing to post`);
-          draftedPost = { pr: review.pr, body: record.body };
+          draftedPost = { pr: review.pr, body: record.body, fromReport: false };
           return text(
             [
               `Nothing has been posted. Show your user the text below, word for word, and say where it goes: a review comment on ${review.pr}, under their own account, which everyone who can see the pull request will read. It is a comment, not an approval. Then ask for their yes and end your turn.`,
@@ -1666,6 +1666,23 @@ tool(
               ? `Their agent fixes the routine list and asks you to look again; the list for ${me} waits until the routine one is empty.`
               : `Nothing routine is left, so this goes to the author as waiting on ${me}.`,
             `The list for ${me} is kept for them and shown when they are back; until they decide it, nothing in it is approved.`,
+            "",
+            body,
+          ].join("\n"),
+        );
+      }
+      // With the reviewer's own verdict, the same review goes on the pull
+      // request too, on the same yes: drafted now, from the room's earlier
+      // rounds and this one, so what is posted is what they were shown.
+      if (verdict) {
+        const pending = { seq: Number.MAX_SAFE_INTEGER, ts: Date.now(), from: me, kind: "answer", reply_to: seq, body, review: { ...review, kind } };
+        const record = reviewRecord({ messages: () => [...view.messages(), pending] }, review.pr, me);
+        draftedPost = { pr: review.pr, body: record.body, fromReport: true };
+        return text(
+          [
+            `Show your user this message word for word, and say it also goes on ${review.pr} as a comment under their own account, after any earlier rounds, for everyone who can see the pull request. Then ask one question: send it to ${message.from} and post it on ${review.pr}?`,
+            `On their yes, send it, then call the review tool with action post, seq ${seq} and confirm: true. If they change anything, report again with their changes.`,
+            `Send it with the send tool, word for word: ${how}.`,
             "",
             body,
           ].join("\n"),

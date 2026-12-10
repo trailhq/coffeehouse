@@ -581,3 +581,21 @@ test("the reviewer is shown the author's request first, and gives their own verd
   assert.match(reviews, /verdict and (?:their |a )?reason, in their own words/i);
   assert.match(reviews, /the verdict and reason first/i, "the author is shown the reviewer's verdict before the findings");
 });
+
+// From the hand test and Anay's review of #149: the skills' words.
+const skillText = (name) => fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "..", "..", "skills", name, "SKILL.md"), "utf8");
+
+test("at last touch the reviewer is asked once, to send and post, and the points go in their plain words", () => {
+  const reviews = skillText("coffeehouse").slice(skillText("coffeehouse").indexOf("## Reviews"));
+  assert.match(reviews, /send it to <author> and post it on the pull request\?/);
+  assert.match(reviews, /each finding they kept as `point`/);
+  assert.match(reviews, /The reason is theirs, in their own words/);
+  assert.doesNotMatch(reviews, /Post it \(`confirm: true`\) only after their yes, in a later turn/, "posting after feedback no longer needs a second yes");
+});
+
+test("round N is drafted after the commit, with the real commit and the message it answers named", () => {
+  const reviews = skillText("coffeehouse").slice(skillText("coffeehouse").indexOf("## Reviews"));
+  assert.match(reviews, /Commit first, so the draft names the real commit: never a placeholder/);
+  const request = skillText("request-review");
+  assert.match(request, /round N names the reviewer's feedback it answers as message #<n>/i);
+});
