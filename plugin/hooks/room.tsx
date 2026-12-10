@@ -64,10 +64,9 @@ const offlineOpen = atom({ plugin: 'coffeehouse', key: 'offlineOpen' } as const,
 // folder's pane shows no board.
 const work = atom({ plugin: 'coffeehouse', key: 'work' } as const, null, { shape: 'work-1' })
 const workTick = atom({ plugin: 'coffeehouse', key: 'workTick' } as const, 0)
-// Board items you handed to your Claude with →, for the session; the room's
-// messages, opened under the board; the Done fold, opened.
+// Board items you handed to your Claude with →, for the session; the Done
+// fold, opened.
 const started = atom({ plugin: 'coffeehouse', key: 'started' } as const, [] as string[])
-const feedOpen = atom({ plugin: 'coffeehouse', key: 'feedOpen' } as const, false)
 const doneOpen = atom({ plugin: 'coffeehouse', key: 'doneOpen' } as const, false)
 // Board cards the person marked done: they leave For you for Done today.
 const markedDone = atom({ plugin: 'coffeehouse', key: 'markedDone' } as const, [] as string[])
@@ -1072,7 +1071,6 @@ export const roomHooks: Hooks = on => {
     const undoable = await read($, lastDone)
     const idleShown = await read($, idleOpen)
     const startedIds = await read($, started)
-    const convosShown = await read($, feedOpen)
     const doneShown = await read($, doneOpen)
     const doneIds = await read($, markedDone)
     const found = await read($, rooms)
@@ -2145,8 +2143,7 @@ export const roomHooks: Hooks = on => {
           </Box>
         )}
         {besides ? inviteCard : null}
-        {/* With the sample board on, its cards stand in for Needs you, and the
-            room's messages wait behind See all conversations. */}
+        {/* With the sample board on, its cards stand in for Needs you. */}
         {boardView}
         {/* What needs you in the room you're in, under the rooms and who is here. */}
         {!board && (<Box flexDirection="column" gap={between}>
@@ -2171,13 +2168,12 @@ export const roomHooks: Hooks = on => {
           {view.needsYouCount > needs.length && <Text key="needs-more" dimColor>{`+${view.needsYouCount - needs.length} more need you: ✓ some of these to see them`}</Text>}
         </Box>)}
         {shareCard}
-        {board && inPane('all-convos', convosShown ? 'Hide conversations' : 'See all conversations', !convosShown, () => update($, feedOpen, was => !was))}
-        {(!board || convosShown) && (<Box flexDirection="column" gap={between}>
+        <Box flexDirection="column" gap={between}>
           {heading('messages', 'MESSAGES')}
           {feed.length === 0 && <Text dimColor>Nothing said yet.</Text>}
           {page.map(feedItem)}
           {hiddenCount > 0 && inPane('show-more', 'Show older', true, () => update($, feedShown, n => n + FEED_PAGE))}
-        </Box>)}
+        </Box>
       </Box>
     )
   })

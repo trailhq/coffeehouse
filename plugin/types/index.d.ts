@@ -220,10 +220,8 @@ declare module 'claude-code' {
       feedShown: number
       // The Offline line under People, opened to list them.
       offlineOpen: boolean
-      // Board items handed to your Claude, the room's messages opened under
-      // the board, and the Done fold opened.
+      // Board items handed to your Claude, and the Done fold opened.
       started: string[]
-      feedOpen: boolean
       doneOpen: boolean
       // Board cards marked done, which leave For you for Done today.
       markedDone: string[]
