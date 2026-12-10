@@ -588,6 +588,27 @@ test('the short notes say how many, and name who I am waiting on', async ($, on)
   )
 })
 
+// From a script with Needs you, the line says what needs the person and
+// no longer counts what's new: a count didn't say what to do.
+test('a note to me says sent you a note, and no count of new is shown', async ($, on) => {
+  const status = { needsYouCount: 1, notesForMe: [{ who: 'Rushabh', quote: 'approved #124 at 33d5221' }], freshCount: 72, unread: 72 }
+  expect(await says($, on, status)).toBe('✉ Rushabh sent you a note: "approved #124 at 33d5221" · Online: Aarsh, Nithin +4')
+})
+
+test('an answer to my question in Needs you says replied to you', async ($, on) => {
+  const status = { needsYouCount: 1, notesForMe: [{ who: 'Rushabh', quote: 'yes, merged', kind: 'answer' }] }
+  expect(await says($, on, status)).toBe('✉ Rushabh replied to you: "yes, merged" · Online: Aarsh, Nithin +4')
+})
+
+test('notes from two people name them both', async ($, on) => {
+  const status = { needsYouCount: 2, notesForMe: [{ who: 'Rushabh', quote: 'a' }, { who: 'Karthik Ravi', quote: 'b' }] }
+  expect(await says($, on, status)).toBe('✉ Rushabh, Karthik Ravi sent you notes · Online: Aarsh, Nithin +4')
+})
+
+test("a question I'm on, or done with, no longer says asked you", async ($, on) => {
+  expect(await says($, on, { needsYouCount: 1, waitingOnMe: [], notesForMe: [], freshCount: 3 })).toBe('● Online: Aarsh, Nithin +4 · all caught up')
+})
+
 test('one person with two questions is still one person waiting', async ($, on) => {
   expect(await says($, on, { waitingOnMe: [Q_PRATS, { who: 'Prats', quote: 'and the footer?' }], unread: 2 })).toBe(
     '↩ Prats asked you: "should the page stay…" · 2 new · Online: Aarsh, Nithin +4',
@@ -935,11 +956,14 @@ for (const autoAnswer of [false, true]) {
       { tool: 'mcp__plugin_coffeehouse_coffeehouse__feedback', title: 'Join hangs', body: 'It hung.' },
       { tool: 'mcp__plugin_coffeehouse_coffeehouse__inbox' },
       { tool: 'ToolSearch', query: 'select:mcp__plugin_coffeehouse_coffeehouse__inbox' },
+      // A reaction is the person's press or yes, never a woken turn's.
+      { tool: 'mcp__plugin_coffeehouse_coffeehouse__react', seq: 1, what: 'done' },
     ])
 
     expect(results[0].deny).toContain('only reading and replying through Coffeehouse')
     expect(results[1].deny).toContain('only reading and replying through Coffeehouse')
     expect(results[2].deny).toContain('only reading and replying through Coffeehouse')
+    expect(results[5].deny).toContain('only reading and replying through Coffeehouse')
     expect(shown.sends).toEqual(['mcp__plugin_coffeehouse_coffeehouse__inbox', 'ToolSearch'])
   })
 }

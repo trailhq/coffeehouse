@@ -187,7 +187,8 @@ test("the status the line and pane read follows the room the folder is in", () =
   const inMain = hook(store, ["status"]);
   assert.equal(inMain.room, "main");
   assert.equal(inMain.unread, 1);
-  assert.deepEqual(inMain.elsewhere, [{ name: "pricing", unread: 1, forMe: 1, ask: { from: "Alex", quote: "Is 20% right?" } }]);
+  // needsYou: the question to me there, for the count on its row.
+  assert.deepEqual(inMain.elsewhere, [{ name: "pricing", unread: 1, forMe: 1, needsYou: 1, ask: { from: "Alex", quote: "Is 20% right?" } }]);
   assert.deepEqual(inMain.rooms, [
     { name: "pricing", joined: true, here: false, people: 2, by: "Alex", at: inMain.rooms[0].at },
     { name: "design", joined: false, here: false, people: 1, by: "Alex", at: inMain.rooms[1].at },
@@ -199,9 +200,19 @@ test("the status the line and pane read follows the room the folder is in", () =
   const inRoom = hook(store, ["status"]);
   assert.equal(inRoom.room, "pricing");
   assert.equal(inRoom.toAnswer, 1);
-  assert.deepEqual(inRoom.elsewhere, [{ name: "main", unread: 1, forMe: 1, ask: null }]);
+  // A room-wide note in a pair is for me, but it needs nothing of me. Main
+  // was seen as the pane left it: its row has nothing new.
+  assert.deepEqual(inRoom.elsewhere, [{ name: "main", unread: 0, forMe: 1, needsYou: 0, ask: null }]);
+  // What comes into main after is new on its row again.
+  store.appendMessage({ seq: 2, id: "m2", from: "Alex", kind: "tell", body: "more news", ts: Date.now() });
+  assert.equal(hook(store, ["status"]).elsewhere[0].unread, 1);
   assert.deepEqual(hook(store, ["switch", "main"]), { ok: true });
-  assert.equal(hook(store, ["status"]).room, "main");
+  const back = hook(store, ["status"]);
+  assert.equal(back.room, "main");
+  // Pricing was entered and left in the pane: nothing new on its row, though
+  // Claude hasn't read it (its own read mark is untouched).
+  assert.equal(back.elsewhere[0].unread, 0);
+  assert.equal(store.inner(RID).unread().length, 1);
 });
 
 test("after the pane switches room, the next prompt tells the agent the room it's in now, once", () => {

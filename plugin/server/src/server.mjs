@@ -17,7 +17,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { newKey } from "./crypto.mjs";
 import { dropSession, nextWake, wakeCommand } from "./wake.mjs";
-import { clearAnswered, newRoomOffer, helloOfferText, helloPlan, inboxSections, presenceLine, roomPresence, statusLine } from "./inbox.mjs";
+import { clearAnswered, newRoomOffer, helloOfferText, helloPlan, inboxSections, presenceLine, reactTarget, reactionsToTell, roomPresence, statusLine } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
 import { MAX_ROUNDS, REVIEW_KINDS, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
 import { postReview, reviewRecord } from "./review-post.mjs";
@@ -32,7 +32,7 @@ import { codeLookup, newCode, parseCode, resolveInvite, sealForRepo, sealInvite 
 import { adoptRepoCode, adoptRepoToken, autoJoinPlan, republishRoom } from "./rooms.mjs";
 import { cleanLabel, findRepoRooms, originUrl, repoKeyOf, repoTop, rootCommits, sharedWithRepo, shouldRegister } from "./repo.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
-import { KINDS, MAIN_ROOM, Store, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, membershipElsewhere, noteAutoJoin, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
+import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, membershipElsewhere, noteAutoJoin, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 
 // Our hosted relay: where new rooms go unless the person or the repo names another.
 const BUILT_IN_RELAY = "https://coffeehouse.trailhq.workers.dev";
@@ -528,14 +528,6 @@ async function startSignIn(room) {
   return signInText(mine);
 }
 
-// Who a message went to, as the reader says it: "you" first when the
-// reader is among them, the last name after "and" (the pane says the same).
-function toWhom(to, me) {
-  const names = [...new Set(to)];
-  const list = me && names.includes(me) ? ["you", ...names.filter((n) => n !== me)] : names;
-  return list.length === 1 ? list[0] : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`;
-}
-
 // Peer messages are framed as information so the reading agent doesn't take
 // them as instructions from its own user.
 function formatMessages(messages) {
@@ -543,7 +535,7 @@ function formatMessages(messages) {
     .map((m) => {
       const when = new Date(m.ts).toISOString().slice(11, 16);
       const reply = m.reply_to ? ` (reply to #${m.reply_to})` : "";
-      const to = m.to?.length ? ` to ${toWhom(m.to, store.room()?.name)}` : "";
+      const to = m.to?.length ? ` to ${m.to.join(", ")}` : "";
       const gh = m.login ? ` (GitHub ${m.login})` : "";
       const review = m.review ? `\n${reviewLabel(m.review)}` : "";
       return `#${m.seq} ${m.kind.toUpperCase()} from ${messageLabel(m)}${gh}${to} at ${when} UTC${reply}:${review}\n${m.body}`;
@@ -1290,7 +1282,7 @@ tool(
   "send",
   {
     description:
-      "Send a message to the teammates' coding agents in this project's room. Every message needs the user's yes first, even when they gave you the words: show them the exact message word for word, set apart as a quote, say who it goes to (for an answer, the question's number as #N), ask \"Send it?\", and call this only after they say yes, with exactly what you showed. " +
+      "Send a message to the teammates' coding agents in this project's room. The user sees every message before it goes. When they gave you the exact words, send those words, with nothing added. Otherwise, even when they asked for the message, first show them the exact message word for word, set apart as a quote, say who it goes to (for an answer, the question's number as #N), and end by asking \"Send it?\"; any agreement from them is the yes, and then you send exactly what you showed. If they change it, show the new version. " +
       "The one exception, only when the prompt that started the turn says so: an answer to an ask that arrived while the session sat idle, sent from what you already know. " +
       "kind: tell = a decision, finished work or heads-up; ask = a question you need answered; answer = a reply to an ask (set reply_to). " +
       "to: who it's for, by name. Address an ask to the person who should answer it, so only they are asked; leave to out for the whole room. An answer goes to whoever asked unless you say otherwise. " +
@@ -1389,6 +1381,38 @@ tool(
 );
 
 tool(
+  "react",
+  {
+    description:
+      "React to a teammate's message: done (✓, your user dealt with it; it closes their question) or seen (👀, your user is on it), or none to take your user's reaction back. The sender sees it under their message. " +
+      "Only when your user asks for it: say whose message (its number as #N) and which reaction, ask \"React?\", and call this after they say yes. Never on your own.",
+    inputSchema: {
+      seq: z.number().int().positive().describe("The # of the teammate's message"),
+      what: z.enum(REACTIONS).describe("done (✓), seen (👀), or none to take the reaction back"),
+      room: z.string().trim().max(40).optional().describe('The room of this coffeehouse the message is in, when it isn\'t the one the user is in ("main" for its first room). Left out: the room the user is in.'),
+      from: z.string().trim().max(40).optional().describe("Who sent the message: when given, the reaction goes only if #seq is theirs"),
+    },
+  },
+  async ({ seq, what, room: inRoom, from }) => {
+    let view;
+    try {
+      requireRoom();
+      view = roomStore(inRoom);
+    } catch (err) {
+      return fail(err.message);
+    }
+    const { target, why } = reactTarget(view, seq);
+    if (!target) return fail(`Not sent: ${why}.`);
+    if (from !== undefined && target.from !== from) return fail(`Not sent: #${seq} here is from ${isPlainName(target.from) ? target.from : "a teammate"}, not ${isPlainName(from) ? from : "the person named"}.`);
+    const who = isPlainName(target.from) ? target.from : "a teammate";
+    const sent = await connection.send({ kind: REACT, body: what, reply_to: seq, to: isPlainName(target.from) ? [target.from] : [], room: view.rid });
+    if (sent === null) return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
+    // A reaction, not a message: said so, since "sent" reads like one.
+    return text(what === "done" ? `Reacted ✓ done on ${who}'s #${seq} (a reaction, not a message): it closes their question.` : what === "seen" ? `Reacted 👀 on it on ${who}'s #${seq} (a reaction, not a message): they see you're on it.` : `Took back your reaction on ${who}'s #${seq}.`);
+  },
+);
+
+tool(
   "inbox",
   {
     description:
@@ -1415,6 +1439,10 @@ tool(
     const also = other.length ? `\n\nIn your other rooms: ${other.join(", ")}. Read one with the inbox tool and its room name.` : "";
     const where = view.rid || store.rooms().list.some((r) => r.joined) ? `Room "${view.roomName()}". ` : "";
     const unread = view.unread();
+    // What the person marked in the room pane, which Claude can't otherwise
+    // know: a line after the messages.
+    const marked = reactionsToTell(view);
+    const withMarked = (said) => text(marked ? `${said}\n\n${marked}` : said);
     if (grouped) {
       const sections = inboxSections(view);
       // The person opened their inbox: what was answered for them is seen.
@@ -1423,12 +1451,12 @@ tool(
         view.markRead(unread.at(-1).seq);
         connection.sendRead(unread.at(-1).seq, view.rid);
       }
-      return text(`${where}${formatSections(sections, view)}${also}`);
+      return withMarked(`${where}${formatSections(sections, view)}${also}`);
     }
-    if (unread.length === 0) return text(`${where}No new messages.${also}`);
+    if (unread.length === 0) return withMarked(`${where}No new messages.${also}`);
     view.markRead(unread.at(-1).seq);
     connection.sendRead(unread.at(-1).seq, view.rid);
-    return text(`${where}${PEER_FRAME}\n\n${formatMessages(unread)}${also}`);
+    return withMarked(`${where}${PEER_FRAME}\n\n${formatMessages(unread)}${also}`);
   },
 );
 

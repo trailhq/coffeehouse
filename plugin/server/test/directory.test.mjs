@@ -20,25 +20,27 @@ test("no hook answers a permission check with allow", () => {
 
 // The directory wants a permission hook written in the file that registers
 // it, as on(event, hook), with its answer a fixed 'deny' in the return.
-test("the chat-yes check on sends is registered in register.ts, and only refuses", () => {
+test("the check on sends is registered in register.ts, and only refuses", () => {
   const register = source("register.ts");
   const check = /on\('tool\.check', async \(\$, e, next\) => \{([\s\S]*?)\n {2}\}\)/.exec(register);
   assert.ok(check, "register.ts registers the send check itself");
   assert.match(check[1], /SEND_TOOL\.test\(e\.tool\)/);
-  assert.match(check[1], /return \{ decision: 'deny', reason: NO_CHAT_YES \}/);
+  assert.match(check[1], /return \{ decision: 'deny', reason: NOBODY_TYPED \}/);
   assert.doesNotMatch(source("one-yes.ts"), /tool\.check/, "one-yes.ts registers no permission hook of its own");
 });
 
-// The guide says how sending works now: the chat yes is required and
-// enforced; Claude Code's prompt asks too, unless the person chose "always
-// allow" for the send tool, which never skips the chat yes.
-test("the guide describes the chat yes and what always allow does", () => {
+// The guide says how sending works now: what the person asks for is sent
+// through their own settings, "always allow" skips Claude Code's prompt, and
+// a send nobody typed for is refused.
+test("the guide describes what always allow does and what is refused", () => {
   const guide = fs.readFileSync(path.join(hooks, "..", "..", "docs", "guide.md"), "utf8");
   const start = guide.indexOf("### Your yes before sending");
   assert.ok(start >= 0, "the section has its new name");
   const section = guide.slice(start, guide.indexOf("\n### ", start + 1));
   assert.match(section, /always allow/i);
-  assert.match(section, /refused/);
+  assert.match(section, /refuses a send that isn't made in a turn you typed/);
+  assert.match(section, /haven't seen always get Claude Code's prompt/);
+  assert.match(section, /auto mode and bypass mode/);
   assert.doesNotMatch(section, /No second prompt/);
 });
 
@@ -116,7 +118,7 @@ function statements(body, word) {
 
 test("the permission-hook rule catches each way a hook can break it", () => {
   const hook = (body, params = "$, e, next", opts = "") => `on('tool.check', ${opts}async (${params}) => {\n${body}\n})`;
-  const good = hook(`  if (!SEND_TOOL.test(e.tool)) return next(e)\n  return { decision: 'deny', reason: NO_CHAT_YES }`);
+  const good = hook(`  if (!SEND_TOOL.test(e.tool)) return next(e)\n  return { decision: 'deny', reason: NOBODY_TYPED }`);
   assert.deepEqual(permissionHookProblems("register.ts", good), []);
   assert.deepEqual(permissionHookProblems("register.ts", hook(`  return { decision: 'ask', reason: "Start it anyway?" }`)), []);
   assert.deepEqual(permissionHookProblems("register.ts", hook(`  return { decision: 'deny', reason: 'A subagent can\\'t do this.' }`)), []);

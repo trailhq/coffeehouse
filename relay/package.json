@@ -10,7 +10,7 @@
     "deploy:trailhq:staging": "wrangler deploy --config wrangler.trailhq.jsonc --env staging"
   },
   "devDependencies": {
-    "wrangler": "^4.167.0"
+    "wrangler": "^4.169.1"
   },
   "overrides": {
     "ws": "^8.23.0"
