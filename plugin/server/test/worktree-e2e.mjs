@@ -44,6 +44,16 @@ const refused = await impostor.call("join", { invite, name: "Prats" });
 assert.ok(!refused.ok && /already taken/.test(refused.out), "someone else still can't take the name");
 const sent = await worktree.call("send", { kind: "tell", body: "From the worktree." });
 assert.ok(sent.ok, sent.out);
-for (const s of [clone, worktree, impostor]) await s.client.close();
+// Leaving and coming back under the same name: the name stays yours.
+const solo = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-solo-"));
+const first = await session(solo, "solo");
+assert.ok((await first.call("join", { invite, name: "Sam" })).ok, "Sam joins");
+const left = await first.call("leave");
+assert.match(left.out, /join with the same invite as "Sam"/, left.out);
+const back = await first.call("join", { invite, name: "Sam" });
+assert.ok(back.ok, `rejoining after leaving keeps the name: ${back.out}`);
+const steal = await impostor.call("join", { invite, name: "Sam" });
+assert.ok(!steal.ok && /already taken/.test(steal.out), "someone else still can't take it");
+for (const s of [clone, worktree, impostor, first]) await s.client.close();
 console.log("WORKTREE PASS");
 process.exit(0);

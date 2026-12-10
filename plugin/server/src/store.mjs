@@ -655,6 +655,53 @@ export function membershipElsewhere(home, relayUrl, roomId) {
   return null;
 }
 
+// Memberships given up by leaving, so rejoining under the same name works.
+// The relay keeps a name with the member secret that first used it; leaving
+// deletes the folder's room.json, and with it the only copy of that secret,
+// so a rejoin was refused as "taken" and needed a new name every time. Kept
+// in <home>/left.json with the same file mode as room keys, per room and
+// relay, and handed back only to a join of that same room on that same
+// relay under that same name (principle 5). One entry per room: the latest.
+const LEFT_FILE = "left.json";
+const LEFT_KEEP = 200;
+
+function readLeft(home) {
+  try {
+    const all = JSON.parse(fs.readFileSync(path.join(home, LEFT_FILE), "utf8"));
+    return Array.isArray(all) ? all : [];
+  } catch (err) {
+    if (err.code === "ENOENT" || err instanceof SyntaxError) return [];
+    throw err;
+  }
+}
+
+export function rememberLeft(home, room) {
+  if (typeof room?.member !== "string" || !isPlainName(room.name) || !room.room || !room.relayUrl) return;
+  const kept = readLeft(home).filter((e) => !(e.room === room.room && safeSameRelay(e.relayUrl, room.relayUrl)));
+  kept.push({ relayUrl: room.relayUrl, room: room.room, name: room.name, member: room.member, at: Date.now() });
+  fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
+  const tmp = path.join(home, `${LEFT_FILE}.${process.pid}.tmp`);
+  fs.writeFileSync(tmp, JSON.stringify(kept.slice(-LEFT_KEEP), null, 2), { mode: FILE_MODE });
+  fs.renameSync(tmp, path.join(home, LEFT_FILE));
+}
+
+// The member secret this person left the room with, if they rejoin under
+// the same name; null otherwise.
+export function leftMembership(home, relayUrl, roomId, name) {
+  const hit = readLeft(home)
+    .filter((e) => e.room === roomId && e.name === name && typeof e.member === "string" && safeSameRelay(e.relayUrl, relayUrl))
+    .pop();
+  return hit ? { name: hit.name, member: hit.member } : null;
+}
+
+function safeSameRelay(a, b) {
+  try {
+    return sameRelay(a, b);
+  } catch {
+    return false;
+  }
+}
+
 // What a room inside a coffeehouse may be called: lowercase letters, digits
 // and hyphens, like a branch or a channel. It is a teammate's text that
 // reaches the agent, so nothing else gets through. "main" is the room every

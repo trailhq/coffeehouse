@@ -41323,6 +41323,37 @@ function membershipElsewhere(home2, relayUrl, roomId) {
   }
   return null;
 }
+var LEFT_FILE = "left.json";
+var LEFT_KEEP = 200;
+function readLeft(home2) {
+  try {
+    const all = JSON.parse(fs3.readFileSync(path3.join(home2, LEFT_FILE), "utf8"));
+    return Array.isArray(all) ? all : [];
+  } catch (err) {
+    if (err.code === "ENOENT" || err instanceof SyntaxError) return [];
+    throw err;
+  }
+}
+function rememberLeft(home2, room) {
+  if (typeof room?.member !== "string" || !isPlainName(room.name) || !room.room || !room.relayUrl) return;
+  const kept = readLeft(home2).filter((e) => !(e.room === room.room && safeSameRelay(e.relayUrl, room.relayUrl)));
+  kept.push({ relayUrl: room.relayUrl, room: room.room, name: room.name, member: room.member, at: Date.now() });
+  fs3.mkdirSync(home2, { recursive: true, mode: DIR_MODE });
+  const tmp = path3.join(home2, `${LEFT_FILE}.${process.pid}.tmp`);
+  fs3.writeFileSync(tmp, JSON.stringify(kept.slice(-LEFT_KEEP), null, 2), { mode: FILE_MODE });
+  fs3.renameSync(tmp, path3.join(home2, LEFT_FILE));
+}
+function leftMembership(home2, relayUrl, roomId, name) {
+  const hit = readLeft(home2).filter((e) => e.room === roomId && e.name === name && typeof e.member === "string" && safeSameRelay(e.relayUrl, relayUrl)).pop();
+  return hit ? { name: hit.name, member: hit.member } : null;
+}
+function safeSameRelay(a, b) {
+  try {
+    return sameRelay(a, b);
+  } catch {
+    return false;
+  }
+}
 var MAIN_ROOM2 = "main";
 var ROOM_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
 function isRoomName(name) {
@@ -44327,8 +44358,9 @@ tool(
     const expected = chosen?.room ?? publishedRoomFor(pasted, parts.relayUrl);
     if (expected && parts.room !== expected) return fail("The code this repo publishes opens another room than the one it names, so it wasn't used. Ask the repo's owners to publish it again.");
     const { ticket, by, ...credentials } = parts;
-    const mine = membershipElsewhere(home, parts.relayUrl, parts.room);
-    const member = pending?.member ?? (mine && mine.name === name.trim() ? mine.member : newMemberSecret());
+    const elsewhere = membershipElsewhere(home, parts.relayUrl, parts.room);
+    const mine = elsewhere && elsewhere.name === name.trim() ? elsewhere : leftMembership(home, parts.relayUrl, parts.room, name.trim());
+    const member = pending?.member ?? (mine ? mine.member : newMemberSecret());
     if (ticket) {
       try {
         await redeemTicket(parts, { ticket, member, name: name.trim() });
@@ -45280,13 +45312,21 @@ tool(
     }
     connection?.close();
     connection = null;
+    let kept = true;
+    try {
+      rememberLeft(home, left);
+    } catch (err) {
+      kept = false;
+      log(`coffeehouse: couldn't keep the membership for a rejoin: ${err.message}`);
+    }
     store.leave();
     try {
       noteAutoJoin(home, store.projectDir, { state: "left", room: left.room, at: Date.now() });
     } catch (err) {
       log(`coffeehouse: couldn't record leaving: ${err.message}`);
     }
-    return text("Left the room and deleted the local messages. Teammates keep their own copies.");
+    const again = kept && isPlainName(left.name) ? ` To come back, join with the same invite as "${left.name}"; the name stays yours.` : "";
+    return text(`Left the room and deleted the local messages. Teammates keep their own copies.${again}`);
   }
 );
 function alreadyInRoom() {

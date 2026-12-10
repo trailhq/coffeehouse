@@ -32,7 +32,7 @@ import { codeLookup, newCode, parseCode, resolveInvite, sealForRepo, sealInvite 
 import { adoptRepoCode, adoptRepoToken, autoJoinPlan, republishRoom } from "./rooms.mjs";
 import { cleanLabel, findRepoRooms, originUrl, repoKeyOf, repoTop, rootCommits, sharedWithRepo, shouldRegister } from "./repo.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
-import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, membershipElsewhere, noteAutoJoin, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
+import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 
 // Our hosted relay: where new rooms go unless the person or the repo names another.
 const BUILT_IN_RELAY = "https://coffeehouse.trailhq.workers.dev";
@@ -1081,9 +1081,11 @@ tool(
     if (expected && parts.room !== expected) return fail("The code this repo publishes opens another room than the one it names, so it wasn't used. Ask the repo's owners to publish it again.");
     // by: who made the code, when it says (see sealInvite).
     const { ticket, by, ...credentials } = parts;
-    // The same person joining from another folder (a worktree) keeps their name.
-    const mine = membershipElsewhere(home, parts.relayUrl, parts.room);
-    const member = pending?.member ?? (mine && mine.name === name.trim() ? mine.member : newMemberSecret());
+    // The same person joining from another folder (a worktree), or coming
+    // back after leaving, keeps their name.
+    const elsewhere = membershipElsewhere(home, parts.relayUrl, parts.room);
+    const mine = elsewhere && elsewhere.name === name.trim() ? elsewhere : leftMembership(home, parts.relayUrl, parts.room, name.trim());
+    const member = pending?.member ?? (mine ? mine.member : newMemberSecret());
     if (ticket) {
       try {
         await redeemTicket(parts, { ticket, member, name: name.trim() });
@@ -2244,6 +2246,15 @@ tool(
     }
     connection?.close();
     connection = null;
+    // Keep the member secret, so rejoining under the same name works: the
+    // relay still holds the name for it.
+    let kept = true;
+    try {
+      rememberLeft(home, left);
+    } catch (err) {
+      kept = false;
+      log(`coffeehouse: couldn't keep the membership for a rejoin: ${err.message}`);
+    }
     store.leave();
     // Left by the person: this folder's room isn't joined by itself again.
     try {
@@ -2251,7 +2262,8 @@ tool(
     } catch (err) {
       log(`coffeehouse: couldn't record leaving: ${err.message}`);
     }
-    return text("Left the room and deleted the local messages. Teammates keep their own copies.");
+    const again = kept && isPlainName(left.name) ? ` To come back, join with the same invite as "${left.name}"; the name stays yours.` : "";
+    return text(`Left the room and deleted the local messages. Teammates keep their own copies.${again}`);
   },
 );
 
