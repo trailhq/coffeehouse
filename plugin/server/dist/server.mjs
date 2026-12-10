@@ -44595,6 +44595,16 @@ tool(
     const known = /* @__PURE__ */ new Set([...store.state().members, ...view.followers(), ...view.messages().map((m) => m.from)]);
     const named = to?.length ? to.map((n) => recipientName(n, known)) : null;
     if (review) {
+      if (REVIEW_ASKS.includes(review?.kind)) {
+        const away2 = (named ?? []).filter((n) => !known.has(n) || view.rid && !view.followers().includes(n));
+        if (away2.length) {
+          const person = (n) => new RegExp(`^(.+)${AGENT_LABEL}$`).exec(n)?.[1] ?? n;
+          const who = [...new Set(away2.map(person))];
+          return fail(
+            `Not sent: ${who.join(", ")} ${who.length === 1 ? "isn't" : "aren't"} in this room, so a review request wouldn't reach them. Check the name with the status tool, and tell your user who is in the room; if they're in the coffeehouse but in another room, they can join this one.`
+          );
+        }
+      }
       const why = reviewSendError(review, { kind, to, reply_to, body }) ?? reviewRoundError(view, review, { to: named, body });
       if (why) return fail(`Not sent: ${why}.`);
       if (review.kind === "decisions") {

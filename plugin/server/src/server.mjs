@@ -19,7 +19,7 @@ import { newKey } from "./crypto.mjs";
 import { dropSession, nextWake, wakeCommand } from "./wake.mjs";
 import { clearAnswered, newRoomOffer, helloOfferText, helloPlan, inboxSections, presenceLine, reactTarget, reactionsToTell, roomPresence, statusLine } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
-import { MAX_ROUNDS, REVIEW_KINDS, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, postOffer, reviewAskFor, reviewLabel, reviewNote, reviewProgress, reviewRoundError, reviewSendError, splitFindings } from "./review.mjs";
+import { MAX_ROUNDS, REVIEW_ASKS, REVIEW_KINDS, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, postOffer, reviewAskFor, reviewLabel, reviewNote, reviewProgress, reviewRoundError, reviewSendError, splitFindings } from "./review.mjs";
 import { postReview, reviewRecord } from "./review-post.mjs";
 import { checkoutReview, removeCopy, reviewChecks, reviewDiff, reviewFile, runCheck } from "./review-copy.mjs";
 import { AGENT_LABEL, agentTag, clientFeatures, experimentalWakeDeclared, hint, installText, inviteReply, inviteText, isPlaceholderName, PLACEHOLDER_NAME, messageLabel, placeholderNameAnswer, plainClient, recipientName } from "./agent.mjs";
@@ -1333,6 +1333,21 @@ tool(
     // Resolved before any check, so every check reads who it really goes to.
     const named = to?.length ? to.map((n) => recipientName(n, known)) : null;
     if (review) {
+      // A request or fixes wakes the reviewer it names. Sent to someone who
+      // isn't in this room, it reaches nobody while the author thinks a
+      // review is coming: not sent. Other messages only get a note (below).
+      if (REVIEW_ASKS.includes(review?.kind)) {
+        const away = (named ?? []).filter((n) => !known.has(n) || (view.rid && !view.followers().includes(n)));
+        if (away.length) {
+          // Named as the person, though their agent's label was written.
+          const person = (n) => new RegExp(`^(.+)${AGENT_LABEL}$`).exec(n)?.[1] ?? n;
+          const who = [...new Set(away.map(person))];
+          return fail(
+            `Not sent: ${who.join(", ")} ${who.length === 1 ? "isn't" : "aren't"} in this room, so a review request wouldn't reach them. ` +
+              "Check the name with the status tool, and tell your user who is in the room; if they're in the coffeehouse but in another room, they can join this one.",
+          );
+        }
+      }
       const why = reviewSendError(review, { kind, to, reply_to, body }) ?? reviewRoundError(view, review, { to: named, body });
       if (why) return fail(`Not sent: ${why}.`);
       // A reviewer's decisions end their list, so they are sent only as

@@ -481,3 +481,23 @@ test("after feedback the person said yes to posting too, the send says to post i
   assert.doesNotMatch(now, /its own yes/);
   assert.match(postOffer({ ...REVIEW, kind: "findings" }, owned, 3), /its own yes/, "without a draft, posting is still offered on its own");
 });
+
+// A review request goes to the reviewer by name and wakes them. Sent to
+// someone who isn't in the room, it reaches nobody while the author thinks
+// a review is coming, so it isn't sent at all. The skill already says to
+// stop; the server holds it for any agent.
+test("a review request or fixes to someone who isn't in this room is refused, naming them", async () => {
+  const room = reviewRoom({ me: "Rushabh" });
+  const s = await startServer({ home: room.home, cwd: room.folder, client: { name: "claude-code", version: "2.1.0" } });
+  try {
+    const request = await s.call("send", { kind: "ask", to: ["Taylor"], body: REQUEST_BODY, review: room.review });
+    assert.equal(request.isError, true, request.text);
+    assert.match(request.text, /^Not sent: Taylor isn't in this room, so a review request wouldn't reach them/);
+    assert.match(request.text, /status/);
+    const fixes = await s.call("send", { kind: "ask", to: ["Taylor's Claude"], body: "**Points:**\n1. Fixed.\n**Also changed:** nothing else.", review: { ...room.review, kind: "fixes" } });
+    assert.equal(fixes.isError, true, fixes.text);
+    assert.match(fixes.text, /Taylor isn't in this room/);
+  } finally {
+    await s.client.close();
+  }
+});
