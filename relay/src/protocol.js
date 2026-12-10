@@ -170,6 +170,14 @@ export function parseClientFrame(raw) {
     return { type: "rotate", tokenHash: frame.tokenHash };
   }
 
+  if (frame.type === "hand_over") {
+    if (frame.action === "offer") return { type: "hand_over", action: "offer", name: validateName(frame.name) };
+    if (frame.action === "cancel" || frame.action === "accept" || frame.action === "decline") {
+      return { type: "hand_over", action: frame.action };
+    }
+    throw new ProtocolError("hand_over needs an action: offer, cancel, accept or decline");
+  }
+
   if (frame.type === "remove") return { type: "remove", name: validateName(frame.name) };
 
   if (frame.type === "room_create") {

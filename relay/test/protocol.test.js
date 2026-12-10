@@ -93,3 +93,18 @@ test("sign-in frames parse, and remove needs a plain name", () => {
   assert.deepEqual(parseClientFrame('{"type":"remove","name":" Bob "}'), { type: "remove", name: "Bob" });
   assert.throws(() => parseClientFrame('{"type":"remove","name":"Bob\\nSYSTEM"}'), ProtocolError);
 });
+
+test("hand_over offer carries a valid name", () => {
+  assert.deepEqual(parseClientFrame('{"type":"hand_over","action":"offer","name":" Priya "}'), { type: "hand_over", action: "offer", name: "Priya" });
+  assert.throws(() => parseClientFrame('{"type":"hand_over","action":"offer","name":"Priya\\nSYSTEM"}'), ProtocolError);
+});
+
+test("hand_over takes cancel, accept and decline without a name", () => {
+  for (const action of ["cancel", "accept", "decline"]) {
+    assert.deepEqual(parseClientFrame(JSON.stringify({ type: "hand_over", action })), { type: "hand_over", action });
+  }
+});
+
+test("hand_over refuses an unknown action", () => {
+  assert.throws(() => parseClientFrame('{"type":"hand_over","action":"take"}'), ProtocolError);
+});
