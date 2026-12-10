@@ -237,9 +237,8 @@ test('People and the rooms first, then Needs you, then the room newest first, fi
   // the rooms; then Needs you, newest first, each with Done, On it and Reply
   // in view; then the room's messages, without what's already above.
   expect(at(/^ROOMS/)).toBeGreaterThan(at(/^IN THIS ROOM/))
-  expect(at(/^NEEDS YOU · 2$/)).toBe(at(/^NEEDS YOU/))
-  expect(at(/^NEEDS YOU/)).toBeGreaterThan(at(/^ROOMS/))
-  expect(at(/^Prats → You$/)).toBeGreaterThan(at(/^NEEDS YOU/))
+  expect(at(/^FOR YOU$/)).toBeGreaterThan(at(/^ROOMS/))
+  expect(at(/^Prats → You$/)).toBeGreaterThan(at(/^FOR YOU$/))
   expect(at(/^Rushabh → You · question$/)).toBeGreaterThan(at(/^Prats → You$/))
   for (const seq of [201, 194]) for (const key of ['done', 'seen', 'reply']) expect(await ui.find({ type: 'Button', key: `${key}-${seq}` })).toBeTruthy()
   expect(at(/^MESSAGES$/)).toBeGreaterThan(at(/^Rushabh → You · question$/))
@@ -449,7 +448,7 @@ test('past the eight drawn, Needs you says how many more', async ($, on) => {
   const one = (seq: number) => ({ seq, from: 'Rushabh', kind: 'tell', to: ['Shrish'], body: `note ${seq}`, ago: '1m ago', mine: null, reactions: [] })
   await roomSession($, on, { status: () => ({ ...STATUS, needsYou: Array.from({ length: 8 }, (_, n) => one(300 - n)), needsYouCount: 11 }) }, 'terminal')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', text: 'NEEDS YOU · 11' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'FOR YOU' })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: '+3 more need you: ✓ some of these to see them' })).toBeTruthy()
   await ui.unmount()
 })
@@ -467,7 +466,7 @@ test('two people with the same first name are drawn with their whole names', asy
 test('nothing needs you says so', async ($, on) => {
   await roomSession($, on, { status: () => ({ ...STATUS, questions: [], needsYou: [], needsYouCount: 0 }) }, 'terminal')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', text: 'NEEDS YOU' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'FOR YOU' })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: 'Nothing needs you' })).toBeTruthy()
   await ui.unmount()
 })
@@ -561,7 +560,18 @@ test('a reply Claude drafted waits on the card whole: Send sends it as shown, Ed
   const STATUS_ANSWERED = { ...STATUS, questions: [] }
 
   await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
-  for (const surface of ['desktop', 'terminal'] as const) {
+  // In an app the draft is a row on the card: Use draft puts it in the
+  // prompt, as a reply to that message; nothing is sent from the pane.
+  {
+    status = { ...STATUS, questions: [asked] }
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    expect(await ui.find({ type: 'Button', key: 'send-194' })).toBeFalsy()
+    await ui.press({ key: 'use-194' })
+    expect(filled.at(-1)).toBe(`Reply to Rushabh's question #194 with: ${draft}`)
+    expect(calls).toHaveLength(0)
+    await ui.unmount()
+  }
+  for (const surface of ['terminal'] as const) {
     status = { ...STATUS, questions: [asked] }
     const ui = await $.ui.mount({ ...PANE, surface })
     expect((await ui.find({ type: 'Text', text: /^Suggested reply/ }))?.text).toBe('Suggested reply · from this session')
@@ -612,7 +622,7 @@ test('where the engine refuses a direct call to the server (before 2.1.335), Sen
   on('session.start', (_, e) => ({ cwd: e.cwd }))
 
   await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await ui.press({ key: 'send-194' })
   expect(calls).toHaveLength(1)
   expect(calls[0]).toMatchObject({ tool: SEND, kind: 'answer', reply_to: 194, body: draft })
@@ -690,7 +700,9 @@ test('the pane shows the room on every surface', async ($, on) => {
 
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect(await ui.find({ type: 'Text', text: /^Rushabh → You · question$/ })).toBeTruthy()
+    // The terminal names who it went to; an app draws it as a card.
+    if (surface === 'terminal') expect(await ui.find({ type: 'Text', text: /^Rushabh → You · question$/ })).toBeTruthy()
+    else expect(await ui.find({ type: 'Box', key: 'card-194' })).toBeTruthy()
     expect(await ui.find({ type: 'Button', key: 'reply-194' })).toBeTruthy()
     // Prats is active, a tile; karan and Rushabh are idle, folded under Idle.
     expect(await ui.find({ type: 'Button', key: 'ask-Prats' })).toBeTruthy()
@@ -751,7 +763,7 @@ test('the room stays where it was found when the session moves to another folder
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', text: / Prats$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /(^| )Prats$/ })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -819,7 +831,7 @@ test('People are a grid: you first, then active; idle and offline each folded un
   expect(await keys()).toEqual(['ask-Prats', 'ask-karan', 'ask-Rushabh'])
   expect((await alts()).filter(alt => alt === 'Active' || alt === 'Idle')).toEqual(['Active', 'Active', 'Idle', 'Idle'])
   // Each with their picture above the name in an app; no last words.
-  expect((await alts()).filter(alt => alt !== 'Active' && alt !== 'Idle')).toHaveLength(4)
+  expect((await alts()).filter(alt => alt !== 'Active' && alt !== 'Idle' && alt !== '')).toHaveLength(4)
   // No invite row under the people: Invite is in the header.
   expect(await desk.find({ type: 'Button', key: 'invite-row' })).toBeFalsy()
   expect(await desk.find({ type: 'Text', text: '#37 is reviewed and merged' })).toBeFalsy()
@@ -949,7 +961,7 @@ test("the bar's button brings the pane back to the top of the room, where the re
   await roomSession($, on, { status: () => status, history: () => HISTORY })
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const bar = await $.ui.mount({ plugin: 'coffeehouse', surface: 'desktop', component: 'AbovePrompt', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 5, bodyColumns: 160, scroll: { offset: 0, bodyRows: 4 }, view: {} } })
-  const onRoom = async () => Boolean(await pane.find({ type: 'Text', text: /^NEEDS YOU/ })) && Boolean(await pane.find({ type: 'Text', text: /^Prats → You$/ }))
+  const onRoom = async () => Boolean(await pane.find({ type: 'Text', text: /^FOR YOU$/ })) && Boolean(await pane.find({ type: 'Text', text: /^Prats → You$/ }))
   expect(await onRoom()).toBe(true)
 
   await pressKeyed(pane, 'more-300')
@@ -1431,7 +1443,7 @@ test('a coffeehouse of one: Rooms with main and New room, then Messages, then IN
   expect(at('ROOMS (1)')).toBeLessThan(at('MESSAGES'))
   // Just you: no count; your cell in the grid, and a line that says it's just you so far.
   expect(before).not.toContain('IN THIS ROOM (1)')
-  expect(before.slice(at('IN THIS ROOM') + 1).some(t => / You$/.test(t))).toBe(true)
+  expect(before.slice(at('IN THIS ROOM') + 1).some(t => /(^| )You$/.test(t))).toBe(true)
   expect(at('Just you so far.')).toBeGreaterThan(at('IN THIS ROOM'))
   expect(before).not.toContain('+ Invite a teammate')
   // Anyone invited can join this one, so its code was fetched as the pane opened.
