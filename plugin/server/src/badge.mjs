@@ -6,10 +6,18 @@
 // person is one colour everywhere on a screen.
 
 // Each carries white initials at 4.5:1 or better (WCAG AA), in light and
-// dark themes and in a terminal; a test holds every colour to it.
+// dark themes and in a terminal; a test holds every colour to it. 36 of them,
+// so a room of a dozen rarely has two people of one colour: hues 10° apart
+// around the wheel, taking turns at three tones (bright, deep, between), so
+// colours whose hues are close differ in lightness too. No grey:
+// that is the badge of someone not known yet (the pane's NO_BADGE).
 export const PALETTE = [
-  "#D73644", "#C05422", "#9F691B", "#27844C", "#12817B", "#1D74D5",
-  "#4C5FD5", "#7E4CC2", "#C2408E", "#9A6B45", "#5A6B7D", "#0D7E9A",
+  "#C34F4B", "#914330", "#A95023", "#B45C03", "#844E04", "#8F5F02",
+  "#956F03", "#6C5904", "#736C01", "#717B02", "#4A620B", "#43761E",
+  "#268631", "#06683A", "#097957", "#11846E", "#04665E", "#0D7677",
+  "#13808A", "#056374", "#0B7290", "#0B7CAC", "#105E92", "#2F6BB3",
+  "#4A70CD", "#4B5599", "#655EB3", "#8163C7", "#6C4C8F", "#8B54A2",
+  "#A557AA", "#824376", "#A24C80", "#BB4E7F", "#8F3F55", "#AB4854",
 ];
 
 // The relay's rule for one name (relay/src/protocol.js, held to it by a

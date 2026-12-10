@@ -3,7 +3,7 @@ import { breakable, inviteMessages, OLD_ENGINE_TEXT } from '../hooks/room'
 import { expect, test } from 'claude-code/testing'
 import { takePress } from '../hooks/one-yes'
 
-import { CLIP_ROWS, FEED_CLIP_ROWS, NO_BADGE, agentWord, badgeColour, clip, heardHow, hidesRoomText, historyText, HISTORY_TEXT_MAX, letters, roomText, roomView, rowsOf, saidHow, seatCells, seatSvg, SEAT_CELLS } from '../hooks/room-scene'
+import { CLIP_ROWS, FEED_CLIP_ROWS, NO_BADGE, agentWord, badgeColour, badgeSvg, clip, heardHow, hidesRoomText, historyText, HISTORY_TEXT_MAX, letters, roomText, roomView, rowsOf, saidHow } from '../hooks/room-scene'
 
 const PANE = {
   plugin: 'coffeehouse',
@@ -235,7 +235,8 @@ test('People and the rooms first, then Needs you, then the room newest first, fi
   for (const key of ['looked', 'unreads']) expect(await ui.find({ type: 'Button', key })).toBeFalsy()
   // First who is in this room (in a pane this narrow, above the rooms), then
   // the rooms; then Needs you, newest first, each with Done, On it and Reply
-  // in view; then the room's messages, without what's already above.
+  // in view; then the room's messages, which list what's above in its place
+  // in time too, so the feed is the whole conversation.
   expect(at(/^ROOMS/)).toBeGreaterThan(at(/^IN THIS ROOM/))
   expect(at(/^NEEDS YOU · 2$/)).toBe(at(/^NEEDS YOU/))
   expect(at(/^NEEDS YOU/)).toBeGreaterThan(at(/^ROOMS/))
@@ -246,7 +247,7 @@ test('People and the rooms first, then Needs you, then the room newest first, fi
   expect(at(/^karan → room$/)).toBeGreaterThan(at(/^MESSAGES$/))
   expect(at(/^Rushabh → Prats · question$/)).toBeGreaterThan(at(/^karan → room$/))
   expect(at(/^You → room$/)).toBeGreaterThan(at(/^Rushabh → Prats · question$/))
-  expect(texts.filter(t => /^Prats → You$/.test(t))).toHaveLength(1)
+  expect(texts.filter(t => /^Prats → You$/.test(t))).toHaveLength(2)
   // The name line says who it went to, not the agent or what they did.
   expect(texts.some(t => /\(Claude\)|told|asked|answered|For you/.test(t))).toBe(false)
   // The terminal keeps the feed to its words: no Reply there.
@@ -280,8 +281,15 @@ test('a long message takes two rows in the feed, says how much is left, and open
   expect(FEED_CLIP_ROWS).toBe(2)
   await roomSession($, on, { status: () => ({ ...STATUS, questions: [] }), history: () => HISTORY })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  // Read, so dimmed text rather than markdown, but clipped all the same.
-  expect((await ui.find({ type: 'Text', text: /^one/ }))?.text).toBe('one\ntwo…')
+  // Read, so dimmed text rather than markdown, cut at two rows by the
+  // surface, so the rows run to the pane's edge; plain, since a cut can leave
+  // markdown open.
+  const clipped = await ui.find({ type: 'Text', text: /^one/ })
+  expect(clipped?.props.maxLines).toBe(2)
+  expect(clipped?.text).toBe(['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'LAST LINE'].join('\n'))
+  // Read more sits at the end of the words, on their row, not on a row under them.
+  const said = await ui.find({ type: 'Box', key: 'said-300' })
+  expect(said?.props.flexDirection).toBe('row')
   expect((await keyed(ui, 'more-300'))?.props.label).toBe('Read more')
   expect(await ui.find({ type: 'Button', key: 'more-301' })).toBeFalsy()
   await pressKeyed(ui, 'more-300')
@@ -290,7 +298,6 @@ test('a long message takes two rows in the feed, says how much is left, and open
   await ui.unmount()
 })
 
-// Read more takes a line itself, so a message one line too long shows whole.
 // The desktop app focuses the pressed control again by its key after every
 // redraw, which scrolls it back into view: a busy room's polls pulled the
 // window back to Show older however far the person had scrolled. So a
@@ -317,12 +324,17 @@ test('a pressed control is drawn again under a new key, so redraws never pull th
   await ui.unmount()
 })
 
-test('a message only one line over shows whole, with no Read more', async ($, on) => {
+// Read more sits on the words' last row and takes none of its own, so a
+// message one row over two is clipped too; one of two rows is not.
+test('a message of two rows shows whole, with no Read more; one row more is clipped', async ($, on) => {
+  const two = 'one\ntwo'
   const three = 'one\ntwo\nthree'
-  await roomSession($, on, { status: () => ({ ...STATUS, questions: [] }), history: () => ({ messages: [heardMsg(310, 'Rushabh', 'tell', [], three)] }) })
+  await roomSession($, on, { status: () => ({ ...STATUS, questions: [] }), history: () => ({ messages: [heardMsg(310, 'Rushabh', 'tell', [], two), heardMsg(311, 'Rushabh', 'tell', [], three)] }) })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await ui.find({ type: 'Text', text: /^one/ }))?.text).toBe(three)
+  expect((await ui.find({ type: 'Text', text: /^one\ntwo$/ }))?.props.maxLines).toBeUndefined()
   expect(await ui.find({ type: 'Button', key: 'more-310' })).toBeFalsy()
+  expect((await ui.find({ type: 'Text', text: three }))?.props.maxLines).toBe(2)
+  expect(await ui.find({ type: 'Button', key: 'more-311' })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -459,8 +471,8 @@ test('two people with the same first name are drawn with their whole names', asy
   await roomSession($, on, { status: () => status }, 'terminal')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
-  expect(texts.some(t => / Prats Rao$/.test(t))).toBe(true)
-  expect(texts.some(t => / Prats Shah$/.test(t))).toBe(true)
+  expect(texts.some(t => /^Prats Rao$/.test(t))).toBe(true)
+  expect(texts.some(t => /^Prats Shah$/.test(t))).toBe(true)
   await ui.unmount()
 })
 
@@ -472,7 +484,7 @@ test('nothing needs you says so', async ($, on) => {
   await ui.unmount()
 })
 
-test('reactions show as one quiet line under the message', async ($, on) => {
+test('reactions show quietly on the message\'s name line, not on a row of their own', async ($, on) => {
   const history = { messages: [heardMsg(302, 'Shrish', 'ask', ['Prats', 'Rushabh'], 'can you both look at #134?', { reactions: [{ who: 'Prats', what: 'done' }, { who: 'Rushabh', what: 'seen' }] })] }
   await roomSession($, on, { status: () => ({ ...STATUS, questions: [] }), history: () => history }, 'terminal')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
@@ -640,22 +652,14 @@ test('an away teammate says away in place of their dot', async ($, on) => {
   await ui.unmount()
 })
 
-test('a seat is 13 by 3 cells of three words each', () => {
-  const cells = seatCells('asking', true, '#1F7AE0', 'AD')
-  const bytes = SEAT_CELLS.columns * SEAT_CELLS.rows * 3 * 4
-  expect(cells.length).toBe(Math.ceil(bytes / 3) * 4)
-})
-
-test('a seat is the person\'s badge: their colour and initials, no mascot', () => {
-  const svg = seatSvg('here', false, '#1D74D5', 'AD')
+test('a badge in an app is the person\'s initials in a circle of their colour, and only that', () => {
+  const svg = badgeSvg('#1D74D5', 'AD')
+  expect(svg).toContain('<circle')
+  expect(svg).not.toContain('<rect')
   expect(svg).toContain('fill="#1D74D5"')
   expect(svg).toContain('>AD</text>')
-  expect(svg).not.toContain('#D77757')
-  const away = seatSvg('away', false, '#1D74D5', 'AD')
-  expect(away).not.toContain('fill="#1D74D5"')
-  expect(away).toContain('>z</text>')
-  expect(seatSvg('here', false, 'red;stroke:url(x)', '<b>')).toContain(`fill="${NO_BADGE}"`)
-  expect(seatSvg('here', false, '#1D74D5', '<b>')).toContain('>?</text>')
+  expect(badgeSvg('red;stroke:url(x)', '<b>')).toContain(`fill="${NO_BADGE}"`)
+  expect(badgeSvg('#1D74D5', '<b>')).toContain('>?</text>')
 })
 
 test('the agent shows as a known word, and nothing for an agent the room doesn\'t know', () => {
@@ -751,7 +755,7 @@ test('the room stays where it was found when the session moves to another folder
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', text: / Prats$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^Prats$/ })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -776,7 +780,7 @@ test('the pane reads the folder the hooks keep the room for, not the worktree th
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', text: / Prats$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^Prats$/ })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -800,7 +804,7 @@ test('an unfilled CLAUDE_PROJECT_DIR falls back to the session root', async ($, 
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', text: / Prats$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^Prats$/ })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -818,8 +822,10 @@ test('People are a grid: you first, then active; idle and offline each folded un
   await pressKeyed(desk, 'idle')
   expect(await keys()).toEqual(['ask-Prats', 'ask-karan', 'ask-Rushabh'])
   expect((await alts()).filter(alt => alt === 'Active' || alt === 'Idle')).toEqual(['Active', 'Active', 'Idle', 'Idle'])
-  // Each with their picture above the name in an app; no last words.
-  expect((await alts()).filter(alt => alt !== 'Active' && alt !== 'Idle')).toHaveLength(4)
+  // In an app, each is their round badge and name, drawn once: no picture
+  // of them at a table; no last words.
+  expect((await alts()).filter(alt => alt.includes(': '))).toHaveLength(0)
+  expect(((await desk.find({ type: 'Box', key: 'name-me' }))?.children as { type?: string }[] | undefined)?.map(c => c.type)).toEqual(['Svg', 'Text'])
   // No invite row under the people: Invite is in the header.
   expect(await desk.find({ type: 'Button', key: 'invite-row' })).toBeFalsy()
   expect(await desk.find({ type: 'Text', text: '#37 is reviewed and merged' })).toBeFalsy()
@@ -930,7 +936,7 @@ test('a plain /house opens at the room, clipped and at the first five', async ($
   expect((await ui.find({ type: 'Text', text: /^one/ }))?.text).toBe(EIGHT)
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   expect(await ui.find({ type: 'Button', key: 'ask-Prats' })).toBeTruthy()
-  expect((await ui.find({ type: 'Text', text: /^one/ }))?.text).toBe('one\ntwo…')
+  expect((await ui.find({ type: 'Text', text: /^one/ }))?.props.maxLines).toBe(2)
   await ui.unmount()
 })
 
@@ -956,7 +962,7 @@ test("the bar's button brings the pane back to the top of the room, where the re
   expect((await pane.find({ type: 'Text', text: /^one/ }))?.text).toBe(EIGHT)
   await bar.press({ key: 'room' })
   expect(await onRoom()).toBe(true)
-  expect((await pane.find({ type: 'Text', text: /^one/ }))?.text).toBe('one\ntwo…')
+  expect((await pane.find({ type: 'Text', text: /^one/ }))?.props.maxLines).toBe(2)
   await pane.unmount()
   await bar.unmount()
 })
@@ -1431,7 +1437,7 @@ test('a coffeehouse of one: Rooms with main and New room, then Messages, then IN
   expect(at('ROOMS (1)')).toBeLessThan(at('MESSAGES'))
   // Just you: no count; your cell in the grid, and a line that says it's just you so far.
   expect(before).not.toContain('IN THIS ROOM (1)')
-  expect(before.slice(at('IN THIS ROOM') + 1).some(t => / You$/.test(t))).toBe(true)
+  expect(before.slice(at('IN THIS ROOM') + 1).some(t => /^You$/.test(t))).toBe(true)
   expect(at('Just you so far.')).toBeGreaterThan(at('IN THIS ROOM'))
   expect(before).not.toContain('+ Invite a teammate')
   // Anyone invited can join this one, so its code was fetched as the pane opened.
@@ -1602,8 +1608,9 @@ test('the rooms are a list, one to a row, with what needs you elsewhere as a cou
   // with a dot; karan, who isn't in this room, has no cell, only a count.
   const cellAt = (re: RegExp) => people.findIndex(t => re.test(t))
   expect(people[0]).toBe('IN THIS ROOM (4)')
-  expect(cellAt(/ You$/)).toBe(1)
-  expect(cellAt(/ Prats$/)).toBeGreaterThan(cellAt(/ You$/))
+  // The terminal draws the badge, then the name.
+  expect(people.slice(1, 3)).toEqual([' SH ', 'You'])
+  expect(cellAt(/^Prats$/)).toBeGreaterThan(cellAt(/^You$/))
   // Rushabh is idle: under Idle, folded.
   expect(people).toContain('Idle · 1 ▾')
   expect(people.some(t => /karan/.test(t))).toBe(false)
@@ -1611,7 +1618,7 @@ test('the rooms are a list, one to a row, with what needs you elsewhere as a cou
   expect(people.at(-1)).toBe("1 other person in the coffeehouse isn't in this room.")
   await pressKeyed(ui, 'offline')
   const opened = (await ui.findAll({ type: 'Text' })).map(t => String(t.text))
-  expect(opened.some(t => / Dee$/.test(t))).toBe(true)
+  expect(opened.some(t => /^Dee$/.test(t))).toBe(true)
   // Messages under Rooms, with no Unreads filter; the header has only Invite.
   expect(texts.indexOf('MESSAGES')).toBeGreaterThan(texts.indexOf('design'))
   expect(texts).not.toContain('Unreads ')
@@ -1652,7 +1659,7 @@ test("when Start can't reach the server, the toast says so plainly and names no 
 })
 
 // Once a second person is in, inviting more is still one press away.
-test('with others in the coffeehouse, Invite in the header opens the block under the people, and Close shuts it', async ($, on) => {
+test('with others in the coffeehouse, Invite in the header opens the block right under it, and Close or Invite again shuts it', async ($, on) => {
   let made = 0
   ;(on as any)('tool.list', () => ({ value: [{ name: INVITE_TOOL }] }))
   on('mcp.call', () => {
@@ -1675,11 +1682,17 @@ test('with others in the coffeehouse, Invite in the header opens the block under
   expect(made).toBe(1)
   const open = await texts()
   expect(open.slice(open.indexOf('Coffeehouse code'), open.indexOf('Coffeehouse code') + 3)).toEqual(['Coffeehouse code', 'K7QM-4XPA-9RTW-HD3F', 'Send it to a teammate by DM.'])
-  // Opened under the people: one block, never a second at the top.
-  expect(open.indexOf('Coffeehouse code')).toBeGreaterThan(open.findIndex(t => /^IN THIS ROOM/.test(t)))
+  // Opened under the button that opened it, above the people: one block.
+  expect(open.indexOf('Coffeehouse code')).toBeGreaterThan(open.indexOf('× Invite'))
+  expect(open.indexOf('Coffeehouse code')).toBeLessThan(open.findIndex(t => /^IN THIS ROOM/.test(t)))
   expect(open.filter(t => t === 'Coffeehouse code')).toHaveLength(1)
   expect(await keyed(ui, 'copy-invite')).toBeTruthy()
   await ui.press({ key: 'close-invite' })
+  expect(await keyed(ui, 'copy-invite')).toBeFalsy()
+  // The header's button toggles it too.
+  await pressKeyed(ui, 'invite-open')
+  expect(await keyed(ui, 'copy-invite')).toBeTruthy()
+  await pressKeyed(ui, 'invite-open')
   expect(await keyed(ui, 'copy-invite')).toBeFalsy()
 
   // Opened again, the code is kept, not fetched again.
@@ -1718,9 +1731,9 @@ test('You are listed in the room even before you have said anything', async ($, 
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   const texts = (await ui.findAll({ type: 'Text' })).map(t => String(t.text))
-  expect(texts[texts.findIndex(t => /^IN THIS ROOM \(/.test(t)) + 1]).toMatch(/ You$/)
-  // With my own initials on my badge, not a question mark.
-  expect(texts[texts.findIndex(t => /^IN THIS ROOM \(/.test(t)) + 1]).toMatch(/^ AS  You$/)
+  // With my own initials on my badge, not a question mark, then my name.
+  const at = texts.findIndex(t => /^IN THIS ROOM \(/.test(t))
+  expect(texts.slice(at + 1, at + 3)).toEqual([' AS ', 'You'])
   expect(await ui.find({ type: 'Button', key: 'close-invite' })).toBeFalsy()
   await ui.unmount()
 })
