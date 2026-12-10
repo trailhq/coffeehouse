@@ -127,6 +127,61 @@ export type Said = {
 // One thing anyone told the room, as check-inbox's `history` prints it, with
 // the sender's badge.
 export type Heard = Said & Badge & { from: string }
+// A piece of work, as the board draws it: the other person (`for`: who
+// asked you, or who has what you asked), what it is as a phrase after their
+// name (`title`), whose agent is on it (`agentOf`, "you" for your own), its
+// steps and how many are done, and what it waits on, if anything.
+export type Work = Badge & {
+  id: string
+  agentOf: string
+  for: string
+  title: string
+  steps: string[]
+  done: number
+  // What it waits on; `claudeCanDecide` when the agent marked the question
+  // as one it may settle itself (a choice of scope, never a login, money or
+  // anything sent), which offers Let Claude decide.
+  waiting?: { on: string; question: string; claudeCanDecide?: boolean }
+  result?: string
+  // When the work started, as said: "4m ago".
+  since?: string
+  // Their own words with it, and when they sent it, as said: "12m ago".
+  message?: string
+  ago?: string
+  // The person is doing it themselves, not their agent.
+  byPerson?: boolean
+  // Done and sent back to you: it leaves You asked for For you.
+  delivered?: boolean
+  // The room message it came as, so the feed doesn't list it again.
+  seq?: number
+  // Sent to you and not picked up: a question or message, which you answer
+  // (`reply`), or a piece of work, which you or your agent pick up (`task`);
+  // and its words, shown, never put in a prompt.
+  kind?: 'reply' | 'task' | 'result'
+  // A status the sample states outright (a queue, an offline teammate), its
+  // light hover actions, and whether the row is dimmed (nothing to do).
+  status?: { icon?: 'spark' | 'check'; text: string }
+  hover?: string[]
+  dim?: boolean
+  // The room message it came as: who sent it ("you" for you), its kind,
+  // who it went to (empty: the room), and for a review, its stage and the
+  // pull request. The first line is said from this.
+  said?: { from: string; kind: 'tell' | 'ask' | 'answer'; to: string[]; review?: 'request' | 'findings' | 'fixes' | 'waiting' | 'decisions'; pr?: string }
+  body?: string
+  // The grey label after the name, where the sample states it outright.
+  tag?: string
+  // Your Claude's session on it: its task, what it's doing now, a short
+  // detail ("1 of 2 fixed"), whether it stopped on a question for you, and
+  // the agent to show when the row is pressed.
+  session?: { title: string; action?: string; meta?: string; needsInput?: boolean; agentId?: string }
+  // Claude's reply, written and not sent: Use draft puts it in the message box.
+  draft?: string
+}
+// The work the pane shows: what you asked of others, what your agent is
+// doing, and what was sent to you and nobody picked up yet.
+// A person in the sample room, for People while the board is a prototype.
+export type SamplePerson = Badge & { name: string; me?: boolean; agent?: string; status: 'active' | 'idle' | 'away' | 'offline'; said?: string; ago?: string; note?: string }
+export type WorkBoard = { asked: Work[]; onIt: Work[]; incoming: Work[]; done?: Work[]; people?: SamplePerson[] }
 // A folder as the room pane names it: its name, and its path with ~ for home.
 export type Place = { label: string; path: string; shown: string; roomName?: string }
 // A room a repo publishes, in the file it names; its invite only when the
@@ -165,6 +220,11 @@ declare module 'claude-code' {
       feedShown: number
       // The Offline line under People, opened to list them.
       offlineOpen: boolean
+      // Board items handed to your Claude, and the Done fold opened.
+      started: string[]
+      doneOpen: boolean
+      // Board cards marked done, which leave For you for Done today.
+      markedDone: string[]
       // Who is active, opened past the first five; who is idle, opened.
       peopleAll: boolean
       idleOpen: boolean
@@ -185,6 +245,9 @@ declare module 'claude-code' {
       // A field the pane couldn't put the keyboard in: it says to click it.
       fieldNoKeys: string | null
       home: string | null
+      // The work board, and the frame its spinners are on.
+      work: Shaped<WorkBoard | null>
+      workTick: number
     }
   }
 }
