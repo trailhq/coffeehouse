@@ -27,6 +27,7 @@ Especially: reading or sending in a room without its invite, a teammate's messag
 
 - **Message content.** Messages are encrypted on the sender's machine with a key that is in the room's invite and never sent to the relay: AES-256-GCM with a random 96-bit IV per message and the room id bound as additional data, so a message can't be replayed into another room ([`plugin/server/src/crypto.mjs`](plugin/server/src/crypto.mjs)). The relay stores and forwards ciphertext.
 - **The room token.** The relay stores only its hash.
+- **Who runs the coffeehouse.** Its creator and owner move only when the member it was offered to accepts, in Claude Code, by pressing Accept in the room pane or saying yes to Claude Code's prompt. The offer is bound to that member (their secret, or their GitHub account), not to their name, so someone who takes the name later can't accept it. A teammate's message never decides it.
 - **Names.** A name in a room is owned by a secret kept on the machine that first used it. Signing in with GitHub, where a relay offers it, ties the name to an account.
 
 ## What it doesn't
