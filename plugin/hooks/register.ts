@@ -4,6 +4,7 @@ import { headlineHooks, headlineStartHooks, inWokenTurn } from './statusline'
 import { roomHooks } from './room'
 import { NOBODY_TYPED, NOBODY_TYPED_REACT, NOT_SEEN, REACT_DENIED, REACT_NOT_PROPOSED, REACT_TOOL, SEND_DENIED, SEND_TOOL, forgetSaid, proposedReaction, seenByPerson, sentByPerson, takePress } from './one-yes'
 import { SECOND_ROOM_REASON, START_DENIED, START_TOOL, SUBAGENT_SECOND_ROOM, wantsSecondRoom } from './second-room'
+import { ACCEPT_REASON, CANCEL_REASON, DECLINE_REASON, HAND_OVER_ANSWER_TOOL, HAND_OVER_DENIED, HAND_OVER_TOOL, OFFER_REASON, SUBAGENT_HAND_OVER, isAccept, isCancel, takeHandOverPress } from './hand-over'
 
 export type Hooks = (on: On) => void
 
@@ -55,6 +56,21 @@ export const register: Register = on => {
       const mine = await $.tool.check({ tool: e.tool, input: e.input }).catch(() => null)
       if (mine?.decision !== 'allow' && mine?.decision !== 'ask') return { decision: 'deny', reason: REACT_DENIED }
       return { decision: 'ask', reason: REACT_NOT_PROPOSED }
+    }
+    // Handing the coffeehouse over, or answering an offer (hand-over.ts):
+    // never the agent's choice. A subagent's is refused; a fresh press of
+    // Accept or Decline in the pane goes on; anything else always gets
+    // Claude Code's prompt, unless the person's own settings deny it.
+    if (HAND_OVER_TOOL.test(e.tool) || HAND_OVER_ANSWER_TOOL.test(e.tool)) {
+      if (e.agentId !== undefined) return { decision: 'deny', reason: SUBAGENT_HAND_OVER }
+      const answer = HAND_OVER_ANSWER_TOOL.test(e.tool)
+      if (answer && takeHandOverPress(e.input)) return next(e)
+      const own = await $.tool.check({ tool: e.tool, input: e.input }).catch(() => null)
+      if (own?.decision !== 'allow' && own?.decision !== 'ask') return { decision: 'deny', reason: HAND_OVER_DENIED }
+      if (answer && isAccept(e.input)) return { decision: 'ask', reason: ACCEPT_REASON }
+      if (answer) return { decision: 'ask', reason: DECLINE_REASON }
+      if (isCancel(e.input)) return { decision: 'ask', reason: CANCEL_REASON }
+      return { decision: 'ask', reason: OFFER_REASON }
     }
     if (!START_TOOL.test(e.tool) || !wantsSecondRoom(e.input)) return next(e)
     if (e.agentId !== undefined) return { decision: 'deny', reason: SUBAGENT_SECOND_ROOM }

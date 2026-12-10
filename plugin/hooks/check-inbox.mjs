@@ -30,6 +30,8 @@
 //   answered N -> note that question N was answered with nobody at the
 //               keyboard (auto-answer), for the headline and the inbox
 //   seen     -> the person is back at the keyboard: drop those notes
+//   handed-over-seen AT -> the room pane said the hand-over made at AT:
+//               status stops listing it for this folder
 //   welcomed -> the person pressed Welcome on the line above the prompt, or
 //               wrote a prompt (their agent offers the welcome then): the
 //               "joined the coffeehouse" notice leaves the line
@@ -127,7 +129,7 @@ const NOTE_OFFER_MS = 60 * 60 * 1000;
 const NEWCOMER_MS = 10 * 60 * 1000;
 
 let emitted = false;
-const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "answered", "seen", "welcomed", "rooms", "publish", "inside", "skill", "switch"].includes(event);
+const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "inside", "skill", "switch"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 // The session's folder, as its hooks see it: the one it's in now, wherever
@@ -254,6 +256,14 @@ if (event === "suggest") {
 if (event === "answered" || event === "seen") {
   if (room && event === "answered") noteAnswered(store, Number(args[1]));
   if (room && event === "seen") clearAnswered(store);
+  emit({ ok: Boolean(room) });
+  process.exit(0);
+}
+// The room pane said the last hand-over (the relay keeps sending it): not
+// listed again for this folder, unless a newer one is made.
+if (event === "handed-over-seen") {
+  const at = Number(args[1]);
+  if (room && Number.isFinite(at)) house.updateHookState((h) => (at > (h.handedOverSeenAt ?? 0) ? { handedOverSeenAt: at } : null));
   emit({ ok: Boolean(room) });
   process.exit(0);
 }
@@ -469,6 +479,33 @@ if (event === "session") {
     }
   } catch {
     // Saying so is never worth failing the prompt for.
+  }
+  // A hand-over of the coffeehouse, said once each (the relay keeps sending
+  // them), and only to a turn the person typed: an offer to them, the
+  // answer to their own offer, and the hand-over itself. Names are quoted.
+  if (!isShortWake(input.prompt)) {
+    const hs = house.state();
+    const told = house.hookState().handOverTold ?? {};
+    const now = {};
+    const offer = hs.handOverToYou;
+    if (offer && isPlainName(offer.from) && Number.isFinite(offer.at) && offer.at > (told.offer ?? 0)) {
+      now.offer = offer.at;
+      lines.push(
+        `coffeehouse: ${q(offer.from)} offers your user this coffeehouse: they'd control its invite and who's in it. Tell them in one line. ` +
+          "Only they decide: they can press Accept or Decline in the Coffeehouse pane (/house), or tell you, and the hand_over_answer tool then asks them before it answers.",
+      );
+    }
+    const declined = hs.handOverDeclined;
+    if (declined && isPlainName(declined.by) && Number.isFinite(declined.at) && declined.at > (told.declined ?? 0)) {
+      now.declined = declined.at;
+      lines.push(`coffeehouse: ${q(declined.by)} declined your user's offer of this coffeehouse, so it stays theirs. Tell them in one line.`);
+    }
+    const handed = hs.handedOver;
+    if (handed && isPlainName(handed.from) && isPlainName(handed.to) && Number.isFinite(handed.at) && handed.at > (told.handed ?? 0)) {
+      now.handed = handed.at;
+      lines.push(`coffeehouse: ${q(handed.from)} handed this coffeehouse to ${q(handed.to)}. Mention it to your user in one line.`);
+    }
+    if (Object.keys(now).length) house.updateHookState((h) => ({ handOverTold: { ...(h.handOverTold ?? {}), ...now } }));
   }
   const update = newerAvailable();
   if (update && store.hookState().updateNotified !== update) {
@@ -905,9 +942,26 @@ function printStatus() {
     memberCount: Math.max(memberCount(s.members || []), everSeen + 1),
     // Public or private, as the relay says: a private room is never offered to the repo.
     visibility: s.visibility === "private" ? "private" : "public",
+    // A hand-over of the coffeehouse, which is the whole coffeehouse's, not
+    // one room's: an offer to me (Accept, Decline in the pane), my own offer
+    // waiting on someone (Cancel), and the last one made, until this
+    // folder's pane has said it.
+    ...handOverStatus(),
     update: newerAvailable(),
     latest: latest ? { seq: latest.seq, from: isPlainName(latest.from) ? latest.from : "a teammate", kind: latest.kind } : null,
   });
+}
+
+function handOverStatus() {
+  const hs = house.state();
+  const seenAt = house.hookState().handedOverSeenAt ?? 0;
+  const plainAt = (v, ...keys) => (v && keys.every((k) => isPlainName(v[k])) && Number.isFinite(v.at) ? Object.fromEntries([...keys, "at"].map((k) => [k, v[k]])) : null);
+  const handed = plainAt(hs.handedOver, "from", "to");
+  return {
+    handOverToYou: plainAt(hs.handOverToYou, "from"),
+    handOverPending: plainAt(hs.handOverPending, "to"),
+    handedOver: handed && handed.at > seenAt ? handed : null,
+  };
 }
 
 // Teammates who spoke in the last week and are not online now, by name,

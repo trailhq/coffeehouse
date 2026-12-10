@@ -80,7 +80,19 @@ export type Status = {
   waitingOn?: { who: string[] }[]
   // How many messages new to me each teammate sent.
   unreadFrom?: Record<string, number>
+  // A hand-over of the coffeehouse (absent from older scripts): an offer to
+  // me, my own offer waiting on someone, and the last one made, until this
+  // folder's pane has said it.
+  handOverToYou?: { from?: unknown; at?: unknown } | null
+  handOverPending?: { to?: unknown; at?: unknown } | null
+  handedOver?: { from?: unknown; to?: unknown; at?: unknown } | null
 }
+
+// A name the pane may show from a hand-over: plain only, as check-inbox and
+// the relay client already keep them.
+const HAND_NAME = /^[A-Za-z0-9 .'_-]{1,32}$/
+const handName = (v: unknown): v is string => typeof v === 'string' && HAND_NAME.test(v)
+const handAt = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
 // How many waiting questions get a card of their own; the rest are counted.
 export const MAX_ASKS = 2
@@ -311,6 +323,9 @@ export function roomView(s: Status): RoomView {
     memberCount: typeof s.memberCount === 'number' ? s.memberCount : null,
     visibility: s.visibility === 'private' ? ('private' as const) : ('public' as const),
     awayNotes: Object.fromEntries(Object.entries(s.awayNotes ?? {}).filter(([, note]) => typeof note === 'string' && note.trim() !== '')),
+    handOverToYou: s.handOverToYou && handName(s.handOverToYou.from) && handAt(s.handOverToYou.at) ? { from: s.handOverToYou.from, at: s.handOverToYou.at } : null,
+    handOverPending: s.handOverPending && handName(s.handOverPending.to) && handAt(s.handOverPending.at) ? { to: s.handOverPending.to, at: s.handOverPending.at } : null,
+    handedOver: s.handedOver && handName(s.handedOver.from) && handName(s.handedOver.to) && handAt(s.handedOver.at) ? { from: s.handedOver.from, to: s.handedOver.to, at: s.handedOver.at } : null,
   }
 }
 

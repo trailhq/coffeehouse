@@ -7,7 +7,9 @@ import { newKey } from "../src/crypto.mjs";
 import { RelayConnection } from "../src/relay-client.mjs";
 import { Store } from "../src/store.mjs";
 import { isClaudeCode } from "../src/agent.mjs";
-import { WOKEN_TOOLS } from "../src/wake.mjs";
+import { WAKE_MARK, WAKE_SHORT, WOKEN_TOOLS } from "../src/wake.mjs";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 function setup(extra = {}) {
   const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-test-")), "/projects/demo");
@@ -99,4 +101,60 @@ test("WOKEN_TOOLS doesn't match hand_over or hand_over_answer", () => {
     assert.equal(WOKEN_TOOLS.test(`coffeehouse__${name}`), false);
     assert.equal(WOKEN_TOOLS.test(`mcp__coffeehouse__${name}`), false);
   }
+});
+
+// check-inbox, as the room pane and the prompt hook run it.
+const HOOK = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../hooks/check-inbox.mjs");
+function hookRoom(state) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-test-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-"));
+  const store = new Store(home, dir);
+  store.saveRoom({ relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Bo" });
+  store.updateState({ connected: true, members: ["Bo"], ...state });
+  // Who is here is already known, so the prompt says nothing else.
+  store.updateHookState({ lastOnline: [], knownNames: [], knownSince: 0 });
+  const env = { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, CLAUDE_PID: "", CLAUDE_PLUGIN_DATA: "" };
+  const run = (args, input) => execFileSync(process.execPath, [HOOK, ...args], { env, ...(input ? { input: JSON.stringify({ cwd: dir, ...input }) } : {}) }).toString();
+  const status = () => JSON.parse(run(["status"]));
+  const prompt = (text = "hi") => {
+    const out = run(["prompt"], { prompt: text });
+    return out ? (JSON.parse(out).hookSpecificOutput?.additionalContext ?? "") : "";
+  };
+  return { store, run, status, prompt };
+}
+
+test("the pane's status carries the hand-over, and the last one only until the pane has said it", () => {
+  const { run, status } = hookRoom({ handOverToYou: { from: "Ana", at: 5 }, handOverPending: null, handedOver: { from: "Cy", to: "Ana", at: 4 } });
+  const s = status();
+  assert.deepEqual(s.handOverToYou, { from: "Ana", at: 5 });
+  assert.equal(s.handOverPending, null);
+  assert.deepEqual(s.handedOver, { from: "Cy", to: "Ana", at: 4 });
+  assert.deepEqual(JSON.parse(run(["handed-over-seen", "4"])), { ok: true });
+  assert.equal(status().handedOver, null, "said once");
+});
+
+test("a newer hand-over shows again after an older one was said", () => {
+  const { store, run, status } = hookRoom({ handedOver: { from: "Cy", to: "Ana", at: 4 } });
+  run(["handed-over-seen", "4"]);
+  store.updateState({ handedOver: { from: "Ana", to: "Bo", at: 9 } });
+  assert.deepEqual(status().handedOver, { from: "Ana", to: "Bo", at: 9 });
+});
+
+test("the agent hears of an offer and of a hand-over once each, quoted", () => {
+  const { store, prompt } = hookRoom({ handOverToYou: { from: "Ana", at: 5 } });
+  const first = prompt();
+  assert.match(first, /"Ana" offers your user this coffeehouse/);
+  assert.doesNotMatch(prompt(), /offers your user/, "once per offer");
+  store.updateState({ handOverToYou: null, handedOver: { from: "Ana", to: "Bo", at: 9 } });
+  assert.match(prompt(), /"Ana" handed this coffeehouse to "Bo"\./);
+  assert.doesNotMatch(prompt(), /handed this coffeehouse/, "once per hand-over");
+  // A new offer, later, is said again.
+  store.updateState({ handOverToYou: { from: "Bo", at: 12 } });
+  assert.match(prompt(), /"Bo" offers your user this coffeehouse/);
+});
+
+test("a turn Coffeehouse woke doesn't use up the line", () => {
+  const { prompt } = hookRoom({ handedOver: { from: "Ana", to: "Bo", at: 9 } });
+  assert.doesNotMatch(prompt(`A new Coffeehouse message from Ana ${WAKE_MARK}. ${WAKE_SHORT} to read it.`), /handed this coffeehouse/);
+  assert.match(prompt(), /"Ana" handed this coffeehouse to "Bo"/, "said to the person's own next turn");
 });
