@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 // Which room a session is in as it moves between folders (hookProjectDir),
 // and the room name a repo publishes next to its invite.
 import assert from "node:assert/strict";
@@ -98,4 +99,18 @@ test("publishing writes the room's name, and keeps a name the file already has",
   publishRoom(store, os.tmpdir());
   const written = JSON.parse(fs.readFileSync(file, "utf8"));
   assert.deepEqual([written.name, written.relay, repoInvite(dir).room], ["Kept", "https://relay.example", ROOM.room]);
+  // Sharing is the person's choice to list it under the repo too.
+  assert.equal(store.room().repoShare, true);
+});
+
+test("publishing names the room for the repo's origin, as the pane does, not the folder", () => {
+  const home = tmp("coffeehouse-home-");
+  const dir = path.join(tmp("coffeehouse-pub-"), "project");
+  fs.mkdirSync(dir, { recursive: true });
+  execFileSync("git", ["init", "-q", dir]);
+  execFileSync("git", ["-C", dir, "remote", "add", "origin", "git@github.com:acme/storefront.git"]);
+  const store = new Store(home, dir);
+  store.saveRoom(ROOM);
+  assert.equal(publishRoom(store, os.tmpdir()).ok, true);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, ".coffeehouse.json"), "utf8")).name, "storefront");
 });

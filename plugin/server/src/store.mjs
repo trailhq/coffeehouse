@@ -4,6 +4,9 @@
 // <home>/projects/<project-key>/   (home is ~/.coffeehouse, see homeDir)
 //   room.json         the room this project is in: invite, my name
 //   messages.jsonl    every decrypted message, in seq order
+//   reactions.jsonl   every reaction (✓ done, 👀 seen), in seq order: kept
+//                     apart so an older plugin reading this folder (another
+//                     session not yet updated) never shows one as a message
 //   state.json        lastSeq, readSeq, members, presenceKnown, connected,
 //                     receiptSeq (my read mark sent to the room),
 //                     reads (teammate name -> how far they've read)  (written by the server)
@@ -16,9 +19,25 @@ import path from "node:path";
 import { repoInvite } from "./invite.mjs";
 
 export const KINDS = ["tell", "ask", "answer"];
+// A reaction to a teammate's message: done (✓, dealt with; it closes their
+// question) or seen (👀, on it); none takes the person's reaction back
+// (Undo). Sealed as a message of its own kind, which plugins from before
+// reactions drop, and kept out of messages(): it is drawn under the message
+// it reacts to, never as a message.
+export const REACT = "react";
+export const REACTIONS = ["done", "seen", "none"];
+
+// Whether a reaction closes a question, as an answer does: a ✓ from someone
+// other than the asker, and, when the question names who it is for, from one
+// of them. A question to the whole room anyone can close.
+export function closesAsk(ask, r) {
+  if (r.what !== "done" || r.who === ask.from) return false;
+  const to = Array.isArray(ask.to) ? ask.to : [];
+  return to.length === 0 || to.includes(r.who);
+}
 
 // How long an unanswered question counts as pending: a working day.
-const PENDING_MS = 8 * 60 * 60 * 1000;
+export const PENDING_MS = 8 * 60 * 60 * 1000;
 
 // Appending a message takes well under a millisecond; these bound a wait
 // on a lock held by a process that hung or died.
@@ -229,6 +248,41 @@ export function noteAutoJoin(home, dir, patch) {
   const file = path.join(home, AUTO_JOIN_FILE);
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(all, null, 2), { mode: FILE_MODE });
+  fs.renameSync(tmp, file);
+}
+
+// Folders whose agent was told, at a session's start, that Coffeehouse is
+// installed and the folder is in no room: said once per folder, so it never
+// repeats in every session. Kept in the home folder, since a folder with no
+// room has no store of its own. The oldest are dropped past a few hundred.
+const TOLD_NO_ROOM_FILE = "told-no-room.json";
+const TOLD_NO_ROOM_MAX = 500;
+
+function toldNoRoomAll(home) {
+  try {
+    const all = JSON.parse(fs.readFileSync(path.join(home, TOLD_NO_ROOM_FILE), "utf8"));
+    return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+  } catch {
+    return {};
+  }
+}
+
+export function toldNoRoom(home, dir) {
+  return Number.isFinite(toldNoRoomAll(home)[folderKey(dir)]);
+}
+
+export function noteToldNoRoom(home, dir, now = Date.now()) {
+  const all = { ...toldNoRoomAll(home), [folderKey(dir)]: now };
+  const kept = Object.fromEntries(
+    Object.entries(all)
+      .filter(([, at]) => Number.isFinite(at))
+      .sort(([, a], [, b]) => b - a)
+      .slice(0, TOLD_NO_ROOM_MAX),
+  );
+  fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
+  const file = path.join(home, TOLD_NO_ROOM_FILE);
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(kept, null, 2), { mode: FILE_MODE });
   fs.renameSync(tmp, file);
 }
 
@@ -565,8 +619,42 @@ export function membershipElsewhere(home, relayUrl, roomId) {
   return null;
 }
 
+// What a room inside a coffeehouse may be called: lowercase letters, digits
+// and hyphens, like a branch or a channel. It is a teammate's text that
+// reaches the agent, so nothing else gets through. "main" is the room every
+// coffeehouse starts with.
+export const MAIN_ROOM = "main";
+const ROOM_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
+export function isRoomName(name) {
+  return typeof name === "string" && ROOM_NAME.test(name) && name !== MAIN_ROOM;
+}
+// What a person typed, as a room name: "Pricing Page" is "pricing-page".
+export function roomNameFrom(typed) {
+  const name = String(typed ?? "")
+    .trim()
+    .replace(/^#/, "")
+    .toLowerCase()
+    .replace(/[\s_]+/g, "-");
+  return name === MAIN_ROOM || isRoomName(name) ? name : null;
+}
+const ROOM_ID = /^[a-z0-9]{8,32}$/;
+export function isRoomId(id) {
+  return typeof id === "string" && ROOM_ID.test(id);
+}
+// Kept per room; everything else in state.json (who is online, the
+// connection) is the coffeehouse's, and a room's view reads it from there.
+// reactionsTold: how far the reactions Claude was told of go, by message
+// number, which each room counts on its own.
+const ROOM_STATE = ["lastSeq", "readSeq", "receiptSeq", "reads", "unreadable", "reactionsTold"];
+
 export class Store {
-  constructor(home, projectDir) {
+  // rid: a room inside this folder's coffeehouse. The store is then that
+  // room's: its messages, read marks and hook state live in rooms/<rid>/
+  // under the coffeehouse's folder, and everything about the coffeehouse
+  // itself (room.json, who is online, the connection) is read from above.
+  // Without it, the store is the coffeehouse and its main room, as it
+  // always was.
+  constructor(home, projectDir, { rid = null } = {}) {
     let real = projectDir;
     try {
       real = fs.realpathSync(projectDir);
@@ -589,6 +677,101 @@ export class Store {
         this.sharedFrom = clone;
       }
     }
+    this.home = home;
+    this.houseDir = this.dir;
+    this.rid = null;
+    if (rid) {
+      if (!isRoomId(rid)) throw new Error("coffeehouse: bad room id");
+      this.rid = rid;
+      this.dir = path.join(this.houseDir, "rooms", rid);
+    }
+  }
+
+  // The coffeehouse this store's room is in (itself, for the main room).
+  house() {
+    return this.rid ? new Store(this.home, this.projectDir) : this;
+  }
+
+  // A room inside this coffeehouse.
+  inner(rid) {
+    return new Store(this.home, this.projectDir, { rid });
+  }
+
+  // The rooms inside this coffeehouse, as the relay last listed them, names
+  // already unsealed: { supported, list: [{ id, name, visibility, joined,
+  // members, lastSeq, lastTs, createdBy }] }. supported: whether the relay
+  // keeps rooms at all.
+  rooms() {
+    const saved = this.house().readJson("rooms.json", null);
+    const list = Array.isArray(saved?.list) ? saved.list.filter((r) => isRoomId(r?.id) && isRoomName(r?.name)) : [];
+    // archived: rooms archived on the relay, by name: gone from the list,
+    // their names still taken.
+    const archived = Array.isArray(saved?.archived) ? saved.archived.filter((r) => isRoomId(r?.id) && isRoomName(r?.name)) : [];
+    return { supported: saved?.supported === true, list, archived };
+  }
+
+  saveRooms(list, archived = []) {
+    this.house().writeJson("rooms.json", { supported: true, list, archived });
+  }
+
+  // The room this folder is in right now: null for main. A worktree that
+  // shares its clone's coffeehouse keeps a current room of its own. A room
+  // that is gone, or that I no longer follow, is main again.
+  currentRoom() {
+    const house = this.house();
+    const rid = house.readJson("current-room.json", {})[house.projectDir];
+    if (!isRoomId(rid)) return null;
+    return house.rooms().list.some((r) => r.id === rid && r.joined) ? rid : null;
+  }
+
+  // The room this folder was in when it was archived, by name: the pointer
+  // still names it while currentRoom() has fallen back to main, until the
+  // folder is moved (the pane does so once it has said it). Null otherwise.
+  archivedCurrent() {
+    const house = this.house();
+    const rid = house.readJson("current-room.json", {})[house.projectDir];
+    if (!isRoomId(rid)) return null;
+    return house.rooms().archived.find((r) => r.id === rid)?.name ?? null;
+  }
+
+  setCurrentRoom(rid) {
+    const house = this.house();
+    const all = house.readJson("current-room.json", {});
+    if (rid) all[house.projectDir] = rid;
+    else delete all[house.projectDir];
+    house.writeJson("current-room.json", all);
+  }
+
+  // The store of the room this folder is in right now.
+  current() {
+    const rid = this.currentRoom();
+    if (!rid) return this.house();
+    return this.rid === rid ? this : this.house().inner(rid);
+  }
+
+  // What this store's room is called.
+  roomName() {
+    if (!this.rid) return MAIN_ROOM;
+    return this.rooms().list.find((r) => r.id === this.rid)?.name ?? "a room";
+  }
+
+  // The rooms I follow other than this one, each with what is new for me
+  // there: [{ id, name, unread, forMe, ask }]. ask: the oldest question
+  // put to me there that nobody has answered, or null. id is null for main.
+  elsewhere() {
+    const house = this.house();
+    if (!house.room()) return [];
+    const followed = house.rooms().list.filter((r) => r.joined);
+    const views = [{ id: null, name: MAIN_ROOM, store: house }, ...followed.map((r) => ({ id: r.id, name: r.name, store: house.inner(r.id) }))];
+    return views
+      .filter((v) => v.id !== this.rid)
+      .map((v) => {
+        const unread = v.store.unread();
+        const ctx = v.store.forMeContext();
+        const open = new Set(v.store.pending().toAnswer);
+        const ask = unread.find((m) => open.has(m.seq)) ?? null;
+        return { id: v.id, name: v.name, unread: unread.length, forMe: unread.filter((m) => v.store.forMe(m, ctx)).length, ask: ask && { seq: ask.seq, from: ask.from, body: ask.body } };
+      });
   }
 
   file(name) {
@@ -617,18 +800,41 @@ export class Store {
   }
 
   room() {
+    if (this.rid) return this.house().room();
     return this.readJson("room.json", null);
   }
 
   saveRoom(room) {
+    if (this.rid) return this.house().saveRoom(room);
     this.writeJson("room.json", { ...room, projectDir: this.sharedFrom ?? this.projectDir });
   }
 
   state() {
-    return { lastSeq: 0, readSeq: 0, receiptSeq: 0, reads: {}, members: [], connected: false, ...this.readJson("state.json", {}) };
+    const fresh = { lastSeq: 0, readSeq: 0, receiptSeq: 0, reads: {} };
+    if (this.rid) {
+      // Who is online and the connection are the coffeehouse's; how far
+      // this room has been received and read is its own.
+      // "Online" here means the people who follow this room: they are the
+      // ones a message in it reaches.
+      // A room's own marks never fall back to main's: numbers are per room.
+      const { unreadable, reactionsTold, ...house } = this.house().state();
+      const me = this.room()?.name;
+      const followers = this.followers();
+      const here = (names) => (Array.isArray(names) ? names.filter((n) => n === me || followers.includes(n)) : names);
+      return { ...house, members: here(house.members) ?? [], active: here(house.active), ...fresh, ...this.readJson("state.json", {}) };
+    }
+    return { ...fresh, members: [], connected: false, ...this.readJson("state.json", {}) };
   }
 
   updateState(patch) {
+    if (this.rid) {
+      const own = {};
+      const rest = {};
+      for (const [k, v] of Object.entries(patch)) (ROOM_STATE.includes(k) ? own : rest)[k] = v;
+      if (Object.keys(own).length) this.writeJson("state.json", { ...this.readJson("state.json", {}), ...own, updatedAt: Date.now() });
+      if (Object.keys(rest).length) this.house().updateState(rest);
+      return this.state();
+    }
     const next = { ...this.state(), ...patch, updatedAt: Date.now() };
     this.writeJson("state.json", next);
     return next;
@@ -640,12 +846,15 @@ export class Store {
   // `unattended`: the session whose current turn a teammate's message
   // started (see WAKE_MARK); nobody is there, so it doesn't count.
   activity() {
+    // A turn is the session's, whichever room it is in.
+    if (this.rid) return this.house().activity();
     return { turnAt: 0, unattended: null, ...this.readJson("activity.json", {}) };
   }
 
   // Called on every prompt, tool call and stop, so it writes at most once
   // every TURN_NOTE_MS.
   noteTurn({ session = null, prompt = null } = {}, now = Date.now()) {
+    if (this.rid) return this.house().noteTurn({ session, prompt }, now);
     const a = this.activity();
     const key = session ?? "?";
     if (typeof prompt === "string" && prompt.includes(WAKE_MARK)) {
@@ -679,22 +888,59 @@ export class Store {
     });
   }
 
+  // Every message, reactions left out: see reactions(). (A plugin before
+  // reactions.jsonl wrote them here; they are still read as reactions.)
   messages() {
+    return this.allMessages().filter((m) => m.kind !== REACT);
+  }
+
+  // The reactions, oldest first.
+  reactions() {
+    const seen = new Set();
+    return [...this.allMessages().filter((m) => m.kind === REACT), ...this.readLines("reactions.jsonl")]
+      .filter((r) => !seen.has(r.seq) && seen.add(r.seq))
+      .sort((a, b) => a.seq - b.seq);
+  }
+
+  // Each message's reactions by its seq: the latest from each person, in the
+  // order people first reacted.
+  reactionsBySeq() {
+    const by = new Map();
+    for (const r of this.reactions()) {
+      // Only on a message that came before it.
+      if (!Number.isInteger(r.reply_to) || r.reply_to >= r.seq || !REACTIONS.includes(r.body)) continue;
+      const list = by.get(r.reply_to) ?? [];
+      const had = list.findIndex((x) => x.who === r.from);
+      // none takes the person's reaction back.
+      if (r.body === "none") {
+        if (had >= 0) list.splice(had, 1);
+      } else if (had >= 0) list[had].what = r.body;
+      else list.push({ who: r.from, what: r.body });
+      if (list.length) by.set(r.reply_to, list);
+      else by.delete(r.reply_to);
+    }
+    return by;
+  }
+
+  allMessages() {
+    // A seq stored twice (two servers racing, before appends took a lock)
+    // is one message: keep the first copy.
+    const seen = new Set();
+    return this.readLines("messages.jsonl").filter((m) => !seen.has(m.seq) && seen.add(m.seq));
+  }
+
+  readLines(name) {
     let text;
     try {
-      text = fs.readFileSync(this.file("messages.jsonl"), "utf8");
+      text = fs.readFileSync(this.file(name), "utf8");
     } catch (err) {
       if (err.code === "ENOENT") return [];
       throw err;
     }
-    // A seq stored twice (two servers racing, before appends took a lock)
-    // is one message: keep the first copy.
-    const seen = new Set();
     return text
       .split("\n")
       .filter(Boolean)
-      .map((line) => JSON.parse(line))
-      .filter((m) => !seen.has(m.seq) && seen.add(m.seq));
+      .map((line) => JSON.parse(line));
   }
 
   // Appends a message once; returns false if that seq or message id is
@@ -705,10 +951,16 @@ export class Store {
     this.ensureDir();
     return this.withLock("append.lock", () => {
       const { lastSeq } = this.state();
-      if (message.seq <= lastSeq) return false;
-      if (message.id && this.messages().some((m) => m.id === message.id)) return false;
-      fs.appendFileSync(this.file("messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
-      this.updateState({ lastSeq: message.seq });
+      const isReaction = message.kind === REACT;
+      // A reaction is checked against the reactions kept, not lastSeq: an
+      // older session sharing this folder drops it but moves lastSeq past it,
+      // and it would never be kept here.
+      if (isReaction ? this.readLines("reactions.jsonl").some((r) => r.seq === message.seq) : message.seq <= lastSeq) return false;
+      if (message.id && [...this.allMessages(), ...this.readLines("reactions.jsonl")].some((m) => m.id === message.id)) return false;
+      // A reaction goes in a file of its own, which an older plugin sharing
+      // this folder never reads, so it never shows one as a message.
+      fs.appendFileSync(this.file(isReaction ? "reactions.jsonl" : "messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
+      if (message.seq > lastSeq) this.updateState({ lastSeq: message.seq });
       return true;
     });
   }
@@ -773,10 +1025,19 @@ export class Store {
       me: room.name,
       mine: new Set(this.messages().filter((m) => m.from === room.name).map((m) => m.seq)),
       mention: new RegExp(`@${escaped}(?![A-Za-z0-9_])`, "i"),
+      // In a room inside the coffeehouse, state() lists only the people who
+      // follow it: a room of two is a pair however many are in the coffeehouse.
       othersOnline: state.presenceKnown === false ? Infinity : state.members.filter((n) => n !== room.name).length,
       // The person chose to follow the whole room (/coffeehouse:follow).
-      followAll: settings(path.dirname(path.dirname(this.dir))).followAll === true,
+      followAll: settings(this.home).followAll === true,
     };
+  }
+
+  // Who follows this store's room, by name. For main: nobody is listed,
+  // since everyone in the coffeehouse is in it.
+  followers() {
+    if (!this.rid) return [];
+    return this.rooms().list.find((r) => r.id === this.rid)?.members?.filter(isPlainName) ?? [];
   }
 
   unreadForMe() {
@@ -802,7 +1063,10 @@ export class Store {
     if (!room) return { toAnswer: [], awaiting: [] };
     const messages = this.messages();
     const recent = messages.filter((m) => m.kind === "ask" && now - m.ts < PENDING_MS);
-    const answered = (ask) => messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from);
+    // A ✓ closes a question as an answer does (see closesAsk); 👀 doesn't.
+    // Each person's latest reaction counts.
+    const reacted = this.reactionsBySeq();
+    const answered = (ask) => messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from) || (reacted.get(ask.seq) ?? []).some((r) => closesAsk(ask, r));
     // Replies often come as a plain message, not as an answer pointing at the
     // ask. So an ask is also closed once someone else has written after it
     // and its asker has since asked something new that did get answered.
@@ -853,6 +1117,7 @@ export class Store {
   // Moves this project's room, messages and state to another project folder
   // (`to`, a Store for it), for a room saved under the wrong folder.
   moveRoomTo(to) {
+    if (this.rid) return this.house().moveRoomTo(to);
     if (to.room()) throw new Error(`coffeehouse: ${to.projectDir} already has a room`);
     fs.mkdirSync(path.dirname(to.dir), { recursive: true, mode: DIR_MODE });
     fs.renameSync(this.dir, to.dir);
@@ -893,6 +1158,8 @@ export class Store {
   // at most 200 characters with no control characters, ready to show as
   // what they wrote, never as an instruction (see quotedNote).
   away() {
+    // Away notes are sent in the main room and hold for the whole coffeehouse.
+    if (this.rid) return this.house().away();
     const latest = new Map();
     for (const m of this.messages()) if (m.status && isPlainName(m.from)) latest.set(m.from, m);
     const out = {};
@@ -904,6 +1171,8 @@ export class Store {
     if (seq > this.state().readSeq) this.updateState({ readSeq: seq });
   }
 
+  // Leaves the coffeehouse and deletes the local copy, rooms and all. On a
+  // room's own store: forgets only that room's local copy.
   leave() {
     fs.rmSync(this.dir, { recursive: true, force: true });
   }

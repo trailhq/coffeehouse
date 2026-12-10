@@ -1,26 +1,27 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderNode } from 'claude-code'
 
-import type { Ask, Badge, Heard, OpenRoom, Place, RoomView, RoomsHere, SamplePerson, Seat, Work, WorkBoard } from '../types'
-import { CARD, FEED_CLIP_ROWS, ON_BADGE, SEAT_CELLS, SEAT_SIZE, agentWord, badgeColour, clip, heardHow, hidesRoomText, historyText, letters, roomText, roomView, seatCells, seatSvg, shortAgo } from './room-scene'
+import type { Ask, Badge, Heard, MadeInvite, NeedsYou, OpenRoom, Place, RepliedTo, RoomView, RoomsHere, Seat, Work, WorkBoard } from '../types'
+import { CARD, FEED_CLIP_ROWS, ON_BADGE, SEAT_CELLS, SEAT_SIZE, agentWord, badgeColour, clip, gridColumns, hidesRoomText, historyText, letters, roomText, roomView, seatCells, seatSvg, shortAgo } from './room-scene'
 import type { Pose, Status } from './room-scene'
 import type { Hooks } from './register'
-import { SEND_TOOL } from './one-yes'
-import { runNode } from './node'
+import { SEND_TOOL, notePress } from './one-yes'
+import { noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
 
 // The Coffeehouse room as a pane beside the chat, read top to bottom:
 // - The header: the room's name (its own when it has one, else this
 //   folder's, so a person in two rooms can tell which this is), with who is
-//   active and idle and how many people under it, and New message top
-//   right; below, how many messages are new, with Mark all read.
+//   active and idle and how many people under it, and Invite beside
+//   them. Above the feed, how many messages are new, with Mark all read,
+//   and the Unreads filter.
 // - The feed: the room's messages, newest first, five at a time with Show
 //   more. Nothing in it is a to-do: what was sent to you has a For you tag,
 //   as a mention does, and any message has Reply (on hover in an app), which
 //   starts the answer in the prompt box ("Reply to Anirudh's question #12
 //   with: ") for the person to finish; Claude drafts it and nothing is sent
-//   without their yes. New message starts one to the room, or to the people
-//   it names. When Claude already drafted a reply (in a turn it started
+//   without their yes. A new message is written by telling Claude in the
+//   prompt. When Claude already drafted a reply (in a turn it started
 //   for the message), the item shows it whole, with Send, which sends it as
 //   shown, and Edit, which puts it in the prompt. What you haven't looked at
 //   is drawn in full, the rest dimmed: no dots, the header counts them.
@@ -32,7 +33,7 @@ import { coffeehouseTool } from './tool-names'
 // The line above the prompt points here: it says who is active and what
 // was sent to you, and the whole line is a button that opens this pane.
 // It opens by itself in an app when the session is in a room, and stays shut
-// in later sessions once the person closes it, until /room.
+// in later sessions once the person closes it, until /house.
 // In an app, Ask on a teammate's row starts a question to them in the prompt.
 // A long message shows its first two rows, and Read more opens it whole.
 // A teammate's words are shown to the person and never put in a prompt.
@@ -55,8 +56,6 @@ const expanded = atom({ plugin: 'coffeehouse', key: 'expanded' } as const, [], {
 // How many of the feed's messages show; "Show more" adds a page.
 const FEED_PAGE = 5
 const feedShown = atom({ plugin: 'coffeehouse', key: 'feedShown' } as const, FEED_PAGE)
-// Unreads on: the feed shows only what's new to the person. For the session.
-const unreadsOnly = atom({ plugin: 'coffeehouse', key: 'unreadsOnly' } as const, false)
 // The Offline line under People, opened to list them.
 const offlineOpen = atom({ plugin: 'coffeehouse', key: 'offlineOpen' } as const, false)
 // The work board: for now read from a sample file in the session's own
@@ -83,6 +82,25 @@ async function readWork($: EngineInterface): Promise<WorkBoard | null> {
     return null
   }
 }
+// Who is active, opened past the first few (PEOPLE_SHOWN); who is idle,
+// opened to list them.
+const peopleAll = atom({ plugin: 'coffeehouse', key: 'peopleAll' } as const, false)
+const idleOpen = atom({ plugin: 'coffeehouse', key: 'idleOpen' } as const, false)
+const PEOPLE_SHOWN = 5
+// The invite block, opened from the header or the people list once the
+// coffeehouse has a second person (with one, it is always shown).
+// The Rooms list shows this many rows until it is opened.
+const ROOMS_SHOWN = 8
+const roomsAll = atom({ plugin: 'coffeehouse', key: 'roomsAll' } as const, false)
+// The last message marked ✓ done in the pane, for its Undo line, until undone
+// or the pane closes.
+const lastDone = atom({ plugin: 'coffeehouse', key: 'lastDone' } as const, null as { seq: number; from: string; room?: string; dir?: string | null } | null)
+// How many times the pane has said that a room's row can be pressed; a
+// terminal draws no pointer over a row, so it says so the first few times.
+const ROOMS_HINT = 'roomsHint'
+const ROOMS_HINT_TIMES = 3
+let roomsHintShown = false
+const inviteOpen = atom({ plugin: 'coffeehouse', key: 'inviteOpen' } as const, false)
 // The folder the room was found from. The session's folder moves when Claude
 // changes into a subfolder or another checkout; the room stays where it was.
 const home = atom({ plugin: 'coffeehouse', key: 'home' } as const, null)
@@ -95,6 +113,26 @@ const joinName = atom({ plugin: 'coffeehouse', key: 'joinName' } as const, null)
 // Folders whose room the person chose to keep invite-only: not offered again.
 const keptPrivate = atom({ plugin: 'coffeehouse', key: 'keptPrivate' } as const, [])
 const KEPT_PRIVATE = 'keptPrivate'
+// The invite made from the pane in a room of one: the two messages to send a
+// teammate, kept while the session lasts so a redraw doesn't make another.
+const madeInvite = atom({ plugin: 'coffeehouse', key: 'madeInvite' } as const, null, { shape: 'madeInvite-1' })
+// The invite was copied: its hint says so until another code is made.
+const inviteCopied = atom({ plugin: 'coffeehouse', key: 'inviteCopied' } as const, false)
+// New room, pressed: its form is open, with the name typed so far and what
+// was wrong with the last try (said beside the field).
+const newRoomOpen = atom({ plugin: 'coffeehouse', key: 'newRoomOpen' } as const, false)
+const newRoomName = atom({ plugin: 'coffeehouse', key: 'newRoomName' } as const, '')
+const newRoomError = atom({ plugin: 'coffeehouse', key: 'newRoomError' } as const, null)
+// The field a form tried to put the keyboard in and couldn't (the prompt box
+// held text, or a dialog was up): it then says to click it.
+const fieldNoKeys = atom({ plugin: 'coffeehouse', key: 'fieldNoKeys' } as const, null)
+// What was wrong with the name typed to start a coffeehouse, beside its field.
+const startError = atom({ plugin: 'coffeehouse', key: 'startError' } as const, null)
+// A room's name: lowercase letters, digits and hyphens (the server's rule).
+const ROOM_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/
+// The one line under every form in the pane, so where to type and how to
+// leave read the same everywhere.
+export const FORM_KEYS = 'Tab moves · Enter confirms · Esc cancels'
 // A name start and join take.
 const PLAIN_NAME = /^[A-Za-z0-9 .'_-]{1,32}$/
 
@@ -126,6 +164,22 @@ async function sessionRoot($: EngineInterface): Promise<string> {
   return await $.session.cwd()
 }
 
+// Runs one of the plugin's scripts through scripts/node.sh (node.ts says
+// why). Where there is no `sh` to run it (Windows outside Git Bash), it runs
+// `node` as it always did.
+async function runNode($: EngineInterface, args: string[], init: Parameters<EngineInterface['process']['run']>[1]) {
+  let ran
+  try {
+    ran = await $.process.run(['sh', `${$.plugin.root}/scripts/node.sh`, ...args], init)
+  } catch (err) {
+    if (!/ENOENT/.test(err instanceof Error ? err.message : String(err))) throw err
+    return await $.process.run(['node', ...args], init)
+  }
+  const noNode = noNodeIn(ran)
+  if (noNode) throw noNode
+  return ran
+}
+
 // Runs check-inbox from the project folder it finds the room from.
 async function checkInbox($: EngineInterface, args: string[], dir: string): Promise<unknown> {
   const env = { CLAUDE_PROJECT_DIR: dir }
@@ -139,13 +193,26 @@ async function readRoom($: EngineInterface): Promise<RoomView> {
     const dir = await projectDir($)
     // `--pane` changes nothing in the script; it tells the pane's reads apart
     // from the headline's.
-    const view = roomView((await checkInbox($, ['status', '--pane'], dir)) as Status)
+    const status = (await checkInbox($, ['status', '--pane'], dir)) as Status
+    if (typeof status.archivedFrom === 'string' && status.archivedFrom) await sayArchived($, status.archivedFrom, dir)
+    const view = roomView(status)
     if (view.kind === 'room' && (await read($, home)) === null) await update($, home, () => dir)
     return view
   } catch (err) {
     const why = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim()
     return { kind: 'error', why: why.length > 120 ? `${why.slice(0, 119)}…` : why }
   }
+}
+
+// The room this folder was in was archived by someone else: the folder is
+// in main now. Said once, as a toast and a line in the transcript; then the
+// folder is moved to main for good, so it isn't said again. Its agent hears
+// it from the prompt hook.
+async function sayArchived($: EngineInterface, name: string, dir: string): Promise<void> {
+  const line = `#${name} was archived; you're in main now.`
+  $.ui.toast(line, { timeoutMs: 8000 })
+  $.ui.log(line)
+  await checkInbox($, ['switch', 'main'], dir).catch(() => undefined)
 }
 
 async function readRooms($: EngineInterface): Promise<RoomsHere | null> {
@@ -215,9 +282,10 @@ async function poll($: EngineInterface, withRooms = false): Promise<RoomView> {
     if (fresh && JSON.stringify(fresh) !== JSON.stringify(heard)) await update($, history, () => fresh)
   }
   // Only messages still on view stay opened, so the list can't grow forever.
-  const onView = new Set([...((await read($, history)) ?? []), ...(next.kind === 'room' ? next.fresh : [])].map(m => m.seq))
+  // A reply's original is kept under the reply's number, negated.
+  const onView = new Set([...((await read($, history)) ?? []), ...(next.kind === 'room' ? [...next.fresh, ...next.needsYou] : [])].map(m => m.seq))
   const opened = await read($, expanded)
-  if (opened.some(seq => !onView.has(seq))) await update($, expanded, () => opened.filter(seq => onView.has(seq)))
+  if (opened.some(seq => !onView.has(Math.abs(seq)))) await update($, expanded, () => opened.filter(seq => onView.has(Math.abs(seq))))
   return next
 }
 
@@ -229,7 +297,7 @@ async function poll($: EngineInterface, withRooms = false): Promise<RoomView> {
 // session.state: older Claude Code (2.1.317, for one) has no such event, and
 // an event it doesn't know stops this whole hooks module loading, so the
 // pane, the headline and wakes would all be gone.
-export async function followFolder($: EngineInterface): Promise<void> {
+async function followFolder($: EngineInterface): Promise<void> {
   if (paneOpen && (await read($, room))?.kind !== 'room' && (await projectDir($)) !== roomsReadFor) {
     await poll($, true)
   }
@@ -242,6 +310,7 @@ async function resetView($: EngineInterface): Promise<void> {
   await update($, feedShown, () => FEED_PAGE)
   await update($, joining, () => null)
   await update($, joinName, () => null)
+  await update($, lastDone, () => null)
 }
 
 // A message's words as drawn: a run of 32 or more characters with no space
@@ -258,6 +327,29 @@ export function breakable(text: string): string {
         : part.replace(/\S{32,}/gu, run => (/:\/\/|[0-9a-f]{32,}/iu.test(run) ? run : run.replace(/(.{24})/gu, '$1\u200b'))),
     )
     .join('')
+}
+
+// The window stays where the person scrolled it. A pressed control keeps the
+// focus, and the desktop app finds the focused control again by its key after
+// every redraw and focuses it, which scrolls it back into view: once Show
+// older (or Read more, Done, Reply...) had been pressed, each poll or presence
+// change in a busy room pulled the window back to it, however far the person
+// had scrolled since. So a control whose press leaves it drawn is drawn under
+// a new key after each press: the redraw has nothing to focus again, and
+// nothing moves. The terminal keeps its ring by place, not by key, and
+// doesn't move the window on a redraw, so it is unchanged. Keys the pane
+// scrolls or focuses to itself (invite, new-room) keep theirs.
+const presses = new Map<string, number>()
+export function pressedKey(key: string): string {
+  const n = presses.get(key) ?? 0
+  return n === 0 ? key : `${key}~${n}`
+}
+// A press: counted before it runs, so the drawing it causes has the new key.
+export function pressing<T>(key: string, run: () => T): () => T {
+  return () => {
+    presses.set(key, (presses.get(key) ?? 0) + 1)
+    return run()
+  }
 }
 
 // Opens a long message whole, or clips it again.
@@ -320,7 +412,7 @@ async function callSend($: EngineInterface, tool: McpTool, args: Record<string, 
 // Straight to Coffeehouse's own server: a plugin's call to an MCP server asks
 // nothing more. Claude Code before 2.1.335 refuses that call, so there it goes
 // as a tool call instead, which that version asks about once more.
-async function callServer($: EngineInterface, tool: McpTool, name: string, args: Record<string, unknown>, consent: string): Promise<Sent> {
+async function callServer($: EngineInterface, tool: McpTool, name: string, args: Record<string, unknown>, consent: string, beforeToolCall?: () => void): Promise<Sent> {
   const server = tool.slice('mcp__'.length, -`__${name}`.length)
   let direct: Awaited<ReturnType<EngineInterface['mcp']['call']>> | undefined
   try {
@@ -333,6 +425,7 @@ async function callServer($: EngineInterface, tool: McpTool, name: string, args:
     direct = undefined
   }
   if (direct) return { said: direct.content.map(c => (c.type === 'text' ? c.text : '')).join(' ').trim(), isError: direct.isError }
+  beforeToolCall?.()
   const sent = await $.tool.call({ tool, ...args, consent })
   if (sent.deny !== undefined) return { said: sent.deny, isError: true }
   return { said: sent.text ?? '', isError: sent.isError === true }
@@ -363,6 +456,41 @@ async function sendSuggested($: EngineInterface, ask: Ask): Promise<void> {
   }
 }
 
+// ✓ Done or 👀 On it on a teammate's message: the press is the person's yes
+// to exactly that reaction, so it goes straight to the server. The sender
+// sees it under their message; done also closes their question.
+// The room is named with the press: message numbers are per room, so a press
+// in a pane drawn before a room switch still lands on the message it showed.
+// `from`, on Undo: the server takes it back only from a message by that
+// person, so a number that now means another message is refused.
+export async function reactTo($: EngineInterface, m: { seq: number; from: string }, what: 'done' | 'seen' | 'none', room?: string, from?: string): Promise<void> {
+  const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't react to ${m.from}'s message: ${why}`, { timeoutMs: 8000 })
+  try {
+    const tool = await findTool($, 'react')
+    if (!tool) return void failed("react isn't available in this session; update Coffeehouse")
+    const { said, isError } = await callServer(
+      $,
+      tool,
+      'react',
+      { seq: m.seq, what, ...(room ? { room } : {}), ...(from ? { from } : {}) },
+      `The user pressed ${what === 'done' ? 'Done' : what === 'seen' ? 'On it' : 'Undo'} on ${m.from}'s message #${m.seq} in the Coffeehouse room pane.`,
+      // Only a press sent as a tool call needs it as consent: armed there
+      // alone, so a direct call leaves nothing a chat react could use.
+      () => notePress({ seq: m.seq, what, ...(room ? { room } : {}) }),
+    )
+    if (isError) return void failed(said || 'the server refused it')
+    // The pane says it in its own words; the server's are for Claude.
+    $.ui.toast(said.startsWith('Queued') ? `Queued for ${m.from}: it goes out when Coffeehouse reconnects` : what === 'done' ? `Marked ✓ done for ${m.from}` : what === 'seen' ? `Marked 👀 on it for ${m.from}` : `Took back your reaction on ${m.from}'s message`, { timeoutMs: 4000 })
+    // ✓ takes the item out of Needs you: Undo stays in its place until used.
+    const dir = what === 'done' ? await projectDir($) : null
+    await update($, lastDone, () => (what === 'done' ? { seq: m.seq, from: m.from, ...(room ? { room } : {}), dir } : null))
+    await lookedNow($)
+    await poll($)
+  } catch (err) {
+    failed(err instanceof Error ? err.message : String(err))
+  }
+}
+
 // Edit puts the reply in the prompt box, named for the question it answers,
 // for the person to change. Claude shows what they wrote and asks before it
 // goes, as for every message (one-yes.ts).
@@ -381,20 +509,15 @@ export function replyStart(from: string, kind: string, seq: number, mine = false
 
 async function replyPrompt($: EngineInterface, from: string, kind: string, seq: number, mine = false): Promise<void> {
   await $.prompt.fill({ text: replyStart(from, kind, seq, mine) })
-}
-
-// New message starts one in the prompt box, to the room or, by naming them,
-// to one or more people; Claude drafts it and nothing goes without a yes.
-async function newMessage($: EngineInterface): Promise<void> {
-  await $.prompt.fill({ text: 'Tell the room: ' })
+  await lookedNow($)
 }
 
 // Open on a room kept in another folder: the session has to move there. In
 // an app Claude moves it, so it starts in the prompt box; in a terminal only
 // /cd moves a session, so that's what's filled in.
 async function openElsewhere($: EngineInterface, place: Place, graphic: boolean): Promise<void> {
-  if (!graphic) return void (await moveWithCd($, place, `Send it to move this session to ${place.label}, where its room is.`))
-  await $.prompt.fill({ text: `Move this session to ${place.path} and open its Coffeehouse room.` })
+  if (!graphic) return void (await moveWithCd($, place, `Send it to move this session to ${place.label}, where its coffeehouse is.`))
+  await $.prompt.fill({ text: `Move this session to ${place.path} and open its coffeehouse.` })
 }
 
 async function moveWithCd($: EngineInterface, place: Place, then: string): Promise<void> {
@@ -421,8 +544,8 @@ async function confirmJoin($: EngineInterface, entry: OpenRoom, typed: string, g
   if (!PLAIN_NAME.test(name)) return void $.ui.toast("A name is 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -", { timeoutMs: 6000 })
   if (!entry.here || !entry.invite) {
     await cancelJoin($)
-    if (!graphic) return void (await moveWithCd($, entry, `Send it to move this session to ${entry.label}, then join its room from /room.`))
-    await $.prompt.fill({ text: `Move this session to ${entry.path}, then join the Coffeehouse room it publishes in ${entry.file}, as ${name}.` })
+    if (!graphic) return void (await moveWithCd($, entry, `Send it to move this session to ${entry.label}, then join its coffeehouse from /house.`))
+    await $.prompt.fill({ text: `Move this session to ${entry.path}, then join the coffeehouse it publishes in ${entry.file}, as ${name}.` })
     return
   }
   const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't join ${entry.label}: ${why}`, { timeoutMs: 8000 })
@@ -443,10 +566,10 @@ async function confirmJoin($: EngineInterface, entry: OpenRoom, typed: string, g
       $.ui.log(said)
       $.ui.toast(`Joined ${entry.label} as ${name}. Sign in with GitHub to read and send: the code is in the chat.`, { timeoutMs: 10000 })
     } else if (/couldn't reach the relay/i.test(said)) {
-      $.ui.log(`Joined the Coffeehouse room ${entry.label} publishes, as ${name}. The relay can't be reached yet; Coffeehouse keeps trying.`)
+      $.ui.log(`Joined the coffeehouse ${entry.label} publishes, as ${name}. The relay can't be reached yet; Coffeehouse keeps trying.`)
       $.ui.toast(`Joined ${entry.label} as ${name}. Connecting when the relay can be reached.`, { timeoutMs: 8000 })
     } else {
-      $.ui.log(`Joined the Coffeehouse room ${entry.label} publishes, as ${name}.`)
+      $.ui.log(`Joined the coffeehouse ${entry.label} publishes, as ${name}.`)
       $.ui.toast(`Joined ${entry.label} as ${name}`, { timeoutMs: 4000 })
     }
     await resetView($)
@@ -472,24 +595,215 @@ async function joinInvite($: EngineInterface, value: string, name: string | null
   await $.prompt.fill({ text: `/coffeehouse:join ${invite}${name ? ` ${name}` : ''}` })
 }
 
-// Start, in the prompt box: the person sends it, and the invite comes back
-// in the chat to send by direct message.
-async function startHere($: EngineInterface, name: string | null): Promise<void> {
-  await $.prompt.fill({ text: `/coffeehouse:start${name ? ` ${name}` : ''}` })
+// Start a coffeehouse, pressed: the press is the person's yes. It is made
+// here and now, open to whoever they invite (invite-only is a command away),
+// and the pane goes straight to the invite to send.
+async function startCoffeehouse($: EngineInterface, typed: string): Promise<void> {
+  const name = typed.trim()
+  if (!PLAIN_NAME.test(name)) {
+    // Said beside the field, with the keyboard back in it.
+    await update($, startError, () => (name ? "Use 1 to 32 plain letters, digits, spaces or . ' _ -" : 'Type the name teammates should see first.'))
+    await focusField($, 'start-name')
+    return
+  }
+  await update($, startError, () => null)
+  const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't start: ${why}`, { timeoutMs: 8000 })
+  try {
+    const tool = await findTool($, 'start')
+    if (!tool) return void failed("start isn't available in this session yet; try again in a moment, or /coffeehouse:start")
+    const { said, isError } = await callServer($, tool, 'start', { name, visibility: 'public', share_with_repo: false }, `The user pressed Start as ${name} in the Coffeehouse pane.`)
+    // The server's own plain sentence, with the pane's way to try again.
+    if (isError && /^Coffeehouse couldn't reach its server/.test(said)) return void $.ui.toast(said.trim().replace(/try again\.$/, 'press Start again.'), { timeoutMs: 8000 })
+    if (isError) return void failed(said.replace(/\s+/g, ' ').trim().slice(0, 200) || 'the server refused it')
+    if (/^No coffeehouse was started/.test(said)) {
+      roomsReadFor = null
+      await poll($, true)
+      return void $.ui.toast('This repo already has a coffeehouse. Join it from the list.', { timeoutMs: 8000 })
+    }
+    $.ui.log(`Started a coffeehouse here as ${name}. Its first room is main. Next: invite a teammate (/house shows the code).`)
+    await resetView($)
+    await poll($, true)
+    const messages = inviteMessages(said)
+    if (messages) await update($, madeInvite, () => ({ ...messages, oneTime: false }))
+  } catch (err) {
+    failed(err instanceof Error ? err.message : String(err))
+  }
+}
+
+// A room inside the coffeehouse, pressed in the switcher: this folder moves
+// to it (it already follows it), and the pane reads that room.
+async function switchRoom($: EngineInterface, name: string): Promise<void> {
+  // Undo belongs to the room it was marked in.
+  await update($, lastDone, () => null)
+  try {
+    // What the pane showed of the room being left was seen there.
+    await lookedNow($)
+    const got = (await checkInbox($, ['switch', name], await projectDir($))) as { ok: boolean }
+    if (!got.ok) return void $.ui.toast(`Coffeehouse couldn't switch to ${name}. Try /room ${name}.`, { timeoutMs: 6000 })
+    $.ui.toast(`You're in ${name} now.`, { timeoutMs: 4000 })
+    await poll($, true)
+  } catch (err) {
+    $.ui.toast(`Coffeehouse couldn't switch rooms: ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
+// New room, pressed: its form opens with the keyboard in the name field, so
+// typing goes there at once.
+async function newRoom($: EngineInterface): Promise<void> {
+  await update($, newRoomOpen, () => true)
+  await update($, newRoomError, () => null)
+  await focusField($, 'new-room-name')
+}
+
+// Puts the keyboard in a field of the pane. A pane holds no keys until it is
+// given them, so it asks for them first (open with focus, which the surface
+// grants while the prompt box is empty), then moves the ring onto the field.
+// Refused, the field says to click it.
+// `quiet`: a try as the pane opens (which asked for the keys itself);
+// refused, the form is left as drawn (the person may be typing in the prompt
+// box).
+async function focusField($: EngineInterface, key: string, quiet = false): Promise<boolean> {
+  if (!quiet) await $.ui.open({ id: PANE, title: TITLE, focus: true }).catch(() => undefined)
+  const got = await $.ui.focus({ requestId: PANE, key }).catch((err: unknown) => ({ deny: String(err) }))
+  const ok = !(got && typeof got === 'object' && 'deny' in got && got.deny)
+  if (!quiet || ok) await update($, fieldNoKeys, () => (ok ? null : key))
+  return ok
+}
+
+async function closeNewRoom($: EngineInterface): Promise<void> {
+  await update($, newRoomOpen, () => false)
+  await update($, newRoomName, () => '')
+  await update($, newRoomError, () => null)
+}
+
+// Create, pressed (or Enter in the name field): the room tool starts it, as
+// /room <name> would after the person's yes; the press is the yes. With no
+// name, or a name the server won't take, the keyboard goes back to the field
+// and the reason is said beside it.
+async function createRoom($: EngineInterface, typed: string): Promise<void> {
+  const name = typed.trim().replace(/^#/, '').toLowerCase()
+  const refuse = async (why: string) => {
+    await update($, newRoomError, () => why)
+    await focusField($, 'new-room-name')
+  }
+  if (!name) return refuse('Type a name first.')
+  if (!ROOM_NAME.test(name) || name === 'main') return refuse(name === 'main' ? '"main" is taken: every coffeehouse has it.' : 'Use lowercase letters, digits and hyphens.')
+  try {
+    const tool = await findTool($, 'room')
+    if (!tool) return void (await $.prompt.fill({ text: `/room ${name}` }))
+    const { said, isError } = await callServer($, tool, 'room', { action: 'create', name }, `The user pressed Create for the room ${name} in the Coffeehouse pane.`)
+    // The server's words are the tool's ("Open it with action …"): the
+    // pane says where to press instead.
+    if (isError || /^There's already a room/.test(said)) return refuse(said.replace(/\s+/g, ' ').trim().replace(/ Open it with action "open"\.$/, ' Pick it under Rooms to join it.').slice(0, 160))
+    await closeNewRoom($)
+    // Started here, not found already there: the server's note for main
+    // goes to the agent on the next prompt (as a switch does), so it offers
+    // the note for a yes, as /room's create does.
+    const started = /^Started /.test(said)
+    const offered = started && ((await checkInbox($, ['note-offer', name], await projectDir($)).catch(() => null)) as { ok?: boolean } | null)?.ok === true
+    const done = said.match(/^[^\n]*?now\./)?.[0] ?? `You're in ${name} now.`
+    $.ui.toast(offered ? `${done} Claude offers a note for main with your next message.` : done, { timeoutMs: 6000 })
+    await poll($, true)
+  } catch (err) {
+    await refuse(err instanceof Error ? err.message : String(err))
+  }
+}
+
+// A room this folder isn't in yet, pressed: the server joins it and this
+// folder is in it, as /room <name> would. Where the server can't be called,
+// the command goes in the prompt box.
+async function joinRoom($: EngineInterface, name: string): Promise<void> {
+  await update($, lastDone, () => null)
+  try {
+    const tool = await findTool($, 'room')
+    if (!tool) return void (await $.prompt.fill({ text: `/room ${name}` }))
+    const { said, isError } = await callServer($, tool, 'room', { action: 'open', name }, `The user pressed the room ${name} in the Coffeehouse pane.`)
+    if (isError) return void $.ui.toast(`Coffeehouse couldn't join ${name}: ${said.replace(/\s+/g, ' ').trim().slice(0, 160)}`, { timeoutMs: 8000 })
+    $.ui.toast(`You're in ${name} now.`, { timeoutMs: 4000 })
+    await poll($, true)
+  } catch (err) {
+    $.ui.toast(`Coffeehouse couldn't join ${name}: ${err instanceof Error ? err.message : String(err)}`)
+  }
 }
 
 // Share with the repo, pressed: the room's invite goes into the repo's
 // .coffeehouse.json, for the person to commit.
 async function shareWithRepo($: EngineInterface, label: string): Promise<void> {
-  const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't share the room: ${why}`, { timeoutMs: 8000 })
+  const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't share the coffeehouse: ${why}`, { timeoutMs: 8000 })
   try {
     const got = (await checkInbox($, ['publish', '--pane'], await projectDir($))) as { ok: boolean; file?: string; why?: string }
     if (!got.ok) return void failed(got.why ?? 'unknown reason')
-    $.ui.toast(`Added ${got.file} to ${label}. Commit it, and the room is offered to whoever works there.`, { timeoutMs: 8000 })
+    $.ui.toast(`Added ${got.file} to ${label}. Commit it, and the coffeehouse is offered to whoever works there.`, { timeoutMs: 8000 })
     roomsReadFor = null
     await poll($, true)
   } catch (err) {
     failed(err instanceof Error ? err.message : String(err))
+  }
+}
+
+// The two commands in what the start and invite tools answer, each in a
+// code block of its own (see inviteReply in server/src/agent.mjs): the join
+// command, then the install command. Null when no invite was made, and the
+// answer says why.
+export function inviteMessages(said: string): { install: string; join: string } | null {
+  const blocks = [...said.matchAll(/```text\n([\s\S]*?)\n```/g)].map(m => (m[1] ?? '').trim())
+  const [join, install] = blocks
+  return blocks.length === 2 && install && join ? { install, join } : null
+}
+
+// The code in a join command, to show on a line of its own; null for an
+// older, long invite, which is copied and not read.
+export function inviteCode(join: string): string | null {
+  return join.match(/[0-9A-HJKMNP-TV-Z]{4}(?:-[0-9A-HJKMNP-TV-Z]{4}){3}/)?.[0] ?? null
+}
+
+// The one message Copy invite copies, ready to paste to a teammate: how to
+// join, then the install command for someone who doesn't have Coffeehouse.
+export function inviteToPaste(made: { install: string; join: string }): string {
+  return `Join my coffeehouse in Claude Code: Coffeehouse lets our Claude Code sessions share what they're doing and ask each other questions.\n\nNo Coffeehouse yet? Run this first, then restart Claude Code:\n${made.install}\n\nThen join with:\n${made.join}`
+}
+
+// Copy invite, pressed: the code with how to join, on the clipboard; the
+// hint under it then says it was copied.
+async function copyInvite($: EngineInterface, made: { install: string; join: string }, surface: Parameters<EngineInterface['ui']['copy']>[0]['surface']): Promise<void> {
+  try {
+    const copied = await $.ui.copy({ text: inviteToPaste(made), surface })
+    if (copied.isCopied) return void (await update($, inviteCopied, () => true))
+  } catch {
+    // Said below.
+  }
+  $.ui.toast("Couldn't copy the invite: select the code in the pane instead", { timeoutMs: 4000 })
+}
+
+// Make an invite, pressed in a room of one: the invite tool makes it, as
+// /coffeehouse:invite does, and the pane shows its two messages to copy. A
+// private room's code is for one person and works once, so each press there
+// makes a new one; a public room's is the same code each time.
+async function makeInvite($: EngineInterface, oneTime: boolean, quiet = false): Promise<void> {
+  const failed = (why: string) => (quiet ? undefined : $.ui.toast(`Coffeehouse couldn't make an invite: ${why}`, { timeoutMs: 8000 }))
+  try {
+    const tool = await findTool($, 'invite')
+    if (!tool) return void failed("invite isn't available in this session")
+    const { said, isError } = await callServer($, tool, 'invite', {}, 'The user pressed Make an invite in the Coffeehouse room pane.')
+    if (isError) return void failed(said || 'the server refused it')
+    const messages = inviteMessages(said)
+    // No invite: what the server said instead is the reason, in its words.
+    if (!messages) return void failed(said.replace(/^(Couldn't make an invite|No invite was made): /, '').replace(/\s+/g, ' ').trim().slice(0, 200) || 'nothing came back')
+    await update($, madeInvite, () => ({ ...messages, oneTime }))
+    await update($, inviteCopied, () => false)
+  } catch (err) {
+    failed(err instanceof Error ? err.message : String(err))
+  }
+}
+
+// Copy on one of the invite's two messages: onto the clipboard of the
+// surface it was pressed on, whole.
+async function copyMessage($: EngineInterface, text: string, what: string, surface: Parameters<EngineInterface['ui']['copy']>[0]['surface']): Promise<void> {
+  try {
+    const copied = await $.ui.copy({ text, surface })
+    $.ui.toast(copied.isCopied ? `Copied ${what}` : `Couldn't copy ${what}: select it in the pane instead`, { timeoutMs: 4000 })
+  } catch {
+    $.ui.toast(`Couldn't copy ${what}: select it in the pane instead`, { timeoutMs: 4000 })
   }
 }
 
@@ -505,8 +819,8 @@ async function loadKeptPrivate($: EngineInterface): Promise<void> {
   if (Array.isArray(stored)) await update($, keptPrivate, () => stored.filter((s): s is string => typeof s === 'string'))
 }
 
-// The command that opens the pane, as this client registered it (`room`,
-// typed as /room), or null where it wasn't taken: the line above the prompt
+// The command that opens the pane, as this client registered it (`house`,
+// typed as /house), or null where it wasn't taken: the line above the prompt
 // offers it by that name, and only where it works.
 let command: string | null = null
 export function roomCommand(): string | null {
@@ -514,36 +828,82 @@ export function roomCommand(): string | null {
 }
 
 // Opens the pane at the room, with nothing opened whole and the feed at its
-// first page. /room (and `/room history`, from when
+// first page. /house (and `/house history`, from when
 // History was its own view) and the button on the line above the prompt
 // all come through here, so they can't differ.
-export async function openRoom($: EngineInterface): Promise<void> {
+async function openRoom($: EngineInterface): Promise<void> {
+  // The hint under Rooms, the first few times the pane is opened.
+  try {
+    const seen = Number((await $.store.get(ROOMS_HINT)) ?? 0) || 0
+    roomsHintShown = seen < ROOMS_HINT_TIMES
+    if (roomsHintShown) await $.store.set(ROOMS_HINT, seen + 1).catch(() => undefined)
+  } catch {
+    roomsHintShown = false
+  }
   await $.store.delete(CLOSED)
   await resetView($)
   await loadKeptPrivate($)
   roomsReadFor = null
-  await poll($, true)
+  const view = await poll($, true)
   paneOpen = true
-  await $.ui.open({ id: PANE, title: TITLE })
-}
-
-// The person read what's new: it leaves the pane and the line's count.
-// Noted in this project's store; Claude's own reading (inbox) is untouched.
-async function markLooked($: EngineInterface, upTo: number): Promise<void> {
-  try {
-    await checkInbox($, ['looked', String(upTo)], await projectDir($))
-    await poll($)
-  } catch (err) {
-    $.ui.toast(`Coffeehouse couldn't mark these read: ${err instanceof Error ? err.message : String(err)}`)
+  // Outside a coffeehouse the pane is a form: it asks for the keyboard and
+  // puts it in the first field (the name), so typing right after /house
+  // lands there.
+  const form = view.kind === 'outside'
+  await $.ui.open({ id: PANE, title: TITLE, ...(form ? { focus: true } : {}) })
+  if (form) await focusFirstField($)
+  // Alone in a coffeehouse anyone invited can join: its standing code is
+  // fetched as the pane opens, so the invite is there to copy, not a press
+  // away. A private one's codes are single-use, so each is asked for.
+  if (view.kind === 'room' && view.memberCount !== null && view.memberCount <= 1 && view.visibility !== 'private' && !(await read($, madeInvite))) {
+    await makeInvite($, false, true)
   }
 }
+
+// The keyboard into the outside form's first field: your name when Start is
+// offered with no name yet (as the drawing decides it), else the invite
+// code. On the pane's first open the form may not be drawn when the engine's
+// bounded wait ends, so the right field is tried again for a moment rather
+// than falling back to the code field (typing "Bob" then landed in Code).
+async function focusFirstField($: EngineInterface): Promise<void> {
+  const found = await read($, rooms)
+  const mine = found?.open.find(r => r.here)
+  const canStart = Boolean(found) && !found!.here.noFolder && !found!.here.published
+  const key = !mine && canStart && !found!.name ? 'start-name' : 'invite'
+  for (let tries = 0; tries < 8; tries++) {
+    if (await focusField($, key, true)) return
+    await $.clock.sleep(250).catch(() => undefined)
+  }
+}
+
+// What the pane showed as new is no longer new once the person acts in it or
+// closes it: up to the newest message it had, so what came after stays new.
+// Noted in this room's store; Claude's own reading (inbox) is untouched.
+async function lookedNow($: EngineInterface): Promise<void> {
+  const view = await read($, room)
+  if (view?.kind !== 'room' || view.freshUpTo === null) return
+  await checkInbox($, ['looked', String(view.freshUpTo)], await projectDir($)).catch(() => undefined)
+}
+
+// What the line above the prompt (statusline.ts) asks of the room: open the
+// pane when the line is pressed, and follow the session to a new folder after
+// a turn. The plugin directory refuses $ passed to another file's function,
+// so the room's start sets these with its own $; until then, open fails (the
+// line then puts /room in the prompt box) and follow does nothing.
+const notStarted = async (): Promise<void> => {
+  throw new Error("the room hasn't started")
+}
+const nothingToFollow = async (): Promise<void> => {}
+export const roomActions = { open: notStarted, follow: nothingToFollow }
 
 // The pane's part of the session's start. Opened unasked only in a room,
 // only where a pane docks beside the chat (an app), and not once the person
 // has closed it; the terminal, and anyone who closed it, open it with
-// /room.
-export async function startRoom($: EngineInterface): Promise<void> {
-  const registered = await $.command.register({ name: 'room', description: 'Show the Coffeehouse room in a pane beside the chat (as text over Remote Control)' })
+// /house.
+async function startRoom($: EngineInterface): Promise<void> {
+  roomActions.open = () => openRoom($)
+  roomActions.follow = () => followFolder($)
+  const registered = await $.command.register({ name: 'house', description: 'Show your coffeehouse in a pane beside the chat: the room you are in, the other rooms, and who is here (as text over Remote Control)' })
   command = registered.command
   // The line above the prompt drew before this: let it add its button.
   $.ui.invalidate('ui.render')
@@ -568,11 +928,25 @@ export const roomHooks: Hooks = on => {
   roomsReadFor = null
   paneOpen = false
   toolNames.clear()
+  presses.clear()
+  // Until this load's start runs, nothing reaches the last load's session.
+  roomActions.open = notStarted
+  roomActions.follow = nothingToFollow
 
-  on('command.run', { command: 'room' }, async ($, e) => {
+  // The pane's start, registered here so this file passes $ only to its own
+  // functions, as the plugin directory requires. A module may hook
+  // session.start once per matcher, and the headline's hook has none, so the
+  // room's has one that every start meets: a session always has a folder.
+  on('session.start', { cwd: /^/ }, async ($, e, next) => {
+    const started = await next(e)
+    await startRoom($).catch(() => undefined)
+    return started
+  })
+
+  on('command.run', { command: 'house' }, async ($, e) => {
     // Typed on a phone or the web over Remote Control, where no pane shows:
     // the pane still opens on the computer, and the phone gets the room as
-    // text (`/room history`: the newest messages). It is teammates' words, so
+    // text (`/house history`: the newest messages). It is teammates' words, so
     // it is for the person alone and goes in no request to the model
     // (principle 4).
     const fromPhone = e.origin?.kind === 'bridge'
@@ -586,7 +960,7 @@ export const roomHooks: Hooks = on => {
       if (!fromPhone) throw err
       paneTrouble = errorText(err)
     }
-    if (!fromPhone) return { text: 'Coffeehouse room opened.' }
+    if (!fromPhone) return { text: 'Coffeehouse opened.' }
     // Only an engine known to keep a display-only answer out of the model's
     // requests gets teammates' words; on any other the phone gets a line with
     // none of them (fails closed).
@@ -613,14 +987,35 @@ export const roomHooks: Hooks = on => {
   on('tool.call', { tool: ROOM_CHANGERS }, async ($, e, next) => {
     const done = await next(e)
     roomsReadFor = null
+    // Another coffeehouse now, or none: the invite shown was the last one's.
+    // One just started comes with its invite, which the pane leads with.
+    const said = typeof (done as { text?: unknown })?.text === 'string' ? ((done as { text: string }).text) : ''
+    const fresh = inviteMessages(said)
+    await update($, madeInvite, () => (fresh ? { ...fresh, oneTime: /works once/.test(said) } : null)).catch(() => undefined)
     await poll($, true).catch(() => undefined)
     return done
+  })
+
+  // Esc in the pane cancels the form that is open (New room, a join, the
+  // invite block) instead of leaving the pane; with none open it goes on.
+  on('ui.key', { component: 'Pane', requestId: PANE, key: 'escape' }, async ($, e, next) => {
+    if (await read($, newRoomOpen)) {
+      await closeNewRoom($)
+      // The ring was on the name field, which is gone: put it on New room,
+      // so the pane keeps the keys and the next Esc is the pane's own again.
+      await $.ui.focus({ requestId: PANE, key: 'new-room' }).catch(() => undefined)
+    } else if (await read($, joining)) await cancelJoin($)
+    else if (await read($, inviteOpen)) await update($, inviteOpen, () => false)
+    else return next(e)
+    return {}
   })
 
   // The person closing the pane keeps it shut in later sessions.
   on('ui.close', async ($, e, next) => {
     if (e.id === PANE && e.origin.kind === 'person') await $.store.set(CLOSED, true)
     if (e.id === PANE) {
+      // Read only when the person closed it, as for keeping it shut.
+      if (e.origin.kind === 'person') await lookedNow($)
       paneOpen = false
       await resetView($)
     }
@@ -637,12 +1032,45 @@ export const roomHooks: Hooks = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Markdown, Input } = $.ui.resolve(e)
+    // Every text field in the pane is drawn by this: its label on the left,
+    // a box the width of the row around the field with a dim example in it,
+    // the keyboard in it as its form opens (autoFocus, and $.ui.focus on
+    // open), and what was wrong right under it. Buttons stay [ Label ], so a
+    // field never looks like something to press.
+    const field = (f: { key: string; label: string; placeholder: string; value?: string; submitLabel: string; focus?: boolean; error?: string | null; onInput?: (value: string) => void; onSubmit: (value: string) => void }) => (
+      <Box key={`${f.key}-field`} flexDirection="column" gap="xs">
+        <Box flexDirection="row" gap={1} alignItems="center">
+          <Text weight="semibold">{f.label}</Text>
+          <Box key={`${f.key}-box`} flexGrow={1} flexShrink={1} borderStyle="round" borderDimColor paddingX={1}>
+            <Input
+              key={f.key}
+              placeholder={noKeys === f.key ? 'Click here to type' : f.placeholder}
+              {...(f.value !== undefined ? { value: f.value } : {})}
+              submitLabel={f.submitLabel}
+              {...(f.focus ? { autoFocus: true as const } : {})}
+              onInput={(value: string) => {
+                // Typing reached the field: whatever focus said, it has the keys.
+                if (noKeys === f.key) void update($, fieldNoKeys, () => null)
+                f.onInput?.(value)
+              }}
+              onSubmit={f.onSubmit}
+            />
+          </Box>
+        </Box>
+        {f.error ? <Text key={`${f.key}-error`} color="error" size="footnote" wrap="wrap">{f.error}</Text> : null}
+        {!f.error && noKeys === f.key ? <Text key={`${f.key}-click`} color="suggestion" size="footnote">Click the field, then type.</Text> : null}
+      </Box>
+    )
+    const noKeys = await read($, fieldNoKeys)
+    const formKeys = (key: string) => <Text key={`${key}-keys`} dimColor size="footnote">{FORM_KEYS}</Text>
     const view = await read($, room)
     const heard = await read($, history)
     const opened = await read($, expanded)
     const shownCount = await read($, feedShown)
-    const onlyNew = await read($, unreadsOnly)
     const offlineShown = await read($, offlineOpen)
+    const everyone = await read($, peopleAll)
+    const undoable = await read($, lastDone)
+    const idleShown = await read($, idleOpen)
     const startedIds = await read($, started)
     const convosShown = await read($, feedOpen)
     const doneShown = await read($, doneOpen)
@@ -679,13 +1107,12 @@ export const roomHooks: Hooks = on => {
             <Text weight="semibold" wrap="truncate-end">{place.roomName ?? place.label}</Text>
             {label}
           </Box>
-          <Text dimColor size="footnote" wrap="truncate-middle">{place.roomName ? `${place.label} · ${place.shown}` : place.shown}</Text>
         </Box>
         {action}
       </Box>
     )
 
-    if (!view) return <Text dimColor>Reading the room…</Text>
+    if (!view) return <Text dimColor>Reading the coffeehouse…</Text>
     if (view.kind === 'outside') {
       // An older script, or one that couldn't read: what the pane said before.
       if (!found) {
@@ -705,30 +1132,21 @@ export const roomHooks: Hooks = on => {
           <Box flexDirection="column" gap="lg">
             <Box flexDirection="column" gap="sm">
               <Box key="back-at" flexDirection="row" {...(graphic ? { position: 'relative' as const, left: -1.5 } : {})}>
-                <Button key="back" label="Back to rooms" plain onPress={() => cancelJoin($)} hover={{ color: 'text' }}>
-                  <Text dimColor>‹ Rooms</Text>
+                <Button key="back" label="Back" plain onPress={() => cancelJoin($)} hover={{ color: 'text' }}>
+                  <Text dimColor>‹ Back</Text>
                 </Button>
               </Box>
               <Box flexDirection="column">
                 <Text weight="semibold" wrap="truncate-end">{`Join ${entry.label}`}</Text>
                 <Box flexDirection="row" alignItems="center" gap={1}>
-                  {tag('repo-room', 'Repo room')}
+                  {tag('repo-room', 'From its repo')}
                   <Text dimColor size="footnote" wrap="truncate-end">{`Published in ${entry.file}`}</Text>
                 </Box>
               </Box>
             </Box>
             <Box flexDirection="column" gap="sm">
-              {heading('your-name', 'YOUR NAME')}
-              <Input
-                key="join-name"
-                placeholder="The name teammates see"
-                value={name}
-                submitLabel="join"
-                autoFocus
-                onInput={value => void update($, joinName, () => value)}
-                onSubmit={value => void confirmJoin($, entry, value, graphic)}
-              />
-              <Text dimColor size="footnote">{found.name ? 'From your last room. Teammates see this.' : 'Teammates see this.'}</Text>
+              {field({ key: 'join-name', label: 'Your name', placeholder: 'Asha', value: name, submitLabel: 'join', focus: true, onInput: value => void update($, joinName, () => value), onSubmit: value => void confirmJoin($, entry, value, graphic) })}
+              <Text dimColor size="footnote">{found.name ? 'From your last coffeehouse. Teammates see this.' : 'Teammates see this.'}</Text>
             </Box>
             <Box flexDirection="column" gap="sm">
               {heading('what-happens', 'WHAT HAPPENS')}
@@ -748,60 +1166,103 @@ export const roomHooks: Hooks = on => {
           </Box>
         )
       }
-      // The rooms instead of an empty pane: the ones you're in (in other
-      // folders), the ones your repos publish, an invite, and Start, which a
-      // session with no folder can't keep a room in.
-      const firstRun = found.joined.length === 0 && found.open.length === 0
+      // No coffeehouse here: two steps, not a list. What Coffeehouse is for
+      // in a sentence; step 1 starts one with a single press (or joins the
+      // one this repo already has); step 2, inviting someone, waits on it.
+      // Under those, the quieter ways in: an invite code, and the
+      // coffeehouses this person could join or is in from other folders.
+      const mine = found.open.find(r => r.here)
       const canStart = !found.here.noFolder && !found.here.published
-      const lede = found.here.noFolder
-        ? "This session has no folder. Open or Join moves it to the room's folder."
-        : firstRun
-          ? 'Rooms you join, and rooms your repos publish, show up here.'
-          : `No room in ${found.here.label} yet.`
+      // The pane's first field: your name when Start is offered with no name
+      // yet, else the invite code.
+      const nameFirst = !mine && canStart && !found.name
+      const startName = (await read($, joinName)) ?? found.name ?? ''
+      const startNameError = await read($, startError)
+      const step = (n: string, title: string, dim = false) => (
+        <Box flexDirection="row" gap={1}>
+          <Text dimColor={dim} weight="semibold">{n}</Text>
+          <Text dimColor={dim} weight="semibold" wrap="wrap">{title}</Text>
+        </Box>
+      )
+      // One row per coffeehouse: the same one reached from several folders
+      // (a clone and its worktrees) is listed once, by name.
+      const seenNames = new Set<string>()
+      const once = <T extends Place>(list: T[]) =>
+        list.filter(r => {
+          const name = (r.roomName ?? r.label).toLowerCase()
+          if (seenNames.has(name)) return false
+          seenNames.add(name)
+          return true
+        })
+      const joinedElsewhere = once(found.joined)
+      const elsewhere = once(found.open.filter(r => r !== mine))
       return (
         <Box flexDirection="column" gap="lg">
           <Box flexDirection="column">
-            <Text weight="semibold">{firstRun ? 'No rooms yet' : 'Rooms'}</Text>
-            <Text dimColor size="footnote" wrap="wrap">{lede}</Text>
+            <Text weight="semibold">Coffeehouse</Text>
+            <Text wrap="wrap">Your Claude asks your teammate's Claude directly.</Text>
           </Box>
-          {found.joined.length > 0 && (
-            <Box flexDirection="column" gap="sm">
-              {heading('your-rooms', 'YOUR ROOMS')}
-              <Box flexDirection="column" gap="xs">
-                {found.joined.map(p => placeRow(`joined-${p.path}`, p, null, <Button key={`open-${p.path}`} label="Open" onPress={() => openElsewhere($, p, graphic)} />))}
+          <Box key="step-1" flexDirection="column" gap="sm">
+            {step('1', mine ? `Join ${mine.roomName ?? mine.label}, this repo's coffeehouse` : 'Start a coffeehouse here')}
+            {mine ? (
+              <Box flexDirection="row" gap={1} alignItems="center">
+                <Button key={`join-${mine.path}`} label={`Join ${mine.roomName ?? mine.label}`} variant="primary" onPress={() => startJoin($, mine)} />
               </Box>
-            </Box>
-          )}
-          {found.open.length > 0 && (
+            ) : canStart ? (
+              <Box flexDirection="column" gap="sm">
+                {!found.name &&
+                  field({
+                    key: 'start-name',
+                    label: 'Your name',
+                    placeholder: 'Asha',
+                    value: startName,
+                    submitLabel: 'start',
+                    focus: true,
+                    error: startNameError,
+                    onInput: value => {
+                      void update($, joinName, () => value)
+                      if (startNameError) void update($, startError, () => null)
+                    },
+                    onSubmit: value => void startCoffeehouse($, value),
+                  })}
+                <Box flexDirection="row" gap={1} alignItems="center">
+                  <Button key="start" label={startName.trim() ? `Start as ${startName.trim()}` : 'Start a coffeehouse'} variant="primary" onPress={() => startCoffeehouse($, startName)} />
+                </Box>
+                <Text dimColor size="footnote" wrap="wrap">It starts with one room, main. Only people you send the code to can join.</Text>
+              </Box>
+            ) : (
+              <Text dimColor size="footnote" wrap="wrap">{found.here.noFolder ? 'This session has no folder. Open a project folder first.' : 'This repo already has a coffeehouse: join it below.'}</Text>
+            )}
+          </Box>
+          <Box key="step-2" flexDirection="column">
+            {step('2', 'Invite a teammate', true)}
+            <Text dimColor size="footnote" wrap="wrap">You get a code to send them as soon as step 1 is done.</Text>
+          </Box>
+          <Box flexDirection="column" gap="sm">
+            {heading('have-invite', 'HAVE AN INVITE CODE?')}
+            {field({ key: 'invite', label: 'Code', placeholder: 'K7QM-4XPA-9RTW-HD3F', submitLabel: 'join', ...(!nameFirst ? { focus: true } : {}), onSubmit: value => void joinInvite($, value, found.name) })}
+            {formKeys('have-invite')}
+          </Box>
+          {(elsewhere.length > 0 || joinedElsewhere.length > 0) && (
             <Box flexDirection="column" gap="sm">
-              {heading('can-join', 'YOU CAN JOIN')}
+              {heading('can-join', 'COFFEEHOUSES YOU CAN JOIN')}
               <Box flexDirection="column" gap="xs">
-                {found.open.map(r =>
-                  placeRow(`published-${r.path}`, r, tag(`tag-${r.path}`, 'Repo room'), <Button key={`join-${r.path}`} label="Join" variant="primary" onPress={() => startJoin($, r)} />),
+                {elsewhere.map(r =>
+                  placeRow(`published-${r.path}`, r, <Text key={`from-${r.path}`} dimColor wrap="truncate-end">· From its repo</Text>, <Button key={`join-${r.path}`} label="Join" onPress={() => startJoin($, r)} />),
+                )}
+                {joinedElsewhere.map(p =>
+                  placeRow(`joined-${p.path}`, p, <Text key={`from-${p.path}`} dimColor wrap="truncate-end">{`· You're in it from another folder: ${p.path.split('/').filter(Boolean).at(-1) ?? p.label}`}</Text>, <Button key={`open-${p.path}`} label="Open" onPress={() => openElsewhere($, p, graphic)} />),
                 )}
               </Box>
-              <Text dimColor size="footnote" wrap="wrap">Published by repos you've opened with Claude.</Text>
             </Box>
           )}
-          <Box flexDirection="column" gap="sm">
-            {heading('have-invite', 'HAVE AN INVITE?')}
-            <Input key="invite" placeholder="Paste an invite code" submitLabel="join" onSubmit={value => void joinInvite($, value, found.name)} />
-          </Box>
-          {canStart ? (
-            <Box flexDirection="column" gap="sm">
-              {heading('start-here', 'START ONE HERE')}
-              {placeRow('start-row', found.here, null, <Button key="start" label="Start" onPress={() => startHere($, found.name)} />)}
-            </Box>
-          ) : found.here.noFolder ? (
-            <Text dimColor size="footnote" wrap="wrap">To start a room, open a project folder first.</Text>
-          ) : null}
         </Box>
       )
     }
     if (view.kind === 'error') {
       return (
         <Box flexDirection="column">
-          <Text color="error">Can't read the room</Text>
+          <Text color="error">Can't read the coffeehouse</Text>
           <Text dimColor wrap="wrap">{view.why}</Text>
         </Box>
       )
@@ -824,7 +1285,7 @@ export const roomHooks: Hooks = on => {
       // is a quiet grey, and turns to the text color under the pointer; a
       // small arrow after it says whether it opens more or closes it.
       <Box key={`${key}-at`} flexDirection="row" {...(graphic ? { position: 'relative' as const, left: -1.5 } : {})}>
-        <Button key={key} label={label} plain onPress={() => onPress()} hover={{ color: 'text' }}>
+        <Button key={pressedKey(key)} label={label} plain onPress={pressing(key, () => onPress())} hover={{ color: 'text' }}>
           <Text dimColor>{`${label} ${opens ? '▾' : '▴'}`}</Text>
         </Button>
       </Box>
@@ -855,11 +1316,6 @@ export const roomHooks: Hooks = on => {
     const badge = (who: Badge) => (
       <Text backgroundColor={badgeColour(who.colour)} color={ON_BADGE} weight="semibold">{` ${letters(who.initials)} `}</Text>
     )
-    // The agent beside a name, as a word: " · Codex". Nothing when unknown.
-    const onAgent = (agent: string | undefined) => {
-      const word = agentWord(agent)
-      return word ? <Text dimColor>{` · ${word}`}</Text> : null
-    }
 
     // Whether someone is working now, after their name: a 6px dot drawn where
     // the surface draws pictures, green when active and amber when idle; a
@@ -874,200 +1330,178 @@ export const roomHooks: Hooks = on => {
       return <Text color={active ? 'success' : 'warning'}>●</Text>
     }
 
-    // The line under a name: their away note when they set one, written for
-    // just this; else the last thing they told the room this week.
-    const subline = (seat: Seat) => {
-      const note = view.awayNotes[seat.who] ?? board?.people?.find(p => p.name === seat.name)?.note
-      return note ? `Away · ${note}` : seat.said || 'Nothing said this week'
-    }
-
-    // One row per person: their picture, the name with a dot after it for
-    // whether they're working now (green when active, or online where the
-    // relay doesn't tell; yellow when idle; none when offline), when they last
-    // spoke, and the first line of what they said. In an app, Ask shows while the pointer is
-    // on a teammate's row.
-    const row = (seat: Seat, key: string, me = false) => (
-      <Box key={key} flexDirection="row" gap={1}>
-        {/* With the sample board on, the board's tinted avatar, so People
-            matches it; otherwise the seat picture, as before. */}
-        {board ? <Box flexShrink={0}>{avatar(seat)}</Box> : picture(`pic-${key}`, pose(seat), seat.steam, seat)}
-        <Box flexDirection="column" flexGrow={1} flexShrink={1}>
-          <Box flexDirection="row" justifyContent="space-between" gap={1}>
-            <Box flexDirection="row" alignItems="center" gap="xs" flexShrink={1}>
-              <Text weight="semibold" wrap="truncate-end">
-                {seat.name}
-                {onAgent(seat.agent)}
-              </Text>
-              {seat.away ? null : dot(seat.active !== false)}
-            </Box>
-            <Box flexDirection="row" gap={1}>
-              {graphic && !me && (
-                <Box display="none" hover={{ display: 'flex' }}>
-                  <Button key={`quick-${seat.who}`} label="Ask" plain dimColor onPress={() => askPrompt($, seat.name, seat.agent)} />
-                </Box>
-              )}
-              {seat.ago ? <Text dimColor size="footnote">{seat.ago}</Text> : null}
-            </Box>
-          </Box>
-          <Text dimColor wrap="truncate-end">{subline(seat)}</Text>
-        </Box>
-      </Box>
-    )
-
-    // The reply Claude drafted, whole, since Send sends exactly this.
-    const suggestion = (ask: Ask) => (
-      <Box
-        key={`draft-${ask.seq}`}
-        flexDirection="column"
-        {...(graphic ? { backgroundColor: 'rgba(128,128,128,0.10)', padding: 1 } : { paddingLeft: 2 })}
-      >
-        <Text dimColor size="footnote">Suggested reply · from this session</Text>
-        <Text wrap="wrap">{ask.draft}</Text>
-      </Box>
-    )
-
     const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-    // "For you": a small tag on what was sent to you or waits on you, in
-    // place of a section of its own. A badge: small, medium weight, on a
-    // faint grey that sits on a light or a dark theme alike, in the theme's
-    // own text color, so no team's brand is built in. The kit has no corner
-    // radius.
-    const forYou = (key: string) =>
-      graphic ? (
-        <Box key={key} backgroundColor="rgba(128,128,128,0.16)" paddingX={1}>
-          <Text size="footnote" weight="medium">For you</Text>
-        </Box>
-      ) : (
-        <Text key={key} color="claude" weight="semibold">For you</Text>
-      )
+    // Space down the pane, in rows where the terminal draws them (where a
+    // step like "sm" is no row at all, which ran the messages together), and
+    // the app's own steps elsewhere: a row between messages, two between
+    // sections.
+    const between = graphic ? ('sm' as const) : 1
+    const sections = graphic ? ('lg' as const) : 2
+    // Text under a name line sits two cells in, as the chat indents a reply.
+    const indent = graphic ? {} : { paddingLeft: 2 }
 
-    // The feed: the room's messages, newest first, as one list. Nothing in it
-    // is a to-do: what was sent to you is marked For you, as a mention is, and
-    // any message can be replied to; what you haven't looked at yet is drawn
-    // in full, what you have, dimmed.
-    const me = view.me?.who
-    const asks = new Map(view.asks.map(a => [a.seq, a]))
-    const fresh = new Map(view.fresh.map(m => [m.seq, m]))
-    const fresher = new Set(view.freshSeqs)
-    const bySeq = new Map<number, Heard>((heard ?? []).map(m => [m.seq, m]))
-    // A question or a new message older than the history read is still listed.
-    for (const a of view.asks) {
-      if (!bySeq.has(a.seq)) bySeq.set(a.seq, { seq: a.seq, from: a.from, kind: 'ask', to: me ? [me] : [], ago: a.ago ?? '', minutes: 0, body: a.body, colour: a.colour, initials: a.initials })
-    }
-    for (const m of view.fresh) {
-      if (!bySeq.has(m.seq)) bySeq.set(m.seq, { seq: m.seq, from: m.from, kind: m.kind, to: m.to, ago: m.ago, minutes: 0, body: m.body, agent: m.agent, colour: m.colour, initials: m.initials })
-    }
-    // For you comes first: what was sent to you, your agent's work that
-    // stopped on a question only you can answer, and work you asked for that
-    // came back. Then what your agent is doing, then what you asked of others.
-    // A message For you lists isn't listed again in the feed.
-    // Every card For you lists: what was sent to you, with your Claude's
-    // session or draft under it once there is one. Your Claude's work sits
-    // under the message it came from, not in a section of its own.
-    const forYouItems: Work[] = board ? [...board.incoming, ...board.onIt].filter(w => !doneIds.includes(w.id)) : []
-    const onBoard = new Set(forYouItems.flatMap(w => (typeof w.seq === 'number' ? [w.seq] : [])))
-    const feed = [...bySeq.values()].filter(m => (!onlyNew || fresher.has(m.seq)) && !onBoard.has(m.seq)).sort((a, b) => b.seq - a.seq)
-    const page = feed.slice(0, shownCount)
-    const hiddenCount = feed.length - page.length
+    // The reply Claude drafted, whole, since Send sends exactly this.
+    const suggestion = (seq: number, draft: string) => (
+      <Box key={`draft-${seq}`} flexDirection="column" {...(graphic ? { backgroundColor: 'rgba(128,128,128,0.10)', padding: 1 } : {})}>
+        <Text dimColor size="footnote">Suggested reply · from this session</Text>
+        <Text wrap="wrap">{draft}</Text>
+      </Box>
+    )
 
-    const item = (m: Heard) => {
-      const ask = asks.get(m.seq)
-      const mine = me !== undefined && m.from === me
-      const isNew = fresher.has(m.seq)
-      const forMe = !mine && (ask !== undefined || fresh.get(m.seq)?.replyToMe === true || (me !== undefined && m.to.includes(me)))
-      const how = heardHow(m.from, m.kind, m.to, me)
-      const cut = clipped(m.body, FEED_CLIP_ROWS)
-      const whole = cut.hidden === 0 || opened.includes(m.seq)
-      const reply = () => replyPrompt($, m.from, m.kind, m.seq, mine)
-      const actions: RenderNode[] = []
-      // A reply Claude drafted is an offer: Send sends it as shown, Edit puts
-      // it in the prompt. Gone once anyone has answered.
-      const drafted = ask?.draft && !m.answered ? ask : undefined
-      if (drafted) {
-        actions.push(<Button key={`send-${m.seq}`} label="Send" variant="primary" onPress={() => sendSuggested($, drafted)} />)
-        actions.push(<Button key={`edit-${m.seq}`} label="Edit" onPress={() => editSuggested($, drafted)} />)
-      } else if (!graphic && forMe) {
-        // The terminal has no pointer to hover with: Reply shows on what was
-        // sent to you.
-        actions.push(<Button key={`reply-${m.seq}`} label="Reply" onPress={reply} />)
-      }
-      // In an app every message, yours too, has Reply while the pointer is on it.
-      const hoverReply =
-        graphic && !drafted ? (
-          <Box display="none" hover={{ display: 'flex' }}>
-            <Button key={`reply-${m.seq}`} label="Reply" plain dimColor onPress={reply} />
-          </Box>
-        ) : null
+    // A text button with no frame, so a row of them reads as words, not
+    // [ boxes ]: a quiet grey that turns to the text colour under the
+    // pointer, with a glyph in front where it has one.
+    const quiet = (key: string, label: string, shown: RenderNode, onPress: () => Promise<unknown>) => (
+      <Button key={pressedKey(key)} label={label} plain onPress={pressing(key, () => onPress())} hover={{ color: 'text' }}>
+        {shown}
+      </Button>
+    )
+
+    const me = view.me?.who ?? (view.members.find(m => m.me)?.name || undefined)
+
+    // Reactions on a message, as one quiet line: "✓ Anay · 👀 Rushabh".
+    const GLYPH = { done: '✓', seen: '👀' } as const
+    const reactionLine = (key: string, reactions: { who: string; what: 'done' | 'seen' }[] | undefined) =>
+      reactions?.length ? (
+        <Text key={key} dimColor wrap="wrap">
+          {reactions.map(r => `${GLYPH[r.what]} ${r.who === me ? 'You' : r.who}`).join(' · ')}
+        </Text>
+      ) : null
+
+    // Who a message went to, after the name: "→ room", or the names, with
+    // you as You in the accent colour when it was sent to you.
+    const towards = (to: string[], mine: boolean) => {
+      if (to.length === 0) return <Text dimColor>{' → room'}</Text>
+      const names = to.map(n => (n === me ? 'You' : n))
+      const forMe = !mine && me !== undefined && to.includes(me)
       return (
-        // In an app the whole message lights faintly under the pointer, with
-        // its Reply, and room around the text. The Box moves back by its side
-        // padding, so the text itself stays flush with the rest of the pane.
-        <Box
-          key={`item-${m.seq}`}
-          flexDirection="column"
-          // Never wider than the pane: a long word wraps or is cut, and the
-          // Reply at the right edge stays in view.
-          minWidth={0}
-          overflow="hidden"
-          {...(graphic ? { paddingX: 1, paddingY: 'xs' as const, position: 'relative' as const, left: -1, hover: { backgroundColor: 'rgba(128,128,128,0.08)' } } : {})}
-        >
-          <Box flexDirection="row" justifyContent="space-between" gap={1}>
-            <Box flexDirection="row" gap={1} flexShrink={1}>
-              {/* Their badge, then the name first and at full strength, read or
-                  not: it's what the eye looks for. Their agent, what they did
-                  and to whom stay quiet. The badge sits outside the dimmed text,
-                  so its white initials keep their contrast. */}
-              {badge(m)}
-              <Text wrap="truncate-end">
-                <Text weight="semibold">{how.who}</Text>
-                <Text dimColor>{`${agentWord(m.agent) ? ` (${agentWord(m.agent)})` : ''} ${how.verb} ${how.to}`}</Text>
-                {m.answered ? <Text dimColor> · answered</Text> : ''}
-              </Text>
-              {forMe ? forYou(`for-you-${m.seq}`) : null}
-            </Box>
-            <Box flexDirection="row" gap={1}>
-              {hoverReply}
-              <Text dimColor size="footnote">{shortAgo(m.ago)}</Text>
-            </Box>
+        <Text>
+          <Text dimColor>{' → '}</Text>
+          {names.map((n, i) => (
+            <Text key={`to-${n}`} color={forMe && n === 'You' ? 'suggestion' : undefined} weight={forMe && n === 'You' ? 'semibold' : undefined} dimColor={!(forMe && n === 'You')}>
+              {`${i ? ', ' : ''}${n}`}
+            </Text>
+          ))}
+        </Text>
+      )
+    }
+
+    // A message's first line: badge, name, who it went to and how long ago,
+    // with what sits at the right before the age (Reply on hover in an app).
+    // The name is at full strength, read or not: it's what the eye looks for.
+    const nameLine = (m: { seq: number; from: string; kind: string; to: string[]; ago: string } & Badge, right: RenderNode | null, after: RenderNode | null = null) => {
+      const mine = me !== undefined && m.from === me
+      return (
+        <Box flexDirection="row" justifyContent="space-between" gap={1}>
+          <Box flexDirection="row" gap={1} flexShrink={1} minWidth={0}>
+            {badge(m)}
+            <Text wrap="truncate-end">
+              <Text weight="semibold">{mine ? 'You' : m.from}</Text>
+              {towards(m.to, mine)}
+              {m.kind === 'ask' ? <Text dimColor>{' · question'}</Text> : null}
+              {after}
+            </Text>
           </Box>
-          {isNew ? <Markdown text={breakable(whole ? m.body : cut.text)} /> : <Text dimColor wrap="wrap">{breakable(whole ? m.body : cut.text)}</Text>}
-          {drafted ? suggestion(drafted) : null}
-          {(cut.hidden > 0 || actions.length > 0) && (
-            <Box flexDirection="row" gap={1} alignItems="center">
-              {actions}
-              {cut.hidden > 0 && readMore(m.seq, whole)}
+          <Box flexDirection="row" gap={1}>
+            {right}
+            <Text dimColor size="footnote">{shortAgo(m.ago)}</Text>
+          </Box>
+        </Box>
+      )
+    }
+
+    // A message's words: new ones at full strength, as markdown; the rest
+    // dimmed. Clipped to two rows until Read more.
+    const words = (seq: number, body: string, strong: boolean) => {
+      const cut = clipped(body, FEED_CLIP_ROWS)
+      const whole = cut.hidden === 0 || opened.includes(seq)
+      const text = breakable(whole ? body : cut.text)
+      return { cut, whole, node: strong ? <Markdown text={text} /> : <Text dimColor wrap="wrap">{text}</Text> }
+    }
+
+    // In an app the whole message lights faintly under the pointer, with room
+    // around its text; the Box moves back by its side padding, so the text
+    // itself stays flush with the rest of the pane. Never wider than the pane.
+    const itemBox = (key: string, children: RenderNode[]) => (
+      <Box
+        key={key}
+        flexDirection="column"
+        minWidth={0}
+        overflow="hidden"
+        {...(graphic ? { paddingX: 1, paddingY: 'xs' as const, position: 'relative' as const, left: -1, hover: { backgroundColor: 'rgba(128,128,128,0.08)' } } : {})}
+      >
+        {children}
+      </Box>
+    )
+
+    // On a reply in Needs you, the message it answers, so "Let me check this" says what it
+    // is about: one dim line naming who wrote it and how it starts, and Show
+    // original, which opens it whole in place (as Read more does, under the
+    // reply's number, negated so the two never clash).
+    const original = (seq: number, r: RepliedTo | undefined) => {
+      if (!r) return null
+      const open = opened.includes(-seq)
+      const who = r.from === me ? 'You' : r.from
+      const first = r.body.split('\n').find(l => l.trim()) ?? ''
+      return (
+        <Box key={`original-${seq}`} flexDirection="column" minWidth={0}>
+          <Box flexDirection="row" gap={1} alignItems="center" minWidth={0}>
+            <Box flexShrink={1} minWidth={0}>
+              <Text wrap="truncate-end">
+                <Text color="suggestion">{'↳ '}</Text>
+                <Text dimColor>{`${who}: `}</Text>
+                <Text italic>{open ? `#${r.seq}` : first}</Text>
+              </Text>
+            </Box>
+            <Box flexShrink={0}>{inPane(`original-${seq}`, open ? 'Hide original' : 'Show original', !open, () => toggleOpen($, -seq))}</Box>
+          </Box>
+          {open && (
+            <Box key={`original-${seq}-whole`} flexDirection="column" paddingLeft={2} {...(graphic ? { backgroundColor: 'rgba(128,128,128,0.08)', paddingY: 'xs' as const } : {})}>
+              <Text dimColor wrap="wrap">{breakable(r.body)}</Text>
             </Box>
           )}
         </Box>
       )
     }
 
-    // A room of one in a repo that doesn't publish a room yet: offer it to
-    // everyone who works there, once, until shared or kept invite-only.
-    const kept = await read($, keptPrivate)
-    const shareable =
-      found !== null &&
-      view.memberCount !== null &&
-      view.memberCount <= 1 &&
-      view.visibility !== 'private' &&
-      found.here.repo &&
-      !found.here.published &&
-      !found.here.noFolder &&
-      !kept.includes(found.here.path)
-    const shareCard =
-      shareable && found ? (
-        <Box key="share" flexDirection="column" gap="sm" {...(graphic ? { backgroundColor: 'rgba(128,128,128,0.08)', padding: 1 } : {})}>
-          <Text weight="semibold" wrap="wrap">{`Let everyone who works in ${found.here.label} join?`}</Text>
-          <Text dimColor size="footnote" wrap="wrap">
-            Adds .coffeehouse.json with the room's code. Once it's committed, anyone who can read the repo can join and read the room, and a teammate's next session there offers it.
-          </Text>
-          <Box flexDirection="row" gap={1} alignItems="center">
-            <Button key="share-repo" label="Share with the repo" variant="primary" onPress={() => shareWithRepo($, found.here.label)} />
-            <Button key="keep-private" label="Keep invite-only" plain dimColor onPress={() => keepPrivate($, found.here.path)} />
+    // What needs you in this room: a question to you or a message addressed
+    // to you, with ✓ Done, 👀 On it and Reply always in view; a reply Claude
+    // drafted comes first, with Send and Edit. One you're on is dimmed, says
+    // so, and keeps Done. Other rooms' are a count on their row under ROOMS.
+    const hereRoom = view.list.find(r => r.here)?.name ?? view.room ?? undefined
+    const needItem = (n: NeedsYou) => {
+      const busy = n.mine === 'seen'
+      const { cut, whole, node } = words(n.seq, n.body, !busy)
+      const actions: RenderNode[] = []
+      if (n.draft) {
+        const drafted = { seq: n.seq, from: n.from, body: n.body, draft: n.draft, colour: n.colour, initials: n.initials }
+        actions.push(<Button key={`send-${n.seq}`} label="Send" variant="primary" onPress={() => sendSuggested($, drafted)} />)
+        actions.push(<Button key={`edit-${n.seq}`} label="Edit" onPress={() => editSuggested($, drafted)} />)
+      }
+      actions.push(quiet(`done-${n.seq}`, 'Done', <Text color="success">✓ Done</Text>, () => reactTo($, n, 'done', hereRoom)))
+      if (!busy) actions.push(quiet(`seen-${n.seq}`, 'On it', <Text dimColor>👀 On it</Text>, () => reactTo($, n, 'seen', hereRoom)))
+      if (!n.draft) actions.push(quiet(`reply-${n.seq}`, 'Reply', <Text dimColor>Reply</Text>, () => replyPrompt($, n.from, n.kind, n.seq)))
+      if (cut.hidden > 0) actions.push(readMore(n.seq, whole))
+      return itemBox(`need-${n.seq}`, [
+        nameLine(n, null, busy ? <Text dimColor>{' · On it'}</Text> : null),
+        <Box key="said" flexDirection="column" {...indent}>
+          {original(n.seq, n.replyTo)}
+          {node}
+          {n.draft ? suggestion(n.seq, n.draft) : null}
+          {reactionLine(`reactions-${n.seq}`, n.reactions.filter(r => r.who !== me))}
+          <Box flexDirection="row" gap={2} alignItems="center" flexWrap="wrap">
+            {actions}
           </Box>
-        </Box>
-      ) : null
+        </Box>,
+      ])
+    }
+
+    // Every card For you lists: what was sent to you, with your Claude's
+    // session or draft under it once there is one. Your Claude's work sits
+    // under the message it came from, not in a section of its own. For now
+    // the cards come from the sample board; the room's Needs you is next.
+    const forYouItems: Work[] = board ? [...board.incoming, ...board.onIt].filter(w => !doneIds.includes(w.id)) : []
 
     // The board's rows share the feed's look: no ground of their own, a
     // faint light under the pointer, and moved back by their side padding so
@@ -1182,6 +1616,9 @@ export const roomHooks: Hooks = on => {
     // Claude at work, as Claude Code shows it: its sparkle, turning through
     // its shapes in clay.
     const SPARKLE = ['·', '✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳', '✢']
+    // In a box of its own width, so its shapes, narrow and wide, don't
+    // push the words beside it.
+    const spark = <Text color="claude">{SPARKLE[tick % SPARKLE.length]}</Text>
     // Your Claude's session on a card: the sample's, or one started here
     // with Ask Claude.
     const sessionOf = (w: Work): NonNullable<Work['session']> | undefined =>
@@ -1209,7 +1646,7 @@ export const roomHooks: Hooks = on => {
             {press('saction', `Open ${s.title}`, s.needsInput ? <Text color="warning">Needs input</Text> : <Text dimColor>{s.action ?? 'Working'}</Text>)}
           </Box>
           {s.meta ? <Text dimColor size="footnote">{s.meta}</Text> : null}
-          {s.needsInput ? <Text color="warning">●</Text> : <Text color="claude">{SPARKLE[tick % SPARKLE.length]}</Text>}
+          <Box width={2} flexShrink={0} alignItems="center">{s.needsInput ? <Text color="warning">●</Text> : spark}</Box>
           {press('schev', `Open ${s.title}`, <Text dimColor>›</Text>)}
         </Box>
       )
@@ -1306,8 +1743,8 @@ export const roomHooks: Hooks = on => {
         <Box flexShrink={0}>{avatar(w)}</Box>
         <Text wrap="truncate-end">{`${w.for} · ${w.title}`}</Text>
         <Box flexGrow={1} />
+        {w.status?.icon === 'spark' ? <Box width={2} flexShrink={0} alignItems="center">{spark}</Box> : null}
         <Text dimColor size="footnote" wrap="truncate-end">
-          {w.status?.icon === 'spark' ? <Text color="claude">{`${SPARKLE[tick % SPARKLE.length]} `}</Text> : null}
           {w.status?.text ?? (w.waiting ? `waiting on ${w.waiting.on}` : '')}
         </Text>
       </Box>
@@ -1342,86 +1779,371 @@ export const roomHooks: Hooks = on => {
       </Box>
     ) : null
 
+
+    // The feed: everything else the room said, newest first. In an app any
+    // message has Reply while the pointer is on it; the terminal keeps its
+    // rows to the words, and Read more.
+    const needs = view.needsYou
+    const needSeqs = new Set(needs.map(n => n.seq))
+    const fresher = new Set(view.freshSeqs)
+    const bySeq = new Map<number, Heard>((heard ?? []).map(m => [m.seq, m]))
+    // A new message older than the history read is still listed.
+    for (const m of view.fresh) {
+      if (!bySeq.has(m.seq)) bySeq.set(m.seq, { seq: m.seq, from: m.from, kind: m.kind, to: m.to, ago: m.ago, minutes: 0, body: m.body, agent: m.agent, colour: m.colour, initials: m.initials })
+    }
+    const feed = [...bySeq.values()].filter(m => !needSeqs.has(m.seq)).sort((a, b) => b.seq - a.seq)
+    const page = feed.slice(0, shownCount)
+    const hiddenCount = feed.length - page.length
+
+    const feedItem = (m: Heard) => {
+      const mine = me !== undefined && m.from === me
+      const { cut, whole, node } = words(m.seq, m.body, fresher.has(m.seq))
+      const hoverReply = graphic ? (
+        <Box display="none" hover={{ display: 'flex' }}>
+          <Button key={pressedKey(`reply-${m.seq}`)} label="Reply" plain dimColor onPress={pressing(`reply-${m.seq}`, () => replyPrompt($, m.from, m.kind, m.seq, mine))} />
+        </Box>
+      ) : null
+      return itemBox(`item-${m.seq}`, [
+        nameLine(m, hoverReply),
+        <Box key="said" flexDirection="column" {...indent}>
+          {node}
+          {reactionLine(`reactions-${m.seq}`, m.reactions)}
+          {cut.hidden > 0 && readMore(m.seq, whole)}
+        </Box>,
+      ])
+    }
+
+    // A room of one in a repo that doesn't publish a room yet: offer it to
+    // everyone who works there, once, until shared or kept invite-only.
+    const kept = await read($, keptPrivate)
+    const shareable =
+      found !== null &&
+      view.memberCount !== null &&
+      view.memberCount <= 1 &&
+      view.visibility !== 'private' &&
+      found.here.repo &&
+      !found.here.published &&
+      !found.here.noFolder &&
+      !kept.includes(found.here.path)
+    const shareCard =
+      shareable && found ? (
+        <Box key="share" flexDirection="column" gap="sm" {...(graphic ? { backgroundColor: 'rgba(128,128,128,0.08)', padding: 1 } : {})}>
+          <Text weight="semibold" wrap="wrap">Only people you send the code to can join.</Text>
+          <Text dimColor size="footnote" wrap="wrap">
+            {`Share with the repo to let everyone who works in ${found.here.label} find it: it's listed for the repo's clones, and .coffeehouse.json with the code is added for you to commit.`}
+          </Text>
+          <Box flexDirection="row" gap={1} alignItems="center">
+            <Button key="share-repo" label="Share with the repo" onPress={() => shareWithRepo($, found.here.label)} />
+            <Button key="keep-private" label="Not now" plain dimColor onPress={() => keepPrivate($, found.here.path)} />
+          </Box>
+        </Box>
+      ) : null
+
+    // In a coffeehouse of one, nothing happens until a second person is in,
+    // so the people section's empty state is the invite, open: the code, one
+    // Copy and one caveat line, in place of the Invite a teammate row.
+    const alone = view.memberCount !== null && view.memberCount <= 1
+    const inviting = alone || (await read($, inviteOpen))
+    const made = inviting ? await read($, madeInvite) : null
+    const oneTime = view.visibility === 'private'
+    // Invite, pressed in the header or under the people: the block opens,
+    // and a coffeehouse anyone invited can join has its code fetched at once.
+    const openInvite = async () => {
+      await update($, inviteOpen, () => true)
+      if (!oneTime && !(await read($, madeInvite))) await makeInvite($, false, true)
+    }
+    // The code on a line of its own, one button that copies a message ready
+    // to paste (join line, and the install command for someone without
+    // Coffeehouse), and one line of caveat. Nothing else to read.
+    const code = made ? inviteCode(made.join) : null
+    const copiedNow = made ? await read($, inviteCopied) : false
+    const inviteCard = inviting ? (
+      <Box key="invite" flexDirection="column" gap="sm">
+        {made && (
+          <Box key="invite-code-row" flexDirection="row" gap={2} alignItems="center">
+            <Text dimColor>Coffeehouse code</Text>
+            <Text key="invite-code" color="suggestion" weight="bold" wrap="wrap">{code ?? made.join}</Text>
+          </Box>
+        )}
+        <Box flexDirection="row" gap={2} alignItems="center">
+          {made ? (
+            <Button key={pressedKey('copy-invite')} label="Copy invite" variant="primary" onPress={pressing('copy-invite', () => copyInvite($, made, e.surface))} />
+          ) : (
+            <Button key="make-invite" label="Get an invite code" variant="primary" onPress={() => makeInvite($, oneTime)} />
+          )}
+          {made?.oneTime && <Button key={pressedKey('make-invite')} label="Make another" onPress={pressing('make-invite', () => makeInvite($, oneTime))} />}
+          {made && <Text dimColor size="footnote" wrap="wrap">{copiedNow ? 'Copied. Paste it to a teammate.' : 'Send it to a teammate by DM.'}</Text>}
+          {!alone && <Button key="close-invite" label="Close" plain dimColor onPress={() => update($, inviteOpen, () => false)} />}
+        </Box>
+        {oneTime && <Text dimColor size="footnote" wrap="wrap">Works once, for 12 hours.</Text>}
+      </Box>
+    ) : null
+
     const members = view.memberCount ?? (view.me ? 1 : 0) + view.online.length + view.offline.length + view.offlineMore
     const presence = !view.connected
       ? 'reconnecting…'
-      : [view.active === null ? `${view.here} online` : `${view.active} active · ${view.here - view.active} idle`, plural(members, 'member', 'members')].join(' · ')
+      : // You count: you're here and active while this session is connected.
+        [view.active === null ? `${view.here + 1} online` : `${view.active + 1} active · ${view.here - view.active} idle`, plural(members, 'member', 'members')].join(' · ')
+    const quietSeat = (name: string, active: boolean | null): Seat => ({ who: name, name, said: '', ago: '', away: false, steam: false, fresh: false, waited: false, active })
+    const narrow = columns < 56
+    const allRooms = await read($, roomsAll)
+    const creating = await read($, newRoomOpen)
+    const typedRoom = creating ? await read($, newRoomName) : ''
+    const roomError = creating ? await read($, newRoomError) : null
+    const roomsHint = !graphic && roomsHintShown
+    // Me, before I've said anything: a seat with my own initials on it.
+    const myName = view.members.find(m => m.me)?.name ?? ''
+    const myQuietSeat: Seat = { ...quietSeat('You', true), who: myName || 'You', initials: myName.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || undefined }
+    // Who is in this room: in main, everyone; in another room, only its
+    // members (the status names them; an older script names nobody, and the
+    // pane then shows everyone, as before). A member who is offline and never
+    // spoke has no seat of their own, and gets a quiet one.
+    const inRoom = view.members.length > 0 ? new Set(view.members.map(m => m.name)) : null
+    const onlineHere = view.online.filter(p => !inRoom || inRoom.has(p.name))
+    const knownOffline = view.offline.filter(seat => !inRoom || inRoom.has(seat.name))
+    const offlineHere = [
+      ...knownOffline,
+      ...view.members.filter(m => !m.me && m.state === 'offline' && !view.offline.some(seat => seat.name === m.name) && !view.online.some(p => p.name === m.name)).map(m => quietSeat(m.name, null)),
+    ]
+    const offlineMore = inRoom && view.room !== null ? 0 : view.offlineMore
+    const offlineCount = offlineHere.length + offlineMore
+    const nobodyElse = onlineHere.length + offlineCount === 0 && alone
     // Each online teammate's seat, where they spoke this week; one who didn't
     // gets a seat with nothing said.
     const seatBy = new Map(view.onlineSeats.map(seat => [seat.name, seat]))
-    const quietSeat = (name: string, active: boolean | null): Seat => ({ who: name, name, said: '', ago: '', away: false, steam: false, fresh: false, waited: false, active })
-    // People: the room's, or the sample's while the sample board is on.
-    const sampleSeat = (p: SamplePerson): Seat => ({ who: p.name, name: p.name, agent: p.agent, said: p.said ?? '', ago: p.ago ?? '', away: p.status === 'away', steam: false, fresh: false, waited: false, active: p.status === 'active' ? true : p.status === 'idle' ? false : null, colour: p.colour, initials: p.initials })
-    const people = board?.people
-    const meSeat = people ? people.filter(p => p.me).map(sampleSeat)[0] ?? null : view.me
-    const onlineSeats = people
-      ? people.filter(p => !p.me && p.status !== 'offline').map(sampleSeat)
-      : view.online.map(p => seatBy.get(p.name) ?? quietSeat(p.name, p.active))
-    const offlineSeats = people ? people.filter(p => p.status === 'offline').map(sampleSeat) : view.offline
-    const offlineCount = offlineSeats.length + (people ? 0 : view.offlineMore)
 
-    // Grouped by what belongs together: the header; the feed, each message a
-    // tight block (who, words, actions) with more room between messages, and
-    // Show more right under the last; then People, its footer lines together.
-    // The widest gaps are between those three.
+    // People as a grid, to keep the pane for what was said: each a cell with
+    // their badge, first name and a dot (green active, amber idle; "away" in
+    // its place when away; none offline), as many to a row as fit. In an app
+    // their picture sits above the name. A teammate's name starts "Ask …" in
+    // the prompt. You are always first, active while this session is connected.
+    const CELL = graphic ? 14 : 16
+    // Wide enough, People sits beside Rooms, each in half the pane, so who is
+    // online is in view without scrolling past the messages. Narrower, People
+    // comes first and Rooms under it. New room's form needs the width.
+    const besides = columns >= 60 && !creating
+    const peopleColumns = besides ? Math.floor((columns - 2) / 2) : columns
+    const perRow = gridColumns(peopleColumns, CELL)
+    // A first name two people share is drawn whole, so they don't look alike.
+    const firstOf = (name: string) => name.split(' ')[0] ?? name
+    const firsts = new Map<string, number>()
+    for (const name of [...onlineHere.map(p => p.name), ...offlineHere.map(seat => seat.name)]) firsts.set(firstOf(name), (firsts.get(firstOf(name)) ?? 0) + 1)
+    const cell = (seat: Seat, key: string, self: boolean, online: boolean) => {
+      const first = self ? 'You' : (firsts.get(firstOf(seat.name)) ?? 0) > 1 ? seat.name : firstOf(seat.name)
+      const label = (
+        <Text wrap="truncate-end">
+          {badge(seat)}
+          <Text weight={self ? 'semibold' : undefined}>{` ${first}`}</Text>
+        </Text>
+      )
+      // Away when they left a note saying so (an offline seat's `away` only
+      // means offline).
+      const away = online && (seat.away || Boolean(view.awayNotes[seat.who]?.trim()))
+      const state = !online ? null : away ? <Text dimColor size="footnote">away</Text> : dot(seat.active !== false)
+      return (
+        <Box key={key} width={Math.min(CELL, peopleColumns)} flexDirection={graphic ? 'column' : 'row'} alignItems={graphic ? 'flex-start' : 'center'} gap="xs" flexShrink={0}>
+          {graphic ? picture(`pic-${key}`, pose(seat), seat.steam, seat) : null}
+          <Box flexDirection="row" alignItems="center" gap="xs" minWidth={0} flexShrink={1}>
+            {self ? label : quiet(`ask-${seat.name}`, `Ask ${seat.name}`, label, () => askPrompt($, seat.name, seat.agent))}
+            {state}
+          </Box>
+        </Box>
+      )
+    }
+    const grid = (key: string, cells: RenderNode[]) => {
+      const rows: RenderNode[][] = []
+      for (let i = 0; i < cells.length; i += perRow) rows.push(cells.slice(i, i + perRow))
+      return (
+        <Box key={key} flexDirection="column" gap={graphic ? 'sm' : 0}>
+          {rows.map((r, i) => (
+            <Box key={`${key}-${i}`} flexDirection="row" gap={1}>
+              {r}
+            </Box>
+          ))}
+        </Box>
+      )
+    }
+    // Active as tiles, you first; who is idle and who is offline each fold
+    // under a line of their own.
+    const activeHere = onlineHere.filter(p => p.active !== false)
+    const idleHere = onlineHere.filter(p => p.active === false)
+    const onlineCells = [
+      // Before I've said anything my seat has no badge of its own: my initials, from my name.
+      cell(view.me ? { ...view.me, initials: view.me.initials ?? myQuietSeat.initials } : myQuietSeat, 'me', true, view.connected),
+      ...activeHere.map(p => cell(seatBy.get(p.name) ?? quietSeat(p.name, p.active), `online-${p.name}`, false, true)),
+    ]
+    const idleCells = idleHere.map(p => cell(seatBy.get(p.name) ?? quietSeat(p.name, p.active), `online-${p.name}`, false, true))
+
+    // The rooms inside the coffeehouse, one to a row, and each row is
+    // the control (every row starts at the same column, with a
+    // plain + where a wide one would throw the right edge off in
+    // some terminals): pressing it switches to that room, joining it first
+    // if need be. What needs you in another room is only a count on its
+    // row: its messages show once you switch to it. The one you're in is
+    // first, then where something needs you, then what has something
+    // new, then the others you're in, then the rest; past eight rows
+    // the list folds. New room is on the heading's row, so it is in
+    // sight however long the list. Shown in every coffeehouse, one of
+    // one included: a room can be started before anyone joins.
+    const roomsBlock = (
+      <Box flexDirection="column" gap="sm">
+        <Box key="rooms-head" flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
+          <Text key="rooms" dimColor weight="semibold" size="footnote">{`ROOMS (${view.list.length})`}</Text>
+          <Button key="new-room" label="New room" onPress={() => newRoom($)}>
+            <Text>+ New room</Text>
+          </Button>
+        </Box>
+        {/* New room's form: the name field first, with the keyboard in it,
+            then Create, drawn dim until a name is typed. */}
+        {creating && (
+          <Box key="new-room-form" flexDirection="column" gap="sm">
+            {field({
+              key: 'new-room-name',
+              label: 'Room name',
+              placeholder: 'pricing',
+              value: typedRoom,
+              submitLabel: 'create',
+              focus: true,
+              error: roomError,
+              onInput: value => {
+                void update($, newRoomName, () => value)
+                void update($, newRoomError, () => null)
+              },
+              onSubmit: value => void createRoom($, value),
+            })}
+            <Box flexDirection="row" gap={1} alignItems="center">
+              <Button key="new-room-create" label="Create" variant="primary" dimColor={!typedRoom.trim()} onPress={() => createRoom($, typedRoom)} />
+              <Button key="new-room-cancel" label="Cancel" onPress={() => closeNewRoom($)} />
+            </Box>
+            {formKeys('new-room')}
+          </Box>
+        )}
+        {roomsHint && view.list.length > 1 && <Text key="rooms-hint" dimColor size="footnote">Press a room to switch to it.</Text>}
+        <Box flexDirection="column">
+          {(allRooms ? view.list : view.list.slice(0, ROOMS_SHOWN)).map(r =>
+            r.here ? (
+              <Box key={`room-${r.name}`} flexDirection="row" gap={1}>
+                <Text color="suggestion">●</Text>
+                <Text weight="semibold" wrap="truncate-end">{r.name}</Text>
+                <Text dimColor>you're here</Text>
+              </Box>
+            ) : (
+              <Box key={`room-${r.name}-at`} flexDirection="row" {...(graphic ? { position: 'relative' as const, left: -1.5 } : {})}>
+                <Button key={pressedKey(`room-${r.name}`)} label={r.joined ? `Switch to ${r.name}` : `Join ${r.name}`} plain onPress={pressing(`room-${r.name}`, () => (r.joined ? switchRoom($, r.name) : joinRoom($, r.name)))} hover={{ color: 'text' }}>
+                  <Text dimColor>○ </Text>
+                  <Text dimColor={!r.joined ? true : undefined}>{r.name}</Text>
+                  {r.needsYou > 0 ? <Text color="suggestion">{`  ${r.needsYou} for you`}</Text> : r.unread > 0 ? <Text dimColor>{`  ${r.unread} new`}</Text> : null}
+                  {!r.joined ? <Text dimColor>{'  not joined'}</Text> : null}
+                </Button>
+              </Box>
+            ),
+          )}
+          {view.list.length > ROOMS_SHOWN && inPane('rooms-all', allRooms ? 'Show fewer' : `Show all ${view.list.length}`, !allRooms, () => update($, roomsAll, was => !was))}
+        </Box>
+      </Box>
+    )
+    const peopleBlock = (
+      <Box flexDirection="column" gap={graphic ? 'sm' : 0}>
+        {heading('people', nobodyElse ? 'IN THIS ROOM' : `IN THIS ROOM (${1 + onlineHere.length + offlineCount})`)}
+        {grid('online-grid', everyone ? onlineCells : onlineCells.slice(0, PEOPLE_SHOWN))}
+        {onlineCells.length > PEOPLE_SHOWN && inPane('people-all', everyone ? 'Show fewer' : `+${onlineCells.length - PEOPLE_SHOWN} more active`, !everyone, () => update($, peopleAll, was => !was))}
+        {nobodyElse && <Text key="just-you" dimColor size="footnote">Just you so far.</Text>}
+        {idleCells.length > 0 && inPane('idle', `Idle · ${idleCells.length}`, !idleShown, () => update($, idleOpen, was => !was))}
+        {idleShown && idleCells.length > 0 && grid('idle-grid', idleCells)}
+        {offlineCount > 0 && inPane('offline', `Offline · ${offlineCount}`, !offlineShown, () => update($, offlineOpen, was => !was))}
+        {offlineShown && grid('offline-grid', offlineHere.map(seat => cell(seat, `offline-${seat.name}`, false, false)))}
+        {offlineShown && offlineMore > 0 && <Text dimColor>{`+${offlineMore} more`}</Text>}
+        {/* The invite block, when open (from Invite in the header, or as a
+            coffeehouse of one's empty state), under the people where it fits. */}
+        {besides ? null : inviteCard}
+        {view.apart > 0 && <Text key="apart" dimColor size="footnote">{`${view.apart === 1 ? '1 other person' : `${view.apart} other people`} in the coffeehouse ${view.apart === 1 ? "isn't" : "aren't"} in this room.`}</Text>}
+      </Box>
+    )
+
+    // Grouped by what belongs together: the header; the rooms and who is in
+    // this room, side by side where they fit; what needs you in this room;
+    // the room's feed. Two rows between those, one between messages.
     return (
-      <Box flexDirection="column" gap="lg">
+      <Box flexDirection="column" gap={sections}>
         {/* A heading that names the room, who is here under it, and New
             message top right; what's new with Mark all read below. The
             name is the room's own, else this folder's: the folder's may
             differ from a teammate's, but it is the one this person knows
             the room by. */}
         <Box flexDirection="column" gap="sm">
-          <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
+          {/* Beside the name where there is room; under it in a narrow pane,
+              so no button is ever cut or wrapped. */}
+          <Box key="pane-head" flexDirection={narrow ? 'column' : 'row'} justifyContent="space-between" alignItems={narrow ? 'flex-start' : 'center'} gap={narrow ? 0 : 1}>
             <Box flexDirection="column" flexShrink={1}>
-              <Text weight="semibold" wrap="truncate-end">{view.title ?? 'Coffeehouse room'}</Text>
+              <Text weight="semibold" wrap="truncate-end">{view.title ?? 'Coffeehouse'}</Text>
               <Text dimColor size="footnote" wrap="truncate-end">{presence}</Text>
             </Box>
-            {/* Unreads, a toggle drawn in text (the kit has no switch): ○ off,
-                ● on, in the accent color. ＋ New starts a new message, as a
-                compose button does; its label names it for a screen reader. */}
+            {/* Invite opens the invite block under IN THIS ROOM and scrolls
+                it into view; while open, the button says where it is. */}
             <Box flexDirection="row" gap={1} alignItems="center">
-              <Button key="unreads" label={onlyNew ? 'Unreads on' : 'Unreads off'} plain onPress={() => update($, unreadsOnly, was => !was)}>
-                <Text dimColor={!onlyNew}>Unreads </Text>
-                <Text color={onlyNew ? 'suggestion' : undefined} dimColor={!onlyNew}>{onlyNew ? '●' : '○'}</Text>
-              </Button>
-              {/* Drawn as a real button, with the app's own outline, so it reads
-                  as something to press. */}
-              <Button key="new-message" label="New message" onPress={() => newMessage($)}>
-                <Text>＋ New</Text>
+              <Button
+                key={pressedKey('invite-open')}
+                label={inviting ? 'Invite open below' : 'Invite a teammate'}
+                // It stays drawn while the window scrolls down to the block:
+                // under a new key, a redraw doesn't pull it back up here.
+                onPress={pressing('invite-open', async () => {
+                  await openInvite()
+                  // The block is under IN THIS ROOM: brought into view.
+                  await $.ui.scroll({ in: PANE, to: { key: 'invite' }, block: 'center' }).catch(() => undefined)
+                })}
+              >
+                <Text>{inviting ? '↓ Invite below' : '+ Invite'}</Text>
               </Button>
             </Box>
           </Box>
-          {view.freshCount > 0 && view.freshUpTo !== null && (
-            <Box flexDirection="row" gap={1} alignItems="center">
-              <Text color="suggestion" size="footnote">{view.freshCount} new</Text>
-              <Button key="looked" label="Mark all read" plain dimColor onPress={() => markLooked($, view.freshUpTo as number)} />
-            </Box>
-          )}
         </Box>
-        {shareCard}
-        {boardView}
-        {/* With the board on, the room's messages wait behind See all
-            conversations; without it, the feed shows as before. */}
-        {board && inPane('all-convos', convosShown ? 'Hide conversations' : 'See all conversations', !convosShown, () => update($, feedOpen, was => !was))}
-        {(!board || convosShown) && (
-          <Box flexDirection="column" gap="sm">
-            {feed.length === 0 && <Text dimColor>{onlyNew ? "You're all caught up." : 'Nothing said yet.'}</Text>}
-            {page.map(item)}
-            {hiddenCount > 0 && inPane('show-more', 'Show older messages', true, () => update($, feedShown, n => n + FEED_PAGE))}
+        {besides ? (
+          <Box key="rooms-people" flexDirection="row" gap={2} alignItems="flex-start">
+            <Box flexDirection="column" width={peopleColumns} minWidth={0}>
+              {roomsBlock}
+            </Box>
+            <Box flexDirection="column" width={peopleColumns} minWidth={0}>
+              {peopleBlock}
+            </Box>
+          </Box>
+        ) : (
+          <Box key="people-rooms" flexDirection="column" gap={sections}>
+            {peopleBlock}
+            {roomsBlock}
           </Box>
         )}
-        {/* People, under its heading: you first, then everyone online, active then
-            idle, each with their picture and last words; then who is offline,
-            drawn the same but with no dot, under a line that opens them. */}
-        <Box flexDirection="column" gap="sm">
-          <Text key="people" dimColor weight="semibold" size="footnote">PEOPLE</Text>
-          {meSeat && row(meSeat, 'me', true)}
-          {onlineSeats.map(seat => row(seat, `online-${seat.name}`))}
-          {offlineCount > 0 && inPane('offline', `Offline · ${offlineCount}`, !offlineShown, () => update($, offlineOpen, was => !was))}
-          {offlineShown && offlineSeats.map(seat => row(seat, `offline-${seat.name}`))}
-          {offlineShown && view.offlineMore > 0 && <Text dimColor>{`+${view.offlineMore} more`}</Text>}
-        </Box>
+        {besides ? inviteCard : null}
+        {/* With the sample board on, its cards stand in for Needs you, and the
+            room's messages wait behind See all conversations. */}
+        {boardView}
+        {/* What needs you in the room you're in, under the rooms and who is here. */}
+        {!board && (<Box flexDirection="column" gap={between}>
+          {heading('needs-you', needs.length ? `NEEDS YOU · ${view.needsYouCount}` : 'NEEDS YOU')}
+          {needs.length === 0 && !undoable && <Text dimColor>Nothing needs you</Text>}
+          {undoable && (
+            <Box key="undo-done" flexDirection="row" gap={2} alignItems="center">
+              <Text dimColor>{`✓ Done for ${undoable.from}'s #${undoable.seq}`}</Text>
+              {quiet('undo-done', 'Undo', <Text>Undo</Text>, async () => {
+                // Only in the folder (so the coffeehouse) it was marked in.
+                if (undoable.dir !== undefined && (await projectDir($)) !== undoable.dir) {
+                  await update($, lastDone, () => null)
+                  return void $.ui.toast("That ✓ was in another coffeehouse: switch back there to take it back.", { timeoutMs: 6000 })
+                }
+                await reactTo($, undoable, 'none', undoable.room, undoable.from)
+              })}
+            </Box>
+          )}
+          {needs.map(needItem)}
+          {view.needsYouCount > needs.length && <Text key="needs-more" dimColor>{`+${view.needsYouCount - needs.length} more need you: ✓ some of these to see them`}</Text>}
+        </Box>)}
+        {shareCard}
+        {board && inPane('all-convos', convosShown ? 'Hide conversations' : 'See all conversations', !convosShown, () => update($, feedOpen, was => !was))}
+        {(!board || convosShown) && (<Box flexDirection="column" gap={between}>
+          {heading('messages', 'MESSAGES')}
+          {feed.length === 0 && <Text dimColor>Nothing said yet.</Text>}
+          {page.map(feedItem)}
+          {hiddenCount > 0 && inPane('show-more', 'Show older', true, () => update($, feedShown, n => n + FEED_PAGE))}
+        </Box>)}
       </Box>
     )
   })

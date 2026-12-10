@@ -16,6 +16,9 @@ export const VERSION_FILES = [
   ".claude-plugin/plugin.json",
   ".codex-plugin/plugin.json",
   ".grok-plugin/plugin.json",
+  // The npm package (npx @trailhq/coffeehouse) carries this server and
+  // installs this plugin, so it is released with the same version.
+  "../installer/package.json",
 ];
 
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;

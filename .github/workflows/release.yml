@@ -10,8 +10,13 @@
 #   → the version commit onto main, tagged and published as a GitHub Release
 #     carrying the plugin as a zip, ready to upload to a claude.ai
 #     organization library
+#   → with DIRECTORY_BRANCH set, the plugin with only what Claude Code loads
+#     on that branch, for Claude Code's plugin directory to follow
 #   → with ORG_MARKETPLACE_REPO set, that organization's private marketplace
 #     pointed at the new tag, so its library syncs it instead
+#   → with NPM_PUBLISH set, the npm package (installer/, the npx line that
+#     sets the plugin up) published from the released commit, with the same
+#     version
 #
 # Main changes only once everything before it has passed, and only by a
 # fast-forward: if main moved during the run, nothing is published and the
@@ -33,10 +38,18 @@
 #                                     to staging and passes the e2e there
 #                                     before production
 #              RELEASE_APP_CLIENT_ID  the release app's client id
+#              DIRECTORY_BRANCH       a branch each release puts the plugin
+#                                     on with only the files Claude Code
+#                                     loads, for Claude Code's plugin
+#                                     directory to follow; unset, none is
+#                                     published
 #              ORG_MARKETPLACE_REPO   a private repository (name only, same
 #                                     owner) a claude.ai organization syncs
 #                                     its plugin library from; set, each
 #                                     release points its entry at the new tag
+#              NPM_PUBLISH            "true" to publish installer/ to npm,
+#                                     through npm trusted publishing (no npm
+#                                     token is stored here)
 #   secrets    CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID,
 #              RELEASE_APP_PRIVATE_KEY (environment "relay", whose deployment
 #              branches should be limited to main)
@@ -80,10 +93,10 @@ jobs:
         run: |
           echo "::error::Without RELEASE_APP_CLIENT_ID the version can't be pushed to main: merge a bump by hand and run Release with current (docs/guide.md, \"Releasing\")."
           exit 1
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Set the version
@@ -116,7 +129,7 @@ jobs:
           if [ "$BUMP" != current ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add plugin
+            git add plugin installer/package.json
             git commit -q -m "Release ${VERSION}" -m "Sets the version to ${VERSION} everywhere it's written and rebuilds the bundle (Release workflow)."
             # The commit the rest of the run tests, deploys and publishes; a
             # rerun replaces it.
@@ -129,10 +142,10 @@ jobs:
     needs: prepare
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.prepare.outputs.sha }}
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Server tests
@@ -146,6 +159,9 @@ jobs:
       - name: Relay tests
         working-directory: relay
         run: npm ci && npm test
+      - name: Installer tests
+        working-directory: installer
+        run: npm run bundle && npm test
 
   staging:
     name: Relay to staging
@@ -159,10 +175,10 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.prepare.outputs.sha }}
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Install the relay's wrangler
@@ -198,10 +214,10 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.prepare.outputs.sha }}
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Install the relay's wrangler
@@ -243,7 +259,7 @@ jobs:
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           fetch-depth: 0
@@ -254,7 +270,7 @@ jobs:
           # Only what set-version and the build change goes onto main this way.
           changed=$(git diff --name-only HEAD~1 HEAD)
           echo "$changed"
-          if echo "$changed" | grep -Ev '^plugin/(server/package(-lock)?\.json|server/dist/.*|\.[a-z]+-plugin/plugin\.json)$'; then
+          if echo "$changed" | grep -Ev '^(plugin/(server/package(-lock)?\.json|server/dist/.*|\.[a-z]+-plugin/plugin\.json)|installer/package\.json)$'; then
             echo "::error::The version commit changes more than the version and the bundle; nothing goes onto main."
             exit 1
           fi
@@ -276,6 +292,55 @@ jobs:
             --title "Coffeehouse ${VERSION}" \
             --generate-notes \
             --notes "Installs from this repository's marketplace get ${VERSION} when they update the marketplace. For a claude.ai organization library: download coffeehouse-${VERSION}.zip below, then in claude.ai open Organization settings, Plugins, Coffeehouse, and choose Upload new version."
+
+  npm:
+    name: Publish the npm package
+    # npx @trailhq/coffeehouse sets the plugin up and runs the server it
+    # carries, so it is published only from here, at the released commit,
+    # never from someone's folder (installer/scripts/bundle.mjs also refuses
+    # a server of another version, and the package asks for provenance, which
+    # npm gives only to a run like this one). npm trusted publishing: no npm
+    # token is stored; npm checks this job's identity, which only this job
+    # can ask for. The package's settings on npm name this workflow and the
+    # relay environment, which only main can deploy to, so a copy of this
+    # file edited on another branch can't publish.
+    needs: [prepare, release]
+    if: ${{ !cancelled() && needs.release.result == 'success' && vars.NPM_PUBLISH == 'true' }}
+    runs-on: ubuntu-latest
+    environment: relay
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: An npm that can publish as this workflow
+        # Trusted publishing needs npm 11.5.1 or later.
+        run: npm install -g npm@^11.5.1
+      - name: Test the package
+        working-directory: installer
+        run: npm run bundle && npm test
+      - name: Publish
+        working-directory: installer
+        run: |
+          name=$(node -p 'require("./package.json").name')
+          if [ "$(node -p 'require("./package.json").version')" != "$VERSION" ]; then
+            echo "::error::installer/package.json isn't at ${VERSION}."
+            exit 1
+          fi
+          # A rerun after it went up publishes nothing.
+          if npm view "${name}@${VERSION}" version > /dev/null 2>&1; then
+            echo "${name}@${VERSION} is already on npm."
+            exit 0
+          fi
+          npm publish
 
   marketplace:
     name: Point this repository's marketplace at it
@@ -306,11 +371,11 @@ jobs:
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           token: ${{ steps.app.outputs.token }}
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Pin the marketplace to coffeehouse--v${{ needs.prepare.outputs.version }}
@@ -329,6 +394,59 @@ jobs:
           done
           echo "::error::Couldn't push the pin to main after three tries; installs stay on the previous release. Re-run this job."
           exit 1
+
+  directory:
+    name: Publish the copy Claude Code's plugin directory reads
+    # Claude Code's plugin directory reads every file in the folder it follows
+    # and reports on each as if the plugin ran it, so plugin/, with its tests
+    # and the other agents' adapters, is judged on files Claude Code never
+    # runs. Set DIRECTORY_BRANCH to a branch name and each release puts the
+    # plugin with only what Claude Code loads (scripts/claude-code-copy.mjs)
+    # at that branch's root, one commit a release. Submit the repository to
+    # the directory with that branch and no path, and it follows releases.
+    # Unset, nothing is published.
+    #
+    # A job of its own, so "Re-run failed jobs" retries just this.
+    needs: [prepare, release]
+    if: ${{ !cancelled() && needs.release.result == 'success' && vars.DIRECTORY_BRANCH != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      BRANCH: ${{ vars.DIRECTORY_BRANCH }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Publish ${{ needs.prepare.outputs.version }} on ${{ vars.DIRECTORY_BRANCH }}
+        run: |
+          git check-ref-format --branch "$BRANCH" >/dev/null || { echo "::error::DIRECTORY_BRANCH isn't a branch name."; exit 1; }
+          case "$BRANCH" in
+            main | release/*) echo "::error::DIRECTORY_BRANCH can't be main or a release branch: the copy replaces everything on it."; exit 1 ;;
+          esac
+          copy="$RUNNER_TEMP/claude-code-copy"
+          node plugin/server/scripts/claude-code-copy.mjs "$copy"
+          # The copy becomes the branch's whole tree, on top of what the
+          # branch held, without touching this checkout.
+          export GIT_INDEX_FILE="$RUNNER_TEMP/claude-code-copy.index"
+          git --work-tree="$copy" add -A
+          tree=$(git write-tree)
+          set -- -m "Coffeehouse ${VERSION} for Claude Code" -m "plugin/ at coffeehouse--v${VERSION}, with only the files Claude Code loads."
+          if git fetch -q origin "refs/heads/${BRANCH}" 2>/dev/null; then
+            parent=$(git rev-parse FETCH_HEAD)
+            if [ "$(git rev-parse "${parent}^{tree}")" = "$tree" ]; then
+              echo "${BRANCH} already holds ${VERSION}."
+              exit 0
+            fi
+            set -- -p "$parent" "$@"
+          fi
+          commit=$(git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit-tree "$tree" "$@")
+          git push -q origin "${commit}:refs/heads/${BRANCH}"
+          echo "Published ${VERSION} on ${BRANCH}."
 
   org-library:
     name: Point the organization's plugin library at it
@@ -357,7 +475,7 @@ jobs:
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           sparse-checkout: plugin/.claude-plugin

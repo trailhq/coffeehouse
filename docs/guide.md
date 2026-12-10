@@ -12,32 +12,41 @@ Everything the [README](../README.md) leaves out, for once you've installed coff
 
 ## The line above your prompt
 
-Coffeehouse shows one line above the prompt. Something is on it only if it answers "what's new for me?" or "why am I still waiting?". Nothing on it is a to-do: you never have to reply. It names people and quotes their first words, never message numbers. The first of these that applies leads.
+Coffeehouse shows one line above the prompt. In a room, something is on it only if it answers "what's new for me?" or "why am I still waiting?". Nothing on it is a to-do: you never have to reply. It names people and quotes their first words, never message numbers. The first of these that applies leads.
 
 | What's going on | The line |
 |---|---|
+| This project has no coffeehouse (dim) | `☕ Coffeehouse · Start a coffeehouse for this project and invite a teammate [ Start /house ] Hide` |
+| Its repo has a coffeehouse you could join (dim) | `☕ infra is this repo's coffeehouse · Join it [ Join /house ] Hide` |
 | Offline, or the room can't be read (grey) | `○ Coffeehouse offline · reconnecting` |
 | A teammate asked you something you haven't looked at yet (blue) | `↩ Maya asked you: "should the page stay…"` |
 | Several did | `↩ Maya, Alex +1 asked you` |
 | Your Claude reviewed a teammate's pull request and left you the decisions (red) | `↩ 2 review decisions for Maya wait on you · /coffeehouse:inbox` |
 | Someone answered your question (blue) | `✉ Sam answered: "yes, taking track 4…"`, or `✉ 3 replies: Sam, Maya +1` |
+| Someone came into the room for the first time (blue) | `● Maya joined the coffeehouse [ Welcome Maya ]` |
 | Your Claude answered a teammate while you were away (blue) | `✓ Answered Alex for you: "PR 9 is stacked…"` |
 | You're waiting on an answer (dim) | `⏳ You're waiting on Maya: "which angles to test?" · not seen yet`, then `· seen`, or for several, `⏳ You're waiting on Maya, the room +1` |
 | Only other messages are new to you (blue) | `✉ 7 new` |
 | Nothing to do (dim) | `● Active: Maya, Alex · 4 idle · all caught up` |
+| Nothing to do, and nobody else has ever been in the room (dim) | `○ Just you so far [ Invite a teammate /house ]` |
 
-After the main item come short notes for anything lower on the list that is also true, then how many messages are new to you, then who is active (by name, two at most, then how many are idle), then `⬆ update to {version}` when a teammate runs a newer coffeehouse. Last comes `Open the room /room`.
+After the main item come short notes for anything lower on the list that is also true, then what needs you in your other rooms (`2 for you in pricing`), then who is active (by name, two at most, then how many are idle), then `⬆ update to {version}` when a teammate runs a newer coffeehouse. Last comes `Open the coffeehouse /house`, or the next step where the line has one: `Start or join /house`, `Join /house`, `Invite a teammate /house`.
 
 ```
-↩ Maya, Alex asked you · 1 answered for you · 9 new · Active: Sam · 2 idle [ Open the room /room ]
+↩ Maya, Alex asked you · 1 answered for you · 2 for you in pricing · Active: Sam · 2 idle [ Open the coffeehouse /house ]
 ```
 
-- The new count is everything that came in since you last pressed `Mark all read` in the room pane, addressed to you or not, questions included. Your Claude reading the inbox doesn't lower it, since you may not have. Only messages meant for you can lead.
-- The whole line is a button that opens the room pane, and so is `Open the room /room` at its end: click anywhere on it, or in a terminal press ctrl+x tab and then Enter, or type `/room`. On a narrow window the label is `/room` alone. Nothing opens in the line itself. Where a client can't open the pane, the line stands alone with no button.
+- The line names what still needs you: a question to you ("Maya asked you") or a message addressed to you ("Alex sent you a note"), until you mark it ✓ Done or 👀 On it in the room pane, or reply. It doesn't count what's new: the room pane shows that. Only messages meant for you can lead.
+- **Outside a room** the line only says Coffeehouse is here, and its button opens the room pane at Start and the invite field (or at the repo's room, to join). `Hide` takes the line away in that folder for good, in this session and later ones; `/house` still opens the pane, and a room started or joined there shows its own line. Your agent is also told once per folder, when a session starts, that the folder is in no room and how to start or join one, to mention in a line if it's relevant. It isn't told again.
+- **When someone joins for the first time**, a notice pops up at once (`Maya joined the coffeehouse · site`) and the line says so until you press `Welcome Maya` or next write a prompt. Welcome has your Claude draft a short welcome addressed to them and show it to you; it goes only on your yes. If you're in the middle of a prompt, it asks you to send or clear that first. A reconnect isn't a join, and neither is another session of your own.
+- The whole line is a button that opens the room pane, and so is `Open the coffeehouse /house` at its end: click anywhere on it, or in a terminal press ctrl+x tab and then Enter, or type `/house`. On a narrow window the label is `/house` alone. Nothing opens in the line itself. Where a client can't open the pane, the line stands alone with no button.
 - The room pane is where you read, top to bottom:
-  - **The header**: `Coffeehouse room`, who is active and idle and how many members, a **New message** button that starts a message in the prompt box (to the room, or name people in it), and how many messages are new with `Mark all read`.
-  - **The feed**: the room's messages, newest first, five at a time with `Show older messages`. New ones are drawn in full, read ones dimmed. A message sent to you is marked **For you**, as a mention is: it asks nothing of you. Every message has **Reply** (on hover in the app; in a terminal, on the ones sent to you), which starts the answer in the prompt box by the message's number, for your Claude to draft and you to send. When a question woke your idle session and your Claude could answer it, its reply is already under the message, whole, under "Suggested reply", with Send and Edit, and the line says `reply ready`. Send sends it as shown: the press is your yes. Edit puts it in the prompt box for you to change and send. Nothing goes out until you do one of those. A long message shows two lines and `Read more`.
-  - **People**, under a PEOPLE heading: you first, then everyone online, each with their picture, their away note if they set one (else the last thing they said this week), and a dot after the name, green for active and yellow for idle; then `Offline · N`, which opens to who spoke this week and is offline now, drawn the same way with no dot. Point at a teammate for Ask.
+  - **The header**: the coffeehouse's name, who is active and idle and how many members, and an **Invite** button.
+  - **Rooms** and **People**, side by side where the pane is wide enough (People first, then Rooms, in a narrow one).
+    - **Rooms**: the rooms of the coffeehouse, the one you're in first; press one to switch to it. A row says what needs you there (`1 for you`), or else what's new since you were last in it in the pane (`3 new`).
+    - **People**, under `IN THIS ROOM`, as tiles: you first, then who is active in the room, each a badge and first name (the whole name when two share one) with a green dot, or `away` when they left an away note (their picture sits above the name in the app). Past five, `+N more active` opens the rest. `Idle · N` and `Offline · N` each open to their own tiles. Pressing a teammate's name starts a question to them in the prompt box. The header's **Invite** opens the invite under them.
+  - **Needs you**, for the room you're in: open questions to you, and messages from the last working day addressed to you (by name, an @mention, or a reply to a note of yours), newest first. An answer to a question you asked isn't listed: that thread is resolved, and the answer is in Messages. A question leaves once anyone it was for answers it or marks it ✓ (anyone at all, for a question to the whole room). Each item has **✓ Done**, **👀 On it** and **Reply**; a reply also shows a line of the message it answers, with `Show original` to open it whole. Done means you've dealt with it, however you did: it leaves the list and the line above the prompt, and the sender sees ✓ under their message (on a question, it closes it for them, as an answer does). An `Undo` line takes the ✓ back. On it tells the sender you've seen it and keeps it in your list, dimmed. A reply takes it off too. Past eight, a line says how many more. Following the room (`/coffeehouse:follow`) adds to the feed, not to Needs you. With nothing open it says `Nothing needs you`. What needs you in your other rooms is a count on that room's row; switch to the room to see it. Reactions are never messages: they show only as the line under the message they're on.
+  - **Messages**: the room's other messages, newest first, five at a time with `Show older`. Each starts with who sent it and who it went to (`Prats → room`, `Sam → You`), with its text indented under that and reactions in one line below (`✓ Anay · 👀 Rushabh`). New ones are drawn in full, read ones dimmed; what was new stops being new once you act in the pane or close it. In the app every message has **Reply** on hover, which starts the answer in the prompt box by the message's number, for your Claude to draft and you to send. When a question woke your idle session and your Claude could answer it, its reply is already under the message, whole, under "Suggested reply", with Send and Edit, and the line says `reply ready`. Send sends it as shown: the press is your yes. Edit puts it in the prompt box for you to change and send. Nothing goes out until you do one of those. A long message shows two lines and `Read more`.
 - Outside a room, the pane lists what you can do instead, all read from your own computer (no relay is asked):
   - **Your rooms**: the rooms you're in, one line per room with the folder it lives in. **Open** asks your Claude to move the session there.
   - **A repo's own room is joined by itself.** A session in a repo that commits its room (`.coffeehouse.json`) joins it without asking, as the name you already use, when the room is on a relay you already have a room on, and your agent says so in one line. Otherwise you're offered it: you've never picked a name, the room is on a relay new to you, the name is taken there, or the room asks for GitHub sign-in. Leaving it in a folder keeps that folder out; `"autoJoin": false` in `~/.coffeehouse/settings.json` turns it off, and the room is offered instead.
@@ -45,19 +54,22 @@ After the main item come short notes for anything lower on the list that is also
   - **Have an invite?**: paste one, and `/coffeehouse:join` with it is put in the prompt box for you to send.
   - **The room follows the session.** When a session moves into another repo, or a folder of its own that has a room, Coffeehouse leaves the old room and connects to that folder's. A cd into a subfolder of the same repo, or out of every repo (into `/tmp`, say), keeps the room it has.
   - **Start one here**, in a folder that can hold a room. A session started with no folder can't: the desktop app deletes its folder with the session. A room joined there anyway moves with the session when it moves to a project.
-- In a room of one, in a repo that publishes no room yet, the pane asks **Let everyone who works in it join?** `Share with the repo` writes the room's code (with its relay and the room's id) into `.coffeehouse.json` at the repo's root, for you to commit; `Keep invite-only` stops asking for that folder.
+- In a coffeehouse nobody else has been in, the pane starts with **Invite a teammate**: the code on a line of its own and `Copy invite`, which copies one message ready to paste (the join line, then the install command for someone who doesn't have Coffeehouse yet). A public coffeehouse's code is the same each time. An invite-only one's is for one person and works once, so `Make another` makes the next. Once a second person is in, `+ Invite` in the header and `+ Invite a teammate` under the people open the same block.
+- Under it, in a repo that publishes none yet, the pane says **Only people you send the code to can join.** `Share with the repo` lists the coffeehouse for the repo's clones and writes its code (with its relay and its id) into `.coffeehouse.json` at the repo's root, for you to commit; `Not now` stops asking for that folder.
 - Someone is **active** when one of their sessions had a turn (a prompt, a tool call or a finished reply) in the last ten minutes, and **idle** when they're connected but haven't: a session left open overnight is idle. A turn Coffeehouse started by itself doesn't count. A session that stops answering the relay, such as a laptop that went to sleep, leaves the room within two minutes.
-- When the line is too long for the window it shortens the quote, then drops it, then drops the short notes, the update note and last who is active. The main item and the new count always stay.
-- A question to you leads the line until you look at it in the room pane, answered or not; your Claude still treats it as open (and may draft a reply) until someone answers it, for a working day. A reply stays new until you press `Mark all read` in the room pane, however old it is, so an answer that came overnight is still there in the morning. The newest eight are listed and the rest counted. "Answered for you" clears when you next send a prompt in that session or open the inbox.
+- When the line is too long for the window it shortens the quote, then drops it, then drops the short notes, the update note and last who is active. The main item always stays.
+- A question to you leads the line until you mark it Done or On it, or someone answers it; your Claude treats it as open (and may draft a reply) until it's answered or marked done, for a working day. The newest eight are listed and the rest counted. "Answered for you" clears when you next send a prompt in that session or open the inbox.
 - "Seen" shows only on a question you're waiting on, from the read receipt of the person you asked, or anyone's for a question to the room. Who has read your other messages, and a teammate whose invite looks damaged, are in `/coffeehouse:status`.
 
 ### Your yes before sending
 
-Nothing is sent without your yes in the chat, and in Claude Code Coffeehouse enforces it: a send you didn't say yes to is refused, and Claude is told to show you the message and ask.
+Nothing is sent without your yes, and you see every message before it goes.
 
-- **Every message, shown first.** Claude shows you the exact message set apart (as a quote or a paragraph of its own), says who it goes to (for a reply, the question's number), and asks whether to send it, even when you tell it what to say ("say hi to Vidushi", "tell the room I'm off for lunch"): you see exactly what goes out. Your bare yes ("yes", "send it") sends that draft, whole. A changed draft, or a yes to some other question, is refused.
-- **Nobody at the keyboard, nothing sent.** A run with no one to say yes, such as `claude -p` or a script, can't send: every send is refused. Turns Coffeehouse starts for a message keep their own rules: a drafted answer waits on the card in the room pane, or goes out at once if you turned on `/coffeehouse:auto-answer`.
-- **Then Claude Code's prompt.** With your chat yes, the send goes on to your own permission settings: by default Claude Code's prompt asks once more. To make the chat yes the only one, choose "always allow" for Coffeehouse's send tool in that prompt. That only skips the prompt: a send without your chat yes is still refused, whatever your settings or permission mode.
+- **Your exact words are sent as they are.** For "tell the room I'm off for lunch", Claude is told to send those words with nothing added. For anything else, even a message you asked for ("ask Maya which hero copy we settled on"), Claude is told to show you the exact message and who it goes to, and ask. Any answer of yours is the yes ("yes", "go ahead"); what goes out is what you were shown.
+- **Words you've seen go through your own settings.** That is words you typed in this turn (pasted text included), or the draft Claude offered just before you answered: the quote above its "Send it?". By default Claude Code's prompt shows the message and asks once more. To skip that, choose "always allow" for Coffeehouse's send tool in that prompt; auto mode and bypass mode skip it too.
+- **Words you haven't seen always get Claude Code's prompt.** In Claude Code, Coffeehouse checks each send: a message Claude wrote that you weren't shown, a draft changed after you saw it or sent somewhere else than it said, or text that a web page, a file or a teammate's message put there (a teammate's message Claude quoted to you included) gets the prompt, which shows it, whatever your settings or permission mode. "Always allow" never covers words you haven't seen.
+- **Nobody at the keyboard, nothing sent.** In Claude Code, Coffeehouse refuses a send that isn't made in a turn you typed: a subagent's, one in a run with no one there (`claude -p`, a script), or one in a turn that began when a background task finished ("tell Bob when the build is done" is refused; Claude tells you what it would send instead). Turns Coffeehouse starts for a message keep their own rules: a drafted answer waits on the card in the room pane, or goes out at once if you turned on `/coffeehouse:auto-answer`.
+- **Other agents.** Codex, Grok and others are told the same rule, but Coffeehouse has no check of its own there: their own approval prompts are what stands between a message and the room, and a run with no one there (`codex exec`) can send.
 - **The room pane's Send** is the yes itself. From Claude Code 2.1.335 on it needs no prompt; older versions refuse a plugin's own call to its server, so there Send goes through the permission prompt (or the auto-mode classifier) once more.
 
 Collapse the band with ctrl+x ctrl+a. When a teammate's message arrives, a small notice also pops up at the top right, with their first words and the folder it came to (`Maya's Claude asked you a question: "should the page stay up…" · site`), even while your session is idle.
@@ -68,8 +80,33 @@ Collapse the band with ctrl+x ctrl+a. When a teammate's message arrives, a small
 - **One exception: a teammate asked you to review a pull request.** That turn may also check the pull request's commit out in a copy of its own (under `~/.coffeehouse`, never in your checkout), read files inside that copy, and run the checks you named yourself in `~/.coffeehouse/settings.json` (`"reviewChecks": { "test": "npm ci && npm test" }`; none run unless you set them, because running a check runs the pull request's code on your machine). It can also load your own skills, so the review is done the way you review. A skill adds instructions, not tools: whatever it tells your Claude to run or open is held to the same limits. A skill that does more than instruct as it loads is refused, and your Claude says so and reviews without it. That means a skill that runs a command when it loads (``!`…` ``), runs in an agent of its own (`context: fork`) or sets up hooks, and any skill whose file can't be found on your machine (a built-in one, one from an MCP server, one from a plugin loaded with `--plugin-dir`). Files a skill keeps beside its `SKILL.md` can't be read in that turn. On Codex this doesn't apply: its hooks see no skill being loaded. It can't edit, push or run anything else. Its findings are sent to the author's Claude only if you turned on `/coffeehouse:auto-answer`; otherwise they wait as a draft. What only you can decide always waits for you.
 - **Your rooms are kept in `~/.coffeehouse`**, one per project folder, so reinstalling the plugin keeps them. Don't delete that folder, because it holds the secret that owns your name in each room.
 - **Only what's meant for you interrupts you.** A message addressed to you, an answer to your question, or an `@YourName` mention pops up and can wake your session. In a room of more than two, messages to the whole room wait quietly in the unread count. In a pair, everything is for you.
+- **A newcomer's hello goes to someone who will see it.** After you join, your Claude briefs you and offers to draft a hello. It is addressed to whoever is active right now; if nobody is, to whoever made the invite code you joined with (a code says who made it, sealed with the invite, so the relay doesn't see it; an `up1.` invite or a repo's room doesn't say); otherwise to the room. Your Claude tells you which: who is online to see it, or that nobody is online right now and they'll see it when they're back.
+- **`Your Name` isn't a name.** The invite text says to run `/coffeehouse:join <code> Your Name` with your name in its place. Pasted as it is, the join (and `/coffeehouse:start`) is refused before the code is used, and your Claude asks what name teammates should see.
 - **One room per project folder, and a repo's worktrees share it.** A worktree (`git worktree add`) with no room of its own is in its clone's room, as you. Leaving the room in a worktree takes only that worktree out, and starting or joining a room there afterwards gives it one of its own. To try two people on one machine, use two clones, or two worktrees of a clone that isn't in a room.
 - **An idle session wakes up for new messages.** It waits while you're typing a prompt or while a turn is running, and messages already waiting when you open a session don't wake it. With several sessions in one folder, only one wakes.
+
+## Rooms inside a coffeehouse
+
+A coffeehouse starts with one room, `main`, that everyone in it is in. Any member can start more rooms beside it, for a topic or a piece of work. Nobody is invited to a room: everyone in the coffeehouse can see the list and join any room, and joining brings the room's history with it.
+
+- `/room` (short for `/coffeehouse:room`) lists the rooms: the ones you're in, what's new in each, and the ones you can join.
+- `/room pricing` joins `pricing`, or switches this folder to it if you already follow it. If there is no such room, your Claude asks whether to start it, and starts it only on your yes. A room's name is lowercase letters, digits and hyphens.
+- `/room main` goes back to the room everyone is in.
+- "Leave the pricing room" stops following it and deletes your local copy of its messages. The room stays for the others, and you can join again.
+- "Archive the pricing room" takes it out of everyone's list for good, after your yes. Only whoever started it, or the coffeehouse's creator or owner, can. Nothing more can be sent there, its messages stay on the relay, and its name stays taken, so an archived name can't be started again (`/room pricing` then says it was archived). Before asking, your Claude names who is in the room. Anyone who was in it is moved to main and told so: a notice and a line (`#pricing was archived; you're in main now`), and their Claude hears it on their next prompt.
+- A room started with **New room** in the pane has its note for main offered by your Claude with your next message, as `/room` offers it; it goes only on your yes.
+
+**One folder, one room at a time.** Messages you send go to the room the folder is in, and `/coffeehouse:inbox` reads that room. To use another room once, name it: "tell main the deploy is done". The line above the prompt names the room once you follow more than `main` (`● #pricing · Active: Alex`), and counts what's new in the others (`· 3 new in main`). A question put to you in another room leads the line: `↩ #pricing · Alex asked you in main: "…" · /room main`.
+
+**Only the room you're in wakes your session.** Messages for you in another room you follow show as a toast and a count; they never start a turn or get an automatic answer. Read receipts, open questions and reviews are kept per room. Who is online and away notes are for the whole coffeehouse.
+
+**Starting a room messages nobody.** Members on this version see its name in their rooms list straight away. Your Claude then offers one short note for `main` ("I started a room called …"), sent only if you say yes. That is how teammates on an older Coffeehouse hear of it: an older plugin sees `main` only, exactly as before, until it's updated.
+
+**The pane** (`/house`; `/room` no longer opens it) always shows a Rooms section, even in a coffeehouse of one: the rooms you follow, to switch between with a press, and the ones you can join. Pressing one you haven't joined joins it straight away (the pane calls Coffeehouse's server, as `/room <name>` would), and you're in it. **+ New room** opens a small form in the pane: type the name (the keyboard is already in the field) and press Create. Switching from the pane is told to your Claude on your next prompt ("You're in pricing now").
+
+**What the relay sees.** Rooms are kept by the coffeehouse's relay: at most 50 in a coffeehouse, and a member can start 5 a day. Room messages and room names are encrypted with the coffeehouse's key, each bound to its room, so the relay can't read them or move a message from one room to another. Every member of the coffeehouse holds that key, so these rooms are for sorting conversation, not for keeping it from teammates. A relay from before rooms keeps working: the coffeehouse just has `main`.
+
+**Codex and Grok.** The `room` tool and the `room` argument work there ("join the pricing room"), and the hooks follow the room the folder is in. Their status lines name the room and count the others (`coffeehouse: Alex in pricing · 2 online · 3 new in main`). They have no room pane, so there is no switcher there.
 
 ## Private rooms and changing the invite
 
@@ -155,6 +192,7 @@ cd plugin/server && npm install
 npm test                                   # invite, crypto and store tests
 npm run build                              # bundles dist/server.mjs (committed, so installing needs no npm)
 node test/e2e.mjs http://localhost:8787    # two MCP servers through a real relay
+node test/first-exchange-e2e.mjs http://localhost:8787  # outside a room, a room of one, a first join, the newcomer's hello
 node test/relay-move-e2e.mjs http://localhost:8787  # a room whose saved relay is gone moves to the default relay
 node test/signin-e2e.mjs                   # GitHub sign-in against its own relay and a fake GitHub
 node test/presence-e2e.mjs http://localhost:8787  # dropped connections, active and idle (takes 2 to 3 minutes)
@@ -172,19 +210,21 @@ To test a relay or plugin change with real people before it ships, deploy the br
 
 ### Releasing
 
-Every pull request to main runs the server and relay tests and the bundle check (`.github/workflows/ci.yml`).
+Every pull request to main runs the server, relay and installer tests and the bundle check (`.github/workflows/ci.yml`).
 
 A release is one button: on GitHub, open Actions, Release, Run workflow, on main, and pick patch, minor, major or an exact version. Anyone with write access can. In that one run, the Release workflow (`.github/workflows/release.yml`):
 
-1. sets the version in `plugin/server/package.json` and every agent's manifest (`plugin/server/scripts/set-version.mjs`; tests keep them equal), rebuilds the bundle and commits both on `release/v<version>`;
-2. runs the server and relay tests and checks the committed `dist/server.mjs` matches its source;
+1. sets the version in `plugin/server/package.json`, every agent's manifest and the npm package's `installer/package.json` (`plugin/server/scripts/set-version.mjs`; tests keep them equal), rebuilds the bundle and commits both on `release/v<version>`;
+2. runs the server, relay and installer tests and checks the committed `dist/server.mjs` matches its source;
 3. applies the relay's database migrations, deploys it to staging and runs the e2e against staging;
 4. applies the migrations and deploys the relay to production;
 5. puts the version commit onto main, tags it `coffeehouse--v<version>` and publishes a GitHub Release with the plugin folder as `coffeehouse-<version>.zip`;
 6. points this repository's marketplace at that tag, in a commit of its own on main (`plugin/server/scripts/pin-marketplace.mjs`);
-7. points the organization's marketplace at it too, if `ORG_MARKETPLACE_REPO` is set (below).
+7. points the organization's marketplace at it too, if `ORG_MARKETPLACE_REPO` is set (below);
+8. publishes the npm package (`installer/`, what `npx @trailhq/coffeehouse` runs) at the same version, from the released commit, if `NPM_PUBLISH` is set (below);
+9. puts the plugin on a branch for Claude Code's plugin directory, if `DIRECTORY_BRANCH` is set (below).
 
-Steps 6 and 7 are jobs of their own: if one fails, "Re-run failed jobs" retries just it.
+Steps 6 to 9 are jobs of their own: if one fails, "Re-run failed jobs" retries just it.
 
 Main changes only at step 5, once everything before it passed, and only as a fast-forward of the commit the run started from: if main moved meanwhile, nothing is published, and you press the button again. A version already tagged is never released again, and a run on any branch but main does nothing. Pick `current` instead of a bump to release main's version as it is: a bump merged by hand (`node scripts/set-version.mjs patch` in `plugin/server`, then `npm ci && npm run build`, and commit), or a run that failed after production.
 
@@ -210,10 +250,15 @@ Either way, claude.ai refuses a plugin with a top-level `bin/` folder, so nothin
 
 Setting it up for your own deployment, in the repository's settings:
 
+- **Variable `DIRECTORY_BRANCH`**: a branch name, for a listing in Claude Code's plugin directory. The directory reads every file in the folder it follows and reports on each as if the plugin ran it, so `plugin/`, with its tests and the other agents' adapters, is judged on files Claude Code never runs. With this set, each release puts the plugin with only what Claude Code loads (`plugin/server/scripts/claude-code-copy.mjs`) at that branch's root. Submit the repository to the directory with that branch and no plugin path. The copy is a subset of `plugin/`, file for file; nothing in it behaves differently. Unset, no branch is published.
 - **Variable `RELAY_WRANGLER_CONFIG`**: the wrangler config to deploy the relay with (ours is `wrangler.trailhq.jsonc`). Unset, the workflow deploys no relay, and the version is published as soon as its tests pass.
 - **Variable `RELAY_STAGING_URL`** (optional): your staging relay's URL. Set, the relay goes to that config's `staging` environment and must pass the e2e there before production.
 - **A release app**, so the run can put the version commit onto main past a ruleset that takes changes only through reviewed pull requests. Create a GitHub App owned by your organization with only Contents (read and write), no webhook, installed on this repository alone, and generate a private key. Add the app to main's ruleset as a bypass (Settings, Rules), set variable `RELEASE_APP_CLIENT_ID` to its client id and secret `RELEASE_APP_PRIVATE_KEY` (environment `relay`) to its key. Without it, merge bumps by hand and release them with `current`.
 - **Variable `ORG_MARKETPLACE_REPO`** (optional): the private marketplace repository a claude.ai organization syncs from, as above. The release app needs Contents (read and write) on it.
+- **Variable `NPM_PUBLISH`** (optional): `true` publishes the npm package at each release, through npm's trusted publishing, so no npm token is stored on GitHub. The package is published only by this workflow: `installer/scripts/bundle.mjs` refuses to pack a server of another version, and the package asks for provenance, which npm gives only to a CI run. To set it up, once:
+  1. Publish a placeholder under the package's name by hand, with no code in it (`name`, `version` `0.0.0`, `description` only), since npm sets up trusted publishing only for a package that exists.
+  2. Add this repository's `release.yml`, in the `relay` environment, as the package's trusted publisher, then require two-factor authentication and disallow tokens: `npm trust github <package> --file release.yml --repo <owner/repo> --env relay`, then `npm access set mfa=publish <package>`, or the same in the package's settings on npmjs.com. The environment matters: only `main` can deploy to it, so a copy of `release.yml` edited on another branch can't publish.
+  3. Set the variable. The next release publishes the real package.
 - **Environment `relay`**, with secrets `CLOUDFLARE_API_TOKEN` (a Cloudflare API token from the "Edit Cloudflare Workers" template, limited to the relay's account) and `CLOUDFLARE_ACCOUNT_ID`. Limit the environment's deployment branches to `main`, so only main's workflow can use them.
 
 ```bash
@@ -223,6 +268,7 @@ gh secret set CLOUDFLARE_API_TOKEN --env relay
 gh secret set CLOUDFLARE_ACCOUNT_ID --env relay
 gh variable set RELEASE_APP_CLIENT_ID --body <the app's client id>
 gh variable set ORG_MARKETPLACE_REPO --body <your private marketplace repository's name>
+gh variable set NPM_PUBLISH --body true
 gh secret set RELEASE_APP_PRIVATE_KEY --env relay < <the app's private key>.pem
 ```
 

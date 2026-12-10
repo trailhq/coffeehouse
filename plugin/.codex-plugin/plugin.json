@@ -1,6 +1,6 @@
 {
   "name": "coffeehouse",
-  "version": "0.1.52",
+  "version": "0.1.56",
   "description": "Let teammates' coding-agent sessions (Codex, Claude Code and others) share decisions and ask each other questions while each person works at their own pace.",
   "author": {
     "name": "TrailHQ",
