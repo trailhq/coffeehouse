@@ -266,3 +266,15 @@ test("a signed-in squatter with their own GitHub account can't accept either", o
   assert.equal(squatter.last("error").error, "there's no offer for you, or it expired");
   assert.equal(room.isCreator(await sha256(CREATOR)), true);
 });
+
+test("a room frame tells of a hand-over only for a week", opts, async () => {
+  const { room, alice, bob, carol } = await setup();
+  await hand(room, alice, "offer", "Bob");
+  await hand(room, bob, "accept");
+  const frame = async () => (await room.roomFrame(await sha256(CAROL), null, { name: "Carol" })).handedOver;
+  assert.equal((await frame()).to, "Bob");
+  const handed = JSON.parse(room.meta("handed_over"));
+  handed.at = Date.now() - WEEK - 1000;
+  room.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('handed_over', ?)`, JSON.stringify(handed));
+  assert.equal(await frame(), undefined);
+});

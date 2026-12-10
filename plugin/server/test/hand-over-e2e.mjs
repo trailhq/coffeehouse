@@ -76,6 +76,9 @@ try {
   // Offer to Bob.
   const offered = await alice.call("hand_over", { to: "Bob", action: "offer" });
   assert.ok(offered.ok, offered.text);
+  assert.match(offered.text, /Coffeehouse \S+ or later/, "the offer answer says which version shows it");
+  const noName = await alice.call("hand_over", { action: "offer" });
+  assert.ok(!noName.ok && /Say who to hand it to/.test(noName.text), noName.text);
   console.log("alice offered:", offered.text.split("\n")[0]);
   // Carol, who joined but wasn't offered it, is told there is nothing to accept.
   await until(async () => {

@@ -86,8 +86,10 @@ test("handed_over sets handedOver and answers no waiter", async () => {
   assert.deepEqual(store.state().handedOver, { from: "Ana", to: "Bo", at: 9 }, "a bad frame changes nothing");
 });
 
-test("isClaudeCode knows Claude Code from Codex and Grok Build", () => {
+test("isClaudeCode knows Claude Code from other Claude hosts, Codex and Grok Build", () => {
   assert.equal(isClaudeCode({ name: "claude-code" }), true);
+  assert.equal(isClaudeCode({ name: "claude-ai" }), false);
+  assert.equal(isClaudeCode({ name: "claude-desktop" }), false);
   assert.equal(isClaudeCode({ name: "codex-mcp-client" }), false);
   assert.equal(isClaudeCode({ name: "grok-build" }), false);
   assert.equal(isClaudeCode({ name: "Cursor" }), false);

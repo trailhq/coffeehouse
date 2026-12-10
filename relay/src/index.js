@@ -563,7 +563,8 @@ export class Room extends DurableObject {
     if (declined && creator) frame.handOverDeclined = { by: declined.by, at: declined.at };
     frame.owner = who.githubId != null && this.isOwner(who.githubId, who.login);
     const handed = this.metaJson("handed_over");
-    if (handed) frame.handedOver = { from: handed.from, to: handed.to, at: handed.at };
+    // Only for a while: someone who joins months later isn't told of an old hand-over.
+    if (handed && Date.now() - handed.at <= HAND_OVER_MS) frame.handedOver = { from: handed.from, to: handed.to, at: handed.at };
     return frame;
   }
 

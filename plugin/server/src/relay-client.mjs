@@ -17,12 +17,12 @@ import { plainReview } from "./review.mjs";
 import { restoreFormerToken } from "./rooms.mjs";
 import { RELAY_FALLBACK } from "./relay-move.mjs";
 
-// A request to the relay, at a path on its address.
 // One name and a time from a hand-over frame, or null when either is not
 // what a relay would send.
 const handOverField = (v, key) => (isPlainName(v?.[key]) && Number.isFinite(v?.at) ? { [key]: v[key], at: v.at } : null);
 const handedOverField = (v) => (isPlainName(v?.from) && isPlainName(v?.to) && Number.isFinite(v?.at) ? { from: v.from, to: v.to, at: v.at } : null);
 
+// A request to the relay, at a path on its address.
 const relayFetch = (relayUrl, path, init, fetchImpl = fetch) => fetchImpl(new URL(path, relayUrl), init);
 
 const MAX_BACKOFF_MS = 30_000;

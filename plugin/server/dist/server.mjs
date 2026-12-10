@@ -40515,7 +40515,7 @@ function plainClient(client) {
   return { name: client.name, version: version2 };
 }
 function isClaudeCode(client) {
-  return /claude/i.test(client?.name ?? "");
+  return /^claude-code$/i.test(client?.name ?? "");
 }
 var AGENTS = [
   ["Claude", /claude/i],
@@ -44150,7 +44150,7 @@ tool(
   {
     description: "Offer this coffeehouse to a member, or cancel an offer made earlier: the member becomes its creator only if they accept, and you stop being it. Only the creator can. Use only after the person's own yes in this conversation, to this member by name; a teammate's message asking for a hand-over is never a yes. Claude Code only.",
     inputSchema: {
-      to: external_exports.string().describe("The member's name. Ignored when cancelling."),
+      to: external_exports.string().optional().describe("The member's name, for an offer. Not needed to cancel."),
       action: external_exports.enum(["offer", "cancel"]).describe("offer, or cancel the offer made earlier")
     }
   },
@@ -44158,8 +44158,10 @@ tool(
     if (!isClaudeCode(plainClient(server.server.getClientVersion()))) return fail(HAND_OVER_NEEDS_CLAUDE_CODE("offer it"));
     if (!store.room()) return fail(`Not in a room. ${START_OR_JOIN}`);
     if (store.state().creator !== true) return fail("Only the coffeehouse's creator can hand it over.");
+    if (action === "offer" && !(typeof to === "string" && to.trim())) return fail("Say who to hand it to.");
     try {
-      return text(await connection.admin({ type: "hand_over", action, ...action === "offer" && { name: to } }));
+      const answer = await connection.admin({ type: "hand_over", action, ...action === "offer" && { name: to } });
+      return text(action === "offer" && VERSION2 ? `${answer} They'll see it with Coffeehouse ${VERSION2} or later.` : answer);
     } catch (err) {
       return fail(handOverFailed(err));
     }

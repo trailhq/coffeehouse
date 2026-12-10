@@ -76,11 +76,13 @@ export function plainClient(client) {
   return { name: client.name, version };
 }
 
-// Whether the client is Claude Code. Handing a coffeehouse over is offered and
-// answered only where the person's own yes can be asked for and checked, which
-// is Claude Code's permission prompt; other agents have no such gate yet.
+// Whether the client is Claude Code, by the exact name it sends. Handing a
+// coffeehouse over is offered and answered only where the person's own yes can
+// be asked for and checked, which is the prompt Coffeehouse's permission hook
+// forces and only Claude Code runs. Other Claude hosts (Desktop, Cowork, SDK
+// apps) have "claude" in their names but don't run that hook, so they don't match.
 export function isClaudeCode(client) {
-  return /claude/i.test(client?.name ?? "");
+  return /^claude-code$/i.test(client?.name ?? "");
 }
 
 // The agents the room names, each with what its MCP client calls itself.
