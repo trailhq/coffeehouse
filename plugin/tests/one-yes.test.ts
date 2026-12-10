@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import { alreadyYes, isBareYes, namesIn, recipientIn, words, yesToShown } from '../hooks/one-yes'
+import { register } from '../hooks/register'
+import { NO_CHAT_YES, alreadyYes, forgetSaid, heardAnswer, heardPrompt, isBareYes, namesIn, recipientIn, words, yesToShown } from '../hooks/one-yes'
 
 const SEND = 'mcp__plugin_coffeehouse_coffeehouse__send'
 
@@ -166,4 +167,70 @@ test('a deny from the engine stands', async ($, on) => {
   on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }))
   await shownAndYes($, 'Hi Vidushi', 'To Vidushi:')
   expect((await check($, { kind: 'tell', body: 'Hi Vidushi', to: ['Vidushi'] })).decision).toBe('deny')
+})
+
+// Issue #84: another plugin's tool.check can answer first and skip
+// Coffeehouse's, so the chat yes is also checked at tool.call, which runs
+// before every tool.check. A send the person approved is not asked about
+// again; one they didn't is still refused before any check can allow it.
+async function call($: any, input: object, agentId?: string) {
+  return $.tool.call({ tool: SEND, ...input, ...(agentId ? { agentId } : {}) })
+}
+
+// The gate register.ts puts on tool.call for the send tool alone.
+function registeredSendGate() {
+  let gate: any
+  const on: any = (pattern: string, matcherOrHook: any, maybeHook?: any) => {
+    const matcher = typeof matcherOrHook === 'function' ? undefined : matcherOrHook
+    const hook = typeof matcherOrHook === 'function' ? matcherOrHook : maybeHook
+    if (pattern === 'tool.call' && matcher?.tool instanceof RegExp && matcher.tool.test(SEND)) gate = hook
+    return { catch: () => undefined }
+  }
+  register(on)
+  return gate
+}
+
+test('the send gate is registered before tool.check and sees the chat yes', async () => {
+  const gate = registeredSendGate()
+  expect(typeof gate).toBe('function')
+  forgetSaid()
+  heardPrompt({ origin: { kind: 'composer' }, text: 'say hi to Vidushi' })
+  heardAnswer('Here is the message:\n\n> Hi Vidushi\n\nSend it?')
+  heardPrompt({ origin: { kind: 'composer' }, text: 'yes' })
+  const next = async () => ({ result: 'the send ran' })
+  expect(await gate({}, { tool: SEND, kind: 'tell', body: 'Hi Vidushi', to: ['Vidushi'] }, next)).toEqual({ result: 'the send ran' })
+  forgetSaid()
+  heardPrompt({ origin: { kind: 'composer' }, text: 'summarize the room for me' })
+  expect(await gate({}, { tool: SEND, kind: 'tell', body: 'Here is my summary' }, next)).toEqual({ deny: NO_CHAT_YES })
+})
+
+test('a send with no chat yes is refused before another plugin can allow it', async ($, on) => {
+  // The engine's own check, standing in for a plugin seated before ours: it
+  // answers allow without calling next.
+  settings(on, 'allow')
+  on('tool.call', () => ({ result: 'the send ran' }))
+  await typed($, 'summarize the room for me')
+  const refused = await call($, { kind: 'tell', body: 'Here is my summary' })
+  expect(refused.deny).toContain('Send it?')
+  // A subagent's send has no chat yes either.
+  expect((await call($, { kind: 'tell', body: 'Here is my summary' }, 'agent-1')).deny).toContain('Send it?')
+})
+
+test('a send the person said yes to is not asked about again', async ($, on) => {
+  settings(on, 'allow')
+  on('tool.call', () => ({ result: 'the send ran' }))
+  await shownAndYes($, 'Hi Vidushi', 'To Vidushi:')
+  const sent = await call($, { kind: 'tell', body: 'Hi Vidushi', to: ['Vidushi'] })
+  expect(sent.deny).toBeUndefined()
+  expect(sent.result).toBe('the send ran')
+  // The first tool.check decision still stands, and it is the settings'.
+  expect((await check($, { kind: 'tell', body: 'Hi Vidushi', to: ['Vidushi'] })).decision).toBe('allow')
+})
+
+test('with one plugin, a tool.check dispatch is unchanged', async ($, on) => {
+  settings(on, 'ask')
+  await typed($, 'say hi to Vidushi')
+  await shownAndYes($, 'Hi Vidushi', 'To Vidushi:')
+  expect((await check($, { kind: 'tell', body: 'Hi Vidushi', to: ['Vidushi'] })).decision).toBe('ask')
+  expect((await check($, { kind: 'tell', body: 'Hi Rushil', to: ['Rushil'] })).decision).toBe('deny')
 })

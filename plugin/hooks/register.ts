@@ -44,4 +44,15 @@ export const register: Register = on => {
     if (own?.decision !== 'allow' && own?.decision !== 'ask') return { decision: 'deny', reason: START_DENIED }
     return { decision: 'ask', reason: SECOND_ROOM_REASON }
   })
+
+  // The chat yes is checked here too, since a tool.check hook another plugin
+  // answers first is never reached (issue #84). tool.call runs before every
+  // tool.check, so this gate sees every send: with the yes it goes on to the
+  // person's settings as before, and the first decision in the check chain
+  // stays authoritative; without it, nothing is sent. A woken turn is held
+  // by its own gate (statusline.ts).
+  on('tool.call', { tool: SEND_TOOL }, async ($, e, next) => {
+    if (inWokenTurn() || saidYesInChat(e, e.agentId)) return next(e)
+    return { deny: NO_CHAT_YES }
+  })
 }
