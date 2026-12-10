@@ -4,6 +4,9 @@
 // <home>/projects/<project-key>/   (home is ~/.coffeehouse, see homeDir)
 //   room.json         the room this project is in: invite, my name
 //   messages.jsonl    every decrypted message, in seq order
+//   reactions.jsonl   every reaction (✓ done, 👀 seen), in seq order: kept
+//                     apart so an older plugin reading this folder (another
+//                     session not yet updated) never shows one as a message
 //   state.json        lastSeq, readSeq, members, presenceKnown, connected,
 //                     receiptSeq (my read mark sent to the room),
 //                     reads (teammate name -> how far they've read)  (written by the server)
@@ -16,9 +19,25 @@ import path from "node:path";
 import { repoInvite } from "./invite.mjs";
 
 export const KINDS = ["tell", "ask", "answer"];
+// A reaction to a teammate's message: done (✓, dealt with; it closes their
+// question) or seen (👀, on it); none takes the person's reaction back
+// (Undo). Sealed as a message of its own kind, which plugins from before
+// reactions drop, and kept out of messages(): it is drawn under the message
+// it reacts to, never as a message.
+export const REACT = "react";
+export const REACTIONS = ["done", "seen", "none"];
+
+// Whether a reaction closes a question, as an answer does: a ✓ from someone
+// other than the asker, and, when the question names who it is for, from one
+// of them. A question to the whole room anyone can close.
+export function closesAsk(ask, r) {
+  if (r.what !== "done" || r.who === ask.from) return false;
+  const to = Array.isArray(ask.to) ? ask.to : [];
+  return to.length === 0 || to.includes(r.who);
+}
 
 // How long an unanswered question counts as pending: a working day.
-const PENDING_MS = 8 * 60 * 60 * 1000;
+export const PENDING_MS = 8 * 60 * 60 * 1000;
 
 // Appending a message takes well under a millisecond; these bound a wait
 // on a lock held by a process that hung or died.
@@ -624,7 +643,9 @@ export function isRoomId(id) {
 }
 // Kept per room; everything else in state.json (who is online, the
 // connection) is the coffeehouse's, and a room's view reads it from there.
-const ROOM_STATE = ["lastSeq", "readSeq", "receiptSeq", "reads", "unreadable"];
+// reactionsTold: how far the reactions Claude was told of go, by message
+// number, which each room counts on its own.
+const ROOM_STATE = ["lastSeq", "readSeq", "receiptSeq", "reads", "unreadable", "reactionsTold"];
 
 export class Store {
   // rid: a room inside this folder's coffeehouse. The store is then that
@@ -795,7 +816,8 @@ export class Store {
       // this room has been received and read is its own.
       // "Online" here means the people who follow this room: they are the
       // ones a message in it reaches.
-      const { unreadable, ...house } = this.house().state();
+      // A room's own marks never fall back to main's: numbers are per room.
+      const { unreadable, reactionsTold, ...house } = this.house().state();
       const me = this.room()?.name;
       const followers = this.followers();
       const here = (names) => (Array.isArray(names) ? names.filter((n) => n === me || followers.includes(n)) : names);
@@ -866,22 +888,59 @@ export class Store {
     });
   }
 
+  // Every message, reactions left out: see reactions(). (A plugin before
+  // reactions.jsonl wrote them here; they are still read as reactions.)
   messages() {
+    return this.allMessages().filter((m) => m.kind !== REACT);
+  }
+
+  // The reactions, oldest first.
+  reactions() {
+    const seen = new Set();
+    return [...this.allMessages().filter((m) => m.kind === REACT), ...this.readLines("reactions.jsonl")]
+      .filter((r) => !seen.has(r.seq) && seen.add(r.seq))
+      .sort((a, b) => a.seq - b.seq);
+  }
+
+  // Each message's reactions by its seq: the latest from each person, in the
+  // order people first reacted.
+  reactionsBySeq() {
+    const by = new Map();
+    for (const r of this.reactions()) {
+      // Only on a message that came before it.
+      if (!Number.isInteger(r.reply_to) || r.reply_to >= r.seq || !REACTIONS.includes(r.body)) continue;
+      const list = by.get(r.reply_to) ?? [];
+      const had = list.findIndex((x) => x.who === r.from);
+      // none takes the person's reaction back.
+      if (r.body === "none") {
+        if (had >= 0) list.splice(had, 1);
+      } else if (had >= 0) list[had].what = r.body;
+      else list.push({ who: r.from, what: r.body });
+      if (list.length) by.set(r.reply_to, list);
+      else by.delete(r.reply_to);
+    }
+    return by;
+  }
+
+  allMessages() {
+    // A seq stored twice (two servers racing, before appends took a lock)
+    // is one message: keep the first copy.
+    const seen = new Set();
+    return this.readLines("messages.jsonl").filter((m) => !seen.has(m.seq) && seen.add(m.seq));
+  }
+
+  readLines(name) {
     let text;
     try {
-      text = fs.readFileSync(this.file("messages.jsonl"), "utf8");
+      text = fs.readFileSync(this.file(name), "utf8");
     } catch (err) {
       if (err.code === "ENOENT") return [];
       throw err;
     }
-    // A seq stored twice (two servers racing, before appends took a lock)
-    // is one message: keep the first copy.
-    const seen = new Set();
     return text
       .split("\n")
       .filter(Boolean)
-      .map((line) => JSON.parse(line))
-      .filter((m) => !seen.has(m.seq) && seen.add(m.seq));
+      .map((line) => JSON.parse(line));
   }
 
   // Appends a message once; returns false if that seq or message id is
@@ -892,10 +951,16 @@ export class Store {
     this.ensureDir();
     return this.withLock("append.lock", () => {
       const { lastSeq } = this.state();
-      if (message.seq <= lastSeq) return false;
-      if (message.id && this.messages().some((m) => m.id === message.id)) return false;
-      fs.appendFileSync(this.file("messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
-      this.updateState({ lastSeq: message.seq });
+      const isReaction = message.kind === REACT;
+      // A reaction is checked against the reactions kept, not lastSeq: an
+      // older session sharing this folder drops it but moves lastSeq past it,
+      // and it would never be kept here.
+      if (isReaction ? this.readLines("reactions.jsonl").some((r) => r.seq === message.seq) : message.seq <= lastSeq) return false;
+      if (message.id && [...this.allMessages(), ...this.readLines("reactions.jsonl")].some((m) => m.id === message.id)) return false;
+      // A reaction goes in a file of its own, which an older plugin sharing
+      // this folder never reads, so it never shows one as a message.
+      fs.appendFileSync(this.file(isReaction ? "reactions.jsonl" : "messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
+      if (message.seq > lastSeq) this.updateState({ lastSeq: message.seq });
       return true;
     });
   }
@@ -998,7 +1063,10 @@ export class Store {
     if (!room) return { toAnswer: [], awaiting: [] };
     const messages = this.messages();
     const recent = messages.filter((m) => m.kind === "ask" && now - m.ts < PENDING_MS);
-    const answered = (ask) => messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from);
+    // A ✓ closes a question as an answer does (see closesAsk); 👀 doesn't.
+    // Each person's latest reaction counts.
+    const reacted = this.reactionsBySeq();
+    const answered = (ask) => messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from) || (reacted.get(ask.seq) ?? []).some((r) => closesAsk(ask, r));
     // Replies often come as a plain message, not as an answer pointing at the
     // ask. So an ask is also closed once someone else has written after it
     // and its asker has since asked something new that did get answered.

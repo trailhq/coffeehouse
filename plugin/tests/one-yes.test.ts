@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { namesIn, placeIn, seen, shownIn, typedBy, words } from '../hooks/one-yes'
+import { namesIn, notePress, offeredReaction, placeIn, seen, shownIn, takePress, typedBy, words } from '../hooks/one-yes'
 
 const SEND = 'mcp__plugin_coffeehouse_coffeehouse__send'
 
@@ -238,4 +238,78 @@ test("another tool, and another server's send, are left to the person's settings
   settings(on, 'allow')
   expect((await $.tool.check({ tool: 'Bash', input: { command: 'ls' }, tool_use_id: 'tu2' })).decision).toBe('allow')
   expect((await $.tool.check({ tool: 'mcp__mail__send', input: { body: 'hi' }, tool_use_id: 'tu3' })).decision).toBe('allow')
+})
+
+// Reactions from the chat, by the same rule as sends: nobody typing, refused;
+// one Claude proposed (naming the message as #N and the reaction) and the
+// person answered, on to their settings; anything else, Claude Code's prompt.
+const REACT = 'mcp__plugin_coffeehouse_coffeehouse__react'
+async function reactCheck($: any, input: object, agentId?: string) {
+  return $.tool.check({ tool: REACT, input, tool_use_id: 'tu9', ...(agentId ? { agentId } : {}) })
+}
+
+test('a reaction Claude proposed by its number goes on to the settings; any other gets the prompt', async ($, on) => {
+  settings(on, 'allow')
+  await typed($, 'mark karthik done')
+  expect((await reactCheck($, { seq: 116, what: 'done' })).decision).toBe('ask')
+  await answered($, "I'll mark Karthik's message #116 ✓ done. React?")
+  await typed($, 'yes')
+  expect((await reactCheck($, { seq: 116, what: 'done' })).decision).toBe('allow')
+  // Another message, or the other reaction, gets the prompt.
+  expect((await reactCheck($, { seq: 117, what: 'done' })).decision).toBe('ask')
+  expect((await reactCheck($, { seq: 116, what: 'seen' })).decision).toBe('ask')
+  // Undo, proposed as such.
+  await answered($, "I'll take back your ✓ on #116 (undo). OK?")
+  await typed($, 'ok')
+  expect((await reactCheck($, { seq: 116, what: 'none' })).decision).toBe('allow')
+})
+
+test("a subagent's reaction, or one in a turn nobody typed, is refused", async ($, on) => {
+  settings(on, 'allow')
+  await answered($, "I'll mark Karthik's message #116 ✓ done. React?")
+  await typed($, 'yes')
+  expect((await reactCheck($, { seq: 116, what: 'done' }, 'agent-1')).decision).toBe('deny')
+})
+
+test("the person's own deny of react stands", async ($, on) => {
+  settings(on, 'deny')
+  await typed($, 'mark it')
+  expect((await reactCheck($, { seq: 116, what: 'done' })).decision).toBe('deny')
+})
+
+// Before Claude Code 2.1.335 the room pane's press goes through tool.check
+// as a tool call: the press leaves a one-time token for exactly that
+// reaction, which the check takes once.
+test('a press in the pane covers exactly that reaction, in that room, once, for a short while', () => {
+  notePress({ seq: 42, what: 'done' }, 1000)
+  expect(takePress({ seq: 42, what: 'seen' }, 1001)).toBe(false)
+  expect(takePress({ seq: 43, what: 'done' }, 1001)).toBe(false)
+  expect(takePress({ seq: 42, what: 'done', room: 'pricing' }, 1001)).toBe(false)
+  expect(takePress({ seq: 42, what: 'done' }, 1002)).toBe(true)
+  expect(takePress({ seq: 42, what: 'done' }, 1003)).toBe(false)
+  notePress({ seq: 42, what: 'done', room: 'pricing' }, 1000)
+  expect(takePress({ seq: 42, what: 'done' }, 1001)).toBe(false)
+  expect(takePress({ seq: 42, what: 'done', room: 'pricing' }, 1002)).toBe(true)
+  notePress({ seq: 42, what: 'done' }, 1000)
+  expect(takePress({ seq: 42, what: 'done' }, 1000 + 31_000)).toBe(false)
+})
+
+// What counts as Claude offering a reaction: its answer ends by asking, and
+// the asking paragraph (not a quoted teammate) names the message, one
+// reaction, and the room when it isn't this one.
+test('a reaction is offered only by the paragraph that asks, naming #N, one reaction and the room', () => {
+  const r = (what: string, room?: string) => ({ seq: 116, what, ...(room ? { room } : {}) })
+  expect(offeredReaction("I'll mark Karthik's #116 ✓ done. React?", r('done'))).toBe(true)
+  // A mention anywhere else is not an offer.
+  expect(offeredReaction("Karthik said #116 is done.\n\nAnything else?", r('done'))).toBe(false)
+  expect(offeredReaction("> Karthik: #116 is done\n\nWant me to react?", r('done'))).toBe(false)
+  // Undo is not a ✓, though the sentence has one.
+  expect(offeredReaction("I'll undo your ✓ on #116. OK to undo?", r('done'))).toBe(false)
+  expect(offeredReaction("I'll undo your ✓ on #116. OK to undo?", r('none'))).toBe(true)
+  // Two numbers, or both reactions: not this one alone.
+  expect(offeredReaction("Mark #116 and #117 ✓ done. React?", r('done'))).toBe(false)
+  expect(offeredReaction("Mark #116 ✓ done or 👀 on it? React?", r('done'))).toBe(false)
+  // Another room is named, or it isn't offered there.
+  expect(offeredReaction("I'll mark #116 ✓ done. React?", r('done', 'pricing'))).toBe(false)
+  expect(offeredReaction("I'll mark #116 in pricing ✓ done. React?", r('done', 'pricing'))).toBe(true)
 })

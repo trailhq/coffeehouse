@@ -960,7 +960,7 @@ test("what's new starts where Claude stopped reading, the first time: nothing al
   assert.deepEqual(statusHook(home, dir).fresh.map((m) => m.seq), [4, 3]);
 });
 
-test("a question to me is new until the person looks, then leaves the line, answered or not", () => {
+test("a question to me waits on me until done or answered, looked at or not", () => {
   const home = tmpHome();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-"));
   const store = new Store(home, dir);
@@ -973,47 +973,26 @@ test("a question to me is new until the person looks, then leaves the line, answ
   assert.deepEqual(before.waitingOnMe, [{ who: "Sam", quote: "can you review #37?" }]);
   assert.deepEqual(statusHook(home, dir, "looked", "1"), { ok: true });
   const after = statusHook(home, dir);
-  assert.deepEqual(after.waitingOnMe, []);
-  // Still open for Claude, and still listed for the pane's For you.
-  assert.deepEqual(after.questions.map((q) => q.seq), [1]);
+  assert.deepEqual(after.fresh, [], "no longer new");
+  assert.deepEqual(after.waitingOnMe, [{ who: "Sam", quote: "can you review #37?" }], "but still waiting on me");
+  store.appendMessage({ seq: 2, from: "Me", ts: now, id: "m2", kind: "react", body: "done", reply_to: 1, to: ["Sam"] });
+  assert.deepEqual(statusHook(home, dir).waitingOnMe, []);
 });
 
-test("Later sets a question aside: still open, no longer waiting on me on the line; Undo puts it back", () => {
+test("Later and Undo, from a pane before Needs you, change nothing", () => {
   const home = tmpHome();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-"));
   const store = new Store(home, dir);
   store.saveRoom({ relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" });
   store.updateState({ connected: true, members: ["Me", "Sam", "Maya"] });
-  const now = Date.now();
-  const msg = (seq, from, kind, body, extra = {}) => store.appendMessage({ seq, from, ts: now, id: `m${seq}`, kind, body, reply_to: null, to: null, ...extra });
-  msg(1, "Sam", "ask", "can you review #37?", { to: ["Me"] });
-  msg(2, "Maya", "ask", "is the relay deployed?", { to: ["Me"] });
-  assert.deepEqual(statusHook(home, dir).questions.map((q) => q.seq), [1, 2]);
-
+  store.appendMessage({ seq: 1, from: "Sam", ts: Date.now(), id: "m1", kind: "ask", body: "can you review #37?", reply_to: null, to: ["Me"] });
   assert.throws(() => statusHook(home, dir, "later", "x"));
   assert.deepEqual(statusHook(home, dir, "later", "1"), { ok: true });
-  const aside = statusHook(home, dir);
-  assert.deepEqual(aside.questions.map((q) => q.seq), [2]);
-  assert.deepEqual(aside.later.map((q) => [q.seq, q.from, q.body]), [[1, "Sam", "can you review #37?"]]);
-  assert.deepEqual(aside.waitingOnMe, [{ who: "Maya", quote: "is the relay deployed?" }]);
-  assert.equal(aside.toAnswer, 2, "both are still open");
-  // Questions are new like any message until the person looks.
-  assert.equal(aside.fresh.some((m) => m.seq === 1), true);
-
   assert.deepEqual(statusHook(home, dir, "undo-later", "1"), { ok: true });
-  assert.deepEqual(statusHook(home, dir).questions.map((q) => q.seq), [1, 2]);
-  assert.deepEqual(statusHook(home, dir).later, []);
-
-  // Set aside and then answered: it leaves the list, and a later question
-  // from the same person needs me again.
-  statusHook(home, dir, "later", "1");
-  msg(3, "Me", "answer", "done, approved", { reply_to: 1 });
-  assert.deepEqual(statusHook(home, dir).later, []);
-  msg(4, "Sam", "ask", "and #38?", { to: ["Me"] });
-  assert.deepEqual(statusHook(home, dir).questions.map((q) => q.seq), [2, 4]);
-  // Something that isn't open can't be set aside.
-  statusHook(home, dir, "later", "3");
-  assert.deepEqual(statusHook(home, dir).later, []);
+  const s = statusHook(home, dir);
+  assert.deepEqual(s.questions.map((q) => q.seq), [1]);
+  assert.deepEqual(s.later, []);
+  assert.deepEqual(s.waitingOnMe, [{ who: "Sam", quote: "can you review #37?" }]);
 });
 
 test("a reply Claude drafted waits on its question's card, and goes when the question is answered", () => {
@@ -1032,15 +1011,16 @@ test("a reply Claude drafted waits on its question's card, and goes when the que
   assert.deepEqual(statusHook(home, dir, "suggest", "1", "Yes, after lunch."), { ok: true });
   const s = statusHook(home, dir);
   assert.deepEqual(s.questions.map((q) => [q.seq, q.draft]), [[1, "Yes, after lunch."], [2, undefined]]);
-  assert.deepEqual(s.waitingOnMe, [{ who: "Sam", quote: "can you review #37?", ready: true }, { who: "Maya", quote: "is the relay deployed?" }]);
-  // A newer draft replaces the older one; set aside, the question keeps it.
+  // Newest first, as Needs you lists them.
+  assert.deepEqual(s.waitingOnMe, [{ who: "Maya", quote: "is the relay deployed?" }, { who: "Sam", quote: "can you review #37?", ready: true }]);
+  assert.equal(s.needsYou.find((m) => m.seq === 1).draft, "Yes, after lunch.");
+  // A newer draft replaces the older one.
   statusHook(home, dir, "suggest", "1", "Yes, today at 3.");
-  statusHook(home, dir, "later", "1");
-  assert.equal(statusHook(home, dir).later[0].draft, "Yes, today at 3.");
+  assert.equal(statusHook(home, dir).needsYou.find((m) => m.seq === 1).draft, "Yes, today at 3.");
 
   // Answered (by the Send press or anyone): the question and its draft go.
   msg(3, "Me", "answer", "Yes, today at 3.", { reply_to: 1 });
-  assert.deepEqual(statusHook(home, dir).later, []);
+  assert.deepEqual(statusHook(home, dir).needsYou.map((m) => m.seq), [2]);
   statusHook(home, dir, "suggest", "2", "Not yet.");
   assert.deepEqual(Object.keys(store.hookState().suggested), ["2"]);
   // Only an open question takes one.
@@ -1357,7 +1337,24 @@ test("history prints the room's last 50 messages whole, newest first, from every
   assert.equal(ask.ago, "just now");
   assert.equal(ask.body, `**Plan**\n\nfirst para\n\n\`\`\`\ncode\n\`\`\`\n${"x".repeat(3000)}`, "whole: blank lines and fences kept, opener dropped, not cut");
   assert.equal(messages[0].from, "a teammate");
-  assert.equal(messages[0].body, "aredlink \ttab", "colour and link escapes gone whole, other control characters one space, tab kept");
+  assert.equal(messages[0].body, "aredlink \ttab", "colour and link escapes gone whole, other control characters one space, tab kept");  assert.equal("replyTo" in messages[1], false, "the feed doesn't carry what a reply answers: only Needs you shows it");
+});
+
+test("a reply in Needs you carries the message it answers; one whose original isn't kept carries none", () => {
+  const home = tmpHome();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-"));
+  const store = new Store(home, dir);
+  store.saveRoom({ relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" });
+  const now = Date.now();
+  const msg = (seq, from, kind, body, extra = {}) => store.appendMessage({ seq, from, ts: now, id: `m${seq}`, kind, body, reply_to: null, to: null, ...extra });
+  msg(1, "Me", "tell", "The Update plugin option is gone", { to: ["Sam"] });
+  msg(2, "Sam", "answer", "Let me check this", { reply_to: 1, to: ["Me"] });
+  msg(3, "Sam", "answer", "Answering something long gone", { reply_to: 999, to: ["Me"] });
+  store.updateState({ lastSeq: 3, readSeq: 0, connected: true, presenceKnown: true, members: ["Me", "Sam"], active: [] });
+  const { needsYou } = JSON.parse(runHook("status", home, dir));
+  const bySeq = Object.fromEntries(needsYou.map((n) => [n.seq, n]));
+  assert.deepEqual(bySeq[2].replyTo, { seq: 1, from: "Me", body: "The Update plugin option is gone" });
+  assert.equal("replyTo" in bySeq[3], false);
 });
 
 test("a person is one badge on every row, even after signing in part-way, and each row says its agent", () => {
