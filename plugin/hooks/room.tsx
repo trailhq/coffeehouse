@@ -1540,6 +1540,7 @@ export const roomHooks: Hooks = on => {
       Reply: '<path d="M6.5 4 3 7.5 6.5 11"/><path d="M3.5 7.5h6a3.5 3.5 0 0 1 3.5 3.5v1"/>',
       'Ask Claude': '<path d="M8 2.5v11M2.5 8h11M4.1 4.1l7.8 7.8M11.9 4.1l-7.8 7.8"/>',
       'Mark done': '<circle cx="8" cy="8" r="5.75"/><path d="M5.6 8.1 7.3 9.8 10.5 6.4"/>',
+      'On it': '<path d="M1.75 8S4 3.75 8 3.75 14.25 8 14.25 8 12 12.25 8 12.25 1.75 8 1.75 8Z"/><circle cx="8" cy="8" r="2"/>',
     }
     const tool = (key: string, label: string, onPress: () => unknown) => {
       const elements = $.ui.resolve(e)
@@ -1590,7 +1591,7 @@ export const roomHooks: Hooks = on => {
         `<svg xmlns="http://www.w3.org/2000/svg" width="${AVATAR}" height="${AVATAR}" viewBox="0 0 22 22">` +
         `<rect width="22" height="22" rx="6" fill="${colour}" fill-opacity=".22"/>` +
         `<text x="11" y="14.6" text-anchor="middle" font-size="9.5" font-weight="600" font-family="system-ui,sans-serif" letter-spacing=".2" fill="${lighter(colour, 0.5)}">${letters(w.initials)}</text></svg>`
-      return <Svg source={svg} alt={w.initials ?? ''} width={AVATAR} height={AVATAR} />
+      return <Svg source={svg} alt="" width={AVATAR} height={AVATAR} />
     }
 
     // How the board's text is set, one rule each:
@@ -1668,11 +1669,28 @@ export const roomHooks: Hooks = on => {
         </Box>
       )
     }
+    // A room message that needs you, in the card's terms: who sent it, to
+    // whom ("you" for you), what it says and Claude's draft for it.
+    const needWork = (n: NeedsYou): Work => ({
+      id: String(n.seq),
+      agentOf: '',
+      title: '',
+      steps: [],
+      done: 0,
+      ...(n.colour ? { colour: n.colour } : {}),
+      ...(n.initials ? { initials: n.initials } : {}),
+      for: n.from,
+      said: { from: n.from, kind: n.kind === 'ask' || n.kind === 'answer' ? n.kind : 'tell', to: n.to.map(t => (t === me ? 'you' : t)) },
+      message: n.body,
+      ago: n.ago,
+      seq: n.seq,
+      ...(n.draft ? { draft: n.draft } : {}),
+    })
     // One message For you: the avatar in its own column, level with the
     // name; the name, what it is and when; their words; then Claude's session
     // or draft, or the one or two things to do. Reply, Ask Claude and Done
     // float on the card's top edge under the pointer, moving nothing.
-    const card = (w: Work) => {
+    const card = (w: Work, real?: NeedsYou) => {
       const s = sessionOf(w)
       const review = (w.said?.review === 'request' || w.said?.review === 'fixes') && !s
       const quiet = w.dim || w.said?.kind === 'tell' || w.said?.kind === 'answer'
@@ -1686,7 +1704,10 @@ export const roomHooks: Hooks = on => {
       const startReply = () => replyPrompt($, from, kind, w.seq ?? 0)
       const askClaude = () =>
         s ? openSession(s) : w.said?.review === 'request' || w.said?.review === 'fixes' ? ask() : $.prompt.fill({ text: `Draft my reply to ${from}'s ${kind === 'ask' ? 'question' : 'message'} #${w.seq ?? 0}` })
-      const markDone = () => update($, markedDone, ids => (ids.includes(w.id) ? ids : [...ids, w.id]))
+      // On a room message, Done and On it are the reactions the sender sees;
+      // on a sample card, Done only moves it to Done today.
+      const markDone = () => (real ? reactTo($, real, 'done', hereRoom) : update($, markedDone, ids => (ids.includes(w.id) ? ids : [...ids, w.id])))
+      const busy = real?.mine === 'seen'
       const reply = <Button key={`reply-${w.id}`} label="Reply" plain dimColor onPress={startReply} hover={{ color: 'text' }} />
       // A plain button carries side padding; pulled back so its word starts
       // where the message does when it stands alone.
@@ -1702,7 +1723,15 @@ export const roomHooks: Hooks = on => {
           {reply}
         </Box>
       )
-      const tools = [tool(`t-reply-${w.id}`, 'Reply', startReply), tool(`t-ask-${w.id}`, 'Ask Claude', askClaude), tool(`t-done-${w.id}`, 'Mark done', markDone)]
+      const tools = [
+        tool(`t-reply-${w.id}`, 'Reply', startReply),
+        tool(`t-ask-${w.id}`, 'Ask Claude', askClaude),
+        ...(real && !busy ? [tool(`t-seen-${w.id}`, 'On it', () => reactTo($, real, 'seen', hereRoom))] : []),
+        tool(`t-done-${w.id}`, 'Mark done', markDone),
+      ]
+      // A room message's words open in full with Read more, under the line
+      // it answers when it's a reply, with who else reacted after them.
+      const said = real ? words(real.seq, real.body, !busy) : null
       const toolbar = graphic ? (
         <Box position="absolute" top={-1} right={1} display="none" hover={{ display: 'flex' }} flexDirection="row" alignItems="center" backgroundColor="#262626" borderStyle="round" borderColor="rgba(128,128,128,0.28)" padding="xs">
           {tools}
@@ -1715,11 +1744,14 @@ export const roomHooks: Hooks = on => {
             <Box flexDirection="row" justifyContent="space-between" gap={1}>
               <Text wrap="truncate-end">
                 <Text weight="semibold" dimColor={w.dim}>{w.said?.from ?? w.for}</Text>
-                <Text dimColor>{`  ${labelOf(w)}`}</Text>
+                <Text dimColor>{`  ${labelOf(w)}${busy ? ' · On it' : ''}`}</Text>
               </Text>
               {w.ago ? <Text dimColor size="footnote">{shortAgo(w.ago)}</Text> : null}
             </Box>
-            {w.message ? <Text wrap="wrap" dimColor={w.dim}>{breakable(clipped(w.message, FEED_CLIP_ROWS).text)}</Text> : null}
+            {real ? original(real.seq, real.replyTo) : null}
+            {said ? said.node : w.message ? <Text wrap="wrap" dimColor={w.dim}>{breakable(clipped(w.message, FEED_CLIP_ROWS).text)}</Text> : null}
+            {real && said && said.cut.hidden > 0 ? readMore(real.seq, said.whole) : null}
+            {real ? reactionLine(`reactions-${real.seq}`, real.reactions.filter(r => r.who !== me)) : null}
             {s ? sessionRow(w, s) : w.draft ? draftRow(w, w.draft) : buttons}
           </Box>
           {toolbar}
@@ -1762,7 +1794,7 @@ export const roomHooks: Hooks = on => {
       <Box key="board" flexDirection="column" gap="lg">
         <Box key="for-you" flexDirection="column" gap="xs">
           {heading('for-you-h', 'FOR YOU')}
-          {forYouItems.length === 0 ? <Text dimColor>Nothing waiting on you.</Text> : [...forYouItems].sort((x, y) => rank(x) - rank(y)).map(card)}
+          {forYouItems.length === 0 ? <Text dimColor>Nothing waiting on you.</Text> : [...forYouItems].sort((x, y) => rank(x) - rank(y)).map(w => card(w))}
         </Box>
         {board.asked.length > 0 && (
           <Box key="asked" flexDirection="column" gap="xs">
@@ -2118,7 +2150,7 @@ export const roomHooks: Hooks = on => {
         {boardView}
         {/* What needs you in the room you're in, under the rooms and who is here. */}
         {!board && (<Box flexDirection="column" gap={between}>
-          {heading('needs-you', needs.length ? `NEEDS YOU · ${view.needsYouCount}` : 'NEEDS YOU')}
+          {heading('needs-you', 'FOR YOU')}
           {needs.length === 0 && !undoable && <Text dimColor>Nothing needs you</Text>}
           {undoable && (
             <Box key="undo-done" flexDirection="row" gap={2} alignItems="center">
@@ -2133,7 +2165,9 @@ export const roomHooks: Hooks = on => {
               })}
             </Box>
           )}
-          {needs.map(needItem)}
+          {/* In an app, each as a card, a draft first; the terminal, which has no
+              pointer for the card's toolbar, keeps its actions in view. */}
+          {graphic ? [...needs].sort((a, b) => (b.draft ? 1 : 0) - (a.draft ? 1 : 0)).map(n => card(needWork(n), n)) : needs.map(needItem)}
           {view.needsYouCount > needs.length && <Text key="needs-more" dimColor>{`+${view.needsYouCount - needs.length} more need you: ✓ some of these to see them`}</Text>}
         </Box>)}
         {shareCard}
