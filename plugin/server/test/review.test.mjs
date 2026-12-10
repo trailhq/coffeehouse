@@ -599,3 +599,17 @@ test("round N is drafted after the commit, with the real commit and the message 
   const request = skillText("request-review");
   assert.match(request, /round N names the reviewer's feedback it answers as message #<n>/i);
 });
+
+// The guide says what the flow is now (Anay's review of #149): the person's
+// part first on both ends, the reviewer's own verdict and reason, and one yes
+// to send and post.
+test("the guide's Reviews section describes the person-first flow", () => {
+  const guide = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "..", "..", "..", "docs", "guide.md"), "utf8");
+  const reviews = guide.slice(guide.indexOf("## Reviews"), guide.indexOf("\n## ", guide.indexOf("## Reviews") + 5));
+  for (const label of ["**Why:**", "**What changed:**", "**What to look at:**", "**Agent extras:**", "**Points:**", "**Also changed:**"]) assert.ok(reviews.includes(label), label);
+  assert.match(reviews, /verdict and reason, in their own words/);
+  assert.match(reviews, /one yes/i);
+  assert.match(reviews, /round 2/i);
+  assert.match(reviews, /nobody at the keyboard/i);
+  assert.doesNotMatch(reviews, /where the risk is, how to try it/, "the old request's wording is gone");
+});
