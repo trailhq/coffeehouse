@@ -230,3 +230,39 @@ test("no hand_over broadcast is a notice", opts, async () => {
   assert.equal(alice.all("notice").length, 1, "only the answer to the creator's own offer");
   assert.equal(bob.all("notice").length, 1, "only the answer to the accept");
 });
+
+// From review: an offer follows the member, not the name. Someone who takes
+// the name after the offer (the member renamed, was removed, or never signed
+// in when sign-in became required) neither sees the offer nor accepts it.
+test("a name claimed after the offer can't accept it", opts, async () => {
+  const { room, alice, sockets } = await setup();
+  await hand(room, alice, "offer", "Bob");
+  const SQUATTER = "q".repeat(43);
+  room.sql.exec(`DELETE FROM members WHERE name = ?`, nameSkeleton("Bob"));
+  room.sql.exec(`INSERT INTO members (name, secret_hash) VALUES (?, ?)`, nameSkeleton("Bob"), await sha256(SQUATTER));
+  const squatter = socket("Bob", await sha256(SQUATTER));
+  sockets.push(squatter);
+  await room.broadcastRoom();
+  assert.equal(squatter.last("room").handOverToYou, undefined);
+  await hand(room, squatter, "accept");
+  assert.equal(squatter.last("error").error, "there's no offer for you, or it expired");
+  assert.equal(room.isCreator(await sha256(CREATOR)), true);
+  assert.equal(room.isCreator(await sha256(SQUATTER)), false);
+  await hand(room, squatter, "decline");
+  assert.equal(squatter.last("error").error, "there's no offer for you, or it expired");
+  assert.notEqual(room.meta("hand_over"), null, "the offer still stands for the real Bob");
+});
+
+test("a signed-in squatter with their own GitHub account can't accept either", opts, async () => {
+  const { room, alice, sockets } = await setup({ bobGithubId: 7 });
+  await hand(room, alice, "offer", "Bob");
+  const SQUATTER = "q".repeat(43);
+  room.sql.exec(`DELETE FROM members WHERE name = ?`, nameSkeleton("Bob"));
+  room.sql.exec(`INSERT INTO members (name, secret_hash, github_id, login) VALUES (?, ?, ?, ?)`, nameSkeleton("Bob"), await sha256(SQUATTER), 9, "eve");
+  room.sql.exec(`INSERT INTO devices (secret_hash, github_id, checked_at) VALUES (?, ?, ?)`, await sha256(SQUATTER), 9, Date.now());
+  const squatter = socket("Bob", await sha256(SQUATTER), { githubId: 9, login: "eve" });
+  sockets.push(squatter);
+  await hand(room, squatter, "accept");
+  assert.equal(squatter.last("error").error, "there's no offer for you, or it expired");
+  assert.equal(room.isCreator(await sha256(CREATOR)), true);
+});

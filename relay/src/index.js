@@ -557,7 +557,7 @@ export class Room extends DurableObject {
     const creator = this.isCreator(secretHash);
     const frame = { type: "room", visibility: this.visibility(), creator, badgeKey: badge, tokenCurrent };
     const offer = this.handOver();
-    if (offer && who.name && nameSkeleton(who.name) === offer.to) frame.handOverToYou = { from: offer.from, at: offer.at };
+    if (offer && this.offeredTo(offer, who.name, secretHash)) frame.handOverToYou = { from: offer.from, at: offer.at };
     if (offer && creator) frame.handOverPending = { to: offer.toName, at: offer.at };
     const declined = this.metaJson("hand_over_declined");
     if (declined && creator) frame.handOverDeclined = { by: declined.by, at: declined.at };
@@ -581,6 +581,17 @@ export class Room extends DurableObject {
       return null;
     }
     return offer;
+  }
+
+  // Whether this connection is the member an offer was made to: under the
+  // offered name, and with that member's own secret, or a device of the
+  // GitHub account they had when it was made. The name alone isn't enough:
+  // it can be freed while the offer stands (a rename, a removal, sign-in
+  // becoming required) and taken by someone else.
+  offeredTo(offer, name, secretHash) {
+    if (!name || !secretHash || nameSkeleton(name) !== offer.to) return false;
+    if (offer.memberSecret && safeEqual(secretHash, offer.memberSecret)) return true;
+    return offer.memberGithubId != null && this.deviceRow(secretHash)?.github_id === offer.memberGithubId;
   }
 
   async broadcastRoom() {
@@ -1314,8 +1325,7 @@ export class Room extends DurableObject {
   }
 
   // The creator offers the house to one member, and it moves only when that
-  // member accepts from a connection under their own name (a name admit()
-  // already tied to their secret or GitHub account). Each answer goes to the
+  // member accepts from their own connection (see offeredTo). Each answer goes to the
   // sender alone; what everyone sees is a handed_over frame and fresh room
   // frames, never a notice, which a plugin would take as the answer to its
   // own pending owner action.
@@ -1335,21 +1345,31 @@ export class Room extends DurableObject {
         return this.broadcastRoom();
       }
       const to = nameSkeleton(frame.name);
-      if (!this.memberRow(to)) return refuse(`nobody named "${frame.name}" in this coffeehouse`);
+      const member = this.memberRow(to);
+      if (!member) return refuse(`nobody named "${frame.name}" in this coffeehouse`);
       if (to === nameSkeleton(name)) return refuse("you already have it");
       // The creator at the time rides along, so an offer outlives no change
-      // of creator: accept checks it still holds.
-      setMeta("hand_over", { to, toName: frame.name, from: name, at: Date.now(), creator: this.meta("creator_hash") });
+      // of creator: accept checks it still holds. So does the member's
+      // identity, so the offer follows them and not whoever has the name.
+      setMeta("hand_over", {
+        to,
+        toName: frame.name,
+        from: name,
+        at: Date.now(),
+        creator: this.meta("creator_hash"),
+        memberSecret: member.secret_hash,
+        memberGithubId: member.github_id ?? null,
+      });
       clear("hand_over_declined");
       tell(`Offered this coffeehouse to ${frame.name}. It's theirs once they accept; you can cancel until then.`);
       return this.broadcastRoom();
     }
 
-    // accept or decline: only from a connection under the offered name, and
+    // accept or decline: only from the offered member's own connection, and
     // every refusal reads the same, so it tells nobody else about the offer.
     const offer = this.handOver();
     const none = "there's no offer for you, or it expired";
-    if (!offer || nameSkeleton(name) !== offer.to) return refuse(none);
+    if (!offer || !this.offeredTo(offer, name, secretHash)) return refuse(none);
     if (frame.action === "decline") {
       clear("hand_over");
       setMeta("hand_over_declined", { by: offer.toName, at: Date.now() });
