@@ -1214,6 +1214,17 @@ test("a turn woken for a review may review it: the review tool's reading actions
   expect(shown.suggested).toEqual([])
 })
 
+test("a turn woken for a review can't report a verdict, a reason or decisions for the person, even with auto-answer on", async ($, on) => {
+  engine(on, [{ ...NONE, autoAnswer: true }, { ...REVIEW_ASK, autoAnswer: true }], 1, { inside: insideCopy })
+  const deciding = [{ verdict: 'approve' }, { reason: 'looks fine' }, { decisions: [] }, { verdict: 'approve', reason: 'fine', decisions: [{ item: 1, verdict: 'ok' }] }, { verdict: '' }]
+  const results = await wokenTurn($, on, [
+    { tool: REVIEW_TOOL, action: 'report', seq: 1, routine: [], human: [] },
+    ...deciding.map(extra => ({ tool: REVIEW_TOOL, action: 'report', seq: 1, routine: [], human: [], ...extra })),
+  ])
+  expect(results[0].deny).toBeUndefined()
+  for (const r of results.slice(1)) expect(r.deny).toContain("verdict, its reason and the decisions are your user's")
+})
+
 test('a turn woken for an ordinary message cannot review or read files, whatever it asks for', async ($, on) => {
   engine(on, [NONE, QUESTION], 1, { inside: () => true })
   const results = await wokenTurn($, on, [

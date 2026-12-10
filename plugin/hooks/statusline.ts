@@ -201,6 +201,16 @@ const FEEDBACK_TOOL = coffeehouseTool('feedback')
 const INBOX_TOOL = coffeehouseTool('inbox')
 const SEND_TOOL = coffeehouseTool('send')
 export const WOKEN_REVIEW_ACTIONS = ['checkout', 'diff', 'read', 'check', 'report']
+// A report can also carry the reviewer's own verdict, reason and decisions,
+// and the server then decides their list with them. Only the person gives
+// those, so a woken report that carries any of them, even empty, is refused.
+// The same names and words as in server/src/wake.mjs; a test keeps them equal.
+export const PERSON_ONLY_REPORT = ['verdict', 'reason', 'decisions']
+export function wokenReportDecides(input: Record<string, unknown>): boolean {
+  return input.action === 'report' && PERSON_ONLY_REPORT.some(k => input[k] !== undefined && input[k] !== null)
+}
+export const WOKEN_VERDICT_REFUSAL =
+  "with nobody at the keyboard, report only your own findings: the verdict, its reason and the decisions are your user's to give when they're back. Call report again without verdict, reason or decisions."
 // The engine's own tools that only read, and the input that says where.
 const READS: Record<string, string> = { Read: 'file_path', Grep: 'path', Glob: 'path' }
 
@@ -1061,6 +1071,7 @@ export const headlineHooks: Hooks = on => {
               `coffeehouse: nobody is at the keyboard, so this turn can load a skill only when it is instructions alone, and this one isn't: ${why}. Review without it, and tell your user it wasn't used.`,
           }
         }
+        if (REVIEW_TOOL.test(e.tool) && wokenReportDecides(e as unknown as Record<string, unknown>)) return { deny: `coffeehouse: ${WOKEN_VERDICT_REFUSAL}` }
         if (await allowedInReview($, e)) return next(e)
         return {
           deny:

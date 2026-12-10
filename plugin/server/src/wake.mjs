@@ -46,8 +46,20 @@ export function wokenReviewRefused(review) {
 export const WOKEN_REVIEW_REFUSAL =
   "with nobody at the keyboard, the only review message that can be sent is your own review's findings. A reviewer's decisions are your user's to make and to send: leave the list for them.";
 
+// A report can also carry the reviewer's own verdict, reason and decisions,
+// and the server then decides their list with them. Only the person gives
+// those, so a woken report that carries any of them, even empty, is refused:
+// it reports the agent's findings alone. The same names and words as in
+// hooks/statusline.ts.
+export const PERSON_ONLY_REPORT = ["verdict", "reason", "decisions"];
+export function wokenReportDecides(args) {
+  return args?.action === "report" && PERSON_ONLY_REPORT.some((k) => args[k] !== undefined && args[k] !== null);
+}
+export const WOKEN_VERDICT_REFUSAL =
+  "with nobody at the keyboard, report only your own findings: the verdict, its reason and the decisions are your user's to give when they're back. Call report again without verdict, reason or decisions.";
+
 export function allowedInWokenReview(tool, args) {
-  return REVIEW_TOOL.test(tool) && WOKEN_REVIEW_ACTIONS.includes(args?.action);
+  return REVIEW_TOOL.test(tool) && WOKEN_REVIEW_ACTIONS.includes(args?.action) && !wokenReportDecides(args);
 }
 
 const DRAFT_ONLY =
