@@ -1684,3 +1684,11 @@ test("a worktree its person left stays out of its clone's room, and a later join
   assert.equal(new Store(home, wt).room().room, "own");
   assert.equal(new Store(home, main).room().room, "r1", "the clone's room is untouched");
 });
+
+// A review request or feedback opens with bold labels ("**Why:**",
+// "**Verdict:**"): the line above the prompt shows the words, not the marks.
+test("a message's first words drop markdown's bold marks", () => {
+  assert.equal(firstWords("**Why:** names were missing.\n**What changed:** greet takes one.", 200), "Why: names were missing. What changed: greet takes one.");
+  assert.equal(firstWords("**Verdict:** approve\n**Reason:** covers every case", 200), "Verdict: approve Reason: covers every case");
+  assert.equal(firstWords("2 ** 3 is 8"), "2 ** 3 is 8", "a lone pair of stars that isn't bold stays");
+});
