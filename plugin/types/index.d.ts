@@ -31,10 +31,11 @@ export type Ask = Badge & { seq: number; from: string; body: string; ago?: strin
 export type Reaction = { who: string; what: 'done' | 'seen' }
 // Something that still needs the person: a question to them, or a message
 // addressed to them, until they react done or reply. `mine`, their own
-// reaction on it; `draft`, a reply Claude drafted to a question.
+// reaction on it; `draft`, a reply Claude drafted to a question; `review`,
+// for a review message, its stage and the pull request's link.
 // The message a reply answers: who wrote it and its words whole.
 export type RepliedTo = { seq: number; from: string; body: string }
-export type NeedsYou = Badge & { seq: number; from: string; kind: string; to: string[]; body: string; ago: string; agent?: string; mine: 'done' | 'seen' | null; reactions: Reaction[]; draft?: string; replyTo?: RepliedTo }
+export type NeedsYou = Badge & { seq: number; from: string; kind: string; to: string[]; body: string; ago: string; agent?: string; mine: 'done' | 'seen' | null; reactions: Reaction[]; draft?: string; replyTo?: RepliedTo; review?: { kind: 'request' | 'findings' | 'fixes' | 'waiting' | 'decisions'; pr: string } }
 export type Fresh = Badge & { seq: number; from: string; kind: string; to: string[]; replyToMe: boolean; body: string; ago: string; agent?: string }
 
 // What the pane draws: outside a room, the room itself, or why it can't be read.
@@ -165,15 +166,17 @@ export type Work = Badge & {
   dim?: boolean
   // The room message it came as: who sent it ("you" for you), its kind,
   // who it went to (empty: the room), and for a review, its stage and the
-  // pull request. The first line is said from this.
-  said?: { from: string; kind: 'tell' | 'ask' | 'answer'; to: string[]; review?: 'request' | 'findings' | 'fixes' | 'waiting' | 'decisions'; pr?: string }
+  // pull request (`pr` as shown, `prLink` its link). The first line is said
+  // from this.
+  said?: { from: string; kind: 'tell' | 'ask' | 'answer'; to: string[]; review?: 'request' | 'findings' | 'fixes' | 'waiting' | 'decisions'; pr?: string; prLink?: string }
   body?: string
   // The grey label after the name, where the sample states it outright.
   tag?: string
   // Your Claude's session on it: its task, what it's doing now, a short
   // detail ("1 of 2 fixed"), whether it stopped on a question for you, and
-  // the agent to show when the row is pressed.
-  session?: { title: string; action?: string; meta?: string; needsInput?: boolean; agentId?: string }
+  // the agent to show when the row is pressed; `where`, for a review handed
+  // to Claude from the card: a new chat (in the sidebar) or this one.
+  session?: { title: string; action?: string; meta?: string; needsInput?: boolean; agentId?: string; where?: 'new' | 'here' }
   // Claude's reply, written and not sent: Use draft puts it in the message box.
   draft?: string
 }
@@ -222,6 +225,8 @@ declare module 'claude-code' {
       offlineOpen: boolean
       // Board items handed to your Claude, and the Done fold opened.
       started: string[]
+      // Review cards handed to Claude in this chat (Review here).
+      reviewingHere: string[]
       doneOpen: boolean
       // Board cards marked done, which leave For you for Done today.
       markedDone: string[]
