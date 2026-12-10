@@ -6,6 +6,8 @@ import { test } from "node:test";
 import { newKey } from "../src/crypto.mjs";
 import { RelayConnection } from "../src/relay-client.mjs";
 import { Store } from "../src/store.mjs";
+import { isClaudeCode } from "../src/agent.mjs";
+import { WOKEN_TOOLS } from "../src/wake.mjs";
 
 function setup(extra = {}) {
   const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-test-")), "/projects/demo");
@@ -80,4 +82,21 @@ test("handed_over sets handedOver and answers no waiter", async () => {
   assert.equal(settled, false);
   await conn.handle(JSON.stringify({ type: "handed_over", from: "A\nB", to: "Bo", at: 9 }));
   assert.deepEqual(store.state().handedOver, { from: "Ana", to: "Bo", at: 9 }, "a bad frame changes nothing");
+});
+
+test("isClaudeCode knows Claude Code from Codex and Grok Build", () => {
+  assert.equal(isClaudeCode({ name: "claude-code" }), true);
+  assert.equal(isClaudeCode({ name: "codex-mcp-client" }), false);
+  assert.equal(isClaudeCode({ name: "grok-build" }), false);
+  assert.equal(isClaudeCode({ name: "Cursor" }), false);
+  assert.equal(isClaudeCode(null), false);
+});
+
+// A turn nobody started is held to Coffeehouse's read-and-reply tools; a
+// hand-over must never be among them.
+test("WOKEN_TOOLS doesn't match hand_over or hand_over_answer", () => {
+  for (const name of ["hand_over", "hand_over_answer"]) {
+    assert.equal(WOKEN_TOOLS.test(`coffeehouse__${name}`), false);
+    assert.equal(WOKEN_TOOLS.test(`mcp__coffeehouse__${name}`), false);
+  }
 });

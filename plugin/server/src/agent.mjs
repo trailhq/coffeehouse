@@ -76,6 +76,13 @@ export function plainClient(client) {
   return { name: client.name, version };
 }
 
+// Whether the client is Claude Code. Handing a coffeehouse over is offered and
+// answered only where the person's own yes can be asked for and checked, which
+// is Claude Code's permission prompt; other agents have no such gate yet.
+export function isClaudeCode(client) {
+  return /claude/i.test(client?.name ?? "");
+}
+
 // The agents the room names, each with what its MCP client calls itself.
 // The one list behind a message's label ("Priya's Codex"), a recipient
 // written that way, and the word the room pane shows; any other client is
