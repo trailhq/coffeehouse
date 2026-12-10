@@ -42852,6 +42852,8 @@ function exists(p) {
 
 // src/relay-client.mjs
 var WebSocketImpl = import_websocket.default;
+var handOverField = (v, key) => isPlainName(v?.[key]) && Number.isFinite(v?.at) ? { [key]: v[key], at: v.at } : null;
+var handedOverField = (v) => isPlainName(v?.from) && isPlainName(v?.to) && Number.isFinite(v?.at) ? { from: v.from, to: v.to, at: v.at } : null;
 var relayFetch = (relayUrl, path9, init, fetchImpl = fetch) => fetchImpl(new URL(path9, relayUrl), init);
 var MAX_BACKOFF_MS = 3e4;
 var HEARTBEAT_MS = 2e4;
@@ -43122,14 +43124,38 @@ var RelayConnection = class {
         this.store.saveRoom(tokenCurrent ? { ...rest, ...code && { code } } : { ...rest, token: pendingToken });
         tokenCurrent = true;
       }
+      const saved = this.store.room();
+      if (saved) {
+        let next = saved;
+        if (frame.creator === false && saved.creator === true) {
+          const { creator, ...rest } = next;
+          next = rest;
+        }
+        if (typeof frame.owner === "boolean" && saved.github && saved.github.owner !== frame.owner) {
+          next = { ...next, github: { ...saved.github, owner: frame.owner } };
+        }
+        if (next !== saved) this.store.saveRoom(next);
+      }
       this.store.updateState({
         visibility: frame.visibility === "private" ? "private" : "public",
         creator: frame.creator === true,
+        // A hand-over only ever shows up as plain names and times: anything
+        // else is dropped rather than shown.
+        handOverToYou: handOverField(frame.handOverToYou, "from"),
+        handOverPending: handOverField(frame.handOverPending, "to"),
+        handOverDeclined: handOverField(frame.handOverDeclined, "by"),
+        handedOver: handedOverField(frame.handedOver),
         badgeKey: typeof frame.badgeKey === "string" && /^[A-Za-z0-9_-]{22}$/.test(frame.badgeKey) ? frame.badgeKey : null,
         // false after the creator rotated the invite away from our token
         // (an older relay leaves it out: treat that as current).
         tokenCurrent
       });
+      return;
+    }
+    if (frame.type === "handed_over") {
+      if (this.closed || !this.ownsState()) return;
+      const handedOver = handedOverField(frame);
+      if (handedOver) this.store.updateState({ handedOver });
       return;
     }
     if (frame.type === "invites") {
