@@ -44,17 +44,103 @@ export function plainReview(review) {
   return { pr, commit, kind, ...(named(branch) && { branch: named(branch) }), ...(named(base) && { base: named(base) }) };
 }
 
+// The first message to a reviewer carries the author's request in named
+// sections, whatever agent sends it, so the reviewer always finds the same
+// things in the same place: why the change is needed, what changed, and what
+// the author wants looked at. The rest help, and may be left out.
+export const REQUEST_SECTIONS = {
+  required: ["Why", "What changed", "What to look at"],
+  optional: ["How to try it", "Tested", "Out of scope"],
+};
+const SECTION_NAMES = [...REQUEST_SECTIONS.required, ...REQUEST_SECTIONS.optional];
+const SECTION_LINE = new RegExp(`^\\s*\\*\\*(${SECTION_NAMES.join("|")}):\\*\\*[ \\t]*(.*)$`, "i");
+
+// Every PR message opens with its human-first part, which the other person
+// reads word for word, and keeps what the agents act on below this line.
+export const EXTRAS = "**Agent extras:**";
+export function humanPart(body) {
+  const text = String(body ?? "");
+  const at = text.split("\n").findIndex((l) => l.trim() === EXTRAS);
+  return at < 0 ? text : text.split("\n").slice(0, at).join("\n");
+}
+
+// A request's sections by name, each running from its label to the next one
+// (or the end), trimmed. An older request, written before the sections, has none.
+export function requestSections(body) {
+  const sections = {};
+  let current = null;
+  for (const line of String(body ?? "").split("\n")) {
+    const label = SECTION_LINE.exec(line);
+    if (label) {
+      current = SECTION_NAMES.find((n) => n.toLowerCase() === label[1].toLowerCase());
+      sections[current] = label[2];
+    } else if (current) {
+      sections[current] += `\n${line}`;
+    }
+  }
+  for (const name of Object.keys(sections)) sections[name] = sections[name].trim();
+  return sections;
+}
+
 // Why a review field can't go out on this message, or null when it can. A
 // request or a fix is an ask put to named people, so only they are asked to
-// review; the rest answer one.
-export function reviewSendError(review, { kind, to, reply_to }) {
+// review; the rest answer one. A request also carries the author's request in
+// its required sections.
+export function reviewSendError(review, { kind, to, reply_to, body }) {
   if (!plainReview(review)) return "review needs the pull request's https link (no ? or #), the full commit id, and a kind: " + REVIEW_KINDS.join(", ");
   if (REVIEW_ASKS.includes(review.kind)) {
     if (kind !== "ask" || !to?.length) return `a review ${review.kind} is an ask addressed to the reviewer by name (kind ask, with to)`;
+    if (review.kind === "request") {
+      const has = requestSections(body);
+      const first = requestSections(humanPart(body));
+      const late = REQUEST_SECTIONS.required.filter((n) => has[n] && !first[n]);
+      if (late.length) return `${late.join(", ")} ${late.length === 1 ? "is" : "are"} for the reviewer, so ${late.length === 1 ? "it comes" : "they come"} before ${EXTRAS}`;
+      const missing = REQUEST_SECTIONS.required.filter((n) => !has[n]);
+      if (missing.length) {
+        return (
+          `a review request carries the author's request in sections, each on its own line starting with its label in bold, such as "**Why:** …". ` +
+          `Required: ${REQUEST_SECTIONS.required.join(", ")}; missing: ${missing.join(", ")}. ` +
+          `Ask your user for what you don't know from the pull request or this session (why it's needed, what they want looked at), in their own words, then show them the whole request again`
+        );
+      }
+    }
     return null;
   }
   if (kind !== "answer" || !Number.isInteger(reply_to)) return `review ${review.kind} answer the message they follow (kind answer, with reply_to)`;
   return null;
+}
+
+// The reviewer's own verdict and reason, when a findings message carries them
+// (see formatFindings), or null for an agent's report.
+export function ownedVerdict(body) {
+  const verdict = /^\*\*Verdict:\*\* (approve|request changes|comment)$/m.exec(String(body ?? ""));
+  const reason = /^\*\*Reason:\*\* (.+)$/m.exec(String(body ?? ""));
+  return verdict && reason ? { verdict: verdict[1], reason: reason[1].trim() } : null;
+}
+
+// What a review message's reader shows their person first, said in the message
+// itself, so every path follows it: a turn the person started, and one
+// Coffeehouse started with nobody there. A request or fixes are the author's
+// words; findings with a verdict are the reviewer's. An agent's report has no
+// person's words to put first.
+export function reviewNote(m) {
+  const review = plainReview(m?.review);
+  if (!review) return "";
+  const who = m.from;
+  if (review.kind === "request") return `This is ${who}'s request: show it to your user word for word (everything above ${EXTRAS}), set apart as a quote, before you review it or say anything about it.`;
+  if (review.kind === "fixes") return `This is ${who}'s note on the fixes: show it to your user word for word (everything above ${EXTRAS}), set apart as a quote, before you look at the fixes or say anything about them.`;
+  if (ownedVerdict(m.body)) return `It leads with ${who}'s own verdict and reason: show them to your user word for word, before anything else, then the points (everything above ${EXTRAS}).`;
+  return "";
+}
+
+// After the reviewer's own feedback has gone to the author, the same review
+// belongs on the pull request, where everyone else reads it. Posting is
+// public, so it is offered with a yes of its own. An agent's report, or any
+// other review message, is not offered.
+export function postOffer(review, body, requestSeq) {
+  const r = plainReview(review);
+  if (!r || !["findings", "waiting"].includes(r.kind) || !ownedVerdict(body) || !Number.isInteger(requestSeq)) return "";
+  return ` Now offer to post it on ${r.pr} too, so it is on record where the code is: call the review tool with action post, seq ${requestSeq}, show your user the text it returns, and say that everyone who can see the pull request will read it. Posting needs its own yes.`;
 }
 
 // One line under a message's heading, for the reading agent.
@@ -191,8 +277,14 @@ export function findingsKind({ routine }) {
 // text, so a plugin from before reviews shows the same thing. `reviewer` is
 // the person whose agent reviewed; they have not seen any of it yet, and the
 // text says so wherever a reader could take it for their approval.
-export function formatFindings({ review, reviewer, round = 1, routine, human }) {
-  const lines = [`Review of ${review.pr} at commit ${review.commit.slice(0, 12)}, round ${round}, by ${reviewer}'s agent. Not yet seen by ${reviewer}.`, ""];
+// With the reviewer's own verdict and reason (last touch), the message leads
+// with them and is the reviewer's, not their agent's: the author reads what a
+// person thinks before the findings. Without them it is the agent's report.
+export function formatFindings({ review, reviewer, round = 1, routine, human, verdict = null, reason = null, decided = null }) {
+  const at = `Review of ${review.pr} at commit ${review.commit.slice(0, 12)}, round ${round}`;
+  const owned = verdict && reason;
+  if (owned) return formatFeedback({ at, reviewer, routine, human, verdict, reason, decided });
+  const lines = [`${at}, by ${reviewer}'s agent. Not yet seen by ${reviewer}.`, ""];
   if (routine.length) {
     lines.push(`Routine (${routine.length}), for the author's agent to fix:`);
     routine.forEach((f, i) => lines.push(`${i + 1}. ${where(f)}: ${f.what}${f.fix ? ` Suggested fix: ${f.fix}` : ""}`));
@@ -201,12 +293,88 @@ export function formatFindings({ review, reviewer, round = 1, routine, human }) 
   }
   lines.push("");
   if (human.length) {
-    lines.push(`Needs ${reviewer} (${human.length}), not yet seen by ${reviewer}. Nothing here is approved:`);
+    // With a verdict the reviewer has seen these; each is still decided on its own.
+    lines.push(owned ? `${reviewer} still decides (${human.length}), each on its own; nothing here is approved yet:` : `Needs ${reviewer} (${human.length}), not yet seen by ${reviewer}. Nothing here is approved:`);
     human.forEach((f, i) => lines.push(`${i + 1}. ${where(f)} [${HUMAN_REASONS[f.why]}]: ${f.what} Recommendation: ${f.recommendation}`));
   } else {
-    lines.push(`Needs ${reviewer}: nothing so far. That is not an approval: ${reviewer} has not looked.`);
+    lines.push(owned ? `Nothing left for ${reviewer} to decide.` : `Needs ${reviewer}: nothing so far. That is not an approval: ${reviewer} has not looked.`);
   }
   return lines.join("\n");
+}
+
+// The reviewer's own feedback (send-feedback): their verdict, reason and
+// points in plain words first, numbered once across both lists, then the
+// same numbers with what the agents need. A point that needs the reviewer's
+// decision stays theirs to decide.
+function formatFeedback({ at, reviewer, routine, human, verdict, reason, decided }) {
+  // What needed the reviewer, once they've decided it: a change is a point to
+  // fix, with their decision as the fix; fine as it is leaves the points.
+  const theirs = decided ?? human.map((f) => ({ ...f, verdict: null }));
+  const points = [...routine.map((f) => ({ f, kind: "routine" })), ...theirs.filter((f) => f.verdict !== "ok").map((f) => ({ f, kind: f.verdict === "change" ? "changed" : "open" }))];
+  const fine = theirs.filter((f) => f.verdict === "ok");
+  const lines = [`${at}, by ${reviewer}.`, `**Verdict:** ${verdict}`, `**Reason:** ${String(reason).replace(/\s+/g, " ").trim()}`];
+  lines.push(points.length ? "**Points:**" : "**Points:** none.");
+  points.forEach(({ f }, i) => lines.push(`${i + 1}. ${f.what}`));
+  const open = points.map((p, i) => (p.kind === "open" ? i + 1 : null)).filter(Boolean);
+  lines.push("", open.length ? `${reviewer} still decides (${open.length}), each on its own; nothing here is approved yet: ${open.length === 1 ? "point" : "points"} ${open.join(", ")}.` : `Nothing left for ${reviewer} to decide.`);
+  const extras = [
+    ...points.map(({ f, kind }, i) =>
+      kind === "open"
+        ? `${i + 1}. ${where(f)} [${HUMAN_REASONS[f.why]}]: ${f.what} Recommendation: ${f.recommendation} (${reviewer} decides this one)`
+        : kind === "changed"
+          ? `${i + 1}. ${where(f)}: ${f.what} ${reviewer} decided: change it: ${f.note}`
+          : `${i + 1}. ${where(f)}: ${f.what}${f.fix ? ` Suggested fix: ${f.fix}` : ""}`,
+    ),
+    ...fine.map((f) => `Fine as it is, ${reviewer} decided: ${where(f)}: ${f.what}`),
+  ];
+  if (extras.length) lines.push("", EXTRAS, ...extras);
+  return lines.join("\n");
+}
+
+// How many points the reviewer's own feedback carries (0 for an agent's report).
+export function feedbackPoints(body) {
+  const human = humanPart(body).split("\n");
+  const start = human.findIndex((l) => /^\*\*Points:\*\*/.test(l.trim()));
+  if (start < 0) return 0;
+  let n = 0;
+  for (const l of human.slice(start + 1)) {
+    if (/^\d+\. /.test(l.trim())) n++;
+    else if (l.trim()) break;
+  }
+  return n;
+}
+
+// Round N: a request to a reviewer who already sent feedback on this pull
+// request is a re-request, and one answering their own feedback answers
+// every point of it and says what else changed. Null when it may go.
+export function reviewRoundError(store, review, { to, body }) {
+  const r = plainReview(review);
+  if (!r || !["request", "fixes"].includes(r.kind)) return null;
+  for (const reviewer of to ?? []) {
+    const theirs = store.messages().filter((m) => m.from === reviewer && plainReview(m.review)?.pr === r.pr && ["findings", "waiting", "decisions"].includes(m.review.kind));
+    const last = theirs.at(-1);
+    if (!last) continue;
+    const round = 1 + theirs.filter((m) => m.review.kind !== "decisions").length;
+    const points = feedbackPoints(last.body);
+    if (r.kind === "request") {
+      return `${reviewer} has already sent feedback on this pull request (#${last.seq}), so this is round ${round}: send a re-request (review kind fixes) answering ${points ? `each of ${reviewer}'s ${points} points` : `what ${reviewer} found`}, one line each by number in a "**Points:**" section, then "**Also changed:**", before ${EXTRAS}`;
+    }
+    if (!ownedVerdict(last.body)) continue;
+    const human = humanPart(body).split("\n");
+    const start = human.findIndex((l) => /^\*\*Points:\*\*/.test(l.trim()));
+    const answered = new Set();
+    if (start >= 0) {
+      for (const l of human.slice(start + 1)) {
+        const n = /^(\d+)\. /.exec(l.trim());
+        if (n) answered.add(Number(n[1]));
+        else if (/^\*\*[^*]+:\*\*/.test(l.trim())) break;
+      }
+    }
+    const missing = Array.from({ length: points }, (_, i) => i + 1).filter((n) => !answered.has(n));
+    if (missing.length) return `round ${round} answers every one of ${reviewer}'s points, one line each by number in a "**Points:**" section, with what was done or why not; unanswered: ${missing.join(", ")}`;
+    if (!/^\s*\*\*Also changed:\*\*\s*\S/im.test(humanPart(body))) return `round ${round} also says what else changed since ${reviewer}'s last look, in "**Also changed:**" (it may be "nothing else"), before ${EXTRAS}`;
+  }
+  return null;
 }
 
 // --- The reviewer's own list ---

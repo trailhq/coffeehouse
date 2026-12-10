@@ -1432,7 +1432,8 @@ test("a review field is kept only when it is a plain link, a full commit id and 
 });
 
 test("a review request is an ask to a named reviewer, and findings answer it", () => {
-  assert.equal(reviewSendError(REVIEW, { kind: "ask", to: ["Sam"] }), null);
+  const request = "**Why:** names matter.\n**What changed:** greet takes a name.\n**What to look at:** the empty name.";
+  assert.equal(reviewSendError(REVIEW, { kind: "ask", to: ["Sam"], body: request }), null);
   assert.match(reviewSendError(REVIEW, { kind: "ask", to: [] }), /addressed to the reviewer by name/);
   assert.match(reviewSendError(REVIEW, { kind: "tell", to: ["Sam"] }), /is an ask/);
   assert.equal(reviewSendError({ ...REVIEW, kind: "findings" }, { kind: "answer", reply_to: 4 }), null);

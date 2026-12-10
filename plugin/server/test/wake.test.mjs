@@ -495,6 +495,19 @@ test("only Coffeehouse's own send notes an answer a woken turn delivered", () =>
 const REVIEW = { pr: "https://github.com/acme/app/pull/12", commit: "a".repeat(40), kind: "request", branch: "fix/x", base: "main" };
 const REVIEW_TOOL = "mcp__coffeehouse__review";
 
+test("every wake shows first, as it is, whatever the inbox says to show word for word", () => {
+  for (const review of [false, true]) for (const autoAnswer of [false, true]) {
+    assert.match(wakePrompt({ from: "x", count: 1, autoAnswer, review }), /When the inbox says to show something word for word first, show that first, as it is\./);
+  }
+});
+
+test("a woken review shows the person the author's message first and asks for their verdict, rather than offering the agent's report to send", () => {
+  const draft = wakePrompt({ from: "x", count: 1, autoAnswer: false, review: true });
+  assert.match(draft, /Show me the author's message first, word for word as a quote/);
+  assert.match(draft, /ask for my verdict and reason, in my own words/);
+  assert.doesNotMatch(draft, /show me the message report gives you/);
+});
+
 test("the review wake's words and the review actions are the same for both agents' gates", () => {
   const statusline = fs.readFileSync(path.join(pluginRoot, "hooks", "statusline.ts"), "utf8");
   assert.ok(statusline.includes(`WOKEN_REVIEW_ACTIONS = [${WOKEN_REVIEW_ACTIONS.map((a) => `'${a}'`).join(", ")}]`));

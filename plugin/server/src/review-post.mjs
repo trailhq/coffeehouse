@@ -8,7 +8,7 @@
 // or requesting changes on the host is the person's own act.
 
 import { spawn } from "node:child_process";
-import { plainReview } from "./review.mjs";
+import { ownedVerdict, plainReview } from "./review.mjs";
 
 const GITHUB_PR = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+$/;
 const MAX_BODY = 60_000;
@@ -20,13 +20,24 @@ export function reviewRecord(store, pr, reviewer) {
   const decisions = mine.filter((m) => m.review.kind === "decisions").at(-1) ?? null;
   const rounds = mine.filter((m) => m.review.kind === "findings" || m.review.kind === "waiting");
   if (!decisions && !rounds.length) return null;
+  // The reviewer's latest verdict, given in their own words (last touch).
+  const verdict = rounds.map((m) => ownedVerdict(m.body)).filter(Boolean).at(-1) ?? null;
   const parts = [];
+  if (verdict) parts.push(`**Verdict:** ${verdict.verdict}\n**Reason:** ${verdict.reason}`);
   if (decisions) parts.push(decisions.body);
-  else parts.push(`${reviewer} has not decided anything on this pull request yet. What follows is their agent's review, not an approval.`);
-  if (rounds.length) parts.push("---", `What ${reviewer}'s agent found, round by round, as it was sent at the time, before ${reviewer} had seen it (routine findings were settled with the author's agent):`, ...rounds.map((m) => m.body));
+  if (!verdict && !decisions) parts.push(`${reviewer} has not decided anything on this pull request yet. What follows is their agent's review, not an approval.`);
+  if (rounds.length) {
+    parts.push(
+      "---",
+      verdict
+        ? `${reviewer}'s review, round by round, as it was sent:`
+        : `What ${reviewer}'s agent found, round by round, as it was sent at the time, before ${reviewer} had seen it (routine findings were settled with the author's agent):`,
+      ...rounds.map((m) => m.body),
+    );
+  }
   parts.push("---", "Reviewed through Coffeehouse.");
   const body = parts.join("\n\n");
-  return { decided: Boolean(decisions), body: body.length > MAX_BODY ? `${body.slice(0, MAX_BODY)}\n… (cut: the full review is in the room)` : body };
+  return { decided: Boolean(decisions || verdict), body: body.length > MAX_BODY ? `${body.slice(0, MAX_BODY)}\n… (cut: the full review is in the room)` : body };
 }
 
 function run(cmd, args, input, timeoutMs = 30_000) {

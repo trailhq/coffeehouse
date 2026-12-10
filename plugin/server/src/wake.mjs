@@ -72,7 +72,7 @@ const REVIEW_LIMITS =
 
 const REVIEW_DRAFT =
   REVIEW_STEPS +
-  "Then show me the message report gives you and stop: I say yes before it is sent. For any other message, draft the reply and show it to me for a yes. " +
+  "Then stop, and don't send the report as it is. Show me the author's message first, word for word as a quote, then every finding in plain words, one line each, and ask for my verdict and reason, in my own words. I say yes before it is sent. For any other message, draft the reply and show it to me for a yes. " +
   REVIEW_LIMITS;
 
 const REVIEW_ANSWER =
@@ -82,7 +82,7 @@ const REVIEW_ANSWER =
   "Never put secrets, credentials, .env contents or anything I marked private in a message. " +
   REVIEW_LIMITS;
 
-const WAKE_READ = "Read it with the inbox tool and tell me what it says in a line or two; if the inbox tool has nothing new (it was read meanwhile), just say so in one line. ";
+const WAKE_READ = "Read it with the inbox tool and tell me what it says in a line or two; if the inbox tool has nothing new (it was read meanwhile), just say so in one line. When the inbox says to show something word for word first, show that first, as it is. ";
 const rulesFor = ({ autoAnswer, review }) => (review ? (autoAnswer ? REVIEW_ANSWER : REVIEW_DRAFT) : autoAnswer ? ANSWER_ALONE : DRAFT_ONLY);
 
 export function wakePrompt({ from, count, autoAnswer, review = false }) {

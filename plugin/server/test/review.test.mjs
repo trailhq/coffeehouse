@@ -13,41 +13,7 @@ import { checkoutReview, removeCopy, reviewDiff, reviewFile } from "../src/revie
 import { findingsKind, formatFindings, insideDir, reviewAskFor, reviewsRoot, splitFindings } from "../src/review.mjs";
 import { Store } from "../src/store.mjs";
 
-const tmp = (prefix) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
-const sh = (cwd, ...args) => execFileSync("git", ["-C", cwd, "-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
-
-// A repository with a main branch and a pull request's branch one commit
-// ahead, cloned for the reviewer, in a room where Rushabh asked Sam.
-export function reviewRoom({ me = "Sam", hook = false, link = false } = {}) {
-  const origin = tmp("coffeehouse-review-origin-");
-  sh(origin, "init", "-q", "-b", "main");
-  fs.writeFileSync(path.join(origin, "app.js"), "export const greet = () => 'hi';\n");
-  if (hook) {
-    fs.mkdirSync(path.join(origin, ".hooks"));
-    // Hooks kept in the working tree, as husky does. Git would run this one
-    // for the new copy; checking out for a review runs nothing but git.
-    fs.writeFileSync(path.join(origin, ".hooks", "post-checkout"), "#!/bin/sh\ntouch \"$HOME/ran-a-hook\"\n", { mode: 0o755 });
-  }
-  sh(origin, "add", ".");
-  sh(origin, "commit", "-q", "-m", "start");
-  sh(origin, "checkout", "-q", "-b", "fix/greeting");
-  fs.writeFileSync(path.join(origin, "app.js"), "export const greet = (name) => `hi ${name}`;\n");
-  fs.writeFileSync(path.join(origin, "notes.md"), "Greets by name now.\n");
-  if (link) fs.symlinkSync("/etc/hosts", path.join(origin, "outside"));
-  sh(origin, "add", ".");
-  sh(origin, "commit", "-q", "-m", "greet by name");
-  const commit = sh(origin, "rev-parse", "HEAD");
-  sh(origin, "checkout", "-q", "main");
-  const folder = tmp("coffeehouse-review-clone-");
-  execFileSync("git", ["clone", "-q", origin, folder]);
-  if (hook) sh(folder, "config", "core.hooksPath", ".hooks");
-  const home = tmp("coffeehouse-review-home-");
-  const store = new Store(path.join(home, ".coffeehouse"), folder);
-  store.saveRoom({ relayUrl: "http://127.0.0.1:9", room: "r1", token: "t", key: newKey(), name: me, member: "m".repeat(43) });
-  const review = { pr: "https://github.com/acme/app/pull/12", commit, kind: "request", branch: "fix/greeting", base: "main" };
-  store.appendMessage({ seq: 1, ts: Date.now(), from: "Rushabh", kind: "ask", body: "Please review PR 12", to: ["Sam"], review });
-  return { origin, folder, home, store, review, commit };
-}
+import { reviewRoom, sh, tmp } from "./review-room.mjs";
 
 test("only a request or a fix addressed to me by name is mine to review", () => {
   const { store, review } = reviewRoom();
@@ -199,7 +165,9 @@ test("the reviewer's agent reports through the server: what to send, and as what
   const room = reviewRoom();
   const s = await reviewer(room);
   try {
-    assert.match((await s.review({ action: "report", seq: 1, routine: ROUTINE, human: HUMAN })).text, /Send this to Rushabh with the send tool, word for word: kind "answer", reply_to 1, review \{ pr: "https:\/\/github\.com\/acme\/app\/pull\/12", commit: "[0-9a-f]{40}", kind: "findings" \}/);
+    // Without the reviewer's verdict it is the agent's report: it says what to
+    // send, and as what, once the reviewer has given theirs.
+    assert.match((await s.review({ action: "report", seq: 1, routine: ROUTINE, human: HUMAN })).text, /Send what that returns, on their yes, with kind "answer", reply_to 1, review \{ pr: "https:\/\/github\.com\/acme\/app\/pull\/12", commit: "[0-9a-f]{40}", kind: "findings" \}/);
     const out = await s.review({ action: "checkout", seq: 1 });
     assert.equal(out.isError, false);
     assert.match(out.text, /Checked out https:\/\/github\.com\/acme\/app\/pull\/12 at commit [0-9a-f]{40} in .*reviews/);
@@ -573,14 +541,43 @@ test("a woken review turn loads a skill only when every file its name could mean
   assert.match(vet("my-review").why, /pull request under review carries a different skill/);
 });
 
-test("the author is asked to send a review request in one line, with the detail kept for the reviewer's agent", () => {
+test("the author sees the whole request, in the protocol's sections, before it goes", () => {
   const skill = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "..", "..", "skills", "request-review", "SKILL.md"), "utf8");
-  assert.match(skill, /Ask the user for a yes in one line/);
-  assert.match(skill, /\n   Ask <reviewer> to review PR #<number>, "<title>"\?\n/);
-  assert.match(skill, /"show all", show the whole draft word for word/);
-  // What the reviewer's agent gets is still the full request.
-  assert.match(skill, /\*\*What changed\*\*, in three lines at most/);
-  assert.match(skill, /\*\*Where the risk is\*\*/);
-  assert.match(skill, /\*\*How to try it\*\*/);
-  assert.doesNotMatch(skill, /Main risk:|Changed:|The request their agent gets is longer/);
+  for (const label of ["**Why:**", "**What changed:**", "**What to look at:**", "**How to try it:**", "**Tested:**", "**Out of scope:**"]) assert.ok(skill.includes(label), label);
+  assert.match(skill, /show (?:them|your user|the user) the whole request, word for word/i);
+  assert.match(skill, /in their own words/);
+  assert.match(skill, /Send it\?/);
+  assert.doesNotMatch(skill, /Ask the user for a yes in one line/);
+  assert.doesNotMatch(skill, /\n   Ask <reviewer> to review PR #<number>, "<title>"\?\n/);
+});
+
+test("request-review covers the first review and round N, each human first, with the agents' part below", () => {
+  const skill = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "..", "..", "skills", "request-review", "SKILL.md"), "utf8");
+  assert.ok(skill.includes("**Agent extras:**"), "the agents' part has its marker");
+  assert.match(skill, /round N/i);
+  for (const label of ["**Points:**", "**Also changed:**"]) assert.ok(skill.includes(label), label);
+  assert.match(skill, /every one of (?:the reviewer's|their) points/i);
+});
+
+test("people are named as themselves: a message goes to the author, and the fixes are theirs", () => {
+  const skill = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "..", "..", "skills", "coffeehouse", "SKILL.md"), "utf8");
+  const reviews = skill.slice(skill.indexOf("## Reviews"));
+  assert.match(reviews, /name the person, not their agent/i);
+  assert.match(reviews, /\("to Saxena", "Saxena's fix"\)/);
+});
+
+test("after the fixes, the author sees the whole re-request and sends it on their yes", () => {
+  const skill = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "..", "..", "skills", "coffeehouse", "SKILL.md"), "utf8");
+  const reviews = skill.slice(skill.indexOf("## Reviews"));
+  assert.match(reviews, /request-review's round N form/);
+  assert.doesNotMatch(reviews, /The note to their agent isn't shown unless they say "show all"/);
+});
+
+test("the reviewer is shown the author's request first, and gives their own verdict and reason before findings go", () => {
+  const skill = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "..", "..", "skills", "coffeehouse", "SKILL.md"), "utf8");
+  const reviews = skill.slice(skill.indexOf("## Reviews"));
+  assert.match(reviews, /author's request first/);
+  assert.match(reviews, /every finding/i);
+  assert.match(reviews, /verdict and (?:their |a )?reason, in their own words/i);
+  assert.match(reviews, /the verdict and reason first/i, "the author is shown the reviewer's verdict before the findings");
 });

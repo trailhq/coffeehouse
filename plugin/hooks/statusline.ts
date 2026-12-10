@@ -564,7 +564,7 @@ export function wakeLine(s: Status): string {
 export function wakeRules(s: Status, roomShown = false): string {
   return (
     WAKE_RULES +
-    `Read it with the inbox tool and tell me what it says in a line or two; if the inbox tool has nothing new (it was read meanwhile), just say so in one line. ` +
+    `Read it with the inbox tool and tell me what it says in a line or two; if the inbox tool has nothing new (it was read meanwhile), just say so in one line. When the inbox says to show something word for word first, show that first, as it is. ` +
     ((s.reviewAsks ?? 0) > 0 ? (s.autoAnswer ? REVIEW_ANSWER : reviewDraft(roomShown)) : s.autoAnswer ? ANSWER_ALONE : draftOnly(roomShown))
   )
 }
@@ -609,7 +609,7 @@ const REVIEW_LIMITS =
 function reviewDraft(roomShown: boolean): string {
   return (
     REVIEW_STEPS +
-    `Then show me the message report gives you and stop: I say yes before it is sent, so don't pass it to send in this turn. ` +
+    `Then stop, and don't send the report as it is. Show me the author's message first, word for word as a quote, then every finding in plain words, one line each, and ask for my verdict and reason, in my own words. I say yes before it is sent, so don't pass it to send in this turn. ` +
     `For any other message you can answer from what you already know, pass your reply to the send tool (kind answer, reply_to its number). It won't be sent: it waits on the question's card in the room pane, for me to send with one press. ` +
     (roomShown ? `Tell me in one line that a reply is ready in the room. ` : `Show me that reply word for word as a quote (>), with the number of the question it answers as #N, and ask "Send it?". `) +
     REVIEW_LIMITS

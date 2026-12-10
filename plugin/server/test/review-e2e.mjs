@@ -79,12 +79,19 @@ await wait(500);
 // 1. Asking.
 const pr = "https://github.com/acme/app/pull/12";
 const review = { pr, commit: first, branch: "fix/greeting", base: "main" };
-const request = seqOf(await author.call("send", { kind: "ask", to: ["Saxena"], body: "Please review PR 12: greet by name.", review: { ...review, kind: "request" } }));
+// A request without the protocol's sections is refused; with them it goes.
+await assert.rejects(
+  author.call("send", { kind: "ask", to: ["Saxena"], body: "Please review PR 12: greet by name.", review: { ...review, kind: "request" } }),
+  /missing: Why, What changed, What to look at/,
+  "a review request needs its sections",
+);
+const requestBody = "Please review PR 12: greet by name.\n\n**Why:** everyone got the same greeting.\n**What changed:** greet() takes a name.\n**What to look at:** what an empty name shows.";
+const request = seqOf(await author.call("send", { kind: "ask", to: ["Saxena"], body: requestBody, review: { ...review, kind: "request" } }));
 await wait(500);
 assert.equal(status(reviewerDir, homes.reviewer).reviewAsks, 1, "a wake for this is a review wake");
 assert.equal(status(authorDir, homes.author).reviewAsks, 0);
 const inbox = await reviewer.call("inbox");
-assert.match(inbox, new RegExp(`ASK from Rushabh's Claude to Saxena[^\\n]*\\n\\[review request: ${pr} at commit ${first}, branch fix/greeting into main\\]\\nPlease review PR 12`));
+assert.match(inbox, new RegExp(`ASK from Rushabh's Claude to Saxena[^\\n]*\\n\\[review request: ${pr} at commit ${first}, branch fix/greeting into main\\]\\nThis is Rushabh's request: show it to your user word for word[^\\n]*\\nPlease review PR 12`));
 console.log("ask ok: the request reached the reviewer marked as a review");
 
 // 2. Reviewing, in a copy of its own.
