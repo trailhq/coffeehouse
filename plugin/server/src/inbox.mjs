@@ -4,7 +4,7 @@
 // local store, so the hooks can import it without the bundled server.
 
 import { heldReviews } from "./review.mjs";
-import { isPlainName, oneLine } from "./store.mjs";
+import { PENDING_MS, isPlainName, oneLine } from "./store.mjs";
 
 // Who else is in the room, split by whether they are really there. `active`
 // had a turn in the last ten minutes, as the relay says; `idle` are connected
@@ -210,4 +210,62 @@ export function headlineItems(store, now = Date.now()) {
       return { who, quote: firstWords(m.body), seen: readers.some((n) => (reads[n] ?? 0) >= m.seq) };
     }),
   };
+}
+
+// The message a reaction is for: a teammate's message by its number. Null
+// target, with why, for a number this room doesn't have or for the
+// person's own message.
+export function reactTarget(store, seq) {
+  const target = store.messages().find((m) => m.seq === seq);
+  if (!target) return { target: null, why: `there's no message #${seq} in this room` };
+  if (target.from === store.room()?.name) return { target: null, why: `#${seq} is your own message` };
+  return { target, why: null };
+}
+
+// What still needs the person, newest first: from the last working day,
+// teammates' messages addressed to them (named in `to`, an @mention, or an
+// answer to their own question; following the room doesn't count, nor does
+// a room-wide note in a pair), and the questions still waiting on them. Less
+// any they reacted done to or replied to, and away notes. A seen (👀) keeps
+// it here.
+export function needsYou(store, now = Date.now()) {
+  const ctx = store.forMeContext();
+  if (!ctx) return [];
+  const strict = { ...ctx, followAll: false, othersOnline: Infinity };
+  const open = new Set(store.pending(now).toAnswer);
+  const all = store.messages();
+  const repliedTo = new Set(all.filter((m) => m.from === ctx.me && Number.isInteger(m.reply_to)).map((m) => m.reply_to));
+  // My latest reaction on each message: done takes it off.
+  const done = new Set([...store.reactionsBySeq()].filter(([, rs]) => rs.some((r) => r.who === ctx.me && r.what === "done")).map(([seq]) => seq));
+  // A question only while it is still open: once someone answers or ✓s it,
+  // it leaves, addressed to me or not. An answer to a question I asked
+  // resolves that thread, so it isn't listed at all (it is in the feed). A
+  // note or any other answer to me stays until I ✓ it or reply, within the
+  // pending window.
+  const mine = new Set(all.filter((m) => m.from === ctx.me && m.kind === "ask").map((m) => m.seq));
+  return all
+    .filter((m) => !(m.kind === "answer" && mine.has(m.reply_to)))
+    .filter((m) => (m.kind === "ask" ? open.has(m.seq) : open.has(m.seq) || (now - (m.ts ?? 0) < PENDING_MS && !m.status && store.forMe(m, strict))))
+    .filter((m) => !done.has(m.seq) && !repliedTo.has(m.seq))
+    .sort((a, b) => b.seq - a.seq);
+}
+
+// What the person marked ✓ or 👀 in the room pane since Claude last read the
+// inbox, as one line for it, or null. A press in the pane never reaches the
+// conversation, so without this Claude would go on calling a question it
+// saw earlier waiting on them. Told once: the mark moves on.
+export function reactionsToTell(store) {
+  const room = store.room();
+  if (!room) return null;
+  const told = store.state().reactionsTold ?? 0;
+  const mine = store.reactions().filter((r) => r.from === room.name && r.seq > told);
+  if (!mine.length) return null;
+  store.updateState({ reactionsTold: mine.at(-1).seq });
+  const latest = new Map();
+  for (const r of mine) latest.set(r.reply_to, r.body);
+  const bySeq = new Map(store.messages().map((m) => [m.seq, m]));
+  const items = [...latest]
+    .filter(([seq]) => bySeq.has(seq))
+    .map(([seq, what]) => `#${seq} from ${isPlainName(bySeq.get(seq).from) ? bySeq.get(seq).from : "a teammate"} ${what === "done" ? "✓ done" : what === "seen" ? "👀 on it" : "reaction taken back (it waits on them again)"}`);
+  return items.length ? `Your user marked these in the room pane, so don't call them waiting on them: ${items.join("; ")}.` : null;
 }

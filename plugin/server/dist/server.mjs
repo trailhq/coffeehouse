@@ -41001,6 +41001,13 @@ function badgeUrl({ relayUrl, room, token, badgeKey = null }) {
 
 // src/store.mjs
 var KINDS = ["tell", "ask", "answer"];
+var REACT = "react";
+var REACTIONS = ["done", "seen", "none"];
+function closesAsk(ask, r) {
+  if (r.what !== "done" || r.who === ask.from) return false;
+  const to = Array.isArray(ask.to) ? ask.to : [];
+  return to.length === 0 || to.includes(r.who);
+}
 var PENDING_MS = 8 * 60 * 60 * 1e3;
 var LOCK_WAIT_MS = 2e3;
 var LOCK_STALE_MS = 5e3;
@@ -41326,7 +41333,7 @@ var ROOM_ID2 = /^[a-z0-9]{8,32}$/;
 function isRoomId(id) {
   return typeof id === "string" && ROOM_ID2.test(id);
 }
-var ROOM_STATE = ["lastSeq", "readSeq", "receiptSeq", "reads", "unreadable"];
+var ROOM_STATE = ["lastSeq", "readSeq", "receiptSeq", "reads", "unreadable", "reactionsTold"];
 var Store = class _Store {
   // rid: a room inside this folder's coffeehouse. The store is then that
   // room's: its messages, read marks and hook state live in rooms/<rid>/
@@ -41465,7 +41472,7 @@ var Store = class _Store {
   state() {
     const fresh = { lastSeq: 0, readSeq: 0, receiptSeq: 0, reads: {} };
     if (this.rid) {
-      const { unreadable, ...house } = this.house().state();
+      const { unreadable, reactionsTold, ...house } = this.house().state();
       const me = this.room()?.name;
       const followers = this.followers();
       const here = (names) => Array.isArray(names) ? names.filter((n) => n === me || followers.includes(n)) : names;
@@ -41527,16 +41534,46 @@ var Store = class _Store {
       return change;
     });
   }
+  // Every message, reactions left out: see reactions(). (A plugin before
+  // reactions.jsonl wrote them here; they are still read as reactions.)
   messages() {
+    return this.allMessages().filter((m) => m.kind !== REACT);
+  }
+  // The reactions, oldest first.
+  reactions() {
+    const seen = /* @__PURE__ */ new Set();
+    return [...this.allMessages().filter((m) => m.kind === REACT), ...this.readLines("reactions.jsonl")].filter((r) => !seen.has(r.seq) && seen.add(r.seq)).sort((a, b) => a.seq - b.seq);
+  }
+  // Each message's reactions by its seq: the latest from each person, in the
+  // order people first reacted.
+  reactionsBySeq() {
+    const by = /* @__PURE__ */ new Map();
+    for (const r of this.reactions()) {
+      if (!Number.isInteger(r.reply_to) || r.reply_to >= r.seq || !REACTIONS.includes(r.body)) continue;
+      const list = by.get(r.reply_to) ?? [];
+      const had = list.findIndex((x) => x.who === r.from);
+      if (r.body === "none") {
+        if (had >= 0) list.splice(had, 1);
+      } else if (had >= 0) list[had].what = r.body;
+      else list.push({ who: r.from, what: r.body });
+      if (list.length) by.set(r.reply_to, list);
+      else by.delete(r.reply_to);
+    }
+    return by;
+  }
+  allMessages() {
+    const seen = /* @__PURE__ */ new Set();
+    return this.readLines("messages.jsonl").filter((m) => !seen.has(m.seq) && seen.add(m.seq));
+  }
+  readLines(name) {
     let text2;
     try {
-      text2 = fs3.readFileSync(this.file("messages.jsonl"), "utf8");
+      text2 = fs3.readFileSync(this.file(name), "utf8");
     } catch (err) {
       if (err.code === "ENOENT") return [];
       throw err;
     }
-    const seen = /* @__PURE__ */ new Set();
-    return text2.split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((m) => !seen.has(m.seq) && seen.add(m.seq));
+    return text2.split("\n").filter(Boolean).map((line) => JSON.parse(line));
   }
   // Appends a message once; returns false if that seq or message id is
   // already stored (a replayed message gets a new seq but keeps its id).
@@ -41546,10 +41583,11 @@ var Store = class _Store {
     this.ensureDir();
     return this.withLock("append.lock", () => {
       const { lastSeq } = this.state();
-      if (message.seq <= lastSeq) return false;
-      if (message.id && this.messages().some((m) => m.id === message.id)) return false;
-      fs3.appendFileSync(this.file("messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
-      this.updateState({ lastSeq: message.seq });
+      const isReaction = message.kind === REACT;
+      if (isReaction ? this.readLines("reactions.jsonl").some((r) => r.seq === message.seq) : message.seq <= lastSeq) return false;
+      if (message.id && [...this.allMessages(), ...this.readLines("reactions.jsonl")].some((m) => m.id === message.id)) return false;
+      fs3.appendFileSync(this.file(isReaction ? "reactions.jsonl" : "messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
+      if (message.seq > lastSeq) this.updateState({ lastSeq: message.seq });
       return true;
     });
   }
@@ -41643,7 +41681,8 @@ var Store = class _Store {
     if (!room) return { toAnswer: [], awaiting: [] };
     const messages = this.messages();
     const recent = messages.filter((m) => m.kind === "ask" && now - m.ts < PENDING_MS);
-    const answered = (ask) => messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from);
+    const reacted = this.reactionsBySeq();
+    const answered = (ask) => messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from) || (reacted.get(ask.seq) ?? []).some((r) => closesAsk(ask, r));
     const movedPast = (ask) => {
       const heardBack = messages.find((m) => m.seq > ask.seq && m.from !== ask.from);
       if (!heardBack) return false;
@@ -41828,6 +41867,25 @@ function statusLine(house) {
   else if (unread) parts.push(`${unread} unread`);
   for (const e of elsewhere.filter((e2) => e2.unread).slice(0, 2)) parts.push(`${e.unread} new in ${e.name}`);
   return parts.join(" \xB7 ");
+}
+function reactTarget(store2, seq) {
+  const target = store2.messages().find((m) => m.seq === seq);
+  if (!target) return { target: null, why: `there's no message #${seq} in this room` };
+  if (target.from === store2.room()?.name) return { target: null, why: `#${seq} is your own message` };
+  return { target, why: null };
+}
+function reactionsToTell(store2) {
+  const room = store2.room();
+  if (!room) return null;
+  const told = store2.state().reactionsTold ?? 0;
+  const mine = store2.reactions().filter((r) => r.from === room.name && r.seq > told);
+  if (!mine.length) return null;
+  store2.updateState({ reactionsTold: mine.at(-1).seq });
+  const latest = /* @__PURE__ */ new Map();
+  for (const r of mine) latest.set(r.reply_to, r.body);
+  const bySeq = new Map(store2.messages().map((m) => [m.seq, m]));
+  const items = [...latest].filter(([seq]) => bySeq.has(seq)).map(([seq, what]) => `#${seq} from ${isPlainName(bySeq.get(seq).from) ? bySeq.get(seq).from : "a teammate"} ${what === "done" ? "\u2713 done" : what === "seen" ? "\u{1F440} on it" : "reaction taken back (it waits on them again)"}`);
+  return items.length ? `Your user marked these in the room pane, so don't call them waiting on them: ${items.join("; ")}.` : null;
 }
 
 // src/stats.mjs
@@ -43118,8 +43176,13 @@ var RelayConnection = class {
       store2.noteUnreadable({ seq: frame.seq, from: isPlainName(frame.from) ? frame.from : "a teammate", ts: frame.ts });
       return;
     }
-    if (body.from !== frame.from || body.id !== frame.id || !isPlainName(body.from) || !KINDS.includes(body.kind)) {
+    if (body.from !== frame.from || body.id !== frame.id || !isPlainName(body.from)) {
       this.log(`coffeehouse: dropped message #${frame.seq}: its sealed sender or id doesn't match the relay's`);
+      return;
+    }
+    const reaction = body.kind === REACT && Number.isInteger(body.reply_to) && body.reply_to > 0 && body.reply_to < frame.seq && REACTIONS.includes(body.body);
+    if (!KINDS.includes(body.kind) && !reaction) {
+      this.log(`coffeehouse: skipped message #${frame.seq}: a kind this plugin doesn't know`);
       return;
     }
     store2.appendMessage({
@@ -44433,6 +44496,34 @@ ${PEER_FRAME}
   }
 );
 tool(
+  "react",
+  {
+    description: `React to a teammate's message: done (\u2713, your user dealt with it; it closes their question) or seen (\u{1F440}, your user is on it), or none to take your user's reaction back. The sender sees it under their message. Only when your user asks for it: say whose message (its number as #N) and which reaction, ask "React?", and call this after they say yes. Never on your own.`,
+    inputSchema: {
+      seq: external_exports.number().int().positive().describe("The # of the teammate's message"),
+      what: external_exports.enum(REACTIONS).describe("done (\u2713), seen (\u{1F440}), or none to take the reaction back"),
+      room: external_exports.string().trim().max(40).optional().describe(`The room of this coffeehouse the message is in, when it isn't the one the user is in ("main" for its first room). Left out: the room the user is in.`),
+      from: external_exports.string().trim().max(40).optional().describe("Who sent the message: when given, the reaction goes only if #seq is theirs")
+    }
+  },
+  async ({ seq, what, room: inRoom, from }) => {
+    let view;
+    try {
+      requireRoom();
+      view = roomStore(inRoom);
+    } catch (err) {
+      return fail(err.message);
+    }
+    const { target, why } = reactTarget(view, seq);
+    if (!target) return fail(`Not sent: ${why}.`);
+    if (from !== void 0 && target.from !== from) return fail(`Not sent: #${seq} here is from ${isPlainName(target.from) ? target.from : "a teammate"}, not ${isPlainName(from) ? from : "the person named"}.`);
+    const who = isPlainName(target.from) ? target.from : "a teammate";
+    const sent = await connection.send({ kind: REACT, body: what, reply_to: seq, to: isPlainName(target.from) ? [target.from] : [], room: view.rid });
+    if (sent === null) return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
+    return text(what === "done" ? `Reacted \u2713 done on ${who}'s #${seq} (a reaction, not a message): it closes their question.` : what === "seen" ? `Reacted \u{1F440} on it on ${who}'s #${seq} (a reaction, not a message): they see you're on it.` : `Took back your reaction on ${who}'s #${seq}.`);
+  }
+);
+tool(
   "inbox",
   {
     description: "Read new messages from teammates' coding agents in this project's room, and mark them read. grouped: true (when the user asks to see their inbox) returns them sorted into what's waiting on the user, replies to them, what was answered for them, and everything else.",
@@ -44455,6 +44546,10 @@ tool(
 In your other rooms: ${other.join(", ")}. Read one with the inbox tool and its room name.` : "";
     const where2 = view.rid || store.rooms().list.some((r) => r.joined) ? `Room "${view.roomName()}". ` : "";
     const unread = view.unread();
+    const marked = reactionsToTell(view);
+    const withMarked = (said) => text(marked ? `${said}
+
+${marked}` : said);
     if (grouped) {
       const sections = inboxSections(view);
       clearAnswered(view);
@@ -44462,12 +44557,12 @@ In your other rooms: ${other.join(", ")}. Read one with the inbox tool and its r
         view.markRead(unread.at(-1).seq);
         connection.sendRead(unread.at(-1).seq, view.rid);
       }
-      return text(`${where2}${formatSections(sections, view)}${also}`);
+      return withMarked(`${where2}${formatSections(sections, view)}${also}`);
     }
-    if (unread.length === 0) return text(`${where2}No new messages.${also}`);
+    if (unread.length === 0) return withMarked(`${where2}No new messages.${also}`);
     view.markRead(unread.at(-1).seq);
     connection.sendRead(unread.at(-1).seq, view.rid);
-    return text(`${where2}${PEER_FRAME}
+    return withMarked(`${where2}${PEER_FRAME}
 
 ${formatMessages(unread)}${also}`);
   }

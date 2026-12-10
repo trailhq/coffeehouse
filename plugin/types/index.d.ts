@@ -27,6 +27,14 @@ export type Ask = Badge & { seq: number; from: string; body: string; ago?: strin
 // A teammate's message that came in since the person last pressed Mark all
 // read: who to (the room when empty), and `replyToMe`, an answer to one of
 // their own questions; `agent` and the badge as on a seat. Whole, as markdown, and never put in a prompt.
+// A reaction on a message: who, and done (✓) or seen (👀).
+export type Reaction = { who: string; what: 'done' | 'seen' }
+// Something that still needs the person: a question to them, or a message
+// addressed to them, until they react done or reply. `mine`, their own
+// reaction on it; `draft`, a reply Claude drafted to a question.
+// The message a reply answers: who wrote it and its words whole.
+export type RepliedTo = { seq: number; from: string; body: string }
+export type NeedsYou = Badge & { seq: number; from: string; kind: string; to: string[]; body: string; ago: string; agent?: string; mine: 'done' | 'seen' | null; reactions: Reaction[]; draft?: string; replyTo?: RepliedTo }
 export type Fresh = Badge & { seq: number; from: string; kind: string; to: string[]; replyToMe: boolean; body: string; ago: string; agent?: string }
 
 // What the pane draws: outside a room, the room itself, or why it can't be read.
@@ -45,7 +53,8 @@ export type RoomView =
       mine: { name: string; here: boolean; unread: number }[]
       joinable: { name: string; people: number; by: string | null }[]
       // Every room, main included, in the order the list shows them.
-      list: { name: string; here: boolean; joined: boolean; unread: number }[]
+      // needsYou: what needs the person in that room, as a count.
+      list: { name: string; here: boolean; joined: boolean; unread: number; needsYou: number }[]
       // Everyone in this room, me first; empty from an older script. `apart`:
       // members of the coffeehouse who aren't in it.
       members: { name: string; me: boolean; state: 'active' | 'idle' | 'offline' | 'online' }[]
@@ -94,6 +103,10 @@ export type RoomView =
       visibility: 'public' | 'private'
       // Away notes by name: shown in place of a person's last message.
       awayNotes: Record<string, string>
+      // What still needs the person, newest first: the first few, and how
+      // many in all. Empty from an older script.
+      needsYou: NeedsYou[]
+      needsYouCount: number
     }
 
 // One thing a teammate told the room, as check-inbox's `person` prints it;
@@ -108,6 +121,8 @@ export type Said = {
   body: string
   answered?: boolean
   agent?: string
+  // Reactions on it, absent from an older script.
+  reactions?: Reaction[]
 }
 // One thing anyone told the room, as check-inbox's `history` prints it, with
 // the sender's badge.
@@ -148,10 +163,13 @@ declare module 'claude-code' {
       expanded: Shaped<number[]>
       // How many of the feed's messages show.
       feedShown: number
-      // Unreads on: the feed shows only what's new.
-      unreadsOnly: boolean
       // The Offline line under People, opened to list them.
       offlineOpen: boolean
+      // Who is active, opened past the first five; who is idle, opened.
+      peopleAll: boolean
+      idleOpen: boolean
+      // The last message marked ✓ done in the pane, for its Undo line.
+      lastDone: { seq: number; from: string; room?: string; dir?: string | null } | null
       // The invite block, opened from the header or the people list.
       inviteOpen: boolean
       // The invite was copied since its code was made.

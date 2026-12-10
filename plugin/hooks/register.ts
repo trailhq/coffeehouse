@@ -2,7 +2,7 @@ import type { On, Register } from 'claude-code'
 
 import { headlineHooks, headlineStartHooks, inWokenTurn } from './statusline'
 import { roomHooks } from './room'
-import { NOBODY_TYPED, NOT_SEEN, SEND_DENIED, SEND_TOOL, forgetSaid, seenByPerson, sentByPerson } from './one-yes'
+import { NOBODY_TYPED, NOBODY_TYPED_REACT, NOT_SEEN, REACT_DENIED, REACT_NOT_PROPOSED, REACT_TOOL, SEND_DENIED, SEND_TOOL, forgetSaid, proposedReaction, seenByPerson, sentByPerson, takePress } from './one-yes'
 import { SECOND_ROOM_REASON, START_DENIED, START_TOOL, SUBAGENT_SECOND_ROOM, wantsSecondRoom } from './second-room'
 
 export type Hooks = (on: On) => void
@@ -43,6 +43,18 @@ export const register: Register = on => {
       const mine = await $.tool.check({ tool: e.tool, input: e.input }).catch(() => null)
       if (mine?.decision !== 'allow' && mine?.decision !== 'ask') return { decision: 'deny', reason: SEND_DENIED }
       return { decision: 'ask', reason: NOT_SEEN }
+    }
+    // A reaction, by the same rule as a send. The room pane's press calls
+    // the server itself and never comes here, except before Claude Code
+    // 2.1.335, where it leaves a token. A woken turn can't call it at all
+    // (statusline.ts).
+    if (REACT_TOOL.test(e.tool)) {
+      if (e.agentId === undefined && takePress(e.input)) return next(e)
+      if (!sentByPerson(e.agentId)) return { decision: 'deny', reason: NOBODY_TYPED_REACT }
+      if (proposedReaction(e.input)) return next(e)
+      const mine = await $.tool.check({ tool: e.tool, input: e.input }).catch(() => null)
+      if (mine?.decision !== 'allow' && mine?.decision !== 'ask') return { decision: 'deny', reason: REACT_DENIED }
+      return { decision: 'ask', reason: REACT_NOT_PROPOSED }
     }
     if (!START_TOOL.test(e.tool) || !wantsSecondRoom(e.input)) return next(e)
     if (e.agentId !== undefined) return { decision: 'deny', reason: SUBAGENT_SECOND_ROOM }

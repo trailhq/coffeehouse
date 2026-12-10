@@ -26,6 +26,7 @@ import { coffeehouseTool } from './tool-names'
 // The send tool on Coffeehouse's own server, whatever plugin it came in, and
 // not on a server whose name merely contains coffeehouse (tool-names.ts).
 export const SEND_TOOL = coffeehouseTool('send')
+export const REACT_TOOL = coffeehouseTool('react')
 
 // Words as they are compared: lower case, without the punctuation and
 // markdown around them. An emoji stays a word, so one the person wasn't shown
@@ -176,3 +177,58 @@ export const NOBODY_TYPED =
   "coffeehouse: not sent. This turn wasn't started by your user typing (a background task finished, a schedule or a script ran, or a subagent made the call), so nobody is there to see the message. Tell your user what you would send and to whom, and send it from the main conversation once they answer."
 export const NOT_SEEN = "Coffeehouse: you haven't seen this message's words yet. Send it?"
 export const SEND_DENIED = "coffeehouse: not sent. Your user's own settings refuse Coffeehouse's send tool."
+
+// A reaction from the chat, held to the same rule as a send: nobody typing,
+// refused; one Claude offered, it goes on to their settings; anything else
+// gets Claude Code's prompt, which shows it. Offered, as for a draft: Claude's
+// last answer ends by asking whether to react ("React?", "Undo it?", in its
+// last two lines), and the paragraph that asks, its quoted lines left out
+// (a teammate's words are theirs to read, not a proposal), names this message
+// as #N, this reaction and no other, and the room when it isn't this one.
+const ASKS_REACT = /\b(?:react|undo|take (?:it |that )?back)\b[^?]*\?/i
+export function offeredReaction(text: string, r: { seq: number; what: string; room?: unknown }): boolean {
+  const lines = text.split('\n')
+  const filled = lines.map((l, i) => (l.trim() ? i : -1)).filter(i => i >= 0)
+  const asks = filled.slice(-2).find(i => ASKS_REACT.test(lines[i]!))
+  if (asks === undefined) return false
+  // The paragraph the question ends: back to the blank line before it.
+  let start = asks
+  while (start > 0 && lines[start - 1]!.trim()) start--
+  const para = lines.slice(start, asks + 1).filter(l => !/^\s*>/.test(l)).join(' ')
+  const numbers = [...para.matchAll(/#(\d+)(?!\d)/g)].map(m => Number(m[1]))
+  if (numbers.length === 0 || numbers.some(n => n !== r.seq)) return false
+  if (r.room !== undefined && !words(String(r.room)).every(w => words(para).includes(w))) return false
+  const back = /\bundo\b|\btake (?:it |that )?back\b/i.test(para)
+  const done = /✓|\bdone\b/i.test(para)
+  const seenIt = /👀|\bon it\b/i.test(para)
+  if (r.what === 'none') return back
+  if (back) return false
+  return r.what === 'done' ? done && !seenIt : r.what === 'seen' ? seenIt && !done : false
+}
+export function proposedReaction(input: unknown): boolean {
+  const { seq, what, room } = (input ?? {}) as { seq?: unknown; what?: unknown; room?: unknown }
+  if (typeof seq !== 'number' || typeof what !== 'string' || said.prompts === null || said.before === null) return false
+  return offeredReaction(said.before, { seq, what, room })
+}
+
+// A press of ✓ Done, 👀 On it or Undo in the room pane. Claude Code before
+// 2.1.335 sends it as a tool call, which register.ts checks: the press is the
+// person's yes to exactly that reaction, taken once, within 30 s. Armed only
+// then (room.tsx), so a direct call leaves nothing behind.
+const PRESS_MS = 30_000
+let press: { seq: number; what: string; room?: string; at: number } | null = null
+export function notePress(r: { seq: number; what: string; room?: string }, now = Date.now()): void {
+  press = { seq: r.seq, what: r.what, ...(r.room !== undefined ? { room: r.room } : {}), at: now }
+}
+// The same message, reaction and room: numbers are per room.
+export function takePress(input: unknown, now = Date.now()): boolean {
+  const { seq, what, room } = (input ?? {}) as { seq?: unknown; what?: unknown; room?: unknown }
+  const ok = press !== null && press.seq === seq && press.what === what && press.room === room && now - press.at <= PRESS_MS
+  if (ok) press = null
+  return ok
+}
+
+export const NOBODY_TYPED_REACT =
+  "coffeehouse: no reaction sent. This turn wasn't started by your user typing, so nobody is there to say yes. Tell your user which message (whose, and #N) and which reaction you'd send, and react from the main conversation once they answer."
+export const REACT_NOT_PROPOSED = 'Coffeehouse: react to this message? You haven\'t been asked about this reaction yet.'
+export const REACT_DENIED = "coffeehouse: no reaction sent. Your user's own settings refuse Coffeehouse's react tool."
