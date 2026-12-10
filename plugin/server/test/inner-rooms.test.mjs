@@ -342,6 +342,10 @@ test("the status lists everyone in the room, me first, and counts who in the cof
     { name: "Dee", state: "offline" },
   ]);
   assert.equal(inner.apart, 2, "Sam and Kim are in the coffeehouse, not in this room");
+  // The pane's header is the coffeehouse's, in a room too: five people (me,
+  // Sam, Alex, Dee, Kim), two of them active (me and Sam).
+  assert.deepEqual(inner.house, { people: 5, active: 2, activeKnown: true });
+  assert.deepEqual(main.house, inner.house);
 });
 
 test("the room list is asked for again before a room is said to be missing", async () => {

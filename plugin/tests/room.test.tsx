@@ -3,7 +3,7 @@ import { breakable, inviteMessages, OLD_ENGINE_TEXT } from '../hooks/room'
 import { expect, test } from 'claude-code/testing'
 import { takePress } from '../hooks/one-yes'
 
-import { CLIP_ROWS, FEED_CLIP_ROWS, NO_BADGE, agentWord, badgeColour, clip, heardHow, hidesRoomText, historyText, HISTORY_TEXT_MAX, letters, roomText, roomView, rowsOf, saidHow, seatCells, seatSvg, SEAT_CELLS } from '../hooks/room-scene'
+import { CLIP_ROWS, FEED_CLIP_ROWS, NO_BADGE, agentWord, badgeColour, clip, heardHow, initialsOf, hidesRoomText, historyText, HISTORY_TEXT_MAX, letters, roomText, roomView, rowsOf, saidHow, seatCells, seatSvg, SEAT_CELLS } from '../hooks/room-scene'
 
 const PANE = {
   plugin: 'coffeehouse',
@@ -230,7 +230,8 @@ test('People and the rooms first, then Needs you, then the room newest first, fi
   // of what's new, Mark all read or Unreads.
   expect(texts[0]).toBe('work')
   // You count among the active.
-  expect(texts.find(t => /active · /.test(t))).toMatch(/^2 active · 2 idle · \d+ members$/)
+  // The header is the coffeehouse's: how many people, how many active.
+  expect(texts.find(t => / people · /.test(t))).toMatch(/^\d+ people · 2 active$/)
   expect(texts.some(t => /\d+ new$/.test(t))).toBe(false)
   for (const key of ['looked', 'unreads']) expect(await ui.find({ type: 'Button', key })).toBeFalsy()
   // First who is in this room (in a pane this narrow, above the rooms), then
@@ -1096,16 +1097,24 @@ test('outside a room, the pane reads the rooms from the folder the session moved
   await ui.unmount()
 })
 
-test('a room of one in a repo that publishes none is offered to the repo, once', async ($, on) => {
+test('Share with the repo is offered right after the pane starts a new coffeehouse', async ($, on) => {
+  const START = 'mcp__plugin_coffeehouse_coffeehouse__start'
   const toasts: string[] = []
   const ran: string[][] = []
-  let rooms: object = { ...ROOMS, here: { ...ROOMS.here, published: false }, open: [] }
+  let status: object = { inRoom: false }
+  let rooms: object = { ...ROOMS, here: { ...ROOMS.here, published: false }, name: 'Asha', open: [] }
+  ;(on as any)('tool.list', () => ({ value: [{ name: START }] }))
+  on('mcp.call', () => {
+    status = { ...STATUS, others: [], active: [], people: [STATUS.people[0]], questions: [], waitingOn: [], unreadFrom: {}, memberCount: 1 }
+    return { value: { content: [{ type: 'text', text: 'Coffeehouse started, with its first room, main.' }], isError: false } }
+  })
   on('ui.toast', (_, e) => {
     toasts.push(e.text)
     return { value: undefined }
   })
+  on('ui.log', () => ({ value: undefined }))
   await roomSession($, on, {
-    status: () => ({ ...STATUS, others: [], active: [], people: [STATUS.people[0]], memberCount: 1 }),
+    status: () => status,
     step: argv => {
       ran.push([...argv])
       if (argv.includes('publish')) {
@@ -1117,13 +1126,133 @@ test('a room of one in a repo that publishes none is offered to the repo, once',
   })
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  // Who can join is said plainly; sharing with the repo is its own choice.
+  await ui.press({ key: 'start' })
+  // Just started here: who can join is said plainly; sharing is its own choice.
   expect(await ui.find({ type: 'Text', text: 'Only people you send the code to can join.' })).toBeTruthy()
   await ui.press({ key: 'share-repo' })
   expect(ran.some(argv => argv.includes('publish'))).toBe(true)
   expect(toasts.at(-1)).toBe('Added .coffeehouse.json to infra. Commit it, and the coffeehouse is offered to whoever works there.')
   expect(await ui.find({ type: 'Button', key: 'share-repo' })).toBeFalsy()
   await ui.unmount()
+})
+
+test('Not now after a pane Start hides the card for good', async ($, on) => {
+  const START = 'mcp__plugin_coffeehouse_coffeehouse__start'
+  const stored = new Map<string, unknown>()
+  let status: object = { inRoom: false }
+  const rooms = { ...ROOMS, here: { ...ROOMS.here, published: false }, name: 'Asha', open: [] }
+  ;(on as any)('tool.list', () => ({ value: [{ name: START }] }))
+  on('mcp.call', () => {
+    status = { ...STATUS, others: [], active: [], people: [STATUS.people[0]], questions: [], waitingOn: [], unreadFrom: {}, memberCount: 1 }
+    return { value: { content: [{ type: 'text', text: 'Coffeehouse started, with its first room, main.' }], isError: false } }
+  })
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.log', () => ({ value: undefined }))
+  on('store.set', (_, e) => {
+    stored.set(e.key, e.value)
+    return { value: undefined }
+  })
+  await roomSession($, on, { status: () => status, step: argv => (argv.includes('rooms') ? rooms : undefined) })
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  let ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'start' })
+  expect(await ui.find({ type: 'Button', key: 'keep-private' })).toBeTruthy()
+  await ui.press({ key: 'keep-private' })
+  expect(await ui.find({ type: 'Button', key: 'share-repo' })).toBeFalsy()
+  // Kept across sessions, as the folder's choice.
+  expect(stored.get('keptPrivate')).toEqual(['/work'])
+  await ui.unmount()
+  // Opened again: still gone.
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', key: 'share-repo' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('no share card in a coffeehouse not started from the pane now, nor in a new room: rooms are open to the whole coffeehouse', async ($, on) => {
+  const rooms = { ...ROOMS, here: { ...ROOMS.here, published: false }, open: [] }
+  let status: object = { ...STATUS, others: [], active: [], people: [STATUS.people[0]], memberCount: 1 }
+  ;(on as any)('tool.list', () => ({ value: [] }))
+  on('ui.toast', () => ({ value: undefined }))
+  await roomSession($, on, { status: () => status, step: argv => (argv.includes('rooms') ? rooms : undefined) })
+  // A coffeehouse of one, joined or started some other time.
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  let ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', key: 'share-repo' })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: 'Only people you send the code to can join.' })).toBeFalsy()
+  await ui.unmount()
+  // A room just made in a coffeehouse of 24.
+  status = { ...status, room: 'distribution', rooms: [{ name: 'distribution', joined: true, here: true, people: 1 }], members: [{ name: STATUS.name, me: true, state: 'active' }], apart: 23 }
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', key: 'share-repo' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('alone in a new room of a coffeehouse with others: who can join and Tell main about it, no invite code', async ($, on) => {
+  const INVITE = 'mcp__plugin_coffeehouse_coffeehouse__invite'
+  const calls: { tool: string }[] = []
+  const submitted: string[] = []
+  const ran: string[][] = []
+  let toldMain = false
+  ;(on as any)('tool.list', () => ({ value: [{ name: INVITE }] }))
+  on('mcp.call', (_, e) => {
+    calls.push(e as unknown as { tool: string })
+    return { value: { content: [{ type: 'text', text: '```text\n/coffeehouse:join K7QM-4XPA-9RTW-HD3F Your Name\n```\nIf they don\'t have Coffeehouse:\n```text\nclaude plugin install coffeehouse\n```' }], isError: false } }
+  })
+  on('ui.toast', () => ({ value: undefined }))
+  ;(on as any)('prompt.read', () => ({ value: { text: '' } }))
+  on('prompt.submit', (_: unknown, e: { text: string }) => {
+    submitted.push(e.text)
+    return { text: e.text }
+  })
+  const status = () => ({
+    ...STATUS,
+    others: [],
+    active: [],
+    people: [STATUS.people[0]],
+    questions: [],
+    waitingOn: [],
+    unreadFrom: {},
+    memberCount: 1,
+    room: 'distribution',
+    rooms: [{ name: 'distribution', joined: true, here: true, people: 1 }],
+    members: [{ name: STATUS.name, me: true, state: 'active' }],
+    apart: 23,
+    house: { people: 24, active: 1, activeKnown: true },
+    toldMain,
+  })
+  await roomSession($, on, { status, step: argv => (ran.push([...argv]), argv.includes('note-offer') ? { ok: true } : argv.includes('rooms') ? { ...ROOMS, open: [] } : undefined) })
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const texts = async () => (await ui.findAll({ type: 'Text' })).map(t => String(t.text)).filter(t => t !== '●')
+  const all = await texts()
+  // No code fetched for a coffeehouse that already has people.
+  expect(calls).toHaveLength(0)
+  // The header is the coffeehouse's; IN THIS ROOM counts the room.
+  expect(all).toContain('24 people · 1 active')
+  const people = all.slice(all.indexOf('IN THIS ROOM (1)'), all.indexOf('ROOMS (2)'))
+  expect(people.slice(-2)).toEqual(['Just you so far.', '23 others in the coffeehouse can join.'])
+  expect((await ui.find({ type: 'Button', key: 'tell-main' }))?.props.label).toBe('Tell main about it')
+  expect(all).not.toContain('Coffeehouse code')
+  expect(all).toContain('+ Invite')
+  // Tell main about it: the note is offered by the agent, for a yes.
+  await ui.press({ key: 'tell-main' })
+  expect(ran.some(argv => argv.includes('note-offer') && argv.includes('distribution'))).toBe(true)
+  expect(submitted).toEqual(['Tell main about #distribution.'])
+  expect(calls).toHaveLength(0)
+  // The header's + Invite still opens the coffeehouse's invite, for people new to it.
+  await ui.press({ key: 'invite-open' })
+  expect(calls.at(-1)).toMatchObject({ tool: 'invite' })
+  expect(await ui.find({ type: 'Text', text: 'Coffeehouse code' })).toBeTruthy()
+  await ui.unmount()
+  // Once main was told, the button goes; the count stays.
+  toldMain = true
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const again = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await again.find({ type: 'Button', key: 'tell-main' })).toBeFalsy()
+  expect(await again.find({ type: 'Text', text: '23 others in the coffeehouse can join.' })).toBeTruthy()
+  await again.unmount()
 })
 
 // /house over Remote Control. FROM_PHONE: a command typed on the phone or the
@@ -1411,7 +1540,7 @@ test('a coffeehouse of one: Rooms with main and New room, then Messages, then IN
     toasts.push(e.text)
     return { value: undefined }
   })
-  // A repo that publishes none yet: the share card is offered too.
+  // A repo that publishes none yet; no share card, as the pane didn't start it.
   const rooms = { ...ROOMS, here: { ...ROOMS.here, published: false }, open: [] }
   await roomSession($, on, { status: () => ALONE, step: argv => (argv.includes('rooms') ? rooms : undefined) })
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
@@ -1904,6 +2033,37 @@ test('the room you were in was archived: a toast and a line say so, once, and th
   expect(archived).toBe(null)
 })
 
+
+test("a member who joined and hasn't spoken has their initials on their seat, not ?", async ($, on) => {
+  ;(on as any)('tool.list', () => ({ value: [] }))
+  const status = {
+    ...STATUS,
+    name: 'Rushabh',
+    others: ['Shubhra'],
+    active: ['Shubhra'],
+    people: [{ ...STATUS.people[0], initials: 'RU' }],
+    questions: [],
+    waitingOn: [],
+    unreadFrom: {},
+    members: [{ name: 'Rushabh', me: true, state: 'active' }, { name: 'Shubhra', state: 'active' }],
+    memberCount: 2,
+  }
+  await roomSession($, on, { status: () => status })
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const svgs = (await ui.findAll({ type: 'Svg' })).map(n => ({ alt: String(n.props.alt), source: String(n.props.source) }))
+  const hers = svgs.find(s => s.alt.startsWith('Shubhra'))
+  expect(hers?.source).toContain('>SH</text>')
+  expect(hers?.source).not.toContain('>?</text>')
+  await ui.unmount()
+})
+
+test('initials come from the name as the server makes them', () => {
+  expect(initialsOf('Shubhra')).toBe('SH')
+  expect(initialsOf('Karthik Ravi')).toBe('KR')
+  expect(initialsOf('Prats - Grok')).toBe('PG')
+  expect(initialsOf('')).toBe(undefined)
+})
 
 // The room's start sits in its own file (the plugin directory refuses $
 // passed to another file's function), on a hook matched by the session's

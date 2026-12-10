@@ -44,6 +44,11 @@ export type Status = {
   // of the coffeehouse aren't in it.
   members?: { name: string; me?: boolean; state?: string }[]
   apart?: number
+  // Whether I told main about the room I'm in (absent from older scripts).
+  toldMain?: boolean
+  // The whole coffeehouse: how many people, and how many active (or
+  // online, when the relay doesn't tell). Absent from older scripts.
+  house?: { people?: number; active?: number; activeKnown?: boolean }
   folder?: string | null
   connected?: boolean
   others?: string[]
@@ -268,6 +273,8 @@ export function roomView(s: Status): RoomView {
     ...innerRooms(s),
     members: (s.members ?? []).filter(m => typeof m?.name === 'string').map(m => ({ name: m.name, me: m.me === true, state: (['active', 'idle', 'offline', 'online'] as const).find(k => k === m.state) ?? 'online' })),
     apart: typeof s.apart === 'number' && s.apart > 0 ? s.apart : 0,
+    toldMain: s.toldMain === true,
+    house: s.house && typeof s.house.people === 'number' && typeof s.house.active === 'number' ? { people: s.house.people, active: s.house.active, activeKnown: s.house.activeKnown !== false } : null,
     connected: s.connected === true,
     here: (s.others ?? []).length,
     active: Array.isArray(s.active) ? s.active.length : null,
@@ -333,6 +340,16 @@ export function agentWord(agent: string | undefined): string | null {
 // A badge colour to draw: a hex colour from check-inbox, else the neutral grey.
 export function badgeColour(colour: string | undefined): string {
   return colour && /^#[0-9A-Fa-f]{6}$/.test(colour) ? colour : NO_BADGE
+}
+
+// A name's initials, as the server makes them (badge.mjs initialsOf):
+// "Karthik Ravi" → "KR", "Shubhra" → "SH". For anyone whose badge the status
+// doesn't carry yet (a member who joined and hasn't spoken), so their seat
+// shows who they are, not "?".
+export function initialsOf(name: string | undefined): string | undefined {
+  const words = String(name ?? '').split(/[\s.'_-]+/).filter(Boolean)
+  const two = words.length >= 2 ? `${words[0]![0]}${words[1]![0]}` : (words[0] ?? '').slice(0, 2)
+  return two.toUpperCase().replace(/[^A-Z0-9]/g, '') || undefined
 }
 
 // Two letters to draw, from what check-inbox gave.
