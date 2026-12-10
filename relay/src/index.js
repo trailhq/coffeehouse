@@ -173,6 +173,10 @@ const MAX_CODES_PER_ROOM = 100;
 const MAX_CODES_PER_MEMBER = 20;
 // A private room's invites that are neither used nor expired.
 const MAX_OPEN_TICKETS = 100;
+// How long an offer to hand a coffeehouse over stands. Long enough for
+// someone away for a few days to see it, short enough that a forgotten offer
+// doesn't hand the house over months later.
+const HAND_OVER_MS = 7 * 24 * 60 * 60 * 1000;
 
 export class Room extends DurableObject {
   constructor(ctx, env) {
@@ -542,18 +546,48 @@ export class Room extends DurableObject {
   // tokenCurrent: false when this connection used a token rotated away, so
   // its plugin can pick up the new invite (from the repo) before it makes
   // codes that would carry the old one.
-  async roomFrame(secretHash, tokenHash = null) {
+  // who is the connection's { name, githubId, login }: a pending hand-over
+  // shows only to the member it's offered to and to the creator, and owner
+  // says whether this connection's GitHub account owns the house, so a
+  // plugin's cached ownership follows a hand-over.
+  async roomFrame(secretHash, tokenHash = null, who = {}) {
     const current = this.meta("token_hash");
     const badge = this.meta("badge_key") ?? (await badgeKey(current));
     const tokenCurrent = tokenHash ? safeEqual(tokenHash, current) : true;
-    return { type: "room", visibility: this.visibility(), creator: this.isCreator(secretHash), badgeKey: badge, tokenCurrent };
+    const creator = this.isCreator(secretHash);
+    const frame = { type: "room", visibility: this.visibility(), creator, badgeKey: badge, tokenCurrent };
+    const offer = this.handOver();
+    if (offer && who.name && nameSkeleton(who.name) === offer.to) frame.handOverToYou = { from: offer.from, at: offer.at };
+    if (offer && creator) frame.handOverPending = { to: offer.toName, at: offer.at };
+    const declined = this.metaJson("hand_over_declined");
+    if (declined && creator) frame.handOverDeclined = { by: declined.by, at: declined.at };
+    frame.owner = who.githubId != null && this.isOwner(who.githubId, who.login);
+    const handed = this.metaJson("handed_over");
+    if (handed) frame.handedOver = { from: handed.from, to: handed.to, at: handed.at };
+    return frame;
+  }
+
+  metaJson(key) {
+    const value = this.meta(key);
+    return value == null ? null : JSON.parse(value);
+  }
+
+  // The pending offer to hand this coffeehouse over, or null. One past
+  // HAND_OVER_MS is cleared here, so it shows nowhere and can't be accepted.
+  handOver() {
+    const offer = this.metaJson("hand_over");
+    if (offer && Date.now() - offer.at > HAND_OVER_MS) {
+      this.sql.exec(`DELETE FROM meta WHERE key = 'hand_over'`);
+      return null;
+    }
+    return offer;
   }
 
   async broadcastRoom() {
     for (const ws of this.live()) {
       try {
-        const { secretHash, tokenHash } = ws.deserializeAttachment();
-        ws.send(JSON.stringify(await this.roomFrame(secretHash, tokenHash)));
+        const { secretHash, tokenHash, name, githubId, login } = ws.deserializeAttachment();
+        ws.send(JSON.stringify(await this.roomFrame(secretHash, tokenHash, { name, githubId, login })));
       } catch {
         // Closing.
       }
@@ -1017,7 +1051,7 @@ export class Room extends DurableObject {
     // connectedAt: for the sweep, until the first ping. activeAt: when this
     // session last had a turn; none yet, so a new connection starts idle.
     server.serializeAttachment({ name, login, githubId, room, counted, connectedAt: Date.now(), activeAt: 0, secretHash, tokenHash, ...(inner && { rooms: true }) });
-    server.send(JSON.stringify(await this.roomFrame(secretHash, tokenHash)));
+    server.send(JSON.stringify(await this.roomFrame(secretHash, tokenHash, { name, githubId, login })));
     if (inner) server.send(JSON.stringify(this.roomsFrame(skeleton)));
     if (room && counted) void record(this.metrics.seatActive(room, skeleton));
     await this.scheduleSweep();
@@ -1140,6 +1174,11 @@ export class Room extends DurableObject {
         }
       }
       await this.broadcastRoom();
+      return;
+    }
+
+    if (frame.type === "hand_over") {
+      await this.handOverFrame(ws, frame);
       return;
     }
 
@@ -1272,6 +1311,69 @@ export class Room extends DurableObject {
   async left(ws) {
     this.broadcastPresence(ws);
     if (!this.live(ws).length) await this.ctx.storage.deleteAlarm();
+  }
+
+  // The creator offers the house to one member, and it moves only when that
+  // member accepts from a connection under their own name (a name admit()
+  // already tied to their secret or GitHub account). Each answer goes to the
+  // sender alone; what everyone sees is a handed_over frame and fresh room
+  // frames, never a notice, which a plugin would take as the answer to its
+  // own pending owner action.
+  async handOverFrame(ws, frame) {
+    const { name, secretHash } = ws.deserializeAttachment();
+    const refuse = (error) => ws.send(JSON.stringify({ type: "error", error }));
+    const tell = (text) => ws.send(JSON.stringify({ type: "notice", text }));
+    const setMeta = (key, value) => this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)`, key, JSON.stringify(value));
+    const clear = (key) => this.sql.exec(`DELETE FROM meta WHERE key = ?`, key);
+
+    if (frame.action === "offer" || frame.action === "cancel") {
+      if (!this.isCreator(secretHash)) return refuse("only the coffeehouse's creator can hand it over");
+      if (frame.action === "cancel") {
+        if (!this.handOver()) return refuse("there's no offer to cancel");
+        clear("hand_over");
+        tell("Offer cancelled.");
+        return this.broadcastRoom();
+      }
+      const to = nameSkeleton(frame.name);
+      if (!this.memberRow(to)) return refuse(`nobody named "${frame.name}" in this coffeehouse`);
+      if (to === nameSkeleton(name)) return refuse("you already have it");
+      // The creator at the time rides along, so an offer outlives no change
+      // of creator: accept checks it still holds.
+      setMeta("hand_over", { to, toName: frame.name, from: name, at: Date.now(), creator: this.meta("creator_hash") });
+      clear("hand_over_declined");
+      tell(`Offered this coffeehouse to ${frame.name}. It's theirs once they accept; you can cancel until then.`);
+      return this.broadcastRoom();
+    }
+
+    // accept or decline: only from a connection under the offered name, and
+    // every refusal reads the same, so it tells nobody else about the offer.
+    const offer = this.handOver();
+    const none = "there's no offer for you, or it expired";
+    if (!offer || nameSkeleton(name) !== offer.to) return refuse(none);
+    if (frame.action === "decline") {
+      clear("hand_over");
+      setMeta("hand_over_declined", { by: offer.toName, at: Date.now() });
+      tell("Declined.");
+      return this.broadcastRoom();
+    }
+    const creator = this.meta("creator_hash");
+    if (!creator || !offer.creator || !safeEqual(creator, offer.creator)) {
+      clear("hand_over");
+      return refuse(none);
+    }
+    // The accepting device becomes creator, as the device that starts a house
+    // is. Ownership follows the member's GitHub account when they have one;
+    // with none, the existing rule makes the creator's first sign-in owner.
+    const githubId = this.memberRow(offer.to)?.github_id ?? null;
+    const at = Date.now();
+    this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('creator_hash', ?)`, secretHash);
+    setMeta("owners", githubId != null ? [githubId] : []);
+    clear("hand_over");
+    clear("hand_over_declined");
+    setMeta("handed_over", { from: offer.from, to: offer.toName, at });
+    this.sendAll(JSON.stringify({ type: "handed_over", from: offer.from, to: offer.toName, at }));
+    tell("This coffeehouse is yours now.");
+    return this.broadcastRoom();
   }
 
   sendAll(wire) {
