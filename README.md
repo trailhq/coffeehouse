@@ -24,7 +24,7 @@
    /plugin install coffeehouse@coffeehouse
    ```
    If you installed it from a terminal, or Claude Code says the plugin waits for a reload, type `/reload-plugins` (or `/reload-plugins --force` when it asks). In the desktop app, open a new session instead: a reload there doesn't start the plugin's tools. Then a dim line above the prompt says `☕ Coffeehouse · Start a coffeehouse for this project and invite a teammate` with `Start /house`, or `☕ <name> is this repo's coffeehouse · Join it` when the repo has one. `Hide` removes it for that folder.
-2. **Start a room** in your project. Claude asks whether it's public or private, then prints a short invite code like `K7QM-4XPA-9RTW-HD3F`. If the repo already has a room, Claude offers to join that one instead.
+2. **Start a room** in your project. Claude asks whether it's public or private (unless you already told it, for example in the setup prompt), then prints a short invite code like `K7QM-4XPA-9RTW-HD3F`. If the repo already has a room, Claude offers to join that one instead.
    ```
    /coffeehouse:start Your Name
    ```
