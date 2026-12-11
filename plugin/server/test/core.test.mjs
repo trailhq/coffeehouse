@@ -1429,7 +1429,8 @@ test("a review field is kept only when it is a plain link, a full commit id and 
 });
 
 test("a review request is an ask to a named reviewer, and findings answer it", () => {
-  assert.equal(reviewSendError(REVIEW, { kind: "ask", to: ["Sam"] }), null);
+  const request = "**Why:** names matter.\n**What changed:** greet takes a name.\n**What to look at:** the empty name.";
+  assert.equal(reviewSendError(REVIEW, { kind: "ask", to: ["Sam"], body: request }), null);
   assert.match(reviewSendError(REVIEW, { kind: "ask", to: [] }), /addressed to the reviewer by name/);
   assert.match(reviewSendError(REVIEW, { kind: "tell", to: ["Sam"] }), /is an ask/);
   assert.equal(reviewSendError({ ...REVIEW, kind: "findings" }, { kind: "answer", reply_to: 4 }), null);
@@ -1682,4 +1683,12 @@ test("a worktree its person left stays out of its clone's room, and a later join
   here.saveRoom({ room: "own" });
   assert.equal(new Store(home, wt).room().room, "own");
   assert.equal(new Store(home, main).room().room, "r1", "the clone's room is untouched");
+});
+
+// A review request or feedback opens with bold labels ("**Why:**",
+// "**Verdict:**"): the line above the prompt shows the words, not the marks.
+test("a message's first words drop markdown's bold marks", () => {
+  assert.equal(firstWords("**Why:** names were missing.\n**What changed:** greet takes one.", 200), "Why: names were missing. What changed: greet takes one.");
+  assert.equal(firstWords("**Verdict:** approve\n**Reason:** covers every case", 200), "Verdict: approve Reason: covers every case");
+  assert.equal(firstWords("2 ** 3 is 8"), "2 ** 3 is 8", "a lone pair of stars that isn't bold stays");
 });

@@ -129,16 +129,15 @@ The person who started a coffeehouse can hand it to another member, say a mainta
 
 ## Reviews
 
-`/coffeehouse:request-review` asks a teammate's Claude to review the pull request for the branch you're on. The review is done by their Claude, on their machine, with their own instructions and context; nothing of theirs is copied to you.
+`/coffeehouse:request-review` asks a teammate to review the pull request for the branch you're on. Their Claude does the reading, on their machine, with their own instructions and skills; nothing of theirs is copied to you. Each of you reads the other's own words first: your reasons and questions, then their verdict and reason.
 
-1. **You ask.** Your Claude finds the pull request, picks the reviewer from who last worked on the changed files and is in the room (or takes the names you give), and shows you the request: what changed, where the risk is, how to try it. It goes on your yes.
-2. **Their Claude reviews**, in a copy of the commit under `~/.coffeehouse` that is separate from their checkout. If their session is idle it starts by itself, and can do only that (see "What to expect"). It splits what it finds in two:
-   - **Routine** (bugs, missed cases, style, tests) goes back to your Claude, which fixes it in a turn you started and pushes on your yes. Their Claude then checks the fixes. Three rounds at most; what is still open after that goes to a person.
-   - **Needs a person** (a change in behaviour, a trade-off, something that can't be undone) is kept for the reviewer, each item with their Claude's recommendation.
-3. **The reviewer decides** their list when they're back: the line above the prompt and `/coffeehouse:inbox` show it. Until then your side reads "not yet seen by" them, and nothing on the list is approved. Their decisions come back to you; anything to change goes round again.
-4. **On the pull request.** The reviewer's Claude offers to post the decisions and findings there as a comment, under the reviewer's own GitHub account, after they've read it. Approving and merging stay with people.
+1. **You ask.** Your Claude finds the pull request and the reviewer (who last worked on the changed files and is in the room, or the names you give) and drafts the request with your part first: **Why:**, **What changed:** and **What to look at:**, the questions you want answered. When the pull request doesn't say what to look at, it asks you; "nothing specific" is a fine answer. How to try it and what was tested go below **Agent extras:**. You see the whole request, and it goes on your yes. Coffeehouse refuses a first request without those three sections.
+2. **The reviewer reads your request first.** Their Claude shows them your part word for word, then reviews in a copy of the commit under `~/.coffeehouse`, separate from their checkout. If their session is idle it starts by itself, and with nobody at the keyboard it can only read the code, run the checks they named, and report what it found: their verdict, reason and decisions wait for them.
+3. **The reviewer gives their own verdict.** Their Claude shows them each finding in one plain line. They keep, drop or reword them, decide anything that needs a person (a change in behaviour, a trade-off, something that can't be undone), and give their verdict and reason, in their own words: approve, request changes or comment. One yes sends it to you and posts the same review on the pull request as a comment under their GitHub account. Approving on GitHub stays theirs, and merging stays yours.
+4. **You read their verdict first.** Your Claude shows you their verdict and reason word for word, then the points, with their decisions on the points themselves. It fixes what you agree with, in a turn you started, commits, and drafts round 2: **Points:** answers each of theirs by number, with what was done or why not, and **Also changed:** says what else changed. It pushes and sends on your yes. Coffeehouse refuses a round 2 that skips one of their points.
+5. **They look again** at only what changed, round by round. After three rounds, anything still open is the reviewer's to decide.
 
-The reviewer needs a session open in the pull request's repository, and the commit has to be pushed. Their Claude sends its findings without them only if they turned on `/coffeehouse:auto-answer`; otherwise the review is done and waits as a draft for their yes.
+The reviewer needs a session open in the pull request's repository, and the commit has to be pushed. With `/coffeehouse:auto-answer` on, a review that started with nobody at the keyboard sends its agent's findings at once, marked as not yet seen by the reviewer; otherwise they wait as a draft for the reviewer's yes.
 
 ## GitHub sign-in
 

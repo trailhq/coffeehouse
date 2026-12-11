@@ -66,7 +66,7 @@ import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
 import { heldReviews, insideDir, plainReview, reviewAsksWaiting, reviewsRoot } from "../server/src/review.mjs";
 import { vetSkill } from "../server/src/review-skill.mjs";
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
-import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
+import { REVIEW_TOOL, STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, WOKEN_VERDICT_REFUSAL, allowedInWokenReview, dropSession, isShortWake, liveSessions, wakeRules, wokenReportDecides, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
 import { MAIN_ROOM, Store, closesAsk, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings, toldNoRoom } from "../server/src/store.mjs";
 
@@ -681,7 +681,12 @@ function gateTool() {
   // A turn woken for a review request may also review it: the review tool's
   // reading actions and nothing else. Whether it is such a turn was decided
   // when it started, from the stored messages.
-  if (session && store.hookState().reviewing?.[session] === true && allowedInWokenReview(tool, args)) return;
+  // A report that carries the person's verdict, reason or decisions is not
+  // the agent's to make, and says so.
+  if (session && store.hookState().reviewing?.[session] === true) {
+    if (allowedInWokenReview(tool, args)) return;
+    if (REVIEW_TOOL.test(tool) && wokenReportDecides(args)) return denyTool(WOKEN_VERDICT_REFUSAL);
+  }
   if (!WOKEN_TOOLS.test(tool)) {
     return denyTool(`this turn started because a teammate's message arrived while nobody was at the keyboard, so only reading and replying through Coffeehouse can run in it (not ${tool || "this tool"}). Tell your user what the message asks and wait for them.`);
   }
