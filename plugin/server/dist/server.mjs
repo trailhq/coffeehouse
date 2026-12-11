@@ -40813,8 +40813,8 @@ function nextWake({ store: store2, seen, autoAnswer = false, agent = null, now =
   const review = reviewAsksWaiting(store2).length > 0;
   let session = null;
   store2.updateHookState((h) => {
-    session = latest.seq > (h.wakeSeq ?? 0) ? idleSession(h, now, agent) : null;
-    return session && { wakeSeq: latest.seq, pendingWake: { session, seq: latest.seq, mode, ...review && { review: true } }, unattended: { ...h.unattended, [session]: null }, reviewing: { ...h.reviewing, [session]: null } };
+    session = latest.seq > Math.max(h.wakeSeq ?? 0, h.deliveredSeq ?? 0) ? idleSession(h, now, agent) : null;
+    return session && { wakeSeq: latest.seq, ...latest.seq > (h.deliveredSeq ?? 0) && { deliveredSeq: latest.seq, deliveredSession: session }, pendingWake: { session, seq: latest.seq, mode, ...review && { review: true } }, unattended: { ...h.unattended, [session]: null }, reviewing: { ...h.reviewing, [session]: null } };
   });
   if (!session) return null;
   const prompt = wakePrompt({ from: `"${latest.from}"'s ${agentName(latest.client)}`, count: forMe.length, autoAnswer, review });

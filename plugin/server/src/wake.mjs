@@ -144,8 +144,10 @@ export function nextWake({ store, seen, autoAnswer = false, agent = null, now = 
   // prompt hook for it (Grok), where the pending wake is all that holds it.
   let session = null;
   store.updateHookState((h) => {
-    session = latest.seq > (h.wakeSeq ?? 0) ? idleSession(h, now, agent) : null;
-    return session && { wakeSeq: latest.seq, pendingWake: { session, seq: latest.seq, mode, ...(review && { review: true }) }, unattended: { ...h.unattended, [session]: null }, reviewing: { ...h.reviewing, [session]: null } };
+    // A message the tool or stop hook already put in front of a busy session
+    // isn't woken for again (deliveredSeq; see check-inbox.mjs).
+    session = latest.seq > Math.max(h.wakeSeq ?? 0, h.deliveredSeq ?? 0) ? idleSession(h, now, agent) : null;
+    return session && { wakeSeq: latest.seq, ...(latest.seq > (h.deliveredSeq ?? 0) && { deliveredSeq: latest.seq, deliveredSession: session }), pendingWake: { session, seq: latest.seq, mode, ...(review && { review: true }) }, unattended: { ...h.unattended, [session]: null }, reviewing: { ...h.reviewing, [session]: null } };
   });
   if (!session) return null;
   // The sender's name is a teammate's text: quoted, never read as the person's own words.

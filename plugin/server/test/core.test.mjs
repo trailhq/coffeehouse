@@ -1239,6 +1239,38 @@ test("the hooks note a turn on a prompt, a tool call and a stop, and not at sess
   assert.equal(store.activity().turnAt, 0, "a turn nobody was there for");
 });
 
+test("a message reaches one session in the folder: the wake, the tool hook and the stop hook share what they delivered", () => {
+  const home = tmpHome();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-"));
+  const store = new Store(home, dir);
+  store.saveRoom({ relayUrl: "https://relay.example", room: "r1", token: "t", key: "k", name: "Me" });
+  const ask = (seq) => store.appendMessage({ seq, from: "Hitarth", kind: "ask", body: `question ${seq}`, to: ["Me"] });
+  const wake = (seq) => JSON.parse(execFileSync(process.execPath, [HOOK, "wake", String(seq)], { env: hookEnv(home, dir) }).toString()).claimed;
+  const told = (event, session) => runHook(event, home, dir, { session_id: session }).includes("Hitarth");
+
+  // An idle session wakes for it: a busy one isn't told too, nor is a third
+  // whose turn ends.
+  ask(1);
+  assert.equal(wake(1), true);
+  assert.equal(told("tool", "busy"), false, "the wake already delivered it");
+  assert.equal(told("stop", "ending"), false, "the wake already delivered it");
+
+  // A busy session hears of it mid-turn: no idle session wakes for it, and
+  // only that busy session's stop may keep it going to read it.
+  ask(2);
+  assert.equal(told("tool", "busy"), true);
+  assert.equal(wake(2), false, "the tool hook already delivered it");
+  assert.equal(told("stop", "ending"), false, "delivered to another session");
+  assert.equal(told("stop", "busy"), true, "the session it went to is still reminded");
+
+  // A question first met as a turn ends: the busy session's next tool call
+  // doesn't repeat it, and no idle session wakes for it.
+  ask(3);
+  assert.equal(told("stop", "ending"), true);
+  assert.equal(told("tool", "busy"), false, "the stop hook already delivered it");
+  assert.equal(wake(3), false, "the stop hook already delivered it");
+});
+
 test("a turn is reported to a relay that tracks activity, once, and again after a reconnect with how long ago it was", async () => {
   const relay = await fakeRelay(true);
   const conn = connectTo(relay.url);
