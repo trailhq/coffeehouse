@@ -1270,7 +1270,8 @@ export const roomHooks: Hooks = on => {
     // Whether a message runs past `rows` rows, so it is clipped and has Read
     // more. The count is a guess from characters (an app's font fits more on a
     // line than that); the surface itself cuts the words where its rows end.
-    const overflows = (body: string, rows: number) => rowsOf(body, columns) > rows
+    // It measures the words as drawn clipped, the plain preview.
+    const overflows = (body: string, rows: number) => rowsOf(preview(body), columns) > rows
 
     // Read more opens a clipped message whole in place; Show less clips it
     // again.
@@ -1347,12 +1348,24 @@ export const roomHooks: Hooks = on => {
     // Reactions on a message, quiet, at the right of its name line beside
     // the age, so they take no row of their own: "✓ Anay · 👀 Rushabh".
     const GLYPH = { done: '✓', seen: '👀' } as const
-    const reactionsOf = (key: string, reactions: { who: string; what: 'done' | 'seen' }[] | undefined) =>
-      reactions?.length ? (
-        <Text key={key} dimColor size="footnote" wrap="truncate-end">
-          {reactions.map(r => `${GLYPH[r.what]} ${r.who === me ? 'You' : r.who}`).join(' · ')}
-        </Text>
-      ) : null
+    // Past half the pane, counts instead of names ("✓ 3 · 👀 1"), and
+    // they give way before the sender's name does.
+    const reactionsOf = (key: string, reactions: { who: string; what: 'done' | 'seen' }[] | undefined) => {
+      if (!reactions?.length) return null
+      const named = reactions.map(r => `${GLYPH[r.what]} ${r.who === me ? 'You' : r.who}`).join(' · ')
+      const counted = (['done', 'seen'] as const)
+        .map(what => [what, reactions.filter(r => r.what === what).length] as const)
+        .filter(([, n]) => n > 0)
+        .map(([what, n]) => `${GLYPH[what]} ${n}`)
+        .join(' · ')
+      return (
+        <Box key={key} flexShrink={100} minWidth={0}>
+          <Text dimColor size="footnote" wrap="truncate-end">
+            {[...named].length > columns / 2 ? counted : named}
+          </Text>
+        </Box>
+      )
+    }
 
     // Who a message went to, after the name: "→ room", or the names, with
     // you as You in the accent colour when it was sent to you.
@@ -1388,10 +1401,12 @@ export const roomHooks: Hooks = on => {
               {after}
             </Text>
           </Box>
-          <Box flexDirection="row" gap={1} flexShrink={0}>
+          <Box flexDirection="row" gap={1} flexShrink={reacted ? 1 : 0} minWidth={0}>
             {right}
             {reacted}
-            <Text dimColor size="footnote">{shortAgo(m.ago)}</Text>
+            <Box flexShrink={0}>
+              <Text dimColor size="footnote">{shortAgo(m.ago)}</Text>
+            </Box>
           </Box>
         </Box>
       )
@@ -1402,12 +1417,16 @@ export const roomHooks: Hooks = on => {
     // run to the pane's edge however wide it is, with Read more at the end of
     // them, as Show original sits on its line; opened, the whole message and
     // Show less after it.
-    const words = (seq: number, body: string, strong: boolean) => {
+    // Dimmed words are plain text open or clipped, so Read more shows the
+    // same words, not their markdown marks. `clipOnly`: always two rows and no
+    // Read more, for a second copy of a message opened in its first place.
+    const words = (seq: number, body: string, strong: boolean, clipOnly = false) => {
       const long = overflows(body, FEED_CLIP_ROWS)
-      const whole = !long || opened.includes(seq)
-      const text = breakable(whole ? body : preview(body))
-      const said = whole && strong ? <Markdown text={text} /> : <Text dimColor={!strong} wrap="wrap" {...(whole ? {} : { maxLines: FEED_CLIP_ROWS })}>{text}</Text>
-      if (!long) return said
+      const whole = !long || (!clipOnly && opened.includes(seq))
+      const markdown = whole && strong
+      const text = breakable(markdown ? body : preview(body))
+      const said = markdown ? <Markdown text={text} /> : <Text dimColor={!strong} wrap="wrap" {...(whole ? {} : { maxLines: FEED_CLIP_ROWS })}>{text}</Text>
+      if (!long || clipOnly) return said
       return (
         <Box key={`said-${seq}`} flexDirection={whole ? 'column' : 'row'} alignItems={whole ? 'flex-start' : 'flex-end'} gap={whole ? 0 : 1} minWidth={0}>
           <Box flexShrink={1} flexGrow={1} minWidth={0}>{said}</Box>
@@ -1741,9 +1760,13 @@ export const roomHooks: Hooks = on => {
                 <Text weight="semibold" dimColor={w.dim}>{w.said?.from ?? w.for}</Text>
                 <Text dimColor>{`  ${labelOf(w)}${busy ? ' · On it' : ''}`}</Text>
               </Text>
-              <Box flexDirection="row" gap={1} flexShrink={0}>
+              <Box flexDirection="row" gap={1} flexShrink={real?.reactions.length ? 1 : 0} minWidth={0}>
                 {real ? reactionsOf(`reactions-${real.seq}`, real.reactions.filter(r => r.who !== me)) : null}
-                {w.ago ? <Text dimColor size="footnote">{shortAgo(w.ago)}</Text> : null}
+                {w.ago ? (
+                  <Box flexShrink={0}>
+                    <Text dimColor size="footnote">{shortAgo(w.ago)}</Text>
+                  </Box>
+                ) : null}
               </Box>
             </Box>
             {real ? original(real.seq, real.replyTo) : null}
@@ -1819,14 +1842,26 @@ export const roomHooks: Hooks = on => {
       if (!bySeq.has(m.seq)) bySeq.set(m.seq, { seq: m.seq, from: m.from, kind: m.kind, to: m.to, ago: m.ago, minutes: 0, body: m.body, agent: m.agent, colour: m.colour, initials: m.initials })
     }
     // What needs you is in the feed too, in its place in time, so the feed
-    // reads as the whole conversation; its card under Needs you is where it
-    // is dealt with.
+    // reads as the whole conversation; its card under For you is where it is
+    // dealt with, so the feed's copy is marked so and has no actions of its
+    // own, and doesn't count toward a page of the feed.
+    const needSeqs = new Set(needs.map(n => n.seq))
     const feed = [...bySeq.values()].sort((a, b) => b.seq - a.seq)
-    const page = feed.slice(0, shownCount)
-    const hiddenCount = feed.length - page.length
+    const others = feed.filter(m => !needSeqs.has(m.seq))
+    const last = others[Math.min(shownCount, others.length) - 1]
+    const page = last ? feed.filter(m => m.seq >= last.seq) : feed
+    const hiddenCount = Math.max(0, others.length - shownCount)
 
     const feedItem = (m: Heard) => {
       const mine = me !== undefined && m.from === me
+      if (needSeqs.has(m.seq)) {
+        return itemBox(`item-${m.seq}`, [
+          nameLine(m, null, <Text dimColor>{' · ↑ For you'}</Text>, reactionsOf(`feed-reactions-${m.seq}`, m.reactions?.filter(r => r.who !== me))),
+          <Box key="said" flexDirection="column" {...indent}>
+            {words(m.seq, m.body, false, true)}
+          </Box>,
+        ])
+      }
       const node = words(m.seq, m.body, fresher.has(m.seq))
       const hoverReply = graphic ? (
         <Box display="none" hover={{ display: 'flex' }}>
@@ -1958,11 +1993,18 @@ export const roomHooks: Hooks = on => {
     const cell = (seat: Seat, key: string, self: boolean, online: boolean) => {
       const first = self ? 'You' : (firsts.get(firstOf(seat.name)) ?? 0) > 1 ? seat.name : firstOf(seat.name)
       // Their badge, then the name: no picture of them at a table, so the
-      // grid stays small and the badge is drawn once.
+      // grid stays small and the badge is drawn once. A "…" after the name
+      // of someone you're waiting on, as the picture's bubble said.
+      const waiting = !self && seat.waited
       const label = (
         <Box key={`name-${key}`} flexDirection="row" alignItems="center" gap="xs" minWidth={0}>
           {badge(seat)}
           <Text wrap="truncate-end" weight={self ? 'semibold' : undefined}>{first}</Text>
+          {waiting ? (
+            <Box key={`waiting-${key}`} flexShrink={0}>
+              <Text dimColor>…</Text>
+            </Box>
+          ) : null}
         </Box>
       )
       // Away when they left a note saying so (an offline seat's `away` only
@@ -1972,7 +2014,7 @@ export const roomHooks: Hooks = on => {
       return (
         <Box key={key} width={Math.min(CELL, peopleColumns)} flexDirection="row" alignItems="center" gap="xs" flexShrink={0}>
           <Box flexDirection="row" alignItems="center" gap="xs" minWidth={0} flexShrink={1}>
-            {self ? label : quiet(`ask-${seat.name}`, `Ask ${seat.name}`, label, () => askPrompt($, seat.name, seat.agent))}
+            {self ? label : quiet(`ask-${seat.name}`, `Ask ${seat.name}${waiting ? " (you're waiting on them)" : ''}`, label, () => askPrompt($, seat.name, seat.agent))}
             {state}
           </Box>
         </Box>

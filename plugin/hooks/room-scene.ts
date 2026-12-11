@@ -1,13 +1,10 @@
 import type { Ask, Fresh, Heard, NeedsYou, RoomView, Seat } from '../types'
 
-// The room pane's pictures and seating, apart from the engine so they can be
-// tested alone. Each teammate sits at a table as their badge, initials on
-// their own colour (no agent's mascot: the room is for every agent). The
-// laptop is lit while they're online, a cup steams if they spoke in the last
-// hour, a pink "?" floats over whoever is waiting on you, a grey "…" over
-// whoever you're waiting on, and an away teammate's seat is an outline with
-// a "z". The words beside each picture are the teammate's own, shown to the
-// person and never put in a prompt.
+// The room pane's view of the room, apart from the engine so it can be tested
+// alone: who is here, what was said and what needs you. Each person is drawn
+// as their badge, initials on their own colour (no agent's mascot: the room
+// is for every agent). Teammates' words are their own, shown to the person
+// and never put in a prompt.
 
 // The room as check-inbox.mjs's `status` prints it; only what the pane reads.
 // `agent`: the agent their latest message came from, one of agentName's few
@@ -354,13 +351,25 @@ export function badgeSvg(colour: string | undefined, initials: string | undefine
 // its rows end and the markdown left open there would show its marks: no
 // fences, emphasis, code ticks, heading or quote marks, and a link as its text.
 export function preview(body: string): string {
-  return body
+  const text = body
     .split('\n')
     .filter(line => !/^\s*```/.test(line))
     .map(line => line.replace(/^\s{0,3}(#{1,6}\s+|>\s?)/, ''))
     .join('\n')
-    .replace(/\[([^\]\n]+)\]\([^)\s]+\)/g, '$1')
-    .replace(/(\*\*|__|`)/g, '')
+  // Only marks that come in pairs: a lone `**` or `__` is part of the words
+  // ("2**10", "my__mod.py"), and what is inside a code span stays as written.
+  return text
+    .split(/(`[^`\n]+`)/)
+    .map((part, i) =>
+      i % 2
+        ? part.slice(1, -1)
+        : part
+            // A link as its text; a URL may hold one level of brackets.
+            .replace(/\[([^\]\n]+)\]\((?:[^()\s]|\([^()\s]*\))+\)/g, '$1')
+            .replace(/\*\*(?=\S)([^\n]*?\S)\*\*/g, '$1')
+            .replace(/(^|[^\w])__(?=\S)([^\n]*?\S)__(?!\w)/g, '$1$2'),
+    )
+    .join('')
 }
 
 // How every text /house prints for a phone starts, so the computer, which

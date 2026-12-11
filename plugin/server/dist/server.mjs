@@ -43454,11 +43454,11 @@ var PALETTE = [
   "#914330",
   "#A95023",
   "#B45C03",
-  "#844E04",
+  "#752B8A",
   "#8F5F02",
   "#956F03",
-  "#6C5904",
-  "#736C01",
+  "#971829",
+  "#563AA2",
   "#717B02",
   "#4A620B",
   "#43761E",
@@ -43485,7 +43485,7 @@ var PALETTE = [
   "#A24C80",
   "#BB4E7F",
   "#8F3F55",
-  "#AB4854"
+  "#8C1D62"
 ];
 function nameSkeleton(name) {
   return String(name).toLowerCase().replace(/[ .'_-]/g, "").replace(/rn/g, "m").replace(/vv/g, "w").replace(/[1i|]/g, "l").replace(/0/g, "o").replace(/5/g, "s");

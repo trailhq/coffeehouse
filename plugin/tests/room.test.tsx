@@ -3,7 +3,7 @@ import { breakable, inviteMessages, OLD_ENGINE_TEXT } from '../hooks/room'
 import { expect, test } from 'claude-code/testing'
 import { takePress } from '../hooks/one-yes'
 
-import { CLIP_ROWS, FEED_CLIP_ROWS, NO_BADGE, agentWord, badgeColour, badgeSvg, clip, heardHow, hidesRoomText, historyText, HISTORY_TEXT_MAX, letters, roomText, roomView, rowsOf, saidHow } from '../hooks/room-scene'
+import { CLIP_ROWS, FEED_CLIP_ROWS, NO_BADGE, agentWord, badgeColour, badgeSvg, clip, heardHow, hidesRoomText, historyText, HISTORY_TEXT_MAX, letters, preview, roomText, roomView, rowsOf, saidHow } from '../hooks/room-scene'
 
 const PANE = {
   plugin: 'coffeehouse',
@@ -246,15 +246,20 @@ test('People and the rooms first, then Needs you, then the room newest first, fi
   expect(at(/^karan → room$/)).toBeGreaterThan(at(/^MESSAGES$/))
   expect(at(/^Rushabh → Prats · question$/)).toBeGreaterThan(at(/^karan → room$/))
   expect(at(/^You → room$/)).toBeGreaterThan(at(/^Rushabh → Prats · question$/))
-  expect(texts.filter(t => /^Prats → You$/.test(t))).toHaveLength(2)
+  // What needs you is in the feed too, marked as under For you, where its
+  // actions are; it has none of its own there.
+  expect(texts.filter(t => /^Prats → You$/.test(t))).toHaveLength(1)
+  expect(texts.filter(t => /^Prats → You · ↑ For you$/.test(t))).toHaveLength(1)
   // The name line says who it went to, not the agent or what they did.
-  expect(texts.some(t => /\(Claude\)|told|asked|answered|For you/.test(t))).toBe(false)
+  expect(texts.some(t => /\(Claude\)|told|asked|answered|(?<!↑ )For you/.test(t))).toBe(false)
   // The terminal keeps the feed to its words: no Reply there.
   expect(await ui.find({ type: 'Button', key: 'reply-207' })).toBeFalsy()
   // New in full, as markdown; read, dimmed text.
   expect(await ui.find({ type: 'Markdown', text: /launch post/ })).toBeTruthy()
   expect((await ui.find({ type: 'Text', text: 'old note' }))?.props.dimColor).toBe(true)
-  // The sixth waits behind Show older.
+  // The sixth waits behind Show older: what needs you doesn't take one of
+  // the five.
+  expect(texts.includes('older note')).toBe(true)
   expect(texts.includes('oldest note')).toBe(false)
   expect((await keyed(ui, 'show-more'))?.props.label).toBe('Show older')
   await pressKeyed(ui, 'show-more')
@@ -292,7 +297,7 @@ test('a long message takes two rows in the feed, says how much is left, and open
   expect((await keyed(ui, 'more-300'))?.props.label).toBe('Read more')
   expect(await ui.find({ type: 'Button', key: 'more-301' })).toBeFalsy()
   await pressKeyed(ui, 'more-300')
-  expect((await ui.find({ type: 'Text', text: /^one/ }))?.text).toBe(EIGHT)
+  expect((await ui.find({ type: 'Text', text: /^one/ }))?.text).toBe(EIGHT_PLAIN)
   expect((await keyed(ui, 'more-300'))?.props.label).toBe('Show less')
   await ui.unmount()
 })
@@ -489,6 +494,44 @@ test('reactions show quietly on the message\'s name line, not on a row of their 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await ui.find({ type: 'Text', text: /^✓ / }))?.text).toBe('✓ Prats · 👀 Rushabh')
   expect(await ui.find({ type: 'Text', text: /^You → Prats, Rushabh · question$/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+// Many reactions in a narrow pane are counted, so the sender's name keeps
+// its room; the reactions give way before the name does.
+test('many reactions in a narrow pane are counts, and shrink before the name', async ($, on) => {
+  const many = ['Prats', 'Rushabh', 'Karthik', 'Utkarsh', 'Sumanth'].map((who, i) => ({ who, what: i < 3 ? 'done' : 'seen' }))
+  const history = { messages: [heardMsg(302, 'Shrish', 'ask', ['Prats'], 'can you look at #134?', { reactions: many })] }
+  await roomSession($, on, { status: () => ({ ...STATUS, questions: [] }), history: () => history }, 'terminal')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const counts = await ui.find({ type: 'Text', text: /^✓ / })
+  expect(counts?.text).toBe('✓ 3 · 👀 2')
+  const box = await ui.find({ type: 'Box', key: 'reactions-302' })
+  expect(box?.props.flexShrink).toBeGreaterThan(1)
+  expect(box?.props.minWidth).toBe(0)
+  await ui.unmount()
+})
+
+// The clipped preview drops only marks that come in pairs, so the words
+// themselves never change.
+test('the preview strips paired markdown marks and leaves the words as written', () => {
+  expect(preview('Fix `__init__` in my__mod.py')).toBe('Fix __init__ in my__mod.py')
+  expect(preview('2**10 is 1024')).toBe('2**10 is 1024')
+  expect(preview('see [a](https://x.com/a_(b)) now')).toBe('see a now')
+  expect(preview('this is **bold** and __strong__ and `code`')).toBe('this is bold and strong and code')
+  expect(preview('a ** b ** c')).toBe('a ** b ** c')
+  expect(preview('# Title\n> quoted\n```\nx\n```')).toBe('Title\nquoted\nx')
+})
+
+// Someone you're waiting on keeps a mark in People, as the picture's bubble
+// had: a "…" after their name.
+test("People marks someone you're waiting on with a … after the name", async ($, on) => {
+  await roomSession($, on, { status: () => STATUS }, 'terminal')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await keyed(ui, 'ask-Prats'))?.props.label).toBe("Ask Prats (you're waiting on them)")
+  expect(await ui.find({ type: 'Box', key: 'waiting-online-Prats' })).toBeTruthy()
+  // Only them.
+  expect((await ui.findAll({ type: 'Box' })).filter(b => /^waiting-/.test(String(b.key)))).toHaveLength(1)
   await ui.unmount()
 })
 
@@ -909,6 +952,8 @@ test('closed by the person, the pane stays shut next session until /house', asyn
 })
 
 const EIGHT = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', '**LAST** LINE'].join('\n')
+// Read, so dimmed: plain text opened as clipped, not its markdown marks.
+const EIGHT_PLAIN = EIGHT.replace('**LAST**', 'LAST')
 // STATUS names me Shrish. Newest first.
 const HISTORY = {
   messages: [
@@ -945,7 +990,7 @@ test('a plain /house opens at the room, clipped and at the first five', async ($
   await roomSession($, on, { status: () => ({ ...STATUS, questions: [] }), history: () => HISTORY })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await pressKeyed(ui, 'more-300')
-  expect((await ui.find({ type: 'Text', text: /^one/ }))?.text).toBe(EIGHT)
+  expect((await ui.find({ type: 'Text', text: /^one/ }))?.text).toBe(EIGHT_PLAIN)
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   expect(await ui.find({ type: 'Button', key: 'ask-Prats' })).toBeTruthy()
   expect((await ui.find({ type: 'Text', text: /^one/ }))?.props.maxLines).toBe(2)
@@ -971,7 +1016,7 @@ test("the bar's button brings the pane back to the top of the room, where the re
   expect(await onRoom()).toBe(true)
 
   await pressKeyed(pane, 'more-300')
-  expect((await pane.find({ type: 'Text', text: /^one/ }))?.text).toBe(EIGHT)
+  expect((await pane.find({ type: 'Text', text: /^one/ }))?.text).toBe(EIGHT_PLAIN)
   await bar.press({ key: 'room' })
   expect(await onRoom()).toBe(true)
   expect((await pane.find({ type: 'Text', text: /^one/ }))?.props.maxLines).toBe(2)
