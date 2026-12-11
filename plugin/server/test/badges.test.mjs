@@ -19,7 +19,8 @@ function contrastWithWhite(hex) {
 }
 
 test("every badge colour carries white initials at 4.5:1 or better", () => {
-  assert.equal(PALETTE.length, 12);
+  assert.ok(PALETTE.length >= 36, "enough that a room rarely has two people of one colour");
+  assert.equal(new Set(PALETTE).size, PALETTE.length, "no colour twice");
   for (const colour of PALETTE) assert.ok(contrastWithWhite(colour) >= 4.5, `${colour} is ${contrastWithWhite(colour).toFixed(2)}:1`);
 });
 

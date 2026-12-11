@@ -1,13 +1,10 @@
 import type { Ask, Fresh, Heard, NeedsYou, RoomView, Seat } from '../types'
 
-// The room pane's pictures and seating, apart from the engine so they can be
-// tested alone. Each teammate sits at a table as their badge, initials on
-// their own colour (no agent's mascot: the room is for every agent). The
-// laptop is lit while they're online, a cup steams if they spoke in the last
-// hour, a pink "?" floats over whoever is waiting on you, a grey "…" over
-// whoever you're waiting on, and an away teammate's seat is an outline with
-// a "z". The words beside each picture are the teammate's own, shown to the
-// person and never put in a prompt.
+// The room pane's view of the room, apart from the engine so it can be tested
+// alone: who is here, what was said and what needs you. Each person is drawn
+// as their badge, initials on their own colour (no agent's mascot: the room
+// is for every agent). Teammates' words are their own, shown to the person
+// and never put in a prompt.
 
 // The room as check-inbox.mjs's `status` prints it; only what the pane reads.
 // `agent`: the agent their latest message came from, one of agentName's few
@@ -329,8 +326,6 @@ export function roomView(s: Status): RoomView {
   }
 }
 
-export type Pose = 'here' | 'asking' | 'waited' | 'away'
-
 // A person's badge is worked out by check-inbox (server/src/badge.mjs), so
 // every row of one person is one colour; the pane only draws it. Initials
 // are drawn white, and each palette colour is dark enough to carry them.
@@ -355,130 +350,41 @@ export function letters(initials: string | undefined): string {
   return (initials ?? '').replace(/[^A-Z0-9?]/g, '').slice(0, 2) || '?'
 }
 
-// The vector picture for the desktop app, VS Code and the phone: 60 by 44.
-const PINK = '#FF6B80'
-const AWAY = '#8a8a90'
-export const SEAT_SIZE = { width: 60, height: 44 }
-
-export function seatSvg(pose: Pose, steam: boolean, colour: string, initials: string): string {
-  const away = pose === 'away'
-  const label = `<text x="30" y="26" text-anchor="middle" font-size="8" font-weight="600" font-family="system-ui,sans-serif" fill="${away ? AWAY : ON_BADGE}">${letters(initials)}</text>`
-  const figure = away
-    ? `<rect x="19.5" y="16.5" width="21" height="13" rx="4" fill="none" stroke="${AWAY}"/>${label}` +
-      `<text x="44" y="14" font-size="9" font-family="ui-monospace,monospace" fill="${AWAY}">z</text>`
-    : `<rect x="19" y="16" width="22" height="14" rx="4" fill="${badgeColour(colour)}"/>${label}`
-  const laptop = `<rect x="43" y="22" width="11" height="8" rx="1" fill="#3a3a40"/>` + (away ? '' : `<rect x="45" y="24" width="7" height="1" fill="#cfd6e6"/>`)
-  const cup = steam
-    ? `<rect x="8" y="26" width="5" height="4" rx="1" fill="#e6e6e6"/>` +
-      `<path d="M9.5 24 q1.5 -2 0 -4 M11.5 24 q1.5 -2 0 -4" stroke="#9a9aa0" stroke-width=".8" fill="none">` +
-      `<animate attributeName="opacity" values=".2;1;.2" dur="2.4s" repeatCount="indefinite"/></path>`
-    : ''
-  const bubble =
-    pose === 'asking'
-      ? `<rect x="19" y="0" width="22" height="13" rx="6.5" fill="${PINK}"/><path d="M28 13 l2 3 l2 -3z" fill="${PINK}"/>` +
-        `<text x="30" y="10" text-anchor="middle" font-size="10" font-weight="600" font-family="system-ui,sans-serif" fill="#2a0a10">?</text>`
-      : pose === 'waited'
-        ? `<rect x="19" y="0" width="22" height="13" rx="6.5" fill="#5f5e66"/><path d="M28 13 l2 3 l2 -3z" fill="#5f5e66"/>` +
-          `<circle cx="25" cy="6.5" r="1.3" fill="#e6e6e6"/><circle cx="30" cy="6.5" r="1.3" fill="#e6e6e6"/><circle cx="35" cy="6.5" r="1.3" fill="#e6e6e6"/>`
-        : ''
-  const table = `<rect x="4" y="30" width="52" height="3" rx="1" fill="#6b6b72"/><rect x="8" y="33" width="2" height="11" fill="#55555b"/><rect x="50" y="33" width="2" height="11" fill="#55555b"/>`
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 44" width="60" height="44">${bubble}${figure}${laptop}${cup}${table}</svg>`
+// A person's badge as a picture, for the desktop app, VS Code and the phone:
+// their initials in a circle of their colour, as big as a line of text.
+export const BADGE_SIZE = 18
+export function badgeSvg(colour: string | undefined, initials: string | undefined): string {
+  const r = BADGE_SIZE / 2
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${BADGE_SIZE} ${BADGE_SIZE}" width="${BADGE_SIZE}" height="${BADGE_SIZE}">` +
+    `<circle cx="${r}" cy="${r}" r="${r}" fill="${badgeColour(colour)}"/>` +
+    `<text x="${r}" y="${r}" dy=".35em" text-anchor="middle" font-size="7.5" font-weight="600" font-family="system-ui,sans-serif" fill="${ON_BADGE}">${letters(initials)}</text></svg>`
+  )
 }
 
-// The same picture in terminal cells: 13 columns by 3 rows, each cell two
-// square pixels stacked (an upper half block, its top in the foreground color
-// and its bottom in the background).
-export const SEAT_CELLS = { columns: 13, rows: 3 }
-const DEFAULT = 0x01000000
-const OUT = 0x5f5e66
-const TABLE = 0x6b6b72
-const LEG = 0x55555b
-const LID = 0xcfd6e6
-const BASE = 0x3a3a40
-const CUP = 0xe6e6e6
-const STEAM = 0x8a8a90
-const PINK_CELL = 0xff6b80
-const ON_PINK = 0x2a0a10
-const WHITE = 0xffffff
-
-// Rows of 13 pixels: the badge (x 3-9, B in the person's colour), laptop
-// (x 11-12), cup (x 0), table. The initials go in the badge's lower cells.
-// An away seat's "z", drawn in cells as in the picture: top right of the badge.
-const Z_AT = { row: 0, column: 10 }
-const SITTING = ['...BBBBBBB...', '...BBBBBBB...', '...BBBBBBB...', '...BBBBBBB...', 'TTTTTTTTTTTTT', '.L.........L.']
-const EMPTY = ['...OOOOOOO...', '...O.....O...', '...O.....O...', '...OOOOOOO...', 'TTTTTTTTTTTTT', '.L.........L.']
-// Where the initials sit: the cell row and first column.
-const INITIALS_AT = { row: 1, column: 5 }
-
-function rgb(colour: string): number {
-  const n = Number.parseInt(colour.replace(/^#/, ''), 16)
-  return Number.isFinite(n) ? n & 0xffffff : OUT
-}
-
-export function seatPixels(pose: Pose, steam: boolean, colour: string): number[][] {
-  const away = pose === 'away'
-  const paint: Record<string, number> = { B: rgb(badgeColour(colour)), O: OUT, T: TABLE, L: LEG }
-  const px = (away ? EMPTY : SITTING).map(row => [...row].map(ch => paint[ch] ?? DEFAULT))
-  px[2]![11] = away ? BASE : LID
-  px[2]![12] = away ? BASE : LID
-  px[3]![11] = BASE
-  px[3]![12] = BASE
-  if (steam && !away) {
-    px[3]![0] = CUP
-    px[2]![0] = STEAM
-    px[1]![1] = STEAM
-  }
-  return px
-}
-
-// Packs pixels into the Raster's cells; a pose of `asking` puts a pink "?" in
-// the top right cell, where a speech bubble would float, and `waited` a grey
-// "…". The initials are two letters on the badge's colour.
-export function seatCells(pose: Pose, steam: boolean, colour: string, initials: string): string {
-  const px = seatPixels(pose, steam, colour)
-  const { columns, rows } = SEAT_CELLS
-  const words = new Uint32Array(columns * rows * 3)
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < columns; c++) {
-      const top = px[r * 2]![c]!
-      const bottom = px[r * 2 + 1]![c]!
-      const at = (r * columns + c) * 3
-      // An upper half block draws the top pixel; a lower one draws a bottom
-      // pixel alone, so an empty top keeps the pane's own background.
-      if (top === DEFAULT && bottom === DEFAULT) words.set([0x20, DEFAULT, DEFAULT], at)
-      else if (top === DEFAULT) words.set([0x2584, bottom, DEFAULT], at)
-      else words.set([0x2580, top, bottom], at)
-    }
-  }
-  const away = pose === 'away'
-  for (const [i, ch] of [...letters(initials)].entries()) {
-    const at = (INITIALS_AT.row * columns + INITIALS_AT.column + i) * 3
-    words.set([ch.codePointAt(0)!, away ? STEAM : WHITE, away ? DEFAULT : rgb(badgeColour(colour))], at)
-  }
-  if (away) words.set([0x7a, STEAM, DEFAULT], (Z_AT.row * columns + Z_AT.column) * 3)
-  if (pose === 'asking') {
-    words.set([0x3f, ON_PINK, PINK_CELL], (columns - 2) * 3)
-    words.set([0x20, DEFAULT, PINK_CELL], (columns - 3) * 3)
-  }
-  if (pose === 'waited') words.set([0x2026, CUP, OUT], (columns - 2) * 3)
-  return base64(new Uint8Array(words.buffer))
-}
-
-const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
-
-// Standard padded base64; the module has no Buffer or btoa to lean on.
-export function base64(bytes: Uint8Array): string {
-  let out = ''
-  for (let i = 0; i < bytes.length; i += 3) {
-    const a = bytes[i]!
-    const b = bytes[i + 1]
-    const c = bytes[i + 2]
-    const n = (a << 16) | ((b ?? 0) << 8) | (c ?? 0)
-    out += ALPHABET[(n >> 18) & 63]! + ALPHABET[(n >> 12) & 63]!
-    out += b === undefined ? '=' : ALPHABET[(n >> 6) & 63]!
-    out += c === undefined ? '=' : ALPHABET[n & 63]!
-  }
-  return out
+// A clipped message's words as plain text, since the surface cuts them where
+// its rows end and the markdown left open there would show its marks: no
+// fences, emphasis, code ticks, heading or quote marks, and a link as its text.
+export function preview(body: string): string {
+  const text = body
+    .split('\n')
+    .filter(line => !/^\s*```/.test(line))
+    .map(line => line.replace(/^\s{0,3}(#{1,6}\s+|>\s?)/, ''))
+    .join('\n')
+  // Only marks that come in pairs: a lone `**` or `__` is part of the words
+  // ("2**10", "my__mod.py"), and what is inside a code span stays as written.
+  return text
+    .split(/(`[^`\n]+`)/)
+    .map((part, i) =>
+      i % 2
+        ? part.slice(1, -1)
+        : part
+            // A link as its text; a URL may hold one level of brackets.
+            .replace(/\[([^\]\n]+)\]\((?:[^()\s]|\([^()\s]*\))+\)/g, '$1')
+            .replace(/\*\*(?=\S)([^\n]*?\S)\*\*/g, '$1')
+            .replace(/(^|[^\w])__(?=\S)([^\n]*?\S)__(?!\w)/g, '$1$2'),
+    )
+    .join('')
 }
 
 // How every text /house prints for a phone starts, so the computer, which
