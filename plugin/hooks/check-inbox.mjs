@@ -63,7 +63,7 @@ import { clearAnswered, firstWords, headlineItems, needsYou, newRoomOffer, noteA
 import { cleanLabel, githubRemoteRepo, repoInvite } from "../server/src/invite.mjs";
 import { originUrl, repoTop } from "../server/src/repo.mjs";
 import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
-import { heldReviews, insideDir, reviewAsksWaiting, reviewsRoot } from "../server/src/review.mjs";
+import { heldReviews, insideDir, plainReview, reviewAsksWaiting, reviewsRoot } from "../server/src/review.mjs";
 import { vetSkill } from "../server/src/review-skill.mjs";
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
@@ -899,6 +899,9 @@ function printStatus() {
       mine: mineOn(m.seq),
       reactions: reactions.get(m.seq) ?? [],
       ...(drafts.has(m.seq) ? { draft: drafts.get(m.seq) } : {}),
+      // A review message's stage and pull request link, so its card can
+      // offer to review it; a field this plugin can't read leaves it plain.
+      ...(plainReview(m.review) ? { review: { kind: plainReview(m.review).kind, pr: plainReview(m.review).pr } } : {}),
       ...repliedTo(m, bySeq),
       ...personBadge(plain(m.from)),
     })),
