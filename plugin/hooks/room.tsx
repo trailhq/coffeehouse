@@ -1401,7 +1401,7 @@ export const roomHooks: Hooks = on => {
               {after}
             </Text>
           </Box>
-          <Box flexDirection="row" gap={1} flexShrink={reacted ? 1 : 0} minWidth={0}>
+          <Box flexDirection="row" gap={1} flexShrink={reacted ? 100 : 0} minWidth={0}>
             {right}
             {reacted}
             <Box flexShrink={0}>
@@ -1760,7 +1760,7 @@ export const roomHooks: Hooks = on => {
                 <Text weight="semibold" dimColor={w.dim}>{w.said?.from ?? w.for}</Text>
                 <Text dimColor>{`  ${labelOf(w)}${busy ? ' · On it' : ''}`}</Text>
               </Text>
-              <Box flexDirection="row" gap={1} flexShrink={real?.reactions.length ? 1 : 0} minWidth={0}>
+              <Box flexDirection="row" gap={1} flexShrink={real?.reactions.length ? 100 : 0} minWidth={0}>
                 {real ? reactionsOf(`reactions-${real.seq}`, real.reactions.filter(r => r.who !== me)) : null}
                 {w.ago ? (
                   <Box flexShrink={0}>
