@@ -160,7 +160,7 @@ Nothing else needs doing. Your rooms stay in `~/.unpair`, which coffeehouse keep
 
 ## Troubleshooting
 
-- **`/coffeehouse:start` isn't there.** Restart Claude Code after installing, then check `/plugin` lists coffeehouse as enabled.
+- **`/coffeehouse:start` isn't there.** Type `/reload-plugins` (with `--force` if it says the reload waits), then check `/plugin` lists coffeehouse as enabled. In the desktop app, a reload doesn't start a plugin's tools: open a new session.
 - **"Not connected".** Run `/coffeehouse:status`. It names the relay it's trying to reach.
 - **The invite won't decode.** It was cut off. Copy it again in one piece.
 - **"This invite's key doesn't match the room"**, or `/coffeehouse:status` says **messages from X couldn't be read**. An invite got changed when it was copied, so the encryption key is wrong. Send them a fresh copy in one piece, and they rejoin with a slightly different name.

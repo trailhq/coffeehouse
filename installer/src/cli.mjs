@@ -132,7 +132,7 @@ async function doStart({ room, flags, prompts, cwd, env, out }) {
   }
   out(`✓ Started a ${visibility} room as ${name}. Send this to a teammate in a direct message${res.invite.oneTime ? " (it works once, for one person, within 12 hours)" : " (anyone who has it can read the room)"}:`);
   for (const block of res.invite.blocks) out(`\n${block.replace(/^/gm, "    ")}`);
-  if (res.invite.code) out(`\n  Or, if they have Node 18+, one line sets everything up: ${NPX} join ${res.invite.code}`);
+  if (res.invite.code) out(`\n  Or one line sets everything up: ${NPX} join ${res.invite.code}`);
   return true;
 }
 

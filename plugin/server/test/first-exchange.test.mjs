@@ -51,6 +51,28 @@ test("outside a room, a session's start tells the agent Coffeehouse is installed
   assert.match(hook(home, tmp("coffeehouse-proj-"), ["session", "--features=commands,wake"]), /Coffeehouse is installed/);
 });
 
+test("installed mid-session (/reload-plugins, no SessionStart): the first prompt says what the start would have, once", () => {
+  const home = tmp("coffeehouse-test-");
+  const dir = tmp("coffeehouse-proj-");
+  const prompt = (id) => hook(home, dir, ["prompt", "--features=commands,wake"], { session_id: id, prompt: "hi" });
+  const said = JSON.parse(prompt("s-late")).hookSpecificOutput;
+  assert.equal(said.hookEventName, "UserPromptSubmit");
+  assert.match(said.additionalContext, /^Coffeehouse is installed, and this project has no coffeehouse yet\./);
+  // Said once: the next prompt of that session is quiet.
+  assert.equal(prompt("s-late"), "");
+  // A session whose start the hooks saw isn't told again on its prompt.
+  const { home: h2, dir: d2 } = roomOf(["Me", "Prats"]);
+  const started = JSON.parse(hook(h2, d2, ["session", "--features=commands,wake"], { session_id: "s-normal" })).hookSpecificOutput;
+  assert.match(started.additionalContext, /^This project is in a coffeehouse as Me\./);
+  const next = hook(h2, d2, ["prompt", "--features=commands,wake"], { session_id: "s-normal", prompt: "hi" });
+  assert.doesNotMatch(next, /This project is in a coffeehouse as/);
+  // In a room, a late session's first prompt carries the start's lines too.
+  const late = JSON.parse(hook(h2, d2, ["prompt", "--features=commands,wake"], { session_id: "s-late2", prompt: "hi" })).hookSpecificOutput;
+  assert.equal(late.hookEventName, "UserPromptSubmit");
+  assert.match(late.additionalContext, /This project is in a coffeehouse as Me\. Teammates' Claudes can send you notes/);
+  assert.doesNotMatch(hook(h2, d2, ["prompt", "--features=commands,wake"], { session_id: "s-late2", prompt: "again" }), /This project is in a coffeehouse as/);
+});
+
 test("an agent without slash commands is told in plain words, and a repo's own room is offered instead", () => {
   const home = tmp("coffeehouse-test-");
   const plain = JSON.parse(hook(home, tmp("coffeehouse-proj-"), ["session"])).hookSpecificOutput.additionalContext;
