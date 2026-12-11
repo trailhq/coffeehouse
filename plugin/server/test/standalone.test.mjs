@@ -356,5 +356,5 @@ test("an invite with a link sends the link: the site's /join page shows the rest
   assert.doesNotMatch(text, /coding agent|another agent/i);
   const { inviteReply, installText } = await import("../src/agent.mjs");
   const reply = inviteReply("x", installText("https://github.com/trailhq/coffeehouse"), text);
-  assert.match(reply, new RegExp("```text\\n" + link.replace(/[.#/]/g, "\\$&") + "\\n```"));
+  assert.ok(reply.includes("```text\n" + link + "\n```"), reply);
 });
