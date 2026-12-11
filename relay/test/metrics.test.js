@@ -1,36 +1,7 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { Metrics, addDays, metricsResponse } from "../src/metrics.js";
-
-// The part of the D1 API metrics.js uses, over an in-memory SQLite with the
-// real migration applied.
-function fakeD1() {
-  const db = new DatabaseSync(":memory:");
-  db.exec(fs.readFileSync(new URL("../migrations/0001_metrics.sql", import.meta.url), "utf8"));
-  const d1 = {
-    raw: db,
-    prepare(sql) {
-      let args = [];
-      const stmt = {
-        bind(...a) {
-          args = a;
-          return stmt;
-        },
-        async run() {
-          db.prepare(sql).run(...args);
-          return { success: true };
-        },
-        async all() {
-          return { results: db.prepare(sql).all(...args).map((r) => ({ ...r })) };
-        },
-      };
-      return stmt;
-    },
-  };
-  return d1;
-}
+import { fakeD1 } from "./harness.js";
 
 const at = (day, hour = 12) => Date.parse(`${day}T${String(hour).padStart(2, "0")}:00:00Z`);
 
@@ -123,4 +94,96 @@ test("GET /metrics is hidden without a token, and needs the right one", async ()
 
   const bad = new Request("https://relay/metrics?asOf=yesterday", { headers: { Authorization: "Bearer s3cret" } });
   assert.equal((await metricsResponse(bad, env)).status, 400);
+});
+
+// P0 events (the locked spec): install_init and message_sent, each with
+// install_id, event_timestamp, event_timezone and received_timestamp. No user:
+// linking a person to their installs is a table of its own, later, so it
+// covers their past events too.
+const INSTALL_A = `1.${"a".repeat(22)}`;
+const INSTALL_B = `1.${"b".repeat(22)}`;
+const INSTALL_C = `1.${"c".repeat(22)}`;
+const LA = "America/Los_Angeles";
+const rows = (db) => db.raw.prepare("SELECT event, install_id, event_timestamp, event_timezone, received_timestamp, sent_by FROM events ORDER BY rowid").all().map((r) => ({ ...r }));
+
+test("an event is stored with its install, both timestamps and the time zone", async () => {
+  const db = fakeD1();
+  const m = new Metrics(db);
+  await m.eventRecorded({ event: "install_init", install: INSTALL_A, eventTimestamp: "2026-12-11T18:00:00.000Z", eventTimezone: LA, now: Date.parse("2026-12-11T18:00:01.400Z") });
+  await m.eventRecorded({ event: "message_sent", install: INSTALL_A, eventTimestamp: "2026-12-12T17:30:00.000Z", eventTimezone: LA, sentBy: "person", now: Date.parse("2026-12-12T17:30:01.400Z") });
+  await m.eventRecorded({ event: "message_sent", install: INSTALL_A, eventTimestamp: "2026-12-12T18:00:00.000Z", eventTimezone: LA, sentBy: "automatic", now: Date.parse("2026-12-12T18:00:01.400Z") });
+  assert.deepEqual(rows(db), [
+    { event: "install_init", install_id: INSTALL_A, event_timestamp: "2026-12-11T18:00:00.000Z", event_timezone: LA, received_timestamp: "2026-12-11T18:00:01.400Z", sent_by: null },
+    { event: "message_sent", install_id: INSTALL_A, event_timestamp: "2026-12-12T17:30:00.000Z", event_timezone: LA, received_timestamp: "2026-12-12T17:30:01.400Z", sent_by: "person" },
+    { event: "message_sent", install_id: INSTALL_A, event_timestamp: "2026-12-12T18:00:00.000Z", event_timezone: LA, received_timestamp: "2026-12-12T18:00:01.400Z", sent_by: "automatic" },
+  ]);
+});
+
+test("an event carries no user: a person is linked to their installs elsewhere", () => {
+  const columns = fakeD1().raw.prepare("PRAGMA table_info(events)").all().map((c) => c.name);
+  assert.equal(columns.includes("user_id"), false);
+});
+
+test("an install is created once, however many times it connects", async () => {
+  const db = fakeD1();
+  const m = new Metrics(db);
+  for (const day of ["2026-12-11", "2026-12-12", "2026-12-13"]) {
+    await m.eventRecorded({ event: "install_init", install: INSTALL_A, eventTimestamp: "2026-12-11T18:00:00.000Z", eventTimezone: LA, now: at(day) });
+  }
+  assert.equal(rows(db).length, 1);
+});
+
+test("a clock more than a day ahead of the relay's is not believed: the relay's time is used", async () => {
+  const db = fakeD1();
+  const m = new Metrics(db);
+  await m.eventRecorded({ event: "message_sent", install: INSTALL_A, eventTimestamp: "2027-06-01T00:00:00.000Z", eventTimezone: LA, now: Date.parse("2026-12-12T17:30:00.000Z") });
+  assert.equal(rows(db)[0].event_timestamp, "2026-12-12T17:30:00.000Z");
+});
+
+test("a time zone that isn't a real one is stored as none; anything but the two P0 events is not stored", async () => {
+  const db = fakeD1();
+  const m = new Metrics(db);
+  await m.eventRecorded({ event: "message_sent", install: INSTALL_A, eventTimestamp: "2026-12-12T17:30:00.000Z", eventTimezone: "Mars/Olympus", now: at("2026-12-12") });
+  await m.eventRecorded({ event: "room_joined", install: INSTALL_A, eventTimestamp: "2026-12-12T17:30:00.000Z", eventTimezone: LA, now: at("2026-12-12") });
+  assert.deepEqual(rows(db).map((r) => [r.event, r.event_timezone]), [["message_sent", null]]);
+});
+
+test("with no database bound, recording an event does nothing", async () => {
+  await new Metrics(undefined).eventRecorded({ event: "message_sent", install: INSTALL_A, eventTimestamp: "2026-12-12T17:30:00.000Z", eventTimezone: LA });
+});
+
+test("a message_sent with no sent_by, or one that isn't person or automatic, keeps none", async () => {
+  const db = fakeD1();
+  const m = new Metrics(db);
+  await m.eventRecorded({ event: "message_sent", install: INSTALL_A, eventTimestamp: "2026-12-12T17:30:00.000Z", eventTimezone: LA, sentBy: "robot", now: at("2026-12-12") });
+  assert.equal(rows(db)[0].sent_by, null);
+});
+
+test("D0 Install, D0 Usage and D1 Usage are read on each person's own calendar", async () => {
+  const m = new Metrics(fakeD1());
+  const ev = (event, install, eventTimestamp, eventTimezone, sentBy = "person") => m.eventRecorded({ event, install, eventTimestamp, eventTimezone, sentBy, now: Date.parse(eventTimestamp) + 1000 });
+  // A installs at 10:00 in Los Angeles on Dec 11, sends at 7:30 pm: already Dec 12 in UTC, still D0 for A.
+  await ev("install_init", INSTALL_A, "2026-12-11T18:00:00.000Z", LA);
+  await ev("message_sent", INSTALL_A, "2026-12-12T03:30:00.000Z", LA);
+  // B installs at 11 pm in Los Angeles on Dec 11 (Dec 12 in UTC), first sends next morning: D1, not D0.
+  await ev("install_init", INSTALL_B, "2026-12-12T07:00:00.000Z", LA);
+  await ev("message_sent", INSTALL_B, "2026-12-12T17:30:00.000Z", LA);
+  // C installs on Dec 12 in Kolkata; only an auto-answer goes out for C, which isn't usage.
+  await ev("install_init", INSTALL_C, "2026-12-12T03:30:00.000Z", "Asia/Kolkata");
+  await ev("message_sent", INSTALL_C, "2026-12-12T05:00:00.000Z", "Asia/Kolkata", "automatic");
+  const { funnel } = await m.report("2026-12-13");
+  assert.deepEqual(funnel, [
+    { cohort: "2026-12-12", installs: 1, d0Usage: 0, d1Usage: 0, d0Rate: 0, d1Rate: 0 },
+    { cohort: "2026-12-11", installs: 2, d0Usage: 1, d1Usage: 1, d0Rate: 0.5, d1Rate: 0.5 },
+  ]);
+  const later = await m.report("2026-12-12");
+  assert.equal(later.funnel.find((c) => c.cohort === "2026-12-12").d1Usage, null, "D1 that hasn't come yet is blank");
+});
+
+test("messages from an install never seen installed, or installed long ago, are in no recent cohort", async () => {
+  const m = new Metrics(fakeD1());
+  await m.eventRecorded({ event: "install_init", install: INSTALL_A, eventTimestamp: "2026-10-01T18:00:00.000Z", eventTimezone: LA, now: at("2026-12-11") });
+  await m.eventRecorded({ event: "message_sent", install: INSTALL_A, eventTimestamp: "2026-12-11T18:00:00.000Z", eventTimezone: LA, sentBy: "person", now: at("2026-12-11") });
+  await m.eventRecorded({ event: "message_sent", install: INSTALL_B, eventTimestamp: "2026-12-11T18:00:00.000Z", eventTimezone: LA, sentBy: "person", now: at("2026-12-11") });
+  assert.deepEqual((await m.report("2026-12-12")).funnel, []);
 });

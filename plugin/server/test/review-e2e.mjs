@@ -16,6 +16,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { inviteIn } from "./invite-of.mjs";
 
+// Made-up people, new on every run: kept out of the relay's usage counts.
+process.env.COFFEEHOUSE_NO_COUNT = "1";
+
 const relay = process.argv[2] || "http://localhost:8787";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverJs = path.join(here, "../dist/server.mjs");
@@ -53,7 +56,7 @@ async function session(projectDir, home, env = {}) {
       command: process.execPath,
       args: [serverJs],
       cwd: projectDir,
-      env: { ...plain, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: projectDir, COFFEEHOUSE_RELAY_URL: relay, COFFEEHOUSE_CLIENT_FEATURES: "commands,wake", ...env },
+      env: { ...plain, COFFEEHOUSE_NO_COUNT: "1", COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: projectDir, COFFEEHOUSE_RELAY_URL: relay, COFFEEHOUSE_CLIENT_FEATURES: "commands,wake", ...env },
       stderr: "ignore",
     }),
   );
@@ -67,7 +70,7 @@ async function session(projectDir, home, env = {}) {
     },
   };
 }
-const status = (dir, home) => JSON.parse(execFileSync(process.execPath, [hookJs, "status", "--features=commands,wake"], { env: { ...plain, COFFEEHOUSE_HOME: home, CLAUDE_PROJECT_DIR: dir } }).toString());
+const status = (dir, home) => JSON.parse(execFileSync(process.execPath, [hookJs, "status", "--features=commands,wake"], { env: { ...plain, COFFEEHOUSE_NO_COUNT: "1", COFFEEHOUSE_HOME: home, CLAUDE_PROJECT_DIR: dir } }).toString());
 const seqOf = (sent) => Number(sent.match(/Sent as #(\d+)/)[1]);
 
 const author = await session(authorDir, homes.author);

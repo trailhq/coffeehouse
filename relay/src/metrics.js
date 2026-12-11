@@ -37,6 +37,44 @@ async function seatHash(room, skeleton) {
   return (await sha256(`seat\n${room}\n${skeleton}`)).slice(0, 22);
 }
 
+// The install a connection says it is: the id the plugin made for this relay
+// ("1." and 22 base64url characters), when the install was made (an ISO 8601
+// time) and its time zone (a name, or null when it isn't a real one). Null
+// when the id or the time is missing or malformed: that connection is counted
+// by seat only.
+const INSTALL_ID = /^1\.[A-Za-z0-9_-]{22}$/;
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+
+export function installFrom(params) {
+  const id = params.get("install");
+  const installedAt = params.get("installed_at");
+  if (!id || !INSTALL_ID.test(id) || !installedAt || !ISO_TIME.test(installedAt) || Number.isNaN(Date.parse(installedAt))) return null;
+  const tz = params.get("installed_tz");
+  return { id, installedAt: new Date(Date.parse(installedAt)).toISOString(), timezone: isTimeZone(tz) ? tz : null };
+}
+
+// A time zone name the runtime knows, such as America/Los_Angeles.
+export function isTimeZone(tz) {
+  if (typeof tz !== "string" || !tz || tz.length > 64) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// The person's own calendar date at a moment: YYYY-MM-DD in their time zone,
+// or in UTC when it isn't known.
+export function localDate(iso, tz) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: tz || "UTC", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
+}
+
+// The P0 events: the only ones the relay stores. A message is sent by the
+// person (with their yes) or automatically; only the person's is usage.
+const P0_EVENTS = new Set(["install_init", "message_sent"]);
+const SENT_BY = new Set(["person", "automatic"]);
+
 export class Metrics {
   constructor(db) {
     this.db = db ?? null;
@@ -66,6 +104,25 @@ export class Metrics {
          ON CONFLICT (day, room, seat) DO UPDATE SET messages = messages + excluded.messages`,
       )
       .bind(utcDay(now), await roomHash(room), await seatHash(room, skeleton), messages)
+      .run();
+  }
+
+  // A P0 event from an install: install_init (once per install, however
+  // often it connects) or message_sent, with who sent it (person or automatic).
+  // Stored with both clocks. An event time more than a day ahead of the
+  // relay's is a wrong clock, so the relay's time is used instead; a time zone
+  // that isn't a real one is stored as none.
+  async eventRecorded({ event, install, eventTimestamp, eventTimezone = null, sentBy = null, now = Date.now() }) {
+    if (!this.db || !P0_EVENTS.has(event) || typeof install !== "string" || !INSTALL_ID.test(install)) return;
+    const received = new Date(now).toISOString();
+    const at = typeof eventTimestamp === "string" ? Date.parse(eventTimestamp) : NaN;
+    const happened = Number.isNaN(at) || at > now + DAY_MS ? received : new Date(at).toISOString();
+    await this.db
+      .prepare(
+        `INSERT INTO events (event, install_id, event_timestamp, event_timezone, received_timestamp, sent_by) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT DO NOTHING`,
+      )
+      .bind(event, install, happened, isTimeZone(eventTimezone) ? eventTimezone : null, received, event === "message_sent" && SENT_BY.has(sentBy) ? sentBy : null)
       .run();
   }
 
@@ -155,7 +212,54 @@ export class Metrics {
       totals,
       daily,
       retention,
+      funnel: await this.funnel(today, all),
     };
+  }
+
+  // D0 Install, D0 Usage and D1 Usage, one entry per install day of the last
+  // 30, newest first. Days are each person's own calendar: an install's D0 is
+  // the local date of its install_init, and a message the person sent
+  // (sent_by person) counts on the local date it was sent. D1 is blank until
+  // that day has come.
+  async funnel(today, all) {
+    const from = addDays(today, -29);
+    const since = `${addDays(from, -1)}T00:00:00.000Z`; // a day early, for time zones ahead of UTC
+    const installs = await all(
+      `SELECT install_id, event_timestamp, event_timezone FROM events WHERE event = 'install_init' AND event_timestamp >= ?`,
+      since,
+    );
+    const sends = await all(
+      `SELECT install_id, event_timestamp, event_timezone FROM events WHERE event = 'message_sent' AND sent_by = 'person' AND event_timestamp >= ?`,
+      since,
+    );
+    const d0 = new Map();
+    for (const i of installs) {
+      const day = localDate(i.event_timestamp, i.event_timezone);
+      if (day >= from && day <= today) d0.set(i.install_id, { day, tz: i.event_timezone });
+    }
+    const used = new Map();
+    for (const s of sends) {
+      const install = d0.get(s.install_id);
+      if (!install) continue;
+      if (!used.has(s.install_id)) used.set(s.install_id, new Set());
+      used.get(s.install_id).add(localDate(s.event_timestamp, s.event_timezone ?? install.tz));
+    }
+    const cohorts = new Map();
+    for (const [id, { day }] of d0) {
+      if (!cohorts.has(day)) cohorts.set(day, []);
+      cohorts.get(day).push(id);
+    }
+    const rate = (a, b) => (a == null || b === 0 ? null : Math.round((a / b) * 100) / 100);
+    return [...cohorts.keys()]
+      .sort((a, b) => (a < b ? 1 : -1))
+      .map((cohort) => {
+        const ids = cohorts.get(cohort);
+        const on = (day) => ids.filter((id) => used.get(id)?.has(day)).length;
+        const d0Usage = on(cohort);
+        const d1 = addDays(cohort, 1);
+        const d1Usage = d1 > today ? null : on(d1);
+        return { cohort, installs: ids.length, d0Usage, d1Usage, d0Rate: rate(d0Usage, ids.length), d1Rate: rate(d1Usage, ids.length) };
+      });
   }
 }
 

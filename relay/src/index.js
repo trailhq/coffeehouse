@@ -20,7 +20,7 @@ import { Directory, MAX_REPO_ROOMS, validateLookup, validateRepoKey, validateSea
 import { effectiveVisibility, policyOf, roomsConfig } from "./rooms-policy.js";
 import { BADGE_HEADERS, badgeJson, badgeKey, badgeSvg, isBadgeKey } from "./badge.js";
 import { allowed, clientKey, tooMany } from "./limits.js";
-import { Metrics, metricsResponse } from "./metrics.js";
+import { Metrics, installFrom, metricsResponse } from "./metrics.js";
 import { SignInError, admit, checkGitHubUser, claim, githubConfig, isOwner, publicConfig } from "./github.js";
 import { SILENT_CLOSE, SWEEP_MS, isActive, isSilent, presenceOf, turnTime } from "./presence.js";
 import {
@@ -386,7 +386,7 @@ export class Room extends DurableObject {
   // A room frame (create, join, leave), or a send, sync or read that names
   // a room. Returns once it has answered.
   async innerFrame(ws, frame) {
-    const { name, login, room: house, counted } = ws.deserializeAttachment();
+    const { name, login, room: house, counted, install } = ws.deserializeAttachment();
     const skeleton = nameSkeleton(name);
     const refuse = (error) => ws.send(JSON.stringify({ type: "error", error }));
     const notice = (text) => ws.send(JSON.stringify({ type: "notice", text }));
@@ -503,6 +503,7 @@ export class Room extends DurableObject {
     // Counted against the coffeehouse and the seat, as a main-room message
     // is: the counts never say which room.
     if (house && counted !== false) void record(this.metrics.seatActive(house, skeleton, { messages: 1 }));
+    if (install && counted !== false && frame.event === "message_sent") void record(this.metrics.eventRecorded({ event: "message_sent", install: install.id, eventTimestamp: frame.eventTimestamp, eventTimezone: frame.eventTimezone ?? install.timezone, sentBy: frame.sentBy }));
   }
 
   meta(key) {
@@ -1057,22 +1058,28 @@ export class Room extends DurableObject {
     // A client can ask to be left out of the usage counts (count=0): its seat
     // is then never recorded, connecting or sending.
     const counted = url.searchParams.get("count") !== "0";
+    // The install it says it is, counted alongside the seat: every agent and
+    // name in one Coffeehouse folder is one install. Its install_init is
+    // stored once; each approved send is a message_sent. Never kept for a
+    // client that opted out, or one from before install ids.
+    const install = counted ? installFrom(url.searchParams) : null;
     // A client that knows about the rooms inside a coffeehouse asks for
     // them (rooms=1). One that doesn't gets exactly what it always got.
     const inner = url.searchParams.get("rooms") === "1";
     // connectedAt: for the sweep, until the first ping. activeAt: when this
     // session last had a turn; none yet, so a new connection starts idle.
-    server.serializeAttachment({ name, login, githubId, room, counted, connectedAt: Date.now(), activeAt: 0, secretHash, tokenHash, ...(inner && { rooms: true }) });
+    server.serializeAttachment({ name, login, githubId, room, counted, ...(install && { install }), connectedAt: Date.now(), activeAt: 0, secretHash, tokenHash, ...(inner && { rooms: true }) });
     server.send(JSON.stringify(await this.roomFrame(secretHash, tokenHash, { name, githubId, login })));
     if (inner) server.send(JSON.stringify(this.roomsFrame(skeleton)));
     if (room && counted) void record(this.metrics.seatActive(room, skeleton));
+    if (install) void record(this.metrics.eventRecorded({ event: "install_init", install: install.id, eventTimestamp: install.installedAt, eventTimezone: install.timezone }));
     await this.scheduleSweep();
     this.broadcastPresence();
     return new Response(null, { status: 101, webSocket: client });
   }
 
   async webSocketMessage(ws, raw) {
-    const { name, login, githubId, room, counted } = ws.deserializeAttachment();
+    const { name, login, githubId, room, counted, install } = ws.deserializeAttachment();
     let frame;
     try {
       frame = parseClientFrame(raw);
@@ -1305,6 +1312,7 @@ export class Room extends DurableObject {
     // A seat that opted out is never counted. Sockets from before the counts
     // carry no room; they're counted once they reconnect.
     if (room && counted !== false) void record(this.metrics.seatActive(room, nameSkeleton(name), { messages: 1 }));
+    if (install && counted !== false && frame.event === "message_sent") void record(this.metrics.eventRecorded({ event: "message_sent", install: install.id, eventTimestamp: frame.eventTimestamp, eventTimezone: frame.eventTimezone ?? install.timezone, sentBy: frame.sentBy }));
   }
 
   async webSocketClose(ws) {

@@ -12,6 +12,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { inviteIn } from "./invite-of.mjs";
 
+// Made-up people, new on every run: kept out of the relay's usage counts.
+process.env.COFFEEHOUSE_NO_COUNT = "1";
+
 const relay = process.argv[2] || "http://localhost:8787";
 const serverJs = path.join(path.dirname(fileURLToPath(import.meta.url)), "../dist/server.mjs");
 delete process.env.CLAUDE_PLUGIN_DATA;

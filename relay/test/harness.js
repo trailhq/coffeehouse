@@ -2,6 +2,7 @@
 // SQLite from node:sqlite, a Durable Object namespace that hands out one
 // instance per name, and requests built like the Worker builds them.
 
+import fs from "node:fs";
 import { register } from "node:module";
 
 register(
@@ -64,4 +65,35 @@ export function namespace(Class, env) {
 
 export function post(path, body) {
   return new Request(`https://relay.test${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+}
+
+// The part of the D1 API metrics.js uses, over an in-memory SQLite with the
+// real migrations applied, in order.
+export function fakeD1() {
+  const db = new sqlite.DatabaseSync(":memory:");
+  const dir = new URL("../migrations/", import.meta.url);
+  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()) {
+    db.exec(fs.readFileSync(new URL(file, dir), "utf8"));
+  }
+  const d1 = {
+    raw: db,
+    prepare(sql) {
+      let args = [];
+      const stmt = {
+        bind(...a) {
+          args = a;
+          return stmt;
+        },
+        async run() {
+          db.prepare(sql).run(...args);
+          return { success: true };
+        },
+        async all() {
+          return { results: db.prepare(sql).all(...args).map((r) => ({ ...r })) };
+        },
+      };
+      return stmt;
+    },
+  };
+  return d1;
 }
