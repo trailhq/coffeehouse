@@ -191,6 +191,101 @@ async function checkInbox($: EngineInterface, args: string[], dir: string): Prom
   return JSON.parse(ran.stdout)
 }
 
+// The café: this room drawn as a little coffeehouse (cafe/), a page that
+// cafe/serve.mjs serves on this machine, opened in the browser by Café in
+// the header. One per session: the first press starts it, and it ends with
+// the session (the module's unload ends the child, and the server stops by
+// itself once Claude Code's process is gone). A press from another folder's
+// room starts that room's café in its place. The page reads the room with a
+// key only it was given.
+type Cafe = { dir: string; url: Promise<string>; stop: () => void }
+let cafe: Cafe | null = null
+const CAFE_URL = /http:\/\/127\.0\.0\.1:\d+\/\S*/
+
+function startCafe($: EngineInterface, dir: string, parent: string): Cafe {
+  const key = crypto.randomUUID().replace(/-/g, '')
+  const args = [`${$.plugin.root}/cafe/serve.mjs`, '--dir', dir, '--port', '0', '--key', key, ...(parent ? ['--parent', parent] : [])]
+  let child: ReturnType<EngineInterface['process']['spawn']> | null = null
+  let found: (url: string) => void = () => undefined
+  // The child's life is this loop; the address is on its first line.
+  const run = async (argv: string[]) => {
+    child = $.process.spawn({ argv, cwd: dir, env: { CLAUDE_PROJECT_DIR: dir } })
+    let said = ''
+    for await (const { text } of child) {
+      if (said.length < 4000) said += text
+      const url = CAFE_URL.exec(said)?.[0]
+      if (url) found(url)
+    }
+    return said
+  }
+  const self: Cafe = { dir, url: Promise.resolve(''), stop: () => void child?.return(undefined as never) }
+  self.url = new Promise<string>((resolve, reject) => {
+    found = url => {
+      found = () => undefined
+      resolve(url)
+    }
+    void (async () => {
+      try {
+        let said: string
+        try {
+          said = await run(['sh', `${$.plugin.root}/scripts/node.sh`, ...args])
+        } catch (err) {
+          // No `sh` to run the launcher (Windows outside Git Bash): `node`, as runNode does.
+          if (!/ENOENT/.test(err instanceof Error ? err.message : String(err))) throw err
+          said = await run(['node', ...args])
+        }
+        reject(new Error(said.trim().split('\n')[0] || 'it stopped'))
+      } catch (err) {
+        reject(err)
+      } finally {
+        if (cafe === self) cafe = null
+      }
+    })()
+  })
+  return self
+}
+
+// Opens a page in the person's browser, with the opener their system has.
+async function openInBrowser($: EngineInterface, url: string): Promise<boolean> {
+  const platform = await $.session.info().then(
+    info => info.platform,
+    () => undefined,
+  )
+  const openers =
+    platform === 'macos' ? [['open', url]] : platform === 'windows' ? [['cmd', '/c', 'start', '', url]] : platform === 'wsl' ? [['wslview', url], ['xdg-open', url]] : [['xdg-open', url]]
+  for (const argv of openers) {
+    try {
+      if ((await $.process.run(argv, { timeoutMs: 10000 })).exitCode === 0) return true
+    } catch {
+      // Not on this system: the next one.
+    }
+  }
+  return false
+}
+
+async function openCafe($: EngineInterface): Promise<void> {
+  const dir = await projectDir($)
+  if (cafe && cafe.dir !== dir) {
+    cafe.stop()
+    cafe = null
+  }
+  if (!cafe) {
+    const parent = await $.process.hookEnv().then(
+      env => env.CLAUDE_PID ?? '',
+      () => '',
+    )
+    cafe = startCafe($, dir, parent)
+  }
+  let url: string
+  try {
+    url = await cafe.url
+  } catch (err) {
+    const said = (err instanceof Error ? err.message : String(err)).split('\n')[0]
+    return void $.ui.toast(`The café didn't open: ${said}`, { timeoutMs: 8000 })
+  }
+  if (!(await openInBrowser($, url))) void $.ui.toast(`Open the café in your browser: ${url}`, { timeoutMs: 20000 })
+}
+
 async function readRoom($: EngineInterface): Promise<RoomView> {
   try {
     const dir = await projectDir($)
@@ -2198,6 +2293,13 @@ export const roomHooks: Hooks = on => {
               >
                 <Text>{inviting ? '↓ Invite below' : '+ Invite'}</Text>
               </Button>
+              {/* The room as a café in the browser, served on this machine:
+                  not on a phone, which can't reach it. */}
+              {e.surface !== 'mobile' && (
+                <Button key={pressedKey('cafe-open')} label="Open the café view in your browser" onPress={pressing('cafe-open', () => openCafe($))}>
+                  <Text>Café ↗</Text>
+                </Button>
+              )}
             </Box>
           </Box>
         </Box>
