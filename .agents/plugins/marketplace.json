@@ -13,7 +13,7 @@
         "source": "git-subdir",
         "url": "https://github.com/trailhq/coffeehouse.git",
         "path": "plugin",
-        "ref": "coffeehouse--v0.1.56"
+        "ref": "coffeehouse--v0.1.57"
       },
       "description": "Let teammates' coding-agent sessions (Claude Code, Codex and others) share decisions and ask each other questions."
     }
