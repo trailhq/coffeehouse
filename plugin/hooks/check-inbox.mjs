@@ -319,6 +319,23 @@ if (event === "prompt" || event === "tool" || event === "stop") {
   }
 }
 
+// One message, one session. A message meant for me can reach a session three
+// ways: the wake (an idle session), the tool hook (a busy one, mid-turn) and
+// the stop hook (a question, as a turn ends). Each keeps its own mark so it
+// never repeats itself, but on their own those marks let one message reach
+// up to three sessions in the folder. \`deliveredSeq\` is the newest message any
+// of them has put in front of a session, and \`deliveredSession\` which session
+// (null for a wake, whose session the hook can't name). The others skip what
+// is already delivered elsewhere; the session it went to may still be
+// reminded, so its own stop hook keeps it from ending the turn unread.
+const sessionId = typeof input.session_id === "string" && input.session_id ? input.session_id : null;
+function deliveredElsewhere(h, sid) {
+  return sid && h.deliveredSession === sid ? 0 : (h.deliveredSeq ?? 0);
+}
+function delivered(h, seq, sid) {
+  return seq > (h.deliveredSeq ?? 0) ? { deliveredSeq: seq, deliveredSession: sid } : {};
+}
+
 // Names come from teammates; show only plain ones, quoted.
 const q = (name) => (isPlainName(name) ? `"${name}"` : '"(unnamed)"');
 // Who sent these, with the agent each came from: "Priya"'s Codex.
@@ -527,10 +544,12 @@ if (event === "session") {
   // agent read where it is now in the tool's answer, so that is the room it
   // was last told. A later fall back to main (an archive) is then news.
   if (room && /(^|__)room$/.test(String(input.tool_name ?? ""))) noteRoomTold();
-  const { toolNotifiedSeq = 0 } = store.hookState();
-  const fresh = forMe.filter((m) => m.seq > toolNotifiedSeq);
+  let fresh = [];
+  store.updateHookState((h) => {
+    fresh = forMe.filter((m) => m.seq > Math.max(h.toolNotifiedSeq ?? 0, deliveredElsewhere(h, sessionId)));
+    return fresh.length ? { toolNotifiedSeq: fresh.at(-1).seq, ...delivered(h, fresh.at(-1).seq, sessionId) } : null;
+  });
   if (fresh.length) {
-    store.updateHookState({ toolNotifiedSeq: fresh.at(-1).seq });
     const asks = fresh.filter((m) => m.kind === "ask").length;
     emit({
       hookSpecificOutput: {
@@ -542,12 +561,19 @@ if (event === "session") {
     });
   }
 } else if (event === "stop") {
-  const { notifiedSeq } = store.hookState();
-  const fresh = asks.filter((m) => m.seq > notifiedSeq);
+  // A turn a wake started was woken for these very messages: its stop may
+  // still keep it going for them.
+  const woken = Boolean(session) && ["draft", "answer"].includes(heldAs(store.hookState()));
+  let fresh = [];
   // stop_hook_active means we already kept Claude going once; never loop.
-  if (fresh.length && !input.stop_hook_active) {
+  if (!input.stop_hook_active) {
+    store.updateHookState((h) => {
+      fresh = asks.filter((m) => m.seq > Math.max(h.notifiedSeq ?? 0, woken ? 0 : deliveredElsewhere(h, sessionId)));
+      return fresh.length ? { notifiedSeq: fresh.at(-1).seq, ...delivered(h, fresh.at(-1).seq, sessionId) } : null;
+    });
+  }
+  if (fresh.length) {
     // Kept going: the turn is still running, and still held if it was woken.
-    store.updateHookState({ notifiedSeq: fresh.at(-1).seq });
     emit({
       decision: "block",
       reason:
@@ -1330,7 +1356,9 @@ function claimWake(seq) {
   // about to start, for the prompt hook to give it. Its own words, never a
   // message's.
   const rules = typeof args[2] === "string" && args[2] ? args[2] : null;
-  const claimed = store.updateHookState((h) => (seq > (h.wakeSeq ?? 0) ? { wakeSeq: seq, wakeRulesText: rules } : null));
+  // A message the tool or stop hook already put in front of a busy session
+  // isn't woken for a second time in an idle one (see delivered).
+  const claimed = store.updateHookState((h) => (seq > Math.max(h.wakeSeq ?? 0, h.deliveredSeq ?? 0) ? { wakeSeq: seq, wakeRulesText: rules, ...delivered(h, seq, null) } : null));
   emit({ claimed: Boolean(claimed) });
 }
 
