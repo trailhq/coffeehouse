@@ -47,6 +47,19 @@ test("every file the copy's manifest, hooks and server entry name is in it", () 
   for (const file of named) assert.ok(inCopy(file), file);
 });
 
+test("every file of the plugin the hooks module starts is in it", () => {
+  const code = files.filter((f) => /^hooks\/.*\.tsx?$/.test(f));
+  const started = new Set();
+  for (const file of code) {
+    for (const m of fs.readFileSync(path.join(copy, file), "utf8").matchAll(/\$\{\$\.plugin\.root\}\/([\w./-]+)/g)) started.add(m[1]);
+  }
+  // check-inbox.mjs, node.sh and the café's server at least.
+  assert.ok(started.has("cafe/serve.mjs") && started.size >= 3, [...started].join(", "));
+  for (const file of started) assert.ok(inCopy(file), file);
+  // The café's server serves its page and scripts from beside it.
+  for (const file of ["index.html", "cafe.js", "model.js", "room-data.mjs"]) assert.ok(inCopy(path.join("cafe", file)), file);
+});
+
 test("every file the copy's code imports from the plugin is in it", () => {
   const code = files.filter((f) => /\.(mjs|ts|tsx)$/.test(f) && !f.startsWith("server/dist/"));
   let seen = 0;

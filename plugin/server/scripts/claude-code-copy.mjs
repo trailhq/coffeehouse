@@ -21,12 +21,15 @@ import { fileURLToPath } from "node:url";
 //               the readable source of the bundle in server/dist.
 //   scripts     node.sh, which the hooks module runs to say when there is no
 //               Node.
+//   cafe        the café page and the server that serves it, which the room
+//               pane's Café button starts.
 // Left out: tests/ and server/test, the Codex and Grok adapters and
 // manifests, and the server's package files and build scripts (the server
 // reads its version from plugin.json when it has no package.json).
 export const SHIPPED = [
   ".claude-plugin",
   "adapters/claude-code",
+  "cafe",
   "hooks",
   "scripts",
   "server/dist",
