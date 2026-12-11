@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fakeD1, installSocketRuntime, namespace, opts } from "./harness.js";
+import { fakeD1, installSocketRuntime, namespace, opts, trackMetrics } from "./harness.js";
 
 const { Room } = await import("../src/index.js");
 const { Directory } = await import("../src/directory.js");
@@ -74,8 +74,9 @@ async function setup() {
   };
   const say = (ws, frame) => room.webSocketMessage(ws, JSON.stringify(frame));
   // Metrics writes are fired and forgotten; let them land.
+  const settle = await trackMetrics();
   const events = async () => {
-    await new Promise((r) => setTimeout(r, 10));
+    await settle();
     return METRICS.raw.prepare("SELECT event, install_id, event_timestamp, event_timezone, received_timestamp, sent_by FROM events ORDER BY rowid").all().map((r) => ({ ...r }));
   };
   return { join, say, events };
@@ -147,8 +148,9 @@ async function house(visibility = "public") {
     return accepted.at(-1);
   };
   const say = (ws, frame) => room.webSocketMessage(ws, JSON.stringify(frame));
+  const settle = await trackMetrics();
   const events = async () => {
-    await new Promise((r) => setTimeout(r, 10));
+    await settle();
     return METRICS.raw.prepare(`SELECT ${PROPS} FROM events ORDER BY rowid`).all().map((r) => ({ ...r }));
   };
   const seatHouse = () => METRICS.raw.prepare("SELECT DISTINCT room FROM seat_days").all()[0]?.room;

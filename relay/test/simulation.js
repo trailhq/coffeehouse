@@ -22,7 +22,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { installEvents, installIdFor, installReport, noteAgent, noteVersion, readInstall } from "../../plugin/server/src/install.mjs";
-import { fakeD1, installSocketRuntime, namespace } from "./harness.js";
+import { fakeD1, installSocketRuntime, namespace, trackMetrics } from "./harness.js";
 
 const RELAY = "https://relay.sim";
 const LA = "America/Los_Angeles";
@@ -75,7 +75,14 @@ export const WEEK = [
 
 // Runs the week. Gives back the database (with .raw, the SQLite itself), and
 // each person's install id on the relay (null for someone who opted out).
-export async function runSimulation() {
+export function runSimulation() {
+  return runTimeline(WEEK, PEOPLE, { optedOut: OPTED_OUT });
+}
+
+// Runs any timeline of [Los Angeles time, who, what, details], in order, for
+// the people named: install, start (a coffeehouse), join (one), say, room
+// (start a room inside one) and roomjoin (join a room inside one).
+export async function runTimeline(timeline, names, { optedOut = new Set() } = {}) {
   installSocketRuntime();
   const { default: worker, Room } = await import("../src/index.js");
   const { Directory } = await import("../src/directory.js");
@@ -84,8 +91,9 @@ export async function runSimulation() {
   const env = { METRICS: db };
   env.ROOMS = namespace(Room, env);
   env.DIRECTORY = namespace(Directory, env);
-  const pending = [];
-  const ctx = { waitUntil: (p) => pending.push(p) };
+  const ctx = { waitUntil() {} };
+  // Metrics writes are fired and forgotten: each step lets them land first.
+  const settle = await trackMetrics();
 
   // The simulated clock: every Date in the relay's code reads it.
   const RealDate = globalThis.Date;
@@ -98,20 +106,16 @@ export async function runSimulation() {
       return current;
     }
   };
-  // Metrics writes are fired and forgotten: let them land.
-  const settle = async () => {
-    await Promise.all(pending.splice(0));
-    for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 2));
-  };
 
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-sim-"));
   const people = new Map(
-    PEOPLE.map((name) => [
+    names.map((name) => [
       name,
       {
         name,
-        home: fs.mkdtempSync(path.join(os.tmpdir(), `coffeehouse-sim-${name.toLowerCase()}-`)),
+        home: path.join(scratch, name.toLowerCase()),
         member: `${name}${"m".repeat(43)}`.slice(0, 43),
-        optedOut: OPTED_OUT.has(name),
+        optedOut: optedOut.has(name),
         sockets: new Map(),
         sent: 0,
         made: null,
@@ -126,6 +130,7 @@ export async function runSimulation() {
   // opted out.
   const install = async (p, { agent, version = "0.1.58" }) => {
     if (p.optedOut) return;
+    fs.mkdirSync(p.home, { recursive: true });
     p.made = readInstall(p.home, { now: current, timezone: LA });
     p.installId = installIdFor(p.made.secret, RELAY);
     noteAgent(p.home, agent, { now: current, timezone: LA });
@@ -180,7 +185,7 @@ export async function runSimulation() {
     p.sent += 1;
     return frame(p, key, {
       type: "send",
-      id: `${p.name.toLowerCase()}${p.sent}`,
+      id: `${p.name}-${p.sent}`,
       payload: "sealed",
       event: "message_sent",
       event_timestamp: new Date(current).toISOString(),
@@ -192,9 +197,11 @@ export async function runSimulation() {
 
   const room = (p, { house: key, room: rid }) => frame(p, key, { type: "room_create", rid, meta: "sealed", visibility: "public" });
 
-  const act = { install, start, join, say, room };
+  const roomjoin = (p, { house: key, room: rid }) => frame(p, key, { type: "room_join", room: rid });
+
+  const act = { install, start, join, say, room, roomjoin };
   try {
-    for (const [local, name, what, details] of WEEK) {
+    for (const [local, name, what, details] of timeline) {
       await settle();
       current = la(local);
       await act[what](people.get(name), details);
@@ -202,6 +209,7 @@ export async function runSimulation() {
     await settle();
   } finally {
     globalThis.Date = RealDate;
+    fs.rmSync(scratch, { recursive: true, force: true });
   }
   return { db, people: [...people.values()].map((p) => ({ name: p.name, installId: p.installId })) };
 }

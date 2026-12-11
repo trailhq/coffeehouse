@@ -132,3 +132,27 @@ export function installSocketRuntime() {
     }
   };
 }
+
+// Waits for the usage counts' writes, which the relay fires and forgets:
+// every Metrics write made since `trackMetrics()` was first called has
+// landed once `settle()` resolves. A test or a simulation reads the counts
+// after it.
+const pendingWrites = [];
+
+export async function trackMetrics() {
+  const { Metrics } = await import("../src/metrics.js");
+  for (const name of ["eventRecorded", "seatActive", "roomCreated", "badgeViewed"]) {
+    const write = Metrics.prototype[name];
+    if (write.tracked) continue;
+    const tracked = function (...args) {
+      const p = write.apply(this, args);
+      pendingWrites.push(p);
+      return p;
+    };
+    tracked.tracked = true;
+    Metrics.prototype[name] = tracked;
+  }
+  return async () => {
+    while (pendingWrites.length) await Promise.allSettled(pendingWrites.splice(0));
+  };
+}

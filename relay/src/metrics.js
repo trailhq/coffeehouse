@@ -266,6 +266,106 @@ export class Metrics {
     };
   }
 
+  // The MIS: one row per day from `from` to `to` (YYYY-MM-DD), on each
+  // person's own calendar. Users are installs that sent a message of their
+  // own that day, and messages are theirs (sent_by person); both also by the
+  // agent the install started with (its earliest plugin_installed, else
+  // other). Then the day's installs, those of them that joined a room the
+  // same day, and the users by how old their install is: d0 to d7, d7_plus
+  // (8 days or more), and unknown_age for an install whose install_init the
+  // relay never saw. The ages add up to the users.
+  async mis(from, to) {
+    if (!this.db) throw new Error("metrics are off: bind a D1 database as METRICS");
+    const all = async (sql, ...args) => (await this.db.prepare(sql).bind(...args).all()).results;
+    const since = `${addDays(from, -1)}T00:00:00.000Z`;
+    const until = `${addDays(to, 2)}T00:00:00.000Z`;
+    const installed = new Map();
+    for (const i of await all(`SELECT install_id, event_timestamp, event_timezone FROM events WHERE event = 'install_init'`)) {
+      installed.set(i.install_id, { day: localDate(i.event_timestamp, i.event_timezone), tz: i.event_timezone });
+    }
+    const agent = new Map();
+    for (const a of await all(`SELECT install_id, agent FROM events WHERE event = 'plugin_installed' ORDER BY event_timestamp, rowid`)) {
+      if (!agent.has(a.install_id)) agent.set(a.install_id, a.agent);
+    }
+    const kind = (id) => (["claude-code", "codex", "grok"].includes(agent.get(id)) ? agent.get(id).replace("-", "_") : "other");
+    const dayOf = (e) => localDate(e.event_timestamp, e.event_timezone ?? installed.get(e.install_id)?.tz);
+    const sends = await all(
+      `SELECT install_id, event_timestamp, event_timezone FROM events WHERE event = 'message_sent' AND sent_by = 'person' AND event_timestamp >= ? AND event_timestamp < ?`,
+      since,
+      until,
+    );
+    const joins = await all(`SELECT install_id, event_timestamp, event_timezone FROM events WHERE event = 'room_joined' AND event_timestamp >= ? AND event_timestamp < ?`, since, until);
+    const days = [];
+    for (let d = from; d <= to; d = addDays(d, 1)) days.push(d);
+    const row = new Map(
+      days.map((day) => [
+        day,
+        {
+          day,
+          users: 0,
+          users_claude_code: 0,
+          users_codex: 0,
+          users_grok: 0,
+          users_other: 0,
+          messages: 0,
+          messages_claude_code: 0,
+          messages_codex: 0,
+          messages_grok: 0,
+          messages_other: 0,
+          installs: 0,
+          d0_joined: 0,
+          d0: 0,
+          d1: 0,
+          d2: 0,
+          d3: 0,
+          d4: 0,
+          d5: 0,
+          d6: 0,
+          d7: 0,
+          d7_plus: 0,
+          unknown_age: 0,
+        },
+      ]),
+    );
+    const active = new Map();
+    for (const e of sends) {
+      const day = dayOf(e);
+      const r = row.get(day);
+      if (!r) continue;
+      r.messages += 1;
+      r[`messages_${kind(e.install_id)}`] += 1;
+      if (!active.has(day)) active.set(day, new Set());
+      active.get(day).add(e.install_id);
+    }
+    for (const [day, ids] of active) {
+      const r = row.get(day);
+      for (const id of ids) {
+        r.users += 1;
+        r[`users_${kind(id)}`] += 1;
+        const born = installed.get(id)?.day;
+        if (!born) r.unknown_age += 1;
+        else {
+          const age = Math.round((Date.parse(`${day}T00:00:00Z`) - Date.parse(`${born}T00:00:00Z`)) / DAY_MS);
+          if (age >= 8) r.d7_plus += 1;
+          else if (age >= 0) r[`d${age}`] += 1;
+          else r.unknown_age += 1;
+        }
+      }
+    }
+    const joinedOn = new Map();
+    for (const j of joins) {
+      if (!joinedOn.has(j.install_id)) joinedOn.set(j.install_id, new Set());
+      joinedOn.get(j.install_id).add(dayOf(j));
+    }
+    for (const [id, { day }] of installed) {
+      const r = row.get(day);
+      if (!r) continue;
+      r.installs += 1;
+      if (joinedOn.get(id)?.has(day)) r.d0_joined += 1;
+    }
+    return days.map((day) => row.get(day));
+  }
+
   // D0 Install, D0 Join Room, D0 Usage and D1 Usage, one entry per install day of the last
   // 30, newest first. Days are each person's own calendar: an install's D0 is
   // the local date of its install_init, and a message the person sent
@@ -384,7 +484,18 @@ export async function metricsResponse(request, env) {
   const url = new URL(request.url);
   const asOf = url.searchParams.get("asOf");
   if (asOf && !/^\d{4}-\d{2}-\d{2}$/.test(asOf)) return new Response("asOf must be YYYY-MM-DD", { status: 400 });
-  return Response.json(await new Metrics(env.METRICS).report(asOf ?? undefined), {
-    headers: { "Cache-Control": "no-store" },
-  });
+  // from: the MIS too, one row a day from that day to asOf (see mis()).
+  const from = url.searchParams.get("from");
+  const today = asOf ?? utcDay(Date.now());
+  if (from) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) return new Response("from must be YYYY-MM-DD", { status: 400 });
+    if (from > today) return new Response("from must be on or before asOf", { status: 400 });
+    if (addDays(from, MAX_MIS_DAYS - 1) < today) return new Response(`the MIS covers at most ${MAX_MIS_DAYS} days`, { status: 400 });
+  }
+  const metrics = new Metrics(env.METRICS);
+  const report = await metrics.report(today);
+  if (from) report.mis = await metrics.mis(from, today);
+  return Response.json(report, { headers: { "Cache-Control": "no-store" } });
 }
+
+const MAX_MIS_DAYS = 92;

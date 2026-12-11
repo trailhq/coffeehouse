@@ -261,3 +261,52 @@ test("an event missing what makes it that event is not kept; a value outside its
   await happen(m, "house_created", { house: HOUSE, houseVisibility: "secret" });
   assert.deepEqual(props(db).map((r) => [r.event, r.house_visibility]), [["house_created", null]]);
 });
+
+// The MIS: for each day, who used Coffeehouse and how old their install was
+// that day, on each person's own calendar. Users are installs that sent a
+// message of their own; by agent, the agent the install started with. Dn is
+// an install n days old that day; D7+ is 8 or more days old. An install whose
+// install_init the relay never saw (from before install ids) has no age.
+test("the MIS counts each day's users by how old their install is, and by the agent it started with", async () => {
+  const m = new Metrics(fakeD1());
+  const ev = (event, install, at, extra = {}) => m.eventRecorded({ event, install, eventTimestamp: at, eventTimezone: LA, now: Date.parse(at) + 1000, ...extra });
+  const house = { house: "a1b2c3d4e5f6a7b8c9d0e1f2", houseVisibility: "public", roomVisibility: "public" };
+  // A: installed Dec 1 in Claude Code; talks Dec 1, Dec 2 and Dec 10 (9 days old); an auto-answer Dec 3.
+  await ev("install_init", INSTALL_A, "2026-12-01T18:00:00.000Z");
+  await ev("plugin_installed", INSTALL_A, "2026-12-01T18:00:00.000Z", { agent: "claude-code" });
+  for (const at of ["2026-12-01T19:00:00.000Z", "2026-12-02T19:00:00.000Z", "2026-12-02T20:00:00.000Z", "2026-12-10T19:00:00.000Z"]) await ev("message_sent", INSTALL_A, at, { ...house, sentBy: "person" });
+  await ev("message_sent", INSTALL_A, "2026-12-03T19:00:00.000Z", { ...house, sentBy: "automatic" });
+  // B: installed at 10:30 pm Dec 2 in Los Angeles (Dec 3 in UTC) in Codex, joins and talks that night; talks again Dec 9 (7 days old).
+  await ev("install_init", INSTALL_B, "2026-12-03T06:30:00.000Z");
+  await ev("plugin_installed", INSTALL_B, "2026-12-03T06:30:00.000Z", { agent: "codex" });
+  await ev("room_joined", INSTALL_B, "2026-12-03T07:00:00.000Z", house);
+  await ev("message_sent", INSTALL_B, "2026-12-03T07:10:00.000Z", { ...house, sentBy: "person" });
+  await ev("message_sent", INSTALL_B, "2026-12-09T19:00:00.000Z", { ...house, sentBy: "person" });
+  // C: from before install ids, so no install_init: talks Dec 2.
+  await ev("message_sent", INSTALL_C, "2026-12-02T21:00:00.000Z", { ...house, sentBy: "person" });
+
+  const mis = await m.mis("2026-12-01", "2026-12-10");
+  assert.equal(mis.length, 10);
+  const zero = { users: 0, users_claude_code: 0, users_codex: 0, users_grok: 0, users_other: 0, messages: 0, messages_claude_code: 0, messages_codex: 0, messages_grok: 0, messages_other: 0, installs: 0, d0_joined: 0, d0: 0, d1: 0, d2: 0, d3: 0, d4: 0, d5: 0, d6: 0, d7: 0, d7_plus: 0, unknown_age: 0 };
+  const day = (d) => mis.find((r) => r.day === d);
+  assert.deepEqual(day("2026-12-01"), { ...zero, day: "2026-12-01", users: 1, users_claude_code: 1, messages: 1, messages_claude_code: 1, installs: 1, d0: 1 });
+  assert.deepEqual(day("2026-12-02"), { ...zero, day: "2026-12-02", users: 3, users_claude_code: 1, users_codex: 1, users_other: 1, messages: 4, messages_claude_code: 2, messages_codex: 1, messages_other: 1, installs: 1, d0_joined: 1, d0: 1, d1: 1, unknown_age: 1 });
+  assert.deepEqual(day("2026-12-03"), { ...zero, day: "2026-12-03" }, "an auto-answer is nobody's usage");
+  assert.deepEqual(day("2026-12-09"), { ...zero, day: "2026-12-09", users: 1, users_codex: 1, messages: 1, messages_codex: 1, d7: 1 });
+  assert.deepEqual(day("2026-12-10"), { ...zero, day: "2026-12-10", users: 1, users_claude_code: 1, messages: 1, messages_claude_code: 1, d7_plus: 1 });
+  for (const r of mis) assert.equal(r.d0 + r.d1 + r.d2 + r.d3 + r.d4 + r.d5 + r.d6 + r.d7 + r.d7_plus + r.unknown_age, r.users, `${r.day}: the ages add up to the users`);
+});
+
+test("GET /metrics gives the MIS from a day the caller names up to asOf, at most 92 days of it", async () => {
+  const env = { METRICS: fakeD1(), METRICS_TOKEN: "s3cret" };
+  const get = (q) => metricsResponse(new Request(`https://relay/metrics?${q}`, { headers: { Authorization: "Bearer s3cret" } }), env);
+  const body = await (await get("asOf=2026-12-10&from=2026-12-01")).json();
+  assert.deepEqual(
+    body.mis.map((r) => r.day),
+    Array.from({ length: 10 }, (_, i) => addDays("2026-12-01", i)),
+  );
+  assert.equal("mis" in (await (await get("asOf=2026-12-10")).json()), false, "only when asked");
+  assert.equal((await get("asOf=2026-12-10&from=2026-09-01")).status, 400, "more than 92 days");
+  assert.equal((await get("asOf=2026-12-10&from=2026-12-11")).status, 400, "after asOf");
+  assert.equal((await get("asOf=2026-12-10&from=yesterday")).status, 400);
+});
