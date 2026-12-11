@@ -66,17 +66,18 @@ test("the invite a teammate receives works for any agent, and leaves the install
   assert.doesNotMatch(plain, /Install|#quickstart/, "installing is the other message");
 });
 
-test("the install message gives Claude Code's two commands and says to restart, from the package's own repository", async () => {
+test("the install message gives Claude Code's two commands and says to reload, not restart, from the package's own repository", async () => {
   const { installText } = await import("../src/agent.mjs");
   const text = installText("https://github.com/acme/coffeehouse.git");
   const lines = text.split("\n");
   assert.ok(lines.includes("claude plugin marketplace add acme/coffeehouse && claude plugin install coffeehouse@coffeehouse"), "one line to paste in a terminal: " + text);
   assert.match(text, /terminal/);
-  assert.match(text, /restart Claude Code/);
+  assert.match(text, /\/reload-plugins/);
+  assert.doesNotMatch(text, /restart Claude Code/);
   const plain = installText(null);
   assert.doesNotMatch(plain, /claude plugin|acme/);
   assert.match(plain, /Claude Code/);
-  assert.match(plain, /restart/);
+  assert.match(plain, /\/reload-plugins/);
   for (const t of [text, plain, installText("https://gitlab.example.com/acme/coffeehouse")]) assert.doesNotMatch(t, /coding agent|another agent/i, "the install steps name Claude Code, not agents in general");
   assert.doesNotMatch(installText("https://gitlab.example.com/acme/coffeehouse"), /plugin marketplace/, "only a GitHub repository makes a marketplace command");
   assert.doesNotMatch(installText("javascript:alert(1)"), /javascript:/);

@@ -68,7 +68,7 @@ import { vetSkill } from "../server/src/review-skill.mjs";
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
-import { MAIN_ROOM, Store, closesAsk, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, settings, toldNoRoom } from "../server/src/store.mjs";
+import { MAIN_ROOM, Store, closesAsk, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom } from "../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features and
 // --agent flags. --agent names the agent whose sessions these are, the same
@@ -292,17 +292,33 @@ if (event === "session" && declaredFeatures(DECLARED).includes("status-command")
   }
 }
 if (session && event === "session") startSession();
+// Coffeehouse installed (or reloaded) in a session already running, with
+// /reload-plugins: Claude Code ran no SessionStart for it, so its first
+// prompt says what the session's start would have (see sessionStarted).
+const startKey = typeof input.session_id === "string" && input.session_id ? input.session_id : claudePid;
+let lateStart = false;
+if (startKey && (event === "session" || event === "prompt")) {
+  try {
+    // Only a prompt the person typed: a wake's turn leads with its own rules.
+    lateStart = event === "prompt" && !isShortWake(input.prompt) && !sessionStarted(homeDir(), startKey);
+    if (event === "session" || lateStart) noteSessionStarted(homeDir(), startKey);
+  } catch {
+    // Saying it late is never worth failing the hook for.
+    lateStart = false;
+  }
+}
+const START_EVENT = event === "session" ? "SessionStart" : "UserPromptSubmit";
 if (session && event === "prompt") startTurn();
 if (session && event === "tool") {
   touchSession();
   noteWokenAnswer();
 }
 if (!room) {
-  if (event === "session") {
+  if (event === "session" || lateStart) {
     offerRepoRoom();
     if (!emitted) sayInstalled();
   }
-  if (event === "prompt") offerAfterFailedJoin();
+  if (event === "prompt" && !emitted) offerAfterFailedJoin();
   if (event === "stop") endTurn();
   process.exit(0);
 }
@@ -336,36 +352,7 @@ const summary =
   (forMe.length ? `, ${forMe.length} of them for you${asks.length ? `, including ${asks.length} question(s)` : ""}` : ", none addressed to you");
 
 if (event === "session") {
-  const { others } = roomPresence(store.state(), room.name);
-  const lines = [
-    FEATURES.commands
-      ? `This project is in a coffeehouse as ${room.name}. Teammates' Claudes can send you notes; use the coffeehouse skill.`
-      : `This project is in a coffeehouse as ${room.name}. Teammates' coding agents can send you notes: read them with the inbox tool. Your user sees every message before the send tool sends it: unless they gave you the exact words, show them the exact message word for word as a quote and ask "Send it?" first, even when they asked for it.`,
-  ];
-  // Which coffeehouse and which room inside it, once it has more than main.
-  const inner = house.rooms().list;
-  if (inner.length) {
-    const called = cleanLabel(room.label ?? "");
-    const joinable = inner.filter((r) => !r.joined && isRoomName(r.name)).map((r) => `"${r.name}"`);
-    const also = [...(store.rid ? ['"main"'] : []), ...inner.filter((r) => r.joined && r.id !== store.rid).map((r) => `"${r.name}"`)];
-    lines.push(
-      `${called ? `The coffeehouse is ${JSON.stringify(called)}. ` : ""}It has rooms: your user is in "${store.roomName()}", and messages go there unless they name another room.` +
-        (also.length ? ` They also follow ${also.join(", ")}.` : "") +
-        (joinable.length ? ` Rooms they can join with the room tool: ${joinable.join(", ")}.` : ""),
-    );
-  }
-  if (unread.length) lines.push(`${summary}. Read them with the inbox tool when it fits.`);
-  const news = store.elsewhere().filter((e) => e.unread);
-  if (news.length) lines.push(`In their other rooms: ${news.map((e) => `${e.unread} new in "${e.name}"${e.forMe ? ` (${e.forMe} for you)` : ""}`).join(", ")}.`);
-  if (others.length) lines.push(presenceLine(store.state(), room.name, { show: q }));
-  // The server found the room's saved relay gone: offer the move, once per
-  // move, so a person who said no isn't asked every session.
-  const move = pendingMove(store.state(), room);
-  if (move && store.hookState().moveOffered !== moveKey(move)) {
-    lines.push(moveOffer(move));
-    store.updateHookState({ moveOffered: moveKey(move) });
-  }
-  noteRoomTold();
+  const lines = startLines();
   emit({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join(" ") } });
 } else if (event === "prompt") {
   const lines = [];
@@ -378,6 +365,7 @@ if (event === "session") {
   const gone = moved === MAIN_ROOM && toldRoom && toldRoom !== house.hookState().archivedByMe && house.rooms().archived.some((r) => r.name === toldRoom) ? toldRoom : null;
   if (gone) lines.push(`coffeehouse: The room "${gone}" was archived, so you're in main now: nothing more can be sent to "${gone}", and messages go to main. Tell the user this in one line before anything else.`);
   else if (moved) lines.push(`coffeehouse: You're in "${moved}" now (the room changed since your last turn): messages go there, and the inbox and status tools read it.`);
+  if (lateStart) lines.push(...startLines({ late: true }));
   // A room the person started from the pane: its note for main, offered
   // now, once, as /room's create answer would have.
   // Only in the folder whose pane started it (the coffeehouse's hook state
@@ -557,6 +545,44 @@ if (event === "session") {
   } else {
     endTurn();
   }
+}
+
+// What the agent is told when a session starts in a room: from SessionStart,
+// or from the first prompt of a session Coffeehouse was installed in after it
+// started (late: that prompt says the unread and who's online itself).
+function startLines({ late = false } = {}) {
+  const { others } = roomPresence(store.state(), room.name);
+  const lines = [
+    FEATURES.commands
+      ? `This project is in a coffeehouse as ${room.name}. Teammates' Claudes can send you notes; use the coffeehouse skill.`
+      : `This project is in a coffeehouse as ${room.name}. Teammates' coding agents can send you notes: read them with the inbox tool. Your user sees every message before the send tool sends it: unless they gave you the exact words, show them the exact message word for word as a quote and ask "Send it?" first, even when they asked for it.`,
+  ];
+  // Which coffeehouse and which room inside it, once it has more than main.
+  const inner = house.rooms().list;
+  if (inner.length) {
+    const called = cleanLabel(room.label ?? "");
+    const joinable = inner.filter((r) => !r.joined && isRoomName(r.name)).map((r) => `"${r.name}"`);
+    const also = [...(store.rid ? ['"main"'] : []), ...inner.filter((r) => r.joined && r.id !== store.rid).map((r) => `"${r.name}"`)];
+    lines.push(
+      `${called ? `The coffeehouse is ${JSON.stringify(called)}. ` : ""}It has rooms: your user is in "${store.roomName()}", and messages go there unless they name another room.` +
+        (also.length ? ` They also follow ${also.join(", ")}.` : "") +
+        (joinable.length ? ` Rooms they can join with the room tool: ${joinable.join(", ")}.` : ""),
+    );
+  }
+  // A late start's prompt says the unread and who's online itself.
+  if (unread.length && !late) lines.push(`${summary}. Read them with the inbox tool when it fits.`);
+  const news = store.elsewhere().filter((e) => e.unread);
+  if (news.length) lines.push(`In their other rooms: ${news.map((e) => `${e.unread} new in "${e.name}"${e.forMe ? ` (${e.forMe} for you)` : ""}`).join(", ")}.`);
+  if (others.length && !late) lines.push(presenceLine(store.state(), room.name, { show: q }));
+  // The server found the room's saved relay gone: offer the move, once per
+  // move, so a person who said no isn't asked every session.
+  const move = pendingMove(store.state(), room);
+  if (move && store.hookState().moveOffered !== moveKey(move)) {
+    lines.push(moveOffer(move));
+    store.updateHookState({ moveOffered: moveKey(move) });
+  }
+  noteRoomTold();
+  return lines;
 }
 
 // --- An agent the server wakes (see the top of this file and wake.mjs) ---
@@ -1365,7 +1391,7 @@ function offerRepoRoom() {
   const name = mine ? ` They joined it before as "${mine.name}"; offer that name.` : " Ask what name teammates should see.";
   emit({
     hookSpecificOutput: {
-      hookEventName: "SessionStart",
+      hookEventName: START_EVENT,
       additionalContext:
         `This repo has a coffeehouse${repo.roomName ? `, ${JSON.stringify(repo.roomName)},` : ""} for the people working on it: teammates' ${FEATURES.commands ? "Claude" : "coding-agent"} sessions share decisions and questions there. ` +
         "When the user first writes, mention it in one line and ask whether to join; don't join unless they say yes. " +
@@ -1417,7 +1443,7 @@ function offerListedRoom() {
     : `It's private: to join, the user asks ${(first.ask ?? []).filter(isPlainName).join(" or ") || "someone in it"} for an invite.`;
   emit({
     hookSpecificOutput: {
-      hookEventName: "SessionStart",
+      hookEventName: START_EVENT,
       additionalContext:
         `This repo has a coffeehouse, "${label}", for the people working on it. When the user first writes, mention it in one line and ask whether to join; don't join unless they say yes. ${how}`,
     },
@@ -1437,7 +1463,7 @@ function sayInstalled() {
   }
   emit({
     hookSpecificOutput: {
-      hookEventName: "SessionStart",
+      hookEventName: START_EVENT,
       additionalContext:
         `Coffeehouse is installed, and this project has no coffeehouse yet. A coffeehouse connects this session with teammates' ${FEATURES.commands ? "Claude" : "coding-agent"} sessions, so they can share decisions and ask each other questions. ` +
         `Your user can start one with ${hint(FEATURES, "start", "the start tool (ask to start a coffeehouse)")}, or join a teammate's with ${hint(FEATURES, "join", "the join tool and an invite")}. ` +

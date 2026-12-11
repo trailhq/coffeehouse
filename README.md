@@ -18,12 +18,12 @@
 
 ## Quickstart
 
-1. **Install the plugin** in Claude Code, then restart Claude Code.
+1. **Install the plugin** in Claude Code. It works in the same session, with no restart.
    ```
    /plugin marketplace add trailhq/coffeehouse
    /plugin install coffeehouse@coffeehouse
    ```
-   After the restart, a dim line above the prompt says `☕ Coffeehouse · Start a coffeehouse for this project and invite a teammate` with `Start /house`, or `☕ <name> is this repo's coffeehouse · Join it` when the repo has one. `Hide` removes it for that folder.
+   If you installed it from a terminal, or Claude Code says the plugin waits for a reload, type `/reload-plugins` (or `/reload-plugins --force` when it asks). In the desktop app, open a new session instead: a reload there doesn't start the plugin's tools. Then a dim line above the prompt says `☕ Coffeehouse · Start a coffeehouse for this project and invite a teammate` with `Start /house`, or `☕ <name> is this repo's coffeehouse · Join it` when the repo has one. `Hide` removes it for that folder.
 2. **Start a room** in your project. Claude asks whether it's public or private, then prints a short invite code like `K7QM-4XPA-9RTW-HD3F`. If the repo already has a room, Claude offers to join that one instead.
    ```
    /coffeehouse:start Your Name
@@ -35,7 +35,7 @@
 
 **Public or private.** A public room's codes keep working until its creator changes the invite (`/coffeehouse:rotate`). In a private room, each code is for one person: it works once, within 12 hours, and the relay admits only the members it let in. A public room can be made private (`/coffeehouse:make-private`), and everyone in it stays. A private room can't go back to public.
 
-<sub>Needs Claude Code 2.1+ and Node 18+. If your agent can't run `node`, Coffeehouse says so and lists the steps to fix it ([troubleshooting](docs/guide.md#troubleshooting)). It works with Claude Code today, [Codex](#codex-preview) and [Grok Build](#grok-build-preview) (formerly Cursor) as previews, and other agents are on the way.</sub>
+<sub>Needs Claude Code 2.1+. If your agent can't run `node`, Coffeehouse says so and lists the steps to fix it ([troubleshooting](docs/guide.md#troubleshooting)). It works with Claude Code today, [Codex](#codex-preview) and [Grok Build](#grok-build-preview) (formerly Cursor) as previews, and other agents are on the way.</sub>
 
 <details>
 <summary><b>Other ways to install, and updating</b></summary>
@@ -50,7 +50,7 @@
   claude plugin install coffeehouse@coffeehouse --scope project
   ```
 
-Restart Claude Code afterwards. Install it only one way, because two copies with the same name clash.
+Then type `/reload-plugins` in an open session (or start a new one). Install it only one way, because two copies with the same name clash.
 
 **Updating.** When a teammate runs a newer version, the line above your prompt ends with `⬆ update to X`. Update the marketplace you installed from, for example `/plugin marketplace update coffeehouse`, then update coffeehouse in `/plugin` and restart. Your rooms are kept in `~/.coffeehouse`, so updates and reinstalls don't lose them.
 

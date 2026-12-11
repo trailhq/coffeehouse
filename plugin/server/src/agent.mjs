@@ -127,9 +127,9 @@ export function recipientName(name, known) {
 }
 
 // What a teammate receives to join comes as two messages. The first installs
-// Coffeehouse, for someone who doesn't have it yet: Claude Code loads a new
-// plugin only after a restart, so the invite can't sit in the same message as
-// a step that needs one. The commands and link come from the package's own
+// Coffeehouse, for someone who doesn't have it yet: a plugin installed from a
+// terminal reaches an open Claude Code session only once it runs
+// /reload-plugins, so the invite can't sit in the same message as that step. The commands and link come from the package's own
 // metadata, so another team's build points to its own repository.
 // The second is the invite; with a short code, the code takes the invite's place.
 
@@ -142,11 +142,11 @@ export function installText(repository) {
   const github = home?.match(/^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/)?.[1];
   if (!github) {
     return home
-      ? `Install Coffeehouse in Claude Code first (skip this if you have it), then restart Claude Code: ${home}#quickstart`
-      : "Install the Coffeehouse plugin in Claude Code first (skip this if you have it), then restart Claude Code.";
+      ? `Install Coffeehouse in Claude Code first (skip this if you have it), then type /reload-plugins in Claude Code: ${home}#quickstart`
+      : "Install the Coffeehouse plugin in Claude Code first (skip this if you have it), then type /reload-plugins in Claude Code.";
   }
   return [
-    "Install Coffeehouse first (skip this if you have it). Run this in a terminal, then start Claude Code (restart Claude Code if it's open):",
+    "Install Coffeehouse first (skip this if you have it). Run this in a terminal, then type /reload-plugins in Claude Code (no restart needed):",
     `claude plugin marketplace add ${github} && claude plugin install coffeehouse@coffeehouse`,
   ].join("\n");
 }

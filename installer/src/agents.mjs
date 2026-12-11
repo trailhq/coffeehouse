@@ -66,7 +66,7 @@ export const claudeCode = {
         const r = run("claude", args);
         if (!r.ok) return { status: "failed", detail: `\`claude ${args.join(" ")}\` failed: ${lastLine(r)}` };
       }
-      return { status: "updated", detail: "updated to the latest release", next: [`Restart Claude Code in this folder. ${ROOM_OPENS}`] };
+      return { status: "updated", detail: "updated to the latest release", next: [`In Claude Code, type /reload-plugins (or open Claude Code in this folder). ${ROOM_OPENS}`] };
     }
     const other = ids.find((id) => id.startsWith(`${PLUGIN}@`));
     const library = other ? null : orgLibraryCopy({ home, appData });
@@ -93,7 +93,7 @@ export const claudeCode = {
     }
     const r = run("claude", ["plugin", "install", PLUGIN_ID]);
     if (!r.ok) return { status: "failed", detail: `\`claude plugin install ${PLUGIN_ID}\` failed: ${lastLine(r)}` };
-    return { status: "installed", detail: `installed from ${source}`, next: [`Restart Claude Code in this folder. ${ROOM_OPENS}`] };
+    return { status: "installed", detail: `installed from ${source}`, next: [`In Claude Code, type /reload-plugins (or open Claude Code in this folder). ${ROOM_OPENS}`] };
   },
 };
 

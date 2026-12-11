@@ -40545,10 +40545,10 @@ function installText(repository2) {
   const home2 = packageHome(repository2);
   const github = home2?.match(/^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/)?.[1];
   if (!github) {
-    return home2 ? `Install Coffeehouse in Claude Code first (skip this if you have it), then restart Claude Code: ${home2}#quickstart` : "Install the Coffeehouse plugin in Claude Code first (skip this if you have it), then restart Claude Code.";
+    return home2 ? `Install Coffeehouse in Claude Code first (skip this if you have it), then type /reload-plugins in Claude Code: ${home2}#quickstart` : "Install the Coffeehouse plugin in Claude Code first (skip this if you have it), then type /reload-plugins in Claude Code.";
   }
   return [
-    "Install Coffeehouse first (skip this if you have it). Run this in a terminal, then start Claude Code (restart Claude Code if it's open):",
+    "Install Coffeehouse first (skip this if you have it). Run this in a terminal, then type /reload-plugins in Claude Code (no restart needed):",
     `claude plugin marketplace add ${github} && claude plugin install coffeehouse@coffeehouse`
   ].join("\n");
 }
