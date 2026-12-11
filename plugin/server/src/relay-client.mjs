@@ -17,6 +17,11 @@ import { plainReview } from "./review.mjs";
 import { restoreFormerToken } from "./rooms.mjs";
 import { RELAY_FALLBACK } from "./relay-move.mjs";
 
+// One name and a time from a hand-over frame, or null when either is not
+// what a relay would send.
+const handOverField = (v, key) => (isPlainName(v?.[key]) && Number.isFinite(v?.at) ? { [key]: v[key], at: v.at } : null);
+const handedOverField = (v) => (isPlainName(v?.from) && isPlainName(v?.to) && Number.isFinite(v?.at) ? { from: v.from, to: v.to, at: v.at } : null);
+
 // A request to the relay, at a path on its address.
 const relayFetch = (relayUrl, path, init, fetchImpl = fetch) => fetchImpl(new URL(path, relayUrl), init);
 
@@ -392,16 +397,45 @@ export class RelayConnection {
         this.store.saveRoom(tokenCurrent ? { ...rest, ...(code && { code }) } : { ...rest, token: pendingToken });
         tokenCurrent = true;
       }
+      // Once the coffeehouse has been handed over, a creator flag or GitHub
+      // ownership we saved earlier is no longer true: the relay's word wins.
+      // A relay from before says neither, and leaves the saved room alone.
+      const saved = this.store.room();
+      if (saved) {
+        let next = saved;
+        if (frame.creator === false && saved.creator === true) {
+          const { creator, ...rest } = next;
+          next = rest;
+        }
+        if (typeof frame.owner === "boolean" && saved.github && saved.github.owner !== frame.owner) {
+          next = { ...next, github: { ...saved.github, owner: frame.owner } };
+        }
+        if (next !== saved) this.store.saveRoom(next);
+      }
       // Whether the room is public or private, whether this member made it,
       // and its badge key: the relay's word, never a setting of ours.
       this.store.updateState({
         visibility: frame.visibility === "private" ? "private" : "public",
         creator: frame.creator === true,
+        // A hand-over only ever shows up as plain names and times: anything
+        // else is dropped rather than shown.
+        handOverToYou: handOverField(frame.handOverToYou, "from"),
+        handOverPending: handOverField(frame.handOverPending, "to"),
+        handOverDeclined: handOverField(frame.handOverDeclined, "by"),
+        handedOver: handedOverField(frame.handedOver),
         badgeKey: typeof frame.badgeKey === "string" && /^[A-Za-z0-9_-]{22}$/.test(frame.badgeKey) ? frame.badgeKey : null,
         // false after the creator rotated the invite away from our token
         // (an older relay leaves it out: treat that as current).
         tokenCurrent,
       });
+      return;
+    }
+    if (frame.type === "handed_over") {
+      // Told to everyone the moment a hand-over is accepted. Nobody is
+      // waiting on this one, so it must not answer a waiter.
+      if (this.closed || !this.ownsState()) return;
+      const handedOver = handedOverField(frame);
+      if (handedOver) this.store.updateState({ handedOver });
       return;
     }
     if (frame.type === "invites") {
