@@ -85,7 +85,7 @@ const MINE = pluginVersion(path.resolve(path.dirname(fileURLToPath(import.meta.u
 // The marketplace's name depends on where the person installed from, so it
 // isn't named here: /plugin shows it.
 const UPDATE_STEPS = FEATURES.commands
-  ? "open /plugin, update the marketplace Coffeehouse was installed from and then Coffeehouse itself, and restart Claude Code"
+  ? "open /plugin, update the marketplace Coffeehouse was installed from and then Coffeehouse itself, then type /reload-plugins (in the desktop app, open a new session)"
   : "update the Coffeehouse plugin in their coding agent, then restart it";
 
 // How many waiting questions the band can open, and how much of each.

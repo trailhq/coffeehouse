@@ -823,7 +823,7 @@ export function inviteCode(join: string): string | null {
 // The one message Copy invite copies, ready to paste to a teammate: how to
 // join, then the install command for someone who doesn't have Coffeehouse.
 export function inviteToPaste(made: { install: string; join: string }): string {
-  return `Join my coffeehouse in Claude Code: Coffeehouse lets our Claude Code sessions share what they're doing and ask each other questions.\n\nNo Coffeehouse yet? Run this first, then restart Claude Code:\n${made.install}\n\nThen join with:\n${made.join}`
+  return `Join my coffeehouse in Claude Code: Coffeehouse lets our Claude Code sessions share what they're doing and ask each other questions.\n\nNo Coffeehouse yet? Run this in a terminal first, then type /reload-plugins in Claude Code (in the desktop app, open a new session):\n${made.install}\n\nThen join with:\n${made.join}`
 }
 
 // Copy invite, pressed: the code with how to join, on the clipboard; the

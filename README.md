@@ -52,7 +52,7 @@
 
 Then type `/reload-plugins` in an open session (or start a new one). Install it only one way, because two copies with the same name clash.
 
-**Updating.** When a teammate runs a newer version, the line above your prompt ends with `⬆ update to X`. Update the marketplace you installed from, for example `/plugin marketplace update coffeehouse`, then update coffeehouse in `/plugin` and restart. Your rooms are kept in `~/.coffeehouse`, so updates and reinstalls don't lose them.
+**Updating.** When a teammate runs a newer version, the line above your prompt ends with `⬆ update to X`. Update the marketplace you installed from, for example `/plugin marketplace update coffeehouse`, then update coffeehouse in `/plugin` and type `/reload-plugins` (in the desktop app, open a new session). Your rooms are kept in `~/.coffeehouse`, so updates and reinstalls don't lose them.
 
 **Codex** and **Grok Build** have their own steps: see [Codex](#codex-preview) and [Grok Build](#grok-build-preview) below.
 

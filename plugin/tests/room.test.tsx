@@ -1457,7 +1457,7 @@ test('a coffeehouse of one: Rooms with main and New room, then Messages, then IN
 
   // One button copies one message, ready to paste.
   await pressKeyed(ui, 'copy-invite')
-  expect(copied).toEqual([`Join my coffeehouse in Claude Code: Coffeehouse lets our Claude Code sessions share what they're doing and ask each other questions.\n\nNo Coffeehouse yet? Run this first, then restart Claude Code:\n${INSTALL}\n\nThen join with:\n${JOIN_TEXT}`])
+  expect(copied).toEqual([`Join my coffeehouse in Claude Code: Coffeehouse lets our Claude Code sessions share what they're doing and ask each other questions.\n\nNo Coffeehouse yet? Run this in a terminal first, then type /reload-plugins in Claude Code (in the desktop app, open a new session):\n${INSTALL}\n\nThen join with:\n${JOIN_TEXT}`])
   // Said in the invite block, which now sits above the rooms and messages.
   const copiedTexts = await texts()
   expect(copiedTexts.indexOf('Copied. Paste it to a teammate.')).toBeGreaterThan(copiedTexts.indexOf('K7QM-4XPA-9RTW-HD3F'))
