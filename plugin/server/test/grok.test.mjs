@@ -594,8 +594,10 @@ test("with auto-answer on, a woken Grok turn may send answers, though Grok runs 
   grokHook("session", { home, folder });
   store.updateHookState({ pendingWake: { session: "g1", seq: 1, mode: "answer" } });
   const send = (tool_input) => decision(grokHook("pretool", { home, folder, input: { tool_name: "coffeehouse__send", tool_input } }));
-  assert.equal(send({ kind: "answer", reply_to: 1, body: "yes" }), "allow");
   assert.equal(send({ kind: "tell", body: "hello" }), "deny", "only answers");
+  assert.equal(store.hookState().automaticAnswers, undefined, "nothing let out, nothing noted");
+  assert.equal(send({ kind: "answer", reply_to: 1, body: "yes" }), "allow");
+  assert.deepEqual(Object.keys(store.hookState().automaticAnswers), ["1"], "the answer let out is noted as going without the person");
   grokHook("tool", {
     home,
     folder,

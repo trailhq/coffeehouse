@@ -1,6 +1,8 @@
 // The Coffeehouse server as a coding agent starts it, for tests: over stdio,
 // with only the environment given (an agent passes little more than PATH and
-// HOME), in the folder given.
+// HOME), in the folder given. Opted out of the relays' usage counts unless a
+// test asks (COFFEEHOUSE_NO_COUNT: "0"): a test's made-up installs must never
+// reach a real relay's counts.
 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,7 +18,7 @@ export async function startServer({ home, cwd, env = {}, client = { name: "codex
     command: process.execPath,
     args: [SERVER],
     cwd,
-    env: { PATH: process.env.PATH, HOME: home, ...env },
+    env: { PATH: process.env.PATH, HOME: home, COFFEEHOUSE_NO_COUNT: "1", ...env },
     stderr: logs ? "pipe" : "ignore",
   });
   let written = "";

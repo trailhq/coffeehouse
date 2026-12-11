@@ -8,9 +8,11 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { newKey } from "../src/crypto.mjs";
-import { INSTALL_FILE, installIdFor, readInstall } from "../src/install.mjs";
-import { RelayConnection } from "../src/relay-client.mjs";
+import { INSTALL_FILE, installAgent, installEvents, installIdFor, installReport, noteAgent, noteVersion, readInstall } from "../src/install.mjs";
+import { RelayConnection, reportInstall } from "../src/relay-client.mjs";
 import { Store } from "../src/store.mjs";
+import { startServer } from "./session.mjs";
+import http from "node:http";
 
 // The install id: one random secret per Coffeehouse folder, made on the first
 // run and never changed, with when and where it was made (install_init's
@@ -115,4 +117,122 @@ test("every message says it is a message_sent, when and where it went, and who s
   assert.ok(Date.parse(own.event_timestamp) >= before - 1000);
   assert.deepEqual([auto.event, auto.sent_by, auto.event_timezone], ["message_sent", "automatic", LA]);
   assert.deepEqual([reaction.event, reaction.sent_by], ["reaction_sent", "person"]);
+});
+
+// An install's own P0 events, told to a relay before it is in any room:
+// which agents it has run in (plugin_installed) and which versions it
+// updated to (plugin_updated), each noted once in the Coffeehouse folder.
+const KOLKATA = "Asia/Kolkata";
+
+test("the connection also says the time zone it is in now", () => {
+  const store = new Store(tmpHome(), "/projects/demo");
+  const url = (opts) => new URL(new RelayConnection({ store, room: roomFor(), ...opts }).url()).searchParams;
+  assert.equal(url({ install: INSTALL, timezone: () => KOLKATA }).get("tz"), KOLKATA);
+  assert.equal(url({ install: INSTALL, noCount: true, timezone: () => KOLKATA }).has("tz"), false, "not for someone who opted out");
+});
+
+test("the agent a client is, from what it calls itself: claude-code, codex, grok or other", () => {
+  assert.equal(installAgent({ name: "claude-code", version: "2.1.30" }), "claude-code");
+  assert.equal(installAgent({ name: "codex-mcp-client", version: "0.98.0" }), "codex");
+  assert.equal(installAgent({ name: "Cursor", version: "1.0" }), "grok");
+  assert.equal(installAgent({ name: "grok-build" }), "grok");
+  assert.equal(installAgent({ name: "claude-ai" }), "other", "Claude's other hosts are not Claude Code");
+  assert.equal(installAgent(null), null);
+});
+
+test("each agent's first run on this install is noted once, with when and where", () => {
+  const home = tmpHome();
+  assert.deepEqual(noteAgent(home, "claude-code", { now: NOW, timezone: LA }), { firstRun: new Date(NOW).toISOString(), timezone: LA });
+  assert.deepEqual(noteAgent(home, "claude-code", { now: NOW + DAY, timezone: KOLKATA }), { firstRun: new Date(NOW).toISOString(), timezone: LA }, "the first stays");
+  noteAgent(home, "codex", { now: NOW + 3 * DAY, timezone: LA });
+  assert.deepEqual(
+    installEvents(home).filter((e) => e.event === "plugin_installed"),
+    [
+      { event: "plugin_installed", agent: "claude-code", event_timestamp: new Date(NOW).toISOString(), event_timezone: LA },
+      { event: "plugin_installed", agent: "codex", event_timestamp: new Date(NOW + 3 * DAY).toISOString(), event_timezone: LA },
+    ],
+  );
+  assert.equal(noteAgent(home, "../escape", { now: NOW }), null, "only a known agent");
+});
+
+test("a version newer than any this install ran is a plugin_updated from the newest before it; a first, older or repeated one is none", () => {
+  const home = tmpHome();
+  const updates = () => installEvents(home).filter((e) => e.event === "plugin_updated").map((e) => [e.from_version, e.to_version, e.event_timestamp]);
+  noteVersion(home, "0.1.9", { now: NOW, timezone: LA });
+  assert.deepEqual(updates(), [], "the first version noted is no update");
+  noteVersion(home, "0.1.10", { now: NOW + DAY, timezone: LA });
+  noteVersion(home, "0.1.10", { now: NOW + 2 * DAY, timezone: LA });
+  noteVersion(home, "0.1.8", { now: NOW + 3 * DAY, timezone: LA });
+  noteVersion(home, "0.2.0", { now: NOW + 4 * DAY, timezone: LA });
+  assert.deepEqual(updates(), [
+    ["0.1.9", "0.1.10", new Date(NOW + DAY).toISOString()],
+    ["0.1.10", "0.2.0", new Date(NOW + 4 * DAY).toISOString()],
+  ]);
+  noteVersion(home, "../../x", { now: NOW });
+  assert.equal(updates().length, 2, "only a version that looks like one");
+});
+
+test("an install's report to a relay: its id there, when and where it was made, the time zone now, and its own events", () => {
+  const home = tmpHome();
+  const made = readInstall(home, { now: NOW, timezone: LA });
+  noteAgent(home, "claude-code", { now: NOW, timezone: LA });
+  const body = installReport(made, "https://relay.example/x", installEvents(home), { timezone: KOLKATA });
+  assert.deepEqual(body, {
+    install: installIdFor(made.secret, "https://relay.example"),
+    installed_at: new Date(NOW).toISOString(),
+    installed_tz: LA,
+    tz: KOLKATA,
+    events: [{ event: "plugin_installed", agent: "claude-code", event_timestamp: new Date(NOW).toISOString(), event_timezone: LA }],
+  });
+  assert.equal(JSON.stringify(body).includes(made.secret), false, "never the secret");
+});
+
+test("the report goes to the relay's /events, and a relay that can't take it is no failure", async () => {
+  const calls = [];
+  const ok = await reportInstall("https://relay.example", { install: "i" }, async (url, init) => {
+    calls.push([String(url), init.method, JSON.parse(init.body)]);
+    return new Response(null, { status: 204 });
+  });
+  assert.equal(ok, true);
+  assert.deepEqual(calls, [["https://relay.example/events", "POST", { install: "i" }]]);
+  assert.equal(await reportInstall("https://relay.example", {}, async () => new Response("old relay", { status: 404 })), false);
+  assert.equal(await reportInstall("https://relay.example", {}, async () => { throw new Error("offline"); }), false);
+});
+
+// The server as an agent starts it: as soon as the agent says what it is, the
+// install notes that agent and tells the person's own default relay about
+// itself, room or no room. A server a test starts counts nothing unless the
+// test asks, and neither does someone who opted out.
+test("as soon as the agent says what it is, the install tells the person's default relay about itself; opted out, it tells no one", async () => {
+  const got = [];
+  const relay = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      got.push([req.method, req.url, body ? JSON.parse(body) : null]);
+      res.writeHead(204);
+      res.end();
+    });
+  });
+  await new Promise((resolve) => relay.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${relay.address().port}`;
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-install-folder-"));
+  const settle = (ms) => new Promise((r) => setTimeout(r, ms));
+  try {
+    const counted = await startServer({ home: tmpHome(), cwd, env: { COFFEEHOUSE_RELAY_URL: url, COFFEEHOUSE_NO_COUNT: "0" }, client: { name: "claude-code", version: "2.1.30" } });
+    for (let i = 0; i < 50 && got.length === 0; i++) await settle(50);
+    await counted.client.close();
+    assert.equal(got.length, 1, "told once");
+    const [method, where, body] = got[0];
+    assert.deepEqual([method, where], ["POST", "/events"]);
+    assert.match(body.install, /^1\.[A-Za-z0-9_-]{22}$/);
+    assert.deepEqual(body.events.map((e) => [e.event, e.agent]), [["plugin_installed", "claude-code"]]);
+
+    const optedOut = await startServer({ home: tmpHome(), cwd, env: { COFFEEHOUSE_RELAY_URL: url } });
+    await settle(500);
+    await optedOut.client.close();
+    assert.equal(got.length, 1, "a server a test starts counts nothing unless the test asks");
+  } finally {
+    relay.close();
+  }
 });

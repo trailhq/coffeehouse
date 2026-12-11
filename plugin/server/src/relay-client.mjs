@@ -56,6 +56,18 @@ export async function createRoom(relayUrl, creator, visibility = null, fetchImpl
   return res.json();
 }
 
+// An install's own events (install.mjs's installReport), told to a relay
+// before it is in any room. Best effort: a relay from before this answers
+// 404 and an offline one nothing, and either way the person notices nothing.
+export async function reportInstall(relayUrl, body, fetchImpl = fetch) {
+  try {
+    const res = await relayFetch(relayUrl, "/events", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) }, fetchImpl);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 // Which kinds of room a relay keeps (its GET /config's rooms). A relay from
 // before private rooms says nothing, and keeps only public ones.
 export async function relayRooms(relayUrl, fetchImpl = fetch) {
@@ -256,6 +268,9 @@ export class RelayConnection {
       u.searchParams.set("install", this.install.id);
       u.searchParams.set("installed_at", this.install.installedAt);
       if (this.install.timezone) u.searchParams.set("installed_tz", this.install.timezone);
+      // The time zone it is in now, for what the relay sees for itself
+      // (joining a room, say): someone who moved is on their new calendar.
+      u.searchParams.set("tz", this.timezone());
     }
     // Ask for the rooms inside this coffeehouse. A relay from before them
     // ignores it.

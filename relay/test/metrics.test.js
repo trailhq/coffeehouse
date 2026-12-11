@@ -140,11 +140,11 @@ test("a clock more than a day ahead of the relay's is not believed: the relay's 
   assert.equal(rows(db)[0].event_timestamp, "2026-12-12T17:30:00.000Z");
 });
 
-test("a time zone that isn't a real one is stored as none; anything but the two P0 events is not stored", async () => {
+test("a time zone that isn't a real one is stored as none; an event that isn't P0 is not stored", async () => {
   const db = fakeD1();
   const m = new Metrics(db);
   await m.eventRecorded({ event: "message_sent", install: INSTALL_A, eventTimestamp: "2026-12-12T17:30:00.000Z", eventTimezone: "Mars/Olympus", now: at("2026-12-12") });
-  await m.eventRecorded({ event: "room_joined", install: INSTALL_A, eventTimestamp: "2026-12-12T17:30:00.000Z", eventTimezone: LA, now: at("2026-12-12") });
+  await m.eventRecorded({ event: "session_started", install: INSTALL_A, eventTimestamp: "2026-12-12T17:30:00.000Z", eventTimezone: LA, now: at("2026-12-12") });
   assert.deepEqual(rows(db).map((r) => [r.event, r.event_timezone]), [["message_sent", null]]);
 });
 
@@ -159,7 +159,7 @@ test("a message_sent with no sent_by, or one that isn't person or automatic, kee
   assert.equal(rows(db)[0].sent_by, null);
 });
 
-test("D0 Install, D0 Usage and D1 Usage are read on each person's own calendar", async () => {
+test("D0 Install, D0 Join Room, D0 Usage and D1 Usage are read on each person's own calendar", async () => {
   const m = new Metrics(fakeD1());
   const ev = (event, install, eventTimestamp, eventTimezone, sentBy = "person") => m.eventRecorded({ event, install, eventTimestamp, eventTimezone, sentBy, now: Date.parse(eventTimestamp) + 1000 });
   // A installs at 10:00 in Los Angeles on Dec 11, sends at 7:30 pm: already Dec 12 in UTC, still D0 for A.
@@ -171,10 +171,14 @@ test("D0 Install, D0 Usage and D1 Usage are read on each person's own calendar",
   // C installs on Dec 12 in Kolkata; only an auto-answer goes out for C, which isn't usage.
   await ev("install_init", INSTALL_C, "2026-12-12T03:30:00.000Z", "Asia/Kolkata");
   await ev("message_sent", INSTALL_C, "2026-12-12T05:00:00.000Z", "Asia/Kolkata", "automatic");
+  // A joins a room on its D0 (evening in Los Angeles, Dec 12 in UTC); B only on its D1; C never.
+  const join = (install, eventTimestamp) => m.eventRecorded({ event: "room_joined", install, eventTimestamp, eventTimezone: LA, house: "a1b2c3d4e5f6a7b8c9d0e1f2", now: Date.parse(eventTimestamp) + 1000 });
+  await join(INSTALL_A, "2026-12-12T03:00:00.000Z");
+  await join(INSTALL_B, "2026-12-12T17:00:00.000Z");
   const { funnel } = await m.report("2026-12-13");
   assert.deepEqual(funnel, [
-    { cohort: "2026-12-12", installs: 1, d0Usage: 0, d1Usage: 0, d0Rate: 0, d1Rate: 0 },
-    { cohort: "2026-12-11", installs: 2, d0Usage: 1, d1Usage: 1, d0Rate: 0.5, d1Rate: 0.5 },
+    { cohort: "2026-12-12", installs: 1, d0Joined: 0, d0Usage: 0, d1Usage: 0, d0JoinRate: 0, d0Rate: 0, d1Rate: 0 },
+    { cohort: "2026-12-11", installs: 2, d0Joined: 1, d0Usage: 1, d1Usage: 1, d0JoinRate: 0.5, d0Rate: 0.5, d1Rate: 0.5 },
   ]);
   const later = await m.report("2026-12-12");
   assert.equal(later.funnel.find((c) => c.cohort === "2026-12-12").d1Usage, null, "D1 that hasn't come yet is blank");
@@ -186,4 +190,74 @@ test("messages from an install never seen installed, or installed long ago, are 
   await m.eventRecorded({ event: "message_sent", install: INSTALL_A, eventTimestamp: "2026-12-11T18:00:00.000Z", eventTimezone: LA, sentBy: "person", now: at("2026-12-11") });
   await m.eventRecorded({ event: "message_sent", install: INSTALL_B, eventTimestamp: "2026-12-11T18:00:00.000Z", eventTimezone: LA, sentBy: "person", now: at("2026-12-11") });
   assert.deepEqual((await m.report("2026-12-12")).funnel, []);
+});
+
+// The other P0 events and their own properties: agent on plugin_installed,
+// the two versions on plugin_updated, and the coffeehouse and room on the
+// events that happen in one. A coffeehouse is kept as the same hash the seat
+// counts use; a room inside it as a hash of both ids; the first room as main.
+const HOUSE = "a1b2c3d4e5f6a7b8c9d0e1f2";
+const RID = "3f9c2a7b1d4e6f80";
+const PROPS = "event, install_id, sent_by, agent, from_version, to_version, house_id, house_visibility, room_id, room_visibility";
+const props = (db) => db.raw.prepare(`SELECT ${PROPS} FROM events ORDER BY rowid`).all().map((r) => ({ ...r }));
+const happen = (m, event, extra = {}) =>
+  m.eventRecorded({ event, install: INSTALL_A, eventTimestamp: "2026-12-12T17:30:00.000Z", eventTimezone: LA, now: at("2026-12-12"), ...extra });
+
+test("each P0 event keeps its own properties, and only those", async () => {
+  const db = fakeD1();
+  const m = new Metrics(db);
+  const inHouse = { house: HOUSE, houseVisibility: "private" };
+  await happen(m, "plugin_installed", { agent: "codex", house: HOUSE });
+  await happen(m, "plugin_updated", { fromVersion: "0.1.57", toVersion: "0.1.58", agent: "codex" });
+  await happen(m, "house_created", { ...inHouse, room: RID, roomVisibility: "public" });
+  await happen(m, "room_joined", { ...inHouse, roomVisibility: "private" });
+  await happen(m, "room_created", { ...inHouse, room: RID, roomVisibility: "public" });
+  await happen(m, "message_sent", { ...inHouse, room: RID, roomVisibility: "public", sentBy: "person", agent: "codex" });
+  const got = props(db);
+  const house = got[2].house_id;
+  const room = got[4].room_id;
+  assert.match(house, /^[A-Za-z0-9_-]{22}$/);
+  assert.match(room, /^[A-Za-z0-9_-]{22}$/);
+  assert.notEqual(room, house);
+  const none = { sent_by: null, agent: null, from_version: null, to_version: null, house_id: null, house_visibility: null, room_id: null, room_visibility: null };
+  assert.deepEqual(got, [
+    { ...none, event: "plugin_installed", install_id: INSTALL_A, agent: "codex" },
+    { ...none, event: "plugin_updated", install_id: INSTALL_A, from_version: "0.1.57", to_version: "0.1.58" },
+    { ...none, event: "house_created", install_id: INSTALL_A, house_id: house, house_visibility: "private" },
+    { ...none, event: "room_joined", install_id: INSTALL_A, house_id: house, house_visibility: "private", room_id: "main", room_visibility: "private" },
+    { ...none, event: "room_created", install_id: INSTALL_A, house_id: house, house_visibility: "private", room_id: room, room_visibility: "public" },
+    { ...none, event: "message_sent", install_id: INSTALL_A, sent_by: "person", house_id: house, house_visibility: "private", room_id: room, room_visibility: "public" },
+  ]);
+  const dump = JSON.stringify(db.raw.prepare("SELECT * FROM events").all());
+  assert.doesNotMatch(dump, new RegExp(HOUSE));
+  assert.doesNotMatch(dump, new RegExp(RID));
+});
+
+test("each P0 event is kept once: per agent, per version, per coffeehouse, per room", async () => {
+  const db = fakeD1();
+  const m = new Metrics(db);
+  for (let i = 0; i < 2; i++) {
+    await happen(m, "plugin_installed", { agent: "claude-code" });
+    await happen(m, "plugin_installed", { agent: "codex" });
+    await happen(m, "plugin_updated", { fromVersion: "0.1.57", toVersion: "0.1.58" });
+    await happen(m, "house_created", { house: HOUSE, houseVisibility: "public" });
+    await happen(m, "room_joined", { house: HOUSE, houseVisibility: "public", roomVisibility: "public" });
+    await happen(m, "room_joined", { house: HOUSE, houseVisibility: "public", room: RID, roomVisibility: "public" });
+    await happen(m, "room_created", { house: HOUSE, houseVisibility: "public", room: RID, roomVisibility: "public" });
+  }
+  assert.deepEqual(props(db).map((r) => r.event), ["plugin_installed", "plugin_installed", "plugin_updated", "house_created", "room_joined", "room_joined", "room_created"]);
+});
+
+test("an event missing what makes it that event is not kept; a value outside its options is kept as none", async () => {
+  const db = fakeD1();
+  const m = new Metrics(db);
+  await happen(m, "plugin_installed", {});
+  await happen(m, "plugin_installed", { agent: "Some Agent 9000" });
+  await happen(m, "plugin_updated", { fromVersion: "0.1.57" });
+  await happen(m, "plugin_updated", { fromVersion: "0.1.57", toVersion: "<script>" });
+  await happen(m, "house_created", {});
+  await happen(m, "room_joined", {});
+  await happen(m, "room_created", { house: HOUSE });
+  await happen(m, "house_created", { house: HOUSE, houseVisibility: "secret" });
+  assert.deepEqual(props(db).map((r) => [r.event, r.house_visibility]), [["house_created", null]]);
 });

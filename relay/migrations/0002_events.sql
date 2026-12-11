@@ -1,4 +1,5 @@
--- P0 usage events (see src/metrics.js): install_init and message_sent.
+-- P0 usage events (see src/metrics.js): install_init, plugin_installed,
+-- plugin_updated, house_created, room_joined, room_created and message_sent.
 -- An install is one Coffeehouse folder on one machine, so every agent and
 -- name there is one install. Its id is a hash the plugin made for this relay
 -- alone: it can't be matched with another relay's, or traced back to the
@@ -6,13 +7,26 @@
 -- event_timestamp and event_timezone. No user either: linking a person to
 -- their installs will be a table of its own, which covers past events too.
 CREATE TABLE IF NOT EXISTS events (
-  event TEXT NOT NULL,               -- install_init or message_sent
+  event TEXT NOT NULL,               -- one of the seven P0 events
   install_id TEXT NOT NULL,          -- "1." and 22 characters, from the plugin
   event_timestamp TEXT NOT NULL,     -- ISO 8601 in UTC, by the machine's clock
   event_timezone TEXT,               -- a time zone name, e.g. America/Los_Angeles
   received_timestamp TEXT NOT NULL,  -- ISO 8601 in UTC, by the relay's clock
-  sent_by TEXT                       -- message_sent: person (with their yes) or automatic
+  sent_by TEXT,                      -- message_sent: person (with their yes) or automatic
+  agent TEXT,                        -- plugin_installed: claude-code, codex, grok or other
+  from_version TEXT,                 -- plugin_updated: the version it ran before
+  to_version TEXT,                   -- plugin_updated: the version it runs now
+  house_id TEXT,                     -- the coffeehouse, as the seat counts' hash of its id
+  house_visibility TEXT,             -- public or private
+  room_id TEXT,                      -- main, or a hash of the coffeehouse's and the room's ids
+  room_visibility TEXT               -- public or private
 );
--- An install is created once, however often it connects.
+-- Each is kept once, however often it is told: an install; an agent on it;
+-- a version it updated to; a coffeehouse; an install joining a room; a room.
 CREATE UNIQUE INDEX IF NOT EXISTS events_one_install ON events (install_id) WHERE event = 'install_init';
+CREATE UNIQUE INDEX IF NOT EXISTS events_one_agent ON events (install_id, agent) WHERE event = 'plugin_installed';
+CREATE UNIQUE INDEX IF NOT EXISTS events_one_update ON events (install_id, to_version) WHERE event = 'plugin_updated';
+CREATE UNIQUE INDEX IF NOT EXISTS events_one_house ON events (house_id) WHERE event = 'house_created';
+CREATE UNIQUE INDEX IF NOT EXISTS events_one_join ON events (install_id, house_id, room_id) WHERE event = 'room_joined';
+CREATE UNIQUE INDEX IF NOT EXISTS events_one_room ON events (house_id, room_id) WHERE event = 'room_created';
 CREATE INDEX IF NOT EXISTS events_by_time ON events (event, event_timestamp);

@@ -46,6 +46,27 @@ export function wokenReviewRefused(review) {
 export const WOKEN_REVIEW_REFUSAL =
   "with nobody at the keyboard, the only review message that can be sent is your own review's findings. A reviewer's decisions are your user's to make and to send: leave the list for them.";
 
+// An answer the gate lets out with nobody at the keyboard (an auto-answer,
+// or a woken review's findings) is sent as automatic, not as the person's,
+// so the usage counts don't count it as theirs. The gate notes it in the
+// hook state, and the server's send that answers that question takes the
+// note. A note is kept ten minutes, and taken once. Both return the change
+// to the hook state, for updateHookState.
+export const AUTOMATIC_NOTE_MS = 10 * 60 * 1000;
+
+export function noteAutomaticAnswer(h, replyTo, now = Date.now()) {
+  const fresh = Object.entries(h?.automaticAnswers ?? {}).filter(([, at]) => Number.isFinite(at) && now - at < AUTOMATIC_NOTE_MS);
+  return { automaticAnswers: { ...Object.fromEntries(fresh), [replyTo]: now } };
+}
+
+export function takeAutomaticAnswer(h, replyTo, now = Date.now()) {
+  const notes = h?.automaticAnswers ?? {};
+  if (!(replyTo in notes)) return { automatic: false, change: null };
+  const at = notes[replyTo];
+  const { [replyTo]: _taken, ...rest } = notes;
+  return { automatic: Number.isFinite(at) && now - at >= 0 && now - at < AUTOMATIC_NOTE_MS, change: { automaticAnswers: rest } };
+}
+
 export function allowedInWokenReview(tool, args) {
   return REVIEW_TOOL.test(tool) && WOKEN_REVIEW_ACTIONS.includes(args?.action);
 }

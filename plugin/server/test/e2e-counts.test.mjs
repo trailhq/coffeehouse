@@ -26,3 +26,8 @@ test("every e2e test that runs plugin servers opts out of the relay's usage coun
     if (source.includes("new WebSocket(")) assert.match(source, /searchParams\.set\("count", "0"\)/, `${file} connects with count=0`);
   }
 });
+
+test("a server a unit test starts is opted out of the usage counts unless the test asks", () => {
+  const source = fs.readFileSync(path.join(dir, "session.mjs"), "utf8");
+  assert.match(source, /env: \{ PATH: process\.env\.PATH, HOME: home, COFFEEHOUSE_NO_COUNT: "1", \.\.\.env \}/);
+});

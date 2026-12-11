@@ -97,3 +97,38 @@ export function fakeD1() {
   };
   return d1;
 }
+
+// Workers' WebSocketPair and its 101 response, for tests that open a real
+// connection through a Room's fetch. Node has neither: the pair is two plain
+// socket stand-ins, and the 101 response is a 200 that carries the client
+// end. Installed by a test file that needs them; each test file runs in a
+// process of its own.
+export function installSocketRuntime() {
+  const socket = () => ({
+    attachment: null,
+    sent: [],
+    serializeAttachment(v) {
+      this.attachment = structuredClone(v);
+    },
+    deserializeAttachment() {
+      return this.attachment;
+    },
+    send(wire) {
+      this.sent.push(JSON.parse(wire));
+    },
+    close() {},
+  });
+  globalThis.WebSocketPair = function WebSocketPair() {
+    return { 0: socket(), 1: socket() };
+  };
+  const Base = globalThis.Response;
+  globalThis.Response = class extends Base {
+    constructor(body, init) {
+      if (init?.status === 101) {
+        super(null, { status: 200 });
+        this.webSocket = init.webSocket;
+        this.upgraded = true;
+      } else super(body, init);
+    }
+  };
+}

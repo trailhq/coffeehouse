@@ -6,14 +6,20 @@
 // What's kept is what the relay already sees, and less: rooms and seats are
 // stored as hashes, never the room id or the name, and messages are counted,
 // never read (they're end-to-end encrypted anyway). A seat is a name in a
-// room, so one person in three rooms is three seats; the relay can't link
-// them, by design.
+// room, so one person in three rooms is three seats.
+//
+// Installs count people rather than names: an install is one Coffeehouse
+// folder on one machine, under an id the plugin made for this relay alone.
+// Its P0 events (migrations/0002_events.sql) say which coffeehouses and rooms
+// it started, joined and sent in, by the same hashes, so the counts can link
+// one install's coffeehouses. Never a name, a room id or message text.
 //
 // A client that connects with count=0 is left out entirely (see index.js);
 // the plugin sends that for anyone who opted out.
 //
 //   GET /metrics   Authorization: Bearer <METRICS_TOKEN>   -> report()
 
+import { allowed, clientKey, tooMany } from "./limits.js";
 import { safeEqual, sha256 } from "./protocol.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -33,6 +39,12 @@ async function roomHash(room) {
   return (await sha256(`room\n${room}`)).slice(0, 22);
 }
 
+// A room inside a coffeehouse: its id is only unique within the coffeehouse,
+// so the hash takes both.
+async function innerRoomHash(house, rid) {
+  return (await sha256(`room\n${house}\n${rid}`)).slice(0, 22);
+}
+
 async function seatHash(room, skeleton) {
   return (await sha256(`seat\n${room}\n${skeleton}`)).slice(0, 22);
 }
@@ -50,7 +62,10 @@ export function installFrom(params) {
   const installedAt = params.get("installed_at");
   if (!id || !INSTALL_ID.test(id) || !installedAt || !ISO_TIME.test(installedAt) || Number.isNaN(Date.parse(installedAt))) return null;
   const tz = params.get("installed_tz");
-  return { id, installedAt: new Date(Date.parse(installedAt)).toISOString(), timezone: isTimeZone(tz) ? tz : null };
+  // The connection's own time zone (tz), for what the relay sees for itself:
+  // a person who moved since installing is on their new calendar.
+  const now = params.get("tz");
+  return { id, installedAt: new Date(Date.parse(installedAt)).toISOString(), timezone: isTimeZone(tz) ? tz : null, ...(isTimeZone(now) && { currentTimezone: now }) };
 }
 
 // A time zone name the runtime knows, such as America/Los_Angeles.
@@ -72,8 +87,16 @@ export function localDate(iso, tz) {
 
 // The P0 events: the only ones the relay stores. A message is sent by the
 // person (with their yes) or automatically; only the person's is usage.
-const P0_EVENTS = new Set(["install_init", "message_sent"]);
+const P0_EVENTS = new Set(["install_init", "plugin_installed", "plugin_updated", "house_created", "room_joined", "room_created", "message_sent"]);
 const SENT_BY = new Set(["person", "automatic"]);
+const AGENTS = new Set(["claude-code", "codex", "grok", "other"]);
+const VISIBILITIES = new Set(["public", "private"]);
+const VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$/;
+// Events that happen in a coffeehouse, and those in one of its rooms.
+const IN_A_HOUSE = new Set(["house_created", "room_joined", "room_created", "message_sent"]);
+const IN_A_ROOM = new Set(["room_joined", "room_created", "message_sent"]);
+const given = (v) => typeof v === "string" && v.length > 0;
+const visibility = (v) => (VISIBILITIES.has(v) ? v : null);
 
 export class Metrics {
   constructor(db) {
@@ -107,22 +130,49 @@ export class Metrics {
       .run();
   }
 
-  // A P0 event from an install: install_init (once per install, however
-  // often it connects) or message_sent, with who sent it (person or automatic).
-  // Stored with both clocks. An event time more than a day ahead of the
-  // relay's is a wrong clock, so the relay's time is used instead; a time zone
-  // that isn't a real one is stored as none.
-  async eventRecorded({ event, install, eventTimestamp, eventTimezone = null, sentBy = null, now = Date.now() }) {
+  // A P0 event from an install, with its own properties and no others:
+  // agent on plugin_installed, the two versions on plugin_updated, sent_by on
+  // message_sent, and the coffeehouse and room on the events that happen in
+  // one. Each is kept once (see the migration's indexes), and one missing
+  // what makes it that event (plugin_installed without a known agent, say)
+  // isn't kept. Stored with both clocks. An event time more than a day ahead
+  // of the relay's is a wrong clock, so the relay's time is used instead; a
+  // time zone that isn't a real one is stored as none.
+  async eventRecorded({ event, install, eventTimestamp, eventTimezone = null, sentBy = null, agent = null, fromVersion = null, toVersion = null, house = null, houseVisibility = null, room = null, roomVisibility = null, now = Date.now() }) {
     if (!this.db || !P0_EVENTS.has(event) || typeof install !== "string" || !INSTALL_ID.test(install)) return;
+    const own = { sent_by: null, agent: null, from_version: null, to_version: null, house_id: null, house_visibility: null, room_id: null, room_visibility: null };
+    if (event === "message_sent" && SENT_BY.has(sentBy)) own.sent_by = sentBy;
+    if (event === "plugin_installed") {
+      if (!AGENTS.has(agent)) return;
+      own.agent = agent;
+    }
+    if (event === "plugin_updated") {
+      if (!VERSION.test(fromVersion ?? "") || !VERSION.test(toVersion ?? "")) return;
+      own.from_version = fromVersion;
+      own.to_version = toVersion;
+    }
+    if (IN_A_HOUSE.has(event)) {
+      if (given(house)) {
+        own.house_id = await roomHash(house);
+        own.house_visibility = visibility(houseVisibility);
+      } else if (event !== "message_sent") return;
+    }
+    if (IN_A_ROOM.has(event) && own.house_id) {
+      if (event === "room_created" && !given(room)) return;
+      own.room_id = given(room) ? await innerRoomHash(house, room) : "main";
+      own.room_visibility = visibility(roomVisibility);
+    }
     const received = new Date(now).toISOString();
     const at = typeof eventTimestamp === "string" ? Date.parse(eventTimestamp) : NaN;
     const happened = Number.isNaN(at) || at > now + DAY_MS ? received : new Date(at).toISOString();
+    const columns = Object.keys(own);
     await this.db
       .prepare(
-        `INSERT INTO events (event, install_id, event_timestamp, event_timezone, received_timestamp, sent_by) VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO events (event, install_id, event_timestamp, event_timezone, received_timestamp, ${columns.join(", ")})
+         VALUES (?, ?, ?, ?, ?, ${columns.map(() => "?").join(", ")})
          ON CONFLICT DO NOTHING`,
       )
-      .bind(event, install, happened, isTimeZone(eventTimezone) ? eventTimezone : null, received, event === "message_sent" && SENT_BY.has(sentBy) ? sentBy : null)
+      .bind(event, install, happened, isTimeZone(eventTimezone) ? eventTimezone : null, received, ...columns.map((c) => own[c]))
       .run();
   }
 
@@ -216,7 +266,7 @@ export class Metrics {
     };
   }
 
-  // D0 Install, D0 Usage and D1 Usage, one entry per install day of the last
+  // D0 Install, D0 Join Room, D0 Usage and D1 Usage, one entry per install day of the last
   // 30, newest first. Days are each person's own calendar: an install's D0 is
   // the local date of its install_init, and a message the person sent
   // (sent_by person) counts on the local date it was sent. D1 is blank until
@@ -232,6 +282,7 @@ export class Metrics {
       `SELECT install_id, event_timestamp, event_timezone FROM events WHERE event = 'message_sent' AND sent_by = 'person' AND event_timestamp >= ?`,
       since,
     );
+    const joins = await all(`SELECT install_id, event_timestamp, event_timezone FROM events WHERE event = 'room_joined' AND event_timestamp >= ?`, since);
     const d0 = new Map();
     for (const i of installs) {
       const day = localDate(i.event_timestamp, i.event_timezone);
@@ -244,6 +295,14 @@ export class Metrics {
       if (!used.has(s.install_id)) used.set(s.install_id, new Set());
       used.get(s.install_id).add(localDate(s.event_timestamp, s.event_timezone ?? install.tz));
     }
+    // The local dates an install joined a room on: the funnel's Join Room.
+    const joined = new Map();
+    for (const j of joins) {
+      const install = d0.get(j.install_id);
+      if (!install) continue;
+      if (!joined.has(j.install_id)) joined.set(j.install_id, new Set());
+      joined.get(j.install_id).add(localDate(j.event_timestamp, j.event_timezone ?? install.tz));
+    }
     const cohorts = new Map();
     for (const [id, { day }] of d0) {
       if (!cohorts.has(day)) cohorts.set(day, []);
@@ -255,16 +314,66 @@ export class Metrics {
       .map((cohort) => {
         const ids = cohorts.get(cohort);
         const on = (day) => ids.filter((id) => used.get(id)?.has(day)).length;
+        const d0Joined = ids.filter((id) => joined.get(id)?.has(cohort)).length;
         const d0Usage = on(cohort);
         const d1 = addDays(cohort, 1);
         const d1Usage = d1 > today ? null : on(d1);
-        return { cohort, installs: ids.length, d0Usage, d1Usage, d0Rate: rate(d0Usage, ids.length), d1Rate: rate(d1Usage, ids.length) };
+        return {
+          cohort,
+          installs: ids.length,
+          d0Joined,
+          d0Usage,
+          d1Usage,
+          d0JoinRate: rate(d0Joined, ids.length),
+          d0Rate: rate(d0Usage, ids.length),
+          d1Rate: rate(d1Usage, ids.length),
+        };
       });
   }
 }
 
 // GET /metrics. 404 when metrics are off or no METRICS_TOKEN is set, so a
 // deployment without them doesn't advertise the route.
+// POST /events: an install's own P0 events, told before it is in any room,
+// so an install that never joins one still counts. Its install_init (from
+// the install itself), and from its list only plugin_installed and
+// plugin_updated: rooms and messages the relay sees for itself. Counted
+// against the address's connection allowance. 204 whether or not a usage
+// database is bound; 400 for a body with no well-formed install.
+const TOLD = new Set(["plugin_installed", "plugin_updated"]);
+const MAX_TOLD = 10;
+
+export async function eventsResponse(request, env) {
+  if (!(await allowed(env.LIMIT_CONNECTS, clientKey(request)))) return tooMany("events");
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return new Response("expected a JSON body", { status: 400 });
+  }
+  const text = (v) => (typeof v === "string" ? v : null);
+  const install = installFrom({ get: (key) => text(body?.[key]) });
+  if (!install) return new Response("expected an install id and when it was made", { status: 400 });
+  const m = new Metrics(env.METRICS);
+  if (m.enabled) {
+    await m.eventRecorded({ event: "install_init", install: install.id, eventTimestamp: install.installedAt, eventTimezone: install.timezone });
+    const told = Array.isArray(body.events) ? body.events.slice(0, MAX_TOLD) : [];
+    for (const e of told) {
+      if (!TOLD.has(e?.event)) continue;
+      await m.eventRecorded({
+        event: e.event,
+        install: install.id,
+        eventTimestamp: text(e.event_timestamp),
+        eventTimezone: text(e.event_timezone) ?? install.currentTimezone ?? install.timezone,
+        agent: text(e.agent),
+        fromVersion: text(e.from_version),
+        toVersion: text(e.to_version),
+      });
+    }
+  }
+  return new Response(null, { status: 204 });
+}
+
 export async function metricsResponse(request, env) {
   const token = env.METRICS_TOKEN;
   if (!env.METRICS || !token) return new Response("not found", { status: 404 });
