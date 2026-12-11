@@ -233,3 +233,17 @@ test("code, redeem and repo writes are rate limited per address", opts, async ()
     assert.equal(res.status, 429, path);
   }
 });
+
+test("a code lookup can be read by a web page: the site's /join opens invites in the browser", opts, async () => {
+  const { env, room } = await setup();
+  const { default: worker } = await import("../src/index.js");
+  await addCode(room, { lookup: lookup(5) });
+  const ctx = { waitUntil() {} };
+  const found = await worker.fetch(new Request(`https://relay.test/codes/${lookup(5)}`), env, ctx);
+  assert.equal(found.status, 200);
+  assert.equal(found.headers.get("Access-Control-Allow-Origin"), "*");
+  assert.deepEqual(await found.json(), { sealed: SEALED });
+  const missing = await worker.fetch(new Request(`https://relay.test/codes/${lookup(6)}`), env, ctx);
+  assert.equal(missing.status, 404);
+  assert.equal(missing.headers.get("Access-Control-Allow-Origin"), "*", "a page can tell a missing code from a network failure");
+});

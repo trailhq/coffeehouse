@@ -11,7 +11,7 @@
 import { scrypt as scryptCb } from "node:crypto";
 import { promisify } from "node:util";
 import { decrypt, encrypt } from "./crypto.mjs";
-import { ALPHABET, canonical, decodeInvite, format, parseCode } from "./invite.mjs";
+import { ALPHABET, canonical, cleanLabel, decodeInvite, format, isRepoSlug, parseCode } from "./invite.mjs";
 import { isPlainName, sameRelay } from "./store.mjs";
 import { repoKeyOf } from "./repo.mjs";
 
@@ -57,14 +57,21 @@ export async function wrapKey(secret, salt) {
 }
 
 // `by`: the name of the member who made the code, so whoever joins with it
-// knows who invited them (their first hello can go to that person). It is
-// sealed with the rest, so the relay never sees it, and a client from before
-// it reads the invite as it always did.
-export async function sealInvite(code, invite, { by = null } = {}) {
+// knows who invited them (their first hello can go to that person). `house`:
+// where the seat is, as the site's /join page shows it ("owner/name" for a
+// GitHub repo, else the room's name), and `github`: that repo, for the
+// page's Open in Codex. All sealed with the rest, so the relay never sees
+// them, and a client from before them reads the invite as it always did.
+export async function sealInvite(code, invite, { by = null, house = null, github = null } = {}) {
   const { key } = await codeKeys(code);
   const { relayUrl, room, token, key: roomKey, ticket } = invite;
+  const label = cleanLabel(house);
   // x: a private room's one-time ticket, which the joiner redeems.
-  return encrypt(key, { u: relayUrl, r: room, t: token, k: roomKey, ...(ticket && { x: ticket }), ...(isPlainName(by) && { b: by }) }, SEAL_CONTEXT);
+  return encrypt(
+    key,
+    { u: relayUrl, r: room, t: token, k: roomKey, ...(ticket && { x: ticket }), ...(isPlainName(by) && { b: by }), ...(label && { h: label }), ...(isRepoSlug(github) && { g: github }) },
+    SEAL_CONTEXT,
+  );
 }
 
 export async function openInvite(code, sealed) {
@@ -74,10 +81,20 @@ export async function openInvite(code, sealed) {
   } catch {
     throw new Error("this code doesn't open the invite");
   }
-  const { u, r, t, k, x, b } = opened ?? {};
+  const { u, r, t, k, x, b, h, g } = opened ?? {};
   if (![u, r, t, k].every((v) => typeof v === "string" && v.length > 0)) throw new Error("this code doesn't open the invite");
-  // by: a name a member typed, so only a plain one is kept.
-  return { relayUrl: u, room: r, token: t, key: k, ...(typeof x === "string" && x.length > 0 && { ticket: x }), ...(isPlainName(b) && { by: b }) };
+  // by, house: what a member's client wrote, so only plain text is kept.
+  const house = typeof h === "string" ? cleanLabel(h) : "";
+  return {
+    relayUrl: u,
+    room: r,
+    token: t,
+    key: k,
+    ...(typeof x === "string" && x.length > 0 && { ticket: x }),
+    ...(isPlainName(b) && { by: b }),
+    ...(house && { house }),
+    ...(isRepoSlug(g) && { github: g }),
+  };
 }
 
 // A public room's invite in the repo directory, sealed under the repo's

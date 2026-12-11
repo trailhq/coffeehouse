@@ -158,8 +158,9 @@ export function installText(repository) {
 // last line of each message; neither has backticks, so a fence can't break.
 export function inviteReply(lead, install, message, caveat = "Send it by DM: anyone with it can read the coffeehouse.") {
   const last = (text) => String(text).trim().split("\n").filter((l) => !/^It's just for you/.test(l)).at(-1);
+  const what = /^https?:\/\//.test(last(message)) ? "the invite link" : "the join command";
   return [
-    `${lead} Show the user only what is below, as it is: the join command in a code block, the install command in a code block under its label, and the one line after. No paragraphs, nothing added.`,
+    `${lead} Show the user only what is below, as it is: ${what} in a code block, the install command in a code block under its label, and the one line after. No paragraphs, nothing added.`,
     "",
     "```text",
     last(message),
@@ -187,7 +188,17 @@ export function placeholderNameAnswer(name) {
   return `"${String(name).trim()}" is the placeholder from the invite text, not a name, so nothing was joined or started. Ask the user what name teammates should see, then call this again with it.`;
 }
 
-export function inviteText(invite, { code = null, oneTime = false } = {}) {
+// With a link (the site's /join page, the code after #), the link is what
+// is sent: the page says who it's from and where, and opens the teammate's
+// agent with the join already typed. The join tool takes the link as well.
+export function inviteText(invite, { code = null, oneTime = false, link = null } = {}) {
+  if (code && link) {
+    return [
+      "Join my coffeehouse so our Claude Code sessions can share notes as we work. Open this link to take your seat.",
+      link,
+      ...(oneTime ? ["It's just for you: it works once, within 12 hours."] : []),
+    ].join("\n");
+  }
   if (code) {
     return [
       `Join my coffeehouse so our Claude Code sessions can share notes as we work. In Claude Code, run this, with your name in place of ${PLACEHOLDER_NAME}:`,
