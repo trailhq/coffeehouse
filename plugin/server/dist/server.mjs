@@ -40554,8 +40554,9 @@ function installText(repository2) {
 }
 function inviteReply(lead, install, message, caveat = "Send it by DM: anyone with it can read the coffeehouse.") {
   const last = (text2) => String(text2).trim().split("\n").filter((l) => !/^It's just for you/.test(l)).at(-1);
+  const what = /^https?:\/\//.test(last(message)) ? "the invite link" : "the join command";
   return [
-    `${lead} Show the user only what is below, as it is: the join command in a code block, the install command in a code block under its label, and the one line after. No paragraphs, nothing added.`,
+    `${lead} Show the user only what is below, as it is: ${what} in a code block, the install command in a code block under its label, and the one line after. No paragraphs, nothing added.`,
     "",
     "```text",
     last(message),
@@ -40575,7 +40576,14 @@ function isPlaceholderName(name) {
 function placeholderNameAnswer(name) {
   return `"${String(name).trim()}" is the placeholder from the invite text, not a name, so nothing was joined or started. Ask the user what name teammates should see, then call this again with it.`;
 }
-function inviteText(invite, { code = null, oneTime = false } = {}) {
+function inviteText(invite, { code = null, oneTime = false, link = null } = {}) {
+  if (code && link) {
+    return [
+      "Join my coffeehouse so our Claude Code sessions can share notes as we work. Open this link to take your seat.",
+      link,
+      ...oneTime ? ["It's just for you: it works once, within 12 hours."] : []
+    ].join("\n");
+  }
   if (code) {
     return [
       `Join my coffeehouse so our Claude Code sessions can share notes as we work. In Claude Code, run this, with your name in place of ${PLACEHOLDER_NAME}:`,
@@ -40868,16 +40876,12 @@ function parseCode(text2) {
   const input2 = String(text2 ?? "").trim();
   if (!input2) return null;
   let relayUrl = null;
-  let candidate = input2;
   const hash2 = input2.lastIndexOf("#");
-  if (hash2 >= 0) {
-    candidate = input2.slice(hash2 + 1);
-  } else {
-    const m = /^(https?:\/\/)?([A-Za-z0-9.-]+(?::\d{1,5})?)\/([^/]+)$/.exec(input2);
-    if (m && (m[2].includes(".") || m[2].includes(":") || m[2] === "localhost")) {
-      relayUrl = `${m[1] ?? "https://"}${m[2].toLowerCase()}`;
-      candidate = m[3];
-    }
+  let candidate = hash2 >= 0 ? input2.slice(hash2 + 1) : input2;
+  const m = /^(https?:\/\/)?([A-Za-z0-9.-]+(?::\d{1,5})?)\/([^/]+)$/.exec(candidate);
+  if (m && (m[2].includes(".") || m[2].includes(":") || m[2] === "localhost")) {
+    relayUrl = `${m[1] ?? "https://"}${m[2].toLowerCase()}`;
+    candidate = m[3];
   }
   const sixteen = canonical(candidate);
   return sixteen ? { code: format(sixteen), relayUrl } : null;
@@ -40992,6 +40996,23 @@ function siteUrl(env = process.env) {
 function githubRemoteRepo(remote) {
   const m = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(String(remote ?? "").trim());
   return m && ![m[1], m[2]].some((p) => p === "." || p === "..") ? `${m[1]}/${m[2]}` : null;
+}
+function inviteLink(code, relayUrl, { builtIn, env = process.env } = {}) {
+  const origin = (u) => {
+    try {
+      return new URL(u).origin;
+    } catch {
+      return null;
+    }
+  };
+  const relay = origin(relayUrl);
+  const onBuiltIn = !relay || relay === origin(builtIn);
+  const where2 = onBuiltIn ? "" : `${relay.startsWith("http://") ? relay : relay.replace(/^https:\/\//, "")}/`;
+  return `${siteUrl(env)}/join#${where2}${code}`;
+}
+function isRepoSlug(text2) {
+  const m = /^([\w.-]+)\/([\w.-]+)$/.exec(String(text2 ?? ""));
+  return Boolean(m) && ![m[1], m[2]].some((p) => p === "." || p === "..");
 }
 function badgeLink(repo, env = process.env) {
   return `${siteUrl(env)}/open?repo=${repo}`;
@@ -42479,10 +42500,15 @@ async function codeLookup(code) {
 async function wrapKey(secret, salt) {
   return Buffer.from(await scrypt(secret, salt, 32, SCRYPT)).toString("base64url");
 }
-async function sealInvite(code, invite, { by = null } = {}) {
+async function sealInvite(code, invite, { by = null, house = null, github = null } = {}) {
   const { key } = await codeKeys(code);
   const { relayUrl, room, token, key: roomKey, ticket } = invite;
-  return encrypt(key, { u: relayUrl, r: room, t: token, k: roomKey, ...ticket && { x: ticket }, ...isPlainName(by) && { b: by } }, SEAL_CONTEXT);
+  const label = cleanLabel(house);
+  return encrypt(
+    key,
+    { u: relayUrl, r: room, t: token, k: roomKey, ...ticket && { x: ticket }, ...isPlainName(by) && { b: by }, ...label && { h: label }, ...isRepoSlug(github) && { g: github } },
+    SEAL_CONTEXT
+  );
 }
 async function openInvite(code, sealed) {
   let opened;
@@ -42491,9 +42517,19 @@ async function openInvite(code, sealed) {
   } catch {
     throw new Error("this code doesn't open the invite");
   }
-  const { u, r, t, k, x, b } = opened ?? {};
+  const { u, r, t, k, x, b, h, g } = opened ?? {};
   if (![u, r, t, k].every((v) => typeof v === "string" && v.length > 0)) throw new Error("this code doesn't open the invite");
-  return { relayUrl: u, room: r, token: t, key: k, ...typeof x === "string" && x.length > 0 && { ticket: x }, ...isPlainName(b) && { by: b } };
+  const house = typeof h === "string" ? cleanLabel(h) : "";
+  return {
+    relayUrl: u,
+    room: r,
+    token: t,
+    key: k,
+    ...typeof x === "string" && x.length > 0 && { ticket: x },
+    ...isPlainName(b) && { by: b },
+    ...house && { house },
+    ...isRepoSlug(g) && { github: g }
+  };
 }
 var REPO_CONTEXT = "coffeehouse-repo";
 async function sealForRepo(commit, invite) {
@@ -44011,13 +44047,17 @@ async function connected(ms = 5e3) {
 function roomVisibility() {
   return store.state().visibility ?? store.room()?.visibility ?? "public";
 }
+function seat(room) {
+  const github = githubRemoteRepo(originUrl(store.projectDir));
+  return { by: room.name, house: room.label ?? github ?? path8.basename(repoTop(store.projectDir) ?? store.projectDir), github };
+}
 async function oneTimeCode() {
   const room = store.room();
   if (!await connected()) return { notYet: true };
   const code = newCode();
   const ticket = randomBytes2(32).toString("base64url");
   const invite = { ...room };
-  const sealed = await sealInvite(code, { ...invite, ticket }, { by: room.name });
+  const sealed = await sealInvite(code, { ...invite, ticket }, seat(room));
   const ticketHash = createHash4("sha256").update(ticket).digest("base64url");
   const uploaded = await uploadCode(invite, { lookup: await codeLookup(code), sealed, ticketHash });
   if (uploaded === "unreachable") return { unreachable: true };
@@ -44051,7 +44091,7 @@ async function makeStandingCode() {
   if (!await connected()) return { notYet: true };
   const code = newCode();
   const { myCode, ...invite } = room;
-  const sealed = await sealInvite(code, invite, { by: room.name });
+  const sealed = await sealInvite(code, invite, seat(room));
   const uploaded = await uploadCode(invite, { lookup: await codeLookup(code), sealed });
   if (uploaded !== "ok") return { [uploaded]: true };
   if (store.room()?.room === room.room) store.saveRoom({ ...store.room(), [mine]: code });
@@ -44078,7 +44118,8 @@ ${moveOffer(gone)} Once it's moved, ask for the invite again.` : ""}`;
   }
   if (got.lookup) return `No invite was made: this room's invite was changed, and the newer code in the repo couldn't be looked up yet (${got.lookup}). Try again in a moment.`;
   if (got.code) {
-    return inviteReply("Here is the invite for a teammate.", installText(repository()), inviteText(null, { code: got.code, oneTime: got.oneTime === true }), caveat);
+    const link = inviteLink(got.code, room.relayUrl, { builtIn: BUILT_IN_RELAY });
+    return inviteReply("Here is the invite for a teammate.", installText(repository()), inviteText(null, { code: got.code, oneTime: got.oneTime === true, link }), caveat);
   }
   if (isPrivate) {
     const why2 = got.notYet ? "the relay hasn't let this session in yet; try again in a moment" : got.failed;

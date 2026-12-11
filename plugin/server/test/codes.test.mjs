@@ -50,6 +50,20 @@ test("seal then open round-trips", async () => {
   assert.deepEqual(await openInvite(code, await sealInvite(code, INVITE)), INVITE);
 });
 
+test("a code carries where the seat is, for the site's /join page", async () => {
+  const code = newCode();
+  const sealed = await sealInvite(code, INVITE, { by: "Shrish", house: "trailhq/coffeehouse", github: "trailhq/coffeehouse" });
+  assert.deepEqual(await openInvite(code, sealed), { ...INVITE, by: "Shrish", house: "trailhq/coffeehouse", github: "trailhq/coffeehouse" });
+  // What a member's client wrote is kept only as plain text.
+  const odd = await sealInvite(code, INVITE, { house: "<b>x</b>\u0007 room", github: "../etc" });
+  assert.deepEqual(await openInvite(code, odd), { ...INVITE, house: "b x /b room" });
+});
+
+test("a join link's fragment names the relay when it isn't the built-in one", () => {
+  assert.deepEqual(parseCode("https://coffeehouse.trailhq.com/join#relay.example.com/K7QM-4XPA-9RTW-HD3F"), { code: "K7QM-4XPA-9RTW-HD3F", relayUrl: "https://relay.example.com" });
+  assert.deepEqual(parseCode("https://coffeehouse.trailhq.com/join#http://localhost:8787/K7QM-4XPA-9RTW-HD3F"), { code: "K7QM-4XPA-9RTW-HD3F", relayUrl: "http://localhost:8787" });
+});
+
 test("opening with another code throws", async () => {
   const sealed = await sealInvite("K7QM-4XPA-9RTW-HD3F", INVITE);
   await assert.rejects(openInvite("K7QM-4XPA-9RTW-HD3G", sealed), { message: "this code doesn't open the invite" });

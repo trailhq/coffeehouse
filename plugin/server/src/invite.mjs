@@ -33,16 +33,14 @@ export function parseCode(text) {
   const input = String(text ?? "").trim();
   if (!input) return null;
   let relayUrl = null;
-  let candidate = input;
+  // A join link carries the code after # (and, for a room that isn't on the
+  // built-in relay, that relay first: /join#relay.example.com/CODE).
   const hash = input.lastIndexOf("#");
-  if (hash >= 0) {
-    candidate = input.slice(hash + 1);
-  } else {
-    const m = /^(https?:\/\/)?([A-Za-z0-9.-]+(?::\d{1,5})?)\/([^/]+)$/.exec(input);
-    if (m && (m[2].includes(".") || m[2].includes(":") || m[2] === "localhost")) {
-      relayUrl = `${m[1] ?? "https://"}${m[2].toLowerCase()}`;
-      candidate = m[3];
-    }
+  let candidate = hash >= 0 ? input.slice(hash + 1) : input;
+  const m = /^(https?:\/\/)?([A-Za-z0-9.-]+(?::\d{1,5})?)\/([^/]+)$/.exec(candidate);
+  if (m && (m[2].includes(".") || m[2].includes(":") || m[2] === "localhost")) {
+    relayUrl = `${m[1] ?? "https://"}${m[2].toLowerCase()}`;
+    candidate = m[3];
   }
   const sixteen = canonical(candidate);
   return sixteen ? { code: format(sixteen), relayUrl } : null;
@@ -239,6 +237,31 @@ export function siteUrl(env = process.env) {
 export function githubRemoteRepo(remote) {
   const m = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(String(remote ?? "").trim());
   return m && ![m[1], m[2]].some((p) => p === "." || p === "..") ? `${m[1]}/${m[2]}` : null;
+}
+
+// The link a teammate is sent: the site's /join page, with the code after #,
+// where no server or link preview sees it. The page opens the invite in the
+// browser to say who it's from and where. A room on another relay than the
+// built-in one names that relay before the code, so the page and the join
+// tool ask the relay the room is on (http only for a local one).
+export function inviteLink(code, relayUrl, { builtIn, env = process.env } = {}) {
+  const origin = (u) => {
+    try {
+      return new URL(u).origin;
+    } catch {
+      return null;
+    }
+  };
+  const relay = origin(relayUrl);
+  const onBuiltIn = !relay || relay === origin(builtIn);
+  const where = onBuiltIn ? "" : `${relay.startsWith("http://") ? relay : relay.replace(/^https:\/\//, "")}/`;
+  return `${siteUrl(env)}/join#${where}${code}`;
+}
+
+// "owner/name" as a GitHub repo is named, or false.
+export function isRepoSlug(text) {
+  const m = /^([\w.-]+)\/([\w.-]+)$/.exec(String(text ?? ""));
+  return Boolean(m) && ![m[1], m[2]].some((p) => p === "." || p === "..");
 }
 
 export function badgeLink(repo, env = process.env) {

@@ -341,3 +341,20 @@ test("start that can't reach the relay says so plainly, naming the host only whe
   assert.match(startFailure(Object.assign(new TypeError("terminated"), { cause: { code: "ECONNRESET" } }), "x", "y"), /couldn't reach its server/);
   for (const said of [startFailure(down, "x", "y"), startFailure(new Error("no"), "x", "y")]) assert.doesNotMatch(said, /room/);
 });
+
+test("an invite with a link sends the link: the site's /join page shows the rest", async () => {
+  const { inviteLink } = await import("../src/invite.mjs");
+  const builtIn = "https://coffeehouse.trailhq.workers.dev";
+  const env = {};
+  assert.equal(inviteLink("K7QM-4XPA-9RTW-HD3F", builtIn, { builtIn, env }), "https://coffeehouse.trailhq.com/join#K7QM-4XPA-9RTW-HD3F");
+  assert.equal(inviteLink("K7QM-4XPA-9RTW-HD3F", "https://relay.example.com/", { builtIn, env }), "https://coffeehouse.trailhq.com/join#relay.example.com/K7QM-4XPA-9RTW-HD3F");
+  assert.equal(inviteLink("K7QM-4XPA-9RTW-HD3F", "http://localhost:8787", { builtIn, env }), "https://coffeehouse.trailhq.com/join#http://localhost:8787/K7QM-4XPA-9RTW-HD3F");
+  assert.equal(inviteLink("K7QM-4XPA-9RTW-HD3F", builtIn, { builtIn, env: { COFFEEHOUSE_SITE_URL: "https://cafe.example.com/" } }), "https://cafe.example.com/join#K7QM-4XPA-9RTW-HD3F");
+  const link = "https://coffeehouse.trailhq.com/join#K7QM-4XPA-9RTW-HD3F";
+  const text = inviteText(null, { code: "K7QM-4XPA-9RTW-HD3F", oneTime: true, link });
+  assert.equal(text.split("\n")[1], link);
+  assert.doesNotMatch(text, /coding agent|another agent/i);
+  const { inviteReply, installText } = await import("../src/agent.mjs");
+  const reply = inviteReply("x", installText("https://github.com/trailhq/coffeehouse"), text);
+  assert.match(reply, new RegExp("```text\\n" + link.replace(/[.#/]/g, "\\$&") + "\\n```"));
+});

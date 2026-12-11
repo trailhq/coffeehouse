@@ -40,6 +40,31 @@ import {
 } from "./protocol.js";
 import { credentialsFrom, relayConfig } from "./credentials.js";
 
+// A code's sealed copy, for whoever has the code: the plugin, or the site's
+// /join page, which opens the invite in the browser to show who it is from.
+// The copy is useless without the code, and the lookup is derived from the
+// code by scrypt, so any web page may ask (CORS *, as the badge does). A
+// simple GET with no credentials, so browsers send no preflight.
+async function lookupCode(lookup, request, env) {
+  if (!(await allowed(env.LIMIT_CONNECTS, clientKey(request)))) return tooMany("code lookups");
+  try {
+    validateLookup(lookup);
+  } catch {
+    return new Response("no such code", { status: 404 });
+  }
+  const found = await env.DIRECTORY.getByName(`code:${lookup}`).get();
+  if (found?.retired) return new Response(found.retired, { status: 410 });
+  return found ? Response.json(found) : new Response("no such code", { status: 404 });
+}
+
+const CODE_CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Expose-Headers": "Retry-After" };
+
+function withCors(response) {
+  const headers = new Headers(response.headers);
+  for (const [k, v] of Object.entries(CODE_CORS)) headers.set(k, v);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -87,17 +112,7 @@ export default {
     }
 
     const code = url.pathname.match(/^\/codes\/([^/]+)$/);
-    if (code && request.method === "GET") {
-      if (!(await allowed(env.LIMIT_CONNECTS, clientKey(request)))) return tooMany("code lookups");
-      try {
-        validateLookup(code[1]);
-      } catch {
-        return new Response("no such code", { status: 404 });
-      }
-      const found = await env.DIRECTORY.getByName(`code:${code[1]}`).get();
-      if (found?.retired) return new Response(found.retired, { status: 410 });
-      return found ? Response.json(found) : new Response("no such code", { status: 404 });
-    }
+    if (code && request.method === "GET") return withCors(await lookupCode(code[1], request, env));
 
     const repo = url.pathname.match(/^\/repos\/([^/]+)\/rooms(?:\/([^/]+))?$/);
     if (repo) {
