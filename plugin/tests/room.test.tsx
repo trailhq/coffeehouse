@@ -2,6 +2,7 @@ import { moreLine } from '../hooks/room-scene'
 import { breakable, inviteMessages, OLD_ENGINE_TEXT } from '../hooks/room'
 import { expect, test } from 'claude-code/testing'
 import { takePress } from '../hooks/one-yes'
+import { takeHandOverPress } from '../hooks/hand-over'
 
 import { CLIP_ROWS, FEED_CLIP_ROWS, NO_BADGE, agentWord, badgeColour, clip, heardHow, hidesRoomText, historyText, HISTORY_TEXT_MAX, letters, roomText, roomView, rowsOf, saidHow, seatCells, seatSvg, SEAT_CELLS } from '../hooks/room-scene'
 
@@ -1965,5 +1966,89 @@ test("you are You in your own pane and in People, even before you've said anythi
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: /^Prats → You$/ })).toBeTruthy()
   expect((await ui.findAll({ type: 'Text' })).some(t => / You$/.test(t.text))).toBe(true)
+  await ui.unmount()
+})
+
+// Handing a coffeehouse over (hand-over.ts): the offered member answers in
+// the pane, and the press is their yes, so it goes straight to the server.
+test('the offered member sees Accept and Decline', async ($, on) => {
+  const calls: { tool: string; args: object }[] = []
+  const toasts: string[] = []
+  let offer: object | null = { from: 'Ana', at: 5 }
+  ;(on as any)('tool.list', () => ({ value: [{ name: 'mcp__plugin_coffeehouse_coffeehouse__hand_over_answer' }] }))
+  on('mcp.call', (_, e) => {
+    calls.push(e as { tool: string; args: object })
+    offer = null
+    return { value: { content: [{ type: 'text', text: 'You now run this coffeehouse.' }], isError: false } }
+  })
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  await roomSession($, on, { status: () => ({ ...STATUS, handOverToYou: offer }) }, 'terminal')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: 'Ana offers you this coffeehouse' })).toBeTruthy()
+  expect((await keyed(ui, 'hand-over-accept'))?.props.label).toBe('Accept')
+  expect((await keyed(ui, 'hand-over-decline'))?.props.label).toBe('Decline')
+  // Nobody else's offer row shows.
+  expect(await keyed(ui, 'hand-over-cancel')).toBeFalsy()
+  await pressKeyed(ui, 'hand-over-accept')
+  expect(calls.at(-1)).toMatchObject({ tool: 'hand_over_answer', args: { accept: true } })
+  expect(toasts.at(-1)).toBe('You now run this coffeehouse.')
+  // Sent straight to the server: no press is left for the agent to use.
+  expect(takeHandOverPress({ accept: true })).toBe(false)
+  expect(await ui.find({ type: 'Text', text: 'Ana offers you this coffeehouse' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('the creator sees Offered to and Cancel', async ($, on) => {
+  const calls: { tool: string; args: object }[] = []
+  ;(on as any)('tool.list', () => ({ value: [{ name: 'mcp__plugin_coffeehouse_coffeehouse__hand_over' }] }))
+  on('mcp.call', (_, e) => {
+    calls.push(e as { tool: string; args: object })
+    return { value: { content: [{ type: 'text', text: 'Cancelled.' }], isError: false } }
+  })
+  on('ui.toast', () => ({ value: undefined }))
+  await roomSession($, on, { status: () => ({ ...STATUS, handOverPending: { to: 'Bo', at: 6 } }) }, 'terminal')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: 'Offered to Bo' })).toBeTruthy()
+  expect((await keyed(ui, 'hand-over-cancel'))?.props.label).toBe('Cancel')
+  expect(await keyed(ui, 'hand-over-accept')).toBeFalsy()
+  await pressKeyed(ui, 'hand-over-cancel')
+  expect(calls.at(-1)).toMatchObject({ tool: 'hand_over', args: { to: 'Bo', action: 'cancel' } })
+  await ui.unmount()
+})
+
+// Everyone hears of a hand-over once: the relay keeps sending the last one,
+// so the pane marks it seen for this folder and check-inbox stops listing it.
+test('a hand-over shows once', async ($, on) => {
+  const toasts: string[] = []
+  const logs: string[] = []
+  const seen: string[] = []
+  let handedOver: object | null = { from: 'Ana', to: 'Bo', at: 8 }
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('ui.log', (_, e) => {
+    logs.push(e.text)
+    return { value: undefined }
+  })
+  await roomSession($, on, {
+    status: () => ({ ...STATUS, handedOver }),
+    step: argv => {
+      if (!argv.includes('handed-over-seen')) return undefined
+      seen.push(argv.at(-1) as string)
+      handedOver = null
+      return { ok: true }
+    },
+  }, 'terminal')
+  const said = 'Ana handed this coffeehouse to Bo.'
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: said })).toBeTruthy()
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  expect(toasts.filter(t => t === said)).toHaveLength(1)
+  expect(logs.filter(t => t === said)).toHaveLength(1)
+  expect(seen).toEqual(['8'])
   await ui.unmount()
 })

@@ -107,6 +107,12 @@ export type RoomView =
       // many in all. Empty from an older script.
       needsYou: NeedsYou[]
       needsYouCount: number
+      // A hand-over of the coffeehouse: an offer to me (Accept, Decline), my
+      // own offer waiting on someone (Cancel), and the last one made, until
+      // this folder's pane has said it. Null when there is none.
+      handOverToYou: { from: string; at: number } | null
+      handOverPending: { to: string; at: number } | null
+      handedOver: { from: string; to: string; at: number } | null
     }
 
 // One thing a teammate told the room, as check-inbox's `person` prints it;
@@ -244,6 +250,8 @@ declare module 'claude-code' {
       startError: string | null
       // A field the pane couldn't put the keyboard in: it says to click it.
       fieldNoKeys: string | null
+      // The hand-over this pane said, kept as a row while the pane is open.
+      handedOverSaid: string | null
       home: string | null
       // The work board, and the frame its spinners are on.
       work: Shaped<WorkBoard | null>

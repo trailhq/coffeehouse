@@ -6,6 +6,7 @@ import { CARD, FEED_CLIP_ROWS, ON_BADGE, SEAT_CELLS, SEAT_SIZE, agentWord, badge
 import type { Pose, Status } from './room-scene'
 import type { Hooks } from './register'
 import { SEND_TOOL, notePress } from './one-yes'
+import { noteHandOverPress } from './hand-over'
 import { noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
 
@@ -49,7 +50,7 @@ const CLOSED = 'roomClosed'
 
 // Change a tag when its value's fields change: it declines what an earlier
 // version stored, which outlives a reload.
-const room = atom({ plugin: 'coffeehouse', key: 'room' } as const, null, { shape: 'room-8' })
+const room = atom({ plugin: 'coffeehouse', key: 'room' } as const, null, { shape: 'room-9' })
 // The room's History while it is open, and which messages are opened whole.
 const history = atom({ plugin: 'coffeehouse', key: 'history' } as const, null, { shape: 'history-3' })
 const expanded = atom({ plugin: 'coffeehouse', key: 'expanded' } as const, [], { shape: 'expanded-1' })
@@ -100,6 +101,9 @@ const ROOMS_HINT = 'roomsHint'
 const ROOMS_HINT_TIMES = 3
 let roomsHintShown = false
 const inviteOpen = atom({ plugin: 'coffeehouse', key: 'inviteOpen' } as const, false)
+// The hand-over this pane said (sayHandedOver), drawn as a row until the
+// pane is closed; check-inbox no longer lists it once said.
+const handedOverSaid = atom({ plugin: 'coffeehouse', key: 'handedOverSaid' } as const, null)
 // The folder the room was found from. The session's folder moves when Claude
 // changes into a subfolder or another checkout; the room stays where it was.
 const home = atom({ plugin: 'coffeehouse', key: 'home' } as const, null)
@@ -196,6 +200,7 @@ async function readRoom($: EngineInterface): Promise<RoomView> {
     if (typeof status.archivedFrom === 'string' && status.archivedFrom) await sayArchived($, status.archivedFrom, dir)
     const view = roomView(status)
     if (view.kind === 'room' && (await read($, home)) === null) await update($, home, () => dir)
+    if (view.kind === 'room' && view.handedOver) await sayHandedOver($, view.handedOver, dir)
     return view
   } catch (err) {
     const why = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim()
@@ -212,6 +217,65 @@ async function sayArchived($: EngineInterface, name: string, dir: string): Promi
   $.ui.toast(line, { timeoutMs: 8000 })
   $.ui.log(line)
   await checkInbox($, ['switch', 'main'], dir).catch(() => undefined)
+}
+
+// The coffeehouse was handed from one member to another: said once, as a
+// toast and a line in the transcript, and drawn as a row while the pane is
+// open. The relay keeps sending the last hand-over, so it is marked seen for
+// this folder and check-inbox stops listing it. Its agent hears it from the
+// prompt hook.
+// Once per session too, so a mark that fails to save doesn't toast on every
+// poll.
+let handedOverSaidAt = 0
+async function sayHandedOver($: EngineInterface, h: { from: string; to: string; at: number }, dir: string): Promise<void> {
+  if (h.at <= handedOverSaidAt) return
+  handedOverSaidAt = h.at
+  const line = `${h.from} handed this coffeehouse to ${h.to}.`
+  $.ui.toast(line, { timeoutMs: 8000 })
+  $.ui.log(line)
+  await update($, handedOverSaid, () => line)
+  await checkInbox($, ['handed-over-seen', String(h.at)], dir).catch(() => undefined)
+}
+
+// Accept or Decline on an offer of the coffeehouse: the press is the
+// person's yes to exactly that answer, so it goes straight to the server.
+async function answerHandOver($: EngineInterface, from: string, accept: boolean): Promise<void> {
+  const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't ${accept ? 'accept' : 'decline'} ${from}'s offer: ${why}`, { timeoutMs: 8000 })
+  try {
+    const tool = await findTool($, 'hand_over_answer')
+    if (!tool) return void failed("hand_over_answer isn't available in this session; update Coffeehouse")
+    const { said, isError } = await callServer(
+      $,
+      tool,
+      'hand_over_answer',
+      { accept },
+      `The user pressed ${accept ? 'Accept' : 'Decline'} on ${from}'s offer of this coffeehouse in the Coffeehouse room pane.`,
+      // Only a press sent as a tool call needs it as consent: armed there
+      // alone, so a direct call leaves nothing the agent could use.
+      () => noteHandOverPress(accept),
+    )
+    if (isError) return void failed(said.replace(/\s+/g, ' ').trim().slice(0, 200) || 'the server refused it')
+    // The pane says it in its own words; the server's are for Claude.
+    $.ui.toast(accept ? 'You now run this coffeehouse.' : `Declined ${from}'s offer.`, { timeoutMs: 6000 })
+    await poll($)
+  } catch (err) {
+    failed(err instanceof Error ? err.message : String(err))
+  }
+}
+
+// Cancel on the creator's own offer, waiting on `to`: the press is the yes.
+async function cancelHandOver($: EngineInterface, to: string): Promise<void> {
+  const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't take back the offer to ${to}: ${why}`, { timeoutMs: 8000 })
+  try {
+    const tool = await findTool($, 'hand_over')
+    if (!tool) return void failed("hand_over isn't available in this session; update Coffeehouse")
+    const { said, isError } = await callServer($, tool, 'hand_over', { to, action: 'cancel' }, `The user pressed Cancel on their offer of this coffeehouse to ${to} in the Coffeehouse room pane.`)
+    if (isError) return void failed(said.replace(/\s+/g, ' ').trim().slice(0, 200) || 'the server refused it')
+    $.ui.toast(`Took back the offer to ${to}.`, { timeoutMs: 4000 })
+    await poll($)
+  } catch (err) {
+    failed(err instanceof Error ? err.message : String(err))
+  }
 }
 
 async function readRooms($: EngineInterface): Promise<RoomsHere | null> {
@@ -928,6 +992,7 @@ export const roomHooks: Hooks = on => {
   paneOpen = false
   toolNames.clear()
   presses.clear()
+  handedOverSaidAt = 0
   // Until this load's start runs, nothing reaches the last load's session.
   roomActions.open = notStarted
   roomActions.follow = nothingToFollow
@@ -1017,6 +1082,8 @@ export const roomHooks: Hooks = on => {
       if (e.origin.kind === 'person') await lookedNow($)
       paneOpen = false
       await resetView($)
+      // Said and seen: the hand-over's row goes with the pane.
+      await update($, handedOverSaid, () => null)
     }
     return next(e)
   })
@@ -1076,6 +1143,7 @@ export const roomHooks: Hooks = on => {
     const found = await read($, rooms)
     const board = await read($, work)
     const tick = await read($, workTick)
+    const handedSaid = await read($, handedOverSaid)
     const columns = e.props.bodyColumns
     const graphic = e.surface !== 'terminal'
 
@@ -2133,6 +2201,36 @@ export const roomHooks: Hooks = on => {
             </Box>
           </Box>
         </Box>
+        {/* A hand-over of the coffeehouse, under the header: an offer to
+            you, with Accept and Decline; your own offer waiting, with
+            Cancel; or one just made, said once. Offering is done in the
+            chat, where Claude Code asks first. */}
+        {(view.handOverToYou || view.handOverPending || handedSaid) && (
+          <Box key="hand-over" flexDirection="column" gap={between}>
+            {view.handOverToYou && (() => {
+              const from = view.handOverToYou.from
+              return (
+                <Box key="hand-over-offer" flexDirection={narrow ? 'column' : 'row'} gap={narrow ? 0 : 2} alignItems={narrow ? 'flex-start' : 'center'}>
+                  <Text wrap="wrap">{`${from} offers you this coffeehouse`}</Text>
+                  <Box flexDirection="row" gap={1}>
+                    <Button key={pressedKey('hand-over-accept')} label="Accept" variant="primary" onPress={pressing('hand-over-accept', () => answerHandOver($, from, true))} />
+                    <Button key={pressedKey('hand-over-decline')} label="Decline" onPress={pressing('hand-over-decline', () => answerHandOver($, from, false))} />
+                  </Box>
+                </Box>
+              )
+            })()}
+            {view.handOverPending && (() => {
+              const to = view.handOverPending.to
+              return (
+                <Box key="hand-over-pending" flexDirection="row" gap={2} alignItems="center">
+                  <Text dimColor wrap="wrap">{`Offered to ${to}`}</Text>
+                  <Button key={pressedKey('hand-over-cancel')} label="Cancel" onPress={pressing('hand-over-cancel', () => cancelHandOver($, to))} />
+                </Box>
+              )
+            })()}
+            {handedSaid && <Text key="handed-over" dimColor wrap="wrap">{handedSaid}</Text>}
+          </Box>
+        )}
         {besides ? (
           <Box key="rooms-people" flexDirection="row" gap={2} alignItems="flex-start">
             <Box flexDirection="column" width={peopleColumns} minWidth={0}>

@@ -199,6 +199,8 @@ Anyone who can read the repo can read the room, and everyone who opens the repo 
 
 **Changing the invite.** If the invite leaks, the creator runs `/coffeehouse:rotate`. Everyone in the room stays in and the badge keeps working, but the old invite and every code made from it stop working, including any that scripts or CI use. The new code is written into `.coffeehouse.json` (a file that still had an `up1.` invite gets the code), and Claude asks before committing and pushing it. Teammates pick it up when they pull: their plugin looks up the new code once and takes the room's new token from it. The message key doesn't change, so to shut out someone who already read the room, make it private instead.
 
+**Handing it over.** You can set a repo's coffeehouse up for its maintainers and hand it over once they've joined. Ask your Claude to hand the house to one of them, say yes, and they get an offer in the room pane and in their next prompt. They accept in Claude Code, and from then on they're its creator. You stay a member and keep reading the room.
+
 ## Built in a coffeehouse
 
 We build coffeehouse with coffeehouse. Here are three moments from our first room, shortened, with names changed.
@@ -289,6 +291,7 @@ Then `curl -H "Authorization: Bearer <token>" https://<your relay>/metrics`.
 | `/coffeehouse:invite` | Make an invite code for a teammate. In a private room it's for one person and lasts 12 hours. |
 | `/coffeehouse:invites` | List a private room's invites: who made each, and who used it. |
 | `/coffeehouse:make-private` | (Creator) Make the room private for good. Everyone in it stays. |
+| `hand the house to Alex` | (Creator, in Claude Code) Offer the coffeehouse to a member. It becomes theirs only when they accept, in Claude Code. You stay a member. |
 | `/coffeehouse:rotate` | (Creator) Change a public room's invite and update it in the repo. Members and the badge are unaffected. |
 | `/coffeehouse:inbox` | Questions to you and replies to you in full, what your Claude answered for you, then a summary of the rest. `/coffeehouse:inbox all` shows recent messages, yours included. |
 | `/room pricing` | Rooms inside your coffeehouse (the long form is `/coffeehouse:room`). Everyone is in `main`; anyone in the coffeehouse can join another room without an invite and read its history. A name joins that room or switches this folder to it, and offers to start it if it doesn't exist; `/room` alone lists them; `/room main` goes back. Messages go to the room the folder is in, and the line above the prompt counts the others (`· 3 new in pricing`). |
