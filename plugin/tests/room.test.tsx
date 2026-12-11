@@ -2165,3 +2165,63 @@ test('a hand-over shows once', async ($, on) => {
   expect(seen).toEqual(['8'])
   await ui.unmount()
 })
+
+// Café in the header: the room drawn as a café in the browser, served on
+// this machine for as long as the session runs.
+const cafeKit = (on: Kit[1], said: { line: (key: string) => string; code?: number }) => {
+  const spawned: string[][] = []
+  const toasts: string[] = []
+  on('process.spawn', async function* (_, e) {
+    spawned.push([...e.argv])
+    yield { stream: said.code ? 'stderr' : 'stdout', text: said.line(e.argv[e.argv.indexOf('--key') + 1] ?? '') }
+    return { value: { code: said.code ?? 0, signal: null } }
+  })
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  return { spawned, toasts }
+}
+
+test('Café starts the café for this room on a free port with a key of its own, and opens it in the browser', async ($, on) => {
+  const { spawned } = cafeKit(on, { line: key => `Café view of the room in /work: http://127.0.0.1:5123/?key=${key}\n` })
+  const ran: string[][] = []
+  await roomSession($, on, {
+    status: () => STATUS,
+    step: argv => {
+      ran.push([...argv])
+      return undefined
+    },
+  })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.findAll({ type: 'Text' })).map(t => t.text)).toContain('Café ↗')
+  await pressKeyed(ui, 'cafe-open')
+  expect(spawned).toHaveLength(1)
+  const argv = spawned[0]!
+  const after = (flag: string) => argv[argv.indexOf(flag) + 1]
+  expect(argv.some(a => a.endsWith('/cafe/serve.mjs'))).toBe(true)
+  expect(after('--dir')).toBe('/work')
+  expect(after('--port')).toBe('0')
+  expect(after('--key')).toMatch(/^[0-9a-f]{32}$/)
+  expect(ran).toContainEqual(['open', `http://127.0.0.1:5123/?key=${after('--key')}`])
+  await ui.unmount()
+})
+
+test("Café says why when the café can't start", async ($, on) => {
+  const { toasts } = cafeKit(on, { line: () => "Coffeehouse couldn't start: it needs Node 18 or later.\nInstall it, then restart.\n", code: 127 })
+  await roomSession($, on, { status: () => STATUS })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await pressKeyed(ui, 'cafe-open')
+  expect(toasts).toContain("The café didn't open: Coffeehouse couldn't start: it needs Node 18 or later.")
+  await ui.unmount()
+})
+
+test('Café is not offered on a phone, which cannot reach this machine', async ($, on) => {
+  cafeKit(on, { line: () => '' })
+  await roomSession($, on, { status: () => STATUS })
+  const ui = await $.ui.mount({ ...PANE, surface: 'mobile' })
+  expect((await ui.findAll({ type: 'Text' })).map(t => t.text)).not.toContain('Café ↗')
+  expect(await keyed(ui, 'cafe-open')).toBeFalsy()
+  await ui.unmount()
+})
