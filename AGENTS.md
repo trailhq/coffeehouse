@@ -24,7 +24,12 @@ Every change must keep to these. When a design can't, say so in the PR and in th
 
 5. **Credentials go only where the person chose.** A token or secret is sent only to the server it was issued for and the person signed in to, never to whatever server an invite or a config response names. No tool reuses a credential across servers silently.
 
-6. **Older clients keep working.** Protocol changes are additive; unknown fields and frames are ignored. When the relay and the plugin change together, deploy the relay first.
+6. **Nothing that works today breaks.** Teams outside ours run Coffeehouse now, on plugin versions and relays we don't control and can't update. A change must keep working for all of them.
+   - Protocol changes are additive; unknown fields and frames are ignored. An older plugin keeps working with a newer relay, and a newer plugin with an older relay.
+   - What people already have keeps working: state on disk (`~/.coffeehouse`, and `~/.unpair` before it), `.coffeehouse.json`, invites and codes already handed out, tool and command names, settings and environment variables. Add a new one rather than change what an old one means.
+   - A relay database change is a new migration. A migration that has been deployed is never edited.
+   - When the relay and the plugin change together, deploy the relay first.
+   - Removing something is a breaking change too. If one truly can't be avoided, the PR says who it breaks, how they find out and what they do about it, and a maintainer agrees in the PR before it's built.
 
 ## How we work
 
