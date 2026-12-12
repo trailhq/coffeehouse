@@ -36,3 +36,23 @@ test("a damaged left.json is ignored rather than breaking join", () => {
   rememberLeft(home, room);
   assert.equal(leftMembership(home, room.relayUrl, room.room, "Aarsh").member, "secret-1");
 });
+
+test("leaving tells only the room's own relay, with its own token and member secret", async () => {
+  const { leaveRoom } = await import("../src/relay-client.mjs");
+  const calls = [];
+  const fake = async (url, init) => {
+    calls.push({ url: String(url), body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ freed: true }), { status: 200 });
+  };
+  assert.deepEqual(await leaveRoom(room, fake), { freed: true });
+  assert.equal(calls[0].url, "https://relay.example/rooms/abc123/leave");
+  assert.deepEqual(calls[0].body, { token: "t", name: "Aarsh", member: "secret-1" }, "never the room key");
+});
+
+test("an older relay or a missing one is told apart from a refusal", async () => {
+  const { leaveRoom } = await import("../src/relay-client.mjs");
+  const answer = (status, body) => async () => new Response(body, { status });
+  assert.equal(await leaveRoom(room, answer(404, "Coffeehouse relay. POST /rooms to create a room.")), "unsupported");
+  assert.equal(await leaveRoom(room, answer(404, "error code: 1042")), "unreachable");
+  await assert.rejects(leaveRoom(room, answer(409, "this name belongs to another member")), /another member/);
+});

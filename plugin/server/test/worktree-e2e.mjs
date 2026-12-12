@@ -1,6 +1,6 @@
 // The same person in two folders of one repo (a clone and a worktree) joins
 // the room from both under one name, and the room still refuses that name
-// to anyone else.
+// to anyone else. Leaving frees a name once no folder uses it.
 //
 // Usage: node test/worktree-e2e.mjs [relayUrl]
 import assert from "node:assert/strict";
@@ -44,16 +44,28 @@ const refused = await impostor.call("join", { invite, name: "Prats" });
 assert.ok(!refused.ok && /already taken/.test(refused.out), "someone else still can't take the name");
 const sent = await worktree.call("send", { kind: "tell", body: "From the worktree." });
 assert.ok(sent.ok, sent.out);
-// Leaving and coming back under the same name: the name stays yours.
+// Leaving one of two folders in the room as the same member: the name is
+// still in use in the other, so the room isn't told to free it.
+const stays = await worktree.call("leave");
+assert.match(stays.out, /stays in use: another folder/, stays.out);
+const still = await impostor.call("join", { invite, name: "Prats" });
+assert.ok(!still.ok && /already taken/.test(still.out), "the name is still held while another folder uses it");
+// Leaving the room frees the name: the same person can come back under it,
+// and while it's free anyone else can take it.
 const solo = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-solo-"));
 const first = await session(solo, "solo");
 assert.ok((await first.call("join", { invite, name: "Sam" })).ok, "Sam joins");
 const left = await first.call("leave");
-assert.match(left.out, /join with the same invite as "Sam"/, left.out);
+assert.match(left.out, /"Sam" is free again/, left.out);
 const back = await first.call("join", { invite, name: "Sam" });
-assert.ok(back.ok, `rejoining after leaving keeps the name: ${back.out}`);
+assert.ok(back.ok, `rejoining after leaving gets the name back: ${back.out}`);
 const steal = await impostor.call("join", { invite, name: "Sam" });
-assert.ok(!steal.ok && /already taken/.test(steal.out), "someone else still can't take it");
+assert.ok(!steal.ok && /already taken/.test(steal.out), "while Sam is in, nobody else can take it");
+assert.match((await first.call("leave")).out, /"Sam" is free again/);
+const taken = await impostor.call("join", { invite, name: "Sam" });
+assert.ok(taken.ok, `once Sam left, someone else can take the name: ${taken.out}`);
+const late = await first.call("join", { invite, name: "Sam" });
+assert.ok(!late.ok && /already taken/.test(late.out), "and then Sam can't take it back");
 for (const s of [clone, worktree, impostor, first]) await s.client.close();
 console.log("WORKTREE PASS");
 process.exit(0);

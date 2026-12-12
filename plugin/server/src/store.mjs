@@ -628,7 +628,8 @@ export function quotedNote(body) {
 // This person's membership of a room, joined from another project folder (a
 // worktree or second clone of the same repo): its name and member secret, so
 // joining again keeps the name instead of being refused as taken.
-export function membershipElsewhere(home, relayUrl, roomId) {
+// exceptDir: a folder's own state dir, left out (when it is the one leaving).
+export function membershipElsewhere(home, relayUrl, roomId, exceptDir = null) {
   const projects = path.join(home, "projects");
   let dirs;
   try {
@@ -638,6 +639,7 @@ export function membershipElsewhere(home, relayUrl, roomId) {
     throw err;
   }
   for (const dir of dirs) {
+    if (exceptDir && path.join(projects, dir) === exceptDir) continue;
     let room;
     try {
       room = JSON.parse(fs.readFileSync(path.join(projects, dir, "room.json"), "utf8"));
@@ -656,9 +658,12 @@ export function membershipElsewhere(home, relayUrl, roomId) {
 }
 
 // Memberships given up by leaving, so rejoining under the same name works.
-// The relay keeps a name with the member secret that first used it; leaving
-// deletes the folder's room.json, and with it the only copy of that secret,
-// so a rejoin was refused as "taken" and needed a new name every time. Kept
+// Leaving asks the relay to free the name (see leaveRoom), but a relay from
+// before that, or one that can't be reached, keeps the name with the member
+// secret that first used it; leaving deletes the folder's room.json, and
+// with it the only copy of that secret, so a rejoin was refused as "taken".
+// The secret also keeps what it stands for besides the name (being the
+// room's creator, a private room's admission). Kept
 // in <home>/left.json with the same file mode as room keys, per room and
 // relay, and handed back only to a join of that same room on that same
 // relay under that same name (principle 5). One entry per room: the latest.

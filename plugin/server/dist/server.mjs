@@ -41297,7 +41297,7 @@ function quotedNote(body) {
   const line = oneLine(body);
   return JSON.stringify(line.length > 200 ? `${line.slice(0, 199)}\u2026` : line);
 }
-function membershipElsewhere(home2, relayUrl, roomId) {
+function membershipElsewhere(home2, relayUrl, roomId, exceptDir = null) {
   const projects = path3.join(home2, "projects");
   let dirs;
   try {
@@ -41307,6 +41307,7 @@ function membershipElsewhere(home2, relayUrl, roomId) {
     throw err;
   }
   for (const dir of dirs) {
+    if (exceptDir && path3.join(projects, dir) === exceptDir) continue;
     let room;
     try {
       room = JSON.parse(fs3.readFileSync(path3.join(projects, dir, "room.json"), "utf8"));
@@ -42950,6 +42951,18 @@ async function uploadCode(room, { lookup, sealed, ticketHash = null }, fetchImpl
     fetchImpl
   );
   if (res.ok) return "ok";
+  const why = await res.text();
+  if (res.status === 404 && !/no such room/.test(why)) return RELAY_FALLBACK.test(why) ? "unsupported" : "unreachable";
+  throw new Error(why || `the relay answered ${res.status}`);
+}
+async function leaveRoom(room, fetchImpl = fetch) {
+  const res = await relayFetch(
+    room.relayUrl,
+    `/rooms/${room.room}/leave`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: room.token, name: room.name, member: room.member }) },
+    fetchImpl
+  );
+  if (res.ok) return res.json();
   const why = await res.text();
   if (res.status === 404 && !/no such room/.test(why)) return RELAY_FALLBACK.test(why) ? "unsupported" : "unreachable";
   throw new Error(why || `the relay answered ${res.status}`);
@@ -45319,16 +45332,35 @@ tool(
       kept = false;
       log(`coffeehouse: couldn't keep the membership for a rejoin: ${err.message}`);
     }
+    const nameNote = await giveNameBack(left, kept);
     store.leave();
     try {
       noteAutoJoin(home, store.projectDir, { state: "left", room: left.room, at: Date.now() });
     } catch (err) {
       log(`coffeehouse: couldn't record leaving: ${err.message}`);
     }
-    const again = kept && isPlainName(left.name) ? ` To come back, join with the same invite as "${left.name}"; the name stays yours.` : "";
-    return text(`Left the room and deleted the local messages. Teammates keep their own copies.${again}`);
+    return text(`Left the room and deleted the local messages. Teammates keep their own copies.${nameNote}`);
   }
 );
+async function giveNameBack(left, kept) {
+  if (!isPlainName(left.name)) return "";
+  const name = left.name;
+  const elsewhere = membershipElsewhere(home, left.relayUrl, left.room, store.dir);
+  if (elsewhere && elsewhere.member === left.member) {
+    return ` Your name "${name}" stays in use: another folder on this computer is still in the room with it.`;
+  }
+  let answer;
+  try {
+    answer = await leaveRoom(left);
+  } catch (err) {
+    answer = { error: err.message };
+  }
+  if (answer?.freed === true) return ` Your name "${name}" is free again: anyone can take it, and you can rejoin with it while nobody has.`;
+  if (answer?.freed === false) return ` Your name "${name}" stays with your GitHub account, which is still in the room on another device.`;
+  const why = answer === "unsupported" ? "its relay is older than leaving" : answer === "unreachable" ? "its relay couldn't be reached" : `the relay said: ${answer?.error}`;
+  log(`coffeehouse: couldn't give the name back on leaving: ${why}`);
+  return kept ? ` The room wasn't told you left (${why}), so "${name}" stays held for you: to come back, join with the same invite as "${name}".` : ` The room wasn't told you left (${why}), so "${name}" may stay taken.`;
+}
 function alreadyInRoom() {
   return store.sharedFrom ? `This worktree is already in the room of its clone, ${store.sharedFrom}.` : "This project is already in a room.";
 }
