@@ -9,6 +9,8 @@ import { SEND_TOOL, notePress } from './one-yes'
 import { noteHandOverPress } from './hand-over'
 import { noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
+import { leadingRoom, roomMentions, roomSuggestions } from './hash-rooms'
+import type { HashRoom } from './hash-rooms'
 
 // The Coffeehouse room as a pane beside the chat, read top to bottom:
 // - The header: the room's name (its own when it has one, else this
@@ -980,7 +982,50 @@ const notStarted = async (): Promise<void> => {
   throw new Error("the room hasn't started")
 }
 const nothingToFollow = async (): Promise<void> => {}
-export const roomActions = { open: notStarted, follow: nothingToFollow }
+const nowhereToEnter = async (): Promise<EnteredRoom> => null
+export const roomActions = { open: notStarted, follow: nothingToFollow, enterTyped: nowhereToEnter as (text: string) => Promise<EnteredRoom> }
+
+// The coffeehouse's rooms as "#room" in the prompt box knows them: what the
+// pane last read, with no read of its own, since this runs as the person
+// types. None outside a room, or before the first read.
+async function hashRooms($: EngineInterface): Promise<readonly HashRoom[]> {
+  const view = await read($, room)
+  return view?.kind === 'room' ? view.list : []
+}
+
+// What became of a prompt that starts with a room's name: the room, whether
+// the name was the whole prompt (`bare`), and whether this folder is in it
+// now. Null when the prompt starts with no room.
+export type EnteredRoom = { name: string; bare: boolean; ok: boolean } | null
+
+// A prompt that starts with "#room", submitted: this folder moves to that
+// room before the turn begins, so what the agent then drafts goes there. A
+// room the person follows is switched to; one they don't is joined first,
+// as pressing it in the pane would. Unlike the pane's switcher, the room
+// left isn't marked seen: the person typed, they didn't look.
+async function enterTyped($: EngineInterface, text: string): Promise<EnteredRoom> {
+  const lead = leadingRoom(text, await hashRooms($))
+  if (!lead) return null
+  const { name, here, joined } = lead.room
+  if (here) return { name, bare: lead.bare, ok: true }
+  try {
+    if (joined) {
+      const got = (await checkInbox($, ['switch', name, '--typed'], await projectDir($))) as { ok: boolean }
+      if (!got.ok) throw new Error('this folder is not in a room it can switch from')
+    } else {
+      const tool = await findTool($, 'room')
+      if (!tool) throw new Error('the Coffeehouse server is not connected')
+      const { said, isError } = await callServer($, tool, 'room', { action: 'open', name }, `The user started their prompt with #${name}.`)
+      if (isError) throw new Error(said.replace(/\s+/g, ' ').trim().slice(0, 160))
+    }
+    $.ui.toast(`You're in ${name} now.`, { timeoutMs: 4000 })
+    await poll($, true)
+    return { name, bare: lead.bare, ok: true }
+  } catch (err) {
+    $.ui.toast(`Coffeehouse couldn't move you to ${name}: ${err instanceof Error ? err.message : String(err)}`, { timeoutMs: 8000 })
+    return { name, bare: lead.bare, ok: false }
+  }
+}
 
 // The pane's part of the session's start. Opened unasked only in a room,
 // only where a pane docks beside the chat (an app), and not once the person
@@ -989,6 +1034,7 @@ export const roomActions = { open: notStarted, follow: nothingToFollow }
 async function startRoom($: EngineInterface): Promise<void> {
   roomActions.open = () => openRoom($)
   roomActions.follow = () => followFolder($)
+  roomActions.enterTyped = text => enterTyped($, text)
   const registered = await $.command.register({ name: 'house', description: 'Show your coffeehouse in a pane beside the chat: the room you are in, the other rooms, and who is here (as text over Remote Control)' })
   command = registered.command
   // The line above the prompt drew before this: let it add its button.
@@ -1019,6 +1065,25 @@ export const roomHooks: Hooks = on => {
   // Until this load's start runs, nothing reaches the last load's session.
   roomActions.open = notStarted
   roomActions.follow = nothingToFollow
+  roomActions.enterTyped = nowhereToEnter
+
+  // "#" in the prompt box: the coffeehouse's rooms join the typeahead, under
+  // the engine's own rows. Taking one only writes its name.
+  on('prompt.autocomplete', { token: /^#/ }, async ($, e, next) => {
+    const below = await next(e)
+    const mine = roomSuggestions(e.token, await hashRooms($))
+    return mine.length ? { suggestions: [...below.suggestions, ...mine] } : below
+  })
+
+  // A room's name in the draft is painted, wherever it stands, so the
+  // person sees that Coffeehouse knows it. Only an exact name of a room
+  // this coffeehouse has, and never inside backticks.
+  on('prompt.edit', async ($, e, next) => {
+    const box = await next(e)
+    if (!box.text.includes('#')) return box
+    const marks = roomMentions(box.text, await hashRooms($)).map(m => ({ start: m.start, end: m.end, color: 'suggestion' as const, bold: true }))
+    return marks.length ? { ...box, decorations: [...(box.decorations ?? []), ...marks] } : box
+  })
 
   // The pane's start, registered here so this file passes $ only to its own
   // functions, as the plugin directory requires. A module may hook

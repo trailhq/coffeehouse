@@ -201,11 +201,12 @@ if (event === "switch") {
   const to = name === MAIN_ROOM ? null : house.rooms().list.find((r) => r.name === name && r.joined);
   const ok = Boolean(room) && (name === MAIN_ROOM || Boolean(to));
   if (ok) {
-    // Only the pane switches this way: the person was in the room they
-    // leave, so it is seen to its last message, and its row under ROOMS
-    // counts from there. (The room entered keeps what's new drawn as new in
-    // its feed.) Claude's own read mark is untouched.
-    seenAll(store);
+    // The pane switches this way: the person was in the room they leave,
+    // so it is seen to its last message, and its row under ROOMS counts
+    // from there. (The room entered keeps what's new drawn as new in its
+    // feed.) Claude's own read mark is untouched. A switch typed as
+    // "#room" in the prompt (--typed) marks nothing seen: nobody looked.
+    if (!args.includes("--typed")) seenAll(store);
     house.setCurrentRoom(to ? to.id : null);
   }
   emit({ ok });

@@ -706,6 +706,21 @@ async function runNode($: EngineInterface, args: string[], init: Parameters<Engi
 // environment lacks; the session's folder stands in for it. No engine is asked
 // for the hook environment: 2.1.325 throws on that call, and 2.1.309 refuses
 // to load a module that names it at all, which drops the whole headline.
+// Empties the prompt box of a "#room" that was the whole prompt, once the
+// engine has put the dropped text back in it. Only while the box still
+// holds exactly that: what the person has typed since is theirs.
+async function clearTyped($: EngineInterface, typed: string): Promise<void> {
+  for (const waitMs of [30, 120, 400]) {
+    await $.clock.sleep(waitMs)
+    const box = await $.prompt.read().catch(() => null)
+    if (!box) return
+    if (box.text.trim() === '') continue
+    if (box.text.trim() !== typed.trim()) return
+    await $.prompt.fill({ text: '', mode: 'replace' }).catch(() => undefined)
+    return
+  }
+}
+
 async function inbox($: EngineInterface, args: string[]): Promise<unknown> {
   const env = { CLAUDE_PROJECT_DIR: await $.session.cwd() }
   const ran = await runNode($, [`${$.plugin.root}/hooks/check-inbox.mjs`, ...args], {
@@ -1007,6 +1022,18 @@ export const headlineHooks: Hooks = on => {
       if (shown.answered) {
         shown.answered = 0
         await inbox($, ['seen']).catch(() => undefined)
+      }
+      // A prompt the person typed that starts with "#room": this folder
+      // moves there first, so the turn runs in that room (hash-rooms.ts).
+      // The name alone is a switch and nothing to ask the model: no turn.
+      if (!e.command && !e.isMeta && e.text.includes('#')) {
+        const entered = await roomActions.enterTyped(e.text).catch(() => null)
+        if (entered?.bare) {
+          // The engine hands a dropped prompt back to the box. A switch
+          // that worked has nothing left to send, so the box is emptied.
+          if (entered.ok) void clearTyped($, e.text)
+          return { drop: entered.ok ? `You're in ${entered.name} now.` : `Coffeehouse couldn't move you to ${entered.name}.` }
+        }
       }
     }
     return next(e)
