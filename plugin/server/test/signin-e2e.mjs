@@ -22,6 +22,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { inviteIn } from "./invite-of.mjs";
 
+// Made-up people, new on every run: kept out of the relay's usage counts.
+process.env.COFFEEHOUSE_NO_COUNT = "1";
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverJs = path.join(here, "../dist/server.mjs");
 const relayDir = path.join(here, "../../../relay");

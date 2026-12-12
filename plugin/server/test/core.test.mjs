@@ -1455,7 +1455,8 @@ test("a sent review field goes out sealed, and a plugin from before it still rea
     conn.send({ kind: "ask", body: "Please review PR 12", to: ["Sam"], review: REVIEW }, 50);
     await new Promise((r) => setTimeout(r, 150));
     const frame = relay.seen.frames.map((f) => f.frame).find((f) => f.type === "send");
-    assert.deepEqual(Object.keys(frame).sort(), ["id", "payload", "type"], "nothing new on the wire: the relay sees the same frame");
+    // Only the P0 event's time travels outside the sealed payload: nothing of the review does.
+    assert.deepEqual(Object.keys(frame).sort(), ["event", "event_timestamp", "event_timezone", "id", "payload", "sent_by", "type"], "nothing of the review on the wire");
     const sealed = await decrypt(conn.room.key, frame.payload, "r1");
     assert.deepEqual(sealed.review, REVIEW);
     // What an older plugin keeps of it: kind, body and to, as for any ask.

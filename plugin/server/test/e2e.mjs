@@ -17,6 +17,9 @@ import { encodeInvite } from "../src/invite.mjs";
 import { newKey } from "../src/crypto.mjs";
 import { inviteIn } from "./invite-of.mjs";
 
+// Made-up people, new on every run: kept out of the relay's usage counts.
+process.env.COFFEEHOUSE_NO_COUNT = "1";
+
 const relay = process.argv[2] || "http://localhost:8787";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverJs = path.join(here, "../dist/server.mjs");
@@ -39,7 +42,7 @@ async function session(projectDir, { codex = false, relayEnv = relay } = {}) {
       args: [serverJs],
       cwd: projectDir,
       env: codex
-        ? { ...plain, COFFEEHOUSE_HOME: home, COFFEEHOUSE_RELAY_URL: relayEnv }
+        ? { ...plain, COFFEEHOUSE_NO_COUNT: "1", COFFEEHOUSE_HOME: home, COFFEEHOUSE_RELAY_URL: relayEnv }
         : { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: projectDir, COFFEEHOUSE_RELAY_URL: relayEnv, UNPAIR_RELAY_URL: "", COFFEEHOUSE_CLIENT_FEATURES: "commands,wake" },
       stderr: "ignore",
     }),

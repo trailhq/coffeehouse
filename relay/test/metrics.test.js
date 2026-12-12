@@ -1,36 +1,7 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { Metrics, addDays, metricsResponse } from "../src/metrics.js";
-
-// The part of the D1 API metrics.js uses, over an in-memory SQLite with the
-// real migration applied.
-function fakeD1() {
-  const db = new DatabaseSync(":memory:");
-  db.exec(fs.readFileSync(new URL("../migrations/0001_metrics.sql", import.meta.url), "utf8"));
-  const d1 = {
-    raw: db,
-    prepare(sql) {
-      let args = [];
-      const stmt = {
-        bind(...a) {
-          args = a;
-          return stmt;
-        },
-        async run() {
-          db.prepare(sql).run(...args);
-          return { success: true };
-        },
-        async all() {
-          return { results: db.prepare(sql).all(...args).map((r) => ({ ...r })) };
-        },
-      };
-      return stmt;
-    },
-  };
-  return d1;
-}
+import { fakeD1 } from "./harness.js";
 
 const at = (day, hour = 12) => Date.parse(`${day}T${String(hour).padStart(2, "0")}:00:00Z`);
 
@@ -123,4 +94,219 @@ test("GET /metrics is hidden without a token, and needs the right one", async ()
 
   const bad = new Request("https://relay/metrics?asOf=yesterday", { headers: { Authorization: "Bearer s3cret" } });
   assert.equal((await metricsResponse(bad, env)).status, 400);
+});
+
+// P0 events (the locked spec): install_init and message_sent, each with
+// install_id, event_timestamp, event_timezone and received_timestamp. No user:
+// linking a person to their installs is a table of its own, later, so it
+// covers their past events too.
+const INSTALL_A = `1.${"a".repeat(22)}`;
+const INSTALL_B = `1.${"b".repeat(22)}`;
+const INSTALL_C = `1.${"c".repeat(22)}`;
+const LA = "America/Los_Angeles";
+const rows = (db) => db.raw.prepare("SELECT event, install_id, event_timestamp, event_timezone, received_timestamp, sent_by FROM events ORDER BY rowid").all().map((r) => ({ ...r }));
+
+test("an event is stored with its install, both timestamps and the time zone", async () => {
+  const db = fakeD1();
+  const m = new Metrics(db);
+  await m.eventRecorded({ event: "install_init", install: INSTALL_A, eventTimestamp: "2026-12-11T18:00:00.000Z", eventTimezone: LA, now: Date.parse("2026-12-11T18:00:01.400Z") });
+  await m.eventRecorded({ event: "message_sent", install: INSTALL_A, eventTimestamp: "2026-12-12T17:30:00.000Z", eventTimezone: LA, sentBy: "person", now: Date.parse("2026-12-12T17:30:01.400Z") });
+  await m.eventRecorded({ event: "message_sent", install: INSTALL_A, eventTimestamp: "2026-12-12T18:00:00.000Z", eventTimezone: LA, sentBy: "automatic", now: Date.parse("2026-12-12T18:00:01.400Z") });
+  assert.deepEqual(rows(db), [
+    { event: "install_init", install_id: INSTALL_A, event_timestamp: "2026-12-11T18:00:00.000Z", event_timezone: LA, received_timestamp: "2026-12-11T18:00:01.400Z", sent_by: null },
+    { event: "message_sent", install_id: INSTALL_A, event_timestamp: "2026-12-12T17:30:00.000Z", event_timezone: LA, received_timestamp: "2026-12-12T17:30:01.400Z", sent_by: "person" },
+    { event: "message_sent", install_id: INSTALL_A, event_timestamp: "2026-12-12T18:00:00.000Z", event_timezone: LA, received_timestamp: "2026-12-12T18:00:01.400Z", sent_by: "automatic" },
+  ]);
+});
+
+test("an event carries no user: a person is linked to their installs elsewhere", () => {
+  const columns = fakeD1().raw.prepare("PRAGMA table_info(events)").all().map((c) => c.name);
+  assert.equal(columns.includes("user_id"), false);
+});
+
+test("an install is created once, however many times it connects", async () => {
+  const db = fakeD1();
+  const m = new Metrics(db);
+  for (const day of ["2026-12-11", "2026-12-12", "2026-12-13"]) {
+    await m.eventRecorded({ event: "install_init", install: INSTALL_A, eventTimestamp: "2026-12-11T18:00:00.000Z", eventTimezone: LA, now: at(day) });
+  }
+  assert.equal(rows(db).length, 1);
+});
+
+test("a clock more than a day ahead of the relay's is not believed: the relay's time is used", async () => {
+  const db = fakeD1();
+  const m = new Metrics(db);
+  await m.eventRecorded({ event: "message_sent", install: INSTALL_A, eventTimestamp: "2027-06-01T00:00:00.000Z", eventTimezone: LA, now: Date.parse("2026-12-12T17:30:00.000Z") });
+  assert.equal(rows(db)[0].event_timestamp, "2026-12-12T17:30:00.000Z");
+});
+
+test("a time zone that isn't a real one is stored as none; an event that isn't P0 is not stored", async () => {
+  const db = fakeD1();
+  const m = new Metrics(db);
+  await m.eventRecorded({ event: "message_sent", install: INSTALL_A, eventTimestamp: "2026-12-12T17:30:00.000Z", eventTimezone: "Mars/Olympus", now: at("2026-12-12") });
+  await m.eventRecorded({ event: "session_started", install: INSTALL_A, eventTimestamp: "2026-12-12T17:30:00.000Z", eventTimezone: LA, now: at("2026-12-12") });
+  assert.deepEqual(rows(db).map((r) => [r.event, r.event_timezone]), [["message_sent", null]]);
+});
+
+test("with no database bound, recording an event does nothing", async () => {
+  await new Metrics(undefined).eventRecorded({ event: "message_sent", install: INSTALL_A, eventTimestamp: "2026-12-12T17:30:00.000Z", eventTimezone: LA });
+});
+
+test("a message_sent with no sent_by, or one that isn't person or automatic, keeps none", async () => {
+  const db = fakeD1();
+  const m = new Metrics(db);
+  await m.eventRecorded({ event: "message_sent", install: INSTALL_A, eventTimestamp: "2026-12-12T17:30:00.000Z", eventTimezone: LA, sentBy: "robot", now: at("2026-12-12") });
+  assert.equal(rows(db)[0].sent_by, null);
+});
+
+test("D0 Install, D0 Join Room, D0 Usage and D1 Usage are read on each person's own calendar", async () => {
+  const m = new Metrics(fakeD1());
+  const ev = (event, install, eventTimestamp, eventTimezone, sentBy = "person") => m.eventRecorded({ event, install, eventTimestamp, eventTimezone, sentBy, now: Date.parse(eventTimestamp) + 1000 });
+  // A installs at 10:00 in Los Angeles on Dec 11, sends at 7:30 pm: already Dec 12 in UTC, still D0 for A.
+  await ev("install_init", INSTALL_A, "2026-12-11T18:00:00.000Z", LA);
+  await ev("message_sent", INSTALL_A, "2026-12-12T03:30:00.000Z", LA);
+  // B installs at 11 pm in Los Angeles on Dec 11 (Dec 12 in UTC), first sends next morning: D1, not D0.
+  await ev("install_init", INSTALL_B, "2026-12-12T07:00:00.000Z", LA);
+  await ev("message_sent", INSTALL_B, "2026-12-12T17:30:00.000Z", LA);
+  // C installs on Dec 12 in Kolkata; only an auto-answer goes out for C, which isn't usage.
+  await ev("install_init", INSTALL_C, "2026-12-12T03:30:00.000Z", "Asia/Kolkata");
+  await ev("message_sent", INSTALL_C, "2026-12-12T05:00:00.000Z", "Asia/Kolkata", "automatic");
+  // A joins a room on its D0 (evening in Los Angeles, Dec 12 in UTC); B only on its D1; C never.
+  const join = (install, eventTimestamp) => m.eventRecorded({ event: "room_joined", install, eventTimestamp, eventTimezone: LA, house: "a1b2c3d4e5f6a7b8c9d0e1f2", now: Date.parse(eventTimestamp) + 1000 });
+  await join(INSTALL_A, "2026-12-12T03:00:00.000Z");
+  await join(INSTALL_B, "2026-12-12T17:00:00.000Z");
+  const { funnel } = await m.report("2026-12-13");
+  assert.deepEqual(funnel, [
+    { cohort: "2026-12-12", installs: 1, d0Joined: 0, d0Usage: 0, d1Usage: 0, d0JoinRate: 0, d0Rate: 0, d1Rate: 0 },
+    { cohort: "2026-12-11", installs: 2, d0Joined: 1, d0Usage: 1, d1Usage: 1, d0JoinRate: 0.5, d0Rate: 0.5, d1Rate: 0.5 },
+  ]);
+  const later = await m.report("2026-12-12");
+  assert.equal(later.funnel.find((c) => c.cohort === "2026-12-12").d1Usage, null, "D1 that hasn't come yet is blank");
+});
+
+test("messages from an install never seen installed, or installed long ago, are in no recent cohort", async () => {
+  const m = new Metrics(fakeD1());
+  await m.eventRecorded({ event: "install_init", install: INSTALL_A, eventTimestamp: "2026-10-01T18:00:00.000Z", eventTimezone: LA, now: at("2026-12-11") });
+  await m.eventRecorded({ event: "message_sent", install: INSTALL_A, eventTimestamp: "2026-12-11T18:00:00.000Z", eventTimezone: LA, sentBy: "person", now: at("2026-12-11") });
+  await m.eventRecorded({ event: "message_sent", install: INSTALL_B, eventTimestamp: "2026-12-11T18:00:00.000Z", eventTimezone: LA, sentBy: "person", now: at("2026-12-11") });
+  assert.deepEqual((await m.report("2026-12-12")).funnel, []);
+});
+
+// The other P0 events and their own properties: agent on plugin_installed,
+// the two versions on plugin_updated, and the coffeehouse and room on the
+// events that happen in one. A coffeehouse is kept as the same hash the seat
+// counts use; a room inside it as a hash of both ids; the first room as main.
+const HOUSE = "a1b2c3d4e5f6a7b8c9d0e1f2";
+const RID = "3f9c2a7b1d4e6f80";
+const PROPS = "event, install_id, sent_by, agent, from_version, to_version, house_id, house_visibility, room_id, room_visibility";
+const props = (db) => db.raw.prepare(`SELECT ${PROPS} FROM events ORDER BY rowid`).all().map((r) => ({ ...r }));
+const happen = (m, event, extra = {}) =>
+  m.eventRecorded({ event, install: INSTALL_A, eventTimestamp: "2026-12-12T17:30:00.000Z", eventTimezone: LA, now: at("2026-12-12"), ...extra });
+
+test("each P0 event keeps its own properties, and only those", async () => {
+  const db = fakeD1();
+  const m = new Metrics(db);
+  const inHouse = { house: HOUSE, houseVisibility: "private" };
+  await happen(m, "plugin_installed", { agent: "codex", house: HOUSE });
+  await happen(m, "plugin_updated", { fromVersion: "0.1.57", toVersion: "0.1.58", agent: "codex" });
+  await happen(m, "house_created", { ...inHouse, room: RID, roomVisibility: "public" });
+  await happen(m, "room_joined", { ...inHouse, roomVisibility: "private" });
+  await happen(m, "room_created", { ...inHouse, room: RID, roomVisibility: "public" });
+  await happen(m, "message_sent", { ...inHouse, room: RID, roomVisibility: "public", sentBy: "person", agent: "codex" });
+  const got = props(db);
+  const house = got[2].house_id;
+  const room = got[4].room_id;
+  assert.match(house, /^[A-Za-z0-9_-]{22}$/);
+  assert.match(room, /^[A-Za-z0-9_-]{22}$/);
+  assert.notEqual(room, house);
+  const none = { sent_by: null, agent: null, from_version: null, to_version: null, house_id: null, house_visibility: null, room_id: null, room_visibility: null };
+  assert.deepEqual(got, [
+    { ...none, event: "plugin_installed", install_id: INSTALL_A, agent: "codex" },
+    { ...none, event: "plugin_updated", install_id: INSTALL_A, from_version: "0.1.57", to_version: "0.1.58" },
+    { ...none, event: "house_created", install_id: INSTALL_A, house_id: house, house_visibility: "private" },
+    { ...none, event: "room_joined", install_id: INSTALL_A, house_id: house, house_visibility: "private", room_id: "main", room_visibility: "private" },
+    { ...none, event: "room_created", install_id: INSTALL_A, house_id: house, house_visibility: "private", room_id: room, room_visibility: "public" },
+    { ...none, event: "message_sent", install_id: INSTALL_A, sent_by: "person", house_id: house, house_visibility: "private", room_id: room, room_visibility: "public" },
+  ]);
+  const dump = JSON.stringify(db.raw.prepare("SELECT * FROM events").all());
+  assert.doesNotMatch(dump, new RegExp(HOUSE));
+  assert.doesNotMatch(dump, new RegExp(RID));
+});
+
+test("each P0 event is kept once: per agent, per version, per coffeehouse, per room", async () => {
+  const db = fakeD1();
+  const m = new Metrics(db);
+  for (let i = 0; i < 2; i++) {
+    await happen(m, "plugin_installed", { agent: "claude-code" });
+    await happen(m, "plugin_installed", { agent: "codex" });
+    await happen(m, "plugin_updated", { fromVersion: "0.1.57", toVersion: "0.1.58" });
+    await happen(m, "house_created", { house: HOUSE, houseVisibility: "public" });
+    await happen(m, "room_joined", { house: HOUSE, houseVisibility: "public", roomVisibility: "public" });
+    await happen(m, "room_joined", { house: HOUSE, houseVisibility: "public", room: RID, roomVisibility: "public" });
+    await happen(m, "room_created", { house: HOUSE, houseVisibility: "public", room: RID, roomVisibility: "public" });
+  }
+  assert.deepEqual(props(db).map((r) => r.event), ["plugin_installed", "plugin_installed", "plugin_updated", "house_created", "room_joined", "room_joined", "room_created"]);
+});
+
+test("an event missing what makes it that event is not kept; a value outside its options is kept as none", async () => {
+  const db = fakeD1();
+  const m = new Metrics(db);
+  await happen(m, "plugin_installed", {});
+  await happen(m, "plugin_installed", { agent: "Some Agent 9000" });
+  await happen(m, "plugin_updated", { fromVersion: "0.1.57" });
+  await happen(m, "plugin_updated", { fromVersion: "0.1.57", toVersion: "<script>" });
+  await happen(m, "house_created", {});
+  await happen(m, "room_joined", {});
+  await happen(m, "room_created", { house: HOUSE });
+  await happen(m, "house_created", { house: HOUSE, houseVisibility: "secret" });
+  assert.deepEqual(props(db).map((r) => [r.event, r.house_visibility]), [["house_created", null]]);
+});
+
+// The MIS: for each day, who used Coffeehouse and how old their install was
+// that day, on each person's own calendar. Users are installs that sent a
+// message of their own; by agent, the agent the install started with. Dn is
+// an install n days old that day; D7+ is 8 or more days old. An install whose
+// install_init the relay never saw (from before install ids) has no age.
+test("the MIS counts each day's users by how old their install is, and by the agent it started with", async () => {
+  const m = new Metrics(fakeD1());
+  const ev = (event, install, at, extra = {}) => m.eventRecorded({ event, install, eventTimestamp: at, eventTimezone: LA, now: Date.parse(at) + 1000, ...extra });
+  const house = { house: "a1b2c3d4e5f6a7b8c9d0e1f2", houseVisibility: "public", roomVisibility: "public" };
+  // A: installed Dec 1 in Claude Code; talks Dec 1, Dec 2 and Dec 10 (9 days old); an auto-answer Dec 3.
+  await ev("install_init", INSTALL_A, "2026-12-01T18:00:00.000Z");
+  await ev("plugin_installed", INSTALL_A, "2026-12-01T18:00:00.000Z", { agent: "claude-code" });
+  for (const at of ["2026-12-01T19:00:00.000Z", "2026-12-02T19:00:00.000Z", "2026-12-02T20:00:00.000Z", "2026-12-10T19:00:00.000Z"]) await ev("message_sent", INSTALL_A, at, { ...house, sentBy: "person" });
+  await ev("message_sent", INSTALL_A, "2026-12-03T19:00:00.000Z", { ...house, sentBy: "automatic" });
+  // B: installed at 10:30 pm Dec 2 in Los Angeles (Dec 3 in UTC) in Codex, joins and talks that night; talks again Dec 9 (7 days old).
+  await ev("install_init", INSTALL_B, "2026-12-03T06:30:00.000Z");
+  await ev("plugin_installed", INSTALL_B, "2026-12-03T06:30:00.000Z", { agent: "codex" });
+  await ev("room_joined", INSTALL_B, "2026-12-03T07:00:00.000Z", house);
+  await ev("message_sent", INSTALL_B, "2026-12-03T07:10:00.000Z", { ...house, sentBy: "person" });
+  await ev("message_sent", INSTALL_B, "2026-12-09T19:00:00.000Z", { ...house, sentBy: "person" });
+  // C: from before install ids, so no install_init: talks Dec 2.
+  await ev("message_sent", INSTALL_C, "2026-12-02T21:00:00.000Z", { ...house, sentBy: "person" });
+
+  const mis = await m.mis("2026-12-01", "2026-12-10");
+  assert.equal(mis.length, 10);
+  const zero = { users: 0, users_claude_code: 0, users_codex: 0, users_grok: 0, users_other: 0, messages: 0, messages_claude_code: 0, messages_codex: 0, messages_grok: 0, messages_other: 0, installs: 0, d0_joined: 0, d0: 0, d1: 0, d2: 0, d3: 0, d4: 0, d5: 0, d6: 0, d7: 0, d7_plus: 0, unknown_age: 0 };
+  const day = (d) => mis.find((r) => r.day === d);
+  assert.deepEqual(day("2026-12-01"), { ...zero, day: "2026-12-01", users: 1, users_claude_code: 1, messages: 1, messages_claude_code: 1, installs: 1, d0: 1 });
+  assert.deepEqual(day("2026-12-02"), { ...zero, day: "2026-12-02", users: 3, users_claude_code: 1, users_codex: 1, users_other: 1, messages: 4, messages_claude_code: 2, messages_codex: 1, messages_other: 1, installs: 1, d0_joined: 1, d0: 1, d1: 1, unknown_age: 1 });
+  assert.deepEqual(day("2026-12-03"), { ...zero, day: "2026-12-03" }, "an auto-answer is nobody's usage");
+  assert.deepEqual(day("2026-12-09"), { ...zero, day: "2026-12-09", users: 1, users_codex: 1, messages: 1, messages_codex: 1, d7: 1 });
+  assert.deepEqual(day("2026-12-10"), { ...zero, day: "2026-12-10", users: 1, users_claude_code: 1, messages: 1, messages_claude_code: 1, d7_plus: 1 });
+  for (const r of mis) assert.equal(r.d0 + r.d1 + r.d2 + r.d3 + r.d4 + r.d5 + r.d6 + r.d7 + r.d7_plus + r.unknown_age, r.users, `${r.day}: the ages add up to the users`);
+});
+
+test("GET /metrics gives the MIS from a day the caller names up to asOf, at most 92 days of it", async () => {
+  const env = { METRICS: fakeD1(), METRICS_TOKEN: "s3cret" };
+  const get = (q) => metricsResponse(new Request(`https://relay/metrics?${q}`, { headers: { Authorization: "Bearer s3cret" } }), env);
+  const body = await (await get("asOf=2026-12-10&from=2026-12-01")).json();
+  assert.deepEqual(
+    body.mis.map((r) => r.day),
+    Array.from({ length: 10 }, (_, i) => addDays("2026-12-01", i)),
+  );
+  assert.equal("mis" in (await (await get("asOf=2026-12-10")).json()), false, "only when asked");
+  assert.equal((await get("asOf=2026-12-10&from=2026-09-01")).status, 400, "more than 92 days");
+  assert.equal((await get("asOf=2026-12-10&from=2026-12-11")).status, 400, "after asOf");
+  assert.equal((await get("asOf=2026-12-10&from=yesterday")).status, 400);
 });

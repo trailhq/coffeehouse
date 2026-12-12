@@ -1,0 +1,146 @@
+-- Tables kept from events (see migrations/0002_events.sql): one row per
+-- install, coffeehouse, room, and install in a coffeehouse. Triggers keep
+-- them current as each event is stored, in the same transaction, so an event
+-- and its effect land together or not at all. Events stay the truth:
+-- scripts/rebuild-state.sql rebuilds these from them. Timestamps are kept
+-- with their time zones, never local dates: a report works dates out.
+-- Usage is the person's own messages only (sent_by person).
+
+CREATE TABLE IF NOT EXISTS installs (
+  install_id TEXT PRIMARY KEY,
+  installed_at TEXT,
+  installed_tz TEXT,
+  first_agent TEXT,          -- the agent of its earliest plugin_installed
+  first_agent_at TEXT,
+  latest_version TEXT,       -- the version of its latest plugin_updated
+  latest_version_at TEXT,
+  first_room_at TEXT,        -- its first room_joined
+  first_room_tz TEXT,
+  first_usage_at TEXT,       -- its first message_sent by the person
+  first_usage_tz TEXT,
+  latest_usage_at TEXT,
+  latest_usage_tz TEXT,
+  messages INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS houses (
+  house_id TEXT PRIMARY KEY,
+  created_at TEXT,
+  created_by TEXT,           -- the install that started it
+  visibility TEXT,
+  installs_joined INTEGER NOT NULL DEFAULT 0,
+  first_message_at TEXT,
+  latest_message_at TEXT,
+  messages INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS rooms (
+  house_id TEXT NOT NULL,
+  room_id TEXT NOT NULL,     -- main, or the room's hash
+  created_at TEXT,
+  created_by TEXT,
+  visibility TEXT,
+  latest_message_at TEXT,
+  messages INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (house_id, room_id)
+);
+
+CREATE TABLE IF NOT EXISTS house_members (
+  install_id TEXT NOT NULL,
+  house_id TEXT NOT NULL,
+  joined_at TEXT,
+  creator INTEGER NOT NULL DEFAULT 0,
+  first_message_at TEXT,
+  latest_message_at TEXT,
+  messages INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (house_id, install_id)
+);
+
+-- Our own coffeehouses, kept by hand by whoever runs the relay (data in the
+-- deployment, never in code), for reports to leave out.
+CREATE TABLE IF NOT EXISTS internal_houses (
+  house_id TEXT PRIMARY KEY,
+  note TEXT
+);
+
+CREATE TRIGGER IF NOT EXISTS state_install_init AFTER INSERT ON events WHEN NEW.event = 'install_init'
+BEGIN
+  INSERT INTO installs (install_id, installed_at, installed_tz) VALUES (NEW.install_id, NEW.event_timestamp, NEW.event_timezone)
+  ON CONFLICT (install_id) DO UPDATE SET installed_at = excluded.installed_at, installed_tz = excluded.installed_tz;
+END;
+
+CREATE TRIGGER IF NOT EXISTS state_plugin_installed AFTER INSERT ON events WHEN NEW.event = 'plugin_installed'
+BEGIN
+  INSERT INTO installs (install_id, first_agent, first_agent_at) VALUES (NEW.install_id, NEW.agent, NEW.event_timestamp)
+  ON CONFLICT (install_id) DO UPDATE SET first_agent = excluded.first_agent, first_agent_at = excluded.first_agent_at
+  WHERE installs.first_agent_at IS NULL OR excluded.first_agent_at < installs.first_agent_at;
+END;
+
+CREATE TRIGGER IF NOT EXISTS state_plugin_updated AFTER INSERT ON events WHEN NEW.event = 'plugin_updated'
+BEGIN
+  INSERT INTO installs (install_id, latest_version, latest_version_at) VALUES (NEW.install_id, NEW.to_version, NEW.event_timestamp)
+  ON CONFLICT (install_id) DO UPDATE SET latest_version = excluded.latest_version, latest_version_at = excluded.latest_version_at
+  WHERE installs.latest_version_at IS NULL OR excluded.latest_version_at > installs.latest_version_at;
+END;
+
+CREATE TRIGGER IF NOT EXISTS state_house_created AFTER INSERT ON events WHEN NEW.event = 'house_created'
+BEGIN
+  INSERT INTO houses (house_id, created_at, created_by, visibility) VALUES (NEW.house_id, NEW.event_timestamp, NEW.install_id, NEW.house_visibility)
+  ON CONFLICT (house_id) DO UPDATE SET created_at = excluded.created_at, created_by = excluded.created_by, visibility = excluded.visibility;
+  INSERT INTO rooms (house_id, room_id, created_at, created_by, visibility) VALUES (NEW.house_id, 'main', NEW.event_timestamp, NEW.install_id, NEW.house_visibility)
+  ON CONFLICT (house_id, room_id) DO UPDATE SET created_at = excluded.created_at, created_by = excluded.created_by, visibility = excluded.visibility;
+  INSERT INTO house_members (install_id, house_id, creator) VALUES (NEW.install_id, NEW.house_id, 1)
+  ON CONFLICT (house_id, install_id) DO UPDATE SET creator = 1;
+END;
+
+CREATE TRIGGER IF NOT EXISTS state_room_created AFTER INSERT ON events WHEN NEW.event = 'room_created'
+BEGIN
+  INSERT INTO rooms (house_id, room_id, created_at, created_by, visibility) VALUES (NEW.house_id, NEW.room_id, NEW.event_timestamp, NEW.install_id, NEW.room_visibility)
+  ON CONFLICT (house_id, room_id) DO UPDATE SET created_at = excluded.created_at, created_by = excluded.created_by, visibility = excluded.visibility;
+END;
+
+CREATE TRIGGER IF NOT EXISTS state_room_joined AFTER INSERT ON events WHEN NEW.event = 'room_joined'
+BEGIN
+  INSERT INTO installs (install_id, first_room_at, first_room_tz) VALUES (NEW.install_id, NEW.event_timestamp, NEW.event_timezone)
+  ON CONFLICT (install_id) DO UPDATE SET first_room_at = excluded.first_room_at, first_room_tz = excluded.first_room_tz
+  WHERE installs.first_room_at IS NULL OR excluded.first_room_at < installs.first_room_at;
+  INSERT INTO house_members (install_id, house_id, joined_at) VALUES (NEW.install_id, NEW.house_id, NEW.event_timestamp)
+  ON CONFLICT (house_id, install_id) DO UPDATE SET joined_at = excluded.joined_at
+  WHERE house_members.joined_at IS NULL OR excluded.joined_at < house_members.joined_at;
+END;
+
+-- An install new to a coffeehouse, however it came to be in it.
+CREATE TRIGGER IF NOT EXISTS state_member_added AFTER INSERT ON house_members
+BEGIN
+  INSERT INTO houses (house_id, installs_joined) VALUES (NEW.house_id, 1)
+  ON CONFLICT (house_id) DO UPDATE SET installs_joined = houses.installs_joined + 1;
+END;
+
+CREATE TRIGGER IF NOT EXISTS state_message_sent AFTER INSERT ON events WHEN NEW.event = 'message_sent' AND NEW.sent_by = 'person'
+BEGIN
+  INSERT INTO installs (install_id, first_usage_at, first_usage_tz, latest_usage_at, latest_usage_tz, messages)
+  VALUES (NEW.install_id, NEW.event_timestamp, NEW.event_timezone, NEW.event_timestamp, NEW.event_timezone, 1)
+  ON CONFLICT (install_id) DO UPDATE SET
+    first_usage_tz = CASE WHEN installs.first_usage_at IS NULL OR excluded.first_usage_at < installs.first_usage_at THEN excluded.first_usage_tz ELSE installs.first_usage_tz END,
+    first_usage_at = CASE WHEN installs.first_usage_at IS NULL OR excluded.first_usage_at < installs.first_usage_at THEN excluded.first_usage_at ELSE installs.first_usage_at END,
+    latest_usage_tz = CASE WHEN installs.latest_usage_at IS NULL OR excluded.latest_usage_at > installs.latest_usage_at THEN excluded.latest_usage_tz ELSE installs.latest_usage_tz END,
+    latest_usage_at = CASE WHEN installs.latest_usage_at IS NULL OR excluded.latest_usage_at > installs.latest_usage_at THEN excluded.latest_usage_at ELSE installs.latest_usage_at END,
+    messages = installs.messages + 1;
+  INSERT INTO houses (house_id, first_message_at, latest_message_at, messages)
+  SELECT NEW.house_id, NEW.event_timestamp, NEW.event_timestamp, 1 WHERE NEW.house_id IS NOT NULL
+  ON CONFLICT (house_id) DO UPDATE SET
+    first_message_at = min(coalesce(houses.first_message_at, excluded.first_message_at), excluded.first_message_at),
+    latest_message_at = max(coalesce(houses.latest_message_at, excluded.latest_message_at), excluded.latest_message_at),
+    messages = houses.messages + 1;
+  INSERT INTO rooms (house_id, room_id, latest_message_at, messages)
+  SELECT NEW.house_id, NEW.room_id, NEW.event_timestamp, 1 WHERE NEW.house_id IS NOT NULL AND NEW.room_id IS NOT NULL
+  ON CONFLICT (house_id, room_id) DO UPDATE SET
+    latest_message_at = max(coalesce(rooms.latest_message_at, excluded.latest_message_at), excluded.latest_message_at),
+    messages = rooms.messages + 1;
+  INSERT INTO house_members (install_id, house_id, first_message_at, latest_message_at, messages)
+  SELECT NEW.install_id, NEW.house_id, NEW.event_timestamp, NEW.event_timestamp, 1 WHERE NEW.house_id IS NOT NULL
+  ON CONFLICT (house_id, install_id) DO UPDATE SET
+    first_message_at = min(coalesce(house_members.first_message_at, excluded.first_message_at), excluded.first_message_at),
+    latest_message_at = max(coalesce(house_members.latest_message_at, excluded.latest_message_at), excluded.latest_message_at),
+    messages = house_members.messages + 1;
+END;

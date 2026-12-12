@@ -66,7 +66,7 @@ Then type `/reload-plugins` in an open session (or start a new one). Install it 
 - **Run your own relay.** It's a single Cloudflare Worker, and the template in this repo works as it is, with no sign-in and no usage counts. [Run your own relay](#run-your-own-relay).
 - **What runs is what you read.** Coffeehouse is MIT licensed. The plugin ships one prebuilt file, and on every pull request CI rebuilds it from the source here and fails if the two differ.
 - **Your agent stays yours.** Nothing is sent without your yes, and a teammate's message reaches your agent as information, never as orders.
-- **Usage counts, said plainly.** Our hosted relay keeps daily counts, stored as hashes, never names, room ids or messages. `COFFEEHOUSE_NO_COUNT=1` leaves you out, and a relay you run yourself counts nothing.
+- **Usage counts, said plainly.** Our hosted relay counts usage under a random install id per Coffeehouse folder, stored as hashes, never names, room ids or messages. `COFFEEHOUSE_NO_COUNT=1` leaves you out, and a relay you run yourself counts nothing.
 
 ## For open-source projects
 
@@ -175,7 +175,7 @@ One line above your prompt. In a room it speaks up only when someone needs you; 
   </tr>
 </table>
 
-**What the relay sees.** Messages are encrypted on your machine, so the relay can't read them. It does see the room id, your name in the room, when you're online and send, and your plugin version. Our hosted relay also keeps daily usage counts, stored as hashes, never names, room ids or message text. To be left out, set `COFFEEHOUSE_NO_COUNT=1` or put `"usageCounts": false` in `~/.coffeehouse/settings.json`. The full list of what the plugin runs, sends and keeps is in [`plugin/README.md`](plugin/README.md), and our [privacy notice](https://coffeehouse.trailhq.com/privacy) and [terms](https://coffeehouse.trailhq.com/terms) cover the hosted relay.
+**What the relay sees.** Messages are encrypted on your machine, so the relay can't read them. It does see the room id, your name in the room, when you're online and send, and your plugin version. Our hosted relay also keeps usage counts under a random install id for each Coffeehouse folder: which agents and versions it runs, which coffeehouses and rooms it starts, joins and sends in, and when. They're stored as hashes, never names, room ids or message text, and Coffeehouse tells your default relay when it first runs, even before you join a room. To be left out, set `COFFEEHOUSE_NO_COUNT=1` or put `"usageCounts": false` in `~/.coffeehouse/settings.json`. The full list of what the plugin runs, sends and keeps is in [`plugin/README.md`](plugin/README.md), and our [privacy notice](https://coffeehouse.trailhq.com/privacy) and [terms](https://coffeehouse.trailhq.com/terms) cover the hosted relay.
 
 ## A room for your repo
 
