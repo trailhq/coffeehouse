@@ -13,6 +13,8 @@ import { checkoutReview, clonesRoot, prRepo, remoteKey, removeCopy, reviewDiff, 
 import { findingsKind, formatFindings, insideDir, reviewAskFor, reviewsRoot, splitFindings } from "../src/review.mjs";
 import { Store } from "../src/store.mjs";
 
+// Never the clones in this machine's home folder, and never the network.
+const LOCAL = { roots: [], cloneUrl: null };
 const tmp = (prefix) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
 const sh = (cwd, ...args) => execFileSync("git", ["-C", cwd, "-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
 
@@ -65,17 +67,17 @@ test("only a request or a fix addressed to me by name is mine to review", () => 
   assert.throws(() => reviewAskFor(store, 99), /isn't a review message/);
 });
 
-test("the commit is checked out in a copy of its own, and the reviewer's checkout is left alone", () => {
+test("the commit is checked out in a copy of its own, and the reviewer's checkout is left alone", async () => {
   const { folder, store, review, commit } = reviewRoom();
   const before = sh(folder, "status", "--porcelain=v1", "-b");
-  const copy = checkoutReview(store, review);
+  const copy = await checkoutReview(store, review, LOCAL);
   assert.ok(copy.dir.startsWith(fs.realpathSync(reviewsRoot(store)) + path.sep), "under Coffeehouse's own folder, not in the checkout");
   assert.equal(sh(copy.dir, "rev-parse", "HEAD"), commit);
   assert.match(copy.files, /app\.js/);
   assert.match(copy.files, /notes\.md/);
   assert.equal(sh(folder, "status", "--porcelain=v1", "-b"), before, "the person's branch and files are as they were");
   assert.equal(sh(folder, "rev-parse", "--abbrev-ref", "HEAD"), "main");
-  assert.equal(checkoutReview(store, review).dir, copy.dir, "a second checkout reuses the copy");
+  assert.equal((await checkoutReview(store, review, LOCAL)).dir, copy.dir, "a second checkout reuses the copy");
   assert.match(reviewDiff(store, commit), /\+export const greet = \(name\)/);
   assert.match(reviewDiff(store, commit, { file: "notes.md" }), /Greets by name now/);
   assert.doesNotMatch(reviewDiff(store, commit, { file: "notes.md" }), /app\.js/);
@@ -86,21 +88,21 @@ test("the commit is checked out in a copy of its own, and the reviewer's checkou
   assert.doesNotMatch(sh(folder, "worktree", "list"), /reviews/);
 });
 
-test("a commit this repository and its remote don't have fails with what to check", () => {
+test("a commit this repository and its remote don't have fails with what to check", async () => {
   const { folder, store, review } = reviewRoom();
   const none = { roots: [], cloneUrl: null };
   // This session's repository is the pull request's (a remote says so): the
   // commit hasn't been pushed, and nothing else is tried.
   sh(folder, "remote", "add", "github", "git@github.com:acme/app.git");
-  assert.throws(() => checkoutReview(store, { ...review, commit: "b".repeat(40), branch: "nope" }, none), /isn't in this repository or on its remote "origin"[\s\S]*hasn't been pushed/);
+  await assert.rejects(checkoutReview(store, { ...review, commit: "b".repeat(40), branch: "nope" }, none), /may not be pushed yet: it isn't in your clone of github\.com\/acme\/app \(/);
   sh(folder, "remote", "remove", "github");
   // Another repository, and no clone of the pull request's anywhere: what to do.
-  assert.throws(
-    () => checkoutReview(store, { ...review, commit: "b".repeat(40), branch: "nope" }, none),
+  await assert.rejects(
+    checkoutReview(store, { ...review, commit: "b".repeat(40), branch: "nope" }, none),
     /isn't in this session's repository[\s\S]*no clone of github\.com\/acme\/app[\s\S]*Clone https:\/\/github\.com\/acme\/app\.git into one of those folders, or add [\s\S]*"reviewRepos" in [\s\S]*settings\.json/,
   );
   const elsewhere = new Store(store.dir, tmp("coffeehouse-review-nogit-"));
-  assert.throws(() => checkoutReview(elsewhere, review, none), /isn't a git repository[\s\S]*no clone of github\.com\/acme\/app/);
+  await assert.rejects(checkoutReview(elsewhere, review, none), /isn't a git repository[\s\S]*no clone of github\.com\/acme\/app/);
 });
 
 // Found on 2026-12-09: a reviewer's room was joined from a folder that isn't
@@ -127,14 +129,14 @@ function unrelatedFolder({ clone = true, otherOnHost = false } = {}) {
   }
   const store = new Store(room.store.home, todos);
   store.saveRoom({ relayUrl: "http://127.0.0.1:9", room: "r1", token: "t", key: newKey(), name: "Sam", member: "m".repeat(43) });
-  const roots = reviewSearchRoots({ projectDir: todos, userHome: tmp("coffeehouse-review-userhome-") });
+  const roots = reviewSearchRoots({ userHome: tmp("coffeehouse-review-userhome-"), settings: { reviewRepos: [parent] } });
   return { ...room, parent, todos, app, store, roots };
 }
 
-test("from a folder that isn't the pull request's repository, the checkout finds a clone of it beside the folder", () => {
+test("from a folder that isn't the pull request's repository, the checkout finds a clone of it where the person keeps code", async () => {
   const { app, store, review, commit, roots } = unrelatedFolder();
   const before = sh(app, "status", "--porcelain=v1", "-b");
-  const copy = checkoutReview(store, review, { roots, cloneUrl: null });
+  const copy = await checkoutReview(store, review, { roots, cloneUrl: null });
   assert.equal(sh(copy.dir, "rev-parse", "HEAD"), commit);
   assert.ok(copy.dir.startsWith(fs.realpathSync(reviewsRoot(store)) + path.sep), "the copy is Coffeehouse's, not in the clone");
   assert.match(copy.files, /app\.js/);
@@ -144,25 +146,96 @@ test("from a folder that isn't the pull request's repository, the checkout finds
   assert.doesNotMatch(sh(app, "worktree", "list"), /reviews/);
 });
 
-test("a clone the person lists in reviewRepos is found wherever it is", () => {
+test("a clone the person lists in reviewRepos is found wherever it is", async () => {
   const { app, todos, store, review, commit } = unrelatedFolder();
   const away = tmp("coffeehouse-review-elsewhere-");
   fs.renameSync(app, path.join(away, "app"));
   const userHome = tmp("coffeehouse-review-userhome-");
-  assert.throws(() => checkoutReview(store, review, { roots: reviewSearchRoots({ projectDir: todos, userHome }), cloneUrl: null }), /no clone of github\.com\/acme\/app/);
-  const roots = reviewSearchRoots({ projectDir: todos, userHome, settings: { reviewRepos: [away] } });
-  assert.equal(sh(checkoutReview(store, review, { roots, cloneUrl: null }).dir, "rev-parse", "HEAD"), commit);
+  await assert.rejects(checkoutReview(store, review, { roots: reviewSearchRoots({ userHome }), cloneUrl: null }), /no clone of github\.com\/acme\/app/);
+  const roots = reviewSearchRoots({ userHome, settings: { reviewRepos: [away] } });
+  assert.equal(sh((await checkoutReview(store, review, { roots, cloneUrl: null })).dir, "rev-parse", "HEAD"), commit);
 });
 
-test("with no clone on this machine, the repository is cloned under Coffeehouse's folder, only from a host the person's clones use", () => {
+test("with no clone on this machine, the repository is cloned under Coffeehouse's folder, only from a host the person's clones use", async () => {
   const { origin, store, review, commit, roots } = unrelatedFolder({ clone: false, otherOnHost: true });
-  const copy = checkoutReview(store, review, { roots, cloneUrl: origin });
+  const copy = await checkoutReview(store, review, { roots, cloneUrl: origin });
   assert.equal(sh(copy.dir, "rev-parse", "HEAD"), commit);
   assert.ok(fs.existsSync(path.join(clonesRoot(store), "github.com", "acme", "app")), "cloned for reviews, under Coffeehouse's folder");
   assert.match(reviewDiff(store, commit), /\+export const greet = \(name\)/);
   // No clone of anything on that host: nothing is cloned from it.
   const stranger = unrelatedFolder({ clone: false });
-  assert.throws(() => checkoutReview(stranger.store, stranger.review, { roots: stranger.roots, cloneUrl: stranger.origin }), /none of your clones uses github\.com, so Coffeehouse didn't clone from it/);
+  await assert.rejects(checkoutReview(stranger.store, stranger.review, { roots: stranger.roots, cloneUrl: stranger.origin }), /none of your clones uses github\.com, so Coffeehouse didn't clone from it/);
+});
+
+// Every file in a clone's .git folder, with its size and when it changed.
+function snapshot(dir) {
+  const out = {};
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else {
+        const st = fs.statSync(p);
+        out[path.relative(dir, p)] = `${st.size}:${st.mtimeMs}`;
+      }
+    }
+  };
+  walk(path.join(dir, ".git"));
+  return out;
+}
+
+// Found in review on 2026-12-10: the checkout fetched into the person's own
+// clones (rewriting FETCH_HEAD) and added its worktree to one. A teammate's
+// request may change nothing outside Coffeehouse's folder.
+test("the person's clones are only read: the commit comes through Coffeehouse's own clone, and an unpushed one clones nothing", async () => {
+  const room = reviewRoom();
+  const parent = tmp("coffeehouse-review-work-");
+  const app = path.join(parent, "app");
+  // A clone that hasn't fetched the pull request's branch.
+  execFileSync("git", ["clone", "-q", "--single-branch", "-b", "main", room.origin, app]);
+  sh(app, "remote", "set-url", "origin", "https://github.com/acme/app.git");
+  const store = new Store(room.store.home, tmp("coffeehouse-review-todos-"));
+  store.saveRoom({ relayUrl: "http://127.0.0.1:9", room: "r1", token: "t", key: newKey(), name: "Sam", member: "m".repeat(43) });
+  const roots = reviewSearchRoots({ userHome: tmp("coffeehouse-review-userhome-"), settings: { reviewRepos: [parent] } });
+  const cached = path.join(clonesRoot(store), "github.com", "acme", "app");
+  const before = snapshot(app);
+
+  // Not pushed: the clone lacks it and the host doesn't list its branch.
+  await assert.rejects(checkoutReview(store, { ...room.review, commit: "b".repeat(40), branch: "nope" }, { roots, cloneUrl: room.origin }), /^Error: commit bbbbbbbbbbbb may not be pushed yet: it isn't in your clone of github\.com\/acme\/app/);
+  assert.ok(!fs.existsSync(cached), "nothing cloned for a commit the host doesn't have");
+
+  // Pushed: cloned for reviews, borrowing the person's clone only while it is made.
+  const copy = await checkoutReview(store, room.review, { roots, cloneUrl: room.origin });
+  assert.equal(sh(copy.dir, "rev-parse", "HEAD"), room.commit);
+  assert.ok(!fs.existsSync(path.join(cached, "objects", "info", "alternates")), "the clone doesn't depend on the person's");
+  assert.equal(sh(cached, "worktree", "list").split("\n").length, 2, "the copy is a worktree of Coffeehouse's clone");
+  removeCopy(store, room.commit);
+  assert.deepEqual(snapshot(app), before, "nothing in the person's clone changed");
+});
+
+test("a later commit comes through the remote this session's clone fetches from, even under another name, into Coffeehouse's clone only", async () => {
+  const { folder, origin, store, review } = reviewRoom();
+  await checkoutReview(store, review, LOCAL);
+  // This clone's remote is a local path here, as an ssh host alias would be:
+  // its address doesn't match the link's.
+  const fixed = pushFix(origin);
+  const before = snapshot(folder);
+  const copy = await checkoutReview(store, { ...review, commit: fixed, kind: "fixes" }, LOCAL);
+  assert.equal(sh(copy.dir, "rev-parse", "HEAD"), fixed);
+  assert.deepEqual(snapshot(folder), before, "nothing fetched into this session's clone");
+});
+
+test("clones kept for reviews that nothing has used for a month are removed", async () => {
+  const { origin, store, review, commit, roots } = unrelatedFolder({ clone: false, otherOnHost: true });
+  const start = Date.now();
+  await checkoutReview(store, review, { roots, cloneUrl: origin, now: start });
+  const cached = path.join(clonesRoot(store), "github.com", "acme", "app");
+  assert.ok(fs.existsSync(cached));
+  await checkoutReview(store, review, { roots, cloneUrl: origin, now: start + 20 * 86_400_000 });
+  assert.ok(fs.existsSync(cached), "still in use by a copy");
+  removeCopy(store, commit);
+  await checkoutReview(store, { ...review, pr: "https://github.com/acme/other/pull/1" }, { roots, cloneUrl: origin, now: start + 60 * 86_400_000 });
+  assert.ok(!fs.existsSync(cached), "removed once unused for a month");
 });
 
 test("a pull request's link and a remote's address name the same repository however each is written", () => {
@@ -176,21 +249,21 @@ test("a pull request's link and a remote's address name the same repository howe
   assert.equal(remoteKey("file:///tmp/app"), null);
 });
 
-test("checking a pull request out runs no git hook", () => {
+test("checking a pull request out runs no git hook", async () => {
   const { home, store, review } = reviewRoom({ hook: true });
   const env = process.env.HOME;
   process.env.HOME = home;
   try {
-    checkoutReview(store, review);
+    await checkoutReview(store, review, LOCAL);
   } finally {
     process.env.HOME = env;
   }
   assert.ok(!fs.existsSync(path.join(home, "ran-a-hook")));
 });
 
-test("reading never leaves the copy, even through a link the pull request carries", () => {
+test("reading never leaves the copy, even through a link the pull request carries", async () => {
   const { store, review, commit } = reviewRoom({ link: true });
-  const copy = checkoutReview(store, review);
+  const copy = await checkoutReview(store, review, LOCAL);
   assert.ok(insideDir(copy.dir, "app.js"));
   assert.ok(!insideDir(copy.dir, "outside"), "a link out of the copy");
   assert.ok(!insideDir(copy.dir, "../../room.json"));
@@ -273,7 +346,16 @@ function pushFix(origin, text = "export const greet = (name = 'there') => `hi ${
   return commit;
 }
 
+// The reviewer's clone as it is on a real machine: its remote on GitHub, as
+// the link says, which git reaches (in the server's home folder only) at the
+// test's origin.
+function onGitHub(room) {
+  if (fs.existsSync(path.join(room.folder, ".git"))) sh(room.folder, "remote", "set-url", "origin", "https://github.com/acme/app.git");
+  fs.writeFileSync(path.join(room.home, ".gitconfig"), `[url "${room.origin}"]\n\tinsteadOf = https://github.com/acme/app.git\n`);
+}
+
 async function reviewer(room) {
+  onGitHub(room);
   const server = await startServer({ home: room.home, cwd: room.folder, client: { name: "claude-code", version: "2.1.0" } });
   return { ...server, review: (args) => server.call("review", args) };
 }
@@ -520,7 +602,7 @@ test("only checks the person named in their own settings can run, in the copy", 
 
 test("a check that hangs is stopped", async () => {
   const { store, review, commit } = reviewRoom();
-  checkoutReview(store, review);
+  await checkoutReview(store, review, LOCAL);
   const ran = await runCheck(store, commit, "sleep 5", { timeoutMs: 200 });
   assert.equal(ran.ok, false);
   assert.match(ran.how, /stopped after/);
@@ -567,6 +649,7 @@ test("posting goes through the reviewer's own gh as a comment, only to GitHub, a
 
 test("through the server: posting shows the text first, and in a dry run prints what it would post", async () => {
   const room = reviewedRoom();
+  onGitHub(room);
   const s = await startServer({ home: room.home, cwd: room.folder, env: { COFFEEHOUSE_REVIEW_DRY_RUN: "1" }, client: { name: "claude-code", version: "2.1.0" } });
   const review = (args) => s.call("review", args);
   try {

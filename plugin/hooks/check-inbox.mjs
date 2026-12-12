@@ -68,7 +68,7 @@ import { vetSkill } from "../server/src/review-skill.mjs";
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
-import { MAIN_ROOM, Store, closesAsk, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom } from "../server/src/store.mjs";
+import { MAIN_ROOM, Store, claimMemberWake, closesAsk, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom } from "../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features and
 // --agent flags. --agent names the agent whose sessions these are, the same
@@ -349,7 +349,8 @@ function reviewLater(fresh) {
   if (!seqs.length) return "";
   return (
     ` ${seqs.join(" and ")} ${seqs.length === 1 ? "asks" : "ask"} your user to review a pull request. Don't start that review in this turn unless your user asks you to: ` +
-    `once this turn ends, Coffeehouse starts a turn of its own in this session to review it, even though it was read. Tell your user so in the same line.`
+    `once this turn ends, Coffeehouse starts a turn of its own in this session to review it, even though it was read. Tell your user so in the same line. ` +
+    `If they say to skip it, mark it ✓ done with the react tool: that closes it, and no review starts.`
   );
 }
 const unread = store.unread();
@@ -394,7 +395,7 @@ if (event === "session") {
   // the module is told they were (it sends them itself if this never runs).
   // They are the person's standing words; no message chooses a prompt's text.
   if (isShortWake(input.prompt)) {
-    lines.push(store.hookState().wakeRulesText || wakeRules({ autoAnswer: settings(homeDir()).autoAnswer === true, review: reviewAsksWaiting(store).length > 0 }));
+    lines.push(store.hookState().wakeRulesText || wakeRules({ autoAnswer: settings(homeDir()).autoAnswer === true, review: store.hookState().wakeReview === true }));
     store.updateHookState({ wakeRulesAt: Date.now() });
   }
   // The move offer, once per offer, and only to a turn someone typed: the
@@ -1367,16 +1368,26 @@ function ago(ms) {
 function claimWake(seq) {
   if (!Number.isInteger(seq) || seq < 1) throw new Error(`coffeehouse: wake needs a message number, got ${args[1]}`);
   if (!room) {
-    emit({ claimed: false });
+    emit({ claimed: false, review: false });
     return;
   }
   // Under the folder's lock, so two sessions can't both claim it.
   // With the claim, the rules Claude Code's module wrote for the turn it is
   // about to start, for the prompt hook to give it. Its own words, never a
   // message's.
+  // The person's own claim, across their folders, inside the folder's: a
+  // session of theirs in another folder may have woken for it already.
+  // `review`: whether the message is a review request still waiting, which
+  // alone makes the turn a review turn (decided here, from the store).
   const rules = typeof args[2] === "string" && args[2] ? args[2] : null;
-  const claimed = store.updateHookState((h) => (seq > (h.wakeSeq ?? 0) ? { wakeSeq: seq, wakeRulesText: rules } : null));
-  emit({ claimed: Boolean(claimed) });
+  const review = reviewAsksWaiting(store).some((m) => m.seq === seq);
+  let claimed = false;
+  store.updateHookState((h) => {
+    if (seq <= (h.wakeSeq ?? 0)) return null;
+    claimed = claimMemberWake(homeDir(), room.room, seq);
+    return claimed ? { wakeSeq: seq, wakeRulesText: rules, wakeReview: review } : { wakeSeq: seq };
+  });
+  emit({ claimed, review: claimed && review });
 }
 
 // A version newer than this session's that a teammate sent from, if any.

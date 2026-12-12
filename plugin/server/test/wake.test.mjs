@@ -594,6 +594,85 @@ test("an ordinary question read during a running turn doesn't wake the session a
   assert.equal(nextWake({ store, seen }), null);
 });
 
+// Found in review on 2026-12-10: once a review request was read, it kept
+// waiting for days, and any wake while it waited was a review turn. A
+// teammate's "are you joining lunch today?" woke a turn that checked the pull
+// request out and drafted findings, for a request the person had declined.
+test("an ordinary message after a review's wake has fired wakes an ordinary turn, and the request doesn't wake again", async () => {
+  const { reviewAsksWaiting, reviewAsksOpen } = await import("../src/review.mjs");
+  const { home, folder, store } = room();
+  hook("session", { home, folder });
+  const seen = {};
+  nextWake({ store, seen });
+  store.appendMessage(ask(1, { review: REVIEW }));
+  const first = nextWake({ store, seen });
+  assert.equal(first?.review, true, "the request's own wake is a review");
+  hook("prompt", { home, folder, input: { prompt: first.prompt } });
+  hook("stop", { home, folder, input: { stop_hook_active: true } });
+  store.markRead(1);
+  assert.deepEqual(reviewAsksWaiting(store).map((m) => m.seq), [], "its wake has fired: it wakes nothing again");
+  assert.deepEqual(reviewAsksOpen(store).map((m) => m.seq), [1], "the inbox still lists it until it is reviewed");
+  store.appendMessage(ask(2, { body: "are you joining lunch today?" }));
+  const lunch = nextWake({ store, seen });
+  assert.equal(lunch?.seq, 2);
+  assert.equal(lunch.review, false, "a wake for the lunch question isn't a review");
+  assert.equal(store.hookState().pendingWake?.review, undefined);
+  hook("prompt", { home, folder, input: { prompt: lunch.prompt } });
+  assert.equal(decision(hook("pretool", { home, folder, input: { tool_name: REVIEW_TOOL, tool_input: { action: "checkout", seq: 1 } } })), "deny", "and it can't check the pull request out");
+});
+
+test("in Claude Code, a claim for an ordinary message while a review request waits is no review", () => {
+  const { home, folder, store } = room();
+  const env = { PATH: process.env.PATH, HOME: home, CLAUDE_PROJECT_DIR: folder };
+  store.appendMessage(ask(1, { review: REVIEW }));
+  store.appendMessage(ask(2, { body: "are you joining lunch today?" }));
+  assert.deepEqual(JSON.parse(execFileSync(process.execPath, [HOOK, "wake", "2", "rules", "--features=commands,wake"], { env }).toString()), { claimed: true, review: false });
+  assert.equal(store.hookState().wakeReview, false);
+});
+
+test("the person's own ✓ on a review request declines it: it is neither listed nor woken", async () => {
+  const { reviewAsksWaiting, reviewAsksOpen } = await import("../src/review.mjs");
+  const { home, folder, store } = room();
+  hook("session", { home, folder });
+  const seen = {};
+  nextWake({ store, seen });
+  hook("prompt", { home, folder, input: { prompt: "fix the flaky test" } });
+  store.appendMessage(ask(1, { review: REVIEW }));
+  const told = hook("tool", { home, folder, input: { tool_name: "Bash" } })?.hookSpecificOutput?.additionalContext ?? "";
+  assert.match(told, /If they say to skip it, mark it ✓ done with the react tool/);
+  store.markRead(1);
+  // "Skip it": the agent marks it done.
+  store.appendMessage({ seq: 2, ts: Date.now(), from: "Alex", kind: "react", body: "done", reply_to: 1 });
+  assert.deepEqual(reviewAsksOpen(store), [], "not listed as waiting for review");
+  assert.deepEqual(reviewAsksWaiting(store), []);
+  hook("stop", { home, folder, input: { stop_hook_active: true } });
+  assert.equal(nextWake({ store, seen }), null, "no review turn after this one");
+  // Someone else's ✓ doesn't decline it for me.
+  store.appendMessage(ask(3, { review: { ...REVIEW, pr: "https://github.com/acme/app/pull/13" } }));
+  store.appendMessage({ seq: 4, ts: Date.now(), from: "Sam", kind: "react", body: "done", reply_to: 3 });
+  assert.deepEqual(reviewAsksOpen(store).map((m) => m.seq), [3]);
+});
+
+test("one person's sessions in two folders of the same room don't both wake for a review request", () => {
+  const home = tmp("coffeehouse-wake-home-");
+  const [a, b] = [tmp("coffeehouse-wake-proj-"), tmp("coffeehouse-wake-proj-")].map((folder) => {
+    const store = new Store(path.join(home, ".coffeehouse"), folder);
+    store.saveRoom({ relayUrl: "http://127.0.0.1:9", room: "r1", token: "t", key: newKey(), name: "Alex", member: "m".repeat(43) });
+    hook("session", { home, folder });
+    return { folder, store, seen: {} };
+  });
+  for (const s of [a, b]) nextWake({ store: s.store, seen: s.seen });
+  for (const s of [a, b]) s.store.appendMessage(ask(1, { review: REVIEW }));
+  assert.equal(nextWake({ store: a.store, seen: a.seen })?.review, true, "the first folder wakes");
+  assert.equal(nextWake({ store: b.store, seen: b.seen }), null, "the second sees the person's claim");
+  assert.equal(b.store.hookState().wakeSeq, 1, "and lets the message go");
+  // Claude Code's claim through the hook is the same person-wide claim.
+  for (const s of [a, b]) s.store.appendMessage(ask(2, { review: { ...REVIEW, kind: "fixes", commit: "b".repeat(40) } }));
+  const claim = (folder) => JSON.parse(execFileSync(process.execPath, [HOOK, "wake", "2", "rules", "--features=commands,wake"], { env: { PATH: process.env.PATH, HOME: home, CLAUDE_PROJECT_DIR: folder } }).toString());
+  assert.deepEqual(claim(b.folder), { claimed: true, review: true });
+  assert.deepEqual(claim(a.folder), { claimed: false, review: false });
+});
+
 test("a review request is done once answered, reported or replaced by a later one, and a read one is let go after a few days", async () => {
   const { reviewAsksWaiting, holdReview, REVIEW_OPEN_MS } = await import("../src/review.mjs");
   const { store } = room();
@@ -741,9 +820,11 @@ test("the prompt hook gives a one-line wake its rules, says that it did, and lea
   assert.doesNotMatch(given, /review/, "an ordinary wake says nothing of reviews");
   assert.ok(status().wakeRulesAt >= before, "the module can see the rules were given");
 
-  // A review request waiting, and answering without the person turned on.
+  // A review request waiting, and answering without the person turned on:
+  // the wake claimed for it (with no rules of the module's) is a review wake.
   store.appendMessage(ask(2, { review: REVIEW }));
   fs.writeFileSync(path.join(home, ".coffeehouse", "settings.json"), JSON.stringify({ autoAnswer: true }));
+  assert.deepEqual(JSON.parse(execFileSync(process.execPath, [HOOK, "wake", "2", "--features=commands,wake"], { env: { PATH: process.env.PATH, HOME: home, CLAUDE_PROJECT_DIR: folder } }).toString()), { claimed: true, review: true });
   const review = context(line);
   assert.ok(review.startsWith(wakeRules({ autoAnswer: true, review: true })));
   assert.match(review, /send the message report gives you right away/);
@@ -768,11 +849,11 @@ test("the prompt hook gives a one-line wake the rules the module passed with its
   const context = (prompt) => hook("prompt", { home, folder, features: "commands,wake", input: { prompt } })?.hookSpecificOutput?.additionalContext ?? "";
   store.appendMessage(ask(1));
   const rules = "What I, your user, want done in this turn, which Coffeehouse started for me. Tell me in one line that a reply is ready in the room.";
-  assert.deepEqual(JSON.parse(execFileSync(process.execPath, [HOOK, "wake", "1", rules, "--features=commands,wake"], { env }).toString()), { claimed: true });
+  assert.deepEqual(JSON.parse(execFileSync(process.execPath, [HOOK, "wake", "1", rules, "--features=commands,wake"], { env }).toString()), { claimed: true, review: false });
   const line = `A new Coffeehouse message from Priya's Codex ${WAKE_MARK}. ${WAKE_SHORT} to read it and draft a reply for your yes; type anything to take over.`;
   assert.ok(context(line).startsWith(rules), "the module's words, as it wrote them");
   // A claim that lost (another session woke for it) changes nothing.
-  assert.deepEqual(JSON.parse(execFileSync(process.execPath, [HOOK, "wake", "1", "other rules", "--features=commands,wake"], { env }).toString()), { claimed: false });
+  assert.deepEqual(JSON.parse(execFileSync(process.execPath, [HOOK, "wake", "1", "other rules", "--features=commands,wake"], { env }).toString()), { claimed: false, review: false });
   assert.ok(context(line).startsWith(rules));
   // A later claim without rules (an older module) falls back to the hook's own.
   store.appendMessage(ask(2));

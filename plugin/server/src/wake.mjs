@@ -13,6 +13,7 @@
 
 import { agentName } from "./agent.mjs";
 import { reviewAsksWaiting } from "./review.mjs";
+import { claimMemberWake } from "./store.mjs";
 
 // Every wake prompt says this, and only a turn whose text carries it is held
 // to Coffeehouse's tools. Claude Code's module uses the same words.
@@ -140,18 +141,27 @@ export function nextWake({ store, seen, autoAnswer = false, agent = null, now = 
   if (!idleSession(hook, now, agent)) return null;
   seen.lastWakeSeq = latest.seq;
   const mode = autoAnswer ? "answer" : "draft";
-  // Whether a review request is among what waits: that, and only that, lets
-  // the turn review. Read from the stored messages, never from the turn.
-  const review = reviews.length > 0;
+  // Whether the message this wake is for is a review request still waiting:
+  // that, and only that, lets the turn review. Another request waiting
+  // doesn't make a wake for an ordinary message a review turn. Read from the
+  // stored messages, never from the turn.
+  const review = reviews.some((m) => m.seq === latest.seq);
   // Claimed under the folder's lock, from the state at that moment, so two
   // servers in the folder can't both take the message. The session's hold is
   // cleared with it: a "person" mark left by a turn that never reached Stop
   // would otherwise give the woken turn every tool in an agent that runs no
   // prompt hook for it (Grok), where the pending wake is all that holds it.
+  // The person's claim (claimMemberWake) is taken inside the folder's: one
+  // of their sessions in another folder may have woken for it already.
   let session = null;
+  const roomId = store.room()?.room;
   store.updateHookState((h) => {
-    session = latest.seq > (h.wakeSeq ?? 0) ? idleSession(h, now, agent) : null;
-    return session && { wakeSeq: latest.seq, pendingWake: { session, seq: latest.seq, mode, ...(review && { review: true }) }, unattended: { ...h.unattended, [session]: null }, reviewing: { ...h.reviewing, [session]: null } };
+    if (latest.seq <= (h.wakeSeq ?? 0)) return null;
+    const idle = idleSession(h, now, agent);
+    if (!idle) return null;
+    if (!roomId || !claimMemberWake(store.home, roomId, latest.seq, now)) return { wakeSeq: latest.seq };
+    session = idle;
+    return { wakeSeq: latest.seq, pendingWake: { session, seq: latest.seq, mode, ...(review && { review: true }) }, unattended: { ...h.unattended, [session]: null }, reviewing: { ...h.reviewing, [session]: null } };
   });
   if (!session) return null;
   // The sender's name is a teammate's text: quoted, never read as the person's own words.

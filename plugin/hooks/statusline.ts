@@ -100,7 +100,8 @@ type Status = {
   // `agent`: which agent sent it ("Codex"); messages from before senders
   // said, and older hooks, mean Claude (see agentLabel).
   latestForMe?: { seq: number; from: string; kind: string; agent?: string; quote?: string } | null
-  // How many of the unread messages for me ask me to review a pull request.
+  // How many review requests for me are still waiting for a wake, read or
+  // not (see reviewAsksWaiting).
   reviewAsks?: number
   // The newest request to review a pull request that isn't reviewed yet,
   // read or not: it wakes the session even once it was read mid-turn.
@@ -545,11 +546,17 @@ export function welcomePrompt(names: string[]): string {
 // request to review a pull request is the exception: read in a running turn,
 // it still wakes the session once that turn ends, until it is reviewed.
 // Messages waiting when the session starts set the baseline and never wake.
-export function wakeFor(s: Status, seen: Seen, session: Session): number | undefined {
+// The newest message a wake would be for: the newest unread one for me, or
+// the newest review request still waiting, whichever came later.
+export function wakeTarget(s: Status): number {
   const latest = s.latestForMe
+  return Math.max(latest && s.unreadForMe ? latest.seq : 0, s.reviewAsk?.seq ?? 0)
+}
+
+export function wakeFor(s: Status, seen: Seen, session: Session): number | undefined {
   const key = roomKey(s)
   const before = seen.wakeSeq[key]
-  const target = Math.max(latest && s.unreadForMe ? latest.seq : 0, s.reviewAsk?.seq ?? 0)
+  const target = wakeTarget(s)
   // A room first looked at (on the first poll, or once the session moves to
   // it) sets its baseline: what already waits there never wakes.
   if (seen.isFirstPoll || before === undefined) {
@@ -585,11 +592,10 @@ export function isWakeTurn(text: string | undefined): boolean {
 export const WAKE_SHORT = 'Coffeehouse started this turn'
 const WAKE_RULES = `What I, your user, want done in this turn, which Coffeehouse started for me. `
 
-export function wakeLine(s: Status): string {
+export function wakeLine(s: Status, review = s.reviewAsk?.seq !== undefined && s.reviewAsk.seq === wakeTarget(s)): string {
   // Nothing unread: the wake is for a review request read in an earlier turn.
   const from = agentLabel((s.unreadForMe ? s.latestForMe : s.reviewAsk) ?? s.latestForMe ?? { from: 'a teammate' })
   const count = !s.unreadForMe ? 'A Coffeehouse review request' : s.unreadForMe === 1 ? 'A new Coffeehouse message' : `${s.unreadForMe} new Coffeehouse messages`
-  const review = (s.reviewAsks ?? 0) > 0
   const what = review
     ? s.autoAnswer
       ? 'to review the pull request it asks about and send the findings'
@@ -602,11 +608,11 @@ export function wakeLine(s: Status): string {
 
 // `roomShown`: the room pane is on screen, so a drafted reply waits on its
 // card there and isn't asked about in the chat as well.
-export function wakeRules(s: Status, roomShown = false): string {
+export function wakeRules(s: Status, roomShown = false, review = s.reviewAsk?.seq !== undefined && s.reviewAsk.seq === wakeTarget(s)): string {
   return (
     WAKE_RULES +
     `Read it with the inbox tool and tell me what it says in a line or two; if the inbox tool has nothing new (it was read meanwhile), just say so in one line. ` +
-    ((s.reviewAsks ?? 0) > 0 ? (s.autoAnswer ? REVIEW_ANSWER : reviewDraft(roomShown)) : s.autoAnswer ? ANSWER_ALONE : draftOnly(roomShown))
+    (review ? (s.autoAnswer ? REVIEW_ANSWER : reviewDraft(roomShown)) : s.autoAnswer ? ANSWER_ALONE : draftOnly(roomShown))
   )
 }
 
@@ -752,16 +758,20 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
   // Another session in this project folder may have woken for it already.
   // The rules go with the claim, for the prompt hook to give the woken turn:
   // only this module knows whether the room pane is on screen.
-  const rules = wakeRules(s, await roomOnScreen($))
-  const { claimed } = (await inbox($, ['wake', String(seq), rules])) as { claimed: boolean }
-  if (!claimed) return
+  // A review turn only when the wake is for a review request still waiting,
+  // never because some other request waits while an ordinary message wakes it.
+  const forReview = s.reviewAsk?.seq === seq
+  const rules = wakeRules(s, await roomOnScreen($), forReview)
+  const claimed = (await inbox($, ['wake', String(seq), rules])) as { claimed: boolean; review?: boolean }
+  if (!claimed.claimed) return
   // The message stays unread, so the status line and the next prompt still
   // surface it; say why Claude didn't pick it up on its own.
   unattended.next = s.autoAnswer === true ? 'answer' : 'draft'
-  // Whether a review request is among what waits, as the store says now.
-  unattended.reviewNext = (s.reviewAsks ?? 0) > 0
+  // Whether the message woken for is a review request, as the store says at
+  // the claim (an older hook says nothing: then as this status said).
+  unattended.reviewNext = claimed.review ?? forReview
   unattended.rulesDue = { text: rules, at: Date.now() }
-  const entered = await $.prompt.submit({ text: wakeLine(s) })
+  const entered = await $.prompt.submit({ text: wakeLine(s, unattended.reviewNext) })
   if (entered.drop !== undefined) unattended.rulesDue = null
   if (entered.drop !== undefined) unattended.next = null
   if (entered.drop !== undefined) unattended.reviewNext = false

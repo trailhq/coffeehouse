@@ -19,7 +19,7 @@ import { newKey } from "./crypto.mjs";
 import { dropSession, nextWake, wakeCommand } from "./wake.mjs";
 import { clearAnswered, newRoomOffer, helloOfferText, helloPlan, inboxSections, presenceLine, reactTarget, reactionsToTell, roomPresence, statusLine } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
-import { MAX_ROUNDS, REVIEW_KINDS, reviewAsksWaiting, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
+import { MAX_ROUNDS, REVIEW_KINDS, reviewAsksOpen, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
 import { postReview, reviewRecord } from "./review-post.mjs";
 import { checkoutReview, reviewSearchRoots, removeCopy, reviewChecks, reviewDiff, reviewFile, runCheck } from "./review-copy.mjs";
 import { AGENT_LABEL, agentTag, clientFeatures, experimentalWakeDeclared, hint, installText, inviteReply, inviteText, isClaudeCode, isPlaceholderName, PLACEHOLDER_NAME, messageLabel, placeholderNameAnswer, plainClient, recipientName } from "./agent.mjs";
@@ -1496,7 +1496,7 @@ tool(
     // during a turn is still to do, and the turn Coffeehouse starts for it
     // reads it here.
     const unreadSeqs = new Set(unread.map((m) => m.seq));
-    const toReview = reviewAsksWaiting(view).filter((m) => !unreadSeqs.has(m.seq));
+    const toReview = reviewAsksOpen(view).filter((m) => !unreadSeqs.has(m.seq));
     const reviewsLeft = toReview.length
       ? `\n\n== Review requests not yet reviewed (${toReview.length}) ==\nRead before, still waiting for your review (review, action checkout, with its number).\n\n${formatMessages(toReview)}`
       : "";
@@ -1622,7 +1622,7 @@ tool(
       const progress = reviewProgress(view, review.pr, me);
       const checks = reviewChecks(settings(home));
       if (action === "checkout") {
-        const copy = checkoutReview(view, review, { roots: reviewSearchRoots({ projectDir: view.projectDir, settings: settings(home) }) });
+        const copy = await checkoutReview(view, review, { roots: reviewSearchRoots({ settings: settings(home) }) });
         // A later round: what was found last time, and how to see only what
         // changed since, so each finding is checked against its fix.
         const again =

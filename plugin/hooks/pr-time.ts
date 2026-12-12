@@ -53,6 +53,8 @@ export function openedPr(tool: string, input: { command?: unknown }, done: unkno
 }
 
 // Whole minutes from `since` to `now`, at most a week (what the relay takes).
+// The same week as server/src/pr-report.mjs and relay/src/metrics.js: hooks
+// modules don't import the server's files, and the relay ships apart.
 export const MAX_PR_MINUTES = 7 * 24 * 60
 export function minutesSince(since: number, now: number): number {
   return Math.max(0, Math.min(MAX_PR_MINUTES, Math.round((now - since) / 60_000)))

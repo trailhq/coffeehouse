@@ -6,16 +6,18 @@
 // What's sent is { minutes, inRoom } and nothing else: no room, name, repo,
 // branch, link or title, and no credential. A person who opted out of the
 // usage counts (COFFEEHOUSE_NO_COUNT=1, or "usageCounts": false) sends
-// nothing. It goes to the relay of the room this folder is in; outside a
-// room, to the person's own default relay (COFFEEHOUSE_RELAY_URL or the
-// built-in one), never to a relay a repo's file names.
+// nothing. It goes to the relay of the room this folder is in. Outside a
+// room, only to a relay the person already uses: COFFEEHOUSE_RELAY_URL, else
+// the relay of a room they saved in another folder (the latest saved), else
+// nowhere. Never to the built-in relay they didn't choose, and never to a
+// relay a repo's file names.
 
-import { BUILT_IN_RELAY, moveTarget } from "./relay-move.mjs";
 import { relayUrlOrNull } from "./invite.mjs";
-import { settings } from "./store.mjs";
+import { savedRelays, settings } from "./store.mjs";
 
-// A week: what the relay takes at most (relay/src/metrics.js). A session open
-// longer reports a week.
+// A week: what the relay takes at most (relay/src/metrics.js keeps its own
+// copy, and hooks/pr-time.ts the module's, since neither can import this). A
+// session open longer reports a week.
 export const MAX_PR_MINUTES = 7 * 24 * 60;
 
 // Whether the person opted out of the relay's usage counts.
@@ -29,19 +31,12 @@ export function countsOff(home, env = process.env) {
   }
 }
 
-// Whole minutes from `since` to `now`, capped at a week; null when either
-// isn't a time or the clock went backwards.
-export function prMinutes(since, now) {
-  if (!Number.isFinite(since) || !Number.isFinite(now) || now < since) return null;
-  return Math.min(MAX_PR_MINUTES, Math.round((now - since) / 60_000));
-}
-
 // { url, body } to send, or null when nothing should go: opted out, no
 // minutes, or no relay to send to. `room` is the folder's saved room, if any.
-export function prReport({ minutes, room, home, env = process.env, builtIn = BUILT_IN_RELAY }) {
+export function prReport({ minutes, room, home, env = process.env }) {
   if (countsOff(home, env)) return null;
   if (!Number.isInteger(minutes) || minutes < 0 || minutes > MAX_PR_MINUTES) return null;
-  const relay = relayUrlOrNull(room ? room.relayUrl : moveTarget({ env, builtIn }));
+  const relay = relayUrlOrNull(room ? room.relayUrl : env.COFFEEHOUSE_RELAY_URL || env.UNPAIR_RELAY_URL || savedRelays(home)[0] || null);
   if (!relay) return null;
   return { url: `${relay}/metrics/pr`, body: { minutes, inRoom: Boolean(room) } };
 }

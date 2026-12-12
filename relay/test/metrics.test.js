@@ -152,10 +152,12 @@ test("the report gives each side's PR count and median minutes over 30 days", as
   for (const minutes of [20, 30, 60]) await m.prOpened({ minutes, inRoom: false }, at(addDays(today, -3)));
   await m.prOpened({ minutes: 1, inRoom: false }, at(addDays(today, -30))); // before the window
   const { timeToPr } = await m.report(today);
-  assert.deepEqual(timeToPr, { inRoom: { prs: 4, medianMinutes: 10 }, notInRoom: { prs: 3, medianMinutes: 30 } });
+  const { note, ...figures } = timeToPr;
+  assert.match(note, /without signing in, so anyone can add to it/, "the figure says it can be skewed");
+  assert.deepEqual(figures, { inRoom: { prs: 4, medianMinutes: 10 }, notInRoom: { prs: 3, medianMinutes: 30 } });
 
   const empty = await new Metrics(fakeD1()).report(today);
-  assert.deepEqual(empty.timeToPr, { inRoom: { prs: 0, medianMinutes: null }, notInRoom: { prs: 0, medianMinutes: null } });
+  assert.deepEqual({ ...empty.timeToPr, note: undefined }, { note: undefined, inRoom: { prs: 0, medianMinutes: null }, notInRoom: { prs: 0, medianMinutes: null } });
 });
 
 test("a PR report is whole minutes up to a week and a boolean, and nothing else", () => {
@@ -188,6 +190,11 @@ test("POST /metrics/pr records a valid report, refuses others, and is hidden wit
   assert.equal((await prResponse(post("not json"), env)).status, 400);
   assert.equal((await prResponse(post('{"minutes":3,"inRoom":true,"title":"x"}'), env)).status, 400);
   assert.equal((await prResponse(post(JSON.stringify({ minutes: 3, inRoom: true, pad: "x".repeat(300) })), env)).status, 413);
+  // A long body is refused by its declared length, before it is read.
+  let read = false;
+  const declared = { headers: new Headers({ "Content-Length": "5000000" }), text: async () => ((read = true), "") };
+  assert.equal((await prResponse(declared, env)).status, 413);
+  assert.equal(read, false);
   assert.deepEqual(
     METRICS.raw.prepare("SELECT in_room, minutes, prs FROM pr_days").all().map((r) => ({ ...r })),
     [{ in_room: 1, minutes: 3, prs: 1 }],

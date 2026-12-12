@@ -181,7 +181,11 @@ export class Metrics {
       from,
       today,
     );
-    const timeToPr = { inRoom: prSummary(prRows.filter((r) => r.in_room === 1)), notInRoom: prSummary(prRows.filter((r) => r.in_room === 0)) };
+    const timeToPr = {
+      note: "Sent by plugins without signing in, so anyone can add to it: a rough figure, not a measurement.",
+      inRoom: prSummary(prRows.filter((r) => r.in_room === 1)),
+      notInRoom: prSummary(prRows.filter((r) => r.in_room === 0)),
+    };
 
     return {
       asOf: today,
@@ -219,8 +223,15 @@ export function parsePrReport(body) {
 
 // POST /metrics/pr. 404 when metrics are off, so a deployment without them
 // doesn't advertise the route; the caller rate-limits it per address first.
+//
+// Anyone can call it: a report needs no sign-in, since sessions outside a room
+// have none to give. So the figure it feeds can be skewed, and the report says
+// so where it shows it. The body is a few bytes; a longer one is refused before
+// it is read, by its Content-Length, and again by what arrives.
 export async function prResponse(request, env) {
   if (!env.METRICS) return new Response("not found", { status: 404 });
+  const declared = Number(request.headers.get("Content-Length") ?? 0);
+  if (!Number.isFinite(declared) || declared > 200) return new Response("too long", { status: 413 });
   const text = await request.text().catch(() => "");
   if (text.length > 200) return new Response("too long", { status: 413 });
   let report = null;
