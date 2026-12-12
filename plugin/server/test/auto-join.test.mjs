@@ -9,7 +9,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { encodeInvite } from "../src/invite.mjs";
-import { autoJoinPlan } from "../src/rooms.mjs";
+import { autoJoinPlan, publishedHere } from "../src/rooms.mjs";
 import { Store, autoJoinNote, noteAutoJoin, updateSettings } from "../src/store.mjs";
 
 const HOOK = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../hooks/check-inbox.mjs");
@@ -93,6 +93,24 @@ test("a folder the desktop app made isn't joined by itself", () => {
   fs.mkdirSync(spare, { recursive: true });
   fs.writeFileSync(path.join(spare, ".coffeehouse.json"), JSON.stringify({ invite: encodeInvite(CREDS) }));
   assert.equal(autoJoinPlan({ home, projectDir: spare }), null);
+});
+
+test("a repo under the person's cache folder isn't joined or offered by itself", () => {
+  const home = tmp("coffeehouse-home-");
+  const cache = tmp("coffeehouse-cache-");
+  const repo = path.join(cache, "checkout");
+  fs.mkdirSync(repo, { recursive: true });
+  fs.mkdirSync(path.join(repo, ".git"), { recursive: true });
+  fs.writeFileSync(path.join(repo, ".coffeehouse.json"), JSON.stringify({ invite: encodeInvite(CREDS) }));
+  const before = process.env.XDG_CACHE_HOME;
+  process.env.XDG_CACHE_HOME = cache;
+  try {
+    assert.equal(autoJoinPlan({ home, projectDir: repo }), null, "not joined by itself");
+    assert.equal(publishedHere(repo), null, "not offered");
+  } finally {
+    process.env.XDG_CACHE_HOME = before;
+  }
+  fs.rmSync(cache, { recursive: true, force: true });
 });
 
 test("a note updates without a state, and is forgotten with null", () => {
