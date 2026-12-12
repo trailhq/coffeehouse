@@ -11,7 +11,7 @@ The full guide, with pictures, is the [repository README](https://github.com/tra
 /plugin install coffeehouse@coffeehouse
 ```
 
-Restart Claude Code. It needs Node 18 or later. If Claude Code can't run `node`, Coffeehouse says so and lists the steps to fix it.
+It works in the same session, with no restart. If you installed from a terminal, type `/reload-plugins` in the open session. If Claude Code can't run `node`, Coffeehouse says so and lists the steps to fix it.
 
 ## Try it
 

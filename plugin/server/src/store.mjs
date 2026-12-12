@@ -251,6 +251,42 @@ export function noteAutoJoin(home, dir, patch) {
   fs.renameSync(tmp, file);
 }
 
+// Sessions whose start the hooks saw, by Claude Code process or agent session
+// id. A plugin installed or reloaded mid-session (/reload-plugins) gets no
+// SessionStart, so its first prompt hook finds the session missing here and
+// says what a session start would have. Kept in the home folder, newest few
+// hundred.
+const STARTED_FILE = "started-sessions.json";
+const STARTED_MAX = 300;
+
+function startedAll(home) {
+  try {
+    const all = JSON.parse(fs.readFileSync(path.join(home, STARTED_FILE), "utf8"));
+    return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+  } catch {
+    return {};
+  }
+}
+
+export function sessionStarted(home, key) {
+  return Number.isFinite(startedAll(home)[key]);
+}
+
+export function noteSessionStarted(home, key, now = Date.now()) {
+  const all = { ...startedAll(home), [key]: now };
+  const kept = Object.fromEntries(
+    Object.entries(all)
+      .filter(([, at]) => Number.isFinite(at))
+      .sort(([, a], [, b]) => b - a)
+      .slice(0, STARTED_MAX),
+  );
+  fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
+  const file = path.join(home, STARTED_FILE);
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(kept, null, 2), { mode: FILE_MODE });
+  fs.renameSync(tmp, file);
+}
+
 // Folders whose agent was told, at a session's start, that Coffeehouse is
 // installed and the folder is in no room: said once per folder, so it never
 // repeats in every session. Kept in the home folder, since a folder with no

@@ -76,7 +76,7 @@ test("setup with Claude Code found installs it and says what's left, through the
   const text = s.lines.join("\n");
   assert.match(text, /✓ Claude Code: installed from acme\/coffeehouse/);
   assert.match(text, /npx @trailhq\/coffeehouse start/);
-  assert.match(text, /What's left:\n  Claude Code: Restart Claude Code/);
+  assert.match(text, /What's left:\n  Claude Code: In Claude Code, type \/reload-plugins/);
 });
 
 test("setup with no agent says what it looked for and fails", async () => {
