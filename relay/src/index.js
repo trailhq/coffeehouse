@@ -4,6 +4,7 @@
 //   GET  /rooms/:room/ws                        -> WebSocket (see protocol.js), credentials in headers (credentials.js)
 //   GET  /config                                -> { github, credentials, rooms } (sign-in settings, see credentials.js; room policy, see rooms-policy.js)
 //   POST /rooms/:room/sign-in                   -> { login } (see github.js)
+//   POST /rooms/:room/leave                     -> { freed } (gives the leaver's name back, see members.js)
 //   GET  /rooms/:room/badge/:key[.json]         -> "coffeehouse | N active · M members" (see badge.js)
 //   GET  /metrics                               -> usage counts, when enabled (see metrics.js)
 //   POST /rooms/:room/codes                     -> { ok } (a member stores an invite code's sealed copy)
@@ -22,6 +23,7 @@ import { BADGE_HEADERS, badgeJson, badgeKey, badgeSvg, isBadgeKey } from "./badg
 import { allowed, clientKey, tooMany } from "./limits.js";
 import { Metrics, metricsResponse } from "./metrics.js";
 import { SignInError, admit, checkGitHubUser, claim, githubConfig, isOwner, publicConfig } from "./github.js";
+import { leave } from "./members.js";
 import { SILENT_CLOSE, SWEEP_MS, isActive, isSilent, presenceOf, turnTime } from "./presence.js";
 import {
   MAX_INNER_ROOMS,
@@ -121,8 +123,9 @@ export default {
       if ((request.method === "POST" && !repo[2]) || request.method === "DELETE") return env.ROOMS.getByName(roomId).fetch(request);
     }
 
-    const signIn = url.pathname.match(/^\/rooms\/([^/]+)\/sign-in$/);
+    const signIn = url.pathname.match(/^\/rooms\/([^/]+)\/(sign-in|leave)$/);
     if (signIn && request.method === "POST") {
+      if (signIn[2] === "leave" && !(await allowed(env.LIMIT_CONNECTS, clientKey(request)))) return tooMany("leave requests");
       try {
         validateRoomId(signIn[1]);
       } catch (err) {
@@ -703,6 +706,54 @@ export class Room extends DurableObject {
     return JSON.stringify(presenceOf(this.live(leaving).map((ws) => ws.deserializeAttachment()), now).active.sort());
   }
 
+  // POST /rooms/:room/leave { token, name, member }
+  // Gives the name back to the room when its holder leaves, so anyone can
+  // take it, the leaver included. Without this the name stayed held for a
+  // secret that left with the person, and rejoining was refused as taken.
+  // Only the name's own holder can give it up (see members.js). The secret's
+  // other standing (a private room's admission, being its creator) stays, so
+  // the same person coming back with it is still who they were.
+  async leave(request) {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return new Response("expected a JSON body", { status: 400 });
+    }
+    if (!this.meta("token_hash")) return new Response("no such room", { status: 404 });
+    let name, secretHash;
+    try {
+      name = validateName(body?.name);
+      secretHash = await sha256(validateMemberSecret(body?.member));
+    } catch (err) {
+      return new Response(err.message, { status: 400 });
+    }
+    const refused = await this.tokenRefusal(await sha256(String(body?.token ?? "")), secretHash);
+    if (refused) return new Response(refused.reason, { status: refused.status });
+
+    const skeleton = nameSkeleton(name);
+    const row = this.memberRow(skeleton);
+    const otherDevices =
+      row?.github_id != null
+        ? this.sql.exec(`SELECT COUNT(*) AS n FROM devices WHERE github_id = ? AND secret_hash != ?`, row.github_id, secretHash).one().n
+        : 0;
+    const verdict = leave({ row, secretHash, device: this.deviceRow(secretHash), otherDevices }, safeEqual);
+    if (!verdict.ok) return new Response(verdict.reason, { status: verdict.status });
+    if (verdict.dropDevice) this.sql.exec(`DELETE FROM devices WHERE secret_hash = ?`, secretHash);
+    if (verdict.freeName) {
+      this.sql.exec(`DELETE FROM members WHERE name = ?`, skeleton);
+      this.sql.exec(`DELETE FROM reads WHERE name = ?`, name);
+      // Out of the coffeehouse is out of every room in it, as for a removal.
+      const followed = this.sql.exec(`SELECT 1 FROM room_members WHERE name = ?`, skeleton).toArray().length > 0;
+      this.sql.exec(`DELETE FROM room_members WHERE name = ?`, skeleton);
+      if (followed) this.broadcastRooms();
+    }
+    // A connection still open with this secret would claim the name again.
+    this.closeWhere((a) => a.secretHash != null && safeEqual(a.secretHash, secretHash), 1000, "left the room");
+    this.broadcastPresence();
+    return Response.json({ freed: verdict.freeName });
+  }
+
   // POST /rooms/:room/sign-in { token, name, member, githubToken }
   // Checks the GitHub token once, binds the name to that account and this
   // device, and forgets the token.
@@ -997,6 +1048,7 @@ export class Room extends DurableObject {
   async fetch(request) {
     const url = new URL(request.url);
     if (request.method === "POST" && url.pathname.endsWith("/sign-in")) return this.signIn(request);
+    if (request.method === "POST" && url.pathname.endsWith("/leave")) return this.leave(request);
     if (request.method === "POST" && url.pathname.endsWith("/codes")) return this.addCode(request);
     if (request.method === "POST" && url.pathname.endsWith("/redeem")) return this.redeem(request);
     if (url.pathname.startsWith("/repos/")) return this.repoEntry(request);

@@ -121,6 +121,24 @@ export async function uploadCode(room, { lookup, sealed, ticketHash = null }, fe
   throw new Error(why || `the relay answered ${res.status}`);
 }
 
+// Gives this member's name back to the room on leaving, so anyone can take it,
+// this person included. Sent only to the room's own relay, with the room's
+// own token and this member's secret. Resolves with { freed }, or
+// "unsupported" when the relay is older than leaving (it has no such route)
+// and "unreachable" when no relay answers at the room's address.
+export async function leaveRoom(room, fetchImpl = fetch) {
+  const res = await relayFetch(
+    room.relayUrl,
+    `/rooms/${room.room}/leave`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: room.token, name: room.name, member: room.member }) },
+    fetchImpl,
+  );
+  if (res.ok) return res.json();
+  const why = await res.text();
+  if (res.status === 404 && !/no such room/.test(why)) return RELAY_FALLBACK.test(why) ? "unsupported" : "unreachable";
+  throw new Error(why || `the relay answered ${res.status}`);
+}
+
 // An invite code's sealed copy, by its lookup; null when the relay has none.
 export async function fetchCode(relayUrl, lookup, fetchImpl = fetch) {
   let res;

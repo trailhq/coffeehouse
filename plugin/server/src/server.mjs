@@ -27,12 +27,12 @@ import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue,
 import { moveKey, moveOffer, moveRoom, moveTarget, pendingMove, relayMove, undoMove } from "./relay-move.mjs";
 import { REPO_ROOM_FILES, badgeLink, badgeUrl, encodeInvite, githubRemoteRepo, newRoomRelay, repoInvite } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
-import { RelayConnection, createRoom, fetchCode, listRepoRooms, redeemTicket, registerRepoRoom, relayRooms, uploadCode } from "./relay-client.mjs";
+import { RelayConnection, createRoom, fetchCode, listRepoRooms, redeemTicket, leaveRoom, registerRepoRoom, relayRooms, uploadCode } from "./relay-client.mjs";
 import { codeLookup, newCode, parseCode, resolveInvite, sealForRepo, sealInvite } from "./codes.mjs";
 import { adoptRepoCode, adoptRepoToken, autoJoinPlan, republishRoom } from "./rooms.mjs";
 import { cleanLabel, findRepoRooms, originUrl, repoKeyOf, repoTop, rootCommits, sharedWithRepo, shouldRegister } from "./repo.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
-import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, membershipElsewhere, noteAutoJoin, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
+import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 
 // Our hosted relay: where new rooms go unless the person or the repo names another.
 const BUILT_IN_RELAY = "https://coffeehouse.trailhq.workers.dev";
@@ -1081,9 +1081,11 @@ tool(
     if (expected && parts.room !== expected) return fail("The code this repo publishes opens another room than the one it names, so it wasn't used. Ask the repo's owners to publish it again.");
     // by: who made the code, when it says (see sealInvite).
     const { ticket, by, ...credentials } = parts;
-    // The same person joining from another folder (a worktree) keeps their name.
-    const mine = membershipElsewhere(home, parts.relayUrl, parts.room);
-    const member = pending?.member ?? (mine && mine.name === name.trim() ? mine.member : newMemberSecret());
+    // The same person joining from another folder (a worktree), or coming
+    // back after leaving, keeps their name.
+    const elsewhere = membershipElsewhere(home, parts.relayUrl, parts.room);
+    const mine = elsewhere && elsewhere.name === name.trim() ? elsewhere : leftMembership(home, parts.relayUrl, parts.room, name.trim());
+    const member = pending?.member ?? (mine ? mine.member : newMemberSecret());
     if (ticket) {
       try {
         await redeemTicket(parts, { ticket, member, name: name.trim() });
@@ -2242,8 +2244,19 @@ tool(
       store = new Store(home, store.projectDir);
       return text(`This worktree left the room. Its clone, ${clone}, and the clone's other worktrees are still in it. Start or join a room here to give this worktree one of its own.`);
     }
+    // Close first: a live connection would reconnect and claim the name back.
     connection?.close();
     connection = null;
+    // Keep the member secret, so rejoining under the same name works even
+    // where the relay still holds the name for it (below).
+    let kept = true;
+    try {
+      rememberLeft(home, left);
+    } catch (err) {
+      kept = false;
+      log(`coffeehouse: couldn't keep the membership for a rejoin: ${err.message}`);
+    }
+    const nameNote = await giveNameBack(left, kept);
     store.leave();
     // Left by the person: this folder's room isn't joined by itself again.
     try {
@@ -2251,9 +2264,35 @@ tool(
     } catch (err) {
       log(`coffeehouse: couldn't record leaving: ${err.message}`);
     }
-    return text("Left the room and deleted the local messages. Teammates keep their own copies.");
+    return text(`Left the room and deleted the local messages. Teammates keep their own copies.${nameNote}`);
   },
 );
+
+// Tells the room's relay that this member left, so its name is free for
+// anyone, this person included. Not when another folder on this computer (a
+// second clone) is still in the room as the same member: the name is still
+// in use there. Returns what to tell the person about their name.
+async function giveNameBack(left, kept) {
+  if (!isPlainName(left.name)) return "";
+  const name = left.name;
+  const elsewhere = membershipElsewhere(home, left.relayUrl, left.room, store.dir);
+  if (elsewhere && elsewhere.member === left.member) {
+    return ` Your name "${name}" stays in use: another folder on this computer is still in the room with it.`;
+  }
+  let answer;
+  try {
+    answer = await leaveRoom(left);
+  } catch (err) {
+    answer = { error: err.message };
+  }
+  if (answer?.freed === true) return ` Your name "${name}" is free again: anyone can take it, and you can rejoin with it while nobody has.`;
+  if (answer?.freed === false) return ` Your name "${name}" stays with your GitHub account, which is still in the room on another device.`;
+  const why = answer === "unsupported" ? "its relay is older than leaving" : answer === "unreachable" ? "its relay couldn't be reached" : `the relay said: ${answer?.error}`;
+  log(`coffeehouse: couldn't give the name back on leaving: ${why}`);
+  return kept
+    ? ` The room wasn't told you left (${why}), so "${name}" stays held for you: to come back, join with the same invite as "${name}".`
+    : ` The room wasn't told you left (${why}), so "${name}" may stay taken.`;
+}
 
 // Why start or join is refused in a folder that has a room.
 function alreadyInRoom() {
