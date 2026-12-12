@@ -673,6 +673,52 @@ test("one person's sessions in two folders of the same room don't both wake for 
   assert.deepEqual(claim(a.folder), { claimed: false, review: false });
 });
 
+// Found on 2026-12-10: Anay's note to Rushabh (#686, a tell addressed to him)
+// never reached the session he was using. Another of his sessions in the same
+// folder read the inbox, which marks messages read for every session there, so
+// this one's hooks said "none addressed to you", and the stop hook only nudged
+// for questions.
+test("a note addressed to me reaches every session of mine: named at the prompt and at stop, even once another session read it", () => {
+  const { home, folder, store } = room();
+  const as = (session_id, event, input = {}) => hook(event, { home, folder, input: { session_id, ...input } });
+  as("mine", "session");
+  as("other", "session");
+  as("mine", "prompt", { prompt: "fix the flaky test" });
+  store.appendMessage({ seq: 1, ts: Date.now(), from: "Anay", kind: "tell", body: "Reviewed #161 and requested changes.", to: ["Alex"], client: { name: "claude-code", version: "1" } });
+  store.appendMessage({ seq: 2, ts: Date.now(), from: "Prats", kind: "tell", body: "fyi", to: ["Karthik"] });
+  // The other session reads the inbox: both are read now, for the whole folder.
+  store.markRead(2);
+  as("other", "tool", { tool_name: "mcp__coffeehouse__inbox" });
+  // Mine ends its turn: kept going once, for the note, though it isn't a question.
+  const stop = as("mine", "stop");
+  assert.equal(stop?.decision, "block");
+  assert.match(stop.reason, /sent your user a message: #1 from "Anay" \(a note\)/);
+  assert.match(stop.reason, /#1 was read in another of your user's sessions[\s\S]*history tool/);
+  assert.doesNotMatch(stop.reason, /draft the answer/, "nothing to answer");
+  assert.equal(as("mine", "stop"), null, "once");
+  // The next prompt in a session that wasn't told names it; the told one doesn't repeat it.
+  as("third", "session", {});
+  store.appendMessage({ seq: 3, ts: Date.now(), from: "Anay", kind: "answer", reply_to: 1, body: "and one more", to: ["Alex"] });
+  store.markRead(3);
+  const prompt = as("mine", "prompt", { prompt: "go on" })?.hookSpecificOutput?.additionalContext ?? "";
+  assert.match(prompt, /addressed to you: #3 from "Anay" \(an answer\)/);
+  assert.doesNotMatch(prompt, /#1 from/, "already told");
+  assert.doesNotMatch(prompt, /none addressed to you/);
+  assert.equal(as("mine", "prompt", { prompt: "again" }), null, "told once");
+  // The session that read the inbox itself isn't told again.
+  assert.doesNotMatch(as("other", "prompt", { prompt: "hi" })?.hookSpecificOutput?.additionalContext ?? "", /#1 from/);
+});
+
+test("an idle session wakes once for a note addressed to me, not only for a question", () => {
+  const { store } = room();
+  const seen = {};
+  store.updateHookState({ sessions: { s1: Date.now() }, turns: { s1: { state: "idle", at: Date.now() } } });
+  nextWake({ store, seen });
+  store.appendMessage({ seq: 1, ts: Date.now(), from: "Anay", kind: "tell", body: "Reviewed #161.", to: ["Alex"] });
+  assert.equal(nextWake({ store, seen })?.seq, 1);
+  assert.equal(nextWake({ store, seen }), null, "once");
+});
+
 test("a review request is done once answered, reported or replaced by a later one, and a read one is let go after a few days", async () => {
   const { reviewAsksWaiting, holdReview, REVIEW_OPEN_MS } = await import("../src/review.mjs");
   const { store } = room();
