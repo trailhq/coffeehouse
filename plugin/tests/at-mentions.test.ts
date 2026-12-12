@@ -69,8 +69,8 @@ test('after a room, what follows its name is what is written to them', () => {
 })
 
 test('the box says who Enter sends to', () => {
-  expect(sendHint(['Anay'])).toBe('  ⏎ sends this to Anay as written, no agent')
-  expect(sendHint(['Anay', 'Karthik Ravi', 'Rishabh S'])).toBe('  ⏎ sends this to Anay, Karthik Ravi and Rishabh S as written, no agent')
+  expect(sendHint(['Anay'])).toBe('  ⏎ Claude sends this to Anay as written, without asking again')
+  expect(sendHint(['Anay', 'Karthik Ravi', 'Rishabh S'])).toBe('  ⏎ Claude sends this to Anay, Karthik Ravi and Rishabh S as written, without asking again')
 })
 
 test('the typeahead offers teammates for the word being typed, whoever is around first, never you', () => {
@@ -85,4 +85,37 @@ test('the typeahead offers teammates for the word being typed, whoever is around
 test('taking a row writes the name and a space, and each row says whether they are around', () => {
   expect(personSuggestions('@an', PEOPLE)).toEqual([{ text: '@Anay ', label: '@Anay', description: 'idle' }])
   expect(personSuggestions('@ris', PEOPLE)).toEqual([{ text: '@Rishabh S ', label: '@Rishabh S', description: 'here' }])
+})
+
+// The send that carries a prompt written to teammates is not asked about
+// again (one-yes.ts): only that send, and only until the next prompt.
+import { addressedByPerson, forgetSaid, heardPrompt, noteAddressed } from '../hooks/one-yes'
+
+test('only the send that carries the written words to the people named skips the question', () => {
+  forgetSaid()
+  expect(addressedByPerson({ kind: 'tell', to: ['Anay'], body: 'the fix is in' })).toBe(false)
+  noteAddressed({ to: ['Anay', 'Karthik Ravi'], body: 'The fix is in, see #170.' })
+  expect(addressedByPerson({ kind: 'tell', to: ['karthik ravi', 'Anay'], body: 'the fix is in, see #170' })).toBe(true)
+  // Reworded, added to, or cut short.
+  expect(addressedByPerson({ to: ['Anay', 'Karthik Ravi'], body: 'The fix is in, see #170. Thanks!' })).toBe(false)
+  expect(addressedByPerson({ to: ['Anay', 'Karthik Ravi'], body: 'The fix is in' })).toBe(false)
+  // Someone else, someone more, someone fewer, or nobody named.
+  expect(addressedByPerson({ to: ['Rushabh'], body: 'The fix is in, see #170.' })).toBe(false)
+  expect(addressedByPerson({ to: ['Anay', 'Karthik Ravi', 'Rushabh'], body: 'The fix is in, see #170.' })).toBe(false)
+  expect(addressedByPerson({ to: ['Anay'], body: 'The fix is in, see #170.' })).toBe(false)
+  expect(addressedByPerson({ body: 'The fix is in, see #170.' })).toBe(false)
+  // As a reply to a question, or into another room.
+  expect(addressedByPerson({ to: ['Anay', 'Karthik Ravi'], body: 'The fix is in, see #170.', reply_to: 12 })).toBe(false)
+  expect(addressedByPerson({ to: ['Anay', 'Karthik Ravi'], body: 'The fix is in, see #170.', room: 'design' })).toBe(false)
+})
+
+test('the next prompt, of any kind, forgets it', () => {
+  forgetSaid()
+  noteAddressed({ to: ['Anay'], body: 'the fix is in' })
+  heardPrompt({ origin: { kind: 'composer' }, text: 'now refactor the parser' })
+  expect(addressedByPerson({ to: ['Anay'], body: 'the fix is in' })).toBe(false)
+  noteAddressed({ to: ['Anay'], body: 'the fix is in' })
+  heardPrompt({ origin: { kind: 'task' }, text: 'a background task finished' })
+  expect(addressedByPerson({ to: ['Anay'], body: 'the fix is in' })).toBe(false)
+  forgetSaid()
 })

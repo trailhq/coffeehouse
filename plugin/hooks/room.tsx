@@ -986,11 +986,13 @@ const notStarted = async (): Promise<void> => {
 const nothingToFollow = async (): Promise<void> => {}
 const nowhereToEnter = async (): Promise<EnteredRoom> => null
 const nobodyToSendTo = async (): Promise<SentTyped> => null
+const nobodyAddressed = async (): Promise<Addressed> => null
 export const roomActions = {
   open: notStarted,
   follow: nothingToFollow,
   enterTyped: nowhereToEnter as (text: string) => Promise<EnteredRoom>,
   sendTyped: nobodyToSendTo as (text: string) => Promise<SentTyped>,
+  addressed: nobodyAddressed as (text: string) => Promise<Addressed>,
 }
 
 // The room's people as "@name" in the prompt box knows them: what the pane
@@ -999,6 +1001,10 @@ async function atPeople($: EngineInterface): Promise<readonly Person[]> {
   const view = await read($, room)
   return view?.kind === 'room' ? view.members : []
 }
+
+// Who a prompt is written to and what it says to them, when it starts with
+// a teammate's name; null when it is written to nobody.
+export type Addressed = { to: string[]; body: string; kind: 'ask' | 'tell' } | null
 
 // What became of a prompt that starts with a teammate's name: who it was
 // for, and whether it went (`why` when it didn't). Null when the prompt is
@@ -1081,6 +1087,7 @@ async function startRoom($: EngineInterface): Promise<void> {
   roomActions.follow = () => followFolder($)
   roomActions.enterTyped = text => enterTyped($, text)
   roomActions.sendTyped = text => sendTyped($, text)
+  roomActions.addressed = async text => leadingPeople(text, await atPeople($))
   const registered = await $.command.register({ name: 'house', description: 'Show your coffeehouse in a pane beside the chat: the room you are in, the other rooms, and who is here (as text over Remote Control)' })
   command = registered.command
   // The line above the prompt drew before this: let it add its button.
@@ -1113,6 +1120,7 @@ export const roomHooks: Hooks = on => {
   roomActions.follow = nothingToFollow
   roomActions.enterTyped = nowhereToEnter
   roomActions.sendTyped = nobodyToSendTo
+  roomActions.addressed = nobodyAddressed
 
   // "#" in the prompt box: the coffeehouse's rooms join the typeahead, under
   // the engine's own rows. Taking one only writes its name.

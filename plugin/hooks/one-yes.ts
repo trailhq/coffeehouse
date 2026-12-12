@@ -131,6 +131,7 @@ const said: { prompts: string[] | null; before: string | null; answer: string | 
 // The engine takes one prompt.submit hook per plugin, so the line's hooks
 // (statusline.ts), which already hear it, pass it on here.
 export function heardPrompt(e: { origin: { kind: string }; text: string; turnId?: string; isMeta?: true }): void {
+  addressed = null
   const person = (e.origin.kind === 'composer' || e.origin.kind === 'bridge') && !e.isMeta
   if (!person) {
     if (e.turnId === undefined) said.prompts = null
@@ -153,9 +154,35 @@ export function heardAnswer(text: string): void {
 
 // Forgets what was said, as a reload of the module does.
 export function forgetSaid(): void {
+  addressed = null
   said.prompts = null
   said.before = null
   said.answer = null
+}
+
+// A prompt the person wrote to teammates, "@Anay the fix is in": who it
+// names and what it says (at-mentions.ts). Their Enter on their own words,
+// with the box saying beforehand that Enter sends, is the yes, so the send
+// that carries exactly those words to exactly those people is not asked
+// about again. Kept for the turn that prompt starts; the next prompt, of
+// any kind, forgets it.
+let addressed: { to: readonly string[]; body: string } | null = null
+export function noteAddressed(a: { to: readonly string[]; body: string }): void {
+  addressed = { to: [...a.to], body: a.body }
+}
+
+// Whether this send is that prompt's: the same words, whole and in order,
+// to the same people and nobody else, as a new message in the room the
+// folder is in. A reply to a question, or a send to another room, is not.
+export function addressedByPerson(input: unknown): boolean {
+  if (addressed === null) return false
+  const { body, to, reply_to, room } = (input ?? {}) as { body?: unknown; to?: unknown; reply_to?: unknown; room?: unknown }
+  if (typeof body !== 'string' || !Array.isArray(to) || reply_to !== undefined || room !== undefined) return false
+  const same = (a: string) => words(a).join(' ')
+  if (same(body) === '' || same(body) !== same(addressed.body)) return false
+  const named = to.map(n => String(n).toLowerCase()).sort()
+  const meant = addressed.to.map(n => n.toLowerCase()).sort()
+  return named.length === meant.length && named.every((n, i) => n === meant[i])
 }
 
 // Whether this send is made with the person there: by the main loop, in a

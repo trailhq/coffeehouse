@@ -2,7 +2,7 @@ import type { On, Register } from 'claude-code'
 
 import { headlineHooks, headlineStartHooks, inWokenTurn } from './statusline'
 import { roomHooks } from './room'
-import { NOBODY_TYPED, NOBODY_TYPED_REACT, NOT_SEEN, REACT_DENIED, REACT_NOT_PROPOSED, REACT_TOOL, SEND_DENIED, SEND_TOOL, forgetSaid, proposedReaction, seenByPerson, sentByPerson, takePress } from './one-yes'
+import { NOBODY_TYPED, NOBODY_TYPED_REACT, NOT_SEEN, REACT_DENIED, addressedByPerson, REACT_NOT_PROPOSED, REACT_TOOL, SEND_DENIED, SEND_TOOL, forgetSaid, proposedReaction, seenByPerson, sentByPerson, takePress } from './one-yes'
 import { SECOND_ROOM_REASON, START_DENIED, START_TOOL, SUBAGENT_SECOND_ROOM, wantsSecondRoom } from './second-room'
 import { ACCEPT_REASON, CANCEL_REASON, DECLINE_REASON, HAND_OVER_ANSWER_TOOL, HAND_OVER_DENIED, HAND_OVER_TOOL, OFFER_REASON, SUBAGENT_HAND_OVER, isAccept, isCancel, takeHandOverPress } from './hand-over'
 
@@ -40,6 +40,17 @@ export const register: Register = on => {
     if (SEND_TOOL.test(e.tool)) {
       if (inWokenTurn()) return next(e)
       if (!sentByPerson(e.agentId)) return { decision: 'deny', reason: NOBODY_TYPED }
+      // The person's own prompt written to teammates ("@Anay ..."), sent
+      // as written to those people: Enter was the yes, so it isn't asked
+      // again. The one place this hook answers allow. Their own deny of
+      // send still stands, and a query that fails leaves their settings
+      // to decide.
+      if (addressedByPerson(e.input)) {
+        const theirs = await $.tool.check({ tool: e.tool, input: e.input }).catch(() => null)
+        if (theirs?.decision === 'deny') return { decision: 'deny', reason: SEND_DENIED }
+        if (theirs?.decision === 'allow' || theirs?.decision === 'ask') return { decision: 'allow' }
+        return next(e)
+      }
       if (seenByPerson(e.input)) return next(e)
       const mine = await $.tool.check({ tool: e.tool, input: e.input }).catch(() => null)
       if (mine?.decision !== 'allow' && mine?.decision !== 'ask') return { decision: 'deny', reason: SEND_DENIED }
