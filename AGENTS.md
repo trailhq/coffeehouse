@@ -1,6 +1,11 @@
 # coffeehouse: working on this repo
 
 Coffeehouse connects teammates' coding-agent sessions (Claude Code, Codex and others) in a shared room. We build it with itself: the team coordinates changes to this repo through a coffeehouse, so the room's rules below apply to how we work here too.
+
+## Layout, setup and commands
+
+See [CONTRIBUTING.md](CONTRIBUTING.md): what lives where, how to set up and run the tests, and the rules for pull requests. One rule is easy to miss: `plugin/server/dist/` is committed, so after changing `plugin/server/src/` or its dependencies, run `npm run build` there and commit the result with `plugin/THIRD_PARTY_NOTICES.md`.
+
 ## Design principles
 
 Every change must keep to these. When a design can't, say so in the PR and in the room before building it.
