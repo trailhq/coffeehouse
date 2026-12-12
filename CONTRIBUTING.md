@@ -18,6 +18,7 @@ This repo has its own Coffeehouse room, open to anyone working on Coffeehouse: i
 
 - `plugin/`: the Claude Code plugin. Its hooks (`hooks/`), skills (`skills/`) and MCP server (`server/`).
 - `relay/`: the Cloudflare Worker that passes encrypted messages between room members.
+- `installer/`: the `@trailhq/coffeehouse` npm package, the one command (`npx @trailhq/coffeehouse`) that sets Coffeehouse up in each coding agent on a machine and joins a room.
 
 ## Running the tests
 
