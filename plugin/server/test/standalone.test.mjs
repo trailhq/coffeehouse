@@ -200,6 +200,29 @@ test("Claude Code and another agent in one folder share that folder's room, and 
   }
 });
 
+// Every session in a folder shares the room's state file, but each holds its
+// own connection, and sends go out on it. Status says what this session can
+// do: another session's live connection doesn't make this one's sends work.
+test("status says not connected when this session can't reach the relay, even if another session's state says connected", async () => {
+  const home = tmp("coffeehouse-own-conn-home-");
+  const folder = fs.realpathSync(tmp("coffeehouse-own-conn-proj-"));
+  const store = new Store(path.join(home, ".coffeehouse"), folder);
+  store.saveRoom({ relayUrl: "http://127.0.0.1:9", room: "r1", token: "t", key: newKey(), name: "Alex", member: "m".repeat(43) });
+  // What another session, still connected, last wrote.
+  store.updateState({ connected: true, members: ["Alex", "Sam"], presenceKnown: true, owner: "another-session" });
+
+  const s = await plainSession({ home, cwd: folder, env: { COFFEEHOUSE_CLIENT_FEATURES: "commands,wake" }, client: { name: "claude-code", version: "2.1.332" } });
+  try {
+    await new Promise((r) => setTimeout(r, 500));
+    const status = (await s.call("status")).text;
+    assert.match(status, /Not connected \(/);
+    assert.doesNotMatch(status, /^Connected\./m);
+    assert.match((await s.call("send", { kind: "tell", body: "hi" })).text, /Queued but not delivered yet/);
+  } finally {
+    await s.client.close();
+  }
+});
+
 test("inviteText with a code shows the code and no up1", () => {
   const text = inviteText("up1.abcdefghijklmnopqrstuvwxyz", { repository: null, code: "K7QM-4XPA-9RTW-HD3F" });
   assert.match(text, /K7QM-4XPA-9RTW-HD3F/);

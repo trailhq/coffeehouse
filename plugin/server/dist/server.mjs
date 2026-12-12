@@ -42979,6 +42979,12 @@ var RelayConnection = class {
   ownsState() {
     return this.store.state().owner === this.instance;
   }
+  // Whether this process's own connection is up. The state file's
+  // `connected` is shared by every session in the folder and says only that
+  // one of them was; this session's sends go out on its own connection.
+  get open() {
+    return this.ws?.readyState === 1;
+  }
   // Whether this relay reads the room's credentials from headers, as its GET
   // /config says. A relay from before doesn't say so (a 200 without it), or
   // has no /config (a 404), and gets them in the URL as it always has. In the
@@ -44363,7 +44369,7 @@ ${await startSignIn(room)}`);
         return fail(`Saved the room, but it requires GitHub sign-in and that couldn't start: ${err.message}`);
       }
     }
-    if (!store.state().connected) {
+    if (!connection.open) {
       return text(`Saved the room, but couldn't reach the relay yet (${connection.lastError ?? "still connecting"}). It will keep retrying.`);
     }
     await historySettled();
@@ -44879,7 +44885,9 @@ tool(
         connection?.needsSignIn ? `Waiting on sign-in: ${connection.needsSignIn}.` : null,
         connection?.refused ? `Refused: ${connection.refused}.` : null,
         relayGone() ? moveOffer(relayGone()) : null,
-        s.connected ? `Connected. ${presenceLine(s, room.name, { show: who, full: true })}` : `Not connected (${connection?.lastError ?? "connecting"}).`,
+        // This session's own connection, not the shared state's: another
+        // session in this folder being connected doesn't deliver this one's sends.
+        connection?.open ? `Connected. ${presenceLine(s, room.name, { show: who, full: true })}` : `Not connected (${connection?.lastError ?? "connecting"}).`,
         ...roomStatusLines(),
         `Unread: ${store.current().unread().length}. Messages in room: ${store.current().messages().length}.`,
         `Answering questions without you: ${settings(homeDir()).autoAnswer === true ? "on" : "off"} (${FEATURES.wake ? hint(FEATURES, "auto-answer", "ask to change it") : "works only in an agent that can wake an idle session, such as Claude Code"}).`,
@@ -45004,7 +45012,7 @@ ${body}`, { room, messages });
         platform: process.platform,
         arch: process.arch,
         room,
-        state: room ? store.state() : null,
+        state: room ? { ...store.state(), connected: connection?.open === true } : null,
         messages: messages.length,
         lastError: connection?.lastError,
         defaultRelay: BUILT_IN_RELAY

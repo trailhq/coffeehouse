@@ -204,6 +204,13 @@ export class RelayConnection {
     return this.store.state().owner === this.instance;
   }
 
+  // Whether this process's own connection is up. The state file's
+  // `connected` is shared by every session in the folder and says only that
+  // one of them was; this session's sends go out on its own connection.
+  get open() {
+    return this.ws?.readyState === 1 /* OPEN */;
+  }
+
   // Whether this relay reads the room's credentials from headers, as its GET
   // /config says. A relay from before doesn't say so (a 200 without it), or
   // has no /config (a 404), and gets them in the URL as it always has. In the
