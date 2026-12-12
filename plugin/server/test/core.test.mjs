@@ -289,6 +289,17 @@ test("spare folders are told apart from project folders", () => {
   assert.ok(!isSpareFolder(path.join(os.homedir(), "work", "todos")));
 });
 
+test("a folder under the person's cache folder is spare, and a lookalike isn't", () => {
+  const home = os.homedir();
+  const cache = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-cache-"));
+  assert.ok(isSpareFolder(path.join(cache, "checkout"), { XDG_CACHE_HOME: cache }, home));
+  assert.ok(isSpareFolder(path.join(cache, "a", "b"), { XDG_CACHE_HOME: cache }, home));
+  assert.ok(!isSpareFolder(path.join(home, ".cachet", "x"), { XDG_CACHE_HOME: cache }, home));
+  assert.ok(!isSpareFolder(path.join(home, "projects", ".cache-tools", "x"), { XDG_CACHE_HOME: cache }, home));
+  assert.ok(!isSpareFolder(cache, { XDG_CACHE_HOME: cache }, home), "the cache folder itself isn't 'under' it");
+  fs.rmSync(cache, { recursive: true, force: true });
+});
+
 test("a room saved under the wrong folder moves to the right one", () => {
   const home = tmpHome();
   const spare = new Store(home, "/home/x/.claude/spares/spare-1");
