@@ -19,6 +19,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { closesAsk, memberWakeFired } from "./store.mjs";
 
 export const REVIEW_KINDS = ["request", "findings", "fixes", "waiting", "decisions"];
 // The two that ask the other side's agent to look at a commit.
@@ -68,6 +69,17 @@ export function reviewLabel(review) {
 // --- The reviewer's side ---
 
 
+// Whether message `m` asks `me` to act on a review: a request or a fix, from
+// someone else, addressed to them by name. Why not, when it isn't.
+function notAskFor(m, me) {
+  const review = plainReview(m?.review);
+  if (!m || !review) return `#${m?.seq} isn't a review message`;
+  if (!REVIEW_ASKS.includes(review.kind)) return `#${m.seq} is a review ${review.kind}, not a request to review`;
+  if (m.from === me) return `#${m.seq} is your own request: its review is done in the reviewer's session`;
+  if (!m.to?.includes(me)) return `#${m.seq} asks ${m.to?.length ? m.to.join(", ") : "nobody by name"} to review, not ${me}`;
+  return null;
+}
+
 // The review message `seq` if it is one this person was asked to act on: a
 // request or a fix, from someone else, addressed to them by name. Anything
 // else throws with why, so a tool never works from a message that merely
@@ -76,25 +88,58 @@ export function reviewAskFor(store, seq) {
   const room = store.room();
   if (!room) throw new Error("this project isn't in a coffeehouse");
   const m = store.messages().find((x) => x.seq === seq);
-  const review = plainReview(m?.review);
-  if (!m || !review) throw new Error(`#${seq} isn't a review message`);
-  if (!REVIEW_ASKS.includes(review.kind)) throw new Error(`#${seq} is a review ${review.kind}, not a request to review`);
-  if (m.from === room.name) throw new Error(`#${seq} is your own request: its review is done in the reviewer's session`);
-  if (!m.to?.includes(room.name)) throw new Error(`#${seq} asks ${m.to?.length ? m.to.join(", ") : "nobody by name"} to review, not ${room.name}`);
-  return { message: m, review };
+  if (!m) throw new Error(`#${seq} isn't a review message`);
+  const why = notAskFor(m, room.name);
+  if (why) throw new Error(why);
+  return { message: m, review: plainReview(m.review) };
 }
 
-// The unread review requests and fixes this person was asked to act on: a
-// turn that Coffeehouse starts for one of these, with nobody at the keyboard,
-// may review it (see wake.mjs). Decided from the stored messages alone.
-export function reviewAsksWaiting(store) {
-  return store.unreadForMe().filter((m) => {
-    try {
-      return Boolean(reviewAskFor(store, m.seq));
-    } catch {
-      return false;
-    }
+// How long a review request that was read stays open for a wake: past this,
+// a request nobody reviewed is left for the person to bring up.
+export const REVIEW_OPEN_MS = 3 * 24 * 60 * 60 * 1000;
+
+// The review requests and fixes this person was asked to act on and hasn't
+// reviewed or declined yet: the inbox keeps listing these even once read, so
+// a turn woken for one finds it. Decided from the stored messages alone.
+//
+// Being read doesn't close one. A request that arrives while the person's
+// turn runs is read in that turn (the hooks tell the agent to), and if read
+// closed it, no wake would follow and the review would never start. One is
+// closed once this person answered it (findings, waiting, decisions, or a
+// plain reply), once a report for it is kept on their list, once they marked
+// it ✓ done (how they decline it: see closesAsk), or once a later request or
+// fixes for the same pull request takes its place. One that was read and is
+// older than REVIEW_OPEN_MS is left alone.
+export function reviewAsksOpen(store, now = Date.now()) {
+  const room = store.room();
+  if (!room) return [];
+  const me = room.name;
+  const messages = store.messages();
+  const { readSeq } = store.state();
+  const asks = messages.filter((m) => !notAskFor(m, me));
+  if (!asks.length) return [];
+  const answered = new Set(messages.filter((m) => m.from === me && Number.isInteger(m.reply_to)).map((m) => m.reply_to));
+  const reported = new Set(heldReviews(store).map((e) => e.seq));
+  const reacted = store.reactionsBySeq();
+  const declined = (m) => (reacted.get(m.seq) ?? []).some((r) => r.who === me && closesAsk(m, r));
+  const newest = new Map();
+  for (const m of asks) newest.set(m.review.pr, Math.max(newest.get(m.review.pr) ?? 0, m.seq));
+  return asks.filter((m) => {
+    if (answered.has(m.seq) || reported.has(m.seq) || declined(m)) return false;
+    if (newest.get(m.review.pr) !== m.seq) return false;
+    return m.seq > readSeq || now - (m.ts ?? 0) < REVIEW_OPEN_MS;
   });
+}
+
+// The open requests (reviewAsksOpen) a wake may still start a review for:
+// each wakes once, for this person, whichever of their folders' sessions
+// claimed it (see claimMemberWake). Once its wake fired it stays open in the
+// inbox but never wakes again, so a review that failed, or one the person
+// left alone, isn't started by every later wake.
+export function reviewAsksWaiting(store, now = Date.now(), home = store.home) {
+  const room = store.room();
+  if (!room) return [];
+  return reviewAsksOpen(store, now).filter((m) => !memberWakeFired(home, room.room, m.seq));
 }
 
 // How many times the two agents go back and forth on routine findings before

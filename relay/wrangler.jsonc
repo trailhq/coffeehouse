@@ -30,20 +30,23 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }, { "tag": "v2", "new_sqlite_classes": ["Directory"] }],
   // Usage counts (src/metrics.js) are off until a D1 database is bound as
-  // METRICS, then read with GET /metrics and the secret METRICS_TOKEN:
+  // METRICS, then read with GET /metrics and the secret METRICS_TOKEN. Apply
+  // every file in migrations/ to it (wrangler d1 migrations apply):
   //   "d1_databases": [
   //     { "binding": "METRICS", "database_name": "coffeehouse-metrics",
   //       "database_id": "<from wrangler d1 create>", "migrations_dir": "migrations" }
   //   ],
   //
   // Rate limits (src/limits.js), per minute: new rooms and connections per
-  // address, and messages per seat. They are far above what people do (a
+  // address, messages per seat, and time-to-PR reports per address (only
+  // taken when METRICS is bound). They are far above what people do (a
   // message goes out only after someone approves it) and are there so one
   // client can't run up the bill of a relay anyone may use. Remove a limiter
   // to turn that limit off; change the numbers to suit your deployment.
   "ratelimits": [
     { "name": "LIMIT_ROOMS", "namespace_id": "1001", "simple": { "limit": 30, "period": 60 } },
     { "name": "LIMIT_CONNECTS", "namespace_id": "1002", "simple": { "limit": 600, "period": 60 } },
-    { "name": "LIMIT_SENDS", "namespace_id": "1003", "simple": { "limit": 120, "period": 60 } }
+    { "name": "LIMIT_SENDS", "namespace_id": "1003", "simple": { "limit": 120, "period": 60 } },
+    { "name": "LIMIT_PRS", "namespace_id": "1004", "simple": { "limit": 10, "period": 60 } }
   ]
 }

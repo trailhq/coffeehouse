@@ -291,8 +291,8 @@ const claim = (seq) =>
       env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dirB },
     }).toString(),
   );
-assert.deepEqual(claim(afterSecond.latest.seq), { claimed: true }, "the first session claims the wake");
-assert.deepEqual(claim(afterSecond.latest.seq), { claimed: false }, "a second session doesn't wake for the same message");
+assert.deepEqual(claim(afterSecond.latest.seq), { claimed: true, review: false }, "the first session claims the wake");
+assert.deepEqual(claim(afterSecond.latest.seq), { claimed: false, review: false }, "a second session doesn't wake for the same message");
 await bNew.call("inbox");
 await bNew.client.close();
 

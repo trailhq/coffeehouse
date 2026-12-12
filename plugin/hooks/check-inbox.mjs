@@ -68,7 +68,7 @@ import { vetSkill } from "../server/src/review-skill.mjs";
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
-import { MAIN_ROOM, Store, closesAsk, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom } from "../server/src/store.mjs";
+import { MAIN_ROOM, Store, claimMemberWake, closesAsk, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom } from "../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features and
 // --agent flags. --agent names the agent whose sessions these are, the same
@@ -339,17 +339,85 @@ if (event === "prompt" || event === "tool" || event === "stop") {
 const q = (name) => (isPlainName(name) ? `"${name}"` : '"(unnamed)"');
 // Who sent these, with the agent each came from: "Priya"'s Codex.
 const labels = (messages) => [...new Set(messages.map((m) => `${q(m.from)}'s ${agentName(m.client)}`))].join(", ");
+// What the agent is told mid-turn of a request to review a pull request among
+// `fresh`: reading it doesn't drop it (see reviewAsksWaiting), and the review
+// itself starts in a turn of its own once this one ends, unless the person
+// takes it up now. The numbers are the store's, never a teammate's text.
+function reviewLater(fresh) {
+  const waiting = new Set(reviewAsksWaiting(store).map((m) => m.seq));
+  const seqs = fresh.filter((m) => waiting.has(m.seq)).map((m) => `#${m.seq}`);
+  if (!seqs.length) return "";
+  return (
+    ` ${seqs.join(" and ")} ${seqs.length === 1 ? "asks" : "ask"} your user to review a pull request. Don't start that review in this turn unless your user asks you to: ` +
+    `once this turn ends, Coffeehouse starts a turn of its own in this session to review it, even though it was read. Tell your user so in the same line. ` +
+    `If they say to skip it, mark it ✓ done with the react tool: that closes it, and no review starts.`
+  );
+}
 const unread = store.unread();
 // Only messages meant for me (store.forMe) interrupt: the tool and stop hooks
 // and the wake. The rest wait for a prompt, where the summary counts them.
 const forMe = store.unreadForMe();
 // Questions I'm asked, not every question I see while following the room.
 const askCtx = store.forMeContext();
-const asks = forMe.filter((m) => store.askedOfMe(m, askCtx));
+
+// Found on 2026-12-10: Anay's note to Rushabh (#686, a tell) never reached
+// the session Rushabh was using. The person's sessions in one folder, and in
+// its worktrees, share one read mark, and another of them read the inbox, so
+// every other session's hooks counted it as read and said "none addressed to
+// you". So each session keeps its own mark of how far its agent has been told
+// of messages addressed to the person, whoever read them: a note, a question
+// or an answer.
+const TOLD_KEEP = 100;
+// Two marks per session: `toldFor`, what the agent was told of at a prompt or
+// mid-turn; `stopToldFor`, what the stop hook kept it going for, which it
+// does once per message even if it was told mid-turn. Reading the inbox moves
+// both. Hook state that can't be read gives no news (the pretool check reads
+// it again, and fails closed on its own).
+function hookStateOr() {
+  try {
+    return store.hookState();
+  } catch {
+    return null;
+  }
+}
+function toldUpTo(which = "toldFor") {
+  const t = hookStateOr()?.[which]?.[sessionKey()];
+  return Number.isInteger(t) ? t : store.state().readSeq;
+}
+function noteTold(seq, which = ["toldFor"]) {
+  const key = sessionKey();
+  if (!Number.isInteger(seq) || !hookStateOr()) return;
+  store.updateHookState((h) => {
+    const changes = {};
+    for (const w of which) if (seq > (h[w]?.[key] ?? -1)) changes[w] = Object.fromEntries(Object.entries({ ...(h[w] ?? {}), [key]: seq }).sort((a, b) => b[1] - a[1]).slice(0, TOLD_KEEP));
+    return Object.keys(changes).length ? changes : null;
+  });
+}
+const readUpTo = store.state().readSeq;
+// What this session's agent hasn't been told of yet (by `which` mark), meant
+// for me: unread, or addressed to me and read in another session.
+function newForMe(which) {
+  if (!askCtx) return [];
+  const from = toldUpTo(which);
+  const addressed = store.messages().filter((m) => m.seq > from && store.forMe(m, { ...askCtx, followAll: false }));
+  return [...new Map([...forMe.filter((m) => m.seq > from), ...addressed].map((m) => [m.seq, m])).values()].sort((a, b) => a.seq - b.seq);
+}
+const forYou = newForMe("toldFor");
+const asks = forYou.filter((m) => store.askedOfMe(m, askCtx));
+// Each by its number and sender, never its text: the agent reads it with the
+// inbox tool (or history, once another session has read it).
+const named = (list) => list.map((m) => `#${m.seq} from ${q(m.from)} (${m.kind === "ask" ? "a question" : m.kind === "answer" ? "an answer" : "a note"})`).join(", ");
+const elsewhereNote = (list) => {
+  const read = list.filter((m) => m.seq <= readUpTo);
+  return read.length ? ` ${read.map((m) => `#${m.seq}`).join(" and ")} ${read.length === 1 ? "was" : "were"} read in another of your user's sessions, so the inbox tool won't show ${read.length === 1 ? "it" : "them"} as new: read ${read.length === 1 ? "it" : "them"} with the history tool.` : "";
+};
+// A session seen for the first time starts from the shared read mark: what
+// was read before it started isn't news to it.
+if (askCtx && hookStateOr() && !Number.isInteger(hookStateOr().toldFor?.[sessionKey()])) noteTold(readUpTo, ["toldFor", "stopToldFor"]);
 const senders = [...new Set(unread.map((m) => q(m.from)))].join(", ");
 const summary =
-  `${unread.length} unread Coffeehouse message(s) from ${senders}` +
-  (forMe.length ? `, ${forMe.length} of them for you${asks.length ? `, including ${asks.length} question(s)` : ""}` : ", none addressed to you");
+  (unread.length ? `${unread.length} unread Coffeehouse message(s) from ${senders}` : "Coffeehouse") +
+  (forYou.length ? `, addressed to you: ${named(forYou)}.${elsewhereNote(forYou)}` : ", none addressed to you.");
 
 if (event === "session") {
   const lines = startLines();
@@ -381,7 +449,7 @@ if (event === "session") {
   // the module is told they were (it sends them itself if this never runs).
   // They are the person's standing words; no message chooses a prompt's text.
   if (isShortWake(input.prompt)) {
-    lines.push(store.hookState().wakeRulesText || wakeRules({ autoAnswer: settings(homeDir()).autoAnswer === true, review: reviewAsksWaiting(store).length > 0 }));
+    lines.push(store.hookState().wakeRulesText || wakeRules({ autoAnswer: settings(homeDir()).autoAnswer === true, review: store.hookState().wakeReview === true }));
     store.updateHookState({ wakeRulesAt: Date.now() });
   }
   // The move offer, once per offer, and only to a turn someone typed: the
@@ -504,8 +572,9 @@ if (event === "session") {
   // Only the user's own sends carry their name: the relay ties a name to its
   // member secret and the client checks the sealed sender. The note is quoted.
   if (mine) lines.push(`coffeehouse: your user is marked away in the room (their note: ${mine.note}). If they're back, offer ${hint(FEATURES, "back", "to mark them back (the away tool, with away: false)")}.`);
-  if (unread.length) {
-    lines.push(`${summary}. Read them with the inbox tool if they could bear on this request; otherwise mention them in a line.`);
+  if (unread.length || forYou.length) {
+    lines.push(`${summary} ${forYou.length ? "Tell your user about the ones addressed to them in a line, and read" : "Read"} them with the inbox tool if they could bear on this request; otherwise mention them in a line.`);
+    if (forYou.length) noteTold(forYou.at(-1).seq);
   }
   if (lines.length) {
     emit({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: lines.join(" ") } });
@@ -515,32 +584,40 @@ if (event === "session") {
   // agent read where it is now in the tool's answer, so that is the room it
   // was last told. A later fall back to main (an archive) is then news.
   if (room && /(^|__)room$/.test(String(input.tool_name ?? ""))) noteRoomTold();
-  const { toolNotifiedSeq = 0 } = store.hookState();
-  const fresh = forMe.filter((m) => m.seq > toolNotifiedSeq);
-  if (fresh.length) {
-    store.updateHookState({ toolNotifiedSeq: fresh.at(-1).seq });
+  // This session's agent just read the inbox: it has seen everything there.
+  if (/(^|__)(inbox|history)$/.test(String(input.tool_name ?? ""))) noteTold(store.state().lastSeq, ["toldFor", "stopToldFor"]);
+  else if (forYou.length) {
+    const fresh = forYou;
+    noteTold(fresh.at(-1).seq);
     const asks = fresh.filter((m) => m.kind === "ask").length;
     emit({
       hookSpecificOutput: {
         hookEventName: "PostToolUse",
         additionalContext:
-          `coffeehouse: ${fresh.length} new message(s) from ${labels(fresh)} arrived while you work${asks ? `, including ${asks} question(s)` : ""}. ` +
-          `Finish your current step, then read them with the inbox tool and tell your user in a line.`,
+          `coffeehouse: ${fresh.length} new message(s) from ${labels(fresh)} arrived while you work${asks ? `, including ${asks} question(s)` : ""}: ${named(fresh)}. ` +
+          `Finish your current step, then read them with the inbox tool and tell your user in a line.` +
+          elsewhereNote(fresh) +
+          reviewLater(fresh),
       },
     });
   }
 } else if (event === "stop") {
-  const { notifiedSeq } = store.hookState();
-  const fresh = asks.filter((m) => m.seq > notifiedSeq);
+  // Anything addressed to the person that this session's agent hasn't been
+  // told of: a question, and also a note or an answer.
+  const fresh = newForMe("stopToldFor");
   // stop_hook_active means we already kept Claude going once; never loop.
   if (fresh.length && !input.stop_hook_active) {
     // Kept going: the turn is still running, and still held if it was woken.
-    store.updateHookState({ notifiedSeq: fresh.at(-1).seq });
+    noteTold(fresh.at(-1).seq, ["toldFor", "stopToldFor"]);
+    const asked = fresh.some((m) => store.askedOfMe(m, askCtx));
     emit({
       decision: "block",
       reason:
-        `coffeehouse: a teammate (${labels(fresh)}) asked you something. Read it with the inbox tool. ` +
-        `If you can answer from what you know, draft the answer and show it to your user for a yes before sending it with the send tool. Then stop.`,
+        `coffeehouse: a teammate (${labels(fresh)}) ${asked ? "asked you something" : "sent your user a message"}: ${named(fresh)}. Read it with the inbox tool and tell your user what it says in a line.` +
+        elsewhereNote(fresh) +
+        (asked ? ` If you can answer a question from what you know, draft the answer and show it to your user for a yes before sending it with the send tool.` : "") +
+        ` Then stop.` +
+        reviewLater(fresh),
     });
   } else {
     endTurn();
@@ -570,7 +647,10 @@ function startLines({ late = false } = {}) {
     );
   }
   // A late start's prompt says the unread and who's online itself.
-  if (unread.length && !late) lines.push(`${summary}. Read them with the inbox tool when it fits.`);
+  if ((unread.length || forYou.length) && !late) {
+    lines.push(`${summary} Read them with the inbox tool when it fits.`);
+    if (forYou.length) noteTold(forYou.at(-1).seq);
+  }
   const news = store.elsewhere().filter((e) => e.unread);
   if (news.length) lines.push(`In their other rooms: ${news.map((e) => `${e.unread} new in "${e.name}"${e.forMe ? ` (${e.forMe} for you)` : ""}`).join(", ")}.`);
   if (others.length && !late) lines.push(presenceLine(store.state(), room.name, { show: q }));
@@ -818,6 +898,7 @@ function printStatus() {
   const s = store.state();
   const unread = store.unread();
   const forMe = store.unreadForMe();
+  const waitingReviews = reviewAsksWaiting(store);
   const latest = unread.at(-1);
   const pending = store.pending();
   const plain = (name) => (isPlainName(name) ? name : "a teammate");
@@ -892,7 +973,10 @@ function printStatus() {
     unreadForMe: forMe.length,
     // How many of those ask me to review a pull request (a request or fixes
     // addressed to me): a turn woken for them may review.
-    reviewAsks: reviewAsksWaiting(store).length,
+    reviewAsks: waitingReviews.length,
+    // The newest of them, read or not: it wakes the session once a turn
+    // that read it ends, since being read doesn't mean it was reviewed.
+    reviewAsk: waitingReviews.length ? { seq: waitingReviews.at(-1).seq, from: plain(waitingReviews.at(-1).from), agent: agentName(waitingReviews.at(-1).client) } : null,
     // When the prompt hook last gave a woken turn its rules.
     wakeRulesAt: store.hookState().wakeRulesAt ?? 0,
     // `agent`: which agent sent it ("Codex"), one of agentName's few words.
@@ -1348,16 +1432,26 @@ function ago(ms) {
 function claimWake(seq) {
   if (!Number.isInteger(seq) || seq < 1) throw new Error(`coffeehouse: wake needs a message number, got ${args[1]}`);
   if (!room) {
-    emit({ claimed: false });
+    emit({ claimed: false, review: false });
     return;
   }
   // Under the folder's lock, so two sessions can't both claim it.
   // With the claim, the rules Claude Code's module wrote for the turn it is
   // about to start, for the prompt hook to give it. Its own words, never a
   // message's.
+  // The person's own claim, across their folders, inside the folder's: a
+  // session of theirs in another folder may have woken for it already.
+  // `review`: whether the message is a review request still waiting, which
+  // alone makes the turn a review turn (decided here, from the store).
   const rules = typeof args[2] === "string" && args[2] ? args[2] : null;
-  const claimed = store.updateHookState((h) => (seq > (h.wakeSeq ?? 0) ? { wakeSeq: seq, wakeRulesText: rules } : null));
-  emit({ claimed: Boolean(claimed) });
+  const review = reviewAsksWaiting(store).some((m) => m.seq === seq);
+  let claimed = false;
+  store.updateHookState((h) => {
+    if (seq <= (h.wakeSeq ?? 0)) return null;
+    claimed = claimMemberWake(homeDir(), room.room, seq);
+    return claimed ? { wakeSeq: seq, wakeRulesText: rules, wakeReview: review } : { wakeSeq: seq };
+  });
+  emit({ claimed, review: claimed && review });
 }
 
 // A version newer than this session's that a teammate sent from, if any.

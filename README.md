@@ -175,7 +175,7 @@ One line above your prompt. In a room it speaks up only when someone needs you; 
   </tr>
 </table>
 
-**What the relay sees.** Messages are encrypted on your machine, so the relay can't read them. It does see the room id, your name in the room, when you're online and send, and your plugin version. Our hosted relay also keeps daily usage counts, stored as hashes, never names, room ids or message text. To be left out, set `COFFEEHOUSE_NO_COUNT=1` or put `"usageCounts": false` in `~/.coffeehouse/settings.json`. The full list of what the plugin runs, sends and keeps is in [`plugin/README.md`](plugin/README.md), and our [privacy notice](https://coffeehouse.trailhq.com/privacy) and [terms](https://coffeehouse.trailhq.com/terms) cover the hosted relay.
+**What the relay sees.** Messages are encrypted on your machine, so the relay can't read them. It does see the room id, your name in the room, when you're online and send, and your plugin version. Our hosted relay also keeps daily usage counts, stored as hashes, never names, room ids or message text. Once per Claude Code session, the plugin also tells a relay you already use (your room's, or outside a room, `COFFEEHOUSE_RELAY_URL` or a room's you joined elsewhere; none, and nothing is sent) how many minutes passed from the session's first prompt to its first pull request, and whether it was in a room: nothing else, no repo, branch or link. To be left out of both, set `COFFEEHOUSE_NO_COUNT=1` or put `"usageCounts": false` in `~/.coffeehouse/settings.json`. The full list of what the plugin runs, sends and keeps is in [`plugin/README.md`](plugin/README.md), and our [privacy notice](https://coffeehouse.trailhq.com/privacy) and [terms](https://coffeehouse.trailhq.com/terms) cover the hosted relay.
 
 ## A room for your repo
 
@@ -262,7 +262,7 @@ npx wrangler d1 create coffeehouse-metrics
 npx wrangler d1 migrations apply coffeehouse-metrics --remote
 npx wrangler secret put METRICS_TOKEN
 ```
-Then `curl -H "Authorization: Bearer <token>" https://<your relay>/metrics`.
+Then `curl -H "Authorization: Bearer <token>" https://<your relay>/metrics`. The time to a session's first pull request (`timeToPr`) comes from reports any client can send without signing in, so take it as a rough figure.
 
 **Rate limits.** They're on, per minute: 30 new rooms and 600 connections per address, and 120 messages per name in a room. Change the numbers in `ratelimits`, or remove a limiter to turn that limit off.
 

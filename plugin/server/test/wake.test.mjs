@@ -550,6 +550,192 @@ test("a wake is a review wake only for a request or fixes addressed to me by nam
   }
 });
 
+// Found on 2026-12-09: a review request that came while the reviewer's turn
+// ran was read in that turn (the hooks tell the agent to read what arrives),
+// so nothing woke the session afterwards, and the review never started.
+test("a review request read during a running turn still wakes the session once the turn ends, once, as a review", () => {
+  const { home, folder, store } = room();
+  hook("session", { home, folder });
+  const seen = {};
+  nextWake({ store, seen });
+  hook("prompt", { home, folder, input: { prompt: "fix the flaky test" } });
+  store.appendMessage(ask(1, { review: REVIEW }));
+  assert.equal(nextWake({ store, seen }), null, "mid-turn: the hooks tell it instead");
+  // The tool hook tells the agent, and says the review comes after this turn.
+  const told = hook("tool", { home, folder, input: { tool_name: "Bash" } })?.hookSpecificOutput?.additionalContext ?? "";
+  assert.match(told, /#1 asks your user to review a pull request/);
+  assert.match(told, /once this turn ends, Coffeehouse starts a turn of its own/);
+  // The agent reads it, as told.
+  store.markRead(1);
+  assert.equal(store.unreadForMe().length, 0);
+  assert.equal(JSON.parse(execFileSync(process.execPath, [HOOK, "status"], { env: { PATH: process.env.PATH, HOME: home, COFFEEHOUSE_HOME: path.join(home, ".coffeehouse"), COFFEEHOUSE_PROJECT_DIR: folder } }).toString()).reviewAsk?.seq, 1, "the status still names it for Claude Code's wake");
+  assert.equal(nextWake({ store, seen }), null, "still mid-turn");
+  hook("stop", { home, folder, input: { stop_hook_active: true } });
+  const wake = nextWake({ store, seen });
+  assert.equal(wake?.seq, 1);
+  assert.equal(wake.review, true);
+  assert.match(wake.prompt, /^A Coffeehouse review request from "Priya"'s Codex arrived while this session was idle/);
+  assert.match(wake.prompt, /the inbox tool shows it until you report on it, even once read/);
+  assert.equal(store.hookState().pendingWake?.review, true, "its turn may review");
+  assert.equal(nextWake({ store, seen }), null, "once");
+});
+
+test("an ordinary question read during a running turn doesn't wake the session afterwards", () => {
+  const { home, folder, store } = room();
+  hook("session", { home, folder });
+  const seen = {};
+  nextWake({ store, seen });
+  hook("prompt", { home, folder, input: { prompt: "fix the flaky test" } });
+  store.appendMessage(ask(1));
+  const told = hook("tool", { home, folder, input: { tool_name: "Bash" } })?.hookSpecificOutput?.additionalContext ?? "";
+  assert.doesNotMatch(told, /review/);
+  store.markRead(1);
+  hook("stop", { home, folder, input: { stop_hook_active: true } });
+  assert.equal(nextWake({ store, seen }), null);
+});
+
+// Found in review on 2026-12-10: once a review request was read, it kept
+// waiting for days, and any wake while it waited was a review turn. A
+// teammate's "are you joining lunch today?" woke a turn that checked the pull
+// request out and drafted findings, for a request the person had declined.
+test("an ordinary message after a review's wake has fired wakes an ordinary turn, and the request doesn't wake again", async () => {
+  const { reviewAsksWaiting, reviewAsksOpen } = await import("../src/review.mjs");
+  const { home, folder, store } = room();
+  hook("session", { home, folder });
+  const seen = {};
+  nextWake({ store, seen });
+  store.appendMessage(ask(1, { review: REVIEW }));
+  const first = nextWake({ store, seen });
+  assert.equal(first?.review, true, "the request's own wake is a review");
+  hook("prompt", { home, folder, input: { prompt: first.prompt } });
+  hook("stop", { home, folder, input: { stop_hook_active: true } });
+  store.markRead(1);
+  assert.deepEqual(reviewAsksWaiting(store).map((m) => m.seq), [], "its wake has fired: it wakes nothing again");
+  assert.deepEqual(reviewAsksOpen(store).map((m) => m.seq), [1], "the inbox still lists it until it is reviewed");
+  store.appendMessage(ask(2, { body: "are you joining lunch today?" }));
+  const lunch = nextWake({ store, seen });
+  assert.equal(lunch?.seq, 2);
+  assert.equal(lunch.review, false, "a wake for the lunch question isn't a review");
+  assert.equal(store.hookState().pendingWake?.review, undefined);
+  hook("prompt", { home, folder, input: { prompt: lunch.prompt } });
+  assert.equal(decision(hook("pretool", { home, folder, input: { tool_name: REVIEW_TOOL, tool_input: { action: "checkout", seq: 1 } } })), "deny", "and it can't check the pull request out");
+});
+
+test("in Claude Code, a claim for an ordinary message while a review request waits is no review", () => {
+  const { home, folder, store } = room();
+  const env = { PATH: process.env.PATH, HOME: home, CLAUDE_PROJECT_DIR: folder };
+  store.appendMessage(ask(1, { review: REVIEW }));
+  store.appendMessage(ask(2, { body: "are you joining lunch today?" }));
+  assert.deepEqual(JSON.parse(execFileSync(process.execPath, [HOOK, "wake", "2", "rules", "--features=commands,wake"], { env }).toString()), { claimed: true, review: false });
+  assert.equal(store.hookState().wakeReview, false);
+});
+
+test("the person's own ✓ on a review request declines it: it is neither listed nor woken", async () => {
+  const { reviewAsksWaiting, reviewAsksOpen } = await import("../src/review.mjs");
+  const { home, folder, store } = room();
+  hook("session", { home, folder });
+  const seen = {};
+  nextWake({ store, seen });
+  hook("prompt", { home, folder, input: { prompt: "fix the flaky test" } });
+  store.appendMessage(ask(1, { review: REVIEW }));
+  const told = hook("tool", { home, folder, input: { tool_name: "Bash" } })?.hookSpecificOutput?.additionalContext ?? "";
+  assert.match(told, /If they say to skip it, mark it ✓ done with the react tool/);
+  store.markRead(1);
+  // "Skip it": the agent marks it done.
+  store.appendMessage({ seq: 2, ts: Date.now(), from: "Alex", kind: "react", body: "done", reply_to: 1 });
+  assert.deepEqual(reviewAsksOpen(store), [], "not listed as waiting for review");
+  assert.deepEqual(reviewAsksWaiting(store), []);
+  hook("stop", { home, folder, input: { stop_hook_active: true } });
+  assert.equal(nextWake({ store, seen }), null, "no review turn after this one");
+  // Someone else's ✓ doesn't decline it for me.
+  store.appendMessage(ask(3, { review: { ...REVIEW, pr: "https://github.com/acme/app/pull/13" } }));
+  store.appendMessage({ seq: 4, ts: Date.now(), from: "Sam", kind: "react", body: "done", reply_to: 3 });
+  assert.deepEqual(reviewAsksOpen(store).map((m) => m.seq), [3]);
+});
+
+test("one person's sessions in two folders of the same room don't both wake for a review request", () => {
+  const home = tmp("coffeehouse-wake-home-");
+  const [a, b] = [tmp("coffeehouse-wake-proj-"), tmp("coffeehouse-wake-proj-")].map((folder) => {
+    const store = new Store(path.join(home, ".coffeehouse"), folder);
+    store.saveRoom({ relayUrl: "http://127.0.0.1:9", room: "r1", token: "t", key: newKey(), name: "Alex", member: "m".repeat(43) });
+    hook("session", { home, folder });
+    return { folder, store, seen: {} };
+  });
+  for (const s of [a, b]) nextWake({ store: s.store, seen: s.seen });
+  for (const s of [a, b]) s.store.appendMessage(ask(1, { review: REVIEW }));
+  assert.equal(nextWake({ store: a.store, seen: a.seen })?.review, true, "the first folder wakes");
+  assert.equal(nextWake({ store: b.store, seen: b.seen }), null, "the second sees the person's claim");
+  assert.equal(b.store.hookState().wakeSeq, 1, "and lets the message go");
+  // Claude Code's claim through the hook is the same person-wide claim.
+  for (const s of [a, b]) s.store.appendMessage(ask(2, { review: { ...REVIEW, kind: "fixes", commit: "b".repeat(40) } }));
+  const claim = (folder) => JSON.parse(execFileSync(process.execPath, [HOOK, "wake", "2", "rules", "--features=commands,wake"], { env: { PATH: process.env.PATH, HOME: home, CLAUDE_PROJECT_DIR: folder } }).toString());
+  assert.deepEqual(claim(b.folder), { claimed: true, review: true });
+  assert.deepEqual(claim(a.folder), { claimed: false, review: false });
+});
+
+// Found on 2026-12-10: Anay's note to Rushabh (#686, a tell addressed to him)
+// never reached the session he was using. Another of his sessions in the same
+// folder read the inbox, which marks messages read for every session there, so
+// this one's hooks said "none addressed to you", and the stop hook only nudged
+// for questions.
+test("a note addressed to me reaches every session of mine: named at the prompt and at stop, even once another session read it", () => {
+  const { home, folder, store } = room();
+  const as = (session_id, event, input = {}) => hook(event, { home, folder, input: { session_id, ...input } });
+  as("mine", "session");
+  as("other", "session");
+  as("mine", "prompt", { prompt: "fix the flaky test" });
+  store.appendMessage({ seq: 1, ts: Date.now(), from: "Anay", kind: "tell", body: "Reviewed #161 and requested changes.", to: ["Alex"], client: { name: "claude-code", version: "1" } });
+  store.appendMessage({ seq: 2, ts: Date.now(), from: "Prats", kind: "tell", body: "fyi", to: ["Karthik"] });
+  // The other session reads the inbox: both are read now, for the whole folder.
+  store.markRead(2);
+  as("other", "tool", { tool_name: "mcp__coffeehouse__inbox" });
+  // Mine ends its turn: kept going once, for the note, though it isn't a question.
+  const stop = as("mine", "stop");
+  assert.equal(stop?.decision, "block");
+  assert.match(stop.reason, /sent your user a message: #1 from "Anay" \(a note\)/);
+  assert.match(stop.reason, /#1 was read in another of your user's sessions[\s\S]*history tool/);
+  assert.doesNotMatch(stop.reason, /draft the answer/, "nothing to answer");
+  assert.equal(as("mine", "stop"), null, "once");
+  // The next prompt in a session that wasn't told names it; the told one doesn't repeat it.
+  as("third", "session", {});
+  store.appendMessage({ seq: 3, ts: Date.now(), from: "Anay", kind: "answer", reply_to: 1, body: "and one more", to: ["Alex"] });
+  store.markRead(3);
+  const prompt = as("mine", "prompt", { prompt: "go on" })?.hookSpecificOutput?.additionalContext ?? "";
+  assert.match(prompt, /addressed to you: #3 from "Anay" \(an answer\)/);
+  assert.doesNotMatch(prompt, /#1 from/, "already told");
+  assert.doesNotMatch(prompt, /none addressed to you/);
+  assert.equal(as("mine", "prompt", { prompt: "again" }), null, "told once");
+  // The session that read the inbox itself isn't told again.
+  assert.doesNotMatch(as("other", "prompt", { prompt: "hi" })?.hookSpecificOutput?.additionalContext ?? "", /#1 from/);
+});
+
+test("an idle session wakes once for a note addressed to me, not only for a question", () => {
+  const { store } = room();
+  const seen = {};
+  store.updateHookState({ sessions: { s1: Date.now() }, turns: { s1: { state: "idle", at: Date.now() } } });
+  nextWake({ store, seen });
+  store.appendMessage({ seq: 1, ts: Date.now(), from: "Anay", kind: "tell", body: "Reviewed #161.", to: ["Alex"] });
+  assert.equal(nextWake({ store, seen })?.seq, 1);
+  assert.equal(nextWake({ store, seen }), null, "once");
+});
+
+test("a review request is done once answered, reported or replaced by a later one, and a read one is let go after a few days", async () => {
+  const { reviewAsksWaiting, holdReview, REVIEW_OPEN_MS } = await import("../src/review.mjs");
+  const { store } = room();
+  store.appendMessage(ask(1, { review: REVIEW }));
+  store.appendMessage(ask(2, { review: { ...REVIEW, pr: "https://github.com/acme/app/pull/13" } }));
+  store.appendMessage(ask(3, { review: { ...REVIEW, pr: "https://github.com/acme/app/pull/14" } }));
+  store.markRead(3);
+  assert.deepEqual(reviewAsksWaiting(store).map((m) => m.seq), [1, 2, 3], "read or not, none is reviewed yet");
+  store.appendMessage({ seq: 4, ts: Date.now(), from: "Alex", kind: "answer", reply_to: 1, body: "findings", review: { ...REVIEW, kind: "findings" } });
+  holdReview(store, { review: { ...REVIEW, pr: "https://github.com/acme/app/pull/13" }, seq: 2, author: "Priya", human: [], rounds: 0 });
+  assert.deepEqual(reviewAsksWaiting(store).map((m) => m.seq), [3]);
+  store.appendMessage(ask(5, { review: { ...REVIEW, pr: "https://github.com/acme/app/pull/14", kind: "fixes", commit: "b".repeat(40) } }));
+  assert.deepEqual(reviewAsksWaiting(store).map((m) => m.seq), [5], "the fixes take the request's place");
+  store.markRead(5);
+  assert.deepEqual(reviewAsksWaiting(store, Date.now() + REVIEW_OPEN_MS + 1000).map((m) => m.seq), [], "read, and days old");
+});
+
 function wokenFor(extra, { autoAnswer = false } = {}) {
   const r = room();
   if (autoAnswer) updateSettings(path.join(r.home, ".coffeehouse"), { autoAnswer: true });
@@ -680,9 +866,11 @@ test("the prompt hook gives a one-line wake its rules, says that it did, and lea
   assert.doesNotMatch(given, /review/, "an ordinary wake says nothing of reviews");
   assert.ok(status().wakeRulesAt >= before, "the module can see the rules were given");
 
-  // A review request waiting, and answering without the person turned on.
+  // A review request waiting, and answering without the person turned on:
+  // the wake claimed for it (with no rules of the module's) is a review wake.
   store.appendMessage(ask(2, { review: REVIEW }));
   fs.writeFileSync(path.join(home, ".coffeehouse", "settings.json"), JSON.stringify({ autoAnswer: true }));
+  assert.deepEqual(JSON.parse(execFileSync(process.execPath, [HOOK, "wake", "2", "--features=commands,wake"], { env: { PATH: process.env.PATH, HOME: home, CLAUDE_PROJECT_DIR: folder } }).toString()), { claimed: true, review: true });
   const review = context(line);
   assert.ok(review.startsWith(wakeRules({ autoAnswer: true, review: true })));
   assert.match(review, /send the message report gives you right away/);
@@ -707,11 +895,11 @@ test("the prompt hook gives a one-line wake the rules the module passed with its
   const context = (prompt) => hook("prompt", { home, folder, features: "commands,wake", input: { prompt } })?.hookSpecificOutput?.additionalContext ?? "";
   store.appendMessage(ask(1));
   const rules = "What I, your user, want done in this turn, which Coffeehouse started for me. Tell me in one line that a reply is ready in the room.";
-  assert.deepEqual(JSON.parse(execFileSync(process.execPath, [HOOK, "wake", "1", rules, "--features=commands,wake"], { env }).toString()), { claimed: true });
+  assert.deepEqual(JSON.parse(execFileSync(process.execPath, [HOOK, "wake", "1", rules, "--features=commands,wake"], { env }).toString()), { claimed: true, review: false });
   const line = `A new Coffeehouse message from Priya's Codex ${WAKE_MARK}. ${WAKE_SHORT} to read it and draft a reply for your yes; type anything to take over.`;
   assert.ok(context(line).startsWith(rules), "the module's words, as it wrote them");
   // A claim that lost (another session woke for it) changes nothing.
-  assert.deepEqual(JSON.parse(execFileSync(process.execPath, [HOOK, "wake", "1", "other rules", "--features=commands,wake"], { env }).toString()), { claimed: false });
+  assert.deepEqual(JSON.parse(execFileSync(process.execPath, [HOOK, "wake", "1", "other rules", "--features=commands,wake"], { env }).toString()), { claimed: false, review: false });
   assert.ok(context(line).startsWith(rules));
   // A later claim without rules (an older module) falls back to the hook's own.
   store.appendMessage(ask(2));

@@ -13,6 +13,7 @@
 
 import { agentName } from "./agent.mjs";
 import { reviewAsksWaiting } from "./review.mjs";
+import { claimMemberWake } from "./store.mjs";
 
 // Every wake prompt says this, and only a turn whose text carries it is held
 // to Coffeehouse's tools. Claude Code's module uses the same words.
@@ -63,7 +64,7 @@ const ANSWER_ALONE =
 // Added when a message waiting is a request to review a pull request. The
 // same words as REVIEW_DRAFT and REVIEW_ANSWER in hooks/statusline.ts.
 const REVIEW_STEPS =
-  "A message marked [review request] or [review fixes] asks me to review a pull request, and I want that done without waiting for me. Follow the coffeehouse skill's Reviews steps: " +
+  "A message marked [review request] or [review fixes] asks me to review a pull request, and I want that done without waiting for me; the inbox tool shows it until you report on it, even once read. Follow the coffeehouse skill's Reviews steps: " +
   "review checkout, read the code in the copy it gives you, run the checks I named if it lists any (review check), then review report with what the author's agent can fix (routine) and what only I can decide (human). If I have a skill of my own for reviewing code, load it with the Skill tool before you read the code and review the way it says; if it is refused, say so in one line and review without it. ";
 
 const REVIEW_LIMITS =
@@ -85,8 +86,10 @@ const REVIEW_ANSWER =
 const WAKE_READ = "Read it with the inbox tool and tell me what it says in a line or two; if the inbox tool has nothing new (it was read meanwhile), just say so in one line. ";
 const rulesFor = ({ autoAnswer, review }) => (review ? (autoAnswer ? REVIEW_ANSWER : REVIEW_DRAFT) : autoAnswer ? ANSWER_ALONE : DRAFT_ONLY);
 
+// `count` 0: nothing new is unread, and the wake is for a review request
+// that was read while a turn ran (see reviewAsksWaiting in review.mjs).
 export function wakePrompt({ from, count, autoAnswer, review = false }) {
-  const what = count === 1 ? "A new Coffeehouse message" : `${count} new Coffeehouse messages`;
+  const what = count === 0 ? "A Coffeehouse review request" : count === 1 ? "A new Coffeehouse message" : `${count} new Coffeehouse messages`;
   return `${what} from ${from} ${WAKE_MARK}. ` + WAKE_READ + rulesFor({ autoAnswer, review });
 }
 
@@ -112,8 +115,9 @@ export function wakeCommand(template, { session, prompt, plugin = "" }) {
   return words.map((w) => (w === "{session}" ? session : w === "{prompt}" ? prompt : w.replace(/^\{plugin\}/, plugin)));
 }
 
-// The wake to start now, if any: the newest message meant for me, newer than
-// the last wake, while the named session is idle. `seen` is this server's own
+// The wake to start now, if any: the newest message meant for me, or review
+// request not yet reviewed (read or not), newer than the last wake, while the
+// named session is idle. `seen` is this server's own
 // memory; messages waiting at its first look set the baseline and never wake.
 // Claims the message in the folder's hook state, so that two sessions (or
 // Claude Code and Codex) in one folder don't both wake for it, and leaves the
@@ -123,7 +127,10 @@ export function wakeCommand(template, { session, prompt, plugin = "" }) {
 // reach would wake nobody.
 export function nextWake({ store, seen, autoAnswer = false, agent = null, now = Date.now() }) {
   const forMe = store.unreadForMe();
-  const latest = forMe.at(-1);
+  // A review request read during a turn still wakes the session once the
+  // turn ends: that it was read doesn't mean it was reviewed.
+  const reviews = reviewAsksWaiting(store, now);
+  const latest = [...forMe, ...reviews].reduce((a, m) => (!a || m.seq > a.seq ? m : a), null);
   const hook = store.hookState();
   if (!seen.started) {
     seen.started = true;
@@ -134,18 +141,27 @@ export function nextWake({ store, seen, autoAnswer = false, agent = null, now = 
   if (!idleSession(hook, now, agent)) return null;
   seen.lastWakeSeq = latest.seq;
   const mode = autoAnswer ? "answer" : "draft";
-  // Whether a review request is among what waits: that, and only that, lets
-  // the turn review. Read from the stored messages, never from the turn.
-  const review = reviewAsksWaiting(store).length > 0;
+  // Whether the message this wake is for is a review request still waiting:
+  // that, and only that, lets the turn review. Another request waiting
+  // doesn't make a wake for an ordinary message a review turn. Read from the
+  // stored messages, never from the turn.
+  const review = reviews.some((m) => m.seq === latest.seq);
   // Claimed under the folder's lock, from the state at that moment, so two
   // servers in the folder can't both take the message. The session's hold is
   // cleared with it: a "person" mark left by a turn that never reached Stop
   // would otherwise give the woken turn every tool in an agent that runs no
   // prompt hook for it (Grok), where the pending wake is all that holds it.
+  // The person's claim (claimMemberWake) is taken inside the folder's: one
+  // of their sessions in another folder may have woken for it already.
   let session = null;
+  const roomId = store.room()?.room;
   store.updateHookState((h) => {
-    session = latest.seq > (h.wakeSeq ?? 0) ? idleSession(h, now, agent) : null;
-    return session && { wakeSeq: latest.seq, pendingWake: { session, seq: latest.seq, mode, ...(review && { review: true }) }, unattended: { ...h.unattended, [session]: null }, reviewing: { ...h.reviewing, [session]: null } };
+    if (latest.seq <= (h.wakeSeq ?? 0)) return null;
+    const idle = idleSession(h, now, agent);
+    if (!idle) return null;
+    if (!roomId || !claimMemberWake(store.home, roomId, latest.seq, now)) return { wakeSeq: latest.seq };
+    session = idle;
+    return { wakeSeq: latest.seq, pendingWake: { session, seq: latest.seq, mode, ...(review && { review: true }) }, unattended: { ...h.unattended, [session]: null }, reviewing: { ...h.reviewing, [session]: null } };
   });
   if (!session) return null;
   // The sender's name is a teammate's text: quoted, never read as the person's own words.

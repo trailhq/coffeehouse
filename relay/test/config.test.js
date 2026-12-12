@@ -46,7 +46,7 @@ test("the template carries nothing of ours: no sign-in, admins, databases or env
 });
 
 test("the template turns rate limits on", () => {
-  assert.deepEqual(limits(template).map((l) => l.name), ["LIMIT_ROOMS", "LIMIT_CONNECTS", "LIMIT_SENDS"]);
+  assert.deepEqual(limits(template).map((l) => l.name), ["LIMIT_ROOMS", "LIMIT_CONNECTS", "LIMIT_SENDS", "LIMIT_PRS"]);
   for (const limiter of template.ratelimits) assert.ok(limiter.namespace_id, `${limiter.name} has no namespace_id`);
 });
 
