@@ -70,10 +70,10 @@ test("active seats, messages and rooms are counted per UTC day", async () => {
   const r = await m.report("2026-12-02");
   const day1 = r.daily.find((d) => d.day === "2026-12-01");
   const day2 = r.daily.find((d) => d.day === "2026-12-02");
-  assert.deepEqual(day1, { day: "2026-12-01", activeSeats: 2, activeRooms: 1, messages: 3, roomsCreated: 1, badgeViews: 0 });
-  assert.deepEqual(day2, { day: "2026-12-02", activeSeats: 1, activeRooms: 1, messages: 0, roomsCreated: 0, badgeViews: 2 });
+  assert.deepEqual(day1, { day: "2026-12-01", activeSeats: 2, sendingSeats: 2, activeRooms: 1, messages: 3, roomsCreated: 1, badgeViews: 0 });
+  assert.deepEqual(day2, { day: "2026-12-02", activeSeats: 1, sendingSeats: 0, activeRooms: 1, messages: 0, roomsCreated: 0, badgeViews: 2 });
   assert.equal(r.daily.length, 30);
-  assert.deepEqual(r.totals, { rooms: 2, seats: 3, messages: 3 });
+  assert.deepEqual(r.totals, { rooms: 2, seats: 3, sendingSeats: 2, messages: 3 });
 });
 
 test("daily, weekly and monthly active seats look back 1, 7 and 30 days", async () => {
@@ -88,6 +88,27 @@ test("daily, weekly and monthly active seats look back 1, 7 and 30 days", async 
 
   const { activeSeats } = await m.report(today);
   assert.deepEqual(activeSeats, { day: 1, week: 2, month: 4, stickiness: 0.25 });
+});
+
+test("seats that sent something are counted apart from seats that only connected", async () => {
+  const m = new Metrics(fakeD1());
+  const today = "2026-12-31";
+  await m.seatActive("r", "sent-today", { now: at(today) });
+  await m.seatActive("r", "sent-today", { messages: 1, now: at(today) });
+  await m.seatActive("r", "only-connected-today", { now: at(today) });
+  // Sent three days ago and only connected today: a sender this week, not today.
+  await m.seatActive("r", "sent-earlier", { messages: 1, now: at(addDays(today, -3)) });
+  await m.seatActive("r", "sent-earlier", { now: at(today) });
+  await m.seatActive("r", "sent-20-days-ago", { messages: 1, now: at(addDays(today, -20)) });
+  await m.seatActive("r", "sent-40-days-ago", { messages: 1, now: at(addDays(today, -40)) });
+
+  const r = await m.report(today);
+  assert.deepEqual(r.activeSeats, { day: 3, week: 3, month: 4, stickiness: 0.75 });
+  assert.deepEqual(r.sendingSeats, { day: 1, week: 2, month: 3, stickiness: 0.33 });
+  const todayRow = r.daily.find((d) => d.day === today);
+  assert.equal(todayRow.activeSeats, 3);
+  assert.equal(todayRow.sendingSeats, 1);
+  assert.equal(r.totals.sendingSeats, 4);
 });
 
 test("retention groups seats by the Monday of the week they were first seen", async () => {
