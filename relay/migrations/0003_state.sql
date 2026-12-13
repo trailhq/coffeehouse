@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS installs (
   installed_tz TEXT,
   first_agent TEXT,          -- the agent of its earliest plugin_installed
   first_agent_at TEXT,
-  latest_version TEXT,       -- the version of its latest plugin_updated
+  latest_version TEXT,       -- the newest version it was seen on: its first plugin_installed's, then each plugin_updated's
   latest_version_at TEXT,
   first_room_at TEXT,        -- its first room_joined
   first_room_tz TEXT,
@@ -74,6 +74,11 @@ BEGIN
   INSERT INTO installs (install_id, first_agent, first_agent_at) VALUES (NEW.install_id, NEW.agent, NEW.event_timestamp)
   ON CONFLICT (install_id) DO UPDATE SET first_agent = excluded.first_agent, first_agent_at = excluded.first_agent_at
   WHERE installs.first_agent_at IS NULL OR excluded.first_agent_at < installs.first_agent_at;
+  -- The version it was first seen on. A newer one comes as a plugin_updated
+  -- (the relay records one for any version newer than all it has seen), so a
+  -- later agent first seen on an older version leaves it as it is.
+  UPDATE installs SET latest_version = NEW.to_version, latest_version_at = NEW.event_timestamp
+  WHERE install_id = NEW.install_id AND latest_version IS NULL AND NEW.to_version IS NOT NULL;
 END;
 
 CREATE TRIGGER IF NOT EXISTS state_plugin_updated AFTER INSERT ON events WHEN NEW.event = 'plugin_updated'

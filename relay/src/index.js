@@ -509,7 +509,7 @@ export class Room extends DurableObject {
     // does, by the room's hash (see metrics.js).
     if (house && counted !== false) void record(this.metrics.seatActive(house, skeleton, { messages: 1 }));
     if (frame.event === "message_sent") {
-      this.installEvent({ install, counted, room: house }, "message_sent", { sentBy: frame.sentBy, room: rid, roomVisibility: inner.visibility });
+      this.installEvent({ install, counted, room: house }, "message_sent", { sentBy: frame.sentBy, agent: install?.agent, room: rid, roomVisibility: inner.visibility });
     }
   }
 
@@ -1351,7 +1351,7 @@ export class Room extends DurableObject {
     // carry no room; they're counted once they reconnect.
     if (room && counted !== false) void record(this.metrics.seatActive(room, nameSkeleton(name), { messages: 1 }));
     if (frame.event === "message_sent") {
-      this.installEvent({ install, counted, room }, "message_sent", { sentBy: frame.sentBy, roomVisibility: this.visibility() });
+      this.installEvent({ install, counted, room }, "message_sent", { sentBy: frame.sentBy, agent: install?.agent, roomVisibility: this.visibility() });
     }
   }
 

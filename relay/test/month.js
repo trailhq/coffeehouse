@@ -18,7 +18,8 @@
 // starts a room inside it, which about 40% of later members join, and they
 // send a quarter of their messages there. One in ten has auto-answer on, so on
 // some days a message goes out by itself, which is not usage. One in ten later
-// adds a second agent, and installs move to each release (Dec 15, Jan 5) on
+// adds a second agent and from then on sends from each in turn, each agent's
+// session connecting as itself; installs move to each release (Dec 15, Jan 5) on
 // their first day of use after it. One in twenty opted out: they use
 // Coffeehouse but leave no trace.
 
@@ -96,7 +97,9 @@ export function month({ seed = 20261201, from = "2026-12-01", installDays = 30, 
       let version = versionOn(day);
       const installMinute = int(8 * 60, 23 * 60 + 30);
       timeline.push([at(day, installMinute), name, "install", { agent, version }]);
-      const mine = { name, installDay: day, agent, joinDay: null, sends: {} };
+      const mine = { name, installDay: day, agent, joinDay: null, sends: {}, sendsBy: {} };
+      const agents = [agent];
+      let sent = 0;
       if (!out) truth.push(mine);
 
       // Into a coffeehouse: now, a few days later, or never.
@@ -151,11 +154,15 @@ export function month({ seed = 20261201, from = "2026-12-01", installDays = 30, 
           }
           if (secondAgent && !addedAgent && k >= 2) {
             addedAgent = true;
-            timeline.push([at(today, Math.max(0, minutes[0] - 1)), name, "install", { agent: agent === "claude-code" ? "codex" : "claude-code", version }]);
+            agents.push(agent === "claude-code" ? "codex" : "claude-code");
+            timeline.push([at(today, Math.max(0, minutes[0] - 1)), name, "install", { agent: agents[1], version }]);
           }
+          const by = (mine.sendsBy[today] ??= {});
           for (const minute of minutes) {
             const inner = inRoom && rand() < IN_ROOM_SHARE;
-            timeline.push([at(today, minute), name, "say", { house: house.key, ...(inner && { room: inRoom }) }]);
+            const from = agents[sent++ % agents.length];
+            by[from] = (by[from] ?? 0) + 1;
+            timeline.push([at(today, minute), name, "say", { house: house.key, agent: from, ...(inner && { room: inRoom }) }]);
           }
           mine.sends[today] = (mine.sends[today] ?? 0) + minutes.length;
         } else if (autoAnswer && rand() < 0.15) {
@@ -170,13 +177,13 @@ export function month({ seed = 20261201, from = "2026-12-01", installDays = 30, 
 
 // The MIS the truth gives, one row a day, in the relay's shape. An install
 // counts once it connects to the relay, so someone who never joins a
-// coffeehouse is in no day's installs.
+// coffeehouse is in no day's installs. Messages are under the agent each was
+// sent from; a person who sent from two agents that day is a user of each.
 export function expectedMis(truth, from, to) {
   const rows = [];
   for (let day = from; day <= to; day = addDays(day, 1)) {
     const r = { day, users: 0, users_claude_code: 0, users_codex: 0, users_grok: 0, users_other: 0, messages: 0, messages_claude_code: 0, messages_codex: 0, messages_grok: 0, messages_other: 0, installs: 0, d0_joined: 0, d0: 0, d1: 0, d2: 0, d3: 0, d4: 0, d5: 0, d6: 0, d7: 0, d7_plus: 0, unknown_age: 0 };
     for (const p of truth) {
-      const agent = p.agent.replace("-", "_");
       if (p.installDay === day && p.joinDay !== null) {
         r.installs += 1;
         if (p.joinDay === day) r.d0_joined += 1;
@@ -184,9 +191,11 @@ export function expectedMis(truth, from, to) {
       const sent = p.sends[day] ?? 0;
       if (!sent) continue;
       r.users += 1;
-      r[`users_${agent}`] += 1;
       r.messages += sent;
-      r[`messages_${agent}`] += sent;
+      for (const [agent, n] of Object.entries(p.sendsBy[day])) {
+        r[`users_${agent.replace("-", "_")}`] += 1;
+        r[`messages_${agent.replace("-", "_")}`] += n;
+      }
       const age = between(p.installDay, day);
       if (age >= 8) r.d7_plus += 1;
       else r[`d${age}`] += 1;

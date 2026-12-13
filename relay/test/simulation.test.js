@@ -21,6 +21,17 @@ test("the simulated week reads as designed: Install -> Join Room -> Message per 
   ]);
 });
 
+// Wednesday, worked out from the story: Morgan, Riley and Casey install
+// (Riley and Casey join that day); Alex (D2) adds Codex and talks from it,
+// Riley (D0) talks in Claude Code, Casey (D0) in Codex. Alex's messages are
+// Codex messages, though Alex started in Claude Code.
+test("the simulated week's MIS: each message under the agent it was sent from", opts, async () => {
+  const { db } = await runSimulation();
+  const mis = await new Metrics(db).mis("2026-12-14", "2026-12-20");
+  const zero = { users: 0, users_claude_code: 0, users_codex: 0, users_grok: 0, users_other: 0, messages: 0, messages_claude_code: 0, messages_codex: 0, messages_grok: 0, messages_other: 0, installs: 0, d0_joined: 0, d0: 0, d1: 0, d2: 0, d3: 0, d4: 0, d5: 0, d6: 0, d7: 0, d7_plus: 0, unknown_age: 0 };
+  assert.deepEqual(mis.find((r) => r.day === "2026-12-16"), { ...zero, day: "2026-12-16", users: 3, users_claude_code: 1, users_codex: 2, messages: 4, messages_claude_code: 1, messages_codex: 3, installs: 3, d0_joined: 2, d0: 2, d2: 1 });
+});
+
 test("the simulated week's tables: two coffeehouses, eight installs, nobody who opted out or never connected", opts, async () => {
   const { db, people } = await runSimulation();
   const all = (sql) => db.raw.prepare(sql).all().map((r) => ({ ...r }));

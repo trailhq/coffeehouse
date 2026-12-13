@@ -82,8 +82,9 @@ export function runSimulation() {
 
 // Runs any timeline of [Los Angeles time, who, what, details], in order, for
 // the people named: install (an agent's first run, or a new version of the
-// plugin), start (a coffeehouse), join (one), say, room (start a room inside
-// one) and roomjoin (join a room inside one).
+// plugin), start (a coffeehouse), join (one), say (from one of the person's
+// agents, when it names one), room (start a room inside one) and roomjoin
+// (join a room inside one).
 export async function runTimeline(timeline, names, { optedOut = new Set() } = {}) {
   installSocketRuntime();
   const { default: worker, Room } = await import("../src/index.js");
@@ -186,7 +187,13 @@ export async function runTimeline(timeline, names, { optedOut = new Set() } = {}
 
   const frame = (p, key, f) => houses.get(key).stub.webSocketMessage(p.sockets.get(key), JSON.stringify(f));
 
-  const say = (p, { house: key, room, sentBy = "person" }) => {
+  // A message from another of the person's agents: that agent's session,
+  // which connects as itself.
+  const say = async (p, { house: key, room, sentBy = "person", agent }) => {
+    if (agent && agent !== p.agent) {
+      p.agent = agent;
+      await connect(p, key);
+    }
     p.sent += 1;
     return frame(p, key, {
       type: "send",

@@ -170,7 +170,11 @@ export class Metrics {
   async eventRecorded({ event, install, eventTimestamp, eventTimezone = null, sentBy = null, agent = null, fromVersion = null, toVersion = null, house = null, houseVisibility = null, room = null, roomVisibility = null, now = Date.now() }) {
     if (!this.db || !P0_EVENTS.has(event) || typeof install !== "string" || !INSTALL_ID.test(install)) return;
     const own = { sent_by: null, agent: null, from_version: null, to_version: null, house_id: null, house_visibility: null, room_id: null, room_visibility: null };
-    if (event === "message_sent" && SENT_BY.has(sentBy)) own.sent_by = sentBy;
+    if (event === "message_sent") {
+      if (SENT_BY.has(sentBy)) own.sent_by = sentBy;
+      // The agent it was sent from: its connection's, as the relay saw it.
+      if (AGENTS.has(agent)) own.agent = agent;
+    }
     if (event === "plugin_installed") {
       if (!AGENTS.has(agent)) return;
       own.agent = agent;
@@ -355,14 +359,17 @@ export class Metrics {
     )) {
       installed.set(i.install_id, { day: localDate(i.event_timestamp, i.event_timezone), tz: i.event_timezone });
     }
-    const agent = new Map();
-    for (const a of await all(`SELECT install_id, agent FROM events WHERE event = 'plugin_installed' AND install_id IN (${senders}) ORDER BY event_timestamp, rowid`, since, until)) {
-      if (!agent.has(a.install_id)) agent.set(a.install_id, a.agent);
+    // Each message is under the agent it was sent from. One sent before its
+    // connection said its agent is under the agent its install started with,
+    // so those installs' first agents are read too.
+    const started = new Map();
+    for (const a of await all(`SELECT install_id, agent FROM events WHERE event = 'plugin_installed' AND install_id IN (${senders} AND agent IS NULL) ORDER BY event_timestamp, rowid`, since, until)) {
+      if (!started.has(a.install_id)) started.set(a.install_id, a.agent);
     }
-    const kind = (id) => (["claude-code", "codex", "grok"].includes(agent.get(id)) ? agent.get(id).replace("-", "_") : "other");
+    const kind = (agent) => (["claude-code", "codex", "grok"].includes(agent) ? agent.replace("-", "_") : "other");
     const dayOf = (e) => localDate(e.event_timestamp, e.event_timezone ?? installed.get(e.install_id)?.tz);
     const sends = await all(
-      `SELECT install_id, event_timestamp, event_timezone FROM events WHERE event = 'message_sent' AND sent_by = 'person' AND event_timestamp >= ? AND event_timestamp < ?`,
+      `SELECT install_id, event_timestamp, event_timezone, agent FROM events WHERE event = 'message_sent' AND sent_by = 'person' AND event_timestamp >= ? AND event_timestamp < ?`,
       since,
       until,
     );
@@ -399,21 +406,26 @@ export class Metrics {
         },
       ]),
     );
+    // Who used it each day, and from which agents: a user of each agent they
+    // sent from that day, once in users.
     const active = new Map();
     for (const e of sends) {
       const day = dayOf(e);
       const r = row.get(day);
       if (!r) continue;
+      const from = kind(e.agent ?? started.get(e.install_id));
       r.messages += 1;
-      r[`messages_${kind(e.install_id)}`] += 1;
-      if (!active.has(day)) active.set(day, new Set());
-      active.get(day).add(e.install_id);
+      r[`messages_${from}`] += 1;
+      if (!active.has(day)) active.set(day, new Map());
+      const used = active.get(day);
+      if (!used.has(e.install_id)) used.set(e.install_id, new Set());
+      used.get(e.install_id).add(from);
     }
-    for (const [day, ids] of active) {
+    for (const [day, used] of active) {
       const r = row.get(day);
-      for (const id of ids) {
+      for (const [id, agents] of used) {
         r.users += 1;
-        r[`users_${kind(id)}`] += 1;
+        for (const from of agents) r[`users_${from}`] += 1;
         const born = installed.get(id)?.day;
         if (!born) r.unknown_age += 1;
         else {

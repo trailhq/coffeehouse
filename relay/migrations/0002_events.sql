@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS events (
   event_timezone TEXT,               -- a time zone name, e.g. America/Los_Angeles
   received_timestamp TEXT NOT NULL,  -- ISO 8601 in UTC, by the relay's clock
   sent_by TEXT,                      -- message_sent: person (with their yes) or automatic
-  agent TEXT,                        -- plugin_installed: claude-code, codex, grok or other
+  agent TEXT,                        -- claude-code, codex, grok or other. plugin_installed: the agent new to the install; message_sent: the agent it was sent from
   from_version TEXT,                 -- plugin_updated: the version it ran before
   to_version TEXT,                   -- plugin_updated: the version it runs now; plugin_installed: the first it was seen on
   house_id TEXT,                     -- the coffeehouse, as the seat counts' hash of its id

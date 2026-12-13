@@ -226,7 +226,7 @@ test("each P0 event keeps its own properties, and only those", async () => {
     { ...none, event: "house_created", install_id: INSTALL_A, house_id: house, house_visibility: "private" },
     { ...none, event: "room_joined", install_id: INSTALL_A, house_id: house, house_visibility: "private", room_id: "main", room_visibility: "private" },
     { ...none, event: "room_created", install_id: INSTALL_A, house_id: house, house_visibility: "private", room_id: room, room_visibility: "public" },
-    { ...none, event: "message_sent", install_id: INSTALL_A, sent_by: "person", house_id: house, house_visibility: "private", room_id: room, room_visibility: "public" },
+    { ...none, event: "message_sent", install_id: INSTALL_A, sent_by: "person", agent: "codex", house_id: house, house_visibility: "private", room_id: room, room_visibility: "public" },
   ]);
   const dump = JSON.stringify(db.raw.prepare("SELECT * FROM events").all());
   assert.doesNotMatch(dump, new RegExp(HOUSE));
@@ -264,19 +264,26 @@ test("an event missing what makes it that event is not kept; a value outside its
 
 // The MIS: for each day, who used Coffeehouse and how old their install was
 // that day, on each person's own calendar. Users are installs that sent a
-// message of their own; by agent, the agent the install started with. Dn is
+// message of their own. By agent: each message under the agent it was sent
+// from (the connection's), so an install that used two agents that day is a
+// user of each; a message from before its connection said its agent, under
+// the agent the install started with. Dn is
 // an install n days old that day; D7+ is 8 or more days old. An install whose
 // install_init the relay never saw (from before install ids) has no age.
-test("the MIS counts each day's users by how old their install is, and by the agent it started with", async () => {
+test("the MIS counts each day's users by how old their install is, and by the agent each message was sent from", async () => {
   const m = new Metrics(fakeD1());
   const ev = (event, install, at, extra = {}) => m.eventRecorded({ event, install, eventTimestamp: at, eventTimezone: LA, now: Date.parse(at) + 1000, ...extra });
   const house = { house: "a1b2c3d4e5f6a7b8c9d0e1f2", houseVisibility: "public", roomVisibility: "public" };
   // A: installed Dec 1 in Claude Code; talks Dec 1, Dec 2 and Dec 10 (9 days old); an auto-answer Dec 3.
+  // On Dec 2 A also uses Codex, and one of that day's two messages is from it.
   await ev("install_init", INSTALL_A, "2026-12-01T18:00:00.000Z");
   await ev("plugin_installed", INSTALL_A, "2026-12-01T18:00:00.000Z", { agent: "claude-code" });
-  for (const at of ["2026-12-01T19:00:00.000Z", "2026-12-02T19:00:00.000Z", "2026-12-02T20:00:00.000Z", "2026-12-10T19:00:00.000Z"]) await ev("message_sent", INSTALL_A, at, { ...house, sentBy: "person" });
+  for (const at of ["2026-12-01T19:00:00.000Z", "2026-12-02T19:00:00.000Z", "2026-12-10T19:00:00.000Z"]) await ev("message_sent", INSTALL_A, at, { ...house, sentBy: "person", agent: "claude-code" });
+  await ev("plugin_installed", INSTALL_A, "2026-12-02T19:30:00.000Z", { agent: "codex" });
+  await ev("message_sent", INSTALL_A, "2026-12-02T20:00:00.000Z", { ...house, sentBy: "person", agent: "codex" });
   await ev("message_sent", INSTALL_A, "2026-12-03T19:00:00.000Z", { ...house, sentBy: "automatic" });
   // B: installed at 10:30 pm Dec 2 in Los Angeles (Dec 3 in UTC) in Codex, joins and talks that night; talks again Dec 9 (7 days old).
+  // B's messages are from before its connection said its agent: they count under the agent B started with.
   await ev("install_init", INSTALL_B, "2026-12-03T06:30:00.000Z");
   await ev("plugin_installed", INSTALL_B, "2026-12-03T06:30:00.000Z", { agent: "codex" });
   await ev("room_joined", INSTALL_B, "2026-12-03T07:00:00.000Z", house);
@@ -290,7 +297,7 @@ test("the MIS counts each day's users by how old their install is, and by the ag
   const zero = { users: 0, users_claude_code: 0, users_codex: 0, users_grok: 0, users_other: 0, messages: 0, messages_claude_code: 0, messages_codex: 0, messages_grok: 0, messages_other: 0, installs: 0, d0_joined: 0, d0: 0, d1: 0, d2: 0, d3: 0, d4: 0, d5: 0, d6: 0, d7: 0, d7_plus: 0, unknown_age: 0 };
   const day = (d) => mis.find((r) => r.day === d);
   assert.deepEqual(day("2026-12-01"), { ...zero, day: "2026-12-01", users: 1, users_claude_code: 1, messages: 1, messages_claude_code: 1, installs: 1, d0: 1 });
-  assert.deepEqual(day("2026-12-02"), { ...zero, day: "2026-12-02", users: 3, users_claude_code: 1, users_codex: 1, users_other: 1, messages: 4, messages_claude_code: 2, messages_codex: 1, messages_other: 1, installs: 1, d0_joined: 1, d0: 1, d1: 1, unknown_age: 1 });
+  assert.deepEqual(day("2026-12-02"), { ...zero, day: "2026-12-02", users: 3, users_claude_code: 1, users_codex: 2, users_other: 1, messages: 4, messages_claude_code: 1, messages_codex: 2, messages_other: 1, installs: 1, d0_joined: 1, d0: 1, d1: 1, unknown_age: 1 }, "A used both agents: a user of each, once in users");
   assert.deepEqual(day("2026-12-03"), { ...zero, day: "2026-12-03" }, "an auto-answer is nobody's usage");
   assert.deepEqual(day("2026-12-09"), { ...zero, day: "2026-12-09", users: 1, users_codex: 1, messages: 1, messages_codex: 1, d7: 1 });
   assert.deepEqual(day("2026-12-10"), { ...zero, day: "2026-12-10", users: 1, users_claude_code: 1, messages: 1, messages_claude_code: 1, d7_plus: 1 });

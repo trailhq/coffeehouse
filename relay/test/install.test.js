@@ -88,7 +88,7 @@ async function setup() {
   const settle = await trackMetrics();
   const events = async () => {
     await settle();
-    return METRICS.raw.prepare("SELECT event, install_id, event_timestamp, event_timezone, received_timestamp, sent_by FROM events ORDER BY rowid").all().map((r) => ({ ...r }));
+    return METRICS.raw.prepare("SELECT event, install_id, event_timestamp, event_timezone, received_timestamp, sent_by, agent FROM events ORDER BY rowid").all().map((r) => ({ ...r }));
   };
   return { join, say, events };
 }
@@ -124,6 +124,21 @@ test("a message is dated by the relay's clock, in the connection's time zone, ne
   assert.equal(sent.event_timestamp, sent.received_timestamp, "the time the room shows for it");
   assert.ok(Date.parse(sent.event_timestamp) >= before);
   assert.equal(sent.event_timezone, "Asia/Kolkata", "where the person is now, from the connection");
+});
+
+// Each agent's session connects as itself, so a message is from the agent of
+// the connection it came on: one install, two agents, each message its own.
+test("a message keeps the agent of the connection it was sent on; one from before the agent said what it is keeps none", opts, async () => {
+  const { join, say, events } = await setup();
+  const claude = join("Asha", { counted: true, install: { ...INSTALL, agent: "claude-code" } });
+  const codex = join("Asha Codex", { counted: true, install: { ...INSTALL, agent: "codex" } });
+  const early = join("Asha early", { counted: true, install: INSTALL });
+  await say(claude, message("m1", "2026-12-12T17:30:00.000Z", "person"));
+  await say(codex, message("m2", "2026-12-12T17:31:00.000Z", "person"));
+  await say(early, message("m3", "2026-12-12T17:32:00.000Z", "person"));
+  await say(codex, message("m4", "2026-12-12T17:33:00.000Z", "person", { agent: "grok" }));
+  const sent = (await events()).filter((e) => e.event === "message_sent");
+  assert.deepEqual(sent.map((e) => e.agent), ["claude-code", "codex", null, "codex"], "never what the send says");
 });
 
 test("a send that doesn't say which event it is records none", opts, async () => {
@@ -245,14 +260,12 @@ test("a message says which coffeehouse and room it went to", opts, async () => {
 test("what the relay sees for itself takes the connection's time zone, not the one the install was made in", opts, async () => {
   const { connect, events } = await house("public");
   await connect("Alex", CREATOR, { tz: KOLKATA });
-  assert.deepEqual(
-    (await events()).map((e) => [e.event, e.event_timezone]),
-    [
-      ["install_init", LA],
-      ["house_created", KOLKATA],
-      ["room_joined", KOLKATA],
-    ],
-  );
+  // Written without waiting, so in whatever order they land.
+  assert.deepEqual(Object.fromEntries((await events()).map((e) => [e.event, e.event_timezone])), {
+    install_init: LA,
+    house_created: KOLKATA,
+    room_joined: KOLKATA,
+  });
 });
 
 // Which agents an install runs and which versions it moved to, worked out by

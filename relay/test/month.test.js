@@ -11,10 +11,11 @@ import { expectedMis, month } from "./month.js";
 import { runTimeline } from "./simulation.js";
 
 test("the relay's MIS matches what each simulated person did, day by day", opts, async () => {
-  const config = { seed: 7, installDays: 4, perDay: [6, 8], until: "2026-12-14" };
+  const config = { seed: 13, installDays: 4, perDay: [6, 8], until: "2026-12-14" };
   const m = month(config);
   assert.ok(m.truth.length >= 20, "people to count");
   assert.ok(m.truth.some((p) => p.joinDay === null), "someone never joins a room");
+  assert.ok(m.truth.some((p) => Object.values(p.sendsBy).some((by) => Object.keys(by).length > 1)), "someone sends from two agents in a day");
   const { db } = await runTimeline(m.timeline, m.names, { optedOut: m.optedOut });
   const got = await new Metrics(db).mis("2026-12-01", "2026-12-14");
   assert.deepEqual(got, expectedMis(m.truth, "2026-12-01", "2026-12-14"));
