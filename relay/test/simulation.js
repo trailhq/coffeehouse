@@ -1,15 +1,16 @@
 // A simulated week of the P0 events, Phase 1: ten people, all in Los Angeles,
 // across three install days (Mon Dec 14, Wed Dec 16, Fri Dec 18 2026). It
-// runs the relay's own Worker and Room code, and the plugin's own install
-// notes and report, on a simulated clock, into a SQLite database with the
-// real migrations and triggers. Phase 2 spreads people across time zones.
+// runs the relay's own Worker and Room code, and the plugin's own install and
+// what it says on each connection, on a simulated clock, into a SQLite
+// database with the real migrations and triggers. Every event is the relay's
+// own work from those connections. Phase 2 spreads people across time zones.
 //
 // The story, in Los Angeles time:
 //   Mon  Alex starts coffeehouse H1 and talks D0, D1 and D2; adds Codex and
 //        starts a room inside H1 on D2.
 //        Sam joins H1 on D0 and first talks on D1.
 //        Olive joins H1 on D0 and first talks on D3.
-//        Jordan installs and never joins a room.
+//        Jordan installs and never joins a room, so no relay hears of Jordan.
 //   Wed  Riley starts private coffeehouse H2 and talks D0; on D1 only an
 //        auto-answer goes out, which isn't Riley's usage.
 //        Casey joins H2 at 11:45 pm (still D0), talks then and on D2.
@@ -21,7 +22,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { installEvents, installIdFor, installReport, noteAgent, noteVersion, readInstall } from "../../plugin/server/src/install.mjs";
+import { installIdFor, installParams, readInstall } from "../../plugin/server/src/install.mjs";
 import { fakeD1, installSocketRuntime, namespace, trackMetrics } from "./harness.js";
 
 const RELAY = "https://relay.sim";
@@ -80,8 +81,9 @@ export function runSimulation() {
 }
 
 // Runs any timeline of [Los Angeles time, who, what, details], in order, for
-// the people named: install, start (a coffeehouse), join (one), say, room
-// (start a room inside one) and roomjoin (join a room inside one).
+// the people named: install (an agent's first run, or a new version of the
+// plugin), start (a coffeehouse), join (one), say, room (start a room inside
+// one) and roomjoin (join a room inside one).
 export async function runTimeline(timeline, names, { optedOut = new Set() } = {}) {
   installSocketRuntime();
   const { default: worker, Room } = await import("../src/index.js");
@@ -120,34 +122,37 @@ export async function runTimeline(timeline, names, { optedOut = new Set() } = {}
         sent: 0,
         made: null,
         installId: null,
+        agent: null,
+        version: null,
       },
     ]),
   );
   const houses = new Map();
 
-  // The plugin, once the agent says what it is (server.mjs): note the agent's
-  // first run and this version's, and tell the relay. Not for someone who
-  // opted out.
+  // The plugin's first run (server.mjs): its install, made on the machine and
+  // told to no relay. An agent or version new to the person is a session of
+  // it starting, which connects to each coffeehouse they're in, saying which
+  // agent and version it is.
   const install = async (p, { agent, version = "0.1.58" }) => {
-    if (p.optedOut) return;
-    fs.mkdirSync(p.home, { recursive: true });
-    p.made = readInstall(p.home, { now: current, timezone: LA });
-    p.installId = installIdFor(p.made.secret, RELAY);
-    noteAgent(p.home, agent, { now: current, timezone: LA });
-    noteVersion(p.home, version, { now: current, timezone: LA });
-    const body = installReport(p.made, RELAY, installEvents(p.home), { timezone: LA });
-    const res = await worker.fetch(new Request(`${RELAY}/events`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }), env, ctx);
-    if (res.status !== 204) throw new Error(`${p.name}: /events answered ${res.status}`);
+    p.agent = agent;
+    p.version = version;
+    if (!p.optedOut) {
+      fs.mkdirSync(p.home, { recursive: true });
+      p.made = readInstall(p.home, { now: current, timezone: LA });
+      p.installId = installIdFor(p.made.secret, RELAY);
+    }
+    for (const key of p.sockets.keys()) await connect(p, key);
   };
 
+  // What the plugin puts on a connection (relay-client.mjs): the install and
+  // its agent and version, or count=0 for someone who opted out.
   const connect = async (p, key) => {
     const h = houses.get(key);
-    const q = new URLSearchParams({ token: h.token, name: p.name, member: p.member, tz: LA, rooms: "1" });
+    const q = new URLSearchParams({ token: h.token, name: p.name, member: p.member, rooms: "1" });
     if (p.optedOut) q.set("count", "0");
     else {
-      q.set("install", p.installId);
-      q.set("installed_at", p.made.createdAt);
-      q.set("installed_tz", p.made.timezone);
+      const own = installParams({ id: p.installId, installedAt: p.made.createdAt, timezone: p.made.timezone }, { agent: p.agent, version: p.version, timezone: LA });
+      for (const [k, v] of Object.entries(own)) q.set(k, v);
     }
     const res = await h.stub.fetch(new Request(`${RELAY}/rooms/${h.room}/ws?${q}`));
     if (!res.upgraded) throw new Error(`${p.name} couldn't connect to ${key}: ${res.status} ${await res.text()}`);
@@ -188,8 +193,6 @@ export async function runTimeline(timeline, names, { optedOut = new Set() } = {}
       id: `${p.name}-${p.sent}`,
       payload: "sealed",
       event: "message_sent",
-      event_timestamp: new Date(current).toISOString(),
-      event_timezone: LA,
       sent_by: sentBy,
       ...(room && { room }),
     });

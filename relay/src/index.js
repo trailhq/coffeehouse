@@ -6,7 +6,6 @@
 //   POST /rooms/:room/sign-in                   -> { login } (see github.js)
 //   GET  /rooms/:room/badge/:key[.json]         -> "coffeehouse | N active · M members" (see badge.js)
 //   GET  /metrics                               -> usage counts, when enabled (see metrics.js)
-//   POST /events                                -> 204 (an install's own P0 events, before any room)
 //   POST /rooms/:room/codes                     -> { ok } (a member stores an invite code's sealed copy)
 //   GET  /codes/:lookup                         -> { sealed } (see directory.js)
 //   POST /rooms/:room/redeem                    -> { ok } (a private room's one-time invite admits a member)
@@ -21,7 +20,7 @@ import { Directory, MAX_REPO_ROOMS, validateLookup, validateRepoKey, validateSea
 import { effectiveVisibility, policyOf, roomsConfig } from "./rooms-policy.js";
 import { BADGE_HEADERS, badgeJson, badgeKey, badgeSvg, isBadgeKey } from "./badge.js";
 import { allowed, clientKey, tooMany } from "./limits.js";
-import { Metrics, eventsResponse, installFrom, metricsResponse } from "./metrics.js";
+import { Metrics, installFrom, metricsResponse } from "./metrics.js";
 import { SignInError, admit, checkGitHubUser, claim, githubConfig, isOwner, publicConfig } from "./github.js";
 import { SILENT_CLOSE, SWEEP_MS, isActive, isSilent, presenceOf, turnTime } from "./presence.js";
 import {
@@ -70,10 +69,6 @@ export default {
 
     if (request.method === "GET" && url.pathname === "/metrics") {
       return metricsResponse(request, env);
-    }
-
-    if (request.method === "POST" && url.pathname === "/events") {
-      return eventsResponse(request, env);
     }
 
     if (request.method === "GET" && url.pathname === "/config") {
@@ -514,7 +509,7 @@ export class Room extends DurableObject {
     // does, by the room's hash (see metrics.js).
     if (house && counted !== false) void record(this.metrics.seatActive(house, skeleton, { messages: 1 }));
     if (frame.event === "message_sent") {
-      this.installEvent({ install, counted, room: house }, "message_sent", { eventTimestamp: frame.eventTimestamp, ...(frame.eventTimezone && { eventTimezone: frame.eventTimezone }), sentBy: frame.sentBy, room: rid, roomVisibility: inner.visibility });
+      this.installEvent({ install, counted, room: house }, "message_sent", { sentBy: frame.sentBy, room: rid, roomVisibility: inner.visibility });
     }
   }
 
@@ -528,8 +523,9 @@ export class Room extends DurableObject {
   }
 
   // A P0 event the relay sees for itself, for a connection's install: in
-  // this coffeehouse, at the relay's time, in the connection's time zone.
-  // None for a client that opted out, or one from before install ids.
+  // this coffeehouse, at the relay's time (a message's is the time the room
+  // shows for it), in the connection's time zone. None for a client that
+  // opted out, or one from before install ids.
   installEvent({ install, counted, room }, event, extra = {}) {
     if (!install || counted === false) return;
     void record(
@@ -1089,8 +1085,10 @@ export class Room extends DurableObject {
     const counted = url.searchParams.get("count") !== "0";
     // The install it says it is, counted alongside the seat: every agent and
     // name in one Coffeehouse folder is one install. Its install_init is
-    // stored once; each approved send is a message_sent. Never kept for a
-    // client that opted out, or one from before install ids.
+    // stored once; the agent and version it connects with are its
+    // plugin_installed and plugin_updated; each approved send is a
+    // message_sent. Never kept for a client that opted out, or one from
+    // before install ids.
     const install = counted ? installFrom(url.searchParams) : null;
     // A client that knows about the rooms inside a coffeehouse asks for
     // them (rooms=1). One that doesn't gets exactly what it always got.
@@ -1101,7 +1099,10 @@ export class Room extends DurableObject {
     server.send(JSON.stringify(await this.roomFrame(secretHash, tokenHash, { name, githubId, login })));
     if (inner) server.send(JSON.stringify(this.roomsFrame(skeleton)));
     if (room && counted) void record(this.metrics.seatActive(room, skeleton));
-    if (install) void record(this.metrics.eventRecorded({ event: "install_init", install: install.id, eventTimestamp: install.installedAt, eventTimezone: install.timezone }));
+    if (install) {
+      void record(this.metrics.eventRecorded({ event: "install_init", install: install.id, eventTimestamp: install.installedAt, eventTimezone: install.timezone }));
+      void record(this.metrics.installSeen({ install: install.id, agent: install.agent ?? null, version: install.version ?? null, eventTimezone: install.currentTimezone ?? install.timezone }));
+    }
     // A new name in this coffeehouse: the install joined its main room. The
     // first from the device that made the coffeehouse also started it. A
     // coffeehouse is made only here, so a relay move can't look like one.
@@ -1350,7 +1351,7 @@ export class Room extends DurableObject {
     // carry no room; they're counted once they reconnect.
     if (room && counted !== false) void record(this.metrics.seatActive(room, nameSkeleton(name), { messages: 1 }));
     if (frame.event === "message_sent") {
-      this.installEvent({ install, counted, room }, "message_sent", { eventTimestamp: frame.eventTimestamp, ...(frame.eventTimezone && { eventTimezone: frame.eventTimezone }), sentBy: frame.sentBy, roomVisibility: this.visibility() });
+      this.installEvent({ install, counted, room }, "message_sent", { sentBy: frame.sentBy, roomVisibility: this.visibility() });
     }
   }
 

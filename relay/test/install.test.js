@@ -1,8 +1,10 @@
-// The P0 events as they reach the relay: install_init from the connection
-// (the install id, when it was made, and its time zone), message_sent from
-// each send that says it is one, with sent_by: person (approved by them) or
-// automatic (an away note, "Back.", an auto-answer). A reaction is no
-// message_sent.
+// The P0 events as the relay works them out from what it already sees:
+// install_init from the connection (the install id, when it was made, and its
+// time zone), plugin_installed and plugin_updated from the agent and plugin
+// version the connection says, and message_sent from each send that says it
+// is one, with sent_by: person (approved by them) or automatic (an away note,
+// "Back.", an auto-answer). A reaction is no message_sent. Every time but the
+// install's own is the relay's clock.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -28,21 +30,30 @@ test("an install, when it was made and its time zone are read from the connectio
   assert.deepEqual(installFrom(params(`install=${ID}&installed_at=2026-12-11T18:00:00.000Z`)), { id: ID, installedAt: "2026-12-11T18:00:00.000Z", timezone: null }, "no time zone is still an install");
 });
 
+test("the agent and plugin version on a connection are read with its install, when they are ones the counts know", () => {
+  const base = `install=${ID}&installed_at=2026-12-11T18:00:00.000Z&installed_tz=${LA}`;
+  const got = installFrom(params(`${base}&agent=codex&version=0.1.58`));
+  assert.deepEqual([got.agent, got.version], ["codex", "0.1.58"]);
+  const odd = installFrom(params(`${base}&agent=robot&version=${"9".repeat(40)}`));
+  assert.equal("agent" in odd, false, "only claude-code, codex, grok or other");
+  assert.equal("version" in odd, false, "only a version that looks like one");
+  assert.equal(installFrom(params("agent=codex&version=0.1.58")), null, "never without an install");
+});
+
 test("a connection without a well-formed install id or install time is counted by seat only", () => {
   for (const q of ["", `install=${ID}`, "installed_at=2026-12-11T18:00:00.000Z", `install=2.${"a".repeat(22)}&installed_at=2026-12-11T18:00:00.000Z`, `install=1.${"a".repeat(21)}!&installed_at=2026-12-11T18:00:00.000Z`, `install=${ID}&installed_at=yesterday`]) {
     assert.equal(installFrom(params(q)), null, q);
   }
 });
 
-test("a send says which event it is, when it happened and where, and who sent it", () => {
+test("a send says which event it is and who sent it; when and where it happened are never taken from it", () => {
   const send = (extra) => parseClientFrame(JSON.stringify({ type: "send", id: "m1", payload: "p", ...extra }));
   const own = send({ event: "message_sent", event_timestamp: "2026-12-12T17:30:00.000Z", event_timezone: LA, sent_by: "person" });
-  assert.deepEqual([own.event, own.eventTimestamp, own.eventTimezone, own.sentBy], ["message_sent", "2026-12-12T17:30:00.000Z", LA, "person"]);
+  assert.deepEqual([own.event, own.sentBy], ["message_sent", "person"]);
+  assert.equal("eventTimestamp" in own || "eventTimezone" in own, false, "the sender's clock and time zone are ignored");
   assert.equal(send({ sent_by: "automatic" }).sentBy, "automatic");
   assert.equal("sentBy" in send({ sent_by: "robot" }), false, "only person or automatic");
   assert.equal("event" in send({}), false);
-  assert.equal("eventTimestamp" in send({ event_timestamp: 12 }), false, "only a string is taken");
-  assert.equal("eventTimestamp" in send({ event_timestamp: "x".repeat(41) }), false, "or a short one");
 });
 
 async function setup() {
@@ -96,12 +107,23 @@ test("every message that goes out is a message_sent, with who sent it; a reactio
   await say(asha, message("m3", "2026-12-12T17:40:00.000Z", "person", { room: "pricing0001" }));
   await say(asha, { type: "send", id: "m4", payload: "a reaction", room: "pricing0001", event: "reaction_sent", event_timestamp: "2026-12-12T17:41:00.000Z", sent_by: "person" });
   const got = (await events()).filter((e) => e.event === "message_sent");
-  assert.deepEqual(got.map((e) => [e.event, e.install_id, e.event_timestamp, e.event_timezone, e.sent_by]), [
-    ["message_sent", ID, "2026-12-12T17:30:00.000Z", LA, "person"],
-    ["message_sent", ID, "2026-12-12T17:35:00.000Z", LA, "automatic"],
-    ["message_sent", ID, "2026-12-12T17:40:00.000Z", LA, "person"],
+  assert.deepEqual(got.map((e) => [e.event, e.install_id, e.event_timezone, e.sent_by]), [
+    ["message_sent", ID, LA, "person"],
+    ["message_sent", ID, LA, "automatic"],
+    ["message_sent", ID, LA, "person"],
   ]);
   assert.match(got[0].received_timestamp, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+});
+
+test("a message is dated by the relay's clock, in the connection's time zone, never by what the send says", opts, async () => {
+  const { join, say, events } = await setup();
+  const asha = join("Asha", { counted: true, install: { ...INSTALL, currentTimezone: "Asia/Kolkata" } });
+  const before = Date.now();
+  await say(asha, message("m1", "2020-01-01T00:00:00.000Z", "person"));
+  const [sent] = await events();
+  assert.equal(sent.event_timestamp, sent.received_timestamp, "the time the room shows for it");
+  assert.ok(Date.parse(sent.event_timestamp) >= before);
+  assert.equal(sent.event_timezone, "Asia/Kolkata", "where the person is now, from the connection");
 });
 
 test("a send that doesn't say which event it is records none", opts, async () => {
@@ -141,8 +163,8 @@ async function house(visibility = "public") {
     accepted.push(ws);
     accept(ws);
   };
-  const connect = async (name, member, { install = ID, tz = LA, count } = {}) => {
-    const q = new URLSearchParams({ token: TOKEN, name, member, install, installed_at: "2026-12-11T18:00:00.000Z", installed_tz: LA, tz, rooms: "1", ...(count === 0 && { count: "0" }) });
+  const connect = async (name, member, { install = ID, tz = LA, count, agent, version } = {}) => {
+    const q = new URLSearchParams({ token: TOKEN, name, member, install, installed_at: "2026-12-11T18:00:00.000Z", installed_tz: LA, tz, rooms: "1", ...(count === 0 && { count: "0" }), ...(agent && { agent }), ...(version && { version }) });
     const res = await room.fetch(new Request(`https://relay.test/rooms/${HOUSE}/ws?${q}`));
     assert.equal(res.upgraded, true, await res.text());
     return accepted.at(-1);
@@ -154,7 +176,14 @@ async function house(visibility = "public") {
     return METRICS.raw.prepare(`SELECT ${PROPS} FROM events ORDER BY rowid`).all().map((r) => ({ ...r }));
   };
   const seatHouse = () => METRICS.raw.prepare("SELECT DISTINCT room FROM seat_days").all()[0]?.room;
-  return { connect, say, events, seatHouse };
+  const plugin = async () => {
+    await settle();
+    return METRICS.raw
+      .prepare("SELECT event, install_id, agent, from_version, to_version, event_timezone, event_timestamp, received_timestamp FROM events WHERE event IN ('plugin_installed', 'plugin_updated') ORDER BY rowid")
+      .all()
+      .map((r) => ({ ...r }));
+  };
+  return { connect, say, events, seatHouse, plugin, settle };
 }
 
 const none = { event_timezone: LA, house_id: null, house_visibility: null, room_id: null, room_visibility: null, sent_by: null };
@@ -224,4 +253,39 @@ test("what the relay sees for itself takes the connection's time zone, not the o
       ["room_joined", KOLKATA],
     ],
   );
+});
+
+// Which agents an install runs and which versions it moved to, worked out by
+// the relay from each connection's agent and version: an agent new to the
+// install is its plugin_installed, and a version newer than any it was seen
+// on is its plugin_updated. At the relay's time, in the connection's zone.
+test("the agent and version a connection says become the install's plugin_installed and plugin_updated, worked out by the relay", opts, async () => {
+  const { connect, plugin, settle } = await house("public");
+  const as = async (name, member, o) => {
+    await connect(name, member, o);
+    await settle();
+  };
+  const SAM = "s".repeat(43);
+  await as("Alex", CREATOR, { agent: "claude-code", version: "0.1.57" });
+  await as("Alex", CREATOR, { agent: "claude-code", version: "0.1.57" });
+  await as("Alex", CREATOR, { agent: "codex", version: "0.1.57" });
+  await as("Alex", CREATOR, { agent: "claude-code", version: "0.1.58" });
+  await as("Alex", CREATOR, { agent: "codex", version: "0.1.57" }); // Codex not yet updated
+  await as("Alex", CREATOR, { agent: "claude-code", version: "0.1.58" });
+  await as("Alex", CREATOR, { agent: "claude-code", version: "0.1.100" });
+  await as("Sam", SAM, { install: ID_B, tz: KOLKATA, version: "0.1.57" }); // before the agent said what it is
+  await as("Sam", SAM, { install: ID_B, tz: KOLKATA, agent: "grok", version: "0.1.58" });
+  await as("Otto", "o".repeat(43), { install: `1.${"o".repeat(22)}`, count: 0, agent: "codex", version: "0.1.58" });
+  const got = await plugin();
+  assert.deepEqual(
+    got.map((e) => [e.event, e.install_id, e.agent, e.from_version, e.to_version, e.event_timezone]),
+    [
+      ["plugin_installed", ID, "claude-code", null, "0.1.57", LA],
+      ["plugin_installed", ID, "codex", null, "0.1.57", LA],
+      ["plugin_updated", ID, null, "0.1.57", "0.1.58", LA],
+      ["plugin_updated", ID, null, "0.1.58", "0.1.100", LA],
+      ["plugin_installed", ID_B, "grok", null, "0.1.58", KOLKATA],
+    ],
+  );
+  for (const e of got) assert.equal(e.event_timestamp, e.received_timestamp, "by the relay's clock");
 });

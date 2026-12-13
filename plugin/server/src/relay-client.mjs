@@ -2,7 +2,7 @@
 // Reconnects with backoff, catches up with a sync on every (re)connect, and
 // resends anything still unconfirmed. The relay de-duplicates by message id.
 
-import { currentTimezone } from "./install.mjs";
+import { currentTimezone, installAgent, installParams } from "./install.mjs";
 import { randomBytes, randomUUID } from "node:crypto";
 import { WebSocket as WsWebSocket } from "ws";
 
@@ -54,18 +54,6 @@ export async function createRoom(relayUrl, creator, visibility = null, fetchImpl
   );
   if (!res.ok) throw new Error(`relay at ${relayUrl} refused to create a room: ${res.status} ${await res.text()}`);
   return res.json();
-}
-
-// An install's own events (install.mjs's installReport), told to a relay
-// before it is in any room. Best effort: a relay from before this answers
-// 404 and an offline one nothing, and either way the person notices nothing.
-export async function reportInstall(relayUrl, body, fetchImpl = fetch) {
-  try {
-    const res = await relayFetch(relayUrl, "/events", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) }, fetchImpl);
-    return res.ok;
-  } catch {
-    return false;
-  }
 }
 
 // Which kinds of room a relay keeps (its GET /config's rooms). A relay from
@@ -164,7 +152,7 @@ export class RelayConnection {
   // commands: whether that client has the /coffeehouse:… slash commands.
   // install: { id, installedAt, timezone }, this install's id for this relay,
   // when it was made and where (see install.mjs), or null to send none.
-  // timezone: () => the machine's time zone now, for each approved send.
+  // timezone: () => the machine's time zone now, said on each connection.
   constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null, githubToken = null, client = () => null, commands = false, noCount = false, install = null, timezone = currentTimezone }) {
     this.client = client;
     this.commands = commands;
@@ -261,16 +249,15 @@ export class RelayConnection {
     // Someone who has opted out says so on every connection, and a relay
     // that counts leaves them out. Relays from before this ignore it.
     if (this.noCount) u.searchParams.set("count", "0");
-    // Which install this is, so the relay can count people rather than names,
-    // and when and where it was made (its install_init). Never sent by
-    // someone who opted out. Relays from before this ignore them.
+    // Which install this is, so the relay can count people rather than names:
+    // when and where it was made (its install_init), the time zone it is in
+    // now (someone who moved is on their new calendar), and the agent and
+    // plugin version (its plugin_installed and plugin_updated), from which
+    // the relay works out the install's events. Never sent by someone who
+    // opted out. Relays from before this ignore them.
     else if (this.install) {
-      u.searchParams.set("install", this.install.id);
-      u.searchParams.set("installed_at", this.install.installedAt);
-      if (this.install.timezone) u.searchParams.set("installed_tz", this.install.timezone);
-      // The time zone it is in now, for what the relay sees for itself
-      // (joining a room, say): someone who moved is on their new calendar.
-      u.searchParams.set("tz", this.timezone());
+      const told = installParams(this.install, { agent: installAgent(this.client()), version: this.version, timezone: this.timezone() });
+      for (const [key, value] of Object.entries(told)) u.searchParams.set(key, value);
     }
     // Ask for the rooms inside this coffeehouse. A relay from before them
     // ignores it.
@@ -567,10 +554,11 @@ export class RelayConnection {
   // (the message stays queued and goes out on the next reconnect).
   // room: the id of a room inside the coffeehouse; left out, the main room.
   // Every send says which usage event it is (message_sent, or reaction_sent
-  // for a reaction), when it went by this machine's clock, in which time
-  // zone, and who sent it: sentBy "person" (approved by them) or "automatic"
-  // (an away note, "Back.", an auto-answer). A queued send keeps its first time.
-  // Someone who opted out of the counts sends none of these: only the message.
+  // for a reaction) and who sent it: sentBy "person" (approved by them) or
+  // "automatic" (an away note, "Back.", an auto-answer). The payload is
+  // sealed, so the relay can't tell these itself. When and where are the
+  // relay's own: the time it shows for the message, and the connection's
+  // time zone. Someone who opted out of the counts sends neither.
   async send({ kind, body, reply_to = null, to = null, status = null, review = null, room = null, event = "message_sent", sentBy = "person" }, timeoutMs = 10_000) {
     if (room && !this.roomsSupported) throw new Error("this coffeehouse's relay doesn't keep rooms, or isn't connected yet");
     const id = randomUUID();
@@ -585,7 +573,7 @@ export class RelayConnection {
       id,
       payload,
       ...(room && { room }),
-      ...(!this.noCount && { event, event_timestamp: new Date().toISOString(), event_timezone: this.timezone(), sent_by: sentBy }),
+      ...(!this.noCount && { event, sent_by: sentBy }),
     };
     return new Promise((resolve) => {
       const timer = setTimeout(() => resolve(null), timeoutMs);

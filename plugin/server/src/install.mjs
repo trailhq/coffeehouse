@@ -144,19 +144,11 @@ export function installIdFor(secret, relayUrl) {
   return `1.${createHmac("sha256", Buffer.from(secret, "base64url")).update(`relay\n${origin}`).digest("base64url").slice(0, 22)}`;
 }
 
-// The install's own P0 events, kept as notes in the Coffeehouse folder so
-// they can be told to any relay, again and again (a relay keeps each once):
-// the first run of each agent on this install (plugin_installed), and each
-// version newer than any it ran before (plugin_updated, from the newest one
-// before it). A note is made once, whole, and never changed, so agents
-// starting at once don't undo each other.
-const NOTES = "install.d";
-const AGENTS = ["claude-code", "codex", "grok", "other"];
-const VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$/;
-const MAX_UPDATES = 6;
-
 // Which agent a client is, from what it calls itself in the MCP handshake.
 // Claude's other hosts (Desktop, the SDK) are not Claude Code: "other".
+const AGENTS = ["claude-code", "codex", "grok", "other"];
+const VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$/;
+
 export function installAgent(client) {
   const plain = plainClient(client);
   if (!plain) return null;
@@ -166,101 +158,20 @@ export function installAgent(client) {
   return "other";
 }
 
-// This agent's first run on the install: { firstRun, timezone }, noted now
-// if it never ran here before. Null for an agent the counts don't know.
-export function noteAgent(home, agent, { now = Date.now(), timezone = currentTimezone() } = {}) {
-  if (!AGENTS.includes(agent)) return null;
-  const note = placeOnce(path.join(home, NOTES, "agents", `${agent}.json`), { first_run: new Date(now).toISOString(), timezone });
-  return note && { firstRun: note.first_run, timezone: note.timezone ?? null };
-}
-
-// Notes this version's first run, with the newest version before it when
-// it is newer than every one this install ran: that is an update. A first
-// version, an older one (another agent still on it) or one already noted
-// is none.
-export function noteVersion(home, version, { now = Date.now(), timezone = currentTimezone() } = {}) {
-  if (typeof version !== "string" || !VERSION.test(version)) return;
-  const dir = path.join(home, NOTES, "versions");
-  const file = path.join(dir, `${version}.json`);
-  if (readNote(file)) return;
-  const newest = notedVersions(dir).at(-1) ?? null;
-  const from = newest && compareVersions(version, newest) > 0 ? newest : null;
-  placeOnce(file, { first_run: new Date(now).toISOString(), timezone, ...(from && { from }) });
-}
-
-// The install's own events, as POST /events takes them: every agent's first
-// run, and its latest updates.
-export function installEvents(home) {
-  const events = [];
-  for (const agent of AGENTS) {
-    const note = readNote(path.join(home, NOTES, "agents", `${agent}.json`));
-    if (note) events.push({ event: "plugin_installed", agent, event_timestamp: note.first_run, event_timezone: note.timezone ?? null });
-  }
-  const dir = path.join(home, NOTES, "versions");
-  const updates = [];
-  for (const version of notedVersions(dir)) {
-    const note = readNote(path.join(dir, `${version}.json`));
-    if (note && typeof note.from === "string" && VERSION.test(note.from)) {
-      updates.push({ event: "plugin_updated", from_version: note.from, to_version: version, event_timestamp: note.first_run, event_timezone: note.timezone ?? null });
-    }
-  }
-  return [...events, ...updates.slice(-MAX_UPDATES)];
-}
-
-// What a relay is told: the install's id there (never the secret), when and
-// where it was made, the time zone it is in now, and its own events.
-export function installReport(made, relayUrl, events, { timezone = currentTimezone() } = {}) {
+// What a connection tells its relay about the install, for the relay's usage
+// counts: its id there (never the secret), when and where it was made, the
+// time zone it is in now, and the agent and plugin version on this
+// connection, once the agent has said what it is. The relay works the
+// install's events out from these and from what it sees (see the relay's
+// metrics.js): nothing is sent for the counts alone, and only to the relay
+// of a coffeehouse the person is in.
+export function installParams({ id, installedAt, timezone: madeIn }, { agent = null, version = null, timezone }) {
   return {
-    install: installIdFor(made.secret, relayUrl),
-    installed_at: made.createdAt,
-    ...(made.timezone && { installed_tz: made.timezone }),
+    install: id,
+    installed_at: installedAt,
+    ...(madeIn && { installed_tz: madeIn }),
     tz: timezone,
-    events,
+    ...(AGENTS.includes(agent) && { agent }),
+    ...(typeof version === "string" && VERSION.test(version) && { version }),
   };
-}
-
-function notedVersions(dir) {
-  return entries(dir)
-    .filter((f) => f.endsWith(".json"))
-    .map((f) => f.slice(0, -".json".length))
-    .filter((v) => VERSION.test(v))
-    .sort(compareVersions);
-}
-
-// 0.1.9 before 0.1.10: number parts as numbers, anything else as text.
-function compareVersions(a, b) {
-  const pa = a.split(/[.+-]/);
-  const pb = b.split(/[.+-]/);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const x = pa[i] ?? "";
-    const y = pb[i] ?? "";
-    if (x === y) continue;
-    const nx = /^\d+$/.test(x) ? Number(x) : NaN;
-    const ny = /^\d+$/.test(y) ? Number(y) : NaN;
-    if (!Number.isNaN(nx) && !Number.isNaN(ny)) return nx - ny;
-    return x < y ? -1 : 1;
-  }
-  return 0;
-}
-
-// A note made once and never changed: the one already there, or this one.
-function placeOnce(file, note) {
-  const existing = readNote(file);
-  if (existing) return existing;
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    publish(file, JSON.stringify(note));
-    return note;
-  } catch (err) {
-    return err.code === "EEXIST" ? readNote(file) : null;
-  }
-}
-
-function readNote(file) {
-  try {
-    const note = JSON.parse(fs.readFileSync(file, "utf8"));
-    return note && typeof note.first_run === "string" && !Number.isNaN(Date.parse(note.first_run)) ? note : null;
-  } catch {
-    return null;
-  }
 }

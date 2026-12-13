@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS events (
   sent_by TEXT,                      -- message_sent: person (with their yes) or automatic
   agent TEXT,                        -- plugin_installed: claude-code, codex, grok or other
   from_version TEXT,                 -- plugin_updated: the version it ran before
-  to_version TEXT,                   -- plugin_updated: the version it runs now
+  to_version TEXT,                   -- plugin_updated: the version it runs now; plugin_installed: the first it was seen on
   house_id TEXT,                     -- the coffeehouse, as the seat counts' hash of its id
   house_visibility TEXT,             -- public or private
   room_id TEXT,                      -- main, or a hash of the coffeehouse's and the room's ids

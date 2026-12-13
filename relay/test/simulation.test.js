@@ -1,7 +1,9 @@
 // The simulated week (test/simulation.js): ten people across three install
-// days, run through the relay's own Worker and Room code and the plugin's own
-// install notes, on a simulated clock. What it must read as is set down here,
-// worked out by hand from the story, before the run.
+// days, run through the relay's own Worker and Room code and what the
+// plugin's own code puts on each connection, on a simulated clock. What it
+// must read as is set down here, worked out by hand from the story, before
+// the run. Jordan installs and never joins a room, so no relay hears of
+// Jordan: an install is counted once it connects to a relay.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -15,11 +17,11 @@ test("the simulated week reads as designed: Install -> Join Room -> Message per 
   assert.deepEqual(funnel, [
     { cohort: "2026-12-18", installs: 2, d0Joined: 2, d0Usage: 2, d1Usage: 1, d0JoinRate: 1, d0Rate: 1, d1Rate: 0.5 },
     { cohort: "2026-12-16", installs: 3, d0Joined: 2, d0Usage: 2, d1Usage: 1, d0JoinRate: 0.67, d0Rate: 0.67, d1Rate: 0.33 },
-    { cohort: "2026-12-14", installs: 4, d0Joined: 3, d0Usage: 1, d1Usage: 2, d0JoinRate: 0.75, d0Rate: 0.25, d1Rate: 0.5 },
+    { cohort: "2026-12-14", installs: 3, d0Joined: 3, d0Usage: 1, d1Usage: 2, d0JoinRate: 1, d0Rate: 0.33, d1Rate: 0.67 },
   ]);
 });
 
-test("the simulated week's tables: two coffeehouses, nine installs, nobody who opted out", opts, async () => {
+test("the simulated week's tables: two coffeehouses, eight installs, nobody who opted out or never connected", opts, async () => {
   const { db, people } = await runSimulation();
   const all = (sql) => db.raw.prepare(sql).all().map((r) => ({ ...r }));
   const id = Object.fromEntries(people.map((p) => [p.name, p.installId]));
@@ -29,9 +31,10 @@ test("the simulated week's tables: two coffeehouses, nine installs, nobody who o
     { created_by: id.Riley, visibility: "private", installs_joined: 2 },
   ]);
   const installs = Object.fromEntries(all("SELECT install_id, first_agent, latest_version, first_room_at, messages FROM installs").map((r) => [r.install_id, r]));
-  assert.equal(Object.keys(installs).length, 9, "Quinn opted out: no install");
+  assert.equal(Object.keys(installs).length, 8, "Quinn opted out and Jordan never connected: no install for either");
   assert.equal(id.Quinn, null);
-  assert.equal(installs[id.Jordan].first_room_at, null, "Jordan installed and never joined a room, and still counts");
+  assert.ok(id.Jordan, "Jordan's install is made on Jordan's machine");
+  assert.equal(installs[id.Jordan], undefined, "and no relay hears of it until Jordan joins a room");
   assert.equal(installs[id.Alex].first_agent, "claude-code", "the agent Alex started with, though Codex came later");
   assert.equal(installs[id.Taylor].latest_version, "0.1.59");
   assert.equal(installs[id.Riley].messages, 1, "Riley's auto-answer isn't Riley's usage");

@@ -168,14 +168,16 @@ export function month({ seed = 20261201, from = "2026-12-01", installDays = 30, 
   return { timeline, names, optedOut, truth, houses };
 }
 
-// The MIS the truth gives, one row a day, in the relay's shape.
+// The MIS the truth gives, one row a day, in the relay's shape. An install
+// counts once it connects to the relay, so someone who never joins a
+// coffeehouse is in no day's installs.
 export function expectedMis(truth, from, to) {
   const rows = [];
   for (let day = from; day <= to; day = addDays(day, 1)) {
     const r = { day, users: 0, users_claude_code: 0, users_codex: 0, users_grok: 0, users_other: 0, messages: 0, messages_claude_code: 0, messages_codex: 0, messages_grok: 0, messages_other: 0, installs: 0, d0_joined: 0, d0: 0, d1: 0, d2: 0, d3: 0, d4: 0, d5: 0, d6: 0, d7: 0, d7_plus: 0, unknown_age: 0 };
     for (const p of truth) {
       const agent = p.agent.replace("-", "_");
-      if (p.installDay === day) {
+      if (p.installDay === day && p.joinDay !== null) {
         r.installs += 1;
         if (p.joinDay === day) r.d0_joined += 1;
       }

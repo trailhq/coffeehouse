@@ -10,16 +10,18 @@
 //
 // Installs count people rather than names: an install is one Coffeehouse
 // folder on one machine, under an id the plugin made for this relay alone.
-// Its P0 events (migrations/0002_events.sql) say which coffeehouses and rooms
-// it started, joined and sent in, by the same hashes, so the counts can link
-// one install's coffeehouses. Never a name, a room id or message text.
+// Its P0 events (migrations/0002_events.sql) say which agents and versions it
+// runs and which coffeehouses and rooms it started, joined and sent in, by
+// the same hashes, so the counts can link one install's coffeehouses. Never a
+// name, a room id or message text. The relay works each event out from what
+// its connections already carry: nothing is sent to it for the counts alone,
+// so an install no relay of its own connects to is counted by none.
 //
 // A client that connects with count=0 is left out entirely (see index.js);
 // the plugin sends that for anyone who opted out.
 //
 //   GET /metrics   Authorization: Bearer <METRICS_TOKEN>   -> report()
 
-import { allowed, clientKey, tooMany } from "./limits.js";
 import { safeEqual, sha256 } from "./protocol.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -51,9 +53,10 @@ async function seatHash(room, skeleton) {
 
 // The install a connection says it is: the id the plugin made for this relay
 // ("1." and 22 base64url characters), when the install was made (an ISO 8601
-// time) and its time zone (a name, or null when it isn't a real one). Null
-// when the id or the time is missing or malformed: that connection is counted
-// by seat only.
+// time) and its time zone (a name, or null when it isn't a real one), with
+// the agent and plugin version on this connection when they're ones the
+// counts know. Null when the id or the time is missing or malformed: that
+// connection is counted by seat only.
 const INSTALL_ID = /^1\.[A-Za-z0-9_-]{22}$/;
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 
@@ -65,7 +68,16 @@ export function installFrom(params) {
   // The connection's own time zone (tz), for what the relay sees for itself:
   // a person who moved since installing is on their new calendar.
   const now = params.get("tz");
-  return { id, installedAt: new Date(Date.parse(installedAt)).toISOString(), timezone: isTimeZone(tz) ? tz : null, ...(isTimeZone(now) && { currentTimezone: now }) };
+  const agent = params.get("agent");
+  const version = params.get("version");
+  return {
+    id,
+    installedAt: new Date(Date.parse(installedAt)).toISOString(),
+    timezone: isTimeZone(tz) ? tz : null,
+    ...(isTimeZone(now) && { currentTimezone: now }),
+    ...(AGENTS.has(agent) && { agent }),
+    ...(VERSION.test(version ?? "") && { version }),
+  };
 }
 
 // A time zone name the runtime knows, such as America/Los_Angeles.
@@ -77,6 +89,22 @@ export function isTimeZone(tz) {
   } catch {
     return false;
   }
+}
+
+// 0.1.9 before 0.1.10: number parts as numbers, anything else as text.
+function compareVersions(a, b) {
+  const pa = a.split(/[.+-]/);
+  const pb = b.split(/[.+-]/);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] ?? "";
+    const y = pb[i] ?? "";
+    if (x === y) continue;
+    const nx = /^\d+$/.test(x) ? Number(x) : NaN;
+    const ny = /^\d+$/.test(y) ? Number(y) : NaN;
+    if (!Number.isNaN(nx) && !Number.isNaN(ny)) return nx - ny;
+    return x < y ? -1 : 1;
+  }
+  return 0;
 }
 
 // The person's own calendar date at a moment: YYYY-MM-DD in their time zone,
@@ -131,7 +159,8 @@ export class Metrics {
   }
 
   // A P0 event from an install, with its own properties and no others:
-  // agent on plugin_installed, the two versions on plugin_updated, sent_by on
+  // agent (and the version it was first seen on) on plugin_installed, the two
+  // versions on plugin_updated, sent_by on
   // message_sent, and the coffeehouse and room on the events that happen in
   // one. Each is kept once (see the migration's indexes), and one missing
   // what makes it that event (plugin_installed without a known agent, say)
@@ -145,6 +174,7 @@ export class Metrics {
     if (event === "plugin_installed") {
       if (!AGENTS.has(agent)) return;
       own.agent = agent;
+      if (VERSION.test(toVersion ?? "")) own.to_version = toVersion;
     }
     if (event === "plugin_updated") {
       if (!VERSION.test(fromVersion ?? "") || !VERSION.test(toVersion ?? "")) return;
@@ -174,6 +204,38 @@ export class Metrics {
       )
       .bind(event, install, happened, isTimeZone(eventTimezone) ? eventTimezone : null, received, ...columns.map((c) => own[c]))
       .run();
+  }
+
+  // What a connection's agent and plugin version say about its install: an
+  // agent not yet seen on it is its plugin_installed, with the version it was
+  // first seen on, and a version newer than any it was seen on is its
+  // plugin_updated, from the newest before. An older version is another agent
+  // not yet updated: none. Both at the relay's time, in the connection's time
+  // zone. A connection from before the agent said what it is (agent null)
+  // sets nothing for the versions to start from.
+  async installSeen({ install, agent = null, version = null, eventTimezone = null, now = Date.now() }) {
+    if (!this.db || typeof install !== "string" || !INSTALL_ID.test(install)) return;
+    const seen = (
+      await this.db
+        .prepare(
+          `SELECT agent, to_version FROM events WHERE event = 'plugin_installed' AND install_id = ?
+           UNION ALL SELECT agent, to_version FROM events WHERE event = 'plugin_updated' AND install_id = ?`,
+        )
+        .bind(install, install)
+        .all()
+    ).results;
+    const newest = seen
+      .map((e) => e.to_version)
+      .filter((v) => VERSION.test(v ?? ""))
+      .sort(compareVersions)
+      .at(-1);
+    const running = VERSION.test(version ?? "") ? version : null;
+    if (AGENTS.has(agent) && !seen.some((e) => e.agent === agent)) {
+      await this.eventRecorded({ event: "plugin_installed", install, agent, toVersion: running, eventTimezone, now });
+    }
+    if (running && newest && compareVersions(running, newest) > 0) {
+      await this.eventRecorded({ event: "plugin_updated", install, fromVersion: newest, toVersion: running, eventTimezone, now });
+    }
   }
 
   async badgeViewed(room, now = Date.now()) {
@@ -444,46 +506,6 @@ export class Metrics {
 
 // GET /metrics. 404 when metrics are off or no METRICS_TOKEN is set, so a
 // deployment without them doesn't advertise the route.
-// POST /events: an install's own P0 events, told before it is in any room,
-// so an install that never joins one still counts. Its install_init (from
-// the install itself), and from its list only plugin_installed and
-// plugin_updated: rooms and messages the relay sees for itself. Counted
-// against the address's connection allowance. 204 whether or not a usage
-// database is bound; 400 for a body with no well-formed install.
-const TOLD = new Set(["plugin_installed", "plugin_updated"]);
-const MAX_TOLD = 10;
-
-export async function eventsResponse(request, env) {
-  if (!(await allowed(env.LIMIT_CONNECTS, clientKey(request)))) return tooMany("events");
-  let body;
-  try {
-    body = await request.json();
-  } catch {
-    return new Response("expected a JSON body", { status: 400 });
-  }
-  const text = (v) => (typeof v === "string" ? v : null);
-  const install = installFrom({ get: (key) => text(body?.[key]) });
-  if (!install) return new Response("expected an install id and when it was made", { status: 400 });
-  const m = new Metrics(env.METRICS);
-  if (m.enabled) {
-    await m.eventRecorded({ event: "install_init", install: install.id, eventTimestamp: install.installedAt, eventTimezone: install.timezone });
-    const told = Array.isArray(body.events) ? body.events.slice(0, MAX_TOLD) : [];
-    for (const e of told) {
-      if (!TOLD.has(e?.event)) continue;
-      await m.eventRecorded({
-        event: e.event,
-        install: install.id,
-        eventTimestamp: text(e.event_timestamp),
-        eventTimezone: text(e.event_timezone) ?? install.currentTimezone ?? install.timezone,
-        agent: text(e.agent),
-        fromVersion: text(e.from_version),
-        toVersion: text(e.to_version),
-      });
-    }
-  }
-  return new Response(null, { status: 204 });
-}
-
 export async function metricsResponse(request, env) {
   const token = env.METRICS_TOKEN;
   if (!env.METRICS || !token) return new Response("not found", { status: 404 });
