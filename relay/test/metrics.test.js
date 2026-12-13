@@ -297,6 +297,44 @@ test("the MIS counts each day's users by how old their install is, and by the ag
   for (const r of mis) assert.equal(r.d0 + r.d1 + r.d2 + r.d3 + r.d4 + r.d5 + r.d6 + r.d7 + r.d7_plus + r.unknown_age, r.users, `${r.day}: the ages add up to the users`);
 });
 
+// The MIS reads the installs its days need, not every install there ever
+// was: those made in them (installs, D0 joins), and those whose person sent
+// something in them (their age and agent).
+test("the MIS reads only the installs its days need: those made in them, and those that sent something in them", async () => {
+  const db = fakeD1();
+  const read = new Set();
+  const prepare = db.prepare.bind(db);
+  db.prepare = (sql) => {
+    const stmt = prepare(sql);
+    const all = stmt.all.bind(stmt);
+    stmt.all = async () => {
+      const got = await all();
+      if (/'install_init'|'plugin_installed'/.test(sql)) for (const r of got.results) read.add(r.install_id);
+      return got;
+    };
+    return stmt;
+  };
+  const m = new Metrics(db);
+  const ev = (event, install, at, extra = {}) => m.eventRecorded({ event, install, eventTimestamp: at, eventTimezone: LA, now: Date.parse(at) + 1000, ...extra });
+  const house = { house: "a1b2c3d4e5f6a7b8c9d0e1f2", houseVisibility: "public", roomVisibility: "public" };
+  const OLD_QUIET = `1.${"q".repeat(22)}`;
+  // A: installed in November, talks on Dec 5 (D7+). B: installed Dec 3, never talks. OLD_QUIET: installed and last talked in November.
+  await ev("install_init", INSTALL_A, "2026-11-01T18:00:00.000Z");
+  await ev("plugin_installed", INSTALL_A, "2026-11-01T18:00:00.000Z", { agent: "codex" });
+  await ev("message_sent", INSTALL_A, "2026-12-05T19:00:00.000Z", { ...house, sentBy: "person" });
+  await ev("install_init", INSTALL_B, "2026-12-03T18:00:00.000Z");
+  await ev("plugin_installed", INSTALL_B, "2026-12-03T18:00:00.000Z", { agent: "claude-code" });
+  await ev("install_init", OLD_QUIET, "2026-11-01T18:00:00.000Z");
+  await ev("plugin_installed", OLD_QUIET, "2026-11-01T18:00:00.000Z", { agent: "claude-code" });
+  await ev("message_sent", OLD_QUIET, "2026-11-05T19:00:00.000Z", { ...house, sentBy: "person" });
+
+  const mis = await m.mis("2026-12-01", "2026-12-10");
+  const day = (d) => mis.find((r) => r.day === d);
+  assert.deepEqual([day("2026-12-05").users_codex, day("2026-12-05").d7_plus], [1, 1], "A's agent and age are known");
+  assert.equal(day("2026-12-03").installs, 1, "B counts as an install");
+  assert.deepEqual([...read].sort(), [INSTALL_A, INSTALL_B].sort(), "the quiet November install isn't read");
+});
+
 test("GET /metrics gives the MIS from a day the caller names up to asOf, at most 92 days of it", async () => {
   const env = { METRICS: fakeD1(), METRICS_TOKEN: "s3cret" };
   const get = (q) => metricsResponse(new Request(`https://relay/metrics?${q}`, { headers: { Authorization: "Bearer s3cret" } }), env);

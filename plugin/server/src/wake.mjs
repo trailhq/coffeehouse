@@ -50,20 +50,25 @@ export const WOKEN_REVIEW_REFUSAL =
 // or a woken review's findings) is sent as automatic, not as the person's,
 // so the usage counts don't count it as theirs. The gate notes it in the
 // hook state, and the server's send that answers that question takes the
-// note. A note is kept ten minutes, and taken once. Both return the change
-// to the hook state, for updateHookState.
+// note. A note is kept ten minutes, and taken once. Numbers repeat across
+// the rooms of a coffeehouse, so a note is for one room's question: `room`
+// is the room's id, null for the main room. Both return the change to the
+// hook state, for updateHookState.
 export const AUTOMATIC_NOTE_MS = 10 * 60 * 1000;
 
-export function noteAutomaticAnswer(h, replyTo, now = Date.now()) {
+const automaticKey = (room, replyTo) => `${room || "main"}:${replyTo}`;
+
+export function noteAutomaticAnswer(h, room, replyTo, now = Date.now()) {
   const fresh = Object.entries(h?.automaticAnswers ?? {}).filter(([, at]) => Number.isFinite(at) && now - at < AUTOMATIC_NOTE_MS);
-  return { automaticAnswers: { ...Object.fromEntries(fresh), [replyTo]: now } };
+  return { automaticAnswers: { ...Object.fromEntries(fresh), [automaticKey(room, replyTo)]: now } };
 }
 
-export function takeAutomaticAnswer(h, replyTo, now = Date.now()) {
+export function takeAutomaticAnswer(h, room, replyTo, now = Date.now()) {
   const notes = h?.automaticAnswers ?? {};
-  if (!(replyTo in notes)) return { automatic: false, change: null };
-  const at = notes[replyTo];
-  const { [replyTo]: _taken, ...rest } = notes;
+  const key = automaticKey(room, replyTo);
+  if (!(key in notes)) return { automatic: false, change: null };
+  const at = notes[key];
+  const { [key]: _taken, ...rest } = notes;
   return { automatic: Number.isFinite(at) && now - at >= 0 && now - at < AUTOMATIC_NOTE_MS, change: { automaticAnswers: rest } };
 }
 

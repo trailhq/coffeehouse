@@ -753,24 +753,31 @@ test("the answerable step says whether a question is waiting on the person", () 
   assert.deepEqual(answerable(2, ["Riley"]), { ok: false, why: "to" }, "to someone else");
   assert.deepEqual(answerable(3), { ok: false, why: "question" }, "put to someone else");
   assert.deepEqual(answerable(99), { ok: false, why: "question" }, "no such question");
-  assert.deepEqual(Object.keys(store.hookState().automaticAnswers ?? {}), ["2"], "the one it lets out is noted as going without the person");
+  assert.deepEqual(Object.keys(store.hookState().automaticAnswers ?? {}), ["main:2"], "the one it lets out is noted, for this room, as going without the person");
 });
 
 // What goes out with nobody at the keyboard is sent as automatic, not as the
 // person's: the gate notes the answer it lets out, and the send that answers
 // that question takes the note. A note is kept ten minutes, and taken once.
-test("an answer let out with nobody at the keyboard is noted, and the send that takes the note is automatic", () => {
+// Numbers repeat across the rooms of a coffeehouse, so a note is for one
+// room's question: null is the main room.
+test("an answer let out with nobody at the keyboard is noted for its room, and the send that takes the note is automatic", () => {
   const at = 1_000_000;
-  let h = { ...noteAutomaticAnswer({}, 2, at) };
-  h = { ...h, ...noteAutomaticAnswer(h, 5, at) };
-  const other = takeAutomaticAnswer(h, 3, at + 1000);
+  const PRICING = "0123456789abcdef";
+  let h = { ...noteAutomaticAnswer({}, null, 2, at) };
+  h = { ...h, ...noteAutomaticAnswer(h, null, 5, at) };
+  const other = takeAutomaticAnswer(h, null, 3, at + 1000);
   assert.deepEqual(other, { automatic: false, change: null }, "another question's answer is the person's");
-  const taken = takeAutomaticAnswer(h, 2, at + 1000);
+  assert.deepEqual(takeAutomaticAnswer(h, PRICING, 2, at + 1000), { automatic: false, change: null }, "#2 in another room is another question: its answer is the person's");
+  const taken = takeAutomaticAnswer(h, null, 2, at + 1000);
   assert.equal(taken.automatic, true);
   h = { ...h, ...taken.change };
-  assert.equal(takeAutomaticAnswer(h, 2, at + 2000).automatic, false, "taken once");
-  const late = takeAutomaticAnswer(h, 5, at + AUTOMATIC_NOTE_MS);
+  assert.equal(takeAutomaticAnswer(h, null, 2, at + 2000).automatic, false, "taken once");
+  const late = takeAutomaticAnswer(h, null, 5, at + AUTOMATIC_NOTE_MS);
   assert.equal(late.automatic, false, "a note older than ten minutes is stale");
   assert.deepEqual({ ...h, ...late.change }.automaticAnswers, {}, "and dropped");
-  assert.deepEqual(Object.keys(noteAutomaticAnswer({ automaticAnswers: { 7: at } }, 8, at + AUTOMATIC_NOTE_MS).automaticAnswers), ["8"], "noting drops stale notes");
+  h = { ...noteAutomaticAnswer({}, PRICING, 2, at) };
+  assert.equal(takeAutomaticAnswer(h, null, 2, at + 1000).automatic, false, "a note in a room inside the coffeehouse isn't main's #2");
+  assert.equal(takeAutomaticAnswer(h, PRICING, 2, at + 1000).automatic, true, "it is that room's");
+  assert.deepEqual(Object.keys(noteAutomaticAnswer({ automaticAnswers: { "main:7": at } }, PRICING, 8, at + AUTOMATIC_NOTE_MS).automaticAnswers), [`${PRICING}:8`], "noting drops stale notes");
 });

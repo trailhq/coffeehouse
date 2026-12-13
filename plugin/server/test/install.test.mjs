@@ -119,6 +119,17 @@ test("every message says it is a message_sent, when and where it went, and who s
   assert.deepEqual([reaction.event, reaction.sent_by], ["reaction_sent", "person"]);
 });
 
+test("someone who opted out sends messages with no usage fields: nothing of when, where or who leaves the machine", async () => {
+  const conn = new RelayConnection({ store: new Store(tmpHome(), "/projects/demo"), room: roomFor(), noCount: true, timezone: () => LA });
+  const frames = [];
+  conn.ws = { readyState: 1, send: (wire) => frames.push(JSON.parse(wire)) };
+  await conn.send({ kind: "ask", body: "which relay?" }, 5);
+  await conn.send({ kind: "tell", body: "Back.", status: "back", sentBy: "automatic" }, 5);
+  await conn.send({ kind: "react", body: "done", reply_to: 1, event: "reaction_sent" }, 5);
+  assert.equal(frames.length, 3);
+  for (const frame of frames) assert.deepEqual(Object.keys(frame).sort(), ["id", "payload", "type"], `${frame.type}: only the message itself`);
+});
+
 // An install's own P0 events, told to a relay before it is in any room:
 // which agents it has run in (plugin_installed) and which versions it
 // updated to (plugin_updated), each noted once in the Coffeehouse folder.

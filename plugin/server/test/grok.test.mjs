@@ -597,7 +597,7 @@ test("with auto-answer on, a woken Grok turn may send answers, though Grok runs 
   assert.equal(send({ kind: "tell", body: "hello" }), "deny", "only answers");
   assert.equal(store.hookState().automaticAnswers, undefined, "nothing let out, nothing noted");
   assert.equal(send({ kind: "answer", reply_to: 1, body: "yes" }), "allow");
-  assert.deepEqual(Object.keys(store.hookState().automaticAnswers), ["1"], "the answer let out is noted as going without the person");
+  assert.deepEqual(Object.keys(store.hookState().automaticAnswers), ["main:1"], "the answer let out is noted, for this room, as going without the person");
   grokHook("tool", {
     home,
     folder,

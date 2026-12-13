@@ -570,6 +570,7 @@ export class RelayConnection {
   // for a reaction), when it went by this machine's clock, in which time
   // zone, and who sent it: sentBy "person" (approved by them) or "automatic"
   // (an away note, "Back.", an auto-answer). A queued send keeps its first time.
+  // Someone who opted out of the counts sends none of these: only the message.
   async send({ kind, body, reply_to = null, to = null, status = null, review = null, room = null, event = "message_sent", sentBy = "person" }, timeoutMs = 10_000) {
     if (room && !this.roomsSupported) throw new Error("this coffeehouse's relay doesn't keep rooms, or isn't connected yet");
     const id = randomUUID();
@@ -584,10 +585,7 @@ export class RelayConnection {
       id,
       payload,
       ...(room && { room }),
-      event,
-      event_timestamp: new Date().toISOString(),
-      event_timezone: this.timezone(),
-      sent_by: sentBy,
+      ...(!this.noCount && { event, event_timestamp: new Date().toISOString(), event_timezone: this.timezone(), sent_by: sentBy }),
     };
     return new Promise((resolve) => {
       const timer = setTimeout(() => resolve(null), timeoutMs);

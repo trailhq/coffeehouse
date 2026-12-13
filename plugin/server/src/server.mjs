@@ -1460,7 +1460,7 @@ tool(
     if (kind === "answer" && Number.isInteger(reply_to)) {
       try {
         store.updateHookState((h) => {
-          const taken = takeAutomaticAnswer(h, reply_to);
+          const taken = takeAutomaticAnswer(h, view.rid, reply_to);
           if (taken.automatic) sentBy = "automatic";
           return taken.change;
         });

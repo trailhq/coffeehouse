@@ -279,12 +279,22 @@ export class Metrics {
     const all = async (sql, ...args) => (await this.db.prepare(sql).bind(...args).all()).results;
     const since = `${addDays(from, -1)}T00:00:00.000Z`;
     const until = `${addDays(to, 2)}T00:00:00.000Z`;
+    // Only the installs these days need: those made in them (installs, D0
+    // joins) and those whose person sent something in them (age, agent).
+    const senders = `SELECT install_id FROM events WHERE event = 'message_sent' AND sent_by = 'person' AND event_timestamp >= ? AND event_timestamp < ?`;
     const installed = new Map();
-    for (const i of await all(`SELECT install_id, event_timestamp, event_timezone FROM events WHERE event = 'install_init'`)) {
+    for (const i of await all(
+      `SELECT install_id, event_timestamp, event_timezone FROM events WHERE event = 'install_init'
+       AND ((event_timestamp >= ? AND event_timestamp < ?) OR install_id IN (${senders}))`,
+      since,
+      until,
+      since,
+      until,
+    )) {
       installed.set(i.install_id, { day: localDate(i.event_timestamp, i.event_timezone), tz: i.event_timezone });
     }
     const agent = new Map();
-    for (const a of await all(`SELECT install_id, agent FROM events WHERE event = 'plugin_installed' ORDER BY event_timestamp, rowid`)) {
+    for (const a of await all(`SELECT install_id, agent FROM events WHERE event = 'plugin_installed' AND install_id IN (${senders}) ORDER BY event_timestamp, rowid`, since, until)) {
       if (!agent.has(a.install_id)) agent.set(a.install_id, a.agent);
     }
     const kind = (id) => (["claude-code", "codex", "grok"].includes(agent.get(id)) ? agent.get(id).replace("-", "_") : "other");

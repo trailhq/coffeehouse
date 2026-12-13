@@ -248,7 +248,7 @@ if (event === "answerable") {
   const why = room ? unanswerable(Number(args[1]), to) : "question";
   // It goes out next, with nobody at the keyboard: noted, so it is sent as
   // automatic (see noteAutomaticAnswer).
-  if (!why) house.updateHookState((h) => noteAutomaticAnswer(h, Number(args[1])));
+  if (!why) house.updateHookState((h) => noteAutomaticAnswer(h, store.rid, Number(args[1])));
   emit(why ? { ok: false, why } : { ok: true });
   process.exit(0);
 }
@@ -732,7 +732,7 @@ function gateTool() {
   if (why === "to") return denyTool("with nobody at the keyboard, an answer goes back to whoever asked, and to no one else. Draft it and show it to your user for a yes.");
   if (wokenReviewRefused(args.review)) return denyTool(WOKEN_REVIEW_REFUSAL);
   // Let out with nobody at the keyboard: noted, so it is sent as automatic.
-  house.updateHookState((h) => noteAutomaticAnswer(h, args.reply_to));
+  house.updateHookState((h) => noteAutomaticAnswer(h, store.rid, args.reply_to));
 }
 
 // An answer a woken turn delivered, noted for the inbox's "answered for you".

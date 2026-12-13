@@ -510,7 +510,8 @@ export class Room extends DurableObject {
       .one();
     this.sendRoom(rid, JSON.stringify(toWire(row)));
     // Counted against the coffeehouse and the seat, as a main-room message
-    // is: the counts never say which room.
+    // is: the seat counts never say which room. The install's message_sent
+    // does, by the room's hash (see metrics.js).
     if (house && counted !== false) void record(this.metrics.seatActive(house, skeleton, { messages: 1 }));
     if (frame.event === "message_sent") {
       this.installEvent({ install, counted, room: house }, "message_sent", { eventTimestamp: frame.eventTimestamp, ...(frame.eventTimezone && { eventTimezone: frame.eventTimezone }), sentBy: frame.sentBy, room: rid, roomVisibility: inner.visibility });
