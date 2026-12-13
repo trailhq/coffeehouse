@@ -175,18 +175,28 @@ export function month({ seed = 20261201, from = "2026-12-01", installDays = 30, 
   return { timeline, names, optedOut, truth, houses };
 }
 
-// The MIS the truth gives, one row a day, in the relay's shape. An install
-// counts once it connects to the relay, so someone who never joins a
-// coffeehouse is in no day's installs. Messages are under the agent each was
-// sent from; a person who sent from two agents that day is a user of each.
+// The MIS the truth gives, one row a day, in the relay's shape. A person's D0
+// is the day of their first message; the lag is how many days after
+// installing that was. Someone who joined a coffeehouse and hasn't sent yet is
+// joined_not_sent; someone who never joins is in no number. Messages are under
+// the agent each was sent from; a person who sent from two agents that day is
+// a user of each. As a D0 day, back_d1 to back_d7 count that day's new users
+// who sent something exactly n days later, and back_d7_plus those who sent on
+// any day 8 or more days later, up to `to`; null where that day hasn't come.
 export function expectedMis(truth, from, to) {
   const rows = [];
   for (let day = from; day <= to; day = addDays(day, 1)) {
-    const r = { day, users: 0, users_claude_code: 0, users_codex: 0, users_grok: 0, users_other: 0, messages: 0, messages_claude_code: 0, messages_codex: 0, messages_grok: 0, messages_other: 0, installs: 0, d0_joined: 0, d0: 0, d1: 0, d2: 0, d3: 0, d4: 0, d5: 0, d6: 0, d7: 0, d7_plus: 0, unknown_age: 0 };
+    const r = { day, users: 0, users_claude_code: 0, users_codex: 0, users_grok: 0, users_other: 0, messages: 0, messages_claude_code: 0, messages_codex: 0, messages_grok: 0, messages_other: 0, lag_0: 0, lag_1: 0, lag_2_3: 0, lag_4_7: 0, lag_8_plus: 0, joined_not_sent: 0, d0: 0, d1: 0, d2: 0, d3: 0, d4: 0, d5: 0, d6: 0, d7: 0, d7_plus: 0, unknown_age: 0 };
+    for (let n = 1; n <= 7; n++) r[`back_d${n}`] = addDays(day, n) <= to ? 0 : null;
+    r.back_d7_plus = addDays(day, 8) <= to ? 0 : null;
     for (const p of truth) {
-      if (p.installDay === day && p.joinDay !== null) {
-        r.installs += 1;
-        if (p.joinDay === day) r.d0_joined += 1;
+      const first = Object.keys(p.sends).sort()[0] ?? null;
+      if (p.joinDay !== null && p.joinDay <= day && (first === null || first > day)) r.joined_not_sent += 1;
+      if (first === day) {
+        const lag = between(p.installDay, first);
+        r[lag === 0 ? "lag_0" : lag === 1 ? "lag_1" : lag <= 3 ? "lag_2_3" : lag <= 7 ? "lag_4_7" : "lag_8_plus"] += 1;
+        for (let n = 1; n <= 7; n++) if (r[`back_d${n}`] !== null && p.sends[addDays(day, n)]) r[`back_d${n}`] += 1;
+        if (r.back_d7_plus !== null && Object.keys(p.sends).some((d) => d >= addDays(day, 8) && d <= to)) r.back_d7_plus += 1;
       }
       const sent = p.sends[day] ?? 0;
       if (!sent) continue;
@@ -196,7 +206,7 @@ export function expectedMis(truth, from, to) {
         r[`users_${agent.replace("-", "_")}`] += 1;
         r[`messages_${agent.replace("-", "_")}`] += n;
       }
-      const age = between(p.installDay, day);
+      const age = between(first, day);
       if (age >= 8) r.d7_plus += 1;
       else r[`d${age}`] += 1;
     }

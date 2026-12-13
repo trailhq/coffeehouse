@@ -113,6 +113,30 @@ export function localDate(iso, tz) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: tz || "UTC", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
 }
 
+const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY_MS);
+const lagOf = (days) => (days <= 0 ? "lag_0" : days === 1 ? "lag_1" : days <= 3 ? "lag_2_3" : days <= 7 ? "lag_4_7" : "lag_8_plus");
+
+// When the relay began counting: its first event, the one with the lowest
+// rowid (events are only ever added).
+async function countingStarted(all) {
+  return (await all("SELECT received_timestamp FROM events ORDER BY rowid LIMIT 1"))[0]?.received_timestamp ?? null;
+}
+
+// Whether an install's first message on this relay is its first at all: it
+// was installed (by its own calendar) on or after the day the relay began
+// counting. One made earlier may have sent messages the relay never saw, and
+// one the relay never saw installed may be from before install ids.
+function mayBeNew(install, started) {
+  if (!install.installed_at || !started) return false;
+  return localDate(install.installed_at, install.installed_tz) >= localDate(started, install.installed_tz);
+}
+
+// An install's D0: the local date of its first message of its own, or null
+// for one whose first message the relay can't know (see mayBeNew).
+function newUserDay(install, started) {
+  return install.first_usage_at && mayBeNew(install, started) ? localDate(install.first_usage_at, install.first_usage_tz) : null;
+}
+
 // The P0 events: the only ones the relay stores. A message is sent by the
 // person (with their yes) or automatically; only the person's is usage.
 const P0_EVENTS = new Set(["install_init", "plugin_installed", "plugin_updated", "house_created", "room_joined", "room_created", "message_sent"]);
@@ -328,52 +352,65 @@ export class Metrics {
       totals,
       daily,
       retention,
-      funnel: await this.funnel(today, all),
+      cohorts: await this.cohorts(today, all),
     };
   }
 
   // The MIS: one row per day from `from` to `to` (YYYY-MM-DD), on each
   // person's own calendar. Users are installs that sent a message of their
-  // own that day, and messages are theirs (sent_by person); both also by the
-  // agent the install started with (its earliest plugin_installed, else
-  // other). Then the day's installs, those of them that joined a room the
-  // same day, and the users by how old their install is: d0 to d7, d7_plus
-  // (8 days or more), and unknown_age for an install whose install_init the
-  // relay never saw. The ages add up to the users.
+  // own that day, and messages are theirs (sent_by person). By agent: each
+  // message under the agent it was sent from, so an install that used two
+  // agents that day is a user of each (one sent before its connection said
+  // its agent counts under the agent its install started with). Then:
+  //   d0 to d7, d7_plus  users by days since their first message (d0: new
+  //                      users; d7_plus: 8 days or more), and unknown_age for
+  //                      an install whose first message the relay can't know
+  //                      (see newUserDay). The ages add up to the users.
+  //   lag_0 to lag_8_plus  the day's new users by how many days after
+  //                      installing they sent their first message (0, 1, 2
+  //                      to 3, 4 to 7, 8 or more). They add up to d0.
+  //   joined_not_sent    installs that had joined a coffeehouse by the end of
+  //                      the day and hadn't sent a message of their own yet.
+  // And the day as a D0 day, left-loaded, so each figure sits under the day
+  // its people started:
+  //   back_d1 to back_d7 of the day's new users, how many sent a message of
+  //                      their own exactly n days later;
+  //   back_d7_plus       how many sent one on any day 8 or more days later,
+  //                      up to `to`.
+  //   Each is null while that day is still after `to`.
   async mis(from, to) {
     if (!this.db) throw new Error("metrics are off: bind a D1 database as METRICS");
     const all = async (sql, ...args) => (await this.db.prepare(sql).bind(...args).all()).results;
     const since = `${addDays(from, -1)}T00:00:00.000Z`;
     const until = `${addDays(to, 2)}T00:00:00.000Z`;
-    // Only the installs these days need: those made in them (installs, D0
-    // joins) and those whose person sent something in them (age, agent).
+    const started = await countingStarted(all);
+    // Only the installs these days need: those whose person sent something in
+    // them (first message, age, agent), and those that had joined a
+    // coffeehouse without sending by then.
     const senders = `SELECT install_id FROM events WHERE event = 'message_sent' AND sent_by = 'person' AND event_timestamp >= ? AND event_timestamp < ?`;
-    const installed = new Map();
+    const installs = new Map();
     for (const i of await all(
-      `SELECT install_id, event_timestamp, event_timezone FROM events WHERE event = 'install_init'
-       AND ((event_timestamp >= ? AND event_timestamp < ?) OR install_id IN (${senders}))`,
+      `SELECT install_id, installed_at, installed_tz, first_room_at, first_room_tz, first_usage_at, first_usage_tz FROM installs
+       WHERE install_id IN (${senders}) OR (first_room_at IS NOT NULL AND first_room_at < ? AND (first_usage_at IS NULL OR first_usage_at >= ?))`,
       since,
       until,
-      since,
       until,
+      since,
     )) {
-      installed.set(i.install_id, { day: localDate(i.event_timestamp, i.event_timezone), tz: i.event_timezone });
+      installs.set(i.install_id, { ...i, first: newUserDay(i, started) });
     }
-    // Each message is under the agent it was sent from. One sent before its
-    // connection said its agent is under the agent its install started with,
-    // so those installs' first agents are read too.
-    const started = new Map();
+    // A message sent before its connection said its agent is under the agent
+    // its install started with, so those installs' first agents are read too.
+    const startedWith = new Map();
     for (const a of await all(`SELECT install_id, agent FROM events WHERE event = 'plugin_installed' AND install_id IN (${senders} AND agent IS NULL) ORDER BY event_timestamp, rowid`, since, until)) {
-      if (!started.has(a.install_id)) started.set(a.install_id, a.agent);
+      if (!startedWith.has(a.install_id)) startedWith.set(a.install_id, a.agent);
     }
     const kind = (agent) => (["claude-code", "codex", "grok"].includes(agent) ? agent.replace("-", "_") : "other");
-    const dayOf = (e) => localDate(e.event_timestamp, e.event_timezone ?? installed.get(e.install_id)?.tz);
     const sends = await all(
       `SELECT install_id, event_timestamp, event_timezone, agent FROM events WHERE event = 'message_sent' AND sent_by = 'person' AND event_timestamp >= ? AND event_timestamp < ?`,
       since,
       until,
     );
-    const joins = await all(`SELECT install_id, event_timestamp, event_timezone FROM events WHERE event = 'room_joined' AND event_timestamp >= ? AND event_timestamp < ?`, since, until);
     const days = [];
     for (let d = from; d <= to; d = addDays(d, 1)) days.push(d);
     const row = new Map(
@@ -391,8 +428,12 @@ export class Metrics {
           messages_codex: 0,
           messages_grok: 0,
           messages_other: 0,
-          installs: 0,
-          d0_joined: 0,
+          lag_0: 0,
+          lag_1: 0,
+          lag_2_3: 0,
+          lag_4_7: 0,
+          lag_8_plus: 0,
+          joined_not_sent: 0,
           d0: 0,
           d1: 0,
           d2: 0,
@@ -403,115 +444,94 @@ export class Metrics {
           d7: 0,
           d7_plus: 0,
           unknown_age: 0,
+          ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((n) => [`back_d${n}`, addDays(day, n) <= to ? 0 : null])),
+          back_d7_plus: addDays(day, 8) <= to ? 0 : null,
         },
       ]),
     );
     // Who used it each day, and from which agents: a user of each agent they
     // sent from that day, once in users.
     const active = new Map();
+    const usedOn = new Map();
     for (const e of sends) {
-      const day = dayOf(e);
+      const day = localDate(e.event_timestamp, e.event_timezone ?? installs.get(e.install_id)?.first_usage_tz);
+      if (!usedOn.has(e.install_id)) usedOn.set(e.install_id, new Set());
+      usedOn.get(e.install_id).add(day);
       const r = row.get(day);
       if (!r) continue;
-      const from = kind(e.agent ?? started.get(e.install_id));
+      const agent = kind(e.agent ?? startedWith.get(e.install_id));
       r.messages += 1;
-      r[`messages_${from}`] += 1;
+      r[`messages_${agent}`] += 1;
       if (!active.has(day)) active.set(day, new Map());
       const used = active.get(day);
       if (!used.has(e.install_id)) used.set(e.install_id, new Set());
-      used.get(e.install_id).add(from);
+      used.get(e.install_id).add(agent);
     }
     for (const [day, used] of active) {
       const r = row.get(day);
       for (const [id, agents] of used) {
         r.users += 1;
-        for (const from of agents) r[`users_${from}`] += 1;
-        const born = installed.get(id)?.day;
-        if (!born) r.unknown_age += 1;
-        else {
-          const age = Math.round((Date.parse(`${day}T00:00:00Z`) - Date.parse(`${born}T00:00:00Z`)) / DAY_MS);
-          if (age >= 8) r.d7_plus += 1;
-          else if (age >= 0) r[`d${age}`] += 1;
-          else r.unknown_age += 1;
-        }
+        for (const agent of agents) r[`users_${agent}`] += 1;
+        const first = installs.get(id)?.first;
+        const age = first ? daysBetween(first, day) : -1;
+        if (age >= 8) r.d7_plus += 1;
+        else if (age >= 0) r[`d${age}`] += 1;
+        else r.unknown_age += 1;
       }
     }
-    const joinedOn = new Map();
-    for (const j of joins) {
-      if (!joinedOn.has(j.install_id)) joinedOn.set(j.install_id, new Set());
-      joinedOn.get(j.install_id).add(dayOf(j));
-    }
-    for (const [id, { day }] of installed) {
-      const r = row.get(day);
-      if (!r) continue;
-      r.installs += 1;
-      if (joinedOn.get(id)?.has(day)) r.d0_joined += 1;
+    for (const i of installs.values()) {
+      const r = i.first && row.get(i.first);
+      if (r) {
+        r[lagOf(daysBetween(localDate(i.installed_at, i.installed_tz), i.first))] += 1;
+        // Who came back, as of `to`.
+        const used = usedOn.get(i.install_id) ?? new Set();
+        for (let n = 1; n <= 7; n++) if (r[`back_d${n}`] !== null && used.has(addDays(i.first, n))) r[`back_d${n}`] += 1;
+        const week = addDays(i.first, 8);
+        if (r.back_d7_plus !== null && [...used].some((d) => d >= week && d <= to)) r.back_d7_plus += 1;
+      }
+      // Joined, and nothing sent yet: from the day it joined to the day
+      // before its first message, or every day since for one that never sent.
+      if (!i.first_room_at || !mayBeNew(i, started)) continue;
+      const joined = localDate(i.first_room_at, i.first_room_tz);
+      for (const day of days) if (joined <= day && (!i.first || i.first > day)) row.get(day).joined_not_sent += 1;
     }
     return days.map((day) => row.get(day));
   }
 
-  // D0 Install, D0 Join Room, D0 Usage and D1 Usage, one entry per install day of the last
-  // 30, newest first. Days are each person's own calendar: an install's D0 is
-  // the local date of its install_init, and a message the person sent
-  // (sent_by person) counts on the local date it was sent. D1 is blank until
-  // that day has come.
-  async funnel(today, all) {
+  // New users and who came back, one entry per day of the last 30 with any,
+  // newest first: the installs whose first message of their own was that day
+  // (see newUserDay), and how many of them sent one 1 and 7 days later. A day
+  // that hasn't come yet is blank. Each day's numbers are final once it ends.
+  async cohorts(today, all) {
     const from = addDays(today, -29);
     const since = `${addDays(from, -1)}T00:00:00.000Z`; // a day early, for time zones ahead of UTC
-    const installs = await all(
-      `SELECT install_id, event_timestamp, event_timezone FROM events WHERE event = 'install_init' AND event_timestamp >= ?`,
-      since,
-    );
-    const sends = await all(
-      `SELECT install_id, event_timestamp, event_timezone FROM events WHERE event = 'message_sent' AND sent_by = 'person' AND event_timestamp >= ?`,
-      since,
-    );
-    const joins = await all(`SELECT install_id, event_timestamp, event_timezone FROM events WHERE event = 'room_joined' AND event_timestamp >= ?`, since);
-    const d0 = new Map();
-    for (const i of installs) {
-      const day = localDate(i.event_timestamp, i.event_timezone);
-      if (day >= from && day <= today) d0.set(i.install_id, { day, tz: i.event_timezone });
+    const started = await countingStarted(all);
+    const firsts = new Map();
+    for (const i of await all(`SELECT install_id, installed_at, installed_tz, first_usage_at, first_usage_tz FROM installs WHERE first_usage_at >= ?`, since)) {
+      const day = newUserDay(i, started);
+      if (day && day >= from && day <= today) firsts.set(i.install_id, { day, tz: i.first_usage_tz });
     }
     const used = new Map();
-    for (const s of sends) {
-      const install = d0.get(s.install_id);
-      if (!install) continue;
+    for (const s of await all(`SELECT install_id, event_timestamp, event_timezone FROM events WHERE event = 'message_sent' AND sent_by = 'person' AND event_timestamp >= ?`, since)) {
+      const first = firsts.get(s.install_id);
+      if (!first) continue;
       if (!used.has(s.install_id)) used.set(s.install_id, new Set());
-      used.get(s.install_id).add(localDate(s.event_timestamp, s.event_timezone ?? install.tz));
+      used.get(s.install_id).add(localDate(s.event_timestamp, s.event_timezone ?? first.tz));
     }
-    // The local dates an install joined a room on: the funnel's Join Room.
-    const joined = new Map();
-    for (const j of joins) {
-      const install = d0.get(j.install_id);
-      if (!install) continue;
-      if (!joined.has(j.install_id)) joined.set(j.install_id, new Set());
-      joined.get(j.install_id).add(localDate(j.event_timestamp, j.event_timezone ?? install.tz));
-    }
-    const cohorts = new Map();
-    for (const [id, { day }] of d0) {
-      if (!cohorts.has(day)) cohorts.set(day, []);
-      cohorts.get(day).push(id);
+    const byDay = new Map();
+    for (const [id, { day }] of firsts) {
+      if (!byDay.has(day)) byDay.set(day, []);
+      byDay.get(day).push(id);
     }
     const rate = (a, b) => (a == null || b === 0 ? null : Math.round((a / b) * 100) / 100);
-    return [...cohorts.keys()]
+    return [...byDay.keys()]
       .sort((a, b) => (a < b ? 1 : -1))
       .map((cohort) => {
-        const ids = cohorts.get(cohort);
-        const on = (day) => ids.filter((id) => used.get(id)?.has(day)).length;
-        const d0Joined = ids.filter((id) => joined.get(id)?.has(cohort)).length;
-        const d0Usage = on(cohort);
-        const d1 = addDays(cohort, 1);
-        const d1Usage = d1 > today ? null : on(d1);
-        return {
-          cohort,
-          installs: ids.length,
-          d0Joined,
-          d0Usage,
-          d1Usage,
-          d0JoinRate: rate(d0Joined, ids.length),
-          d0Rate: rate(d0Usage, ids.length),
-          d1Rate: rate(d1Usage, ids.length),
-        };
+        const ids = byDay.get(cohort);
+        const back = (n) => (addDays(cohort, n) > today ? null : ids.filter((id) => used.get(id)?.has(addDays(cohort, n))).length);
+        const d1Usage = back(1);
+        const d7Usage = back(7);
+        return { cohort, newUsers: ids.length, d1Usage, d7Usage, d1Rate: rate(d1Usage, ids.length), d7Rate: rate(d7Usage, ids.length) };
       });
   }
 }

@@ -8,10 +8,12 @@
 //   Olive  has used Coffeehouse since before install ids; updates today
 //   Otto   opted out of usage counts
 //
-// Then reads GET /metrics: today's cohort (D0 Install) gains Alex and Sam
-// (Alex's two agents are one install, two seats), and both have D0 Usage.
-// Sam's reaction, away note and "Back." are no message_sent. The relay keeps
-// its counts between runs, so the test compares before and after.
+// Then reads GET /metrics: today's new users (an install's D0 is the day of
+// its first message) gain Alex and Sam; Alex's two agents are one install, two
+// seats. Olive was installed in October, before the relay began counting, so
+// her first message there isn't her first: no new user. Sam's reaction, away
+// note and "Back." are no message_sent. The relay keeps its counts between
+// runs, so the test compares before and after.
 //
 // Usage: METRICS_TOKEN=… node test/install-e2e.mjs [relayUrl]
 
@@ -67,8 +69,8 @@ async function metrics() {
   const res = await fetch(new URL("/metrics", relay), { headers: { Authorization: `Bearer ${token}` } });
   assert.equal(res.status, 200, "GET /metrics");
   const report = await res.json();
-  const cohort = report.funnel.find((c) => c.cohort === today) ?? { installs: 0, d0Usage: 0 };
-  return { seats: report.activeSeats.day, installs: cohort.installs, usedD0: cohort.d0Usage, report };
+  const cohort = report.cohorts.find((c) => c.cohort === today) ?? { newUsers: 0 };
+  return { seats: report.activeSeats.day, newUsers: cohort.newUsers, report };
 }
 const before = await metrics();
 
@@ -110,12 +112,11 @@ await wait(2000);
 
 const after = await metrics();
 console.log("seats today", before.seats, "->", after.seats);
-console.log("installs made today", before.installs, "->", after.installs, "| used on D0", before.usedD0, "->", after.usedD0);
-console.log("funnel", JSON.stringify(after.report.funnel));
+console.log("new users today", before.newUsers, "->", after.newUsers);
+console.log("cohorts", JSON.stringify(after.report.cohorts));
 assert.equal(after.seats - before.seats, 4, "four seats: Alex, Alex Codex, Sam and Olive (Otto opted out)");
-assert.equal(after.installs - before.installs, 2, "two new installs: Alex (both agents) and Sam. Olive installed in October, Otto opted out");
-assert.equal(after.usedD0 - before.usedD0, 2, "both used Coffeehouse on D0");
-assert.equal(after.report.funnel.some((c) => c.cohort === "2026-10-01"), false, "Olive's October install is in no recent cohort");
+assert.equal(after.newUsers - before.newUsers, 2, "two new users: Alex (both agents) and Sam. Olive installed in October, before the relay counted; Otto opted out");
+assert.equal(after.report.cohorts.some((c) => c.cohort === "2026-10-01"), false, "Olive's October install is in no cohort");
 
 for (const p of [alex, alexCodex, sam, olive, otto]) await p.client.close();
 console.log("install e2e ok");

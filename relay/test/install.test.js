@@ -133,10 +133,11 @@ test("a message keeps the agent of the connection it was sent on; one from befor
   const claude = join("Asha", { counted: true, install: { ...INSTALL, agent: "claude-code" } });
   const codex = join("Asha Codex", { counted: true, install: { ...INSTALL, agent: "codex" } });
   const early = join("Asha early", { counted: true, install: INSTALL });
-  await say(claude, message("m1", "2026-12-12T17:30:00.000Z", "person"));
-  await say(codex, message("m2", "2026-12-12T17:31:00.000Z", "person"));
-  await say(early, message("m3", "2026-12-12T17:32:00.000Z", "person"));
-  await say(codex, message("m4", "2026-12-12T17:33:00.000Z", "person", { agent: "grok" }));
+  // Each lands before the next is sent: the relay writes them without waiting.
+  for (const [ws, id, extra] of [[claude, "m1"], [codex, "m2"], [early, "m3"], [codex, "m4", { agent: "grok" }]]) {
+    await say(ws, message(id, "2026-12-12T17:30:00.000Z", "person", extra));
+    await events();
+  }
   const sent = (await events()).filter((e) => e.event === "message_sent");
   assert.deepEqual(sent.map((e) => e.agent), ["claude-code", "codex", null, "codex"], "never what the send says");
 });
@@ -222,10 +223,11 @@ test("a coffeehouse's creator connecting first is house_created and room_joined 
 });
 
 test("a room started inside the coffeehouse is room_created and its creator's room_joined; another member joining it is room_joined", opts, async () => {
-  const { connect, say, events } = await house("public");
+  const { connect, say, events, settle } = await house("public");
   const alex = await connect("Alex", CREATOR);
   const sam = await connect("Sam", "s".repeat(43), { install: ID_B });
   await say(alex, { type: "room_create", rid: "pricing0001", meta: "sealed", visibility: "public" });
+  await settle(); // the relay writes without waiting: Alex's events land before Sam joins
   await say(sam, { type: "room_join", room: "pricing0001" });
   await say(sam, { type: "room_join", room: "pricing0001" });
   const inner = (await events()).filter((e) => e.room_id && e.room_id !== "main");
