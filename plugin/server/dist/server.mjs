@@ -41307,7 +41307,7 @@ function quotedNote(body) {
   const line = oneLine(body);
   return JSON.stringify(line.length > 200 ? `${line.slice(0, 199)}\u2026` : line);
 }
-function membershipElsewhere(home2, relayUrl, roomId) {
+function membershipElsewhere(home2, relayUrl, roomId, exceptDir = null) {
   const projects = path3.join(home2, "projects");
   let dirs;
   try {
@@ -41317,6 +41317,7 @@ function membershipElsewhere(home2, relayUrl, roomId) {
     throw err;
   }
   for (const dir of dirs) {
+    if (exceptDir && path3.join(projects, dir) === exceptDir) continue;
     let room;
     try {
       room = JSON.parse(fs3.readFileSync(path3.join(projects, dir, "room.json"), "utf8"));
@@ -41332,6 +41333,37 @@ function membershipElsewhere(home2, relayUrl, roomId) {
     return { name: room.name, member: room.member };
   }
   return null;
+}
+var LEFT_FILE = "left.json";
+var LEFT_KEEP = 200;
+function readLeft(home2) {
+  try {
+    const all = JSON.parse(fs3.readFileSync(path3.join(home2, LEFT_FILE), "utf8"));
+    return Array.isArray(all) ? all : [];
+  } catch (err) {
+    if (err.code === "ENOENT" || err instanceof SyntaxError) return [];
+    throw err;
+  }
+}
+function rememberLeft(home2, room) {
+  if (typeof room?.member !== "string" || !isPlainName(room.name) || !room.room || !room.relayUrl) return;
+  const kept = readLeft(home2).filter((e) => !(e.room === room.room && safeSameRelay(e.relayUrl, room.relayUrl)));
+  kept.push({ relayUrl: room.relayUrl, room: room.room, name: room.name, member: room.member, at: Date.now() });
+  fs3.mkdirSync(home2, { recursive: true, mode: DIR_MODE });
+  const tmp = path3.join(home2, `${LEFT_FILE}.${process.pid}.tmp`);
+  fs3.writeFileSync(tmp, JSON.stringify(kept.slice(-LEFT_KEEP), null, 2), { mode: FILE_MODE });
+  fs3.renameSync(tmp, path3.join(home2, LEFT_FILE));
+}
+function leftMembership(home2, relayUrl, roomId, name) {
+  const hit = readLeft(home2).filter((e) => e.room === roomId && e.name === name && typeof e.member === "string" && safeSameRelay(e.relayUrl, relayUrl)).pop();
+  return hit ? { name: hit.name, member: hit.member } : null;
+}
+function safeSameRelay(a, b) {
+  try {
+    return sameRelay(a, b);
+  } catch {
+    return false;
+  }
 }
 var MAIN_ROOM2 = "main";
 var ROOM_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -43057,6 +43089,18 @@ async function uploadCode(room, { lookup, sealed, ticketHash = null }, fetchImpl
   if (res.status === 404 && !/no such room/.test(why)) return RELAY_FALLBACK.test(why) ? "unsupported" : "unreachable";
   throw new Error(why || `the relay answered ${res.status}`);
 }
+async function leaveRoom(room, fetchImpl = fetch) {
+  const res = await relayFetch(
+    room.relayUrl,
+    `/rooms/${room.room}/leave`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: room.token, name: room.name, member: room.member }) },
+    fetchImpl
+  );
+  if (res.ok) return res.json();
+  const why = await res.text();
+  if (res.status === 404 && !/no such room/.test(why)) return RELAY_FALLBACK.test(why) ? "unsupported" : "unreachable";
+  throw new Error(why || `the relay answered ${res.status}`);
+}
 async function fetchCode(relayUrl, lookup, fetchImpl = fetch) {
   let res;
   try {
@@ -43117,6 +43161,12 @@ var RelayConnection = class {
   }
   ownsState() {
     return this.store.state().owner === this.instance;
+  }
+  // Whether this process's own connection is up. The state file's
+  // `connected` is shared by every session in the folder and says only that
+  // one of them was; this session's sends go out on its own connection.
+  get open() {
+    return this.ws?.readyState === 1;
   }
   // Whether this relay reads the room's credentials from headers, as its GET
   // /config says. A relay from before doesn't say so (a 200 without it), or
@@ -44487,8 +44537,9 @@ tool(
     const expected = chosen?.room ?? publishedRoomFor(pasted, parts.relayUrl);
     if (expected && parts.room !== expected) return fail("The code this repo publishes opens another room than the one it names, so it wasn't used. Ask the repo's owners to publish it again.");
     const { ticket, by, ...credentials } = parts;
-    const mine = membershipElsewhere(home, parts.relayUrl, parts.room);
-    const member = pending?.member ?? (mine && mine.name === name.trim() ? mine.member : newMemberSecret());
+    const elsewhere = membershipElsewhere(home, parts.relayUrl, parts.room);
+    const mine = elsewhere && elsewhere.name === name.trim() ? elsewhere : leftMembership(home, parts.relayUrl, parts.room, name.trim());
+    const member = pending?.member ?? (mine ? mine.member : newMemberSecret());
     if (ticket) {
       try {
         await redeemTicket(parts, { ticket, member, name: name.trim() });
@@ -44529,7 +44580,7 @@ ${await startSignIn(room)}`);
         return fail(`Saved the room, but it requires GitHub sign-in and that couldn't start: ${err.message}`);
       }
     }
-    if (!store.state().connected) {
+    if (!connection.open) {
       return text(`Saved the room, but couldn't reach the relay yet (${connection.lastError ?? "still connecting"}). It will keep retrying.`);
     }
     await historySettled();
@@ -45057,7 +45108,9 @@ tool(
         connection?.needsSignIn ? `Waiting on sign-in: ${connection.needsSignIn}.` : null,
         connection?.refused ? `Refused: ${connection.refused}.` : null,
         relayGone() ? moveOffer(relayGone()) : null,
-        s.connected ? `Connected. ${presenceLine(s, room.name, { show: who, full: true })}` : `Not connected (${connection?.lastError ?? "connecting"}).`,
+        // This session's own connection, not the shared state's: another
+        // session in this folder being connected doesn't deliver this one's sends.
+        connection?.open ? `Connected. ${presenceLine(s, room.name, { show: who, full: true })}` : `Not connected (${connection?.lastError ?? "connecting"}).`,
         ...roomStatusLines(),
         `Unread: ${store.current().unread().length}. Messages in room: ${store.current().messages().length}.`,
         `Answering questions without you: ${settings(homeDir()).autoAnswer === true ? "on" : "off"} (${FEATURES.wake ? hint(FEATURES, "auto-answer", "ask to change it") : "works only in an agent that can wake an idle session, such as Claude Code"}).`,
@@ -45182,7 +45235,7 @@ ${body}`, { room, messages });
         platform: process.platform,
         arch: process.arch,
         room,
-        state: room ? store.state() : null,
+        state: room ? { ...store.state(), connected: connection?.open === true } : null,
         messages: messages.length,
         lastError: connection?.lastError,
         defaultRelay: BUILT_IN_RELAY
@@ -45450,15 +45503,42 @@ tool(
     }
     connection?.close();
     connection = null;
+    let kept = true;
+    try {
+      rememberLeft(home, left);
+    } catch (err) {
+      kept = false;
+      log(`coffeehouse: couldn't keep the membership for a rejoin: ${err.message}`);
+    }
+    const nameNote = await giveNameBack(left, kept);
     store.leave();
     try {
       noteAutoJoin(home, store.projectDir, { state: "left", room: left.room, at: Date.now() });
     } catch (err) {
       log(`coffeehouse: couldn't record leaving: ${err.message}`);
     }
-    return text("Left the room and deleted the local messages. Teammates keep their own copies.");
+    return text(`Left the room and deleted the local messages. Teammates keep their own copies.${nameNote}`);
   }
 );
+async function giveNameBack(left, kept) {
+  if (!isPlainName(left.name)) return "";
+  const name = left.name;
+  const elsewhere = membershipElsewhere(home, left.relayUrl, left.room, store.dir);
+  if (elsewhere && elsewhere.member === left.member) {
+    return ` Your name "${name}" stays in use: another folder on this computer is still in the room with it.`;
+  }
+  let answer;
+  try {
+    answer = await leaveRoom(left);
+  } catch (err) {
+    answer = { error: err.message };
+  }
+  if (answer?.freed === true) return ` Your name "${name}" is free again: anyone can take it, and you can rejoin with it while nobody has.`;
+  if (answer?.freed === false) return ` Your name "${name}" stays with your GitHub account, which is still in the room on another device.`;
+  const why = answer === "unsupported" ? "its relay is older than leaving" : answer === "unreachable" ? "its relay couldn't be reached" : `the relay said: ${answer?.error}`;
+  log(`coffeehouse: couldn't give the name back on leaving: ${why}`);
+  return kept ? ` The room wasn't told you left (${why}), so "${name}" stays held for you: to come back, join with the same invite as "${name}".` : ` The room wasn't told you left (${why}), so "${name}" may stay taken.`;
+}
 function alreadyInRoom() {
   return store.sharedFrom ? `This worktree is already in the room of its clone, ${store.sharedFrom}.` : "This project is already in a room.";
 }
