@@ -20,6 +20,9 @@ const TOKEN = "t".repeat(43);
 const ID = `1.${"a".repeat(22)}`;
 const LA = "America/Los_Angeles";
 const params = (q) => new URL(`https://relay.test/rooms/${HOUSE}/ws?${q}`).searchParams;
+// The relay writes each event without waiting for the last, so rows land in
+// whatever order their writes finish: compare them as a set.
+const anyOrder = (rows) => rows.map((r) => JSON.stringify(Array.isArray(r) ? r : Object.fromEntries(Object.entries(r).sort()))).sort();
 
 test("an install, when it was made and its time zone are read from the connection", () => {
   assert.deepEqual(installFrom(params(`install=${ID}&installed_at=2026-12-11T18:00:00.000Z&installed_tz=${LA}`)), {
@@ -107,11 +110,14 @@ test("every message that goes out is a message_sent, with who sent it; a reactio
   await say(asha, message("m3", "2026-12-12T17:40:00.000Z", "person", { room: "pricing0001" }));
   await say(asha, { type: "send", id: "m4", payload: "a reaction", room: "pricing0001", event: "reaction_sent", event_timestamp: "2026-12-12T17:41:00.000Z", sent_by: "person" });
   const got = (await events()).filter((e) => e.event === "message_sent");
-  assert.deepEqual(got.map((e) => [e.event, e.install_id, e.event_timezone, e.sent_by]), [
-    ["message_sent", ID, LA, "person"],
-    ["message_sent", ID, LA, "automatic"],
-    ["message_sent", ID, LA, "person"],
-  ]);
+  assert.deepEqual(
+    anyOrder(got.map((e) => [e.event, e.install_id, e.event_timezone, e.sent_by])),
+    anyOrder([
+      ["message_sent", ID, LA, "person"],
+      ["message_sent", ID, LA, "automatic"],
+      ["message_sent", ID, LA, "person"],
+    ]),
+  );
   assert.match(got[0].received_timestamp, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
 });
 
@@ -221,13 +227,13 @@ test("a coffeehouse's creator connecting first is house_created and room_joined 
   const got = await events();
   const h = seatHouse();
   assert.match(h, /^[A-Za-z0-9_-]{22}$/);
-  assert.deepEqual(got, [
+  assert.deepEqual(anyOrder(got), anyOrder([
     { ...none, event: "install_init", install_id: ID },
     { ...none, event: "house_created", install_id: ID, house_id: h, house_visibility: "public" },
     { ...none, event: "room_joined", install_id: ID, house_id: h, house_visibility: "public", room_id: "main", room_visibility: "public" },
     { ...none, event: "install_init", install_id: ID_B },
     { ...none, event: "room_joined", install_id: ID_B, house_id: h, house_visibility: "public", room_id: "main", room_visibility: "public" },
-  ]);
+  ]));
 });
 
 test("a room started inside the coffeehouse is room_created and its creator's room_joined; another member joining it is room_joined", opts, async () => {
@@ -240,12 +246,12 @@ test("a room started inside the coffeehouse is room_created and its creator's ro
   await say(sam, { type: "room_join", room: "pricing0001" });
   const inner = (await events()).filter((e) => e.room_id && e.room_id !== "main");
   assert.deepEqual(
-    inner.map((e) => [e.event, e.install_id, e.room_visibility]),
-    [
+    anyOrder(inner.map((e) => [e.event, e.install_id, e.room_visibility])),
+    anyOrder([
       ["room_created", ID, "public"],
       ["room_joined", ID, "public"],
       ["room_joined", ID_B, "public"],
-    ],
+    ]),
   );
   assert.equal(new Set(inner.map((e) => e.room_id)).size, 1, "one room, one id");
 });
@@ -259,11 +265,11 @@ test("a message says which coffeehouse and room it went to", opts, async () => {
   const sent = (await events()).filter((e) => e.event === "message_sent");
   const joined = (await events()).find((e) => e.event === "room_created");
   assert.deepEqual(
-    sent.map((e) => [e.sent_by, e.house_visibility, e.room_id, e.room_visibility]),
-    [
+    anyOrder(sent.map((e) => [e.sent_by, e.house_visibility, e.room_id, e.room_visibility])),
+    anyOrder([
       ["person", "private", "main", "private"],
       ["automatic", "private", joined.room_id, "public"],
-    ],
+    ]),
   );
 });
 
