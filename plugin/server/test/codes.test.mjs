@@ -50,6 +50,29 @@ test("seal then open round-trips", async () => {
   assert.deepEqual(await openInvite(code, await sealInvite(code, INVITE)), INVITE);
 });
 
+test("a code carries where the seat is, for the site's /join page", async () => {
+  const code = newCode();
+  const sealed = await sealInvite(code, INVITE, { by: "Shrish", house: "trailhq/coffeehouse", github: "trailhq/coffeehouse" });
+  assert.deepEqual(await openInvite(code, sealed), { ...INVITE, by: "Shrish", house: "trailhq/coffeehouse", github: "trailhq/coffeehouse" });
+  // What a member's client wrote is kept only as plain text.
+  const odd = await sealInvite(code, INVITE, { house: "<b>x</b>\u0007 room", github: "../etc" });
+  assert.deepEqual(await openInvite(code, odd), { ...INVITE, house: "b x /b room" });
+});
+
+test("a join link's fragment names the relay when it isn't the built-in one", () => {
+  assert.deepEqual(parseCode("https://coffeehouse.trailhq.com/join#relay.example.com/K7QM-4XPA-9RTW-HD3F"), { code: "K7QM-4XPA-9RTW-HD3F", relayUrl: "https://relay.example.com" });
+  assert.deepEqual(parseCode("https://coffeehouse.trailhq.com/join#http://localhost:8787/K7QM-4XPA-9RTW-HD3F"), { code: "K7QM-4XPA-9RTW-HD3F", relayUrl: "http://localhost:8787" });
+  // As Slack shows a pasted link, with or without a label, and with a sentence's full stop after it.
+  assert.deepEqual(parseCode("<https://coffeehouse.trailhq.com/join#K7QM-4XPA-9RTW-HD3F>"), { code: "K7QM-4XPA-9RTW-HD3F", relayUrl: null });
+  assert.deepEqual(parseCode("<https://coffeehouse.trailhq.com/join#relay.example.com/K7QM-4XPA-9RTW-HD3F|take your seat>"), { code: "K7QM-4XPA-9RTW-HD3F", relayUrl: "https://relay.example.com" });
+  assert.deepEqual(parseCode("https://coffeehouse.trailhq.com/join#K7QM-4XPA-9RTW-HD3F."), { code: "K7QM-4XPA-9RTW-HD3F", relayUrl: null });
+  assert.deepEqual(parseCode("K7QM-4XPA-9RTW-HD3F!"), { code: "K7QM-4XPA-9RTW-HD3F", relayUrl: null });
+  // A relay on this machine stays plain http when an agent cuts the scheme off.
+  assert.deepEqual(parseCode("localhost:53157/K7QM-4XPA-9RTW-HD3F"), { code: "K7QM-4XPA-9RTW-HD3F", relayUrl: "http://localhost:53157" });
+  assert.deepEqual(parseCode("127.0.0.1:8787/K7QM-4XPA-9RTW-HD3F"), { code: "K7QM-4XPA-9RTW-HD3F", relayUrl: "http://127.0.0.1:8787" });
+  assert.deepEqual(parseCode("relay.example.com/K7QM-4XPA-9RTW-HD3F"), { code: "K7QM-4XPA-9RTW-HD3F", relayUrl: "https://relay.example.com" });
+});
+
 test("opening with another code throws", async () => {
   const sealed = await sealInvite("K7QM-4XPA-9RTW-HD3F", INVITE);
   await assert.rejects(openInvite("K7QM-4XPA-9RTW-HD3G", sealed), { message: "this code doesn't open the invite" });
@@ -114,7 +137,7 @@ test("up1 still works, and nothing is asked", async () => {
 
 test("text that is neither says what to paste", async () => {
   await assert.rejects(resolveInvite("hello there", { fetchCode: async () => null, defaultRelay: DEFAULT }), {
-    message: "that isn't an invite: paste the code (like K7QM-4XPA-9RTW-HD3F) or the up1. text",
+    message: "that isn't an invite: paste the invite link, the code (like K7QM-4XPA-9RTW-HD3F) or the up1. text",
   });
 });
 

@@ -943,7 +943,15 @@ async function shareWithRepo($: EngineInterface, label: string): Promise<void> {
 export function inviteMessages(said: string): { install: string; join: string } | null {
   const blocks = [...said.matchAll(/```text\n([\s\S]*?)\n```/g)].map(m => (m[1] ?? '').trim())
   const [join, install] = blocks
+  // An invite link comes as one block: the whole message, ready to paste.
+  if (blocks.length === 1 && join && isInviteLink(join)) return { install: '', join }
   return blocks.length === 2 && install && join ? { install, join } : null
+}
+
+// Whether an invite is a link to a /join page (a line of its own that is a
+// web address) rather than a join command.
+export function isInviteLink(invite: string): boolean {
+  return /^https?:\/\/\S+$/m.test(invite)
 }
 
 // The code in a join command, to show on a line of its own; null for an
@@ -955,6 +963,9 @@ export function inviteCode(join: string): string | null {
 // The one message Copy invite copies, ready to paste to a teammate: how to
 // join, then the install command for someone who doesn't have Coffeehouse.
 export function inviteToPaste(made: { install: string; join: string }): string {
+  // An invite link is already the whole message to paste: the page it opens
+  // shows a newcomer how to get Coffeehouse, so it needs no install command.
+  if (isInviteLink(made.join)) return made.join
   return `Join my coffeehouse in Claude Code: Coffeehouse lets our Claude Code sessions share what they're doing and ask each other questions.\n\nNo Coffeehouse yet? Run this in a terminal first, then type /reload-plugins in Claude Code (in the desktop app, open a new session):\n${made.install}\n\nThen join with:\n${made.join}`
 }
 

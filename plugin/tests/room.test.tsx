@@ -1,5 +1,5 @@
 import { moreLine } from '../hooks/room-scene'
-import { breakable, inviteMessages, OLD_ENGINE_TEXT, prLabel, reviewPrompt } from '../hooks/room'
+import { breakable, inviteMessages, inviteToPaste, isInviteLink, OLD_ENGINE_TEXT, prLabel, reviewPrompt } from '../hooks/room'
 import { expect, mock, test } from 'claude-code/testing'
 import { takePress } from '../hooks/one-yes'
 import { takeHandOverPress } from '../hooks/hand-over'
@@ -1495,6 +1495,25 @@ test("the invite tool's answer is read as its two messages, and anything else as
   expect(inviteMessages(inviteSaid(INSTALL, JOIN_TEXT))).toEqual({ install: INSTALL, join: JOIN_TEXT })
   expect(inviteMessages("Couldn't make an invite: the relay hasn't let this session in yet; try again in a moment. A private room has no other kind of invite.")).toBe(null)
   expect(inviteMessages('```text\nonly one\n```')).toBe(null)
+})
+
+// An invite link is one message, the same whether the agent shows it or Copy
+// invite copies it. A private room's invite link as inviteText writes it, and
+// inviteReply's answer with it (server/src/agent.mjs). This file can't import
+// that one, so standalone.test.mjs checks both are still these exact strings.
+const LINK_INVITE = "Join my coffeehouse so our Claude Code sessions can share notes as we work. Open this link to take your seat.\nhttps://coffeehouse.trailhq.com/join#K7QM-4XPA-9RTW-HD3F\nIt's just for you: it works once, within 12 hours."
+const linkSaid = (message: string) =>
+  `Here is the invite for a teammate. Show the user only what is below, as it is: the invite in one code block, ready to paste to a teammate, and the one line after. No paragraphs, nothing added.\n\n\`\`\`text\n${message}\n\`\`\`\nSend it by DM: anyone with it can read the coffeehouse.`
+
+test('an invite link is read as one message, and Copy invite copies it as the agent shows it', () => {
+  const made = inviteMessages(linkSaid(LINK_INVITE))
+  expect(made).toEqual({ install: '', join: LINK_INVITE })
+  expect(inviteToPaste(made!)).toBe(LINK_INVITE)
+  // A join command, even one naming a relay on this machine, isn't a link,
+  // and still goes with the install command.
+  expect(isInviteLink(JOIN_TEXT)).toBe(false)
+  expect(isInviteLink('/coffeehouse:join http://localhost:8787/K7QM-4XPA-9RTW-HD3F Your Name')).toBe(false)
+  expect(inviteToPaste({ install: INSTALL, join: JOIN_TEXT })).toContain(INSTALL)
 })
 
 test('a coffeehouse of one: Rooms with main and New room, then Messages, then IN THIS ROOM with your seat and the invite under it: the labelled code and Copy invite', async ($, on) => {
