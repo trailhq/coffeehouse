@@ -37,6 +37,14 @@ test("a damaged left.json is ignored rather than breaking join", () => {
   assert.equal(leftMembership(home, room.relayUrl, room.room, "Aarsh").member, "secret-1");
 });
 
+test("non-object entries in left.json are skipped rather than breaking join", () => {
+  const home = tmpHome();
+  fs.writeFileSync(path.join(home, "left.json"), "[null, 3, \"x\"]");
+  assert.equal(leftMembership(home, room.relayUrl, room.room, "Aarsh"), null);
+  rememberLeft(home, room);
+  assert.equal(leftMembership(home, room.relayUrl, room.room, "Aarsh").member, "secret-1");
+});
+
 test("leaving tells only the room's own relay, with its own token and member secret", async () => {
   const { leaveRoom } = await import("../src/relay-client.mjs");
   const calls = [];

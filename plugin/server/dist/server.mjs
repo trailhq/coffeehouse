@@ -41368,7 +41368,7 @@ var LEFT_KEEP = 200;
 function readLeft(home2) {
   try {
     const all = JSON.parse(fs3.readFileSync(path3.join(home2, LEFT_FILE), "utf8"));
-    return Array.isArray(all) ? all : [];
+    return Array.isArray(all) ? all.filter((e) => e && typeof e === "object") : [];
   } catch (err) {
     if (err.code === "ENOENT" || err instanceof SyntaxError) return [];
     throw err;
