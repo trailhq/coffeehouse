@@ -35,7 +35,7 @@ test('a room named inside backticks is code, not a room', () => {
 })
 
 test('only a prompt that starts with a room is addressed to it', () => {
-  expect(leadingRoom('#distribution tell Rushabh the fix is in', ROOMS)).toEqual({ room: ROOMS[1], bare: false })
+  expect(leadingRoom('#distribution tell Rushabh the fix is in', ROOMS)).toEqual({ room: ROOMS[1], bare: false, rest: 'tell Rushabh the fix is in' })
   expect(leadingRoom('  #design\nwhat is open here?', ROOMS)?.room.name).toBe('design')
   expect(leadingRoom('tell #distribution the fix is in', ROOMS)).toBe(null)
   expect(leadingRoom('#123 is flaky, ask #design', ROOMS)).toBe(null)

@@ -131,6 +131,7 @@ const said: { prompts: string[] | null; before: string | null; answer: string | 
 // The engine takes one prompt.submit hook per plugin, so the line's hooks
 // (statusline.ts), which already hear it, pass it on here.
 export function heardPrompt(e: { origin: { kind: string }; text: string; turnId?: string; isMeta?: true }): void {
+  typedSend = null
   const person = (e.origin.kind === 'composer' || e.origin.kind === 'bridge') && !e.isMeta
   if (!person) {
     if (e.turnId === undefined) said.prompts = null
@@ -153,9 +154,34 @@ export function heardAnswer(text: string): void {
 
 // Forgets what was said, as a reload of the module does.
 export function forgetSaid(): void {
+  typedSend = null
   said.prompts = null
   said.before = null
   said.answer = null
+}
+
+// A prompt the person wrote to teammates, "@Anay the fix is in", has
+// already gone to them as written when its turn starts (at-mentions.ts,
+// statusline.ts): who it named and what it said. The turn runs only so the
+// transcript says so, and a send in it of those words to those people would
+// be the same message twice. Kept for that turn; the next prompt, of any
+// kind, forgets it.
+let typedSend: { to: readonly string[]; body: string } | null = null
+export function noteTypedSend(a: { to: readonly string[]; body: string }): void {
+  typedSend = { to: [...a.to], body: a.body }
+}
+
+// Whether this send repeats that prompt's: the same words, whole and in
+// order, to the same people and nobody else.
+export function alreadySent(input: unknown): boolean {
+  if (typedSend === null) return false
+  const { body, to } = (input ?? {}) as { body?: unknown; to?: unknown }
+  if (typeof body !== 'string' || !Array.isArray(to)) return false
+  const same = (a: string) => words(a).join(' ')
+  if (same(body) === '' || same(body) !== same(typedSend.body)) return false
+  const named = to.map(n => String(n).toLowerCase()).sort()
+  const meant = typedSend.to.map(n => n.toLowerCase()).sort()
+  return named.length === meant.length && named.every((n, i) => n === meant[i])
 }
 
 // Whether this send is made with the person there: by the main loop, in a
@@ -176,6 +202,7 @@ export function seenByPerson(input: unknown): boolean {
 export const NOBODY_TYPED =
   "coffeehouse: not sent. This turn wasn't started by your user typing (a background task finished, a schedule or a script ran, or a subagent made the call), so nobody is there to see the message. Tell your user what you would send and to whom, and send it from the main conversation once they answer."
 export const NOT_SEEN = "Coffeehouse: you haven't seen this message's words yet. Send it?"
+export const ALREADY_SENT = "coffeehouse: not sent again. Coffeehouse already sent these words to these people when your user pressed Enter. Say so in one line."
 export const SEND_DENIED = "coffeehouse: not sent. Your user's own settings refuse Coffeehouse's send tool."
 
 // A reaction from the chat, held to the same rule as a send: nobody typing,

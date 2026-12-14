@@ -25,7 +25,7 @@ const MENTION = /(^|\s)#([A-Za-z0-9][A-Za-z0-9-]{0,31})(?![A-Za-z0-9_-])/g
 // or an inline span.
 const CODE = /```[\s\S]*?(?:```|$)|`[^`\n]*`/g
 
-function codeSpans(text: string): [number, number][] {
+export function codeSpans(text: string): [number, number][] {
   const spans: [number, number][] = []
   for (const m of text.matchAll(CODE)) spans.push([m.index, m.index + m[0].length])
   return spans
@@ -51,15 +51,16 @@ export function roomMentions(text: string, rooms: readonly HashRoom[]): RoomMent
 
 // The room a prompt is addressed to: the one it starts with, and whether
 // the room's name is all there is to it (`bare`: a switch and nothing to
-// ask the model). Null when it starts with anything else, so a room named
+// ask the model), with what follows the name (`rest`). Null when it starts with anything else, so a room named
 // in the middle of a sentence never moves anyone.
-export function leadingRoom(text: string, rooms: readonly HashRoom[]): { room: HashRoom; bare: boolean } | null {
+export function leadingRoom(text: string, rooms: readonly HashRoom[]): { room: HashRoom; bare: boolean; rest: string } | null {
   const lead = text.length - text.trimStart().length
   const first = roomMentions(text, rooms)[0]
   if (!first || first.start !== lead) return null
   const room = rooms.find(r => r.name === first.name)
   if (!room) return null
-  return { room, bare: text.slice(first.end).trim() === '' }
+  const rest = text.slice(first.end).trim()
+  return { room, bare: rest === '', rest }
 }
 
 // The typeahead's rows for the word being typed, `token` ("#", "#des"):

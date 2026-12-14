@@ -11,6 +11,8 @@ import { noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
 import { leadingRoom, roomMentions, roomSuggestions } from './hash-rooms'
 import type { HashRoom } from './hash-rooms'
+import { leadingPeople, listed, personMentions, personSuggestions, sendHint } from './at-mentions'
+import type { Person } from './at-mentions'
 
 // The Coffeehouse room as a pane beside the chat, read top to bottom:
 // - The header: the room's name (its own when it has one, else this
@@ -983,7 +985,50 @@ const notStarted = async (): Promise<void> => {
 }
 const nothingToFollow = async (): Promise<void> => {}
 const nowhereToEnter = async (): Promise<EnteredRoom> => null
-export const roomActions = { open: notStarted, follow: nothingToFollow, enterTyped: nowhereToEnter as (text: string) => Promise<EnteredRoom> }
+const nobodyToSendTo = async (): Promise<SentTyped> => null
+export const roomActions = {
+  open: notStarted,
+  follow: nothingToFollow,
+  enterTyped: nowhereToEnter as (text: string) => Promise<EnteredRoom>,
+  sendTyped: nobodyToSendTo as (text: string) => Promise<SentTyped>,
+}
+
+// The room's people as "@name" in the prompt box knows them: what the pane
+// last read, as hashRooms.
+async function atPeople($: EngineInterface): Promise<readonly Person[]> {
+  const view = await read($, room)
+  return view?.kind === 'room' ? view.members : []
+}
+
+// What became of a prompt that starts with a teammate's name: who it was
+// for, and whether it went (`why` when it didn't). Null when the prompt is
+// written to nobody, and goes to the agent as ever.
+export type SentTyped = { to: string[]; ok: boolean; body: string; queued?: boolean; why?: string } | null
+
+// A prompt that starts with "@Name" and says something, submitted: it goes
+// to them as written, in the room this folder is in. Enter on their own
+// words is the person's yes (principle 3), so nothing is drafted and
+// nothing is asked again. A message that ends in a question mark is an ask.
+async function sendTyped($: EngineInterface, text: string): Promise<SentTyped> {
+  const lead = leadingPeople(text, await atPeople($))
+  if (!lead) return null
+  const who = listed(lead.to)
+  try {
+    const tool = await findSendTool($)
+    if (!tool) throw new Error("send isn't available in this session")
+    const { said, isError } = await callSend($, tool, { kind: lead.kind, to: lead.to, body: lead.body }, `The user typed this message to ${who} in the prompt box and pressed Enter.`)
+    if (isError) throw new Error(said.replace(/\s+/g, ' ').trim().slice(0, 200) || 'the server refused it')
+    const queued = said.startsWith('Queued')
+    // No line of its own in the transcript: the turn that follows says it.
+    $.ui.toast(queued ? `Queued for ${who}: it goes out when Coffeehouse reconnects` : `Sent to ${who}`, { timeoutMs: 4000 })
+    await poll($).catch(() => undefined)
+    return { to: lead.to, ok: true, body: lead.body, queued }
+  } catch (err) {
+    const why = err instanceof Error ? err.message : String(err)
+    $.ui.toast(`Coffeehouse couldn't send that to ${who}: ${why}`, { timeoutMs: 8000 })
+    return { to: lead.to, ok: false, body: lead.body, why }
+  }
+}
 
 // The coffeehouse's rooms as "#room" in the prompt box knows them: what the
 // pane last read, with no read of its own, since this runs as the person
@@ -996,7 +1041,7 @@ async function hashRooms($: EngineInterface): Promise<readonly HashRoom[]> {
 // What became of a prompt that starts with a room's name: the room, whether
 // the name was the whole prompt (`bare`), and whether this folder is in it
 // now. Null when the prompt starts with no room.
-export type EnteredRoom = { name: string; bare: boolean; ok: boolean } | null
+export type EnteredRoom = { name: string; bare: boolean; ok: boolean; rest: string } | null
 
 // A prompt that starts with "#room", submitted: this folder moves to that
 // room before the turn begins, so what the agent then drafts goes there. A
@@ -1007,7 +1052,7 @@ async function enterTyped($: EngineInterface, text: string): Promise<EnteredRoom
   const lead = leadingRoom(text, await hashRooms($))
   if (!lead) return null
   const { name, here, joined } = lead.room
-  if (here) return { name, bare: lead.bare, ok: true }
+  if (here) return { name, bare: lead.bare, ok: true, rest: lead.rest }
   try {
     if (joined) {
       const got = (await checkInbox($, ['switch', name, '--typed'], await projectDir($))) as { ok: boolean }
@@ -1020,10 +1065,10 @@ async function enterTyped($: EngineInterface, text: string): Promise<EnteredRoom
     }
     $.ui.toast(`You're in ${name} now.`, { timeoutMs: 4000 })
     await poll($, true)
-    return { name, bare: lead.bare, ok: true }
+    return { name, bare: lead.bare, ok: true, rest: lead.rest }
   } catch (err) {
     $.ui.toast(`Coffeehouse couldn't move you to ${name}: ${err instanceof Error ? err.message : String(err)}`, { timeoutMs: 8000 })
-    return { name, bare: lead.bare, ok: false }
+    return { name, bare: lead.bare, ok: false, rest: lead.rest }
   }
 }
 
@@ -1035,6 +1080,7 @@ async function startRoom($: EngineInterface): Promise<void> {
   roomActions.open = () => openRoom($)
   roomActions.follow = () => followFolder($)
   roomActions.enterTyped = text => enterTyped($, text)
+  roomActions.sendTyped = text => sendTyped($, text)
   const registered = await $.command.register({ name: 'house', description: 'Show your coffeehouse in a pane beside the chat: the room you are in, the other rooms, and who is here (as text over Remote Control)' })
   command = registered.command
   // The line above the prompt drew before this: let it add its button.
@@ -1066,6 +1112,7 @@ export const roomHooks: Hooks = on => {
   roomActions.open = notStarted
   roomActions.follow = nothingToFollow
   roomActions.enterTyped = nowhereToEnter
+  roomActions.sendTyped = nobodyToSendTo
 
   // "#" in the prompt box: the coffeehouse's rooms join the typeahead, under
   // the engine's own rows. Taking one only writes its name.
@@ -1075,13 +1122,33 @@ export const roomHooks: Hooks = on => {
     return mine.length ? { suggestions: [...below.suggestions, ...mine] } : below
   })
 
-  // A room's name in the draft is painted, wherever it stands, so the
-  // person sees that Coffeehouse knows it. Only an exact name of a room
-  // this coffeehouse has, and never inside backticks.
+  // "@" in the prompt box: the room's people join the typeahead. Taking
+  // one only writes the name. The engine draws its own rows (files) first
+  // and a plugin's beneath, and no hook can change that: the people are
+  // the list's last rows, one press of Up from the top.
+  on('prompt.autocomplete', { token: /^@/ }, async ($, e, next) => {
+    const below = await next(e)
+    const mine = personSuggestions(e.token, await atPeople($))
+    return mine.length ? { suggestions: [...below.suggestions, ...mine] } : below
+  })
+
+  // A room's name or a teammate's in the draft is painted, wherever it
+  // stands, so the person sees that Coffeehouse knows it. Only an exact
+  // name this coffeehouse has, and never inside backticks. A draft that
+  // Enter will send to teammates as written says so after its last word.
   on('prompt.edit', async ($, e, next) => {
     const box = await next(e)
-    if (!box.text.includes('#')) return box
-    const marks = roomMentions(box.text, await hashRooms($)).map(m => ({ start: m.start, end: m.end, color: 'suggestion' as const, bold: true }))
+    if (!box.text.includes('#') && !box.text.includes('@')) return box
+    const paint = (m: { start: number; end: number }) => ({ start: m.start, end: m.end, color: 'suggestion' as const, bold: true })
+    const rooms = await hashRooms($)
+    const people = await atPeople($)
+    const marks: { start: number; end: number; color?: 'suggestion'; bold?: boolean; dimColor?: boolean; virtualText?: string }[] = [
+      ...roomMentions(box.text, rooms).map(paint),
+      ...personMentions(box.text, people).map(paint),
+    ]
+    // Where the room's name comes first, what follows it is what is sent.
+    const written = leadingPeople(leadingRoom(box.text, rooms)?.rest ?? box.text, people)
+    if (written) marks.push({ start: box.text.length, end: box.text.length, virtualText: sendHint(written.to), dimColor: true })
     return marks.length ? { ...box, decorations: [...(box.decorations ?? []), ...marks] } : box
   })
 
