@@ -33,9 +33,11 @@ function run(dir, event) {
 // in it and how they're doing, and the room's messages, which it acts out
 // (model.js, apply and play). Your Needs-you list, drafted replies, wake
 // rules, visibility and other rooms stay out of the page.
-const PERSON = ['name', 'me', 'colour', 'agent', 'said', 'ago']
-const MEMBER = ['name', 'me', 'state']
-const MESSAGE = ['seq', 'from', 'to', 'kind', 'body', 'colour', 'agent', 'ago']
+// look: the character someone picked in the pane's Settings, so the café
+// draws the same person the pane does.
+const PERSON = ['name', 'me', 'colour', 'agent', 'said', 'ago', 'look']
+const MEMBER = ['name', 'me', 'state', 'look']
+const MESSAGE = ['seq', 'from', 'to', 'kind', 'body', 'colour', 'agent', 'ago', 'look']
 const only = (o, keys) => (o && typeof o === 'object' ? Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]])) : null)
 const each = (list, keys) => (Array.isArray(list) ? list.map((o) => only(o, keys)).filter(Boolean) : [])
 

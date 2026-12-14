@@ -9,9 +9,10 @@ import { WebSocket as WsWebSocket } from "ws";
 // it runs on Node 18, and its error for a refused upgrade carries the HTTP
 // status, which tells "name taken" apart from a network failure.
 const WebSocketImpl = WsWebSocket;
-import { decrypt, encrypt } from "./crypto.mjs";
+import { decrypt, encrypt, isKeyPair, keyId, newKey, newKeyPair, unwrapKey, wrapKey } from "./crypto.mjs";
+import { nameSkeleton, plainLook } from "./badge.mjs";
 import { signInToRelay } from "./github.mjs";
-import { KINDS, REACT, REACTIONS, isPlainName, isRoomId, isRoomName, isVersion } from "./store.mjs";
+import { KINDS, REACT, REACTIONS, isPlainName, isRoomId, isRoomName, isVersion, leftMembership, membershipElsewhere, settings } from "./store.mjs";
 import { plainClient } from "./agent.mjs";
 import { plainReview } from "./review.mjs";
 import { restoreFormerToken } from "./rooms.mjs";
@@ -160,6 +161,13 @@ export async function fetchCode(relayUrl, lookup, fetchImpl = fetch) {
 // from one room into another, or a name moved from one room to another.
 export const roomContext = (house, rid) => `${house}/${rid}`;
 export const roomMetaContext = (house, rid) => `coffeehouse-room-meta/${house}/${rid}`;
+// A device's public key and a member's look are sealed with the coffeehouse
+// key, bound to the member's name (by its skeleton, as the relay keys
+// names), so the relay can't move one member's to another.
+export const memberKeyContext = (house, name) => `coffeehouse-member-key/${house}/${nameSkeleton(name)}`;
+export const lookContext = (house, name) => `coffeehouse-look/${house}/${nameSkeleton(name)}`;
+// What a private room's key is wrapped under for one device (see crypto.mjs).
+export const roomKeyInfo = (house, rid, epoch, kid) => `coffeehouse-room-key/${house}/${rid}/${epoch}/${kid}`;
 
 export class RelayConnection {
   // githubToken: async () => the token to renew a sign-in with, or null.
@@ -216,6 +224,16 @@ export class RelayConnection {
     // a room for one to the main room.
     this.roomsSupported = false;
     this.synced = new Set(); // the rooms caught up with on this connection
+    // What this relay takes beyond rooms, as its `rooms` frame lists it:
+    // "add" (room_add), "private" (keys, private rooms), "look". Empty until
+    // it says, and for a relay from before them, which would answer those
+    // frames with an error.
+    this.features = new Set();
+    // Private rooms' keys, unwrapped with this device's key pair: rid -> key.
+    this.roomKeys = new Map();
+    this.keysWaiters = new Map(); // name skeleton -> [resolve], answers to "keys"
+    this.sentKey = false; // this device's public key went out on this connection
+    this.sentLook = undefined; // the look last sent on this connection, as JSON
   }
 
   ownsState() {
@@ -300,6 +318,9 @@ export class RelayConnection {
       this.reportedTurn = 0;
       this.roomsSupported = false;
       this.synced = new Set();
+      this.features = new Set();
+      this.sentKey = false;
+      this.sentLook = undefined;
       this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance });
       ws.send(JSON.stringify({ type: "sync", since: this.store.state().lastSeq }));
       // A message for a room waits for the relay's `rooms` frame (see there).
@@ -394,7 +415,8 @@ export class RelayConnection {
       const signedIn = Object.fromEntries(
         Object.entries(frame.signedIn ?? {}).filter(([n, login]) => isPlainName(n) && /^[A-Za-z0-9-]{1,39}$/.test(String(login))),
       );
-      this.store.updateState({ members, active, presenceKnown: true, signedIn, requireSignIn: frame.requireSignIn === true, connected: true, owner: this.instance });
+      const looks = await this.readLooks(frame.looks, members);
+      this.store.updateState({ members, active, presenceKnown: true, signedIn, requireSignIn: frame.requireSignIn === true, connected: true, owner: this.instance, looks });
       this.reportTurn();
       return;
     }
@@ -483,14 +505,27 @@ export class RelayConnection {
       await this.gotRooms(frame);
       return;
     }
+    if (frame.type === "keys") {
+      if (!isPlainName(frame.name)) return;
+      const keys = Array.isArray(frame.keys) ? frame.keys.filter((k) => typeof k?.kid === "string" && typeof k?.pub === "string").slice(0, 16) : [];
+      // member: false only when the relay says so; a relay that leaves it
+      // out is taken at its keys alone.
+      const answer = { keys, member: frame.member !== false };
+      for (const done of this.keysWaiters.get(nameSkeleton(frame.name))?.splice(0) ?? []) done(answer);
+      return;
+    }
     // A frame about a room inside the coffeehouse goes to that room's
     // store. One for a room I don't follow, or with a bad id, is dropped.
+    // A private room's messages are sealed with its own key.
     let store = this.store;
     let context = this.room.room;
+    let key = this.room.key;
     if (frame.room !== undefined) {
-      if (!isRoomId(frame.room) || !this.store.rooms().list.some((r) => r.id === frame.room && r.joined)) return;
+      const listed = isRoomId(frame.room) ? this.store.rooms().list.find((r) => r.id === frame.room && r.joined) : null;
+      if (!listed) return;
       store = this.store.inner(frame.room);
       context = roomContext(this.room.room, frame.room);
+      if (listed.visibility === "private") key = this.roomKeys.get(frame.room) ?? null;
     }
     if (frame.type === "read") {
       // How far a member has read, as the relay vouches (it takes the name
@@ -508,7 +543,8 @@ export class RelayConnection {
     // `id` must match it, or the message is dropped.
     let body;
     try {
-      body = await decrypt(this.room.key, frame.payload, context);
+      if (!key) throw new Error("no key for this room on this device");
+      body = await decrypt(key, frame.payload, context);
     } catch {
       this.log(`coffeehouse: message #${frame.seq} from ${frame.from} doesn't decrypt with this room's key`);
       store.noteUnreadable({ seq: frame.seq, from: isPlainName(frame.from) ? frame.from : "a teammate", ts: frame.ts });
@@ -566,8 +602,9 @@ export class RelayConnection {
     if (room && !this.roomsSupported) throw new Error("this coffeehouse's relay doesn't keep rooms, or isn't connected yet");
     const id = randomUUID();
     const client = plainClient(this.client());
+    const key = room ? this.keyForRoom(room) : this.room.key;
     const payload = await encrypt(
-      this.room.key,
+      key,
       { v: 1, from: this.room.name, id, kind, body, reply_to, ...(to?.length && { to }), ...(status && { status }), ...(this.version && { version: this.version }), ...(client && { client }), ...(plainReview(review) && { review: plainReview(review) }) },
       room ? roomContext(this.room.room, room) : this.room.room,
     );
@@ -625,6 +662,7 @@ export class RelayConnection {
       }
       ws.send("ping");
       this.reportTurn();
+      void this.sendLook().catch((err) => this.log(`coffeehouse: couldn't send your character: ${err.message}`));
     }, this.heartbeatMs);
     this.heartbeat.unref?.();
   }
@@ -730,6 +768,10 @@ export class RelayConnection {
 
   async gotRooms(frame) {
     this.roomsSupported = true;
+    this.features = new Set(Array.isArray(frame.features) ? frame.features.filter((f) => typeof f === "string") : []);
+    // This device's public key first: a private room is started, or this
+    // device added to one, only once the relay has it.
+    if (this.features.has("private")) await this.publishKey();
     const list = [];
     for (const r of Array.isArray(frame.rooms) ? frame.rooms : []) {
       if (!isRoomId(r?.id) || typeof r.meta !== "string") continue;
@@ -740,10 +782,16 @@ export class RelayConnection {
         continue;
       }
       if (!isRoomName(meta?.name) || list.some((x) => x.name === meta.name)) continue;
+      const priv = r.visibility === "private";
+      const epoch = Number.isInteger(r.epoch) && r.epoch >= 0 ? r.epoch : 0;
+      if (priv) this.unwrapRoomKey(r.id, epoch, r.key);
       list.push({
         id: r.id,
         name: meta.name,
-        visibility: r.visibility === "private" ? "private" : "public",
+        visibility: priv ? "private" : "public",
+        // A private room: whether this device holds its key. Without it,
+        // the room's messages can't be read here, nor sent to.
+        ...(priv && { epoch, keyed: this.roomKeys.has(r.id) }),
         joined: r.joined === true,
         members: Array.isArray(r.members) ? r.members.filter(isPlainName).slice(0, 200) : [],
         lastSeq: Number.isInteger(r.lastSeq) && r.lastSeq >= 0 ? r.lastSeq : 0,
@@ -764,6 +812,7 @@ export class RelayConnection {
     }
     this.store.saveRooms(list, archived);
     for (const done of (this.roomsWaiters ?? []).splice(0)) done();
+    if (this.features.has("look")) await this.sendLook();
     if (this.ws?.readyState !== 1 /* OPEN */) return;
     for (const r of list) {
       if (!r.joined) {
@@ -780,14 +829,184 @@ export class RelayConnection {
   }
 
   // Starts a room inside the coffeehouse; resolves with its id. The name is
-  // sealed with the coffeehouse's key, so the relay never reads it.
-  async createInnerRoom(name) {
+  // sealed with the coffeehouse's key, so the relay never reads it. A
+  // private room gets a key of its own, wrapped for this device: only the
+  // devices it is later wrapped for (addToInnerRoom) can read the room.
+  async createInnerRoom(name, { visibility = "public" } = {}) {
     if (!this.roomsSupported) throw new Error("this coffeehouse's relay doesn't keep rooms, or isn't connected yet");
     if (!isRoomName(name)) throw new Error("a room's name is 1 to 32 lowercase letters, digits or hyphens");
+    if (visibility === "private" && !this.features.has("private")) throw new Error("this coffeehouse's relay doesn't keep private rooms yet; start an open one, or ask whoever runs the relay to update it");
     const rid = randomBytes(8).toString("hex");
     const meta = await encrypt(this.room.key, { v: 1, name }, roomMetaContext(this.room.room, rid));
-    await this.admin({ type: "room_create", rid, meta, visibility: "public" });
+    if (visibility !== "private") {
+      await this.admin({ type: "room_create", rid, meta, visibility: "public" });
+      return rid;
+    }
+    await this.publishKey();
+    const kp = this.keyPair();
+    const kid = keyId(kp.pub);
+    const roomKey = newKey();
+    this.roomKeys.set(rid, roomKey);
+    try {
+      await this.admin({ type: "room_create", rid, meta, visibility: "private", keys: [{ kid, box: wrapKey(roomKey, kp.pub, roomKeyInfo(this.room.room, rid, 0, kid)) }] });
+    } catch (err) {
+      this.roomKeys.delete(rid);
+      throw err;
+    }
     return rid;
+  }
+
+  // Adds a member of the coffeehouse to a room this member is in; resolves
+  // with the relay's notice. For a private room, the room's key is wrapped
+  // for each of their devices whose public key unseals with the coffeehouse
+  // key under their name; a device of anyone else's is never given it.
+  async addToInnerRoom(rid, name) {
+    if (!this.roomsSupported || !this.features.has("add")) throw new Error("this coffeehouse's relay can't add people to rooms yet; tell them the room's name, and they can join it");
+    if (!isPlainName(name)) throw new Error("that isn't a name in this coffeehouse");
+    const r = this.store.rooms().list.find((x) => x.id === rid);
+    if (r?.visibility !== "private") return this.admin({ type: "room_add", room: rid, name });
+    const roomKey = this.roomKeys.get(rid);
+    if (!roomKey) throw new Error(`this device has no key for #${r.name}, so it can't hand one to ${name}`);
+    const keys = [];
+    const asked = await this.askKeys(name);
+    if (!asked.member) throw new Error(`nobody called ${name} is in this coffeehouse; send them an invite`);
+    for (const { kid, pub } of asked.keys) {
+      const theirs = await this.openMemberKey(name, kid, pub);
+      if (theirs) keys.push({ kid, box: wrapKey(roomKey, theirs, roomKeyInfo(this.room.room, rid, r.epoch ?? 0, kid)) });
+    }
+    if (!keys.length) throw new Error(`${name} needs to update Coffeehouse before they can be added to a private room`);
+    return this.admin({ type: "room_add", room: rid, name, keys });
+  }
+
+  // A member's devices' sealed public keys, as the relay has them, and
+  // whether the name is a member: { keys: [{ kid, pub }], member }.
+  askKeys(name, timeoutMs = 5000) {
+    if (this.ws?.readyState !== 1 /* OPEN */) return Promise.reject(new Error(this.lastError ?? "not connected to the relay"));
+    const skeleton = nameSkeleton(name);
+    return new Promise((resolve, reject) => {
+      const waiting = this.keysWaiters.get(skeleton) ?? [];
+      const timer = setTimeout(() => {
+        waiting.splice(waiting.indexOf(done), 1);
+        reject(new Error("the relay didn't answer"));
+      }, timeoutMs);
+      const done = (keys) => (clearTimeout(timer), resolve(keys));
+      waiting.push(done);
+      this.keysWaiters.set(skeleton, waiting);
+      this.ws.send(JSON.stringify({ type: "keys", name }));
+    });
+  }
+
+  // A member's public key from its sealed form, or null when it doesn't
+  // unseal with the coffeehouse key under that name, or isn't what its id says.
+  async openMemberKey(name, kid, sealed) {
+    try {
+      const body = await decrypt(this.room.key, sealed, memberKeyContext(this.room.room, name));
+      if (nameSkeleton(body?.name) !== nameSkeleton(name) || body.kid !== kid || typeof body.pub !== "string") return null;
+      if (Buffer.from(body.pub, "base64url").length !== 32 || keyId(body.pub) !== kid) return null;
+      return body.pub;
+    } catch {
+      return null;
+    }
+  }
+
+  // This device's key pair for private rooms, made once and kept in
+  // room.json beside the member secret it belongs to. The same secret in
+  // another folder, or kept from leaving, brings its key pair with it, so
+  // one device never publishes two keys.
+  keyPair() {
+    const saved = this.store.room();
+    if (isKeyPair(saved?.keyPair) && saved.member === this.room.member) return (this.room.keyPair = saved.keyPair);
+    if (isKeyPair(this.room.keyPair)) return this.room.keyPair;
+    const home = this.store.home;
+    const other = [membershipElsewhere(home, this.room.relayUrl, this.room.room, this.store.houseDir ?? this.store.dir), leftMembership(home, this.room.relayUrl, this.room.room, this.room.name)].find(
+      (m) => m?.member === this.room.member && isKeyPair(m.keyPair),
+    );
+    const kp = other?.keyPair ?? newKeyPair();
+    if (saved && saved.member === this.room.member) {
+      this.store.saveRoom({ ...saved, keyPair: kp });
+      // Two sessions in one folder making one at once: whichever was written
+      // last is the one both use.
+      const kept = this.store.room()?.keyPair;
+      return (this.room.keyPair = isKeyPair(kept) ? kept : kp);
+    }
+    return (this.room.keyPair = kp);
+  }
+
+  // Sends this device's public key, sealed, once per connection.
+  async publishKey() {
+    if (this.sentKey || !this.features.has("private") || this.ws?.readyState !== 1 /* OPEN */) return;
+    const { pub } = this.keyPair();
+    const kid = keyId(pub);
+    const sealed = await encrypt(this.room.key, { v: 1, name: this.room.name, kid, pub }, memberKeyContext(this.room.room, this.room.name));
+    if (this.ws?.readyState !== 1 /* OPEN */) return;
+    this.ws.send(JSON.stringify({ type: "key", kid, pub: sealed }));
+    this.sentKey = true;
+  }
+
+  // A private room's key from the box the relay holds for this device. A
+  // box that doesn't open (wrapped for another key pair) is the same as none.
+  unwrapRoomKey(rid, epoch, box) {
+    if (typeof box !== "string") return void this.roomKeys.delete(rid);
+    try {
+      const kp = this.keyPair();
+      this.roomKeys.set(rid, unwrapKey(box, kp, roomKeyInfo(this.room.room, rid, epoch, keyId(kp.pub))));
+    } catch {
+      this.roomKeys.delete(rid);
+    }
+  }
+
+  // The key a room's messages are sealed with: the coffeehouse's, or a
+  // private room's own when this device holds it.
+  keyForRoom(rid) {
+    const r = this.store.rooms().list.find((x) => x.id === rid);
+    if (r?.visibility !== "private") return this.room.key;
+    const key = this.roomKeys.get(rid);
+    if (!key) throw new Error(`this device has no key for #${r.name} yet: ask someone in it to add you again`);
+    return key;
+  }
+
+  // Sends the character the person picked (settings.json's look), sealed,
+  // when it differs from what this connection last sent: on connecting and
+  // with each ping, so a change in the pane reaches the room within one.
+  async sendLook() {
+    if (!this.features.has("look") || this.ws?.readyState !== 1 /* OPEN */) return;
+    let look = null;
+    try {
+      look = plainLook(settings(this.store.home).look);
+    } catch {
+      return;
+    }
+    const now = JSON.stringify(look);
+    if (now === this.sentLook) return;
+    // Nothing picked and nothing sent before: the relay has nothing to clear.
+    if (look === null && this.sentLook === undefined && !this.store.state().looks?.[this.room.name]) {
+      this.sentLook = now;
+      return;
+    }
+    this.sentLook = now;
+    const sealed = look && (await encrypt(this.room.key, { v: 1, name: this.room.name, look }, lookContext(this.room.room, this.room.name)));
+    if (this.ws?.readyState === 1 /* OPEN */) this.ws.send(JSON.stringify({ type: "look", look: sealed }));
+  }
+
+  // Each online member's look from presence, unsealed and checked; the last
+  // look seen of anyone offline now is kept, so they still look like
+  // themselves. A member online without one has cleared theirs.
+  async readLooks(sealed, members) {
+    const looks = { ...(this.store.state().looks ?? {}) };
+    for (const name of members) {
+      delete looks[name];
+      const one = sealed && typeof sealed === "object" ? sealed[name] : null;
+      if (typeof one !== "string" || one.length > 512) continue;
+      try {
+        const body = await decrypt(this.room.key, one, lookContext(this.room.room, name));
+        const look = nameSkeleton(body?.name) === nameSkeleton(name) ? plainLook(body.look) : null;
+        if (look) looks[name] = look;
+      } catch {
+        // Not sealed for this name with this coffeehouse's key.
+      }
+    }
+    for (const name of Object.keys(looks)) if (!isPlainName(name) || !plainLook(looks[name])) delete looks[name];
+    return looks;
   }
 
   // Follows or stops following a room; resolves with the relay's notice.

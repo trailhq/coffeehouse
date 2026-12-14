@@ -70,7 +70,7 @@ async function chooseName({ flags, prompts, cwd, env, out }) {
   }
   const suggested = gitName(cwd, env) ?? cleanName(env.USER ?? env.USERNAME) ?? "";
   for (let tries = 0; tries < 3; tries++) {
-    const name = await prompts.ask("The name teammates see", suggested);
+    const name = await prompts.ask("Your name, as teammates will see it", suggested);
     if (NAME_RULE.test(name)) return name;
     if (!prompts.interactive) break;
     out("  Use 1 to 32 letters (A to Z), digits, spaces or . ' _ -");
@@ -79,8 +79,18 @@ async function chooseName({ flags, prompts, cwd, env, out }) {
   return null;
 }
 
+// The coffeehouse's name when this folder knows one. A room id means
+// nothing to a person, so without a name it's just "the coffeehouse".
 function roomWords(st) {
-  return st.label ? `"${st.label}"` : `room ${st.room.slice(0, 8)}`;
+  return st.label ? `the "${st.label}" coffeehouse` : "the coffeehouse";
+}
+
+// The server's refusals are written for an agent ("Ask the user for
+// another name…"); a person at the terminal gets them in their own words.
+function personWords(text, name) {
+  const first = text.split("\n")[0];
+  if (/already taken/i.test(first)) return `"${name}" is already taken in this coffeehouse. Pick another name.`;
+  return first.replace(/\s*Ask the user[^.]*\.?/i, "").trim();
 }
 
 async function doJoin({ room, invite, flags, prompts, cwd, env, out }) {
@@ -89,10 +99,10 @@ async function doJoin({ room, invite, flags, prompts, cwd, env, out }) {
     const res = invite ? await room.join({ invite, name }) : await room.join({ repoRoom: 0, name });
     if (res.ok) {
       const st = await room.status();
-      out(`✓ Joined ${st.inRoom ? roomWords(st) : "the room"} as ${name}.${st.connected ? ` ${st.connected}` : ""}`);
+      out(`✓ You joined ${st.inRoom ? roomWords(st) : "the coffeehouse"} as ${name}.${st.connected ? ` ${st.connected}` : ""}`);
       return true;
     }
-    out(`✗ ${res.text.split("\n")[0]}`);
+    out(`✗ ${personWords(res.text, name)}`);
     // A name someone else has: ask for another, as the agents do.
     if (!prompts.interactive || flags.name !== null || !/name/i.test(res.text)) return false;
     name = await prompts.ask("Another name");

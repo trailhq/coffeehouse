@@ -138,8 +138,8 @@ test("only what the page draws leaves the room: no drafts, Needs-you list, wake 
     wake: { rules: ["always"] },
     rooms: [{ name: "pricing", forYou: 2 }],
     forYou: [{ seq: 9, body: "can you look at the numbers?" }],
-    members: [{ name: "Shrish", me: true, state: "active", secret: "s3" }, { name: "Prats", state: "idle", github: "pj" }],
-    people: [{ name: "Prats", colour: "#123456", agent: "Claude", said: "hi", ago: "1m ago", minutes: 1, initials: "PR", email: "p@example.com" }],
+    members: [{ name: "Shrish", me: true, state: "active", secret: "s3", look: { style: "bun", hair: 2, skin: 1 } }, { name: "Prats", state: "idle", github: "pj" }],
+    people: [{ name: "Prats", colour: "#123456", agent: "Claude", said: "hi", ago: "1m ago", minutes: 1, initials: "PR", email: "p@example.com", look: { style: "knit", hair: 0, skin: 3, knit: 4 } }],
     offline: [{ name: "Anay", said: "bye", ago: "2h ago", minutes: 120, colour: "#654321", agent: "Codex" }],
   };
   const history = { messages: [{ seq: 4, from: "Prats", to: ["Shrish"], kind: "ask", body: "ship it?", ago: "1m ago", minutes: 1, colour: "#123456", agent: "Claude", replyTo: 2, reactions: [{ by: "Anay" }], suggested: "yes" }] };
@@ -148,8 +148,8 @@ test("only what the page draws leaves the room: no drafts, Needs-you list, wake 
       inRoom: true,
       name: "Shrish",
       roomName: "main",
-      members: [{ name: "Shrish", me: true, state: "active" }, { name: "Prats", state: "idle" }],
-      people: [{ name: "Prats", colour: "#123456", agent: "Claude", said: "hi", ago: "1m ago" }],
+      members: [{ name: "Shrish", me: true, state: "active", look: { style: "bun", hair: 2, skin: 1 } }, { name: "Prats", state: "idle" }],
+      people: [{ name: "Prats", colour: "#123456", agent: "Claude", said: "hi", ago: "1m ago", look: { style: "knit", hair: 0, skin: 3, knit: 4 } }],
       offline: [{ name: "Anay", colour: "#654321", agent: "Codex", said: "bye", ago: "2h ago" }],
     },
     history: [{ seq: 4, from: "Prats", to: ["Shrish"], kind: "ask", body: "ship it?", colour: "#123456", agent: "Claude", ago: "1m ago" }],

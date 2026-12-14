@@ -145,14 +145,18 @@
     return outlined(c, outline)
   }
 
-  // A teammate's look, picked from their name so it stays the same.
-  function lookFor(name, colour, hash) {
+  // A teammate's look, picked from their name so it stays the same, unless
+  // they chose their own character in the room pane: then each part they
+  // chose, as indexes into the same lists the pane draws from.
+  function lookFor(name, colour, hash, chosen) {
     const n = hash(name)
+    const at = (list, i, fallback) => (Number.isInteger(i) && i >= 0 && i < list.length ? list[i] : fallback)
+    const c = chosen && typeof chosen === 'object' ? chosen : {}
     return {
-      skin: SKIN[n % SKIN.length],
-      hair: HAIR[(n >>> 4) % HAIR.length],
-      style: STYLES[(n >>> 9) % STYLES.length],
-      knit: KNIT[(n >>> 13) % KNIT.length],
+      skin: at(SKIN, c.skin, SKIN[n % SKIN.length]),
+      hair: at(HAIR, c.hair, HAIR[(n >>> 4) % HAIR.length]),
+      style: STYLES.includes(c.style) ? c.style : STYLES[(n >>> 9) % STYLES.length],
+      knit: at(KNIT, c.knit, KNIT[(n >>> 13) % KNIT.length]),
       pants: PANTS[(n >>> 17) % PANTS.length],
       shirt: colour,
     }
@@ -190,10 +194,10 @@
   // facing us (at a table's far side, or on a sofa) or away (at a table's
   // near side, or on a stool).
   const sheets = new Map()
-  function sheetFor(name, colour, hash) {
-    const key = `${name}|${colour}`
+  function sheetFor(name, colour, hash, chosen) {
+    const key = `${name}|${colour}|${JSON.stringify(chosen ?? null)}`
     if (sheets.has(key)) return sheets.get(key)
-    const look = lookFor(name, colour, hash)
+    const look = lookFor(name, colour, hash, chosen)
     const pal = palette(look)
     const s = {}
     for (const dir of ['d', 'u', 'l']) for (let f = 0; f < 3; f++) s[dir + f] = paint(bodyRows(dir, f, look.style), pal)

@@ -33,7 +33,8 @@ export function parseStatus(text) {
 // inviteReply), and the code or up1. invite inside the second.
 export function parseInvite(text) {
   const blocks = [...text.matchAll(/```text\n([\s\S]*?)\n```/g)].map((m) => m[1]);
-  const invite = blocks.at(-1) ?? null;
+  // The invite is the block with the code in it, wherever it comes.
+  const invite = blocks.find((b) => /\b[0-9A-Z]{4}(?:-[0-9A-Z]{4}){3}\b|\bup1\./.test(b)) ?? blocks.at(-1) ?? null;
   const code = invite?.match(/\b[0-9A-Z]{4}(?:-[0-9A-Z]{4}){3}\b/)?.[0] ?? invite?.match(/\bup1\.[A-Za-z0-9_.-]+/)?.[0] ?? null;
   return { blocks, code, oneTime: /works once/.test(invite ?? "") };
 }
