@@ -1,9 +1,10 @@
 // The new room pane, opened with /house-next beside the one /house opens, so
 // it can be tried before it replaces it. It reads the same room the same way
 // (check-inbox status and history) and acts through the same tools; what it
-// changes is how the room is laid out (house-screens.tsx): screens a press
-// apart, each with Back, agents under the person who made them, and New
-// agent, which hands making one to Claude in the chat.
+// changes is how the room is laid out (house-screens.tsx, after the "first
+// look" canvas): the room as a timeline with a message box at its foot, the
+// rooms as pills, agents under the person who made them, and New agent,
+// which hands making one to Claude in the chat.
 //
 // The plugin directory refuses $ passed to another file's function, so the
 // reading and acting below are this file's own, as room.tsx has its own.
@@ -11,16 +12,17 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, UiPressArgument } from 'claude-code'
 
-import type { Heard, RoomView } from '../types'
+import type { CharacterLook, FaceStyle, Heard, HouseReply, RoomView } from '../types'
 import type { Status } from './room-scene'
-import { agentWord, roomView } from './room-scene'
+import { roomView } from './room-scene'
 import type { Hooks } from './register'
 import { inviteMessages, inviteToPaste, replyStart } from './room'
 import { notePress } from './one-yes'
 import { noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
 import type { Screen, Seat } from './house-scene'
-import { HOME, askPromptFor, back, go, makeAgentPrompt, peopleOf, stopAgentPrompt } from './house-scene'
+import { HOME, back, go, makeAgentPrompt, peopleOf, stopAgentPrompt } from './house-scene'
+import type { Target } from './house-screens'
 import { drawHouse } from './house-screens'
 
 const PANE = 'house-next'
@@ -39,6 +41,48 @@ const offlineOpen = atom({ plugin: 'coffeehouse', key: 'houseOffline' } as const
 const making = atom({ plugin: 'coffeehouse', key: 'houseMaking' } as const, false)
 const invite = atom({ plugin: 'coffeehouse', key: 'houseInvite' } as const, null, { shape: 'house-invite-1' })
 const copied = atom({ plugin: 'coffeehouse', key: 'houseCopied' } as const, false)
+const draft = atom({ plugin: 'coffeehouse', key: 'houseDraft' } as const, '')
+const askTo = atom({ plugin: 'coffeehouse', key: 'houseTo' } as const, null as string | null)
+const replyTo = atom({ plugin: 'coffeehouse', key: 'houseReplyTo' } as const, null as HouseReply | null, { shape: 'house-reply-1' })
+const sending = atom({ plugin: 'coffeehouse', key: 'houseSending' } as const, false)
+const forYouOnly = atom({ plugin: 'coffeehouse', key: 'houseForYou' } as const, false)
+const faces = atom({ plugin: 'coffeehouse', key: 'houseFaces' } as const, 'initials' as FaceStyle)
+const look = atom({ plugin: 'coffeehouse', key: 'houseLook' } as const, null as CharacterLook | null, { shape: 'house-look-1' })
+const replyText = atom({ plugin: 'coffeehouse', key: 'houseReplyText' } as const, '')
+const roomName = atom({ plugin: 'coffeehouse', key: 'houseRoomName' } as const, '')
+const lookOpen = atom({ plugin: 'coffeehouse', key: 'houseLookOpen' } as const, false)
+const roomPrivate = atom({ plugin: 'coffeehouse', key: 'houseRoomPrivate' } as const, false)
+const addName = atom({ plugin: 'coffeehouse', key: 'houseAddName' } as const, '')
+// The face style and your own character are the person's, kept in the
+// plugin's store across sessions.
+const FACES_KEY = 'houseFaces'
+const LOOK_KEY = 'houseLook'
+async function loadFaces($: EngineInterface): Promise<void> {
+  const kept = await $.store.get(FACES_KEY).catch(() => undefined)
+  if (kept === 'initials' || kept === 'characters') await update($, faces, () => kept)
+  const mine = (await $.store.get(LOOK_KEY).catch(() => undefined)) as CharacterLook | undefined
+  if (mine && typeof mine === 'object') {
+    await update($, look, () => mine)
+    await shareLook($, mine)
+  }
+}
+async function setLook($: EngineInterface, chosen: CharacterLook | null): Promise<void> {
+  await update($, look, () => chosen)
+  await (chosen ? $.store.set(LOOK_KEY, chosen) : $.store.delete(LOOK_KEY)).catch(() => $.ui.toast('Couldn’t keep that for next time; it holds for now.'))
+  await shareLook($, chosen)
+}
+// Your character, for teammates: kept in Coffeehouse's settings, which the
+// server sends to the relay. An older server without it just draws the
+// default for them.
+async function shareLook($: EngineInterface, chosen: CharacterLook | null): Promise<void> {
+  await checkInbox($, ['look', chosen ? JSON.stringify(chosen) : 'null']).catch(() => undefined)
+}
+async function setFaces($: EngineInterface, style: FaceStyle): Promise<void> {
+  await update($, faces, () => style)
+  await $.store.set(FACES_KEY, style).catch(() => $.ui.toast('Couldn’t keep that for next time; it holds for now.'))
+}
+// A room's name, as the server takes it (room.tsx's ROOM_NAME).
+const ROOM_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/
 
 // Reset as the module registers: a reload starts a new timer.
 let ticking = false
@@ -144,6 +188,91 @@ async function goTo($: EngineInterface, to: Screen): Promise<void> {
   if (to.kind === 'room') await update($, shown, () => PAGE)
 }
 
+// Who the box asks and what it answers start over, as in a new room.
+async function clearTarget($: EngineInterface): Promise<void> {
+  await update($, askTo, () => null)
+  await update($, replyTo, () => null)
+}
+
+// The message box's Send: the person typed these words and pressed it, so
+// they go as they are. A reply to a question answers it; a reply to anything
+// else is a tell under it; with someone picked it asks them; else it tells
+// the room.
+async function sendFromPane($: EngineInterface, typed: string, target: Target): Promise<void> {
+  const body = typed.trim()
+  if (!body || (await read($, sending))) return
+  const v = await read($, view)
+  const room = v?.kind === 'room' ? (v.room ?? undefined) : undefined
+  const r = target.reply
+  const args: Record<string, unknown> = r
+    ? { kind: r.kind === 'ask' ? 'answer' : 'tell', reply_to: r.seq, body }
+    : target.to
+      ? { kind: 'ask', to: [target.to], body }
+      : { kind: 'tell', body }
+  if (room) args.room = room
+  const who = r ? r.from : target.to ? target.to : room ? `#${room}` : 'the room'
+  const failed = (why: string) => $.ui.toast(`Couldn't send to ${who}: ${why}`, { timeoutMs: 8000 })
+  await update($, sending, () => true)
+  try {
+    const { said, isError } = await callServer($, 'send', args, 'The user typed this message in the Coffeehouse pane and pressed Send.')
+    if (isError) return void failed(oneLine(said) || 'the server refused it')
+    const queued = said.startsWith('Queued')
+    $.ui.toast(queued ? `Queued for ${who}: it goes when Coffeehouse reconnects` : `Sent to ${who}`, { timeoutMs: 4000 })
+    // Only the box it went from is emptied.
+    if (r) await update($, replyText, () => '')
+    else await update($, draft, () => '')
+    await clearTarget($)
+    await poll($)
+  } catch (err) {
+    failed(err instanceof Error ? err.message : String(err))
+  } finally {
+    await update($, sending, () => false)
+  }
+}
+
+// New room's Create: the press is the yes, as the /house pane's is.
+async function createRoom($: EngineInterface, typed: string): Promise<void> {
+  const name = typed.trim().replace(/^#/, '').toLowerCase()
+  const refuse = (why: string) => $.ui.toast(why, { timeoutMs: 6000 })
+  if (!name) return void refuse('Type a name first.')
+  if (!ROOM_NAME.test(name) || name === 'main') return void refuse(name === 'main' ? 'Every coffeehouse has main already.' : 'Use lowercase letters, digits and hyphens.')
+  const hidden = await read($, roomPrivate)
+  try {
+    const { said, isError } = await callServer(
+      $,
+      'room',
+      { action: 'create', name, ...(hidden ? { private: true } : {}) },
+      `The user pressed Create for the ${hidden ? 'private ' : ''}room ${name} in the Coffeehouse pane.`,
+    )
+    if (isError || /^There's already a room/.test(said)) return void refuse(oneLine(said.replace(/ Open it with action "open"\.$/, ' Pick it under ▾ to join it.')))
+    $.ui.toast(said.match(/^[^\n]*?now\./)?.[0] ?? `You're in #${name} now.`, { timeoutMs: 5000 })
+    await update($, roomName, () => '')
+    await update($, roomPrivate, () => false)
+    await update($, nav, () => [HOME])
+    await clearTarget($)
+    await poll($)
+  } catch (err) {
+    refuse(err instanceof Error ? err.message : String(err))
+  }
+}
+
+// Add people's Add: teammates already in this coffeehouse, by name, comma
+// separated. The press is the yes; nothing is sent to them.
+async function addPeople($: EngineInterface, room: string, typed: string): Promise<void> {
+  const people = typed.split(',').map(n => n.trim()).filter(Boolean)
+  const refuse = (why: string) => $.ui.toast(why, { timeoutMs: 8000 })
+  if (!people.length) return void refuse('Type a name first.')
+  try {
+    const { said, isError } = await callServer($, 'room', { action: 'add', name: room, people }, `The user typed ${people.join(', ')} and pressed Add for #${room} in the Coffeehouse pane.`)
+    if (isError || /^Not added/.test(said)) return void refuse(oneLine(said) || 'The relay refused it.')
+    $.ui.toast(oneLine(said).replace(/ Nothing was sent.*$/, ''), { timeoutMs: 5000 })
+    if (!/^Already in/.test(said)) await update($, addName, () => '')
+    await poll($)
+  } catch (err) {
+    refuse(err instanceof Error ? err.message : String(err))
+  }
+}
+
 async function goBack($: EngineInterface): Promise<void> {
   await update($, nav, n => back(n))
 }
@@ -197,6 +326,8 @@ async function openRoom($: EngineInterface, name: string, joined: boolean): Prom
     $.ui.toast(`You're in #${name} now.`, { timeoutMs: 4000 })
     await update($, nav, () => [HOME])
     await update($, invite, () => null)
+    await update($, forYouOnly, () => false)
+    await clearTarget($)
     await poll($)
   } catch (err) {
     $.ui.toast(`Couldn't open #${name}: ${err instanceof Error ? err.message : String(err)}`)
@@ -233,6 +364,7 @@ async function copyInvite($: EngineInterface, press: UiPressArgument): Promise<v
 async function openHouse($: EngineInterface): Promise<void> {
   await update($, nav, () => [HOME])
   await update($, shown, () => PAGE)
+  await loadFaces($)
   await poll($)
   open = true
   if (!ticking) {
@@ -274,8 +406,14 @@ export const houseHooks: Hooks = on => {
     return { text: 'New Coffeehouse pane opened.' }
   })
 
-  // Esc goes back a screen, as Back does; in the room it closes the pane.
+  // Esc puts an open reply away, then goes back a screen, as Back does; in
+  // the room it closes the pane.
   on('ui.key', { component: 'Pane', requestId: PANE, key: 'escape' }, async ($, e, next) => {
+    // An open reply box goes first, before any screen.
+    if (await read($, replyTo)) {
+      await update($, replyTo, () => null)
+      return {}
+    }
     const n = await read($, nav)
     if (n.length <= 1) return next(e)
     await goBack($)
@@ -289,7 +427,7 @@ export const houseHooks: Hooks = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button, Markdown, ...rest } = $.ui.resolve(e)
+    const { Box, Text, Button, Markdown, Input, ...rest } = $.ui.resolve(e)
     const v = await read($, view)
     if (!v) return <Text dimColor>Reading the coffeehouse…</Text>
     if (v.kind === 'error') {
@@ -318,9 +456,8 @@ export const houseHooks: Hooks = on => {
     const msgs = (await read($, heard)) ?? []
     const me = v.members.find(m => m.me)?.name ?? v.me?.who ?? null
     const people = peopleOf(v, msgs)
-    const lastAgent = (name: string) => agentWord(msgs.find(m => m.from === name)?.agent)
     return drawHouse(
-      { Box, Text, Button, Markdown, ...('Svg' in rest ? { Svg: rest.Svg } : {}) },
+      { Box, Text, Button, Markdown, Input, ...('Svg' in rest ? { Svg: rest.Svg } : {}) },
       {
         graphic: e.surface !== 'terminal',
         nav: await read($, nav),
@@ -333,21 +470,68 @@ export const houseHooks: Hooks = on => {
         making: await read($, making),
         invite: await read($, invite),
         copied: await read($, copied),
+        draft: await read($, draft),
+        to: await read($, askTo),
+        replyTo: await read($, replyTo),
+        sending: await read($, sending),
+        forYouOnly: await read($, forYouOnly),
+        faces: await read($, faces),
+        look: await read($, look),
+        replyText: await read($, replyText),
+        roomName: await read($, roomName),
+        lookOpen: await read($, lookOpen),
+        roomPrivate: await read($, roomPrivate),
+        addName: await read($, addName),
       },
       {
         go: s => void goTo($, s),
         back: () => void goBack($),
-        reply: m => void fill($, replyStart(m.from, m.kind, m.seq, m.from === me)),
+        // Reply and Ask aim the box at the foot; what is typed there goes
+        // on Send. Picking one drops the other.
+        replyTo: m =>
+          void (async () => {
+            await update($, replyTo, () => m)
+            await update($, replyText, () => '')
+            if (m) await update($, askTo, () => null)
+          })(),
         react: (m, what) => void react($, m, what),
-        ask: (s: Seat) => void fill($, askPromptFor(s, lastAgent(s.name))),
+        chat: m => void fill($, replyStart(m.from, m.kind, m.seq, m.from === me)),
+        draft: m => void fill($, `Draft my reply to ${m.from}'s ${m.kind === 'ask' ? 'question' : 'message'} #${m.seq}`),
+        sendDraft: (m, text) => void sendFromPane($, text, { reply: m }),
+        editDraft: (m, text) =>
+          void (async () => {
+            // The draft opens in the reply box under the message.
+            await update($, replyTo, () => m)
+            await update($, askTo, () => null)
+            await update($, replyText, () => text)
+          })(),
+        ask: (s: Seat | null) =>
+          void (async () => {
+            await update($, askTo, () => s?.name ?? null)
+            if (s) {
+              await update($, replyTo, () => null)
+              await update($, nav, () => [HOME])
+            }
+          })(),
         makeAgent: () => void makeAgent($),
         stopAgent: (s: Seat) => void fill($, stopAgentPrompt(s)),
         openRoom: (name, joined) => void openRoom($, name, joined),
-        newRoom: () => void fill($, '/room '),
+        createRoom: name => void createRoom($, name),
         makeInvite: () => void makeInvite($),
         copyInvite: press => void copyInvite($, press),
         more: () => void update($, shown, n => n + PAGE),
         toggleOffline: () => void update($, offlineOpen, o => !o),
+        toggleForYou: () => void update($, forYouOnly, o => !o),
+        setFaces: style => void setFaces($, style),
+        setLook: chosen => void setLook($, chosen),
+        type: text => void update($, draft, () => text),
+        typeReply: text => void update($, replyText, () => text),
+        typeRoom: text => void update($, roomName, () => text),
+        toggleLook: () => void update($, lookOpen, o => !o),
+        togglePrivate: () => void update($, roomPrivate, o => !o),
+        typeAdd: text => void update($, addName, () => text),
+        addPeople: (room, typed) => void addPeople($, room, typed),
+        send: (text, target) => void sendFromPane($, text, target),
       },
     )
   })

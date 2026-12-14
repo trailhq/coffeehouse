@@ -326,7 +326,9 @@ test("the status lists everyone in the room, me first, and counts who in the cof
   store.updateState({ connected: true, members: ["Me", "Alex", "Sam"], active: ["Sam"] });
   store.appendMessage({ seq: 1, id: "m1", from: "Kim", kind: "tell", body: "hi", ts: Date.now() });
   const main = hook(store, ["status"]);
-  assert.deepEqual(main.members, [
+  // Each with their badge, so the pane never draws a face without one.
+  const bare = (members) => members.map(({ colour, initials, look, ...m }) => (assert.ok(colour && initials, m.name), m));
+  assert.deepEqual(bare(main.members), [
     { name: "Me", me: true, state: "active" },
     { name: "Sam", state: "active" },
     { name: "Alex", state: "idle" },
@@ -336,7 +338,7 @@ test("the status lists everyone in the room, me first, and counts who in the cof
   assert.equal(main.apart, 0, "main is everyone");
   store.setCurrentRoom(RID);
   const inner = hook(store, ["status"]);
-  assert.deepEqual(inner.members, [
+  assert.deepEqual(bare(inner.members), [
     { name: "Me", me: true, state: "active" },
     { name: "Alex", state: "idle" },
     { name: "Dee", state: "offline" },

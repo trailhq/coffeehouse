@@ -9527,7 +9527,7 @@ var require_websocket = __commonJS({
     var net = __require("net");
     var querystring = __require("querystring");
     var tls = __require("tls");
-    var { randomBytes: randomBytes3, createHash: createHash5 } = __require("crypto");
+    var { randomBytes: randomBytes4, createHash: createHash6 } = __require("crypto");
     var { Duplex, Readable } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -10081,7 +10081,7 @@ var require_websocket = __commonJS({
         }
       }
       const defaultPort = isSecure ? 443 : 80;
-      const key = randomBytes3(16).toString("base64");
+      const key = randomBytes4(16).toString("base64");
       const request = isSecure ? https.request : http.request;
       const protocolSet = /* @__PURE__ */ new Set();
       let perMessageDeflate;
@@ -10224,7 +10224,7 @@ var require_websocket = __commonJS({
           abortHandshake(websocket, socket, "Invalid Upgrade header");
           return;
         }
-        const digest = createHash5("sha1").update(key + GUID).digest("base64");
+        const digest = createHash6("sha1").update(key + GUID).digest("base64");
         if (res.headers["sec-websocket-accept"] !== digest) {
           abortHandshake(websocket, socket, "Invalid Sec-WebSocket-Accept header");
           return;
@@ -10609,7 +10609,7 @@ var require_websocket_server = __commonJS({
     var EventEmitter = __require("events");
     var http = __require("http");
     var { Duplex } = __require("stream");
-    var { createHash: createHash5 } = __require("crypto");
+    var { createHash: createHash6 } = __require("crypto");
     var extension2 = require_extension();
     var PerMessageDeflate2 = require_permessage_deflate();
     var subprotocol2 = require_subprotocol();
@@ -10919,7 +10919,7 @@ var require_websocket_server = __commonJS({
           );
         }
         if (this._state > RUNNING) return abortHandshake(socket, 503);
-        const digest = createHash5("sha1").update(key + GUID).digest("base64");
+        const digest = createHash6("sha1").update(key + GUID).digest("base64");
         const headers = [
           "HTTP/1.1 101 Switching Protocols",
           "Upgrade: websocket",
@@ -11044,7 +11044,8 @@ function roomsSentence({ list, here, news }, max = ROOMS_LISTED) {
   const shown = all.slice(0, max);
   const mine = shown.filter((r) => r.joined);
   const open2 = shown.filter((r) => !r.joined);
-  const tag = (r) => `${r.name}${r.here ? " (you're here)" : r.unread ? ` (${r.unread} new)` : ""}`;
+  const kind = (r) => r.visibility === "private" ? r.keyed === false ? " (private, no key on this device yet)" : " (private)" : "";
+  const tag = (r) => `${r.name}${kind(r)}${r.here ? " (you're here)" : r.unread ? ` (${r.unread} new)` : ""}`;
   const people = (r) => `${r.name} (${(r.members ?? []).length} ${(r.members ?? []).length === 1 ? "person" : "people"})`;
   return [
     mine.length ? `Rooms you're in: ${mine.map(tag).join(", ")}.` : null,
@@ -40454,12 +40455,12 @@ var StdioServerTransport = class {
 
 // src/server.mjs
 import { execFileSync as execFileSync3, spawn as spawn4 } from "node:child_process";
-import { createHash as createHash4, randomBytes as randomBytes2 } from "node:crypto";
+import { createHash as createHash5, randomBytes as randomBytes3 } from "node:crypto";
 import path8 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/crypto.mjs
-import { webcrypto } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, webcrypto } from "node:crypto";
 var { subtle } = webcrypto;
 function newKey() {
   return Buffer.from(webcrypto.getRandomValues(new Uint8Array(32))).toString("base64url");
@@ -40485,6 +40486,44 @@ async function decrypt(key, payload, context = "") {
     bytes.subarray(12)
   );
   return JSON.parse(new TextDecoder().decode(plain));
+}
+var X25519 = { kty: "OKP", crv: "X25519" };
+var publicKeyOf = (pub) => createPublicKey({ key: { ...X25519, x: pub }, format: "jwk" });
+function newKeyPair() {
+  const { privateKey } = generateKeyPairSync("x25519");
+  const { x, d } = privateKey.export({ format: "jwk" });
+  return { pub: x, priv: d };
+}
+function isKeyPair(kp) {
+  if (!kp || typeof kp.pub !== "string" || typeof kp.priv !== "string") return false;
+  return Buffer.from(kp.pub, "base64url").length === 32 && Buffer.from(kp.priv, "base64url").length === 32;
+}
+function keyId(pub) {
+  return createHash("sha256").update(Buffer.from(pub, "base64url")).digest("base64url").slice(0, 22);
+}
+function wrapKeyFor(shared, info) {
+  return Buffer.from(hkdfSync("sha256", shared, Buffer.alloc(0), Buffer.from(info), 32));
+}
+function wrapKey(roomKey, pub, info) {
+  const raw = Buffer.from(roomKey, "base64url");
+  if (raw.length !== 32) throw new Error("room key must be 32 bytes");
+  const { publicKey, privateKey } = generateKeyPairSync("x25519");
+  const shared = diffieHellman({ privateKey, publicKey: publicKeyOf(pub) });
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", wrapKeyFor(shared, info), iv);
+  cipher.setAAD(Buffer.from(info));
+  const sealed = Buffer.concat([cipher.update(raw), cipher.final(), cipher.getAuthTag()]);
+  return Buffer.concat([Buffer.from(publicKey.export({ format: "jwk" }).x, "base64url"), iv, sealed]).toString("base64url");
+}
+function unwrapKey(box, keyPair, info) {
+  const bytes = Buffer.from(box, "base64url");
+  if (bytes.length !== 32 + 12 + 32 + 16) throw new Error("a wrapped key is 92 bytes");
+  const privateKey = createPrivateKey({ key: { ...X25519, x: keyPair.pub, d: keyPair.priv }, format: "jwk" });
+  const shared = diffieHellman({ privateKey, publicKey: publicKeyOf(bytes.subarray(0, 32).toString("base64url")) });
+  const decipher = createDecipheriv("aes-256-gcm", wrapKeyFor(shared, info), bytes.subarray(32, 44));
+  decipher.setAAD(Buffer.from(info));
+  decipher.setAuthTag(bytes.subarray(76));
+  return Buffer.concat([decipher.update(bytes.subarray(44, 76)), decipher.final()]).toString("base64url");
 }
 
 // src/agent.mjs
@@ -40844,13 +40883,13 @@ function idleSession(hook, now = Date.now(), agent = null) {
 }
 
 // src/store.mjs
-import { createHash as createHash2 } from "node:crypto";
+import { createHash as createHash3 } from "node:crypto";
 import fs3 from "node:fs";
 import os from "node:os";
 import path3 from "node:path";
 
 // src/invite.mjs
-import { createHash } from "node:crypto";
+import { createHash as createHash2 } from "node:crypto";
 import fs2 from "node:fs";
 import path2 from "node:path";
 var PREFIX = "up1.";
@@ -40997,7 +41036,7 @@ function badgeLink(repo, env = process.env) {
   return `${siteUrl(env)}/open?repo=${repo}`;
 }
 function badgeUrl({ relayUrl, room, token, badgeKey = null }) {
-  const hash2 = (text2) => createHash("sha256").update(text2).digest("base64url");
+  const hash2 = (text2) => createHash2("sha256").update(text2).digest("base64url");
   const key = typeof badgeKey === "string" && /^[A-Za-z0-9_-]{22}$/.test(badgeKey) ? badgeKey : hash2(`unpair-badge:${hash2(token)}`).slice(0, 22);
   return `${relayUrl.replace(/\/+$/, "")}/rooms/${room}/badge/${key}`;
 }
@@ -41161,7 +41200,7 @@ function gitRoot(dir, userHome = os.homedir()) {
   }
 }
 function projectStateDir(home2, folder) {
-  return path3.join(home2, "projects", createHash2("sha256").update(folder).digest("hex").slice(0, 16));
+  return path3.join(home2, "projects", createHash3("sha256").update(folder).digest("hex").slice(0, 16));
 }
 function cloneFolderOf(dir) {
   const root = gitRoot(dir);
@@ -41320,7 +41359,7 @@ function membershipElsewhere(home2, relayUrl, roomId, exceptDir = null) {
     } catch {
       continue;
     }
-    return { name: room.name, member: room.member };
+    return { name: room.name, member: room.member, ...room.keyPair && { keyPair: room.keyPair } };
   }
   return null;
 }
@@ -41338,7 +41377,7 @@ function readLeft(home2) {
 function rememberLeft(home2, room) {
   if (typeof room?.member !== "string" || !isPlainName(room.name) || !room.room || !room.relayUrl) return;
   const kept = readLeft(home2).filter((e) => !(e.room === room.room && safeSameRelay(e.relayUrl, room.relayUrl)));
-  kept.push({ relayUrl: room.relayUrl, room: room.room, name: room.name, member: room.member, at: Date.now() });
+  kept.push({ relayUrl: room.relayUrl, room: room.room, name: room.name, member: room.member, ...room.keyPair && { keyPair: room.keyPair }, at: Date.now() });
   fs3.mkdirSync(home2, { recursive: true, mode: DIR_MODE });
   const tmp = path3.join(home2, `${LEFT_FILE}.${process.pid}.tmp`);
   fs3.writeFileSync(tmp, JSON.stringify(kept.slice(-LEFT_KEEP), null, 2), { mode: FILE_MODE });
@@ -41346,7 +41385,7 @@ function rememberLeft(home2, room) {
 }
 function leftMembership(home2, relayUrl, roomId, name) {
   const hit = readLeft(home2).filter((e) => e.room === roomId && e.name === name && typeof e.member === "string" && safeSameRelay(e.relayUrl, relayUrl)).pop();
-  return hit ? { name: hit.name, member: hit.member } : null;
+  return hit ? { name: hit.name, member: hit.member, ...hit.keyPair && { keyPair: hit.keyPair } } : null;
 }
 function safeSameRelay(a, b) {
   try {
@@ -42458,7 +42497,7 @@ async function signInToRelay(room, githubToken, fetchImpl = fetch) {
 }
 
 // src/relay-client.mjs
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes as randomBytes2, randomUUID } from "node:crypto";
 
 // node_modules/ws/wrapper.mjs
 var import_stream = __toESM(require_stream(), 1);
@@ -42470,6 +42509,65 @@ var import_subprotocol = __toESM(require_subprotocol(), 1);
 var import_websocket = __toESM(require_websocket(), 1);
 var import_websocket_server = __toESM(require_websocket_server(), 1);
 
+// src/badge.mjs
+var PALETTE = [
+  "#C34F4B",
+  "#914330",
+  "#A95023",
+  "#B45C03",
+  "#752B8A",
+  "#8F5F02",
+  "#956F03",
+  "#971829",
+  "#563AA2",
+  "#717B02",
+  "#4A620B",
+  "#43761E",
+  "#268631",
+  "#06683A",
+  "#097957",
+  "#11846E",
+  "#04665E",
+  "#0D7677",
+  "#13808A",
+  "#056374",
+  "#0B7290",
+  "#0B7CAC",
+  "#105E92",
+  "#2F6BB3",
+  "#4A70CD",
+  "#4B5599",
+  "#655EB3",
+  "#8163C7",
+  "#6C4C8F",
+  "#8B54A2",
+  "#A557AA",
+  "#824376",
+  "#A24C80",
+  "#BB4E7F",
+  "#8F3F55",
+  "#8C1D62"
+];
+function nameSkeleton(name) {
+  return String(name).toLowerCase().replace(/[ .'_-]/g, "").replace(/rn/g, "m").replace(/vv/g, "w").replace(/[1i|]/g, "l").replace(/0/g, "o").replace(/5/g, "s");
+}
+function fnv1a(text2) {
+  let h = 2166136261;
+  for (let i = 0; i < text2.length; i++) h = Math.imul(h ^ text2.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+function colourOf(name, login = null) {
+  const key = login ? `account:${String(login).toLowerCase()}` : `name:${nameSkeleton(name)}`;
+  return PALETTE[fnv1a(key) % PALETTE.length];
+}
+var LOOK_STYLES = ["short", "long", "knit", "bun", "spiky"];
+var LOOK_INDEX = (v) => Number.isInteger(v) && v >= 0 && v < 64;
+function plainLook(v) {
+  if (!v || typeof v !== "object" || !LOOK_STYLES.includes(v.style) || !LOOK_INDEX(v.hair) || !LOOK_INDEX(v.skin)) return null;
+  if (v.knit !== void 0 && !LOOK_INDEX(v.knit)) return null;
+  return { style: v.style, hair: v.hair, skin: v.skin, ...v.knit !== void 0 && { knit: v.knit } };
+}
+
 // src/rooms.mjs
 import fs7 from "node:fs";
 import os2 from "node:os";
@@ -42477,7 +42575,7 @@ import path7 from "node:path";
 
 // src/repo.mjs
 import { execFileSync as execFileSync2 } from "node:child_process";
-import { createHash as createHash3 } from "node:crypto";
+import { createHash as createHash4 } from "node:crypto";
 import fs6 from "node:fs";
 import path6 from "node:path";
 
@@ -42508,7 +42606,7 @@ async function codeKeys(code) {
 async function codeLookup(code) {
   return (await codeKeys(code)).lookup;
 }
-async function wrapKey(secret, salt) {
+async function wrapKey2(secret, salt) {
   return Buffer.from(await scrypt(secret, salt, 32, SCRYPT)).toString("base64url");
 }
 async function sealInvite(code, invite, { by = null } = {}) {
@@ -42530,12 +42628,12 @@ async function openInvite(code, sealed) {
 var REPO_CONTEXT = "coffeehouse-repo";
 async function sealForRepo(commit, invite) {
   const { relayUrl, room, token, key: roomKey } = invite;
-  return encrypt(await wrapKey(commit, repoKeyOf(commit)), { u: relayUrl, r: room, t: token, k: roomKey }, REPO_CONTEXT);
+  return encrypt(await wrapKey2(commit, repoKeyOf(commit)), { u: relayUrl, r: room, t: token, k: roomKey }, REPO_CONTEXT);
 }
 async function openFromRepo(commit, sealed) {
   let opened;
   try {
-    opened = await decrypt(await wrapKey(commit, repoKeyOf(commit)), sealed, REPO_CONTEXT);
+    opened = await decrypt(await wrapKey2(commit, repoKeyOf(commit)), sealed, REPO_CONTEXT);
   } catch {
     throw new Error("this repo's entry can't be opened here");
   }
@@ -42576,7 +42674,7 @@ function rootCommits(dir) {
   }
 }
 function repoKeyOf(commit) {
-  return createHash3("sha256").update(`coffeehouse-repo:${commit}`).digest("base64url");
+  return createHash4("sha256").update(`coffeehouse-repo:${commit}`).digest("base64url");
 }
 function shouldRegister({ creator, shared = false, repoFilePublishesThisRoom }) {
   return creator === true && shared === true || repoFilePublishesThisRoom === true;
@@ -42981,6 +43079,9 @@ async function fetchCode(relayUrl, lookup, fetchImpl = fetch) {
 }
 var roomContext = (house, rid) => `${house}/${rid}`;
 var roomMetaContext = (house, rid) => `coffeehouse-room-meta/${house}/${rid}`;
+var memberKeyContext = (house, name) => `coffeehouse-member-key/${house}/${nameSkeleton(name)}`;
+var lookContext = (house, name) => `coffeehouse-look/${house}/${nameSkeleton(name)}`;
+var roomKeyInfo = (house, rid, epoch, kid) => `coffeehouse-room-key/${house}/${rid}/${epoch}/${kid}`;
 var RelayConnection = class {
   // githubToken: async () => the token to renew a sign-in with, or null.
   // Defaults to the one kept in this room's file.
@@ -43019,6 +43120,11 @@ var RelayConnection = class {
     this.credentialsIn = null;
     this.roomsSupported = false;
     this.synced = /* @__PURE__ */ new Set();
+    this.features = /* @__PURE__ */ new Set();
+    this.roomKeys = /* @__PURE__ */ new Map();
+    this.keysWaiters = /* @__PURE__ */ new Map();
+    this.sentKey = false;
+    this.sentLook = void 0;
   }
   ownsState() {
     return this.store.state().owner === this.instance;
@@ -43089,6 +43195,9 @@ var RelayConnection = class {
       this.reportedTurn = 0;
       this.roomsSupported = false;
       this.synced = /* @__PURE__ */ new Set();
+      this.features = /* @__PURE__ */ new Set();
+      this.sentKey = false;
+      this.sentLook = void 0;
       this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance });
       ws.send(JSON.stringify({ type: "sync", since: this.store.state().lastSeq }));
       for (const { frame } of this.pending.values()) if (!frame.room) ws.send(JSON.stringify(frame));
@@ -43155,7 +43264,8 @@ var RelayConnection = class {
       const signedIn = Object.fromEntries(
         Object.entries(frame.signedIn ?? {}).filter(([n, login]) => isPlainName(n) && /^[A-Za-z0-9-]{1,39}$/.test(String(login)))
       );
-      this.store.updateState({ members: members2, active, presenceKnown: true, signedIn, requireSignIn: frame.requireSignIn === true, connected: true, owner: this.instance });
+      const looks = await this.readLooks(frame.looks, members2);
+      this.store.updateState({ members: members2, active, presenceKnown: true, signedIn, requireSignIn: frame.requireSignIn === true, connected: true, owner: this.instance, looks });
       this.reportTurn();
       return;
     }
@@ -43231,12 +43341,22 @@ var RelayConnection = class {
       await this.gotRooms(frame);
       return;
     }
+    if (frame.type === "keys") {
+      if (!isPlainName(frame.name)) return;
+      const keys = Array.isArray(frame.keys) ? frame.keys.filter((k) => typeof k?.kid === "string" && typeof k?.pub === "string").slice(0, 16) : [];
+      const answer = { keys, member: frame.member !== false };
+      for (const done of this.keysWaiters.get(nameSkeleton(frame.name))?.splice(0) ?? []) done(answer);
+      return;
+    }
     let store2 = this.store;
     let context = this.room.room;
+    let key = this.room.key;
     if (frame.room !== void 0) {
-      if (!isRoomId(frame.room) || !this.store.rooms().list.some((r) => r.id === frame.room && r.joined)) return;
+      const listed = isRoomId(frame.room) ? this.store.rooms().list.find((r) => r.id === frame.room && r.joined) : null;
+      if (!listed) return;
       store2 = this.store.inner(frame.room);
       context = roomContext(this.room.room, frame.room);
+      if (listed.visibility === "private") key = this.roomKeys.get(frame.room) ?? null;
     }
     if (frame.type === "read") {
       if (!isPlainName(frame.name) || !Number.isInteger(frame.seq) || frame.seq < 0) return;
@@ -43249,7 +43369,8 @@ var RelayConnection = class {
     if (frame.type !== "msg") return;
     let body;
     try {
-      body = await decrypt(this.room.key, frame.payload, context);
+      if (!key) throw new Error("no key for this room on this device");
+      body = await decrypt(key, frame.payload, context);
     } catch {
       this.log(`coffeehouse: message #${frame.seq} from ${frame.from} doesn't decrypt with this room's key`);
       store2.noteUnreadable({ seq: frame.seq, from: isPlainName(frame.from) ? frame.from : "a teammate", ts: frame.ts });
@@ -43299,8 +43420,9 @@ var RelayConnection = class {
     if (room && !this.roomsSupported) throw new Error("this coffeehouse's relay doesn't keep rooms, or isn't connected yet");
     const id = randomUUID();
     const client = plainClient(this.client());
+    const key = room ? this.keyForRoom(room) : this.room.key;
     const payload = await encrypt(
-      this.room.key,
+      key,
       { v: 1, from: this.room.name, id, kind, body, reply_to, ...to?.length && { to }, ...status && { status }, ...this.version && { version: this.version }, ...client && { client }, ...plainReview(review) && { review: plainReview(review) } },
       room ? roomContext(this.room.room, room) : this.room.room
     );
@@ -43355,6 +43477,7 @@ var RelayConnection = class {
       }
       ws.send("ping");
       this.reportTurn();
+      void this.sendLook().catch((err) => this.log(`coffeehouse: couldn't send your character: ${err.message}`));
     }, this.heartbeatMs);
     this.heartbeat.unref?.();
   }
@@ -43445,6 +43568,8 @@ var RelayConnection = class {
   }
   async gotRooms(frame) {
     this.roomsSupported = true;
+    this.features = new Set(Array.isArray(frame.features) ? frame.features.filter((f) => typeof f === "string") : []);
+    if (this.features.has("private")) await this.publishKey();
     const list = [];
     for (const r of Array.isArray(frame.rooms) ? frame.rooms : []) {
       if (!isRoomId(r?.id) || typeof r.meta !== "string") continue;
@@ -43455,10 +43580,16 @@ var RelayConnection = class {
         continue;
       }
       if (!isRoomName(meta3?.name) || list.some((x) => x.name === meta3.name)) continue;
+      const priv = r.visibility === "private";
+      const epoch = Number.isInteger(r.epoch) && r.epoch >= 0 ? r.epoch : 0;
+      if (priv) this.unwrapRoomKey(r.id, epoch, r.key);
       list.push({
         id: r.id,
         name: meta3.name,
-        visibility: r.visibility === "private" ? "private" : "public",
+        visibility: priv ? "private" : "public",
+        // A private room: whether this device holds its key. Without it,
+        // the room's messages can't be read here, nor sent to.
+        ...priv && { epoch, keyed: this.roomKeys.has(r.id) },
         joined: r.joined === true,
         members: Array.isArray(r.members) ? r.members.filter(isPlainName).slice(0, 200) : [],
         lastSeq: Number.isInteger(r.lastSeq) && r.lastSeq >= 0 ? r.lastSeq : 0,
@@ -43477,6 +43608,7 @@ var RelayConnection = class {
     }
     this.store.saveRooms(list, archived);
     for (const done of (this.roomsWaiters ?? []).splice(0)) done();
+    if (this.features.has("look")) await this.sendLook();
     if (this.ws?.readyState !== 1) return;
     for (const r of list) {
       if (!r.joined) {
@@ -43492,14 +43624,171 @@ var RelayConnection = class {
     }
   }
   // Starts a room inside the coffeehouse; resolves with its id. The name is
-  // sealed with the coffeehouse's key, so the relay never reads it.
-  async createInnerRoom(name) {
+  // sealed with the coffeehouse's key, so the relay never reads it. A
+  // private room gets a key of its own, wrapped for this device: only the
+  // devices it is later wrapped for (addToInnerRoom) can read the room.
+  async createInnerRoom(name, { visibility = "public" } = {}) {
     if (!this.roomsSupported) throw new Error("this coffeehouse's relay doesn't keep rooms, or isn't connected yet");
     if (!isRoomName(name)) throw new Error("a room's name is 1 to 32 lowercase letters, digits or hyphens");
-    const rid = randomBytes(8).toString("hex");
+    if (visibility === "private" && !this.features.has("private")) throw new Error("this coffeehouse's relay doesn't keep private rooms yet; start an open one, or ask whoever runs the relay to update it");
+    const rid = randomBytes2(8).toString("hex");
     const meta3 = await encrypt(this.room.key, { v: 1, name }, roomMetaContext(this.room.room, rid));
-    await this.admin({ type: "room_create", rid, meta: meta3, visibility: "public" });
+    if (visibility !== "private") {
+      await this.admin({ type: "room_create", rid, meta: meta3, visibility: "public" });
+      return rid;
+    }
+    await this.publishKey();
+    const kp = this.keyPair();
+    const kid = keyId(kp.pub);
+    const roomKey = newKey();
+    this.roomKeys.set(rid, roomKey);
+    try {
+      await this.admin({ type: "room_create", rid, meta: meta3, visibility: "private", keys: [{ kid, box: wrapKey(roomKey, kp.pub, roomKeyInfo(this.room.room, rid, 0, kid)) }] });
+    } catch (err) {
+      this.roomKeys.delete(rid);
+      throw err;
+    }
     return rid;
+  }
+  // Adds a member of the coffeehouse to a room this member is in; resolves
+  // with the relay's notice. For a private room, the room's key is wrapped
+  // for each of their devices whose public key unseals with the coffeehouse
+  // key under their name; a device of anyone else's is never given it.
+  async addToInnerRoom(rid, name) {
+    if (!this.roomsSupported || !this.features.has("add")) throw new Error("this coffeehouse's relay can't add people to rooms yet; tell them the room's name, and they can join it");
+    if (!isPlainName(name)) throw new Error("that isn't a name in this coffeehouse");
+    const r = this.store.rooms().list.find((x) => x.id === rid);
+    if (r?.visibility !== "private") return this.admin({ type: "room_add", room: rid, name });
+    const roomKey = this.roomKeys.get(rid);
+    if (!roomKey) throw new Error(`this device has no key for #${r.name}, so it can't hand one to ${name}`);
+    const keys = [];
+    const asked = await this.askKeys(name);
+    if (!asked.member) throw new Error(`nobody called ${name} is in this coffeehouse; send them an invite`);
+    for (const { kid, pub } of asked.keys) {
+      const theirs = await this.openMemberKey(name, kid, pub);
+      if (theirs) keys.push({ kid, box: wrapKey(roomKey, theirs, roomKeyInfo(this.room.room, rid, r.epoch ?? 0, kid)) });
+    }
+    if (!keys.length) throw new Error(`${name} needs to update Coffeehouse before they can be added to a private room`);
+    return this.admin({ type: "room_add", room: rid, name, keys });
+  }
+  // A member's devices' sealed public keys, as the relay has them, and
+  // whether the name is a member: { keys: [{ kid, pub }], member }.
+  askKeys(name, timeoutMs = 5e3) {
+    if (this.ws?.readyState !== 1) return Promise.reject(new Error(this.lastError ?? "not connected to the relay"));
+    const skeleton = nameSkeleton(name);
+    return new Promise((resolve, reject) => {
+      const waiting = this.keysWaiters.get(skeleton) ?? [];
+      const timer = setTimeout(() => {
+        waiting.splice(waiting.indexOf(done), 1);
+        reject(new Error("the relay didn't answer"));
+      }, timeoutMs);
+      const done = (keys) => (clearTimeout(timer), resolve(keys));
+      waiting.push(done);
+      this.keysWaiters.set(skeleton, waiting);
+      this.ws.send(JSON.stringify({ type: "keys", name }));
+    });
+  }
+  // A member's public key from its sealed form, or null when it doesn't
+  // unseal with the coffeehouse key under that name, or isn't what its id says.
+  async openMemberKey(name, kid, sealed) {
+    try {
+      const body = await decrypt(this.room.key, sealed, memberKeyContext(this.room.room, name));
+      if (nameSkeleton(body?.name) !== nameSkeleton(name) || body.kid !== kid || typeof body.pub !== "string") return null;
+      if (Buffer.from(body.pub, "base64url").length !== 32 || keyId(body.pub) !== kid) return null;
+      return body.pub;
+    } catch {
+      return null;
+    }
+  }
+  // This device's key pair for private rooms, made once and kept in
+  // room.json beside the member secret it belongs to. The same secret in
+  // another folder, or kept from leaving, brings its key pair with it, so
+  // one device never publishes two keys.
+  keyPair() {
+    const saved = this.store.room();
+    if (isKeyPair(saved?.keyPair) && saved.member === this.room.member) return this.room.keyPair = saved.keyPair;
+    if (isKeyPair(this.room.keyPair)) return this.room.keyPair;
+    const home2 = this.store.home;
+    const other = [membershipElsewhere(home2, this.room.relayUrl, this.room.room, this.store.houseDir ?? this.store.dir), leftMembership(home2, this.room.relayUrl, this.room.room, this.room.name)].find(
+      (m) => m?.member === this.room.member && isKeyPair(m.keyPair)
+    );
+    const kp = other?.keyPair ?? newKeyPair();
+    if (saved && saved.member === this.room.member) {
+      this.store.saveRoom({ ...saved, keyPair: kp });
+      const kept = this.store.room()?.keyPair;
+      return this.room.keyPair = isKeyPair(kept) ? kept : kp;
+    }
+    return this.room.keyPair = kp;
+  }
+  // Sends this device's public key, sealed, once per connection.
+  async publishKey() {
+    if (this.sentKey || !this.features.has("private") || this.ws?.readyState !== 1) return;
+    const { pub } = this.keyPair();
+    const kid = keyId(pub);
+    const sealed = await encrypt(this.room.key, { v: 1, name: this.room.name, kid, pub }, memberKeyContext(this.room.room, this.room.name));
+    if (this.ws?.readyState !== 1) return;
+    this.ws.send(JSON.stringify({ type: "key", kid, pub: sealed }));
+    this.sentKey = true;
+  }
+  // A private room's key from the box the relay holds for this device. A
+  // box that doesn't open (wrapped for another key pair) is the same as none.
+  unwrapRoomKey(rid, epoch, box) {
+    if (typeof box !== "string") return void this.roomKeys.delete(rid);
+    try {
+      const kp = this.keyPair();
+      this.roomKeys.set(rid, unwrapKey(box, kp, roomKeyInfo(this.room.room, rid, epoch, keyId(kp.pub))));
+    } catch {
+      this.roomKeys.delete(rid);
+    }
+  }
+  // The key a room's messages are sealed with: the coffeehouse's, or a
+  // private room's own when this device holds it.
+  keyForRoom(rid) {
+    const r = this.store.rooms().list.find((x) => x.id === rid);
+    if (r?.visibility !== "private") return this.room.key;
+    const key = this.roomKeys.get(rid);
+    if (!key) throw new Error(`this device has no key for #${r.name} yet: ask someone in it to add you again`);
+    return key;
+  }
+  // Sends the character the person picked (settings.json's look), sealed,
+  // when it differs from what this connection last sent: on connecting and
+  // with each ping, so a change in the pane reaches the room within one.
+  async sendLook() {
+    if (!this.features.has("look") || this.ws?.readyState !== 1) return;
+    let look = null;
+    try {
+      look = plainLook(settings(this.store.home).look);
+    } catch {
+      return;
+    }
+    const now = JSON.stringify(look);
+    if (now === this.sentLook) return;
+    if (look === null && this.sentLook === void 0 && !this.store.state().looks?.[this.room.name]) {
+      this.sentLook = now;
+      return;
+    }
+    this.sentLook = now;
+    const sealed = look && await encrypt(this.room.key, { v: 1, name: this.room.name, look }, lookContext(this.room.room, this.room.name));
+    if (this.ws?.readyState === 1) this.ws.send(JSON.stringify({ type: "look", look: sealed }));
+  }
+  // Each online member's look from presence, unsealed and checked; the last
+  // look seen of anyone offline now is kept, so they still look like
+  // themselves. A member online without one has cleared theirs.
+  async readLooks(sealed, members2) {
+    const looks = { ...this.store.state().looks ?? {} };
+    for (const name of members2) {
+      delete looks[name];
+      const one = sealed && typeof sealed === "object" ? sealed[name] : null;
+      if (typeof one !== "string" || one.length > 512) continue;
+      try {
+        const body = await decrypt(this.room.key, one, lookContext(this.room.room, name));
+        const look = nameSkeleton(body?.name) === nameSkeleton(name) ? plainLook(body.look) : null;
+        if (look) looks[name] = look;
+      } catch {
+      }
+    }
+    for (const name of Object.keys(looks)) if (!isPlainName(name) || !plainLook(looks[name])) delete looks[name];
+    return looks;
   }
   // Follows or stops following a room; resolves with the relay's notice.
   // The relay sends the new list first, so it is saved by the time this
@@ -43526,58 +43815,6 @@ var RelayConnection = class {
     this.ws?.close();
   }
 };
-
-// src/badge.mjs
-var PALETTE = [
-  "#C34F4B",
-  "#914330",
-  "#A95023",
-  "#B45C03",
-  "#752B8A",
-  "#8F5F02",
-  "#956F03",
-  "#971829",
-  "#563AA2",
-  "#717B02",
-  "#4A620B",
-  "#43761E",
-  "#268631",
-  "#06683A",
-  "#097957",
-  "#11846E",
-  "#04665E",
-  "#0D7677",
-  "#13808A",
-  "#056374",
-  "#0B7290",
-  "#0B7CAC",
-  "#105E92",
-  "#2F6BB3",
-  "#4A70CD",
-  "#4B5599",
-  "#655EB3",
-  "#8163C7",
-  "#6C4C8F",
-  "#8B54A2",
-  "#A557AA",
-  "#824376",
-  "#A24C80",
-  "#BB4E7F",
-  "#8F3F55",
-  "#8C1D62"
-];
-function nameSkeleton(name) {
-  return String(name).toLowerCase().replace(/[ .'_-]/g, "").replace(/rn/g, "m").replace(/vv/g, "w").replace(/[1i|]/g, "l").replace(/0/g, "o").replace(/5/g, "s");
-}
-function fnv1a(text2) {
-  let h = 2166136261;
-  for (let i = 0; i < text2.length; i++) h = Math.imul(h ^ text2.charCodeAt(i), 16777619);
-  return h >>> 0;
-}
-function colourOf(name, login = null) {
-  const key = login ? `account:${String(login).toLowerCase()}` : `name:${nameSkeleton(name)}`;
-  return PALETTE[fnv1a(key) % PALETTE.length];
-}
 
 // src/names.mjs
 function nameOffers(refused2, { gitName = null, login = null } = {}) {
@@ -43652,7 +43889,7 @@ var NO_FOLDER = "Coffeehouse doesn't know which folder this session is in yet: i
 function countsOff() {
   return process.env.COFFEEHOUSE_NO_COUNT === "1" || settings(home).usageCounts === false;
 }
-var newMemberSecret = () => randomBytes2(32).toString("base64url");
+var newMemberSecret = () => randomBytes3(32).toString("base64url");
 var resolvePublished = (text2, relayUrl) => resolveInvite(text2, { fetchCode, defaultRelay: relayUrl });
 function connect(room) {
   if (store.state().tokenCurrent === false) {
@@ -44023,7 +44260,7 @@ tool(
     }
     let created;
     try {
-      created = await createRoom(relayUrl, createHash4("sha256").update(member).digest("base64url"), visibility);
+      created = await createRoom(relayUrl, createHash5("sha256").update(member).digest("base64url"), visibility);
     } catch (err) {
       return fail(startFailure(err, relayUrl, BUILT_IN_RELAY));
     }
@@ -44089,10 +44326,10 @@ async function oneTimeCode() {
   const room = store.room();
   if (!await connected()) return { notYet: true };
   const code = newCode();
-  const ticket = randomBytes2(32).toString("base64url");
+  const ticket = randomBytes3(32).toString("base64url");
   const invite = { ...room };
   const sealed = await sealInvite(code, { ...invite, ticket }, { by: room.name });
-  const ticketHash = createHash4("sha256").update(ticket).digest("base64url");
+  const ticketHash = createHash5("sha256").update(ticket).digest("base64url");
   const uploaded = await uploadCode(invite, { lookup: await codeLookup(code), sealed, ticketHash });
   if (uploaded === "unreachable") return { unreachable: true };
   if (uploaded === "unsupported") throw new Error("this relay doesn't support private rooms yet");
@@ -44268,10 +44505,10 @@ tool(
     if (!room) return fail(`Not in a room. ${START_OR_JOIN}`);
     if (roomVisibility() === "private") return fail("A private room has no standing invite to change: its invites work once and expire on their own.");
     if (!store.state().creator) return fail("Only the room's creator can change its invite.");
-    const token = randomBytes2(32).toString("base64url");
+    const token = randomBytes3(32).toString("base64url");
     store.saveRoom({ ...store.room(), pendingToken: token });
     try {
-      await connection.admin({ type: "rotate", tokenHash: createHash4("sha256").update(token).digest("base64url") });
+      await connection.admin({ type: "rotate", tokenHash: createHash5("sha256").update(token).digest("base64url") });
     } catch (err) {
       if (err.message !== "the relay didn't answer") {
         const { pendingToken: pendingToken2, ...rest2 } = store.room();
@@ -45210,13 +45447,15 @@ tool(
 tool(
   "room",
   {
-    description: `The rooms inside this project's coffeehouse. Everyone is in "main"; anyone in the coffeehouse can see the other rooms and join one without an invite. list: the rooms and which one the user is in; with a name, who is in that room. open: join a room by name (nothing is sent, and its history comes with it) or switch to one already joined; "main" switches back. create: start a new room, only after the user has said yes to starting it. leave: stop following a room. archive: take a room out of everyone's list for good (whoever started it, or the coffeehouse's creator or owner), only after the user's yes to your question, even when they asked for it: first call list with the room's name and, when asking, name who is in it (they are moved to main); its name stays taken. Messages go to the room the user is in. After a switch, tell the user only what the result says.`,
+    description: `The rooms inside this project's coffeehouse. Everyone is in "main"; anyone in the coffeehouse can see the other rooms and join one without an invite. list: the rooms and which one the user is in; with a name, who is in that room. open: join a room by name (nothing is sent, and its history comes with it) or switch to one already joined; "main" switches back. create: start a new room, only after the user has said yes to starting it; private: true makes it private (only people added to it see and read it, sealed with a key of its own), only when the user asks for a private room. add: add people already in the coffeehouse to a room you are in, by name (people), only after the user has said yes to adding exactly those people; nothing is sent to them, and someone not in the coffeehouse needs an invite instead. leave: stop following a room. archive: take a room out of everyone's list for good (whoever started it, or the coffeehouse's creator or owner), only after the user's yes to your question, even when they asked for it: first call list with the room's name and, when asking, name who is in it (they are moved to main); its name stays taken. Messages go to the room the user is in. After a switch, tell the user only what the result says.`,
     inputSchema: {
-      action: external_exports.enum(["list", "open", "create", "leave", "archive"]).default("list"),
-      name: external_exports.string().trim().max(40).optional().describe("The room's name: lowercase letters, digits and hyphens. Needed for open, create, leave and archive; with list, says who is in that room.")
+      action: external_exports.enum(["list", "open", "create", "add", "leave", "archive"]).default("list"),
+      name: external_exports.string().trim().max(40).optional().describe("The room's name: lowercase letters, digits and hyphens. Needed for open, create, add, leave and archive; with list, says who is in that room."),
+      private: external_exports.boolean().optional().describe("With create: a private room, which only the people added to it can see and read."),
+      people: external_exports.array(external_exports.string().trim().min(1).max(32)).min(1).max(20).optional().describe("With add: the names of the people to add, as they are in the coffeehouse.")
     }
   },
-  async ({ action, name: typed }) => {
+  async ({ action, name: typed, private: isPrivate, people }) => {
     try {
       requireRoom();
     } catch (err) {
@@ -45263,7 +45502,7 @@ tool(
         if (name === MAIN_ROOM2) return fail('"main" is the room every coffeehouse starts with. Pick another name.');
         if (found) return text(`There's already a room called "${name}"${found.joined ? "" : ", started by " + (found.createdBy || "a teammate")}. Open it with action "open".`);
         if (store.rooms().archived.some((r) => r.name === name)) return fail(`A room called "${name}" was archived, and an archived room's name stays taken. Pick another name.`);
-        const rid = await connection.createInnerRoom(name);
+        const rid = await connection.createInnerRoom(name, { visibility: isPrivate ? "private" : "public" });
         await roomSettled(rid, 1500);
         store.setCurrentRoom(rid);
         if (store.currentRoom() !== rid) {
@@ -45277,7 +45516,40 @@ tool(
           const by = other.createdBy && other.createdBy !== store.room().name ? `, started by ${other.createdBy} a moment before yours` : "";
           return text(`A room called ${name} already exists${by}; you're in it now.${hereLine(store.inner(other.id))}`);
         }
+        if (isPrivate) return text(`Started the private room ${name}. You're in ${name} now, alone: only people you add can see it or read it, and nobody has been messaged. To add someone, ask the user who, then call this tool with action "add".`);
         return text(`Started ${name}. You're in ${name} now. Members on this version can see #${name} in their list; nobody has been messaged. ${newRoomOffer(name)}`);
+      }
+      if (action === "add") {
+        if (name === MAIN_ROOM2) return fail('Everyone in the coffeehouse is in "main" already. To bring in someone new, make an invite (invite tool).');
+        if (!found) return text(`There's no room called "${name}" in this coffeehouse. ${roomsLine()}`);
+        if (!found.joined) return fail(`You aren't in ${name}, so you can't add people to it. Open it first, on the user's yes.`);
+        if (!people?.length) return fail("Say who to add: people, by their names in the coffeehouse.");
+        const me = store.room().name;
+        const added = [];
+        const already = [];
+        const refused2 = [];
+        for (const who of [...new Set(people.map((p) => p.trim()))]) {
+          if (!isPlainName(who)) {
+            refused2.push(`"${who.slice(0, 32)}" isn't a name in this coffeehouse`);
+            continue;
+          }
+          if (who === me) {
+            already.push(who);
+            continue;
+          }
+          try {
+            const said = await connection.addToInnerRoom(found.id, who);
+            (/already in the room/.test(said) ? already : added).push(who);
+          } catch (err) {
+            refused2.push(err.message);
+          }
+        }
+        const lines = [];
+        if (added.length) lines.push(`Added ${added.join(", ")} to ${name}. Nothing was sent to them: the room is in their list now, with its history.`);
+        if (already.length) lines.push(`Already in ${name}: ${already.join(", ")}.`);
+        if (refused2.length) lines.push(`Not added: ${refused2.join("; ")}.`);
+        const reply = lines.join(" ");
+        return added.length || already.length ? text(reply) : fail(reply);
       }
       if (action === "archive") {
         if (name === MAIN_ROOM2) return fail(`"main" can't be archived: it is the room everyone in the coffeehouse is in.`);

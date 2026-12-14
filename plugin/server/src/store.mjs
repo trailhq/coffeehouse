@@ -138,6 +138,8 @@ export function adoptRooms(home, oldHome) {
 //                by name ({ "test": "npm ci && npm test" }); none unless set.
 //   autoJoin     false stops a session joining the room its repo publishes
 //                by itself (see autoJoinPlan in rooms.mjs); it offers it.
+//   look         the character picked in the room pane (badge.mjs's
+//                plainLook), shown to teammates in every coffeehouse.
 export function settings(home) {
   const file = path.join(home, "settings.json");
   try {
@@ -652,7 +654,7 @@ export function membershipElsewhere(home, relayUrl, roomId, exceptDir = null) {
     } catch {
       continue;
     }
-    return { name: room.name, member: room.member };
+    return { name: room.name, member: room.member, ...(room.keyPair && { keyPair: room.keyPair }) };
   }
   return null;
 }
@@ -683,7 +685,8 @@ function readLeft(home) {
 export function rememberLeft(home, room) {
   if (typeof room?.member !== "string" || !isPlainName(room.name) || !room.room || !room.relayUrl) return;
   const kept = readLeft(home).filter((e) => !(e.room === room.room && safeSameRelay(e.relayUrl, room.relayUrl)));
-  kept.push({ relayUrl: room.relayUrl, room: room.room, name: room.name, member: room.member, at: Date.now() });
+  // The device's key pair for private rooms goes with the secret it belongs to.
+  kept.push({ relayUrl: room.relayUrl, room: room.room, name: room.name, member: room.member, ...(room.keyPair && { keyPair: room.keyPair }), at: Date.now() });
   fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
   const tmp = path.join(home, `${LEFT_FILE}.${process.pid}.tmp`);
   fs.writeFileSync(tmp, JSON.stringify(kept.slice(-LEFT_KEEP), null, 2), { mode: FILE_MODE });
@@ -696,7 +699,7 @@ export function leftMembership(home, relayUrl, roomId, name) {
   const hit = readLeft(home)
     .filter((e) => e.room === roomId && e.name === name && typeof e.member === "string" && safeSameRelay(e.relayUrl, relayUrl))
     .pop();
-  return hit ? { name: hit.name, member: hit.member } : null;
+  return hit ? { name: hit.name, member: hit.member, ...(hit.keyPair && { keyPair: hit.keyPair }) } : null;
 }
 
 function safeSameRelay(a, b) {
