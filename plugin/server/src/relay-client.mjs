@@ -1105,6 +1105,16 @@ export class RelayConnection {
     return this.admin({ type: "room_leave", room: rid });
   }
 
+  // Counted from now on: a connection that only listened (count=0) is used
+  // now, from a session in another folder (see otherHouses in store.mjs).
+  // The relay reads the count when a connection opens, so this reconnects;
+  // anything queued goes out on the new connection.
+  countFromNow() {
+    if (!this.noCount) return;
+    this.noCount = false;
+    if (this.ws && this.ws.readyState <= 1 /* CONNECTING or OPEN */) this.ws.close();
+  }
+
   close() {
     this.closed = true;
     this.stopWatching();

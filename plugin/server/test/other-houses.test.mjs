@@ -1,0 +1,197 @@
+// Your other coffeehouses on this computer: one session reaches every
+// coffeehouse its person is in, whatever folder it runs in, each on its own
+// relay. What the hooks and the server read of them, and the one claim that
+// decides which server listens to each.
+
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { newKey } from "../src/crypto.mjs";
+import { RelayConnection } from "../src/relay-client.mjs";
+import { LISTENER_STALE_MS, Store, findHouse, houseKey, otherHouses, yourHouses } from "../src/store.mjs";
+
+const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+
+// A folder that exists, in a room on `relayUrl` with id `id`.
+function joined(home, folder, { relayUrl = "https://relay.example", id = "r1", name = "Me", label } = {}) {
+  fs.mkdirSync(folder, { recursive: true });
+  const store = new Store(home, folder);
+  store.saveRoom({ relayUrl, room: id, token: "t", key: newKey(), name, member: "m", ...(label && { label }) });
+  return store;
+}
+
+test("your coffeehouses are one per room on its relay, named by their folder, the shortest path kept", () => {
+  const home = tmp("coffeehouse-houses-home-");
+  const top = tmp("coffeehouse-houses-");
+  joined(home, path.join(top, "assign"), { relayUrl: "https://other-relay.example", id: "a1" });
+  joined(home, path.join(top, "coffeehouse"), { id: "c1" });
+  // A second clone of coffeehouse's repo, deeper: the same coffeehouse.
+  joined(home, path.join(top, "clones", "coffeehouse-two"), { id: "c1" });
+  // The same room id on another relay is another coffeehouse.
+  joined(home, path.join(top, "lab"), { relayUrl: "https://third.example", id: "c1" });
+  const houses = yourHouses(home);
+  assert.deepEqual(
+    houses.map((h) => h.name),
+    ["assign", "coffeehouse", "lab"],
+  );
+  assert.equal(houses.find((h) => h.name === "coffeehouse").folder, fs.realpathSync(path.join(top, "coffeehouse")));
+  assert.equal(houses.find((h) => h.name === "assign").key, "https://other-relay.example#a1");
+  // Each comes with its own folder's store: its room file, its relay.
+  assert.equal(houses.find((h) => h.name === "assign").store.room().relayUrl, "https://other-relay.example");
+});
+
+test("a spare folder, a folder that is gone and a room file without a name are no coffeehouse", () => {
+  const home = tmp("coffeehouse-houses-home-");
+  const top = tmp("coffeehouse-houses-");
+  joined(home, path.join(top, ".claude", "spares", "x"), { id: "s1" });
+  const gone = path.join(top, "gone");
+  joined(home, gone, { id: "g1" });
+  fs.rmSync(gone, { recursive: true });
+  joined(home, path.join(top, "nameless"), { id: "n1", name: "" });
+  assert.deepEqual(yourHouses(home), []);
+  assert.deepEqual(yourHouses(path.join(top, "no-home")), []);
+});
+
+test("two coffeehouses whose folders share a name are told apart by the folder above", () => {
+  const home = tmp("coffeehouse-houses-home-");
+  const top = tmp("coffeehouse-houses-");
+  joined(home, path.join(top, "work", "api"), { id: "w1" });
+  joined(home, path.join(top, "side", "api"), { id: "s1" });
+  const houses = yourHouses(home);
+  assert.deepEqual(
+    houses.map((h) => h.name),
+    ["side/api", "work/api"],
+  );
+  // "api" alone could be either: the answer says so instead of guessing.
+  assert.match(findHouse(houses, "api").why, /more than one of your coffeehouses is called "api"/);
+  assert.equal(findHouse(houses, "work/api").house.key, "https://relay.example#w1");
+});
+
+test("a coffeehouse is found by its name, its folder's name or its label, any case", () => {
+  const home = tmp("coffeehouse-houses-home-");
+  const top = tmp("coffeehouse-houses-");
+  joined(home, path.join(top, "assign"), { id: "a1", label: "Trail frontend" });
+  joined(home, path.join(top, "coffeehouse"), { id: "c1" });
+  const houses = yourHouses(home);
+  assert.equal(findHouse(houses, "Assign").house.name, "assign");
+  assert.equal(findHouse(houses, " #assign ").house.name, "assign");
+  assert.equal(findHouse(houses, "trail frontend").house.name, "assign");
+  const none = findHouse(houses, "pricing");
+  assert.equal(none.house, undefined);
+  assert.match(none.why, /you aren't in a coffeehouse called "pricing" on this computer; yours are "assign", "coffeehouse"/);
+  assert.match(findHouse(houses, "").why, /no coffeehouse named/);
+});
+
+test("your other coffeehouses leave out the one this folder is in, from any of its clones", () => {
+  const home = tmp("coffeehouse-houses-home-");
+  const top = tmp("coffeehouse-houses-");
+  joined(home, path.join(top, "assign"), { relayUrl: "https://other-relay.example", id: "a1" });
+  joined(home, path.join(top, "coffeehouse"), { id: "c1" });
+  const clone = joined(home, path.join(top, "clones", "coffeehouse-two"), { id: "c1" });
+  assert.deepEqual(
+    otherHouses(home, clone).map((h) => h.name),
+    ["assign"],
+  );
+  // A folder in no coffeehouse has them all.
+  const nowhere = new Store(home, path.join(top, "elsewhere"));
+  assert.deepEqual(
+    otherHouses(home, nowhere).map((h) => h.name),
+    ["assign", "coffeehouse"],
+  );
+  assert.equal(otherHouses(home, null).length, 2);
+});
+
+test('"otherHouses": false in settings.json turns them off', () => {
+  const home = tmp("coffeehouse-houses-home-");
+  const top = tmp("coffeehouse-houses-");
+  joined(home, path.join(top, "assign"), { id: "a1" });
+  fs.writeFileSync(path.join(home, "settings.json"), JSON.stringify({ otherHouses: false }));
+  assert.deepEqual(otherHouses(home, null), []);
+  // Unreadable settings don't take them away.
+  fs.writeFileSync(path.join(home, "settings.json"), "{");
+  assert.equal(otherHouses(home, null).length, 1);
+});
+
+test("houseKey is a coffeehouse's relay origin and room id, or null", () => {
+  assert.equal(houseKey({ relayUrl: "https://relay.example/some/path", room: "r1" }), "https://relay.example#r1");
+  assert.equal(houseKey({ relayUrl: "not a url", room: "r1" }), null);
+  assert.equal(houseKey({ relayUrl: "https://relay.example" }), null);
+  assert.equal(houseKey(null), null);
+});
+
+test("what is new for me across a coffeehouse's rooms: how much is for me, and a question first", () => {
+  const home = tmp("coffeehouse-houses-home-");
+  const house = joined(home, path.join(tmp("coffeehouse-houses-"), "assign"));
+  assert.deepEqual(house.news(), { unread: 0, forMe: 0, ask: null });
+  // Several people online: a message to everyone isn't for me.
+  house.updateState({ members: ["Me", "Alex", "Rushabh", "Priya"], presenceKnown: true });
+  house.appendMessage({ seq: 1, from: "Alex", ts: 1, id: "1", kind: "tell", body: "for everyone", reply_to: null, to: null });
+  house.appendMessage({ seq: 2, from: "Rushabh", ts: 2, id: "2", kind: "tell", body: "for you", reply_to: null, to: ["Me"] });
+  assert.deepEqual(house.news(), { unread: 2, forMe: 1, ask: null });
+  // A room inside it that I follow counts too, and names where a question is.
+  const rid = "0123456789abcdef";
+  house.saveRooms([{ id: rid, name: "pricing", visibility: "public", joined: true, members: ["Me", "Rushabh"], lastSeq: 1, lastTs: 3, createdBy: "Rushabh" }]);
+  house.inner(rid).appendMessage({ seq: 1, from: "Rushabh", ts: Date.now(), id: "3", kind: "ask", body: "Is the export job done?", reply_to: null, to: ["Me"] });
+  const news = house.news();
+  assert.equal(news.unread, 3);
+  assert.equal(news.forMe, 2);
+  assert.deepEqual(news.ask, { seq: 1, from: "Rushabh", body: "Is the export job done?", room: "pricing" });
+  // Read there: nothing for me any more.
+  house.inner(rid).markRead(1);
+  house.markRead(2);
+  assert.deepEqual(house.news(), { unread: 0, forMe: 0, ask: null });
+});
+
+test("one server on the computer listens to a coffeehouse: the claim is held, refreshed, and freed when its process goes", async () => {
+  const home = tmp("coffeehouse-houses-home-");
+  const house = joined(home, path.join(tmp("coffeehouse-houses-"), "assign"));
+  const now = Date.now();
+  assert.equal(house.claimListener(1111111, now), true);
+  // Another live process (this one) can't take a fresh claim...
+  const sleeper = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+  try {
+    house.writeJson("listener.json", { pid: sleeper.pid, at: now });
+    assert.equal(house.claimListener(process.pid, now + 1000), false);
+    // ...but a stale one is free.
+    assert.equal(house.claimListener(process.pid, now + LISTENER_STALE_MS + 1), true);
+    assert.equal(house.readJson("listener.json", null).pid, process.pid);
+    // Its holder refreshes it.
+    assert.equal(house.claimListener(process.pid, now + LISTENER_STALE_MS + 2000), true);
+    assert.equal(house.readJson("listener.json", null).at, now + LISTENER_STALE_MS + 2000);
+    // Freed only by the process holding it.
+    house.releaseListener(sleeper.pid);
+    assert.ok(fs.existsSync(house.file("listener.json")));
+    house.releaseListener(process.pid);
+    assert.ok(!fs.existsSync(house.file("listener.json")));
+  } finally {
+    sleeper.kill();
+  }
+  // A claim whose process is gone is free at once.
+  const dead = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
+  await new Promise((r) => dead.on("exit", r));
+  house.writeJson("listener.json", { pid: dead.pid, at: Date.now() });
+  assert.equal(house.claimListener(process.pid), true);
+  // An inner room's store claims for its coffeehouse.
+  const rid = "0123456789abcdef";
+  assert.equal(house.inner(rid).claimListener(process.pid), true);
+  assert.ok(fs.existsSync(path.join(house.dir, "listener.json")));
+});
+
+test("a listening connection is uncounted until it is used, then reconnects counted", () => {
+  const home = tmp("coffeehouse-houses-home-");
+  const house = joined(home, path.join(tmp("coffeehouse-houses-"), "assign"));
+  const conn = new RelayConnection({ store: house, room: house.room(), noCount: true });
+  conn.credentialsIn = "headers";
+  assert.equal(new URL(conn.url()).searchParams.get("count"), "0");
+  let closed = 0;
+  conn.ws = { readyState: 1, close: () => closed++ };
+  conn.countFromNow();
+  assert.equal(closed, 1);
+  assert.equal(new URL(conn.url()).searchParams.get("count"), null);
+  // Once counted, again changes nothing.
+  conn.countFromNow();
+  assert.equal(closed, 1);
+});
