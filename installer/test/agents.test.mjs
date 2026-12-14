@@ -36,7 +36,7 @@ test("Claude Code, fresh: adds the marketplace, then installs the plugin", async
   const r = await claudeCode.setup({ ...base(), run });
   assert.equal(r.status, "installed");
   assert.deepEqual(calls.slice(-2), ["claude plugin marketplace add acme/coffeehouse", `claude plugin install ${PLUGIN_ID}`]);
-  assert.match(r.next[0], /\/coffeehouse:room/);
+  assert.match(r.next[0], /\/house/);
 });
 
 test("Claude Code with the marketplace already added installs without adding it again", async () => {

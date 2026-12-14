@@ -63,6 +63,9 @@ test("the server's answers are read into plain results", () => {
   const inv = parseInvite("Room created. Give the user...\n\n```text\nInstall Coffeehouse first...\nclaude plugin marketplace add acme/coffeehouse && claude plugin install coffeehouse@coffeehouse\n```\n\n```text\nJoin my coffeehouse...\n/coffeehouse:join K7QM-4XPA-9RTW-HD3F Your Name\n```");
   assert.equal(inv.blocks.length, 2);
   assert.equal(inv.code, "K7QM-4XPA-9RTW-HD3F");
+  // Today's invites put the join command first and the install line last.
+  const joinFirst = parseInvite("Room created. Show the user...\n\n```text\n/coffeehouse:join K7QM-4XPA-9RTW-HD3F Your Name\n```\nIf they don't have Coffeehouse:\n```text\nclaude plugin marketplace add acme/coffeehouse && claude plugin install coffeehouse@coffeehouse\n```\nSend it by DM.");
+  assert.equal(joinFirst.code, "K7QM-4XPA-9RTW-HD3F");
   const rooms = parseRepoRooms('No room was started: this repo already has one, and a second room splits the team.\n0. "assign" (public, named in the repo\'s .coffeehouse.json): join it with the join tool and repo_room: 0.\n1. "infra" (private): ask "Sam" for an invite; they make one with /coffeehouse:invite.\n\nShow the user these');
   assert.deepEqual(rooms.map((r) => [r.index, r.label, r.joinable]), [[0, "assign", true], [1, "infra", false]]);
   assert.equal(parseRepoRooms("Room created."), null);
@@ -76,7 +79,7 @@ test("setup with Claude Code found installs it and says what's left, through the
   const text = s.lines.join("\n");
   assert.match(text, /✓ Claude Code: installed from acme\/coffeehouse/);
   assert.match(text, /npx @trailhq\/coffeehouse start/);
-  assert.match(text, /What's left:\n  Claude Code: In Claude Code, type \/reload-plugins/);
+  assert.match(text, /What's left:\n  Claude Code: Open Claude Code in this folder/);
 });
 
 test("setup with no agent says what it looked for and fails", async () => {
@@ -129,7 +132,7 @@ test("at a terminal, start asks public or private, then the name, and offers not
   const code = await main(["start", "--no-setup"], { ...s, prompts: p.prompts, openAgent: (cmd) => opened.push(cmd) });
   assert.equal(code, 1, "no relay answers in the sandbox");
   assert.match(p.asked[0], /Public room .* or private/);
-  assert.match(p.asked[1], /name teammates see/);
+  assert.match(p.asked[1], /as teammates will see it/);
   assert.match(s.lines.join("\n"), /^✗ /m);
   assert.deepEqual(opened, []);
 });
