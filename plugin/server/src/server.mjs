@@ -25,7 +25,7 @@ import { checkoutReview, removeCopy, reviewChecks, reviewDiff, reviewFile, runCh
 import { AGENT_LABEL, agentTag, clientFeatures, experimentalWakeDeclared, hint, installText, inviteReply, inviteText, isClaudeCode, isPlaceholderName, PLACEHOLDER_NAME, messageLabel, placeholderNameAnswer, plainClient, recipientName } from "./agent.mjs";
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
 import { moveKey, moveOffer, moveRoom, moveTarget, pendingMove, relayMove, undoMove } from "./relay-move.mjs";
-import { REPO_ROOM_FILES, badgeLink, badgeUrl, encodeInvite, githubRemoteRepo, newRoomRelay, repoInvite } from "./invite.mjs";
+import { REPO_ROOM_FILES, badgeLink, badgeUrl, encodeInvite, githubRemoteRepo, inviteLink, newRoomRelay, relayPrefix, repoInvite } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
 import { RelayConnection, createRoom, fetchCode, listRepoRooms, redeemTicket, leaveRoom, registerRepoRoom, relayRooms, uploadCode } from "./relay-client.mjs";
 import { codeLookup, newCode, parseCode, resolveInvite, sealForRepo, sealInvite } from "./codes.mjs";
@@ -729,6 +729,16 @@ function roomVisibility() {
   return store.state().visibility ?? store.room()?.visibility ?? "public";
 }
 
+// Where the seat is, sealed into each code for the site's /join page: the
+// room's name, else the GitHub repo this folder is a clone of, else the
+// folder's name; and that repo, if there is one.
+function seat(room) {
+  const github = githubRemoteRepo(originUrl(store.projectDir));
+  // The house is the room's own name or its GitHub repo, never a folder
+  // name, which can be a username or a client's name the page would show.
+  return { by: room.name, house: room.label ?? github ?? null, github };
+}
+
 // A private room's invite: a new code for one person, carrying a one-time
 // ticket. Never saved: each call makes another.
 async function oneTimeCode() {
@@ -737,7 +747,7 @@ async function oneTimeCode() {
   const code = newCode();
   const ticket = randomBytes(32).toString("base64url");
   const invite = { ...room };
-  const sealed = await sealInvite(code, { ...invite, ticket }, { by: room.name });
+  const sealed = await sealInvite(code, { ...invite, ticket }, seat(room));
   const ticketHash = createHash("sha256").update(ticket).digest("base64url");
   const uploaded = await uploadCode(invite, { lookup: await codeLookup(code), sealed, ticketHash });
   if (uploaded === "unreachable") return { unreachable: true };
@@ -787,7 +797,7 @@ async function makeStandingCode() {
   if (!(await connected())) return { notYet: true };
   const code = newCode();
   const { myCode, ...invite } = room;
-  const sealed = await sealInvite(code, invite, { by: room.name });
+  const sealed = await sealInvite(code, invite, seat(room));
   const uploaded = await uploadCode(invite, { lookup: await codeLookup(code), sealed });
   if (uploaded !== "ok") return { [uploaded]: true };
   if (store.room()?.room === room.room) store.saveRoom({ ...store.room(), [mine]: code });
@@ -818,7 +828,11 @@ async function invitation() {
   }
   if (got.lookup) return `No invite was made: this room's invite was changed, and the newer code in the repo couldn't be looked up yet (${got.lookup}). Try again in a moment.`;
   if (got.code) {
-    return inviteReply("Here is the invite for a teammate.", installText(repository()), inviteText(null, { code: got.code, oneTime: got.oneTime === true }), caveat);
+    // A link on the built-in relay; on a relay of the team's own, a join
+    // command naming that relay (see inviteLink).
+    const link = inviteLink(got.code, room.relayUrl, { builtIn: BUILT_IN_RELAY });
+    const code = `${relayPrefix(room.relayUrl, BUILT_IN_RELAY)}${got.code}`;
+    return inviteReply("Here is the invite for a teammate.", installText(repository()), inviteText(null, { code, oneTime: got.oneTime === true, link }), caveat);
   }
   if (isPrivate) {
     const why = got.notYet ? "the relay hasn't let this session in yet; try again in a moment" : got.failed;
@@ -1043,7 +1057,7 @@ tool(
   {
     description: "Join a teammate's coffeehouse from an invite the user pasted. Use only when the user asks to join.",
     inputSchema: {
-      invite: z.string().optional().describe("The invite code (like K7QM-4XPA-9RTW-HD3F) or older up1. text"),
+      invite: z.string().optional().describe("The invite exactly as the user pasted it: a link to a /join page (pass it whole, with everything after the #), a code like K7QM-4XPA-9RTW-HD3F, a relay and a code like relay.example.com/K7QM-4XPA-9RTW-HD3F, or older up1. text"),
       repo_room: z.number().int().min(0).optional().describe("Instead of an invite: the number of a room this repo has, as the start tool listed it"),
       name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").describe("The user's name, as teammates should see it"),
     },
@@ -1080,7 +1094,9 @@ tool(
     const expected = chosen?.room ?? publishedRoomFor(pasted, parts.relayUrl);
     if (expected && parts.room !== expected) return fail("The code this repo publishes opens another room than the one it names, so it wasn't used. Ask the repo's owners to publish it again.");
     // by: who made the code, when it says (see sealInvite).
-    const { ticket, by, ...credentials } = parts;
+    // house and github are only for the /join page: left out, so the saved
+    // room's github stays the GitHub sign-in it is.
+    const { ticket, by, house, github, ...credentials } = parts;
     // The same person joining from another folder (a worktree), or coming
     // back after leaving, keeps their name.
     const elsewhere = membershipElsewhere(home, parts.relayUrl, parts.room);

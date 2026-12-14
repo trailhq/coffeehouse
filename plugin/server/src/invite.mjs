@@ -27,22 +27,27 @@ export function canonical(text) {
 }
 
 // One code from what the person pasted: a bare code, a relay and a code
-// (relay.example.com/CODE, with or without its scheme), or a link that
-// carries the code after # (a site's join page, which names no relay).
+// (relay.example.com/CODE, with or without its scheme), or a link to a /join
+// page, which carries the code after # (with the relay first for a room
+// that isn't on the built-in relay: /join#relay.example.com/CODE).
 export function parseCode(text) {
-  const input = String(text ?? "").trim();
+  let input = String(text ?? "").trim();
+  // Slack wraps a pasted link in <...>, with |label after it when the link
+  // has one, and a sentence can end straight after the link or the code.
+  const trailing = /[.,;:!?)\]'"]+$/;
+  input = input.replace(trailing, "");
+  const wrapped = /^<([^>|]+)(?:\|[^>]*)?>$/.exec(input);
+  if (wrapped) input = wrapped[1].trim().replace(trailing, "");
   if (!input) return null;
   let relayUrl = null;
-  let candidate = input;
   const hash = input.lastIndexOf("#");
-  if (hash >= 0) {
-    candidate = input.slice(hash + 1);
-  } else {
-    const m = /^(https?:\/\/)?([A-Za-z0-9.-]+(?::\d{1,5})?)\/([^/]+)$/.exec(input);
-    if (m && (m[2].includes(".") || m[2].includes(":") || m[2] === "localhost")) {
-      relayUrl = `${m[1] ?? "https://"}${m[2].toLowerCase()}`;
-      candidate = m[3];
-    }
+  let candidate = hash >= 0 ? input.slice(hash + 1) : input;
+  const m = /^(https?:\/\/)?([A-Za-z0-9.-]+(?::\d{1,5})?)\/([^/]+)$/.exec(candidate);
+  if (m && (m[2].includes(".") || m[2].includes(":") || m[2] === "localhost")) {
+    // A relay on this machine is plain http, even with its scheme cut off.
+    const local = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(m[2]);
+    relayUrl = `${m[1] ?? (local ? "http://" : "https://")}${m[2].toLowerCase()}`;
+    candidate = m[3];
   }
   const sixteen = canonical(candidate);
   return sixteen ? { code: format(sixteen), relayUrl } : null;
@@ -239,6 +244,41 @@ export function siteUrl(env = process.env) {
 export function githubRemoteRepo(remote) {
   const m = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(String(remote ?? "").trim());
   return m && ![m[1], m[2]].some((p) => p === "." || p === "..") ? `${m[1]}/${m[2]}` : null;
+}
+
+// What an invite puts before its code to name the room's relay: nothing for
+// the built-in relay, else its host and a slash (its whole origin when it is
+// plain http, which only a relay on this machine is).
+export function relayPrefix(relayUrl, builtIn) {
+  const origin = (u) => {
+    try {
+      return new URL(u).origin;
+    } catch {
+      return null;
+    }
+  };
+  const relay = origin(relayUrl);
+  if (!relay || relay === origin(builtIn)) return "";
+  return `${relay.startsWith("http://") ? relay : relay.replace(/^https:\/\//, "")}/`;
+}
+
+// The link a teammate is sent: the site's /join page, with the code after #,
+// where no server or link preview sees it. The page opens the invite in the
+// browser to say who it's from and where. Only for a room on the built-in
+// relay, which that site serves, or when COFFEEHOUSE_SITE_URL names a site:
+// a team on a relay of its own gets null, and so a join command that needs
+// nothing of ours, which plugins of any version take. A link for a room on
+// another relay names that relay before the code, so the page asks it.
+export function inviteLink(code, relayUrl, { builtIn, env = process.env } = {}) {
+  const where = relayPrefix(relayUrl, builtIn);
+  if (where && !env.COFFEEHOUSE_SITE_URL?.trim()) return null;
+  return `${siteUrl(env)}/join#${where}${code}`;
+}
+
+// "owner/name" as a GitHub repo is named, or false.
+export function isRepoSlug(text) {
+  const m = /^([\w.-]+)\/([\w.-]+)$/.exec(String(text ?? ""));
+  return Boolean(m) && ![m[1], m[2]].some((p) => p === "." || p === "..");
 }
 
 export function badgeLink(repo, env = process.env) {

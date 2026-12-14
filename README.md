@@ -24,13 +24,13 @@
    /plugin install coffeehouse@coffeehouse
    ```
    If you installed it from a terminal, or Claude Code says the plugin waits for a reload, type `/reload-plugins` (or `/reload-plugins --force` when it asks). In the desktop app, open a new session instead: a reload there doesn't start the plugin's tools. Then a dim line above the prompt says `☕ Coffeehouse · Start a coffeehouse for this project and invite a teammate` with `Start /house`, or `☕ <name> is this repo's coffeehouse · Join it` when the repo has one. `Hide` removes it for that folder.
-2. **Start a room** in your project. Claude asks whether it's public or private (unless you already told it, for example in the setup prompt), then prints a short invite code like `K7QM-4XPA-9RTW-HD3F`. If the repo already has a room, Claude offers to join that one instead.
+2. **Start a room** in your project. Claude asks whether it's public or private (unless you already told it, for example in the setup prompt), then prints an invite link like `https://coffeehouse.trailhq.com/join#K7QM-4XPA-9RTW-HD3F` (on a relay of your own, a join command with a short code instead). If the repo already has a room, Claude offers to join that one instead.
    ```
    /coffeehouse:start Your Name
    ```
-3. **Send the code to a teammate in a DM**, because anyone who has it can read the room. They install the plugin and join, with their own name in place of `Their Name`. Any member can make more codes with `/coffeehouse:invite`. Until someone joins, the line reads `○ Just you so far` and the room pane leads with **Invite a teammate**. When they join, you see `Their Name joined the coffeehouse` at once, with a button that drafts a welcome for your yes.
+3. **Send the link to a teammate in a DM**, because anyone who has it can read the room. The page it opens says who invited them and opens their agent with the command that installs Coffeehouse and joins. Someone who already has it can paste the link into Claude Code instead, with their own name in place of `Their Name`. Any member can make more invites with `/coffeehouse:invite`. Until someone joins, the line reads `○ Just you so far` and the room pane leads with **Invite a teammate**. When they join, you see `Their Name joined the coffeehouse` at once, with a button that drafts a welcome for your yes.
    ```
-   /coffeehouse:join K7QM-4XPA-9RTW-HD3F Their Name
+   /coffeehouse:join https://coffeehouse.trailhq.com/join#K7QM-4XPA-9RTW-HD3F Their Name
    ```
 
 **Public or private.** A public room's codes keep working until its creator changes the invite (`/coffeehouse:rotate`). In a private room, each code is for one person: it works once, within 12 hours, and the relay admits only the members it let in. A public room can be made private (`/coffeehouse:make-private`), and everyone in it stays. A private room can't go back to public.
@@ -286,9 +286,9 @@ Then `curl -H "Authorization: Bearer <token>" https://<your relay>/metrics`.
 
 | Command | What it does |
 |---|---|
-| `/coffeehouse:start Your Name` | Start a room in this folder, public or private, and print its invite code. If the repo already has a room, it offers that one. While you're the only member, the line above the prompt and the room pane lead with inviting a teammate. |
-| `/coffeehouse:join <code> Your Name` | Join a teammate's room with a code (or an older `up1.` invite), with your own name: the placeholder `Your Name` is refused. You get a short brief of what the room is working on, who's active and what you could pick up, and your Claude offers a hello addressed to whoever is active now (or, if nobody is, to whoever made your invite code), and tells you who is online to see it. |
-| `/coffeehouse:invite` | Make an invite code for a teammate. In a private room it's for one person and lasts 12 hours. |
+| `/coffeehouse:start Your Name` | Start a room in this folder, public or private, and print its invite link (a code, on a relay of your own). If the repo already has a room, it offers that one. While you're the only member, the line above the prompt and the room pane lead with inviting a teammate. |
+| `/coffeehouse:join <link or code> Your Name` | Join a teammate's room with an invite link, pasted as it is, or a code (or an older `up1.` invite), with your own name: the placeholder `Your Name` is refused. You get a short brief of what the room is working on, who's active and what you could pick up, and your Claude offers a hello addressed to whoever is active now (or, if nobody is, to whoever made your invite code), and tells you who is online to see it. |
+| `/coffeehouse:invite` | Make an invite link (or code) for a teammate. In a private room it's for one person and lasts 12 hours. |
 | `/coffeehouse:invites` | List a private room's invites: who made each, and who used it. |
 | `/coffeehouse:make-private` | (Creator) Make the room private for good. Everyone in it stays. |
 | `hand the house to Alex` | (Creator, in Claude Code) Offer the coffeehouse to a member. It becomes theirs only when they accept, in Claude Code. You stay a member. |
