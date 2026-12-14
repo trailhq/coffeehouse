@@ -1180,21 +1180,24 @@ export const headlineHooks: Hooks = on => {
     if (kind !== 'answer' || typeof reply_to !== 'number') {
       return { deny: 'coffeehouse: with nobody at the keyboard, only an answer to a question (kind answer, with reply_to) can be sent. Draft this one and show it to your user for a yes.' }
     }
+    // A review's decisions are the person's; a woken turn sends only what
+    // its own review found. The same list as in server/src/wake.mjs. Checked
+    // before answerable, which notes the answer as going without the person:
+    // a refused send must leave no note.
+    const review = (e as { review?: unknown }).review
+    if (review !== undefined && review !== null && !(typeof review === 'object' && WOKEN_REVIEW_KINDS.includes(String((review as { kind?: unknown }).kind)))) {
+      return { deny: `coffeehouse: ${WOKEN_REVIEW_REFUSAL}` }
+    }
     // Only a question waiting on the person, and only back to whoever asked:
     // a teammate can't point an answer at another message or another person.
-    // The hook script checks the store; if it can't, the answer is held.
+    // The hook script checks the store; if it can't, the answer is held. It
+    // is the last check before the send.
     const to = (e as { to?: unknown }).to
     const verdict = (await inbox($, ['answerable', String(reply_to), JSON.stringify(to ?? [])]).catch(() => null)) as { ok?: unknown; why?: unknown } | null
     if (verdict?.ok !== true) {
       return verdict?.why === 'to'
         ? { deny: 'coffeehouse: with nobody at the keyboard, an answer goes back to whoever asked, and to no one else. Draft it and show it to your user for a yes.' }
         : { deny: `coffeehouse: with nobody at the keyboard, only an answer to a question that's waiting on your user can be sent, and #${reply_to} isn't one. Draft it and show it to your user for a yes.` }
-    }
-    // A review's decisions are the person's; a woken turn sends only what
-    // its own review found. The same list as in server/src/wake.mjs.
-    const review = (e as { review?: unknown }).review
-    if (review !== undefined && review !== null && !(typeof review === 'object' && WOKEN_REVIEW_KINDS.includes(String((review as { kind?: unknown }).kind)))) {
-      return { deny: `coffeehouse: ${WOKEN_REVIEW_REFUSAL}` }
     }
     const sent = await next(e)
     if (sent.deny === undefined && sent.isError !== true) {

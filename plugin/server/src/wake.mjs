@@ -72,6 +72,38 @@ export function takeAutomaticAnswer(h, room, replyTo, now = Date.now()) {
   return { automatic: Number.isFinite(at) && now - at >= 0 && now - at < AUTOMATIC_NOTE_MS, change: { automaticAnswers: rest } };
 }
 
+// An answer's send, labelled with its sub-type: automatic when the hooks
+// noted it as going out with nobody at the keyboard (the note is taken), the
+// person's otherwise. A send that fails puts the note back, so a retry of the
+// same answer is labelled the same. A note that can't be read or written is
+// logged, and the answer goes as the person's: a count never blocks a send.
+export async function sendLabelled({ store, room, replyTo, log = () => {} }, send) {
+  let automatic = false;
+  if (Number.isInteger(replyTo)) {
+    try {
+      store.updateHookState((h) => {
+        const taken = takeAutomaticAnswer(h, room, replyTo);
+        automatic = taken.automatic;
+        return taken.change;
+      });
+    } catch (err) {
+      log(`coffeehouse: couldn't check whether #${replyTo}'s answer goes without the person: ${err.message}`);
+    }
+  }
+  try {
+    return await send(automatic ? "automatic" : "person");
+  } catch (err) {
+    if (automatic) {
+      try {
+        store.updateHookState((h) => noteAutomaticAnswer(h, room, replyTo));
+      } catch (noted) {
+        log(`coffeehouse: couldn't put back #${replyTo}'s note after its send failed: ${noted.message}`);
+      }
+    }
+    throw err;
+  }
+}
+
 export function allowedInWokenReview(tool, args) {
   return REVIEW_TOOL.test(tool) && WOKEN_REVIEW_ACTIONS.includes(args?.action);
 }

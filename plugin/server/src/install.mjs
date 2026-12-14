@@ -136,9 +136,11 @@ function oldestFrom(file, name) {
 }
 
 // The id this install has on one relay: the secret's HMAC of the scope
-// ("relay") and the relay's origin, so every address on that relay gives the
-// same id, another relay gets another, and any later scope (a coffeehouse, a
-// room) can never come out the same. "1." names how it was made.
+// ("relay") and the relay's origin (scheme, host and port), so every URL with
+// that origin gives the same id, any other origin gets another, and any later
+// scope (a coffeehouse, a room) can never come out the same. One relay at two
+// origins (its own domain and workers.dev, or after a move) gives the same
+// install two ids. "1." names how it was made.
 export function installIdFor(secret, relayUrl) {
   const origin = new URL(relayUrl).origin;
   return `1.${createHmac("sha256", Buffer.from(secret, "base64url")).update(`relay\n${origin}`).digest("base64url").slice(0, 22)}`;

@@ -16,7 +16,7 @@ import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { newKey } from "./crypto.mjs";
-import { dropSession, nextWake, takeAutomaticAnswer, wakeCommand } from "./wake.mjs";
+import { dropSession, nextWake, sendLabelled, wakeCommand } from "./wake.mjs";
 import { clearAnswered, newRoomOffer, helloOfferText, helloPlan, inboxSections, presenceLine, reactTarget, reactionsToTell, roomPresence, statusLine } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
 import { MAX_ROUNDS, REVIEW_KINDS, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
@@ -1411,22 +1411,12 @@ tool(
     const recipients = [...new Set(named ?? (kind === "answer" && asked && asked.from !== me ? [asked.from] : []))].filter((n) => n !== me);
     const unknown = recipients.filter((n) => !known.has(n));
     // An answer the hooks let out with nobody at the keyboard is sent as
-    // automatic, not as the person's (see noteAutomaticAnswer).
-    let sentBy = "person";
-    if (kind === "answer" && Number.isInteger(reply_to)) {
-      try {
-        store.updateHookState((h) => {
-          const taken = takeAutomaticAnswer(h, view.rid, reply_to);
-          if (taken.automatic) sentBy = "automatic";
-          return taken.change;
-        });
-      } catch (err) {
-        log(`coffeehouse: couldn't check whether #${reply_to}'s answer goes without the person: ${err.message}`);
-      }
-    }
+    // automatic, not as the person's (see sendLabelled).
     let seq;
     try {
-      seq = await connection.send({ kind, body, reply_to, to: recipients, review, room: view.rid, sentBy });
+      seq = await sendLabelled({ store, room: view.rid, replyTo: kind === "answer" ? reply_to : null, log }, (sentBy) =>
+        connection.send({ kind, body, reply_to, to: recipients, review, room: view.rid, sentBy }),
+      );
     } catch (err) {
       return fail(`Not sent: ${err.message}.`);
     }

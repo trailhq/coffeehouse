@@ -1,8 +1,7 @@
-// The tables kept from events (migrations/0003_state.sql): one row per
-// install, coffeehouse, room and install in a coffeehouse, each kept current
-// by triggers on events as every event is stored, and rebuilt from events by
-// scripts/rebuild-state.sql. Timestamps with their time zones only: dates are
-// worked out when a report is read.
+// The installs kept from events (migrations/0003_state.sql): one row per
+// install, kept current by triggers on events as every event is stored, and
+// rebuilt from events by scripts/rebuild-state.sql. Timestamps with their
+// time zones only: dates are worked out when a report is read.
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -52,50 +51,34 @@ async function story() {
 }
 
 const table = (db, name, order) => db.raw.prepare(`SELECT * FROM ${name} ORDER BY ${order}`).all().map((r) => ({ ...r }));
-const tables = (db) => ({
-  installs: table(db, "installs", "install_id"),
-  houses: table(db, "houses", "house_id"),
-  rooms: table(db, "rooms", "house_id, room_id"),
-  house_members: table(db, "house_members", "house_id, install_id"),
+const tables = (db) => ({ installs: table(db, "installs", "install_id") });
+
+// Only what a report reads: the seat counts from before install ids, the
+// events, and the installs kept from them. A table nothing reads is one more
+// thing to keep right; it comes back, rebuilt from events, when a report needs it.
+test("the counts database keeps the seat counts, the events and the installs, and nothing else", opts, () => {
+  const names = fakeD1()
+    .raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+    .all()
+    .map((r) => r.name);
+  assert.deepEqual(names, ["events", "installs", "room_days", "seat_days"]);
 });
 
-test("each event keeps the install, coffeehouse, room and membership tables current", opts, async () => {
+test("each event keeps the installs table current", opts, async () => {
   const db = await story();
-  const { installs, houses, rooms, house_members } = tables(db);
-  const h = houses[0].house_id;
-  const r = rooms.find((x) => x.room_id !== "main").room_id;
+  const { installs } = tables(db);
   assert.deepEqual(installs, [
     { install_id: A, installed_at: "2026-12-11T18:00:00.000Z", installed_tz: LA, arrived_as: "new", first_agent: "claude-code", first_agent_at: "2026-12-11T18:01:00.000Z", latest_version: "0.1.58", latest_version_at: "2026-12-13T09:00:00.000Z", first_room_at: "2026-12-11T18:20:00.000Z", first_room_tz: LA, first_usage_at: "2026-12-11T19:00:00.000Z", first_usage_tz: LA, latest_usage_at: "2026-12-12T18:10:00.000Z", latest_usage_tz: LA, messages: 2 },
     { install_id: B, installed_at: "2026-12-11T20:00:00.000Z", installed_tz: LA, arrived_as: "new", first_agent: "codex", first_agent_at: "2026-12-11T20:01:00.000Z", latest_version: "0.1.57", latest_version_at: "2026-12-11T20:01:00.000Z", first_room_at: "2026-12-12T17:00:00.000Z", first_room_tz: LA, first_usage_at: "2026-12-12T17:30:00.000Z", first_usage_tz: LA, latest_usage_at: "2026-12-12T17:30:00.000Z", latest_usage_tz: LA, messages: 1 },
     { install_id: C, installed_at: "2026-12-11T21:00:00.000Z", installed_tz: LA, arrived_as: null, first_agent: null, first_agent_at: null, latest_version: null, latest_version_at: null, first_room_at: null, first_room_tz: null, first_usage_at: null, first_usage_tz: null, latest_usage_at: null, latest_usage_tz: null, messages: 0 },
     { install_id: D, installed_at: "2026-12-12T09:00:00.000Z", installed_tz: LA, arrived_as: "member", first_agent: "claude-code", first_agent_at: "2026-12-12T09:01:00.000Z", latest_version: "0.1.58", latest_version_at: "2026-12-12T09:01:00.000Z", first_room_at: null, first_room_tz: null, first_usage_at: null, first_usage_tz: null, latest_usage_at: null, latest_usage_tz: null, messages: 0 },
   ]);
-  assert.deepEqual(houses, [{ house_id: h, created_at: "2026-12-11T18:20:00.000Z", created_by: A, visibility: "public", installs_joined: 2, first_message_at: "2026-12-11T19:00:00.000Z", latest_message_at: "2026-12-12T18:10:00.000Z", messages: 3 }]);
-  const byCreated = [...rooms].sort((x, y) => (x.created_at < y.created_at ? -1 : 1));
-  assert.deepEqual(
-    byCreated.map((x) => [x.room_id, x.created_at, x.created_by, x.visibility, x.latest_message_at, x.messages]),
-    [
-      ["main", "2026-12-11T18:20:00.000Z", A, "public", "2026-12-12T17:30:00.000Z", 2],
-      [r, "2026-12-12T18:00:00.000Z", A, "public", "2026-12-12T18:10:00.000Z", 1],
-    ],
-  );
-  assert.ok(r);
-  assert.deepEqual(house_members, [
-    { install_id: A, house_id: h, joined_at: "2026-12-11T18:20:00.000Z", creator: 1, first_message_at: "2026-12-11T19:00:00.000Z", latest_message_at: "2026-12-12T18:10:00.000Z", messages: 2 },
-    { install_id: B, house_id: h, joined_at: "2026-12-12T17:00:00.000Z", creator: 0, first_message_at: "2026-12-12T17:30:00.000Z", latest_message_at: "2026-12-12T17:30:00.000Z", messages: 1 },
-  ]);
 });
 
-test("the tables rebuilt from events come out the same", opts, async () => {
+test("the installs rebuilt from events come out the same", opts, async () => {
   const db = await story();
   const before = tables(db);
   db.raw.exec(fs.readFileSync(new URL("../scripts/rebuild-state.sql", import.meta.url), "utf8"));
   assert.deepEqual(tables(db), before);
   assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM events").get().n, 18, "every event is still there");
-});
-
-test("our own coffeehouses are a list kept by hand, for reports to leave out", opts, async () => {
-  const db = fakeD1();
-  db.raw.prepare("INSERT INTO internal_houses (house_id, note) VALUES (?, ?)").run("h".repeat(22), "the team's own");
-  assert.deepEqual(table(db, "internal_houses", "house_id"), [{ house_id: "h".repeat(22), note: "the team's own" }]);
 });

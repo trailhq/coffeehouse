@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 import { clientFeatures } from "../src/agent.mjs";
 import { newKey } from "../src/crypto.mjs";
 import { Store, bindAgentSession, updateSettings } from "../src/store.mjs";
-import { AUTOMATIC_NOTE_MS, WAKE_MARK, WAKE_SHORT, WOKEN_REVIEW_ACTIONS, allowedInWokenReview, isShortWake, nextWake, noteAutomaticAnswer, takeAutomaticAnswer, wakeCommand, wakePrompt, wakeRules } from "../src/wake.mjs";
+import { AUTOMATIC_NOTE_MS, WAKE_MARK, WAKE_SHORT, WOKEN_REVIEW_ACTIONS, allowedInWokenReview, isShortWake, nextWake, noteAutomaticAnswer, sendLabelled, takeAutomaticAnswer, wakeCommand, wakePrompt, wakeRules } from "../src/wake.mjs";
 import { startServer } from "./session.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -156,6 +156,26 @@ test("with auto-answer on, a woken turn may send answers to questions and nothin
   assert.deepEqual(store.readJson("answered.json", []), [], "not delivered: not answered");
   sent({ content: [{ type: "text", text: "Sent as #9 to Priya. Online now: Priya." }] });
   assert.deepEqual(store.readJson("answered.json", []).map((a) => a.replyTo), [2], "noted for the inbox's 'answered for you'");
+});
+
+// The note that an answer goes without the person is for the counts (its
+// sub-type, automatic). If it can't be written, the answer still goes: a
+// count never blocks a send. Here another process holds the lock on the
+// hook state, so the note's write times out.
+test("an answer let out with nobody at the keyboard still goes when its note can't be written", () => {
+  const { home, folder, store } = room();
+  store.appendMessage(ask(2));
+  updateSettings(path.join(home, ".coffeehouse"), { autoAnswer: true });
+  hook("session", { home, folder });
+  store.updateHookState({ pendingWake: { session: "s1", seq: 2, mode: "answer" } });
+  hook("prompt", { home, folder, input: { prompt: `messages ${WAKE_MARK}` } });
+  fs.writeFileSync(store.file("hook-state.lock"), "");
+  const out = hook("pretool", { home, folder, input: { tool_name: "mcp__coffeehouse__send", tool_input: { kind: "answer", reply_to: 2, body: "yes" } } });
+  assert.equal(decision(out), "allow", "the gate lets it out");
+  const answerable = execFileSync(process.execPath, [HOOK, "answerable", "2", "[]"], { env: { PATH: process.env.PATH, HOME: home, CLAUDE_PROJECT_DIR: folder } }).toString();
+  assert.deepEqual(JSON.parse(answerable), { ok: true }, "and Claude Code's module is told it may go");
+  fs.rmSync(store.file("hook-state.lock"));
+  assert.deepEqual(store.hookState().automaticAnswers ?? {}, {}, "neither could note it");
 });
 
 test("the person's own prompt keeps every tool, and a wake still on its way keeps waiting for its turn", () => {
@@ -742,6 +762,24 @@ test("a woken answer only answers a question waiting on the person, back to whoe
 
 // Claude Code's module asks this before a woken turn's answer goes out: it
 // reads the same rule as the hooks' gate, from the store.
+// The send that takes the note goes as automatic. One that fails puts the
+// note back, so a retry of the same answer is labelled the same; once it has
+// gone, the note is used up. A note that can't be read or written lets the
+// answer go, as the person's: a count never blocks a send.
+test("a failed send of an answer let out without the person puts its note back, so the retry is automatic too", async () => {
+  let h = noteAutomaticAnswer({}, null, 2);
+  const store = { updateHookState: (patch) => { const change = patch(h); if (change) h = { ...h, ...change }; return change; } };
+  const labels = [];
+  await assert.rejects(sendLabelled({ store, room: null, replyTo: 2 }, async (sentBy) => { labels.push(sentBy); throw new Error("the relay isn't connected yet"); }), /isn't connected yet/);
+  assert.equal(await sendLabelled({ store, room: null, replyTo: 2 }, async (sentBy) => (labels.push(sentBy), 9)), 9);
+  assert.deepEqual(labels, ["automatic", "automatic"]);
+  assert.deepEqual(h.automaticAnswers, {}, "used up once it went");
+  assert.equal(await sendLabelled({ store, room: null, replyTo: 2 }, async (sentBy) => sentBy), "person", "another answer to #2 is the person's");
+  assert.equal(await sendLabelled({ store, room: null, replyTo: null }, async (sentBy) => sentBy), "person", "a note or a question is the person's");
+  const broken = { updateHookState: () => { throw new Error("timed out waiting for hook-state.lock"); } };
+  assert.equal(await sendLabelled({ store: broken, room: null, replyTo: 2 }, async (sentBy) => sentBy), "person");
+});
+
 test("the answerable step says whether a question is waiting on the person", () => {
   const { home, folder, store } = room();
   store.appendMessage(ask(2));

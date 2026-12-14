@@ -270,7 +270,7 @@ if (event === "answerable") {
   const why = room ? unanswerable(Number(args[1]), to) : "question";
   // It goes out next, with nobody at the keyboard: noted, so it is sent as
   // automatic (see noteAutomaticAnswer).
-  if (!why) house.updateHookState((h) => noteAutomaticAnswer(h, store.rid, Number(args[1])));
+  if (!why) noteAutomatic(store.rid, Number(args[1]));
   emit(why ? { ok: false, why } : { ok: true });
   process.exit(0);
 }
@@ -754,7 +754,18 @@ function gateTool() {
   if (why === "to") return denyTool("with nobody at the keyboard, an answer goes back to whoever asked, and to no one else. Draft it and show it to your user for a yes.");
   if (wokenReviewRefused(args.review)) return denyTool(WOKEN_REVIEW_REFUSAL);
   // Let out with nobody at the keyboard: noted, so it is sent as automatic.
-  house.updateHookState((h) => noteAutomaticAnswer(h, store.rid, args.reply_to));
+  noteAutomatic(store.rid, args.reply_to);
+}
+
+// The note that an answer goes without the person is for the counts only
+// (its sub-type, automatic). One that can't be written is logged, and the
+// answer still goes, counted as the person's: a count never blocks a send.
+function noteAutomatic(rid, seq) {
+  try {
+    house.updateHookState((h) => noteAutomaticAnswer(h, rid, seq));
+  } catch (err) {
+    process.stderr.write(`coffeehouse: couldn't note #${seq}'s answer as going without the person: ${err.message}\n`);
+  }
 }
 
 // An answer a woken turn delivered, noted for the inbox's "answered for you".

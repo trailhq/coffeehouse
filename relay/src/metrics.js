@@ -113,8 +113,19 @@ export function localDate(iso, tz) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: tz || "UTC", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
 }
 
-const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY_MS);
-const lagOf = (days) => (days <= 0 ? "lag_0" : days === 1 ? "lag_1" : days <= 3 ? "lag_2_3" : days <= 7 ? "lag_4_7" : "lag_8_plus");
+// How long a step took, in ranges: under 10 minutes, 10 minutes to an hour,
+// an hour to a day, a day to a week, and a week or more. A step that looks
+// to have taken less than nothing (the install's clock ahead of the relay's)
+// is under 10 minutes.
+const RANGES = [
+  ["under_10m", 10 * 60 * 1000],
+  ["10m_to_1h", 60 * 60 * 1000],
+  ["1h_to_1d", DAY_MS],
+  ["1d_to_7d", 7 * DAY_MS],
+  ["over_7d", Infinity],
+];
+const noneInRanges = () => Object.fromEntries(RANGES.map(([range]) => [range, 0]));
+const rangeOf = (ms) => RANGES.find(([, under]) => ms < under)[0];
 
 // When the relay began counting: its first event, the one with the lowest
 // rowid (events are only ever added).
@@ -296,8 +307,10 @@ export class Metrics {
       .run();
   }
 
-  // The numbers as of `today` (a UTC YYYY-MM-DD): active seats over 1, 7 and
-  // 30 days, a 30-day daily series, and weekly retention by first-seen week.
+  // The numbers as of `today` (a UTC YYYY-MM-DD), led by the installs that
+  // joined and sent a first message (see firstMessage); then active seats over
+  // 1, 7 and 30 days, a 30-day daily series, weekly retention by first-seen
+  // week, and each recent day's new users with who came back the next day.
   async report(today = utcDay(Date.now())) {
     if (!this.db) throw new Error("metrics are off: bind a D1 database as METRICS");
     const all = async (sql, ...args) => (await this.db.prepare(sql).bind(...args).all()).results;
@@ -366,6 +379,7 @@ export class Metrics {
 
     return {
       asOf: today,
+      firstMessage: await this.firstMessage(today, all),
       note: "A seat is a name in a room; one person in three rooms is three seats.",
       activeSeats: { day: dau, week: wau, month: mau, stickiness: mau ? Math.round((dau / mau) * 100) / 100 : 0 },
       totals,
@@ -375,157 +389,32 @@ export class Metrics {
     };
   }
 
-  // The MIS: one row per day from `from` to `to` (YYYY-MM-DD), on each
-  // person's own calendar. Users are installs that sent a message of their
-  // own that day, and messages are theirs (sent_by person). By agent: each
-  // message under the agent it was sent from, so an install that used two
-  // agents that day is a user of each (one sent before its connection said
-  // its agent counts under the agent its install started with). Then:
-  //   d0 to d7, d7_plus  users by days since their first message (d0: new
-  //                      users; d7_plus: 8 days or more), and unknown_age for
-  //                      an install whose first message the relay can't know
-  //                      (see newUserDay). The ages add up to the users.
-  //   lag_0 to lag_8_plus  the day's new users by how many days after
-  //                      installing they sent their first message (0, 1, 2
-  //                      to 3, 4 to 7, 8 or more). They add up to d0.
-  //   joined_not_sent    installs that had joined a coffeehouse by the end of
-  //                      the day and hadn't sent a message of their own yet.
-  // And the day as a D0 day, left-loaded, so each figure sits under the day
-  // its people started:
-  //   back_d1 to back_d7 of the day's new users, how many sent a message of
-  //                      their own exactly n days later;
-  //   back_d7_plus       how many sent one on any day 8 or more days later,
-  //                      up to `to`.
-  //   Each is null while that day is still after `to`.
-  async mis(from, to) {
-    if (!this.db) throw new Error("metrics are off: bind a D1 database as METRICS");
-    const all = async (sql, ...args) => (await this.db.prepare(sql).bind(...args).all()).results;
-    const since = `${addDays(from, -1)}T00:00:00.000Z`;
-    const until = `${addDays(to, 2)}T00:00:00.000Z`;
+  // The headline, Install → Join → First Message: of the installs this relay
+  // has seen join a coffeehouse (a relay hears of an install only then), how
+  // long joining took after installing, how many sent a message of their own,
+  // and how long after joining they sent the first, as of `today`, each in
+  // RANGES. Only installs that can be new users count (see mayBeNew).
+  async firstMessage(today, all) {
     const started = await countingStarted(all);
-    // Only the installs these days need: those whose person sent something in
-    // them (first message, age, agent), and those that had joined a
-    // coffeehouse without sending by then.
-    const senders = `SELECT install_id FROM events WHERE event = 'message_sent' AND sent_by = 'person' AND event_timestamp >= ? AND event_timestamp < ?`;
-    const installs = new Map();
+    const out = { joined: 0, installToJoin: noneInRanges(), sent: 0, joinToFirstMessage: noneInRanges() };
     for (const i of await all(
-      `SELECT install_id, installed_at, installed_tz, arrived_as, first_room_at, first_room_tz, first_usage_at, first_usage_tz FROM installs
-       WHERE install_id IN (${senders}) OR (first_room_at IS NOT NULL AND first_room_at < ? AND (first_usage_at IS NULL OR first_usage_at >= ?))`,
-      since,
-      until,
-      until,
-      since,
+      `SELECT installed_at, installed_tz, arrived_as, first_room_at, first_room_tz, first_usage_at, first_usage_tz FROM installs WHERE first_room_at IS NOT NULL`,
     )) {
-      installs.set(i.install_id, { ...i, first: newUserDay(i, started) });
+      if (!mayBeNew(i, started) || localDate(i.first_room_at, i.first_room_tz) > today) continue;
+      out.joined += 1;
+      out.installToJoin[rangeOf(Date.parse(i.first_room_at) - Date.parse(i.installed_at))] += 1;
+      const first = newUserDay(i, started);
+      if (!first || first > today) continue;
+      out.sent += 1;
+      out.joinToFirstMessage[rangeOf(Date.parse(i.first_usage_at) - Date.parse(i.first_room_at))] += 1;
     }
-    // A message sent before its connection said its agent is under the agent
-    // its install started with (a member's: from its plugin_updated from
-    // before install ids), so those installs' first agents are read too.
-    const startedWith = new Map();
-    for (const a of await all(
-      `SELECT install_id, agent FROM events WHERE (event = 'plugin_installed' OR (event = 'plugin_updated' AND from_version IS NULL)) AND install_id IN (${senders} AND agent IS NULL) ORDER BY event_timestamp, rowid`,
-      since,
-      until,
-    )) {
-      if (!startedWith.has(a.install_id)) startedWith.set(a.install_id, a.agent);
-    }
-    const kind = (agent) => (["claude-code", "codex", "grok"].includes(agent) ? agent.replace("-", "_") : "other");
-    const sends = await all(
-      `SELECT install_id, event_timestamp, event_timezone, agent FROM events WHERE event = 'message_sent' AND sent_by = 'person' AND event_timestamp >= ? AND event_timestamp < ?`,
-      since,
-      until,
-    );
-    const days = [];
-    for (let d = from; d <= to; d = addDays(d, 1)) days.push(d);
-    const row = new Map(
-      days.map((day) => [
-        day,
-        {
-          day,
-          users: 0,
-          users_claude_code: 0,
-          users_codex: 0,
-          users_grok: 0,
-          users_other: 0,
-          messages: 0,
-          messages_claude_code: 0,
-          messages_codex: 0,
-          messages_grok: 0,
-          messages_other: 0,
-          lag_0: 0,
-          lag_1: 0,
-          lag_2_3: 0,
-          lag_4_7: 0,
-          lag_8_plus: 0,
-          joined_not_sent: 0,
-          d0: 0,
-          d1: 0,
-          d2: 0,
-          d3: 0,
-          d4: 0,
-          d5: 0,
-          d6: 0,
-          d7: 0,
-          d7_plus: 0,
-          unknown_age: 0,
-          ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((n) => [`back_d${n}`, addDays(day, n) <= to ? 0 : null])),
-          back_d7_plus: addDays(day, 8) <= to ? 0 : null,
-        },
-      ]),
-    );
-    // Who used it each day, and from which agents: a user of each agent they
-    // sent from that day, once in users.
-    const active = new Map();
-    const usedOn = new Map();
-    for (const e of sends) {
-      const day = localDate(e.event_timestamp, e.event_timezone ?? installs.get(e.install_id)?.first_usage_tz);
-      if (!usedOn.has(e.install_id)) usedOn.set(e.install_id, new Set());
-      usedOn.get(e.install_id).add(day);
-      const r = row.get(day);
-      if (!r) continue;
-      const agent = kind(e.agent ?? startedWith.get(e.install_id));
-      r.messages += 1;
-      r[`messages_${agent}`] += 1;
-      if (!active.has(day)) active.set(day, new Map());
-      const used = active.get(day);
-      if (!used.has(e.install_id)) used.set(e.install_id, new Set());
-      used.get(e.install_id).add(agent);
-    }
-    for (const [day, used] of active) {
-      const r = row.get(day);
-      for (const [id, agents] of used) {
-        r.users += 1;
-        for (const agent of agents) r[`users_${agent}`] += 1;
-        const first = installs.get(id)?.first;
-        const age = first ? daysBetween(first, day) : -1;
-        if (age >= 8) r.d7_plus += 1;
-        else if (age >= 0) r[`d${age}`] += 1;
-        else r.unknown_age += 1;
-      }
-    }
-    for (const i of installs.values()) {
-      const r = i.first && row.get(i.first);
-      if (r) {
-        r[lagOf(daysBetween(localDate(i.installed_at, i.installed_tz), i.first))] += 1;
-        // Who came back, as of `to`.
-        const used = usedOn.get(i.install_id) ?? new Set();
-        for (let n = 1; n <= 7; n++) if (r[`back_d${n}`] !== null && used.has(addDays(i.first, n))) r[`back_d${n}`] += 1;
-        const week = addDays(i.first, 8);
-        if (r.back_d7_plus !== null && [...used].some((d) => d >= week && d <= to)) r.back_d7_plus += 1;
-      }
-      // Joined, and nothing sent yet: from the day it joined to the day
-      // before its first message, or every day since for one that never sent.
-      if (!i.first_room_at || !mayBeNew(i, started)) continue;
-      const joined = localDate(i.first_room_at, i.first_room_tz);
-      for (const day of days) if (joined <= day && (!i.first || i.first > day)) row.get(day).joined_not_sent += 1;
-    }
-    return days.map((day) => row.get(day));
+    return out;
   }
 
   // New users and who came back, one entry per day of the last 30 with any,
   // newest first: the installs whose first message of their own was that day
-  // (see newUserDay), and how many of them sent one 1 and 7 days later. A day
-  // that hasn't come yet is blank. Each day's numbers are final once it ends.
+  // (see newUserDay), and how many of them sent one the next day. A day that
+  // hasn't come yet is blank. Each day's numbers are final once it ends.
   async cohorts(today, all) {
     const from = addDays(today, -29);
     const since = `${addDays(from, -1)}T00:00:00.000Z`; // a day early, for time zones ahead of UTC
@@ -535,10 +424,19 @@ export class Metrics {
       const day = newUserDay(i, started);
       if (day && day >= from && day <= today) firsts.set(i.install_id, { day, tz: i.first_usage_tz });
     }
+    // Only what D1 needs: the new users' messages after their first, up to
+    // three days on (the next day on their own calendar ends within two).
     const used = new Map();
-    for (const s of await all(`SELECT install_id, event_timestamp, event_timezone FROM events WHERE event = 'message_sent' AND sent_by = 'person' AND event_timestamp >= ?`, since)) {
+    const sends = firsts.size
+      ? await all(
+          `SELECT e.install_id, e.event_timestamp, e.event_timezone FROM events e JOIN installs i ON i.install_id = e.install_id
+           WHERE e.event = 'message_sent' AND e.sent_by = 'person' AND e.install_id IN (SELECT value FROM json_each(?))
+             AND e.event_timestamp > i.first_usage_at AND e.event_timestamp < strftime('%Y-%m-%dT%H:%M:%fZ', i.first_usage_at, '+3 days')`,
+          JSON.stringify([...firsts.keys()]),
+        )
+      : [];
+    for (const s of sends) {
       const first = firsts.get(s.install_id);
-      if (!first) continue;
       if (!used.has(s.install_id)) used.set(s.install_id, new Set());
       used.get(s.install_id).add(localDate(s.event_timestamp, s.event_timezone ?? first.tz));
     }
@@ -554,8 +452,7 @@ export class Metrics {
         const ids = byDay.get(cohort);
         const back = (n) => (addDays(cohort, n) > today ? null : ids.filter((id) => used.get(id)?.has(addDays(cohort, n))).length);
         const d1Usage = back(1);
-        const d7Usage = back(7);
-        return { cohort, newUsers: ids.length, d1Usage, d7Usage, d1Rate: rate(d1Usage, ids.length), d7Rate: rate(d7Usage, ids.length) };
+        return { cohort, newUsers: ids.length, d1Usage, d1Rate: rate(d1Usage, ids.length) };
       });
   }
 }
@@ -571,19 +468,10 @@ export async function metricsResponse(request, env) {
   }
   const url = new URL(request.url);
   const asOf = url.searchParams.get("asOf");
-  if (asOf && !/^\d{4}-\d{2}-\d{2}$/.test(asOf)) return new Response("asOf must be YYYY-MM-DD", { status: 400 });
-  // from: the MIS too, one row a day from that day to asOf (see mis()).
-  const from = url.searchParams.get("from");
-  const today = asOf ?? utcDay(Date.now());
-  if (from) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) return new Response("from must be YYYY-MM-DD", { status: 400 });
-    if (from > today) return new Response("from must be on or before asOf", { status: 400 });
-    if (addDays(from, MAX_MIS_DAYS - 1) < today) return new Response(`the MIS covers at most ${MAX_MIS_DAYS} days`, { status: 400 });
-  }
-  const metrics = new Metrics(env.METRICS);
-  const report = await metrics.report(today);
-  if (from) report.mis = await metrics.mis(from, today);
+  if (asOf && !realDay(asOf)) return new Response("asOf must be a day that exists, as YYYY-MM-DD", { status: 400 });
+  const report = await new Metrics(env.METRICS).report(asOf ?? utcDay(Date.now()));
   return Response.json(report, { headers: { "Cache-Control": "no-store" } });
 }
 
-const MAX_MIS_DAYS = 92;
+// A YYYY-MM-DD that names a day: not Nov 31, not month 0.
+const realDay = (day) => /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(`${day}T00:00:00Z`)) && utcDay(Date.parse(`${day}T00:00:00Z`)) === day;
