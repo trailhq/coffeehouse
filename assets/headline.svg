@@ -38,13 +38,13 @@
   <rect x="18" y="182" width="3" height="34" rx="1.5" fill="#d77757"/>
 
   <g class="line l1">
-    <text class="t" x="34" y="204"><tspan class="blue">↩ Maya asked you: "should the page stay…"</tspan><tspan class="dim"> · 2 unread · /coffeehouse:inbox</tspan></text>
+    <text class="t" x="34" y="204"><tspan class="blue">☕️ ↩ Maya asked you: "should the page stay…"</tspan><tspan class="dim"> · 2 new · Active: Maya</tspan></text>
   </g>
   <g class="line l2">
-    <text class="t" x="34" y="204"><tspan class="blue">✉ Sam answered: "yes, taking track 4…"</tspan><tspan class="dim"> · 1 unread · /coffeehouse:inbox</tspan></text>
+    <text class="t" x="34" y="204"><tspan class="blue">☕️ ✉ Sam answered: "yes, taking track 4…"</tspan><tspan class="dim"> · 1 new · Active: Sam</tspan></text>
   </g>
   <g class="line l3">
-    <text class="t" x="34" y="204"><tspan class="blue">✓ Answered Alex for you: "PR 9 is stacked…"</tspan><tspan class="dim"> · all caught up</tspan></text>
+    <text class="t" x="34" y="204"><tspan class="blue">☕️ ✓ Answered Alex for you: "PR 9 is stacked…"</tspan><tspan class="dim"> · Active: Alex</tspan></text>
   </g>
 
   <rect x="18" y="228" width="844" height="46" rx="8" fill="none" stroke="#3d3d43"/>
