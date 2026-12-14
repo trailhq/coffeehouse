@@ -385,3 +385,29 @@ test("how an install arrived is decided at its first connection, even one that d
     ],
   );
 });
+
+test("a newcomer's two connections at once still arrive new: its first connection decides, however the writes land", opts, async () => {
+  const { Metrics } = await import("../src/metrics.js");
+  const write = Metrics.prototype.eventRecorded;
+  // The first install_init write is slow, as on a loaded relay, so the second
+  // connection's would land first if nothing kept them in order.
+  let slowed = false;
+  Metrics.prototype.eventRecorded = async function (args) {
+    if (args?.event === "install_init" && !slowed) {
+      slowed = true;
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    return write.call(this, args);
+  };
+  try {
+    const { connect, plugin, arrivals } = await house("public");
+    const SAM = "s".repeat(43);
+    await connect("Sam", SAM, { install: ID_B, agent: "grok", version: "0.1.62" }); // claims the name
+    await connect("Sam", SAM, { install: ID_B, agent: "grok", version: "0.1.62" }); // a second session, before the first is written
+    await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(await arrivals(), [[ID_B, "new"]]);
+    assert.deepEqual((await plugin()).map((e) => [e.event, e.install_id, e.agent]), [["plugin_installed", ID_B, "grok"]]);
+  } finally {
+    Metrics.prototype.eventRecorded = write;
+  }
+});

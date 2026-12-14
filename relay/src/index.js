@@ -1224,12 +1224,20 @@ export class Room extends DurableObject {
       // or under one already in it, so its person was here before it. Its
       // plugin events are worked out once that is stored, so they read the
       // decision whichever connection made it.
+      // One install's connections here are recorded in the order they came,
+      // so its first decides even when a second (another session, a quick
+      // reconnect) arrives before the first is written.
       const arrivedAs = verdict.claim ? "new" : "member";
-      void record(
-        this.metrics
-          .eventRecorded({ event: "install_init", install: install.id, eventTimestamp: install.installedAt, eventTimezone: install.timezone, arrivedAs })
-          .then(() => this.metrics.installSeen({ install: install.id, agent: install.agent ?? null, version: install.version ?? null, eventTimezone: install.currentTimezone ?? install.timezone })),
-      );
+      this.installWrites ??= new Map();
+      const before = this.installWrites.get(install.id) ?? Promise.resolve();
+      const written = before
+        .then(() => this.metrics.eventRecorded({ event: "install_init", install: install.id, eventTimestamp: install.installedAt, eventTimezone: install.timezone, arrivedAs }))
+        .then(() => this.metrics.installSeen({ install: install.id, agent: install.agent ?? null, version: install.version ?? null, eventTimezone: install.currentTimezone ?? install.timezone }));
+      const settled = record(written);
+      this.installWrites.set(install.id, settled);
+      void settled.finally(() => {
+        if (this.installWrites.get(install.id) === settled) this.installWrites.delete(install.id);
+      });
     }
     // A new name in this coffeehouse: the install joined its main room. The
     // first from the device that made the coffeehouse also started it. A
