@@ -68,7 +68,7 @@ import { vetSkill } from "../server/src/review-skill.mjs";
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
-import { MAIN_ROOM, Store, closesAsk, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom } from "../server/src/store.mjs";
+import { MAIN_ROOM, PENDING_MS, Store, closesAsk, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom } from "../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features and
 // --agent flags. --agent names the agent whose sessions these are, the same
@@ -884,6 +884,20 @@ function printStatus() {
     // Who came into the room for the first time, and when: the line above
     // the prompt says so once, with Welcome, until pressed or the next prompt.
     joined,
+    // Whether this person started the coffeehouse, and whether they have
+    // said anything in it yet: someone who joined and hasn't is still
+    // arriving, so the line greets them instead of asking for an invite.
+    creator: (store.state().creator ?? room.creator === true) === true,
+    saidSomething: [...house.messages(), ...store.messages()].some((m) => m.from === room.name && !m.status),
+    // Open questions put to the whole room, not to anyone by name, that
+    // nobody has answered and I haven't marked: the line says they're there.
+    roomAsks: store
+      .messages()
+      .filter((m) => m.kind === "ask" && !(Array.isArray(m.to) && m.to.length) && m.from !== room.name && !m.status && Date.now() - (m.ts ?? 0) < PENDING_MS)
+      .filter((m) => !store.messages().some((a) => a.reply_to === m.seq && a.from !== m.from))
+      .filter((m) => !(reactions.get(m.seq) ?? []).some((r) => r.who === room.name || closesAsk(m, r)))
+      .filter((m) => !need.some((n) => n.seq === m.seq))
+      .map((m) => ({ who: plain(m.from), quote: firstWords(m.body) })),
     // Who of them had a turn in the last ten minutes (the rest are idle);
     // null when the relay doesn't say.
     active: roomPresence(s, room.name).active,
