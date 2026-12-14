@@ -261,6 +261,8 @@ declare module 'claude-code' {
       doneOpen: boolean
       // Board cards marked done, which leave For you for Done today.
       markedDone: string[]
+      // Sample board cards marked On it, which then say so as a room message does.
+      markedSeen: string[]
       // Who is active, opened past the first five; who is idle, opened.
       peopleAll: boolean
       idleOpen: boolean
