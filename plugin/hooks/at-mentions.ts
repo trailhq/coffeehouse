@@ -86,7 +86,7 @@ export function leadingPeople(text: string, people: readonly Person[]): { to: st
 // What the box says, dimly, after a prompt that Enter will send to people:
 // drawn by the engine, never part of the text.
 export function sendHint(to: readonly string[]): string {
-  return `  ⏎ Claude sends this to ${listed(to)} as written, without asking again`
+  return `  ⏎ sends this to ${listed(to)} as written`
 }
 
 export function listed(names: readonly string[]): string {

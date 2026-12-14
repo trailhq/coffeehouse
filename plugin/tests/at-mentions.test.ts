@@ -69,8 +69,8 @@ test('after a room, what follows its name is what is written to them', () => {
 })
 
 test('the box says who Enter sends to', () => {
-  expect(sendHint(['Anay'])).toBe('  ⏎ Claude sends this to Anay as written, without asking again')
-  expect(sendHint(['Anay', 'Karthik Ravi', 'Rishabh S'])).toBe('  ⏎ Claude sends this to Anay, Karthik Ravi and Rishabh S as written, without asking again')
+  expect(sendHint(['Anay'])).toBe('  ⏎ sends this to Anay as written')
+  expect(sendHint(['Anay', 'Karthik Ravi', 'Rishabh S'])).toBe('  ⏎ sends this to Anay, Karthik Ravi and Rishabh S as written')
 })
 
 test('the typeahead offers teammates for the word being typed, whoever is around first, never you', () => {
@@ -87,35 +87,36 @@ test('taking a row writes the name and a space, and each row says whether they a
   expect(personSuggestions('@ris', PEOPLE)).toEqual([{ text: '@Rishabh S ', label: '@Rishabh S', description: 'here' }])
 })
 
-// The send that carries a prompt written to teammates is not asked about
-// again (one-yes.ts): only that send, and only until the next prompt.
-import { addressedByPerson, forgetSaid, heardPrompt, noteAddressed } from '../hooks/one-yes'
+// A prompt written to teammates has gone by the time its turn runs, so the
+// same send again in that turn is refused (one-yes.ts): only that send, and
+// only until the next prompt.
+import { alreadySent, forgetSaid, heardPrompt, noteTypedSend } from '../hooks/one-yes'
 
-test('only the send that carries the written words to the people named skips the question', () => {
+test('only a send of the same words to the same people counts as the one already sent', () => {
   forgetSaid()
-  expect(addressedByPerson({ kind: 'tell', to: ['Anay'], body: 'the fix is in' })).toBe(false)
-  noteAddressed({ to: ['Anay', 'Karthik Ravi'], body: 'The fix is in, see #170.' })
-  expect(addressedByPerson({ kind: 'tell', to: ['karthik ravi', 'Anay'], body: 'the fix is in, see #170' })).toBe(true)
-  // Reworded, added to, or cut short.
-  expect(addressedByPerson({ to: ['Anay', 'Karthik Ravi'], body: 'The fix is in, see #170. Thanks!' })).toBe(false)
-  expect(addressedByPerson({ to: ['Anay', 'Karthik Ravi'], body: 'The fix is in' })).toBe(false)
-  // Someone else, someone more, someone fewer, or nobody named.
-  expect(addressedByPerson({ to: ['Rushabh'], body: 'The fix is in, see #170.' })).toBe(false)
-  expect(addressedByPerson({ to: ['Anay', 'Karthik Ravi', 'Rushabh'], body: 'The fix is in, see #170.' })).toBe(false)
-  expect(addressedByPerson({ to: ['Anay'], body: 'The fix is in, see #170.' })).toBe(false)
-  expect(addressedByPerson({ body: 'The fix is in, see #170.' })).toBe(false)
-  // As a reply to a question, or into another room.
-  expect(addressedByPerson({ to: ['Anay', 'Karthik Ravi'], body: 'The fix is in, see #170.', reply_to: 12 })).toBe(false)
-  expect(addressedByPerson({ to: ['Anay', 'Karthik Ravi'], body: 'The fix is in, see #170.', room: 'design' })).toBe(false)
+  expect(alreadySent({ kind: 'tell', to: ['Anay'], body: 'the fix is in' })).toBe(false)
+  noteTypedSend({ to: ['Anay', 'Karthik Ravi'], body: 'The fix is in, see #170.' })
+  expect(alreadySent({ kind: 'tell', to: ['karthik ravi', 'Anay'], body: 'the fix is in, see #170' })).toBe(true)
+  // The same message again as a reply, or into another room, is still twice.
+  expect(alreadySent({ to: ['Anay', 'Karthik Ravi'], body: 'The fix is in, see #170.', reply_to: 12 })).toBe(true)
+  expect(alreadySent({ to: ['Anay', 'Karthik Ravi'], body: 'The fix is in, see #170.', room: 'design' })).toBe(true)
+  // Other words: reworded, added to, or cut short.
+  expect(alreadySent({ to: ['Anay', 'Karthik Ravi'], body: 'The fix is in, see #170. Thanks!' })).toBe(false)
+  expect(alreadySent({ to: ['Anay', 'Karthik Ravi'], body: 'The fix is in' })).toBe(false)
+  // Other people: someone else, someone more, someone fewer, or nobody named.
+  expect(alreadySent({ to: ['Rushabh'], body: 'The fix is in, see #170.' })).toBe(false)
+  expect(alreadySent({ to: ['Anay', 'Karthik Ravi', 'Rushabh'], body: 'The fix is in, see #170.' })).toBe(false)
+  expect(alreadySent({ to: ['Anay'], body: 'The fix is in, see #170.' })).toBe(false)
+  expect(alreadySent({ body: 'The fix is in, see #170.' })).toBe(false)
 })
 
 test('the next prompt, of any kind, forgets it', () => {
   forgetSaid()
-  noteAddressed({ to: ['Anay'], body: 'the fix is in' })
+  noteTypedSend({ to: ['Anay'], body: 'the fix is in' })
   heardPrompt({ origin: { kind: 'composer' }, text: 'now refactor the parser' })
-  expect(addressedByPerson({ to: ['Anay'], body: 'the fix is in' })).toBe(false)
-  noteAddressed({ to: ['Anay'], body: 'the fix is in' })
+  expect(alreadySent({ to: ['Anay'], body: 'the fix is in' })).toBe(false)
+  noteTypedSend({ to: ['Anay'], body: 'the fix is in' })
   heardPrompt({ origin: { kind: 'task' }, text: 'a background task finished' })
-  expect(addressedByPerson({ to: ['Anay'], body: 'the fix is in' })).toBe(false)
+  expect(alreadySent({ to: ['Anay'], body: 'the fix is in' })).toBe(false)
   forgetSaid()
 })

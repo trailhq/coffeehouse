@@ -131,7 +131,7 @@ const said: { prompts: string[] | null; before: string | null; answer: string | 
 // The engine takes one prompt.submit hook per plugin, so the line's hooks
 // (statusline.ts), which already hear it, pass it on here.
 export function heardPrompt(e: { origin: { kind: string }; text: string; turnId?: string; isMeta?: true }): void {
-  addressed = null
+  typedSend = null
   const person = (e.origin.kind === 'composer' || e.origin.kind === 'bridge') && !e.isMeta
   if (!person) {
     if (e.turnId === undefined) said.prompts = null
@@ -154,34 +154,33 @@ export function heardAnswer(text: string): void {
 
 // Forgets what was said, as a reload of the module does.
 export function forgetSaid(): void {
-  addressed = null
+  typedSend = null
   said.prompts = null
   said.before = null
   said.answer = null
 }
 
-// A prompt the person wrote to teammates, "@Anay the fix is in": who it
-// names and what it says (at-mentions.ts). Their Enter on their own words,
-// with the box saying beforehand that Enter sends, is the yes, so the send
-// that carries exactly those words to exactly those people is not asked
-// about again. Kept for the turn that prompt starts; the next prompt, of
-// any kind, forgets it.
-let addressed: { to: readonly string[]; body: string } | null = null
-export function noteAddressed(a: { to: readonly string[]; body: string }): void {
-  addressed = { to: [...a.to], body: a.body }
+// A prompt the person wrote to teammates, "@Anay the fix is in", has
+// already gone to them as written when its turn starts (at-mentions.ts,
+// statusline.ts): who it named and what it said. The turn runs only so the
+// transcript says so, and a send in it of those words to those people would
+// be the same message twice. Kept for that turn; the next prompt, of any
+// kind, forgets it.
+let typedSend: { to: readonly string[]; body: string } | null = null
+export function noteTypedSend(a: { to: readonly string[]; body: string }): void {
+  typedSend = { to: [...a.to], body: a.body }
 }
 
-// Whether this send is that prompt's: the same words, whole and in order,
-// to the same people and nobody else, as a new message in the room the
-// folder is in. A reply to a question, or a send to another room, is not.
-export function addressedByPerson(input: unknown): boolean {
-  if (addressed === null) return false
-  const { body, to, reply_to, room } = (input ?? {}) as { body?: unknown; to?: unknown; reply_to?: unknown; room?: unknown }
-  if (typeof body !== 'string' || !Array.isArray(to) || reply_to !== undefined || room !== undefined) return false
+// Whether this send repeats that prompt's: the same words, whole and in
+// order, to the same people and nobody else.
+export function alreadySent(input: unknown): boolean {
+  if (typedSend === null) return false
+  const { body, to } = (input ?? {}) as { body?: unknown; to?: unknown }
+  if (typeof body !== 'string' || !Array.isArray(to)) return false
   const same = (a: string) => words(a).join(' ')
-  if (same(body) === '' || same(body) !== same(addressed.body)) return false
+  if (same(body) === '' || same(body) !== same(typedSend.body)) return false
   const named = to.map(n => String(n).toLowerCase()).sort()
-  const meant = addressed.to.map(n => n.toLowerCase()).sort()
+  const meant = typedSend.to.map(n => n.toLowerCase()).sort()
   return named.length === meant.length && named.every((n, i) => n === meant[i])
 }
 
@@ -203,6 +202,7 @@ export function seenByPerson(input: unknown): boolean {
 export const NOBODY_TYPED =
   "coffeehouse: not sent. This turn wasn't started by your user typing (a background task finished, a schedule or a script ran, or a subagent made the call), so nobody is there to see the message. Tell your user what you would send and to whom, and send it from the main conversation once they answer."
 export const NOT_SEEN = "Coffeehouse: you haven't seen this message's words yet. Send it?"
+export const ALREADY_SENT = "coffeehouse: not sent again. Coffeehouse already sent these words to these people when your user pressed Enter. Say so in one line."
 export const SEND_DENIED = "coffeehouse: not sent. Your user's own settings refuse Coffeehouse's send tool."
 
 // A reaction from the chat, held to the same rule as a send: nobody typing,
