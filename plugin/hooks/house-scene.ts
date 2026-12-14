@@ -51,6 +51,12 @@ export function titleOf(s: Screen): string {
       return 'Message'
     case 'invite':
       return 'Add people'
+    case 'settings':
+      return 'Settings'
+    case 'peek':
+      return `#${s.name}`
+    case 'newroom':
+      return 'New room'
   }
 }
 
@@ -93,6 +99,15 @@ export function ownerOf(name: string, names: readonly string[]): { owner: string
 
 const RANK: Record<State, number> = { active: 0, online: 1, idle: 2, offline: 3 }
 
+// Initials from a name, by server/src/badge.mjs's initialsOf: "Karthik
+// Ravi" → "KR", "Prats" → "PR". For a member no badge came with, as from an
+// older check-inbox.
+export function initialsOf(name: string): string {
+  const words = name.split(/[\s.'’_-]+/).filter(Boolean)
+  const two = words.length >= 2 ? `${words[0]![0]}${words[1]![0]}` : (words[0] ?? '').slice(0, 2)
+  return two.toUpperCase().replace(/[^A-Z0-9]/g, '') || '?'
+}
+
 // Who's here: the others first, active before idle, each with their agents
 // under them; the offline folded apart; you last, with your agents, where
 // New agent sits. Each with what they last said, from the room's messages.
@@ -101,12 +116,19 @@ export function peopleOf(view: InRoom, heard: readonly Heard[]): People {
     ? view.members
     : [...(view.me ? [{ name: view.me.who, me: true, state: 'active' as State }] : []), ...view.online.map(o => ({ name: o.name, me: false, state: (o.active === false ? 'idle' : 'active') as State }))]
   const names = members.map(m => m.name)
+  // A badge from the first place that has one: the member list, the seats,
+  // the person's messages; else their initials from their name, so a face
+  // never shows "?".
   const badges = new Map<string, Badge>()
-  for (const s of [...view.onlineSeats, ...view.away, ...view.offline, ...(view.me ? [view.me] : [])]) badges.set(s.who, { colour: s.colour, initials: s.initials })
+  const give = (name: string, b: Badge) => {
+    if (!badges.has(name) && (b.colour || b.initials)) badges.set(name, { ...(b.colour ? { colour: b.colour } : {}), ...(b.initials ? { initials: b.initials } : {}) })
+  }
+  for (const m of members) give(m.name, m as Badge)
+  for (const s of [...view.onlineSeats, ...view.away, ...view.offline, ...(view.me ? [view.me] : [])]) give(s.who, s)
   const last = new Map<string, Heard>()
   for (const h of heard) {
     if (!last.has(h.from)) last.set(h.from, h)
-    if (!badges.has(h.from) && (h.colour || h.initials)) badges.set(h.from, { colour: h.colour, initials: h.initials })
+    give(h.from, h)
   }
   const seat = (m: Member, ghost = false): Seat => {
     const said = view.awayNotes[m.name] ?? (last.get(m.name) ? preview(last.get(m.name)!.body) : undefined)
@@ -121,6 +143,7 @@ export function peopleOf(view: InRoom, heard: readonly Heard[]): People {
       ...(said ? { said } : {}),
       ...(when ? { ago: shortAgo(when) } : {}),
       ...(ghost ? { ghost: true } : {}),
+      initials: initialsOf(m.name),
       ...(badges.get(m.name) ?? {}),
       agents: [],
     }
@@ -205,9 +228,20 @@ export function replyCount(seq: number, heard: readonly Heard[]): number {
   return heard.filter(h => h.replyTo === seq).length
 }
 
-// A message's reactions as one short line: "✓ Prats · 👀 Anay".
+// A message's reactions said plainly: "✓ Done by Prats · 👀 Anay is on it".
 export function reactionLine(m: { reactions?: { who: string; what: 'done' | 'seen' }[] }, me: string | null): string {
-  return (m.reactions ?? []).map(r => `${r.what === 'done' ? '✓' : '👀'} ${r.who === me ? 'You' : r.who}`).join(' · ')
+  const rs = m.reactions ?? []
+  const who = (what: 'done' | 'seen') => [...new Set(rs.filter(r => r.what === what).map(r => (r.who === me ? 'you' : r.who)))]
+  const list = (ns: string[]) => (ns.length <= 2 ? ns.join(' and ') : `${ns.slice(0, 2).join(', ')} and ${ns.length - 2} more`)
+  const done = who('done')
+  const seen = who('seen')
+  const parts: string[] = []
+  if (done.length) parts.push(`✓ Done by ${list(done)}`)
+  if (seen.length) {
+    const names = list(seen)
+    parts.push(`👀 ${names === 'you' ? 'You’re' : `${names[0]!.toUpperCase()}${names.slice(1)} ${seen.length === 1 ? 'is' : 'are'}`} on it`)
+  }
+  return parts.join(' · ')
 }
 
 // What sits under a message in a list: its replies and reactions, or nothing.

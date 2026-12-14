@@ -114,21 +114,34 @@ test('a message shows its replies, and the timeline lists only what starts somet
 })
 
 type Kit = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>
-async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'desktop', isInteractive = true) {
+type Call = { tool: string; args: Record<string, unknown> }
+async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'desktop', isInteractive = true, status: Status = STATUS, kept: Record<string, unknown> = {}) {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   const filled: string[] = []
   const switched: string[] = []
+  const calls: Call[] = []
+  const toasts: string[] = []
+  const looks: string[] = []
   on('process.run', (_, e) => {
     if (e.argv.includes('history')) return ran(JSON.stringify({ messages: HISTORY }))
+    if (e.argv.includes('look')) {
+      looks.push(String(e.argv[e.argv.length - 1]))
+      return ran(JSON.stringify({ ok: true }))
+    }
     if (e.argv.includes('switch')) {
       switched.push(String(e.argv[e.argv.length - 1]))
       return ran(JSON.stringify({ ok: true }))
     }
-    return ran(JSON.stringify(STATUS))
+    return ran(JSON.stringify(status))
   })
   on('prompt.fill', (_, e) => {
     filled.push(e.text)
     return { isFilled: true }
+  })
+  ;(on as any)('tool.list', () => ({ value: ['send', 'room', 'react', 'invite'].map(n => ({ name: `mcp__plugin_coffeehouse_coffeehouse__${n}` })) }))
+  on('mcp.call', (_, e) => {
+    calls.push(e as unknown as Call)
+    return { value: { content: [{ type: 'text', text: 'Sent.' }], isError: false } }
   })
   on('session.cwd', () => ({ value: '/work' }))
   on('session.root', () => ({ value: '/work' }))
@@ -139,18 +152,30 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
     return { value: { command: e.name } }
   })
   on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('ui.toast', () => ({ value: undefined }))
-  on('store.get', () => ({ value: undefined }))
-  on('store.delete', () => ({ value: undefined }))
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('store.get', (_, e) => ({ value: kept[(e as unknown as { key: string }).key] }))
+  on('store.set', (_, e) => {
+    const { key, value } = e as unknown as { key: string; value: unknown }
+    kept[key] = value
+    return { value: undefined }
+  })
+  on('store.delete', (_, e) => {
+    delete kept[(e as unknown as { key: string }).key]
+    return { value: undefined }
+  })
   on('clock.every', () => ({ value: undefined }))
   on('clock.sleep', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/work', surface: isInteractive ? surface : null, isInteractive })
   await $.command.run({ command: 'house-next', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-  return { filled, switched, registered }
+  return { filled, switched, registered, calls, toasts, kept, looks }
 }
 
 const texts = async (ui: { findAll: (q: { type: string }) => Promise<{ text?: unknown }[]> }) => (await ui.findAll({ type: 'Text' })).map(t => String(t.text ?? ''))
+const LAUNCH = 'Launch post is up for review'
 
 test('the desktop app gets /house-next too, though it starts sessions with nobody at a terminal', async ($, on) => {
   const { registered } = await house($, on, 'desktop', false)
@@ -159,89 +184,251 @@ test('the desktop app gets /house-next too, though it starts sessions with nobod
   expect(await texts(ui)).toContain('#general')
 })
 
-test('every screen opens from the room in one press and Back returns to the room', async ($, on) => {
+test('the room is a timeline: rooms as pills, oldest message first, what needs you on it once', async ($, on) => {
   await house($, on)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  // The room: its name (with what's new in the other rooms), For you, then
-  // the messages, the question that needs you not repeated there.
-  let t = await texts(ui)
+  const t = await texts(ui)
+  // The rooms you're in as pills, with what's new in the others.
   expect(t).toContain('#general')
-  expect(t).toContain('▾ 2')
-  expect(t.indexOf('FOR YOU')).toBeLessThan(t.indexOf('MESSAGES'))
+  expect(t).toContain('#solo-demo')
+  expect(t).not.toContain('#assign')
+  expect(t).toContain('For you')
+  // Oldest at the top, newest at the foot, a line where the new ones start.
+  const at = (s: string) => t.indexOf(s)
+  expect(at('Pane screens are in')).toBeLessThan(at('Can you review PR 37 today?'))
+  expect(at('Does the landing page build?')).toBeLessThan(at('New'))
+  expect(at('New')).toBeLessThan(at(LAUNCH))
   expect(t.filter(x => x === 'Can you review PR 37 today?')).toHaveLength(1)
-  // A reply sits inside its message, counted under it.
+  // A reply sits under its message as a count, not on the line.
   expect(t).toContain('1 reply')
-  expect(t.some(x => x === 'The landing page builds clean')).toBe(false)
+  expect(t).not.toContain('The landing page builds clean')
+  // What needs you carries what you can do about it: answer it here, or
+  // from the hover bar have Claude draft it, say you're on it, or done.
+  expect(await ui.find({ type: 'Button', key: 'tl-194-reply' })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'tl-194-draft' })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'tl-194-seen' })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'tl-194-done' })).toBeTruthy()
+  expect(await ui.find({ type: 'Input', key: 'say' })).toBeTruthy()
+  // For you shows only what needs you, and back.
+  await ui.press({ key: 'for-you' })
+  expect(await texts(ui)).not.toContain(LAUNCH)
+  await ui.press({ key: 'for-you' })
+  expect(await texts(ui)).toContain(LAUNCH)
+  await ui.unmount()
+})
 
-  for (const [open, title] of [
-    ['to-rooms', 'Rooms'],
-    ['to-people', "Who's here"],
-    ['fy-194', 'Question'],
-    ['tl-207', 'Message'],
-  ] as const) {
-    await ui.press({ key: open })
-    t = await texts(ui)
-    expect(t).toContain(title)
-    expect(await ui.find({ type: 'Button', key: 'back' })).toBeTruthy()
-    await ui.press({ key: 'back' })
-    expect(await texts(ui)).toContain('MESSAGES')
-  }
+test('every screen opens from the room in one press and goes back to it', async ($, on) => {
+  await house($, on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // A message opens whole under ‹ Back.
+  await ui.press({ key: 'tl-200' })
+  expect(await ui.find({ type: 'Markdown', text: /Does the landing page build/ })).toBeTruthy()
+  expect(await texts(ui)).toContain('‹ Back')
+  expect(await texts(ui)).toContain('The landing page builds clean')
+  await ui.press({ key: 'back' })
+  expect(await texts(ui)).toContain(LAUNCH)
+  // The faces open Who's here in place, and close it again.
+  await ui.press({ key: 'to-people' })
+  expect(await texts(ui)).toContain('New agent')
+  await ui.press({ key: 'to-people' })
+  expect(await texts(ui)).toContain(LAUNCH)
+  // Add people and New room are sheets with ✕.
+  await ui.press({ key: 'add-people' })
+  expect(await texts(ui)).toContain('Add people to #general')
+  expect(await texts(ui)).toContain(LAUNCH)
+  await ui.press({ key: 'close' })
+  expect(await texts(ui)).not.toContain('Add people to #general')
+  // ▾ lists every room; one not joined is looked into before joining.
+  await ui.press({ key: 'to-rooms' })
+  let t = await texts(ui)
+  expect(t).toContain('3 people · not joined')
+  await ui.press({ key: 'room-assign' })
+  expect(await ui.find({ type: 'Button', key: 'peek-join' })).toBeTruthy()
+  await ui.press({ key: 'peek-back' })
+  await ui.press({ key: 'new-room' })
+  expect(await ui.find({ type: 'Input', key: 'room-name' })).toBeTruthy()
+  await ui.press({ key: 'close' })
+  await ui.press({ key: 'to-rooms' })
+  t = await texts(ui)
+  expect(t).toContain(LAUNCH)
   await ui.unmount()
 })
 
 test("Who's here nests agents under their owner, and New agent starts the sentence in the chat", async ($, on) => {
   const { filled } = await house($, on)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // ✻ on what needs you hands it to Claude in the chat, to draft.
+  await ui.press({ key: 'tl-194-draft' })
+  expect(filled.splice(0)).toEqual(["Draft my reply to Rushabh's question #194"])
   await ui.press({ key: 'to-people' })
   const t = await texts(ui)
   const at = (s: string) => t.indexOf(s)
   expect(at('Rushabh')).toBeLessThan(at('Web agent'))
   expect(at('Web agent')).toBeLessThan(at('QA agent'))
   expect(at('QA agent')).toBeLessThan(at('Vidushi'))
-  expect(at('YOU')).toBeLessThan(at('Review agent'))
+  expect(at('You')).toBeLessThan(at('Review agent'))
   expect(at('Review agent')).toBeLessThan(at('New agent'))
   await ui.press({ key: 'new-agent' })
   expect(filled).toEqual(['Make me a coffeehouse agent in #general that '])
   // An agent opens to its own screen, with its owner one press away.
   await ui.press({ key: 'p-Rushabh_s_web_agent' })
-  expect(await texts(ui)).toContain('Rushabh’s agent ›')
+  expect(await texts(ui)).toContain('Rushabh made it ›')
   await ui.press({ key: 'owner' })
   expect(await texts(ui)).toContain('Rushabh')
-  // Back walks the way it came: the agent, then Who's here, then the room.
   await ui.press({ key: 'back' })
   await ui.press({ key: 'back' })
-  expect(await texts(ui)).toContain("Who's here")
-  await ui.press({ key: 'back' })
-  expect(await texts(ui)).toContain('MESSAGES')
+  expect(await texts(ui)).toContain('New agent')
   await ui.unmount()
 })
 
-test('a message opens whole with its reply; Reply starts the answer in the chat', async ($, on) => {
-  const { filled } = await house($, on)
+test('the message box sends what was typed: to the room, as a reply, and as an ask', async ($, on) => {
+  const { calls } = await house($, on)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.input({ key: 'say', text: '  Pane timeline is in  ' })
+  expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'tell', body: 'Pane timeline is in', room: 'general' } })
+  // Answer on a question opens a box right under it; what is sent there
+  // answers it, and the box goes.
+  await ui.press({ key: 'tl-194-reply' })
+  expect(await ui.find({ type: 'Input', key: 'reply-194' })).toBeTruthy()
+  await ui.input({ key: 'reply-194', text: 'Yes, after lunch' })
+  expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'answer', reply_to: 194, body: 'Yes, after lunch' } })
+  expect(await ui.find({ type: 'Input', key: 'reply-194' })).toBeFalsy()
+  // ↩ Reply on any other message does the same, and ✕ puts it away.
+  await ui.press({ key: 'tl-207-re' })
+  expect(await ui.find({ type: 'Input', key: 'reply-207' })).toBeTruthy()
+  await ui.press({ key: 'stop-reply' })
+  expect(await ui.find({ type: 'Input', key: 'reply-207' })).toBeFalsy()
+  await ui.press({ key: 'tl-207-re' })
+  await ui.input({ key: 'reply-207', text: 'Reading it now' })
+  expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'tell', reply_to: 207, body: 'Reading it now' } })
+  // Ask on a person aims the box at them, back in the room.
+  await ui.press({ key: 'to-people' })
+  await ui.press({ key: 'p-Prats-ask' })
+  expect(await texts(ui)).toContain('Asking Prats')
+  await ui.input({ key: 'say', text: 'Is the post final?' })
+  expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'ask', to: ['Prats'], body: 'Is the post final?' } })
+  // Inside a message, the box replies to it.
   await ui.press({ key: 'tl-200' })
-  expect(await ui.find({ type: 'Markdown', text: /Does the landing page build/ })).toBeTruthy()
-  expect(await texts(ui)).toContain('REPLIES')
-  await ui.press({ key: 're-205' })
-  // The reply links back up to its question.
-  expect((await texts(ui)).some(x => x.startsWith('↑ Prats: Does the landing page build?'))).toBe(true)
-  await ui.press({ key: 'reply' })
-  expect(filled[0]).toBe("Reply to Rushabh's web agent's message #205 with: ")
+  await ui.input({ key: 'say', text: 'It does now' })
+  expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'answer', reply_to: 200, body: 'It does now' } })
+  // Nothing typed, nothing sent.
+  const before = calls.length
+  await ui.input({ key: 'say', text: '   ' })
+  expect(calls).toHaveLength(before)
   await ui.unmount()
 })
 
-test('rooms switch from the Rooms screen, and the terminal draws every screen too', async ($, on) => {
+test("a reply Claude already drafted shows whole and goes on Send", async ($, on) => {
+  const drafted = { ...STATUS, needsYou: [{ ...(STATUS as any).needsYou[0], draft: 'Yes, after lunch' }] } as unknown as Status
+  const { calls } = await house($, on, 'desktop', true, drafted)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await texts(ui)).toContain('Yes, after lunch')
+  expect(await ui.find({ type: 'Button', key: 'tl-194-draft' })).toBeFalsy()
+  await ui.press({ key: 'tl-194-send' })
+  expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'answer', reply_to: 194, body: 'Yes, after lunch' } })
+  await ui.unmount()
+})
+
+test('a new room is made from its sheet; a bad name is refused before the server', async ($, on) => {
+  const { calls, toasts } = await house($, on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'to-rooms' })
+  await ui.press({ key: 'new-room' })
+  await ui.input({ key: 'room-name', text: 'Not OK!' })
+  expect(calls).toHaveLength(0)
+  expect(toasts.at(-1)).toBe('Use lowercase letters, digits and hyphens.')
+  await ui.input({ key: 'room-name', text: '#launch' })
+  expect(calls.at(-1)).toMatchObject({ tool: 'room', args: { action: 'create', name: 'launch' } })
+  expect((calls.at(-1) as any).args.private).toBeUndefined()
+  // Private: only the people added see it.
+  await ui.press({ key: 'to-rooms' })
+  await ui.press({ key: 'new-room' })
+  await ui.press({ key: 'private' })
+  await ui.input({ key: 'room-name', text: 'secret' })
+  expect(calls.at(-1)).toMatchObject({ tool: 'room', args: { action: 'create', name: 'secret', private: true } })
+  await ui.unmount()
+})
+
+test('Add people adds a teammate by name, and main only invites', async ($, on) => {
+  const { calls } = await house($, on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'add-people' })
+  await ui.input({ key: 'add-name', text: 'Prats, Anay' })
+  expect(calls.at(-1)).toMatchObject({ tool: 'room', args: { action: 'add', name: 'general', people: ['Prats', 'Anay'] } })
+  await ui.unmount()
+})
+
+test('rooms switch from the pills and the list, and the terminal draws every screen too', async ($, on) => {
   const { switched } = await house($, on, 'terminal')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await ui.press({ key: 'to-rooms' })
-  expect(await texts(ui)).toContain('2 new')
-  await ui.press({ key: 'room-solo-demo' })
+  await ui.press({ key: 'tab-solo-demo' })
   expect(switched).toEqual(['solo-demo'])
-  expect(await texts(ui)).toContain('MESSAGES')
-  for (const open of ['to-people', 'fy-194']) {
-    await ui.press({ key: open })
-    expect(await ui.find({ type: 'Button', key: 'back' })).toBeTruthy()
-    await ui.press({ key: 'back' })
-  }
+  await ui.press({ key: 'to-rooms' })
+  expect(await texts(ui)).toContain('3 people · not joined')
+  await ui.press({ key: 'room-solo-demo' })
+  expect(switched).toEqual(['solo-demo', 'solo-demo'])
+  expect(await texts(ui)).toContain(LAUNCH)
+  expect(await ui.find({ type: 'Input', key: 'say' })).toBeTruthy()
+  await ui.press({ key: 'tl-207' })
+  expect(await ui.find({ type: 'Button', key: 'back' })).toBeTruthy()
+  await ui.press({ key: 'back' })
+  await ui.press({ key: 'to-people' })
+  expect(await ui.find({ type: 'Button', key: 'p-Prats-ask' })).toBeTruthy()
   await ui.unmount()
+})
+
+test('Settings picks how faces look, initials or the café characters, and keeps it', async ($, on) => {
+  const { kept } = await house($, on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // Every face drawn, as its picture's source.
+  const faces = async () => (await ui.findAll({ type: 'Svg' })).map(f => String((f as { props?: { source?: string } }).props?.source ?? ''))
+  // Initials first: a face is letters on a colour, never a "?".
+  expect((await faces()).some(f => f.includes('>RU<'))).toBe(true)
+  expect((await faces()).some(f => f.includes('>?<'))).toBe(false)
+  await ui.press({ key: 'settings' })
+  expect(await texts(ui)).toContain('Faces')
+  expect(await ui.find({ type: 'Button', key: 'faces-characters' })).toBeTruthy()
+  await ui.press({ key: 'faces-characters' })
+  expect(kept.houseFaces).toBe('characters')
+  // Settings is a page: ‹ goes back to the room.
+  await ui.press({ key: 'back' })
+  // Characters: pixel art, no letters.
+  const drawn = (await faces()).filter(f => f.includes('<rect'))
+  expect(drawn.length).toBeGreaterThan(0)
+  expect(drawn.every(f => f.includes('crispEdges'))).toBe(true)
+  expect((await faces()).some(f => f.includes('>RU<'))).toBe(false)
+  await ui.press({ key: 'settings' })
+  await ui.press({ key: 'faces-initials' })
+  expect(kept.houseFaces).toBe('initials')
+})
+
+test('a face style kept from before is used as the pane opens', async ($, on) => {
+  await house($, on, 'desktop', true, STATUS, { houseFaces: 'characters' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const faces = (await ui.findAll({ type: 'Svg' })).map(f => String((f as { props?: { source?: string } }).props?.source ?? ''))
+  expect(faces.some(f => f.includes('crispEdges'))).toBe(true)
+  expect(faces.some(f => f.includes('>RU<'))).toBe(false)
+})
+
+test('with Characters on, Settings lets you pick your own character, kept and undone with Reset', async ($, on) => {
+  const { kept, looks } = await house($, on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'settings' })
+  // Initials: no picker, so the sheet stays short.
+  expect(await ui.find({ type: 'Button', key: 'look-style-spiky' })).toBeFalsy()
+  await ui.press({ key: 'faces-characters' })
+  expect(await texts(ui)).toContain('Your character')
+  // Folded until opened, so Settings stays short.
+  expect(await ui.find({ type: 'Button', key: 'look-style-spiky' })).toBeFalsy()
+  await ui.press({ key: 'look-toggle' })
+  await ui.press({ key: 'look-style-spiky' })
+  expect(kept.houseLook).toMatchObject({ style: 'spiky' })
+  await ui.press({ key: 'look-skin-2' })
+  expect(kept.houseLook).toMatchObject({ style: 'spiky', skin: 2 })
+  // Teammates see it: each pick goes to Coffeehouse's settings.
+  expect(JSON.parse(looks.at(-1)!)).toMatchObject({ style: 'spiky', skin: 2 })
+  await ui.press({ key: 'look-reset' })
+  expect(kept.houseLook).toBeUndefined()
+  expect(looks.at(-1)).toBe('null')
+  expect(await ui.find({ type: 'Button', key: 'look-reset' })).toBeFalsy()
 })

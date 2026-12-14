@@ -146,8 +146,9 @@ test("leaving a room stops its messages", opts, async () => {
 test("what the relay refuses", opts, async () => {
   const { room, join, say } = await setup();
   const asha = join("Asha");
+  // A plugin from before private rooms' keys asking for a private room.
   await say(asha, { type: "room_create", rid: RID, meta: META, visibility: "private" });
-  assert.equal(asha.last("error").error, "private rooms aren't available yet; start a public one");
+  assert.equal(asha.last("error").error, "a private room needs its key, wrapped for you; update Coffeehouse");
   await say(asha, { type: "room_join", room: "nosuchroom" });
   assert.equal(asha.last("error").error, "no such room in this coffeehouse");
   await say(asha, { type: "room_create", rid: RID, meta: META });

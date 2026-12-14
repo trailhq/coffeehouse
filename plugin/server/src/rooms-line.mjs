@@ -9,7 +9,10 @@ export function roomsSentence({ list, here, news }, max = ROOMS_LISTED) {
   const shown = all.slice(0, max);
   const mine = shown.filter((r) => r.joined);
   const open = shown.filter((r) => !r.joined);
-  const tag = (r) => `${r.name}${r.here ? " (you're here)" : r.unread ? ` (${r.unread} new)` : ""}`;
+  // A private room is only ever listed to people in it; it says so, and
+  // when this device has no key for it yet.
+  const kind = (r) => (r.visibility === "private" ? (r.keyed === false ? " (private, no key on this device yet)" : " (private)") : "");
+  const tag = (r) => `${r.name}${kind(r)}${r.here ? " (you're here)" : r.unread ? ` (${r.unread} new)` : ""}`;
   const people = (r) => `${r.name} (${(r.members ?? []).length} ${(r.members ?? []).length === 1 ? "person" : "people"})`;
   return [
     mine.length ? `Rooms you're in: ${mine.map(tag).join(", ")}.` : null,

@@ -4,11 +4,17 @@ import type { EngineInterface, RenderNode } from 'claude-code'
 import type { Ask, Badge, Heard, MadeInvite, NeedsYou, OpenRoom, Place, RepliedTo, RoomView, RoomsHere, Seat, Work, WorkBoard } from '../types'
 import { BADGE_SIZE, CARD, FEED_CLIP_ROWS, ON_BADGE, agentWord, badgeColour, badgeSvg, gridColumns, hidesRoomText, historyText, letters, preview, roomText, roomView, rowsOf, shortAgo } from './room-scene'
 import type { Status } from './room-scene'
+import { initialsOf } from './house-scene'
 import type { Hooks } from './register'
 import { SEND_TOOL, notePress } from './one-yes'
 import { noteHandOverPress } from './hand-over'
 import { noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
+
+// What a badge is drawn for: a member's seat or a message, whose name gives
+// initials when no badge came with it.
+type Named = Badge & { from?: string; who?: string; name?: string }
+const initialsFor = (b: Named): string => b.initials ?? initialsOf(b.from ?? b.name ?? b.who ?? '')
 
 // The Coffeehouse room as a pane beside the chat, read top to bottom:
 // - The header: the room's name (its own when it has one, else this
@@ -1506,13 +1512,16 @@ export const roomHooks: Hooks = on => {
     // A person's badge: their initials on their colour, in a circle where
     // the surface draws pictures; a terminal draws no circle, so there the
     // initials sit on a block of the colour.
-    const badge = (who: Badge) => {
+    // Never a "?": a member or message no badge came with (an older
+    // check-inbox, someone who hasn't set one) gets initials from the name.
+    const badge = (who: Named) => {
       const elements = $.ui.resolve(e)
+      const mark = initialsFor(who)
       if (graphic && 'Svg' in elements) {
         const { Svg } = elements
-        return <Svg source={badgeSvg(who.colour, who.initials)} alt={letters(who.initials)} width={BADGE_SIZE} height={BADGE_SIZE} />
+        return <Svg source={badgeSvg(who.colour, mark)} alt={letters(mark)} width={BADGE_SIZE} height={BADGE_SIZE} />
       }
-      return <Text backgroundColor={badgeColour(who.colour)} color={ON_BADGE} weight="semibold">{` ${letters(who.initials)} `}</Text>
+      return <Text backgroundColor={badgeColour(who.colour)} color={ON_BADGE} weight="semibold">{` ${letters(mark)} `}</Text>
     }
 
     // Whether someone is working now, after their name: a 6px dot drawn where
@@ -1806,7 +1815,7 @@ export const roomHooks: Hooks = on => {
     // their initials and room around the letters, where the surface draws
     // pictures; the text badge in a terminal.
     const AVATAR = 22
-    const avatar = (w: Badge) => {
+    const avatar = (w: Named) => {
       const elements = $.ui.resolve(e)
       if (!graphic || !('Svg' in elements)) return badge(w)
       const { Svg } = elements
@@ -1817,7 +1826,7 @@ export const roomHooks: Hooks = on => {
       const svg =
         `<svg xmlns="http://www.w3.org/2000/svg" width="${AVATAR}" height="${AVATAR}" viewBox="0 0 22 22">` +
         `<circle cx="11" cy="11" r="11" fill="${colour}" fill-opacity=".22"/>` +
-        `<text x="11" y="14.6" text-anchor="middle" font-size="9.5" font-weight="600" font-family="system-ui,sans-serif" letter-spacing=".2" fill="${lighter(colour, 0.5)}">${letters(w.initials)}</text></svg>`
+        `<text x="11" y="14.6" text-anchor="middle" font-size="9.5" font-weight="600" font-family="system-ui,sans-serif" letter-spacing=".2" fill="${lighter(colour, 0.5)}">${letters(initialsFor(w))}</text></svg>`
       return <Svg source={svg} alt="" width={AVATAR} height={AVATAR} />
     }
 

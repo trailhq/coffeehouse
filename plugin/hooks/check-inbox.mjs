@@ -58,7 +58,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentName, agentTag, clientFeatures, declaredFeatures, hint, recipientName } from "../server/src/agent.mjs";
-import { badgeOf } from "../server/src/badge.mjs";
+import { badgeOf, plainLook } from "../server/src/badge.mjs";
 import { clearAnswered, firstWords, headlineItems, needsYou, newRoomOffer, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
 import { cleanLabel, githubRemoteRepo, repoInvite } from "../server/src/invite.mjs";
 import { originUrl, repoTop } from "../server/src/repo.mjs";
@@ -68,7 +68,7 @@ import { vetSkill } from "../server/src/review-skill.mjs";
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
-import { MAIN_ROOM, Store, closesAsk, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom } from "../server/src/store.mjs";
+import { MAIN_ROOM, Store, closesAsk, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom, updateSettings } from "../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features and
 // --agent flags. --agent names the agent whose sessions these are, the same
@@ -129,7 +129,7 @@ const NOTE_OFFER_MS = 60 * 60 * 1000;
 const NEWCOMER_MS = 10 * 60 * 1000;
 
 let emitted = false;
-const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "inside", "skill", "switch"].includes(event);
+const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "inside", "skill", "switch", "look"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 // The session's folder, as its hooks see it: the one it's in now, wherever
@@ -212,11 +212,33 @@ if (event === "switch") {
   process.exit(0);
 }
 // The room pane's New room, after Create: the note for main is offered by
-// the agent on the next prompt, as /room's create answer offers it.
+// the agent on the next prompt, as /room's create answer offers it. Not for
+// a private room: main isn't told of it.
 if (event === "note-offer") {
   const name = roomNameFrom(args[1]);
-  const ok = Boolean(room) && isRoomName(name) && name !== MAIN_ROOM;
+  const isPrivate = house.rooms().list.some((r) => r.name === name && r.visibility === "private");
+  const ok = Boolean(room) && isRoomName(name) && name !== MAIN_ROOM && !isPrivate;
   if (ok) house.updateHookState({ noteOffer: { room: name, at: Date.now(), dir: house.projectDir ?? null } });
+  emit({ ok });
+  process.exit(0);
+}
+// The room pane's Settings: the character the person picked (JSON), or
+// "null" for the one drawn from their name. One for all their coffeehouses,
+// in settings.json; each server sends it to its relay (RelayConnection's
+// sendLook), so teammates see it within a ping.
+if (event === "look") {
+  const typed = args[1];
+  let look = null;
+  let ok = true;
+  if (typed && typed !== "null") {
+    try {
+      look = plainLook(JSON.parse(typed));
+    } catch {
+      look = null;
+    }
+    ok = look !== null;
+  }
+  if (ok) updateSettings(homeDir(), { look });
   emit({ ok });
   process.exit(0);
 }
@@ -872,13 +894,24 @@ function printStatus() {
     archivedFrom: house.archivedCurrent(),
     // Whether I already told main about the room this folder is in (its
     // note, or any message of mine there naming it): the line stops asking.
-    toldMain: store.rid ? toldMainAbout(store.roomName()) : false,
+    // A private room is never told to main.
+    toldMain: store.rid ? currentPrivate() || toldMainAbout(store.roomName()) : false,
     roomsKept: house.rooms().supported,
     elsewhere: store
       .elsewhere()
       .map((e) => ({ name: e.name, unread: unseen(e.id ? house.inner(e.id) : house), forMe: e.forMe, needsYou: needsYou(e.id ? house.inner(e.id) : house).length, ask: e.ask ? { from: plain(e.ask.from), quote: firstWords(e.ask.body) } : null }))
       .sort((a, b) => Boolean(b.ask) - Boolean(a.ask) || b.needsYou - a.needsYou || b.forMe - a.forMe || b.unread - a.unread),
-    rooms: house.rooms().list.map((r) => ({ name: r.name, joined: Boolean(r.joined), here: r.id === store.rid, people: (r.members ?? []).filter(isPlainName).length, by: plain(r.createdBy), at: Number.isFinite(r.lastTs) ? r.lastTs : 0 })),
+    // private: only its members see it. keyless: this device holds no key
+    // for it yet, so its messages can't be read or sent here.
+    rooms: house.rooms().list.map((r) => ({
+      name: r.name,
+      joined: Boolean(r.joined),
+      here: r.id === store.rid,
+      people: (r.members ?? []).filter(isPlainName).length,
+      by: plain(r.createdBy),
+      at: Number.isFinite(r.lastTs) ? r.lastTs : 0,
+      ...(r.visibility === "private" && { private: true, ...(r.keyed === false && { keyless: true }) }),
+    })),
     connected: Boolean(s.connected),
     others,
     // Who came into the room for the first time, and when: the line above
@@ -1029,7 +1062,12 @@ function houseName() {
   }
 }
 
-// Who is in the room this session is in (see the status above).
+function currentPrivate() {
+  return house.rooms().list.some((r) => r.id === store.rid && r.visibility === "private");
+}
+
+// Who is in the room this session is in (see the status above), each with
+// their badge, so a face is never drawn without one.
 function toldMainAbout(name) {
   return house.messages().some((m) => m.from === room.name && !m.status && typeof m.body === "string" && (unsigned(m.body).includes(`/coffeehouse:room ${name}`) || unsigned(m.body).includes(`#${name}`)));
 }
@@ -1046,9 +1084,9 @@ function roomMembers() {
   const inRoom = store.rid ? new Set(store.followers().filter((n) => n !== room.name && isPlainName(n))) : everyone;
   const rank = { active: 0, online: 0, idle: 1, offline: 2 };
   const members = [...inRoom]
-    .map((name) => ({ name, state: !online.has(name) ? "offline" : !active ? "online" : active.has(name) ? "active" : "idle" }))
+    .map((name) => ({ name, state: !online.has(name) ? "offline" : !active ? "online" : active.has(name) ? "active" : "idle", ...personBadge(name) }))
     .sort((a, b) => rank[a.state] - rank[b.state] || a.name.localeCompare(b.name));
-  return { members: [{ name: room.name, me: true, state: "active" }, ...members], apart: [...everyone].filter((n) => !inRoom.has(n)).length };
+  return { members: [{ name: room.name, me: true, state: "active", ...personBadge(room.name) }, ...members], apart: [...everyone].filter((n) => !inRoom.has(n)).length };
 }
 
 // How many people the room has: everyone online, me, and everyone who has
@@ -1269,7 +1307,15 @@ function personBadge(name) {
   if (!cache.has(name)) {
     let login = name === room.name ? (room.github?.login ?? null) : (store.state().signedIn?.[name] ?? null);
     if (!login) for (const m of store.messages()) if (m.from === name && m.login) login = m.login;
-    cache.set(name, badgeOf(name, login));
+    // Their character: my own as I picked it, a teammate's as the relay
+    // last showed it (sealed, checked by the server).
+    let look = null;
+    try {
+      look = name === room.name ? settings(homeDir()).look : (house.state().looks?.[name] ?? null);
+    } catch {
+      // An unreadable settings file draws the default.
+    }
+    cache.set(name, badgeOf(name, login, look));
   }
   return cache.get(name);
 }
