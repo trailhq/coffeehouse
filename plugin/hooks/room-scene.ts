@@ -33,13 +33,14 @@ export type Status = {
   // this folder is in, what is new in the others it follows, and all of them.
   room?: string
   elsewhere?: { name: string; unread: number; forMe?: number; needsYou?: number }[]
-  rooms?: { name: string; joined: boolean; here?: boolean; people?: number; by?: string; at?: number }[]
+  // private: only its members see it; keyless: this device has no key for it yet.
+  rooms?: { name: string; joined: boolean; here?: boolean; people?: number; by?: string; at?: number; private?: boolean; keyless?: boolean }[]
   // The room this folder was in when someone archived it (it is in main
   // now), until the pane has said so. Absent from an older script.
   archivedFrom?: string | null
   // Everyone in the room this session is in, me first, and how many members
   // of the coffeehouse aren't in it.
-  members?: { name: string; me?: boolean; state?: string }[]
+  members?: { name: string; me?: boolean; state?: string; colour?: string; initials?: string }[]
   apart?: number
   folder?: string | null
   connected?: boolean
@@ -275,7 +276,15 @@ export function roomView(s: Status): RoomView {
     kind: 'room',
     title: named(s.roomName) ?? named(s.folder),
     ...innerRooms(s),
-    members: (s.members ?? []).filter(m => typeof m?.name === 'string').map(m => ({ name: m.name, me: m.me === true, state: (['active', 'idle', 'offline', 'online'] as const).find(k => k === m.state) ?? 'online' })),
+    members: (s.members ?? [])
+      .filter(m => typeof m?.name === 'string')
+      .map(m => ({
+        name: m.name,
+        me: m.me === true,
+        state: (['active', 'idle', 'offline', 'online'] as const).find(k => k === m.state) ?? 'online',
+        ...(typeof m.colour === 'string' ? { colour: m.colour } : {}),
+        ...(typeof m.initials === 'string' ? { initials: m.initials } : {}),
+      })),
     apart: typeof s.apart === 'number' && s.apart > 0 ? s.apart : 0,
     connected: s.connected === true,
     here: (s.others ?? []).length,

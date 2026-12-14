@@ -308,15 +308,16 @@ test("a session's start says which room the folder is in, and where messages go"
 // command the plugin's module registers, and the registration is then dropped
 // without a word: the pane's command would stop existing, and its button with
 // it. The test harness answers command.register itself, so only this catches it.
-test("no skill has the name of the command that opens the pane", () => {
+// /house-classic opens the earlier pane while the new one learns hand-overs.
+test("no skill has the name of a command that opens the pane", () => {
   const plugin = path.join(path.dirname(HOOK), "..");
   const skills = fs.readdirSync(path.join(plugin, "skills"));
   const source = fs.readFileSync(path.join(plugin, "hooks", "room.tsx"), "utf8");
   const registered = [...source.matchAll(/\$\.command\.register\(\{\s*name:\s*'([^']+)'/g)].map((m) => m[1]);
-  assert.deepEqual(registered, ["house"]);
+  assert.deepEqual(registered, ["house", "house-classic"]);
   for (const name of registered) assert.ok(!skills.includes(name), `the skill ${name} would take /${name} from the pane`);
   const ran = [...source.matchAll(/on\('command\.run',\s*\{\s*command:\s*'([^']+)'/g)].map((m) => m[1]).filter((n) => n !== "cd");
-  assert.deepEqual(ran, ["house"], "/room is the room skill's, not the pane's");
+  assert.deepEqual(ran.sort(), ["house", "house-classic"], "/room is the room skill's, not the pane's");
   assert.ok(skills.includes("room"));
 });
 
@@ -326,7 +327,9 @@ test("the status lists everyone in the room, me first, and counts who in the cof
   store.updateState({ connected: true, members: ["Me", "Alex", "Sam"], active: ["Sam"] });
   store.appendMessage({ seq: 1, id: "m1", from: "Kim", kind: "tell", body: "hi", ts: Date.now() });
   const main = hook(store, ["status"]);
-  assert.deepEqual(main.members, [
+  // Each with their badge, so the pane never draws a face without one.
+  const bare = (members) => members.map(({ colour, initials, look, ...m }) => (assert.ok(colour && initials, m.name), m));
+  assert.deepEqual(bare(main.members), [
     { name: "Me", me: true, state: "active" },
     { name: "Sam", state: "active" },
     { name: "Alex", state: "idle" },
@@ -336,7 +339,7 @@ test("the status lists everyone in the room, me first, and counts who in the cof
   assert.equal(main.apart, 0, "main is everyone");
   store.setCurrentRoom(RID);
   const inner = hook(store, ["status"]);
-  assert.deepEqual(inner.members, [
+  assert.deepEqual(bare(inner.members), [
     { name: "Me", me: true, state: "active" },
     { name: "Alex", state: "idle" },
     { name: "Dee", state: "offline" },

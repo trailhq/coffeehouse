@@ -103,6 +103,17 @@ type Status = {
   reviewAsks?: number
   // When the prompt hook last gave a woken turn its rules.
   wakeRulesAt?: number
+  // What the coffeehouse is called (its own name, else this folder's).
+  roomName?: string | null
+  // Everyone in this room, me first, and whether each is online. Absent
+  // from an older script.
+  members?: { name: string; me?: boolean; state?: string }[]
+  // Whether I started the coffeehouse, and whether I've said anything in
+  // it yet. Absent from an older script, which never greets.
+  creator?: boolean
+  saidSomething?: boolean
+  // Open questions put to the whole room, not to me by name.
+  roomAsks?: Quoted[]
 }
 
 // "Priya's Codex": a teammate and the agent that sent their message.
@@ -142,6 +153,10 @@ export type Headline = {
   // Who just joined: the button drafts a welcome for them instead of opening
   // the room.
   welcome?: string[]
+  // I just joined and haven't said anything: the button drafts my hello.
+  hello?: boolean
+  // Words in the main item drawn bold: the coffeehouse's name.
+  strong?: string
 }
 // The headline as drawn: the main item, the dim rest, and the update note.
 export type Line = { main: string; rest: string; after: string }
@@ -264,11 +279,49 @@ export const JOIN = 'Join'
 export const JUST_YOU = 'Just you so far'
 export const INVITE = 'Invite a teammate'
 export const JUST_HERE = 'Just you in this room so far'
+export const SAY_HI = 'Say hi'
+// The coffee cup drawn as an emoji (U+FE0F asks for the colour picture,
+// not the small text symbol some terminals draw for a bare ☕).
+export const CUP = '\u2615\uFE0F'
+
+// "Maya", "Maya and Sam", "Maya, Sam and 3 more": names in a sentence.
+function namesInWords(names: string[]): string {
+  const each = [...new Set(names)]
+  if (each.length <= 1) return each.join('')
+  if (each.length === 2) return `${each[0]} and ${each[1]}`
+  return `${each.slice(0, 2).join(', ')} and ${each.length - 2} more`
+}
+
+// The coffeehouse's own name, when it has one.
+function houseName(s: Status): string {
+  return typeof s.roomName === 'string' ? s.roomName.trim() : ''
+}
+
+// Someone who joined and hasn't said anything yet is arriving: the line
+// says where they are and who is around, and its button drafts a hello.
+// Never for the person who started the coffeehouse.
+function arrival(s: Status): string {
+  const active = Array.isArray(s.active) ? s.active : []
+  const online = s.others ?? []
+  const people = (s.members ?? []).filter(m => !m.me).map(m => m.name)
+  const who =
+    active.length
+      ? `${namesInWords(active)} ${active.length === 1 ? 'is' : 'are'} active`
+      : online.length
+        ? `${namesInWords(online)} ${online.length === 1 ? 'is' : 'are'} online`
+        : people.length === 1
+          ? `${people[0]} is offline, they'll see your hello later`
+          : people.length > 1
+            ? `${people.length} people, nobody online right now`
+            : 'nobody online right now'
+  const name = houseName(s)
+  return `You joined ${name ? `${name} on Coffeehouse` : 'Coffeehouse'} · ${who}`
+}
 
 function outsideLine(s: Status): Headline {
   const offered = s.offer !== undefined && s.offer !== null
   const named = offered && typeof s.offer?.name === 'string' && s.offer.name.trim() ? `${s.offer.name.trim()} is this repo's coffeehouse · Join it` : REPO_ROOM
-  return { icon: '☕', lead: offered ? named : NO_ROOM, action: offered ? JOIN : START_OR_JOIN, tone: 'quiet', notes: {}, unread: 0, outside: typeof s.dir === 'string' ? s.dir : '' }
+  return { icon: CUP, lead: offered ? named : NO_ROOM, action: offered ? JOIN : START_OR_JOIN, tone: 'quiet', notes: {}, unread: 0, outside: typeof s.dir === 'string' ? s.dir : '' }
 }
 
 // The one thing to say, most pressing first, with a short note of each lower
@@ -364,6 +417,21 @@ export function headline(s: Status): Headline | undefined {
         : { lead: `${someNames(senders)} sent you notes` }
     return { ...rest, ...main, icon: '✉', tone: 'news', notes: below('answered', 'waiting') }
   }
+  // Just arrived: where I am, who's around, and a hello to send.
+  if (s.creator === false && s.saidSomething === false) {
+    // ☕ alone: the line names Coffeehouse in words here, so no second icon.
+    // The name is bold, so it reads as a name and not as more news.
+    const name = houseName(s)
+    return { ...rest, icon: CUP, lead: arrival(s), tone: 'news', notes: {}, action: SAY_HI, hello: true, ...(name ? { strong: name } : {}) }
+  }
+  // A question put to the whole room: not to me by name, but nobody has
+  // answered it, so it's there for me to pick up.
+  const roomAsks = s.roomAsks ?? []
+  if (roomAsks.length) {
+    const askers = [...new Set(roomAsks.map(a => a.who))]
+    const main = roomAsks.length === 1 ? { lead: `${askers[0]} asked the room`, quote: roomAsks[0]!.quote } : { lead: `${someNames(askers)} asked the room` }
+    return { ...rest, ...main, icon: '↩', tone: 'news', notes: below('answered', 'waiting') }
+  }
   // Someone came into the room for the first time: said until the person
   // presses Welcome or next writes (their agent offers the welcome then).
   const joined = [...new Set((s.joined ?? []).map(j => j.name))]
@@ -393,7 +461,7 @@ export function headline(s: Status): Headline | undefined {
   // in a coffeehouse of one the next step is still an invite.
   const houseOfOne = s.apart === 0
   if (!here && s.memberCount === 1 && s.room && s.room !== 'main' && !houseOfOne) return { ...rest, icon: '○', lead: JUST_HERE, ...(s.toldMain ? {} : { tail: `tell main about #${s.room}` }), tone: 'quiet', notes: {} }
-  if (!here && s.memberCount === 1) return { ...rest, icon: '○', lead: JUST_YOU, tone: 'quiet', notes: {}, action: INVITE }
+  if (!here && s.memberCount === 1 && s.creator !== false) return { ...rest, icon: '○', lead: JUST_YOU, tone: 'quiet', notes: {}, action: INVITE }
   if (!here) return { ...rest, icon: '○', lead: 'No one else online · all caught up', tone: 'quiet', notes: {} }
   return { ...rest, icon: here.anyone ? '●' : '○', lead: `${here.text} · all caught up`, tone: 'quiet', notes: {} }
 }
@@ -433,7 +501,8 @@ function build(h: Headline, quote: string | undefined, dropped: Dropped[]): Line
     dropped.includes('here') ? undefined : h.notes.here,
   ].filter(Boolean)
   return {
-    main: `${h.icon} ${h.room ? `#${h.room} · ` : ''}${h.lead}${quote ? `: "${quote}"` : ''}`,
+    // Every line says it's Coffeehouse: ☕ first, then what it's about.
+    main: `${h.icon === CUP ? '' : `${CUP} `}${h.icon} ${h.room ? `#${h.room} · ` : ''}${h.lead}${quote ? `: "${quote}"` : ''}`,
     rest: rest.join(' · '),
     after: h.update && !dropped.includes('update') ? `⬆ update to ${h.update}` : '',
   }
@@ -524,6 +593,13 @@ export function joinToasts(s: Status, seen: Seen, folder?: string): string[] {
   seen.lastJoinAt = Math.max(...fresh.map(j => j.at))
   if (seen.isFirstPoll) return []
   return [...new Set(fresh.map(j => j.name))].map(name => `${name} joined the coffeehouse${folder ? ` · ${folder}` : ''}`)
+}
+
+// What Say hi puts to the person's own agent: a hello for them to approve.
+// It names nothing from the room: a coffeehouse's name can come from an
+// invite, and a teammate's words never go into a prompt.
+export function helloPrompt(): string {
+  return `I just joined this coffeehouse. Draft a short first hello from me to the room: who I am and what I'm working on here, in a line or two, and if someone asked the room something I can help with, say so. Show me the draft set apart as a quote and end on exactly: Send it?`
 }
 
 // What Welcome puts to the person's own agent: a draft, shown before it is
@@ -886,11 +962,14 @@ export const headlineHooks: Hooks = on => {
     // Outside a room a second, quiet button hides the line for this folder.
     const hide = headline.outside !== undefined ? 'Hide' : ''
     // Beside Welcome the room's own button stays, as the command alone.
-    const second = headline.welcome && command ? command.length + 5 : 0
+    // Welcome and Say hi each draft a message: what their press puts to the
+    // person's own agent.
+    const draft = headline.welcome ? welcomePrompt(headline.welcome) : headline.hello ? helloPrompt() : undefined
+    const second = draft && command ? command.length + 5 : 0
     const beside = (label: string) => e.props.bodyColumns - (label ? label.length + 5 : 0) - (hide ? hide.length + 5 : 0) - second
     // Welcome drafts a message and opens nothing, so it names no command and
     // is offered wherever the line is.
-    const welcome = headline.welcome
+    const welcome = draft !== undefined
     const says = headline.action ?? OPEN_ROOM
     const wide = welcome ? says : command ? `${says} ${command}` : ''
     // With no coffeehouse here the button is the whole point of the line, so
@@ -900,7 +979,10 @@ export const headlineHooks: Hooks = on => {
     const label = welcome || keepWord || [...lineText(layout(headline))].length + 1 <= beside(wide) ? wide : command
     const line = layout(headline, beside(label))
     const dim = (text: string) => (text ? h(Text, { dimColor: true }, text) : null)
-    const main = h(Text, { color: COLORS[headline.tone], bold: headline.tone === 'attention' }, line.main)
+    // A name in the main item is drawn bold, the rest as the line's tone.
+    const cut = headline.strong ? line.main.indexOf(headline.strong) : -1
+    const parts = cut < 0 ? [line.main] : [line.main.slice(0, cut), h(Text, { bold: true }, headline.strong!), line.main.slice(cut + headline.strong!.length)]
+    const main = h(Text, { color: COLORS[headline.tone], bold: headline.tone === 'attention' }, ...parts)
     const row = h(Text, { wrap: 'truncate-end' }, main, dim([line.rest, line.after].filter(Boolean).map(t => ` · ${t}`).join('')))
     // Hide, pressed: this folder's line is gone for good, here and in later
     // sessions. Said once, with the way back.
@@ -930,10 +1012,10 @@ export const headlineHooks: Hooks = on => {
           $.ui.toast(`Send or clear what's in the prompt box, then press ${says} again.`, { timeoutMs: 6000 })
           return
         }
-        const text = welcomePrompt(welcome)
+        const text = draft!
         const entered = await $.prompt.submit({ text })
         if (entered.drop !== undefined) await $.prompt.fill({ text })
-        await inbox($, ['welcomed']).catch(() => undefined)
+        if (headline.welcome) await inbox($, ['welcomed']).catch(() => undefined)
         await safePoll($, seen, session, shown, unattended)
       }
       const go = h(Button, { key: 'welcome', label, onPress: draftWelcome })

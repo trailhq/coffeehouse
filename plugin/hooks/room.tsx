@@ -1,14 +1,21 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderNode } from 'claude-code'
+import { clearPresses, pressedKey, pressing } from './pressed'
 
 import type { Ask, Badge, Heard, MadeInvite, NeedsYou, OpenRoom, Place, RepliedTo, RoomView, RoomsHere, Seat, Work, WorkBoard } from '../types'
 import { BADGE_SIZE, CARD, FEED_CLIP_ROWS, ON_BADGE, agentWord, badgeColour, badgeSvg, gridColumns, hidesRoomText, historyText, letters, preview, roomText, roomView, rowsOf, shortAgo } from './room-scene'
 import type { Status } from './room-scene'
+import { initialsOf } from './house-scene'
 import type { Hooks } from './register'
 import { SEND_TOOL, notePress } from './one-yes'
 import { noteHandOverPress } from './hand-over'
 import { noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
+
+// What a badge is drawn for: a member's seat or a message, whose name gives
+// initials when no badge came with it.
+type Named = Badge & { from?: string; who?: string; name?: string }
+const initialsFor = (b: Named): string => b.initials ?? initialsOf(b.from ?? b.name ?? b.who ?? '')
 
 // The Coffeehouse room as a pane beside the chat, read top to bottom:
 // - The header: the room's name (its own when it has one, else this
@@ -192,6 +199,125 @@ async function checkInbox($: EngineInterface, args: string[], dir: string): Prom
   const ran = await runNode($, [`${$.plugin.root}/hooks/check-inbox.mjs`, ...args], { env, timeoutMs: 5000 })
   if (ran.exitCode !== 0) throw new Error(ran.stderr.trim() || `check-inbox exited ${ran.exitCode}`)
   return JSON.parse(ran.stdout)
+}
+
+// The café: this room drawn as a little coffeehouse (cafe/), a page that
+// cafe/serve.mjs serves on this machine, opened in the browser by Café in
+// the header. One per session: the first press starts it, and it ends with
+// the session (the engine kills a spawned child when the module unloads,
+// a reload included, and the server stops by itself within seconds once
+// Claude Code's process is gone). A press from another folder's room starts
+// that room's café in its place. The server makes the page's key itself and
+// prints the address with it, and a file only this account can read that
+// forwards the browser there: the browser is opened on the file, so the key
+// is on no command line.
+type CafeAt = { url: string; page: string }
+type Cafe = { dir: string; at: Promise<CafeAt>; stop: () => void }
+let cafe: Cafe | null = null
+const CAFE_URL = /^Café view of the room in .*: (http:\/\/127\.0\.0\.1:\d+\/\?key=[0-9a-f]+)$/m
+const CAFE_PAGE = /^Opener page: (.+)$/m
+
+function startCafe($: EngineInterface, dir: string, parent: string): Cafe {
+  const args = [`${$.plugin.root}/cafe/serve.mjs`, '--dir', dir, '--port', '0', ...(parent ? ['--parent', parent] : [])]
+  let child: ReturnType<EngineInterface['process']['spawn']> | null = null
+  let stopped = false
+  let found: (at: CafeAt) => void = () => undefined
+  // The child's life is this loop; the address and the file are on its
+  // first two lines, read only once each is whole.
+  const run = async (argv: string[]) => {
+    if (stopped) return ''
+    child = $.process.spawn({ argv, cwd: dir, env: { CLAUDE_PROJECT_DIR: dir } })
+    let said = ''
+    for await (const { text } of child) {
+      if (said.length < 4000) said += text
+      const whole = said.slice(0, said.lastIndexOf('\n') + 1)
+      const url = CAFE_URL.exec(whole)?.[1]
+      const page = CAFE_PAGE.exec(whole)?.[1]
+      if (url && page) found({ url, page })
+    }
+    return said
+  }
+  const self: Cafe = {
+    dir,
+    at: Promise.resolve({ url: '', page: '' }),
+    stop: () => {
+      stopped = true
+      void child?.return(undefined as never)
+    },
+  }
+  self.at = new Promise<CafeAt>((resolve, reject) => {
+    found = at => {
+      found = () => undefined
+      resolve(at)
+    }
+    void (async () => {
+      try {
+        let said: string
+        try {
+          said = await run(['sh', `${$.plugin.root}/scripts/node.sh`, ...args])
+        } catch (err) {
+          // No `sh` to run the launcher (Windows outside Git Bash): `node`, as runNode does.
+          if (!/ENOENT/.test(err instanceof Error ? err.message : String(err))) throw err
+          said = await run(['node', ...args])
+        }
+        reject(new Error(said.trim().split('\n')[0] || 'it stopped'))
+      } catch (err) {
+        reject(err)
+      } finally {
+        if (cafe === self) cafe = null
+      }
+    })()
+  })
+  return self
+}
+
+// Opens a page (an address or a file) in the person's browser, with the
+// opener their system has.
+async function openInBrowser($: EngineInterface, url: string): Promise<boolean> {
+  const platform = await $.session.info().then(
+    info => info.platform,
+    () => undefined,
+  )
+  const openers =
+    platform === 'macos' ? [['open', url]] : platform === 'windows' ? [['cmd', '/c', 'start', '', url]] : platform === 'wsl' ? [['wslview', url], ['xdg-open', url]] : [['xdg-open', url]]
+  for (const argv of openers) {
+    try {
+      if ((await $.process.run(argv, { timeoutMs: 10000 })).exitCode === 0) return true
+    } catch {
+      // Not on this system: the next one.
+    }
+  }
+  return false
+}
+
+// Only where the session runs on the person's own machine: on the hosted
+// server, or in a terminal attached to a session elsewhere, the café would
+// start over there and its address wouldn't load here.
+async function cafeHere($: EngineInterface): Promise<boolean> {
+  const info = await $.session.info().catch(() => null)
+  return !info?.isHosted && !info?.isWorkspaceRemote
+}
+
+async function openCafe($: EngineInterface): Promise<void> {
+  const dir = await projectDir($)
+  const parent = await $.process.hookEnv().then(
+    env => env.CLAUDE_PID ?? '',
+    () => '',
+  )
+  // From here to the start, no await: two quick presses share one café.
+  if (cafe && cafe.dir !== dir) {
+    cafe.stop()
+    cafe = null
+  }
+  cafe ??= startCafe($, dir, parent)
+  let at: CafeAt
+  try {
+    at = await cafe.at
+  } catch (err) {
+    const said = (err instanceof Error ? err.message : String(err)).split('\n')[0]
+    return void $.ui.toast(`The café didn't open: ${said}`, { timeoutMs: 8000 })
+  }
+  if (!(await openInBrowser($, at.page))) void $.ui.toast(`Open the café in your browser: ${at.url}`, { timeoutMs: 20000 })
 }
 
 async function readRoom($: EngineInterface): Promise<RoomView> {
@@ -405,18 +531,7 @@ export function breakable(text: string): string {
 // nothing moves. The terminal keeps its ring by place, not by key, and
 // doesn't move the window on a redraw, so it is unchanged. Keys the pane
 // scrolls or focuses to itself (invite, new-room) keep theirs.
-const presses = new Map<string, number>()
-export function pressedKey(key: string): string {
-  const n = presses.get(key) ?? 0
-  return n === 0 ? key : `${key}~${n}`
-}
-// A press: counted before it runs, so the drawing it causes has the new key.
-export function pressing<T>(key: string, run: () => T): () => T {
-  return () => {
-    presses.set(key, (presses.get(key) ?? 0) + 1)
-    return run()
-  }
-}
+export { pressedKey, pressing } from './pressed'
 
 // Opens a long message whole, or clips it again.
 async function toggleOpen($: EngineInterface, seq: number): Promise<void> {
@@ -971,37 +1086,50 @@ async function lookedNow($: EngineInterface): Promise<void> {
   await checkInbox($, ['looked', String(view.freshUpTo)], await projectDir($)).catch(() => undefined)
 }
 
-// What the line above the prompt (statusline.ts) asks of the room: open the
-// pane when the line is pressed, and follow the session to a new folder after
-// a turn. The plugin directory refuses $ passed to another file's function,
-// so the room's start sets these with its own $; until then, open fails (the
-// line then puts /room in the prompt box) and follow does nothing.
+// What other files ask of the room: open the pane (the line above the prompt
+// in statusline.ts), follow the session to a new folder after a turn, and the
+// café (house.tsx). The plugin directory refuses $ passed to another file's
+// function, so each start sets these with its own $: house.tsx's sets house,
+// which opens its room pane, and this file's sets the rest. Until then, open
+// fails (the line then puts /house in the prompt box) and the rest do
+// nothing.
 const notStarted = async (): Promise<void> => {
   throw new Error("the room hasn't started")
 }
 const nothingToFollow = async (): Promise<void> => {}
-export const roomActions = { open: notStarted, follow: nothingToFollow }
+const noCafe = async (): Promise<boolean> => false
+export const roomActions = { open: notStarted, house: notStarted, follow: nothingToFollow, cafe: nothingToFollow, cafeHere: noCafe }
 
-// The pane's part of the session's start. Opened unasked only in a room,
-// only where a pane docks beside the chat (an app), and not once the person
-// has closed it; the terminal, and anyone who closed it, open it with
-// /house.
+// /house and the line above the prompt: in a room, the room pane
+// (house.tsx); outside one, this file's pane, whose forms start or join one.
+// If the room pane can't open, this one does.
+async function openPane($: EngineInterface): Promise<void> {
+  const view = await poll($)
+  if (view.kind === 'room') {
+    try {
+      return await roomActions.house()
+    } catch {
+      // This file's pane, below.
+    }
+  }
+  await openRoom($)
+}
+
+// The room's part of the session's start: /house, the café, and the first
+// read, for the line above the prompt. In a room, the pane /house opens, and
+// the one that opens unasked, is house.tsx's; this file's earlier pane is
+// /house-classic there, for what the new one doesn't show yet (hand-overs).
 async function startRoom($: EngineInterface): Promise<void> {
-  roomActions.open = () => openRoom($)
+  roomActions.open = () => openPane($)
   roomActions.follow = () => followFolder($)
+  roomActions.cafe = () => openCafe($)
+  roomActions.cafeHere = () => cafeHere($)
   const registered = await $.command.register({ name: 'house', description: 'Show your coffeehouse in a pane beside the chat: the room you are in, the other rooms, and who is here (as text over Remote Control)' })
   command = registered.command
+  await $.command.register({ name: 'house-classic', description: 'Show the earlier Coffeehouse pane, which still shows hand-overs' }).catch(() => undefined)
   // The line above the prompt drew before this: let it add its button.
   $.ui.invalidate('ui.render')
-  const view = await poll($)
-  if (view.kind !== 'room') return
-  const inApp = (await $.session.surfaces()).some(s => s !== 'terminal')
-  const shut = (await $.store.get(CLOSED)) === true
-  if (!inApp || shut) return
-  await loadKeptPrivate($)
-  await refreshRooms($, view)
-  paneOpen = true
-  void $.ui.open({ id: PANE, title: TITLE })
+  await poll($)
 }
 
 // The tools that put this folder in a room or take it out: once Claude has
@@ -1014,11 +1142,14 @@ export const roomHooks: Hooks = on => {
   roomsReadFor = null
   paneOpen = false
   toolNames.clear()
-  presses.clear()
+  clearPresses()
   handedOverSaidAt = 0
   // Until this load's start runs, nothing reaches the last load's session.
   roomActions.open = notStarted
+  roomActions.house = notStarted
   roomActions.follow = nothingToFollow
+  roomActions.cafe = nothingToFollow
+  roomActions.cafeHere = noCafe
 
   // The pane's start, registered here so this file passes $ only to its own
   // functions, as the plugin directory requires. A module may hook
@@ -1030,6 +1161,12 @@ export const roomHooks: Hooks = on => {
     return started
   })
 
+  // The earlier pane, kept a press away while the new one learns hand-overs.
+  on('command.run', { command: 'house-classic' }, async $ => {
+    await openRoom($)
+    return { text: 'Coffeehouse opened.' }
+  })
+
   on('command.run', { command: 'house' }, async ($, e) => {
     // Typed on a phone or the web over Remote Control, where no pane shows:
     // the pane still opens on the computer, and the phone gets the room as
@@ -1039,7 +1176,7 @@ export const roomHooks: Hooks = on => {
     const fromPhone = e.origin?.kind === 'bridge'
     let paneTrouble: string | undefined
     try {
-      await openRoom($)
+      await roomActions.open()
     } catch (err) {
       // At the computer the pane is the whole answer, so its failure is the
       // command's. The phone's answer doesn't need the pane: it says what
@@ -1056,6 +1193,8 @@ export const roomHooks: Hooks = on => {
     }
     const wantsHistory = String(e.args ?? '').trim().toLowerCase() === 'history'
     // The pane's own read when it opened; read again if opening it failed.
+    // The read that chose the pane, which /house made; read again if
+    // opening it failed.
     const view = (paneTrouble ? null : await read($, room)) ?? (await readRoom($))
     const text = await roomAsText($, view, wantsHistory)
     return { text: paneTrouble ? `${text}\n\n_The pane couldn't open on your computer: ${paneTrouble}_` : text, isTextDisplayOnly: true }
@@ -1387,13 +1526,16 @@ export const roomHooks: Hooks = on => {
     // A person's badge: their initials on their colour, in a circle where
     // the surface draws pictures; a terminal draws no circle, so there the
     // initials sit on a block of the colour.
-    const badge = (who: Badge) => {
+    // Never a "?": a member or message no badge came with (an older
+    // check-inbox, someone who hasn't set one) gets initials from the name.
+    const badge = (who: Named) => {
       const elements = $.ui.resolve(e)
+      const mark = initialsFor(who)
       if (graphic && 'Svg' in elements) {
         const { Svg } = elements
-        return <Svg source={badgeSvg(who.colour, who.initials)} alt={letters(who.initials)} width={BADGE_SIZE} height={BADGE_SIZE} />
+        return <Svg source={badgeSvg(who.colour, mark)} alt={letters(mark)} width={BADGE_SIZE} height={BADGE_SIZE} />
       }
-      return <Text backgroundColor={badgeColour(who.colour)} color={ON_BADGE} weight="semibold">{` ${letters(who.initials)} `}</Text>
+      return <Text backgroundColor={badgeColour(who.colour)} color={ON_BADGE} weight="semibold">{` ${letters(mark)} `}</Text>
     }
 
     // Whether someone is working now, after their name: a 6px dot drawn where
@@ -1687,7 +1829,7 @@ export const roomHooks: Hooks = on => {
     // their initials and room around the letters, where the surface draws
     // pictures; the text badge in a terminal.
     const AVATAR = 22
-    const avatar = (w: Badge) => {
+    const avatar = (w: Named) => {
       const elements = $.ui.resolve(e)
       if (!graphic || !('Svg' in elements)) return badge(w)
       const { Svg } = elements
@@ -1698,7 +1840,7 @@ export const roomHooks: Hooks = on => {
       const svg =
         `<svg xmlns="http://www.w3.org/2000/svg" width="${AVATAR}" height="${AVATAR}" viewBox="0 0 22 22">` +
         `<circle cx="11" cy="11" r="11" fill="${colour}" fill-opacity=".22"/>` +
-        `<text x="11" y="14.6" text-anchor="middle" font-size="9.5" font-weight="600" font-family="system-ui,sans-serif" letter-spacing=".2" fill="${lighter(colour, 0.5)}">${letters(w.initials)}</text></svg>`
+        `<text x="11" y="14.6" text-anchor="middle" font-size="9.5" font-weight="600" font-family="system-ui,sans-serif" letter-spacing=".2" fill="${lighter(colour, 0.5)}">${letters(initialsFor(w))}</text></svg>`
       return <Svg source={svg} alt="" width={AVATAR} height={AVATAR} />
     }
 
@@ -2025,6 +2167,7 @@ export const roomHooks: Hooks = on => {
     // Copy and one caveat line, in place of the Invite a teammate row.
     const alone = view.memberCount !== null && view.memberCount <= 1
     const inviting = alone || (await read($, inviteOpen))
+    const showCafe = e.surface !== 'mobile' && (await cafeHere($))
     const made = inviting ? await read($, madeInvite) : null
     const oneTime = view.visibility === 'private'
     // Invite, pressed in the header or under the people: the block opens,
@@ -2281,6 +2424,14 @@ export const roomHooks: Hooks = on => {
               >
                 <Text>{alone ? '↓ Invite below' : inviting ? '× Invite' : '+ Invite'}</Text>
               </Button>
+              {/* The room as a café in the browser, served on this machine:
+                  not on a phone, which can't reach it, nor where the
+                  session runs on another machine (cafeHere). */}
+              {showCafe && (
+                <Button key={pressedKey('cafe-open')} label="Open the café view in your browser" onPress={pressing('cafe-open', () => openCafe($))}>
+                  <Text>Café ↗</Text>
+                </Button>
+              )}
             </Box>
           </Box>
           {alone ? null : inviteCard}

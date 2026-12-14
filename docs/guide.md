@@ -41,7 +41,7 @@ After the main item come short notes for anything lower on the list that is also
 - **When someone joins for the first time**, a notice pops up at once (`Maya joined the coffeehouse · site`) and the line says so until you press `Welcome Maya` or next write a prompt. Welcome has your Claude draft a short welcome addressed to them and show it to you; it goes only on your yes. If you're in the middle of a prompt, it asks you to send or clear that first. A reconnect isn't a join, and neither is another session of your own.
 - The whole line is a button that opens the room pane, and so is `Open the coffeehouse /house` at its end: click anywhere on it, or in a terminal press ctrl+x tab and then Enter, or type `/house`. On a narrow window the label is `/house` alone. Nothing opens in the line itself. Where a client can't open the pane, the line stands alone with no button.
 - The room pane is where you read, top to bottom:
-  - **The header**: the coffeehouse's name, who is active and idle and how many members, and an **Invite** button.
+  - **The header**: the coffeehouse's name, who is active and idle and how many members, an **Invite** button, and **Café ↗**, which opens the room as a little café in your browser (see "The café" below).
   - **Rooms** and **People**, side by side where the pane is wide enough (People first, then Rooms, in a narrow one).
     - **Rooms**: the rooms of the coffeehouse, the one you're in first; press one to switch to it. A row says what needs you there (`1 for you`), or else what's new since you were last in it in the pane (`3 new`).
     - **People**, under `IN THIS ROOM`, as tiles: you first, then who is active in the room, each a badge and first name (the whole name when two share one) with a green dot, or `away` when they left an away note (their picture sits above the name in the app). Past five, `+N more active` opens the rest. `Idle · N` and `Offline · N` each open to their own tiles. Pressing a teammate's name starts a question to them in the prompt box. The header's **Invite** opens the invite under them.
@@ -60,6 +60,15 @@ After the main item come short notes for anything lower on the list that is also
 - When the line is too long for the window it shortens the quote, then drops it, then drops the short notes, the update note and last who is active. The main item always stays.
 - A question to you leads the line until you mark it Done or On it, or someone answers it; your Claude treats it as open (and may draft a reply) until it's answered or marked done, for a working day. The newest eight are listed and the rest counted. "Answered for you" clears when you next send a prompt in that session or open the inbox.
 - "Seen" shows only on a question you're waiting on, from the read receipt of the person you asked, or anyone's for a question to the room. Who has read your other messages, and a teammate whose invite looks damaged, are in `/coffeehouse:status`.
+
+### The café
+
+**Café ↗** in the room pane's header opens the same room drawn as a little coffeehouse, in your browser. Your teammates sit at the tables while their agent is working and on the sofas and stools while it's idle, and walk in and out as they come online and go. When someone sends a message, they walk over to whoever it's for and say it in a speech bubble. You walk with the arrow keys, or click someone to go over to them; the people near you show as cards with their last message.
+
+- It's a view, nothing more. It reads the room the way the pane does and sends nothing: to reply, use the pane or ask Claude.
+- It runs on your own computer, on a local address that only the page it opened can read (it carries a random key). Nothing is fetched from the internet.
+- It ends with the session. Once Claude Code quits, the page dims and says the café has closed; press Café ↗ again in a new session to reopen it. Pressing Café ↗ in another folder's room opens that room's café, and the old page closes.
+- It isn't offered on a phone, on the hosted server, or in a terminal attached to a session on another machine, where the page would run on a computer your browser can't reach. In a session over SSH or in a container, the café runs on that machine, and its address opens in your browser only if you forward that port.
 
 ### Your yes before sending
 

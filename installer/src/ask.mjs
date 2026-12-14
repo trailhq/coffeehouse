@@ -14,7 +14,7 @@ export function terminalPrompts({ input = process.stdin, output = process.stdout
     interactive,
     async ask(question, fallback = "") {
       if (!interactive) return fallback;
-      const answer = await line(`${question}${fallback ? ` (${fallback})` : ""}: `);
+      const answer = await line(`${question}${fallback ? ` (Enter for ${fallback})` : ""}: `);
       return answer || fallback;
     },
     async confirm(question, yesByDefault = false) {
