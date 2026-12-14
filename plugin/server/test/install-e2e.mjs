@@ -1,6 +1,7 @@
 // End-to-end check of install ids against a running relay that keeps usage
-// counts (relay/README: bind METRICS, set METRICS_TOKEN). Four people, each
-// with a Coffeehouse folder of their own:
+// counts ("Usage counts" in the README: bind METRICS, apply the migrations,
+// set METRICS_TOKEN; locally, wrangler dev --var METRICS_TOKEN:…). Four
+// people, each with a Coffeehouse folder of their own:
 //
 //   Alex   installs today, starts a room, asks Sam something; later also
 //          uses Codex on the same machine, in another project, as "Alex Codex"
