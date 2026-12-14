@@ -1,4 +1,4 @@
--- Rebuilds the installs kept from events (migrations/0003_state.sql), to fix
+-- Rebuilds the installs kept from events (migrations/0004_state.sql), to fix
 -- a mistake in them or fill a column added later: empties the table, then
 -- stores every event again in its first order, so the triggers run over each
 -- once.

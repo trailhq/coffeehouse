@@ -1,4 +1,4 @@
-// The installs kept from events (migrations/0003_state.sql): one row per
+// The installs kept from events (migrations/0004_state.sql): one row per
 // install, kept current by triggers on events as every event is stored, and
 // rebuilt from events by scripts/rebuild-state.sql. Timestamps with their
 // time zones only: dates are worked out when a report is read.
@@ -53,15 +53,16 @@ async function story() {
 const table = (db, name, order) => db.raw.prepare(`SELECT * FROM ${name} ORDER BY ${order}`).all().map((r) => ({ ...r }));
 const tables = (db) => ({ installs: table(db, "installs", "install_id") });
 
-// Only what a report reads: the seat counts from before install ids, the
-// events, and the installs kept from them. A table nothing reads is one more
-// thing to keep right; it comes back, rebuilt from events, when a report needs it.
-test("the counts database keeps the seat counts, the events and the installs, and nothing else", opts, () => {
+// Only what a report reads: the seat counts from before install ids, the time
+// to first pull request, the events, and the installs kept from them. A table
+// nothing reads is one more thing to keep right; it comes back, rebuilt from
+// events, when a report needs it.
+test("the counts database keeps the seat counts, the time to first PR, the events and the installs, and nothing else", opts, () => {
   const names = fakeD1()
     .raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
     .all()
     .map((r) => r.name);
-  assert.deepEqual(names, ["events", "installs", "room_days", "seat_days"]);
+  assert.deepEqual(names, ["events", "installs", "pr_days", "room_days", "seat_days"]);
 });
 
 test("each event keeps the installs table current", opts, async () => {

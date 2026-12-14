@@ -329,6 +329,22 @@ export class RelayConnection {
     return false;
   }
 
+  // Runs a write to the folder from a socket's event, where a throw would end
+  // the whole server. The folder can be deleted between the check that it is
+  // still in this room and the write (another session leaving): then this
+  // connection is over. Whether the write went through.
+  // Found on 2026-12-14: the leave-start e2e lost a server now and then.
+  quietly(write) {
+    try {
+      write();
+      return true;
+    } catch (err) {
+      this.log(`coffeehouse: couldn't write to this folder's room: ${err.message}`);
+      this.stillHere();
+      return false;
+    }
+  }
+
   connect() {
     if (this.closed || !this.stillHere()) return;
     if (!this.credentialsIn) {
@@ -359,7 +375,7 @@ export class RelayConnection {
       this.features = new Set();
       this.sentKey = false;
       this.sentLook = undefined;
-      this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance });
+      if (!this.quietly(() => this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance }))) return;
       ws.send(JSON.stringify({ type: "sync", since: this.store.state().lastSeq }));
       // A message for a room waits for the relay's `rooms` frame (see there).
       for (const { frame } of this.pending.values()) if (!frame.room) ws.send(JSON.stringify(frame));
@@ -416,7 +432,9 @@ export class RelayConnection {
     ws.onclose = (event) => {
       if (this.ws === ws) this.stopWatching();
       if (!this.stillHere()) return;
-      if (this.ownsState()) this.store.updateState({ connected: false, members: [], presenceKnown: false });
+      // A write that fails closes this connection only if the folder left the
+      // room (see quietly); otherwise it reconnects as for any close.
+      this.quietly(() => this.ownsState() && this.store.updateState({ connected: false, members: [], presenceKnown: false }));
       // This member left the room (from another session in this folder, or
       // another folder with the same membership): don't take the name back.
       if (event?.code === 1000 && event?.reason === "left the room") this.refused = "you left this room";
@@ -685,7 +703,7 @@ export class RelayConnection {
     if (!this.members || !this.stillHere()) return;
     const s = this.store.state();
     if (s.connected && s.members.length && s.presenceKnown !== false) return;
-    this.store.updateState({ members: this.members, active: this.active, presenceKnown: true, connected: true, owner: this.instance });
+    this.quietly(() => this.store.updateState({ members: this.members, active: this.active, presenceKnown: true, connected: true, owner: this.instance }));
   }
 
   // Tells the relay this session had a turn, when the hooks have noted one

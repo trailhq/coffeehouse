@@ -677,6 +677,104 @@ export function membershipElsewhere(home, relayUrl, roomId, exceptDir = null) {
   return null;
 }
 
+// The relays of the rooms this person saved, in any folder, the most recently
+// saved first: the relays they already use (see pr-report.mjs). Unreadable
+// entries are skipped.
+export function savedRelays(home) {
+  const projects = path.join(home, "projects");
+  let dirs;
+  try {
+    dirs = fs.readdirSync(projects);
+  } catch {
+    return [];
+  }
+  const found = [];
+  for (const dir of dirs) {
+    const file = path.join(projects, dir, "room.json");
+    try {
+      const room = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (typeof room?.relayUrl === "string" && room.relayUrl) found.push({ url: room.relayUrl, at: fs.statSync(file).mtimeMs });
+    } catch {
+      continue;
+    }
+  }
+  return [...new Set(found.sort((a, b) => b.at - a.at).map((r) => r.url))];
+}
+
+// Runs fn holding the lock file `lock`: made with O_EXCL, waited on for up to
+// LOCK_WAIT_MS, and taken over once older than LOCK_STALE_MS (its holder hung
+// or died).
+function withLockFile(lock, fn) {
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      fs.closeSync(fs.openSync(lock, "wx", FILE_MODE));
+      break;
+    } catch (err) {
+      if (err.code !== "EEXIST") throw err;
+      try {
+        if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) fs.rmSync(lock, { force: true });
+      } catch {
+        // Released meanwhile; try again.
+      }
+      if (Date.now() > deadline) throw new Error(`coffeehouse: timed out waiting for ${lock}`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    fs.rmSync(lock, { force: true });
+  }
+}
+
+// Wakes this person's sessions fired, by room and message, in the home
+// folder: one person can be in a room from several folders (a second clone,
+// a plain folder that joined with the same name), and each folder's own
+// claim (wakeSeq in its hook state) can't see the others'. The first of them
+// to claim a message here wakes for it; the rest don't. A review request
+// whose wake fired no longer waits for another (see reviewAsksWaiting).
+// The newest few hundred are kept.
+const WAKE_CLAIMS_FILE = "wake-claims.json";
+const WAKE_CLAIMS_MAX = 500;
+const claimKey = (roomId, seq) => `${roomId}:${seq}`;
+
+function wakeClaims(home) {
+  try {
+    const all = JSON.parse(fs.readFileSync(path.join(home, WAKE_CLAIMS_FILE), "utf8"));
+    return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+  } catch {
+    return {};
+  }
+}
+
+export function memberWakeFired(home, roomId, seq) {
+  return Number.isFinite(wakeClaims(home)[claimKey(roomId, seq)]);
+}
+
+// Claims the wake for message `seq` of room `roomId` for this person: true if
+// this call took it, false if one of their sessions already had.
+export function claimMemberWake(home, roomId, seq, now = Date.now()) {
+  fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
+  return withLockFile(path.join(home, "wake-claims.lock"), () => {
+    const all = wakeClaims(home);
+    const key = claimKey(roomId, seq);
+    if (Number.isFinite(all[key])) return false;
+    all[key] = now;
+    const kept = Object.fromEntries(
+      Object.entries(all)
+        .filter(([, at]) => Number.isFinite(at))
+        .sort(([, a], [, b]) => b - a)
+        .slice(0, WAKE_CLAIMS_MAX),
+    );
+    const file = path.join(home, WAKE_CLAIMS_FILE);
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(kept, null, 2), { mode: FILE_MODE });
+    fs.renameSync(tmp, file);
+    return true;
+  });
+}
+
 // Memberships given up by leaving, so rejoining under the same name works.
 // Leaving asks the relay to free the name (see leaveRoom), but a relay from
 // before that, or one that can't be reached, keeps the name with the member
@@ -754,6 +852,8 @@ export function isRoomId(id) {
 // connection) is the coffeehouse's, and a room's view reads it from there.
 // reactionsTold: how far the reactions Claude was told of go, by message
 // number, which each room counts on its own.
+// Hook state that counts a room's messages by number (see clearRoomData).
+const HOOK_SEQ_MARKS = ["wakeSeq", "notifiedSeq", "toolNotifiedSeq", "toldFor", "stopToldFor", "lookedSeq", "repliesReadSeq", "pendingWake", "wakeReview", "wakeRulesText"];
 const ROOM_STATE = ["lastSeq", "readSeq", "receiptSeq", "reads", "unreadable", "reactionsTold"];
 
 export class Store {
@@ -1077,28 +1177,7 @@ export class Store {
   // Runs fn while holding a lock file shared by this folder's processes. A
   // lock older than LOCK_STALE_MS was left by a process that died.
   withLock(name, fn) {
-    const lock = this.file(name);
-    const deadline = Date.now() + LOCK_WAIT_MS;
-    for (;;) {
-      try {
-        fs.closeSync(fs.openSync(lock, "wx", FILE_MODE));
-        break;
-      } catch (err) {
-        if (err.code !== "EEXIST") throw err;
-        try {
-          if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) fs.rmSync(lock, { force: true });
-        } catch {
-          // Released meanwhile; try again.
-        }
-        if (Date.now() > deadline) throw new Error(`coffeehouse: timed out waiting for ${lock}`);
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
-      }
-    }
-    try {
-      return fn();
-    } finally {
-      fs.rmSync(lock, { force: true });
-    }
+    return withLockFile(this.file(name), fn);
   }
 
   // Messages from other people that I haven't read yet.
@@ -1297,6 +1376,9 @@ export class Store {
       if (name === "activity.json" || name === "hook-state.json" || name.endsWith(".lock")) continue;
       fs.rmSync(path.join(this.dir, name), { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
+    // The hooks' marks of how far they told or woke for the old room's
+    // messages would hide the new room's, whose numbers start again at 1.
+    if (names.includes("hook-state.json")) this.updateHookState(() => Object.fromEntries(HOOK_SEQ_MARKS.map((k) => [k, undefined])));
   }
 
   // Deletes this folder's room and everything kept for it. Another process

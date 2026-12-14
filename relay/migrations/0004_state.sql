@@ -1,4 +1,4 @@
--- The installs, kept from events (see migrations/0002_events.sql): one row
+-- The installs, kept from events (see migrations/0003_events.sql): one row
 -- per install. Triggers keep it current as each event is stored, in the same
 -- transaction, so an event and its effect land together or not at all.
 -- Events stay the truth: scripts/rebuild-state.sql rebuilds it from them, and

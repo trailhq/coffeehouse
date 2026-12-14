@@ -154,6 +154,21 @@ test("a connection writes nothing into its folder once the folder has left its r
   assert.ok(!conn.ws, "and doesn't connect again");
 });
 
+test("clearing a folder for a new room keeps the hooks' sessions but drops their marks of the old room's messages", () => {
+  const store = new Store(tmpHome(), "/projects/demo");
+  store.saveRoom({ relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" });
+  store.appendMessage({ seq: 745, ts: 0, from: "Shrish", kind: "tell", body: "old" });
+  store.updateHookState({ sessions: { s1: 1 }, wakeSeq: 745, toldFor: { s1: 745 }, stopToldFor: { s1: 745 }, notifiedSeq: 745 });
+  fs.rmSync(store.file("room.json"));
+  store.clearRoomData();
+  assert.deepEqual(store.messages(), []);
+  const h = store.hookState();
+  assert.deepEqual(h.sessions, { s1: 1 });
+  assert.equal(h.wakeSeq, undefined);
+  assert.equal(h.toldFor, undefined);
+  assert.equal(h.notifiedSeq, 0);
+});
+
 test("presence keeps only plain names", async () => {
   const store = new Store(tmpHome(), "/projects/demo");
   const room = { relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" };

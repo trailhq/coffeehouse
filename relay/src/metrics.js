@@ -10,7 +10,7 @@
 //
 // Installs count people rather than names: an install is one Coffeehouse
 // folder on one machine, under an id the plugin made for this relay alone.
-// Its P0 events (migrations/0002_events.sql) say which agents and versions it
+// Its P0 events (migrations/0003_events.sql) say which agents and versions it
 // runs and which coffeehouses and rooms it started, joined and sent in, by
 // the same hashes, so the counts can link one install's coffeehouses. Never a
 // name, a room id or message text. The relay works each event out from what
@@ -20,11 +20,23 @@
 // A client that connects with count=0 is left out entirely (see index.js);
 // the plugin sends that for anyone who opted out.
 //
-//   GET /metrics   Authorization: Bearer <METRICS_TOKEN>   -> report()
+// Time to first pull request: a session, in a room or not, tells the relay
+// once how many minutes passed from its first prompt to its first pull
+// request, and whether it was in a room then. That's all it sends: no room,
+// name, repo or link, and nothing that ties one report to another. A client
+// that opted out sends none.
+//
+//   GET  /metrics      Authorization: Bearer <METRICS_TOKEN>   -> report()
+//   POST /metrics/pr   { minutes, inRoom }                     -> 204 (prResponse)
 
 import { safeEqual, sha256 } from "./protocol.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+// The most minutes a report may give: a week. A session open longer than
+// that reports a week (the plugin caps it), so the table stays small and an
+// outlier can't skew an average without bound.
+export const MAX_PR_MINUTES = 7 * 24 * 60;
 
 export function utcDay(ms) {
   return new Date(ms).toISOString().slice(0, 10);
@@ -307,10 +319,24 @@ export class Metrics {
       .run();
   }
 
+  // A session opened its first pull request `minutes` after its first
+  // prompt, in a room or not.
+  async prOpened({ minutes, inRoom }, now = Date.now()) {
+    if (!this.db) return;
+    await this.db
+      .prepare(
+        `INSERT INTO pr_days (day, in_room, minutes, prs) VALUES (?, ?, ?, 1)
+         ON CONFLICT (day, in_room, minutes) DO UPDATE SET prs = prs + 1`,
+      )
+      .bind(utcDay(now), inRoom ? 1 : 0, minutes)
+      .run();
+  }
+
   // The numbers as of `today` (a UTC YYYY-MM-DD), led by the installs that
   // joined and sent a first message (see firstMessage); then active seats over
   // 1, 7 and 30 days, a 30-day daily series, weekly retention by first-seen
-  // week, and each recent day's new users with who came back the next day.
+  // week, time to first PR, and each recent day's new users with who came
+  // back the next day.
   async report(today = utcDay(Date.now())) {
     if (!this.db) throw new Error("metrics are off: bind a D1 database as METRICS");
     const all = async (sql, ...args) => (await this.db.prepare(sql).bind(...args).all()).results;
@@ -377,6 +403,20 @@ export class Metrics {
       )
     )[0];
 
+    // Time to first PR over the 30 days, in a room and not: how many
+    // sessions, and the median minutes.
+    const prRows = await all(
+      `SELECT in_room, minutes, SUM(prs) AS prs FROM pr_days WHERE day >= ? AND day <= ?
+       GROUP BY in_room, minutes ORDER BY in_room, minutes`,
+      from,
+      today,
+    );
+    const timeToPr = {
+      note: "Sent by plugins without signing in, so anyone can add to it: a rough figure, not a measurement.",
+      inRoom: prSummary(prRows.filter((r) => r.in_room === 1)),
+      notInRoom: prSummary(prRows.filter((r) => r.in_room === 0)),
+    };
+
     return {
       asOf: today,
       firstMessage: await this.firstMessage(today, all),
@@ -385,6 +425,7 @@ export class Metrics {
       totals,
       daily,
       retention,
+      timeToPr,
       cohorts: await this.cohorts(today, all),
     };
   }
@@ -455,6 +496,50 @@ export class Metrics {
         return { cohort, newUsers: ids.length, d1Usage, d1Rate: rate(d1Usage, ids.length) };
       });
   }
+}
+
+// { prs, medianMinutes } from rows of { minutes, prs } sorted by minutes.
+function prSummary(rows) {
+  const prs = rows.reduce((n, r) => n + r.prs, 0);
+  if (!prs) return { prs: 0, medianMinutes: null };
+  let seen = 0;
+  for (const r of rows) {
+    seen += r.prs;
+    if (seen * 2 >= prs) return { prs, medianMinutes: r.minutes };
+  }
+}
+
+// A time-to-PR report as the plugin sends it, or null when it isn't one:
+// whole minutes from 0 to MAX_PR_MINUTES and a boolean, nothing else.
+export function parsePrReport(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const keys = Object.keys(body);
+  if (keys.length !== 2 || !keys.includes("minutes") || !keys.includes("inRoom")) return null;
+  const { minutes, inRoom } = body;
+  if (!Number.isInteger(minutes) || minutes < 0 || minutes > MAX_PR_MINUTES || typeof inRoom !== "boolean") return null;
+  return { minutes, inRoom };
+}
+
+// POST /metrics/pr. 404 when metrics are off, so a deployment without them
+// doesn't advertise the route; the caller rate-limits it per address first.
+//
+// Anyone can call it: a report needs no sign-in, since sessions outside a room
+// have none to give. So the figure it feeds can be skewed, and the report says
+// so where it shows it. The body is a few bytes; a longer one is refused before
+// it is read, by its Content-Length, and again by what arrives.
+export async function prResponse(request, env) {
+  if (!env.METRICS) return new Response("not found", { status: 404 });
+  const declared = Number(request.headers.get("Content-Length") ?? 0);
+  if (!Number.isFinite(declared) || declared > 200) return new Response("too long", { status: 413 });
+  const text = await request.text().catch(() => "");
+  if (text.length > 200) return new Response("too long", { status: 413 });
+  let report = null;
+  try {
+    report = parsePrReport(JSON.parse(text));
+  } catch {}
+  if (!report) return new Response("expected { minutes, inRoom }", { status: 400 });
+  await new Metrics(env.METRICS).prOpened(report);
+  return new Response(null, { status: 204 });
 }
 
 // GET /metrics. 404 when metrics are off or no METRICS_TOKEN is set, so a
