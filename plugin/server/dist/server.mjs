@@ -41839,8 +41839,27 @@ var Store = class _Store {
   }
   // Leaves the coffeehouse and deletes the local copy, rooms and all. On a
   // room's own store: forgets only that room's local copy.
+  // Deletes what is kept for a room in this folder (messages, reactions, its
+  // state, its rooms), and keeps what is the person's own: when they last
+  // used the session (activity.json), the hooks' record of the folder's
+  // sessions (hook-state.json), and any lock another process holds.
+  clearRoomData() {
+    let names = [];
+    try {
+      names = fs3.readdirSync(this.dir);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      if (name === "activity.json" || name === "hook-state.json" || name.endsWith(".lock")) continue;
+      fs3.rmSync(path3.join(this.dir, name), { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    }
+  }
+  // Deletes this folder's room and everything kept for it. Another process
+  // sharing the folder may be writing into it at that moment (rmSync then
+  // fails with ENOTEMPTY): tried again a few times.
   leave() {
-    fs3.rmSync(this.dir, { recursive: true, force: true });
+    fs3.rmSync(this.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 };
 
@@ -43171,8 +43190,28 @@ var RelayConnection = class {
     u.searchParams.set("rooms", "1");
     return u.toString();
   }
+  // Whether the folder is still in the room this connection is for. Another
+  // process sharing the folder (a second session there) may have left it, or
+  // left and started another room: then this connection is over, and never
+  // writes the room it was for into the folder.
+  // Found on 2026-12-13: leaving closes every connection under the leaver's
+  // member secret, a second session's included. That session reconnected to
+  // the old room, asked for its history from the folder's now empty state,
+  // and wrote all of it into the new room started there a moment later.
+  stillHere() {
+    let saved = null;
+    try {
+      saved = this.store.room();
+    } catch {
+      saved = null;
+    }
+    if (saved?.room === this.room.room) return true;
+    if (!this.closed) this.log(`coffeehouse: this folder is no longer in room ${this.room.room}; closing its connection`);
+    this.close();
+    return false;
+  }
   connect() {
-    if (this.closed) return;
+    if (this.closed || !this.stillHere()) return;
     if (!this.credentialsIn) {
       this.readsHeaders().then(
         () => this.connect(),
@@ -43187,6 +43226,7 @@ var RelayConnection = class {
     const ws = new WebSocketImpl(this.url(), this.credentialsIn === "headers" ? { headers: this.credentialHeaders() } : void 0);
     this.ws = ws;
     ws.onopen = () => {
+      if (!this.stillHere()) return;
       this.backoff = 1e3;
       this.lastError = null;
       this.members = null;
@@ -43237,7 +43277,9 @@ var RelayConnection = class {
     };
     ws.onclose = (event) => {
       if (this.ws === ws) this.stopWatching();
+      if (!this.stillHere()) return;
       if (this.ownsState()) this.store.updateState({ connected: false, members: [], presenceKnown: false });
+      if (event?.code === 1e3 && event?.reason === "left the room") this.refused = "you left this room";
       if (event?.code === 4003) this.refused = event.reason || "removed from this room by its owner";
       if (event?.code === 4001) {
         this.authFailed = true;
@@ -43254,6 +43296,7 @@ var RelayConnection = class {
     };
   }
   async handle(raw) {
+    if (this.closed || !this.stillHere()) return;
     const frame = JSON.parse(raw);
     if (frame.type === "presence") {
       const members2 = Array.isArray(frame.members) ? frame.members.filter(isPlainName) : [];
@@ -43444,7 +43487,7 @@ var RelayConnection = class {
   // after the relay's last presence frame), put back what this connection
   // knows, so the status doesn't stay wrong until someone joins or leaves.
   reassert() {
-    if (!this.members) return;
+    if (!this.members || !this.stillHere()) return;
     const s = this.store.state();
     if (s.connected && s.members.length && s.presenceKnown !== false) return;
     this.store.updateState({ members: this.members, active: this.active, presenceKnown: true, connected: true, owner: this.instance });
@@ -43506,6 +43549,7 @@ var RelayConnection = class {
   renewWith(token) {
     return signInToRelay(this.room, token).then(({ login, owner }) => {
       this.log("coffeehouse: renewed GitHub sign-in");
+      if (!this.stillHere()) return false;
       this.store.saveRoom({ ...this.store.room(), github: { token, login, owner: owner === true, checkedAt: Date.now() } });
       this.connect();
       return true;
@@ -44043,9 +44087,21 @@ function followProject() {
   if (room) connect(room);
   else autoJoin();
 }
+function followRoom() {
+  if (!connection) return;
+  const now = store.room();
+  if (now?.room === connection.room.room) return;
+  log(`coffeehouse: this folder left room ${connection.room.room}${now ? ` for room ${now.room}` : ""}`);
+  connection.close();
+  connection = null;
+  forgetRoomInMemory();
+  store = new Store(home, store.projectDir);
+  if (now) connect(store.room());
+}
 function safeFollow() {
   try {
     followProject();
+    followRoom();
     registerIfShared();
   } catch (err) {
     log(`coffeehouse: couldn't follow the session's folder: ${err.message}`);
@@ -44265,6 +44321,7 @@ tool(
       return fail(startFailure(err, relayUrl, BUILT_IN_RELAY));
     }
     const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member, creator: true, visibility, ...share_with_repo && { repoShare: true }, ...separate && { label: purpose } };
+    beginEmpty(store);
     store.saveRoom(room);
     connect(room);
     quietSignIn(room);
@@ -44621,6 +44678,7 @@ tool(
     }
     const label = joinedRoomName(parts, chosen);
     const room = { ...credentials, name: name.trim(), member, ...label && { label }, ...pasted && !ticket && { code: pasted }, ...by && by !== name.trim() && { invitedBy: by } };
+    beginEmpty(store);
     store.saveRoom(room);
     connect(room);
     quietSignIn(room);
@@ -44709,6 +44767,7 @@ async function joinPublished(target, { published: published2, name, member }) {
     if (store !== target || target.room()) return;
   }
   const room = { ...credentials, name, member: member ?? newMemberSecret(), ...roomName && { label: roomName } };
+  beginEmpty(target);
   target.saveRoom(room);
   connect(room);
   quietSignIn(room);
@@ -45592,6 +45651,7 @@ tool(
       }
       connection?.close();
       connection = null;
+      forgetRoomInMemory();
       store = new Store(home, store.projectDir);
       return text(`This worktree left the room. Its clone, ${clone2}, and the clone's other worktrees are still in it. Start or join a room here to give this worktree one of its own.`);
     }
@@ -45606,6 +45666,8 @@ tool(
     }
     const nameNote = await giveNameBack(left, kept);
     store.leave();
+    forgetRoomInMemory();
+    store = new Store(home, store.projectDir);
     try {
       noteAutoJoin(home, store.projectDir, { state: "left", room: left.room, at: Date.now() });
     } catch (err) {
@@ -45614,6 +45676,18 @@ tool(
     return text(`Left the room and deleted the local messages. Teammates keep their own copies.${nameNote}`);
   }
 );
+function beginEmpty(s) {
+  if (!s.room()) s.clearRoomData();
+}
+function forgetRoomInMemory() {
+  drafted = null;
+  draftedPost = null;
+  draftedDecisions = null;
+  signIn = null;
+  registerTried = null;
+  standingCodeRun = null;
+  repoRooms = [];
+}
 async function giveNameBack(left, kept) {
   if (!isPlainName(left.name)) return "";
   const name = left.name;

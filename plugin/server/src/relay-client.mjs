@@ -292,8 +292,29 @@ export class RelayConnection {
     return u.toString();
   }
 
+  // Whether the folder is still in the room this connection is for. Another
+  // process sharing the folder (a second session there) may have left it, or
+  // left and started another room: then this connection is over, and never
+  // writes the room it was for into the folder.
+  // Found on 2026-12-13: leaving closes every connection under the leaver's
+  // member secret, a second session's included. That session reconnected to
+  // the old room, asked for its history from the folder's now empty state,
+  // and wrote all of it into the new room started there a moment later.
+  stillHere() {
+    let saved = null;
+    try {
+      saved = this.store.room();
+    } catch {
+      saved = null;
+    }
+    if (saved?.room === this.room.room) return true;
+    if (!this.closed) this.log(`coffeehouse: this folder is no longer in room ${this.room.room}; closing its connection`);
+    this.close();
+    return false;
+  }
+
   connect() {
-    if (this.closed) return;
+    if (this.closed || !this.stillHere()) return;
     if (!this.credentialsIn) {
       this.readsHeaders().then(
         () => this.connect(),
@@ -309,6 +330,7 @@ export class RelayConnection {
     this.ws = ws;
 
     ws.onopen = () => {
+      if (!this.stillHere()) return;
       this.backoff = 1000;
       this.lastError = null;
       // Who is online is unknown until this connection's first presence frame.
@@ -377,7 +399,11 @@ export class RelayConnection {
 
     ws.onclose = (event) => {
       if (this.ws === ws) this.stopWatching();
+      if (!this.stillHere()) return;
       if (this.ownsState()) this.store.updateState({ connected: false, members: [], presenceKnown: false });
+      // This member left the room (from another session in this folder, or
+      // another folder with the same membership): don't take the name back.
+      if (event?.code === 1000 && event?.reason === "left the room") this.refused = "you left this room";
       // 4003: the room's owner removed this member. 4001: the room now
       // requires sign-in (or this account signed in under another name).
       if (event?.code === 4003) this.refused = event.reason || "removed from this room by its owner";
@@ -397,6 +423,7 @@ export class RelayConnection {
   }
 
   async handle(raw) {
+    if (this.closed || !this.stillHere()) return;
     const frame = JSON.parse(raw);
     if (frame.type === "presence") {
       // A presence frame comes from a live connection, so it's the truth:
@@ -627,7 +654,7 @@ export class RelayConnection {
   // after the relay's last presence frame), put back what this connection
   // knows, so the status doesn't stay wrong until someone joins or leaves.
   reassert() {
-    if (!this.members) return;
+    if (!this.members || !this.stillHere()) return;
     const s = this.store.state();
     if (s.connected && s.members.length && s.presenceKnown !== false) return;
     this.store.updateState({ members: this.members, active: this.active, presenceKnown: true, connected: true, owner: this.instance });
@@ -698,6 +725,7 @@ export class RelayConnection {
     return signInToRelay(this.room, token)
       .then(({ login, owner }) => {
         this.log("coffeehouse: renewed GitHub sign-in");
+        if (!this.stillHere()) return false;
         this.store.saveRoom({ ...this.store.room(), github: { token, login, owner: owner === true, checkedAt: Date.now() } });
         this.connect();
         return true;

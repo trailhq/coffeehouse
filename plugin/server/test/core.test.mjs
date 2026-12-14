@@ -133,6 +133,27 @@ test("a message replayed from another room is dropped", async () => {
   assert.deepEqual(await receive("Shrish", { from: "Shrish", id: "m1", room: "other-room" }), []);
 });
 
+// Found on 2026-12-13: a second session's connection to a room the folder
+// had left wrote that room's whole history into the room started there next.
+test("a connection writes nothing into its folder once the folder has left its room, and closes", async () => {
+  const store = new Store(tmpHome(), "/projects/demo");
+  const room = { relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" };
+  store.saveRoom(room);
+  const conn = new RelayConnection({ store, room });
+  // Another session in the folder leaves, and starts a new room.
+  store.leave();
+  store.saveRoom({ ...room, room: "r2", key: newKey(), member: "new" });
+  const payload = await encrypt(room.key, { v: 1, kind: "ask", body: "old room's question", from: "Shrish", id: "m1" }, "r1");
+  await conn.handle(JSON.stringify({ type: "msg", seq: 745, ts: 0, from: "Shrish", id: "m1", payload }));
+  await conn.handle(JSON.stringify({ type: "presence", members: ["Me", "Shrish"] }));
+  assert.deepEqual(store.messages(), []);
+  assert.equal(store.state().lastSeq, 0);
+  assert.deepEqual(store.state().members ?? [], []);
+  assert.equal(conn.closed, true, "it closed itself");
+  conn.connect();
+  assert.ok(!conn.ws, "and doesn't connect again");
+});
+
 test("presence keeps only plain names", async () => {
   const store = new Store(tmpHome(), "/projects/demo");
   const room = { relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" };

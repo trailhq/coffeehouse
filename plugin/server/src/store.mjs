@@ -345,25 +345,43 @@ export function projectDirFrom(env = process.env, fallback = process.cwd()) {
 // app made (see isSpareFolder) counts only while the hook runs inside it.
 // The room pane, which runs the same script, tells it no `cwd` and gets the
 // current folder as CLAUDE_PROJECT_DIR.
+//
+// The filesystem's root and the home folder hold every folder, so neither is a
+// project a session moves within: a session that started in "/" (as one with
+// no folder chosen can) and moved to a folder of its own is in that folder,
+// not still in "/" and its room. Neither is reached by looking upwards either.
+// Found on 2026-12-13: a session in "/" moved to a new folder, left and
+// started a room there, and both rooms were kept as "/".
 export function hookProjectDir(env, cwd, bound, home = homeDir(env)) {
   if (!cwd) return projectDirFrom(env, process.cwd());
   const named = projectDirFrom(env, null);
-  const anchor = [named, bound].find((dir) => dir && !isSpareFolder(dir) && isWithin(cwd, dir));
+  const holdsAll = (dir) => dir && isEverything(dir) && !samePath(dir, cwd);
+  const anchor = [named, bound].find((dir) => dir && !isSpareFolder(dir) && !holdsAll(dir) && isWithin(cwd, dir));
   if (anchor) return roomFolderUpTo(cwd, anchor, home) ?? anchor;
   if (named && isSpareFolder(named) && isWithin(cwd, named)) return named;
   const repo = gitRoot(cwd);
   const found = roomFolderUpTo(cwd, repo, home);
   if (found) return found;
   if (repo) return repo;
-  return [bound, named].find((dir) => dir && !isSpareFolder(dir)) ?? cwd;
+  return [bound, named].find((dir) => dir && !isSpareFolder(dir) && !holdsAll(dir)) ?? cwd;
 }
+
+// The filesystem's root, or the person's home folder.
+function isEverything(dir, userHome = os.homedir()) {
+  const at = realOrResolved(dir);
+  return at === path.parse(at).root || at === realOrResolved(userHome);
+}
+const samePath = (a, b) => realOrResolved(a) === realOrResolved(b);
 
 // The nearest folder from `dir` up to `top` (or the filesystem's root) that
 // has a room on this machine or a published room; null when none does.
 function roomFolderUpTo(dir, top, home) {
   const stop = top ? realOrResolved(top) : null;
-  let at = realOrResolved(dir);
+  const start = realOrResolved(dir);
+  let at = start;
   for (;;) {
+    // Going up stops short of the root and the home folder (see hookProjectDir).
+    if (at !== start && at !== stop && isEverything(at)) return null;
     if (new Store(home, at).room() || repoInvite(at)) return at;
     if (at === stop) return null;
     const up = path.dirname(at);
@@ -1264,7 +1282,27 @@ export class Store {
 
   // Leaves the coffeehouse and deletes the local copy, rooms and all. On a
   // room's own store: forgets only that room's local copy.
+  // Deletes what is kept for a room in this folder (messages, reactions, its
+  // state, its rooms), and keeps what is the person's own: when they last
+  // used the session (activity.json), the hooks' record of the folder's
+  // sessions (hook-state.json), and any lock another process holds.
+  clearRoomData() {
+    let names = [];
+    try {
+      names = fs.readdirSync(this.dir);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      if (name === "activity.json" || name === "hook-state.json" || name.endsWith(".lock")) continue;
+      fs.rmSync(path.join(this.dir, name), { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    }
+  }
+
+  // Deletes this folder's room and everything kept for it. Another process
+  // sharing the folder may be writing into it at that moment (rmSync then
+  // fails with ENOTEMPTY): tried again a few times.
   leave() {
-    fs.rmSync(this.dir, { recursive: true, force: true });
+    fs.rmSync(this.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 }

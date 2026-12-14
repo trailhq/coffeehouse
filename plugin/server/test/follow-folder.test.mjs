@@ -34,6 +34,20 @@ test("a session started in repo A that moves to repo B is in repo B, and back in
   assert.equal(hookProjectDir(env(a), path.join(a, "src"), b, home), a);
 });
 
+// Found on 2026-12-13: a desktop-app session started in "/" was in a room
+// there, moved to a folder of its own, left and started a new room; the cwd
+// change never counted ("/" holds every folder), so both rooms were "/".
+test("a session that started in the filesystem's root and moves to a folder is in that folder, not the root's room", () => {
+  const { home, b, plain } = world();
+  new Store(home, "/").saveRoom({ ...ROOM, room: "b".repeat(24) });
+  const fromRoot = { CLAUDE_PROJECT_DIR: "/" };
+  assert.equal(hookProjectDir(fromRoot, "/", null, home), "/", "in the root itself, the root's room");
+  assert.equal(hookProjectDir(fromRoot, plain, "/", home), plain, "a plain folder is its own, not the root's room");
+  assert.equal(hookProjectDir(fromRoot, path.join(b, "src"), "/", home), b, "a repo is its root");
+  assert.equal(hookProjectDir(fromRoot, plain, plain, home), plain, "and stays there");
+  assert.equal(hookProjectDir({}, plain, "/", home), plain, "recorded as the root by an older version: the same");
+});
+
 test("a cd into a subfolder, or out of every repo, keeps the room", () => {
   const { home, a, plain } = world();
   assert.equal(hookProjectDir(env(a), path.join(a, "src"), a, home), a);

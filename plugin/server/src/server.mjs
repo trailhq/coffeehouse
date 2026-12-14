@@ -329,9 +329,26 @@ function followProject() {
   else autoJoin();
 }
 
+// Another process sharing this folder (a second session there) left its room,
+// or left and started or joined another: this server's connection is for a
+// room the folder is no longer in. It is closed, with what was held for that
+// room, and the room the folder is in now, if any, is connected.
+function followRoom() {
+  if (!connection) return;
+  const now = store.room();
+  if (now?.room === connection.room.room) return;
+  log(`coffeehouse: this folder left room ${connection.room.room}${now ? ` for room ${now.room}` : ""}`);
+  connection.close();
+  connection = null;
+  forgetRoomInMemory();
+  store = new Store(home, store.projectDir);
+  if (now) connect(store.room());
+}
+
 function safeFollow() {
   try {
     followProject();
+    followRoom();
     registerIfShared();
   } catch (err) {
     log(`coffeehouse: couldn't follow the session's folder: ${err.message}`);
@@ -653,6 +670,7 @@ tool(
       return fail(startFailure(err, relayUrl, BUILT_IN_RELAY));
     }
     const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member, creator: true, visibility, ...(share_with_repo && { repoShare: true }), ...(separate && { label: purpose }) };
+    beginEmpty(store);
     store.saveRoom(room);
     connect(room);
     quietSignIn(room);
@@ -1099,6 +1117,7 @@ tool(
     // hands out the same one, and it tells a newer code in the repo apart. A
     // private room's code worked once and is gone.
     const room = { ...credentials, name: name.trim(), member, ...(label && { label }), ...(pasted && !ticket && { code: pasted }), ...(by && by !== name.trim() && { invitedBy: by }) };
+    beginEmpty(store);
     store.saveRoom(room);
     connect(room);
     quietSignIn(room);
@@ -1214,6 +1233,7 @@ async function joinPublished(target, { published, name, member }) {
     if (store !== target || target.room()) return; // the session moved on, or joined, while it was looked up
   }
   const room = { ...credentials, name, member: member ?? newMemberSecret(), ...(roomName && { label: roomName }) };
+  beginEmpty(target);
   target.saveRoom(room);
   connect(room);
   quietSignIn(room);
@@ -2276,6 +2296,7 @@ tool(
       }
       connection?.close();
       connection = null;
+      forgetRoomInMemory();
       store = new Store(home, store.projectDir);
       return text(`This worktree left the room. Its clone, ${clone}, and the clone's other worktrees are still in it. Start or join a room here to give this worktree one of its own.`);
     }
@@ -2293,6 +2314,8 @@ tool(
     }
     const nameNote = await giveNameBack(left, kept);
     store.leave();
+    forgetRoomInMemory();
+    store = new Store(home, store.projectDir);
     // Left by the person: this folder's room isn't joined by itself again.
     try {
       noteAutoJoin(home, store.projectDir, { state: "left", room: left.room, at: Date.now() });
@@ -2302,6 +2325,27 @@ tool(
     return text(`Left the room and deleted the local messages. Teammates keep their own copies.${nameNote}`);
   },
 );
+
+// A folder with no room starts one from nothing: whatever is left in its
+// state folder for a room (written by another process sharing it, for the
+// room it was in) is deleted before the new room is saved, so a new room never
+// shows an old room's messages, members, read marks or questions.
+function beginEmpty(s) {
+  if (!s.room()) s.clearRoomData();
+}
+
+// What this server holds in memory for the room it was in: drafts waiting for
+// the person's yes, a sign-in under way, codes and lists made for that room.
+// None of it carries over to a room started or joined next.
+function forgetRoomInMemory() {
+  drafted = null;
+  draftedPost = null;
+  draftedDecisions = null;
+  signIn = null;
+  registerTried = null;
+  standingCodeRun = null;
+  repoRooms = [];
+}
 
 // Tells the room's relay that this member left, so its name is free for
 // anyone, this person included. Not when another folder on this computer (a
