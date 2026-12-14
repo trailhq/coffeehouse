@@ -23,7 +23,7 @@ import { noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
 import type { Screen, Seat } from './house-scene'
 import { HOME, back, go, makeAgentPrompt, peopleOf, stopAgentPrompt } from './house-scene'
-import type { Target } from './house-screens'
+import type { SendBox, Target } from './house-screens'
 import { drawHouse } from './house-screens'
 
 const PANE = 'house-next'
@@ -45,6 +45,13 @@ const making = atom({ plugin: 'coffeehouse', key: 'houseMaking' } as const, fals
 const invite = atom({ plugin: 'coffeehouse', key: 'houseInvite' } as const, null, { shape: 'house-invite-1' })
 const copied = atom({ plugin: 'coffeehouse', key: 'houseCopied' } as const, false)
 const draft = atom({ plugin: 'coffeehouse', key: 'houseDraft' } as const, '')
+// What the box is drawn holding: null leaves it the person's own typing,
+// which the app keeps through every redraw; a string puts that text in it.
+// Typing redraws nothing but the send icon (words or none) and the box's
+// height: a redraw on every key moved the pane while the person typed.
+const drawnDraft = atom({ plugin: 'coffeehouse', key: 'houseDrawnDraft' } as const, null as string | null)
+const hasDraft = atom({ plugin: 'coffeehouse', key: 'houseHasDraft' } as const, false)
+const longDraft = atom({ plugin: 'coffeehouse', key: 'houseLongDraft' } as const, false)
 const askTo = atom({ plugin: 'coffeehouse', key: 'houseTo' } as const, null as string | null)
 const replyTo = atom({ plugin: 'coffeehouse', key: 'houseReplyTo' } as const, null as HouseReply | null, { shape: 'house-reply-1' })
 const sending = atom({ plugin: 'coffeehouse', key: 'houseSending' } as const, false)
@@ -52,6 +59,8 @@ const forYouOnly = atom({ plugin: 'coffeehouse', key: 'houseForYou' } as const, 
 const faces = atom({ plugin: 'coffeehouse', key: 'houseFaces' } as const, 'initials' as FaceStyle)
 const look = atom({ plugin: 'coffeehouse', key: 'houseLook' } as const, null as CharacterLook | null, { shape: 'house-look-1' })
 const replyText = atom({ plugin: 'coffeehouse', key: 'houseReplyText' } as const, '')
+const drawnReply = atom({ plugin: 'coffeehouse', key: 'houseDrawnReply' } as const, null as string | null)
+const hasReply = atom({ plugin: 'coffeehouse', key: 'houseHasReply' } as const, false)
 const roomName = atom({ plugin: 'coffeehouse', key: 'houseRoomName' } as const, '')
 const lookOpen = atom({ plugin: 'coffeehouse', key: 'houseLookOpen' } as const, false)
 const roomPrivate = atom({ plugin: 'coffeehouse', key: 'houseRoomPrivate' } as const, false)
@@ -112,7 +121,10 @@ async function projectDir($: EngineInterface): Promise<string> {
 }
 
 async function checkInbox($: EngineInterface, args: string[]): Promise<unknown> {
-  const env = { CLAUDE_PROJECT_DIR: await projectDir($) }
+  // CLAUDE_PID names this session, so the script reads the folder its hooks
+  // recorded for it, the one Coffeehouse's server sends from.
+  const pid = await $.process.hookEnv().then(h => h.CLAUDE_PID, () => undefined)
+  const env = { CLAUDE_PROJECT_DIR: await projectDir($), ...(pid && /^\d+$/.test(pid) ? { CLAUDE_PID: pid } : {}) }
   const script = [`${$.plugin.root}/hooks/check-inbox.mjs`, ...args]
   let ran
   try {
@@ -197,6 +209,40 @@ async function goTo($: EngineInterface, to: Screen): Promise<void> {
   if (to.kind === 'invite' || to.kind === 'newroom') toFoot($)
 }
 
+// The person typed in the box at the foot: the app keeps their words, so
+// the pane is redrawn only when the send icon or the box's height changes.
+async function typeFoot($: EngineInterface, text: string): Promise<void> {
+  await update($, draft, () => text)
+  if ((await read($, drawnDraft)) !== null) await update($, drawnDraft, () => null)
+  const has = text.trim() !== ''
+  const long = text.length > 40 || text.includes('\n')
+  if ((await read($, hasDraft)) !== has) await update($, hasDraft, () => has)
+  if ((await read($, longDraft)) !== long) await update($, longDraft, () => long)
+}
+
+// Puts this text in the box at the foot. Emptying it after a send redraws
+// it with '' where it was drawn holding the person's typing, so the app
+// drops what was typed.
+async function setFoot($: EngineInterface, text: string): Promise<void> {
+  await update($, draft, () => text)
+  await update($, drawnDraft, () => text)
+  await update($, hasDraft, () => text.trim() !== '')
+  await update($, longDraft, () => text.length > 40 || text.includes('\n'))
+}
+
+async function typeReply($: EngineInterface, text: string): Promise<void> {
+  await update($, replyText, () => text)
+  if ((await read($, drawnReply)) !== null) await update($, drawnReply, () => null)
+  const has = text.trim() !== ''
+  if ((await read($, hasReply)) !== has) await update($, hasReply, () => has)
+}
+
+async function setReply($: EngineInterface, text: string): Promise<void> {
+  await update($, replyText, () => text)
+  await update($, drawnReply, () => text)
+  await update($, hasReply, () => text.trim() !== '')
+}
+
 // Who the box asks and what it answers start over, as in a new room.
 async function clearTarget($: EngineInterface): Promise<void> {
   await update($, askTo, () => null)
@@ -206,8 +252,10 @@ async function clearTarget($: EngineInterface): Promise<void> {
 // The message box's Send: the person typed these words and pressed it, so
 // they go as they are. A reply to a question answers it; a reply to anything
 // else is a tell under it; with someone picked it asks them; else it tells
-// the room.
-async function sendFromPane($: EngineInterface, typed: string, target: Target): Promise<void> {
+// the room. `box` is the field the words were typed in, the one emptied once
+// they go: the box at the foot replies too while a message is open, so who
+// gets the words doesn't say which box held them.
+async function sendFromPane($: EngineInterface, typed: string, target: Target, box: SendBox = 'foot'): Promise<void> {
   const body = typed.trim()
   if (!body || (await read($, sending))) return
   const v = await read($, view)
@@ -228,8 +276,8 @@ async function sendFromPane($: EngineInterface, typed: string, target: Target): 
     const queued = said.startsWith('Queued')
     $.ui.toast(queued ? `Queued for ${who}: it goes when Coffeehouse reconnects` : `Sent to ${who}`, { timeoutMs: 4000 })
     // Only the box it went from is emptied.
-    if (r) await update($, replyText, () => '')
-    else await update($, draft, () => '')
+    if (box === 'reply') await setReply($, '')
+    else await setFoot($, '')
     await clearTarget($)
     await poll($)
     if (!r) toFoot($)
@@ -382,6 +430,8 @@ async function openHouse($: EngineInterface): Promise<void> {
   await update($, nav, () => [HOME])
   await update($, shown, () => PAGE)
   await loadFaces($)
+  // A reopened pane draws the box with what was typed before.
+  await setFoot($, await read($, draft))
   await poll($)
   open = true
   if (!ticking) {
@@ -488,14 +538,17 @@ export const houseHooks: Hooks = on => {
         making: await read($, making),
         invite: await read($, invite),
         copied: await read($, copied),
-        draft: await read($, draft),
+        drawnDraft: await read($, drawnDraft),
+        hasDraft: await read($, hasDraft),
+        longDraft: await read($, longDraft),
         to: await read($, askTo),
         replyTo: await read($, replyTo),
         sending: await read($, sending),
         forYouOnly: await read($, forYouOnly),
         faces: await read($, faces),
         look: await read($, look),
-        replyText: await read($, replyText),
+        drawnReply: await read($, drawnReply),
+        hasReply: await read($, hasReply),
         roomName: await read($, roomName),
         lookOpen: await read($, lookOpen),
         roomPrivate: await read($, roomPrivate),
@@ -510,19 +563,19 @@ export const houseHooks: Hooks = on => {
         replyTo: m =>
           void (async () => {
             await update($, replyTo, () => m)
-            await update($, replyText, () => '')
+            await setReply($, '')
             if (m) await update($, askTo, () => null)
           })(),
         react: (m, what) => void react($, m, what),
         chat: m => void fill($, replyStart(m.from, m.kind, m.seq, m.from === me)),
         draft: m => void fill($, `Draft my reply to ${m.from}'s ${m.kind === 'ask' ? 'question' : 'message'} #${m.seq}`),
-        sendDraft: (m, text) => void sendFromPane($, text, { reply: m }),
+        sendDraft: (m, text) => void sendFromPane($, text, { reply: m }, 'reply'),
         editDraft: (m, text) =>
           void (async () => {
             // The draft opens in the reply box under the message.
             await update($, replyTo, () => m)
             await update($, askTo, () => null)
-            await update($, replyText, () => text)
+            await setReply($, text)
           })(),
         ask: (s: Seat | null) =>
           void (async () => {
@@ -543,15 +596,18 @@ export const houseHooks: Hooks = on => {
         toggleForYou: () => void update($, forYouOnly, o => !o),
         setFaces: style => void setFaces($, style),
         setLook: chosen => void setLook($, chosen),
-        type: text => void update($, draft, () => text),
-        typeReply: text => void update($, replyText, () => text),
+        type: text => void typeFoot($, text),
+        typeReply: text => void typeReply($, text),
         typeRoom: text => void update($, roomName, () => text),
         toggleLook: () => void update($, lookOpen, o => !o),
         togglePrivate: () => void update($, roomPrivate, o => !o),
         typeAdd: text => void update($, addName, () => text),
         addPeople: (room, typed) => void addPeople($, room, typed),
         openCafe: () => void roomActions.cafe().catch(() => undefined),
-        send: (text, target) => void sendFromPane($, text, target),
+        send: (text, target, box) => void sendFromPane($, text, target, box),
+        // The send icon sends what the box holds now, read when it is pressed.
+        sendTyped: (target, box) =>
+          void (async () => sendFromPane($, box === 'reply' ? await read($, replyText) : await read($, draft), target, box))(),
       },
     )
   })

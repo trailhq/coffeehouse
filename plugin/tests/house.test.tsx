@@ -339,10 +339,16 @@ test('the message box sends what was typed: to the room, as a reply, and as an a
   expect(await texts(ui)).toContain('Asking Prats')
   await ui.input({ key: 'say', text: 'Is the post final?' })
   expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'ask', to: ['Prats'], body: 'Is the post final?' } })
-  // Inside a message, the box replies to it.
+  // Inside a message, the box replies to it, and empties once it has gone.
   await pressKeyed(ui, 'tl-200')
-  await ui.input({ key: 'say', text: 'It does now' })
+  // Typing leaves the words to the box, which isn't drawn with them, so the
+  // pane isn't redrawn on each key; the send icon sends what it holds.
+  await ui.input({ key: 'say', text: 'It', kind: 'change' })
+  await ui.input({ key: 'say', text: 'It does now', kind: 'change' })
+  expect((await ui.find({ type: 'Input', key: 'say' }))?.props.value).toBeUndefined()
+  await pressKeyed(ui, 'say-send')
   expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'answer', reply_to: 200, body: 'It does now' } })
+  expect((await ui.find({ type: 'Input', key: 'say' }))?.props.value).toBe('')
   // Nothing typed, nothing sent.
   const before = calls.length
   await ui.input({ key: 'say', text: '   ' })

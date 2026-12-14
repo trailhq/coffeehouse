@@ -300,6 +300,11 @@ declare module 'claude-code' {
       // The message box at the pane's foot: what is typed, who it asks,
       // what it answers, whether it is going; and For you shown alone.
       houseDraft: string
+      // How the box is drawn: holding this text, or (null) the person's own
+      // typing; whether it holds words, and whether it needs a third line.
+      houseDrawnDraft: string | null
+      houseHasDraft: boolean
+      houseLongDraft: boolean
       houseTo: string | null
       houseReplyTo: Shaped<HouseReply | null>
       houseSending: boolean
@@ -310,6 +315,8 @@ declare module 'claude-code' {
       // name field, so their buttons can send it; whether Your character
       // is open in Settings.
       houseReplyText: string
+      houseDrawnReply: string | null
+      houseHasReply: boolean
       houseRoomName: string
       houseLookOpen: boolean
       // New room's Private choice, and the name typed in Add people.

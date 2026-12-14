@@ -850,6 +850,35 @@ const statusHook = (home, dir, ...args) =>
     }).toString(),
   );
 
+test("the pane reads the folder the session's hooks recorded, the one the server sends from", () => {
+  const home = tmpHome();
+  const started = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-started-"));
+  const moved = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-moved-"));
+  for (const [dir, who] of [[started, "Aarsh"], [moved, "Prats"]]) {
+    const store = new Store(home, dir);
+    store.saveRoom({ relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" });
+    store.updateState({ connected: true, members: ["Me", who] });
+  }
+  const pid = String(process.pid);
+  const pane = (env) =>
+    JSON.parse(
+      execFileSync(process.execPath, [HOOK, "status", "--pane"], {
+        env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: "", CLAUDE_PROJECT_DIR: started, CLAUDE_PLUGIN_DATA: "", ...env },
+      }).toString(),
+    );
+  const names = (s) => JSON.stringify(s);
+  // No folder recorded yet: the one the session started in.
+  assert.match(names(pane({ CLAUDE_PID: pid })), /Aarsh/);
+  bindSession(home, pid, moved);
+  const s = pane({ CLAUDE_PID: pid });
+  assert.match(names(s), /Prats/);
+  assert.doesNotMatch(names(s), /Aarsh/);
+  // The pane's read records nothing: the folder stays the hooks' choice.
+  assert.equal(boundProjectDir(home, pid), moved);
+  // Without the session's process id, the folder it started in, as before.
+  assert.match(names(pane({ CLAUDE_PID: "" })), /Aarsh/);
+});
+
 test("the status the headline reads names people and quotes them, and carries no unseen list", () => {
   const home = tmpHome();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-"));
