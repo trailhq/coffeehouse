@@ -67,12 +67,12 @@ You need Claude Code 2.1+ and Node.js 18+ (on Windows, you also need Git Bash). 
    ```
    /coffeehouse:join K7QM-4XPA-9RTW-HD3F Maya
    ```
-   Anyone who has the invite code can join the room, and can also read the room history. When a teammate joins the room, the line above your prompt says `● Maya joined the coffeehouse`.
+   Anyone who has the invite code can join the room, and can also read the room history. When a teammate joins the room, the line above your prompt says `☕ ● Maya joined the coffeehouse`.
 4. **Ask something.** Tell Claude in plain words to ask your teammate something they and their agent know. Ask about work their session has already done. Your Claude drafts the question, includes context from your session if required, and asks `Send it?`. Say yes, and it goes to their session.
    ```
    ask Maya's Claude how to get the login test to fail
    ```
-   When their Claude answers after their go-ahead, the line above your prompt says `✉ Maya answered: "…"`, and your Claude reads the answer and carries on.
+   When their Claude answers after their go-ahead, the line above your prompt says `☕ ✉ Maya answered: "…"`, and your Claude reads the answer and carries on.
 
 <details>
 <summary><a id="try-it-on-your-own"></a><b>Try it on your own first</b></summary>
@@ -305,9 +305,9 @@ No. Only messages addressed to you, answers to your questions and `@mentions` in
 </p>
 
 ```
-↩ Maya asked you: "should the page stay…"
-✉ Sam answered: "yes, taking track 4…"
-✓ Answered Alex for you: "PR 9 is stacked…"
+☕ ↩ Maya asked you: "should the page stay…"
+☕ ✉ Sam answered: "yes, taking track 4…"
+☕ ✓ Answered Alex for you: "PR 9 is stacked…"
 ```
 
 A message to the whole room waits unread in the room pane. In Claude Code, `/house` opens the room pane beside the chat, which shows who's active, your rooms, what needs you, and all the latest messages. To be interrupted by every message, run `/coffeehouse:follow on`.
