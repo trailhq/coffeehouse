@@ -60,7 +60,7 @@ What it says when you're not in a room yet, and what it should say.
 | --- | --- | --- |
 | No coffeehouse in this project | `☕ Coffeehouse · Start a coffeehouse for this project and invite a teammate [ Start /house ] Hide` | Keep |
 | The project has one you could join | `☕ assign is this repo's coffeehouse · Join it [ Join /house ] Hide` | `☕ assign is this repo's coffeehouse · 48 people, 5 active now [ Join /house ]` |
-| Joined automatically | Normal room line | `● You joined assign · JP, Shivansh and 3 more are active [ Say hi /house ]` |
+| Joined automatically | Normal room line | `☕ You joined **assign** on Coffeehouse · JP, Shivansh and 3 more are active [ Say hi /house ]` |
 | Hidden | Nothing | Keep |
 | Node missing | `Coffeehouse couldn't start: it needs Node 18 or later… Run /coffeehouse:start for the steps to fix it.` | `☕ Coffeehouse needs Node 18 to run [ How to fix ]` |
 | Old Claude Code | Nothing | Claude says once in chat: "Update Claude Code to see Coffeehouse's room view." |
@@ -70,9 +70,9 @@ Right after joining someone else's coffeehouse:
 
 | Situation | Today | Suggested |
 | --- | --- | --- |
-| Others active | Normal room line | `● You joined Maya's coffeehouse · Maya and 2 others active [ Say hi /house ]` |
-| One person, offline | `○ Just you so far [ Invite a teammate /house ]` | `● You joined Maya's coffeehouse · Maya is offline, they'll see your hello later [ Say hi /house ]` |
-| Several people, all offline | `○ Just you so far [ Invite a teammate /house ]` | `● You joined assign · 12 people, nobody online right now [ Say hi /house ]` |
+| Others active | Normal room line | `☕ You joined **assign** on Coffeehouse · Maya and 2 others are active [ Say hi /house ]` |
+| One person, offline | `○ Just you so far [ Invite a teammate /house ]` | `☕ You joined **assign** on Coffeehouse · Maya is offline, they'll see your hello later [ Say hi /house ]` |
+| Several people, all offline | `○ Just you so far [ Invite a teammate /house ]` | `☕ You joined **assign** on Coffeehouse · 12 people, nobody online right now [ Say hi /house ]` |
 | You started it, nobody else yet | `○ Just you so far [ Invite a teammate /house ]` | Keep |
 
 ## Later

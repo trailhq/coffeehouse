@@ -155,6 +155,8 @@ export type Headline = {
   welcome?: string[]
   // I just joined and haven't said anything: the button drafts my hello.
   hello?: boolean
+  // Words in the main item drawn bold: the coffeehouse's name.
+  strong?: string
 }
 // The headline as drawn: the main item, the dim rest, and the update note.
 export type Line = { main: string; rest: string; after: string }
@@ -278,6 +280,9 @@ export const JUST_YOU = 'Just you so far'
 export const INVITE = 'Invite a teammate'
 export const JUST_HERE = 'Just you in this room so far'
 export const SAY_HI = 'Say hi'
+// The coffee cup drawn as an emoji (U+FE0F asks for the colour picture,
+// not the small text symbol some terminals draw for a bare ☕).
+export const CUP = '\u2615\uFE0F'
 
 // "Maya", "Maya and Sam", "Maya, Sam and 3 more": names in a sentence.
 function namesInWords(names: string[]): string {
@@ -287,10 +292,9 @@ function namesInWords(names: string[]): string {
   return `${each.slice(0, 2).join(', ')} and ${each.length - 2} more`
 }
 
-// The coffeehouse in a sentence: "the assign coffeehouse".
-function houseInWords(s: Status): string {
-  const name = typeof s.roomName === 'string' ? s.roomName.trim() : ''
-  return name ? `the ${name} coffeehouse` : 'the coffeehouse'
+// The coffeehouse's own name, when it has one.
+function houseName(s: Status): string {
+  return typeof s.roomName === 'string' ? s.roomName.trim() : ''
 }
 
 // Someone who joined and hasn't said anything yet is arriving: the line
@@ -310,13 +314,14 @@ function arrival(s: Status): string {
           : people.length > 1
             ? `${people.length} people, nobody online right now`
             : 'nobody online right now'
-  return `You joined ${houseInWords(s)} · ${who}`
+  const name = houseName(s)
+  return `You joined ${name ? `${name} on Coffeehouse` : 'Coffeehouse'} · ${who}`
 }
 
 function outsideLine(s: Status): Headline {
   const offered = s.offer !== undefined && s.offer !== null
   const named = offered && typeof s.offer?.name === 'string' && s.offer.name.trim() ? `${s.offer.name.trim()} is this repo's coffeehouse · Join it` : REPO_ROOM
-  return { icon: '☕', lead: offered ? named : NO_ROOM, action: offered ? JOIN : START_OR_JOIN, tone: 'quiet', notes: {}, unread: 0, outside: typeof s.dir === 'string' ? s.dir : '' }
+  return { icon: CUP, lead: offered ? named : NO_ROOM, action: offered ? JOIN : START_OR_JOIN, tone: 'quiet', notes: {}, unread: 0, outside: typeof s.dir === 'string' ? s.dir : '' }
 }
 
 // The one thing to say, most pressing first, with a short note of each lower
@@ -414,7 +419,10 @@ export function headline(s: Status): Headline | undefined {
   }
   // Just arrived: where I am, who's around, and a hello to send.
   if (s.creator === false && s.saidSomething === false) {
-    return { ...rest, icon: '●', lead: arrival(s), tone: 'news', notes: {}, action: SAY_HI, hello: true }
+    // ☕ alone: the line names Coffeehouse in words here, so no second icon.
+    // The name is bold, so it reads as a name and not as more news.
+    const name = houseName(s)
+    return { ...rest, icon: CUP, lead: arrival(s), tone: 'news', notes: {}, action: SAY_HI, hello: true, ...(name ? { strong: name } : {}) }
   }
   // A question put to the whole room: not to me by name, but nobody has
   // answered it, so it's there for me to pick up.
@@ -494,7 +502,7 @@ function build(h: Headline, quote: string | undefined, dropped: Dropped[]): Line
   ].filter(Boolean)
   return {
     // Every line says it's Coffeehouse: ☕ first, then what it's about.
-    main: `${h.icon === '☕' ? '' : '☕ '}${h.icon} ${h.room ? `#${h.room} · ` : ''}${h.lead}${quote ? `: "${quote}"` : ''}`,
+    main: `${h.icon === CUP ? '' : `${CUP} `}${h.icon} ${h.room ? `#${h.room} · ` : ''}${h.lead}${quote ? `: "${quote}"` : ''}`,
     rest: rest.join(' · '),
     after: h.update && !dropped.includes('update') ? `⬆ update to ${h.update}` : '',
   }
@@ -971,7 +979,10 @@ export const headlineHooks: Hooks = on => {
     const label = welcome || keepWord || [...lineText(layout(headline))].length + 1 <= beside(wide) ? wide : command
     const line = layout(headline, beside(label))
     const dim = (text: string) => (text ? h(Text, { dimColor: true }, text) : null)
-    const main = h(Text, { color: COLORS[headline.tone], bold: headline.tone === 'attention' }, line.main)
+    // A name in the main item is drawn bold, the rest as the line's tone.
+    const cut = headline.strong ? line.main.indexOf(headline.strong) : -1
+    const parts = cut < 0 ? [line.main] : [line.main.slice(0, cut), h(Text, { bold: true }, headline.strong!), line.main.slice(cut + headline.strong!.length)]
+    const main = h(Text, { color: COLORS[headline.tone], bold: headline.tone === 'attention' }, ...parts)
     const row = h(Text, { wrap: 'truncate-end' }, main, dim([line.rest, line.after].filter(Boolean).map(t => ` · ${t}`).join('')))
     // Hide, pressed: this folder's line is gone for good, here and in later
     // sessions. Said once, with the way back.
