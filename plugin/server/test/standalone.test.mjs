@@ -365,3 +365,77 @@ test("start that can't reach the relay says so plainly, naming the host only whe
   assert.match(startFailure(Object.assign(new TypeError("terminated"), { cause: { code: "ECONNRESET" } }), "x", "y"), /couldn't reach its server/);
   for (const said of [startFailure(down, "x", "y"), startFailure(new Error("no"), "x", "y")]) assert.doesNotMatch(said, /room/);
 });
+
+test("an invite on the built-in relay is a link, sent whole; a room on a team's own relay gets a join command that needs nothing of ours", async () => {
+  const { inviteLink, relayPrefix } = await import("../src/invite.mjs");
+  const builtIn = "https://coffeehouse.trailhq.workers.dev";
+  const env = {};
+  const code = "K7QM-4XPA-9RTW-HD3F";
+  assert.equal(inviteLink(code, builtIn, { builtIn, env }), "https://coffeehouse.trailhq.com/join#K7QM-4XPA-9RTW-HD3F");
+  // A team on its own relay gets no link to our site, unless a site is set.
+  assert.equal(inviteLink(code, "https://relay.example.com/", { builtIn, env }), null);
+  assert.equal(inviteLink(code, "http://localhost:8787", { builtIn, env }), null);
+  const site = { COFFEEHOUSE_SITE_URL: "https://cafe.example.com/" };
+  assert.equal(inviteLink(code, builtIn, { builtIn, env: site }), "https://cafe.example.com/join#K7QM-4XPA-9RTW-HD3F");
+  assert.equal(inviteLink(code, "https://relay.example.com", { builtIn, env: site }), "https://cafe.example.com/join#relay.example.com/K7QM-4XPA-9RTW-HD3F");
+  assert.equal(inviteLink(code, "http://localhost:8787", { builtIn, env: site }), "https://cafe.example.com/join#http://localhost:8787/K7QM-4XPA-9RTW-HD3F");
+  // Its join command names the relay, which plugins of any version read.
+  assert.equal(relayPrefix(builtIn, builtIn), "");
+  assert.equal(relayPrefix("https://relay.example.com/", builtIn), "relay.example.com/");
+  assert.equal(relayPrefix("http://localhost:8787", builtIn), "http://localhost:8787/");
+  assert.match(inviteText(null, { code: `relay.example.com/${code}` }), /\n\/coffeehouse:join relay\.example\.com\/K7QM-4XPA-9RTW-HD3F Your Name/);
+  // A link goes as the whole message in one code block, which is also what
+  // the room pane's Copy invite copies (plugin/tests/room.test.tsx).
+  const link = "https://coffeehouse.trailhq.com/join#K7QM-4XPA-9RTW-HD3F";
+  const text = inviteText(null, { code, oneTime: true, link });
+  assert.equal(text.split("\n")[1], link);
+  assert.match(text, /^Join my coffeehouse .* Open this link to take your seat\.\n/);
+  assert.match(text, /works once, within 12 hours/);
+  assert.doesNotMatch(text, /coding agent|another agent/i);
+  const { inviteReply, installText } = await import("../src/agent.mjs");
+  const install = installText("https://github.com/trailhq/coffeehouse");
+  const blocks = (reply) => [...reply.matchAll(/```text\n([\s\S]*?)\n```/g)].map((m) => m[1]);
+  assert.deepEqual(blocks(inviteReply("x", install, text)), [text]);
+  // The room pane's tests (plugin/tests/room.test.tsx, LINK_INVITE and
+  // linkSaid) copy these two strings, since they can't import this code.
+  // Change them there too.
+  assert.equal(text, "Join my coffeehouse so our Claude Code sessions can share notes as we work. Open this link to take your seat.\nhttps://coffeehouse.trailhq.com/join#K7QM-4XPA-9RTW-HD3F\nIt's just for you: it works once, within 12 hours.");
+  assert.equal(
+    inviteReply("Here is the invite for a teammate.", install, text),
+    "Here is the invite for a teammate. Show the user only what is below, as it is: the invite in one code block, ready to paste to a teammate, and the one line after. No paragraphs, nothing added.\n\n```text\n" + text + "\n```\nSend it by DM: anyone with it can read the coffeehouse.",
+  );
+  // A join command still comes with the install command under it.
+  assert.equal(blocks(inviteReply("x", install, inviteText(null, { code }))).length, 2);
+});
+
+test("joining from a code that names its house and repo saves neither, so the saved room's GitHub sign-in stays what it is", async () => {
+  const { codeLookup, sealInvite } = await import("../src/codes.mjs");
+  const http = await import("node:http");
+  const code = "K7QM-4XPA-9RTW-HD3F";
+  const lookup = await codeLookup(code);
+  const key = newKey();
+  let relayUrl = "";
+  // A relay that only answers this code's lookup.
+  const relay = http.createServer(async (req, res) => {
+    if (req.method !== "GET" || req.url !== `/codes/${lookup}`) return void res.writeHead(404).end();
+    const sealed = await sealInvite(code, { relayUrl, room: "r1", token: "t", key }, { by: "Maya", house: "trailhq/coffeehouse", github: "trailhq/coffeehouse" });
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ sealed }));
+  });
+  await new Promise((r) => relay.listen(0, "127.0.0.1", r));
+  relayUrl = `http://127.0.0.1:${relay.address().port}`;
+  const home = tmp("coffeehouse-test-");
+  const dir = tmp("coffeehouse-proj-");
+  const session = await startServer({ home, cwd: dir, env: { COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, COFFEEHOUSE_RELAY_URL: relayUrl } });
+  try {
+    // Pasted as Slack shows a link, with a full stop after it.
+    const joined = await session.call("join", { invite: `<https://coffeehouse.trailhq.com/join#${relayUrl}/${code}>.`, name: "Alex" });
+    const saved = new Store(home, dir).room();
+    assert.equal(saved?.room, "r1", joined.text);
+    assert.equal(saved.invitedBy, "Maya");
+    assert.equal("github" in saved, false);
+    assert.equal("house" in saved, false);
+  } finally {
+    await session.client.close();
+    relay.close();
+  }
+});

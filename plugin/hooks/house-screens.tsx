@@ -31,6 +31,8 @@ export type El = Pick<Elements['terminal'], 'Box' | 'Text' | 'Button' | 'Markdow
 }
 
 export type Target = { reply?: HouseReply; to?: string }
+// Which field the words were typed in: the box at the foot, or the one under a message.
+export type SendBox = 'foot' | 'reply'
 
 export type Actions = {
   go: (s: Screen) => void
@@ -65,7 +67,8 @@ export type Actions = {
   addPeople: (room: string, typed: string) => void
   // The room as a café, in the browser.
   openCafe: () => void
-  send: (text: string, target: Target) => void
+  send: (text: string, target: Target, box?: SendBox) => void
+  sendTyped: (target: Target, box: SendBox) => void
 }
 
 export type HouseData = {
@@ -80,14 +83,17 @@ export type HouseData = {
   making: boolean
   invite: MadeInvite | null
   copied: boolean
-  draft: string
+  drawnDraft: string | null
+  hasDraft: boolean
+  longDraft: boolean
   to: string | null
   replyTo: HouseReply | null
   sending: boolean
   forYouOnly: boolean
   faces: FaceStyle
   look: CharacterLook | null
-  replyText: string
+  drawnReply: string | null
+  hasReply: boolean
   roomName: string
   lookOpen: boolean
   roomPrivate: boolean
@@ -612,10 +618,10 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       <Box key={`reply-${m.seq}-at`} flexDirection="row" alignItems={graphic ? 'flex-end' : 'flex-start'} gap="sm" {...(graphic ? {} : { paddingLeft: 4 })}>
         {Input ? (
           <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
-            <Input key={`reply-${m.seq}`} placeholder={m.kind === 'ask' ? `Answer ${from}` : `Reply to ${from}`} value={d.replyText} autoFocus rows={graphic ? 2 : 1} {...(Pic ? {} : { submitLabel: d.sending ? 'Sending' : 'Send' })} onInput={value => act.typeReply(value)} onSubmit={value => act.send(value, { reply: r })} />
+            <Input key={`reply-${m.seq}`} placeholder={m.kind === 'ask' ? `Answer ${from}` : `Reply to ${from}`} {...(d.drawnReply === null ? {} : { value: d.drawnReply })} autoFocus rows={graphic ? 2 : 1} {...(Pic ? {} : { submitLabel: d.sending ? 'Sending' : 'Send' })} onInput={value => act.typeReply(value)} onSubmit={value => act.send(value, { reply: r }, 'reply')} />
           </Box>
         ) : null}
-        {Input && Pic ? sendIcon(`reply-${m.seq}-send`, d.replyText.trim() !== '', () => act.send(d.replyText, { reply: r })) : null}
+        {Input && Pic ? sendIcon(`reply-${m.seq}-send`, d.hasReply, () => act.sendTyped({ reply: r }, 'reply')) : null}
         {press('stop-reply', 'Stop replying', () => act.replyTo(null), <Text dimColor size="footnote">✕</Text>)}
       </Box>
     )
@@ -981,7 +987,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     const asking = target.to ? seatOf(people, target.to) : null
     const toLabel = asking ? (asking.isAgent && asking.owner === me ? `your ${seatLabel(asking).toLowerCase()}` : asking.isAgent ? seatLabel(asking) : asking.name) : target.to
     const placeholder = target.to ? `Ask ${toLabel}` : target.reply ? `Reply to ${target.reply.from}` : `Message #${room}`
-    const long = d.draft.length > 40 || d.draft.includes('\n')
+    const long = d.longDraft
     return (
       <Box key="composer" flexDirection="column" gap="xs" {...edge}>
         {target.to ? (
@@ -997,9 +1003,9 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
           // send icon at its foot. The terminal keeps a worded Send.
           <Box key="say-at" flexDirection="row" alignItems="flex-end" gap="sm" minWidth={0}>
             <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
-              <Input key="say" placeholder={placeholder} value={d.draft} rows={long ? 3 : graphic ? 2 : 1} {...(Pic ? {} : { submitLabel: d.sending ? 'Sending' : 'Send' })} onInput={value => act.type(value)} onSubmit={value => act.send(value, target)} />
+              <Input key="say" placeholder={placeholder} {...(d.drawnDraft === null ? {} : { value: d.drawnDraft })} rows={long ? 3 : graphic ? 2 : 1} {...(Pic ? {} : { submitLabel: d.sending ? 'Sending' : 'Send' })} onInput={value => act.type(value)} onSubmit={value => act.send(value, target)} />
             </Box>
-            {Pic ? sendIcon('say-send', d.draft.trim() !== '', () => act.send(d.draft, target)) : null}
+            {Pic ? sendIcon('say-send', d.hasDraft, () => act.sendTyped(target, 'foot')) : null}
           </Box>
         ) : null}
       </Box>

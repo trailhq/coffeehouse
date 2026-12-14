@@ -133,6 +133,27 @@ test("a message replayed from another room is dropped", async () => {
   assert.deepEqual(await receive("Shrish", { from: "Shrish", id: "m1", room: "other-room" }), []);
 });
 
+// Found on 2026-12-13: a second session's connection to a room the folder
+// had left wrote that room's whole history into the room started there next.
+test("a connection writes nothing into its folder once the folder has left its room, and closes", async () => {
+  const store = new Store(tmpHome(), "/projects/demo");
+  const room = { relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" };
+  store.saveRoom(room);
+  const conn = new RelayConnection({ store, room });
+  // Another session in the folder leaves, and starts a new room.
+  store.leave();
+  store.saveRoom({ ...room, room: "r2", key: newKey(), member: "new" });
+  const payload = await encrypt(room.key, { v: 1, kind: "ask", body: "old room's question", from: "Shrish", id: "m1" }, "r1");
+  await conn.handle(JSON.stringify({ type: "msg", seq: 745, ts: 0, from: "Shrish", id: "m1", payload }));
+  await conn.handle(JSON.stringify({ type: "presence", members: ["Me", "Shrish"] }));
+  assert.deepEqual(store.messages(), []);
+  assert.equal(store.state().lastSeq, 0);
+  assert.deepEqual(store.state().members ?? [], []);
+  assert.equal(conn.closed, true, "it closed itself");
+  conn.connect();
+  assert.ok(!conn.ws, "and doesn't connect again");
+});
+
 test("presence keeps only plain names", async () => {
   const store = new Store(tmpHome(), "/projects/demo");
   const room = { relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" };
@@ -849,6 +870,35 @@ const statusHook = (home, dir, ...args) =>
       env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, CLAUDE_PID: "", CLAUDE_PLUGIN_DATA: "" },
     }).toString(),
   );
+
+test("the pane reads the folder the session's hooks recorded, the one the server sends from", () => {
+  const home = tmpHome();
+  const started = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-started-"));
+  const moved = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-moved-"));
+  for (const [dir, who] of [[started, "Aarsh"], [moved, "Prats"]]) {
+    const store = new Store(home, dir);
+    store.saveRoom({ relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" });
+    store.updateState({ connected: true, members: ["Me", who] });
+  }
+  const pid = String(process.pid);
+  const pane = (env) =>
+    JSON.parse(
+      execFileSync(process.execPath, [HOOK, "status", "--pane"], {
+        env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: "", CLAUDE_PROJECT_DIR: started, CLAUDE_PLUGIN_DATA: "", ...env },
+      }).toString(),
+    );
+  const names = (s) => JSON.stringify(s);
+  // No folder recorded yet: the one the session started in.
+  assert.match(names(pane({ CLAUDE_PID: pid })), /Aarsh/);
+  bindSession(home, pid, moved);
+  const s = pane({ CLAUDE_PID: pid });
+  assert.match(names(s), /Prats/);
+  assert.doesNotMatch(names(s), /Aarsh/);
+  // The pane's read records nothing: the folder stays the hooks' choice.
+  assert.equal(boundProjectDir(home, pid), moved);
+  // Without the session's process id, the folder it started in, as before.
+  assert.match(names(pane({ CLAUDE_PID: "" })), /Aarsh/);
+});
 
 test("the status the headline reads names people and quotes them, and carries no unseen list", () => {
   const home = tmpHome();

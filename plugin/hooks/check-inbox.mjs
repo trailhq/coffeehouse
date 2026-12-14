@@ -145,9 +145,15 @@ const bound = claudePid ? boundProjectDir(homeDir(), claudePid) : session ? agen
 // The coffeehouse this folder is in, and the room inside it this folder is
 // in right now: everything below reads and marks that room. Only it wakes or
 // interrupts a session; the other rooms followed are counted (see elsewhere).
-const house = new Store(homeDir(), hookProjectDir(process.env, input.cwd, bound));
+// The room pane runs this too, with no cwd: it reads the folder the hooks
+// recorded for its session, the one the MCP server follows and sends from,
+// so a message or a ✓ it sends names a room the server has. A session that
+// moved into a folder with a room of its own (a worktree of a repo that
+// publishes one) left the folder it started in, and a pane still reading
+// that one named rooms the server didn't know. The pane never records one.
+const house = new Store(homeDir(), fromMod && bound ? bound : hookProjectDir(process.env, input.cwd, bound));
 const store = house.room() ? house.current() : house;
-if (process.env.CLAUDE_PID) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir);
+if (process.env.CLAUDE_PID && !fromMod) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir);
 if (FEATURES.serverWake && event === "pretool") {
   try {
     gateTool();
