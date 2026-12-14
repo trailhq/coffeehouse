@@ -143,7 +143,7 @@ test("the README doesn't promise more of the woken turn's gate than Codex's hook
 // prompt, so it comes after starting or joining a room.
 test("the README walks a new user through Codex in order, status line included", () => {
   const { readme, start, codex } = readmeCodex();
-  assert.ok(start > readme.indexOf("\n## Quickstart") && start < readme.indexOf("\n## What changes"), "right after the Quickstart");
+  assert.ok(start > readme.indexOf("\n## Quickstart") && start < readme.indexOf("\n## What else can I ask"), "right after the Quickstart");
   assert.match(readme.slice(readme.indexOf("\n## Quickstart"), start), /\]\(#codex-preview\)/, "the Quickstart links to it");
   const steps = [
     "codex plugin marketplace add trailhq/coffeehouse",
