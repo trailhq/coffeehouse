@@ -180,13 +180,20 @@ async function roomSession($: Kit[0], on: Kit[1], said: { status: () => object; 
   on('session.root', () => ({ value: '/work' }))
   on('session.surfaces', () => ({ value: [surface] }))
   on('command.register', () => ({ value: { command: 'house' } }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
+  const opened: string[] = []
+  on('ui.open', (_, e) => {
+    opened.push(e.id)
+    return { value: { isPlaced: true } }
+  })
   on('store.get', () => ({ value: undefined }))
   on('store.delete', () => ({ value: undefined }))
   if (!said.clock) on('clock.every', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/work', surface, isInteractive: true })
-  return { filled }
+  // In a room the app opens house.tsx's pane; these tests are this file's
+  // earlier pane, so they open it as its own start used to.
+  if (surface === 'desktop' && (said.status() as { inRoom?: boolean }).inRoom) await $.command.run({ command: 'house-classic', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  return { filled, opened }
 }
 
 const heardMsg = (seq: number, from: string, kind: string, to: string[], body: string, extra: object = {}) => ({ seq, from, kind, to, ago: `${seq}m ago`, minutes: seq, body, ...extra })
@@ -917,7 +924,7 @@ test('People are a grid: you first, then active; idle and offline each folded un
 
 // The test kit raises no ui.close of a person's, so this starts where the
 // person's close leaves the store.
-test('closed by the person, the pane stays shut next session until /house', async ($, on) => {
+test('closed by the person, the pane stays shut next session until /house, which opens the room pane', async ($, on) => {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   const opened: string[] = []
   const kept = new Map<string, unknown>([['roomClosed', true]])
@@ -946,11 +953,15 @@ test('closed by the person, the pane stays shut next session until /house', asyn
   expect(opened).toEqual([])
 
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-  expect(opened).toEqual(['room'])
+  expect(opened).toEqual(['house-next'])
   expect(kept.has('roomClosed')).toBe(false)
 
   await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
-  expect(opened).toEqual(['room', 'room'])
+  expect(opened).toEqual(['house-next', 'house-next'])
+
+  // The earlier pane is a command away.
+  await $.command.run({ command: 'house-classic', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  expect(opened).toEqual(['house-next', 'house-next', 'room'])
 })
 
 const EIGHT = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', '**LAST** LINE'].join('\n')
@@ -986,14 +997,14 @@ test('/house history, from when History was its own view, opens the room', async
   await ui.unmount()
 })
 
-// A plain /house goes back to the top of the room: opened messages clip
-// again, and the feed is back to its first five.
-test('a plain /house opens at the room, clipped and at the first five', async ($, on) => {
+// A plain /house-classic goes back to the top of the room: opened messages
+// clip again, and the feed is back to its first five.
+test('a plain /house-classic opens at the room, clipped and at the first five', async ($, on) => {
   await roomSession($, on, { status: () => ({ ...STATUS, questions: [] }), history: () => HISTORY })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await pressKeyed(ui, 'more-300')
   expect((await ui.find({ type: 'Text', text: /^one/ }))?.text).toBe(EIGHT_PLAIN)
-  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  await $.command.run({ command: 'house-classic', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   expect(await ui.find({ type: 'Button', key: 'ask-Prats' })).toBeTruthy()
   expect((await ui.find({ type: 'Text', text: /^one/ }))?.props.maxLines).toBe(2)
   await ui.unmount()
@@ -1002,7 +1013,7 @@ test('a plain /house opens at the room, clipped and at the first five', async ($
 // The line above the prompt says a reply waits and pressing it is the way to
 // it, so the press has to land on the room, where Needs you and the reply
 // are, whatever the pane was showing: as typing /house does.
-test("the bar's button brings the pane back to the top of the room, where the reply is", async ($, on) => {
+test("in a room, the bar's button opens the room pane", async ($, on) => {
   const status = {
     ...STATUS,
     replies: [{ who: 'Prats', quote: 'yes, go ahead' }],
@@ -1011,18 +1022,11 @@ test("the bar's button brings the pane back to the top of the room, where the re
     freshCount: 1,
     freshUpTo: 205,
   }
-  await roomSession($, on, { status: () => status, history: () => HISTORY })
-  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const { opened } = await roomSession($, on, { status: () => status, history: () => HISTORY })
   const bar = await $.ui.mount({ plugin: 'coffeehouse', surface: 'desktop', component: 'AbovePrompt', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 5, bodyColumns: 160, scroll: { offset: 0, bodyRows: 4 }, view: {} } })
-  const onRoom = async () => Boolean(await pane.find({ type: 'Text', text: /^FOR YOU$/ })) && Boolean(await pane.find({ type: 'Text', text: /^Prats → You$/ }))
-  expect(await onRoom()).toBe(true)
-
-  await pressKeyed(pane, 'more-300')
-  expect((await pane.find({ type: 'Text', text: /^one/ }))?.text).toBe(EIGHT_PLAIN)
+  opened.length = 0
   await bar.press({ key: 'room' })
-  expect(await onRoom()).toBe(true)
-  expect((await pane.find({ type: 'Text', text: /^one/ }))?.props.maxLines).toBe(2)
-  await pane.unmount()
+  expect(opened).toEqual(['house-next'])
   await bar.unmount()
 })
 
@@ -1180,7 +1184,7 @@ test('a room of one in a repo that publishes none is offered to the repo, once',
       return argv.includes('rooms') ? rooms : undefined
     },
   })
-  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  await $.command.run({ command: 'house-classic', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   // Who can join is said plainly; sharing with the repo is its own choice.
   expect(await ui.find({ type: 'Text', text: 'Only people you send the code to can join.' })).toBeTruthy()
@@ -1315,7 +1319,7 @@ test('/house over Remote Control opens the pane on the computer and answers the 
   const history = await run($, 'history', FROM_PHONE)
   expect(history.isTextDisplayOnly).toBe(true)
   expect(history.text).toContain('**You** answered Prats')
-  expect(opened).toEqual(['room', 'room'])
+  expect(opened).toEqual(['house-next', 'house-next'])
   opened.length = 0
   // Typed at the computer, /room (with or without history) opens the pane as before.
   for (const args of ['', 'history']) {
@@ -1323,7 +1327,7 @@ test('/house over Remote Control opens the pane on the computer and answers the 
     expect(typed.text).toBe('Coffeehouse opened.')
     expect(typed.isTextDisplayOnly).toBeUndefined()
   }
-  expect(opened).toEqual(['room', 'room'])
+  expect(opened).toEqual(['house-next', 'house-next'])
 })
 
 test("the room's text is drawn on the phone only: the computer, with the pane open, draws nothing for it", async ($, on) => {
@@ -1388,13 +1392,15 @@ test('from 2.1.335 on, /room from the phone gets the room as display-only text',
   expect(got.isTextDisplayOnly).toBe(true)
 })
 
-test('/house history from the phone says so when the messages were never read, and reads the room once', async ($, on) => {
+test('/house history from the phone says so when the messages were never read, and reads the room once for its text', async ($, on) => {
   const said = { historyFails: true, reads: [] as string[][] }
   await inRoom($, on, said)
   said.reads.length = 0
   const got = await run($, 'history', FROM_PHONE)
   expect(got.text).toBe("☕ **Coffeehouse** · couldn't read the room's history: history is unreadable")
-  expect(said.reads.filter(a => a.includes('status')).length).toBe(1)
+  // One read chooses the pane and gives the phone its text; the room pane
+  // reads its own as it opens.
+  expect(said.reads.filter(a => a.includes('status')).length).toBe(2)
 })
 
 test('"Needs you" counts every question that needs you, not just the few the status carries', () => {

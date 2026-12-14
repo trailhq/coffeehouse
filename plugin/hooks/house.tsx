@@ -1,10 +1,11 @@
-// The new room pane, opened with /house-next beside the one /house opens, so
-// it can be tried before it replaces it. It reads the same room the same way
-// (check-inbox status and history) and acts through the same tools; what it
-// changes is how the room is laid out (house-screens.tsx, after the "first
-// look" canvas): the room as a timeline with a message box at its foot, the
-// rooms as pills, agents under the person who made them, and New agent,
-// which hands making one to Claude in the chat.
+// The room pane: what /house and the line above the prompt open in a room,
+// and what opens by itself there. It reads the room as the earlier pane
+// (room.tsx, now /house-classic) does, from check-inbox status and history,
+// and acts through the same tools; what it changes is how the room is laid
+// out (house-screens.tsx, after the "first look" canvas): the room as a
+// timeline with a message box at its foot, the rooms as pills, agents under
+// the person who made them, and New agent, which hands making one to Claude
+// in the chat.
 //
 // The plugin directory refuses $ passed to another file's function, so the
 // reading and acting below are this file's own, as room.tsx has its own.
@@ -16,7 +17,7 @@ import type { CharacterLook, FaceStyle, Heard, HouseReply, RoomView } from '../t
 import type { Status } from './room-scene'
 import { roomView } from './room-scene'
 import type { Hooks } from './register'
-import { inviteMessages, inviteToPaste, replyStart } from './room'
+import { inviteMessages, inviteToPaste, replyStart, roomActions } from './room'
 import { notePress } from './one-yes'
 import { noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
@@ -26,8 +27,10 @@ import type { Target } from './house-screens'
 import { drawHouse } from './house-screens'
 
 const PANE = 'house-next'
-const TITLE = 'Coffeehouse · new'
-const COMMAND = 'house-next'
+const TITLE = 'Coffeehouse'
+// Closed by the person, it stays shut in later sessions: the key the earlier
+// pane kept, so one closed there stays closed here.
+const CLOSED = 'roomClosed'
 const POLL_MS = 5000
 const PAGE = 8
 // How long New agent says "In your chat" after it is pressed.
@@ -185,7 +188,13 @@ const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 160)
 
 async function goTo($: EngineInterface, to: Screen): Promise<void> {
   await update($, nav, n => go(n, to))
-  if (to.kind === 'room') await update($, shown, () => PAGE)
+  if (to.kind === 'room') {
+    await update($, shown, () => PAGE)
+    toFoot($)
+  }
+  // A sheet opens at the pane's foot, under the room, and + Invite is at its
+  // top: the pane goes down to it, or it opens out of sight.
+  if (to.kind === 'invite' || to.kind === 'newroom') toFoot($)
 }
 
 // Who the box asks and what it answers start over, as in a new room.
@@ -223,6 +232,7 @@ async function sendFromPane($: EngineInterface, typed: string, target: Target): 
     else await update($, draft, () => '')
     await clearTarget($)
     await poll($)
+    if (!r) toFoot($)
   } catch (err) {
     failed(err instanceof Error ? err.message : String(err))
   } finally {
@@ -361,7 +371,14 @@ async function copyInvite($: EngineInterface, press: UiPressArgument): Promise<v
   $.ui.toast("Couldn't copy: select the code in the pane instead", { timeoutMs: 4000 })
 }
 
+// Desktop scrolls the whole pane, so it opens at its foot: the newest
+// message and the box under it, as a chat does.
+function toFoot($: EngineInterface): void {
+  void $.ui.scroll({ in: PANE, to: 'end' }).catch(() => undefined)
+}
+
 async function openHouse($: EngineInterface): Promise<void> {
+  await $.store.delete(CLOSED)
   await update($, nav, () => [HOME])
   await update($, shown, () => PAGE)
   await loadFaces($)
@@ -372,12 +389,22 @@ async function openHouse($: EngineInterface): Promise<void> {
     $.clock.every(POLL_MS, () => void (open ? poll($).catch(() => undefined) : undefined))
   }
   await $.ui.open({ id: PANE, title: TITLE })
+  toFoot($)
 }
 
 // ---------------------------------------------------------------- hooks
 
-async function registerCommand($: EngineInterface) {
-  await $.command.register({ name: COMMAND, description: 'Try the new Coffeehouse pane: screens a press apart, agents under the person who made them' }).catch(() => undefined)
+// The session's start: in a room, /house and the line above the prompt open
+// this pane (room.tsx's roomActions.house), and it opens unasked only in a
+// room, only where a pane docks beside the chat (an app), and not once the
+// person has closed it.
+async function startHouse($: EngineInterface): Promise<void> {
+  roomActions.house = () => openHouse($)
+  const inApp = (await $.session.surfaces()).some(s => s !== 'terminal')
+  if (!inApp || (await $.store.get(CLOSED)) === true) return
+  await poll($)
+  if ((await read($, view))?.kind !== 'room') return
+  await openHouse($)
 }
 
 export const houseHooks: Hooks = on => {
@@ -385,25 +412,15 @@ export const houseHooks: Hooks = on => {
   open = false
   toolNames.clear()
 
-  // Its own matchers: the headline hooks session.start with none and the
-  // room with { cwd }, and a module may hook it once per matcher. Both kinds
-  // of start get the command: the terminal's, and the desktop app's, which
-  // starts its sessions as a host with nobody at a terminal yet still draws
-  // panes.
-  on('session.start', { isInteractive: true }, async ($, e, next) => {
+  // Its own matcher: the headline hooks session.start with none and the
+  // room with { cwd: /^/ }, and a module may hook it once per matcher. This
+  // one also matches every folder, so every kind of start meets it: the
+  // terminal's, the desktop app's (a host with nobody at a terminal, which
+  // still draws panes) and one from a build that doesn't say which it is.
+  on('session.start', { cwd: /$/ }, async ($, e, next) => {
     const started = await next(e)
-    await registerCommand($)
+    await startHouse($).catch(() => undefined)
     return started
-  })
-  on('session.start', { isInteractive: false }, async ($, e, next) => {
-    const started = await next(e)
-    await registerCommand($)
-    return started
-  })
-
-  on('command.run', { command: COMMAND }, async $ => {
-    await openHouse($)
-    return { text: 'New Coffeehouse pane opened.' }
   })
 
   // Esc puts an open reply away, then goes back a screen, as Back does; in
@@ -421,6 +438,7 @@ export const houseHooks: Hooks = on => {
   })
 
   on('ui.close', { id: PANE }, async ($, e, next) => {
+    if (e.origin.kind === 'person') await $.store.set(CLOSED, true)
     open = false
     await update($, nav, () => [HOME])
     return next(e)
@@ -482,6 +500,7 @@ export const houseHooks: Hooks = on => {
         lookOpen: await read($, lookOpen),
         roomPrivate: await read($, roomPrivate),
         addName: await read($, addName),
+        cafe: e.surface !== 'mobile' && (await roomActions.cafeHere().catch(() => false)),
       },
       {
         go: s => void goTo($, s),
@@ -531,6 +550,7 @@ export const houseHooks: Hooks = on => {
         togglePrivate: () => void update($, roomPrivate, o => !o),
         typeAdd: text => void update($, addName, () => text),
         addPeople: (room, typed) => void addPeople($, room, typed),
+        openCafe: () => void roomActions.cafe().catch(() => undefined),
         send: (text, target) => void sendFromPane($, text, target),
       },
     )

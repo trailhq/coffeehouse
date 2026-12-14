@@ -32,14 +32,14 @@
   addEventListener('resize', fit)
   fit()
 
-  const sheet = (p) => S.sheetFor(p.name, p.colour, hash)
+  const sheet = (p) => S.sheetFor(p.name, p.colour, hash, p.look)
   const draw = window.Actors(c, sheet)
   let pinned = null
   let hover = null
 
   const faces = new Map()
   function faceUrl(p) {
-    const key = `${p.name}|${p.colour}`
+    const key = `${p.name}|${p.colour}|${JSON.stringify(p.look ?? null)}`
     if (!faces.has(key)) faces.set(key, sheet(p).face.toDataURL())
     return faces.get(key)
   }

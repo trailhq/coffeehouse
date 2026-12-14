@@ -34,7 +34,7 @@
       if (p) return p
       const h = hash(name)
       p = {
-        name, colour: PALETTE[h % PALETTE.length], agent: null, state: 'offline', said: '', ago: '',
+        name, colour: PALETTE[h % PALETTE.length], agent: null, state: 'offline', said: '', ago: '', look: null,
         here: false, seat: null, x: DOOR.outside.x, y: DOOR.outside.y, dir: 'up', moving: false, path: [], then: null,
         phase: (h % 1000) / 97, busy: false, queue: [], bubble: null, wantSince: 0, member: false,
       }
@@ -120,10 +120,11 @@
         const keep = Object.fromEntries(Object.entries(q).filter(([, v]) => v !== undefined && v !== null))
         info.set(name, { ...info.get(name), ...keep })
       }
-      for (const m of [...history].reverse()) add(m.from, { colour: m.colour, agent: m.agent, said: m.body, ago: m.ago })
+      for (const m of [...history].reverse()) add(m.from, { colour: m.colour, agent: m.agent, said: m.body, ago: m.ago, look: m.look })
       for (const q of [...(status.offline ?? []), ...(status.people ?? [])]) {
-        add(q.me || q.name === 'You' ? myName : q.name, { colour: q.colour, agent: q.agent, said: q.said, ago: q.ago })
+        add(q.me || q.name === 'You' ? myName : q.name, { colour: q.colour, agent: q.agent, said: q.said, ago: q.ago, look: q.look })
       }
+      for (const m of status.members ?? []) if (m.look) add(m.me ? myName : m.name, { look: m.look })
       // Active, offline, or else around: a relay that doesn't track activity says "online".
       const stateOf = (m) => (m.state === 'active' ? 'active' : !m.state || m.state === 'offline' ? 'offline' : 'idle')
       const states = new Map((status.members ?? []).map((m) => [m.me ? myName : m.name, stateOf(m)]))
@@ -132,7 +133,7 @@
         const i = info.get(name) ?? {}
         const state = states.get(name) ?? 'offline'
         if (state !== p.state) p.wantSince = now
-        Object.assign(p, { state, member: states.has(name), colour: i.colour ?? p.colour, agent: i.agent ?? p.agent, said: tidy(i.said ?? p.said), ago: i.ago ?? p.ago })
+        Object.assign(p, { state, member: states.has(name), colour: i.colour ?? p.colour, agent: i.agent ?? p.agent, said: tidy(i.said ?? p.said), ago: i.ago ?? p.ago, look: i.look ?? p.look })
       }
       if (!me) {
         me = person(myName)

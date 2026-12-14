@@ -1,5 +1,6 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderNode } from 'claude-code'
+import { clearPresses, pressedKey, pressing } from './pressed'
 
 import type { Ask, Badge, Heard, MadeInvite, NeedsYou, OpenRoom, Place, RepliedTo, RoomView, RoomsHere, Seat, Work, WorkBoard } from '../types'
 import { BADGE_SIZE, CARD, FEED_CLIP_ROWS, ON_BADGE, agentWord, badgeColour, badgeSvg, gridColumns, hidesRoomText, historyText, letters, preview, roomText, roomView, rowsOf, shortAgo } from './room-scene'
@@ -530,18 +531,7 @@ export function breakable(text: string): string {
 // nothing moves. The terminal keeps its ring by place, not by key, and
 // doesn't move the window on a redraw, so it is unchanged. Keys the pane
 // scrolls or focuses to itself (invite, new-room) keep theirs.
-const presses = new Map<string, number>()
-export function pressedKey(key: string): string {
-  const n = presses.get(key) ?? 0
-  return n === 0 ? key : `${key}~${n}`
-}
-// A press: counted before it runs, so the drawing it causes has the new key.
-export function pressing<T>(key: string, run: () => T): () => T {
-  return () => {
-    presses.set(key, (presses.get(key) ?? 0) + 1)
-    return run()
-  }
-}
+export { pressedKey, pressing } from './pressed'
 
 // Opens a long message whole, or clips it again.
 async function toggleOpen($: EngineInterface, seq: number): Promise<void> {
@@ -1096,37 +1086,50 @@ async function lookedNow($: EngineInterface): Promise<void> {
   await checkInbox($, ['looked', String(view.freshUpTo)], await projectDir($)).catch(() => undefined)
 }
 
-// What the line above the prompt (statusline.ts) asks of the room: open the
-// pane when the line is pressed, and follow the session to a new folder after
-// a turn. The plugin directory refuses $ passed to another file's function,
-// so the room's start sets these with its own $; until then, open fails (the
-// line then puts /room in the prompt box) and follow does nothing.
+// What other files ask of the room: open the pane (the line above the prompt
+// in statusline.ts), follow the session to a new folder after a turn, and the
+// café (house.tsx). The plugin directory refuses $ passed to another file's
+// function, so each start sets these with its own $: house.tsx's sets house,
+// which opens its room pane, and this file's sets the rest. Until then, open
+// fails (the line then puts /house in the prompt box) and the rest do
+// nothing.
 const notStarted = async (): Promise<void> => {
   throw new Error("the room hasn't started")
 }
 const nothingToFollow = async (): Promise<void> => {}
-export const roomActions = { open: notStarted, follow: nothingToFollow }
+const noCafe = async (): Promise<boolean> => false
+export const roomActions = { open: notStarted, house: notStarted, follow: nothingToFollow, cafe: nothingToFollow, cafeHere: noCafe }
 
-// The pane's part of the session's start. Opened unasked only in a room,
-// only where a pane docks beside the chat (an app), and not once the person
-// has closed it; the terminal, and anyone who closed it, open it with
-// /house.
+// /house and the line above the prompt: in a room, the room pane
+// (house.tsx); outside one, this file's pane, whose forms start or join one.
+// If the room pane can't open, this one does.
+async function openPane($: EngineInterface): Promise<void> {
+  const view = await poll($)
+  if (view.kind === 'room') {
+    try {
+      return await roomActions.house()
+    } catch {
+      // This file's pane, below.
+    }
+  }
+  await openRoom($)
+}
+
+// The room's part of the session's start: /house, the café, and the first
+// read, for the line above the prompt. In a room, the pane /house opens, and
+// the one that opens unasked, is house.tsx's; this file's earlier pane is
+// /house-classic there, for what the new one doesn't show yet (hand-overs).
 async function startRoom($: EngineInterface): Promise<void> {
-  roomActions.open = () => openRoom($)
+  roomActions.open = () => openPane($)
   roomActions.follow = () => followFolder($)
+  roomActions.cafe = () => openCafe($)
+  roomActions.cafeHere = () => cafeHere($)
   const registered = await $.command.register({ name: 'house', description: 'Show your coffeehouse in a pane beside the chat: the room you are in, the other rooms, and who is here (as text over Remote Control)' })
   command = registered.command
+  await $.command.register({ name: 'house-classic', description: 'Show the earlier Coffeehouse pane, which still shows hand-overs' }).catch(() => undefined)
   // The line above the prompt drew before this: let it add its button.
   $.ui.invalidate('ui.render')
-  const view = await poll($)
-  if (view.kind !== 'room') return
-  const inApp = (await $.session.surfaces()).some(s => s !== 'terminal')
-  const shut = (await $.store.get(CLOSED)) === true
-  if (!inApp || shut) return
-  await loadKeptPrivate($)
-  await refreshRooms($, view)
-  paneOpen = true
-  void $.ui.open({ id: PANE, title: TITLE })
+  await poll($)
 }
 
 // The tools that put this folder in a room or take it out: once Claude has
@@ -1139,11 +1142,14 @@ export const roomHooks: Hooks = on => {
   roomsReadFor = null
   paneOpen = false
   toolNames.clear()
-  presses.clear()
+  clearPresses()
   handedOverSaidAt = 0
   // Until this load's start runs, nothing reaches the last load's session.
   roomActions.open = notStarted
+  roomActions.house = notStarted
   roomActions.follow = nothingToFollow
+  roomActions.cafe = nothingToFollow
+  roomActions.cafeHere = noCafe
 
   // The pane's start, registered here so this file passes $ only to its own
   // functions, as the plugin directory requires. A module may hook
@@ -1155,6 +1161,12 @@ export const roomHooks: Hooks = on => {
     return started
   })
 
+  // The earlier pane, kept a press away while the new one learns hand-overs.
+  on('command.run', { command: 'house-classic' }, async $ => {
+    await openRoom($)
+    return { text: 'Coffeehouse opened.' }
+  })
+
   on('command.run', { command: 'house' }, async ($, e) => {
     // Typed on a phone or the web over Remote Control, where no pane shows:
     // the pane still opens on the computer, and the phone gets the room as
@@ -1164,7 +1176,7 @@ export const roomHooks: Hooks = on => {
     const fromPhone = e.origin?.kind === 'bridge'
     let paneTrouble: string | undefined
     try {
-      await openRoom($)
+      await roomActions.open()
     } catch (err) {
       // At the computer the pane is the whole answer, so its failure is the
       // command's. The phone's answer doesn't need the pane: it says what
@@ -1181,6 +1193,8 @@ export const roomHooks: Hooks = on => {
     }
     const wantsHistory = String(e.args ?? '').trim().toLowerCase() === 'history'
     // The pane's own read when it opened; read again if opening it failed.
+    // The read that chose the pane, which /house made; read again if
+    // opening it failed.
     const view = (paneTrouble ? null : await read($, room)) ?? (await readRoom($))
     const text = await roomAsText($, view, wantsHistory)
     return { text: paneTrouble ? `${text}\n\n_The pane couldn't open on your computer: ${paneTrouble}_` : text, isTextDisplayOnly: true }
