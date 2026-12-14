@@ -130,6 +130,8 @@ export type Said = {
   agent?: string
   // Reactions on it, absent from an older script.
   reactions?: Reaction[]
+  // The message it replies to, by number; absent from an older script.
+  replyTo?: number
 }
 // One thing anyone told the room, as check-inbox's `history` prints it, with
 // the sender's badge.
@@ -209,6 +211,15 @@ export type RoomsHere = {
 // teammate is sent (install steps, then the invite), and whether the code is
 // for one person (a private room's).
 export type MadeInvite = { install: string; join: string; oneTime: boolean }
+// A screen of the new room pane (house.tsx), with what it shows: the room,
+// its rooms, who is here, one person or agent, one message, adding people.
+export type HouseScreen =
+  | { kind: 'room' }
+  | { kind: 'rooms' }
+  | { kind: 'people' }
+  | { kind: 'person'; name: string }
+  | { kind: 'message'; seq: number }
+  | { kind: 'invite' }
 declare module 'claude-code' {
   interface PluginState {
     coffeehouse: {
@@ -261,6 +272,17 @@ declare module 'claude-code' {
       // The work board, and the frame its spinners are on.
       work: Shaped<WorkBoard | null>
       workTick: number
+      // The new room pane (house.tsx): its screens, Back going down the
+      // list; what it last read; how many messages show; the offline
+      // folded open; New agent just pressed; the invite made there.
+      houseNav: Shaped<HouseScreen[]>
+      houseView: Shaped<RoomView | null>
+      houseHeard: Shaped<Heard[] | null>
+      houseShown: number
+      houseOffline: boolean
+      houseMaking: boolean
+      houseInvite: Shaped<MadeInvite | null>
+      houseCopied: boolean
     }
   }
 }

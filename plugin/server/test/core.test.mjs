@@ -1337,7 +1337,8 @@ test("history prints the room's last 50 messages whole, newest first, from every
   assert.equal(ask.ago, "just now");
   assert.equal(ask.body, `**Plan**\n\nfirst para\n\n\`\`\`\ncode\n\`\`\`\n${"x".repeat(3000)}`, "whole: blank lines and fences kept, opener dropped, not cut");
   assert.equal(messages[0].from, "a teammate");
-  assert.equal(messages[0].body, "aredlink \ttab", "colour and link escapes gone whole, other control characters one space, tab kept");  assert.equal("replyTo" in messages[1], false, "the feed doesn't carry what a reply answers: only Needs you shows it");
+  assert.equal(messages[0].body, "aredlink \ttab", "colour and link escapes gone whole, other control characters one space, tab kept");  assert.equal(messages[1].replyTo, 53, "a reply names the message it answers by number, so a message opens with its replies");
+  assert.equal(typeof messages[1].replyTo, "number", "only the number: the feed doesn't quote what a reply answers, only Needs you shows it");
 });
 
 test("a reply in Needs you carries the message it answers; one whose original isn't kept carries none", () => {

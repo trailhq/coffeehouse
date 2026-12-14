@@ -1301,6 +1301,8 @@ function printHistory() {
       body: whole(m.body),
       ...(m.kind === "ask" ? { answered: all.some((a) => a.reply_to === m.seq && a.from !== m.from) || (reactions.get(m.seq) ?? []).some((r) => closesAsk(m, r)) } : {}),
       reactions: reactions.get(m.seq) ?? [],
+      // The message it replies to, so the pane can show a message's replies.
+      ...(Number.isInteger(m.reply_to) ? { replyTo: m.reply_to } : {}),
       // Which agent sent it, as one of agentName's words, and the sender's
       // badge: the same as on their seat, whenever the message was sent.
       agent: agentName(m.client),
