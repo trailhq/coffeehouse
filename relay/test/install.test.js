@@ -180,7 +180,8 @@ async function house(visibility = "public") {
     accept(ws);
   };
   const connect = async (name, member, { install = ID, tz = LA, count, agent, version } = {}) => {
-    const q = new URLSearchParams({ token: TOKEN, name, member, install, installed_at: "2026-12-11T18:00:00.000Z", installed_tz: LA, tz, rooms: "1", ...(count === 0 && { count: "0" }), ...(agent && { agent }), ...(version && { version }) });
+    // install: null is a plugin from before install ids.
+    const q = new URLSearchParams({ token: TOKEN, name, member, ...(install && { install, installed_at: "2026-12-11T18:00:00.000Z", installed_tz: LA }), tz, rooms: "1", ...(count === 0 && { count: "0" }), ...(agent && { agent }), ...(version && { version }) });
     const res = await room.fetch(new Request(`https://relay.test/rooms/${HOUSE}/ws?${q}`));
     assert.equal(res.upgraded, true, await res.text());
     return accepted.at(-1);
@@ -199,7 +200,14 @@ async function house(visibility = "public") {
       .all()
       .map((r) => ({ ...r }));
   };
-  return { connect, say, events, seatHouse, plugin, settle };
+  const arrivals = async () => {
+    await settle();
+    return METRICS.raw
+      .prepare("SELECT install_id, arrived_as FROM events WHERE event = 'install_init' ORDER BY rowid")
+      .all()
+      .map((r) => [r.install_id, r.arrived_as]);
+  };
+  return { connect, say, events, seatHouse, plugin, arrivals, settle };
 }
 
 const none = { event_timezone: LA, house_id: null, house_visibility: null, room_id: null, room_visibility: null, sent_by: null };
@@ -303,4 +311,71 @@ test("the agent and version a connection says become the install's plugin_instal
     ],
   );
   for (const e of got) assert.equal(e.event_timestamp, e.received_timestamp, "by the relay's clock");
+});
+
+// How an install arrived, decided once, at its first connection: under a name
+// new to the coffeehouse (new), or under one already in it (member): someone
+// from before install ids, one of theirs on another device, or someone whose
+// joining went uncounted (opted out, or on a plugin from before install ids).
+// A member's install never starts with a plugin_installed: its first agent is
+// a plugin_updated from before install ids, with no from_version. So a
+// teammate updating isn't counted as a newcomer installing.
+test("an install whose first connection comes under a name already in the coffeehouse arrived as a member: its first agent is a plugin_updated from before install ids, never a plugin_installed", opts, async () => {
+  const { connect, plugin, arrivals, settle } = await house("public");
+  const as = async (name, member, o) => {
+    await connect(name, member, o);
+    await settle();
+  };
+  const SAM = "s".repeat(43);
+  const OTTO = "o".repeat(43);
+  const ID_O = `1.${"o".repeat(22)}`;
+  await as("Alex", CREATOR, { install: null }); // a plugin from before install ids
+  await as("Alex", CREATOR, { agent: "claude-code", version: "0.1.62" }); // updated
+  await as("Alex", CREATOR, { agent: "claude-code", version: "0.1.62" });
+  await as("Alex", CREATOR, { agent: "codex", version: "0.1.62" }); // Codex added later: an agent new to the install
+  await as("Alex", CREATOR, { agent: "claude-code", version: "0.1.63" });
+  await as("Sam", SAM, { install: ID_B, agent: "grok", version: "0.1.62" }); // a newcomer
+  await as("Otto", OTTO, { install: ID_O, count: 0, agent: "codex", version: "0.1.62" }); // opted out: joins uncounted
+  await as("Otto", OTTO, { install: ID_O, agent: "codex", version: "0.1.62" }); // opts in
+  assert.deepEqual(await arrivals(), [
+    [ID, "member"],
+    [ID_B, "new"],
+    [ID_O, "member"],
+  ]);
+  assert.deepEqual(
+    (await plugin()).map((e) => [e.event, e.install_id, e.agent, e.from_version, e.to_version]),
+    [
+      ["plugin_updated", ID, "claude-code", null, "0.1.62"],
+      ["plugin_installed", ID, "codex", null, "0.1.62"],
+      ["plugin_updated", ID, null, "0.1.62", "0.1.63"],
+      ["plugin_installed", ID_B, "grok", null, "0.1.62"],
+      ["plugin_updated", ID_O, "codex", null, "0.1.62"],
+    ],
+  );
+});
+
+test("how an install arrived is decided at its first connection, even one that doesn't say its agent yet, and a later name doesn't change it", opts, async () => {
+  const { connect, plugin, arrivals, settle } = await house("public");
+  const as = async (name, member, o) => {
+    await connect(name, member, o);
+    await settle();
+  };
+  const SAM = "s".repeat(43);
+  await as("Alex", CREATOR, { install: null });
+  await as("Alex", CREATOR, { version: "0.1.62" }); // updated; the agent hasn't said what it is yet
+  await as("Alex", CREATOR, { agent: "claude-code", version: "0.1.62" });
+  await as("Ari", "r".repeat(43), { agent: "claude-code", version: "0.1.62" }); // the same install, under a name new here
+  await as("Sam", SAM, { install: ID_B, version: "0.1.62" }); // a newcomer whose agent hasn't said what it is: the name is claimed
+  await as("Sam", SAM, { install: ID_B, agent: "grok", version: "0.1.62" }); // the name is now in the coffeehouse; the install still arrived new
+  assert.deepEqual(await arrivals(), [
+    [ID, "member"],
+    [ID_B, "new"],
+  ]);
+  assert.deepEqual(
+    (await plugin()).map((e) => [e.event, e.install_id, e.agent, e.from_version, e.to_version]),
+    [
+      ["plugin_updated", ID, "claude-code", null, "0.1.62"],
+      ["plugin_installed", ID_B, "grok", null, "0.1.62"],
+    ],
+  );
 });

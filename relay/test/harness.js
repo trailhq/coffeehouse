@@ -141,7 +141,7 @@ const pendingWrites = [];
 
 export async function trackMetrics() {
   const { Metrics } = await import("../src/metrics.js");
-  for (const name of ["eventRecorded", "seatActive", "roomCreated", "badgeViewed"]) {
+  for (const name of ["eventRecorded", "installSeen", "seatActive", "roomCreated", "badgeViewed"]) {
     const write = Metrics.prototype[name];
     if (write.tracked) continue;
     const tracked = function (...args) {

@@ -123,11 +123,13 @@ async function countingStarted(all) {
 }
 
 // Whether an install's first message on this relay is its first at all: it
-// was installed (by its own calendar) on or after the day the relay began
-// counting. One made earlier may have sent messages the relay never saw, and
-// one the relay never saw installed may be from before install ids.
+// arrived new, and was installed (by its own calendar) on or after the day
+// the relay began counting. One that arrived as a member came under a name
+// already in the coffeehouse, so its person was there before it (see
+// installSeen); one made earlier may have sent messages the relay never saw;
+// and one the relay never saw installed may be from before install ids.
 function mayBeNew(install, started) {
-  if (!install.installed_at || !started) return false;
+  if (install.arrived_as === "member" || !install.installed_at || !started) return false;
   return localDate(install.installed_at, install.installed_tz) >= localDate(started, install.installed_tz);
 }
 
@@ -141,6 +143,7 @@ function newUserDay(install, started) {
 // person (with their yes) or automatically; only the person's is usage.
 const P0_EVENTS = new Set(["install_init", "plugin_installed", "plugin_updated", "house_created", "room_joined", "room_created", "message_sent"]);
 const SENT_BY = new Set(["person", "automatic"]);
+const ARRIVALS = new Set(["new", "member"]);
 const AGENTS = new Set(["claude-code", "codex", "grok", "other"]);
 const VISIBILITIES = new Set(["public", "private"]);
 const VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$/;
@@ -183,17 +186,20 @@ export class Metrics {
   }
 
   // A P0 event from an install, with its own properties and no others:
-  // agent (and the version it was first seen on) on plugin_installed, the two
-  // versions on plugin_updated, sent_by on
+  // arrived_as (new or member) on install_init, agent (and the version it was
+  // first seen on) on plugin_installed, the two versions on plugin_updated (or
+  // for a member's install updating from a plugin from before install ids,
+  // the agent and the version it runs now), sent_by on
   // message_sent, and the coffeehouse and room on the events that happen in
   // one. Each is kept once (see the migration's indexes), and one missing
   // what makes it that event (plugin_installed without a known agent, say)
   // isn't kept. Stored with both clocks. An event time more than a day ahead
   // of the relay's is a wrong clock, so the relay's time is used instead; a
   // time zone that isn't a real one is stored as none.
-  async eventRecorded({ event, install, eventTimestamp, eventTimezone = null, sentBy = null, agent = null, fromVersion = null, toVersion = null, house = null, houseVisibility = null, room = null, roomVisibility = null, now = Date.now() }) {
+  async eventRecorded({ event, install, eventTimestamp, eventTimezone = null, arrivedAs = null, sentBy = null, agent = null, fromVersion = null, toVersion = null, house = null, houseVisibility = null, room = null, roomVisibility = null, now = Date.now() }) {
     if (!this.db || !P0_EVENTS.has(event) || typeof install !== "string" || !INSTALL_ID.test(install)) return;
-    const own = { sent_by: null, agent: null, from_version: null, to_version: null, house_id: null, house_visibility: null, room_id: null, room_visibility: null };
+    const own = { arrived_as: null, sent_by: null, agent: null, from_version: null, to_version: null, house_id: null, house_visibility: null, room_id: null, room_visibility: null };
+    if (event === "install_init" && ARRIVALS.has(arrivedAs)) own.arrived_as = arrivedAs;
     if (event === "message_sent") {
       if (SENT_BY.has(sentBy)) own.sent_by = sentBy;
       // The agent it was sent from: its connection's, as the relay saw it.
@@ -205,8 +211,13 @@ export class Metrics {
       if (VERSION.test(toVersion ?? "")) own.to_version = toVersion;
     }
     if (event === "plugin_updated") {
-      if (!VERSION.test(fromVersion ?? "") || !VERSION.test(toVersion ?? "")) return;
-      own.from_version = fromVersion;
+      if (!VERSION.test(toVersion ?? "")) return;
+      if (fromVersion == null) {
+        // From a plugin from before install ids: the agent it was first seen on.
+        if (!AGENTS.has(agent)) return;
+        own.agent = agent;
+      } else if (VERSION.test(fromVersion)) own.from_version = fromVersion;
+      else return;
       own.to_version = toVersion;
     }
     if (IN_A_HOUSE.has(event)) {
@@ -241,17 +252,24 @@ export class Metrics {
   // not yet updated: none. Both at the relay's time, in the connection's time
   // zone. A connection from before the agent said what it is (agent null)
   // sets nothing for the versions to start from.
+  // An install that arrived as a member (its install_init, stored before this
+  // runs) is someone from before install ids updating, not a newcomer
+  // installing: its first agent is a plugin_updated with no from_version,
+  // never a plugin_installed. An agent it adds later is a plugin_installed.
   async installSeen({ install, agent = null, version = null, eventTimezone = null, now = Date.now() }) {
     if (!this.db || typeof install !== "string" || !INSTALL_ID.test(install)) return;
-    const seen = (
+    const rows = (
       await this.db
         .prepare(
-          `SELECT agent, to_version FROM events WHERE event = 'plugin_installed' AND install_id = ?
-           UNION ALL SELECT agent, to_version FROM events WHERE event = 'plugin_updated' AND install_id = ?`,
+          `SELECT event, agent, to_version, arrived_as FROM events WHERE event = 'install_init' AND install_id = ?
+           UNION ALL SELECT event, agent, to_version, arrived_as FROM events WHERE event = 'plugin_installed' AND install_id = ?
+           UNION ALL SELECT event, agent, to_version, arrived_as FROM events WHERE event = 'plugin_updated' AND install_id = ?`,
         )
-        .bind(install, install)
+        .bind(install, install, install)
         .all()
     ).results;
+    const member = rows.some((e) => e.event === "install_init" && e.arrived_as === "member");
+    const seen = rows.filter((e) => e.event !== "install_init");
     const newest = seen
       .map((e) => e.to_version)
       .filter((v) => VERSION.test(v ?? ""))
@@ -259,7 +277,8 @@ export class Metrics {
       .at(-1);
     const running = VERSION.test(version ?? "") ? version : null;
     if (AGENTS.has(agent) && !seen.some((e) => e.agent === agent)) {
-      await this.eventRecorded({ event: "plugin_installed", install, agent, toVersion: running, eventTimezone, now });
+      if (!member || seen.length) await this.eventRecorded({ event: "plugin_installed", install, agent, toVersion: running, eventTimezone, now });
+      else if (running) await this.eventRecorded({ event: "plugin_updated", install, agent, toVersion: running, eventTimezone, now });
     }
     if (running && newest && compareVersions(running, newest) > 0) {
       await this.eventRecorded({ event: "plugin_updated", install, fromVersion: newest, toVersion: running, eventTimezone, now });
@@ -390,7 +409,7 @@ export class Metrics {
     const senders = `SELECT install_id FROM events WHERE event = 'message_sent' AND sent_by = 'person' AND event_timestamp >= ? AND event_timestamp < ?`;
     const installs = new Map();
     for (const i of await all(
-      `SELECT install_id, installed_at, installed_tz, first_room_at, first_room_tz, first_usage_at, first_usage_tz FROM installs
+      `SELECT install_id, installed_at, installed_tz, arrived_as, first_room_at, first_room_tz, first_usage_at, first_usage_tz FROM installs
        WHERE install_id IN (${senders}) OR (first_room_at IS NOT NULL AND first_room_at < ? AND (first_usage_at IS NULL OR first_usage_at >= ?))`,
       since,
       until,
@@ -400,9 +419,14 @@ export class Metrics {
       installs.set(i.install_id, { ...i, first: newUserDay(i, started) });
     }
     // A message sent before its connection said its agent is under the agent
-    // its install started with, so those installs' first agents are read too.
+    // its install started with (a member's: from its plugin_updated from
+    // before install ids), so those installs' first agents are read too.
     const startedWith = new Map();
-    for (const a of await all(`SELECT install_id, agent FROM events WHERE event = 'plugin_installed' AND install_id IN (${senders} AND agent IS NULL) ORDER BY event_timestamp, rowid`, since, until)) {
+    for (const a of await all(
+      `SELECT install_id, agent FROM events WHERE (event = 'plugin_installed' OR (event = 'plugin_updated' AND from_version IS NULL)) AND install_id IN (${senders} AND agent IS NULL) ORDER BY event_timestamp, rowid`,
+      since,
+      until,
+    )) {
       if (!startedWith.has(a.install_id)) startedWith.set(a.install_id, a.agent);
     }
     const kind = (agent) => (["claude-code", "codex", "grok"].includes(agent) ? agent.replace("-", "_") : "other");
@@ -507,7 +531,7 @@ export class Metrics {
     const since = `${addDays(from, -1)}T00:00:00.000Z`; // a day early, for time zones ahead of UTC
     const started = await countingStarted(all);
     const firsts = new Map();
-    for (const i of await all(`SELECT install_id, installed_at, installed_tz, first_usage_at, first_usage_tz FROM installs WHERE first_usage_at >= ?`, since)) {
+    for (const i of await all(`SELECT install_id, installed_at, installed_tz, arrived_as, first_usage_at, first_usage_tz FROM installs WHERE first_usage_at >= ?`, since)) {
       const day = newUserDay(i, started);
       if (day && day >= from && day <= today) firsts.set(i.install_id, { day, tz: i.first_usage_tz });
     }

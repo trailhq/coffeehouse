@@ -10,7 +10,8 @@ CREATE TABLE IF NOT EXISTS installs (
   install_id TEXT PRIMARY KEY,
   installed_at TEXT,
   installed_tz TEXT,
-  first_agent TEXT,          -- the agent of its earliest plugin_installed
+  arrived_as TEXT,           -- new or member, from its install_init: a member's install is never a new user
+  first_agent TEXT,          -- the agent of its earliest plugin_installed, or of a member's plugin_updated from before install ids
   first_agent_at TEXT,
   latest_version TEXT,       -- the newest version it was seen on: its first plugin_installed's, then each plugin_updated's
   latest_version_at TEXT,
@@ -65,8 +66,8 @@ CREATE TABLE IF NOT EXISTS internal_houses (
 
 CREATE TRIGGER IF NOT EXISTS state_install_init AFTER INSERT ON events WHEN NEW.event = 'install_init'
 BEGIN
-  INSERT INTO installs (install_id, installed_at, installed_tz) VALUES (NEW.install_id, NEW.event_timestamp, NEW.event_timezone)
-  ON CONFLICT (install_id) DO UPDATE SET installed_at = excluded.installed_at, installed_tz = excluded.installed_tz;
+  INSERT INTO installs (install_id, installed_at, installed_tz, arrived_as) VALUES (NEW.install_id, NEW.event_timestamp, NEW.event_timezone, NEW.arrived_as)
+  ON CONFLICT (install_id) DO UPDATE SET installed_at = excluded.installed_at, installed_tz = excluded.installed_tz, arrived_as = excluded.arrived_as;
 END;
 
 CREATE TRIGGER IF NOT EXISTS state_plugin_installed AFTER INSERT ON events WHEN NEW.event = 'plugin_installed'
@@ -86,6 +87,11 @@ BEGIN
   INSERT INTO installs (install_id, latest_version, latest_version_at) VALUES (NEW.install_id, NEW.to_version, NEW.event_timestamp)
   ON CONFLICT (install_id) DO UPDATE SET latest_version = excluded.latest_version, latest_version_at = excluded.latest_version_at
   WHERE installs.latest_version_at IS NULL OR excluded.latest_version_at > installs.latest_version_at;
+  -- A member's install starts with a plugin_updated from before install ids
+  -- (no from_version), never a plugin_installed: its agent is the first.
+  UPDATE installs SET first_agent = NEW.agent, first_agent_at = NEW.event_timestamp
+  WHERE install_id = NEW.install_id AND NEW.from_version IS NULL AND NEW.agent IS NOT NULL
+    AND (first_agent_at IS NULL OR NEW.event_timestamp < first_agent_at);
 END;
 
 CREATE TRIGGER IF NOT EXISTS state_house_created AFTER INSERT ON events WHEN NEW.event = 'house_created'

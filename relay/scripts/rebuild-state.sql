@@ -10,7 +10,7 @@ DELETE FROM installs;
 DELETE FROM houses;
 DELETE FROM rooms;
 DELETE FROM house_members;
-INSERT INTO events (event, install_id, event_timestamp, event_timezone, received_timestamp, sent_by, agent, from_version, to_version, house_id, house_visibility, room_id, room_visibility)
-SELECT event, install_id, event_timestamp, event_timezone, received_timestamp, sent_by, agent, from_version, to_version, house_id, house_visibility, room_id, room_visibility
+INSERT INTO events (event, install_id, event_timestamp, event_timezone, received_timestamp, arrived_as, sent_by, agent, from_version, to_version, house_id, house_visibility, room_id, room_visibility)
+SELECT event, install_id, event_timestamp, event_timezone, received_timestamp, arrived_as, sent_by, agent, from_version, to_version, house_id, house_visibility, room_id, room_visibility
 FROM events_replay ORDER BY seq;
 DROP TABLE events_replay;

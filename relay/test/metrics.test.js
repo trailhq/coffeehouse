@@ -206,6 +206,28 @@ test("an install made before the relay began counting, or one it never saw insta
   assert.deepEqual([day.users, day.d0, day.lag_1, day.unknown_age], [3, 1, 1, 2], "B is new, a day after installing; A and C are users of unknown age");
 });
 
+test("an install that arrived as a member is never a new user, even one made after the relay began counting: a user of unknown age, never joined and not sent", async () => {
+  const m = new Metrics(fakeD1());
+  const init = (install, eventTimestamp, arrivedAs, now) => m.eventRecorded({ event: "install_init", install, eventTimestamp, eventTimezone: LA, arrivedAs, now });
+  const send = (install, agent) => m.eventRecorded({ event: "message_sent", install, eventTimestamp: "2026-12-11T18:00:00.000Z", eventTimezone: LA, sentBy: "person", agent, now: at("2026-12-11", 19) });
+  // The relay's first event: B, a newcomer, on Dec 10.
+  await init(INSTALL_B, "2026-12-10T18:00:00.000Z", "new", at("2026-12-10", 19));
+  // A: someone from before install ids on a machine with no messages of their
+  // own (a new laptop, or someone who had only read), so dated the day they updated.
+  await init(INSTALL_A, "2026-12-11T16:00:00.000Z", "member", at("2026-12-11", 17));
+  await m.eventRecorded({ event: "plugin_updated", install: INSTALL_A, agent: "codex", toVersion: "0.1.62", eventTimezone: LA, now: at("2026-12-11", 17) });
+  // C: a member too, who joins a room inside the coffeehouse and sends nothing.
+  await init(INSTALL_C, "2026-12-11T16:00:00.000Z", "member", at("2026-12-11", 17));
+  await m.eventRecorded({ event: "room_joined", install: INSTALL_C, eventTimezone: LA, house: "a1b2c3d4e5f6a7b8c9d0e1f2", houseVisibility: "public", room: "3f9c2a7b1d4e6f80", roomVisibility: "public", now: at("2026-12-11", 17) });
+  // A's message went out before its connection said its agent.
+  await send(INSTALL_A, null);
+  await send(INSTALL_B, "claude-code");
+  assert.deepEqual((await m.report("2026-12-12")).cohorts, [{ cohort: "2026-12-11", newUsers: 1, d1Usage: 0, d7Usage: null, d1Rate: 0, d7Rate: null }]);
+  const [day] = await m.mis("2026-12-11", "2026-12-11");
+  assert.deepEqual([day.users, day.d0, day.lag_1, day.unknown_age, day.joined_not_sent], [2, 1, 1, 1, 0], "B is new; A is a user of unknown age; C hasn't sent, and isn't new either");
+  assert.deepEqual([day.users_codex, day.users_claude_code, day.users_other], [1, 1, 0], "A's message is under the agent its install was first seen on");
+});
+
 // The other P0 events and their own properties: agent on plugin_installed,
 // the two versions on plugin_updated, and the coffeehouse and room on the
 // events that happen in one. A coffeehouse is kept as the same hash the seat
@@ -274,6 +296,30 @@ test("an event missing what makes it that event is not kept; a value outside its
   await happen(m, "room_created", { house: HOUSE });
   await happen(m, "house_created", { house: HOUSE, houseVisibility: "secret" });
   assert.deepEqual(props(db).map((r) => [r.event, r.house_visibility]), [["house_created", null]]);
+});
+
+test("an install_init says how the install arrived, new or member; a plugin_updated from before install ids keeps the agent it was first seen on", async () => {
+  const db = fakeD1();
+  const m = new Metrics(db);
+  const init = (install, arrivedAs) => m.eventRecorded({ event: "install_init", install, eventTimestamp: "2026-12-12T17:00:00.000Z", eventTimezone: LA, arrivedAs, now: at("2026-12-12") });
+  await init(INSTALL_A, "member");
+  await init(INSTALL_B, "new");
+  await init(INSTALL_C, "visitor");
+  await happen(m, "plugin_installed", { agent: "codex", arrivedAs: "member" }); // only an install_init says how it arrived
+  await happen(m, "plugin_updated", { toVersion: "0.1.62", agent: "claude-code" });
+  await happen(m, "plugin_updated", { toVersion: "0.1.63" }); // from before install ids, but no agent: not kept
+  await happen(m, "plugin_updated", { agent: "claude-code" }); // no version: not kept
+  await happen(m, "plugin_updated", { fromVersion: "0.1.62", toVersion: "0.1.64", agent: "codex" }); // an ordinary update keeps no agent
+  const got = db.raw.prepare("SELECT event, install_id, arrived_as, agent, from_version, to_version FROM events ORDER BY rowid").all().map((r) => ({ ...r }));
+  const none = { arrived_as: null, agent: null, from_version: null, to_version: null };
+  assert.deepEqual(got, [
+    { ...none, event: "install_init", install_id: INSTALL_A, arrived_as: "member" },
+    { ...none, event: "install_init", install_id: INSTALL_B, arrived_as: "new" },
+    { ...none, event: "install_init", install_id: INSTALL_C },
+    { ...none, event: "plugin_installed", install_id: INSTALL_A, agent: "codex" },
+    { ...none, event: "plugin_updated", install_id: INSTALL_A, agent: "claude-code", to_version: "0.1.62" },
+    { ...none, event: "plugin_updated", install_id: INSTALL_A, from_version: "0.1.62", to_version: "0.1.64" },
+  ]);
 });
 
 // The MIS: for each day, who used Coffeehouse, on each person's own

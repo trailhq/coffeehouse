@@ -1219,8 +1219,17 @@ export class Room extends DurableObject {
     if (inner) server.send(JSON.stringify(this.roomsFrame(skeleton, secretHash)));
     if (room && counted) void record(this.metrics.seatActive(room, skeleton));
     if (install) {
-      void record(this.metrics.eventRecorded({ event: "install_init", install: install.id, eventTimestamp: install.installedAt, eventTimezone: install.timezone }));
-      void record(this.metrics.installSeen({ install: install.id, agent: install.agent ?? null, version: install.version ?? null, eventTimezone: install.currentTimezone ?? install.timezone }));
+      // How the install arrived, decided once, by its first connection (its
+      // install_init is stored once): under a name new to this coffeehouse,
+      // or under one already in it, so its person was here before it. Its
+      // plugin events are worked out once that is stored, so they read the
+      // decision whichever connection made it.
+      const arrivedAs = verdict.claim ? "new" : "member";
+      void record(
+        this.metrics
+          .eventRecorded({ event: "install_init", install: install.id, eventTimestamp: install.installedAt, eventTimezone: install.timezone, arrivedAs })
+          .then(() => this.metrics.installSeen({ install: install.id, agent: install.agent ?? null, version: install.version ?? null, eventTimezone: install.currentTimezone ?? install.timezone })),
+      );
     }
     // A new name in this coffeehouse: the install joined its main room. The
     // first from the device that made the coffeehouse also started it. A

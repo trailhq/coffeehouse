@@ -8,11 +8,16 @@
 //   Sam    installs today, joins, reacts, goes away and back, then answers
 //   Olive  has used Coffeehouse since before install ids; updates today
 //   Otto   opted out of usage counts
+//   Mia    joins while opted out, with no messages of her own on this
+//          machine, then opts back in: her install is dated today, but it
+//          arrives under a name already in the coffeehouse, as a member
 //
 // Then reads GET /metrics: today's new users (an install's D0 is the day of
 // its first message) gain Alex and Sam; Alex's two agents are one install, two
 // seats. Olive was installed in October, before the relay began counting, so
-// her first message there isn't her first: no new user. Sam's reaction, away
+// her first message there isn't her first: no new user. Mia's joining went
+// uncounted, so the relay never saw her first message: no new user either.
+// Sam's reaction, away
 // note and "Back." are no message_sent. The relay keeps its counts between
 // runs, so the test compares before and after.
 //
@@ -39,8 +44,8 @@ const tmp = (prefix) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), pr
 const today = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 
 // home: the Coffeehouse folder, a new one unless given (one per machine).
-async function person(name, { env = {}, before = () => {}, home = tmp(`coffeehouse-install-${name}-`), agent = { name: "claude-code", version: "2.1.332" } } = {}) {
-  const dir = tmp(`proj-${name}-`);
+// dir: the project folder, a new one unless given (the same one to come back).
+async function person(name, { env = {}, before = () => {}, home = tmp(`coffeehouse-install-${name}-`), dir = tmp(`proj-${name}-`), agent = { name: "claude-code", version: "2.1.332" } } = {}) {
   before(home);
   const client = new Client(agent);
   const plain = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE_|COFFEEHOUSE_|UNPAIR_)/.test(k)));
@@ -60,7 +65,7 @@ async function person(name, { env = {}, before = () => {}, home = tmp(`coffeehou
     return out;
   };
   const install = () => JSON.parse(fs.readFileSync(path.join(home, INSTALL_FILE), "utf8"));
-  return { name, home, client, call, install };
+  return { name, home, dir, client, call, install };
 }
 
 const seqOf = (out) => Number(/#(\d+)/.exec(out)?.[1]);
@@ -98,7 +103,13 @@ await sam.call("join", { invite, name: "Sam" });
 await olive.call("join", { invite, name: "Olive" });
 await otto.call("join", { invite, name: "Otto" });
 await alexCodex.call("join", { invite, name: "Alex Codex" });
+const miaAway = await person("mia", { env: { COFFEEHOUSE_NO_COUNT: "1" } });
+await miaAway.call("join", { invite, name: "Mia" });
 await wait(1500);
+await miaAway.client.close();
+// Mia opts back in: the same machine and folder, so the same install and name.
+const mia = await person("mia", { home: miaAway.home, dir: miaAway.dir });
+assert.ok(Date.now() - Date.parse(mia.install().created_at) < 120_000, "Mia's install is dated today: she has no messages of her own here");
 
 const ask = seqOf(await alex.call("send", { kind: "ask", body: "Which relay do we use for staging?", to: ["Sam"] }));
 await wait(1000);
@@ -109,15 +120,17 @@ await sam.call("send", { kind: "answer", body: "The staging one in the README.",
 await olive.call("send", { kind: "tell", body: "Updated to the new plugin." });
 await otto.call("send", { kind: "tell", body: "Counts are off for me." });
 await alexCodex.call("send", { kind: "tell", body: "Picking up the API side from Codex." });
+await wait(1500);
+await mia.call("send", { kind: "tell", body: "Counting me now." });
 await wait(2000);
 
 const after = await metrics();
 console.log("seats today", before.seats, "->", after.seats);
 console.log("new users today", before.newUsers, "->", after.newUsers);
 console.log("cohorts", JSON.stringify(after.report.cohorts));
-assert.equal(after.seats - before.seats, 4, "four seats: Alex, Alex Codex, Sam and Olive (Otto opted out)");
-assert.equal(after.newUsers - before.newUsers, 2, "two new users: Alex (both agents) and Sam. Olive installed in October, before the relay counted; Otto opted out");
+assert.equal(after.seats - before.seats, 5, "five seats: Alex, Alex Codex, Sam, Olive and Mia once she opted in (Otto opted out)");
+assert.equal(after.newUsers - before.newUsers, 2, "two new users: Alex (both agents) and Sam. Olive installed in October, before the relay counted; Mia joined uncounted, so she arrived as a member; Otto opted out");
 assert.equal(after.report.cohorts.some((c) => c.cohort === "2026-10-01"), false, "Olive's October install is in no cohort");
 
-for (const p of [alex, alexCodex, sam, olive, otto]) await p.client.close();
+for (const p of [alex, alexCodex, sam, olive, otto, mia]) await p.client.close();
 console.log("install e2e ok");

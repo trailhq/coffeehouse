@@ -12,9 +12,10 @@ CREATE TABLE IF NOT EXISTS events (
   event_timestamp TEXT NOT NULL,     -- ISO 8601 in UTC, by the machine's clock
   event_timezone TEXT,               -- a time zone name, e.g. America/Los_Angeles
   received_timestamp TEXT NOT NULL,  -- ISO 8601 in UTC, by the relay's clock
+  arrived_as TEXT,                   -- install_init: new (its first connection claimed a name new to the coffeehouse) or member (a name already in it: someone from before install ids, one of theirs on another device, or someone whose joining went uncounted)
   sent_by TEXT,                      -- message_sent: person (with their yes) or automatic
-  agent TEXT,                        -- claude-code, codex, grok or other. plugin_installed: the agent new to the install; message_sent: the agent it was sent from
-  from_version TEXT,                 -- plugin_updated: the version it ran before
+  agent TEXT,                        -- claude-code, codex, grok or other. plugin_installed: the agent new to the install; plugin_updated from before install ids: the agent it was first seen on; message_sent: the agent it was sent from
+  from_version TEXT,                 -- plugin_updated: the version it ran before; none for a member's install updating from a plugin from before install ids
   to_version TEXT,                   -- plugin_updated: the version it runs now; plugin_installed: the first it was seen on
   house_id TEXT,                     -- the coffeehouse, as the seat counts' hash of its id
   house_visibility TEXT,             -- public or private
