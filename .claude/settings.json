@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "coffeehouse": {
+      "source": {
+        "source": "github",
+        "repo": "trailhq/coffeehouse"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "coffeehouse@coffeehouse": true
+  }
+}

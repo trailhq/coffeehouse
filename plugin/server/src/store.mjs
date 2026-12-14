@@ -138,6 +138,8 @@ export function adoptRooms(home, oldHome) {
 //                by name ({ "test": "npm ci && npm test" }); none unless set.
 //   autoJoin     false stops a session joining the room its repo publishes
 //                by itself (see autoJoinPlan in rooms.mjs); it offers it.
+//   look         the character picked in the room pane (badge.mjs's
+//                plainLook), shown to teammates in every coffeehouse.
 export function settings(home) {
   const file = path.join(home, "settings.json");
   try {
@@ -628,7 +630,8 @@ export function quotedNote(body) {
 // This person's membership of a room, joined from another project folder (a
 // worktree or second clone of the same repo): its name and member secret, so
 // joining again keeps the name instead of being refused as taken.
-export function membershipElsewhere(home, relayUrl, roomId) {
+// exceptDir: a folder's own state dir, left out (when it is the one leaving).
+export function membershipElsewhere(home, relayUrl, roomId, exceptDir = null) {
   const projects = path.join(home, "projects");
   let dirs;
   try {
@@ -638,6 +641,7 @@ export function membershipElsewhere(home, relayUrl, roomId) {
     throw err;
   }
   for (const dir of dirs) {
+    if (exceptDir && path.join(projects, dir) === exceptDir) continue;
     let room;
     try {
       room = JSON.parse(fs.readFileSync(path.join(projects, dir, "room.json"), "utf8"));
@@ -650,7 +654,7 @@ export function membershipElsewhere(home, relayUrl, roomId) {
     } catch {
       continue;
     }
-    return { name: room.name, member: room.member };
+    return { name: room.name, member: room.member, ...(room.keyPair && { keyPair: room.keyPair }) };
   }
   return null;
 }
@@ -751,6 +755,57 @@ export function claimMemberWake(home, roomId, seq, now = Date.now()) {
     fs.renameSync(tmp, file);
     return true;
   });
+}
+
+// Memberships given up by leaving, so rejoining under the same name works.
+// Leaving asks the relay to free the name (see leaveRoom), but a relay from
+// before that, or one that can't be reached, keeps the name with the member
+// secret that first used it; leaving deletes the folder's room.json, and
+// with it the only copy of that secret, so a rejoin was refused as "taken".
+// The secret also keeps what it stands for besides the name (being the
+// room's creator, a private room's admission). Kept
+// in <home>/left.json with the same file mode as room keys, per room and
+// relay, and handed back only to a join of that same room on that same
+// relay under that same name (principle 5). One entry per room: the latest.
+const LEFT_FILE = "left.json";
+const LEFT_KEEP = 200;
+
+function readLeft(home) {
+  try {
+    const all = JSON.parse(fs.readFileSync(path.join(home, LEFT_FILE), "utf8"));
+    return Array.isArray(all) ? all : [];
+  } catch (err) {
+    if (err.code === "ENOENT" || err instanceof SyntaxError) return [];
+    throw err;
+  }
+}
+
+export function rememberLeft(home, room) {
+  if (typeof room?.member !== "string" || !isPlainName(room.name) || !room.room || !room.relayUrl) return;
+  const kept = readLeft(home).filter((e) => !(e.room === room.room && safeSameRelay(e.relayUrl, room.relayUrl)));
+  // The device's key pair for private rooms goes with the secret it belongs to.
+  kept.push({ relayUrl: room.relayUrl, room: room.room, name: room.name, member: room.member, ...(room.keyPair && { keyPair: room.keyPair }), at: Date.now() });
+  fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
+  const tmp = path.join(home, `${LEFT_FILE}.${process.pid}.tmp`);
+  fs.writeFileSync(tmp, JSON.stringify(kept.slice(-LEFT_KEEP), null, 2), { mode: FILE_MODE });
+  fs.renameSync(tmp, path.join(home, LEFT_FILE));
+}
+
+// The member secret this person left the room with, if they rejoin under
+// the same name; null otherwise.
+export function leftMembership(home, relayUrl, roomId, name) {
+  const hit = readLeft(home)
+    .filter((e) => e.room === roomId && e.name === name && typeof e.member === "string" && safeSameRelay(e.relayUrl, relayUrl))
+    .pop();
+  return hit ? { name: hit.name, member: hit.member, ...(hit.keyPair && { keyPair: hit.keyPair }) } : null;
+}
+
+function safeSameRelay(a, b) {
+  try {
+    return sameRelay(a, b);
+  } catch {
+    return false;
+  }
 }
 
 // What a room inside a coffeehouse may be called: lowercase letters, digits

@@ -4,6 +4,7 @@
 //   GET  /rooms/:room/ws                        -> WebSocket (see protocol.js), credentials in headers (credentials.js)
 //   GET  /config                                -> { github, credentials, rooms } (sign-in settings, see credentials.js; room policy, see rooms-policy.js)
 //   POST /rooms/:room/sign-in                   -> { login } (see github.js)
+//   POST /rooms/:room/leave                     -> { freed } (gives the leaver's name back, see members.js)
 //   GET  /rooms/:room/badge/:key[.json]         -> "coffeehouse | N active · M members" (see badge.js)
 //   GET  /metrics                               -> usage counts, when enabled (see metrics.js)
 //   POST /metrics/pr                            -> 204 (a session's time to its first PR, see metrics.js)
@@ -23,8 +24,11 @@ import { BADGE_HEADERS, badgeJson, badgeKey, badgeSvg, isBadgeKey } from "./badg
 import { allowed, clientKey, tooMany } from "./limits.js";
 import { Metrics, metricsResponse, prResponse } from "./metrics.js";
 import { SignInError, admit, checkGitHubUser, claim, githubConfig, isOwner, publicConfig } from "./github.js";
+import { leave } from "./members.js";
+import { createKeyTables, dropDevice, dropFromRoom, dropName, hasKey, keysOf, publishKey, storeWrapped, wrappedFor } from "./room-keys.js";
 import { SILENT_CLOSE, SWEEP_MS, isActive, isSilent, presenceOf, turnTime } from "./presence.js";
 import {
+  FEATURES,
   MAX_INNER_ROOMS,
   MAX_MESSAGES_PER_ROOM,
   MAX_ROOMS_PER_SEAT_PER_DAY,
@@ -128,8 +132,9 @@ export default {
       if ((request.method === "POST" && !repo[2]) || request.method === "DELETE") return env.ROOMS.getByName(roomId).fetch(request);
     }
 
-    const signIn = url.pathname.match(/^\/rooms\/([^/]+)\/sign-in$/);
+    const signIn = url.pathname.match(/^\/rooms\/([^/]+)\/(sign-in|leave)$/);
     if (signIn && request.method === "POST") {
+      if (signIn[2] === "leave" && !(await allowed(env.LIMIT_CONNECTS, clientKey(request)))) return tooMany("leave requests");
       try {
         validateRoomId(signIn[1]);
       } catch (err) {
@@ -215,8 +220,10 @@ export class Room extends DurableObject {
   //   8: former_tokens, the room tokens rotated away (members keep using them).
   //   9: rooms inside this coffeehouse (rooms, room_messages, room_members,
   //      room_reads). The tables above stay as they are: they are the main
-  //      room. visibility and epoch are kept for private rooms, which come
-  //      later; only public ones can be made now.
+  //      room. visibility and epoch are kept for private rooms.
+  //  10: private rooms' keys (member_keys, room_keys, see room-keys.js),
+  //      and on each member row the name as they typed it (display, for
+  //      someone added to a room by another) and their sealed look.
   migrate() {
     const row = this.sql.exec(`SELECT value FROM meta WHERE key = 'schema'`).toArray();
     const version = row.length ? Number(row[0].value) : 1;
@@ -314,6 +321,12 @@ export class Room extends DurableObject {
       this.sql.exec(`CREATE TABLE IF NOT EXISTS room_reads (rid TEXT NOT NULL, name TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (rid, name))`);
       this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '9')`);
     }
+    if (version < 10) {
+      createKeyTables(this.sql);
+      this.sql.exec(`ALTER TABLE members ADD COLUMN display TEXT`);
+      this.sql.exec(`ALTER TABLE members ADD COLUMN look TEXT`);
+      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '10')`);
+    }
     // Who made each standing code (their member-secret hash), so a member's
     // newer code takes the place of their older one in the count. Added in
     // place rather than as a schema version: it needs no backfill (older
@@ -333,14 +346,29 @@ export class Room extends DurableObject {
     return this.sql.exec(`SELECT 1 FROM room_members WHERE rid = ? AND name = ?`, rid, skeleton).toArray().length > 0;
   }
 
+  // A member's name as they type it: as they last connected with it, or,
+  // from before the relay kept that, as someone online now uses it, or as
+  // whoever asked typed it.
+  displayOf(skeleton, typed) {
+    const kept = this.memberRow(skeleton)?.display;
+    if (kept) return kept;
+    for (const ws of this.live()) {
+      const n = ws.deserializeAttachment().name;
+      if (nameSkeleton(n) === skeleton) return n;
+    }
+    return typed;
+  }
+
   // The rooms as one member sees them. A private room is left out for
-  // anyone who isn't in it.
-  roomsFrame(skeleton) {
+  // anyone who isn't in it, and carries its key wrapped for this device
+  // (secretHash) when a member wrapped it for this device.
+  roomsFrame(skeleton, secretHash = null) {
     const rooms = [];
     for (const r of this.sql.exec(`SELECT rid, meta, visibility, created_by_name, epoch FROM rooms WHERE archived_at IS NULL ORDER BY created_at, rid`).toArray()) {
       const members = this.sql.exec(`SELECT name, display FROM room_members WHERE rid = ? ORDER BY at, name`, r.rid).toArray();
       const joined = members.some((m) => m.name === skeleton);
       if (r.visibility === "private" && !joined) continue;
+      const key = r.visibility === "private" ? wrappedFor(this.sql, r.rid, r.epoch, secretHash) : null;
       const last = this.sql.exec(`SELECT COALESCE(MAX(seq), 0) AS seq, COALESCE(MAX(ts), 0) AS ts FROM room_messages WHERE rid = ?`, r.rid).toArray()[0];
       rooms.push({
         id: r.rid,
@@ -352,6 +380,7 @@ export class Room extends DurableObject {
         lastTs: last.ts,
         epoch: r.epoch,
         createdBy: r.created_by_name,
+        ...(key && { key }),
       });
     }
     // Archived rooms: gone from every list, their sealed names sent apart so
@@ -361,7 +390,7 @@ export class Room extends DurableObject {
       .toArray()
       .filter((r) => r.visibility !== "private" || this.follows(r.rid, skeleton))
       .map((r) => ({ id: r.rid, meta: r.meta }));
-    return { type: "rooms", rooms, ...(archived.length && { archived }) };
+    return { type: "rooms", rooms, ...(archived.length && { archived }), features: FEATURES };
   }
 
   // Tells every connection that asked for rooms how they now stand.
@@ -370,7 +399,7 @@ export class Room extends DurableObject {
       const a = ws.deserializeAttachment();
       if (a.rooms !== true) continue;
       try {
-        ws.send(JSON.stringify(this.roomsFrame(nameSkeleton(a.name))));
+        ws.send(JSON.stringify(this.roomsFrame(nameSkeleton(a.name), a.secretHash)));
       } catch {
         // Closing.
       }
@@ -393,25 +422,31 @@ export class Room extends DurableObject {
   // A room frame (create, join, leave), or a send, sync or read that names
   // a room. Returns once it has answered.
   async innerFrame(ws, frame) {
-    const { name, login, room: house, counted } = ws.deserializeAttachment();
+    const { name, login, room: house, counted, secretHash } = ws.deserializeAttachment();
     const skeleton = nameSkeleton(name);
     const refuse = (error) => ws.send(JSON.stringify({ type: "error", error }));
     const notice = (text) => ws.send(JSON.stringify({ type: "notice", text }));
 
     // The list again, for a member about to offer to start a room that may
     // already be there.
-    if (frame.type === "rooms") return ws.send(JSON.stringify(this.roomsFrame(skeleton)));
+    if (frame.type === "rooms") return ws.send(JSON.stringify(this.roomsFrame(skeleton, secretHash)));
 
     if (frame.type === "room_create") {
-      // Private rooms need a key the rest of the coffeehouse never holds;
-      // until members have key pairs, a room here is open to everyone in it.
-      if (frame.visibility !== "public") return refuse("private rooms aren't available yet; start a public one");
+      // A private room's key is one the rest of the coffeehouse never holds:
+      // its starter's client made it and wrapped it for its own device, whose
+      // public key it published on connecting (see room-keys.js).
+      if (frame.visibility === "private" && !hasKey(this.sql, secretHash)) return refuse("this device has no key for private rooms yet; update Coffeehouse and reconnect");
       if (this.sql.exec(`SELECT 1 FROM rooms WHERE rid = ?`, frame.rid).toArray().length) return refuse("that room id is taken; make a new one");
       const live = this.sql.exec(`SELECT COUNT(*) AS n FROM rooms WHERE archived_at IS NULL`).one().n;
       if (live >= MAX_INNER_ROOMS) return refuse(`this coffeehouse has ${MAX_INNER_ROOMS} rooms; that is the most it holds`);
       const now = Date.now();
       const mine = this.sql.exec(`SELECT COUNT(*) AS n FROM rooms WHERE created_by = ? AND created_at > ?`, skeleton, now - 24 * 60 * 60 * 1000).one().n;
       if (mine >= MAX_ROOMS_PER_SEAT_PER_DAY) return refuse(`you started ${MAX_ROOMS_PER_SEAT_PER_DAY} rooms in the last day; that is the most one member can`);
+      // Checked before the room is stored, so a refusal leaves nothing.
+      if (frame.visibility === "private") {
+        const own = this.sql.exec(`SELECT kid FROM member_keys WHERE secret_hash = ?`, secretHash).one().kid;
+        if (!frame.keys.some((k) => k.kid === own)) return refuse("a private room's key must be wrapped for this device");
+      }
       this.sql.exec(
         `INSERT INTO rooms (rid, meta, visibility, created_by, created_by_name, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
         frame.rid,
@@ -422,6 +457,7 @@ export class Room extends DurableObject {
         now,
       );
       this.sql.exec(`INSERT INTO room_members (rid, name, display, added_by, at) VALUES (?, ?, ?, ?, ?)`, frame.rid, skeleton, name, skeleton, now);
+      if (frame.visibility === "private") storeWrapped(this.sql, { rid: frame.rid, epoch: 0, skeleton, keys: frame.keys, by: skeleton, now });
       this.broadcastRooms();
       return notice("Room started.");
     }
@@ -440,11 +476,36 @@ export class Room extends DurableObject {
       return notice("Joined the room.");
     }
 
+    // Someone in a room adds another member of the coffeehouse to it. A
+    // private room's key comes wrapped for each of their devices; adding
+    // someone already in it hands the key to a device of theirs that lacks it.
+    if (frame.type === "room_add") {
+      if (!following) return refuse("only someone in that room can add people to it; join it first");
+      const target = nameSkeleton(frame.name);
+      const row = this.memberRow(target);
+      if (!row) return refuse(`nobody called ${frame.name} is in this coffeehouse; send them an invite`);
+      const display = this.displayOf(target, frame.name);
+      const already = this.follows(rid, target);
+      const now = Date.now();
+      if (inner.visibility === "private") {
+        if (!frame.keys) return refuse("adding someone to a private room needs its key, wrapped for them; update Coffeehouse");
+        const stored = storeWrapped(this.sql, { rid, epoch: inner.epoch, skeleton: target, keys: frame.keys, by: skeleton, now });
+        if (stored === 0) return refuse(`${display} can't hold a private room's key yet: they need to update Coffeehouse, then be added again`);
+      }
+      if (already) {
+        if (inner.visibility === "private") this.broadcastRooms();
+        return notice(inner.visibility === "private" ? `${display} is already in the room; their devices have its key now.` : `${display} is already in the room.`);
+      }
+      this.sql.exec(`INSERT INTO room_members (rid, name, display, added_by, at) VALUES (?, ?, ?, ?, ?)`, rid, target, display, skeleton, now);
+      this.broadcastRooms();
+      return notice(`Added ${display} to the room.`);
+    }
+
     // Archive: the room's creator, or the coffeehouse's creator or owner.
     // Hidden from every list and closed to sends; its messages and its name
     // stay (archived_at is set, nothing is deleted).
     if (frame.type === "room_archive") {
-      const { secretHash, githubId } = ws.deserializeAttachment();
+      const { githubId } = ws.deserializeAttachment();
       const row = this.sql.exec(`SELECT created_by FROM rooms WHERE rid = ?`, rid).one();
       const allowed = row.created_by === skeleton || this.isCreator(secretHash) || (githubId != null && this.isOwner(githubId, login));
       if (!allowed) return refuse("only whoever started that room, or the coffeehouse's creator or owner, can archive it");
@@ -456,6 +517,8 @@ export class Room extends DurableObject {
     if (frame.type === "room_leave") {
       if (following) {
         this.sql.exec(`DELETE FROM room_members WHERE rid = ? AND name = ?`, rid, skeleton);
+        // Back in only when someone adds them again, with the key then.
+        if (inner.visibility === "private") dropFromRoom(this.sql, rid, skeleton);
         this.broadcastRooms();
       }
       return notice("Left the room.");
@@ -641,7 +704,7 @@ export class Room extends DurableObject {
   }
 
   memberRow(skeleton) {
-    return this.sql.exec(`SELECT secret_hash, github_id, login FROM members WHERE name = ?`, skeleton).toArray()[0] ?? null;
+    return this.sql.exec(`SELECT secret_hash, github_id, login, display, look FROM members WHERE name = ?`, skeleton).toArray()[0] ?? null;
   }
 
   deviceRow(secretHash) {
@@ -708,6 +771,58 @@ export class Room extends DurableObject {
   // was last told.
   activeNow(now, leaving) {
     return JSON.stringify(presenceOf(this.live(leaving).map((ws) => ws.deserializeAttachment()), now).active.sort());
+  }
+
+  // POST /rooms/:room/leave { token, name, member }
+  // Gives the name back to the room when its holder leaves, so anyone can
+  // take it, the leaver included. Without this the name stayed held for a
+  // secret that left with the person, and rejoining was refused as taken.
+  // Only the name's own holder can give it up (see members.js). The secret's
+  // other standing (a private room's admission, being its creator) stays, so
+  // the same person coming back with it is still who they were.
+  async leave(request) {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return new Response("expected a JSON body", { status: 400 });
+    }
+    if (!this.meta("token_hash")) return new Response("no such room", { status: 404 });
+    let name, secretHash;
+    try {
+      name = validateName(body?.name);
+      secretHash = await sha256(validateMemberSecret(body?.member));
+    } catch (err) {
+      return new Response(err.message, { status: 400 });
+    }
+    const refused = await this.tokenRefusal(await sha256(String(body?.token ?? "")), secretHash);
+    if (refused) return new Response(refused.reason, { status: refused.status });
+
+    const skeleton = nameSkeleton(name);
+    const row = this.memberRow(skeleton);
+    const otherDevices =
+      row?.github_id != null
+        ? this.sql.exec(`SELECT COUNT(*) AS n FROM devices WHERE github_id = ? AND secret_hash != ?`, row.github_id, secretHash).one().n
+        : 0;
+    const verdict = leave({ row, secretHash, device: this.deviceRow(secretHash), otherDevices }, safeEqual);
+    if (!verdict.ok) return new Response(verdict.reason, { status: verdict.status });
+    if (verdict.dropDevice) this.sql.exec(`DELETE FROM devices WHERE secret_hash = ?`, secretHash);
+    // The leaving device's key goes with it; a name given back takes every
+    // device's under it.
+    dropDevice(this.sql, secretHash);
+    if (verdict.freeName) {
+      dropName(this.sql, skeleton);
+      this.sql.exec(`DELETE FROM members WHERE name = ?`, skeleton);
+      this.sql.exec(`DELETE FROM reads WHERE name = ?`, name);
+      // Out of the coffeehouse is out of every room in it, as for a removal.
+      const followed = this.sql.exec(`SELECT 1 FROM room_members WHERE name = ?`, skeleton).toArray().length > 0;
+      this.sql.exec(`DELETE FROM room_members WHERE name = ?`, skeleton);
+      if (followed) this.broadcastRooms();
+    }
+    // A connection still open with this secret would claim the name again.
+    this.closeWhere((a) => a.secretHash != null && safeEqual(a.secretHash, secretHash), 1000, "left the room");
+    this.broadcastPresence();
+    return Response.json({ freed: verdict.freeName });
   }
 
   // POST /rooms/:room/sign-in { token, name, member, githubToken }
@@ -1004,6 +1119,7 @@ export class Room extends DurableObject {
   async fetch(request) {
     const url = new URL(request.url);
     if (request.method === "POST" && url.pathname.endsWith("/sign-in")) return this.signIn(request);
+    if (request.method === "POST" && url.pathname.endsWith("/leave")) return this.leave(request);
     if (request.method === "POST" && url.pathname.endsWith("/codes")) return this.addCode(request);
     if (request.method === "POST" && url.pathname.endsWith("/redeem")) return this.redeem(request);
     if (url.pathname.startsWith("/repos/")) return this.repoEntry(request);
@@ -1049,6 +1165,9 @@ export class Room extends DurableObject {
       return new Response(reason, { status: verdict.status });
     }
     if (verdict.claim) this.sql.exec(`INSERT INTO members (name, secret_hash) VALUES (?, ?)`, skeleton, secretHash);
+    // The name as this member types it, for when someone else adds them to
+    // a room by a name typed another way ("priya" for "Priya").
+    if (row?.display !== name) this.sql.exec(`UPDATE members SET display = ? WHERE name = ?`, name, skeleton);
     const login = verdict.signedIn ? row.login : null;
     const githubId = verdict.signedIn ? row.github_id : null;
 
@@ -1071,7 +1190,7 @@ export class Room extends DurableObject {
     // session last had a turn; none yet, so a new connection starts idle.
     server.serializeAttachment({ name, login, githubId, room, counted, connectedAt: Date.now(), activeAt: 0, secretHash, tokenHash, ...(inner && { rooms: true }) });
     server.send(JSON.stringify(await this.roomFrame(secretHash, tokenHash, { name, githubId, login })));
-    if (inner) server.send(JSON.stringify(this.roomsFrame(skeleton)));
+    if (inner) server.send(JSON.stringify(this.roomsFrame(skeleton, secretHash)));
     if (room && counted) void record(this.metrics.seatActive(room, skeleton));
     await this.scheduleSweep();
     this.broadcastPresence();
@@ -1120,6 +1239,33 @@ export class Room extends DurableObject {
       this.sql.exec(`INSERT OR REPLACE INTO reads (name, seq) VALUES (?, ?)`, name, seq);
       const wire = JSON.stringify({ type: "read", name, seq });
       this.sendAll(wire);
+      return;
+    }
+
+    // This device's public key, sealed by the client (room-keys.js). Kept
+    // without a word back: a notice would answer whatever else the client
+    // is waiting on.
+    if (frame.type === "key") {
+      const a = ws.deserializeAttachment();
+      publishKey(this.sql, { secretHash: a.secretHash, skeleton: nameSkeleton(name), kid: frame.kid, pub: frame.pub, now: Date.now() });
+      return;
+    }
+
+    // A member's public keys, for wrapping a private room's key for them,
+    // and whether that name is a member at all (none to wrap for either way).
+    if (frame.type === "keys") {
+      const skeleton = nameSkeleton(frame.name);
+      ws.send(JSON.stringify({ type: "keys", name: frame.name, keys: keysOf(this.sql, skeleton), member: this.memberRow(skeleton) !== null }));
+      return;
+    }
+
+    // The character this member picked, sealed by the client: kept on their
+    // member row and shown in presence. Silent, like "key".
+    if (frame.type === "look") {
+      const skeleton = nameSkeleton(name);
+      if ((this.memberRow(skeleton)?.look ?? null) === frame.look) return;
+      this.sql.exec(`UPDATE members SET look = ? WHERE name = ?`, frame.look, skeleton);
+      this.broadcastPresence();
       return;
     }
 
@@ -1262,6 +1408,7 @@ export class Room extends DurableObject {
         this.sql.exec(`DELETE FROM devices WHERE github_id = ?`, target.github_id);
         this.sql.exec(`DELETE FROM members WHERE github_id = ?`, target.github_id);
       }
+      dropName(this.sql, skeleton);
       this.sql.exec(`DELETE FROM members WHERE name = ?`, skeleton);
       // Out of the coffeehouse is out of every room in it.
       const followed = this.sql.exec(`SELECT 1 FROM room_members WHERE name = ?`, skeleton).toArray().length > 0;
@@ -1421,7 +1568,14 @@ export class Room extends DurableObject {
     // tell when time alone has changed it. Written only when it changes.
     const shown = JSON.stringify([...active].sort());
     if (shown !== this.meta("active_shown")) this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('active_shown', ?)`, shown);
-    const wire = JSON.stringify({ type: "presence", members, signedIn, requireSignIn: this.requireSignIn(), active });
+    // Each listed member's sealed look, when they picked one. Left out when
+    // nobody did, so the frame is what it always was.
+    const looks = {};
+    for (const m of members) {
+      const look = this.memberRow(nameSkeleton(m))?.look;
+      if (look) looks[m] = look;
+    }
+    const wire = JSON.stringify({ type: "presence", members, signedIn, requireSignIn: this.requireSignIn(), active, ...(Object.keys(looks).length && { looks }) });
     for (const s of sockets) {
       try {
         s.send(wire);

@@ -36,7 +36,7 @@ export function coffeehouseHome(env, home = os.homedir()) {
   return !fs.existsSync(current) && fs.existsSync(old) ? old : current;
 }
 
-const ROOM_OPENS = "The room opens beside the chat in the desktop app; in a terminal, type /coffeehouse:room.";
+const ROOM_OPENS = "The room opens beside the chat in the desktop app; in a terminal, type /house.";
 
 function claudeIds(run) {
   const listed = run("claude", ["plugin", "list", "--json"]);
@@ -66,7 +66,7 @@ export const claudeCode = {
         const r = run("claude", args);
         if (!r.ok) return { status: "failed", detail: `\`claude ${args.join(" ")}\` failed: ${lastLine(r)}` };
       }
-      return { status: "updated", detail: "updated to the latest release", next: [`In Claude Code, type /reload-plugins (or open Claude Code in this folder). ${ROOM_OPENS}`] };
+      return { status: "updated", detail: "updated to the latest release", next: [`Open Claude Code in this folder (if it's already open, type /reload-plugins there). ${ROOM_OPENS}`] };
     }
     const other = ids.find((id) => id.startsWith(`${PLUGIN}@`));
     const library = other ? null : orgLibraryCopy({ home, appData });
@@ -93,7 +93,7 @@ export const claudeCode = {
     }
     const r = run("claude", ["plugin", "install", PLUGIN_ID]);
     if (!r.ok) return { status: "failed", detail: `\`claude plugin install ${PLUGIN_ID}\` failed: ${lastLine(r)}` };
-    return { status: "installed", detail: `installed from ${source}`, next: [`In Claude Code, type /reload-plugins (or open Claude Code in this folder). ${ROOM_OPENS}`] };
+    return { status: "installed", detail: `installed from ${source}`, next: [`Open Claude Code in this folder (if it's already open, type /reload-plugins there). ${ROOM_OPENS}`] };
   },
 };
 

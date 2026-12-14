@@ -4,8 +4,10 @@
 // `fresh`, they sent something you haven't read; `waited`, you're waiting on
 // their answer. `agent`: the agent their latest message came from (one of
 // agentName's words); `colour` and `initials`: their badge, as check-inbox
-// works it out (see server/src/badge.mjs).
-export type Badge = { colour?: string; initials?: string }
+// works it out (see server/src/badge.mjs). `look`: the character they
+// picked, when they picked one (badge.mjs's plainLook); the same shape as
+// the room pane's CharacterLook.
+export type Badge = { colour?: string; initials?: string; look?: { style: 'short' | 'long' | 'knit' | 'bun' | 'spiky'; hair: number; skin: number; knit?: number } }
 export type Seat = Badge & {
   who: string
   name: string
@@ -58,7 +60,7 @@ export type RoomView =
       list: { name: string; here: boolean; joined: boolean; unread: number; needsYou: number }[]
       // Everyone in this room, me first; empty from an older script. `apart`:
       // members of the coffeehouse who aren't in it.
-      members: { name: string; me: boolean; state: 'active' | 'idle' | 'offline' | 'online' }[]
+      members: ({ name: string; me: boolean; state: 'active' | 'idle' | 'offline' | 'online' } & Badge)[]
       apart: number
       connected: boolean
       // How many teammates are online.
@@ -130,6 +132,8 @@ export type Said = {
   agent?: string
   // Reactions on it, absent from an older script.
   reactions?: Reaction[]
+  // The message it replies to, by number; absent from an older script.
+  replyTo?: number
 }
 // One thing anyone told the room, as check-inbox's `history` prints it, with
 // the sender's badge.
@@ -209,6 +213,27 @@ export type RoomsHere = {
 // teammate is sent (install steps, then the invite), and whether the code is
 // for one person (a private room's).
 export type MadeInvite = { install: string; join: string; oneTime: boolean }
+// The message a reply in the new pane's message box answers.
+export type HouseReply = { seq: number; from: string; kind: string }
+// A screen of the new room pane (house.tsx), with what it shows: the room,
+// its rooms, who is here, one person or agent, one message, adding people,
+// a room not joined looked into, and a new room.
+export type HouseScreen =
+  | { kind: 'room' }
+  | { kind: 'rooms' }
+  | { kind: 'people' }
+  | { kind: 'person'; name: string }
+  | { kind: 'message'; seq: number }
+  | { kind: 'invite' }
+  | { kind: 'peek'; name: string }
+  | { kind: 'newroom' }
+  | { kind: 'settings' }
+// How faces are drawn in the room pane: initials on a colour, or the
+// café's pixel characters. Kept across sessions in the plugin's store.
+export type FaceStyle = 'initials' | 'characters'
+// The character a person picked for themself in Settings: hair style, and
+// which hair, skin and hat colour, by place in the café's lists.
+export type CharacterLook = { style: 'short' | 'long' | 'knit' | 'bun' | 'spiky'; hair: number; skin: number; knit?: number }
 declare module 'claude-code' {
   interface PluginState {
     coffeehouse: {
@@ -236,6 +261,8 @@ declare module 'claude-code' {
       doneOpen: boolean
       // Board cards marked done, which leave For you for Done today.
       markedDone: string[]
+      // Sample board cards marked On it, which then say so as a room message does.
+      markedSeen: string[]
       // Who is active, opened past the first five; who is idle, opened.
       peopleAll: boolean
       idleOpen: boolean
@@ -261,6 +288,42 @@ declare module 'claude-code' {
       // The work board, and the frame its spinners are on.
       work: Shaped<WorkBoard | null>
       workTick: number
+      // The new room pane (house.tsx): its screens, Back going down the
+      // list; what it last read; how many messages show; the offline
+      // folded open; New agent just pressed; the invite made there.
+      houseNav: Shaped<HouseScreen[]>
+      houseView: Shaped<RoomView | null>
+      houseHeard: Shaped<Heard[] | null>
+      houseShown: number
+      houseOffline: boolean
+      houseMaking: boolean
+      houseInvite: Shaped<MadeInvite | null>
+      houseCopied: boolean
+      // The message box at the pane's foot: what is typed, who it asks,
+      // what it answers, whether it is going; and For you shown alone.
+      houseDraft: string
+      // How the box is drawn: holding this text, or (null) the person's own
+      // typing; whether it holds words, and whether it needs a third line.
+      houseDrawnDraft: string | null
+      houseHasDraft: boolean
+      houseLongDraft: boolean
+      houseTo: string | null
+      houseReplyTo: Shaped<HouseReply | null>
+      houseSending: boolean
+      houseForYou: boolean
+      houseFaces: FaceStyle
+      houseLook: Shaped<CharacterLook | null>
+      // What is typed in the reply box under a message and in New room's
+      // name field, so their buttons can send it; whether Your character
+      // is open in Settings.
+      houseReplyText: string
+      houseDrawnReply: string | null
+      houseHasReply: boolean
+      houseRoomName: string
+      houseLookOpen: boolean
+      // New room's Private choice, and the name typed in Add people.
+      houseRoomPrivate: boolean
+      houseAddName: string
     }
   }
 }

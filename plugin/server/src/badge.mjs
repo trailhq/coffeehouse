@@ -59,7 +59,22 @@ export function initialsOf(name) {
   return letters.toUpperCase().replace(/[^A-Z0-9]/g, "") || "?";
 }
 
-// What the pane needs to draw one person's badge.
-export function badgeOf(name, login = null) {
-  return { colour: colourOf(name, login), initials: initialsOf(name) };
+// The character a person picked in the room pane's Settings: a hair style,
+// and which hair, skin and hat colour, by place in the café's lists. It
+// reaches other people's screens sealed through the relay, so it is a
+// teammate's data: only these fields, only small numbers, or nothing. The
+// pane picks within its own lists, so a number past them draws its default.
+export const LOOK_STYLES = ["short", "long", "knit", "bun", "spiky"];
+const LOOK_INDEX = (v) => Number.isInteger(v) && v >= 0 && v < 64;
+export function plainLook(v) {
+  if (!v || typeof v !== "object" || !LOOK_STYLES.includes(v.style) || !LOOK_INDEX(v.hair) || !LOOK_INDEX(v.skin)) return null;
+  if (v.knit !== undefined && !LOOK_INDEX(v.knit)) return null;
+  return { style: v.style, hair: v.hair, skin: v.skin, ...(v.knit !== undefined && { knit: v.knit }) };
+}
+
+// What the pane needs to draw one person's badge, with their character when
+// they picked one.
+export function badgeOf(name, login = null, look = null) {
+  const plain = plainLook(look);
+  return { colour: colourOf(name, login), initials: initialsOf(name), ...(plain && { look: plain }) };
 }

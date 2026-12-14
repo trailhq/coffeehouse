@@ -33,6 +33,20 @@
 //   { type: "rotate", tokenHash }   creator only, public rooms: a new room
 //                                   token (its hash); members carry on, the
 //                                   old token and codes admit nobody new
+//   { type: "room_add", room, name, keys? }
+//                                   someone in a room adds another member of
+//                                   the coffeehouse to it; a private room's
+//                                   key comes wrapped for each of their
+//                                   devices: keys: [{ kid, box }]
+//   { type: "key", kid, pub }       this device's public key, sealed with the
+//                                   coffeehouse key and bound to the name; kid
+//                                   names it. Sent on connect, kept per device
+//   { type: "keys", name }          ask for a member's public keys
+//   { type: "look", look }          the character this member picked, sealed
+//                                   with the coffeehouse key; null clears it
+//   The four above go only to a relay whose `rooms` frame lists them in
+//   `features` ("add", "private", "look"): an older relay answers them with
+//   an error.
 //
 // Relay -> client frames:
 //   { type: "msg", seq, from, ts, id, payload, login? }
@@ -58,15 +72,27 @@
 //                                   current one (false after a rotation)
 //   { type: "invites", invites: [{ createdBy, expiresAt, usedBy, usedAt }] }
 //                                   a private room's invites, by name
+//   { type: "keys", name, keys: [{ kid, pub }], member }
+//                                   the answer to "keys": that member's
+//                                   devices' sealed public keys (none when
+//                                   they have none), and whether the name is
+//                                   a member of this coffeehouse
+//   presence also carries `looks`: { name: sealed look } for the members
+//   listed who picked one; left out when none did.
 //
 // Rooms inside a coffeehouse. What the relay calls a room (one Durable
 // Object, one token, one key, one set of members) is the coffeehouse; its
 // message stream is the main room. A connection that asks for them
 // (`?rooms=1` on the socket) also gets the rooms inside it:
 //   { type: "rooms", rooms: [{ id, meta, visibility, joined, members,
-//                              lastSeq, lastTs, epoch, createdBy }] }
+//                              lastSeq, lastTs, epoch, createdBy, key? }],
+//     features }
 //                                   on connect and whenever the list or who
-//                                   follows what changes
+//                                   follows what changes. features: what this
+//                                   relay takes beyond rooms ("add",
+//                                   "private", "look"). key: on a private
+//                                   room, its key wrapped for this device,
+//                                   when someone wrapped it for this device
 //   { type: "msg", room, seq, ... } a message in a room this member follows;
 //                                   seq counts per room
 //   { type: "read", room, name, seq }
@@ -102,6 +128,47 @@ export const MAX_INNER_ROOMS = 50;
 export const MAX_ROOM_META_CHARS = 1024;
 export const MAX_ROOMS_PER_SEAT_PER_DAY = 5;
 const INNER_ROOM_ID = /^[a-z0-9]{8,32}$/;
+
+// What this relay takes beyond rooms, listed in the `rooms` frame so a
+// client sends these frames only to a relay that knows them.
+export const FEATURES = ["add", "private", "look"];
+// A sealed public key or look: a 32-byte key or a few small numbers, plus a
+// name, once sealed and encoded is well under this. A wrapped room key (an
+// ephemeral public key, an IV, the key and its tag) is about 125 characters.
+export const MAX_SEALED_CHARS = 512;
+export const MAX_BOX_CHARS = 256;
+// One member's devices that one frame may carry a wrapped key for, and how
+// many people one room_add may hold (the plugin sends one at a time).
+export const MAX_KEYS_PER_FRAME = 16;
+const B64URL = /^[A-Za-z0-9_-]+$/;
+const KID = /^[A-Za-z0-9_-]{16,43}$/;
+
+function sealedString(value, what, max = MAX_SEALED_CHARS) {
+  if (typeof value !== "string" || value.length === 0 || value.length > max || !B64URL.test(value)) {
+    throw new ProtocolError(`${what} is 1 to ${max} base64url characters`);
+  }
+  return value;
+}
+
+export function validateKid(kid) {
+  if (typeof kid !== "string" || !KID.test(kid)) throw new ProtocolError("a key id is 16 to 43 base64url characters");
+  return kid;
+}
+
+// A private room's key, wrapped for one or more devices: [{ kid, box }].
+function wrappedKeys(keys) {
+  if (!Array.isArray(keys) || keys.length === 0 || keys.length > MAX_KEYS_PER_FRAME) {
+    throw new ProtocolError(`keys is a list of 1 to ${MAX_KEYS_PER_FRAME} wrapped keys`);
+  }
+  const seen = new Set();
+  return keys.map((k) => {
+    if (k === null || typeof k !== "object") throw new ProtocolError("each wrapped key is { kid, box }");
+    const kid = validateKid(k.kid);
+    if (seen.has(kid)) throw new ProtocolError("a key id appears twice");
+    seen.add(kid);
+    return { kid, box: sealedString(k.box, "a wrapped key", MAX_BOX_CHARS) };
+  });
+}
 
 export function validateInnerRoomId(id) {
   if (typeof id !== "string" || !INNER_ROOM_ID.test(id)) throw new ProtocolError("a room id is 8 to 32 lowercase letters and digits");
@@ -186,7 +253,32 @@ export function parseClientFrame(raw) {
     }
     const visibility = frame.visibility ?? "public";
     if (visibility !== "public" && visibility !== "private") throw new ProtocolError("a room is public or private");
-    return { type: "room_create", rid: validateInnerRoomId(frame.rid), meta: frame.meta, visibility };
+    // A private room comes with its key, wrapped for its starter's device.
+    if (visibility === "private" && frame.keys === undefined) throw new ProtocolError("a private room needs its key, wrapped for you; update Coffeehouse");
+    return {
+      type: "room_create",
+      rid: validateInnerRoomId(frame.rid),
+      meta: frame.meta,
+      visibility,
+      ...(visibility === "private" && { keys: wrappedKeys(frame.keys) }),
+    };
+  }
+
+  if (frame.type === "room_add") {
+    return {
+      type: "room_add",
+      room: validateInnerRoomId(frame.room),
+      name: validateName(frame.name),
+      ...(frame.keys !== undefined && frame.keys !== null && { keys: wrappedKeys(frame.keys) }),
+    };
+  }
+
+  if (frame.type === "key") return { type: "key", kid: validateKid(frame.kid), pub: sealedString(frame.pub, "a sealed public key") };
+
+  if (frame.type === "keys") return { type: "keys", name: validateName(frame.name) };
+
+  if (frame.type === "look") {
+    return { type: "look", look: frame.look === null ? null : sealedString(frame.look, "a sealed look") };
   }
 
   if (frame.type === "rooms") return { type: "rooms" };

@@ -28,12 +28,12 @@ import { BUILT_IN_RELAY, moveKey, moveOffer, moveRoom, moveTarget, pendingMove, 
 import { countsOff as countsOffIn } from "./pr-report.mjs";
 import { REPO_ROOM_FILES, badgeLink, badgeUrl, encodeInvite, githubRemoteRepo, newRoomRelay, repoInvite } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
-import { RelayConnection, createRoom, fetchCode, listRepoRooms, redeemTicket, registerRepoRoom, relayRooms, uploadCode } from "./relay-client.mjs";
+import { RelayConnection, createRoom, fetchCode, listRepoRooms, redeemTicket, leaveRoom, registerRepoRoom, relayRooms, uploadCode } from "./relay-client.mjs";
 import { codeLookup, newCode, parseCode, resolveInvite, sealForRepo, sealInvite } from "./codes.mjs";
 import { adoptRepoCode, adoptRepoToken, autoJoinPlan, republishRoom } from "./rooms.mjs";
 import { cleanLabel, findRepoRooms, originUrl, repoKeyOf, repoTop, rootCommits, sharedWithRepo, shouldRegister } from "./repo.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
-import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, membershipElsewhere, noteAutoJoin, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
+import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 
 // How long one message to the room can be.
 const MAX_BODY_CHARS = 8000;
@@ -1080,9 +1080,11 @@ tool(
     if (expected && parts.room !== expected) return fail("The code this repo publishes opens another room than the one it names, so it wasn't used. Ask the repo's owners to publish it again.");
     // by: who made the code, when it says (see sealInvite).
     const { ticket, by, ...credentials } = parts;
-    // The same person joining from another folder (a worktree) keeps their name.
-    const mine = membershipElsewhere(home, parts.relayUrl, parts.room);
-    const member = pending?.member ?? (mine && mine.name === name.trim() ? mine.member : newMemberSecret());
+    // The same person joining from another folder (a worktree), or coming
+    // back after leaving, keeps their name.
+    const elsewhere = membershipElsewhere(home, parts.relayUrl, parts.room);
+    const mine = elsewhere && elsewhere.name === name.trim() ? elsewhere : leftMembership(home, parts.relayUrl, parts.room, name.trim());
+    const member = pending?.member ?? (mine ? mine.member : newMemberSecret());
     if (ticket) {
       try {
         await redeemTicket(parts, { ticket, member, name: name.trim() });
@@ -1127,7 +1129,7 @@ tool(
         return fail(`Saved the room, but it requires GitHub sign-in and that couldn't start: ${err.message}`);
       }
     }
-    if (!store.state().connected) {
+    if (!connection.open) {
       return text(`Saved the room, but couldn't reach the relay yet (${connection.lastError ?? "still connecting"}). It will keep retrying.`);
     }
     await historySettled();
@@ -1772,7 +1774,9 @@ tool(
         connection?.needsSignIn ? `Waiting on sign-in: ${connection.needsSignIn}.` : null,
         connection?.refused ? `Refused: ${connection.refused}.` : null,
         relayGone() ? moveOffer(relayGone()) : null,
-        s.connected ? `Connected. ${presenceLine(s, room.name, { show: who, full: true })}` : `Not connected (${connection?.lastError ?? "connecting"}).`,
+        // This session's own connection, not the shared state's: another
+        // session in this folder being connected doesn't deliver this one's sends.
+        connection?.open ? `Connected. ${presenceLine(s, room.name, { show: who, full: true })}` : `Not connected (${connection?.lastError ?? "connecting"}).`,
         ...roomStatusLines(),
         `Unread: ${store.current().unread().length}. Messages in room: ${store.current().messages().length}.`,
         `Answering questions without you: ${settings(homeDir()).autoAnswer === true ? "on" : "off"} (${FEATURES.wake ? hint(FEATURES, "auto-answer", "ask to change it") : "works only in an agent that can wake an idle session, such as Claude Code"}).`,
@@ -1931,7 +1935,7 @@ tool(
         platform: process.platform,
         arch: process.arch,
         room,
-        state: room ? store.state() : null,
+        state: room ? { ...store.state(), connected: connection?.open === true } : null,
         messages: messages.length,
         lastError: connection?.lastError,
         defaultRelay: BUILT_IN_RELAY,
@@ -2121,13 +2125,15 @@ tool(
   "room",
   {
     description:
-      'The rooms inside this project\'s coffeehouse. Everyone is in "main"; anyone in the coffeehouse can see the other rooms and join one without an invite. list: the rooms and which one the user is in; with a name, who is in that room. open: join a room by name (nothing is sent, and its history comes with it) or switch to one already joined; "main" switches back. create: start a new room, only after the user has said yes to starting it. leave: stop following a room. archive: take a room out of everyone\'s list for good (whoever started it, or the coffeehouse\'s creator or owner), only after the user\'s yes to your question, even when they asked for it: first call list with the room\'s name and, when asking, name who is in it (they are moved to main); its name stays taken. Messages go to the room the user is in. After a switch, tell the user only what the result says.',
+      'The rooms inside this project\'s coffeehouse. Everyone is in "main"; anyone in the coffeehouse can see the other rooms and join one without an invite. list: the rooms and which one the user is in; with a name, who is in that room. open: join a room by name (nothing is sent, and its history comes with it) or switch to one already joined; "main" switches back. create: start a new room, only after the user has said yes to starting it; private: true makes it private (only people added to it see and read it, sealed with a key of its own), only when the user asks for a private room. add: add people already in the coffeehouse to a room you are in, by name (people), only after the user has said yes to adding exactly those people; nothing is sent to them, and someone not in the coffeehouse needs an invite instead. leave: stop following a room. archive: take a room out of everyone\'s list for good (whoever started it, or the coffeehouse\'s creator or owner), only after the user\'s yes to your question, even when they asked for it: first call list with the room\'s name and, when asking, name who is in it (they are moved to main); its name stays taken. Messages go to the room the user is in. After a switch, tell the user only what the result says.',
     inputSchema: {
-      action: z.enum(["list", "open", "create", "leave", "archive"]).default("list"),
-      name: z.string().trim().max(40).optional().describe("The room's name: lowercase letters, digits and hyphens. Needed for open, create, leave and archive; with list, says who is in that room."),
+      action: z.enum(["list", "open", "create", "add", "leave", "archive"]).default("list"),
+      name: z.string().trim().max(40).optional().describe("The room's name: lowercase letters, digits and hyphens. Needed for open, create, add, leave and archive; with list, says who is in that room."),
+      private: z.boolean().optional().describe("With create: a private room, which only the people added to it can see and read."),
+      people: z.array(z.string().trim().min(1).max(32)).min(1).max(20).optional().describe("With add: the names of the people to add, as they are in the coffeehouse."),
     },
   },
-  async ({ action, name: typed }) => {
+  async ({ action, name: typed, private: isPrivate, people }) => {
     try {
       requireRoom();
     } catch (err) {
@@ -2178,7 +2184,7 @@ tool(
         if (name === MAIN_ROOM) return fail('"main" is the room every coffeehouse starts with. Pick another name.');
         if (found) return text(`There's already a room called "${name}"${found.joined ? "" : ", started by " + (found.createdBy || "a teammate")}. Open it with action "open".`);
         if (store.rooms().archived.some((r) => r.name === name)) return fail(`A room called "${name}" was archived, and an archived room's name stays taken. Pick another name.`);
-        const rid = await connection.createInnerRoom(name);
+        const rid = await connection.createInnerRoom(name, { visibility: isPrivate ? "private" : "public" });
         await roomSettled(rid, 1500);
         store.setCurrentRoom(rid);
         // Two people starting the same name at once: the relay keeps both,
@@ -2196,7 +2202,40 @@ tool(
           const by = other.createdBy && other.createdBy !== store.room().name ? `, started by ${other.createdBy} a moment before yours` : "";
           return text(`A room called ${name} already exists${by}; you're in it now.${hereLine(store.inner(other.id))}`);
         }
+        if (isPrivate) return text(`Started the private room ${name}. You're in ${name} now, alone: only people you add can see it or read it, and nobody has been messaged. To add someone, ask the user who, then call this tool with action "add".`);
         return text(`Started ${name}. You're in ${name} now. Members on this version can see #${name} in their list; nobody has been messaged. ${newRoomOffer(name)}`);
+      }
+      if (action === "add") {
+        if (name === MAIN_ROOM) return fail('Everyone in the coffeehouse is in "main" already. To bring in someone new, make an invite (invite tool).');
+        if (!found) return text(`There's no room called "${name}" in this coffeehouse. ${roomsLine()}`);
+        if (!found.joined) return fail(`You aren't in ${name}, so you can't add people to it. Open it first, on the user's yes.`);
+        if (!people?.length) return fail('Say who to add: people, by their names in the coffeehouse.');
+        const me = store.room().name;
+        const added = [];
+        const already = [];
+        const refused = [];
+        for (const who of [...new Set(people.map((p) => p.trim()))]) {
+          if (!isPlainName(who)) {
+            refused.push(`"${who.slice(0, 32)}" isn't a name in this coffeehouse`);
+            continue;
+          }
+          if (who === me) {
+            already.push(who);
+            continue;
+          }
+          try {
+            const said = await connection.addToInnerRoom(found.id, who);
+            (/already in the room/.test(said) ? already : added).push(who);
+          } catch (err) {
+            refused.push(err.message);
+          }
+        }
+        const lines = [];
+        if (added.length) lines.push(`Added ${added.join(", ")} to ${name}. Nothing was sent to them: the room is in their list now, with its history.`);
+        if (already.length) lines.push(`Already in ${name}: ${already.join(", ")}.`);
+        if (refused.length) lines.push(`Not added: ${refused.join("; ")}.`);
+        const reply = lines.join(" ");
+        return added.length || already.length ? text(reply) : fail(reply);
       }
       if (action === "archive") {
         if (name === MAIN_ROOM) return fail('"main" can\'t be archived: it is the room everyone in the coffeehouse is in.');
@@ -2247,8 +2286,19 @@ tool(
       store = new Store(home, store.projectDir);
       return text(`This worktree left the room. Its clone, ${clone}, and the clone's other worktrees are still in it. Start or join a room here to give this worktree one of its own.`);
     }
+    // Close first: a live connection would reconnect and claim the name back.
     connection?.close();
     connection = null;
+    // Keep the member secret, so rejoining under the same name works even
+    // where the relay still holds the name for it (below).
+    let kept = true;
+    try {
+      rememberLeft(home, left);
+    } catch (err) {
+      kept = false;
+      log(`coffeehouse: couldn't keep the membership for a rejoin: ${err.message}`);
+    }
+    const nameNote = await giveNameBack(left, kept);
     store.leave();
     // Left by the person: this folder's room isn't joined by itself again.
     try {
@@ -2256,9 +2306,35 @@ tool(
     } catch (err) {
       log(`coffeehouse: couldn't record leaving: ${err.message}`);
     }
-    return text("Left the room and deleted the local messages. Teammates keep their own copies.");
+    return text(`Left the room and deleted the local messages. Teammates keep their own copies.${nameNote}`);
   },
 );
+
+// Tells the room's relay that this member left, so its name is free for
+// anyone, this person included. Not when another folder on this computer (a
+// second clone) is still in the room as the same member: the name is still
+// in use there. Returns what to tell the person about their name.
+async function giveNameBack(left, kept) {
+  if (!isPlainName(left.name)) return "";
+  const name = left.name;
+  const elsewhere = membershipElsewhere(home, left.relayUrl, left.room, store.dir);
+  if (elsewhere && elsewhere.member === left.member) {
+    return ` Your name "${name}" stays in use: another folder on this computer is still in the room with it.`;
+  }
+  let answer;
+  try {
+    answer = await leaveRoom(left);
+  } catch (err) {
+    answer = { error: err.message };
+  }
+  if (answer?.freed === true) return ` Your name "${name}" is free again: anyone can take it, and you can rejoin with it while nobody has.`;
+  if (answer?.freed === false) return ` Your name "${name}" stays with your GitHub account, which is still in the room on another device.`;
+  const why = answer === "unsupported" ? "its relay is older than leaving" : answer === "unreachable" ? "its relay couldn't be reached" : `the relay said: ${answer?.error}`;
+  log(`coffeehouse: couldn't give the name back on leaving: ${why}`);
+  return kept
+    ? ` The room wasn't told you left (${why}), so "${name}" stays held for you: to come back, join with the same invite as "${name}".`
+    : ` The room wasn't told you left (${why}), so "${name}" may stay taken.`;
+}
 
 // Why start or join is refused in a folder that has a room.
 function alreadyInRoom() {
