@@ -698,12 +698,14 @@ test('with no other coffeehouse, or an older script, the top row is as it was: n
   await ui.unmount()
 })
 
+const WELCOME = 'Hello there! Welcome to Coffeehouse!'
+
 test('How to use is a page of its own, and each Try it only starts a draft, with nothing from the room in it', () => {
   expect(titleOf({ kind: 'howto' })).toBe('How to use')
   // Back from it is the room.
   expect(back(go([HOME], { kind: 'howto' }))).toEqual([HOME])
-  // How teams use Coffeehouse, the most common first.
-  expect(HOW_TO_USE.map(u => u.title)).toEqual(['Onboarding a teammate', 'Pull request reviews', 'Incident resolution', 'Coordinating shared work', 'Asking for help'])
+  // The ways teams use Coffeehouse, in the order a new user meets them.
+  expect(HOW_TO_USE.map(u => u.title)).toEqual(['Onboarding', 'Pull Request Reviews', 'Quick Incident Resolutions', 'Asking for Help', 'General Discussions, and many more'])
   for (const u of HOW_TO_USE) {
     expect(u.line.length).toBeGreaterThan(0)
     // Try it asks the person's own Claude for a draft, or opens the command
@@ -714,17 +716,29 @@ test('How to use is a page of its own, and each Try it only starts a draft, with
   expect(new Set(HOW_TO_USE.map(u => u.key)).size).toBe(HOW_TO_USE.length)
 })
 
-test('How to use opens from the top row: how teams use Coffeehouse, the moves, and Try it starts the draft in the chat', async ($, on) => {
+test('How to use opens from the top row: a welcome, the ways teams use Coffeehouse, Try it starts the draft in the chat, and it ends on privacy and control', async ($, on) => {
   const { filled, calls } = await house($, on)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await pressKeyed(ui, 'howto')
   const t = await texts(ui)
-  expect(t).toContain('How teams use Coffeehouse')
-  for (const u of HOW_TO_USE) {
-    expect(t).toContain(u.title)
+  // A welcome first, for someone new: what Coffeehouse is, then the ways teams use it, numbered.
+  expect(t).toContain(WELCOME)
+  expect(t).toContain('Coffeehouse helps you get more done by facilitating collaboration between your teammates and their agents.')
+  expect(t).toContain('Here are some of the ways teams use Coffeehouse \u2615\uFE0F')
+  expect(t.indexOf(WELCOME)).toBeLessThan(t.indexOf('1. Onboarding'))
+  // No list of moves: the uses carry it.
+  expect(t).not.toContain('The moves')
+  HOW_TO_USE.forEach((u, i) => {
+    expect(t).toContain(`${i + 1}. ${u.title}`)
     expect(t).toContain(u.line)
+  })
+  expect(t).toContain('Try it puts a request in your chat, for your agent to draft.')
+  // It ends on privacy and control, after every use, so the person leaves it trusting what they'll try.
+  expect(t).toContain('Privacy and control')
+  for (const promise of ['Nothing is sent without your yes.', 'End-to-end encrypted.', 'Information, never orders.', 'Your code stays in Git.']) {
+    expect(t).toContain(promise)
+    expect(t.indexOf(promise)).toBeGreaterThan(t.indexOf(`${HOW_TO_USE.length}. ${HOW_TO_USE.at(-1)!.title}`))
   }
-  expect(t).toContain('Your agent drafts every message, and nothing goes without your yes.')
   expect(t.some(x => /Claude/.test(x))).toBe(false)
   // A page, so no message box at its foot.
   expect(await ui.find({ type: 'Input', key: 'say' })).toBeFalsy()
@@ -744,7 +758,7 @@ test('a terminal opens How to use from the top row too, and draws every use', as
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await pressKeyed(ui, 'howto')
   const t = await texts(ui)
-  for (const u of HOW_TO_USE) expect(t).toContain(u.title)
+  HOW_TO_USE.forEach((u, i) => expect(t).toContain(`${i + 1}. ${u.title}`))
   // A blank line between uses: the terminal draws no card behind each.
   expect((await ui.find({ type: 'Box', key: 'howto-uses' }) as { props?: { gap?: unknown } } | undefined)?.props?.gap).toBe(1)
   await pressKeyed(ui, 'howto-try-reviews')
@@ -759,7 +773,7 @@ test('the nudge on the room opens How to use, and stays until the person closes 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await texts(ui)).toContain(NUDGE)
   await pressKeyed(ui, 'howto-nudge')
-  expect(await texts(ui)).toContain('How teams use Coffeehouse')
+  expect(await texts(ui)).toContain(WELCOME)
   await pressKeyed(ui, 'back')
   expect(await texts(ui)).toContain(LAUNCH)
   expect(await texts(ui)).toContain(NUDGE)
@@ -774,7 +788,7 @@ test('✕ closes the nudge for good, and How to use is still one press away', as
   expect(await texts(ui)).not.toContain(NUDGE)
   expect(kept.houseHowToClosed).toBe(true)
   await pressKeyed(ui, 'howto')
-  expect(await texts(ui)).toContain('How teams use Coffeehouse')
+  expect(await texts(ui)).toContain(WELCOME)
   await ui.unmount()
 })
 

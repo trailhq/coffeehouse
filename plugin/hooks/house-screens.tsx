@@ -23,7 +23,7 @@ import { LOOK_CHOICES, agentBlob, characterSvg, lookOf } from './face-art'
 import { BADGE_SIZE, ON_BADGE, badgeColour, letters, preview, shortAgo } from './room-scene'
 import { pressedKey, pressing } from './pressed'
 import type { InRoom, People, Screen, Seat } from './house-scene'
-import { HOME, HOW_TO_MOVES, HOW_TO_USE, facesOf, initialsOf, reactionLine, seatLabel, seatOf, sentBy, threadOf, timelineOf, whoTo } from './house-scene'
+import { HOME, HOW_TO_PROMISES, HOW_TO_USE, facesOf, initialsOf, reactionLine, seatLabel, seatOf, sentBy, threadOf, timelineOf, whoTo } from './house-scene'
 
 export type El = Pick<Elements['terminal'], 'Box' | 'Text' | 'Button' | 'Markdown'> & {
   Input?: Elements['terminal']['Input']
@@ -1815,21 +1815,22 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     </Box>
   )
 
-  // How teams use Coffeehouse: each use, what happens in the room, and a
-  // Try it that puts the start of a draft in the chat (nothing is sent from
-  // here); then the moves behind them all.
+  // How to use, for someone new: a welcome, the ways teams use Coffeehouse,
+  // each with a short note and a Try it that puts the start of a draft in the
+  // chat (nothing is sent from here), and last what keeps them in control.
   const howToScreen = () => (
     <Box key="howto" flexDirection="column" gap="md" flexGrow={1} minHeight={0} {...(graphic ? { overflowY: 'scroll' as const } : {})}>
       <Box key="howto-top" flexDirection="column" gap="sm" {...edge}>
         {backRow()}
-        <Text weight="semibold">How teams use Coffeehouse</Text>
-        <Text key="howto-lead" size="footnote" dimColor wrap="wrap">It carries any discussion your team has. Try it puts the start of a draft in the chat, for you to send to your agent.</Text>
+        <Text key="howto-hello" weight="semibold">Hello there! Welcome to Coffeehouse!</Text>
+        <Text key="howto-lead" wrap="wrap">Coffeehouse helps you get more done by facilitating collaboration between your teammates and their agents.</Text>
+        <Text key="howto-ways" wrap="wrap">{'Here are some of the ways teams use Coffeehouse \u2615\uFE0F'}</Text>
       </Box>
       {/* The terminal draws no card behind each use: a blank line between them. */}
       <Box key="howto-uses" flexDirection="column" gap={graphic ? 'sm' : 1}>
-        {HOW_TO_USE.map(u => (
+        {HOW_TO_USE.map((u, i) => (
           <Box key={`howto-${u.key}`} flexDirection="column" gap="xs" {...(graphic ? { backgroundColor: CARD, paddingX: 'sm' as const, paddingY: 'sm' as const, ...round } : edge)}>
-            <Text key={`howto-${u.key}-t`} weight="semibold">{u.title}</Text>
+            <Text key={`howto-${u.key}-t`} weight="semibold">{`${i + 1}. ${u.title}`}</Text>
             <Text key={`howto-${u.key}-l`} dimColor wrap="wrap">{u.line}</Text>
             <Box key={`howto-${u.key}-try-row`} flexDirection="row">
               {press(`howto-try-${u.key}`, `Try it: ${u.title}`, () => act.fill(u.tryIt), <Text color="claude">Try it ›</Text>)}
@@ -1837,15 +1838,17 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
           </Box>
         ))}
       </Box>
-      <Box key="howto-moves" flexDirection="column" gap="xs" {...edge}>
-        {small('howto-moves-h', 'The moves')}
-        {HOW_TO_MOVES.map(m => (
-          <Text key={`howto-move-${keyOf(m.name)}`} wrap="wrap">
-            <Text weight="semibold">{m.name}</Text>
-            {`: ${m.line}`}
+      <Box key="howto-try-note" {...edge}>
+        <Text size="footnote" dimColor wrap="wrap">Try it puts a request in your chat, for your agent to draft.</Text>
+      </Box>
+      <Box key="howto-privacy" flexDirection="column" gap="xs" {...edge}>
+        <Text key="howto-privacy-h" weight="semibold">Privacy and control</Text>
+        {HOW_TO_PROMISES.map(p => (
+          <Text key={`howto-promise-${keyOf(p.name)}`} wrap="wrap">
+            <Text weight="semibold">{p.name}</Text>
+            {` ${p.line}`}
           </Text>
         ))}
-        <Text key="howto-yes" wrap="wrap">Your agent drafts every message, and nothing goes without your yes.</Text>
       </Box>
     </Box>
   )

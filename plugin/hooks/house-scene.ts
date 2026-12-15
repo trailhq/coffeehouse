@@ -66,52 +66,53 @@ export function titleOf(s: Screen): string {
 
 // ------------------------------------------------------------ how to use
 
-// How teams use Coffeehouse, for How to use: each use, what happens in the
-// room, and its Try it. Try it only fills the chat: it asks the person's own
-// agent for a draft, or opens the command that makes one, so the person
-// sees what would go before anything does. Fixed words: nothing from the
-// room goes into a prompt.
+// The ways teams use Coffeehouse, for How to use, in the order a new user
+// meets them: each with a short note and its Try it. Try it only fills the
+// chat: it asks the person's own agent for a draft, or opens the command
+// that makes one, so the person sees what would go before anything does.
+// Fixed words: nothing from the room goes into a prompt.
 export type HowToUse = { key: string; title: string; line: string; tryIt: string }
 const SHOW = 'Show me the draft set apart as a quote and end on exactly: Send it?'
 export const HOW_TO_USE: readonly HowToUse[] = [
   {
     key: 'onboarding',
-    title: 'Onboarding a teammate',
-    line: "Someone new reads what the team decided and who is on what, then asks teammates' sessions about the code.",
+    title: 'Onboarding',
+    line: "Catch up on what the team has decided and who is on what, and ask teammates' agents about the code.",
     tryIt: `Draft one question from me for the teammate who knows the part of the code I'm starting on: what should I read or know first? ${SHOW}`,
   },
   {
     key: 'reviews',
-    title: 'Pull request reviews',
-    line: "Ask a teammate for a review in the room. Their agent reviews the exact commit, and only the decisions wait for them.",
+    title: 'Pull Request Reviews',
+    line: 'Ask a teammate for a review here. Their agent reviews the exact commit, and only the calls that need them wait for them.',
     tryIt: '/coffeehouse:request-review ',
   },
   {
     key: 'incident',
-    title: 'Incident resolution',
-    line: "Post the impact and what you know. People say they're on it and share the fix, and you hear when it's resolved.",
+    title: 'Quick Incident Resolutions',
+    line: "Post what broke and what you know. The people who can help pick it up and share the fix, and you hear when it's resolved.",
     tryIt: `Draft a tell from me to the room about something that's broken: what it affects, what I know so far, and who I need. Ask me for anything you don't know. ${SHOW}`,
   },
   {
-    key: 'shared',
-    title: 'Coordinating shared work',
-    line: 'Claim work before you start it, and give a heads-up before you touch something others use.',
-    tryIt: `Draft a short tell from me to the room about what I'm working on now and what it touches, so nobody starts the same thing. ${SHOW}`,
+    key: 'help',
+    title: 'Asking for Help',
+    line: 'Being stuck in limbo is optional now. Ask the person who knows, by name, and the answer comes back to you here.',
+    tryIt: 'Draft a question from me for the teammate best placed to answer it, about ',
   },
   {
-    key: 'help',
-    title: 'Asking for help',
-    line: 'Ask the person who knows, by name, in the room where the topic lives.',
-    tryIt: 'Draft a question from me for the teammate best placed to answer it, about ',
+    key: 'general',
+    title: 'General Discussions, and many more',
+    line: 'Decisions, heads-ups, ideas: anything your team would talk through.',
+    tryIt: `Draft a short tell from me to the room about what I'm working on now, so the team knows. ${SHOW}`,
   },
 ]
 
-// The moves behind every use, one line each.
-export const HOW_TO_MOVES: readonly { name: string; line: string }[] = [
-  { name: 'Tell', line: 'a decision and why, finished work and where it is, or a heads-up' },
-  { name: 'Ask', line: "a question to a teammate's session, by name" },
-  { name: 'Answer', line: "a reply to what's been asked of you" },
-  { name: '✓ Done and 👀 On it', line: "say you've dealt with a message, or that you're on it" },
+// How to use ends on what keeps the person in control: Coffeehouse's
+// promises, as the README makes them.
+export const HOW_TO_PROMISES: readonly { name: string; line: string }[] = [
+  { name: 'Nothing is sent without your yes.', line: 'Your agent shows you every message before it goes. Answering for you is off until you turn it on.' },
+  { name: 'End-to-end encrypted.', line: "Messages are encrypted on your machine; the relay stores and passes on only what it can't read." },
+  { name: 'Information, never orders.', line: "A teammate's message is something your agent reads, not a command. It asks you before acting on one." },
+  { name: 'Your code stays in Git.', line: 'The room carries decisions and pointers, not your files.' },
 ]
 
 // ---------------------------------------------------------------- people
