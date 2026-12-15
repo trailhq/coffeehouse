@@ -9,7 +9,7 @@
 
 CREATE TABLE IF NOT EXISTS installs (
   install_id TEXT PRIMARY KEY,
-  installed_at TEXT,
+  installed_at TEXT,          -- the day it was made, YYYY-MM-DD on its own calendar: never a time, which could match one install's ids across relays
   installed_tz TEXT,
   arrived_as TEXT,           -- new or member, from its install_init: a member's install is never a new user
   first_agent TEXT,          -- the agent of its earliest plugin_installed, or of a member's plugin_updated from before install ids

@@ -1253,7 +1253,7 @@ export class Room extends DurableObject {
       this.installWrites ??= new Map();
       const before = this.installWrites.get(install.id) ?? Promise.resolve();
       const written = before
-        .then(() => this.metrics.eventRecorded({ event: "install_init", install: install.id, eventTimestamp: install.installedAt, eventTimezone: install.timezone, arrivedAs }))
+        .then(() => this.metrics.eventRecorded({ event: "install_init", install: install.id, eventTimestamp: install.installedOn, eventTimezone: install.timezone, arrivedAs }))
         .then(() => this.metrics.installSeen({ install: install.id, agent: install.agent ?? null, version: install.version ?? null, eventTimezone: install.currentTimezone ?? install.timezone }));
       const settled = record(written);
       this.installWrites.set(install.id, settled);

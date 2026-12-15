@@ -24,17 +24,17 @@ const params = (q) => new URL(`https://relay.test/rooms/${HOUSE}/ws?${q}`).searc
 // whatever order their writes finish: compare them as a set.
 const anyOrder = (rows) => rows.map((r) => JSON.stringify(Array.isArray(r) ? r : Object.fromEntries(Object.entries(r).sort()))).sort();
 
-test("an install, when it was made and its time zone are read from the connection", () => {
-  assert.deepEqual(installFrom(params(`install=${ID}&installed_at=2026-12-11T18:00:00.000Z&installed_tz=${LA}`)), {
+test("an install, the day it was made and its time zone are read from the connection", () => {
+  assert.deepEqual(installFrom(params(`install=${ID}&installed_on=2026-12-11&installed_tz=${LA}`)), {
     id: ID,
-    installedAt: "2026-12-11T18:00:00.000Z",
+    installedOn: "2026-12-11",
     timezone: LA,
   });
-  assert.deepEqual(installFrom(params(`install=${ID}&installed_at=2026-12-11T18:00:00.000Z`)), { id: ID, installedAt: "2026-12-11T18:00:00.000Z", timezone: null }, "no time zone is still an install");
+  assert.deepEqual(installFrom(params(`install=${ID}&installed_on=2026-12-11`)), { id: ID, installedOn: "2026-12-11", timezone: null }, "no time zone is still an install");
 });
 
 test("the agent and plugin version on a connection are read with its install, when they are ones the counts know", () => {
-  const base = `install=${ID}&installed_at=2026-12-11T18:00:00.000Z&installed_tz=${LA}`;
+  const base = `install=${ID}&installed_on=2026-12-11&installed_tz=${LA}`;
   const got = installFrom(params(`${base}&agent=codex&version=0.1.58`));
   assert.deepEqual([got.agent, got.version], ["codex", "0.1.58"]);
   const odd = installFrom(params(`${base}&agent=robot&version=${"9".repeat(40)}`));
@@ -43,8 +43,16 @@ test("the agent and plugin version on a connection are read with its install, wh
   assert.equal(installFrom(params("agent=codex&version=0.1.58")), null, "never without an install");
 });
 
-test("a connection without a well-formed install id or install time is counted by seat only", () => {
-  for (const q of ["", `install=${ID}`, "installed_at=2026-12-11T18:00:00.000Z", `install=2.${"a".repeat(22)}&installed_at=2026-12-11T18:00:00.000Z`, `install=1.${"a".repeat(21)}!&installed_at=2026-12-11T18:00:00.000Z`, `install=${ID}&installed_at=yesterday`]) {
+test("a connection without a well-formed install id or install day is counted by seat only", () => {
+  for (const q of ["", `install=${ID}`, "installed_on=2026-12-11", `install=2.${"a".repeat(22)}&installed_on=2026-12-11`, `install=1.${"a".repeat(21)}!&installed_on=2026-12-11`, `install=${ID}&installed_on=yesterday`]) {
+    assert.equal(installFrom(params(q)), null, q);
+  }
+});
+
+// Only the day an install was made, never the time: one exact time, sent to
+// every relay, would let two relays match an install's different ids.
+test("a relay never reads the exact time an install was made, only its day", () => {
+  for (const q of [`install=${ID}&installed_at=2026-12-11T18:00:00.000Z&installed_tz=${LA}`, `install=${ID}&installed_on=2026-12-11T18:00:00.000Z`, `install=${ID}&installed_on=2026-02-30`, `install=${ID}&installed_on=2026-13-01`]) {
     assert.equal(installFrom(params(q)), null, q);
   }
 });
@@ -96,7 +104,7 @@ async function setup() {
   return { join, say, events };
 }
 
-const INSTALL = { id: ID, installedAt: "2026-12-11T18:00:00.000Z", timezone: LA };
+const INSTALL = { id: ID, installedOn: "2026-12-11", timezone: LA };
 
 const message = (id, eventTimestamp, sentBy, extra = {}) => ({ type: "send", id, payload: "sealed", event: "message_sent", event_timestamp: eventTimestamp, event_timezone: LA, sent_by: sentBy, ...extra });
 
@@ -187,7 +195,7 @@ async function house(visibility = "public") {
   };
   const connect = async (name, member, { install = ID, tz = LA, count, agent, version } = {}) => {
     // install: null is a plugin from before install ids.
-    const q = new URLSearchParams({ token: TOKEN, name, member, ...(install && { install, installed_at: "2026-12-11T18:00:00.000Z", installed_tz: LA }), tz, rooms: "1", ...(count === 0 && { count: "0" }), ...(agent && { agent }), ...(version && { version }) });
+    const q = new URLSearchParams({ token: TOKEN, name, member, ...(install && { install, installed_on: "2026-12-11", installed_tz: LA }), tz, rooms: "1", ...(count === 0 && { count: "0" }), ...(agent && { agent }), ...(version && { version }) });
     const res = await room.fetch(new Request(`https://relay.test/rooms/${HOUSE}/ws?${q}`));
     assert.equal(res.upgraded, true, await res.text());
     return accepted.at(-1);

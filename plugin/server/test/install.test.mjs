@@ -90,17 +90,18 @@ test("each relay gets its own id, named for its scope, the same for every addres
 const roomFor = (relayUrl = "https://relay.example") => ({ relayUrl, room: "r1", token: "t", key: newKey(), name: "Alex", member: "m" });
 const INSTALL = { id: `1.${"a".repeat(22)}`, installedAt: "2026-12-11T18:00:00.000Z", timezone: LA };
 
-test("a connection says which install it is, when and where it was made, unless the person opted out", () => {
+test("a connection says which install it is, the day and where it was made, unless the person opted out", () => {
   const store = new Store(tmpHome(), "/projects/demo");
   const url = (opts) => new URL(new RelayConnection({ store, room: roomFor(), ...opts }).url()).searchParams;
   const sent = url({ install: INSTALL });
   assert.equal(sent.get("install"), INSTALL.id);
-  assert.equal(sent.get("installed_at"), INSTALL.installedAt);
+  assert.equal(sent.get("installed_on"), "2026-12-11", "the local day it was made");
+  assert.equal(sent.has("installed_at"), false, "never the exact time: it would let two relays match the install's ids");
   assert.equal(sent.get("installed_tz"), LA);
   assert.equal(url({}).has("install"), false, "no install, no parameter");
   const optedOut = url({ install: INSTALL, noCount: true });
   assert.equal(optedOut.get("count"), "0");
-  assert.equal(["install", "installed_at", "installed_tz"].some((k) => optedOut.has(k)), false);
+  assert.equal(["install", "installed_on", "installed_at", "installed_tz"].some((k) => optedOut.has(k)), false);
 });
 
 test("every message says it is a message_sent and who sent it, and a reaction says it is one; when and where are the relay's own", async () => {
@@ -165,8 +166,14 @@ test("what a connection tells its relay about the install: its id there, when an
   const made = readInstall(tmpHome(), { now: NOW, timezone: LA });
   const install = { id: installIdFor(made.secret, "https://relay.example"), installedAt: made.createdAt, timezone: made.timezone };
   const told = installParams(install, { agent: "claude-code", version: "0.1.58", timezone: KOLKATA });
-  assert.deepEqual(told, { install: install.id, installed_at: new Date(NOW).toISOString(), installed_tz: LA, tz: KOLKATA, agent: "claude-code", version: "0.1.58" });
-  assert.deepEqual(installParams(install, { agent: "robot", version: "../x", timezone: LA }), { install: install.id, installed_at: new Date(NOW).toISOString(), installed_tz: LA, tz: LA }, "only an agent and a version the counts know");
+  assert.deepEqual(told, { install: install.id, installed_on: "2026-12-11", installed_tz: LA, tz: KOLKATA, agent: "claude-code", version: "0.1.58" });
+  assert.deepEqual(installParams(install, { agent: "robot", version: "../x", timezone: LA }), { install: install.id, installed_on: "2026-12-11", installed_tz: LA, tz: LA }, "only an agent and a version the counts know");
+  // Its own calendar's day, not UTC's: 7:30 pm Dec 11 in Los Angeles is already Dec 12 in UTC.
+  assert.equal(installParams({ ...install, installedAt: "2026-12-12T03:30:00.000Z" }, { timezone: LA }).installed_on, "2026-12-11");
+  // Back-dated to the oldest message of their own: the day goes, never its exact time.
+  const old = installParams({ ...install, installedAt: "2026-10-01T09:00:00.123Z" }, { timezone: LA });
+  assert.equal(old.installed_on, "2026-10-01");
+  assert.equal(JSON.stringify(old).includes("09:00"), false);
   assert.equal(JSON.stringify(told).includes(made.secret), false);
 });
 

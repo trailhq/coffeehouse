@@ -9,7 +9,7 @@
 CREATE TABLE IF NOT EXISTS events (
   event TEXT NOT NULL,               -- one of the seven P0 events
   install_id TEXT NOT NULL,          -- "1." and 22 characters, from the plugin
-  event_timestamp TEXT NOT NULL,     -- ISO 8601 in UTC, by the machine's clock
+  event_timestamp TEXT NOT NULL,     -- ISO 8601 in UTC; install_init's is only the day the install was made (YYYY-MM-DD, on its own calendar), never a time
   event_timezone TEXT,               -- a time zone name, e.g. America/Los_Angeles
   received_timestamp TEXT NOT NULL,  -- ISO 8601 in UTC, by the relay's clock
   arrived_as TEXT,                   -- install_init: new (its first connection claimed a name new to the coffeehouse) or member (a name already in it: someone from before install ids, one of theirs on another device, or someone whose joining went uncounted)

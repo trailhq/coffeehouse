@@ -42,6 +42,9 @@ export function utcDay(ms) {
   return new Date(ms).toISOString().slice(0, 10);
 }
 
+// A YYYY-MM-DD that is a day on the calendar: Nov 31 or month 0 is not.
+const realDay = (day) => typeof day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(`${day}T00:00:00Z`)) && utcDay(Date.parse(`${day}T00:00:00Z`)) === day;
+
 export function addDays(day, n) {
   return utcDay(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS);
 }
@@ -64,18 +67,19 @@ async function seatHash(room, skeleton) {
 }
 
 // The install a connection says it is: the id the plugin made for this relay
-// ("1." and 22 base64url characters), when the install was made (an ISO 8601
-// time) and its time zone (a name, or null when it isn't a real one), with
-// the agent and plugin version on this connection when they're ones the
-// counts know. Null when the id or the time is missing or malformed: that
-// connection is counted by seat only.
+// ("1." and 22 base64url characters), the day the install was made on its own
+// calendar (YYYY-MM-DD) and its time zone (a name, or null when it isn't a
+// real one), with the agent and plugin version on this connection when
+// they're ones the counts know. Never the time it was made: one exact time,
+// the same on every relay, would let two relays match an install's ids. Null
+// when the id or the day is missing or malformed: that connection is counted
+// by seat only.
 const INSTALL_ID = /^1\.[A-Za-z0-9_-]{22}$/;
-const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 
 export function installFrom(params) {
   const id = params.get("install");
-  const installedAt = params.get("installed_at");
-  if (!id || !INSTALL_ID.test(id) || !installedAt || !ISO_TIME.test(installedAt) || Number.isNaN(Date.parse(installedAt))) return null;
+  const installedOn = params.get("installed_on");
+  if (!id || !INSTALL_ID.test(id) || !realDay(installedOn)) return null;
   const tz = params.get("installed_tz");
   // The connection's own time zone (tz), for what the relay sees for itself:
   // a person who moved since installing is on their new calendar.
@@ -84,7 +88,7 @@ export function installFrom(params) {
   const version = params.get("version");
   return {
     id,
-    installedAt: new Date(Date.parse(installedAt)).toISOString(),
+    installedOn,
     timezone: isTimeZone(tz) ? tz : null,
     ...(isTimeZone(now) && { currentTimezone: now }),
     ...(AGENTS.has(agent) && { agent }),
@@ -139,6 +143,19 @@ const RANGES = [
 const noneInRanges = () => Object.fromEntries(RANGES.map(([range]) => [range, 0]));
 const rangeOf = (ms) => RANGES.find(([, under]) => ms < under)[0];
 
+// Install → join in days, since the relay knows only the day an install was
+// made: the same day, the next, 2 to 3 days, 4 to 7, and 8 or more. A join
+// that looks to come before the install day (a clock behind) is the same day.
+const DAY_RANGES = [
+  ["same_day", 0],
+  ["1_day", 1],
+  ["2_to_3_days", 3],
+  ["4_to_7_days", 7],
+  ["8_days_or_more", Infinity],
+];
+const noneInDayRanges = () => Object.fromEntries(DAY_RANGES.map(([range]) => [range, 0]));
+const dayRangeOf = (days) => DAY_RANGES.find(([, upTo]) => days <= upTo)[0];
+
 // When the relay began counting: its first event, the one with the lowest
 // rowid (events are only ever added).
 async function countingStarted(all) {
@@ -153,8 +170,14 @@ async function countingStarted(all) {
 // and one the relay never saw installed may be from before install ids.
 function mayBeNew(install, started) {
   if (install.arrived_as === "member" || !install.installed_at || !started) return false;
-  return localDate(install.installed_at, install.installed_tz) >= localDate(started, install.installed_tz);
+  return installDay(install) >= localDate(started, install.installed_tz);
 }
+
+// The day an install was made, on its own calendar: installed_at holds just
+// that day (an install's time is never sent); an older row's time is read as
+// its day.
+const installDay = (install) => (realDay(install.installed_at) ? install.installed_at : localDate(install.installed_at, install.installed_tz));
+const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY_MS);
 
 // An install's D0: the local date of its first message of its own, or null
 // for one whose first message the relay can't know (see mayBeNew).
@@ -256,7 +279,16 @@ export class Metrics {
     }
     const received = new Date(now).toISOString();
     const at = typeof eventTimestamp === "string" ? Date.parse(eventTimestamp) : NaN;
-    const happened = Number.isNaN(at) || at > now + DAY_MS ? received : new Date(at).toISOString();
+    let happened = Number.isNaN(at) || at > now + DAY_MS ? received : new Date(at).toISOString();
+    // install_init keeps only the day the install was made, on its own
+    // calendar, never a time (see installFrom). A day more than one past the
+    // relay's own there is a wrong clock: the relay's day instead.
+    if (event === "install_init") {
+      const tz = isTimeZone(eventTimezone) ? eventTimezone : null;
+      const today = localDate(received, tz);
+      const day = realDay(eventTimestamp) ? eventTimestamp : Number.isNaN(at) ? today : localDate(eventTimestamp, tz);
+      happened = day > addDays(today, 1) ? today : day;
+    }
     const columns = Object.keys(own);
     await this.db
       .prepare(
@@ -437,13 +469,13 @@ export class Metrics {
   // RANGES. Only installs that can be new users count (see mayBeNew).
   async firstMessage(today, all) {
     const started = await countingStarted(all);
-    const out = { joined: 0, installToJoin: noneInRanges(), sent: 0, joinToFirstMessage: noneInRanges() };
+    const out = { joined: 0, installToJoin: noneInDayRanges(), sent: 0, joinToFirstMessage: noneInRanges() };
     for (const i of await all(
       `SELECT installed_at, installed_tz, arrived_as, first_room_at, first_room_tz, first_usage_at, first_usage_tz FROM installs WHERE first_room_at IS NOT NULL`,
     )) {
       if (!mayBeNew(i, started) || localDate(i.first_room_at, i.first_room_tz) > today) continue;
       out.joined += 1;
-      out.installToJoin[rangeOf(Date.parse(i.first_room_at) - Date.parse(i.installed_at))] += 1;
+      out.installToJoin[dayRangeOf(Math.max(0, daysBetween(installDay(i), localDate(i.first_room_at, i.first_room_tz))))] += 1;
       const first = newUserDay(i, started);
       if (!first || first > today) continue;
       out.sent += 1;
@@ -559,4 +591,3 @@ export async function metricsResponse(request, env) {
 }
 
 // A YYYY-MM-DD that names a day: not Nov 31, not month 0.
-const realDay = (day) => /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(`${day}T00:00:00Z`)) && utcDay(Date.parse(`${day}T00:00:00Z`)) === day;

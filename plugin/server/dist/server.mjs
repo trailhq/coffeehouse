@@ -42948,6 +42948,14 @@ import fs6 from "node:fs";
 import path6 from "node:path";
 var INSTALL_FILE = "install.json";
 var SECRET = /^[A-Za-z0-9_-]{43}$/;
+function dayIn(iso, tz) {
+  const day = (zone) => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
+  try {
+    return day(tz || "UTC");
+  } catch {
+    return day("UTC");
+  }
+}
 function currentTimezone() {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -43058,7 +43066,7 @@ function installAgent(client) {
 function installParams({ id, installedAt, timezone: madeIn }, { agent = null, version: version2 = null, timezone }) {
   return {
     install: id,
-    installed_at: installedAt,
+    installed_on: dayIn(installedAt, madeIn),
     ...madeIn && { installed_tz: madeIn },
     tz: timezone,
     ...AGENTS2.includes(agent) && { agent },

@@ -114,10 +114,22 @@ test("an event is stored with its install, both timestamps and the time zone", a
   await m.eventRecorded({ event: "message_sent", install: INSTALL_A, eventTimestamp: "2026-12-12T17:30:00.000Z", eventTimezone: LA, sentBy: "person", now: Date.parse("2026-12-12T17:30:01.400Z") });
   await m.eventRecorded({ event: "message_sent", install: INSTALL_A, eventTimestamp: "2026-12-12T18:00:00.000Z", eventTimezone: LA, sentBy: "automatic", now: Date.parse("2026-12-12T18:00:01.400Z") });
   assert.deepEqual(rows(db), [
-    { event: "install_init", install_id: INSTALL_A, event_timestamp: "2026-12-11T18:00:00.000Z", event_timezone: LA, received_timestamp: "2026-12-11T18:00:01.400Z", sent_by: null },
+    { event: "install_init", install_id: INSTALL_A, event_timestamp: "2026-12-11", event_timezone: LA, received_timestamp: "2026-12-11T18:00:01.400Z", sent_by: null },
     { event: "message_sent", install_id: INSTALL_A, event_timestamp: "2026-12-12T17:30:00.000Z", event_timezone: LA, received_timestamp: "2026-12-12T17:30:01.400Z", sent_by: "person" },
     { event: "message_sent", install_id: INSTALL_A, event_timestamp: "2026-12-12T18:00:00.000Z", event_timezone: LA, received_timestamp: "2026-12-12T18:00:01.400Z", sent_by: "automatic" },
   ]);
+});
+
+test("install_init keeps only the day the install was made, on its own calendar, never a time; a day more than one ahead of the relay's is the relay's", async () => {
+  const db = fakeD1();
+  const m = new Metrics(db);
+  const now = Date.parse("2026-12-11T18:00:00.000Z"); // 10 am Dec 11 in Los Angeles
+  const init = (install, eventTimestamp) => m.eventRecorded({ event: "install_init", install, eventTimestamp, eventTimezone: LA, now });
+  await init(INSTALL_A, "2026-10-01");
+  await init(INSTALL_B, "2026-12-12T03:30:00.123Z"); // a time is kept as its day, in the install's time zone: still Dec 11 there
+  await init(INSTALL_C, "2027-03-01"); // a clock months ahead: the relay's own day instead
+  await init(`1.${"d".repeat(22)}`, "2026-12-12"); // a day ahead is a time zone ahead, not a wrong clock
+  assert.deepEqual(rows(db).map((r) => r.event_timestamp), ["2026-10-01", "2026-12-11", "2026-12-11", "2026-12-12"]);
 });
 
 test("an event carries no user: a person is linked to their installs elsewhere", () => {
@@ -339,7 +351,7 @@ test("an install_init says how the install arrived, new or member; a plugin_upda
 // in ranges: under 10 minutes, 10 minutes to an hour, an hour to a day, a day
 // to a week, and a week or more. Installs that can't be new users are left
 // out: members, and installs from before the relay began counting.
-test("the report leads with Install → Join → First Message, in minutes and hours", async () => {
+test("the report leads with Install → Join → First Message: joining in days after installing, the first message in minutes and hours after joining", async () => {
   const m = new Metrics(fakeD1());
   const ev = (event, install, at, extra = {}) => m.eventRecorded({ event, install, eventTimestamp: at, eventTimezone: LA, now: Date.parse(at) + 1000, ...extra });
   const house = { house: HOUSE, houseVisibility: "public", roomVisibility: "public" };
@@ -363,14 +375,16 @@ test("the report leads with Install → Join → First Message, in minutes and h
   await ev("message_sent", INSTALL_D, "2026-12-02T18:30:00.000Z", { ...house, sentBy: "person" });
   await ev("install_init", INSTALL_E, "2026-12-02T18:00:00.000Z", { arrivedAs: "new" });
   const ranges = (under10m, to1h, to1d, to7d, more) => ({ under_10m: under10m, "10m_to_1h": to1h, "1h_to_1d": to1d, "1d_to_7d": to7d, over_7d: more });
+  // The relay knows only the day an install was made, so joining is counted in days on the install's calendar.
+  const days = (same, one, to3, to7, more) => ({ same_day: same, "1_day": one, "2_to_3_days": to3, "4_to_7_days": to7, "8_days_or_more": more });
   assert.deepEqual(
     (await m.report("2026-12-05")).firstMessage,
-    { joined: 3, installToJoin: ranges(1, 1, 1, 0, 0), sent: 2, joinToFirstMessage: ranges(0, 1, 0, 1, 0) },
-    "A joined in 5 minutes and talked 15 after; B joined in 23 hours and talked 2 days after; C joined in 40 minutes and hasn't talked",
+    { joined: 3, installToJoin: days(2, 1, 0, 0, 0), sent: 2, joinToFirstMessage: ranges(0, 1, 0, 1, 0) },
+    "A joined the day it installed and talked 15 minutes after; B joined the next day and talked 2 days after; C joined the day it installed and hasn't talked",
   );
   assert.deepEqual(
     (await m.report("2026-12-02")).firstMessage,
-    { joined: 2, installToJoin: ranges(1, 0, 1, 0, 0), sent: 1, joinToFirstMessage: ranges(0, 1, 0, 0, 0) },
+    { joined: 2, installToJoin: days(1, 1, 0, 0, 0), sent: 1, joinToFirstMessage: ranges(0, 1, 0, 0, 0) },
     "as of Dec 2: B has joined and not talked yet, and C hasn't come",
   );
 });

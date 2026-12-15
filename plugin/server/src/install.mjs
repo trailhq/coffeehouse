@@ -19,6 +19,17 @@ export const INSTALL_FILE = "install.json";
 
 const SECRET = /^[A-Za-z0-9_-]{43}$/;
 
+// The calendar day (YYYY-MM-DD) of a moment in a time zone, or in UTC when
+// the zone isn't one the runtime knows.
+function dayIn(iso, tz) {
+  const day = (zone) => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
+  try {
+    return day(tz || "UTC");
+  } catch {
+    return day("UTC");
+  }
+}
+
 // The machine's time zone, as a name such as America/Los_Angeles.
 export function currentTimezone() {
   try {
@@ -161,16 +172,18 @@ export function installAgent(client) {
 }
 
 // What a connection tells its relay about the install, for the relay's usage
-// counts: its id there (never the secret), when and where it was made, the
+// counts: its id there (never the secret), the day and where it was made, the
 // time zone it is in now, and the agent and plugin version on this
 // connection, once the agent has said what it is. The relay works the
 // install's events out from these and from what it sees (see the relay's
 // metrics.js): nothing is sent for the counts alone, and only to the relay
-// of a coffeehouse the person is in.
+// of a coffeehouse the person is in. Only the day it was made, on its own
+// calendar, never the time: one exact time, the same on every relay, would
+// let two relays match this install's different ids.
 export function installParams({ id, installedAt, timezone: madeIn }, { agent = null, version = null, timezone }) {
   return {
     install: id,
-    installed_at: installedAt,
+    installed_on: dayIn(installedAt, madeIn),
     ...(madeIn && { installed_tz: madeIn }),
     tz: timezone,
     ...(AGENTS.includes(agent) && { agent }),
