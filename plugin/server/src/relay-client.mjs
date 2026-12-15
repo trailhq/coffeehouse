@@ -13,7 +13,7 @@ const WebSocketImpl = WsWebSocket;
 import { decrypt, encrypt, isKeyPair, keyId, newKey, newKeyPair, unwrapKey, wrapKey } from "./crypto.mjs";
 import { nameSkeleton, plainLook } from "./badge.mjs";
 import { signInToRelay } from "./github.mjs";
-import { KINDS, REACT, REACTIONS, isPlainName, isRoomId, isRoomName, isVersion, leftMembership, membershipElsewhere, settings } from "./store.mjs";
+import { KINDS, REACT, REACTIONS, isPlainName, isRoomId, isRoomName, isAlive, isVersion, leftMembership, membershipElsewhere, settings } from "./store.mjs";
 import { plainClient } from "./agent.mjs";
 import { plainReview } from "./review.mjs";
 import { restoreFormerToken } from "./rooms.mjs";
@@ -179,12 +179,16 @@ export class RelayConnection {
   // install: { id, installedAt, timezone }, this install's id for this relay,
   // when it was made and where (see install.mjs), or null to send none.
   // timezone: () => the machine's time zone now, said on each connection.
-  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null, githubToken = null, client = () => null, commands = false, noCount = false, install = null, timezone = currentTimezone }) {
+  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null, githubToken = null, client = () => null, commands = false, noCount = false, install = null, timezone = currentTimezone, guest = false }) {
     this.client = client;
     this.commands = commands;
     this.githubToken = githubToken ?? (async () => this.store.room()?.github?.token ?? null);
     this.version = version; // this plugin's version, sealed into each message
     this.noCount = noCount === true; // the person opted out of the relay's usage counts
+    // A connection to this coffeehouse from a session in another folder (see
+    // otherHouses in store.mjs): it shares the coffeehouse folder's state
+    // with the sessions there (see mayOwnState).
+    this.guest = guest === true;
     this.install = install;
     this.timezone = timezone;
     this.heartbeatMs = heartbeatMs;
@@ -244,6 +248,17 @@ export class RelayConnection {
 
   ownsState() {
     return this.store.state().owner === this.instance;
+  }
+
+  // Whether this connection may take the shared state (who is online) for
+  // itself. A guest leaves it to a live process in the coffeehouse's own
+  // folder: had it taken it, the guest's exit would record the room as empty
+  // while that process is still connected, until its next pong put it back.
+  mayOwnState() {
+    if (!this.guest) return true;
+    const s = this.store.state();
+    if (s.owner === this.instance) return true;
+    return !(s.connected && Number.isInteger(s.ownerPid) && isAlive(s.ownerPid));
   }
 
   // Whether this process's own connection is up. The state file's
@@ -375,7 +390,7 @@ export class RelayConnection {
       this.features = new Set();
       this.sentKey = false;
       this.sentLook = undefined;
-      if (!this.quietly(() => this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance }))) return;
+      if (!this.quietly(() => this.mayOwnState() && this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance, ownerPid: process.pid }))) return;
       ws.send(JSON.stringify({ type: "sync", since: this.store.state().lastSeq }));
       // A message for a room waits for the relay's `rooms` frame (see there).
       for (const { frame } of this.pending.values()) if (!frame.room) ws.send(JSON.stringify(frame));
@@ -477,7 +492,7 @@ export class RelayConnection {
         Object.entries(frame.signedIn ?? {}).filter(([n, login]) => isPlainName(n) && /^[A-Za-z0-9-]{1,39}$/.test(String(login))),
       );
       const looks = await this.readLooks(frame.looks, members);
-      this.store.updateState({ members, active, presenceKnown: true, signedIn, requireSignIn: frame.requireSignIn === true, connected: true, owner: this.instance, looks });
+      if (this.mayOwnState()) this.store.updateState({ members, active, presenceKnown: true, signedIn, requireSignIn: frame.requireSignIn === true, connected: true, owner: this.instance, ownerPid: process.pid, looks });
       this.reportTurn();
       return;
     }
@@ -703,7 +718,8 @@ export class RelayConnection {
     if (!this.members || !this.stillHere()) return;
     const s = this.store.state();
     if (s.connected && s.members.length && s.presenceKnown !== false) return;
-    this.quietly(() => this.store.updateState({ members: this.members, active: this.active, presenceKnown: true, connected: true, owner: this.instance }));
+    if (!this.mayOwnState()) return;
+    this.quietly(() => this.store.updateState({ members: this.members, active: this.active, presenceKnown: true, connected: true, owner: this.instance, ownerPid: process.pid }));
   }
 
   // Tells the relay this session had a turn, when the hooks have noted one
