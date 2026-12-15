@@ -724,7 +724,8 @@ test('How to use opens from the top row: how teams use Coffeehouse, the moves, a
     expect(t).toContain(u.title)
     expect(t).toContain(u.line)
   }
-  expect(t).toContain('Your Claude drafts every message, and nothing goes without your yes.')
+  expect(t).toContain('Your agent drafts every message, and nothing goes without your yes.')
+  expect(t.some(x => /Claude/.test(x))).toBe(false)
   // A page, so no message box at its foot.
   expect(await ui.find({ type: 'Input', key: 'say' })).toBeFalsy()
   // Try it puts the start of a draft in the chat. Nothing is sent.
@@ -744,7 +745,56 @@ test('a terminal opens How to use from the top row too, and draws every use', as
   await pressKeyed(ui, 'howto')
   const t = await texts(ui)
   for (const u of HOW_TO_USE) expect(t).toContain(u.title)
+  // A blank line between uses: the terminal draws no card behind each.
+  expect((await ui.find({ type: 'Box', key: 'howto-uses' }) as { props?: { gap?: unknown } } | undefined)?.props?.gap).toBe(1)
   await pressKeyed(ui, 'howto-try-reviews')
   expect(filled).toEqual([HOW_TO_USE.find(u => u.key === 'reviews')!.tryIt])
+  await ui.unmount()
+})
+
+const NUDGE = 'Learn how to use Coffeehouse ›'
+
+test('the nudge on the room opens How to use, and stays until the person closes it', async ($, on) => {
+  const { kept } = await house($, on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await texts(ui)).toContain(NUDGE)
+  await pressKeyed(ui, 'howto-nudge')
+  expect(await texts(ui)).toContain('How teams use Coffeehouse')
+  await pressKeyed(ui, 'back')
+  expect(await texts(ui)).toContain(LAUNCH)
+  expect(await texts(ui)).toContain(NUDGE)
+  expect(kept.houseHowToClosed).toBeUndefined()
+  await ui.unmount()
+})
+
+test('✕ closes the nudge for good, and How to use is still one press away', async ($, on) => {
+  const { kept } = await house($, on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await pressKeyed(ui, 'howto-nudge-close')
+  expect(await texts(ui)).not.toContain(NUDGE)
+  expect(kept.houseHowToClosed).toBe(true)
+  await pressKeyed(ui, 'howto')
+  expect(await texts(ui)).toContain('How teams use Coffeehouse')
+  await ui.unmount()
+})
+
+test('in a terminal too, the nudge stays after How to use is opened from the top row', async ($, on) => {
+  const { kept } = await house($, on, 'terminal')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await texts(ui)).toContain(NUDGE)
+  await pressKeyed(ui, 'howto')
+  await pressKeyed(ui, 'back')
+  expect(await texts(ui)).toContain(NUDGE)
+  await pressKeyed(ui, 'howto-nudge-close')
+  expect(await texts(ui)).not.toContain(NUDGE)
+  expect(kept.houseHowToClosed).toBe(true)
+  await ui.unmount()
+})
+
+test('a nudge closed in an earlier session stays closed as the pane opens', async ($, on) => {
+  await house($, on, 'desktop', true, STATUS, { houseHowToClosed: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await texts(ui)).toContain(LAUNCH)
+  expect(await texts(ui)).not.toContain(NUDGE)
   await ui.unmount()
 })

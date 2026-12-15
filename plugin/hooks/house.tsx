@@ -99,6 +99,18 @@ async function setLook($: EngineInterface, chosen: CharacterLook | null): Promis
 async function shareLook($: EngineInterface, chosen: CharacterLook | null): Promise<void> {
   await checkInbox($, ['look', chosen ? JSON.stringify(chosen) : 'null']).catch(() => undefined)
 }
+// The nudge on the room that points to How to use stays until the person
+// closes it with ✕; then it is gone for good, kept like the faces.
+const HOW_TO_KEY = 'houseHowToClosed'
+const howToClosed = atom({ plugin: 'coffeehouse', key: 'houseHowToClosed' } as const, false)
+async function loadHowTo($: EngineInterface): Promise<void> {
+  if ((await $.store.get(HOW_TO_KEY).catch(() => undefined)) === true) await update($, howToClosed, () => true)
+}
+async function closeHowTo($: EngineInterface): Promise<void> {
+  await update($, howToClosed, () => true)
+  // Not kept: it shows again next session, which is harmless.
+  await $.store.set(HOW_TO_KEY, true).catch(() => undefined)
+}
 async function setFaces($: EngineInterface, style: FaceStyle): Promise<void> {
   await update($, faces, () => style)
   await $.store.set(FACES_KEY, style).catch(() => $.ui.toast('Couldn’t keep that for next time; it holds for now.'))
@@ -523,6 +535,7 @@ async function openHouse($: EngineInterface): Promise<void> {
   await update($, nav, () => [HOME])
   await update($, shown, () => PAGE)
   await loadFaces($)
+  await loadHowTo($)
   // A reopened pane draws the box with what was typed before.
   await setFoot($, await read($, draft))
   await poll($)
@@ -658,12 +671,14 @@ export const houseHooks: Hooks = on => {
         hasReply: await read($, hasReply),
         roomName: await read($, roomName),
         lookOpen: await read($, lookOpen),
+        howToClosed: await read($, howToClosed),
         roomPrivate: await read($, roomPrivate),
         addName: await read($, addName),
         cafe: e.surface !== 'mobile' && (await roomActions.cafeHere().catch(() => false)),
       },
       {
         go: s => void goTo($, s),
+        closeHowTo: () => void closeHowTo($),
         back: () => void goBack($),
         // Reply and Ask aim the box at the foot; what is typed there goes
         // on Send. Picking one drops the other.

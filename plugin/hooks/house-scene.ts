@@ -68,7 +68,7 @@ export function titleOf(s: Screen): string {
 
 // How teams use Coffeehouse, for How to use: each use, what happens in the
 // room, and its Try it. Try it only fills the chat: it asks the person's own
-// Claude for a draft, or opens the command that makes one, so the person
+// agent for a draft, or opens the command that makes one, so the person
 // sees what would go before anything does. Fixed words: nothing from the
 // room goes into a prompt.
 export type HowToUse = { key: string; title: string; line: string; tryIt: string }

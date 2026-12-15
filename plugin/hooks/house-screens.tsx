@@ -37,6 +37,8 @@ export type SendBox = 'foot' | 'reply'
 export type Actions = {
   go: (s: Screen) => void
   back: () => void
+  // ✕ on the nudge that points to How to use: it goes for good.
+  closeHowTo: () => void
   replyTo: (m: HouseReply | null) => void
   react: (m: { seq: number; from: string; room?: string }, what: 'done' | 'seen') => void
   // ↗: work it in the chat; ✻ Draft: ask Claude there for a draft.
@@ -112,6 +114,8 @@ export type HouseData = {
   addName: string
   // The café can open here: the session runs on this machine.
   cafe: boolean
+  // The nudge to How to use was closed with ✕: not shown again.
+  howToClosed: boolean
 }
 
 const DOT: Record<string, string> = { active: '#2EA043', online: '#2EA043', idle: '#D29922' }
@@ -1797,6 +1801,20 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // Settings: how faces look, shown, not described. Two choices, each with
   // three real faces from this room drawn that way.
   // Settings, a page of its own with ‹ back to where it was opened from.
+  // On the room until the person closes it: a nudge to How to use, in the
+  // colour of what is for you. A press opens How to use; ✕ closes it for good.
+  const howToNudge = () => (
+    <Box key="howto-nudge-card" flexDirection="column" gap="xs" {...(graphic ? { backgroundColor: TINT, paddingX: 'sm' as const, paddingY: 'sm' as const, ...round } : edge)}>
+      <Box key="howto-nudge-row" flexDirection="row" alignItems="center" justifyContent="space-between" gap={1}>
+        <Box flexShrink={1} minWidth={0}>
+          {press('howto-nudge', 'Learn how to use Coffeehouse', () => act.go({ kind: 'howto' }), <Text color="claude" weight="semibold" wrap="truncate-end">Learn how to use Coffeehouse ›</Text>)}
+        </Box>
+        {press('howto-nudge-close', 'Close this for good', act.closeHowTo, <Text dimColor>✕</Text>)}
+      </Box>
+      {small('howto-nudge-sub', 'How teams use it, with a Try it for each')}
+    </Box>
+  )
+
   // How teams use Coffeehouse: each use, what happens in the room, and a
   // Try it that puts the start of a draft in the chat (nothing is sent from
   // here); then the moves behind them all.
@@ -1805,9 +1823,10 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       <Box key="howto-top" flexDirection="column" gap="sm" {...edge}>
         {backRow()}
         <Text weight="semibold">How teams use Coffeehouse</Text>
-        <Text key="howto-lead" size="footnote" dimColor wrap="wrap">It carries any discussion your team has. Try it puts the start of a draft in the chat, for you to send to your Claude.</Text>
+        <Text key="howto-lead" size="footnote" dimColor wrap="wrap">It carries any discussion your team has. Try it puts the start of a draft in the chat, for you to send to your agent.</Text>
       </Box>
-      <Box key="howto-uses" flexDirection="column" gap="sm">
+      {/* The terminal draws no card behind each use: a blank line between them. */}
+      <Box key="howto-uses" flexDirection="column" gap={graphic ? 'sm' : 1}>
         {HOW_TO_USE.map(u => (
           <Box key={`howto-${u.key}`} flexDirection="column" gap="xs" {...(graphic ? { backgroundColor: CARD, paddingX: 'sm' as const, paddingY: 'sm' as const, ...round } : edge)}>
             <Text key={`howto-${u.key}-t`} weight="semibold">{u.title}</Text>
@@ -1826,7 +1845,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             {`: ${m.line}`}
           </Text>
         ))}
-        <Text key="howto-yes" wrap="wrap">Your Claude drafts every message, and nothing goes without your yes.</Text>
+        <Text key="howto-yes" wrap="wrap">Your agent drafts every message, and nothing goes without your yes.</Text>
       </Box>
     </Box>
   )
@@ -1994,7 +2013,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     // alone): the pane is at least as tall as its window, so the box sits
     // at the foot, and grows past it with the room.
     <Box flexDirection="column" gap="md" {...(graphic ? { minHeight: '100%' } : { height: '100%' })}>
-      {keep([houseRow(), graphic ? awayBanner() : null, switching || moves ? null : tabs(), main(base), foot, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null])}
+      {keep([houseRow(), graphic ? awayBanner() : null, switching || moves ? null : tabs(), screen.kind === 'room' && !d.howToClosed ? howToNudge() : null, main(base), foot, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null])}
     </Box>
   )
 }
