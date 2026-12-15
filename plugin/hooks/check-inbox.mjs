@@ -15,6 +15,10 @@
 //               pane's view of their table
 //   history  -> print the room's last messages from everyone, whole, as
 //               JSON, for the room pane's History
+//   status, history and person also take --house=NAME (and --room=NAME):
+//               the same, for another coffeehouse of the person's on this
+//               computer, which the room pane can show instead of this
+//               folder's. Only read; nothing else takes them
 //   wake N   -> claim message N for waking an idle session, so that two
 //               sessions in one project folder don't both start a turn for it
 //   looked N -> the person looked at the room pane (or, before Needs you,
@@ -72,14 +76,17 @@ import { vetSkill } from "../server/src/review-skill.mjs";
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, noteAutomaticAnswer, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
-import { MAIN_ROOM, PENDING_MS, Store, claimMemberWake, closesAsk, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom, updateSettings } from "../server/src/store.mjs";
+import { MAIN_ROOM, PENDING_MS, Store, claimMemberWake, closesAsk, findHouse, otherHouses, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom, updateSettings } from "../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features and
 // --agent flags. --agent names the agent whose sessions these are, the same
 // as its server's COFFEEHOUSE_AGENT (see server/src/agent.mjs).
 const flag = process.argv.slice(2).find((a) => a.startsWith("--features="));
 const agentFlag = process.argv.slice(2).find((a) => a.startsWith("--agent="));
-const args = process.argv.slice(2).filter((a) => a !== flag && a !== agentFlag);
+// The room pane showing another coffeehouse of the person's (see `looking`).
+const houseFlag = process.argv.slice(2).find((a) => a.startsWith("--house="));
+const roomFlag = process.argv.slice(2).find((a) => a.startsWith("--room="));
+const args = process.argv.slice(2).filter((a) => a !== flag && a !== agentFlag && a !== houseFlag && a !== roomFlag);
 const AGENT = agentTag(agentFlag?.slice("--agent=".length));
 const DECLARED = { COFFEEHOUSE_CLIENT_FEATURES: flag ? flag.slice("--features=".length) : process.env.COFFEEHOUSE_CLIENT_FEATURES };
 const FEATURES = clientFeatures({ ...DECLARED, COFFEEHOUSE_EXPERIMENTAL_WAKE: process.env.COFFEEHOUSE_EXPERIMENTAL_WAKE });
@@ -155,8 +162,16 @@ const bound = claudePid ? boundProjectDir(homeDir(), claudePid) : session ? agen
 // moved into a folder with a room of its own (a worktree of a repo that
 // publishes one) left the folder it started in, and a pane still reading
 // that one named rooms the server didn't know. The pane never records one.
-const house = new Store(homeDir(), fromMod && bound ? bound : hookProjectDir(process.env, input.cwd, bound));
-const store = house.room() ? house.current() : house;
+const folderHouse = new Store(homeDir(), fromMod && bound ? bound : hookProjectDir(process.env, input.cwd, bound));
+// The room pane can show another coffeehouse of the person's instead
+// (--house=NAME, found by name as the tools find it, and --room=NAME for one
+// of its rooms they're in; else its main room, as the tools take it). Only
+// for reading it: status, history and a person's card. Nothing is sent, and
+// no folder's current room moves.
+const LOOKS = ["status", "history", "person"];
+const looking = houseFlag && LOOKS.includes(event) ? lookAt(houseFlag.slice("--house=".length), roomFlag?.slice("--room=".length)) : null;
+const house = looking ? looking.house : folderHouse;
+const store = looking ? looking.store : house.room() ? house.current() : house;
 if (process.env.CLAUDE_PID && !fromMod) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir);
 if (FEATURES.serverWake && event === "pretool") {
   try {
@@ -395,6 +410,15 @@ if (!room) {
     if (!emitted) sayInstalled();
   }
   if (event === "prompt" && !emitted) offerAfterFailedJoin();
+  // A folder in no coffeehouse still hears of what is for the person in
+  // theirs, and can name one as house.
+  if (event === "prompt" && !emitted) {
+    const houses = yourOtherHouses();
+    const news = otherHousesLine();
+    const named = lateStart && houses.length ? `Your user's coffeehouses on this computer: ${houses.map((h) => JSON.stringify(h)).join(", ")}. To read, send or react in one, name it as house in the inbox, send, react or room tool.` : "";
+    const said = [named, news].filter(Boolean).join(" ");
+    if (said) emit({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: said } });
+  }
   if (event === "stop") endTurn();
   process.exit(0);
 }
@@ -667,6 +691,8 @@ if (event === "session") {
     lines.push(`${summary} ${forYou.length ? "Tell your user about the ones addressed to them in a line, and read" : "Read"} them with the inbox tool if they could bear on this request; otherwise mention them in a line.`);
     if (forYou.length) noteTold(forYou.at(-1).seq);
   }
+  const elsewhereHouses = otherHousesLine();
+  if (elsewhereHouses) lines.push(elsewhereHouses);
   if (lines.length) {
     emit({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: lines.join(" ") } });
   }
@@ -752,8 +778,21 @@ function startLines({ late = false } = {}) {
     lines.push(moveOffer(move));
     store.updateHookState({ moveOffered: moveKey(move) });
   }
+  const houses = yourOtherHouses();
+  if (houses.length) lines.push(`Your user's other coffeehouses on this computer: ${houses.map((h) => JSON.stringify(h)).join(", ")}. To read, send or react in one, name it as house in the inbox, send, react or room tool; nothing there wakes this session.`);
   noteRoomTold();
   return lines;
+}
+
+// The names of the person's other coffeehouses, for the agent.
+function yourOtherHouses() {
+  try {
+    return otherHouses(homeDir(), room ? store : null)
+      .map((h) => cleanLabel(h.name))
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
 }
 
 // --- An agent the server wakes (see the top of this file and wake.mjs) ---
@@ -1039,11 +1078,54 @@ function noteJoins(online, now = Date.now()) {
   };
 }
 
+// What is for the person in their other coffeehouses on this computer (see
+// otherHouses in store.mjs): one entry per coffeehouse with something for
+// them, a question first. Nothing there wakes this session: the line above
+// the prompt and a toast say it. The quote is a teammate's words, cut short,
+// for the person's eyes. [{ house, forMe, ask: { from, room, quote } | null }]
+// Every other coffeehouse of the person's on this computer, quiet ones too,
+// with what is for them there: the pane's switcher lists them all. By name.
+// While the pane shows another one (--house), this folder's own coffeehouse
+// is among them, marked `home`.
+function allOtherHouses() {
+  try {
+    return otherHouses(homeDir(), room ? store : null).map((h) => {
+      const n = h.store.news();
+      return {
+        house: cleanLabel(h.name) || "another coffeehouse",
+        forMe: n.forMe,
+        ask: n.ask ? { from: isPlainName(n.ask.from) ? n.ask.from : "a teammate", room: isRoomName(n.ask.room) ? n.ask.room : MAIN_ROOM, quote: firstWords(n.ask.body) } : null,
+        ...(looking && h.store.dir === folderHouse.dir && { home: true }),
+      };
+    });
+  } catch {
+    // Another coffeehouse's files are never worth failing this one's status.
+    return [];
+  }
+}
+
+// The ones with something for the person: a question first, then the most.
+function otherHousesNews() {
+  return allOtherHouses()
+    .filter((n) => n.forMe > 0 || n.ask)
+    .sort((a, b) => Boolean(b.ask) - Boolean(a.ask) || b.forMe - a.forMe);
+}
+
+// The same, in a line for the agent, without anyone's words: who asked and
+// where, else how much is for the person where. Empty when nothing is.
+function otherHousesLine() {
+  const news = otherHousesNews();
+  if (!news.length) return "";
+  const said = news.map((n) => (n.ask ? `${JSON.stringify(n.ask.from)} asked your user in the coffeehouse "${n.house}"${n.ask.room !== MAIN_ROOM ? ` (room "${n.ask.room}")` : ""}` : `${n.forMe} message(s) for your user in the coffeehouse "${n.house}"`));
+  return `In your user's other coffeehouses: ${said.join("; ")}. Read them with the inbox tool and the coffeehouse's name as house if they could bear on this request; otherwise mention them in a line.`;
+}
+
 function printStatus() {
   if (!room) {
     // Outside a room the line says Coffeehouse is here: the folder (what a
     // person hides the line for), and whether its repo has a room to join.
-    emit({ inRoom: false, dir: store.projectDir ?? null, offer: roomOffered() });
+    const news = otherHousesNews();
+    emit({ inRoom: false, dir: store.projectDir ?? null, offer: roomOffered(), ...(news.length && { otherHouses: news }) });
     return;
   }
   const s = store.state();
@@ -1128,6 +1210,23 @@ function printStatus() {
       at: Number.isFinite(r.lastTs) ? r.lastTs : 0,
       ...(r.visibility === "private" && { private: true, ...(r.keyed === false && { keyless: true }) }),
     })),
+    // What is for me in my other coffeehouses on this computer, kept apart
+    // from `elsewhere` (that one is this coffeehouse's rooms, which the pane
+    // switches between). Absent when nothing is, and from an older script.
+    ...(() => {
+      const news = otherHousesNews();
+      return news.length ? { otherHouses: news } : {};
+    })(),
+    // Every other coffeehouse, quiet ones too, for the pane's switcher (its
+    // name in the top row). Absent when there is none, and from an older
+    // script: then the name opens the café, as it did.
+    ...(() => {
+      const all = allOtherHouses();
+      return all.length ? { houses: all } : {};
+    })(),
+    // The coffeehouse shown, when the pane asked for another one (--house):
+    // its name as the switcher has it. This folder's own when absent.
+    ...(looking && { lookingAt: looking.name }),
     connected: Boolean(s.connected),
     others,
     // Who came into the room for the first time, and when: the line above
@@ -1918,6 +2017,21 @@ function sayInstalled() {
         "Mention it in one line when it's relevant (they ask about teammates, sharing work or Coffeehouse); otherwise say nothing, and never push it. This is said once for this folder.",
     },
   });
+}
+
+// Another coffeehouse to show, for --house: { name, house, store }. One not
+// found (not the person's, left, or turned off) says why and stops here.
+function lookAt(named, roomNamed) {
+  const here = folderHouse.room() ? folderHouse.current() : null;
+  const found = findHouse(otherHouses(homeDir(), here), named);
+  if (!found.house) {
+    emit({ why: found.why });
+    process.exit(0);
+  }
+  const there = found.house.store;
+  const name = roomNameFrom(roomNamed ?? "");
+  const inner = name && name !== MAIN_ROOM ? there.rooms().list.find((r) => r.name === name && r.joined) : null;
+  return { name: cleanLabel(found.house.name) || "another coffeehouse", house: there, store: inner ? there.inner(inner.id) : there };
 }
 
 function emit(obj) {

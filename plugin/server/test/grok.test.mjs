@@ -345,7 +345,7 @@ test("with the switch off, Grok's server wakes nothing: the hooks recorded no se
 test("the README walks a new user through Grok Build in order, with the wake kept apart", () => {
   const readme = fs.readFileSync(path.join(pluginRoot, "..", "README.md"), "utf8");
   const start = readme.indexOf("\n## Grok Build");
-  assert.ok(start > readme.indexOf("\n## Codex") && start < readme.indexOf("\n## What changes"), "a section of its own, after Codex's");
+  assert.ok(start > readme.indexOf("\n## Codex") && start < readme.indexOf("\n## What else can I ask"), "a section of its own, after Codex's");
   assert.match(readme.slice(readme.indexOf("\n## Quickstart"), readme.indexOf("\n## Codex")), /\]\(#grok-build-preview\)/, "the Quickstart links to it");
   const grok = readme.slice(start, readme.indexOf("\n## ", start + 1));
   let at = 0;

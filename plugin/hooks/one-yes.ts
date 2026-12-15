@@ -216,14 +216,15 @@ export function proposedReaction(input: unknown): boolean {
 // person's yes to exactly that reaction, taken once, within 30 s. Armed only
 // then (room.tsx), so a direct call leaves nothing behind.
 const PRESS_MS = 30_000
-let press: { seq: number; what: string; room?: string; at: number } | null = null
-export function notePress(r: { seq: number; what: string; room?: string }, now = Date.now()): void {
-  press = { seq: r.seq, what: r.what, ...(r.room !== undefined ? { room: r.room } : {}), at: now }
+// `house`: another coffeehouse of the person's, when the pane shows one.
+let press: { seq: number; what: string; room?: string; house?: string; at: number } | null = null
+export function notePress(r: { seq: number; what: string; room?: string; house?: string }, now = Date.now()): void {
+  press = { seq: r.seq, what: r.what, ...(r.room !== undefined ? { room: r.room } : {}), ...(r.house !== undefined ? { house: r.house } : {}), at: now }
 }
-// The same message, reaction and room: numbers are per room.
+// The same message, reaction, room and coffeehouse: numbers are per room.
 export function takePress(input: unknown, now = Date.now()): boolean {
-  const { seq, what, room } = (input ?? {}) as { seq?: unknown; what?: unknown; room?: unknown }
-  const ok = press !== null && press.seq === seq && press.what === what && press.room === room && now - press.at <= PRESS_MS
+  const { seq, what, room, house } = (input ?? {}) as { seq?: unknown; what?: unknown; room?: unknown; house?: unknown }
+  const ok = press !== null && press.seq === seq && press.what === what && press.room === room && press.house === house && now - press.at <= PRESS_MS
   if (ok) press = null
   return ok
 }

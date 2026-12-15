@@ -34,7 +34,7 @@ import { adoptRepoCode, adoptRepoToken, autoJoinPlan, republishRoom } from "./ro
 import { cleanLabel, findRepoRooms, originUrl, repoKeyOf, repoTop, rootCommits, sharedWithRepo, shouldRegister } from "./repo.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
 import { installIdFor, readInstall } from "./install.mjs";
-import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
+import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 
 // How long one message to the room can be.
 const MAX_BODY_CHARS = 8000;
@@ -368,6 +368,148 @@ function safeFollow() {
   } catch (err) {
     log(`coffeehouse: couldn't follow the session's folder: ${err.message}`);
   }
+  try {
+    tendOtherHouses();
+  } catch (err) {
+    log(`coffeehouse: couldn't look after your other coffeehouses: ${err.message}`);
+  }
+}
+
+// --- Your other coffeehouses (see otherHouses in store.mjs) ---
+//
+// A session reaches every coffeehouse its person is in on this computer, not
+// only its folder's: by name, with the tools' `house`. Each is reached on its
+// own relay with its own room file, and nothing of one goes to another's
+// relay (principle 5). One server on the computer listens to each of them
+// (claimListener), so the hooks of every session can say when something
+// there is for the person; it connects uncounted (count=0), since listening
+// isn't using. A session that reads or sends there is counted, as one in its
+// folder would be. Nothing there wakes a session: only the folder's own room
+// does, so sessions in many folders don't race to answer the same message.
+const others = new Map(); // key -> { key, name, folder, store, conn, counted }
+
+function tendOtherHouses() {
+  const wanted = otherHouses(home, store.room() ? store : null);
+  const keys = new Set(wanted.map((h) => h.key));
+  for (const key of [...others.keys()]) if (!keys.has(key)) dropHouse(key);
+  for (const h of wanted) {
+    const open = others.get(h.key);
+    if (open) Object.assign(open, { name: h.name, folder: h.folder });
+    let listening = false;
+    try {
+      listening = h.store.claimListener();
+    } catch (err) {
+      log(`coffeehouse: couldn't claim listening to ${h.name}: ${err.message}`);
+    }
+    // One this session used stays open, listening or not.
+    if (open?.counted) continue;
+    if (listening && !open) openHouse(h, false);
+    else if (!listening && open) dropHouse(h.key);
+  }
+}
+
+function openHouse(h, counted) {
+  const room = h.store.room();
+  // A coffeehouse joined before member secrets has none: a session in its
+  // own folder makes one, and connecting without one would be refused.
+  if (!room?.member) return null;
+  const conn = new RelayConnection({
+    store: h.store,
+    room,
+    log,
+    version: VERSION,
+    // A sign-in for this coffeehouse's own relay only (see tokenFor).
+    githubToken: () => tokenFor(h.store.room() ?? room),
+    client: () => plainClient(server.server.getClientVersion()),
+    commands: FEATURES.commands,
+    noCount: !counted || countsOff(),
+    // This relay's own install id, sent only once the connection counts.
+    install: installFor(room.relayUrl),
+  });
+  conn.connect();
+  const open = { key: h.key, name: h.name, folder: h.folder, store: h.store, conn, counted };
+  others.set(h.key, open);
+  return open;
+}
+
+function dropHouse(key) {
+  const open = others.get(key);
+  if (!open) return;
+  others.delete(key);
+  try {
+    if (open.conn.ownsState()) open.store.updateState({ connected: false, members: [] });
+  } catch {
+    // Presence is never worth failing over.
+  }
+  open.conn.close();
+  open.store.releaseListener();
+}
+
+// The coffeehouse a tool call names, other than this folder's: its
+// connection, opened for this session (or the listener's, counted from now).
+// Throws with what the person can do when there is none.
+function useHouse(h) {
+  let open = others.get(h.key);
+  if (!open) open = openHouse(h, true);
+  else if (!open.counted) {
+    open.counted = true;
+    if (!countsOff()) open.conn.countFromNow();
+  }
+  if (!open) throw new Error(`The coffeehouse "${h.name}" was joined by an older Coffeehouse. Open a session in ${h.folder} once, then try again.`);
+  return open;
+}
+
+// Waits a moment for another coffeehouse's connection to be in (and its
+// rooms listed, for a room inside it), so a send isn't only queued.
+async function houseReady(open, rid = null, maxMs = 6000) {
+  const deadline = Date.now() + maxMs;
+  while (Date.now() < deadline) {
+    const c = open.conn;
+    if (c.refused || c.needsSignIn || (c.open && (!rid || c.roomsSupported))) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+// The coffeehouse a tool call is about: { house, conn, other }. house is its
+// main room's store, conn its connection; other is null for this folder's
+// coffeehouse, else the open coffeehouse it names. Left out: this folder's.
+function houseTarget(named) {
+  if (named === undefined || named === null || String(named).trim() === "") {
+    requireRoom();
+    return { house: store, conn: connection, other: null };
+  }
+  const mine = store.room() ? houseKey(store.room()) : null;
+  const all = otherHouses(home, null);
+  const found = findHouse(all, named);
+  if (!found.house) {
+    const off = !all.length && settings(home).otherHouses === false;
+    throw new Error(off ? 'Your other coffeehouses are turned off ("otherHouses": false in Coffeehouse\'s settings.json).' : `${found.why[0].toUpperCase()}${found.why.slice(1)}.`);
+  }
+  if (found.house.key === mine) {
+    requireRoom();
+    return { house: store, conn: connection, other: null };
+  }
+  const open = useHouse(found.house);
+  return { house: open.store, conn: open.conn, other: open };
+}
+
+// " in the coffeehouse "assign"", for an answer about another coffeehouse.
+const inHouseWords = (target) => (target.other ? ` in the coffeehouse "${target.other.name}"` : "");
+
+// What is for the person in their other coffeehouses, in a line for a tool's
+// answer; empty when nothing is.
+function otherHousesLine() {
+  let news;
+  try {
+    news = otherHouses(home, store.room() ? store : null)
+      .map((h) => ({ name: h.name, ...h.store.news() }))
+      .filter((n) => n.forMe || n.ask);
+  } catch {
+    return "";
+  }
+  if (!news.length) return "";
+  const said = news.map((n) => (n.ask ? `${n.ask.from} asked you in "${n.name}"${n.ask.room !== MAIN_ROOM ? ` (room "${n.ask.room}")` : ""}` : `${n.forMe} for you in "${n.name}"`));
+  return `\n\nIn your other coffeehouses: ${said.join(", ")}. Read one with the inbox tool and its name as house.`;
 }
 
 setInterval(safeFollow, 2000).unref();
@@ -384,23 +526,38 @@ function requireRoom() {
 
 // The store of the room a tool call is about: the one this folder is in, or
 // the one named ("main" for the coffeehouse's first room). Only rooms this
-// member follows can be named.
-function roomStore(named) {
-  if (named === undefined || named === null || named === "") return store.current();
+// member follows can be named. house: another coffeehouse of yours (see
+// houseTarget), whose room left out is its main room.
+function roomStore(named, house = store) {
+  const here = house === store;
+  if (named === undefined || named === null || named === "") return here ? store.current() : house;
   const name = roomNameFrom(named);
-  if (name === MAIN_ROOM) return store;
-  const found = name && store.rooms().list.find((r) => r.name === name);
-  if (!found) throw new Error(`There's no room called ${JSON.stringify(String(named).slice(0, 40))} in this coffeehouse. ${roomsLine()}`);
-  if (!found.joined) throw new Error(`You aren't in the room "${found.name}" yet. Join it with the room tool (action "open", name "${found.name}") first.`);
-  return store.inner(found.id);
+  if (name === MAIN_ROOM) return house;
+  const found = name && house.rooms().list.find((r) => r.name === name);
+  if (!found) throw new Error(`There's no room called ${JSON.stringify(String(named).slice(0, 40))} in ${here ? "this coffeehouse" : "that coffeehouse"}. ${roomsLine(house)}${here ? houseNamed(named) : ""}`);
+  if (!found.joined) throw new Error(`You aren't in the room "${found.name}" yet. Join it with the room tool (action "open", name "${found.name}"${here ? "" : ", and the same house"}) first.`);
+  return house.inner(found.id);
 }
 
-// The rooms of this coffeehouse in a sentence or two, for a tool's answer:
+// A room name that is no room here but is one of your other coffeehouses:
+// said, so the agent names it as the house instead.
+function houseNamed(typed) {
+  try {
+    const { house } = findHouse(otherHouses(home, store.room() ? store : null), typed);
+    return house ? ` You have another coffeehouse called "${house.name}": to send or read there, name it as house, not room.` : "";
+  } catch {
+    return "";
+  }
+}
+
+// The rooms of a coffeehouse in a sentence or two, for a tool's answer:
 // the one you're in, then what has something new, then the others you're
 // in, then the rest, most recently active first. Past ROOMS_LISTED of them
-// the answer counts the rest, so fifty rooms don't fill it.
-function roomsLine() {
-  return roomsSentence({ list: store.rooms().list, here: store.currentRoom(), news: new Map(store.current().elsewhere().map((e) => [e.name, e.unread])) });
+// the answer counts the rest, so fifty rooms don't fill it. Another
+// coffeehouse of yours is shown from its main room.
+function roomsLine(house = store) {
+  const here = house === store;
+  return roomsSentence({ list: house.rooms().list, here: here ? store.currentRoom() : null, news: new Map((here ? store.current() : house).elsewhere().map((e) => [e.name, e.unread])) });
 }
 
 const inRoomWords = (view) => (view.rid ? ` in room "${view.roomName()}"` : "");
@@ -600,6 +757,16 @@ server.registerResource("statusline", STATUS_LINE_URI, { title: "Coffeehouse sta
   const shown = typeof cwd === "string" && path.isAbsolute(cwd) ? new Store(home, cwd) : store;
   return { contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(statusLine(shown)) }] };
 });
+
+// Another coffeehouse of the person's, for send, react, inbox and room.
+const HOUSE = z
+  .string()
+  .trim()
+  .max(60)
+  .optional()
+  .describe(
+    'Only when the user names another coffeehouse of theirs on this computer, by its name (the room tool\'s list names them; usually its repo\'s folder, like "assign"). Left out: this folder\'s coffeehouse. When a name could be a room here or another coffeehouse, ask the user which.',
+  );
 
 // Every tool works on the session's current folder.
 const tool = (name, config, handler) =>
@@ -1412,16 +1579,21 @@ tool(
         .optional()
         .describe("Only for a message that is part of a pull request's review (see the coffeehouse skill): request and fixes are asks addressed to the reviewer; findings, waiting and decisions are answers"),
       room: z.string().trim().max(40).optional().describe('Only when the user names another room of this coffeehouse that they are in ("main" for its first room). Left out, the message goes to the room the user is in.'),
+      house: HOUSE,
     },
   },
-  async ({ kind, body, reply_to, to, review, room: inRoom }) => {
+  async ({ kind, body, reply_to, to, review, room: inRoom, house: inHouse }) => {
     let view;
+    let target;
     try {
-      requireRoom();
-      view = roomStore(inRoom);
+      target = houseTarget(inHouse);
+      view = roomStore(inRoom, target.house);
     } catch (err) {
       return fail(err.message);
     }
+    if (review && target.other) return fail("Not sent: a review's messages go in the coffeehouse of the folder the pull request is checked out in.");
+    if (target.other) await houseReady(target.other, view.rid);
+    const conn = target.conn;
     if (review) {
       const why = reviewSendError(review, { kind, to, reply_to });
       if (why) return fail(`Not sent: ${why}.`);
@@ -1440,7 +1612,7 @@ tool(
     const me = view.room().name;
     // An answer goes back to whoever asked, unless addressed otherwise.
     const asked = reply_to ? view.messages().find((m) => m.seq === reply_to) : null;
-    const known = new Set([...store.state().members, ...view.followers(), ...view.messages().map((m) => m.from)]);
+    const known = new Set([...target.house.state().members, ...view.followers(), ...view.messages().map((m) => m.from)]);
     // A name written as the label messages show ("Alex's Codex") goes to Alex.
     const named = to?.length ? to.map((n) => recipientName(n, known)) : null;
     const recipients = [...new Set(named ?? (kind === "answer" && asked && asked.from !== me ? [asked.from] : []))].filter((n) => n !== me);
@@ -1449,14 +1621,14 @@ tool(
     // automatic, not as the person's (see sendLabelled).
     let seq;
     try {
-      seq = await sendLabelled({ store, room: view.rid, replyTo: kind === "answer" ? reply_to : null, log }, (sentBy) =>
-        connection.send({ kind, body, reply_to, to: recipients, review, room: view.rid, sentBy }),
+      seq = await sendLabelled({ store: target.house, room: view.rid, replyTo: kind === "answer" ? reply_to : null, log }, (sentBy) =>
+        conn.send({ kind, body, reply_to, to: recipients, review, room: view.rid, sentBy }),
       );
     } catch (err) {
       return fail(`Not sent: ${err.message}.`);
     }
     if (seq === null) {
-      return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
+      return text(`Queued but not delivered yet${inHouseWords(target)} (${conn.lastError ?? "relay not reachable"}). It will go out when the connection is back${target.other ? ", while this session runs" : ""}.`);
     }
     // The reviewer's decisions went out: their list is done, and so is the copy.
     if (review?.kind === "decisions") {
@@ -1483,7 +1655,7 @@ tool(
     const outside = view.rid ? recipients.filter((n) => !unknown.includes(n) && !view.followers().includes(n)) : [];
     const absent = outside.length ? ` Note: ${outside.join(", ")} ${outside.length === 1 ? "isn't" : "aren't"} in room "${view.roomName()}" and won't see it there; they can join it, or send it in main.` : "";
     const frame = awayNotes ? `\n\n${PEER_FRAME}\n` : "";
-    return text(`Sent as #${seq}${inRoomWords(view)}${forWhom}. ${online.length ? presenceLine(view.state(), me) : "Nobody else is online; they'll get it when they reconnect."}${warn}${absent}${frame}${awayNotes}`);
+    return text(`Sent as #${seq}${inRoomWords(view)}${inHouseWords(target)}${forWhom}. ${online.length ? presenceLine(view.state(), me) : "Nobody else is online; they'll get it when they reconnect."}${warn}${absent}${frame}${awayNotes}`);
   },
 );
 
@@ -1498,23 +1670,26 @@ tool(
       what: z.enum(REACTIONS).describe("done (✓), seen (👀), or none to take the reaction back"),
       room: z.string().trim().max(40).optional().describe('The room of this coffeehouse the message is in, when it isn\'t the one the user is in ("main" for its first room). Left out: the room the user is in.'),
       from: z.string().trim().max(40).optional().describe("Who sent the message: when given, the reaction goes only if #seq is theirs"),
+      house: HOUSE,
     },
   },
-  async ({ seq, what, room: inRoom, from }) => {
+  async ({ seq, what, room: inRoom, from, house: inHouse }) => {
     let view;
+    let place;
     try {
-      requireRoom();
-      view = roomStore(inRoom);
+      place = houseTarget(inHouse);
+      view = roomStore(inRoom, place.house);
     } catch (err) {
       return fail(err.message);
     }
+    if (place.other) await houseReady(place.other, view.rid);
     const { target, why } = reactTarget(view, seq);
     if (!target) return fail(`Not sent: ${why}.`);
     if (from !== undefined && target.from !== from) return fail(`Not sent: #${seq} here is from ${isPlainName(target.from) ? target.from : "a teammate"}, not ${isPlainName(from) ? from : "the person named"}.`);
     const who = isPlainName(target.from) ? target.from : "a teammate";
     // A reaction isn't a message: its own event, not a message_sent.
-    const sent = await connection.send({ kind: REACT, body: what, reply_to: seq, to: isPlainName(target.from) ? [target.from] : [], room: view.rid, event: "reaction_sent" });
-    if (sent === null) return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
+    const sent = await place.conn.send({ kind: REACT, body: what, reply_to: seq, to: isPlainName(target.from) ? [target.from] : [], room: view.rid, event: "reaction_sent" });
+    if (sent === null) return text(`Queued but not delivered yet (${place.conn.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
     // A reaction, not a message: said so, since "sent" reads like one.
     return text(what === "done" ? `Reacted ✓ done on ${who}'s #${seq} (a reaction, not a message): it closes their question.` : what === "seen" ? `Reacted 👀 on it on ${who}'s #${seq} (a reaction, not a message): they see you're on it.` : `Took back your reaction on ${who}'s #${seq}.`);
   },
@@ -1529,23 +1704,27 @@ tool(
     inputSchema: {
       grouped: z.boolean().optional().describe("true to get the messages sorted into sections, when the user asks to see their inbox; leave out for the plain list"),
       room: z.string().trim().max(40).optional().describe('Another room of this coffeehouse that the user is in ("main" for its first room). Left out: the room the user is in.'),
+      house: HOUSE,
     },
   },
-  async ({ grouped, room: named }) => {
+  async ({ grouped, room: named, house: inHouse }) => {
     let view;
+    let target;
     try {
-      requireRoom();
-      view = roomStore(named);
+      target = houseTarget(inHouse);
+      view = roomStore(named, target.house);
     } catch (err) {
       return fail(err.message);
     }
+    const conn = target.conn;
     // What is new in the other rooms this folder follows, in a line.
     const other = view
       .elsewhere()
       .filter((e) => e.unread)
       .map((e) => `${e.unread} new in ${e.name}`);
-    const also = other.length ? `\n\nIn your other rooms: ${other.join(", ")}. Read one with the inbox tool and its room name.` : "";
-    const where = view.rid || store.rooms().list.some((r) => r.joined) ? `Room "${view.roomName()}". ` : "";
+    const also =
+      (other.length ? `\n\nIn your other rooms${target.other ? " there" : ""}: ${other.join(", ")}. Read one with the inbox tool and its room name${target.other ? " and the same house" : ""}.` : "") + (target.other ? "" : otherHousesLine());
+    const where = `${target.other ? `Coffeehouse "${target.other.name}". ` : ""}${view.rid || target.house.rooms().list.some((r) => r.joined) ? `Room "${view.roomName()}". ` : ""}`;
     const unread = view.unread();
     // What the person marked in the room pane, which Claude can't otherwise
     // know: a line after the messages.
@@ -1565,13 +1744,13 @@ tool(
       clearAnswered(view);
       if (unread.length) {
         view.markRead(unread.at(-1).seq);
-        connection.sendRead(unread.at(-1).seq, view.rid);
+        conn.sendRead(unread.at(-1).seq, view.rid);
       }
       return withMarked(`${where}${formatSections(sections, view)}${reviewsLeft}${also}`);
     }
     if (unread.length === 0) return withMarked(toReview.length ? `${where}No new messages.\n\n${PEER_FRAME}${reviewsLeft}${also}` : `${where}No new messages.${also}`);
     view.markRead(unread.at(-1).seq);
-    connection.sendRead(unread.at(-1).seq, view.rid);
+    conn.sendRead(unread.at(-1).seq, view.rid);
     return withMarked(`${where}${PEER_FRAME}\n\n${formatMessages(unread)}${reviewsLeft}${also}`);
   },
 );
@@ -2179,23 +2358,91 @@ tool(
 
 // The rooms inside this coffeehouse: see them, move this folder between
 // them, start one, stop following one.
+// The person's other coffeehouses on this computer, in a line for the room
+// tool's list: by name, with what is for them in each.
+function yourHousesLine() {
+  let houses;
+  try {
+    houses = otherHouses(home, store.room() ? store : null);
+  } catch {
+    return "";
+  }
+  if (!houses.length) return "";
+  const said = houses.map((h) => {
+    const n = h.store.news();
+    return `"${h.name}"${n.forMe ? ` (${n.forMe} for you)` : ""}`;
+  });
+  return ` Your other coffeehouses on this computer: ${said.join(", ")}. To read, send or react in one, name it as house; its rooms come with house and action "list".`;
+}
+
+// The room tool in another coffeehouse of yours: list its rooms, or open
+// (join) one, without moving any folder's room. Starting, leaving and
+// archiving are done from a session in its own folder.
+async function otherHouseRoom(open, action, typed) {
+  const house = open.store;
+  const named = `the coffeehouse "${open.name}"`;
+  if (action !== "list" && action !== "open") return fail(`To ${action} a room in ${named}, use a session in its folder, ${open.folder}.`);
+  if (action === "list" && !typed) {
+    await houseReady(open, "rooms");
+    await open.conn.refreshRooms();
+    return text(`In ${named}: ${roomsLine(house)} Read or send in one with its name as room and "${open.name}" as house; join one with action "open".`);
+  }
+  const name = roomNameFrom(typed);
+  if (!name) return fail('Give the room\'s name: 1 to 32 lowercase letters, digits or hyphens, for example "pricing".');
+  if (name === MAIN_ROOM) return text(`You're in main in ${named}, as everyone there is.${hereLine(house)}`);
+  await houseReady(open, "rooms");
+  let found = house.rooms().list.find((r) => r.name === name);
+  if (!found && (await open.conn.refreshRooms())) found = house.rooms().list.find((r) => r.name === name);
+  if (!found) return text(`There's no room called "${name}" in ${named}. ${roomsLine(house)}`);
+  const me = house.room().name;
+  if (action === "list") {
+    const names = (found.members ?? []).filter((n) => isPlainName(n) && n !== me);
+    const who = [...(found.joined ? ["you"] : []), ...names];
+    return text(`In ${name}, in ${named}: ${who.length ? who.join(", ") : "nobody"} (${who.length} ${who.length === 1 ? "person" : "people"}).`);
+  }
+  if (found.joined) return text(`You're already in ${name} in ${named}.${hereLine(house.inner(found.id))}`);
+  try {
+    await open.conn.joinInnerRoom(found.id);
+  } catch (err) {
+    return fail(`Couldn't join ${name} in ${named}: ${err.message}.`);
+  }
+  // Settled as roomSettled does, on that coffeehouse's own store.
+  const deadline = Date.now() + 4000;
+  const target = () => house.rooms().list.find((r) => r.id === found.id)?.lastSeq ?? 0;
+  while (house.inner(found.id).state().lastSeq < target() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+  const view = house.inner(found.id);
+  const inIt = view.followers().filter((n) => n !== me);
+  return text(`Joined ${name} in ${named}. Its messages reach you from here on; read them with the inbox tool, room "${name}" and house "${open.name}".${hereLine(view)}${inIt.length ? ` In it: ${inIt.join(", ")}.` : ""}`);
+}
+
 tool(
   "room",
   {
     description:
-      'The rooms inside this project\'s coffeehouse. Everyone is in "main"; anyone in the coffeehouse can see the other rooms and join one without an invite. list: the rooms and which one the user is in; with a name, who is in that room. open: join a room by name (nothing is sent, and its history comes with it) or switch to one already joined; "main" switches back. create: start a new room, only after the user has said yes to starting it; private: true makes it private (only people added to it see and read it, sealed with a key of its own), only when the user asks for a private room. add: add people already in the coffeehouse to a room you are in, by name (people), only after the user has said yes to adding exactly those people; nothing is sent to them, and someone not in the coffeehouse needs an invite instead. leave: stop following a room. archive: take a room out of everyone\'s list for good (whoever started it, or the coffeehouse\'s creator or owner), only after the user\'s yes to your question, even when they asked for it: first call list with the room\'s name and, when asking, name who is in it (they are moved to main); its name stays taken. Messages go to the room the user is in. After a switch, tell the user only what the result says.',
+      'The rooms inside this project\'s coffeehouse. Everyone is in "main"; anyone in the coffeehouse can see the other rooms and join one without an invite. list: the rooms and which one the user is in; with a name, who is in that room. open: join a room by name (nothing is sent, and its history comes with it) or switch to one already joined; "main" switches back. create: start a new room, only after the user has said yes to starting it; private: true makes it private (only people added to it see and read it, sealed with a key of its own), only when the user asks for a private room. add: add people already in the coffeehouse to a room you are in, by name (people), only after the user has said yes to adding exactly those people; nothing is sent to them, and someone not in the coffeehouse needs an invite instead. leave: stop following a room. archive: take a room out of everyone\'s list for good (whoever started it, or the coffeehouse\'s creator or owner), only after the user\'s yes to your question, even when they asked for it: first call list with the room\'s name and, when asking, name who is in it (they are moved to main); its name stays taken. Messages go to the room the user is in. After a switch, tell the user only what the result says. ' +
+        "house: another coffeehouse of the user's on this computer, by name (list names them): list its rooms, or open (join) one there; it doesn't change the room this folder is in.",
     inputSchema: {
       action: z.enum(["list", "open", "create", "add", "leave", "archive"]).default("list"),
       name: z.string().trim().max(40).optional().describe("The room's name: lowercase letters, digits and hyphens. Needed for open, create, add, leave and archive; with list, says who is in that room."),
       private: z.boolean().optional().describe("With create: a private room, which only the people added to it can see and read."),
       people: z.array(z.string().trim().min(1).max(32)).min(1).max(20).optional().describe("With add: the names of the people to add, as they are in the coffeehouse."),
+      house: HOUSE,
     },
   },
-  async ({ action, name: typed, private: isPrivate, people }) => {
+  async ({ action, name: typed, private: isPrivate, people, house: inHouse }) => {
+    if (inHouse) {
+      let target;
+      try {
+        target = houseTarget(inHouse);
+      } catch (err) {
+        return fail(err.message);
+      }
+      if (target.other) return otherHouseRoom(target.other, action, typed);
+    }
     try {
       requireRoom();
     } catch (err) {
-      return fail(err.message);
+      return fail(`${err.message}${yourHousesLine()}`);
     }
     // list with a name: who is in that room, by name, so the agent can say
     // who an archive takes it from instead of guessing.
@@ -2211,8 +2458,8 @@ tool(
       return text(`In ${asked}: ${who.length ? who.join(", ") : "nobody"} (${who.length} ${who.length === 1 ? "person" : "people"}).${names.length ? "" : " Nobody else is in it."}`);
     }
     if (action === "list") {
-      if (!connection?.roomsSupported && !store.rooms().list.length) return text(`This coffeehouse has one room, "main", and its relay doesn't keep others${connection?.connected === false ? " (or isn't connected yet)" : ""}.`);
-      return text(`${roomsLine()} Open one with action "open" and its name; start one with action "create" once the user says yes.`);
+      if (!connection?.roomsSupported && !store.rooms().list.length) return text(`This coffeehouse has one room, "main", and its relay doesn't keep others${connection?.connected === false ? " (or isn't connected yet)" : ""}.${yourHousesLine()}`);
+      return text(`${roomsLine()} Open one with action "open" and its name; start one with action "create" once the user says yes.${yourHousesLine()}`);
     }
     const name = roomNameFrom(typed);
     if (!name || (name !== MAIN_ROOM && !isRoomName(name))) return fail('Give the room\'s name: 1 to 32 lowercase letters, digits or hyphens, for example "pricing".');
@@ -2434,7 +2681,14 @@ function markOffline() {
     log(`coffeehouse: couldn't record going offline: ${err.message}`);
   }
 }
-process.on("exit", markOffline);
+
+// On exit, also your other coffeehouses this session listened to or used:
+// offline the same way, and the claim to listen given up, so another
+// session takes it at once. (Moving folders keeps them: see tendOtherHouses.)
+process.on("exit", () => {
+  markOffline();
+  for (const key of [...others.keys()]) dropHouse(key);
+});
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => process.exit(0));
 process.stdin.on("end", () => process.exit(0));
 

@@ -40,6 +40,10 @@ type Waiting = { who: string[]; quote: string; seen: boolean }
 // needsYou: what still needs the person there; absent from an older script.
 type Elsewhere = { name: string; unread: number; forMe: number; needsYou?: number; ask?: AskThere | null }
 type AskThere = { from: string; quote: string }
+// Another coffeehouse of mine on this computer with something for me: how
+// much, and the oldest open question put to me there (in which room).
+// Nothing there wakes this session: a toast and the line say it.
+type OtherHouse = { house: string; forMe: number; ask?: (AskThere & { room?: string }) | null }
 
 type Status = {
   inRoom: boolean
@@ -47,6 +51,8 @@ type Status = {
   // first), and the other rooms it follows. Absent from an older script.
   room?: string
   elsewhere?: Elsewhere[]
+  // My other coffeehouses with something for me; absent from an older script.
+  otherHouses?: OtherHouse[]
   // Whether I told main about the room I'm in; absent from an older script.
   toldMain?: boolean
   // Members of the coffeehouse who aren't in this room; absent from an
@@ -175,7 +181,8 @@ const COLORS: Record<Tone, string> = { attention: 'error', news: 'suggestion', q
 // Each room inside a coffeehouse numbers its messages from 1, so one number
 // for the session would let main's count hide every message in a quieter
 // room. A room first seen sets its baseline, as the first poll does.
-export type Seen = { toastSeq: Record<string, number>; wakeSeq: Record<string, number>; lastJoinAt: number; isFirstPoll: boolean; elsewhere?: Record<string, number> }
+// `otherHouses`: the same, per other coffeehouse of mine.
+export type Seen = { toastSeq: Record<string, number>; wakeSeq: Record<string, number>; lastJoinAt: number; isFirstPoll: boolean; elsewhere?: Record<string, number>; otherHouses?: Record<string, number> }
 
 export function freshSeen(): Seen {
   return { toastSeq: {}, wakeSeq: {}, lastJoinAt: 0, isFirstPoll: true }
@@ -327,7 +334,10 @@ function arrival(s: Status): string {
 function outsideLine(s: Status): Headline {
   const offered = s.offer !== undefined && s.offer !== null
   const named = offered && typeof s.offer?.name === 'string' && s.offer.name.trim() ? `${s.offer.name.trim()} is this repo's coffeehouse · Join it` : REPO_ROOM
-  return { icon: CUP, lead: offered ? named : NO_ROOM, action: offered ? JOIN : START_OR_JOIN, tone: 'quiet', notes: {}, unread: 0, outside: typeof s.dir === 'string' ? s.dir : '' }
+  // What is for me in my coffeehouses elsewhere still shows here, dim.
+  const news = (s.otherHouses ?? []).filter(h => h.forMe > 0)
+  const elsewhere = news.slice(0, 2).map(h => `${h.forMe} for you in ${h.house}`).join(' · ') + (news.length > 2 ? ` · +${news.length - 2} more` : '')
+  return { icon: CUP, lead: offered ? named : NO_ROOM, action: offered ? JOIN : START_OR_JOIN, tone: 'quiet', notes: {}, unread: 0, ...(elsewhere ? { elsewhere } : {}), outside: typeof s.dir === 'string' ? s.dir : '' }
 }
 
 // The one thing to say, most pressing first, with a short note of each lower
@@ -352,14 +362,15 @@ export function headline(s: Status): Headline | undefined {
   // in is named once there is another to confuse it with.
   const pressing = (e: Elsewhere) => (counts && e.needsYou !== undefined ? e.needsYou : e.unread)
   // `skip`: a room the lead already names, so it isn't counted twice.
-  const elsewhereText = (skip?: string) => {
-    const others = (s.elsewhere ?? []).filter(e => e.name !== skip && pressing(e) > 0)
-    return (
-      others
-        .slice(0, 2)
-        .map(e => (counts && e.needsYou !== undefined ? `${e.needsYou} for you in ${e.name}` : `${e.unread} new in ${e.name}`))
-        .join(' · ') + (others.length > 2 ? ` · +${others.length - 2} rooms` : '')
-    )
+  // My other coffeehouses come after this one's rooms, counted by what is
+  // for me there; `skipHouse`: one the lead already names.
+  const elsewhereText = (skip?: string, skipHouse?: string) => {
+    const others = [
+      ...(s.elsewhere ?? []).filter(e => e.name !== skip && pressing(e) > 0).map(e => (counts && e.needsYou !== undefined ? `${e.needsYou} for you in ${e.name}` : `${e.unread} new in ${e.name}`)),
+      ...(s.otherHouses ?? []).filter(h => h.house !== skipHouse && h.forMe > 0).map(h => `${h.forMe} for you in ${h.house}`),
+    ]
+    const houses = (s.otherHouses ?? []).some(h => h.house !== skipHouse && h.forMe > 0)
+    return others.slice(0, 2).join(' · ') + (others.length > 2 ? ` · +${others.length - 2} ${houses ? 'more' : 'rooms'}` : '')
   }
   const elsewhere = elsewhereText()
   const inRoom = s.room && (s.room !== 'main' || (s.elsewhere ?? []).length) ? { room: s.room } : {}
@@ -399,6 +410,15 @@ export function headline(s: Status): Headline | undefined {
     const besides = elsewhereText(counts ? there.name : undefined)
     const { elsewhere: _named, ...restOf } = rest
     return { ...restOf, ...(besides ? { elsewhere: besides } : {}), icon: '↩', tone: 'news', lead: `${there.ask.from} asked you in ${there.name}`, quote: there.ask.quote, tail: `/room ${there.name}`, notes: below('answered', 'waiting') }
+  }
+  // One put to me in another coffeehouse of mine: no /room tail, since
+  // /room switches rooms of this coffeehouse only. Asking Claude reaches it.
+  const away = (s.otherHouses ?? []).find(h => h.ask)
+  if (away?.ask) {
+    const besides = elsewhereText(undefined, away.house)
+    const { elsewhere: _named, ...restOf } = rest
+    const where = away.ask.room && away.ask.room !== 'main' ? `${away.house} #${away.ask.room}` : away.house
+    return { ...restOf, ...(besides ? { elsewhere: besides } : {}), icon: '↩', tone: 'news', lead: `${away.ask.from} asked you in ${where}`, quote: away.ask.quote, notes: below('answered', 'waiting') }
   }
   // A review my agent did: what is left is mine alone to decide, and the
   // author is waiting on it.
@@ -586,6 +606,25 @@ export function elsewhereToasts(s: Status, seen: Seen, folder?: string): string[
     toasts.push(`${what}${folder ? ` · ${folder}` : ''}`)
   }
   seen.elsewhere = now
+  return toasts
+}
+
+// A toast for something new meant for me in another coffeehouse of mine on
+// this computer: nothing there wakes this session, so the toast and the line
+// are how the person hears of it. The first poll sets the baseline, as for
+// the other rooms; a coffeehouse first seen later starts from nothing, so
+// what is already waiting there is said once.
+export function otherHouseToasts(s: Status, seen: Seen): string[] {
+  const before = seen.otherHouses ?? {}
+  const now: Record<string, number> = {}
+  const toasts: string[] = []
+  for (const h of s.otherHouses ?? []) {
+    now[h.house] = h.forMe
+    if (seen.isFirstPoll || h.forMe <= (before[h.house] ?? 0)) continue
+    const where = h.ask?.room && h.ask.room !== 'main' ? `${h.house} #${h.ask.room}` : h.house
+    toasts.push(h.ask ? `${h.ask.from} asked you in ${where}${h.ask.quote ? `: "${shorter(h.ask.quote, TOAST_QUOTE)}"` : ''}` : `${h.forMe} new for you in ${h.house}`)
+  }
+  seen.otherHouses = now
   return toasts
 }
 
@@ -826,6 +865,7 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
   if (toast) $.ui.toast(toast, { timeoutMs: 8000 })
   for (const joined of joinToasts(s, seen, folder)) $.ui.toast(joined, { timeoutMs: 8000 })
   for (const other of elsewhereToasts(s, seen, folder)) $.ui.toast(other, { timeoutMs: 8000 })
+  for (const other of otherHouseToasts(s, seen)) $.ui.toast(other, { timeoutMs: 8000 })
 
   const typing = session.interactive && !session.busy && (await $.prompt.read()).text.trim() !== ''
   const seq = wakeFor(s, seen, { ...session, typing })
