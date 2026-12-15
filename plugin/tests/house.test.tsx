@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { HOME, HOW_TO_USE, back, go, ownerOf, peopleOf, threadOf, timelineOf, titleOf, makeAgentPrompt, whoTo, sentBy } from '../hooks/house-scene'
+import { HOME, HOW_TO_HELLO, HOW_TO_USE, back, go, ownerOf, peopleOf, threadOf, timelineOf, titleOf, makeAgentPrompt, whoTo, sentBy } from '../hooks/house-scene'
 import type { Screen } from '../hooks/house-scene'
 import { roomView } from '../hooks/room-scene'
 import type { Status } from '../hooks/room-scene'
@@ -719,6 +719,11 @@ test('How to use is a page of its own, and each Try it only starts a draft, with
   expect(line('help')).toContain('Ask the teammate who knows, or their agent, by name')
   expect(line('reviews')).toContain('and they make the calls')
   expect(line('incident')).toContain('Teammates who can help')
+  // For anyone unsure where to start: a casual hello, drafted for them to see first.
+  expect(HOW_TO_HELLO.title).toBe('Say hello')
+  expect(HOW_TO_HELLO.line).toMatch(/^Quite often, the best way to start is to say hello and greet everyone/)
+  expect(HOW_TO_HELLO.tryIt).toMatch(/^Draft a short, casual hello from me to the room/)
+  expect(HOW_TO_HELLO.tryIt).toContain('Send it?')
   // Keys are unique: each Try it is its own button.
   expect(new Set(HOW_TO_USE.map(u => u.key)).size).toBe(HOW_TO_USE.length)
 })
@@ -733,6 +738,13 @@ test('How to use opens from the top row: a welcome, the ways teams use Coffeehou
   expect(t).toContain('Coffeehouse helps you get more done by facilitating collaboration between your teammates and their agents.')
   expect(t).toContain('Here are some of the ways teams use Coffeehouse \u2615\uFE0F')
   expect(t.indexOf(WELCOME)).toBeLessThan(t.indexOf('1. Onboarding'))
+  // A hello to start with, between the welcome and the uses.
+  expect(t).toContain(HOW_TO_HELLO.title)
+  expect(t).toContain(HOW_TO_HELLO.line)
+  expect(t.indexOf(HOW_TO_HELLO.title)).toBeGreaterThan(t.indexOf(WELCOME))
+  expect(t.indexOf(HOW_TO_HELLO.title)).toBeLessThan(t.indexOf('1. Onboarding'))
+  await pressKeyed(ui, 'howto-try-hello')
+  expect(filled.splice(0)).toEqual([HOW_TO_HELLO.tryIt])
   // No list of moves: the uses carry it.
   expect(t).not.toContain('The moves')
   HOW_TO_USE.forEach((u, i) => {

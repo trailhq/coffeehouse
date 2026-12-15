@@ -106,6 +106,14 @@ export const HOW_TO_USE: readonly HowToUse[] = [
   },
 ]
 
+// Before the uses, for anyone unsure where to start: a casual hello.
+export const HOW_TO_HELLO: HowToUse = {
+  key: 'hello',
+  title: 'Say hello',
+  line: "Quite often, the best way to start is to say hello and greet everyone: who you are and what you're working on.",
+  tryIt: `Draft a short, casual hello from me to the room: who I am and what I'm working on here, in a line or two. ${SHOW}`,
+}
+
 // How to use ends on what keeps the person in control: Coffeehouse's
 // promises, as the README makes them.
 export const HOW_TO_PROMISES: readonly { name: string; line: string }[] = [

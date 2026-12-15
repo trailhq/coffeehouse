@@ -22,8 +22,8 @@ import type { Acted, CharacterLook, FaceStyle, Heard, HouseReply, MadeInvite, Mo
 import { LOOK_CHOICES, agentBlob, characterSvg, lookOf } from './face-art'
 import { BADGE_SIZE, ON_BADGE, badgeColour, letters, preview, shortAgo } from './room-scene'
 import { pressedKey, pressing } from './pressed'
-import type { InRoom, People, Screen, Seat } from './house-scene'
-import { HOME, HOW_TO_PROMISES, HOW_TO_USE, facesOf, initialsOf, reactionLine, seatLabel, seatOf, sentBy, threadOf, timelineOf, whoTo } from './house-scene'
+import type { HowToUse, InRoom, People, Screen, Seat } from './house-scene'
+import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, facesOf, initialsOf, reactionLine, seatLabel, seatOf, sentBy, threadOf, timelineOf, whoTo } from './house-scene'
 
 export type El = Pick<Elements['terminal'], 'Box' | 'Text' | 'Button' | 'Markdown'> & {
   Input?: Elements['terminal']['Input']
@@ -1818,6 +1818,16 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // How to use, for someone new: a welcome, the ways teams use Coffeehouse,
   // each with a short note and a Try it that puts the start of a draft in the
   // chat (nothing is sent from here), and last what keeps them in control.
+  // One use, or the hello: its title, a short note, and its Try it.
+  const howToCard = (u: HowToUse, title: string) => (
+    <Box key={`howto-${u.key}`} flexDirection="column" gap="xs" {...(graphic ? { backgroundColor: CARD, paddingX: 'sm' as const, paddingY: 'sm' as const, ...round } : edge)}>
+      <Text key={`howto-${u.key}-t`} weight="semibold">{title}</Text>
+      <Text key={`howto-${u.key}-l`} dimColor wrap="wrap">{u.line}</Text>
+      <Box key={`howto-${u.key}-try-row`} flexDirection="row">
+        {press(`howto-try-${u.key}`, `Try it: ${u.title}`, () => act.fill(u.tryIt), <Text color="claude">Try it ›</Text>)}
+      </Box>
+    </Box>
+  )
   const howToScreen = () => (
     <Box key="howto" flexDirection="column" gap="md" flexGrow={1} minHeight={0} {...(graphic ? { overflowY: 'scroll' as const } : {})}>
       {/* Room between the welcome's lines, so it doesn't read as one blob. */}
@@ -1825,19 +1835,15 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         {backRow()}
         <Text key="howto-hello" weight="semibold">Hello there! Welcome to Coffeehouse!</Text>
         <Text key="howto-lead" wrap="wrap">Coffeehouse helps you get more done by facilitating collaboration between your teammates and their agents.</Text>
+      </Box>
+      {/* For anyone unsure where to start: a hello, before the ways teams use it. */}
+      {howToCard(HOW_TO_HELLO, HOW_TO_HELLO.title)}
+      <Box key="howto-ways-at" {...edge}>
         <Text key="howto-ways" wrap="wrap">{'Here are some of the ways teams use Coffeehouse \u2615\uFE0F'}</Text>
       </Box>
       {/* The terminal draws no card behind each use: a blank line between them. */}
       <Box key="howto-uses" flexDirection="column" gap={graphic ? 'sm' : 1}>
-        {HOW_TO_USE.map((u, i) => (
-          <Box key={`howto-${u.key}`} flexDirection="column" gap="xs" {...(graphic ? { backgroundColor: CARD, paddingX: 'sm' as const, paddingY: 'sm' as const, ...round } : edge)}>
-            <Text key={`howto-${u.key}-t`} weight="semibold">{`${i + 1}. ${u.title}`}</Text>
-            <Text key={`howto-${u.key}-l`} dimColor wrap="wrap">{u.line}</Text>
-            <Box key={`howto-${u.key}-try-row`} flexDirection="row">
-              {press(`howto-try-${u.key}`, `Try it: ${u.title}`, () => act.fill(u.tryIt), <Text color="claude">Try it ›</Text>)}
-            </Box>
-          </Box>
-        ))}
+        {HOW_TO_USE.map((u, i) => howToCard(u, `${i + 1}. ${u.title}`))}
       </Box>
       <Box key="howto-try-note" {...edge}>
         <Text size="footnote" dimColor wrap="wrap">Try it puts a request in your chat, for your agent to draft.</Text>
