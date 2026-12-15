@@ -104,3 +104,36 @@ test("someone a relay calls only online, with no word on whether they're working
   assert.equal(sam.state, "idle");
   assert.equal(sam.seat?.kind, "rest");
 });
+
+test("what someone last said is their whole message, not the room's short preview, and its bubble names the message", () => {
+  const { M, run, runUntil } = cafeModel();
+  const long = `${"word ".repeat(80)}end`;
+  const data = room("active", [{ seq: 7, from: "Sam", to: ["Me"], kind: "tell", body: long }]);
+  data.status.people = [{ name: "Sam", said: "word word word…", ago: "1m ago" }];
+  M.apply(data, true);
+  run(1);
+  const sam = M.people.get("Sam");
+  assert.equal(sam.said, long);
+  assert.equal(sam.saidSeq, 7);
+  runUntil(() => sam.bubble);
+  assert.equal(sam.bubble?.seq, 7);
+  assert.equal(M.history[0].body, long);
+});
+
+test("someone whose message has left the history still shows the room's preview of it", () => {
+  const { M, run } = cafeModel();
+  const data = room("active");
+  data.status.people = [{ name: "Sam", said: "an older note…", ago: "2d ago" }];
+  M.apply(data, true);
+  run(1);
+  const sam = M.people.get("Sam");
+  assert.equal(sam.said, "an older note…");
+  assert.equal(sam.saidSeq, null);
+});
+
+test("a message's label says what it is and who it's for", () => {
+  const { M } = cafeModel();
+  assert.equal(M.labelFor({ kind: "ask", to: ["Sam"] }), "Asks Sam");
+  assert.equal(M.labelFor({ kind: "answer", to: ["Sam", "Ann", "Bo"] }), "Answers Sam, Ann and 1 more");
+  assert.equal(M.labelFor({ kind: "tell", to: [] }), "To everyone");
+});
