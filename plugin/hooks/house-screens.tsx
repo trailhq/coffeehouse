@@ -811,7 +811,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     // answers in that room; On it and Done react in that room.
     const away = Boolean(x.room && x.room !== room)
     const reply = (m: HouseReply) => (away ? act.openMove(x) : act.replyTo(m))
-    const m = { seq: x.seq, from: waiting ? (me ?? x.who) : (x.from ?? x.who), kind: x.kind === 'ask' ? 'ask' : 'tell' } as HouseReply
+    const m = { seq: x.seq, from: waiting ? (me ?? x.who) : (x.from ?? x.who), kind: x.kind === 'answer' || x.kind === 'waiting' ? 'ask' : 'tell' } as HouseReply
     // As the room's toolbar (#183): an icon and its name per action, the
     // word brighter under the pointer, and no grey box of its own, which
     // showed beside the one a desktop draws.
@@ -830,7 +830,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         {waiting
           ? [
               t(`${k}-t-re`, `Add to your message to ${x.who}`, 'Reply', 'reply', () => reply(m)),
-              t(`${k}-t-nudge`, `Nudge ${x.who}: your Claude drafts a follow-up`, 'Nudge', 'nudge', () => act.fill(`Draft a follow-up to my ${x.kind === 'ask' || x.kind === 'waiting' ? 'question' : 'message'} #${x.seq}${x.room ? ` in #${x.room}` : ''}, for ${x.who}`)),
+              t(`${k}-t-nudge`, `Nudge ${x.who}: your Claude drafts a follow-up`, 'Nudge', 'nudge', () => act.fill(`Draft a follow-up to my ${x.kind === 'waiting' ? 'question' : 'message'} #${x.seq}${x.room ? ` in #${x.room}` : ''}, for ${x.who}`)),
               t(`${k}-t-done`, `Done: you're not waiting on ${x.who} any more`, 'Done', 'done', () => act.react({ ...m, ...(x.room ? { room: x.room } : {}) }, 'done')),
             ]
           : [

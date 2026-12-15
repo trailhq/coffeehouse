@@ -358,7 +358,7 @@ test("For you says what's been done about an ask, and your Claude's chat for it 
   expect(t).toContain('Your Claude · Review PR 37')
   expect(t).toContain('Reviewing')
   expect(t.some(x => x.includes('👀 On it'))).toBe(true)
-  expect(await ui.find({ type: 'Button', label: 'Open the chat working on it' })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'mv-github_com_acme_app_37_Rushabh-chat' })).toBeTruthy()
   await ui.unmount()
 })
 
