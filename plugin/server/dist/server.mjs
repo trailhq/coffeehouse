@@ -44007,7 +44007,7 @@ var RelayConnection = class {
   // stored message asks, in words, for a review (asked-review.mjs); null for
   // a connection that leaves that to others.
   constructor({ store: store2, room, log: log2 = () => {
-  }, heartbeatMs = HEARTBEAT_MS, version: version2 = null, githubToken = null, client = () => null, commands = false, noCount = false, install = null, timezone = currentTimezone, askedReview = null }) {
+  }, heartbeatMs = HEARTBEAT_MS, version: version2 = null, githubToken = null, client = () => null, commands = false, noCount = false, install = null, timezone = currentTimezone, guest = false, askedReview = null }) {
     this.askedReview = askedReview;
     this.deciding = /* @__PURE__ */ new Set();
     this.client = client;
@@ -44015,6 +44015,7 @@ var RelayConnection = class {
     this.githubToken = githubToken ?? (async () => this.store.room()?.github?.token ?? null);
     this.version = version2;
     this.noCount = noCount === true;
+    this.guest = guest === true;
     this.install = install;
     this.timezone = timezone;
     this.heartbeatMs = heartbeatMs;
@@ -44050,6 +44051,16 @@ var RelayConnection = class {
   }
   ownsState() {
     return this.store.state().owner === this.instance;
+  }
+  // Whether this connection may take the shared state (who is online) for
+  // itself. A guest leaves it to a live process in the coffeehouse's own
+  // folder: had it taken it, the guest's exit would record the room as empty
+  // while that process is still connected, until its next pong put it back.
+  mayOwnState() {
+    if (!this.guest) return true;
+    const s = this.store.state();
+    if (s.owner === this.instance) return true;
+    return !(s.connected && Number.isInteger(s.ownerPid) && isAlive(s.ownerPid));
   }
   // Whether this process's own connection is up. The state file's
   // `connected` is shared by every session in the folder and says only that
@@ -44160,7 +44171,7 @@ var RelayConnection = class {
       this.features = /* @__PURE__ */ new Set();
       this.sentKey = false;
       this.sentLook = void 0;
-      if (!this.quietly(() => this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance }))) return;
+      if (!this.quietly(() => this.mayOwnState() && this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance, ownerPid: process.pid }))) return;
       ws.send(JSON.stringify({ type: "sync", since: this.store.state().lastSeq }));
       for (const { frame } of this.pending.values()) if (!frame.room) ws.send(JSON.stringify(frame));
       const { receiptSeq } = this.store.state();
@@ -44231,7 +44242,7 @@ var RelayConnection = class {
         Object.entries(frame.signedIn ?? {}).filter(([n, login]) => isPlainName(n) && /^[A-Za-z0-9-]{1,39}$/.test(String(login)))
       );
       const looks = await this.readLooks(frame.looks, members2);
-      this.store.updateState({ members: members2, active, presenceKnown: true, signedIn, requireSignIn: frame.requireSignIn === true, connected: true, owner: this.instance, looks });
+      if (this.mayOwnState()) this.store.updateState({ members: members2, active, presenceKnown: true, signedIn, requireSignIn: frame.requireSignIn === true, connected: true, owner: this.instance, ownerPid: process.pid, looks });
       this.reportTurn();
       return;
     }
@@ -44447,7 +44458,8 @@ var RelayConnection = class {
     if (!this.members || !this.stillHere()) return;
     const s = this.store.state();
     if (s.connected && s.members.length && s.presenceKnown !== false) return;
-    this.quietly(() => this.store.updateState({ members: this.members, active: this.active, presenceKnown: true, connected: true, owner: this.instance }));
+    if (!this.mayOwnState()) return;
+    this.quietly(() => this.store.updateState({ members: this.members, active: this.active, presenceKnown: true, connected: true, owner: this.instance, ownerPid: process.pid }));
   }
   // Tells the relay this session had a turn, when the hooks have noted one
   // (store.noteTurn, at most once a minute) since the last report. `ago`
@@ -45123,6 +45135,8 @@ function openHouse(h, counted) {
     client: () => plainClient(server.server.getClientVersion()),
     commands: FEATURES.commands,
     noCount: !counted || countsOff2(),
+    // It shares the coffeehouse folder's state with any session there.
+    guest: true,
     // This relay's own install id, sent only once the connection counts.
     install: installFor(room.relayUrl),
     // This connection may be the first to store a message its folder's own

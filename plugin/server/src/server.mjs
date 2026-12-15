@@ -427,6 +427,8 @@ function openHouse(h, counted) {
     client: () => plainClient(server.server.getClientVersion()),
     commands: FEATURES.commands,
     noCount: !counted || countsOff(),
+    // It shares the coffeehouse folder's state with any session there.
+    guest: true,
     // This relay's own install id, sent only once the connection counts.
     install: installFor(room.relayUrl),
     // This connection may be the first to store a message its folder's own
