@@ -203,7 +203,7 @@ function hook(store, args) {
   return JSON.parse(execFileSync(process.execPath, [HOOK, ...args], { env, input: "{}" }).toString() || "{}");
 }
 
-test("the pane's switcher lists every other coffeehouse, quiet ones too, and looks into one's room without marking it read", () => {
+test("the pane's switcher lists every other coffeehouse, quiet ones too, and can show one whole without marking it read or moving a room", () => {
   const home = tmp("coffeehouse-houses-home-");
   const top = tmp("coffeehouse-houses-");
   const here = joined(home, path.join(top, "coffeehouse"), { id: "c1" });
@@ -212,13 +212,22 @@ test("the pane's switcher lists every other coffeehouse, quiet ones too, and loo
   assign.updateState({ members: ["Me", "Rushabh", "Alex"], presenceKnown: true });
   assign.appendMessage({ seq: 1, from: "Alex", ts: Date.now() - 60_000, id: "1", kind: "tell", body: "Moved the nightly sync to 02:00", reply_to: null, to: null });
   assign.appendMessage({ seq: 2, from: "Rushabh", ts: Date.now(), id: "2", kind: "ask", body: "Is the export job still on the old queue?", reply_to: null, to: ["Me"] });
+  // A room of assign's that you're in, and one you aren't.
+  const BILLING = "0123456789abcdef";
+  assign.saveRooms([
+    { id: BILLING, name: "billing", visibility: "public", joined: true, members: ["Me", "Alex"], lastSeq: 1, lastTs: Date.now(), createdBy: "Alex" },
+    { id: "fedcba9876543210", name: "exports", visibility: "public", joined: false, members: ["Rushabh"], lastSeq: 0, lastTs: 0, createdBy: "Rushabh" },
+  ]);
+  assign.inner(BILLING).appendMessage({ seq: 1, from: "Alex", ts: Date.now(), id: "b1", kind: "tell", body: "Invoices go out Friday", reply_to: null, to: null });
 
   const status = hook(here, ["status", "--pane"]);
   // Every other coffeehouse, by name, the quiet one too; this one isn't listed.
+  // assign's count is its rooms' together: the question in main, and in
+  // billing (two people) Alex's message, which counts as for you there.
   assert.deepEqual(
     status.houses.map((h) => [h.house, h.forMe]),
     [
-      ["assign", 1],
+      ["assign", 2],
       ["site", 0],
     ],
   );
@@ -227,31 +236,58 @@ test("the pane's switcher lists every other coffeehouse, quiet ones too, and loo
   assert.equal(status.houses[0].ask.room, "main");
   assert.match(status.houses[0].ask.quote, /^Is the export job still on the old/);
   assert.equal(status.houses[1].ask, null);
+  assert.equal(status.houses[0].home, undefined);
+  assert.equal(status.lookingAt, undefined);
   // otherHouses is as it was: only where something is for you.
   assert.deepEqual(
     status.otherHouses.map((h) => h.house),
     ["assign"],
   );
 
-  // Looking into one: its room's last messages, newest first, and your name there.
-  const looked = hook(here, ["house-history", "assign"]);
-  assert.equal(looked.house, "assign");
-  assert.equal(looked.room, "main");
-  assert.equal(looked.me, "Me");
+  // The pane showing assign: its status as this folder's would be, its
+  // main room by default, and this folder's coffeehouse among the others.
+  const there = hook(here, ["status", "--pane", "--house=assign"]);
+  assert.equal(there.lookingAt, "assign");
+  assert.equal(there.room, "main");
+  assert.equal(there.name, "Me");
+  assert.equal(there.needsYouCount, 1);
+  assert.equal(there.needsYou[0].from, "Rushabh");
   assert.deepEqual(
-    looked.messages.map((m) => [m.seq, m.from, m.kind]),
+    there.rooms.map((r) => [r.name, r.joined]),
+    [
+      ["billing", true],
+      ["exports", false],
+    ],
+  );
+  assert.deepEqual(
+    there.houses.map((h) => [h.house, h.forMe, h.home === true]),
+    [
+      ["coffeehouse", 0, true],
+      ["site", 0, false],
+    ],
+  );
+  assert.deepEqual(
+    hook(here, ["history", "--house=assign"]).messages.map((m) => [m.seq, m.from, m.kind]),
     [
       [2, "Rushabh", "ask"],
       [1, "Alex", "tell"],
     ],
   );
-  assert.deepEqual(looked.messages[0].to, ["Me"]);
-  // Looking marks nothing read.
-  assert.equal(assign.news().forMe, 1);
+  // One of its rooms you're in, by name; one you aren't in shows main.
+  assert.equal(hook(here, ["status", "--pane", "--house=assign", "--room=billing"]).room, "billing");
+  assert.deepEqual(
+    hook(here, ["history", "--house=assign", "--room=billing"]).messages.map((m) => m.body),
+    ["Invoices go out Friday"],
+  );
+  assert.equal(hook(here, ["status", "--pane", "--house=assign", "--room=exports"]).room, "main");
+  // Showing it marks nothing read, and moves no folder's room.
+  assert.equal(assign.news().forMe, 2);
+  assert.equal(assign.currentRoom(), null);
+  // Only reading takes the flag: a switch still means this folder's rooms.
+  assert.deepEqual(hook(here, ["switch", "billing", "--house=assign"]), { ok: false });
+  assert.equal(assign.currentRoom(), null);
 
   // A name that isn't one of your other coffeehouses shows nothing, and says why.
-  const none = hook(here, ["house-history", "nowhere"]);
-  assert.deepEqual(none.messages, []);
-  assert.match(none.why, /aren't in a coffeehouse called "nowhere"/);
-  assert.match(hook(here, ["house-history", "coffeehouse"]).why, /aren't in a coffeehouse called "coffeehouse"/);
+  assert.match(hook(here, ["status", "--pane", "--house=nowhere"]).why, /aren't in a coffeehouse called "nowhere"/);
+  assert.match(hook(here, ["status", "--pane", "--house=coffeehouse"]).why, /aren't in a coffeehouse called "coffeehouse"/);
 });

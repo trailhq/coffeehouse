@@ -18,7 +18,7 @@
 // Every screen goes back with its ‹ or ✕ and with Esc.
 
 import type { Elements, RenderElement, RenderNode, UiPressArgument } from 'claude-code'
-import type { CharacterLook, FaceStyle, Heard, HouseReply, MadeInvite, NeedsYou, OtherHouse } from '../types'
+import type { CharacterLook, FaceStyle, Heard, HouseReply, MadeInvite, NeedsYou } from '../types'
 import { LOOK_CHOICES, agentBlob, characterSvg, lookOf } from './face-art'
 import { BADGE_SIZE, ON_BADGE, badgeColour, letters, preview, shortAgo } from './room-scene'
 import { pressedKey, pressing } from './pressed'
@@ -30,8 +30,7 @@ export type El = Pick<Elements['terminal'], 'Box' | 'Text' | 'Button' | 'Markdow
   Svg?: Elements['desktop']['Svg']
 }
 
-// `house`: another coffeehouse of the person's, by name; the words go there.
-export type Target = { reply?: HouseReply; to?: string; house?: string }
+export type Target = { reply?: HouseReply; to?: string }
 // Which field the words were typed in: the box at the foot, or the one under a message.
 export type SendBox = 'foot' | 'reply'
 
@@ -68,8 +67,9 @@ export type Actions = {
   addPeople: (room: string, typed: string) => void
   // The room as a café, in the browser.
   openCafe: () => void
-  // Another coffeehouse looked into: the message its box answers, or none.
-  replyAway: (m: HouseReply | null) => void
+  // Show another coffeehouse of the person's, by name (and one of its
+  // rooms), or this folder's own again (null).
+  house: (name: string | null, room?: string) => void
   send: (text: string, target: Target, box?: SendBox) => void
   sendTyped: (target: Target, box: SendBox) => void
 }
@@ -103,10 +103,6 @@ export type HouseData = {
   addName: string
   // The café can open here: the session runs on this machine.
   cafe: boolean
-  // Another coffeehouse looked into, as read: its name, the room this
-  // computer is in there, your name there, its last messages (newest
-  // first), why it couldn't be read, and the message its box answers.
-  away?: { name: string; room: string; me: string | null; messages: Heard[]; why?: string; reply: HouseReply | null } | null
 }
 
 const DOT: Record<string, string> = { active: '#2EA043', online: '#2EA043', idle: '#D29922' }
@@ -377,10 +373,15 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // Invite on the right, always in reach.
   const invite = () => act.go({ kind: 'invite' })
   // The person's other coffeehouses, and what is for them there in all.
+  // While another one is on screen (`looking`), this folder's own is among
+  // them (`home`), and what acts on this folder's coffeehouse alone is
+  // hidden: + Invite, + New room, New agent, Add people and the café.
   const houses = view.houses ?? []
   const forYouAway = houses.reduce((n, o) => n + o.forMe, 0)
   const awayWith = houses.filter(o => o.forMe > 0)
-  const switching = screen.kind === 'houses' || screen.kind === 'house'
+  const switching = screen.kind === 'houses'
+  const looking = view.lookingAt ?? null
+  const homeName = houses.find(o => o.home)?.name ?? "this folder's coffeehouse"
   const houseRow = () => {
     const brand = (
       <Box flexDirection="row" alignItems="center" gap="sm" minWidth={0}>
@@ -410,11 +411,13 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             ? press('brand', 'Open the café in your browser', act.openCafe, brand)
             : brand}
       </Box>
-      <Box flexShrink={0}>
-        <Button key="invite-top" label={`Invite a teammate to #${room}`} variant="secondary" onPress={invite}>
-          <Text size="footnote">+ Invite</Text>
-        </Button>
-      </Box>
+      {looking ? null : (
+        <Box flexShrink={0}>
+          <Button key="invite-top" label={`Invite a teammate to #${room}`} variant="secondary" onPress={invite}>
+            <Text size="footnote">+ Invite</Text>
+          </Button>
+        </Box>
+      )}
     </Box>
     )
   }
@@ -425,9 +428,11 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     if (!forYouAway || switching) return null
     const one = awayWith.length === 1 ? awayWith[0]! : null
     const words = one ? `${forYouAway} for you in ${one.name}` : `${forYouAway} for you in ${awayWith.length} other coffeehouses`
+    // One coffeehouse opens at the room its question is in, if any.
+    const openOne = () => (one?.home ? act.house(null) : one ? act.house(one.name, one.ask?.room) : act.go({ kind: 'houses' }))
     return (
       <Box key="away-banner" {...edge}>
-        {press('away-banner', one ? `Open ${one.name}: ${words}` : `Your coffeehouses: ${words}`, () => act.go(one ? { kind: 'house', name: one.name } : { kind: 'houses' }), (
+        {press('away-banner', one ? `Open ${one.name}: ${words}` : `Your coffeehouses: ${words}`, openOne, (
           <Box flexDirection="row" alignItems="center" gap="xs" minWidth={0} {...(graphic ? { backgroundColor: TINT, paddingX: 'sm' as const, paddingY: 'xs' as const, ...round } : {})}>
             <Text size="footnote" color="claude" weight="semibold" wrap="truncate-end">{words}</Text>
             <Text size="footnote" dimColor>›</Text>
@@ -445,7 +450,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         {Pic ? <Box key="alone-seat-1" flexShrink={0}><Pic source={seatSvg(44)} alt="" width={44} height={44} /></Box> : null}
         {Pic ? <Box key="alone-seat-2" flexShrink={0}><Pic source={seatSvg(44)} alt="" width={44} height={44} /></Box> : null}
       </Box>
-      <Button key="alone-invite" label="Invite" variant="primary" onPress={invite} />
+      {looking ? null : <Button key="alone-invite" label="Invite" variant="primary" onPress={invite} />}
     </Box>
   )
   // In Who's here: an empty seat to fill, first, where the faces line up.
@@ -485,7 +490,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             )
           })}
         </Box>
-        {d.cafe
+        {d.cafe && !looking
           ? press('cafe', 'Open the café in your browser', act.openCafe, (
               <Box>
                 {Pic ? <Pic key="cafe-icon" source={CUP_SVG} alt="" width={ICON} height={ICON} /> : <Text dimColor>☕</Text>}
@@ -907,14 +912,14 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       {facesRow()}
       {alone ? aloneBlock() : null}
       <Box key="here" flexDirection="column" {...(graphic ? { overflowY: 'scroll' as const } : {})}>
-        {alone ? null : inviteRow()}
+        {alone || looking ? null : inviteRow()}
         {people.others.flatMap(s => withAgents('p', s))}
         {people.offline.length
           ? press('offline', d.offlineOpen ? 'Hide who is offline' : 'Show who is offline', act.toggleOffline, <Box paddingY="xs" {...edge}>{small('offline-t', `${d.offlineOpen ? '▾' : '▸'} Offline · ${people.offline.length}`)}</Box>)
           : null}
         {d.offlineOpen ? people.offline.flatMap(s => withAgents('o', s)) : null}
         {people.me ? withAgents('me', people.me, true) : null}
-        {people.me
+        {people.me && !looking
           ? (() => {
               const add = press('new-agent', 'New agent: ask your Claude in the chat', act.makeAgent, (
                 <Box flexDirection="row" alignItems="center" gap={1} paddingLeft={Pic ? 'sm' : 1} paddingRight="sm" paddingY="xs">
@@ -1008,128 +1013,49 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
           </Box>
         )
       })}
-      <Box key="new-room-at" flexDirection="row" paddingTop="xs" {...edge}>
-        <Button key="new-room" label="+ New room" variant="secondary" onPress={() => act.go({ kind: 'newroom' })} />
-      </Box>
+      {looking ? null : (
+        <Box key="new-room-at" flexDirection="row" paddingTop="xs" {...edge}>
+          <Button key="new-room" label="+ New room" variant="secondary" onPress={() => act.go({ kind: 'newroom' })} />
+        </Box>
+      )}
     </Box>
   )
 
   // ------------------------------------------------------------ coffeehouses
 
-  // Your coffeehouses on this computer, from the name in the top row: this
-  // one first, then the others, each with what is for you there.
-  const housesScreen = () => (
-    <Box key="houses" flexDirection="column" gap="xs" flexGrow={1} minHeight={0} {...(graphic ? { overflowY: 'scroll' as const } : {})}>
-      {press('house-here', `${view.title ?? 'This coffeehouse'}, the one you're in`, act.back, (
-        <Box flexDirection="row" alignItems="center" gap={1} minWidth={0} {...(graphic ? { paddingX: 'sm' as const, paddingY: 'xs' as const } : {})}>
-          <Box flexGrow={1} flexShrink={1} minWidth={0}>
-            <Text weight="semibold" wrap="truncate-end">{view.title ?? 'This coffeehouse'}</Text>
+  // Your coffeehouses on this computer, from the name in the top row: the
+  // one on screen first, then the others, each with what is for you there.
+  // Picking one switches the whole pane to it; this folder's own is marked.
+  const housesScreen = () => {
+    const shownName = looking ?? view.title ?? 'This coffeehouse'
+    return (
+      <Box key="houses" flexDirection="column" gap="xs" flexGrow={1} minHeight={0} {...(graphic ? { overflowY: 'scroll' as const } : {})}>
+        {press('house-here', `${shownName}, the one on screen`, act.back, (
+          <Box flexDirection="row" alignItems="center" gap={1} minWidth={0} {...(graphic ? { paddingX: 'sm' as const, paddingY: 'xs' as const } : {})}>
+            <Box flexGrow={1} flexShrink={1} minWidth={0}>
+              <Text weight="semibold" wrap="truncate-end">{shownName}</Text>
+            </Box>
+            {small('house-here-n', looking ? '✓ open' : '✓ this folder')}
           </Box>
-          {small('house-here-n', '✓ here')}
-        </Box>
-      ), true)}
-      {houses.map(other => {
-        const k = `house-${keyOf(other.name)}`
-        const said = other.ask ? `${other.ask.from} asked you${other.ask.room !== 'main' ? ` in #${other.ask.room}` : ''}: “${other.ask.quote}”` : other.forMe ? null : 'Quiet'
-        return press(k, `Open ${other.name}${other.forMe ? `, ${other.forMe} for you` : ''}`, () => act.go({ kind: 'house', name: other.name }), (
-          <Box flexDirection="column" gap="xs" minWidth={0} {...(graphic ? { paddingX: 'sm' as const, paddingY: 'xs' as const } : {})}>
-            <Box flexDirection="row" alignItems="center" gap={1} minWidth={0}>
-              <Box flexGrow={1} flexShrink={1} minWidth={0}>
-                <Text wrap="truncate-end">{other.name}</Text>
+        ), true)}
+        {houses.map(other => {
+          const k = `house-${keyOf(other.name)}`
+          const said = other.ask ? `${other.ask.from} asked you${other.ask.room !== 'main' ? ` in #${other.ask.room}` : ''}: “${other.ask.quote}”` : other.forMe ? null : 'Quiet'
+          return press(k, `Open ${other.name}${other.home ? ", this folder's" : ''}${other.forMe ? `, ${other.forMe} for you` : ''}`, () => act.house(other.home ? null : other.name), (
+            <Box flexDirection="column" gap="xs" minWidth={0} {...(graphic ? { paddingX: 'sm' as const, paddingY: 'xs' as const } : {})}>
+              <Box flexDirection="row" alignItems="center" gap={1} minWidth={0}>
+                <Box flexGrow={1} flexShrink={1} minWidth={0}>
+                  <Text wrap="truncate-end">{other.name}</Text>
+                </Box>
+                {other.forMe ? <Text size="footnote" color="claude" weight="semibold">{`${other.forMe} for you`}</Text> : other.home ? small(`${k}-home`, 'this folder') : null}
               </Box>
-              {other.forMe ? <Text size="footnote" color="claude" weight="semibold">{`${other.forMe} for you`}</Text> : null}
+              {said ? <Text size="footnote" dimColor maxLines={2} wrap="wrap">{said}</Text> : null}
             </Box>
-            {said ? <Text size="footnote" dimColor maxLines={2} wrap="wrap">{said}</Text> : null}
-          </Box>
-        ))
-      })}
-      <Box key="houses-how" paddingTop="xs" {...edge}>
-        <Text size="footnote" dimColor wrap="wrap">{`Each keeps its own rooms and relay. Looking in one doesn't move this folder: it stays in ${view.title ?? 'this coffeehouse'}.`}</Text>
-      </Box>
-    </Box>
-  )
-
-  // Another coffeehouse looked into: its room's last messages, oldest at the
-  // top, what is for you tinted with Reply under it, and a box at the foot
-  // that sends there. Nothing here is marked read.
-  const awayScreen = (name: string) => {
-    const a = d.away && d.away.name === name ? d.away : null
-    const toMe = (m: Heard) => Boolean(a?.me && m.to.includes(a.me))
-    const shown = a ? a.messages.slice(0, d.shown).reverse() : []
-    const earlier = a ? a.messages.length - shown.length : 0
-    const n = houses.find(o => o.name === name)?.forMe ?? 0
-    return (
-      <Box key="away" flexDirection="column" gap="sm" flexGrow={1} {...(graphic ? {} : { minHeight: 0 })}>
-        <Box key="away-head" flexDirection="row" alignItems="center" justifyContent="space-between" gap={1} {...edge}>
-          {backRow()}
-          {n ? (
-            <Box flexDirection="row" alignItems="center" gap="xs">
-              <Text size="footnote" dimColor>For you</Text>
-              <Text size="footnote" color="claude" weight="semibold">{String(n)}</Text>
-            </Box>
-          ) : null}
+          ))
+        })}
+        <Box key="houses-how" paddingTop="xs" {...edge}>
+          <Text size="footnote" dimColor wrap="wrap">{`Each keeps its own rooms and relay. Opening one changes the pane only: Claude in this folder stays in ${looking ? homeName : (view.title ?? 'this coffeehouse')}.`}</Text>
         </Box>
-        <Box key="away-where" {...edge}>{small('away-where-t', a ? `#${a.room} in ${name}, another coffeehouse` : `${name}, another coffeehouse`)}</Box>
-        <Box key="away-timeline" flexDirection="column" gap="sm" flexGrow={1} {...(graphic ? { justifyContent: 'flex-end' as const } : { minHeight: 0 })}>
-          {!a ? (
-            <Box key="away-reading" {...edge}>{small('away-reading-t', `Reading ${name}…`)}</Box>
-          ) : a.why ? (
-            <Box key="away-why" {...edge}><Text size="footnote" dimColor wrap="wrap">{`Couldn't read ${name}: ${a.why}.`}</Text></Box>
-          ) : !shown.length ? (
-            <Box key="away-empty" {...edge}>{small('away-empty-t', 'Nothing here yet.')}</Box>
-          ) : (
-            keep([
-              earlier ? press('away-older', `Show ${earlier} earlier`, act.more, <Box flexDirection="row" {...edge}><Text dimColor size="footnote">{`↑ ${earlier} earlier`}</Text></Box>) : null,
-              ...shown.map(m => {
-                const k = `aw-${m.seq}`
-                const mine = toMe(m) && !(m.kind === 'ask' && m.answered)
-                const replying = a.reply?.seq === m.seq
-                return (
-                  <Box key={`${k}-at`} flexDirection="row" gap={1} minWidth={0} paddingX={graphic ? ROW_IN : 'sm'} {...(mine && graphic ? { backgroundColor: TINT, paddingY: 'xs' as const, ...round } : {})}>
-                    <Box flexShrink={0} paddingTop={graphic ? 0.5 : 0}>{face(`${k}-face`, { name: m.from, colour: m.colour, initials: m.initials, look: m.look }, graphic ? 32 : 30)}</Box>
-                    <Box flexDirection="column" gap="xs" flexGrow={1} flexShrink={1} minWidth={0}>
-                      {head(`${k}-head`, m.from, shortAgo(m.ago), toMe(m))}
-                      <Text maxLines={3} wrap="wrap">{preview(m.body)}</Text>
-                      {mine ? (
-                        <Box key={`${k}-acts`} flexDirection="row" gap="sm">
-                          <Button key={`${k}-re`} label={replying ? 'Replying' : m.kind === 'ask' ? `Answer ${m.from}` : `Reply to ${m.from}`} variant="secondary" onPress={() => act.replyAway(replying ? null : { seq: m.seq, from: m.from, kind: m.kind })} />
-                        </Box>
-                      ) : null}
-                    </Box>
-                  </Box>
-                )
-              }),
-            ])
-          )}
-        </Box>
-      </Box>
-    )
-  }
-
-  // The box at the foot of another coffeehouse: its words go there, on that
-  // coffeehouse's own relay, as a reply or to its room. Its own field, so
-  // nothing typed for this room goes there.
-  const awayComposer = (name: string) => {
-    const reply = d.away && d.away.name === name ? d.away.reply : null
-    const target: Target = reply ? { house: name, reply } : { house: name }
-    const placeholder = reply ? `Reply to ${reply.from} in ${name}` : `Message #${d.away?.room ?? 'main'} in ${name}`
-    return (
-      <Box key="away-composer" flexDirection="column" gap="xs" {...edge}>
-        {reply ? (
-          <Box key="away-replying" flexDirection="row" alignItems="center" gap={1}>
-            <Box flexGrow={1} flexShrink={1} minWidth={0}>{small('away-replying-t', `Replying to ${reply.from}`)}</Box>
-            {press('away-stop', `Don't reply to ${reply.from}`, () => act.replyAway(null), <Text dimColor size="footnote">✕</Text>)}
-          </Box>
-        ) : null}
-        {Input ? (
-          <Box key="away-say-at" flexDirection="row" alignItems="flex-end" gap="sm" minWidth={0}>
-            <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
-              <Input key="away-say" placeholder={placeholder} {...(d.drawnReply === null ? {} : { value: d.drawnReply })} rows={graphic ? 2 : 1} {...(Pic ? {} : { submitLabel: d.sending ? 'Sending' : 'Send' })} onInput={value => act.typeReply(value)} onSubmit={value => act.send(value, target, 'reply')} />
-            </Box>
-            {Pic ? sendIcon('away-send', d.hasReply, () => act.sendTyped(target, 'reply')) : null}
-          </Box>
-        ) : null}
-        {small('away-how', `Goes out in ${name}. This folder stays in ${view.title ?? 'this coffeehouse'}.`)}
       </Box>
     )
   }
@@ -1175,6 +1101,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             {Pic ? sendIcon('say-send', d.hasDraft, () => act.sendTyped(target, 'foot')) : null}
           </Box>
         ) : null}
+        {looking ? small('looking-how', `Goes out in ${looking}. Claude in this folder stays in ${homeName}.`) : null}
       </Box>
     )
   }
@@ -1387,8 +1314,6 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         return settingsScreen()
       case 'houses':
         return housesScreen()
-      case 'house':
-        return awayScreen(s.name)
       default:
         return roomScreen()
     }
@@ -1400,8 +1325,6 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         ? newRoomSheet()
         : screen.kind === 'settings' || screen.kind === 'houses'
           ? null
-          : screen.kind === 'house'
-          ? awayComposer(screen.name)
           : screen.kind === 'peek'
           ? peekBar(screen.name)
           : screen.kind === 'rooms'

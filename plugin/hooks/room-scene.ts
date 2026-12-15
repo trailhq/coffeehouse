@@ -86,7 +86,10 @@ export type Status = {
   handedOver?: { from?: unknown; to?: unknown; at?: unknown } | null
   // The person's other coffeehouses, quiet ones too (absent from older
   // scripts, and when there is none).
-  houses?: { house?: unknown; forMe?: unknown; ask?: { from?: unknown; room?: unknown; quote?: unknown } | null }[]
+  // `home`: this folder's own, listed while the pane shows another.
+  houses?: { house?: unknown; forMe?: unknown; ask?: { from?: unknown; room?: unknown; quote?: unknown } | null; home?: unknown }[]
+  // The coffeehouse shown, when the pane asked for another one.
+  lookingAt?: unknown
 }
 
 // A name the pane may show from a hand-over: plain only, as check-inbox and
@@ -270,7 +273,7 @@ export function otherHouses(s: Pick<Status, 'houses'>): OtherHouse[] {
     if (!name) return []
     const forMe = typeof h.forMe === 'number' && Number.isFinite(h.forMe) && h.forMe > 0 ? Math.floor(h.forMe) : 0
     const from = text(h.ask?.from, 40)
-    return [{ name, forMe, ask: from ? { from, room: text(h.ask?.room, 40) ?? 'main', quote: text(h.ask?.quote, 200) ?? '' } : null }]
+    return [{ name, forMe, ask: from ? { from, room: text(h.ask?.room, 40) ?? 'main', quote: text(h.ask?.quote, 200) ?? '' } : null, ...(h.home === true ? { home: true } : {}) }]
   })
 }
 
@@ -293,6 +296,7 @@ export function roomView(s: Status): RoomView {
     title: named(s.roomName) ?? named(s.folder),
     ...innerRooms(s),
     ...(s.houses?.length ? { houses: otherHouses(s) } : {}),
+    ...(typeof s.lookingAt === 'string' && s.lookingAt.trim() ? { lookingAt: s.lookingAt.trim().slice(0, 60) } : {}),
     members: (s.members ?? [])
       .filter(m => typeof m?.name === 'string')
       .map(m => ({

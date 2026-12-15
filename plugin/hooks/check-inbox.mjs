@@ -15,6 +15,10 @@
 //               pane's view of their table
 //   history  -> print the room's last messages from everyone, whole, as
 //               JSON, for the room pane's History
+//   status, history and person also take --house=NAME (and --room=NAME):
+//               the same, for another coffeehouse of the person's on this
+//               computer, which the room pane can show instead of this
+//               folder's. Only read; nothing else takes them
 //   wake N   -> claim message N for waking an idle session, so that two
 //               sessions in one project folder don't both start a turn for it
 //   looked N -> the person looked at the room pane (or, before Needs you,
@@ -75,7 +79,10 @@ import { MAIN_ROOM, PENDING_MS, Store, claimMemberWake, closesAsk, findHouse, ot
 // as its server's COFFEEHOUSE_AGENT (see server/src/agent.mjs).
 const flag = process.argv.slice(2).find((a) => a.startsWith("--features="));
 const agentFlag = process.argv.slice(2).find((a) => a.startsWith("--agent="));
-const args = process.argv.slice(2).filter((a) => a !== flag && a !== agentFlag);
+// The room pane showing another coffeehouse of the person's (see `looking`).
+const houseFlag = process.argv.slice(2).find((a) => a.startsWith("--house="));
+const roomFlag = process.argv.slice(2).find((a) => a.startsWith("--room="));
+const args = process.argv.slice(2).filter((a) => a !== flag && a !== agentFlag && a !== houseFlag && a !== roomFlag);
 const AGENT = agentTag(agentFlag?.slice("--agent=".length));
 const DECLARED = { COFFEEHOUSE_CLIENT_FEATURES: flag ? flag.slice("--features=".length) : process.env.COFFEEHOUSE_CLIENT_FEATURES };
 const FEATURES = clientFeatures({ ...DECLARED, COFFEEHOUSE_EXPERIMENTAL_WAKE: process.env.COFFEEHOUSE_EXPERIMENTAL_WAKE });
@@ -129,7 +136,7 @@ const NOTE_OFFER_MS = 60 * 60 * 1000;
 const NEWCOMER_MS = 10 * 60 * 1000;
 
 let emitted = false;
-const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "inside", "skill", "switch", "look", "house-history"].includes(event);
+const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "inside", "skill", "switch", "look"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 // The session's folder, as its hooks see it: the one it's in now, wherever
@@ -151,8 +158,16 @@ const bound = claudePid ? boundProjectDir(homeDir(), claudePid) : session ? agen
 // moved into a folder with a room of its own (a worktree of a repo that
 // publishes one) left the folder it started in, and a pane still reading
 // that one named rooms the server didn't know. The pane never records one.
-const house = new Store(homeDir(), fromMod && bound ? bound : hookProjectDir(process.env, input.cwd, bound));
-const store = house.room() ? house.current() : house;
+const folderHouse = new Store(homeDir(), fromMod && bound ? bound : hookProjectDir(process.env, input.cwd, bound));
+// The room pane can show another coffeehouse of the person's instead
+// (--house=NAME, found by name as the tools find it, and --room=NAME for one
+// of its rooms they're in; else its main room, as the tools take it). Only
+// for reading it: status, history and a person's card. Nothing is sent, and
+// no folder's current room moves.
+const LOOKS = ["status", "history", "person"];
+const looking = houseFlag && LOOKS.includes(event) ? lookAt(houseFlag.slice("--house=".length), roomFlag?.slice("--room=".length)) : null;
+const house = looking ? looking.house : folderHouse;
+const store = looking ? looking.store : house.room() ? house.current() : house;
 if (process.env.CLAUDE_PID && !fromMod) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir);
 if (FEATURES.serverWake && event === "pretool") {
   try {
@@ -250,20 +265,6 @@ if (event === "look") {
 }
 if (event === "history") {
   printHistory();
-  process.exit(0);
-}
-if (event === "house-history") {
-  // Another coffeehouse's room, for the pane's look into it: its last
-  // messages, as History gives this one's. Only one of the person's own,
-  // found by name as the tools find it; nothing is sent or marked read.
-  const found = findHouse(otherHouses(homeDir(), room ? store : null), args[1]);
-  if (!found.house) {
-    emit({ messages: [], why: found.why });
-    process.exit(0);
-  }
-  const there = found.house.store;
-  const inner = there.room() ? there.current() : there;
-  emit({ house: cleanLabel(found.house.name) || "another coffeehouse", room: inner.roomName() ?? MAIN_ROOM, me: there.room()?.name ?? null, ...historyOf({ store: inner, house: there, room: inner.room() }) });
   process.exit(0);
 }
 if (event === "wake") {
@@ -977,11 +978,19 @@ function noteJoins(online, now = Date.now()) {
 // for the person's eyes. [{ house, forMe, ask: { from, room, quote } | null }]
 // Every other coffeehouse of the person's on this computer, quiet ones too,
 // with what is for them there: the pane's switcher lists them all. By name.
+// While the pane shows another one (--house), this folder's own coffeehouse
+// is among them, marked `home`.
 function allOtherHouses() {
   try {
-    return otherHouses(homeDir(), room ? store : null)
-      .map((h) => ({ house: cleanLabel(h.name) || "another coffeehouse", ...h.store.news() }))
-      .map((n) => ({ house: n.house, forMe: n.forMe, ask: n.ask ? { from: isPlainName(n.ask.from) ? n.ask.from : "a teammate", room: isRoomName(n.ask.room) ? n.ask.room : MAIN_ROOM, quote: firstWords(n.ask.body) } : null }));
+    return otherHouses(homeDir(), room ? store : null).map((h) => {
+      const n = h.store.news();
+      return {
+        house: cleanLabel(h.name) || "another coffeehouse",
+        forMe: n.forMe,
+        ask: n.ask ? { from: isPlainName(n.ask.from) ? n.ask.from : "a teammate", room: isRoomName(n.ask.room) ? n.ask.room : MAIN_ROOM, quote: firstWords(n.ask.body) } : null,
+        ...(looking && h.store.dir === folderHouse.dir && { home: true }),
+      };
+    });
   } catch {
     // Another coffeehouse's files are never worth failing this one's status.
     return [];
@@ -1102,6 +1111,9 @@ function printStatus() {
       const all = allOtherHouses();
       return all.length ? { houses: all } : {};
     })(),
+    // The coffeehouse shown, when the pane asked for another one (--house):
+    // its name as the switcher has it. This folder's own when absent.
+    ...(looking && { lookingAt: looking.name }),
     connected: Boolean(s.connected),
     others,
     // Who came into the room for the first time, and when: the line above
@@ -1509,19 +1521,16 @@ function printPerson(name) {
 // signed message; your own sign-in for you), else from their name. So a
 // person who signed in part-way is one colour on their seat and on all
 // their messages, old ones too.
-// `at`: whose room it is, this folder's unless another coffeehouse's.
-function personBadge(name, at = { store, house, room }) {
-  const caches = (personBadge.caches ??= new Map());
-  if (!caches.has(at.store)) caches.set(at.store, new Map());
-  const cache = caches.get(at.store);
+function personBadge(name) {
+  const cache = (personBadge.cache ??= new Map());
   if (!cache.has(name)) {
-    let login = name === at.room.name ? (at.room.github?.login ?? null) : (at.store.state().signedIn?.[name] ?? null);
-    if (!login) for (const m of at.store.messages()) if (m.from === name && m.login) login = m.login;
+    let login = name === room.name ? (room.github?.login ?? null) : (store.state().signedIn?.[name] ?? null);
+    if (!login) for (const m of store.messages()) if (m.from === name && m.login) login = m.login;
     // Their character: my own as I picked it, a teammate's as the relay
     // last showed it (sealed, checked by the server).
     let look = null;
     try {
-      look = name === at.room.name ? settings(homeDir()).look : (at.house.state().looks?.[name] ?? null);
+      look = name === room.name ? settings(homeDir()).look : (house.state().looks?.[name] ?? null);
     } catch {
       // An unreadable settings file draws the default.
     }
@@ -1533,18 +1542,16 @@ function personBadge(name, at = { store, house, room }) {
 // The room's last messages from everyone, newest first, each whole: shown to
 // the person in the room pane's History and never put in a prompt.
 function printHistory() {
-  emit(room ? historyOf({ store, house, room }) : { messages: [] });
-}
-
-// A room's last messages, newest first: this folder's, or another
-// coffeehouse's (`at`, as personBadge takes it).
-function historyOf(at) {
   // Declared here, not beside the function: this runs before the rest of
   // this file's constants exist.
   const HISTORY_MAX = 50;
+  if (!room) {
+    emit({ messages: [] });
+    return;
+  }
   const now = Date.now();
-  const all = at.store.messages();
-  const reactions = at.store.reactionsBySeq();
+  const all = store.messages();
+  const reactions = store.reactionsBySeq();
   const messages = all
     .filter((m) => !m.status)
     .slice(-HISTORY_MAX)
@@ -1564,9 +1571,9 @@ function historyOf(at) {
       // Which agent sent it, as one of agentName's words, and the sender's
       // badge: the same as on their seat, whenever the message was sent.
       agent: agentName(m.client),
-      ...personBadge(isPlainName(m.from) ? m.from : "a teammate", at),
+      ...personBadge(isPlainName(m.from) ? m.from : "a teammate"),
     }));
-  return { messages };
+  emit({ messages });
 }
 
 // The message a reply answers, for the pane to show above it: who wrote it and
@@ -1743,6 +1750,21 @@ function sayInstalled() {
         "Mention it in one line when it's relevant (they ask about teammates, sharing work or Coffeehouse); otherwise say nothing, and never push it. This is said once for this folder.",
     },
   });
+}
+
+// Another coffeehouse to show, for --house: { name, house, store }. One not
+// found (not the person's, left, or turned off) says why and stops here.
+function lookAt(named, roomNamed) {
+  const here = folderHouse.room() ? folderHouse.current() : null;
+  const found = findHouse(otherHouses(homeDir(), here), named);
+  if (!found.house) {
+    emit({ why: found.why });
+    process.exit(0);
+  }
+  const there = found.house.store;
+  const name = roomNameFrom(roomNamed ?? "");
+  const inner = name && name !== MAIN_ROOM ? there.rooms().list.find((r) => r.name === name && r.joined) : null;
+  return { name: cleanLabel(found.house.name) || "another coffeehouse", house: there, store: inner ? there.inner(inner.id) : there };
 }
 
 function emit(obj) {
