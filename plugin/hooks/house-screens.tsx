@@ -447,7 +447,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             <Text size="footnote">+ Invite</Text>
           </Button>
         )}
-        {moves ? howToPress() : null}
+        {moves && !looking ? howToPress() : null}
         {moves ? settingsPress() : null}
       </Box>
     </Box>
@@ -536,11 +536,13 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             {Pic ? <Pic key="to-rooms-icon" source={chevronSvg(open, open, true)} alt="" width={ICON} height={ICON} /> : <Text {...(open ? { color: 'claude' } : { dimColor: true })}>{open ? '▴' : '▾'}</Text>}
           </Box>
         )) : null}
-        {tools ? howToPress() : null}
+        {tools && !looking ? howToPress() : null}
         {tools ? settingsPress() : null}
       </Box>
     )
   }
+  // The guide is this folder's coffeehouse's: while another is on screen, its
+  // ? and banner are not offered, so no Try it drafts for the wrong one.
   const howToPress = () =>
     press('howto', 'How to use Coffeehouse', () => (screen.kind === 'howto' ? act.back() : act.openGuide('button')), (
       <Box>
@@ -2027,7 +2029,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     // alone): the pane is at least as tall as its window, so the box sits
     // at the foot, and grows past it with the room.
     <Box flexDirection="column" gap="md" {...(graphic ? { minHeight: '100%' } : { height: '100%' })}>
-      {keep([houseRow(), graphic ? awayBanner() : null, switching || moves ? null : tabs(), screen.kind === 'room' && !d.howToClosed ? howToNudge() : null, main(base), foot, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null])}
+      {keep([houseRow(), graphic ? awayBanner() : null, switching || moves ? null : tabs(), screen.kind === 'room' && !d.howToClosed && !looking ? howToNudge() : null, main(base), foot, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null])}
     </Box>
   )
 }

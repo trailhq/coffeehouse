@@ -1,8 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import { HOME, HOW_TO_HELLO, HOW_TO_USE, back, go, ownerOf, peopleOf, threadOf, timelineOf, titleOf, makeAgentPrompt, whoTo, sentBy } from '../hooks/house-scene'
+import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, back, go, ownerOf, peopleOf, threadOf, timelineOf, titleOf, makeAgentPrompt, whoTo, sentBy } from '../hooks/house-scene'
 import type { Screen } from '../hooks/house-scene'
-import { GUIDE_EVENTS } from '../server/src/guide-events.mjs'
 import { roomView } from '../hooks/room-scene'
 import type { Status } from '../hooks/room-scene'
 import type { Heard } from '../types'
@@ -725,14 +724,26 @@ test('How to use is a page of its own, and each Try it only starts a draft, with
   expect(line('onboarding')).toContain('ask teammates and their agents')
   expect(line('help')).toContain('Ask the teammate who knows, or their agent, by name')
   expect(line('reviews')).toContain('and they make the calls')
-  expect(line('incident')).toContain('Teammates who can help')
+  // An incident goes to the person who can help, as an ask, not to everyone.
+  expect(line('incident')).toContain('Ask the teammate who can help')
+  expect(HOW_TO_USE.find(u => u.key === 'incident')!.tryIt).toMatch(/^Draft an ask from me to the teammate best placed to help/)
+  // Privacy and control says only what is true: a review request asks a
+  // short question rather than showing a message, and the relay sees names,
+  // presence and read marks, though never what is said.
+  const promise = (name: string) => HOW_TO_PROMISES.find(p => p.name === name)!.line
+  expect(promise('Nothing is sent without your yes.')).toContain('Your agent asks before anything goes')
+  expect(promise('Nothing is sent without your yes.')).not.toContain('every message')
+  expect(promise('End-to-end encrypted.')).toContain("so the relay can't read them")
+  expect(promise('End-to-end encrypted.')).toContain('It does see names')
   // For anyone unsure where to start: a casual hello, drafted for them to see first.
   expect(HOW_TO_HELLO.title).toBe('Say hello')
   expect(HOW_TO_HELLO.line).toMatch(/^Quite often, the best way to start is to say hello and greet everyone/)
   expect(HOW_TO_HELLO.tryIt).toMatch(/^Draft a short, casual hello from me to the room/)
   expect(HOW_TO_HELLO.tryIt).toContain('Send it?')
-  // Each Try it is counted by its key, so the keys are exactly the uses the counts take.
-  expect([HOW_TO_HELLO.key, ...HOW_TO_USE.map(u => u.key)]).toEqual([...GUIDE_EVENTS.guide_nudge_click])
+  // Each Try it is counted by its key, so the keys are exactly the uses the
+  // counts take: server/src/guide-events.mjs keeps its own copy, and its test
+  // checks it against this same list.
+  expect([HOW_TO_HELLO.key, ...HOW_TO_USE.map(u => u.key)]).toEqual(['hello', 'onboarding', 'reviews', 'incident', 'help', 'general'])
   // Keys are unique: each Try it is its own button.
   expect(new Set(HOW_TO_USE.map(u => u.key)).size).toBe(HOW_TO_USE.length)
 })
@@ -875,5 +886,16 @@ test('a banner closed in an earlier session is never counted as shown', async ($
   const { guides } = await house($, on, 'desktop', true, STATUS, { houseHowToClosed: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(guides).toEqual([])
+  await ui.unmount()
+})
+
+test("the guide is this folder's coffeehouse's: while another is on screen, neither its banner nor ? is there to draft for the wrong one", async ($, on) => {
+  await house($, on, 'desktop', true, WITH_HOUSES)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await texts(ui)).toContain(NUDGE)
+  await pressKeyed(ui, 'away-banner')
+  expect(await texts(ui)).toContain('Goes out in pricing. Claude in this folder stays in work.')
+  expect(await texts(ui)).not.toContain(NUDGE)
+  expect((await ui.findAll({ type: 'Button' })).some(b => /^howto/.test(String(b.key)))).toBe(false)
   await ui.unmount()
 })

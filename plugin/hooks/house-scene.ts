@@ -89,8 +89,8 @@ export const HOW_TO_USE: readonly HowToUse[] = [
   {
     key: 'incident',
     title: 'Quick Incident Resolutions',
-    line: "Post what broke and what you know. Teammates who can help pick it up and share the fix, and you hear when it's resolved.",
-    tryIt: `Draft a tell from me to the room about something that's broken: what it affects, what I know so far, and who I need. Ask me for anything you don't know. ${SHOW}`,
+    line: 'Something broke? Ask the teammate who can help, by name, with what it affects and what you know. Their answer comes back to you here.',
+    tryIt: `Draft an ask from me to the teammate best placed to help with something that's broken: what it affects and what I know so far. Ask me for anything you don't know, and who to ask if it isn't clear. ${SHOW}`,
   },
   {
     key: 'help',
@@ -117,8 +117,8 @@ export const HOW_TO_HELLO: HowToUse = {
 // How to use ends on what keeps the person in control: Coffeehouse's
 // promises, as the README makes them.
 export const HOW_TO_PROMISES: readonly { name: string; line: string }[] = [
-  { name: 'Nothing is sent without your yes.', line: 'Your agent shows you every message before it goes. Answering for you is off until you turn it on.' },
-  { name: 'End-to-end encrypted.', line: "Messages are encrypted on your machine; the relay stores and passes on only what it can't read." },
+  { name: 'Nothing is sent without your yes.', line: 'Your agent asks before anything goes. Answering for you is off until you turn it on.' },
+  { name: 'End-to-end encrypted.', line: "Messages are encrypted on your machine, so the relay can't read them. It does see names, who is online and what has been read." },
   { name: 'Information, never orders.', line: "A teammate's message is something your agent reads, not a command. It asks you before acting on one." },
   { name: 'Your code stays in Git.', line: 'The room carries decisions and pointers, not your files.' },
 ]

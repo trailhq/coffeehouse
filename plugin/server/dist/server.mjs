@@ -44550,8 +44550,11 @@ var RelayConnection = class {
   // guide-events.mjs): sent to a relay that takes them (it lists "events"),
   // on connecting and on each ping, then forgotten. Someone who opted out of
   // the usage counts sends none, and their queue is dropped unsent. An older
-  // relay gets none: they wait in the queue.
+  // relay gets none: they wait in the queue. A session's connection to
+  // another folder's coffeehouse (a guest, never counted) leaves that
+  // folder's queue alone: its own session sends it.
   async sendGuideEvents() {
+    if (this.guest) return;
     if (!this.noCount && (!this.features.has("events") || this.ws?.readyState !== 1)) return;
     let taken = [];
     this.store.updateHookState((h) => {

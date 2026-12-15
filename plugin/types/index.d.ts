@@ -384,6 +384,9 @@ declare module 'claude-code' {
       // The coffeehouse the pane shows when it isn't this folder's, by name,
       // and the room of it on screen (null for its main room).
       houseViewing: Shaped<{ house: string; room: string | null } | null>
+      // The banner on the room that points to How to use was closed with ✕:
+      // it doesn't show again.
+      houseHowToClosed: boolean
     }
   }
 }

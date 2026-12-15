@@ -24,11 +24,11 @@ const WITH_EVENTS = ["add", "private", "look", "events"];
 
 // A coffeehouse this folder is in, and a connection to a stand-in relay that
 // records what it is sent.
-function setup({ features = WITH_EVENTS, noCount = false } = {}) {
+function setup({ features = WITH_EVENTS, noCount = false, guest = false } = {}) {
   const store = new Store(tmpHome(), "/projects/demo");
   const room = { relayUrl: "http://relay.test", room: "r1", token: "t", key: newKey(), name: "Me", member: "m".repeat(43) };
   store.saveRoom(room);
-  const conn = new RelayConnection({ store, room, noCount });
+  const conn = new RelayConnection({ store, room, noCount, guest });
   const sent = [];
   conn.ws = { readyState: 1, send: (wire) => sent.push(JSON.parse(wire)) };
   const events = () => sent.filter((f) => f.type === "event");
@@ -39,6 +39,11 @@ function setup({ features = WITH_EVENTS, noCount = false } = {}) {
 
 test("the plugin's guide events are the relay's, with the same details", () => {
   assert.deepEqual(JSON.parse(JSON.stringify(GUIDE_EVENTS)), JSON.parse(JSON.stringify(RELAY_GUIDE_EVENTS)));
+});
+
+test("a Try it is counted by the pane's own keys for it", () => {
+  // The pane's Try it keys, as tests/house.test.tsx checks them in the pane.
+  assert.deepEqual([...GUIDE_EVENTS.guide_nudge_click], ["hello", "onboarding", "reviews", "incident", "help", "general"]);
 });
 
 test("a guide event is one of the four, with only the detail it takes", () => {
@@ -94,6 +99,18 @@ test("someone who opted out of the usage counts sends no guide events, and their
   await conn.sendGuideEvents();
   assert.deepEqual(events(), []);
   assert.deepEqual(store.hookState().guideEvents, []);
+});
+
+test("a session's connection to another folder's coffeehouse leaves that folder's queue alone", async () => {
+  // A session in folder B keeps an uncounted connection to folder A's
+  // coffeehouse, so it can hear it: that is no opt-out, and A's own session
+  // sends A's queue.
+  const { store, conn, events, rooms, queue } = setup({ guest: true, noCount: true });
+  queue("guide_open", "button");
+  await rooms();
+  await conn.sendGuideEvents();
+  assert.deepEqual(events(), []);
+  assert.equal(store.hookState().guideEvents.length, 1);
 });
 
 test("the pane's guide step queues a moment in this folder's state, and refuses anything else", () => {
