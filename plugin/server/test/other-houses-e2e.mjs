@@ -151,7 +151,9 @@ await until("Rushabh to get the answer", async () => /shipped this morning/.test
 const pr = "https://github.com/acme/app/pull/162";
 const look = Number(/#(\d+)/.exec(await rushabh.ok("send", { kind: "ask", body: `${pr} is smaller now. Could you take another look?`, to: ["Anirudh"] }))[1]);
 await until("Rushabh's request to reach Anirudh's copy of assign", () => assignStore.messages().some((m) => m.seq === look));
-assert.deepEqual(assignStore.messages().find((m) => m.seq === look).askedReview, { pr, kind: "request" }, "read as a review request by the session that stored it");
+await until("it to be read as one", () => !assignStore.undecided().length);
+const { at, ...read4 } = assignStore.messages().find((m) => m.seq === look).askedReview ?? {};
+assert.deepEqual(read4, { pr, kind: "request" }, "read as a review request by the session that stored it");
 assert.ok((await site.ok("inbox", { house: "assign" })).includes(`[review request: ${pr}, asked in words`), "and labelled as one");
 console.log("4 ok: read and answered in assign from the site session");
 

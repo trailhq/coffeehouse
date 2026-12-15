@@ -71,17 +71,19 @@ export function reviewLabel(review) {
 
 // --- The reviewer's side ---
 
-// The pull requests `me` has already reviewed in the room: ones they sent
-// findings, a waiting note or decisions on, and ones whose list is kept for
-// them.
-export function reviewedPrs(store, me = store.room()?.name) {
-  const prs = new Set();
-  for (const m of store.messages()) {
-    const r = plainReview(m.review);
-    if (m.from === me && r && ["findings", "waiting", "decisions"].includes(r.kind)) prs.add(r.pr);
-  }
-  for (const e of heldReviews(store)) prs.add(e.pr);
-  return prs;
+// Whether two links are the same pull request: GitHub takes an owner's and a
+// repository's name in any case.
+const prKey = (pr) => String(pr ?? "").toLowerCase();
+export const samePr = (a, b) => prKey(a) === prKey(b);
+
+// Whether `me` has already reviewed pull request `pr` in the room before
+// message `seq`: they sent findings, a waiting note or decisions on it, or its
+// list is kept for them.
+export function reviewedInRoom(store, pr, me = store.room()?.name, seq = Infinity) {
+  return (
+    store.messages().some((m) => m.from === me && !(m.seq >= seq) && samePr(m.review?.pr, pr) && ["findings", "waiting", "decisions"].includes(plainReview(m.review)?.kind)) ||
+    heldReviews(store).some((e) => samePr(e.pr, pr))
+  );
 }
 
 // --- A review asked for in words ---
@@ -92,42 +94,121 @@ export function reviewedPrs(store, me = store.room()?.name) {
 // review started. So a plain message that asks this person to look at or
 // review one pull request is read as a review request for it: a first one,
 // or a fixes round when they already reviewed it (in the room, or on GitHub:
-// see asked-review.mjs). That is decided once, as the message arrives, and
-// kept on the stored message as `askedReview: { pr, kind }`, a field of this
-// device's own that never goes to the relay. Its commit isn't known: the
-// review tool takes the pull request's head when it checks it out.
+// see asked-review.mjs). The words are read as the message arrives; the rest
+// is decided once, after it is stored, and kept on this device as the
+// message's `askedReview: { pr, kind, at }` (see decideAsked in store.mjs).
+// Neither ever goes to the relay. Its commit isn't known: the review tool
+// takes the pull request's head when it checks it out.
 
-// Asking someone to look at or review something, in words. Not "the review",
-// "thanks for the review", or a pull request merely named.
-export const ASKS_TO_LOOK =
-  /\b(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:re-?)?(?:review|look|check|have\s+a|take\s+a|give)|please\s+(?:re-?)?(?:review|look|check|have\s+a|take\s+a)|PTAL|(?:take|have|give(?:\s+it)?)\s+a(?:nother)?\s+(?:(?:second|fresh|new|quick|final)\s+)?look|another\s+look|second\s+look|look\s+again|look\s+(?:at|over)\s+(?:it|this|that|my|the\s+(?:PR|pull)|PR|pull)|re-?review|review\s+(?:it|this|that|again|PR|pull|my)|ready\s+for\s+(?:a\s+|your\s+|another\s+)?(?:re-?)?review|needs?\s+(?:a\s+|your\s+)?review|re-?check|check\s+(?:it|this|that)(?:\s+(?:out|again))?)\b/i;
+// A look or a review, as something to do.
+const LOOK = String.raw`(?:re-?)?review\b|re-?check\b|check\s+(?:it|this|that|my|the|PR|pull)\b|(?:take|have|do)\s+(?:a|another)\s+(?:[\w-]+\s+)?(?:look|review)\b|give\s+(?:\S+\s+){1,6}?(?:a|another)\s+(?:[\w-]+\s+)?(?:look|review)\b|look\s+(?:at|over|again|into|through)\b`;
+const SOFTLY = String.raw`(?:(?:please|kindly|also|just|maybe|perhaps|possibly|quickly|then|now)\s+)*`;
+const CAN_YOU = new RegExp(String.raw`\b(?:can|could|would|will)\s+you\s+${SOFTLY}(?:${LOOK}|mind\s+(?:(?:re-?)?reviewing|(?:taking|having)\s+(?:a|another)\s+(?:[\w-]+\s+)?look|looking\s+(?:at|over|again))\b)`, "i");
+const PLEASE = new RegExp(String.raw`\bplease\s+${SOFTLY}(?:${LOOK})|\bPTAL\b`, "i");
+// "Please" and "PTAL" after one of these in the same clause ask for nothing.
+const DONT = /\b(?:don['’]?t|do\s+not|no\s+need|never|needn['’]?t)\b[^,;:]*$/i;
+// "Sam asked: could you…" passes on what someone said, quote marks or not.
+const SAID = /\b(?:said|says|asked|asks|wrote|writes)\b[^.!?]*:\s*$/i;
 
-const PR_LINK_IN = /https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d{1,7})(?![\w/])/g;
+// A message's own words: without what it quotes, which is somebody else's. A
+// quote that never closes runs to the end of its line.
+function ownWords(body) {
+  return String(body ?? "")
+    .replace(/```[\s\S]*?(?:```|$)/g, " ")
+    .replace(/^[ \t]*>.*$/gm, " ")
+    .replace(/`[^`\n]*`/g, " ")
+    .replace(/"[^"\n]*(?:"|$)/gm, " ")
+    .replace(/[“«][^”»\n]*(?:[”»]|$)/gm, " ")
+    .replace(/(^|[\s(:])‘[^\n]*?(?:’(?![\p{L}\p{N}])|$)/gmu, "$1 ")
+    .replace(/(^|[\s(:])'[^\n]*?'(?![\p{L}\p{N}])/gmu, "$1 ");
+}
 
-// The GitHub pull requests a message's body names: a link, "owner/repo#162",
-// or "PR #162" / "pull request 162" in `repo` (owner/name, the folder's own
-// repository). A bare "#162" is a room message's number, never a pull
-// request.
+// Whether a message asks its reader, directly, to look at or review
+// something: "can you…", "could you…", "please…", "PTAL". Not what its sender
+// will do or did ("I'll take a look", "I took another look"), not "don't
+// review", not a quoted ask, and not one put to somebody else it names
+// (`others`: "Sam, could you…"). When in doubt it isn't one: the message still
+// arrives as a plain one.
+export function asksForReview(body, others = []) {
+  const toOther = (s) => others.some((n) => new RegExp(String.raw`^\W*(?:hi\s+|hey\s+)?@?${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\s*[,:]`, "i").test(s));
+  return ownWords(body)
+    .split(/(?<=[.!?])\s+|\n+/)
+    .some((sentence) => {
+      if (toOther(sentence)) return false;
+      const can = CAN_YOU.exec(sentence);
+      if (can && !SAID.test(sentence.slice(0, can.index))) return true;
+      const please = PLEASE.exec(sentence);
+      if (!please) return false;
+      const before = sentence.slice(0, please.index);
+      return !SAID.test(before) && !DONT.test(before);
+    });
+}
+
+const PR_LINK_IN = /https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d{1,7})(?![\w/])/gi;
+// owner/name, perhaps as a link or in backticks. Not a longer path
+// ("plugin/hooks/room.tsx"), nor a file ("src/wake.mjs").
+const REPO = String.raw`[\x60"'(]*(?:https:\/\/github\.com\/)?(?!(?:src|lib|test|tests|docs|hooks|scripts)\/)([A-Za-z0-9_-][A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]*[A-Za-z0-9_-])(?![\w-]|\.\w|\/\w|#\d)(?<!\.(?:mjs|cjs|jsx|ts|tsx|json|md|py|go|rs|rb|css|html|sh|ya?ml|sql|toml))`;
+const IN = String.raw`(?:in|on|of|from|at|for)\s+(?:the\s+)?(?:repo(?:sitory)?\s+)?`;
+// The repository said right after a "PR #12", right before it, or at the
+// start of the message's sentence ("In acme/app, could you…").
+const REPO_AFTER = new RegExp(String.raw`^[\s,]*(?:${IN}${REPO}|\(\s*(?:${IN})?${REPO})`, "i");
+const REPO_BEFORE = new RegExp(String.raw`(?:^|[\s(])${REPO}[\x60"')]*(?:['’]s)?\s*[,:]?\s*$`, "i");
+const REPO_FIRST = new RegExp(String.raw`(?:^|[.!?\n]\s*)${IN}${REPO}[\x60"')]*\s*[,:]`, "i");
+// A repository said without its owner: "PR #12 in the Hello-World repo".
+const BARE_REPO = /^\s*(?:in|on|of|from|at|for)\s+(?:the\s+)?[`"']?([\w.-]+)[`"']?\s+repo(?:sitory)?\b/i;
+
+// The GitHub pull requests a message's body names, in any repository: a link,
+// "owner/repo#162", or "PR #162" / "pull request 162", which is in the
+// repository said with it ("PR #12 in octocat/Hello-World") and otherwise in
+// `repo` (owner/name, the folder's own). Any repository counts, not only the
+// folder's (decided by Rushabh, 2026-12-15). A bare "#162" is a room message's
+// number, never a pull request.
 export function githubPrsNamed(body, repo = null) {
   const text = String(body ?? "");
-  const found = new Set();
-  for (const [, owner, name, n] of text.matchAll(PR_LINK_IN)) found.add(`https://github.com/${owner}/${name}/pull/${n}`);
-  for (const [, owner, name, n] of text.matchAll(/(?:^|[^\w/.:-])([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)#(\d{1,7})(?!\d)/g)) found.add(`https://github.com/${owner}/${name}/pull/${n}`);
-  if (repo) for (const [, n] of text.matchAll(/\b(?:PR|pull\s+request)\s*#?\s*(\d{1,7})(?!\d)/gi)) found.add(`https://github.com/${repo}/pull/${n}`);
-  return [...found].filter((pr) => PR_LINK.test(pr));
+  const found = new Map();
+  const add = (where, n) => {
+    const pr = `https://github.com/${samePr(where, repo) ? repo : where}/pull/${n}`;
+    if (PR_LINK.test(pr) && !found.has(prKey(pr))) found.set(prKey(pr), pr);
+  };
+  for (const [, owner, name, n] of text.matchAll(PR_LINK_IN)) add(`${owner}/${name}`, n);
+  for (const [, owner, name, n] of text.matchAll(/(?:^|[^\w/.:-])([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)#(\d{1,7})(?!\d)/g)) add(`${owner}/${name}`, n);
+  for (const m of text.matchAll(/\b(?:PR|pull\s+request)\s*#?\s*(\d{1,7})(?!\d)/gi)) {
+    const before = text.slice(0, m.index);
+    const after = text.slice(m.index + m[0].length);
+    const next = REPO_AFTER.exec(after);
+    const named = next?.[1] ?? next?.[2] ?? REPO_BEFORE.exec(before)?.[1] ?? REPO_FIRST.exec(before)?.[1] ?? null;
+    if (named) {
+      add(named.replace(/\.git$/i, ""), m[1]);
+      continue;
+    }
+    // Another repository whose owner isn't said: which one can't be known,
+    // and it is never the folder's own.
+    const bare = BARE_REPO.exec(after)?.[1];
+    if (bare && !/^(?:this|our|same|that|my|your|main)$/i.test(bare) && prKey(bare) !== prKey(repo?.split("/")[1])) continue;
+    if (repo) add(repo, m[1]);
+  }
+  return [...found.values()];
 }
 
 // The pull request message `m` asks `me` to look at, or null: a plain ask,
 // tell or reply from someone else, addressed to `me` (by name, or a reply to
 // one of theirs naming nobody else), that names exactly one
-// pull request and asks, in words, for a look or a review.
+// pull request and asks them directly for a look or a review.
 export function askedPr(m, me, repo = null, { repliesToMe = false } = {}) {
   if (!m || plainReview(m.review) || m.from === me || !["ask", "tell", "answer"].includes(m.kind)) return null;
   if (!addressedTo(m, me, repliesToMe)) return null;
-  const body = String(m.body ?? "");
-  if (!ASKS_TO_LOOK.test(body)) return null;
-  const prs = githubPrsNamed(body, repo);
+  if (!asksForReview(m.body, (m.to ?? []).filter((n) => n !== me))) return null;
+  const prs = githubPrsNamed(m.body, repo);
   return prs.length === 1 ? prs[0] : null;
+}
+
+// Whether message `m` is a request of `me` for a review, by its review field
+// or in words: what comes back on it is never a request to review (a teammate
+// answering "I'll take a look now").
+export function myReviewRequest(m, me) {
+  if (!m || m.from !== me) return false;
+  const review = plainReview(m.review);
+  return review ? REVIEW_ASKS.includes(review.kind) : asksForReview(m.body) && githubPrsNamed(m.body, "o/r").length > 0;
 }
 
 // Addressed to `me`: by name, or as a reply to a message of theirs that names
@@ -204,10 +285,10 @@ export function reviewAsksOpen(store, now = Date.now()) {
   const reacted = store.reactionsBySeq();
   const declined = (m) => (reacted.get(m.seq) ?? []).some((r) => r.who === me && closesAsk(m, r));
   const newest = new Map();
-  for (const m of asks) newest.set(m.review.pr, Math.max(newest.get(m.review.pr) ?? 0, m.seq));
+  for (const m of asks) newest.set(prKey(m.review.pr), Math.max(newest.get(prKey(m.review.pr)) ?? 0, m.seq));
   return asks.filter((m) => {
     if (answered.has(m.seq) || reported.has(m.seq) || declined(m)) return false;
-    if (newest.get(m.review.pr) !== m.seq) return false;
+    if (newest.get(prKey(m.review.pr)) !== m.seq) return false;
     return m.seq > readSeq || now - (m.ts ?? 0) < REVIEW_OPEN_MS;
   });
 }
@@ -233,7 +314,7 @@ export const MAX_ROUNDS = 3;
 // and the commit that round looked at (so the next one reads only what
 // changed since).
 export function reviewProgress(store, pr, reviewer) {
-  const sent = store.messages().filter((m) => m.from === reviewer && m.review?.pr === pr && ["findings", "waiting"].includes(plainReview(m.review)?.kind));
+  const sent = store.messages().filter((m) => m.from === reviewer && samePr(m.review?.pr, pr) && ["findings", "waiting"].includes(plainReview(m.review)?.kind));
   const last = sent.at(-1) ?? null;
   return { rounds: sent.filter((m) => m.review.kind === "findings").length, last, lastCommit: last?.review.commit ?? null };
 }
@@ -354,7 +435,7 @@ export function heldReviews(store) {
 export function holdReview(store, { review, seq, author, human, rounds, routine = 0 }, now = Date.now()) {
   store.withLock("reviews.lock", () => {
     const held = store.readJson(HELD_FILE, {});
-    store.writeJson(HELD_FILE, { ...held, [review.pr]: { pr: review.pr, commit: review.commit, seq, author, human, rounds, routine, at: now, seen: false } });
+    store.writeJson(HELD_FILE, { ...held, [Object.keys(held).find((k) => samePr(k, review.pr)) ?? review.pr]: { pr: review.pr, commit: review.commit, seq, author, human, rounds, routine, at: now, seen: false } });
   });
 }
 
@@ -370,7 +451,8 @@ export function markHeldSeen(store) {
 export function dropHeld(store, pr) {
   let dropped = null;
   store.withLock("reviews.lock", () => {
-    const { [pr]: entry, ...rest } = store.readJson(HELD_FILE, {});
+    const held = store.readJson(HELD_FILE, {});
+    const { [Object.keys(held).find((k) => samePr(k, pr)) ?? pr]: entry, ...rest } = held;
     if (!entry) return;
     dropped = entry;
     store.writeJson(HELD_FILE, rest);

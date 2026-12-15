@@ -184,20 +184,25 @@ export function wakeCommand(template, { session, prompt, plugin = "" }) {
 // command can't reach another's, and a message claimed for one it can't
 // reach would wake nobody.
 export function nextWake({ store, seen, autoAnswer = false, agent = null, now = Date.now() }) {
-  const forMe = store.unreadForMe();
+  const forMe = store.wakeable(now);
   // A review request read during a turn still wakes the session once the
   // turn ends: that it was read doesn't mean it was reviewed.
   const reviews = reviewAsksWaiting(store, now);
-  const latest = [...forMe, ...reviews].reduce((a, m) => (!a || m.seq > a.seq ? m : a), null);
+  let latest = [...forMe, ...reviews].reduce((a, m) => (!a || m.seq > a.seq ? m : a), null);
   const hook = store.hookState();
   if (!seen.started) {
     seen.started = true;
+    seen.since = now;
     seen.lastWakeSeq = latest?.seq ?? 0;
     return null;
   }
-  if (!latest || latest.seq <= (seen.lastWakeSeq ?? 0)) return null;
+  // A review asked for in words may be known as one only after a newer
+  // message woke the session: it still gets its own wake.
+  const late = !latest || latest.seq <= (seen.lastWakeSeq ?? 0);
+  if (late) latest = reviews.filter((m) => m.askedReview?.at >= seen.since).at(-1) ?? null;
+  if (!latest) return null;
   if (!idleSession(hook, now, agent)) return null;
-  seen.lastWakeSeq = latest.seq;
+  seen.lastWakeSeq = Math.max(latest.seq, seen.lastWakeSeq ?? 0);
   const mode = autoAnswer ? "answer" : "draft";
   // Whether the message this wake is for is a review request still waiting:
   // that, and only that, lets the turn review. Another request waiting
@@ -214,16 +219,17 @@ export function nextWake({ store, seen, autoAnswer = false, agent = null, now = 
   let session = null;
   const roomId = store.room()?.room;
   store.updateHookState((h) => {
-    if (latest.seq <= (h.wakeSeq ?? 0)) return null;
+    if (!late && latest.seq <= (h.wakeSeq ?? 0)) return null;
+    const wakeSeq = Math.max(latest.seq, h.wakeSeq ?? 0);
     const idle = idleSession(h, now, agent);
     if (!idle) return null;
-    if (!roomId || !claimMemberWake(store.home, roomId, latest.seq, now)) return { wakeSeq: latest.seq };
+    if (!roomId || !claimMemberWake(store.home, roomId, latest.seq, now)) return { wakeSeq };
     session = idle;
-    return { wakeSeq: latest.seq, pendingWake: { session, seq: latest.seq, mode, ...(review && { review: true }) }, unattended: { ...h.unattended, [session]: null }, reviewing: { ...h.reviewing, [session]: null } };
+    return { wakeSeq, pendingWake: { session, seq: latest.seq, mode, ...(review && { review: true }) }, unattended: { ...h.unattended, [session]: null }, reviewing: { ...h.reviewing, [session]: null } };
   });
   if (!session) return null;
   // The sender's name is a teammate's text: quoted, never read as the person's own words.
-  const prompt = wakePrompt({ from: `"${latest.from}"'s ${agentName(latest.client)}`, count: forMe.length, autoAnswer, review });
+  const prompt = wakePrompt({ from: `"${latest.from}"'s ${agentName(latest.client)}`, count: store.unreadForMe().length, autoAnswer, review });
   return { seq: latest.seq, session, mode, review, prompt };
 }
 

@@ -40831,6 +40831,8 @@ function badgeUrl({ relayUrl, room, token, badgeKey = null }) {
 }
 
 // src/store.mjs
+var ASKED_FILE = "asked-reviews.json";
+var ASKED_HOLD_MS = 6e4;
 var KINDS = ["tell", "ask", "answer"];
 var REACT = "react";
 var REACTIONS = ["done", "seen", "none"];
@@ -41586,7 +41588,36 @@ var Store = class _Store {
   }
   allMessages() {
     const seen = /* @__PURE__ */ new Set();
-    return this.readLines("messages.jsonl").filter((m) => !seen.has(m.seq) && seen.add(m.seq));
+    const all = this.readLines("messages.jsonl").filter((m) => !seen.has(m.seq) && seen.add(m.seq));
+    if (!all.some((m) => m.mayAskReview)) return all;
+    const decided = this.readJson(ASKED_FILE, {});
+    return all.map((m) => {
+      const asked = m.mayAskReview && decided[m.seq];
+      if (!asked) return m;
+      const { mayAskReview: _done, ...rest } = m;
+      return asked.pr ? { ...rest, askedReview: asked } : rest;
+    });
+  }
+  // The messages that may ask this person, in words, for a review, and that
+  // nobody has decided yet (see relay-client.mjs, which stores them with
+  // mayAskReview, the time they came, and decides after).
+  undecided() {
+    return this.messages().filter((m) => m.mayAskReview);
+  }
+  // Keeps what message `seq` was read as: { pr, kind }, or null for no
+  // request. The first answer stays. `at`: when, so that a wake can tell one
+  // decided late, after a newer message's wake, from one it already passed.
+  decideAsked(seq, asked, now = Date.now()) {
+    this.withLock("asked-reviews.lock", () => {
+      const decided = this.readJson(ASKED_FILE, {});
+      if (!decided[seq]) this.writeJson(ASKED_FILE, { ...decided, [seq]: asked?.pr ? { pr: asked.pr, kind: asked.kind, at: now } : { at: now } });
+    });
+  }
+  // Unread messages for me that a wake may be for: not one still being read
+  // for a review request, whose wake comes with the answer. Past
+  // ASKED_HOLD_MS without one, it wakes as the plain message it also is.
+  wakeable(now = Date.now()) {
+    return this.unreadForMe().filter((m) => !(m.mayAskReview && now - m.mayAskReview < ASKED_HOLD_MS));
   }
   readLines(name) {
     let text2;
@@ -41826,32 +41857,74 @@ function reviewLabel(review) {
   const on = r.branch ? `, branch ${r.branch}${r.base ? ` into ${r.base}` : ""}` : "";
   return `[review ${r.kind}: ${r.pr} at commit ${r.commit}${on}]`;
 }
-function reviewedPrs(store2, me = store2.room()?.name) {
-  const prs = /* @__PURE__ */ new Set();
-  for (const m of store2.messages()) {
-    const r = plainReview(m.review);
-    if (m.from === me && r && ["findings", "waiting", "decisions"].includes(r.kind)) prs.add(r.pr);
-  }
-  for (const e of heldReviews(store2)) prs.add(e.pr);
-  return prs;
+var prKey = (pr) => String(pr ?? "").toLowerCase();
+var samePr = (a, b) => prKey(a) === prKey(b);
+function reviewedInRoom(store2, pr, me = store2.room()?.name, seq = Infinity) {
+  return store2.messages().some((m) => m.from === me && !(m.seq >= seq) && samePr(m.review?.pr, pr) && ["findings", "waiting", "decisions"].includes(plainReview(m.review)?.kind)) || heldReviews(store2).some((e) => samePr(e.pr, pr));
 }
-var ASKS_TO_LOOK = /\b(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:re-?)?(?:review|look|check|have\s+a|take\s+a|give)|please\s+(?:re-?)?(?:review|look|check|have\s+a|take\s+a)|PTAL|(?:take|have|give(?:\s+it)?)\s+a(?:nother)?\s+(?:(?:second|fresh|new|quick|final)\s+)?look|another\s+look|second\s+look|look\s+again|look\s+(?:at|over)\s+(?:it|this|that|my|the\s+(?:PR|pull)|PR|pull)|re-?review|review\s+(?:it|this|that|again|PR|pull|my)|ready\s+for\s+(?:a\s+|your\s+|another\s+)?(?:re-?)?review|needs?\s+(?:a\s+|your\s+)?review|re-?check|check\s+(?:it|this|that)(?:\s+(?:out|again))?)\b/i;
-var PR_LINK_IN = /https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d{1,7})(?![\w/])/g;
+var LOOK = String.raw`(?:re-?)?review\b|re-?check\b|check\s+(?:it|this|that|my|the|PR|pull)\b|(?:take|have|do)\s+(?:a|another)\s+(?:[\w-]+\s+)?(?:look|review)\b|give\s+(?:\S+\s+){1,6}?(?:a|another)\s+(?:[\w-]+\s+)?(?:look|review)\b|look\s+(?:at|over|again|into|through)\b`;
+var SOFTLY = String.raw`(?:(?:please|kindly|also|just|maybe|perhaps|possibly|quickly|then|now)\s+)*`;
+var CAN_YOU = new RegExp(String.raw`\b(?:can|could|would|will)\s+you\s+${SOFTLY}(?:${LOOK}|mind\s+(?:(?:re-?)?reviewing|(?:taking|having)\s+(?:a|another)\s+(?:[\w-]+\s+)?look|looking\s+(?:at|over|again))\b)`, "i");
+var PLEASE = new RegExp(String.raw`\bplease\s+${SOFTLY}(?:${LOOK})|\bPTAL\b`, "i");
+var DONT = /\b(?:don['’]?t|do\s+not|no\s+need|never|needn['’]?t)\b[^,;:]*$/i;
+var SAID = /\b(?:said|says|asked|asks|wrote|writes)\b[^.!?]*:\s*$/i;
+function ownWords(body) {
+  return String(body ?? "").replace(/```[\s\S]*?(?:```|$)/g, " ").replace(/^[ \t]*>.*$/gm, " ").replace(/`[^`\n]*`/g, " ").replace(/"[^"\n]*(?:"|$)/gm, " ").replace(/[“«][^”»\n]*(?:[”»]|$)/gm, " ").replace(/(^|[\s(:])‘[^\n]*?(?:’(?![\p{L}\p{N}])|$)/gmu, "$1 ").replace(/(^|[\s(:])'[^\n]*?'(?![\p{L}\p{N}])/gmu, "$1 ");
+}
+function asksForReview(body, others2 = []) {
+  const toOther = (s) => others2.some((n) => new RegExp(String.raw`^\W*(?:hi\s+|hey\s+)?@?${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\s*[,:]`, "i").test(s));
+  return ownWords(body).split(/(?<=[.!?])\s+|\n+/).some((sentence) => {
+    if (toOther(sentence)) return false;
+    const can = CAN_YOU.exec(sentence);
+    if (can && !SAID.test(sentence.slice(0, can.index))) return true;
+    const please = PLEASE.exec(sentence);
+    if (!please) return false;
+    const before = sentence.slice(0, please.index);
+    return !SAID.test(before) && !DONT.test(before);
+  });
+}
+var PR_LINK_IN = /https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d{1,7})(?![\w/])/gi;
+var REPO = String.raw`[\x60"'(]*(?:https:\/\/github\.com\/)?(?!(?:src|lib|test|tests|docs|hooks|scripts)\/)([A-Za-z0-9_-][A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]*[A-Za-z0-9_-])(?![\w-]|\.\w|\/\w|#\d)(?<!\.(?:mjs|cjs|jsx|ts|tsx|json|md|py|go|rs|rb|css|html|sh|ya?ml|sql|toml))`;
+var IN = String.raw`(?:in|on|of|from|at|for)\s+(?:the\s+)?(?:repo(?:sitory)?\s+)?`;
+var REPO_AFTER = new RegExp(String.raw`^[\s,]*(?:${IN}${REPO}|\(\s*(?:${IN})?${REPO})`, "i");
+var REPO_BEFORE = new RegExp(String.raw`(?:^|[\s(])${REPO}[\x60"')]*(?:['’]s)?\s*[,:]?\s*$`, "i");
+var REPO_FIRST = new RegExp(String.raw`(?:^|[.!?\n]\s*)${IN}${REPO}[\x60"')]*\s*[,:]`, "i");
+var BARE_REPO = /^\s*(?:in|on|of|from|at|for)\s+(?:the\s+)?[`"']?([\w.-]+)[`"']?\s+repo(?:sitory)?\b/i;
 function githubPrsNamed(body, repo = null) {
   const text2 = String(body ?? "");
-  const found = /* @__PURE__ */ new Set();
-  for (const [, owner, name, n] of text2.matchAll(PR_LINK_IN)) found.add(`https://github.com/${owner}/${name}/pull/${n}`);
-  for (const [, owner, name, n] of text2.matchAll(/(?:^|[^\w/.:-])([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)#(\d{1,7})(?!\d)/g)) found.add(`https://github.com/${owner}/${name}/pull/${n}`);
-  if (repo) for (const [, n] of text2.matchAll(/\b(?:PR|pull\s+request)\s*#?\s*(\d{1,7})(?!\d)/gi)) found.add(`https://github.com/${repo}/pull/${n}`);
-  return [...found].filter((pr) => PR_LINK.test(pr));
+  const found = /* @__PURE__ */ new Map();
+  const add = (where2, n) => {
+    const pr = `https://github.com/${samePr(where2, repo) ? repo : where2}/pull/${n}`;
+    if (PR_LINK.test(pr) && !found.has(prKey(pr))) found.set(prKey(pr), pr);
+  };
+  for (const [, owner, name, n] of text2.matchAll(PR_LINK_IN)) add(`${owner}/${name}`, n);
+  for (const [, owner, name, n] of text2.matchAll(/(?:^|[^\w/.:-])([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)#(\d{1,7})(?!\d)/g)) add(`${owner}/${name}`, n);
+  for (const m of text2.matchAll(/\b(?:PR|pull\s+request)\s*#?\s*(\d{1,7})(?!\d)/gi)) {
+    const before = text2.slice(0, m.index);
+    const after = text2.slice(m.index + m[0].length);
+    const next = REPO_AFTER.exec(after);
+    const named = next?.[1] ?? next?.[2] ?? REPO_BEFORE.exec(before)?.[1] ?? REPO_FIRST.exec(before)?.[1] ?? null;
+    if (named) {
+      add(named.replace(/\.git$/i, ""), m[1]);
+      continue;
+    }
+    const bare = BARE_REPO.exec(after)?.[1];
+    if (bare && !/^(?:this|our|same|that|my|your|main)$/i.test(bare) && prKey(bare) !== prKey(repo?.split("/")[1])) continue;
+    if (repo) add(repo, m[1]);
+  }
+  return [...found.values()];
 }
 function askedPr(m, me, repo = null, { repliesToMe = false } = {}) {
   if (!m || plainReview(m.review) || m.from === me || !["ask", "tell", "answer"].includes(m.kind)) return null;
   if (!addressedTo(m, me, repliesToMe)) return null;
-  const body = String(m.body ?? "");
-  if (!ASKS_TO_LOOK.test(body)) return null;
-  const prs = githubPrsNamed(body, repo);
+  if (!asksForReview(m.body, (m.to ?? []).filter((n) => n !== me))) return null;
+  const prs = githubPrsNamed(m.body, repo);
   return prs.length === 1 ? prs[0] : null;
+}
+function myReviewRequest(m, me) {
+  if (!m || m.from !== me) return false;
+  const review = plainReview(m.review);
+  return review ? REVIEW_ASKS.includes(review.kind) : asksForReview(m.body) && githubPrsNamed(m.body, "o/r").length > 0;
 }
 function addressedTo(m, me, repliesToMe) {
   if (Array.isArray(m.to) && m.to.length) return m.to.includes(me);
@@ -41896,10 +41969,10 @@ function reviewAsksOpen(store2, now = Date.now()) {
   const reacted = store2.reactionsBySeq();
   const declined = (m) => (reacted.get(m.seq) ?? []).some((r) => r.who === me && closesAsk(m, r));
   const newest = /* @__PURE__ */ new Map();
-  for (const m of asks) newest.set(m.review.pr, Math.max(newest.get(m.review.pr) ?? 0, m.seq));
+  for (const m of asks) newest.set(prKey(m.review.pr), Math.max(newest.get(prKey(m.review.pr)) ?? 0, m.seq));
   return asks.filter((m) => {
     if (answered.has(m.seq) || reported.has(m.seq) || declined(m)) return false;
-    if (newest.get(m.review.pr) !== m.seq) return false;
+    if (newest.get(prKey(m.review.pr)) !== m.seq) return false;
     return m.seq > readSeq || now - (m.ts ?? 0) < REVIEW_OPEN_MS;
   });
 }
@@ -41910,7 +41983,7 @@ function reviewAsksWaiting(store2, now = Date.now(), home2 = store2.home) {
 }
 var MAX_ROUNDS = 3;
 function reviewProgress(store2, pr, reviewer) {
-  const sent = store2.messages().filter((m) => m.from === reviewer && m.review?.pr === pr && ["findings", "waiting"].includes(plainReview(m.review)?.kind));
+  const sent = store2.messages().filter((m) => m.from === reviewer && samePr(m.review?.pr, pr) && ["findings", "waiting"].includes(plainReview(m.review)?.kind));
   const last = sent.at(-1) ?? null;
   return { rounds: sent.filter((m) => m.review.kind === "findings").length, last, lastCommit: last?.review.commit ?? null };
 }
@@ -41984,7 +42057,7 @@ function heldReviews(store2) {
 function holdReview(store2, { review, seq, author, human, rounds, routine = 0 }, now = Date.now()) {
   store2.withLock("reviews.lock", () => {
     const held = store2.readJson(HELD_FILE, {});
-    store2.writeJson(HELD_FILE, { ...held, [review.pr]: { pr: review.pr, commit: review.commit, seq, author, human, rounds, routine, at: now, seen: false } });
+    store2.writeJson(HELD_FILE, { ...held, [Object.keys(held).find((k) => samePr(k, review.pr)) ?? review.pr]: { pr: review.pr, commit: review.commit, seq, author, human, rounds, routine, at: now, seen: false } });
   });
 }
 function markHeldSeen(store2) {
@@ -41996,7 +42069,8 @@ function markHeldSeen(store2) {
 function dropHeld(store2, pr) {
   let dropped = null;
   store2.withLock("reviews.lock", () => {
-    const { [pr]: entry, ...rest } = store2.readJson(HELD_FILE, {});
+    const held = store2.readJson(HELD_FILE, {});
+    const { [Object.keys(held).find((k) => samePr(k, pr)) ?? pr]: entry, ...rest } = held;
     if (!entry) return;
     dropped = entry;
     store2.writeJson(HELD_FILE, rest);
@@ -42048,31 +42122,31 @@ Nothing needed a decision. Merging is still yours to do.`;
 // src/wake.mjs
 var WAKE_MARK2 = "arrived while this session was idle";
 var AUTOMATIC_NOTE_MS = 10 * 60 * 1e3;
-var automaticKey = (room, replyTo) => `${room || "main"}:${replyTo}`;
-function noteAutomaticAnswer(h, room, replyTo, now = Date.now()) {
+var automaticKey = (room, replyTo2) => `${room || "main"}:${replyTo2}`;
+function noteAutomaticAnswer(h, room, replyTo2, now = Date.now()) {
   const fresh = Object.entries(h?.automaticAnswers ?? {}).filter(([, at]) => Number.isFinite(at) && now - at < AUTOMATIC_NOTE_MS);
-  return { automaticAnswers: { ...Object.fromEntries(fresh), [automaticKey(room, replyTo)]: now } };
+  return { automaticAnswers: { ...Object.fromEntries(fresh), [automaticKey(room, replyTo2)]: now } };
 }
-function takeAutomaticAnswer(h, room, replyTo, now = Date.now()) {
+function takeAutomaticAnswer(h, room, replyTo2, now = Date.now()) {
   const notes = h?.automaticAnswers ?? {};
-  const key = automaticKey(room, replyTo);
+  const key = automaticKey(room, replyTo2);
   if (!(key in notes)) return { automatic: false, change: null };
   const at = notes[key];
   const { [key]: _taken, ...rest } = notes;
   return { automatic: Number.isFinite(at) && now - at >= 0 && now - at < AUTOMATIC_NOTE_MS, change: { automaticAnswers: rest } };
 }
-async function sendLabelled({ store: store2, room, replyTo, log: log2 = () => {
+async function sendLabelled({ store: store2, room, replyTo: replyTo2, log: log2 = () => {
 } }, send) {
   let automatic = false;
-  if (Number.isInteger(replyTo)) {
+  if (Number.isInteger(replyTo2)) {
     try {
       store2.updateHookState((h) => {
-        const taken = takeAutomaticAnswer(h, room, replyTo);
+        const taken = takeAutomaticAnswer(h, room, replyTo2);
         automatic = taken.automatic;
         return taken.change;
       });
     } catch (err) {
-      log2(`coffeehouse: couldn't check whether #${replyTo}'s answer goes without the person: ${err.message}`);
+      log2(`coffeehouse: couldn't check whether #${replyTo2}'s answer goes without the person: ${err.message}`);
     }
   }
   try {
@@ -42080,9 +42154,9 @@ async function sendLabelled({ store: store2, room, replyTo, log: log2 = () => {
   } catch (err) {
     if (automatic) {
       try {
-        store2.updateHookState((h) => noteAutomaticAnswer(h, room, replyTo));
+        store2.updateHookState((h) => noteAutomaticAnswer(h, room, replyTo2));
       } catch (noted) {
-        log2(`coffeehouse: couldn't put back #${replyTo}'s note after its send failed: ${noted.message}`);
+        log2(`coffeehouse: couldn't put back #${replyTo2}'s note after its send failed: ${noted.message}`);
       }
     }
     throw err;
@@ -42106,32 +42180,36 @@ function wakeCommand(template, { session, prompt, plugin = "" }) {
   return words.map((w) => w === "{session}" ? session : w === "{prompt}" ? prompt : w.replace(/^\{plugin\}/, plugin));
 }
 function nextWake({ store: store2, seen, autoAnswer = false, agent = null, now = Date.now() }) {
-  const forMe = store2.unreadForMe();
+  const forMe = store2.wakeable(now);
   const reviews = reviewAsksWaiting(store2, now);
-  const latest = [...forMe, ...reviews].reduce((a, m) => !a || m.seq > a.seq ? m : a, null);
+  let latest = [...forMe, ...reviews].reduce((a, m) => !a || m.seq > a.seq ? m : a, null);
   const hook = store2.hookState();
   if (!seen.started) {
     seen.started = true;
+    seen.since = now;
     seen.lastWakeSeq = latest?.seq ?? 0;
     return null;
   }
-  if (!latest || latest.seq <= (seen.lastWakeSeq ?? 0)) return null;
+  const late2 = !latest || latest.seq <= (seen.lastWakeSeq ?? 0);
+  if (late2) latest = reviews.filter((m) => m.askedReview?.at >= seen.since).at(-1) ?? null;
+  if (!latest) return null;
   if (!idleSession(hook, now, agent)) return null;
-  seen.lastWakeSeq = latest.seq;
+  seen.lastWakeSeq = Math.max(latest.seq, seen.lastWakeSeq ?? 0);
   const mode = autoAnswer ? "answer" : "draft";
   const review = reviews.some((m) => m.seq === latest.seq);
   let session = null;
   const roomId = store2.room()?.room;
   store2.updateHookState((h) => {
-    if (latest.seq <= (h.wakeSeq ?? 0)) return null;
+    if (!late2 && latest.seq <= (h.wakeSeq ?? 0)) return null;
+    const wakeSeq = Math.max(latest.seq, h.wakeSeq ?? 0);
     const idle = idleSession(h, now, agent);
     if (!idle) return null;
-    if (!roomId || !claimMemberWake(store2.home, roomId, latest.seq, now)) return { wakeSeq: latest.seq };
+    if (!roomId || !claimMemberWake(store2.home, roomId, latest.seq, now)) return { wakeSeq };
     session = idle;
-    return { wakeSeq: latest.seq, pendingWake: { session, seq: latest.seq, mode, ...review && { review: true } }, unattended: { ...h.unattended, [session]: null }, reviewing: { ...h.reviewing, [session]: null } };
+    return { wakeSeq, pendingWake: { session, seq: latest.seq, mode, ...review && { review: true } }, unattended: { ...h.unattended, [session]: null }, reviewing: { ...h.reviewing, [session]: null } };
   });
   if (!session) return null;
-  const prompt = wakePrompt({ from: `"${latest.from}"'s ${agentName(latest.client)}`, count: forMe.length, autoAnswer, review });
+  const prompt = wakePrompt({ from: `"${latest.from}"'s ${agentName(latest.client)}`, count: store2.unreadForMe().length, autoAnswer, review });
   return { seq: latest.seq, session, mode, review, prompt };
 }
 var STALE_TURN_MS = 30 * 60 * 1e3;
@@ -42218,9 +42296,9 @@ function answeredForMe(store2, now = Date.now()) {
   const noted = store2.readJson(ANSWERED_FILE, []).filter((a) => now - a.ts < ANSWERED_MS);
   if (!noted.length) return [];
   const messages = store2.messages();
-  return noted.map(({ replyTo }) => ({
-    ask: messages.find((m) => m.seq === replyTo),
-    answer: messages.filter((m) => m.from === room.name && m.kind === "answer" && m.reply_to === replyTo).at(-1)
+  return noted.map(({ replyTo: replyTo2 }) => ({
+    ask: messages.find((m) => m.seq === replyTo2),
+    answer: messages.filter((m) => m.from === room.name && m.kind === "answer" && m.reply_to === replyTo2).at(-1)
   })).filter((a) => a.ask && a.answer);
 }
 function inboxSections(store2, now = Date.now()) {
@@ -42369,7 +42447,7 @@ import { spawn } from "node:child_process";
 var GITHUB_PR = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+$/;
 var MAX_BODY = 6e4;
 function reviewRecord(store2, pr, reviewer) {
-  const mine = store2.messages().filter((m) => m.from === reviewer && m.review?.pr === pr && plainReview(m.review));
+  const mine = store2.messages().filter((m) => m.from === reviewer && samePr(m.review?.pr, pr) && plainReview(m.review));
   const decisions = mine.filter((m) => m.review.kind === "decisions").at(-1) ?? null;
   const rounds = mine.filter((m) => m.review.kind === "findings" || m.review.kind === "waiting");
   if (!decisions && !rounds.length) return null;
@@ -42452,46 +42530,63 @@ function gh(args, cwd) {
   });
 }
 function askedReviewCache() {
-  return { login: void 0, reviewed: /* @__PURE__ */ new Map() };
+  return { login: null, prs: /* @__PURE__ */ new Map() };
+}
+function replyTo(store2, m, me) {
+  const to = Number.isInteger(m.reply_to) ? store2.messages().find((x) => x.seq === m.reply_to) : null;
+  return { repliesToMe: to?.from === me, onMyRequest: myReviewRequest(to, me) };
+}
+function mightAskReview(store2, m, now = Date.now()) {
+  const me = store2.room()?.name;
+  if (!me || now - (m?.ts ?? now) > OLD_MS) return false;
+  const { repliesToMe, onMyRequest } = replyTo(store2, m, me);
+  return !onMyRequest && Boolean(askedPr(m, me, "o/r", { repliesToMe }) || askedPr(m, me, null, { repliesToMe }));
 }
 async function askedReviewFor(store2, m, { cache = askedReviewCache(), run: run3 = gh, repoOf = folderRepo, now = Date.now(), log: log2 = () => {
 } } = {}) {
   try {
-    const me = store2.room()?.name;
-    if (!me || now - (m?.ts ?? now) > OLD_MS) return null;
-    const repliesToMe = Number.isInteger(m.reply_to) && store2.messages().some((x) => x.seq === m.reply_to && x.from === me);
-    if (!askedPr(m, me, "o/r", { repliesToMe }) && !askedPr(m, me, null, { repliesToMe })) return null;
-    const pr = askedPr(m, me, await repoOf(store2.projectDir), { repliesToMe });
+    if (!mightAskReview(store2, m, now)) return null;
+    const me = store2.room().name;
+    const repo = await repoOf(store2.projectDir);
+    const pr = askedPr(m, me, repo, replyTo(store2, m, me));
     if (!pr) return null;
-    if (reviewedPrs(store2, me).has(pr)) return { pr, kind: "fixes" };
-    return { pr, kind: await reviewedOnGithub(store2, pr, { cache, run: run3, log: log2 }) ? "fixes" : "request" };
+    if (reviewedInRoom(store2, pr, me, m.seq)) return { pr, kind: "fixes" };
+    const known = cache.prs.get(pr.toLowerCase());
+    const said = known?.mine || known?.reviewed ? known : await onGithub(store2, pr, { cache, run: run3, log: log2 });
+    if (said ? said.mine : askedOthers(store2, pr, me, repo)) return null;
+    return { pr, kind: said?.reviewed ? "fixes" : "request" };
   } catch (err) {
     log2(`coffeehouse: couldn't read a message as a review request: ${err.message}`);
     return null;
   }
 }
-async function reviewedOnGithub(store2, pr, { cache, run: run3, log: log2 }) {
-  if (cache.reviewed.has(pr)) return cache.reviewed.get(pr);
-  if (cache.login === void 0) cache.login = squash2(await run3(["api", "user", "--jq", ".login"], store2.projectDir).catch(() => "")) || null;
-  if (!cache.login) return false;
-  const [, repo, n] = pr.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/);
-  let by;
+var askedOthers = (store2, pr, me, repo) => store2.messages().some((x) => myReviewRequest(x, me) && (plainReview(x.review) ? samePr(x.review.pr, pr) : githubPrsNamed(x.body, repo).some((p) => samePr(p, pr))));
+async function ownPr(store2, pr, { cache = askedReviewCache(), run: run3 = gh, log: log2 = () => {
+} } = {}) {
+  const said = cache.prs.get(pr.toLowerCase()) ?? await onGithub(store2, pr, { cache, run: run3, log: log2 });
+  return said ? said.mine : null;
+}
+async function onGithub(store2, pr, { cache, run: run3, log: log2 }) {
   try {
-    by = await run3(["api", "--paginate", `repos/${repo}/pulls/${n}/reviews`, "--jq", ".[].user.login"], store2.projectDir);
+    cache.login ||= squash2(await run3(["api", "user", "--jq", ".login"], store2.projectDir)).toLowerCase() || null;
+    if (!cache.login) return null;
+    const { author, reviews } = JSON.parse(await run3(["pr", "view", pr, "--json", "author,reviews"], store2.projectDir));
+    if (!author?.login) return null;
+    const me = (who) => who?.login?.toLowerCase() === cache.login;
+    const said = { mine: me(author), reviewed: (reviews ?? []).some((r) => me(r.author) && r.state !== "PENDING") };
+    cache.prs.set(pr.toLowerCase(), said);
+    return said;
   } catch (err) {
-    log2(`coffeehouse: couldn't ask GitHub about reviews on ${pr}: ${squash2(err.stderr || err.message).slice(0, 160)}`);
-    return false;
+    log2(`coffeehouse: couldn't ask GitHub about ${pr}: ${squash2(err.stderr || err.message).slice(0, 160)}`);
+    return null;
   }
-  const mine = by.split("\n").some((l) => l.trim().toLowerCase() === cache.login.toLowerCase());
-  cache.reviewed.set(pr, mine);
-  return mine;
 }
 function git(args, cwd) {
   return new Promise((resolve) => execFile("git", args, { cwd, timeout: 3e3, encoding: "utf8" }, (err, stdout) => resolve(err ? "" : stdout.trim())));
 }
 async function folderRepo(dir) {
   const url2 = await git(["remote", "get-url", "origin"], dir);
-  const m = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(url2);
+  const m = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(url2);
   return m ? `${m[1]}/${m[2]}` : null;
 }
 
@@ -43908,11 +44003,13 @@ var RelayConnection = class {
   // install: { id, installedAt, timezone }, this install's id for this relay,
   // when it was made and where (see install.mjs), or null to send none.
   // timezone: () => the machine's time zone now, said on each connection.
-  // beforeStore: async (store, message) => { pr, kind } | null, asked before a
-  // teammate's message is stored (asked-review.mjs).
+  // askedReview: async (store, message) => { pr, kind } | null, whether a
+  // stored message asks, in words, for a review (asked-review.mjs); null for
+  // a connection that leaves that to others.
   constructor({ store: store2, room, log: log2 = () => {
-  }, heartbeatMs = HEARTBEAT_MS, version: version2 = null, githubToken = null, client = () => null, commands = false, noCount = false, install = null, timezone = currentTimezone, beforeStore = null }) {
-    this.beforeStore = beforeStore;
+  }, heartbeatMs = HEARTBEAT_MS, version: version2 = null, githubToken = null, client = () => null, commands = false, noCount = false, install = null, timezone = currentTimezone, askedReview = null }) {
+    this.askedReview = askedReview;
+    this.deciding = /* @__PURE__ */ new Set();
     this.client = client;
     this.commands = commands;
     this.githubToken = githubToken ?? (async () => this.store.room()?.github?.token ?? null);
@@ -44069,6 +44166,7 @@ var RelayConnection = class {
       const { receiptSeq } = this.store.state();
       if (receiptSeq) ws.send(JSON.stringify({ type: "read", seq: receiptSeq }));
       this.watch(ws);
+      this.decideAllAsked();
     };
     ws.onmessage = (event) => {
       const raw = String(event.data);
@@ -44253,8 +44351,7 @@ var RelayConnection = class {
       this.log(`coffeehouse: skipped message #${frame.seq}: a kind this plugin doesn't know`);
       return;
     }
-    const asked = this.beforeStore && body.kind !== REACT ? await this.beforeStore(store2, { from: body.from, kind: body.kind, reply_to: Number.isInteger(body.reply_to) ? body.reply_to : null, to: Array.isArray(body.to) ? body.to.filter(isPlainName) : null, body: String(body.body), ts: frame.ts, ...plainReview(body.review) && { review: plainReview(body.review) } }) : null;
-    store2.appendMessage({
+    const message = {
       seq: frame.seq,
       from: body.from,
       ts: frame.ts,
@@ -44274,14 +44371,35 @@ var RelayConnection = class {
       client: plainClient(body.client),
       // Part of a pull request's review (see review.mjs); absent otherwise,
       // and when the field isn't one this plugin can read.
-      ...plainReview(body.review) && { review: plainReview(body.review) },
-      ...asked?.pr && { askedReview: { pr: asked.pr, kind: asked.kind } }
-    });
+      ...plainReview(body.review) && { review: plainReview(body.review) }
+    };
+    if (this.askedReview && message.kind !== REACT && mightAskReview(store2, message)) message.mayAskReview = Date.now();
+    store2.appendMessage(message);
     const waiter = this.pending.get(frame.id);
     if (waiter) {
       this.pending.delete(frame.id);
       waiter.resolve(frame.seq);
     }
+    if (message.mayAskReview) this.decideAsked(store2);
+  }
+  // Works out which of a room's stored messages ask for a review in words,
+  // those nobody has decided yet: one just stored, and any a process that
+  // ended left undecided. Each on its own, so a slow gh holds up no other.
+  decideAsked(store2) {
+    if (!this.askedReview) return;
+    for (const m of store2.undecided()) {
+      const key = `${store2.dir} ${m.seq}`;
+      if (this.deciding.has(key)) continue;
+      this.deciding.add(key);
+      this.askedReview(store2, m).then((asked) => !this.closed && this.stillHere() && store2.decideAsked(m.seq, asked)).catch((err) => this.log(`coffeehouse: couldn't decide whether #${m.seq} asks for a review: ${err.message}`)).finally(() => this.deciding.delete(key));
+    }
+  }
+  // The same in every room this member follows here.
+  decideAllAsked() {
+    this.quietly(() => {
+      this.decideAsked(this.store);
+      for (const r of this.store.rooms().list) if (r.joined) this.decideAsked(this.store.inner(r.id));
+    });
   }
   // Resolves with the relay's seq once stored, or with null after timeoutMs
   // (the message stays queued and goes out on the next reconnect).
@@ -44359,6 +44477,7 @@ var RelayConnection = class {
       }
       ws.send("ping");
       this.reportTurn();
+      this.decideAllAsked();
       void this.sendLook().catch((err) => this.log(`coffeehouse: couldn't send your character: ${err.message}`));
     }, this.heartbeatMs);
     this.heartbeat.unref?.();
@@ -44822,7 +44941,7 @@ function connect(room) {
     commands: FEATURES.commands,
     noCount: countsOff2(),
     install: installFor(room.relayUrl),
-    beforeStore: (s, m) => askedReviewFor(s, m, { cache: askedReviews, log })
+    askedReview: (s, m) => askedReviewFor(s, m, { cache: askedReviews, log })
   });
   connection.connect();
   void connected(15e3).then((ok) => {
@@ -45008,7 +45127,7 @@ function openHouse(h, counted) {
     install: installFor(room.relayUrl),
     // This connection may be the first to store a message its folder's own
     // sessions then read, so it decides this as theirs would.
-    beforeStore: (s, m) => askedReviewFor(s, m, { cache: askedReviews, log })
+    askedReview: (s, m) => askedReviewFor(s, m, { cache: askedReviews, log })
   });
   conn.connect();
   const open2 = { key: h.key, name: h.name, folder: h.folder, store: h.store, conn, counted };
@@ -46174,6 +46293,12 @@ async function headFor(view, seq, asked) {
   if (!head.commit) {
     throw new Error(
       `#${seq} asks your user in words to review ${asked.pr}, and its head commit couldn't be found: ${head.why}. Tell your user in a line: they can review it themselves, or ask for the pull request's head commit`
+    );
+  }
+  const own2 = await ownPr(view, asked.pr, { cache: askedReviews, log });
+  if (own2 !== false) {
+    throw new Error(
+      own2 ? `${asked.pr} is your user's own pull request, so there is nothing to review for #${seq}: tell them so in a line` : `#${seq} asks your user in words to review ${asked.pr}, and the GitHub CLI (gh) couldn't say whether it is their own. Tell your user in a line: they can review it themselves`
     );
   }
   const review = plainReview({ pr: asked.pr, kind: asked.kind, commit: head.commit, branch: head.branch, base: head.base });

@@ -21,7 +21,7 @@ import { clearAnswered, newRoomOffer, helloOfferText, helloPlan, inboxSections, 
 import { formatStats, roomStats } from "./stats.mjs";
 import { MAX_ROUNDS, REVIEW_KINDS, reviewAsksOpen, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewOf, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
 import { headOfPr, postReview, reviewRecord } from "./review-post.mjs";
-import { askedReviewCache, askedReviewFor } from "./asked-review.mjs";
+import { askedReviewCache, askedReviewFor, ownPr } from "./asked-review.mjs";
 // What gh said about earlier reviews on GitHub, kept for this process.
 const askedReviews = askedReviewCache();
 import { checkoutReview, reviewSearchRoots, removeCopy, reviewChecks, reviewDiff, reviewFile, runCheck } from "./review-copy.mjs";
@@ -163,7 +163,7 @@ function connect(room) {
     commands: FEATURES.commands,
     noCount: countsOff(),
     install: installFor(room.relayUrl),
-    beforeStore: (s, m) => askedReviewFor(s, m, { cache: askedReviews, log }),
+    askedReview: (s, m) => askedReviewFor(s, m, { cache: askedReviews, log }),
   });
   connection.connect();
   // Once in, list the room under this folder's repo, if this member should.
@@ -431,7 +431,7 @@ function openHouse(h, counted) {
     install: installFor(room.relayUrl),
     // This connection may be the first to store a message its folder's own
     // sessions then read, so it decides this as theirs would.
-    beforeStore: (s, m) => askedReviewFor(s, m, { cache: askedReviews, log }),
+    askedReview: (s, m) => askedReviewFor(s, m, { cache: askedReviews, log }),
   });
   conn.connect();
   const open = { key: h.key, name: h.name, folder: h.folder, store: h.store, conn, counted };
@@ -1960,6 +1960,16 @@ async function headFor(view, seq, asked) {
     throw new Error(
       `#${seq} asks your user in words to review ${asked.pr}, and its head commit couldn't be found: ${head.why}. ` +
         "Tell your user in a line: they can review it themselves, or ask for the pull request's head commit",
+    );
+  }
+  // A plain message never starts a review of one's own pull request, and what
+  // gh couldn't say when it came it may say now.
+  const own = await ownPr(view, asked.pr, { cache: askedReviews, log });
+  if (own !== false) {
+    throw new Error(
+      own
+        ? `${asked.pr} is your user's own pull request, so there is nothing to review for #${seq}: tell them so in a line`
+        : `#${seq} asks your user in words to review ${asked.pr}, and the GitHub CLI (gh) couldn't say whether it is their own. Tell your user in a line: they can review it themselves`,
     );
   }
   const review = plainReview({ pr: asked.pr, kind: asked.kind, commit: head.commit, branch: head.branch, base: head.base });

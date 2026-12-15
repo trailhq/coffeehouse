@@ -15,6 +15,7 @@ import { nameSkeleton, plainLook } from "./badge.mjs";
 import { signInToRelay } from "./github.mjs";
 import { KINDS, REACT, REACTIONS, isPlainName, isRoomId, isRoomName, isVersion, leftMembership, membershipElsewhere, settings } from "./store.mjs";
 import { plainClient } from "./agent.mjs";
+import { mightAskReview } from "./asked-review.mjs";
 import { plainReview } from "./review.mjs";
 import { restoreFormerToken } from "./rooms.mjs";
 import { RELAY_FALLBACK } from "./relay-move.mjs";
@@ -179,10 +180,12 @@ export class RelayConnection {
   // install: { id, installedAt, timezone }, this install's id for this relay,
   // when it was made and where (see install.mjs), or null to send none.
   // timezone: () => the machine's time zone now, said on each connection.
-  // beforeStore: async (store, message) => { pr, kind } | null, asked before a
-  // teammate's message is stored (asked-review.mjs).
-  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null, githubToken = null, client = () => null, commands = false, noCount = false, install = null, timezone = currentTimezone, beforeStore = null }) {
-    this.beforeStore = beforeStore;
+  // askedReview: async (store, message) => { pr, kind } | null, whether a
+  // stored message asks, in words, for a review (asked-review.mjs); null for
+  // a connection that leaves that to others.
+  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null, githubToken = null, client = () => null, commands = false, noCount = false, install = null, timezone = currentTimezone, askedReview = null }) {
+    this.askedReview = askedReview;
+    this.deciding = new Set(); // the messages askedReview is looking at now
     this.client = client;
     this.commands = commands;
     this.githubToken = githubToken ?? (async () => this.store.room()?.github?.token ?? null);
@@ -387,6 +390,7 @@ export class RelayConnection {
       const { receiptSeq } = this.store.state();
       if (receiptSeq) ws.send(JSON.stringify({ type: "read", seq: receiptSeq }));
       this.watch(ws);
+      this.decideAllAsked();
     };
 
     ws.onmessage = (event) => {
@@ -626,11 +630,7 @@ export class RelayConnection {
       this.log(`coffeehouse: skipped message #${frame.seq}: a kind this plugin doesn't know`);
       return;
     }
-    // Before it is stored, so whatever wakes for it reads it whole: whether
-    // it asks this person, in words, to review a pull request (see
-    // asked-review.mjs). Kept on this device only.
-    const asked = this.beforeStore && body.kind !== REACT ? await this.beforeStore(store, { from: body.from, kind: body.kind, reply_to: Number.isInteger(body.reply_to) ? body.reply_to : null, to: Array.isArray(body.to) ? body.to.filter(isPlainName) : null, body: String(body.body), ts: frame.ts, ...(plainReview(body.review) && { review: plainReview(body.review) }) }) : null;
-    store.appendMessage({
+    const message = {
       seq: frame.seq,
       from: body.from,
       ts: frame.ts,
@@ -651,8 +651,13 @@ export class RelayConnection {
       // Part of a pull request's review (see review.mjs); absent otherwise,
       // and when the field isn't one this plugin can read.
       ...(plainReview(body.review) && { review: plainReview(body.review) }),
-      ...(asked?.pr && { askedReview: { pr: asked.pr, kind: asked.kind } }),
-    });
+    };
+    // Whether it may ask this person, in words, to review a pull request.
+    // Stored with it, so a wake waits for the answer (see undecided in
+    // store.mjs), which takes git and gh and so comes after: nothing else, my
+    // own sends among it, waits behind them.
+    if (this.askedReview && message.kind !== REACT && mightAskReview(store, message)) message.mayAskReview = Date.now();
+    store.appendMessage(message);
     // My own messages need no read mark: unread() never counts them. Marking
     // them read here would also mark a teammate's message that arrived just
     // before as read, unseen.
@@ -662,6 +667,31 @@ export class RelayConnection {
       this.pending.delete(frame.id);
       waiter.resolve(frame.seq);
     }
+    if (message.mayAskReview) this.decideAsked(store);
+  }
+
+  // Works out which of a room's stored messages ask for a review in words,
+  // those nobody has decided yet: one just stored, and any a process that
+  // ended left undecided. Each on its own, so a slow gh holds up no other.
+  decideAsked(store) {
+    if (!this.askedReview) return;
+    for (const m of store.undecided()) {
+      const key = `${store.dir} ${m.seq}`;
+      if (this.deciding.has(key)) continue;
+      this.deciding.add(key);
+      this.askedReview(store, m)
+        .then((asked) => !this.closed && this.stillHere() && store.decideAsked(m.seq, asked))
+        .catch((err) => this.log(`coffeehouse: couldn't decide whether #${m.seq} asks for a review: ${err.message}`))
+        .finally(() => this.deciding.delete(key));
+    }
+  }
+
+  // The same in every room this member follows here.
+  decideAllAsked() {
+    this.quietly(() => {
+      this.decideAsked(this.store);
+      for (const r of this.store.rooms().list) if (r.joined) this.decideAsked(this.store.inner(r.id));
+    });
   }
 
   // Resolves with the relay's seq once stored, or with null after timeoutMs
@@ -743,6 +773,7 @@ export class RelayConnection {
       }
       ws.send("ping");
       this.reportTurn();
+      this.decideAllAsked();
       void this.sendLook().catch((err) => this.log(`coffeehouse: couldn't send your character: ${err.message}`));
     }, this.heartbeatMs);
     this.heartbeat.unref?.();

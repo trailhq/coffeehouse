@@ -8,7 +8,7 @@
 // or requesting changes on the host is the person's own act.
 
 import { spawn } from "node:child_process";
-import { plainReview } from "./review.mjs";
+import { plainReview, samePr } from "./review.mjs";
 
 const GITHUB_PR = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+$/;
 const MAX_BODY = 60_000;
@@ -16,7 +16,7 @@ const MAX_BODY = 60_000;
 // What goes on the pull request: the reviewer's decisions, then each round of
 // routine findings their agent sent, oldest first, as the room has them.
 export function reviewRecord(store, pr, reviewer) {
-  const mine = store.messages().filter((m) => m.from === reviewer && m.review?.pr === pr && plainReview(m.review));
+  const mine = store.messages().filter((m) => m.from === reviewer && samePr(m.review?.pr, pr) && plainReview(m.review));
   const decisions = mine.filter((m) => m.review.kind === "decisions").at(-1) ?? null;
   const rounds = mine.filter((m) => m.review.kind === "findings" || m.review.kind === "waiting");
   if (!decisions && !rounds.length) return null;

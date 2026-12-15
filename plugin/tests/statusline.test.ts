@@ -1197,6 +1197,24 @@ test('wakeFor: a review request that arrives mid-turn and is read there wakes on
   expect(wakeFor(read as never, seen3, idle)).toBe(undefined)
 })
 
+test('wakeFor: one still being read for a review request waits, and wakes once it is one, even after a newer message', () => {
+  const seen = freshSeen()
+  const idle = { interactive: true, busy: false, typing: false }
+  const quiet = { ...ME, unreadForMe: 0, latestForMe: null, wakeSeq: 0 }
+  wakeFor(quiet as never, seen, idle)
+  seen.isFirstPoll = false
+  const asked = { ...quiet, unreadForMe: 1, latestForMe: { seq: 4, from: 'Anay', kind: 'ask' } }
+  expect(wakeFor(asked as never, seen, idle)).toBe(undefined)
+  const lunch = { ...quiet, unreadForMe: 2, latestForMe: { seq: 5, from: 'Shrish', kind: 'ask' }, wakeSeq: 5 }
+  expect(wakeFor(lunch as never, seen, idle)).toBe(5)
+  const late = { ...lunch, reviewAsks: 1, reviewAsk: { seq: 4, from: 'Anay', at: Date.now() } }
+  expect(wakeFor(late as never, seen, { ...idle, busy: true })).toBe(undefined)
+  expect(wakeFor(late as never, seen, idle)).toBe(4)
+  expect(wakeLine(late as never, true)).toContain("from Anay's Claude")
+  // One that was a request before this session looked is its baseline.
+  expect(wakeFor({ ...late, reviewAsk: { seq: 4, from: 'Anay', at: 1 } } as never, seen, idle)).toBe(undefined)
+})
+
 // Found in review on 2026-12-10: a lunch question woke a review turn because a
 // review request was still waiting. Only the request's own wake reviews.
 test('a wake for an ordinary message while a review request waits is no review', () => {

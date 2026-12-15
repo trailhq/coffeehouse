@@ -1018,26 +1018,33 @@ const PR_162 = "https://github.com/trailhq/coffeehouse/pull/162";
 const MSG_764 = "PR #162 is smaller now (I dropped the migration and the second endpoint). Could you take another look?";
 
 // A connection whose messages from Karthik go through the arrival check, with
-// a fake gh: `reviewers` is who has a review on each pull request.
-async function arrivals(store, { reviewers = {}, login = "rushabhnagda11" } = {}) {
+// a fake gh: `reviewers` is who has a review on each pull request, `authors`
+// whose it is. `gate`: a promise gh waits on before it answers (a slow gh).
+// deliver waits for the decision, unless the gh is slow.
+async function arrivals(store, { reviewers = {}, authors = {}, login = "rushabhnagda11", gate = null } = {}) {
   const { RelayConnection } = await import("../src/relay-client.mjs");
   const { encrypt } = await import("../src/crypto.mjs");
   const { askedReviewFor, askedReviewCache } = await import("../src/asked-review.mjs");
   const calls = [];
   const run = async (args) => {
     calls.push(args.join(" "));
+    if (gate) await gate;
     if (args[1] === "user") return `${login}\n`;
-    const n = args.find((a) => a.startsWith("repos/"))?.match(/pulls\/(\d+)\//)?.[1];
-    return (reviewers[n] ?? []).join("\n");
+    const n = args[2].split("/").at(-1);
+    return JSON.stringify({ author: { login: authors[n] ?? "karthik-gh" }, reviews: (reviewers[n] ?? []).map((l) => ({ author: { login: l }, state: "COMMENTED" })) });
   };
   const cache = askedReviewCache();
   const info = store.room();
-  const conn = new RelayConnection({ store, room: info, beforeStore: (s, m) => askedReviewFor(s, m, { cache, run, repoOf: async () => "trailhq/coffeehouse" }) });
+  const conn = new RelayConnection({ store, room: info, askedReview: (s, m) => askedReviewFor(s, m, { cache, run, repoOf: async () => "trailhq/coffeehouse" }) });
   const deliver = async (seq, body, extra = {}) => {
     const sealed = { v: 1, kind: "ask", body, from: "Karthik", id: `m${seq}`, to: [info.name], ...extra };
     await conn.handle(JSON.stringify({ type: "msg", seq, ts: Date.now(), from: sealed.from, id: `m${seq}`, payload: await encrypt(info.key, sealed, info.room) }));
+    if (!gate) await decided();
   };
-  return { conn, deliver, calls };
+  const decided = async () => {
+    while (conn.deciding.size) await new Promise((r) => setTimeout(r, 2));
+  };
+  return { conn, deliver, calls, decided };
 }
 
 test("asking in words to look at one pull request is what a review request is; a mention, an ask of someone else, or a bare #162 isn't", async () => {
@@ -1049,7 +1056,10 @@ test("asking in words to look at one pull request is what a review request is; a
     "Can you review PR #170 when you get a chance?",
     "PTAL: https://github.com/trailhq/coffeehouse/pull/170",
     "Pushed the fix to pull request 170, please have a look",
-    "trailhq/coffeehouse#170 is ready for review",
+    "Could you please review trailhq/coffeehouse#170?",
+    "Would you mind taking another look at PR #170?",
+    "I'll be out today, but can you give PR #170 a quick look?",
+    "Don't wait for CI: please review PR #170.",
     "could you check it? PR 170",
   ];
   for (const body of yes) assert.ok(askedPr(m(body), "Rushabh", repo), body);
@@ -1079,13 +1089,14 @@ test("#764 with no earlier review is a review request: it wakes a review turn, w
   nextWake({ store, seen });
   const { conn, deliver, calls } = await arrivals(store, { reviewers: { 162: ["anaynanonets"] } });
   await deliver(764, MSG_764);
-  assert.deepEqual(store.messages().find((x) => x.seq === 764).askedReview, { pr: PR_162, kind: "request" });
+  const { at, ...read } = store.messages().find((x) => x.seq === 764).askedReview;
+  assert.deepEqual(read, { pr: PR_162, kind: "request" });
   const woke = nextWake({ store, seen });
   assert.equal(woke?.seq, 764);
   assert.equal(woke.review, true, "its wake is a review turn");
   assert.deepEqual(reviewAsksOpen(store).map((x) => [x.seq, x.review.kind, x.review.pr]), [[764, "request", PR_162]]);
   assert.equal(reviewAskFor(store, 764).review.commit, null, "its commit is the pull request's head, taken at checkout");
-  assert.deepEqual(calls, ["api user --jq .login", "api --paginate repos/trailhq/coffeehouse/pulls/162/reviews --jq .[].user.login"], "gh is asked only whether I reviewed it");
+  assert.deepEqual(calls, ["api user --jq .login", `pr view ${PR_162} --json author,reviews`], "gh is asked only whose it is and whether I reviewed it");
   const status = JSON.parse(execFileSync(process.execPath, [HOOK, "status"], { env: { PATH: process.env.PATH, HOME: home, CLAUDE_PROJECT_DIR: folder } }).toString());
   assert.deepEqual(status.needsYou.find((x) => x.seq === 764)?.review, { kind: "request", pr: PR_162 }, "the pane's card offers the review");
   hook("prompt", { home, folder, input: { prompt: woke.prompt } });
@@ -1169,18 +1180,227 @@ test("the review of one asked in words works on the pull request's head, taken o
   store.appendMessage(ask(3, { from: "Karthik", to: ["Rushabh"], body: MSG_764, askedReview: { pr: PR_162, kind: "request" } }));
   const bin = tmp("coffeehouse-fake-gh-");
   const head = "d".repeat(40);
-  fs.writeFileSync(path.join(bin, "gh"), `#!/bin/sh\necho "$@" >> "${bin}/calls"\necho '{"headRefOid":"${head}","headRefName":"smaller","baseRefName":"main"}'\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, "gh"), `#!/bin/sh\necho "$@" >> "${bin}/calls"\n[ "$2" = user ] && echo rushabh-gh && exit\necho '{"author":{"login":"karthik-gh"},"reviews":[],"headRefOid":"${head}","headRefName":"smaller","baseRefName":"main"}'\n`, { mode: 0o755 });
   const server = await startServer({ home, cwd: folder, env: { PATH: `${bin}:${process.env.PATH}`, COFFEEHOUSE_RELAY_URL: "http://127.0.0.1:9" } });
   try {
     await server.call("review", { action: "checkout", seq: 3 });
     await server.call("review", { action: "diff", seq: 3 });
     assert.deepEqual(store.readJson("review-heads.json", {})[3], { commit: head, branch: "smaller", base: "main" });
-    assert.equal(fs.readFileSync(path.join(bin, "calls"), "utf8").trim(), `pr view ${PR_162} --json headRefOid,headRefName,baseRefName`, "asked once, for that pull request");
+    assert.deepEqual(fs.readFileSync(path.join(bin, "calls"), "utf8").trim().split("\n"), [`pr view ${PR_162} --json headRefOid,headRefName,baseRefName`, "api user --jq .login", `pr view ${PR_162} --json author,reviews`], "asked once, for that pull request");
     fs.writeFileSync(path.join(bin, "gh"), "#!/bin/sh\necho 'HTTP 404: Not Found' >&2\nexit 1\n", { mode: 0o755 });
     store.appendMessage(ask(4, { from: "Karthik", to: ["Rushabh"], body: "Please re-review PR #162.", askedReview: { pr: PR_162, kind: "fixes" } }));
     const failed = await server.call("review", { action: "checkout", seq: 4 });
     assert.equal(failed.isError, true);
     assert.match(failed.text, /asks your user in words to review https:\/\/github\.com\/trailhq\/coffeehouse\/pull\/162, and its head commit couldn't be found: the GitHub CLI \(gh\) said: HTTP 404: Not Found/);
+  } finally {
+    await server.client.close();
+  }
+});
+
+// From Anay's review of #193: each of these started a review.
+const LINK_170 = "https://github.com/trailhq/coffeehouse/pull/170";
+for (const body of [
+  "I'll take a look at PR #170 this afternoon",
+  "I took another look at PR #170, all good now",
+  "don't review PR #170",
+  "Please don't review PR #170 yet",
+  `Sam wrote on the issue: "could you review ${LINK_170}"`,
+  `Sam wrote on the issue: 'could you review ${LINK_170}'`,
+  `Sam wrote on the issue: “could you review ${LINK_170}”`,
+  `Sam wrote on the issue: could you review ${LINK_170}`,
+  `> could you review ${LINK_170}\nDone, it's merged.`,
+  `Rushabh, I'll take a look at ${LINK_170} now`,
+]) {
+  test(`not a request to review: ${body.replace(/\n/g, " / ")}`, async () => {
+    const { askedPr } = await import("../src/review.mjs");
+    assert.equal(askedPr({ from: "Karthik", kind: "ask", to: ["Rushabh"], body }, "Rushabh", "trailhq/coffeehouse"), null);
+  });
+}
+
+test("an ask put to somebody else it names isn't mine", async () => {
+  const { askedPr } = await import("../src/review.mjs");
+  const m = { from: "Karthik", kind: "ask", to: ["Rushabh", "Sam"], body: "Sam, could you review PR #170? Rushabh, FYI." };
+  assert.equal(askedPr(m, "Rushabh", "trailhq/coffeehouse"), null);
+  assert.equal(askedPr(m, "Sam", "trailhq/coffeehouse"), LINK_170);
+});
+
+test("a pull request is the one in the repository the message names, else in the folder's own; names match in any case", async () => {
+  const { githubPrsNamed } = await import("../src/review.mjs");
+  const own = (body) => githubPrsNamed(body, "trailhq/coffeehouse");
+  const there = ["https://github.com/octocat/Hello-World/pull/12"];
+  for (const body of [
+    "Could you review PR #12 in octocat/Hello-World?",
+    "Could you review PR 12 in the octocat/Hello-World repo?",
+    "Could you review PR #12 (octocat/Hello-World)?",
+    "Could you review PR #12 in `octocat/Hello-World`?",
+    "Could you review PR #12 in https://github.com/octocat/Hello-World?",
+    "Could you review octocat/Hello-World PR #12?",
+    "Could you review octocat/Hello-World's pull request #12?",
+    "In octocat/Hello-World, could you review PR #12?",
+    "Could you review octocat/Hello-World#12?",
+    "Could you review https://github.com/octocat/Hello-World/pull/12? PR #12 in octocat/hello-world is small.",
+  ]) assert.deepEqual(own(body), there, body);
+  const here = ["https://github.com/trailhq/coffeehouse/pull/12"];
+  for (const body of [
+    "Could you review PR #12?",
+    "Could you review PR #12 in TrailHQ/Coffeehouse?",
+    "Could you review PR #12 in this repo?",
+    "Could you review PR #12 in the Coffeehouse repo?",
+    "Could you review PR #12? It fixes the race in src/wake.mjs.",
+    "Could you review PR #12 in plugin/hooks/room.tsx?",
+    "Could you review PR #12? https://github.com/TrailHQ/Coffeehouse/pull/12",
+  ]) assert.deepEqual(own(body), here, body);
+  assert.deepEqual(own("Could you review PR #12 in the Hello-World repo?"), [], "whose Hello-World isn't said, and it isn't this folder's");
+});
+
+test("an ask about a pull request in another repository starts a review of that one", async () => {
+  const { reviewAsksWaiting } = await import("../src/review.mjs");
+  const { store } = room({ name: "Rushabh" });
+  const { conn, deliver } = await arrivals(store);
+  await deliver(5, "Could you review PR #12 in octocat/Hello-World?");
+  await deliver(6, "Could you review PR #12?");
+  assert.deepEqual(reviewAsksWaiting(store).map((m) => m.review.pr), ["https://github.com/octocat/Hello-World/pull/12", "https://github.com/trailhq/coffeehouse/pull/12"]);
+  conn.close();
+});
+
+test("a reply to my own review request never starts a review, and neither does an ask about my own pull request", async () => {
+  const { reviewAsksOpen } = await import("../src/review.mjs");
+  const { store } = room({ name: "Rushabh" });
+  const now = Date.now();
+  store.appendMessage({ seq: 1, ts: now, from: "Rushabh", kind: "ask", to: ["Karthik"], body: "Review please", review: { pr: LINK_170, commit: "a".repeat(40), kind: "request" } });
+  store.appendMessage({ seq: 2, ts: now, from: "Rushabh", kind: "ask", to: ["Karthik"], body: "Could you review PR #171?" });
+  const { conn, deliver, calls } = await arrivals(store, { authors: { 172: "RushabhNagda11" } });
+  for (const [seq, reply_to] of [[3, 1], [4, 2]]) await deliver(seq, `Could you take a look at ${LINK_170} again?`, { kind: "answer", reply_to });
+  assert.deepEqual(calls, [], "settled from the room");
+  await deliver(5, "Could you review PR #172?");
+  assert.equal(calls.length, 2, "gh says whose #172 is");
+  assert.deepEqual(reviewAsksOpen(store), []);
+  conn.close();
+});
+
+test("with no gh to say whose it is, a pull request I asked others to review isn't reviewed", async () => {
+  const { askedReviewFor } = await import("../src/asked-review.mjs");
+  const { store } = room({ name: "Rushabh" });
+  store.appendMessage({ seq: 1, ts: Date.now(), from: "Rushabh", kind: "ask", to: ["Karthik"], body: "Review please", review: { pr: LINK_170.replace("trailhq", "TrailHQ"), commit: "a".repeat(40), kind: "request" } });
+  const run = async () => {
+    throw new Error("not logged in");
+  };
+  assert.equal(await askedReviewFor(store, { seq: 2, ts: Date.now(), from: "Karthik", kind: "ask", to: ["Rushabh"], body: "Could you look at PR #170?" }, { run, repoOf: async () => "trailhq/coffeehouse" }), null);
+});
+
+test("a gh that fails is asked again: signing in later tells a fixes round from a first request", async () => {
+  const { askedReviewFor, askedReviewCache } = await import("../src/asked-review.mjs");
+  const { store } = room({ name: "Rushabh" });
+  const cache = askedReviewCache();
+  let signedIn = false;
+  let prFails = true;
+  const run = async (args) => {
+    if (!signedIn) throw new Error("not logged in");
+    if (args[1] === "user") return "rushabh-gh\n";
+    if (prFails) throw new Error("HTTP 502");
+    return JSON.stringify({ author: { login: "karthik-gh" }, reviews: [{ author: { login: "rushabh-gh" }, state: "APPROVED" }] });
+  };
+  const ask = () => askedReviewFor(store, { seq: 9, ts: Date.now(), from: "Karthik", kind: "ask", to: ["Rushabh"], body: MSG_764 }, { cache, run, repoOf: async () => "trailhq/coffeehouse" });
+  assert.equal((await ask()).kind, "request");
+  signedIn = true;
+  assert.equal((await ask()).kind, "request");
+  prFails = false;
+  assert.equal((await ask()).kind, "fixes");
+});
+
+test("a slow gh holds up no message and no echo of my own send; the wake waits for it, and comes even after a newer message's", async () => {
+  const { reviewAsksOpen } = await import("../src/review.mjs");
+  const { home, folder, store } = room({ name: "Rushabh" });
+  hook("session", { home, folder });
+  const seen = {};
+  nextWake({ store, seen });
+  let answer;
+  const { conn, deliver, decided } = await arrivals(store, { gate: new Promise((r) => (answer = r)) });
+  const within = (p) => Promise.race([p.then(() => true), new Promise((r) => setTimeout(() => r(false), 1000))]);
+  assert.equal(await within(deliver(764, MSG_764)), true, "stored without waiting for gh");
+  assert.deepEqual(store.unread().map((m) => m.seq), [764], "and the inbox has it");
+  assert.equal(nextWake({ store, seen }), null, "no wake while it isn't known to be a review request");
+  let echoed = null;
+  conn.pending.set("m765", { resolve: (seq) => (echoed = seq) });
+  assert.equal(await within(deliver(765, "On it.", { from: "Rushabh", to: null, kind: "tell" })), true);
+  assert.equal(echoed, 765, "my own send is confirmed");
+  await within(deliver(766, "Lunch?"));
+  const lunch = nextWake({ store, seen });
+  assert.deepEqual([lunch?.seq, lunch?.review], [766, false], "a newer message wakes meanwhile");
+  hook("prompt", { home, folder, input: { prompt: lunch.prompt } });
+  store.markRead(766); // that turn read both
+  hook("stop", { home, folder, input: { stop_hook_active: true } });
+  answer();
+  await decided();
+  assert.deepEqual(reviewAsksOpen(store).map((m) => [m.seq, m.review.kind]), [[764, "request"]], "read before the decision, and still waiting");
+  const status = JSON.parse(execFileSync(process.execPath, [HOOK, "status"], { env: { PATH: process.env.PATH, HOME: home, CLAUDE_PROJECT_DIR: folder } }).toString());
+  assert.equal(status.reviewAsk.seq, 764);
+  assert.ok(status.reviewAsk.at > 0);
+  assert.deepEqual(status.needsYou.find((x) => x.seq === 764)?.review, { kind: "request", pr: PR_162 }, "the pane offers it");
+  const woke = nextWake({ store, seen });
+  assert.deepEqual([woke?.seq, woke?.review], [764, true], "its own wake, after the newer message's");
+  hook("stop", { home, folder, input: { stop_hook_active: true } });
+  assert.equal(nextWake({ store, seen }), null, "once");
+  conn.close();
+});
+
+test("a message left undecided by a process that ended is decided by the next one, and then wakes", async () => {
+  const { reviewAsksOpen } = await import("../src/review.mjs");
+  const { home, folder, store } = room({ name: "Rushabh" });
+  hook("session", { home, folder });
+  const first = await arrivals(store, { gate: new Promise(() => {}) });
+  await first.deliver(764, MSG_764);
+  first.conn.close();
+  assert.deepEqual(store.undecided().map((m) => m.seq), [764]);
+  const seen = {};
+  nextWake({ store, seen }); // the new process's first look
+  const next = await arrivals(store, { reviewers: { 162: ["rushabhnagda11"] } });
+  next.conn.decideAllAsked(); // as it does once connected
+  await next.decided();
+  assert.deepEqual(store.undecided(), []);
+  assert.deepEqual(reviewAsksOpen(store).map((m) => [m.seq, m.review.kind]), [[764, "fixes"]]);
+  const woke = nextWake({ store, seen });
+  assert.deepEqual([woke?.seq, woke?.review], [764, true]);
+  next.conn.close();
+});
+
+test("a message nobody ever decides wakes as the plain one it is after a minute", () => {
+  const { store, home, folder } = room({ name: "Rushabh" });
+  hook("session", { home, folder });
+  const seen = {};
+  nextWake({ store, seen });
+  const at = Date.now();
+  store.appendMessage(ask(3, { from: "Karthik", to: ["Rushabh"], body: MSG_764, mayAskReview: at }));
+  assert.equal(nextWake({ store, seen, now: at + 59_000 }), null);
+  const woke = nextWake({ store, seen, now: at + 61_000 });
+  assert.deepEqual([woke?.seq, woke?.review], [3, false]);
+});
+
+test("in Claude Code, a review decided after a newer message's wake can still be claimed, once", () => {
+  const { home, folder, store } = room({ name: "Rushabh" });
+  const env = { PATH: process.env.PATH, HOME: home, CLAUDE_PROJECT_DIR: folder };
+  const run = (...args) => JSON.parse(execFileSync(process.execPath, [HOOK, ...args, "--features=commands,wake"], { env }).toString());
+  store.appendMessage(ask(3, { from: "Karthik", to: ["Rushabh"], body: MSG_764, mayAskReview: Date.now() }));
+  assert.equal(run("status").wakeSeq, 0, "held while undecided");
+  store.appendMessage(ask(4, { from: "Karthik", to: ["Rushabh"], body: "Lunch?" }));
+  assert.equal(run("status").wakeSeq, 4);
+  assert.deepEqual(run("wake", "4", "rules"), { claimed: true, review: false });
+  store.decideAsked(3, { pr: PR_162, kind: "request" });
+  assert.deepEqual(run("wake", "3", "rules"), { claimed: true, review: true });
+  assert.deepEqual(run("wake", "3", "rules"), { claimed: false, review: false });
+  assert.equal(store.hookState().wakeSeq, 4, "the mark never moves back");
+});
+
+test("the review tool won't start on my own pull request, whatever was decided when the ask came", async () => {
+  const { home, folder, store } = room({ name: "Rushabh" });
+  store.appendMessage(ask(3, { from: "Karthik", to: ["Rushabh"], body: MSG_764, askedReview: { pr: PR_162, kind: "request" } }));
+  const bin = tmp("coffeehouse-fake-gh-");
+  fs.writeFileSync(path.join(bin, "gh"), `#!/bin/sh\n[ "$2" = user ] && echo Rushabh-GH && exit\necho '{"author":{"login":"rushabh-gh"},"reviews":[],"headRefOid":"${"d".repeat(40)}","headRefName":"smaller","baseRefName":"main"}'\n`, { mode: 0o755 });
+  const server = await startServer({ home, cwd: folder, env: { PATH: `${bin}:${process.env.PATH}`, COFFEEHOUSE_RELAY_URL: "http://127.0.0.1:9" } });
+  try {
+    const refused = await server.call("review", { action: "checkout", seq: 3 });
+    assert.equal(refused.isError, true);
+    assert.match(refused.text, /your user's own pull request/);
   } finally {
     await server.client.close();
   }

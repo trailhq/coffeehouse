@@ -4,6 +4,8 @@
 // <home>/projects/<project-key>/   (home is ~/.coffeehouse, see homeDir)
 //   room.json         the room this project is in: invite, my name
 //   messages.jsonl    every decrypted message, in seq order
+//   asked-reviews.json  which of them ask, in words, for a review (this
+//                     device's own reading: see decideAsked)
 //   reactions.jsonl   every reaction (✓ done, 👀 seen), in seq order: kept
 //                     apart so an older plugin reading this folder (another
 //                     session not yet updated) never shows one as a message
@@ -17,6 +19,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { repoInvite } from "./invite.mjs";
+
+const ASKED_FILE = "asked-reviews.json";
+// Longer than git, gh and the connection's next round of looking take.
+export const ASKED_HOLD_MS = 60_000;
 
 export const KINDS = ["tell", "ask", "answer"];
 // A reaction to a teammate's message: done (✓, dealt with; it closes their
@@ -1277,7 +1283,39 @@ export class Store {
     // A seq stored twice (two servers racing, before appends took a lock)
     // is one message: keep the first copy.
     const seen = new Set();
-    return this.readLines("messages.jsonl").filter((m) => !seen.has(m.seq) && seen.add(m.seq));
+    const all = this.readLines("messages.jsonl").filter((m) => !seen.has(m.seq) && seen.add(m.seq));
+    if (!all.some((m) => m.mayAskReview)) return all;
+    const decided = this.readJson(ASKED_FILE, {});
+    return all.map((m) => {
+      const asked = m.mayAskReview && decided[m.seq];
+      if (!asked) return m;
+      const { mayAskReview: _done, ...rest } = m;
+      return asked.pr ? { ...rest, askedReview: asked } : rest;
+    });
+  }
+
+  // The messages that may ask this person, in words, for a review, and that
+  // nobody has decided yet (see relay-client.mjs, which stores them with
+  // mayAskReview, the time they came, and decides after).
+  undecided() {
+    return this.messages().filter((m) => m.mayAskReview);
+  }
+
+  // Keeps what message `seq` was read as: { pr, kind }, or null for no
+  // request. The first answer stays. `at`: when, so that a wake can tell one
+  // decided late, after a newer message's wake, from one it already passed.
+  decideAsked(seq, asked, now = Date.now()) {
+    this.withLock("asked-reviews.lock", () => {
+      const decided = this.readJson(ASKED_FILE, {});
+      if (!decided[seq]) this.writeJson(ASKED_FILE, { ...decided, [seq]: asked?.pr ? { pr: asked.pr, kind: asked.kind, at: now } : { at: now } });
+    });
+  }
+
+  // Unread messages for me that a wake may be for: not one still being read
+  // for a review request, whose wake comes with the answer. Past
+  // ASKED_HOLD_MS without one, it wakes as the plain message it also is.
+  wakeable(now = Date.now()) {
+    return this.unreadForMe().filter((m) => !(m.mayAskReview && now - m.mayAskReview < ASKED_HOLD_MS));
   }
 
   readLines(name) {
