@@ -61,7 +61,7 @@ export function reviewSendError(review, { kind, to, reply_to }) {
 // One line under a message's heading, for the reading agent.
 export function reviewLabel(review) {
   if (review?.inferred && typeof review.pr === "string" && PR_LINK.test(review.pr)) {
-    return `[review fixes: ${review.pr}, asked in words (no review field); checkout uses the pull request's head commit]`;
+    return `[review ${review.kind === "fixes" ? "fixes" : "request"}: ${review.pr}, asked in words; checkout uses the pull request's head commit]`;
   }
   const r = plainReview(review);
   if (!r) return "";
@@ -71,8 +71,9 @@ export function reviewLabel(review) {
 
 // --- The reviewer's side ---
 
-// The pull requests `me` has already reviewed here: ones they sent findings,
-// a waiting note or decisions on, and ones whose list is kept for them.
+// The pull requests `me` has already reviewed in the room: ones they sent
+// findings, a waiting note or decisions on, and ones whose list is kept for
+// them.
 export function reviewedPrs(store, me = store.room()?.name) {
   const prs = new Set();
   for (const m of store.messages()) {
@@ -80,82 +81,69 @@ export function reviewedPrs(store, me = store.room()?.name) {
     if (m.from === me && r && ["findings", "waiting", "decisions"].includes(r.kind)) prs.add(r.pr);
   }
   for (const e of heldReviews(store)) prs.add(e.pr);
-  for (const pr of Object.keys(store.readJson(GITHUB_REVIEWED_FILE, {}))) if (PR_LINK.test(pr)) prs.add(pr);
   return prs;
 }
 
-// Pull requests this person reviewed on the code host itself (a review left
-// there, from another session or by hand), as found when a message asking
-// them to look again arrived (see noteHostReview in github-reviewed.mjs).
-export const GITHUB_REVIEWED_FILE = "github-reviewed.json";
+// --- A review asked for in words ---
+//
+// A teammate shouldn't need to know about the review field to ask for a
+// review. Found on 2026-12-14: Karthik's agent asked Rushabh "PR #162 is
+// smaller now… Could you take another look?" (#764) as a plain ask, and no
+// review started. So a plain message that asks this person to look at or
+// review one pull request is read as a review request for it: a first one,
+// or a fixes round when they already reviewed it (in the room, or on GitHub:
+// see asked-review.mjs). That is decided once, as the message arrives, and
+// kept on the stored message as `askedReview: { pr, kind }`, a field of this
+// device's own that never goes to the relay. Its commit isn't known: the
+// review tool takes the pull request's head when it checks it out.
 
-// The GitHub pull requests message `m` names: each link, and "PR #162",
-// "pull request 162" or "owner/repo#162" in `repo` (owner/name, the folder's
-// own repository) when given. Links, never more than a few.
+// Asking someone to look at or review something, in words. Not "the review",
+// "thanks for the review", or a pull request merely named.
+export const ASKS_TO_LOOK =
+  /\b(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:re-?)?(?:review|look|check|have\s+a|take\s+a|give)|please\s+(?:re-?)?(?:review|look|check|have\s+a|take\s+a)|PTAL|(?:take|have|give(?:\s+it)?)\s+a(?:nother)?\s+(?:(?:second|fresh|new|quick|final)\s+)?look|another\s+look|second\s+look|look\s+again|look\s+(?:at|over)\s+(?:it|this|that|my|the\s+(?:PR|pull)|PR|pull)|re-?review|review\s+(?:it|this|that|again|PR|pull|my)|ready\s+for\s+(?:a\s+|your\s+|another\s+)?(?:re-?)?review|needs?\s+(?:a\s+|your\s+)?review|re-?check|check\s+(?:it|this|that)(?:\s+(?:out|again))?)\b/i;
+
+const PR_LINK_IN = /https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d{1,7})(?![\w/])/g;
+
+// The GitHub pull requests a message's body names: a link, "owner/repo#162",
+// or "PR #162" / "pull request 162" in `repo` (owner/name, the folder's own
+// repository). A bare "#162" is a room message's number, never a pull
+// request.
 export function githubPrsNamed(body, repo = null) {
   const text = String(body ?? "");
   const found = new Set();
-  for (const [, owner, name, n] of text.matchAll(/https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d{1,7})(?![\w/])/g)) found.add(`https://github.com/${owner}/${name}/pull/${n}`);
-  for (const [, owner, name, n] of text.matchAll(/(?:^|[^\w/])([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)#(\d{1,7})(?!\d)/g)) found.add(`https://github.com/${owner}/${name}/pull/${n}`);
+  for (const [, owner, name, n] of text.matchAll(PR_LINK_IN)) found.add(`https://github.com/${owner}/${name}/pull/${n}`);
+  for (const [, owner, name, n] of text.matchAll(/(?:^|[^\w/.:-])([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)#(\d{1,7})(?!\d)/g)) found.add(`https://github.com/${owner}/${name}/pull/${n}`);
   if (repo) for (const [, n] of text.matchAll(/\b(?:PR|pull\s+request)\s*#?\s*(\d{1,7})(?!\d)/gi)) found.add(`https://github.com/${repo}/pull/${n}`);
-  return [...found].filter((pr) => PR_LINK.test(pr)).slice(0, 3);
+  return [...found].filter((pr) => PR_LINK.test(pr));
 }
 
-// Asking for a look in words: "could you take another look", "PTAL",
-// "please re-review", "check it again", "take a look". Only ever read for a
-// pull request this person already reviewed (lookAgainReview), where any ask
-// to look is a look again: the earlier review is the real signal.
-export const LOOK_AGAIN =
-  /\b(?:(?:take|have|give(?: it)?)\s+(?:a(?:nother)?\s+)?(?:second\s+|fresh\s+|new\s+|quick\s+)?look|another\s+look|second\s+look|look\s+(?:at\s+(?:it|this|that|them)\s+)?again|PTAL|re-?review|review\s+(?:it\s+|this\s+|that\s+)?again|re-?check|check\s+(?:it\s+|this\s+|that\s+)?again|re-?look)\b/i;
-
-const lastNumber = (link) => link.match(/\/(\d+)\/?$/)?.[1] ?? null;
-const withoutSlash = (link) => link.replace(/\/+$/, "");
-
-// The one reviewed pull request a message names, by its link or as "PR #162",
-// "pull request 162" or "owner/repo#162"; null when it names none of them, or
-// more than one.
-function namedReviewedPr(body, reviewed) {
-  const named = new Set();
-  for (const pr of reviewed) {
-    const link = withoutSlash(pr);
-    const n = lastNumber(link);
-    const repo = link.match(/^https:\/\/[^/]+\/([^/]+\/[^/]+)\//)?.[1];
-    const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const byLink = new RegExp(`${esc(link)}(?![\\w/])`).test(body);
-    const byNumber = n && new RegExp(`\\b(?:PR|pull\\s+request|MR|merge\\s+request)\\s*#?\\s*${n}(?!\\d)`, "i").test(body);
-    const byRepo = n && repo && new RegExp(`(?:^|[^\\w/])${esc(repo)}#${n}(?!\\d)`).test(body);
-    if (byLink || byNumber || byRepo) named.add(pr);
-  }
-  return named.size === 1 ? [...named][0] : null;
-}
-
-// A plain message that asks `me` to look again at a pull request they already
-// reviewed, read as a review fixes for it. Found on 2026-12-14: an author's
-// agent asked "PR #162 is smaller now… Could you take another look?" as an
-// ordinary ask, so no review turn started. Narrow on purpose: an ask or tell
-// from someone else, addressed to `me` by name, that names exactly one pull
-// request `me` already reviewed (see reviewedPrs) and asks for another look in
-// words. Its commit isn't known: the review tool takes the pull request's
-// head when it checks it out (headOfPr).
-export function lookAgainReview(m, me, reviewed) {
+// The pull request message `m` asks `me` to look at, or null: a plain ask or
+// tell from someone else, addressed to `me` by name, that names exactly one
+// pull request and asks, in words, for a look or a review.
+export function askedPr(m, me, repo = null) {
   if (!m || plainReview(m.review) || m.from === me || !["ask", "tell"].includes(m.kind)) return null;
-  if (!Array.isArray(m.to) || !m.to.includes(me) || !reviewed.size) return null;
+  if (!Array.isArray(m.to) || !m.to.includes(me)) return null;
   const body = String(m.body ?? "");
-  if (!LOOK_AGAIN.test(body)) return null;
-  const pr = namedReviewedPr(body, reviewed);
-  return pr ? { pr, commit: null, kind: "fixes", inferred: true } : null;
+  if (!ASKS_TO_LOOK.test(body)) return null;
+  const prs = githubPrsNamed(body, repo);
+  return prs.length === 1 ? prs[0] : null;
 }
 
-// What message `m` is as a review: its own review field, or, for a plain
-// look-again (lookAgainReview), a fixes for that pull request.
-export function reviewOf(m, me, reviewed) {
-  return plainReview(m?.review) ?? lookAgainReview(m, me, reviewed);
+// What message `m` is as a review: its own review field, or the review it
+// was read as when it arrived (askedReview), with no commit yet.
+export function reviewOf(m, me) {
+  const own = plainReview(m?.review);
+  if (own) return own;
+  const asked = m?.askedReview;
+  if (!asked || !["request", "fixes"].includes(asked.kind) || typeof asked.pr !== "string" || !PR_LINK.test(asked.pr)) return null;
+  if (m.from === me || !Array.isArray(m.to) || !m.to.includes(me)) return null;
+  return { pr: asked.pr, commit: null, kind: asked.kind, inferred: true };
 }
 
 // Whether message `m` asks `me` to act on a review: a request or a fix, from
 // someone else, addressed to them by name. Why not, when it isn't.
-function notAskFor(m, me, reviewed = new Set()) {
-  const review = reviewOf(m, me, reviewed);
+function notAskFor(m, me) {
+  const review = reviewOf(m, me);
   if (!m || !review) return `#${m?.seq} isn't a review message`;
   if (!REVIEW_ASKS.includes(review.kind)) return `#${m.seq} is a review ${review.kind}, not a request to review`;
   if (m.from === me) return `#${m.seq} is your own request: its review is done in the reviewer's session`;
@@ -172,10 +160,9 @@ export function reviewAskFor(store, seq) {
   if (!room) throw new Error("this project isn't in a coffeehouse");
   const m = store.messages().find((x) => x.seq === seq);
   if (!m) throw new Error(`#${seq} isn't a review message`);
-  const reviewed = reviewedPrs(store, room.name);
-  const why = notAskFor(m, room.name, reviewed);
+  const why = notAskFor(m, room.name);
   if (why) throw new Error(why);
-  return { message: m, review: reviewOf(m, room.name, reviewed) };
+  return { message: m, review: reviewOf(m, room.name) };
 }
 
 // How long a review request that was read stays open for a wake: past this,
@@ -200,9 +187,8 @@ export function reviewAsksOpen(store, now = Date.now()) {
   const me = room.name;
   const messages = store.messages();
   const { readSeq } = store.state();
-  const reviewed = reviewedPrs(store, me);
-  // A plain look-again carries the review it is read as (lookAgainReview).
-  const asks = messages.filter((m) => !notAskFor(m, me, reviewed)).map((m) => (plainReview(m.review) ? m : { ...m, review: lookAgainReview(m, me, reviewed) }));
+  // A review asked for in words carries the review it was read as.
+  const asks = messages.filter((m) => !notAskFor(m, me)).map((m) => (plainReview(m.review) ? m : { ...m, review: reviewOf(m, me) }));
   if (!asks.length) return [];
   const answered = new Set(messages.filter((m) => m.from === me && Number.isInteger(m.reply_to)).map((m) => m.reply_to));
   const reported = new Set(heldReviews(store).map((e) => e.seq));

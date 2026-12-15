@@ -176,7 +176,7 @@ export class RelayConnection {
   // into each message so the room can tell a Codex member from a Claude one.
   // commands: whether that client has the /coffeehouse:… slash commands.
   constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null, githubToken = null, client = () => null, commands = false, noCount = false, beforeStore = null }) {
-    this.beforeStore = beforeStore; // async (store, message): runs before a teammate's message is stored
+    this.beforeStore = beforeStore; // async (store, message) => { pr, kind } | null, before a teammate's message is stored (asked-review.mjs)
     this.client = client;
     this.commands = commands;
     this.githubToken = githubToken ?? (async () => this.store.room()?.github?.token ?? null);
@@ -609,11 +609,9 @@ export class RelayConnection {
       return;
     }
     // Before it is stored, so whatever wakes for it reads it whole: whether
-    // a plain ask to look again at a pull request is about one this person
-    // reviewed on the code host (see github-reviewed.mjs).
-    if (this.beforeStore && body.kind !== REACT) {
-      await this.beforeStore(store, { from: body.from, kind: body.kind, to: Array.isArray(body.to) ? body.to.filter(isPlainName) : null, body: String(body.body), ts: frame.ts, ...(plainReview(body.review) && { review: plainReview(body.review) }) });
-    }
+    // it asks this person, in words, to review a pull request (see
+    // asked-review.mjs). Kept on this device only.
+    const asked = this.beforeStore && body.kind !== REACT ? await this.beforeStore(store, { from: body.from, kind: body.kind, to: Array.isArray(body.to) ? body.to.filter(isPlainName) : null, body: String(body.body), ts: frame.ts, ...(plainReview(body.review) && { review: plainReview(body.review) }) }) : null;
     store.appendMessage({
       seq: frame.seq,
       from: body.from,
@@ -635,6 +633,7 @@ export class RelayConnection {
       // Part of a pull request's review (see review.mjs); absent otherwise,
       // and when the field isn't one this plugin can read.
       ...(plainReview(body.review) && { review: plainReview(body.review) }),
+      ...(asked?.pr && { askedReview: { pr: asked.pr, kind: asked.kind } }),
     });
     // My own messages need no read mark: unread() never counts them. Marking
     // them read here would also mark a teammate's message that arrived just
