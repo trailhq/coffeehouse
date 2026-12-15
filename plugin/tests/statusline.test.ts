@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { WOKEN_REVIEW_REFUSAL, freshSeen, headline, isWakeTurn, wakeFor, wakeLine, wakeRules, welcomePrompt } from '../hooks/statusline'
+import { WOKEN_HOUSE_REFUSAL, WOKEN_REVIEW_REFUSAL, namesHouse, freshSeen, headline, isWakeTurn, wakeFor, wakeLine, wakeRules, welcomePrompt } from '../hooks/statusline'
 
 const ME = { inRoom: true, name: 'Prathamesh', connected: true }
 const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?' }] }
@@ -1432,6 +1432,33 @@ test('a woken turn reads and answers only in the room it was woken in', async ($
   ])
   expect(results[0].deny).toContain('only in the room it was woken in')
   expect(results[1].deny).toBe(undefined)
+})
+
+// Principle 4: a woken turn stays in the coffeehouse it was woken in. send
+// and inbox take a house; a teammate's message can't point the turn at
+// another coffeehouse's inbox, or send an answer there.
+test('a woken turn reads and answers only in the coffeehouse it was woken in', async ($, on) => {
+  const shown = engine(on, [{ ...NONE, autoAnswer: true }, { ...REVIEW_ASK, autoAnswer: true }], 1, { inside: insideCopy })
+  const answer = { kind: 'answer', reply_to: 1, to: ['Rushabh'], body: 'Yes.' }
+  const results = await wokenTurn($, on, [
+    { ...answer, house: 'assign' },
+    { tool: INBOX, house: 'assign' },
+    { tool: INBOX, house: 'assign', grouped: false },
+    { tool: REVIEW_TOOL, action: 'checkout', seq: 1, house: 'assign' },
+    { ...answer, house: 7 },
+    { tool: INBOX, house: '  ' },
+    { ...answer },
+  ])
+  for (const refused of results.slice(0, 5)) expect(refused.deny).toBe(WOKEN_HOUSE_REFUSAL)
+  expect(results[5].deny).toBe(undefined)
+  expect(results[6].deny).toBe(undefined)
+  // Only the answer in this coffeehouse went out.
+  expect(shown.logs).toEqual(['Coffeehouse answered #1 without you: Yes.'])
+})
+
+test('a house is named only when it says something', () => {
+  for (const e of [{}, { house: undefined }, { house: null }, { house: '' }, { house: '   ' }]) expect(namesHouse(e)).toBe(false)
+  for (const e of [{ house: 'assign' }, { house: ' main ' }, { house: 0 }, { house: false }, { house: ['assign'] }, { house: {} }]) expect(namesHouse(e)).toBe(true)
 })
 
 test('the wake the person sees is one line: what arrived, what the turn is for, and how to take over', async ($, on) => {
