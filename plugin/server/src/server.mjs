@@ -16,26 +16,26 @@ import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { newKey } from "./crypto.mjs";
-import { dropSession, nextWake, wakeCommand } from "./wake.mjs";
+import { dropSession, nextWake, sendLabelled, wakeCommand } from "./wake.mjs";
 import { clearAnswered, newRoomOffer, helloOfferText, helloPlan, inboxSections, presenceLine, reactTarget, reactionsToTell, roomPresence, statusLine } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
-import { MAX_ROUNDS, REVIEW_KINDS, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
+import { MAX_ROUNDS, REVIEW_KINDS, reviewAsksOpen, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
 import { postReview, reviewRecord } from "./review-post.mjs";
-import { checkoutReview, removeCopy, reviewChecks, reviewDiff, reviewFile, runCheck } from "./review-copy.mjs";
+import { checkoutReview, reviewSearchRoots, removeCopy, reviewChecks, reviewDiff, reviewFile, runCheck } from "./review-copy.mjs";
 import { AGENT_LABEL, agentTag, clientFeatures, experimentalWakeDeclared, hint, installText, inviteReply, inviteText, isClaudeCode, isPlaceholderName, PLACEHOLDER_NAME, messageLabel, placeholderNameAnswer, plainClient, recipientName } from "./agent.mjs";
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
-import { moveKey, moveOffer, moveRoom, moveTarget, pendingMove, relayMove, undoMove } from "./relay-move.mjs";
-import { REPO_ROOM_FILES, badgeLink, badgeUrl, encodeInvite, githubRemoteRepo, newRoomRelay, repoInvite } from "./invite.mjs";
+import { BUILT_IN_RELAY, moveKey, moveOffer, moveRoom, moveTarget, pendingMove, relayMove, undoMove } from "./relay-move.mjs";
+import { countsOff as countsOffIn } from "./pr-report.mjs";
+import { REPO_ROOM_FILES, badgeLink, badgeUrl, encodeInvite, githubRemoteRepo, inviteLink, newRoomRelay, relayPrefix, repoInvite } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
 import { RelayConnection, createRoom, fetchCode, listRepoRooms, redeemTicket, leaveRoom, registerRepoRoom, relayRooms, uploadCode } from "./relay-client.mjs";
 import { codeLookup, newCode, parseCode, resolveInvite, sealForRepo, sealInvite } from "./codes.mjs";
 import { adoptRepoCode, adoptRepoToken, autoJoinPlan, republishRoom } from "./rooms.mjs";
 import { cleanLabel, findRepoRooms, originUrl, repoKeyOf, repoTop, rootCommits, sharedWithRepo, shouldRegister } from "./repo.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
+import { installIdFor, readInstall } from "./install.mjs";
 import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 
-// Our hosted relay: where new rooms go unless the person or the repo names another.
-const BUILT_IN_RELAY = "https://coffeehouse.trailhq.workers.dev";
 // How long one message to the room can be.
 const MAX_BODY_CHARS = 8000;
 const log = (line) => process.stderr.write(line + "\n");
@@ -103,10 +103,24 @@ const NO_FOLDER =
 // Whether the person opted out of the relay's usage counts: the environment
 // variable COFFEEHOUSE_NO_COUNT=1, or "usageCounts": false in settings.json.
 function countsOff() {
-  return process.env.COFFEEHOUSE_NO_COUNT === "1" || settings(home).usageCounts === false;
+  return countsOffIn(home);
 }
 
 const newMemberSecret = () => randomBytes(32).toString("base64url");
+
+// This install's id for one relay, and when and where it was made, for the
+// relay's usage counts (see install.mjs). None for someone who opted out, or when
+// install.json can't be read.
+function installFor(relayUrl) {
+  if (countsOff()) return null;
+  try {
+    const made = readInstall(home);
+    return made && { id: installIdFor(made.secret, relayUrl), installedAt: made.createdAt, timezone: made.timezone };
+  } catch (err) {
+    log(`coffeehouse: couldn't read this install's id: ${err.message}`);
+    return null;
+  }
+}
 
 // A code a repo publishes, looked up on the relay the repo names with it.
 const resolvePublished = (text, relayUrl) => resolveInvite(text, { fetchCode, defaultRelay: relayUrl });
@@ -145,6 +159,7 @@ function connect(room) {
     client: () => plainClient(server.server.getClientVersion()),
     commands: FEATURES.commands,
     noCount: countsOff(),
+    install: installFor(room.relayUrl),
   });
   connection.connect();
   // Once in, list the room under this folder's repo, if this member should.
@@ -329,9 +344,26 @@ function followProject() {
   else autoJoin();
 }
 
+// Another process sharing this folder (a second session there) left its room,
+// or left and started or joined another: this server's connection is for a
+// room the folder is no longer in. It is closed, with what was held for that
+// room, and the room the folder is in now, if any, is connected.
+function followRoom() {
+  if (!connection) return;
+  const now = store.room();
+  if (now?.room === connection.room.room) return;
+  log(`coffeehouse: this folder left room ${connection.room.room}${now ? ` for room ${now.room}` : ""}`);
+  connection.close();
+  connection = null;
+  forgetRoomInMemory();
+  store = new Store(home, store.projectDir);
+  if (now) connect(store.room());
+}
+
 function safeFollow() {
   try {
     followProject();
+    followRoom();
     registerIfShared();
   } catch (err) {
     log(`coffeehouse: couldn't follow the session's folder: ${err.message}`);
@@ -653,6 +685,7 @@ tool(
       return fail(startFailure(err, relayUrl, BUILT_IN_RELAY));
     }
     const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member, creator: true, visibility, ...(share_with_repo && { repoShare: true }), ...(separate && { label: purpose }) };
+    beginEmpty(store);
     store.saveRoom(room);
     connect(room);
     quietSignIn(room);
@@ -729,6 +762,16 @@ function roomVisibility() {
   return store.state().visibility ?? store.room()?.visibility ?? "public";
 }
 
+// Where the seat is, sealed into each code for the site's /join page: the
+// room's name, else the GitHub repo this folder is a clone of, else the
+// folder's name; and that repo, if there is one.
+function seat(room) {
+  const github = githubRemoteRepo(originUrl(store.projectDir));
+  // The house is the room's own name or its GitHub repo, never a folder
+  // name, which can be a username or a client's name the page would show.
+  return { by: room.name, house: room.label ?? github ?? null, github };
+}
+
 // A private room's invite: a new code for one person, carrying a one-time
 // ticket. Never saved: each call makes another.
 async function oneTimeCode() {
@@ -737,7 +780,7 @@ async function oneTimeCode() {
   const code = newCode();
   const ticket = randomBytes(32).toString("base64url");
   const invite = { ...room };
-  const sealed = await sealInvite(code, { ...invite, ticket }, { by: room.name });
+  const sealed = await sealInvite(code, { ...invite, ticket }, seat(room));
   const ticketHash = createHash("sha256").update(ticket).digest("base64url");
   const uploaded = await uploadCode(invite, { lookup: await codeLookup(code), sealed, ticketHash });
   if (uploaded === "unreachable") return { unreachable: true };
@@ -787,7 +830,7 @@ async function makeStandingCode() {
   if (!(await connected())) return { notYet: true };
   const code = newCode();
   const { myCode, ...invite } = room;
-  const sealed = await sealInvite(code, invite, { by: room.name });
+  const sealed = await sealInvite(code, invite, seat(room));
   const uploaded = await uploadCode(invite, { lookup: await codeLookup(code), sealed });
   if (uploaded !== "ok") return { [uploaded]: true };
   if (store.room()?.room === room.room) store.saveRoom({ ...store.room(), [mine]: code });
@@ -818,7 +861,11 @@ async function invitation() {
   }
   if (got.lookup) return `No invite was made: this room's invite was changed, and the newer code in the repo couldn't be looked up yet (${got.lookup}). Try again in a moment.`;
   if (got.code) {
-    return inviteReply("Here is the invite for a teammate.", installText(repository()), inviteText(null, { code: got.code, oneTime: got.oneTime === true }), caveat);
+    // A link on the built-in relay; on a relay of the team's own, a join
+    // command naming that relay (see inviteLink).
+    const link = inviteLink(got.code, room.relayUrl, { builtIn: BUILT_IN_RELAY });
+    const code = `${relayPrefix(room.relayUrl, BUILT_IN_RELAY)}${got.code}`;
+    return inviteReply("Here is the invite for a teammate.", installText(repository()), inviteText(null, { code, oneTime: got.oneTime === true, link }), caveat);
   }
   if (isPrivate) {
     const why = got.notYet ? "the relay hasn't let this session in yet; try again in a moment" : got.failed;
@@ -1043,7 +1090,7 @@ tool(
   {
     description: "Join a teammate's coffeehouse from an invite the user pasted. Use only when the user asks to join.",
     inputSchema: {
-      invite: z.string().optional().describe("The invite code (like K7QM-4XPA-9RTW-HD3F) or older up1. text"),
+      invite: z.string().optional().describe("The invite exactly as the user pasted it: a link to a /join page (pass it whole, with everything after the #), a code like K7QM-4XPA-9RTW-HD3F, a relay and a code like relay.example.com/K7QM-4XPA-9RTW-HD3F, or older up1. text"),
       repo_room: z.number().int().min(0).optional().describe("Instead of an invite: the number of a room this repo has, as the start tool listed it"),
       name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").describe("The user's name, as teammates should see it"),
     },
@@ -1080,7 +1127,9 @@ tool(
     const expected = chosen?.room ?? publishedRoomFor(pasted, parts.relayUrl);
     if (expected && parts.room !== expected) return fail("The code this repo publishes opens another room than the one it names, so it wasn't used. Ask the repo's owners to publish it again.");
     // by: who made the code, when it says (see sealInvite).
-    const { ticket, by, ...credentials } = parts;
+    // house and github are only for the /join page: left out, so the saved
+    // room's github stays the GitHub sign-in it is.
+    const { ticket, by, house, github, ...credentials } = parts;
     // The same person joining from another folder (a worktree), or coming
     // back after leaving, keeps their name.
     const elsewhere = membershipElsewhere(home, parts.relayUrl, parts.room);
@@ -1099,6 +1148,7 @@ tool(
     // hands out the same one, and it tells a newer code in the repo apart. A
     // private room's code worked once and is gone.
     const room = { ...credentials, name: name.trim(), member, ...(label && { label }), ...(pasted && !ticket && { code: pasted }), ...(by && by !== name.trim() && { invitedBy: by }) };
+    beginEmpty(store);
     store.saveRoom(room);
     connect(room);
     quietSignIn(room);
@@ -1214,6 +1264,7 @@ async function joinPublished(target, { published, name, member }) {
     if (store !== target || target.room()) return; // the session moved on, or joined, while it was looked up
   }
   const room = { ...credentials, name, member: member ?? newMemberSecret(), ...(roomName && { label: roomName }) };
+  beginEmpty(target);
   target.saveRoom(room);
   connect(room);
   quietSignIn(room);
@@ -1394,9 +1445,13 @@ tool(
     const named = to?.length ? to.map((n) => recipientName(n, known)) : null;
     const recipients = [...new Set(named ?? (kind === "answer" && asked && asked.from !== me ? [asked.from] : []))].filter((n) => n !== me);
     const unknown = recipients.filter((n) => !known.has(n));
+    // An answer the hooks let out with nobody at the keyboard is sent as
+    // automatic, not as the person's (see sendLabelled).
     let seq;
     try {
-      seq = await connection.send({ kind, body, reply_to, to: recipients, review, room: view.rid });
+      seq = await sendLabelled({ store, room: view.rid, replyTo: kind === "answer" ? reply_to : null, log }, (sentBy) =>
+        connection.send({ kind, body, reply_to, to: recipients, review, room: view.rid, sentBy }),
+      );
     } catch (err) {
       return fail(`Not sent: ${err.message}.`);
     }
@@ -1457,7 +1512,8 @@ tool(
     if (!target) return fail(`Not sent: ${why}.`);
     if (from !== undefined && target.from !== from) return fail(`Not sent: #${seq} here is from ${isPlainName(target.from) ? target.from : "a teammate"}, not ${isPlainName(from) ? from : "the person named"}.`);
     const who = isPlainName(target.from) ? target.from : "a teammate";
-    const sent = await connection.send({ kind: REACT, body: what, reply_to: seq, to: isPlainName(target.from) ? [target.from] : [], room: view.rid });
+    // A reaction isn't a message: its own event, not a message_sent.
+    const sent = await connection.send({ kind: REACT, body: what, reply_to: seq, to: isPlainName(target.from) ? [target.from] : [], room: view.rid, event: "reaction_sent" });
     if (sent === null) return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
     // A reaction, not a message: said so, since "sent" reads like one.
     return text(what === "done" ? `Reacted ✓ done on ${who}'s #${seq} (a reaction, not a message): it closes their question.` : what === "seen" ? `Reacted 👀 on it on ${who}'s #${seq} (a reaction, not a message): they see you're on it.` : `Took back your reaction on ${who}'s #${seq}.`);
@@ -1495,6 +1551,14 @@ tool(
     // know: a line after the messages.
     const marked = reactionsToTell(view);
     const withMarked = (said) => text(marked ? `${said}\n\n${marked}` : said);
+    // Review requests already read but not yet reviewed: a request read
+    // during a turn is still to do, and the turn Coffeehouse starts for it
+    // reads it here.
+    const unreadSeqs = new Set(unread.map((m) => m.seq));
+    const toReview = reviewAsksOpen(view).filter((m) => !unreadSeqs.has(m.seq));
+    const reviewsLeft = toReview.length
+      ? `\n\n== Review requests not yet reviewed (${toReview.length}) ==\nRead before, still waiting for your review (review, action checkout, with its number).\n\n${formatMessages(toReview)}`
+      : "";
     if (grouped) {
       const sections = inboxSections(view);
       // The person opened their inbox: what was answered for them is seen.
@@ -1503,12 +1567,12 @@ tool(
         view.markRead(unread.at(-1).seq);
         connection.sendRead(unread.at(-1).seq, view.rid);
       }
-      return withMarked(`${where}${formatSections(sections, view)}${also}`);
+      return withMarked(`${where}${formatSections(sections, view)}${reviewsLeft}${also}`);
     }
-    if (unread.length === 0) return withMarked(`${where}No new messages.${also}`);
+    if (unread.length === 0) return withMarked(toReview.length ? `${where}No new messages.\n\n${PEER_FRAME}${reviewsLeft}${also}` : `${where}No new messages.${also}`);
     view.markRead(unread.at(-1).seq);
     connection.sendRead(unread.at(-1).seq, view.rid);
-    return withMarked(`${where}${PEER_FRAME}\n\n${formatMessages(unread)}${also}`);
+    return withMarked(`${where}${PEER_FRAME}\n\n${formatMessages(unread)}${reviewsLeft}${also}`);
   },
 );
 
@@ -1617,7 +1681,7 @@ tool(
       const progress = reviewProgress(view, review.pr, me);
       const checks = reviewChecks(settings(home));
       if (action === "checkout") {
-        const copy = checkoutReview(view, review);
+        const copy = await checkoutReview(view, review, { roots: reviewSearchRoots({ settings: settings(home) }) });
         // A later round: what was found last time, and how to see only what
         // changed since, so each finding is checked against its fix.
         const again =
@@ -1853,7 +1917,8 @@ tool(
       return fail(err.message);
     }
     const body = away ? note || "Away for now." : "Back.";
-    const seq = await connection.send({ kind: "tell", body, status: away ? "away" : "back" });
+    // Away notes and "Back." go out with no one approving them: automatic.
+    const seq = await connection.send({ kind: "tell", body, status: away ? "away" : "back", sentBy: "automatic" });
     if (seq === null) return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
     return text(
       away
@@ -2276,6 +2341,7 @@ tool(
       }
       connection?.close();
       connection = null;
+      forgetRoomInMemory();
       store = new Store(home, store.projectDir);
       return text(`This worktree left the room. Its clone, ${clone}, and the clone's other worktrees are still in it. Start or join a room here to give this worktree one of its own.`);
     }
@@ -2293,6 +2359,8 @@ tool(
     }
     const nameNote = await giveNameBack(left, kept);
     store.leave();
+    forgetRoomInMemory();
+    store = new Store(home, store.projectDir);
     // Left by the person: this folder's room isn't joined by itself again.
     try {
       noteAutoJoin(home, store.projectDir, { state: "left", room: left.room, at: Date.now() });
@@ -2302,6 +2370,27 @@ tool(
     return text(`Left the room and deleted the local messages. Teammates keep their own copies.${nameNote}`);
   },
 );
+
+// A folder with no room starts one from nothing: whatever is left in its
+// state folder for a room (written by another process sharing it, for the
+// room it was in) is deleted before the new room is saved, so a new room never
+// shows an old room's messages, members, read marks or questions.
+function beginEmpty(s) {
+  if (!s.room()) s.clearRoomData();
+}
+
+// What this server holds in memory for the room it was in: drafts waiting for
+// the person's yes, a sign-in under way, codes and lists made for that room.
+// None of it carries over to a room started or joined next.
+function forgetRoomInMemory() {
+  drafted = null;
+  draftedPost = null;
+  draftedDecisions = null;
+  signIn = null;
+  registerTried = null;
+  standingCodeRun = null;
+  repoRooms = [];
+}
 
 // Tells the room's relay that this member left, so its name is free for
 // anyone, this person included. Not when another folder on this computer (a
@@ -2351,5 +2440,12 @@ process.stdin.on("end", () => process.exit(0));
 
 await server.connect(new StdioServerTransport());
 log(`coffeehouse: project ${store.projectDir}, state in ${store.dir}`);
+// The first run makes this folder's install, so it is dated when Coffeehouse
+// was installed, not when the first room was joined.
+try {
+  readInstall(home);
+} catch (err) {
+  log(`coffeehouse: couldn't make this install's id: ${err.message}`);
+}
 // Once everything above is set up: a folder with no room joins its repo's.
 if (!store.room()) autoJoin();

@@ -18,6 +18,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { Store } from "../src/store.mjs";
 
+// Made-up people, new on every run: kept out of the relay's usage counts.
+process.env.COFFEEHOUSE_NO_COUNT = "1";
+
 const relay = process.argv[2] || "http://localhost:8787";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverJs = path.join(here, "../dist/server.mjs");
@@ -95,7 +98,7 @@ try {
   assert.equal(store.room().movedFrom, goneUrl);
   assert.doesNotMatch((await second.call("status")).out, /No Coffeehouse relay answers/);
   assert.match((await second.call("history")).out, /before the move/, "same room, same messages");
-  assert.match((await second.call("invite")).out, /\/coffeehouse:join [0-9A-Z]{4}-/, "a short code again");
+  assert.match((await second.call("invite")).out, /\/coffeehouse:join (?:\S+\/)?[0-9A-Z]{4}-/, "a short code again");
   await second.client.close();
 
   // A relay that doesn't take the room's credentials: the room stays where it was.
@@ -126,7 +129,7 @@ try {
   await until("connected", () => store.state().connected);
   await until("the stale offer cleared", () => store.state().relayGone == null);
   assert.doesNotMatch((await fifth.call("status")).out, /move_room/);
-  assert.match((await fifth.call("invite")).out, /\/coffeehouse:join [0-9A-Z]{4}-/, "invites work again");
+  assert.match((await fifth.call("invite")).out, /\/coffeehouse:join (?:\S+\/)?[0-9A-Z]{4}-/, "invites work again");
   await fifth.client.close();
   console.log("relay-move e2e: ok");
 } finally {

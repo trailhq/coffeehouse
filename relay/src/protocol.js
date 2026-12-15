@@ -200,7 +200,18 @@ export function parseClientFrame(raw) {
     if (typeof frame.id !== "string" || frame.id.length === 0 || frame.id.length > MAX_ID_CHARS) {
       throw new ProtocolError("send needs a string id of 1 to 64 characters");
     }
-    return { type: "send", id: frame.id, payload: frame.payload, ...innerRoom(frame) };
+    // Which usage event the send is (message_sent, or one the relay doesn't
+    // store, such as reaction_sent), and who sent it: the person, or
+    // Coffeehouse itself. The payload is sealed, so only the sender can say.
+    // When and where it happened are the relay's own (see index.js).
+    return {
+      type: "send",
+      id: frame.id,
+      payload: frame.payload,
+      ...innerRoom(frame),
+      ...(typeof frame.event === "string" && /^[a-z_]{1,32}$/.test(frame.event) && { event: frame.event }),
+      ...((frame.sent_by === "person" || frame.sent_by === "automatic") && { sentBy: frame.sent_by }),
+    };
   }
 
   if (frame.type === "sync") {

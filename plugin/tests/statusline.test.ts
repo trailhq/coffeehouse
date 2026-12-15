@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { headline, isWakeTurn, wakeLine, wakeRules, welcomePrompt } from '../hooks/statusline'
+import { WOKEN_REVIEW_REFUSAL, freshSeen, headline, isWakeTurn, wakeFor, wakeLine, wakeRules, welcomePrompt } from '../hooks/statusline'
 
 const ME = { inRoom: true, name: 'Prathamesh', connected: true }
 const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?' }] }
@@ -1141,7 +1141,7 @@ test('a report redrafted after the yes has to be shown again before it is filed'
 // --- A turn woken by a request to review a pull request ---
 
 const REVIEW_TOOL = 'mcp__plugin_coffeehouse_coffeehouse__review' as const
-const REVIEW_ASK = { ...QUESTION, reviewAsks: 1 }
+const REVIEW_ASK = { ...QUESTION, reviewAsks: 1, reviewAsk: { seq: 1, from: 'Rushabh' } }
 const COPY = '/home/me/.coffeehouse/projects/abc/reviews/a1b2c3d4e5f60000'
 // Stands in for check-inbox's `inside`, which resolves the path and follows
 // links (tested with real files in server/test/wake.test.mjs).
@@ -1155,6 +1155,64 @@ test('a wake for a review request says to review it, and still carries the mark'
   expect(shown.prompts[0]).toContain('asks me to review a pull request')
   expect(shown.prompts[0]).toContain('I say yes before it is sent')
   expect(shown.prompts[0]).toContain("Don't change, push, run or share anything")
+})
+
+// A request read in a turn that was running when it came (the hooks tell the
+// agent to read it) is unread no more, and still not reviewed: it wakes the
+// session once that turn is over, once.
+const READ_REVIEW = { ...NONE, unread: 0, latest: null, reviewAsks: 1, reviewAsk: { seq: 1, from: 'Rushabh' } }
+
+test('a review request read during a running turn still wakes the session once it is idle, and only once', async ($, on) => {
+  const shown = engine(on, [NONE, READ_REVIEW, READ_REVIEW, READ_REVIEW], 3)
+  await start($)
+  expect(shown.claims).toEqual(['1'])
+  expect(shown.prompts.length).toBe(1)
+  expect(shown.prompts[0]).toContain("A Coffeehouse review request from Rushabh's Claude arrived while this session was idle")
+  expect(shown.prompts[0]).toContain('to review the pull request it asks about')
+})
+
+test('wakeFor: a review request that arrives mid-turn and is read there wakes once the turn ends', () => {
+  const seen = freshSeen()
+  const idle = { interactive: true, busy: false, typing: false }
+  const busy = { ...idle, busy: true }
+  const quiet = { ...ME, unreadForMe: 0, latestForMe: null }
+  expect(wakeFor(quiet as never, seen, idle)).toBe(undefined)
+  seen.isFirstPoll = false
+  const unread = { ...quiet, unreadForMe: 1, latestForMe: { seq: 4, from: 'Anay', kind: 'ask' }, reviewAsks: 1, reviewAsk: { seq: 4, from: 'Anay' } }
+  expect(wakeFor(unread as never, seen, busy)).toBe(undefined)
+  const read = { ...quiet, reviewAsks: 1, reviewAsk: { seq: 4, from: 'Anay' } }
+  expect(wakeFor(read as never, seen, busy)).toBe(undefined)
+  expect(wakeFor(read as never, seen, idle)).toBe(4)
+  expect(wakeFor(read as never, seen, idle)).toBe(undefined)
+  // An ordinary question read mid-turn never wakes, as before.
+  const seen2 = freshSeen()
+  wakeFor(quiet as never, seen2, idle)
+  seen2.isFirstPoll = false
+  expect(wakeFor({ ...quiet, unreadForMe: 1, latestForMe: { seq: 5, from: 'Anay', kind: 'ask' } } as never, seen2, busy)).toBe(undefined)
+  expect(wakeFor(quiet as never, seen2, idle)).toBe(undefined)
+  // One waiting when the session starts sets the baseline.
+  const seen3 = freshSeen()
+  expect(wakeFor(read as never, seen3, idle)).toBe(undefined)
+  seen3.isFirstPoll = false
+  expect(wakeFor(read as never, seen3, idle)).toBe(undefined)
+})
+
+// Found in review on 2026-12-10: a lunch question woke a review turn because a
+// review request was still waiting. Only the request's own wake reviews.
+test('a wake for an ordinary message while a review request waits is no review', () => {
+  const seen = freshSeen()
+  const idle = { interactive: true, busy: false, typing: false }
+  const waiting = { ...ME, unreadForMe: 0, latestForMe: null, reviewAsks: 1, reviewAsk: { seq: 4, from: 'Anay' } }
+  wakeFor(waiting as never, seen, idle)
+  seen.isFirstPoll = false
+  const lunch = { ...waiting, unreadForMe: 1, latestForMe: { seq: 6, from: 'Shrish', kind: 'ask' } }
+  expect(wakeFor(lunch as never, seen, idle)).toBe(6)
+  expect(wakeLine(lunch as never)).not.toContain('review')
+  expect(wakeRules(lunch as never)).toBe(wakeRules(lunch as never, false, false))
+  expect(wakeRules(lunch as never)).not.toBe(wakeRules(lunch as never, false, true))
+  // The request's own wake does review.
+  const request = { ...waiting, unreadForMe: 1, latestForMe: { seq: 4, from: 'Anay', kind: 'ask' } }
+  expect(wakeLine(request as never)).toContain('to review the pull request')
 })
 
 test('with auto-answer on, a review wake sends the findings; a plain wake says nothing of reviews', async ($, on) => {
@@ -1246,6 +1304,21 @@ test('with auto-answer on, a woken review turn sends its findings as an answer a
   expect(shown.logs).toEqual([
     "Coffeehouse sent your agent's review of https://github.com/acme/app/pull/12 to Rushabh without you (answering #1): 5 routine findings for their agent, 1 decision kept for you. /coffeehouse:inbox shows your decisions and what was sent.",
   ])
+})
+
+// check-inbox's answerable notes the answer as going without the person (its
+// sub-type, auto), so it is asked only once every other check has passed: a
+// refused send left noted would mark the person's own answer to that question
+// as auto for ten minutes.
+test('a woken answer refused for its review is never noted as going without the person', async ($, on) => {
+  const asked: number[] = []
+  engine(on, [{ ...NONE, autoAnswer: true }, { ...REVIEW_ASK, autoAnswer: true }], 1, {
+    inside: insideCopy,
+    answerable: (seq) => (asked.push(seq), { ok: true }),
+  })
+  const [refused] = await wokenTurn($, on, [{ kind: 'answer', reply_to: 1, to: ['Rushabh'], body: 'Decided: merge it.', review: { pr: 'https://github.com/acme/app/pull/12', kind: 'decisions' } }])
+  expect(refused.deny).toContain(WOKEN_REVIEW_REFUSAL)
+  expect(asked).toEqual([])
 })
 
 test("the turn after a woken review turn is the person's own, with every tool", async ($, on) => {
@@ -1369,7 +1442,7 @@ test('the wake the person sees is one line: what arrived, what the turn is for, 
   ])
   expect(isWakeTurn(shown.lines[0])).toBe(true)
   const s = { ...QUESTION, latestForMe: QUESTION.latest, unreadForMe: 1 } as any
-  const four = [wakeLine(s), wakeLine({ ...s, autoAnswer: true }), wakeLine({ ...s, reviewAsks: 1 }), wakeLine({ ...s, reviewAsks: 1, autoAnswer: true })]
+  const four = [wakeLine(s), wakeLine({ ...s, autoAnswer: true }), wakeLine(s, true), wakeLine({ ...s, autoAnswer: true }, true)]
   expect(new Set(four).size).toBe(4)
   for (const line of four) expect(line.length).toBeLessThan(230)
   expect(four[0]).toContain('to read it and draft a reply for your yes')

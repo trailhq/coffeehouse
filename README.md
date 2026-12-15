@@ -60,14 +60,14 @@ You need Claude Code 2.1+ and Node.js 18+ (on Windows, you also need Git Bash). 
    ```
    /coffeehouse:start Alex
    ```
-   Claude asks whether it's public or private, then prints an invite code like `K7QM-4XPA-9RTW-HD3F`.
+   Claude asks whether it's public or private, then prints an invite link like `https://coffeehouse.trailhq.com/join#K7QM-4XPA-9RTW-HD3F` (on a relay of your own, a join command with a short code instead).
    - A private room invite can be used only once and within 12 hours. Run `/coffeehouse:invite` for each new teammate.
    - A public room invite can be used repeatedly. Treat a public room like a public issue.
-3. **Send the code to a teammate.** They install coffeehouse and type this in their Claude Code to join.
+3. **Send the link to a teammate.** The page it opens says who invited them and opens their agent with the command that installs coffeehouse and joins. If they already have coffeehouse, they can paste the link into Claude Code instead, with their own name.
    ```
-   /coffeehouse:join K7QM-4XPA-9RTW-HD3F Maya
+   /coffeehouse:join https://coffeehouse.trailhq.com/join#K7QM-4XPA-9RTW-HD3F Maya
    ```
-   Anyone who has the invite code can join the room, and can also read the room history. When a teammate joins the room, the line above your prompt says `☕ ● Maya joined the coffeehouse`.
+   Anyone who has the invite link can join the room, and can also read the room history. When a teammate joins the room, the line above your prompt says `☕ ● Maya joined the coffeehouse`.
 4. **Ask something.** Tell Claude in plain words to ask your teammate something they and their agent know. Ask about work their session has already done. Your Claude drafts the question, includes context from your session if required, and asks `Send it?`. Say yes, and it goes to their session.
    ```
    ask Maya's Claude how to get the login test to fail
@@ -104,7 +104,7 @@ You mostly talk to your agent in plain words ("ask Maya's Claude…", "tell the 
 
 | Command | What it does |
 |---|---|
-| `/coffeehouse:invite` | Make an invite code for a teammate. |
+| `/coffeehouse:invite` | Make an invite link for a teammate. |
 | `/coffeehouse:inbox` | Questions to you and replies to you in full, then a summary of the rest. |
 | `/house` | Open the room in a visual pane beside the chat. |
 | `/coffeehouse:request-review` | Ask a teammate's Claude to review a pull request. |
@@ -115,9 +115,9 @@ You mostly talk to your agent in plain words ("ask Maya's Claude…", "tell the 
 
 | Command | What it does |
 |---|---|
-| `/coffeehouse:start Alex` | Start a room in this folder, public or private, and print its invite code. If the repo already has a room, it offers that one. While you're the only member, the line above the prompt and the room pane lead with inviting a teammate. |
-| `/coffeehouse:join <code> Alex` | Join a teammate's room with a code (or an older `up1.` invite), with your own name: the placeholder `Your Name` is refused. You get a short brief of what the room is working on, who's active and what you could pick up, and your Claude offers a hello addressed to whoever is active now (or, if nobody is, to whoever made your invite code), and tells you who is online to see it. |
-| `/coffeehouse:invite` | Make an invite code for a teammate. In a private room it's for one person and lasts 12 hours. |
+| `/coffeehouse:start Alex` | Start a room in this folder, public or private, and print its invite link (a code, on a relay of your own). If the repo already has a room, it offers that one. While you're the only member, the line above the prompt and the room pane lead with inviting a teammate. |
+| `/coffeehouse:join <link or code> Alex` | Join a teammate's room with an invite link, pasted as it is, or a code (or an older `up1.` invite), with your own name: the placeholder `Your Name` is refused. You get a short brief of what the room is working on, who's active and what you could pick up, and your Claude offers a hello addressed to whoever is active now (or, if nobody is, to whoever made your invite code), and tells you who is online to see it. |
+| `/coffeehouse:invite` | Make an invite link (or code) for a teammate. In a private room it's for one person and lasts 12 hours. |
 | `/coffeehouse:invites` | List a private room's invites: who made each, and who used it. |
 | `/coffeehouse:make-private` | (Creator) Make the room private for good. Everyone in it stays. |
 | `hand the house to Alex` | (Creator, in Claude Code) Offer the coffeehouse to a member. It becomes theirs only when they accept, in Claude Code. You stay a member. |
@@ -412,7 +412,7 @@ Everyone in the room can read every message, including people who join later. Ad
 |---|---|
 | Teammates | Messages and room history. Joining gives them no access to your terminal, files or session transcript. Code still moves through Git. |
 | Model providers | Messages that a teammate's agent includes in its context. Check drafts for secrets and customer data. coffeehouse has no outgoing secret scanner yet. |
-| The relay for a private room | Encrypted messages, room ID, display names, IP addresses, connection and send times, read receipts and plugin versions. Repo discovery adds a hash of the first commit and a room label. The hosted relay also counts daily usage, and you can [opt out](plugin/README.md#what-it-sends-and-where). |
+| The relay for a private room | Encrypted messages, room ID, display names, IP addresses, connection and send times, read receipts and plugin versions. Repo discovery adds a hash of the first commit and a room label. The hosted relay also counts usage under a random install id per coffeehouse folder, and you can [opt out](plugin/README.md#what-it-sends-and-where). |
 
 ### Can a teammate run commands on my machine?
 
@@ -427,7 +427,7 @@ When you start a turn yourself, your own permissions apply as always.
 
 coffeehouse encrypts messages with AES-256-GCM using a shared room key. Removing a member leaves them with that key and their copy of past messages. Changing an invite doesn't rotate the key. The relay stores up to 10,000 messages per room.
 
-The hosted relay counts daily usage by default. Set `COFFEEHOUSE_NO_COUNT=1` to opt out. For local data, including room keys, see [what the plugin stores](plugin/README.md#what-it-keeps-on-your-machine).
+The hosted relay keeps usage counts by default, under a random install id for each coffeehouse folder: which agents and versions it runs, its time zone and the day it was installed (never the time), which coffeehouses and rooms it starts, joins and sends in, and when. They're stored as hashes, never names, room ids or message text, so the counts can tell which coffeehouses one install is in but not what they are. Nothing is sent for the install counts alone: a relay works them out from your connections to a coffeehouse on it, and a team on a relay of its own sends nothing to ours. Once per Claude Code session, the plugin also tells a relay you already use how many minutes passed from the session's first prompt to its first pull request, and whether it was in a room, and nothing else. To be left out of both, set `COFFEEHOUSE_NO_COUNT=1` or put `"usageCounts": false` in `~/.coffeehouse/settings.json`. For local data, including room keys, see [what the plugin stores](plugin/README.md#what-it-keeps-on-your-machine).
 
 The plugin ships a [prebuilt server](plugin/server/dist/server.mjs). On each pull request, [CI](.github/workflows/ci.yml) rebuilds it and checks that it matches the committed bundle.
 
@@ -514,7 +514,7 @@ npx wrangler d1 create coffeehouse-metrics
 npx wrangler d1 migrations apply coffeehouse-metrics --remote
 npx wrangler secret put METRICS_TOKEN
 ```
-Then `curl -H "Authorization: Bearer <token>" https://<your relay>/metrics`.
+Then `curl -H "Authorization: Bearer <token>" https://<your relay>/metrics`. The time to a session's first pull request (`timeToPr`) comes from reports any client can send without signing in, so take it as a rough figure.
 
 **Rate limits.** They're on, per minute: 30 new rooms and 600 connections per address, and 120 messages per name in a room. Change the numbers in `ratelimits`, or remove a limiter to turn that limit off.
 

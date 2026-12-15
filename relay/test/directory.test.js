@@ -233,3 +233,33 @@ test("code, redeem and repo writes are rate limited per address", opts, async ()
     assert.equal(res.status, 429, path);
   }
 });
+
+test("a code lookup can be read by a web page: the site's /join opens invites in the browser", opts, async () => {
+  const { env, room } = await setup();
+  const { default: worker } = await import("../src/index.js");
+  await addCode(room, { lookup: lookup(5) });
+  const ctx = { waitUntil() {} };
+  const found = await worker.fetch(new Request(`https://relay.test/codes/${lookup(5)}`), env, ctx);
+  assert.equal(found.status, 200);
+  assert.equal(found.headers.get("Access-Control-Allow-Origin"), "*");
+  assert.deepEqual(await found.json(), { sealed: SEALED });
+  const missing = await worker.fetch(new Request(`https://relay.test/codes/${lookup(6)}`), env, ctx);
+  assert.equal(missing.status, 404);
+  assert.equal(missing.headers.get("Access-Control-Allow-Origin"), "*", "a page can tell a missing code from a network failure");
+  // A used or changed invite says why, and a page can read that too.
+  await env.DIRECTORY.getByName(`code:${lookup(7)}`).put({ room: ROOM, sealed: SEALED });
+  await env.DIRECTORY.getByName(`code:${lookup(7)}`).retire("this invite was already used; ask for a new one");
+  const used = await worker.fetch(new Request(`https://relay.test/codes/${lookup(7)}`), env, ctx);
+  assert.equal(used.status, 410);
+  assert.equal(used.headers.get("Access-Control-Allow-Origin"), "*");
+  assert.equal(await used.text(), "this invite was already used; ask for a new one");
+  // Too many lookups: the page can read the answer and when to try again.
+  const limited = { ...env, LIMIT_CONNECTS: { limit: async () => ({ success: false }) } };
+  const many = await worker.fetch(new Request(`https://relay.test/codes/${lookup(5)}`), limited, ctx);
+  assert.equal(many.status, 429);
+  assert.equal(many.headers.get("Access-Control-Allow-Origin"), "*");
+  assert.equal(many.headers.get("Access-Control-Expose-Headers"), "Retry-After");
+  // Only code lookups are open to pages.
+  const other = await worker.fetch(post(`/rooms/${"a".repeat(24)}/codes`, {}), env, ctx);
+  assert.equal(other.headers.get("Access-Control-Allow-Origin"), null);
+});

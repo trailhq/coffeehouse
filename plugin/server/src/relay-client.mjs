@@ -2,6 +2,7 @@
 // Reconnects with backoff, catches up with a sync on every (re)connect, and
 // resends anything still unconfirmed. The relay de-duplicates by message id.
 
+import { currentTimezone, installAgent, installParams } from "./install.mjs";
 import { randomBytes, randomUUID } from "node:crypto";
 import { WebSocket as WsWebSocket } from "ws";
 
@@ -175,12 +176,17 @@ export class RelayConnection {
   // client: () => the MCP client this server runs in ({ name, version }), sealed
   // into each message so the room can tell a Codex member from a Claude one.
   // commands: whether that client has the /coffeehouse:… slash commands.
-  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null, githubToken = null, client = () => null, commands = false, noCount = false }) {
+  // install: { id, installedAt, timezone }, this install's id for this relay,
+  // when it was made and where (see install.mjs), or null to send none.
+  // timezone: () => the machine's time zone now, said on each connection.
+  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null, githubToken = null, client = () => null, commands = false, noCount = false, install = null, timezone = currentTimezone }) {
     this.client = client;
     this.commands = commands;
     this.githubToken = githubToken ?? (async () => this.store.room()?.github?.token ?? null);
     this.version = version; // this plugin's version, sealed into each message
     this.noCount = noCount === true; // the person opted out of the relay's usage counts
+    this.install = install;
+    this.timezone = timezone;
     this.heartbeatMs = heartbeatMs;
     this.members = null; // who was online in this connection's last presence frame
     this.active = null; // who of them was active, or null if the relay doesn't say
@@ -286,14 +292,61 @@ export class RelayConnection {
     // Someone who has opted out says so on every connection, and a relay
     // that counts leaves them out. Relays from before this ignore it.
     if (this.noCount) u.searchParams.set("count", "0");
+    // Which install this is, so the relay can count people rather than names:
+    // when and where it was made (its install_init), the time zone it is in
+    // now (someone who moved is on their new calendar), and the agent and
+    // plugin version (its plugin_installed and plugin_updated), from which
+    // the relay works out the install's events. Never sent by someone who
+    // opted out. Relays from before this ignore them.
+    else if (this.install) {
+      const told = installParams(this.install, { agent: installAgent(this.client()), version: this.version, timezone: this.timezone() });
+      for (const [key, value] of Object.entries(told)) u.searchParams.set(key, value);
+    }
     // Ask for the rooms inside this coffeehouse. A relay from before them
     // ignores it.
     u.searchParams.set("rooms", "1");
     return u.toString();
   }
 
+  // Whether the folder is still in the room this connection is for. Another
+  // process sharing the folder (a second session there) may have left it, or
+  // left and started another room: then this connection is over, and never
+  // writes the room it was for into the folder.
+  // Found on 2026-12-13: leaving closes every connection under the leaver's
+  // member secret, a second session's included. That session reconnected to
+  // the old room, asked for its history from the folder's now empty state,
+  // and wrote all of it into the new room started there a moment later.
+  stillHere() {
+    let saved = null;
+    try {
+      saved = this.store.room();
+    } catch {
+      saved = null;
+    }
+    if (saved?.room === this.room.room) return true;
+    if (!this.closed) this.log(`coffeehouse: this folder is no longer in room ${this.room.room}; closing its connection`);
+    this.close();
+    return false;
+  }
+
+  // Runs a write to the folder from a socket's event, where a throw would end
+  // the whole server. The folder can be deleted between the check that it is
+  // still in this room and the write (another session leaving): then this
+  // connection is over. Whether the write went through.
+  // Found on 2026-12-14: the leave-start e2e lost a server now and then.
+  quietly(write) {
+    try {
+      write();
+      return true;
+    } catch (err) {
+      this.log(`coffeehouse: couldn't write to this folder's room: ${err.message}`);
+      this.stillHere();
+      return false;
+    }
+  }
+
   connect() {
-    if (this.closed) return;
+    if (this.closed || !this.stillHere()) return;
     if (!this.credentialsIn) {
       this.readsHeaders().then(
         () => this.connect(),
@@ -309,6 +362,7 @@ export class RelayConnection {
     this.ws = ws;
 
     ws.onopen = () => {
+      if (!this.stillHere()) return;
       this.backoff = 1000;
       this.lastError = null;
       // Who is online is unknown until this connection's first presence frame.
@@ -321,7 +375,7 @@ export class RelayConnection {
       this.features = new Set();
       this.sentKey = false;
       this.sentLook = undefined;
-      this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance });
+      if (!this.quietly(() => this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance }))) return;
       ws.send(JSON.stringify({ type: "sync", since: this.store.state().lastSeq }));
       // A message for a room waits for the relay's `rooms` frame (see there).
       for (const { frame } of this.pending.values()) if (!frame.room) ws.send(JSON.stringify(frame));
@@ -377,7 +431,13 @@ export class RelayConnection {
 
     ws.onclose = (event) => {
       if (this.ws === ws) this.stopWatching();
-      if (this.ownsState()) this.store.updateState({ connected: false, members: [], presenceKnown: false });
+      if (!this.stillHere()) return;
+      // A write that fails closes this connection only if the folder left the
+      // room (see quietly); otherwise it reconnects as for any close.
+      this.quietly(() => this.ownsState() && this.store.updateState({ connected: false, members: [], presenceKnown: false }));
+      // This member left the room (from another session in this folder, or
+      // another folder with the same membership): don't take the name back.
+      if (event?.code === 1000 && event?.reason === "left the room") this.refused = "you left this room";
       // 4003: the room's owner removed this member. 4001: the room now
       // requires sign-in (or this account signed in under another name).
       if (event?.code === 4003) this.refused = event.reason || "removed from this room by its owner";
@@ -397,6 +457,7 @@ export class RelayConnection {
   }
 
   async handle(raw) {
+    if (this.closed || !this.stillHere()) return;
     const frame = JSON.parse(raw);
     if (frame.type === "presence") {
       // A presence frame comes from a live connection, so it's the truth:
@@ -598,7 +659,13 @@ export class RelayConnection {
   // Resolves with the relay's seq once stored, or with null after timeoutMs
   // (the message stays queued and goes out on the next reconnect).
   // room: the id of a room inside the coffeehouse; left out, the main room.
-  async send({ kind, body, reply_to = null, to = null, status = null, review = null, room = null }, timeoutMs = 10_000) {
+  // Every send says which usage event it is (message_sent, or reaction_sent
+  // for a reaction) and who sent it: sentBy "person" (approved by them) or
+  // "automatic" (an away note, "Back.", an auto-answer). The payload is
+  // sealed, so the relay can't tell these itself. When and where are the
+  // relay's own: the time it shows for the message, and the connection's
+  // time zone. Someone who opted out of the counts sends neither.
+  async send({ kind, body, reply_to = null, to = null, status = null, review = null, room = null, event = "message_sent", sentBy = "person" }, timeoutMs = 10_000) {
     if (room && !this.roomsSupported) throw new Error("this coffeehouse's relay doesn't keep rooms, or isn't connected yet");
     const id = randomUUID();
     const client = plainClient(this.client());
@@ -608,7 +675,13 @@ export class RelayConnection {
       { v: 1, from: this.room.name, id, kind, body, reply_to, ...(to?.length && { to }), ...(status && { status }), ...(this.version && { version: this.version }), ...(client && { client }), ...(plainReview(review) && { review: plainReview(review) }) },
       room ? roomContext(this.room.room, room) : this.room.room,
     );
-    const frame = { type: "send", id, payload, ...(room && { room }) };
+    const frame = {
+      type: "send",
+      id,
+      payload,
+      ...(room && { room }),
+      ...(!this.noCount && { event, sent_by: sentBy }),
+    };
     return new Promise((resolve) => {
       const timer = setTimeout(() => resolve(null), timeoutMs);
       this.pending.set(id, {
@@ -627,10 +700,10 @@ export class RelayConnection {
   // after the relay's last presence frame), put back what this connection
   // knows, so the status doesn't stay wrong until someone joins or leaves.
   reassert() {
-    if (!this.members) return;
+    if (!this.members || !this.stillHere()) return;
     const s = this.store.state();
     if (s.connected && s.members.length && s.presenceKnown !== false) return;
-    this.store.updateState({ members: this.members, active: this.active, presenceKnown: true, connected: true, owner: this.instance });
+    this.quietly(() => this.store.updateState({ members: this.members, active: this.active, presenceKnown: true, connected: true, owner: this.instance }));
   }
 
   // Tells the relay this session had a turn, when the hooks have noted one
@@ -698,6 +771,7 @@ export class RelayConnection {
     return signInToRelay(this.room, token)
       .then(({ login, owner }) => {
         this.log("coffeehouse: renewed GitHub sign-in");
+        if (!this.stillHere()) return false;
         this.store.saveRoom({ ...this.store.room(), github: { token, login, owner: owner === true, checkedAt: Date.now() } });
         this.connect();
         return true;

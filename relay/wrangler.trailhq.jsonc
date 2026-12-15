@@ -39,7 +39,8 @@
   "ratelimits": [
     { "name": "LIMIT_ROOMS", "namespace_id": "1001", "simple": { "limit": 30, "period": 60 } },
     { "name": "LIMIT_CONNECTS", "namespace_id": "1002", "simple": { "limit": 600, "period": 60 } },
-    { "name": "LIMIT_SENDS", "namespace_id": "1003", "simple": { "limit": 120, "period": 60 } }
+    { "name": "LIMIT_SENDS", "namespace_id": "1003", "simple": { "limit": 120, "period": 60 } },
+    { "name": "LIMIT_PRS", "namespace_id": "1004", "simple": { "limit": 10, "period": 60 } }
   ],
   // Staging: `npm run deploy:trailhq:staging` deploys a separate Worker,
   // coffeehouse-staging (it took over unpair-relay-staging's rooms), with its own Durable Objects, so a branch can be
@@ -56,7 +57,8 @@
       "ratelimits": [
         { "name": "LIMIT_ROOMS", "namespace_id": "2001", "simple": { "limit": 30, "period": 60 } },
         { "name": "LIMIT_CONNECTS", "namespace_id": "2002", "simple": { "limit": 600, "period": 60 } },
-        { "name": "LIMIT_SENDS", "namespace_id": "2003", "simple": { "limit": 120, "period": 60 } }
+        { "name": "LIMIT_SENDS", "namespace_id": "2003", "simple": { "limit": 120, "period": 60 } },
+        { "name": "LIMIT_PRS", "namespace_id": "2004", "simple": { "limit": 10, "period": 60 } }
       ],
       "d1_databases": [
         { "binding": "METRICS", "database_name": "coffeehouse-metrics-staging", "database_id": "a414bc83-b065-4772-8409-18450411f6dc", "migrations_dir": "migrations" }

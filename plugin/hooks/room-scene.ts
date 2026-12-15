@@ -359,15 +359,30 @@ export function letters(initials: string | undefined): string {
   return (initials ?? '').replace(/[^A-Z0-9?]/g, '').slice(0, 2) || '?'
 }
 
-// A person's badge as a picture, for the desktop app, VS Code and the phone:
-// their initials in a circle of their colour, as big as a line of text.
-export const BADGE_SIZE = 18
-export function badgeSvg(colour: string | undefined, initials: string | undefined): string {
-  const r = BADGE_SIZE / 2
+// A colour mixed toward white by `amount` (0 to 1), as a hex colour.
+export function lighter(hex: string, amount: number): string {
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${BADGE_SIZE} ${BADGE_SIZE}" width="${BADGE_SIZE}" height="${BADGE_SIZE}">` +
-    `<circle cx="${r}" cy="${r}" r="${r}" fill="${badgeColour(colour)}"/>` +
-    `<text x="${r}" y="${r}" dy=".35em" text-anchor="middle" font-size="7.5" font-weight="600" font-family="system-ui,sans-serif" fill="${ON_BADGE}">${letters(initials)}</text></svg>`
+    '#' +
+    [1, 3, 5]
+      .map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) + (255 - parseInt(hex.slice(i, i + 2), 16)) * amount))
+      .map(n => n.toString(16).padStart(2, '0'))
+      .join('')
+  )
+}
+
+// A person's badge as a picture, for the desktop app, VS Code and the phone:
+// their initials in a circle, a little bigger than a line of text. Tinted,
+// not solid: a soft wash of their colour behind, and their colour, a little
+// lighter, on the letters. Calmer than a block of colour, and still tells
+// people apart. The same everywhere in the pane, at the size it's drawn.
+export const BADGE_SIZE = 20
+export function badgeSvg(colour: string | undefined, initials: string | undefined, size = BADGE_SIZE): string {
+  const r = size / 2
+  const fill = badgeColour(colour)
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}">` +
+    `<circle cx="${r}" cy="${r}" r="${r}" fill="${fill}" fill-opacity=".22"/>` +
+    `<text x="${r}" y="${r}" dy=".35em" text-anchor="middle" font-size="${+(size * 0.42).toFixed(1)}" font-weight="600" font-family="system-ui,sans-serif" letter-spacing=".2" fill="${lighter(fill, 0.5)}">${letters(initials)}</text></svg>`
   )
 }
 

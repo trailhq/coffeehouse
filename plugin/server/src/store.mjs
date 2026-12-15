@@ -345,25 +345,43 @@ export function projectDirFrom(env = process.env, fallback = process.cwd()) {
 // app made (see isSpareFolder) counts only while the hook runs inside it.
 // The room pane, which runs the same script, tells it no `cwd` and gets the
 // current folder as CLAUDE_PROJECT_DIR.
+//
+// The filesystem's root and the home folder hold every folder, so neither is a
+// project a session moves within: a session that started in "/" (as one with
+// no folder chosen can) and moved to a folder of its own is in that folder,
+// not still in "/" and its room. Neither is reached by looking upwards either.
+// Found on 2026-12-13: a session in "/" moved to a new folder, left and
+// started a room there, and both rooms were kept as "/".
 export function hookProjectDir(env, cwd, bound, home = homeDir(env)) {
   if (!cwd) return projectDirFrom(env, process.cwd());
   const named = projectDirFrom(env, null);
-  const anchor = [named, bound].find((dir) => dir && !isSpareFolder(dir) && isWithin(cwd, dir));
+  const holdsAll = (dir) => dir && isEverything(dir) && !samePath(dir, cwd);
+  const anchor = [named, bound].find((dir) => dir && !isSpareFolder(dir) && !holdsAll(dir) && isWithin(cwd, dir));
   if (anchor) return roomFolderUpTo(cwd, anchor, home) ?? anchor;
   if (named && isSpareFolder(named) && isWithin(cwd, named)) return named;
   const repo = gitRoot(cwd);
   const found = roomFolderUpTo(cwd, repo, home);
   if (found) return found;
   if (repo) return repo;
-  return [bound, named].find((dir) => dir && !isSpareFolder(dir)) ?? cwd;
+  return [bound, named].find((dir) => dir && !isSpareFolder(dir) && !holdsAll(dir)) ?? cwd;
 }
+
+// The filesystem's root, or the person's home folder.
+function isEverything(dir, userHome = os.homedir()) {
+  const at = realOrResolved(dir);
+  return at === path.parse(at).root || at === realOrResolved(userHome);
+}
+const samePath = (a, b) => realOrResolved(a) === realOrResolved(b);
 
 // The nearest folder from `dir` up to `top` (or the filesystem's root) that
 // has a room on this machine or a published room; null when none does.
 function roomFolderUpTo(dir, top, home) {
   const stop = top ? realOrResolved(top) : null;
-  let at = realOrResolved(dir);
+  const start = realOrResolved(dir);
+  let at = start;
   for (;;) {
+    // Going up stops short of the root and the home folder (see hookProjectDir).
+    if (at !== start && at !== stop && isEverything(at)) return null;
     if (new Store(home, at).room() || repoInvite(at)) return at;
     if (at === stop) return null;
     const up = path.dirname(at);
@@ -659,6 +677,104 @@ export function membershipElsewhere(home, relayUrl, roomId, exceptDir = null) {
   return null;
 }
 
+// The relays of the rooms this person saved, in any folder, the most recently
+// saved first: the relays they already use (see pr-report.mjs). Unreadable
+// entries are skipped.
+export function savedRelays(home) {
+  const projects = path.join(home, "projects");
+  let dirs;
+  try {
+    dirs = fs.readdirSync(projects);
+  } catch {
+    return [];
+  }
+  const found = [];
+  for (const dir of dirs) {
+    const file = path.join(projects, dir, "room.json");
+    try {
+      const room = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (typeof room?.relayUrl === "string" && room.relayUrl) found.push({ url: room.relayUrl, at: fs.statSync(file).mtimeMs });
+    } catch {
+      continue;
+    }
+  }
+  return [...new Set(found.sort((a, b) => b.at - a.at).map((r) => r.url))];
+}
+
+// Runs fn holding the lock file `lock`: made with O_EXCL, waited on for up to
+// LOCK_WAIT_MS, and taken over once older than LOCK_STALE_MS (its holder hung
+// or died).
+function withLockFile(lock, fn) {
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      fs.closeSync(fs.openSync(lock, "wx", FILE_MODE));
+      break;
+    } catch (err) {
+      if (err.code !== "EEXIST") throw err;
+      try {
+        if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) fs.rmSync(lock, { force: true });
+      } catch {
+        // Released meanwhile; try again.
+      }
+      if (Date.now() > deadline) throw new Error(`coffeehouse: timed out waiting for ${lock}`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    fs.rmSync(lock, { force: true });
+  }
+}
+
+// Wakes this person's sessions fired, by room and message, in the home
+// folder: one person can be in a room from several folders (a second clone,
+// a plain folder that joined with the same name), and each folder's own
+// claim (wakeSeq in its hook state) can't see the others'. The first of them
+// to claim a message here wakes for it; the rest don't. A review request
+// whose wake fired no longer waits for another (see reviewAsksWaiting).
+// The newest few hundred are kept.
+const WAKE_CLAIMS_FILE = "wake-claims.json";
+const WAKE_CLAIMS_MAX = 500;
+const claimKey = (roomId, seq) => `${roomId}:${seq}`;
+
+function wakeClaims(home) {
+  try {
+    const all = JSON.parse(fs.readFileSync(path.join(home, WAKE_CLAIMS_FILE), "utf8"));
+    return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+  } catch {
+    return {};
+  }
+}
+
+export function memberWakeFired(home, roomId, seq) {
+  return Number.isFinite(wakeClaims(home)[claimKey(roomId, seq)]);
+}
+
+// Claims the wake for message `seq` of room `roomId` for this person: true if
+// this call took it, false if one of their sessions already had.
+export function claimMemberWake(home, roomId, seq, now = Date.now()) {
+  fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
+  return withLockFile(path.join(home, "wake-claims.lock"), () => {
+    const all = wakeClaims(home);
+    const key = claimKey(roomId, seq);
+    if (Number.isFinite(all[key])) return false;
+    all[key] = now;
+    const kept = Object.fromEntries(
+      Object.entries(all)
+        .filter(([, at]) => Number.isFinite(at))
+        .sort(([, a], [, b]) => b - a)
+        .slice(0, WAKE_CLAIMS_MAX),
+    );
+    const file = path.join(home, WAKE_CLAIMS_FILE);
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(kept, null, 2), { mode: FILE_MODE });
+    fs.renameSync(tmp, file);
+    return true;
+  });
+}
+
 // Memberships given up by leaving, so rejoining under the same name works.
 // Leaving asks the relay to free the name (see leaveRoom), but a relay from
 // before that, or one that can't be reached, keeps the name with the member
@@ -736,6 +852,8 @@ export function isRoomId(id) {
 // connection) is the coffeehouse's, and a room's view reads it from there.
 // reactionsTold: how far the reactions Claude was told of go, by message
 // number, which each room counts on its own.
+// Hook state that counts a room's messages by number (see clearRoomData).
+const HOOK_SEQ_MARKS = ["wakeSeq", "notifiedSeq", "toolNotifiedSeq", "toldFor", "stopToldFor", "lookedSeq", "repliesReadSeq", "pendingWake", "wakeReview", "wakeRulesText"];
 const ROOM_STATE = ["lastSeq", "readSeq", "receiptSeq", "reads", "unreadable", "reactionsTold"];
 
 export class Store {
@@ -1059,28 +1177,7 @@ export class Store {
   // Runs fn while holding a lock file shared by this folder's processes. A
   // lock older than LOCK_STALE_MS was left by a process that died.
   withLock(name, fn) {
-    const lock = this.file(name);
-    const deadline = Date.now() + LOCK_WAIT_MS;
-    for (;;) {
-      try {
-        fs.closeSync(fs.openSync(lock, "wx", FILE_MODE));
-        break;
-      } catch (err) {
-        if (err.code !== "EEXIST") throw err;
-        try {
-          if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) fs.rmSync(lock, { force: true });
-        } catch {
-          // Released meanwhile; try again.
-        }
-        if (Date.now() > deadline) throw new Error(`coffeehouse: timed out waiting for ${lock}`);
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
-      }
-    }
-    try {
-      return fn();
-    } finally {
-      fs.rmSync(lock, { force: true });
-    }
+    return withLockFile(this.file(name), fn);
   }
 
   // Messages from other people that I haven't read yet.
@@ -1264,7 +1361,30 @@ export class Store {
 
   // Leaves the coffeehouse and deletes the local copy, rooms and all. On a
   // room's own store: forgets only that room's local copy.
+  // Deletes what is kept for a room in this folder (messages, reactions, its
+  // state, its rooms), and keeps what is the person's own: when they last
+  // used the session (activity.json), the hooks' record of the folder's
+  // sessions (hook-state.json), and any lock another process holds.
+  clearRoomData() {
+    let names = [];
+    try {
+      names = fs.readdirSync(this.dir);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      if (name === "activity.json" || name === "hook-state.json" || name.endsWith(".lock")) continue;
+      fs.rmSync(path.join(this.dir, name), { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    }
+    // The hooks' marks of how far they told or woke for the old room's
+    // messages would hide the new room's, whose numbers start again at 1.
+    if (names.includes("hook-state.json")) this.updateHookState(() => Object.fromEntries(HOOK_SEQ_MARKS.map((k) => [k, undefined])));
+  }
+
+  // Deletes this folder's room and everything kept for it. Another process
+  // sharing the folder may be writing into it at that moment (rmSync then
+  // fails with ENOTEMPTY): tried again a few times.
   leave() {
-    fs.rmSync(this.dir, { recursive: true, force: true });
+    fs.rmSync(this.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 }
