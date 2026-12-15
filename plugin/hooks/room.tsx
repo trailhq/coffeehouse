@@ -267,7 +267,7 @@ function startCafe($: EngineInterface, dir: string, parent: string): Cafe {
 
 // Opens a page (an address or a file) in the person's browser, with the
 // opener their system has.
-async function openInBrowser($: EngineInterface, url: string): Promise<boolean> {
+export async function openInBrowser($: EngineInterface, url: string): Promise<boolean> {
   const platform = await $.session.info().then(
     info => info.platform,
     () => undefined,

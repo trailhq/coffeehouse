@@ -262,7 +262,7 @@ const MOVES = {
   github: 'on',
 }
 
-test('with Whose move, For you is home: your moves, what waits, what closed, and the room a tab away', async ($, on) => {
+test('with Whose move, the coffeehouse is home: what is happening, your moves, what waits, what closed, then the rooms', async ($, on) => {
   const { filled } = await house($, on, 'desktop', true, { ...STATUS, moves: MOVES } as unknown as Status)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const t = await texts(ui)
@@ -272,17 +272,40 @@ test('with Whose move, For you is home: your moves, what waits, what closed, and
   expect(t).toContain('Waiting on')
   expect(t).toContain('Can you try the invite link?')
   expect(t.some(x => x.includes('1 closed on GitHub'))).toBe(true)
-  expect(t).not.toContain(LAUNCH)
-  // The room's timeline is one press away, and back.
-  await pressKeyed(ui, 'tab-room')
+  expect(t).toContain("Here's what's up")
+  expect(t).toContain('Rooms')
+  // Here's what's up is a grid of people; each opens that person, with
+  // what they last said and Ask.
+  await pressKeyed(ui, 'pc-Prats')
   expect(await texts(ui)).toContain(LAUNCH)
-  await pressKeyed(ui, 'tab-moves')
-  expect(await texts(ui)).not.toContain(LAUNCH)
+  await pressKeyed(ui, 'back')
+  // A room's conversation is a page of its own under the coffeehouse, and back.
+  await pressKeyed(ui, 'home-room-main')
+  expect(await texts(ui)).not.toContain("Here's what's up")
+  expect(await texts(ui)).toContain(LAUNCH)
+  await pressKeyed(ui, 'to-house')
+  expect(await texts(ui)).toContain("Here's what's up")
   // A review opens with its one action, which starts the sentence in
   // Claude's prompt; the person presses Enter there.
   await pressKeyed(ui, 'mv-github_com_acme_app_37_Rushabh')
   await pressKeyed(ui, 'mv-main')
   expect(filled.at(-1)).toBe('Review https://github.com/acme/app/pull/37 (Rushabh asked in #194)')
+  await ui.unmount()
+})
+
+test("For you says what's been done about an ask, and your Claude's chat for it opens with a press", async ($, on) => {
+  const acted = [
+    { kind: 'started', what: 'review', state: 'working', by: 'You', ago: '2m', chat: 'local_abc-123' },
+    { kind: 'seen', by: 'You', ago: '' },
+  ]
+  const moves = { ...MOVES, yours: [{ ...MOVES.yours[0]!, acted }, MOVES.yours[1]!] }
+  await house($, on, 'desktop', true, { ...STATUS, moves } as unknown as Status)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const t = await texts(ui)
+  expect(t).toContain('Your Claude · Review PR 37')
+  expect(t).toContain('Reviewing')
+  expect(t.some(x => x.includes('👀 On it'))).toBe(true)
+  expect(await ui.find({ type: 'Button', label: 'Open the chat working on it' })).toBeTruthy()
   await ui.unmount()
 })
 

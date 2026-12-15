@@ -245,7 +245,17 @@ export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set
     }
     if (now - lastTs > PR_DAYS * DAY) continue;
     if (theirMsg) yours.push({ ...base, who: it.other, kind: /\bapprov/i.test(theirMsg.body) ? "approved" : "fix", pr: prOut, line: firstLine(theirMsg.body), ago: ago(now - theirMsg.ts), at: theirMsg.ts });
-    else waiting.push({ ...base, who: it.other, kind: "waiting", pr: prOut, line: `${name} · no review yet`, ago: ago(now - lastTs), at: lastTs });
+    else {
+      // What GitHub says of them on it: still asked to review, and a review
+      // they left before your latest message.
+      const theirs = (l) => nameOfLogin(l, { names, signedIn }) === it.other;
+      const earlier = reviews.filter((r) => theirs(r.login)).at(-1);
+      const github = {
+        ...(Array.isArray(pr?.requested) ? { requested: pr.requested.some(theirs) } : {}),
+        ...(earlier ? { earlier: { state: String(earlier.state).toLowerCase(), ago: ago(now - Date.parse(earlier.at)) } } : {}),
+      };
+      waiting.push({ ...base, who: it.other, kind: "waiting", pr: prOut, line: `${name} · no review yet`, ago: ago(now - lastTs), at: lastTs, ...(Object.keys(github).length ? { github } : {}) });
+    }
   }
   const newest = (a, b) => b.at - a.at;
   // Only one item per pull request in For you: the newest.

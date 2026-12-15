@@ -13,11 +13,11 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, UiPressArgument } from 'claude-code'
 
-import type { CharacterLook, FaceStyle, Heard, HouseReply, RoomView } from '../types'
+import type { CharacterLook, FaceStyle, Heard, HouseReply, Place, RoomsHere, RoomView } from '../types'
 import type { Status } from './room-scene'
 import { roomView } from './room-scene'
 import type { Hooks } from './register'
-import { inviteMessages, inviteToPaste, replyStart, roomActions } from './room'
+import { inviteMessages, inviteToPaste, openInBrowser, replyStart, roomActions } from './room'
 import { notePress } from './one-yes'
 import { noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
@@ -69,6 +69,10 @@ const roomName = atom({ plugin: 'coffeehouse', key: 'houseRoomName' } as const, 
 const lookOpen = atom({ plugin: 'coffeehouse', key: 'houseLookOpen' } as const, false)
 const roomPrivate = atom({ plugin: 'coffeehouse', key: 'houseRoomPrivate' } as const, false)
 const addName = atom({ plugin: 'coffeehouse', key: 'houseAddName' } as const, '')
+// The coffeehouses the person is in from other folders, for the switcher
+// under the coffeehouse's name, and whether its list is open.
+const houses = atom({ plugin: 'coffeehouse', key: 'houseHouses' } as const, [] as Place[], { shape: 'house-houses-1' })
+const housesOpen = atom({ plugin: 'coffeehouse', key: 'houseHousesOpen' } as const, false)
 // The face style and your own character are the person's, kept in the
 // plugin's store across sessions.
 const FACES_KEY = 'houseFaces'
@@ -155,6 +159,30 @@ async function readView($: EngineInterface): Promise<RoomView> {
 async function readHeard($: EngineInterface): Promise<Heard[]> {
   const got = (await checkInbox($, ['history'])) as { messages?: Heard[] }
   return got.messages ?? []
+}
+
+// The coffeehouses in other folders, as the earlier pane lists them outside
+// a room. An older script answers `rooms` with its status: none listed.
+async function readHouses($: EngineInterface): Promise<void> {
+  try {
+    const found = (await checkInbox($, ['rooms', '--pane'])) as Partial<RoomsHere>
+    const next = Array.isArray(found.joined) ? found.joined : []
+    if (JSON.stringify(await read($, houses)) !== JSON.stringify(next)) await update($, houses, () => next)
+  } catch {
+    // The switcher shows only this coffeehouse.
+  }
+}
+
+// Picking another coffeehouse moves the session to its folder, where its
+// room is, as the earlier pane's Open does: the sentence goes in the prompt
+// and the person presses Enter. In a terminal, /cd does it.
+async function switchHouse($: EngineInterface, place: Place, graphic: boolean): Promise<void> {
+  await update($, housesOpen, () => false)
+  if (!graphic) {
+    await fill($, `/cd ${place.path}`)
+    return void $.ui.toast(`Send it to move this session to ${place.label}, where its coffeehouse is.`, { timeoutMs: 8000 })
+  }
+  await fill($, `Move this session to ${place.path} and open its coffeehouse.`)
 }
 
 // Writes only what changed, so a quiet room draws nothing new.
@@ -340,11 +368,11 @@ async function goBack($: EngineInterface): Promise<void> {
 }
 
 // ✓ Done or 👀 On it: the press is the person's yes to that reaction.
-async function react($: EngineInterface, m: { seq: number; from: string }, what: 'done' | 'seen'): Promise<void> {
+async function react($: EngineInterface, m: { seq: number; from: string; room?: string }, what: 'done' | 'seen'): Promise<void> {
   const failed = (why: string) => $.ui.toast(`Couldn't react to ${m.from}'s message: ${why}`, { timeoutMs: 8000 })
   try {
     const v = await read($, view)
-    const room = v?.kind === 'room' ? (v.room ?? undefined) : undefined
+    const room = m.room ?? (v?.kind === 'room' ? (v.room ?? undefined) : undefined)
     const { said, isError } = await callServer(
       $,
       'react',
@@ -362,6 +390,12 @@ async function react($: EngineInterface, m: { seq: number; from: string }, what:
 
 // The prompt box is where the person finishes anything that is sent: the
 // pane starts the sentence and Claude drafts it for their yes.
+// For you says when an ask was handed to Claude here: the script keeps a
+// note on this machine (check-inbox started). A failure only loses the note.
+async function noteStarted($: EngineInterface, room: string, seq: number, what: string): Promise<void> {
+  await checkInbox($, ['started', room, String(seq), what]).catch(() => undefined)
+}
+
 async function fill($: EngineInterface, text: string): Promise<void> {
   await $.prompt.fill({ text })
 }
@@ -376,7 +410,10 @@ async function makeAgent($: EngineInterface): Promise<void> {
   })()
 }
 
-async function openRoom($: EngineInterface, name: string, joined: boolean): Promise<void> {
+// `seq`: a message there to open once the room is switched to, from For
+// you; the coffeehouse stays home under it. Otherwise the room's own page
+// opens.
+async function openRoom($: EngineInterface, name: string, joined: boolean, seq?: number): Promise<void> {
   try {
     if (joined) {
       const got = (await checkInbox($, ['switch', name])) as { ok: boolean }
@@ -386,10 +423,10 @@ async function openRoom($: EngineInterface, name: string, joined: boolean): Prom
       if (isError) return void $.ui.toast(`Couldn't join #${name}: ${oneLine(said)}`, { timeoutMs: 8000 })
     }
     $.ui.toast(`You're in #${name} now.`, { timeoutMs: 4000 })
-    await update($, nav, () => [HOME])
+    await update($, nav, () => (seq ? [HOME, { kind: 'message', seq }] : [HOME]))
     await update($, invite, () => null)
     await update($, forYouOnly, () => false)
-    await update($, roomOpen, () => false)
+    await update($, roomOpen, () => !seq)
     await clearTarget($)
     await poll($)
   } catch (err) {
@@ -437,7 +474,9 @@ async function openHouse($: EngineInterface): Promise<void> {
   await loadFaces($)
   // A reopened pane draws the box with what was typed before.
   await setFoot($, await read($, draft))
+  await update($, housesOpen, () => false)
   await poll($)
+  await readHouses($)
   open = true
   if (!ticking) {
     ticking = true
@@ -560,6 +599,8 @@ export const houseHooks: Hooks = on => {
         lookOpen: await read($, lookOpen),
         roomPrivate: await read($, roomPrivate),
         addName: await read($, addName),
+        houses: await read($, houses),
+        housesOpen: await read($, housesOpen),
         cafe: e.surface !== 'mobile' && (await roomActions.cafeHere().catch(() => false)),
       },
       {
@@ -575,7 +616,11 @@ export const houseHooks: Hooks = on => {
           })(),
         react: (m, what) => void react($, m, what),
         chat: m => void fill($, replyStart(m.from, m.kind, m.seq, m.from === me)),
-        draft: m => void fill($, `Draft my reply to ${m.from}'s ${m.kind === 'ask' ? 'question' : 'message'} #${m.seq}`),
+        draft: m =>
+          void (async () => {
+            await fill($, `Draft my reply to ${m.from}'s ${m.kind === 'ask' ? 'question' : 'message'} #${m.seq}`)
+            await noteStarted($, v.room ?? 'main', m.seq, 'draft')
+          })(),
         sendDraft: (m, text) => void sendFromPane($, text, { reply: m }, 'reply'),
         editDraft: (m, text) =>
           void (async () => {
@@ -605,7 +650,11 @@ export const houseHooks: Hooks = on => {
         toggleClosed: () => void update($, closedOpen, o => !o),
         // A move's main action starts the sentence in Claude's prompt; the
         // person presses Enter there, so nothing goes without them.
-        fill: text => void fill($, text),
+        fill: (text, about) =>
+          void (async () => {
+            await fill($, text)
+            if (about) await noteStarted($, about.room ?? v.room ?? 'main', about.seq, about.what)
+          })(),
         setFaces: style => void setFaces($, style),
         setLook: chosen => void setLook($, chosen),
         type: text => void typeFoot($, text),
@@ -616,6 +665,23 @@ export const houseHooks: Hooks = on => {
         typeAdd: text => void update($, addName, () => text),
         addPeople: (room, typed) => void addPeople($, room, typed),
         openCafe: () => void roomActions.cafe().catch(() => undefined),
+        // The desktop app's link that opens one of its chats by its id.
+        openChat: (id: string) => {
+          if (/^local_[A-Za-z0-9-]{1,64}$/.test(id)) void openInBrowser($, `claude://code/continue?session=${encodeURIComponent(id)}`).catch(() => undefined)
+        },
+        toggleHouses: () =>
+          void (async () => {
+            const opening = !(await read($, housesOpen))
+            await update($, housesOpen, () => opening)
+            if (opening) await readHouses($)
+          })(),
+        switchHouse: place => void switchHouse($, place, e.surface !== 'terminal'),
+        openMove: x =>
+          void (async () => {
+            const here = v.room ?? 'main'
+            if (x.room && x.room !== here) return void (await openRoom($, x.room, true, x.seq))
+            await goTo($, { kind: 'message', seq: x.seq })
+          })(),
         send: (text, target, box) => void sendFromPane($, text, target, box),
         // The send icon sends what the box holds now, read when it is pressed.
         sendTyped: (target, box) =>

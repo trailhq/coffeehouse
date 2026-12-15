@@ -176,7 +176,9 @@ test("Codex gets the same nudges at pauses as Claude Code, in a hooks file it ac
   // Claude Code's four nudges, plus the two an agent the server wakes needs:
   // PreToolUse holds a woken turn to Coffeehouse's tools, SessionEnd stops
   // waking a session that ended. Claude Code's module does both itself.
-  assert.deepEqual(Object.keys(codex.hooks).sort(), [...Object.keys(claude.hooks), "PreToolUse", "SessionEnd"].sort());
+  // Notification is Claude Code's alone: it says when Claude waits on the
+  // person, for For you's Needs input, and Codex has no such event.
+  assert.deepEqual(Object.keys(codex.hooks).sort(), [...Object.keys(claude.hooks).filter((e) => e !== "Notification"), "PreToolUse", "SessionEnd"].sort());
   for (const [event, groups] of Object.entries(codex.hooks).filter(([e]) => claude.hooks[e])) {
     const command = groups[0].hooks[0].command;
     const theirs = claude.hooks[event][0].hooks[0].command;

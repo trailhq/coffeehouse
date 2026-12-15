@@ -62,6 +62,7 @@ import { agentName, agentTag, clientFeatures, declaredFeatures, hint, recipientN
 import { badgeOf, plainLook } from "../server/src/badge.mjs";
 import { clearAnswered, firstWords, headlineItems, needsYou, newRoomOffer, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
 import { cleanLabel, githubRemoteRepo, repoInvite } from "../server/src/invite.mjs";
+import { STALE_MS as WORK_STALE_MS, readCache as readWorkCache, refresh as refreshWork, workFor } from "../server/src/people-work.mjs";
 import { MAX as PRS_MAX, STALE_MS as PRS_STALE_MS, readCache as readPrCache, refresh as refreshPrs, stale as prsStale, writeCache as writePrCache } from "../server/src/pr-state.mjs";
 import { PR_DAYS, movesOf, prRefOf, roomRepo } from "../server/src/moves.mjs";
 import { originUrl, repoTop } from "../server/src/repo.mjs";
@@ -198,6 +199,33 @@ if (event === "prs") {
       // requests on them are read now too, not five minutes later.
       const refs = prRefs(cache);
       if (refs.length && prsStale(cache, refs)) await refreshPrs(homeDir(), refs);
+    } catch {}
+  }
+  process.exit(0);
+}
+// What teammates are good for and doing, from their pull requests, read
+// with the person's own gh in the background (see workDue).
+if (event === "work") {
+  if (room) {
+    try {
+      await refreshWork(homeDir(), roomStores().map((r) => r.st), { signedIn: house.state().signedIn ?? {} });
+    } catch {}
+  }
+  process.exit(0);
+}
+// The pane handed an ask to Claude in this chat (Review it, Fix it, Draft,
+// ...): kept on this machine so For you can say so. Room, seq, what.
+if (event === "started") {
+  if (room) {
+    try {
+      const [, where, seqText, what] = args;
+      const seq = Number(seqText);
+      if (isPlainName(where ?? "") && Number.isInteger(seq) && /^[a-z]{2,12}$/.test(what ?? "")) {
+        const kept = house.readJson("started.json", {});
+        kept[`${where}#${seq}`] = { what, at: Date.now() };
+        const newest = Object.entries(kept).sort((a, b) => b[1].at - a[1].at).slice(0, 300);
+        house.writeJson("started.json", Object.fromEntries(newest));
+      }
     } catch {}
   }
   process.exit(0);
@@ -381,6 +409,21 @@ if (event === "prompt" || event === "tool" || event === "stop") {
   } catch {
     // Presence is never worth failing a hook for.
   }
+  try {
+    trackAsks();
+  } catch {
+    // For you's note is never worth failing a hook for.
+  }
+}
+// Claude waiting on the person in a chat working on an ask (a permission
+// question, or a question for them): For you says Needs input.
+if (event === "notify") {
+  try {
+    trackAsks();
+  } catch {
+    // Never worth failing a hook for.
+  }
+  process.exit(0);
 }
 
 // Names come from teammates; show only plain ones, quoted.
@@ -779,6 +822,53 @@ function startTurn() {
   });
 }
 
+// What the person's own Claude is doing about an ask, kept on this machine
+// (started.json): a prompt they typed that names one of their For you
+// items, by its message number (#802) or its pull request's (PR 179,
+// .../pull/179), marks it started in this chat; the chat's turn ending
+// marks it finished. A wake's turn isn't the person's and is left out.
+function trackAsks() {
+  const sid = typeof input.session_id === "string" && input.session_id ? input.session_id : null;
+  if (!sid) return;
+  const kept = house.readJson("started.json", {});
+  const ours = Object.values(kept).filter((v) => v && v.session === sid && !v.endedAt);
+  if (event === "notify") {
+    const t = String(input.notification_type ?? "");
+    if (!/permission|elicitation|input|question/i.test(t) || !ours.length) return;
+    for (const v of ours) v.needsInput = true;
+    house.writeJson("started.json", kept);
+    return;
+  }
+  if (event === "tool") {
+    // Answered: it's working again.
+    const asked = ours.filter((v) => v.needsInput);
+    for (const v of asked) delete v.needsInput;
+    if (asked.length) house.writeJson("started.json", kept);
+    return;
+  }
+  if (event === "stop") {
+    for (const v of ours) (v.endedAt = Date.now()), delete v.needsInput;
+    if (ours.length) house.writeJson("started.json", kept);
+    return;
+  }
+  for (const v of ours.filter((v) => v.needsInput)) delete v.needsInput;
+  const text = typeof input.prompt === "string" ? input.prompt : "";
+  if (!text || text.includes(WAKE_MARK) || isShortWake(text)) return;
+  const nums = new Set([...text.matchAll(/(?:#|\bPR\s*#?|\/pull\/)(\d{1,7})\b/gi)].map((x) => Number(x[1])));
+  if (!nums.size) return;
+  const what = /\breview/i.test(text) ? "review" : /\b(fix|apply)/i.test(text) ? "fix" : /\bmerge/i.test(text) ? "merge" : /\bdraft/i.test(text) ? "draft" : /\b(answer|reply)/i.test(text) ? "answer" : "on";
+  const now = Date.now();
+  let changed = false;
+  for (const x of whoseMove([room.name]).yours) {
+    if (!Number.isInteger(x.seq) || !(nums.has(x.seq) || (x.pr && nums.has(x.pr.number)))) continue;
+    // The desktop app's own id for this chat, so For you can open it.
+    const host = /^local_[A-Za-z0-9-]{1,64}$/.test(process.env.CLAUDE_CODE_HOST_SESSION_ID ?? "") ? process.env.CLAUDE_CODE_HOST_SESSION_ID : null;
+    kept[`${x.room ?? MAIN_ROOM}#${x.seq}`] = { what, at: now, session: sid, ...(host ? { host } : {}) };
+    changed = true;
+  }
+  if (changed) house.writeJson("started.json", Object.fromEntries(Object.entries(kept).sort((a, b) => b[1].at - a[1].at).slice(0, 300)));
+}
+
 function endTurn() {
   if (!session) return;
   const now = Date.now();
@@ -990,7 +1080,8 @@ function printStatus() {
   const replies = fresh.filter((m) => m.replyToMe);
   const others = (s.members || []).filter((m) => m !== room.name && isPlainName(m));
   const { joined, everSeen } = noteJoins(others);
-  const moves = whoseMove(reactions, drafts, [room.name, ...others]);
+  const moves = whoseMove([room.name, ...others]);
+  const work = workNow();
   emit({
     inRoom: true,
     autoAnswer: settings(homeDir()).autoAnswer === true,
@@ -1004,6 +1095,10 @@ function printStatus() {
     // or offline. In main that is the whole coffeehouse; `apart` counts the
     // members of the coffeehouse who aren't in this room.
     ...roomMembers(),
+    // By name, what each teammate is good for and doing now, from their
+    // pull requests (server/src/people-work.mjs). Absent for anyone not
+    // linked to GitHub yet.
+    ...(work ? { work } : {}),
     folder: cleanLabel(path.basename(store.projectDir ?? "")) || null,
     // The rooms inside this coffeehouse: the one this folder is in ("main"
     // for its first), what is new in the others it follows (a question put
@@ -1156,30 +1251,93 @@ function printStatus() {
   });
 }
 
+// Every room of this coffeehouse the person is in, each with its own store:
+// main, then the ones they follow. The room this folder is in is `store`
+// itself. If the rooms can't be read, the folder's room alone.
+function roomStores() {
+  const here = { name: store.roomName?.() ?? MAIN_ROOM, st: store };
+  try {
+    if (!house.room()) return [here];
+    const followed = house.rooms().list.filter((r) => r.joined);
+    const all = [{ id: null, name: MAIN_ROOM }, ...followed.map((r) => ({ id: r.id, name: r.name }))];
+    return all.map((v) => (v.id === store.rid ? { name: v.name, st: store } : { name: v.name, st: v.id ? house.inner(v.id) : house }));
+  } catch {
+    return [here];
+  }
+}
+
 // Whose move (server/src/moves.mjs): each subject between the person and
-// one other person, a pull request or a single ask, and whose turn it is.
-// From the room's messages and their reactions, and from the pull request
+// one other person, a pull request or a single ask, and whose turn it is,
+// in every room of the coffeehouse they're in, each item naming its room.
+// From each room's messages and their reactions, and from the pull request
 // state last read with the person's own gh (server/src/pr-state.mjs); with
-// no gh or no sign-in, from the room alone.
-function whoseMove(reactions, drafts, names) {
+// no gh or no sign-in, from the rooms alone.
+function whoseMove(names) {
   const home = homeDir();
   const cache = readPrCache(home);
-  const done = new Set();
-  const doneBy = new Map();
-  for (const [seq, list] of reactions) {
-    for (const r of list) {
-      if (r.what !== "done") continue;
-      doneBy.set(seq, [...(doneBy.get(seq) ?? []), r.who]);
-      if (r.who === room.name) done.add(seq);
-    }
-  }
   const signedIn = Boolean(cache.hosts?.length);
-  const found = movesOf({ messages: store.messages(), me: room.name, myLogin: cache.login ?? null, prs: cache.prs ?? {}, done, doneBy, drafts, names, hosts: signedIn ? cache.hosts : ["github.com"] });
+  const all = { yours: [], waiting: [], closed: [] };
+  for (const { name, st } of roomStores()) {
+    let found;
+    try {
+      const done = new Set();
+      const doneBy = new Map();
+      for (const [seq, list] of st.reactionsBySeq()) {
+        for (const r of list) {
+          if (r.what !== "done") continue;
+          doneBy.set(seq, [...(doneBy.get(seq) ?? []), r.who]);
+          if (r.who === room.name) done.add(seq);
+        }
+      }
+      const drafts = suggestedOpen(st.pending().toAnswer, st);
+      found = movesOf({ messages: st.messages(), me: room.name, myLogin: cache.login ?? null, prs: cache.prs ?? {}, done, doneBy, drafts, names, hosts: signedIn ? cache.hosts : ["github.com"] });
+    } catch {
+      continue;
+    }
+    const acted = actedOn(st, name);
+    for (const k of ["yours", "waiting", "closed"]) all[k].push(...found[k].map((x) => ({ ...x, room: name, ...(k !== "closed" && acted(x) ? { acted: acted(x) } : {}) })));
+  }
   prsDue(cache);
   // Names as the rest of the status gives them; the two that name nobody stay.
   const named = (who) => (who === "No one" || who === "the room" || isPlainName(who) ? who : "a teammate");
   const item = ({ at, ...x }) => ({ ...x, who: named(x.who), ...(x.from ? { from: named(x.from) } : {}), ...(typeof x.body === "string" ? { body: whole(x.body) } : {}), ...(x.others ? { others: x.others.map(named) } : {}) });
-  return { yours: found.yours.map(item), waiting: found.waiting.map(item), closed: found.closed.map(item), github: signedIn ? "on" : "off" };
+  const newest = (a, b) => (b.at ?? 0) - (a.at ?? 0);
+  // A pull request named in two rooms closes once.
+  const seen = new Set();
+  const closed = all.closed.sort(newest).filter((x) => !x.pr || (!seen.has(x.pr.url) && seen.add(x.pr.url)));
+  return { yours: all.yours.sort(newest).map(item), waiting: all.waiting.sort(newest).map(item), closed: closed.map(item), github: signedIn ? "on" : "off" };
+}
+
+// What has been done about an ask, oldest first: the person handing it to
+// Claude here (started.json), reactions to it (On it, Done) by anyone, and
+// replies to it by anyone but who asked. Names only: the pane works out
+// which are agents and whose.
+function actedOn(st, roomName) {
+  let started = {};
+  try {
+    started = house.readJson("started.json", {});
+  } catch {}
+  const reactions = st.reactionsBySeq();
+  const messages = st.messages();
+  const now = Date.now();
+  return (x) => {
+    if (!Number.isInteger(x.seq)) return null;
+    const out = [];
+    const mine = started[`${roomName}#${x.seq}`];
+    if (mine && Number.isFinite(mine.at)) {
+      // In the prompt only (a pane button, not yet sent), working (its chat's
+      // turn hasn't ended, for up to three hours), or finished.
+      const state = !mine.session ? "prompt" : mine.endedAt || now - mine.at > 3 * 60 * 60 * 1000 ? "finished" : mine.needsInput ? "input" : "working";
+      out.push({ kind: "started", what: String(mine.what), state, by: room.name, ago: ago(now - (mine.endedAt ?? mine.at)), at: mine.at, ...(typeof mine.host === "string" ? { chat: mine.host } : {}) });
+    }
+    for (const r of reactions.get(x.seq) ?? []) if ((r.what === "seen" || r.what === "done") && isPlainName(r.who)) out.push({ kind: r.what, by: r.who, ago: "", at: 0 });
+    for (const m of messages) {
+      // A reply from whoever asked isn't news; on what I wait on, mine isn't.
+      if (m.reply_to !== x.seq || m.status || !isPlainName(m.from) || m.from === x.from || (m.from === room.name && x.from === room.name)) continue;
+      out.push({ kind: "replied", by: m.from, ago: ago(now - m.ts), at: m.ts });
+    }
+    return out.length ? out.map(({ at, ...a }) => a) : null;
+  };
 }
 
 // The pull requests the room's messages name, on the hosts the person's gh
@@ -1215,6 +1373,32 @@ function prsDue(cache, now = Date.now()) {
     writePrCache(homeDir(), { ...cache, triedAt: now });
     spawn(process.execPath, [fileURLToPath(import.meta.url), "prs"], { detached: true, stdio: "ignore", windowsHide: true }).unref();
   } catch {}
+}
+
+// The kept work, by name, and a background read when it's six hours old
+// (at most one try an hour). gh is only run once gh is set up, which the
+// Whose move read already found out.
+function workNow(now = Date.now()) {
+  try {
+    const home = homeDir();
+    const cache = readWorkCache(home);
+    const signedIn = (readPrCache(home).hosts ?? []).length > 0;
+    if (signedIn && now - (cache.at ?? 0) > WORK_STALE_MS && now - (cache.triedAt ?? 0) > 60 * 60 * 1000) {
+      try {
+        fs.mkdirSync(path.join(home, "github"), { recursive: true });
+        fs.writeFileSync(path.join(home, "github", "people.json"), JSON.stringify({ ...cache, triedAt: now }));
+        spawn(process.execPath, [fileURLToPath(import.meta.url), "work"], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+      } catch {}
+    }
+    const out = {};
+    for (const name of Object.keys(cache.logins ?? {})) {
+      const w = workFor(cache, name);
+      if (w) out[name] = { tags: w.tags.slice(0, 3), now: w.now };
+    }
+    return Object.keys(out).length ? out : null;
+  } catch {
+    return null;
+  }
 }
 
 function handOverStatus() {
@@ -1434,8 +1618,8 @@ function setAside(seq) {
 
 // The replies Claude drafted for questions still open, by question: its own
 // words, for the person to send with one press.
-function suggestedOpen(open) {
-  const kept = store.hookState().suggested ?? {};
+function suggestedOpen(open, st = store) {
+  const kept = st.hookState().suggested ?? {};
   return new Map(open.filter((seq) => typeof kept[seq]?.body === "string").map((seq) => [seq, kept[seq].body]));
 }
 

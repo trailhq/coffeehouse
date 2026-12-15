@@ -1,4 +1,4 @@
-import type { Ask, Fresh, Heard, Moves, NeedsYou, RoomView, Seat } from '../types'
+import type { Ask, Fresh, Heard, Moves, NeedsYou, RoomView, Seat, PersonWork } from '../types'
 
 // The room pane's view of the room, apart from the engine so it can be tested
 // alone: who is here, what was said and what needs you. Each person is drawn
@@ -54,6 +54,7 @@ export type Status = {
   later?: Ask[]
   needsYou?: NeedsYou[]
   moves?: Moves
+  work?: Record<string, PersonWork>
   needsYouCount?: number
   // What came in since I last pressed Mark all read.
   fresh?: Fresh[]
@@ -301,6 +302,9 @@ export function roomView(s: Status): RoomView {
     freshSeqs: s.freshSeqs ?? (s.fresh ?? []).map(m => m.seq),
     // From a script before Needs you, its questions stand in.
     needsYou: s.needsYou ?? asks.map(a => ({ ...a, kind: 'ask', to: s.name ? [s.name] : [], ago: a.ago ?? '', mine: null, reactions: [] })),
+    // What teammates are good for and doing, by name. Empty from an older
+    // script.
+    work: s.work && typeof s.work === 'object' ? s.work : {},
     moves: s.moves && Array.isArray(s.moves.yours) ? { yours: s.moves.yours, waiting: s.moves.waiting ?? [], closed: s.moves.closed ?? [], github: s.moves.github === 'on' ? 'on' : 'off' } : null,
     needsYouCount: s.needsYouCount ?? s.needsYou?.length ?? Math.max(s.needCount ?? (s.toAnswer ?? 0) - (s.later ?? []).length, asks.length),
     seats: seated.filter(p => p.online).map(p => seat(p, marks)),

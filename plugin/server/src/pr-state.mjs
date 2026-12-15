@@ -49,7 +49,7 @@ export function prQuery(refs) {
     .filter((r) => OWNER.test(r.owner) && OWNER.test(r.repo) && Number.isInteger(r.number))
     .map(
       (r, i) =>
-        `p${i}: repository(owner: ${JSON.stringify(r.owner)}, name: ${JSON.stringify(r.repo)}) { pullRequest(number: ${r.number}) { state title mergedAt closedAt author { login } reviewDecision latestReviews(first: 20) { nodes { state submittedAt author { __typename login } } } } }`,
+        `p${i}: repository(owner: ${JSON.stringify(r.owner)}, name: ${JSON.stringify(r.repo)}) { pullRequest(number: ${r.number}) { state title mergedAt closedAt author { login } reviewDecision latestReviews(first: 20) { nodes { state submittedAt author { __typename login } } } reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } } } } } }`,
     );
   return parts.length ? `query { ${parts.join(" ")} }` : null;
 }
@@ -67,6 +67,8 @@ export function prStates(refs, data) {
       decision: p.reviewDecision ?? null,
       closedAt: p.mergedAt ?? p.closedAt ?? null,
       reviews: (p.latestReviews?.nodes ?? []).map((n) => ({ login: n.author?.login ?? null, bot: n.author?.__typename === "Bot", state: n.state, at: n.submittedAt })),
+      // Who GitHub still has down to review it.
+      requested: (p.reviewRequests?.nodes ?? []).map((n) => n.requestedReviewer?.login).filter((l) => typeof l === "string"),
     };
   });
   return out;
