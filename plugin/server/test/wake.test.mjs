@@ -997,11 +997,13 @@ test("asking in words to look at one pull request is what a review request is; a
     [MSG_764, { to: ["Sam"] }],
     [MSG_764, { to: null }],
     [MSG_764, { from: "Rushabh" }],
-    [MSG_764, { kind: "answer" }],
+    [MSG_764, { kind: "answer", reply_to: 3, to: null }],
     [MSG_764, { review: { pr: PR_162, commit: "a".repeat(40), kind: "request" } }],
   ];
   for (const [body, extra] of no) assert.equal(askedPr(m(body, extra), "Rushabh", repo), null, `${body} ${JSON.stringify(extra)}`);
   assert.equal(askedPr(m(MSG_764), "Rushabh", null), null, "PR #162 with no repository to read it in names nothing");
+  assert.equal(askedPr(m(MSG_764, { kind: "answer", reply_to: 3, to: null }), "Rushabh", repo, { repliesToMe: true }), PR_162, "a reply to one of mine is addressed to me");
+  assert.equal(askedPr(m(MSG_764, { kind: "answer", reply_to: 3, to: ["Rushabh"] }), "Rushabh", repo), PR_162, "and so is a reply naming me");
 });
 
 test("#764 with no earlier review is a review request: it wakes a review turn, waits, shows as a Review card, and my ✓ declines it", async () => {
@@ -1054,6 +1056,29 @@ test("a pull request I reviewed in the room is a fixes round without asking gh; 
   assert.deepEqual(reviewAsksOpen(store).map((x) => x.seq), [764]);
   assert.deepEqual(calls, []);
   assert.equal(store.messages().find((x) => x.seq === 768).askedReview, undefined);
+  conn.close();
+});
+
+test("a reply asking me to look at a pull request starts a review: an answer to my message, or one naming me; not a reply to someone else's", async () => {
+  const { reviewAsksOpen } = await import("../src/review.mjs");
+  const { home, folder, store } = room({ name: "Rushabh" });
+  hook("session", { home, folder });
+  const seen = {};
+  nextWake({ store, seen });
+  store.appendMessage({ seq: 760, ts: Date.now(), from: "Rushabh", kind: "ask", to: ["Karthik"], body: "Is #162 still too big?" });
+  store.appendMessage({ seq: 761, ts: Date.now(), from: "Sam", kind: "ask", body: "Anyone free?" });
+  store.markRead(761);
+  seen.lastWakeSeq = 761;
+  store.updateHookState({ wakeSeq: 761 });
+  const { conn, deliver } = await arrivals(store);
+  await deliver(764, MSG_764, { kind: "answer", reply_to: 760, to: undefined });
+  const woke = nextWake({ store, seen });
+  assert.equal(woke?.seq, 764);
+  assert.equal(woke.review, true, "a reply to my question that asks for a look wakes a review");
+  assert.deepEqual(reviewAsksOpen(store).map((x) => [x.seq, x.review.kind, x.review.pr]), [[764, "request", PR_162]]);
+  await deliver(765, "Could you review PR #170?", { kind: "answer", reply_to: 761, to: undefined });
+  await deliver(766, "Could you review PR #171?", { kind: "answer", reply_to: 761, to: ["Rushabh"] });
+  assert.deepEqual(reviewAsksOpen(store).map((x) => x.seq), [764, 766], "a reply to Sam's question isn't for me unless it names me");
   conn.close();
 });
 

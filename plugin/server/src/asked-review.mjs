@@ -39,8 +39,10 @@ export async function askedReviewFor(store, m, { cache = askedReviewCache(), run
     if (!me || now - (m?.ts ?? now) > OLD_MS) return null;
     // "PR #162" is read in the folder's own repository, asked of git only
     // when the message could be one at all.
-    if (!askedPr(m, me, "o/r") && !askedPr(m, me)) return null;
-    const pr = askedPr(m, me, await repoOf(store.projectDir));
+    // A reply with no names is addressed to me when it answers one of mine.
+    const repliesToMe = Number.isInteger(m.reply_to) && store.messages().some((x) => x.seq === m.reply_to && x.from === me);
+    if (!askedPr(m, me, "o/r", { repliesToMe }) && !askedPr(m, me, null, { repliesToMe })) return null;
+    const pr = askedPr(m, me, await repoOf(store.projectDir), { repliesToMe });
     if (!pr) return null;
     if (reviewedPrs(store, me).has(pr)) return { pr, kind: "fixes" };
     return { pr, kind: (await reviewedOnGithub(store, pr, { cache, run, log })) ? "fixes" : "request" };

@@ -41739,20 +41739,24 @@ function githubPrsNamed(body, repo = null) {
   if (repo) for (const [, n] of text2.matchAll(/\b(?:PR|pull\s+request)\s*#?\s*(\d{1,7})(?!\d)/gi)) found.add(`https://github.com/${repo}/pull/${n}`);
   return [...found].filter((pr) => PR_LINK.test(pr));
 }
-function askedPr(m, me, repo = null) {
-  if (!m || plainReview(m.review) || m.from === me || !["ask", "tell"].includes(m.kind)) return null;
-  if (!Array.isArray(m.to) || !m.to.includes(me)) return null;
+function askedPr(m, me, repo = null, { repliesToMe = false } = {}) {
+  if (!m || plainReview(m.review) || m.from === me || !["ask", "tell", "answer"].includes(m.kind)) return null;
+  if (!addressedTo(m, me, repliesToMe)) return null;
   const body = String(m.body ?? "");
   if (!ASKS_TO_LOOK.test(body)) return null;
   const prs = githubPrsNamed(body, repo);
   return prs.length === 1 ? prs[0] : null;
+}
+function addressedTo(m, me, repliesToMe) {
+  if (Array.isArray(m.to) && m.to.length) return m.to.includes(me);
+  return repliesToMe && Number.isInteger(m.reply_to);
 }
 function reviewOf(m, me) {
   const own2 = plainReview(m?.review);
   if (own2) return own2;
   const asked = m?.askedReview;
   if (!asked || !["request", "fixes"].includes(asked.kind) || typeof asked.pr !== "string" || !PR_LINK.test(asked.pr)) return null;
-  if (m.from === me || !Array.isArray(m.to) || !m.to.includes(me)) return null;
+  if (m.from === me || !addressedTo(m, me, true)) return null;
   return { pr: asked.pr, commit: null, kind: asked.kind, inferred: true };
 }
 function notAskFor(m, me) {
@@ -41760,7 +41764,7 @@ function notAskFor(m, me) {
   if (!m || !review) return `#${m?.seq} isn't a review message`;
   if (!REVIEW_ASKS.includes(review.kind)) return `#${m.seq} is a review ${review.kind}, not a request to review`;
   if (m.from === me) return `#${m.seq} is your own request: its review is done in the reviewer's session`;
-  if (!m.to?.includes(me)) return `#${m.seq} asks ${m.to?.length ? m.to.join(", ") : "nobody by name"} to review, not ${me}`;
+  if (!review.inferred && !m.to?.includes(me)) return `#${m.seq} asks ${m.to?.length ? m.to.join(", ") : "nobody by name"} to review, not ${me}`;
   return null;
 }
 function reviewAskFor(store2, seq) {
@@ -42308,8 +42312,9 @@ async function askedReviewFor(store2, m, { cache = askedReviewCache(), run: run3
   try {
     const me = store2.room()?.name;
     if (!me || now - (m?.ts ?? now) > OLD_MS) return null;
-    if (!askedPr(m, me, "o/r") && !askedPr(m, me)) return null;
-    const pr = askedPr(m, me, await repoOf(store2.projectDir));
+    const repliesToMe = Number.isInteger(m.reply_to) && store2.messages().some((x) => x.seq === m.reply_to && x.from === me);
+    if (!askedPr(m, me, "o/r", { repliesToMe }) && !askedPr(m, me, null, { repliesToMe })) return null;
+    const pr = askedPr(m, me, await repoOf(store2.projectDir), { repliesToMe });
     if (!pr) return null;
     if (reviewedPrs(store2, me).has(pr)) return { pr, kind: "fixes" };
     return { pr, kind: await reviewedOnGithub(store2, pr, { cache, run: run3, log: log2 }) ? "fixes" : "request" };
@@ -43958,7 +43963,7 @@ var RelayConnection = class {
       this.log(`coffeehouse: skipped message #${frame.seq}: a kind this plugin doesn't know`);
       return;
     }
-    const asked = this.beforeStore && body.kind !== REACT ? await this.beforeStore(store2, { from: body.from, kind: body.kind, to: Array.isArray(body.to) ? body.to.filter(isPlainName) : null, body: String(body.body), ts: frame.ts, ...plainReview(body.review) && { review: plainReview(body.review) } }) : null;
+    const asked = this.beforeStore && body.kind !== REACT ? await this.beforeStore(store2, { from: body.from, kind: body.kind, reply_to: Number.isInteger(body.reply_to) ? body.reply_to : null, to: Array.isArray(body.to) ? body.to.filter(isPlainName) : null, body: String(body.body), ts: frame.ts, ...plainReview(body.review) && { review: plainReview(body.review) } }) : null;
     store2.appendMessage({
       seq: frame.seq,
       from: body.from,

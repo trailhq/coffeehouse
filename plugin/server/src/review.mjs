@@ -117,16 +117,24 @@ export function githubPrsNamed(body, repo = null) {
   return [...found].filter((pr) => PR_LINK.test(pr));
 }
 
-// The pull request message `m` asks `me` to look at, or null: a plain ask or
-// tell from someone else, addressed to `me` by name, that names exactly one
+// The pull request message `m` asks `me` to look at, or null: a plain ask,
+// tell or reply from someone else, addressed to `me` (by name, or a reply to
+// one of theirs naming nobody else), that names exactly one
 // pull request and asks, in words, for a look or a review.
-export function askedPr(m, me, repo = null) {
-  if (!m || plainReview(m.review) || m.from === me || !["ask", "tell"].includes(m.kind)) return null;
-  if (!Array.isArray(m.to) || !m.to.includes(me)) return null;
+export function askedPr(m, me, repo = null, { repliesToMe = false } = {}) {
+  if (!m || plainReview(m.review) || m.from === me || !["ask", "tell", "answer"].includes(m.kind)) return null;
+  if (!addressedTo(m, me, repliesToMe)) return null;
   const body = String(m.body ?? "");
   if (!ASKS_TO_LOOK.test(body)) return null;
   const prs = githubPrsNamed(body, repo);
   return prs.length === 1 ? prs[0] : null;
+}
+
+// Addressed to `me`: by name, or as a reply to a message of theirs that names
+// nobody else (`repliesToMe`, said when it arrived).
+function addressedTo(m, me, repliesToMe) {
+  if (Array.isArray(m.to) && m.to.length) return m.to.includes(me);
+  return repliesToMe && Number.isInteger(m.reply_to);
 }
 
 // What message `m` is as a review: its own review field, or the review it
@@ -136,7 +144,8 @@ export function reviewOf(m, me) {
   if (own) return own;
   const asked = m?.askedReview;
   if (!asked || !["request", "fixes"].includes(asked.kind) || typeof asked.pr !== "string" || !PR_LINK.test(asked.pr)) return null;
-  if (m.from === me || !Array.isArray(m.to) || !m.to.includes(me)) return null;
+  // A reply to me that named nobody was read as addressed to me when it came.
+  if (m.from === me || !addressedTo(m, me, true)) return null;
   return { pr: asked.pr, commit: null, kind: asked.kind, inferred: true };
 }
 
@@ -147,7 +156,7 @@ function notAskFor(m, me) {
   if (!m || !review) return `#${m?.seq} isn't a review message`;
   if (!REVIEW_ASKS.includes(review.kind)) return `#${m.seq} is a review ${review.kind}, not a request to review`;
   if (m.from === me) return `#${m.seq} is your own request: its review is done in the reviewer's session`;
-  if (!m.to?.includes(me)) return `#${m.seq} asks ${m.to?.length ? m.to.join(", ") : "nobody by name"} to review, not ${me}`;
+  if (!review.inferred && !m.to?.includes(me)) return `#${m.seq} asks ${m.to?.length ? m.to.join(", ") : "nobody by name"} to review, not ${me}`;
   return null;
 }
 

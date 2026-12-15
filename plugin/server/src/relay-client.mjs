@@ -611,7 +611,7 @@ export class RelayConnection {
     // Before it is stored, so whatever wakes for it reads it whole: whether
     // it asks this person, in words, to review a pull request (see
     // asked-review.mjs). Kept on this device only.
-    const asked = this.beforeStore && body.kind !== REACT ? await this.beforeStore(store, { from: body.from, kind: body.kind, to: Array.isArray(body.to) ? body.to.filter(isPlainName) : null, body: String(body.body), ts: frame.ts, ...(plainReview(body.review) && { review: plainReview(body.review) }) }) : null;
+    const asked = this.beforeStore && body.kind !== REACT ? await this.beforeStore(store, { from: body.from, kind: body.kind, reply_to: Number.isInteger(body.reply_to) ? body.reply_to : null, to: Array.isArray(body.to) ? body.to.filter(isPlainName) : null, body: String(body.body), ts: frame.ts, ...(plainReview(body.review) && { review: plainReview(body.review) }) }) : null;
     store.appendMessage({
       seq: frame.seq,
       from: body.from,
