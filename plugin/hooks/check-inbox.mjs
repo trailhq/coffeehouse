@@ -961,6 +961,13 @@ function gateTool() {
   if (!mode || mode === "person") return;
   const tool = String(input.tool_name ?? "");
   const args = input.tool_input && typeof input.tool_input === "object" ? input.tool_input : {};
+  // The turn stays in the coffeehouse it was woken in: send and inbox take a
+  // house, and another one's inbox and rooms are the person's to name. Any
+  // house named is refused, this folder's own too (it is never needed), and
+  // for every tool, the review's too, before anything is let through.
+  if (args.house !== undefined && args.house !== null && !(typeof args.house === "string" && args.house.trim() === "")) {
+    return denyTool("with nobody at the keyboard, this turn reads and answers only in the coffeehouse it was woken in. Leave the house argument out.");
+  }
   // A turn woken for a review request may also review it: the review tool's
   // reading actions and nothing else. Whether it is such a turn was decided
   // when it started, from the stored messages.
@@ -1078,11 +1085,6 @@ function noteJoins(online, now = Date.now()) {
   };
 }
 
-// What is for the person in their other coffeehouses on this computer (see
-// otherHouses in store.mjs): one entry per coffeehouse with something for
-// them, a question first. Nothing there wakes this session: the line above
-// the prompt and a toast say it. The quote is a teammate's words, cut short,
-// for the person's eyes. [{ house, forMe, ask: { from, room, quote } | null }]
 // Every other coffeehouse of the person's on this computer, quiet ones too,
 // with what is for them there: the pane's switcher lists them all. By name.
 // While the pane shows another one (--house), this folder's own coffeehouse
@@ -1104,7 +1106,12 @@ function allOtherHouses() {
   }
 }
 
-// The ones with something for the person: a question first, then the most.
+// What is for the person in their other coffeehouses on this computer (see
+// otherHouses in store.mjs): one entry per coffeehouse with something for
+// them, a question first, then the most. Nothing there wakes this session:
+// the line above the prompt and a toast say it. The quote is a teammate's
+// words, cut short, for the person's eyes.
+// [{ house, forMe, ask: { from, room, quote } | null }]
 function otherHousesNews() {
   return allOtherHouses()
     .filter((n) => n.forMe > 0 || n.ask)

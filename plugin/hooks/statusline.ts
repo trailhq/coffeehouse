@@ -733,6 +733,18 @@ export function wakeRules(s: Status, roomShown = false, review = s.reviewAsk?.se
 
 export const WOKEN_ROOM_REFUSAL =
   'coffeehouse: with nobody at the keyboard, this turn reads and answers only in the room it was woken in. Leave the room argument out.'
+// The same for another coffeehouse of the person's: send and inbox take a
+// house, and a woken turn stays in the one it was woken in. Any house named
+// is refused, this folder's own too: it is never needed, and the hook can't
+// match names the way the server does.
+export const WOKEN_HOUSE_REFUSAL =
+  'coffeehouse: with nobody at the keyboard, this turn reads and answers only in the coffeehouse it was woken in. Leave the house argument out.'
+// Whether a call names a house: anything but absent or blank does, so a value
+// of the wrong type is refused too.
+export function namesHouse(e: unknown): boolean {
+  const house = (e as { house?: unknown }).house
+  return house !== undefined && house !== null && !(typeof house === 'string' && house.trim() === '')
+}
 export const WOKEN_REVIEW_KINDS = ['findings', 'waiting']
 export const WOKEN_REVIEW_REFUSAL =
   "with nobody at the keyboard, the only review message that can be sent is your own review's findings. A reviewer's decisions are your user's to make and to send: leave the list for them."
@@ -1195,6 +1207,10 @@ export const headlineHooks: Hooks = on => {
       const now = (await inbox($, ['status']).catch(() => undefined)) as Status | undefined
       if (!now || (now.wakeRulesAt ?? 0) < due.at) return { deny: `coffeehouse: read this first, then make the call again. ${due.text}` }
     }
+    // The turn stays in the coffeehouse it was woken in: another one's inbox
+    // and rooms are the person's to name. Checked for every tool, the review's
+    // too, before anything is let through.
+    if (namesHouse(e)) return { deny: WOKEN_HOUSE_REFUSAL }
     if (!allowedWhenWoken(e.tool)) {
       if (unattended.reviewNow) {
         if (e.tool === 'Skill') {

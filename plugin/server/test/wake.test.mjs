@@ -158,6 +158,31 @@ test("with auto-answer on, a woken turn may send answers to questions and nothin
   assert.deepEqual(store.readJson("answered.json", []).map((a) => a.replyTo), [2], "noted for the inbox's 'answered for you'");
 });
 
+// Principle 4: a woken turn stays in the room and the coffeehouse it was woken
+// in. send and inbox take a room and a house; a teammate's message can't point
+// the turn at another one's inbox, or send an answer there.
+test("a woken turn reads and answers only in the room and coffeehouse it was woken in", () => {
+  const { home, folder, store } = room();
+  store.appendMessage(ask(2));
+  updateSettings(path.join(home, ".coffeehouse"), { autoAnswer: true });
+  hook("session", { home, folder });
+  store.updateHookState({ pendingWake: { session: "s1", seq: 2, mode: "answer" } });
+  hook("prompt", { home, folder, input: { prompt: `messages ${WAKE_MARK}` } });
+  const tool = (tool_name, tool_input) => decision(hook("pretool", { home, folder, input: { tool_name, tool_input } }));
+  const answer = { kind: "answer", reply_to: 2, body: "yes" };
+  assert.equal(tool("mcp__coffeehouse__send", { ...answer, room: "pricing" }), "deny", "another room");
+  assert.equal(tool("mcp__coffeehouse__inbox", { room: "pricing" }), "deny");
+  assert.equal(tool("mcp__coffeehouse__send", { ...answer, house: "assign" }), "deny", "another coffeehouse");
+  assert.equal(tool("mcp__coffeehouse__inbox", { house: "assign" }), "deny", "another coffeehouse's inbox");
+  assert.equal(tool("mcp__coffeehouse__inbox", { house: 7 }), "deny", "a house of the wrong type");
+  assert.equal(tool("mcp__coffeehouse__review", { action: "checkout", seq: 2, house: "assign" }), "deny", "the review's tools too");
+  const out = hook("pretool", { home, folder, input: { tool_name: "mcp__coffeehouse__send", tool_input: { ...answer, house: "assign" } } });
+  assert.match(out.hookSpecificOutput.permissionDecisionReason, /only in the coffeehouse it was woken in\. Leave the house argument out/);
+  assert.deepEqual(store.hookState().automaticAnswers ?? {}, {}, "a refused answer isn't noted as going without the person");
+  assert.equal(tool("mcp__coffeehouse__inbox", { house: "  " }), "allow", "a blank house is this one");
+  assert.equal(tool("mcp__coffeehouse__send", answer), "allow");
+});
+
 // The note that an answer goes without the person is for the counts (its
 // sub-type, automatic). If it can't be written, the answer still goes: a
 // count never blocks a send. Here another process holds the lock on the
