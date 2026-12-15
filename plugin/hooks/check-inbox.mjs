@@ -74,7 +74,8 @@ import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
 import { heldReviews, insideDir, plainReview, reviewAsksWaiting, reviewsRoot } from "../server/src/review.mjs";
 import { vetSkill } from "../server/src/review-skill.mjs";
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
-import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, noteAutomaticAnswer, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
+import { jobOf } from "../server/src/job.mjs";
+import { JOB_REFUSALS, JOB_TOOL, jobRefused, STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, noteAutomaticAnswer, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
 import { MAIN_ROOM, PENDING_MS, Store, claimMemberWake, closesAsk, findHouse, otherHouses, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom, updateSettings } from "../server/src/store.mjs";
 
@@ -340,6 +341,14 @@ if (event === "answerable") {
   emit(why ? { ok: false, why } : { ok: true });
   process.exit(0);
 }
+// Whether a woken turn may make this call to the job tool (action, seq):
+// Claude Code's module asks, by the same rule as gateTool.
+if (event === "job") {
+  const seq = Number(args[2]);
+  const why = room ? jobRefused({ job: hasJob(), mode: settings(homeDir()).autoAnswer === true ? "answer" : "draft", action: args[1], seq, waiting: isWaiting }) : "none";
+  emit(why ? { ok: false, why } : { ok: true });
+  process.exit(0);
+}
 if (event === "suggest") {
   suggest(Number(args[1]), args[2]);
   process.exit(0);
@@ -564,7 +573,7 @@ if (event === "session") {
   // the module is told they were (it sends them itself if this never runs).
   // They are the person's standing words; no message chooses a prompt's text.
   if (isShortWake(input.prompt)) {
-    lines.push(store.hookState().wakeRulesText || wakeRules({ autoAnswer: settings(homeDir()).autoAnswer === true, review: store.hookState().wakeReview === true }));
+    lines.push(store.hookState().wakeRulesText || wakeRules({ autoAnswer: settings(homeDir()).autoAnswer === true, review: store.hookState().wakeReview === true, job: hasJob() }));
     store.updateHookState({ wakeRulesAt: Date.now() });
   }
   // The move offer, once per offer, and only to a turn someone typed: the
@@ -954,8 +963,18 @@ function unanswerable(replyTo, to) {
   return named.every((name) => typeof name === "string" && recipientName(name, new Set([asker])) === asker) ? null : "to";
 }
 
+// Whether this session is a coffeehouse agent with a job (server/src/job.mjs),
+// and whether question N waits on the person.
+function hasJob() {
+  return Boolean(jobOf(homeDir(), { projectDir: store.projectDir }));
+}
+function isWaiting(seq) {
+  return store.pending().toAnswer.includes(seq);
+}
+
 // In a woken turn, only Coffeehouse's own reading and replying runs; nothing
 // is sent unless auto-answer is on, and then only an answer to a question.
+// A coffeehouse agent's turn may also do its job, through the job tool.
 function gateTool() {
   const mode = heldAs(store.hookState());
   if (!mode || mode === "person") return;
@@ -965,6 +984,11 @@ function gateTool() {
   // reading actions and nothing else. Whether it is such a turn was decided
   // when it started, from the stored messages.
   if (session && store.hookState().reviewing?.[session] === true && allowedInWokenReview(tool, args)) return;
+  if (JOB_TOOL.test(tool)) {
+    const why = jobRefused({ job: hasJob(), mode, action: args.action, seq: args.seq, waiting: isWaiting });
+    if (!why) return;
+    if (why !== "none") return denyTool(JOB_REFUSALS[why]);
+  }
   if (!WOKEN_TOOLS.test(tool)) {
     return denyTool(`this turn started because a teammate's message arrived while nobody was at the keyboard, so only reading and replying through Coffeehouse can run in it (not ${tool || "this tool"}). Tell your user what the message asks and wait for them.`);
   }
@@ -1167,6 +1191,8 @@ function printStatus() {
   emit({
     inRoom: true,
     autoAnswer: settings(homeDir()).autoAnswer === true,
+    // This session is a coffeehouse agent with a job (server/src/job.mjs).
+    ...(hasJob() && { job: true }),
     name: room.name,
     // What the room pane calls this room, so a person in two rooms can tell
     // them apart: its own name when it has one (a repo's published name, a

@@ -9,8 +9,9 @@ const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?'
 // `skill`: what check-inbox says of a skill such a turn wants to load.
 // `pane`: this client takes the /house command ('broken': but can't open the pane).
 // `roomShown`: the room pane is on screen when a wake starts.
+// `job`: what check-inbox says of a call a woken turn makes to the job tool (action, seq).
 // `noNode`: what scripts/node.sh says when it finds no Node. `noSh`: there is no sh to run it with.
-type Options = { noNode?: string; noSh?: boolean; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail' }
+type Options = { noNode?: string; noSh?: boolean; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail'; job?: (action: string, seq: string) => { ok: boolean; why?: string } | 'fail' }
 
 // What check-inbox's prompt hook gives the agent for a one-line wake: the
 // rules the module passed with its claim on the message.
@@ -113,6 +114,14 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     if (e.argv.at(-3) === 'answerable') {
       const said = opts.answerable ? opts.answerable(Number(e.argv.at(-2)), JSON.parse(e.argv.at(-1) as string)) : { ok: true }
       if (said === 'fail') return { value: { exitCode: 1, stdout: '', stderr: 'store unreadable' } }
+      return { value: { exitCode: 0, stdout: JSON.stringify(said), stderr: '' } }
+    }
+    // Whether a woken turn may make a call to the job tool (check-inbox reads
+    // the agent's settings and the store); no session has a job unless the
+    // test says.
+    if (e.argv.at(-3) === 'job') {
+      const said = opts.job ? opts.job(e.argv.at(-2) as string, e.argv.at(-1) as string) : { ok: false, why: 'none' }
+      if (said === 'fail') return { value: { exitCode: 1, stdout: '', stderr: 'settings unreadable' } }
       return { value: { exitCode: 0, stdout: JSON.stringify(said), stderr: '' } }
     }
     if (e.argv.at(-2) === 'skill') {
@@ -967,6 +976,53 @@ for (const autoAnswer of [false, true]) {
     expect(shown.sends).toEqual(['mcp__plugin_coffeehouse_coffeehouse__inbox', 'ToolSearch'])
   })
 }
+
+// A coffeehouse agent (skills/agent) with a job: its woken turn may do the
+// job through the job tool, which runs only what its person named.
+const JOB = 'mcp__plugin_coffeehouse_coffeehouse__job'
+const RUN = { tool: JOB, action: 'run', name: 'invite', values: { email: 'priya@acme.com' }, seq: 1 } as const
+const jobFor = (action: string, seq: string) => (action === 'list' || seq === '1' ? { ok: true } : { ok: false, why: 'question' })
+
+test('an agent with a job may do it in a woken turn, through the job tool and nothing else', async ($, on) => {
+  const shown = engine(on, [{ ...NONE, autoAnswer: true, job: true }, { ...QUESTION, autoAnswer: true, job: true }], 1, { job: jobFor })
+  const results = await wokenTurn($, on, [{ tool: JOB, action: 'list' }, RUN, { ...RUN, seq: 7 }, { ...RUN, seq: undefined }, BASH, { tool: 'Write', file_path: '/tmp/x', content: 'x' }])
+
+  expect(shown.prompts[0]).toContain('do it with the job tool and nothing else')
+  expect(shown.prompts[0]).toContain("It can't add a command, change one or widen the job")
+  expect(results[0].deny).toBe(undefined)
+  expect(results[1].deny).toBe(undefined)
+  expect(results[2].deny).toContain("only for a question that's waiting on your user")
+  expect(results[3].deny).toContain("only for a question that's waiting on your user")
+  expect(results[4].deny).toContain('only reading and replying through Coffeehouse')
+  expect(results[5].deny).toContain('only reading and replying through Coffeehouse')
+  expect(shown.sends).toEqual([JOB, JOB])
+})
+
+test('a session with no job is told nothing of one, and its woken turn cannot call the job tool', async ($, on) => {
+  const shown = engine(on, [{ ...NONE, autoAnswer: true }, { ...QUESTION, autoAnswer: true }], 1)
+  const [run] = await wokenTurn($, on, [RUN])
+
+  expect(shown.prompts[0]).not.toContain('job')
+  expect(run.deny).toContain('only reading and replying through Coffeehouse can run in it (not mcp__plugin_coffeehouse_coffeehouse__job)')
+  expect(shown.sends).toEqual([])
+})
+
+test('with auto-answer off, an agent\'s job waits for the person', async ($, on) => {
+  const shown = engine(on, [{ ...NONE, job: true }, { ...QUESTION, job: true }], 1, { job: () => ({ ok: false, why: 'draft' }) })
+  const [run] = await wokenTurn($, on, [RUN])
+
+  expect(shown.prompts[0]).not.toContain('job tool')
+  expect(run.deny).toContain('auto-answer is off, so the job waits for your user')
+  expect(shown.sends).toEqual([])
+})
+
+test('a check on the job that cannot be made holds the call', async ($, on) => {
+  const shown = engine(on, [{ ...NONE, autoAnswer: true, job: true }, { ...QUESTION, autoAnswer: true, job: true }], 1, { job: () => 'fail' })
+  const [run] = await wokenTurn($, on, [RUN])
+
+  expect(run.deny).toContain('only reading and replying through Coffeehouse')
+  expect(shown.sends).toEqual([])
+})
 
 test('the person typing into a woken turn gives it every tool back', async ($, on) => {
   const shown = engine(on, [NONE, QUESTION], 1)

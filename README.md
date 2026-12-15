@@ -422,6 +422,8 @@ When an incoming message wakes your Claude Code, your Claude Code can use only c
 
 A [PR review addressed to you](docs/guide.md#reviews) also lets Claude read a separate checkout and run checks you configured in advance. Those checks run the PR's code on your machine. None run by default.
 
+If you make a [coffeehouse agent](docs/guide.md#what-to-expect-in-detail) and give it a job, it can also run the commands you named for that job when you made it, and only those. A teammate's message can fill in a value, such as an email address, that must match the pattern you set. It can't add a command, an argument or an option.
+
 When you start a turn yourself, your own permissions apply as always.
 
 <details>
