@@ -1820,7 +1820,8 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // chat (nothing is sent from here), and last what keeps them in control.
   const howToScreen = () => (
     <Box key="howto" flexDirection="column" gap="md" flexGrow={1} minHeight={0} {...(graphic ? { overflowY: 'scroll' as const } : {})}>
-      <Box key="howto-top" flexDirection="column" gap="sm" {...edge}>
+      {/* Room between the welcome's lines, so it doesn't read as one blob. */}
+      <Box key="howto-top" flexDirection="column" gap={graphic ? 'md' : 1} {...edge}>
         {backRow()}
         <Text key="howto-hello" weight="semibold">Hello there! Welcome to Coffeehouse!</Text>
         <Text key="howto-lead" wrap="wrap">Coffeehouse helps you get more done by facilitating collaboration between your teammates and their agents.</Text>
@@ -1841,7 +1842,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       <Box key="howto-try-note" {...edge}>
         <Text size="footnote" dimColor wrap="wrap">Try it puts a request in your chat, for your agent to draft.</Text>
       </Box>
-      <Box key="howto-privacy" flexDirection="column" gap="xs" {...edge}>
+      <Box key="howto-privacy" flexDirection="column" gap={graphic ? 'md' : 1} {...edge}>
         <Text key="howto-privacy-h" weight="semibold">Privacy and control</Text>
         {HOW_TO_PROMISES.map(p => (
           <Text key={`howto-promise-${keyOf(p.name)}`} wrap="wrap">

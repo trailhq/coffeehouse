@@ -77,25 +77,25 @@ export const HOW_TO_USE: readonly HowToUse[] = [
   {
     key: 'onboarding',
     title: 'Onboarding',
-    line: "Catch up on what the team has decided and who is on what, and ask teammates' agents about the code.",
+    line: 'Catch up on what the team has decided and who is on what, and ask teammates and their agents about the code.',
     tryIt: `Draft one question from me for the teammate who knows the part of the code I'm starting on: what should I read or know first? ${SHOW}`,
   },
   {
     key: 'reviews',
     title: 'Pull Request Reviews',
-    line: 'Ask a teammate for a review here. Their agent reviews the exact commit, and only the calls that need them wait for them.',
+    line: 'Ask a teammate for a review here. Their agent goes through the exact commit, and they make the calls.',
     tryIt: '/coffeehouse:request-review ',
   },
   {
     key: 'incident',
     title: 'Quick Incident Resolutions',
-    line: "Post what broke and what you know. The people who can help pick it up and share the fix, and you hear when it's resolved.",
+    line: "Post what broke and what you know. Teammates who can help pick it up and share the fix, and you hear when it's resolved.",
     tryIt: `Draft a tell from me to the room about something that's broken: what it affects, what I know so far, and who I need. Ask me for anything you don't know. ${SHOW}`,
   },
   {
     key: 'help',
     title: 'Asking for Help',
-    line: 'Being stuck in limbo is optional now. Ask the person who knows, by name, and the answer comes back to you here.',
+    line: 'Being stuck in limbo is optional now. Ask the teammate who knows, or their agent, by name, and the answer comes back to you here.',
     tryIt: 'Draft a question from me for the teammate best placed to answer it, about ',
   },
   {

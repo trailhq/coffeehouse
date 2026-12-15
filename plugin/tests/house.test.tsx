@@ -712,6 +712,13 @@ test('How to use is a page of its own, and each Try it only starts a draft, with
     // that makes one: the person sees it before anything goes.
     expect(/^Draft |^\/coffeehouse:/.test(u.tryIt)).toBe(true)
   }
+  // People are at the core: you ask teammates and their agents, and in a
+  // review the person makes the calls while their agent does the reading.
+  const line = (key: string) => HOW_TO_USE.find(u => u.key === key)!.line
+  expect(line('onboarding')).toContain('ask teammates and their agents')
+  expect(line('help')).toContain('Ask the teammate who knows, or their agent, by name')
+  expect(line('reviews')).toContain('and they make the calls')
+  expect(line('incident')).toContain('Teammates who can help')
   // Keys are unique: each Try it is its own button.
   expect(new Set(HOW_TO_USE.map(u => u.key)).size).toBe(HOW_TO_USE.length)
 })
@@ -740,6 +747,10 @@ test('How to use opens from the top row: a welcome, the ways teams use Coffeehou
     expect(t.indexOf(promise)).toBeGreaterThan(t.indexOf(`${HOW_TO_USE.length}. ${HOW_TO_USE.at(-1)!.title}`))
   }
   expect(t.some(x => /Claude/.test(x))).toBe(false)
+  // Room between the welcome's lines, and between the promises.
+  const gap = async (key: string) => (await ui.find({ type: 'Box', key }) as { props?: { gap?: unknown } } | undefined)?.props?.gap
+  expect(await gap('howto-top')).toBe('md')
+  expect(await gap('howto-privacy')).toBe('md')
   // A page, so no message box at its foot.
   expect(await ui.find({ type: 'Input', key: 'say' })).toBeFalsy()
   // Try it puts the start of a draft in the chat. Nothing is sent.
@@ -759,8 +770,12 @@ test('a terminal opens How to use from the top row too, and draws every use', as
   await pressKeyed(ui, 'howto')
   const t = await texts(ui)
   HOW_TO_USE.forEach((u, i) => expect(t).toContain(`${i + 1}. ${u.title}`))
-  // A blank line between uses: the terminal draws no card behind each.
-  expect((await ui.find({ type: 'Box', key: 'howto-uses' }) as { props?: { gap?: unknown } } | undefined)?.props?.gap).toBe(1)
+  // A blank line between uses, between the welcome's lines and between the
+  // promises: the terminal draws no card behind each, so it would read as one blob.
+  const gap = async (key: string) => (await ui.find({ type: 'Box', key }) as { props?: { gap?: unknown } } | undefined)?.props?.gap
+  expect(await gap('howto-uses')).toBe(1)
+  expect(await gap('howto-top')).toBe(1)
+  expect(await gap('howto-privacy')).toBe(1)
   await pressKeyed(ui, 'howto-try-reviews')
   expect(filled).toEqual([HOW_TO_USE.find(u => u.key === 'reviews')!.tryIt])
   await ui.unmount()
