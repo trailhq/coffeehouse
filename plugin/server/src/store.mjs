@@ -944,10 +944,11 @@ export function isRoomId(id) {
 // Kept per room; everything else in state.json (who is online, the
 // connection) is the coffeehouse's, and a room's view reads it from there.
 // reactionsTold: how far the reactions Claude was told of go, by message
-// number, which each room counts on its own.
+// number, which each room counts on its own. reviewStartsTold: the same, for
+// the reviews it was told have started.
 // Hook state that counts a room's messages by number (see clearRoomData).
 const HOOK_SEQ_MARKS = ["wakeSeq", "notifiedSeq", "toolNotifiedSeq", "toldFor", "stopToldFor", "lookedSeq", "repliesReadSeq", "pendingWake", "wakeReview", "wakeRulesText"];
-const ROOM_STATE = ["lastSeq", "readSeq", "receiptSeq", "reads", "unreadable", "reactionsTold"];
+const ROOM_STATE = ["lastSeq", "readSeq", "receiptSeq", "reads", "unreadable", "reactionsTold", "reviewStartsTold"];
 
 export class Store {
   // rid: a room inside this folder's coffeehouse. The store is then that
@@ -1168,7 +1169,7 @@ export class Store {
       // "Online" here means the people who follow this room: they are the
       // ones a message in it reaches.
       // A room's own marks never fall back to main's: numbers are per room.
-      const { unreadable, reactionsTold, ...house } = this.house().state();
+      const { unreadable, reactionsTold, reviewStartsTold, ...house } = this.house().state();
       const me = this.room()?.name;
       const followers = this.followers();
       const here = (names) => (Array.isArray(names) ? names.filter((n) => n === me || followers.includes(n)) : names);
@@ -1254,7 +1255,8 @@ export class Store {
   }
 
   // Each message's reactions by its seq: the latest from each person, in the
-  // order people first reacted.
+  // order people first reacted. `auto`: Coffeehouse put it there when their
+  // review started (see noteReviewStarted in review.mjs), not the person.
   reactionsBySeq() {
     const by = new Map();
     for (const r of this.reactions()) {
@@ -1265,8 +1267,11 @@ export class Store {
       // none takes the person's reaction back.
       if (r.body === "none") {
         if (had >= 0) list.splice(had, 1);
-      } else if (had >= 0) list[had].what = r.body;
-      else list.push({ who: r.from, what: r.body });
+      } else {
+        const reaction = { who: r.from, what: r.body, ...(r.review && { auto: true }) };
+        if (had >= 0) list[had] = reaction;
+        else list.push(reaction);
+      }
       if (list.length) by.set(r.reply_to, list);
       else by.delete(r.reply_to);
     }

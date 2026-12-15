@@ -114,7 +114,9 @@ const isBot = (r) => r?.bot === true || /\[bot\]$/i.test(r?.login ?? "");
 //   drafts: Map of message number to a reply Claude drafted
 //   names, signedIn: for logins (nameOfLogin)
 //   hosts: GitHub hosts the person is signed in to
-// Returns { yours, waiting, closed }, newest move first in each.
+// Returns { yours, waiting, closed }, newest move first in each. `asked`, on
+// a pull request I wait on: my latest message about it, which is what they
+// react to (seq is theirs, once they have written).
 export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set(), doneBy = new Map(), drafts = new Map(), names = [], signedIn = {}, hosts = ["github.com"], now = Date.now() }) {
   const live = messages.filter((m) => !m.status && typeof m.body === "string");
   const repo = roomRepo(live);
@@ -192,7 +194,7 @@ export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set
       // as long as an ask would stay.
       if (now - latest.ts > ASK_DAYS * DAY) continue;
       const item = { ...base, who: it.other === "@room" ? "the room" : it.other, pr: prOut, line: firstLine(latest.body), ago: ago(now - latest.ts), at: latest.ts };
-      if (latest.from === me) waiting.push({ ...item, kind: "waiting" });
+      if (latest.from === me) waiting.push({ ...item, kind: "waiting", asked: latest.seq });
       else yours.push({ ...item, kind: it.msgs.some((m) => m.review || REVIEW_WORDS.test(m.body)) ? "review" : "answer" });
       continue;
     }
@@ -254,7 +256,7 @@ export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set
         ...(Array.isArray(pr?.requested) ? { requested: pr.requested.some(theirs) } : {}),
         ...(earlier ? { earlier: { state: String(earlier.state).toLowerCase(), ago: ago(now - Date.parse(earlier.at)) } } : {}),
       };
-      waiting.push({ ...base, who: it.other, kind: "waiting", pr: prOut, line: `${name} · no review yet`, ago: ago(now - lastTs), at: lastTs, ...(Object.keys(github).length ? { github } : {}) });
+      waiting.push({ ...base, who: it.other, kind: "waiting", asked: latest.seq, pr: prOut, line: `${name} · no review yet`, ago: ago(now - lastTs), at: lastTs, ...(Object.keys(github).length ? { github } : {}) });
     }
   }
   const newest = (a, b) => b.at - a.at;

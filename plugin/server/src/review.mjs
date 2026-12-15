@@ -19,7 +19,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { closesAsk, memberWakeFired } from "./store.mjs";
+import { PENDING_MS, REACT, closesAsk, isPlainName, memberWakeFired } from "./store.mjs";
 
 export const REVIEW_KINDS = ["request", "findings", "fixes", "waiting", "decisions"];
 // The two that ask the other side's agent to look at a commit.
@@ -140,6 +140,90 @@ export function reviewAsksWaiting(store, now = Date.now(), home = store.home) {
   const room = store.room();
   if (!room) return [];
   return reviewAsksOpen(store, now).filter((m) => !memberWakeFired(home, room.room, m.seq));
+}
+
+// --- Telling whoever asked that the review has started ---
+//
+// Between a request and its findings the person who asked heard nothing, and
+// couldn't tell whether anyone had picked it up. So once the commit is checked
+// out, Coffeehouse itself puts the reviewer's 👀 on the request: the one thing
+// that goes out without their yes, and it says only that a review they were
+// asked for has started. The reaction carries the request's own `review`
+// field, which the person's own 👀 never does, so both sides can tell them
+// apart. A plugin from before this ignores the field and shows the 👀.
+
+// How long checkout waits for the relay to take the 👀. After that it stays
+// queued and goes out on its own: the review never waits on it.
+const STARTED_WAIT_MS = 2000;
+
+// Puts 👀 on request `message`, once. Nothing when this person already reacted
+// to it (a reaction they took back included) or answered it. `sending` holds
+// what this process has sent and not yet seen come back, so a second checkout
+// while offline queues no second one. Returns "sent", "queued" or null, and
+// never throws.
+export async function noteReviewStarted({ store, conn, message, review, sending, log = () => {} }) {
+  const room = store.room();
+  const key = `${room?.room}:${store.rid ?? "main"}:${message.seq}`;
+  try {
+    const mine = (m) => m.from === room.name && m.reply_to === message.seq;
+    if (!conn || sending.has(key) || store.reactions().some(mine) || store.messages().some(mine)) return null;
+    sending.add(key);
+    const to = isPlainName(message.from) ? [message.from] : [];
+    const seq = await conn.send({ kind: REACT, body: "seen", reply_to: message.seq, to, review, room: store.rid, event: "reaction_sent", sentBy: "automatic" }, STARTED_WAIT_MS);
+    return seq === null ? "queued" : "sent";
+  } catch (err) {
+    sending.delete(key);
+    log(`coffeehouse: couldn't tell the author that the review of #${message.seq} started: ${err.message}`);
+    return null;
+  }
+}
+
+// "PR #12", from a pull request's link on any host.
+export function prLabel(pr) {
+  const n = /\/(\d{1,9})\/?$/.exec(String(pr))?.[1];
+  return n ? `PR #${n}` : "your pull request";
+}
+
+// The reviews this person asked for that have started and have no answer yet,
+// oldest first: { seq, ask, who, pr }, seq being the reaction's number and ask
+// the request's. One stops counting once the reviewer answers the request,
+// marks it ✓ or takes the 👀 back, once the person asks them again about the
+// same pull request, or after a working day without findings.
+export function reviewsStarted(store, now = Date.now()) {
+  const me = store.room()?.name;
+  const started = new Map();
+  const reactions = me ? store.reactions() : [];
+  if (!reactions.some((r) => r.review)) return [];
+  const messages = store.messages();
+  const bySeq = new Map(messages.map((m) => [m.seq, m]));
+  for (const r of reactions) {
+    const key = `${r.reply_to}:${r.from}`;
+    // The reviewer's own 👀 later doesn't undo that their review started.
+    if (r.body !== "seen") started.delete(key);
+    const review = plainReview(r.review);
+    const ask = bySeq.get(r.reply_to);
+    if (r.body !== "seen" || !review || !REVIEW_ASKS.includes(review.kind) || !ask || ask.from !== me || r.from === me || !isPlainName(r.from)) continue;
+    if (ask.to?.length && !ask.to.includes(r.from)) continue;
+    // My request says which pull request it is about, when it has the field.
+    const pr = plainReview(ask.review)?.pr ?? review.pr;
+    if (now - (r.ts ?? 0) < PENDING_MS) started.set(key, { seq: r.seq, ask: ask.seq, who: r.from, pr });
+  }
+  return [...started.values()].filter(
+    (s) =>
+      !messages.some(
+        (m) => (m.from === s.who && m.reply_to === s.ask) || (m.from === me && m.seq > s.ask && m.to?.includes(s.who) && REVIEW_ASKS.includes(m.review?.kind) && m.review.pr === s.pr),
+      ),
+  );
+}
+
+// The same for the person's agent, each told once, or null: the names are
+// plain ones, and nothing of a teammate's text is in it.
+export function reviewStartsToTell(store) {
+  const told = store.state().reviewStartsTold ?? 0;
+  const fresh = reviewsStarted(store).filter((s) => s.seq > told);
+  if (!fresh.length) return null;
+  store.updateState({ reviewStartsTold: Math.max(...fresh.map((s) => s.seq)) });
+  return `${fresh.map((s) => `"${s.who}"'s agent has started reviewing ${prLabel(s.pr)} (your user's request #${s.ask})`).join("; ")}. Tell your user in one line; there is nothing to do until the findings come.`;
 }
 
 // How many times the two agents go back and forth on routine findings before

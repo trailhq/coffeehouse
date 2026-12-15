@@ -32,7 +32,8 @@ import { coffeehouseTool } from './tool-names'
 type Quoted = { who: string; quote: string }
 // A question of mine nobody has answered: who it was addressed to (nobody
 // named means the whole room) and whether they have read it.
-type Waiting = { who: string[]; quote: string; seen: boolean }
+// `reviewing`: whose agents have started the review it asks for, and of what.
+type Waiting = { who: string[]; quote: string; seen: boolean; reviewing?: { who: string[]; pr: string } }
 
 // A room inside the coffeehouse that this folder follows but isn't in: what
 // is new there, how much of it is meant for me, and the oldest open question
@@ -126,6 +127,9 @@ type Status = {
   saidSomething?: boolean
   // Open questions put to the whole room, not to me by name.
   roomAsks?: Quoted[]
+  // Reviews I asked for that have started, by the 👀's number, with no
+  // findings yet. Absent from an older script.
+  reviewsStarted?: { seq: number; who: string; pr: string }[]
 }
 
 // "Priya's Codex": a teammate and the agent that sent their message.
@@ -473,8 +477,11 @@ export function headline(s: Status): Headline | undefined {
     return { ...rest, ...main, icon: '✓', tone: 'news', notes: below('waiting') }
   }
   if (waiting.length) {
-    const main =
-      waiting.length === 1
+    const reviewing = waiting.length === 1 ? waiting[0]!.reviewing : undefined
+    const others = reviewing ? waiting[0]!.who.filter(n => !reviewing.who.includes(n)) : []
+    const main = reviewing
+      ? { lead: reviewStarted(reviewing.who, reviewing.pr), ...(others.length ? { tail: `waiting on ${someNames(others)}` } : {}) }
+      : waiting.length === 1
         ? { lead: `You're waiting on ${someNames(waitedOn(waiting[0]!))}`, quote: waiting[0]!.quote, tail: waiting[0]!.seen ? 'seen' : 'not seen yet' }
         : { lead: `You're waiting on ${someNames(waiting.flatMap(waitedOn))}` }
     return { ...rest, ...main, icon: '⏳', tone: 'quiet', notes: below() }
@@ -638,6 +645,24 @@ export function joinToasts(s: Status, seen: Seen, folder?: string): string[] {
   seen.lastJoinAt = Math.max(...fresh.map(j => j.at))
   if (seen.isFirstPoll) return []
   return [...new Set(fresh.map(j => j.name))].map(name => `${name} joined the coffeehouse${folder ? ` · ${folder}` : ''}`)
+}
+
+// "Saxena's agent has started reviewing PR #12".
+export function reviewStarted(who: string[], pr: string): string {
+  return `${someNames(who)}'s ${who.length === 1 ? 'agent has' : 'agents have'} started reviewing ${pr}`
+}
+
+// A toast for each review I asked for that has started since the last look:
+// nothing wakes for it, so the toast and the line say it. A room first seen
+// sets its baseline, as for messages. Its mark is kept beside the messages'
+// own in toastSeq, under a key no room has.
+export function reviewToasts(s: Status, seen: Seen, folder?: string): string[] {
+  const key = `reviews started: ${roomKey(s)}`
+  const before = seen.toastSeq[key]
+  const list = s.reviewsStarted ?? []
+  seen.toastSeq[key] = Math.max(before ?? 0, ...list.map(r => r.seq))
+  if (seen.isFirstPoll || before === undefined) return []
+  return list.filter(r => r.seq > before).map(r => `${reviewStarted([r.who], r.pr)}${folder ? ` · ${folder}` : ''}`)
 }
 
 // What Say hi puts to the person's own agent: a hello for them to approve.
@@ -876,6 +901,7 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
   const toast = toastFor(s, seen, folder)
   if (toast) $.ui.toast(toast, { timeoutMs: 8000 })
   for (const joined of joinToasts(s, seen, folder)) $.ui.toast(joined, { timeoutMs: 8000 })
+  for (const started of reviewToasts(s, seen, folder)) $.ui.toast(started, { timeoutMs: 8000 })
   for (const other of elsewhereToasts(s, seen, folder)) $.ui.toast(other, { timeoutMs: 8000 })
   for (const other of otherHouseToasts(s, seen)) $.ui.toast(other, { timeoutMs: 8000 })
 
