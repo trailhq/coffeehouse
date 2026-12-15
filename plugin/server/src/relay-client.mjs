@@ -175,7 +175,8 @@ export class RelayConnection {
   // client: () => the MCP client this server runs in ({ name, version }), sealed
   // into each message so the room can tell a Codex member from a Claude one.
   // commands: whether that client has the /coffeehouse:… slash commands.
-  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null, githubToken = null, client = () => null, commands = false, noCount = false }) {
+  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null, githubToken = null, client = () => null, commands = false, noCount = false, beforeStore = null }) {
+    this.beforeStore = beforeStore; // async (store, message): runs before a teammate's message is stored
     this.client = client;
     this.commands = commands;
     this.githubToken = githubToken ?? (async () => this.store.room()?.github?.token ?? null);
@@ -606,6 +607,12 @@ export class RelayConnection {
     if (!KINDS.includes(body.kind) && !reaction) {
       this.log(`coffeehouse: skipped message #${frame.seq}: a kind this plugin doesn't know`);
       return;
+    }
+    // Before it is stored, so whatever wakes for it reads it whole: whether
+    // a plain ask to look again at a pull request is about one this person
+    // reviewed on the code host (see github-reviewed.mjs).
+    if (this.beforeStore && body.kind !== REACT) {
+      await this.beforeStore(store, { from: body.from, kind: body.kind, to: Array.isArray(body.to) ? body.to.filter(isPlainName) : null, body: String(body.body), ts: frame.ts, ...(plainReview(body.review) && { review: plainReview(body.review) }) });
     }
     store.appendMessage({
       seq: frame.seq,

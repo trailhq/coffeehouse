@@ -1030,3 +1030,68 @@ test("the review of a plain look-again works on the pull request's head, taken o
     await server.client.close();
   }
 });
+
+// The real #764: Rushabh's review of #162 was left on GitHub by another
+// session (gh pr review), not sent through the room, so the room's history
+// alone says he never reviewed it. GitHub says he did.
+test("#764: a plain ask to look again at a pull request I reviewed only on GitHub is a review fixes, checked with gh as it arrives", async () => {
+  const { RelayConnection } = await import("../src/relay-client.mjs");
+  const { encrypt } = await import("../src/crypto.mjs");
+  const { noteHostReview, hostReviewCache } = await import("../src/github-reviewed.mjs");
+  const { reviewAsksOpen } = await import("../src/review.mjs");
+  const { home, folder, store } = room({ name: "Rushabh" });
+  hook("session", { home, folder });
+  const seen = {};
+  nextWake({ store, seen });
+  const calls = [];
+  const run = async (args) => {
+    calls.push(args.join(" "));
+    if (args[1] === "user") return "rushabhnagda11\n";
+    if (args.includes("repos/trailhq/coffeehouse/pulls/162/reviews")) return "anaynanonets\nRushabhNagda11\n";
+    return "";
+  };
+  const cache = hostReviewCache();
+  const roomInfo = store.room();
+  const conn = new RelayConnection({ store, room: roomInfo, beforeStore: (s, m) => noteHostReview(s, m, { cache, run, repoOf: async () => "trailhq/coffeehouse" }) });
+  const deliver = async (seq, body) => {
+    const sealed = { v: 1, kind: "ask", body, from: "Karthik", id: `m${seq}`, to: ["Rushabh"] };
+    await conn.handle(JSON.stringify({ type: "msg", seq, ts: Date.now(), from: "Karthik", id: `m${seq}`, payload: await encrypt(roomInfo.key, sealed, roomInfo.room) }));
+  };
+  await deliver(764, "PR #162 is smaller now (I dropped the migration and the second endpoint). Could you take another look?");
+  const woke = nextWake({ store, seen });
+  assert.equal(woke?.seq, 764);
+  assert.equal(woke.review, true, "its wake is a review turn");
+  assert.deepEqual(reviewAsksOpen(store).map((m) => [m.seq, m.review.kind, m.review.pr]), [[764, "fixes", PR_162]]);
+  assert.deepEqual(calls, ["api user --jq .login", "api --paginate repos/trailhq/coffeehouse/pulls/162/reviews --jq .[].user.login"]);
+  // "PTAL" and "take a look" count too, for a pull request I reviewed; gh
+  // isn't asked again about #162.
+  hook("prompt", { home, folder, input: { prompt: woke.prompt } });
+  hook("stop", { home, folder, input: { stop_hook_active: true } });
+  await deliver(765, "Pushed one more fix to PR #162, PTAL");
+  assert.deepEqual(reviewAsksOpen(store).map((m) => m.seq), [765], "it takes the place of #764");
+  assert.equal(calls.length, 2);
+  // One I never reviewed, on GitHub or here, stays a plain ask.
+  await deliver(766, "Could you take a look at PR #170?");
+  assert.deepEqual(reviewAsksOpen(store).map((m) => m.seq), [765]);
+  assert.equal(calls.at(-1), "api --paginate repos/trailhq/coffeehouse/pulls/170/reviews --jq .[].user.login");
+  conn.close();
+});
+
+test("a failing gh leaves the message a plain ask, and a mention never asks gh", async () => {
+  const { noteHostReview, hostReviewCache } = await import("../src/github-reviewed.mjs");
+  const { reviewAsksOpen } = await import("../src/review.mjs");
+  const { store } = room({ name: "Rushabh" });
+  let asked = 0;
+  const failing = async () => {
+    asked++;
+    throw Object.assign(new Error("gh: not logged in"), { stderr: "not logged in" });
+  };
+  const m = { seq: 1, ts: Date.now(), from: "Karthik", kind: "ask", to: ["Rushabh"], body: "PR #162 is smaller now. Could you take another look?" };
+  await noteHostReview(store, m, { cache: hostReviewCache(), run: failing, repoOf: async () => "trailhq/coffeehouse" });
+  store.appendMessage(m);
+  assert.deepEqual(reviewAsksOpen(store), []);
+  assert.equal(asked, 1);
+  await noteHostReview(store, { ...m, seq: 2, body: "FYI PR #162 is merged" }, { cache: hostReviewCache(), run: failing, repoOf: async () => "trailhq/coffeehouse" });
+  await noteHostReview(store, { ...m, seq: 3, to: ["Sam"] }, { cache: hostReviewCache(), run: failing, repoOf: async () => "trailhq/coffeehouse" });
+  assert.equal(asked, 1, "neither a mention nor an ask of someone else asks gh");
+});

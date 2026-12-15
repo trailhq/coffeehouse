@@ -21,6 +21,9 @@ import { clearAnswered, newRoomOffer, helloOfferText, helloPlan, inboxSections, 
 import { formatStats, roomStats } from "./stats.mjs";
 import { MAX_ROUNDS, REVIEW_KINDS, reviewAsksOpen, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewOf, reviewedPrs, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
 import { headOfPr, postReview, reviewRecord } from "./review-post.mjs";
+import { hostReviewCache, noteHostReview } from "./github-reviewed.mjs";
+// What gh said about earlier reviews on GitHub, kept for this process.
+const hostReviews = hostReviewCache();
 import { checkoutReview, reviewSearchRoots, removeCopy, reviewChecks, reviewDiff, reviewFile, runCheck } from "./review-copy.mjs";
 import { AGENT_LABEL, agentTag, clientFeatures, experimentalWakeDeclared, hint, installText, inviteReply, inviteText, isClaudeCode, isPlaceholderName, PLACEHOLDER_NAME, messageLabel, placeholderNameAnswer, plainClient, recipientName } from "./agent.mjs";
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
@@ -144,6 +147,7 @@ function connect(room) {
     client: () => plainClient(server.server.getClientVersion()),
     commands: FEATURES.commands,
     noCount: countsOff(),
+    beforeStore: (s, m) => noteHostReview(s, m, { cache: hostReviews, log }),
   });
   connection.connect();
   // Once in, list the room under this folder's repo, if this member should.

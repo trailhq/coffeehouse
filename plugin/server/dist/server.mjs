@@ -41727,9 +41727,19 @@ function reviewedPrs(store2, me = store2.room()?.name) {
     if (m.from === me && r && ["findings", "waiting", "decisions"].includes(r.kind)) prs.add(r.pr);
   }
   for (const e of heldReviews(store2)) prs.add(e.pr);
+  for (const pr of Object.keys(store2.readJson(GITHUB_REVIEWED_FILE, {}))) if (PR_LINK.test(pr)) prs.add(pr);
   return prs;
 }
-var LOOK_AGAIN = /\b(?:(?:take|have|give(?: it)?)\s+(?:a(?:nother)?\s+)?(?:second|fresh|new|quick\s+)?\s*look\s+again|another\s+look|second\s+look|look\s+(?:at\s+(?:it|this|that|them)\s+)?again|re-?review|review\s+(?:it\s+|this\s+|that\s+)?again|re-?check|check\s+(?:it\s+|this\s+|that\s+)?again|re-?look)\b/i;
+var GITHUB_REVIEWED_FILE = "github-reviewed.json";
+function githubPrsNamed(body, repo = null) {
+  const text2 = String(body ?? "");
+  const found = /* @__PURE__ */ new Set();
+  for (const [, owner, name, n] of text2.matchAll(/https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d{1,7})(?![\w/])/g)) found.add(`https://github.com/${owner}/${name}/pull/${n}`);
+  for (const [, owner, name, n] of text2.matchAll(/(?:^|[^\w/])([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)#(\d{1,7})(?!\d)/g)) found.add(`https://github.com/${owner}/${name}/pull/${n}`);
+  if (repo) for (const [, n] of text2.matchAll(/\b(?:PR|pull\s+request)\s*#?\s*(\d{1,7})(?!\d)/gi)) found.add(`https://github.com/${repo}/pull/${n}`);
+  return [...found].filter((pr) => PR_LINK.test(pr)).slice(0, 3);
+}
+var LOOK_AGAIN = /\b(?:(?:take|have|give(?: it)?)\s+(?:a(?:nother)?\s+)?(?:second\s+|fresh\s+|new\s+|quick\s+)?look|another\s+look|second\s+look|look\s+(?:at\s+(?:it|this|that|them)\s+)?again|PTAL|re-?review|review\s+(?:it\s+|this\s+|that\s+)?again|re-?check|check\s+(?:it\s+|this\s+|that\s+)?again|re-?look)\b/i;
 var lastNumber = (link) => link.match(/\/(\d+)\/?$/)?.[1] ?? null;
 var withoutSlash = (link) => link.replace(/\/+$/, "");
 function namedReviewedPr(body, reviewed) {
@@ -42289,8 +42299,62 @@ async function postReview({ pr, body, dryRun = false }, runner = run) {
   return { posted: true };
 }
 
+// src/github-reviewed.mjs
+import { execFile } from "node:child_process";
+var TIMEOUT_MS = 8e3;
+var squash2 = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+function gh(args, cwd) {
+  return new Promise((resolve, reject) => {
+    execFile(
+      "gh",
+      args,
+      { cwd, timeout: TIMEOUT_MS, encoding: "utf8", maxBuffer: 4 * 1024 * 1024, env: { ...process.env, GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" } },
+      (err, stdout, stderr) => err ? reject(Object.assign(err, { stderr })) : resolve(stdout)
+    );
+  });
+}
+function git(args, cwd) {
+  return new Promise((resolve) => execFile("git", args, { cwd, timeout: 3e3, encoding: "utf8" }, (err, stdout) => resolve(err ? "" : stdout.trim())));
+}
+function hostReviewCache() {
+  return { login: void 0, asked: /* @__PURE__ */ new Map() };
+}
+async function noteHostReview(store2, m, { cache = hostReviewCache(), run: run3 = gh, repoOf = folderRepo, now = Date.now(), log: log2 = () => {
+} } = {}) {
+  try {
+    const me = store2.room()?.name;
+    if (!me || !m || plainReview(m.review) || m.from === me || !["ask", "tell"].includes(m.kind)) return;
+    if (!Array.isArray(m.to) || !m.to.includes(me) || !LOOK_AGAIN.test(String(m.body ?? ""))) return;
+    if (now - (m.ts ?? 0) > 3 * 24 * 60 * 60 * 1e3) return;
+    const known = reviewedPrs(store2, me);
+    const prs = githubPrsNamed(m.body, await repoOf(store2.projectDir)).filter((pr) => !known.has(pr));
+    if (!prs.length) return;
+    if (cache.login === void 0) cache.login = squash2(await run3(["api", "user", "--jq", ".login"], store2.projectDir).catch(() => "")) || null;
+    if (!cache.login) return;
+    for (const pr of prs) {
+      if (!cache.asked.has(pr)) {
+        const [, repo, n] = pr.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/);
+        const by = await run3(["api", "--paginate", `repos/${repo}/pulls/${n}/reviews`, "--jq", ".[].user.login"], store2.projectDir).catch((err) => {
+          log2(`coffeehouse: couldn't ask GitHub about reviews on ${pr}: ${squash2(err.stderr || err.message).slice(0, 160)}`);
+          return "";
+        });
+        cache.asked.set(pr, by.split("\n").some((l) => l.trim().toLowerCase() === cache.login.toLowerCase()));
+      }
+      if (!cache.asked.get(pr)) continue;
+      store2.withLock("reviews.lock", () => store2.writeJson(GITHUB_REVIEWED_FILE, { ...store2.readJson(GITHUB_REVIEWED_FILE, {}), [pr]: { login: cache.login, at: now } }));
+    }
+  } catch (err) {
+    log2(`coffeehouse: couldn't check GitHub for an earlier review: ${err.message}`);
+  }
+}
+async function folderRepo(dir) {
+  const url2 = await git(["remote", "get-url", "origin"], dir);
+  const m = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(url2);
+  return m ? `${m[1]}/${m[2]}` : null;
+}
+
 // src/review-copy.mjs
-import { execFile, execFileSync, spawn as spawn2 } from "node:child_process";
+import { execFile as execFile2, execFileSync, spawn as spawn2 } from "node:child_process";
 import fs4 from "node:fs";
 import os2 from "node:os";
 import path4 from "node:path";
@@ -42311,7 +42375,7 @@ function quietEnv() {
     GIT_SSH_COMMAND: `${process.env.GIT_SSH_COMMAND || "ssh"} -o BatchMode=yes`
   };
 }
-function git(cwd, args, { timeout = 12e4 } = {}) {
+function git2(cwd, args, { timeout = 12e4 } = {}) {
   return execFileSync("git", ["-C", cwd, ...GIT_FLAGS, ...args], {
     encoding: "utf8",
     timeout,
@@ -42322,7 +42386,7 @@ function git(cwd, args, { timeout = 12e4 } = {}) {
 }
 var tryGit = (cwd, args, opts) => {
   try {
-    return git(cwd, args, opts);
+    return git2(cwd, args, opts);
   } catch {
     return null;
   }
@@ -42331,7 +42395,7 @@ function gitAsync(cwd, args, deadline) {
   const timeout = deadline - Date.now();
   if (timeout <= 0) return Promise.reject(new Error("the checkout ran out of time"));
   return new Promise((resolve, reject) => {
-    execFile("git", ["-C", cwd, ...GIT_FLAGS, ...args], { encoding: "utf8", timeout, maxBuffer: 64 * 1024 * 1024, env: quietEnv() }, (err, stdout, stderr) => {
+    execFile2("git", ["-C", cwd, ...GIT_FLAGS, ...args], { encoding: "utf8", timeout, maxBuffer: 64 * 1024 * 1024, env: quietEnv() }, (err, stdout, stderr) => {
       if (!err) return resolve(stdout.trim());
       err.stderr = err.killed ? `git ${args[0]} stopped: the checkout ran out of time` : stderr;
       reject(err);
@@ -42590,7 +42654,7 @@ async function checkoutReview(store2, review, { now = Date.now(), roots = review
     await gitAsync(repo, ["worktree", "add", "--detach", "--quiet", dir, review.commit], deadline);
   }
   fs4.writeFileSync(metaFile(store2, review.commit), JSON.stringify({ pr: review.pr, commit: review.commit, from: base, repo, at: now }), { mode: 384 });
-  const files = git(repo, ["diff", "--no-ext-diff", "--no-textconv", "--stat=120", base, review.commit]);
+  const files = git2(repo, ["diff", "--no-ext-diff", "--no-textconv", "--stat=120", base, review.commit]);
   return { dir: fs4.realpathSync(dir), from: base, files };
 }
 function copyOf(store2, commit) {
@@ -42608,7 +42672,7 @@ function reviewDiff(store2, commit, { file: file2 = null, since = null } = {}) {
   const copy = copyOf(store2, commit);
   if (file2 !== null && (typeof file2 !== "string" || path4.isAbsolute(file2) || file2.startsWith("-") || file2.split("/").includes(".."))) throw new Error("file is a path inside the repository");
   const from = since && has(copy.repo, since) ? since : copy.from;
-  const out = git(copy.repo, ["diff", "--no-ext-diff", "--no-textconv", from, commit, ...file2 ? ["--", file2] : []]);
+  const out = git2(copy.repo, ["diff", "--no-ext-diff", "--no-textconv", from, commit, ...file2 ? ["--", file2] : []]);
   if (!out) return file2 ? `No changes to ${file2} between ${from.slice(0, 12)} and ${commit.slice(0, 12)}.` : "No changes.";
   return out.length > MAX_DIFF_CHARS ? `${out.slice(0, MAX_DIFF_CHARS)}
 \u2026 (the diff is longer: ask for one file at a time with file)` : out;
@@ -42752,7 +42816,7 @@ function feedbackLink(template, { title, body }) {
 var INVITE = /(?<![A-Za-z0-9_-])up1\.[A-Za-z0-9_-]{16,}/;
 var GITHUB_TOKEN = /\bgh[opsur]_[A-Za-z0-9]{30,}/;
 var RUN = 40;
-var squash2 = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+var squash3 = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 function leakIn(text2, { room = null, messages = [] } = {}) {
   if (INVITE.test(text2)) return "an invite, which lets anyone who sees it read the room";
   if (GITHUB_TOKEN.test(text2)) return "a GitHub token";
@@ -42761,12 +42825,12 @@ function leakIn(text2, { room = null, messages = [] } = {}) {
   for (const [field, what] of Object.entries(secrets)) {
     if (room[field] && text2.includes(room[field])) return what;
   }
-  const flat = squash2(text2);
+  const flat = squash3(text2);
   const runs = /* @__PURE__ */ new Set();
   for (let i = 0; i + RUN <= flat.length; i++) runs.add(flat.slice(i, i + RUN));
   for (const m of messages) {
     if (m.from === room.name) continue;
-    const theirs = squash2(m.body);
+    const theirs = squash3(m.body);
     for (let i = 0; i + RUN <= theirs.length; i++) {
       const run3 = theirs.slice(i, i + RUN);
       if (runs.has(run3)) return `text copied from a teammate's message in the room ("${run3}\u2026")`;
@@ -42784,7 +42848,7 @@ function environment({ version: version2, client, node: node2, platform, arch, r
   if (state?.connected) {
     how = `connected, ${state.members?.length ?? 0} online`;
   } else {
-    let why = squash2(lastError ?? "connecting");
+    let why = squash3(lastError ?? "connecting");
     for (const hide2 of [room.relayUrl, hostOf(room.relayUrl)]) if (hide2) why = why.split(hide2).join("(relay)");
     if (room.name) why = why.split(room.name).join("(you)");
     how = `not connected (${why.slice(0, 160)})`;
@@ -42838,10 +42902,10 @@ async function fileIssue({ repo, title, body }, runner = run2) {
     out = await runner("gh", ["issue", "create", "--repo", repo, "--title", title, "--body-file", "-"], body);
   } catch (err) {
     if (err.code === "ENOENT") return { filed: false, why: "the GitHub CLI (gh) isn't installed" };
-    return { filed: false, why: `the GitHub CLI (gh) couldn't be run: ${squash2(err.message).slice(0, 160)}` };
+    return { filed: false, why: `the GitHub CLI (gh) couldn't be run: ${squash3(err.message).slice(0, 160)}` };
   }
-  if (out.code !== 0) return { filed: false, why: `the GitHub CLI (gh) said: ${squash2(out.stderr || out.stdout).slice(0, 200) || `exit ${out.code}`}` };
-  const url2 = squash2(out.stdout).split(" ").find((word) => word.startsWith(`https://github.com/${repo}/issues/`) && /\/issues\/\d+$/.test(word));
+  if (out.code !== 0) return { filed: false, why: `the GitHub CLI (gh) said: ${squash3(out.stderr || out.stdout).slice(0, 200) || `exit ${out.code}`}` };
+  const url2 = squash3(out.stdout).split(" ").find((word) => word.startsWith(`https://github.com/${repo}/issues/`) && /\/issues\/\d+$/.test(word));
   return { filed: true, url: url2 ?? null };
 }
 
@@ -43140,13 +43204,13 @@ async function resolveInvite(text2, { fetchCode: fetchCode2, defaultRelay: defau
 }
 
 // src/repo.mjs
-function git2(dir, ...args) {
+function git3(dir, ...args) {
   return execFileSync2("git", ["-C", dir, ...args], { encoding: "utf8", timeout: 3e3, stdio: ["ignore", "pipe", "ignore"] }).trim();
 }
 function rootCommits(dir) {
   try {
-    if (git2(dir, "rev-parse", "--is-shallow-repository") === "true") return [];
-    const out = git2(dir, "rev-list", "--max-parents=0", "HEAD");
+    if (git3(dir, "rev-parse", "--is-shallow-repository") === "true") return [];
+    const out = git3(dir, "rev-list", "--max-parents=0", "HEAD");
     return out ? out.split("\n").map((s) => s.trim()).filter((s) => /^[0-9a-f]{40,64}$/.test(s)).sort() : [];
   } catch {
     return [];
@@ -43163,14 +43227,14 @@ function sharedWithRepo(room) {
 }
 function repoTop(dir) {
   try {
-    return git2(dir, "rev-parse", "--show-toplevel") || null;
+    return git3(dir, "rev-parse", "--show-toplevel") || null;
   } catch {
     return null;
   }
 }
 function originUrl(dir) {
   try {
-    return git2(dir, "remote", "get-url", "origin");
+    return git3(dir, "remote", "get-url", "origin");
   } catch {
     return "";
   }
@@ -43568,7 +43632,8 @@ var RelayConnection = class {
   // into each message so the room can tell a Codex member from a Claude one.
   // commands: whether that client has the /coffeehouse:… slash commands.
   constructor({ store: store2, room, log: log2 = () => {
-  }, heartbeatMs = HEARTBEAT_MS, version: version2 = null, githubToken = null, client = () => null, commands = false, noCount = false }) {
+  }, heartbeatMs = HEARTBEAT_MS, version: version2 = null, githubToken = null, client = () => null, commands = false, noCount = false, beforeStore = null }) {
+    this.beforeStore = beforeStore;
     this.client = client;
     this.commands = commands;
     this.githubToken = githubToken ?? (async () => this.store.room()?.github?.token ?? null);
@@ -43902,6 +43967,9 @@ var RelayConnection = class {
     if (!KINDS.includes(body.kind) && !reaction) {
       this.log(`coffeehouse: skipped message #${frame.seq}: a kind this plugin doesn't know`);
       return;
+    }
+    if (this.beforeStore && body.kind !== REACT) {
+      await this.beforeStore(store2, { from: body.from, kind: body.kind, to: Array.isArray(body.to) ? body.to.filter(isPlainName) : null, body: String(body.body), ts: frame.ts, ...plainReview(body.review) && { review: plainReview(body.review) } });
     }
     store2.appendMessage({
       seq: frame.seq,
@@ -44370,6 +44438,7 @@ ${offerList(offers)}
 }
 
 // src/server.mjs
+var hostReviews = hostReviewCache();
 var MAX_BODY_CHARS = 8e3;
 var log = (line) => process.stderr.write(line + "\n");
 var home = homeDir();
@@ -44436,7 +44505,8 @@ function connect(room) {
     githubToken: () => tokenFor(store.room() ?? room),
     client: () => plainClient(server.server.getClientVersion()),
     commands: FEATURES.commands,
-    noCount: countsOff2()
+    noCount: countsOff2(),
+    beforeStore: (s, m) => noteHostReview(s, m, { cache: hostReviews, log })
   });
   connection.connect();
   void connected(15e3).then((ok) => {
@@ -44638,8 +44708,8 @@ async function nameSources(relayUrl) {
   let login = null;
   if (relayConfigs.has(relayUrl)) {
     try {
-      const gh = await Promise.race([relayConfigs.get(relayUrl), new Promise((r) => setTimeout(() => r(null), 1e3))]);
-      login = gh ? githubSignIn(home, relayUrl, gh.clientId)?.login ?? null : null;
+      const gh2 = await Promise.race([relayConfigs.get(relayUrl), new Promise((r) => setTimeout(() => r(null), 1e3))]);
+      login = gh2 ? githubSignIn(home, relayUrl, gh2.clientId)?.login ?? null : null;
     } catch (err) {
       log(`coffeehouse: couldn't read the saved sign-in for name offers: ${err.message}`);
     }
@@ -44654,8 +44724,8 @@ function githubOf(relayUrl) {
 }
 async function tokenFor(room) {
   if (room?.github?.token) return room.github.token;
-  const gh = await githubOf(room.relayUrl);
-  return gh ? githubSignIn(home, room.relayUrl, gh.clientId)?.token ?? null : null;
+  const gh2 = await githubOf(room.relayUrl);
+  return gh2 ? githubSignIn(home, room.relayUrl, gh2.clientId)?.token ?? null : null;
 }
 async function finishSignIn(token, clientId) {
   const current = store.room();
@@ -44670,14 +44740,14 @@ async function finishSignIn(token, clientId) {
   return `Signed in to the room as ${current.name}, GitHub account ${login}.${owner ? " You own this room: you can require sign-in and remove members." : ""}`;
 }
 async function signInWithSaved(room) {
-  const gh = await githubOf(room.relayUrl);
-  const saved = gh && githubSignIn(home, room.relayUrl, gh.clientId);
+  const gh2 = await githubOf(room.relayUrl);
+  const saved = gh2 && githubSignIn(home, room.relayUrl, gh2.clientId);
   if (!saved) return null;
   try {
-    return await finishSignIn(saved.token, gh.clientId);
+    return await finishSignIn(saved.token, gh2.clientId);
   } catch (err) {
     if (err.status === 401) {
-      saveGithubSignIn(home, room.relayUrl, gh.clientId, null);
+      saveGithubSignIn(home, room.relayUrl, gh2.clientId, null);
       return null;
     }
     throw err;
@@ -44685,8 +44755,8 @@ async function signInWithSaved(room) {
 }
 async function startSignIn(room) {
   if (signIn?.status === "waiting" && signIn.room === room.room) return signInText(signIn);
-  const gh = await githubOf(room.relayUrl);
-  if (!gh) throw new Error(`the relay at ${room.relayUrl} doesn't have GitHub sign-in set up yet`);
+  const gh2 = await githubOf(room.relayUrl);
+  if (!gh2) throw new Error(`the relay at ${room.relayUrl} doesn't have GitHub sign-in set up yet`);
   try {
     const done = await signInWithSaved(room);
     if (done) return `${done} (Used your existing GitHub sign-in.)`;
@@ -44694,11 +44764,11 @@ async function startSignIn(room) {
     signIn = { room: room.room, status: "failed", message: `GitHub sign-in failed: ${err.message}` };
     return signIn.message;
   }
-  const flow = await startDeviceFlow(gh.clientId);
+  const flow = await startDeviceFlow(gh2.clientId);
   const mine = { room: room.room, userCode: flow.userCode, verificationUri: flow.verificationUri, status: "waiting" };
   signIn = mine;
   const cancelled = () => signIn !== mine || store.room()?.room !== room.room;
-  pollDeviceFlow(gh.clientId, flow, { cancelled }).then((token) => finishSignIn(token, gh.clientId)).then((message) => {
+  pollDeviceFlow(gh2.clientId, flow, { cancelled }).then((token) => finishSignIn(token, gh2.clientId)).then((message) => {
     mine.status = "done";
     mine.message = message;
     log(`coffeehouse: ${message}`);
@@ -44716,11 +44786,11 @@ function formatMessages(messages, view = store.current()) {
     const when = new Date(m.ts).toISOString().slice(11, 16);
     const reply = m.reply_to ? ` (reply to #${m.reply_to})` : "";
     const to = m.to?.length ? ` to ${m.to.join(", ")}` : "";
-    const gh = m.login ? ` (GitHub ${m.login})` : "";
+    const gh2 = m.login ? ` (GitHub ${m.login})` : "";
     const as = m.review ?? (me ? reviewOf(m, me, reviewed) : null);
     const review = as ? `
 ${reviewLabel(as)}` : "";
-    return `#${m.seq} ${m.kind.toUpperCase()} from ${messageLabel(m)}${gh}${to} at ${when} UTC${reply}:${review}
+    return `#${m.seq} ${m.kind.toUpperCase()} from ${messageLabel(m)}${gh2}${to} at ${when} UTC${reply}:${review}
 ${m.body}`;
   }).join("\n\n");
 }

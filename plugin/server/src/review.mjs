@@ -80,14 +80,33 @@ export function reviewedPrs(store, me = store.room()?.name) {
     if (m.from === me && r && ["findings", "waiting", "decisions"].includes(r.kind)) prs.add(r.pr);
   }
   for (const e of heldReviews(store)) prs.add(e.pr);
+  for (const pr of Object.keys(store.readJson(GITHUB_REVIEWED_FILE, {}))) if (PR_LINK.test(pr)) prs.add(pr);
   return prs;
 }
 
-// Asking for another look in words: "could you take another look", "please
-// re-review", "check it again". A plain "take a look" isn't one: on its own it
-// is no more than a mention.
-const LOOK_AGAIN =
-  /\b(?:(?:take|have|give(?: it)?)\s+(?:a(?:nother)?\s+)?(?:second|fresh|new|quick\s+)?\s*look\s+again|another\s+look|second\s+look|look\s+(?:at\s+(?:it|this|that|them)\s+)?again|re-?review|review\s+(?:it\s+|this\s+|that\s+)?again|re-?check|check\s+(?:it\s+|this\s+|that\s+)?again|re-?look)\b/i;
+// Pull requests this person reviewed on the code host itself (a review left
+// there, from another session or by hand), as found when a message asking
+// them to look again arrived (see noteHostReview in github-reviewed.mjs).
+export const GITHUB_REVIEWED_FILE = "github-reviewed.json";
+
+// The GitHub pull requests message `m` names: each link, and "PR #162",
+// "pull request 162" or "owner/repo#162" in `repo` (owner/name, the folder's
+// own repository) when given. Links, never more than a few.
+export function githubPrsNamed(body, repo = null) {
+  const text = String(body ?? "");
+  const found = new Set();
+  for (const [, owner, name, n] of text.matchAll(/https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d{1,7})(?![\w/])/g)) found.add(`https://github.com/${owner}/${name}/pull/${n}`);
+  for (const [, owner, name, n] of text.matchAll(/(?:^|[^\w/])([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)#(\d{1,7})(?!\d)/g)) found.add(`https://github.com/${owner}/${name}/pull/${n}`);
+  if (repo) for (const [, n] of text.matchAll(/\b(?:PR|pull\s+request)\s*#?\s*(\d{1,7})(?!\d)/gi)) found.add(`https://github.com/${repo}/pull/${n}`);
+  return [...found].filter((pr) => PR_LINK.test(pr)).slice(0, 3);
+}
+
+// Asking for a look in words: "could you take another look", "PTAL",
+// "please re-review", "check it again", "take a look". Only ever read for a
+// pull request this person already reviewed (lookAgainReview), where any ask
+// to look is a look again: the earlier review is the real signal.
+export const LOOK_AGAIN =
+  /\b(?:(?:take|have|give(?: it)?)\s+(?:a(?:nother)?\s+)?(?:second\s+|fresh\s+|new\s+|quick\s+)?look|another\s+look|second\s+look|look\s+(?:at\s+(?:it|this|that|them)\s+)?again|PTAL|re-?review|review\s+(?:it\s+|this\s+|that\s+)?again|re-?check|check\s+(?:it\s+|this\s+|that\s+)?again|re-?look)\b/i;
 
 const lastNumber = (link) => link.match(/\/(\d+)\/?$/)?.[1] ?? null;
 const withoutSlash = (link) => link.replace(/\/+$/, "");
