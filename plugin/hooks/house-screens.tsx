@@ -424,12 +424,12 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       </Box>
       {/* The café and Invite act on this folder's coffeehouse alone. */}
       <Box flexDirection="row" alignItems="center" gap="sm" flexShrink={0}>
-        {d.cafe && !looking ? (
+        {d.cafe && !looking && graphic ? (
           <Button key="visit-top" label="Visit your coffeehouse in your browser" variant="secondary" onPress={act.openCafe}>
             <Text size="footnote">Visit your coffeehouse</Text>
           </Button>
         ) : null}
-        {looking ? null : (
+        {looking || !graphic ? null : (
           <Button key="invite-top" label={`Invite a teammate to #${room}`} variant="secondary" onPress={invite}>
             <Text size="footnote">+ Invite</Text>
           </Button>
@@ -902,7 +902,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       if (pick) {
         const who = actorOf(pick.by)
         return pick.kind === 'replied'
-          ? { icon: 'reply' as const, text: `${who} replied${pick.ago ? ` ${pick.ago} ago` : ''}` }
+          ? { icon: 'reply' as const, text: `${who} replied${pick.ago ? ` ${pick.ago.replace(/ ago$/, '')} ago` : ''}` }
           : pick.kind === 'done'
             ? { icon: 'done' as const, text: `${who} marked it done` }
             : { icon: 'seen' as const, text: `${who} is on it` }
@@ -918,8 +918,11 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             <Text weight="semibold" dimColor={quietRow}>{x.who}</Text>
             <Text size="caption" dimColor>{`\u2002${meta}`}</Text>
           </Text>
-          <Text wrap="truncate-end" dimColor={quietRow}>{x.line}</Text>
-          {quoteOf(x) ? <Text size="footnote" dimColor wrap="truncate-end">{quoteOf(x)}</Text> : null}
+          {/* In a terminal a pull request's line is its number alone
+              (Review assign PR 4339): its title is what would be cut. */}
+          <Text wrap="truncate-end" dimColor={quietRow}>{!graphic && /\bPR \d+$/.test(x.line.split(' · ')[0]!) ? x.line.split(' · ')[0] : x.line}</Text>
+          {/* The terminal's ten rows keep to the line: their words open with it. */}
+          {graphic && quoteOf(x) ? <Text size="footnote" dimColor wrap="truncate-end">{quoteOf(x)}</Text> : null}
           {theirSide ? (
             <Box flexDirection="row" paddingTop="xs">
               <Box flexDirection="row" alignItems="center" gap="xs" paddingX="xs" backgroundColor="rgba(128,128,128,0.16)" minWidth={0} flexShrink={1}>
@@ -1124,7 +1127,34 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       </Box>
     )
   }
-  const happening = () => Pic && !alone ? peopleGrid() : (
+  // In a terminal the pane is about ten rows, so who's here is one line:
+  // the active by name, a dot for each, then how many more. A name opens
+  // that person; the count opens everyone.
+  const peopleLine = () => {
+    const on = people.others.filter(s => !s.ghost && !s.isAgent && s.state !== 'offline')
+    const active = on.filter(s => s.state === 'active' || s.state === 'online')
+    // Up to six, active first, by first name; each stays whole, and the
+    // line wraps between names where the pane is narrow.
+    const shown = [...active, ...on.filter(s => !active.includes(s))].slice(0, 6)
+    // Then who isn't named, as "2 idle · 5 away": it opens the list.
+    const idle = on.filter(s => !shown.includes(s)).length
+    const away = people.others.filter(s => !s.ghost && !s.isAgent && s.state === 'offline').length
+    const rest = [idle ? `${idle} idle` : '', away ? `${away} away` : ''].filter(Boolean).join(' · ')
+    return (
+      <Box key="people-line" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1} minWidth={0} {...edge}>
+        <Text dimColor size="footnote">Here</Text>
+        {shown.map(s => (
+          <Box key={`pl-${keyOf(s.name)}-at`} flexShrink={0}>
+            {press(`pl-${keyOf(s.name)}`, `Open ${s.name}`, () => act.go({ kind: 'person', name: s.name }), (
+              <Text wrap="truncate-end"><Text color={s.state === 'idle' ? 'warning' : 'success'}>●</Text>{` ${s.name.split(/[\s-]/)[0]}`}</Text>
+            ))}
+          </Box>
+        ))}
+        {press('pl-all', "Who's here", () => act.go({ kind: 'people' }), <Text dimColor>{rest ? `${rest} ›` : '›'}</Text>)}
+      </Box>
+    )
+  }
+  const happening = () => !graphic && !alone ? peopleLine() : Pic && !alone ? peopleGrid() : (
     <Box key="happening" flexDirection="column" gap="xs">
       {sectionHead('happening-h', "Here's what's up", 0, false)}
       {alone ? (
@@ -1167,12 +1197,43 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       </Box>
     )
   }
+  // In a terminal the rooms are one line under who's here: at the foot of
+  // the scroll they are out of reach where the pane can't be scrolled.
+  const roomsLine = () => {
+    const joined = view.list.filter(r => r.joined || r.here).sort((a, b) => Number(b.name === 'main') - Number(a.name === 'main') || a.name.localeCompare(b.name))
+    return (
+      <Box key="rooms-line" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1} minWidth={0} {...edge}>
+        <Text dimColor size="footnote">Rooms</Text>
+        {joined.map(r => {
+          const k = `rl-${keyOf(r.name)}`
+          const n = r.needsYou + r.unread
+          return (
+            <Box key={`${k}-at`} flexShrink={0}>
+              {press(k, r.here ? `Open #${r.name}, the room you're in` : `Open #${r.name}`, () => (r.here ? act.toggleRoom() : act.openRoom(r.name, true)), (
+                <Text wrap="truncate-end">
+                  <Text dimColor>#</Text>
+                  <Text weight={r.here ? 'semibold' : 'regular'}>{r.name}</Text>
+                  {r.needsYou ? <Text color="claude" weight="semibold">{` ${r.needsYou}`}</Text> : n ? <Text dimColor>{` ${n}`}</Text> : null}
+                </Text>
+              ))}
+            </Box>
+          )
+        })}
+        {press('rl-all', 'All rooms, including ones you could join', () => act.go({ kind: 'rooms' }), <Text dimColor>›</Text>)}
+      </Box>
+    )
+  }
   const movesScreen = () => {
     const mv = moves!
     return (
-      <Box key="moves" flexDirection="column" gap="md" flexGrow={1}>
+      // In a terminal the pane is as tall as the window, so home is the part
+      // that scrolls (the header above and the message box below stay put):
+      // otherwise the terminal shows its foot and cuts the top, For you
+      // included. Desktop scrolls the whole pane.
+      <Box key="moves" flexDirection="column" gap="md" {...(graphic ? { flexGrow: 1 } : { overflowY: 'scroll' as const, paddingRight: 3 })}>
         {view.connected ? null : <Box key="offline-at" {...edge}>{small('offline', 'Reconnecting…')}</Box>}
         {happening()}
+        {graphic ? null : roomsLine()}
         <Box key="mv-yours" flexDirection="column" gap="sm">
           {sectionHead('mv-yours-h', 'For you', mv.yours.length, true)}
           {mv.yours.length ? mv.yours.map(x => moveRow(x, false)) : <Box key="mv-none" {...edge}>{small('mv-none-t', 'Nothing for you right now.')}</Box>}
@@ -1198,7 +1259,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
               ))
             : null}
         </Box>
-        {roomsSection()}
+        {graphic ? roomsSection() : null}
       </Box>
     )
   }
@@ -1366,8 +1427,11 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     // Beside the name: Idle, or when someone offline last spoke. Under it:
     // what they said, as one line however long or many-lined it was.
     const state = s.state === 'offline' ? (s.ago && !s.ghost ? `last said ${s.ago}` : '') : s.state === 'idle' ? 'Idle' : ''
-    const working = s.state === 'offline' ? '' : (s.said ?? '').replace(/\s+/g, ' ').trim()
-    const canAsk = !s.me && !(s.isAgent && s.owner === me)
+    // In a terminal, what they said only while they're active: an idle
+    // person's last words read as news.
+    const working = s.state === 'offline' || (!graphic && s.state === 'idle') ? '' : (s.said ?? '').replace(/\s+/g, ' ').trim()
+    // Ask is on their page; in a terminal a button on every row is noise.
+    const canAsk = graphic && !s.me && !(s.isAgent && s.owner === me)
     const rail = Boolean(Pic) && depth > 0 && tree
     // An owner in the tree: the face in a column as wide as the line's, so
     // the line runs on from under it to the agents.
@@ -1378,8 +1442,12 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         {face(`${k}-face`, s, 28, s.state)}
         <Box width={RAIL_W} paddingTop="xs" flexGrow={1} {...(trunk ? { backgroundColor: RAIL } : {})} />
       </Box>
-    ) : (
+    ) : graphic ? (
       face(`${k}-face`, s, 28, s.state)
+    ) : (
+      // In a terminal a dot says active or idle: two people's initials can
+      // be the same, and a dot is what the eye looks for.
+      <Text key={`${k}-dot`} {...(s.state === 'offline' || s.ghost ? { dimColor: true } : { color: s.state === 'idle' ? 'warning' : 'success' })}>{s.state === 'offline' || s.ghost ? '○' : '●'}</Text>
     )
     const row = (
       <Box key={`${k}-at`} flexDirection="row" alignItems="center" gap="sm" paddingRight="sm" minWidth={0} {...(graphic ? {} : { paddingLeft: 'sm' as const, paddingY: 'xs' as const })} {...(rail ? { flexGrow: 1 } : {})}>
@@ -1427,7 +1495,13 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
 
   const peopleScreen = () => moves && Pic && !alone ? everyoneScreen() : (
     <Box key="people" flexDirection="column" gap="sm" flexGrow={1} minHeight={0}>
-      {facesRow()}
+      {moves && !graphic ? (
+        // In a terminal, a title and the way back, not a strip of initials.
+        <Box key="people-top" flexDirection="row" alignItems="center" gap={1} {...edge}>
+          {backRow()}
+          <Text weight="semibold">{`Who's here · ${people.others.filter(o => !o.ghost && o.state !== 'offline').length + 1} online`}</Text>
+        </Box>
+      ) : facesRow()}
       {alone ? aloneBlock() : null}
       <Box key="here" flexDirection="column" {...(graphic ? { overflowY: 'scroll' as const } : {})}>
         {alone || looking ? null : inviteRow()}
@@ -1736,6 +1810,14 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
           {backRow()}
           <Text weight="semibold">Settings</Text>
         </Box>
+        {/* In a terminal the header keeps to the coffeehouse's name; its
+            café and Invite are here. */}
+        {!graphic && !looking ? (
+          <Box key="settings-house" flexDirection="column" {...edge}>
+            {d.cafe ? press('settings-visit', 'Visit your coffeehouse in your browser', act.openCafe, <Text>Visit your coffeehouse ›</Text>) : null}
+            {press('settings-invite', `Invite a teammate to #${room}`, invite, <Text>+ Invite a teammate ›</Text>)}
+          </Box>
+        ) : null}
         <Box key="faces-at" flexDirection="column" gap="sm">
           <Box key="faces-h-at" {...edge}>{small('faces-h', 'Faces')}</Box>
           <Box key="faces-pick" flexDirection="column">
@@ -1861,7 +1943,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     // alone): the pane is at least as tall as its window, so the box sits
     // at the foot, and grows past it with the room.
     <Box flexDirection="column" gap="md" {...(graphic ? { minHeight: '100%' } : { height: '100%' })}>
-      {keep([houseRow(), awayBanner(), switching || moves ? null : tabs(), main(base), foot, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null])}
+      {keep([houseRow(), graphic ? awayBanner() : null, switching || moves ? null : tabs(), main(base), foot, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null])}
     </Box>
   )
 }

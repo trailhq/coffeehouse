@@ -362,6 +362,23 @@ test("For you says what's been done about an ask, and your Claude's chat for it 
   await ui.unmount()
 })
 
+test('in a terminal, who is here is one line on top, then For you', async ($, on) => {
+  await house($, on, 'terminal', true, { ...STATUS, moves: MOVES } as unknown as Status)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const t = await texts(ui)
+  const at = (s: string) => t.findIndex(x => x.includes(s))
+  expect(at('For you')).toBeGreaterThan(-1)
+  // A pull request's line is its number alone: its title is what would be cut.
+  expect(at('Review PR 37')).toBeGreaterThan(-1)
+  expect(t.some(x => x.includes('Rewrite the README'))).toBe(false)
+  // Who's here is one line of names, above For you.
+  expect(at('Here')).toBeGreaterThan(-1)
+  expect(at('Here')).toBeLessThan(at('For you'))
+  expect(t).not.toContain("Here's what's up")
+  expect(t.some(x => x.includes('Prats'))).toBe(true)
+  await ui.unmount()
+})
+
 test('every screen opens from the room in one press and goes back to it', async ($, on) => {
   await house($, on)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
@@ -524,7 +541,11 @@ test('rooms switch from the pills and the list, and the terminal draws every scr
   expect(await ui.find({ type: 'Button', key: 'back' })).toBeTruthy()
   await pressKeyed(ui, 'back')
   await pressKeyed(ui, 'to-people')
-  expect(await ui.find({ type: 'Button', key: 'p-Prats-ask' })).toBeTruthy()
+  // In a terminal each person is a row that opens them; Ask is on their
+  // page, not a button on every row.
+  expect(await ui.find({ type: 'Button', key: 'p-Prats-ask' })).toBeFalsy()
+  await pressKeyed(ui, 'p-Prats')
+  expect(await ui.find({ type: 'Button', key: 'ask' })).toBeTruthy()
   await ui.unmount()
 })
 

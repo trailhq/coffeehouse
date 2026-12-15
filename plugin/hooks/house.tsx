@@ -507,6 +507,12 @@ function toFoot($: EngineInterface): void {
   void $.ui.scroll({ in: PANE, to: 'end' }).catch(() => undefined)
 }
 
+// Where home is the coffeehouse (Here's what's up, For you, Waiting on), it
+// opens at its top: in a terminal, at its foot, all but Rooms is out of sight.
+function toTop($: EngineInterface): void {
+  void $.ui.scroll({ in: PANE, to: 'start' }).catch(() => undefined)
+}
+
 async function openHouse($: EngineInterface): Promise<void> {
   await $.store.delete(CLOSED)
   // The pane opens on this folder's own coffeehouse.
@@ -522,8 +528,14 @@ async function openHouse($: EngineInterface): Promise<void> {
     ticking = true
     $.clock.every(POLL_MS, () => void (open ? poll($).catch(() => undefined) : undefined))
   }
-  await $.ui.open({ id: PANE, title: TITLE })
-  toFoot($)
+  // Above the prompt the pane gets a third of the window unless it asks:
+  // in a terminal that is about ten rows, and For you is out of sight. A
+  // size the person dragged to still wins, and a pane docked beside the
+  // transcript ignores it.
+  await $.ui.open({ id: PANE, title: TITLE, rows: 24 })
+  const v = await read($, view)
+  if (v?.kind === 'room' && v.moves) toTop($)
+  else toFoot($)
 }
 
 // ---------------------------------------------------------------- hooks
