@@ -29,7 +29,7 @@
 //   GET  /metrics      Authorization: Bearer <METRICS_TOKEN>   -> report()
 //   POST /metrics/pr   { minutes, inRoom }                     -> 204 (prResponse)
 
-import { safeEqual, sha256 } from "./protocol.js";
+import { GUIDE_EVENTS, safeEqual, sha256 } from "./protocol.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -185,16 +185,18 @@ function newUserDay(install, started) {
   return install.first_usage_at && mayBeNew(install, started) ? localDate(install.first_usage_at, install.first_usage_tz) : null;
 }
 
-// The P0 events: the only ones the relay stores. A message is sent by the
-// person (with their yes) or automatically; only the person's is usage.
+// The P0 events, and the guide's (protocol.js): the only ones the relay
+// stores. A message is sent by the person (with their yes) or automatically;
+// only the person's is usage.
 const P0_EVENTS = new Set(["install_init", "plugin_installed", "plugin_updated", "house_created", "room_joined", "room_created", "message_sent"]);
+const STORED = new Set([...P0_EVENTS, ...Object.keys(GUIDE_EVENTS)]);
 const SENT_BY = new Set(["person", "automatic"]);
 const ARRIVALS = new Set(["new", "member"]);
 const AGENTS = new Set(["claude-code", "codex", "grok", "other"]);
 const VISIBILITIES = new Set(["public", "private"]);
 const VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$/;
 // Events that happen in a coffeehouse, and those in one of its rooms.
-const IN_A_HOUSE = new Set(["house_created", "room_joined", "room_created", "message_sent"]);
+const IN_A_HOUSE = new Set(["house_created", "room_joined", "room_created", "message_sent", ...Object.keys(GUIDE_EVENTS)]);
 const IN_A_ROOM = new Set(["room_joined", "room_created", "message_sent"]);
 const given = (v) => typeof v === "string" && v.length > 0;
 const visibility = (v) => (VISIBILITIES.has(v) ? v : null);
@@ -242,9 +244,17 @@ export class Metrics {
   // isn't kept. Stored with both clocks. An event time more than a day ahead
   // of the relay's is a wrong clock, so the relay's time is used instead; a
   // time zone that isn't a real one is stored as none.
-  async eventRecorded({ event, install, eventTimestamp, eventTimezone = null, arrivedAs = null, sentBy = null, agent = null, fromVersion = null, toVersion = null, house = null, houseVisibility = null, room = null, roomVisibility = null, now = Date.now() }) {
-    if (!this.db || !P0_EVENTS.has(event) || typeof install !== "string" || !INSTALL_ID.test(install)) return;
-    const own = { arrived_as: null, sent_by: null, agent: null, from_version: null, to_version: null, house_id: null, house_visibility: null, room_id: null, room_visibility: null };
+  async eventRecorded({ event, install, eventTimestamp, eventTimezone = null, arrivedAs = null, sentBy = null, agent = null, fromVersion = null, toVersion = null, house = null, houseVisibility = null, room = null, roomVisibility = null, detail = null, now = Date.now() }) {
+    if (!this.db || !STORED.has(event) || typeof install !== "string" || !INSTALL_ID.test(install)) return;
+    const own = { arrived_as: null, sent_by: null, agent: null, from_version: null, to_version: null, house_id: null, house_visibility: null, room_id: null, room_visibility: null, detail: null };
+    // A guide event's detail, when it takes one: only one of its own words.
+    if (Object.hasOwn(GUIDE_EVENTS, event)) {
+      const details = GUIDE_EVENTS[event];
+      if (details !== null) {
+        if (!details.includes(detail)) return;
+        own.detail = detail;
+      }
+    }
     if (event === "install_init" && ARRIVALS.has(arrivedAs)) own.arrived_as = arrivedAs;
     if (event === "message_sent") {
       if (SENT_BY.has(sentBy)) own.sent_by = sentBy;
@@ -270,7 +280,7 @@ export class Metrics {
       if (given(house)) {
         own.house_id = await roomHash(house);
         own.house_visibility = visibility(houseVisibility);
-      } else if (event !== "message_sent") return;
+      } else if (event !== "message_sent" && !Object.hasOwn(GUIDE_EVENTS, event)) return;
     }
     if (IN_A_ROOM.has(event) && own.house_id) {
       if (event === "room_created" && !given(room)) return;

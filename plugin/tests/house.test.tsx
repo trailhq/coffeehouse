@@ -2,6 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { HOME, HOW_TO_HELLO, HOW_TO_USE, back, go, ownerOf, peopleOf, threadOf, timelineOf, titleOf, makeAgentPrompt, whoTo, sentBy } from '../hooks/house-scene'
 import type { Screen } from '../hooks/house-scene'
+import { GUIDE_EVENTS } from '../server/src/guide-events.mjs'
 import { roomView } from '../hooks/room-scene'
 import type { Status } from '../hooks/room-scene'
 import type { Heard } from '../types'
@@ -176,7 +177,13 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
   const looks: string[] = []
   // Every read, by what it asked check-inbox for.
   const reads: string[][] = []
+  // The guide's moments, as the pane handed them to check-inbox's guide step.
+  const guides: string[][] = []
   on('process.run', (_, e) => {
+    if (e.argv.includes('guide')) {
+      guides.push(e.argv.slice(e.argv.indexOf('guide') + 1))
+      return ran(JSON.stringify({ ok: true }))
+    }
     const there = e.argv.find(a => a.startsWith('--house='))?.slice('--house='.length)
     if (there) {
       reads.push(e.argv.filter(a => a.startsWith('--') && a !== '--pane'))
@@ -238,7 +245,7 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
   await $.session.start({ cwd: '/work', surface: isInteractive ? surface : null, isInteractive })
   const auto = [...opened]
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-  return { filled, switched, registered, calls, toasts, kept, looks, opened, auto, reads }
+  return { filled, switched, registered, calls, toasts, kept, looks, opened, auto, reads, guides }
 }
 
 const texts = async (ui: { findAll: (q: { type: string }) => Promise<{ text?: unknown }[]> }) => (await ui.findAll({ type: 'Text' })).map(t => String(t.text ?? ''))
@@ -724,6 +731,8 @@ test('How to use is a page of its own, and each Try it only starts a draft, with
   expect(HOW_TO_HELLO.line).toMatch(/^Quite often, the best way to start is to say hello and greet everyone/)
   expect(HOW_TO_HELLO.tryIt).toMatch(/^Draft a short, casual hello from me to the room/)
   expect(HOW_TO_HELLO.tryIt).toContain('Send it?')
+  // Each Try it is counted by its key, so the keys are exactly the uses the counts take.
+  expect([HOW_TO_HELLO.key, ...HOW_TO_USE.map(u => u.key)]).toEqual([...GUIDE_EVENTS.guide_nudge_click])
   // Keys are unique: each Try it is its own button.
   expect(new Set(HOW_TO_USE.map(u => u.key)).size).toBe(HOW_TO_USE.length)
 })
@@ -837,5 +846,34 @@ test('a nudge closed in an earlier session stays closed as the pane opens', asyn
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await texts(ui)).toContain(LAUNCH)
   expect(await texts(ui)).not.toContain(NUDGE)
+  await ui.unmount()
+})
+
+test("the guide's moments go to the counts: the banner shown once, the guide opened from it or from ?, a Try it, and ✕", async ($, on) => {
+  const { guides } = await house($, on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(guides).toEqual([['guide_banner_shown']])
+  await pressKeyed(ui, 'howto-nudge')
+  await pressKeyed(ui, 'howto-try-incident')
+  await pressKeyed(ui, 'back')
+  await pressKeyed(ui, 'howto')
+  await pressKeyed(ui, 'howto-try-hello')
+  await pressKeyed(ui, 'back')
+  await pressKeyed(ui, 'howto-nudge-close')
+  expect(guides).toEqual([
+    ['guide_banner_shown'],
+    ['guide_open', 'banner'],
+    ['guide_nudge_click', 'incident'],
+    ['guide_open', 'button'],
+    ['guide_nudge_click', 'hello'],
+    ['guide_banner_closed'],
+  ])
+  await ui.unmount()
+})
+
+test('a banner closed in an earlier session is never counted as shown', async ($, on) => {
+  const { guides } = await house($, on, 'desktop', true, STATUS, { houseHowToClosed: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(guides).toEqual([])
   await ui.unmount()
 })

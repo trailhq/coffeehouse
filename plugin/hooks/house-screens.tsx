@@ -39,6 +39,10 @@ export type Actions = {
   back: () => void
   // ✕ on the nudge that points to How to use: it goes for good.
   closeHowTo: () => void
+  // How to use opened from the nudge (its banner) or the ? in the top row.
+  openGuide: (via: 'banner' | 'button') => void
+  // A Try it in How to use: the start of a draft in the chat.
+  tryIt: (use: string, text: string) => void
   replyTo: (m: HouseReply | null) => void
   react: (m: { seq: number; from: string; room?: string }, what: 'done' | 'seen') => void
   // ↗: work it in the chat; ✻ Draft: ask Claude there for a draft.
@@ -538,7 +542,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     )
   }
   const howToPress = () =>
-    press('howto', 'How to use Coffeehouse', () => (screen.kind === 'howto' ? act.back() : act.go({ kind: 'howto' })), (
+    press('howto', 'How to use Coffeehouse', () => (screen.kind === 'howto' ? act.back() : act.openGuide('button')), (
       <Box>
         {Pic ? <Pic key="howto-icon" source={helpSvg(screen.kind === 'howto')} alt="" width={ICON} height={ICON} /> : <Text {...(screen.kind === 'howto' ? { color: 'claude' } : { dimColor: true })}>?</Text>}
       </Box>
@@ -1807,7 +1811,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     <Box key="howto-nudge-card" flexDirection="column" gap="xs" {...(graphic ? { backgroundColor: TINT, paddingX: 'sm' as const, paddingY: 'sm' as const, ...round } : edge)}>
       <Box key="howto-nudge-row" flexDirection="row" alignItems="center" justifyContent="space-between" gap={1}>
         <Box flexShrink={1} minWidth={0}>
-          {press('howto-nudge', 'Learn how to use Coffeehouse', () => act.go({ kind: 'howto' }), <Text color="claude" weight="semibold" wrap="truncate-end">Learn how to use Coffeehouse ›</Text>)}
+          {press('howto-nudge', 'Learn how to use Coffeehouse', () => act.openGuide('banner'), <Text color="claude" weight="semibold" wrap="truncate-end">Learn how to use Coffeehouse ›</Text>)}
         </Box>
         {press('howto-nudge-close', 'Close this for good', act.closeHowTo, <Text dimColor>✕</Text>)}
       </Box>
@@ -1824,7 +1828,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       <Text key={`howto-${u.key}-t`} weight="semibold">{title}</Text>
       <Text key={`howto-${u.key}-l`} dimColor wrap="wrap">{u.line}</Text>
       <Box key={`howto-${u.key}-try-row`} flexDirection="row">
-        {press(`howto-try-${u.key}`, `Try it: ${u.title}`, () => act.fill(u.tryIt), <Text color="claude">Try it ›</Text>)}
+        {press(`howto-try-${u.key}`, `Try it: ${u.title}`, () => act.tryIt(u.key, u.tryIt), <Text color="claude">Try it ›</Text>)}
       </Box>
     </Box>
   )

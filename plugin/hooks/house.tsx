@@ -108,6 +108,7 @@ async function loadHowTo($: EngineInterface): Promise<void> {
 }
 async function closeHowTo($: EngineInterface): Promise<void> {
   await update($, howToClosed, () => true)
+  await guide($, 'guide_banner_closed')
   // Not kept: it shows again next session, which is harmless.
   await $.store.set(HOW_TO_KEY, true).catch(() => undefined)
 }
@@ -160,6 +161,15 @@ async function checkInbox($: EngineInterface, args: string[]): Promise<unknown> 
   if (ran.exitCode !== 0) throw new Error(ran.stderr.trim() || `check-inbox exited ${ran.exitCode}`)
   return JSON.parse(ran.stdout)
 }
+
+// One of the guide's moments, for the relay's usage counts: check-inbox's
+// guide step queues it in this folder's state, and the server sends it (and
+// drops it for someone who opted out). A count is never worth an error.
+async function guide($: EngineInterface, event: string, detail?: string): Promise<void> {
+  await checkInbox($, ['guide', event, ...(detail ? [detail] : [])]).catch(() => undefined)
+}
+// The banner that points to the guide is counted as shown once a session.
+let bannerCounted = false
 
 // check-inbox's flags for the coffeehouse on screen: none for this folder's.
 const lookFlags = (v: Viewing | null): string[] => (v ? [`--house=${v.house}`, ...(v.room ? [`--room=${v.room}`] : [])] : [])
@@ -536,6 +546,11 @@ async function openHouse($: EngineInterface): Promise<void> {
   await update($, shown, () => PAGE)
   await loadFaces($)
   await loadHowTo($)
+  // The pane opens on the room: the guide's banner is on it unless closed.
+  if (!bannerCounted && !(await read($, howToClosed))) {
+    bannerCounted = true
+    await guide($, 'guide_banner_shown')
+  }
   // A reopened pane draws the box with what was typed before.
   await setFoot($, await read($, draft))
   await poll($)
@@ -580,6 +595,7 @@ export const houseHooks: Hooks = on => {
   // terminal's, the desktop app's (a host with nobody at a terminal, which
   // still draws panes) and one from a build that doesn't say which it is.
   on('session.start', { cwd: /$/ }, async ($, e, next) => {
+    bannerCounted = false
     const started = await next(e)
     await startHouse($).catch(() => undefined)
     return started
@@ -679,6 +695,10 @@ export const houseHooks: Hooks = on => {
       {
         go: s => void goTo($, s),
         closeHowTo: () => void closeHowTo($),
+        // The guide, opened from its banner or the ? in the top row; a Try it
+        // in it. Each is one of the guide's moments for the counts.
+        openGuide: via => void goTo($, { kind: 'howto' }).then(() => guide($, 'guide_open', via)),
+        tryIt: (use, text) => void fill($, text).then(() => guide($, 'guide_nudge_click', use)),
         back: () => void goBack($),
         // Reply and Ask aim the box at the foot; what is typed there goes
         // on Send. Picking one drops the other.
