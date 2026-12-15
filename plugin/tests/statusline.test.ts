@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { WOKEN_HOUSE_REFUSAL, WOKEN_REVIEW_REFUSAL, namesHouse, freshSeen, headline, isWakeTurn, wakeFor, wakeLine, wakeRules, welcomePrompt } from '../hooks/statusline'
+import { WOKEN_HOUSE_REFUSAL, attendanceNote, WOKEN_REVIEW_REFUSAL, namesHouse, freshSeen, headline, isWakeTurn, wakeFor, wakeLine, wakeRules, welcomePrompt } from '../hooks/statusline'
 
 const ME = { inRoom: true, name: 'Prathamesh', connected: true }
 const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?' }] }
@@ -37,10 +37,12 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     opened: [] as string[],
     filled: [] as string[],
     suggested: [] as string[],
+    heard: [] as string[],
   }
   let poll = 0
   let period = 0
   on('session.cwd', () => ({ value: '/work/app' }))
+  on('session.id', () => ({ value: 's1' }))
   if (opts.pane) {
     on('command.register', () => ({ value: { command: 'house' } }))
     on('session.surfaces', () => ({ value: ['terminal'] }))
@@ -96,6 +98,11 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     // A reply kept on its question's card in the room pane, unsent.
     if (e.argv.at(-3) === 'suggest') {
       shown.suggested.push(e.argv.slice(-2).join(' '))
+      return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
+    }
+    // Whether the person typed here, for the hook script (attended.mjs).
+    if (e.argv.at(-4) === 'heard') {
+      shown.heard.push(e.argv.slice(-3).join(' '))
       return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
     }
     if (e.argv.at(-1) === 'welcomed') return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
@@ -1506,4 +1513,27 @@ test('with no coffeehouse, the button keeps its word beside a docked pane and gi
   ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: { ...BAND, bodyColumns: 48 } })
   expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('/house')
   await ui.unmount()
+})
+
+// A session nobody typed in isn't interrupted for messages; only this module
+// hears where a prompt came from, so it tells the hook script.
+test("the hook script is told once that a schedule started the session, and once that the person typed", async ($, on) => {
+  const shown = engine(on, [{ ...ME, others: [], unread: 0, latest: null }], 0)
+  await start($, false)
+  const say = (kind: string, turnId: string, extra: object = {}) => $.prompt.submit({ text: 'go', turnId, wait: false, origin: { kind }, ...extra } as any)
+  await say('scheduled-trigger', 't1')
+  await say('task-notification', 't2')
+  expect(shown.heard).toEqual(['scheduled-trigger - s1'])
+  await say('composer', 't3')
+  await say('composer', 't4')
+  await say('scheduled-trigger', 't5')
+  expect(shown.heard).toEqual(['scheduled-trigger - s1', 'composer - s1'])
+})
+
+test('a wake says nothing of whether the person is there, and nor does a note fed to the session', () => {
+  expect(attendanceNote({ origin: { kind: 'plugin' } }, null)).toBe(null)
+  expect(attendanceNote({ origin: { kind: 'composer' }, isMeta: true }, null)).toBe(null)
+  expect(attendanceNote({}, null)).toBe(null)
+  expect(attendanceNote({ origin: { kind: 'bridge' } }, 'untyped')).toBe('typed')
+  expect(attendanceNote({ origin: { kind: 'sdk' } }, 'typed')).toBe(null)
 })

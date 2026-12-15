@@ -44,6 +44,9 @@
 //               review turn
 //   skill NAME -> print whether the skill NAME is instructions alone, so
 //               that a woken review turn may load it (server/src/review-skill.mjs)
+//   heard KIND meta|- SESSION -> Claude Code's module heard a prompt of this
+//               origin (e.origin.kind) in session SESSION: the person typed,
+//               or a prompt that wasn't theirs came first (server/src/attended.mjs)
 //
 // Each prompt, tool call and stop also notes that this session had a turn
 // (at most once a minute), which the server reports to the relay: it is how
@@ -73,6 +76,7 @@ import { originUrl, repoTop } from "../server/src/repo.mjs";
 import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
 import { heldReviews, insideDir, plainReview, reviewAsksWaiting, reviewsRoot } from "../server/src/review.mjs";
 import { vetSkill } from "../server/src/review-skill.mjs";
+import { noteSessionFresh, notePrompt, nobodyThere, promptNote } from "../server/src/attended.mjs";
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, noteAutomaticAnswer, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
@@ -140,7 +144,7 @@ const NOTE_OFFER_MS = 60 * 60 * 1000;
 const NEWCOMER_MS = 10 * 60 * 1000;
 
 let emitted = false;
-const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "inside", "skill", "switch", "look", "prs"].includes(event);
+const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "inside", "skill", "switch", "look", "prs"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 // The session's folder, as its hooks see it: the one it's in now, wherever
@@ -182,6 +186,17 @@ if (FEATURES.serverWake && event === "pretool") {
   process.exit(0);
 }
 const room = store.room();
+// Claude Code's module heard a prompt: whether the person typed it.
+if (event === "heard") {
+  const [, kind, meta, sid] = args;
+  const note = promptNote(kind, { isMeta: meta === "meta" });
+  let ok = false;
+  try {
+    if (note) ok = notePrompt(homeDir(), sid, note, { kind });
+  } catch {}
+  emit({ ok });
+  process.exit(0);
+}
 if (event === "inside") {
   // Anything that can't be resolved, or that a link leads out of the copies,
   // is not inside.
@@ -399,6 +414,25 @@ if (startKey && (event === "session" || event === "prompt")) {
   }
 }
 const START_EVENT = event === "session" ? "SessionStart" : "UserPromptSubmit";
+// Nobody at this Claude Code session (a scheduled task, a -p or SDK run, a
+// session another agent started, until the person types in it; see
+// server/src/attended.mjs): messages don't interrupt it, mid-turn or at its
+// end, and it marks nothing told that the person hasn't been told. Unknown
+// is today's behaviour. Codex and Grok name themselves and keep theirs.
+const claudeCode = !AGENT && !FEATURES.serverWake;
+if (claudeCode && event === "session" && input.source === "startup") {
+  try {
+    noteSessionFresh(homeDir(), input.session_id);
+  } catch {}
+}
+let quiet = false;
+if (claudeCode && ["session", "prompt", "tool", "stop"].includes(event)) {
+  try {
+    quiet = nobodyThere(homeDir(), input.session_id);
+  } catch {
+    quiet = false;
+  }
+}
 if (session && event === "prompt") startTurn();
 if (session && event === "tool") {
   touchSession();
@@ -414,7 +448,7 @@ if (!room) {
   // theirs, and can name one as house.
   if (event === "prompt" && !emitted) {
     const houses = yourOtherHouses();
-    const news = otherHousesLine();
+    const news = quiet ? "" : otherHousesLine();
     const named = lateStart && houses.length ? `Your user's coffeehouses on this computer: ${houses.map((h) => JSON.stringify(h)).join(", ")}. To read, send or react in one, name it as house in the inbox, send, react or room tool.` : "";
     const said = [named, news].filter(Boolean).join(" ");
     if (said) emit({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: said } });
@@ -537,6 +571,12 @@ const summary =
 if (event === "session") {
   const lines = startLines();
   emit({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join(" ") } });
+} else if (event === "prompt" && quiet) {
+  // Nobody typed this: none of the news below, each of which is said once
+  // and would then be gone from the person's own sessions. A late start
+  // still says which room this is (startLines leaves messages out here).
+  const lines = lateStart ? startLines({ late: true }) : [];
+  if (lines.length) emit({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: lines.join(" ") } });
 } else if (event === "prompt") {
   const lines = [];
   // The room this folder is in changed since this session's agent was last
@@ -703,7 +743,7 @@ if (event === "session") {
   if (room && /(^|__)room$/.test(String(input.tool_name ?? ""))) noteRoomTold();
   // This session's agent just read the inbox: it has seen everything there.
   if (/(^|__)(inbox|history)$/.test(String(input.tool_name ?? ""))) noteTold(store.state().lastSeq, ["toldFor", "stopToldFor"]);
-  else if (forYou.length) {
+  else if (forYou.length && !quiet) {
     const fresh = forYou;
     noteTold(fresh.at(-1).seq);
     const asks = fresh.filter((m) => m.kind === "ask").length;
@@ -718,6 +758,10 @@ if (event === "session") {
       },
     });
   }
+} else if (event === "stop" && quiet) {
+  // Nobody is there to tell: the turn ends, and the messages stay new for
+  // the person's own sessions and for this one once they type in it.
+  endTurn();
 } else if (event === "stop") {
   // Anything addressed to the person that this session's agent hasn't been
   // told of: a question, and also a note or an answer.
@@ -763,18 +807,19 @@ function startLines({ late = false } = {}) {
         (joinable.length ? ` Rooms they can join with the room tool: ${joinable.join(", ")}.` : ""),
     );
   }
-  // A late start's prompt says the unread and who's online itself.
-  if ((unread.length || forYou.length) && !late) {
+  // A late start's prompt says the unread and who's online itself. With
+  // nobody there, nothing is said of them, so nothing is marked told.
+  if ((unread.length || forYou.length) && !late && !quiet) {
     lines.push(`${summary} Read them with the inbox tool when it fits.`);
     if (forYou.length) noteTold(forYou.at(-1).seq);
   }
-  const news = store.elsewhere().filter((e) => e.unread);
+  const news = quiet ? [] : store.elsewhere().filter((e) => e.unread);
   if (news.length) lines.push(`In their other rooms: ${news.map((e) => `${e.unread} new in "${e.name}"${e.forMe ? ` (${e.forMe} for you)` : ""}`).join(", ")}.`);
   if (others.length && !late) lines.push(presenceLine(store.state(), room.name, { show: q }));
   // The server found the room's saved relay gone: offer the move, once per
   // move, so a person who said no isn't asked every session.
   const move = pendingMove(store.state(), room);
-  if (move && store.hookState().moveOffered !== moveKey(move)) {
+  if (move && !quiet && store.hookState().moveOffered !== moveKey(move)) {
     lines.push(moveOffer(move));
     store.updateHookState({ moveOffered: moveKey(move) });
   }
