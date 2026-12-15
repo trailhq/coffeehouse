@@ -19,8 +19,8 @@ import { newKey } from "./crypto.mjs";
 import { dropSession, nextWake, wakeCommand } from "./wake.mjs";
 import { clearAnswered, newRoomOffer, helloOfferText, helloPlan, inboxSections, presenceLine, reactTarget, reactionsToTell, roomPresence, statusLine } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
-import { MAX_ROUNDS, REVIEW_KINDS, reviewAsksOpen, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
-import { postReview, reviewRecord } from "./review-post.mjs";
+import { MAX_ROUNDS, REVIEW_KINDS, reviewAsksOpen, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewOf, reviewedPrs, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
+import { headOfPr, postReview, reviewRecord } from "./review-post.mjs";
 import { checkoutReview, reviewSearchRoots, removeCopy, reviewChecks, reviewDiff, reviewFile, runCheck } from "./review-copy.mjs";
 import { AGENT_LABEL, agentTag, clientFeatures, experimentalWakeDeclared, hint, installText, inviteReply, inviteText, isClaudeCode, isPlaceholderName, PLACEHOLDER_NAME, messageLabel, placeholderNameAnswer, plainClient, recipientName } from "./agent.mjs";
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
@@ -546,14 +546,19 @@ async function startSignIn(room) {
 
 // Peer messages are framed as information so the reading agent doesn't take
 // them as instructions from its own user.
-function formatMessages(messages) {
+function formatMessages(messages, view = store.current()) {
+  // A plain ask to look again at a pull request this person reviewed is
+  // labelled as the review fixes it is read as (lookAgainReview).
+  const me = view?.room()?.name;
+  const reviewed = me ? reviewedPrs(view, me) : new Set();
   return messages
     .map((m) => {
       const when = new Date(m.ts).toISOString().slice(11, 16);
       const reply = m.reply_to ? ` (reply to #${m.reply_to})` : "";
       const to = m.to?.length ? ` to ${m.to.join(", ")}` : "";
       const gh = m.login ? ` (GitHub ${m.login})` : "";
-      const review = m.review ? `\n${reviewLabel(m.review)}` : "";
+      const as = m.review ?? (me ? reviewOf(m, me, reviewed) : null);
+      const review = as ? `\n${reviewLabel(as)}` : "";
       return `#${m.seq} ${m.kind.toUpperCase()} from ${messageLabel(m)}${gh}${to} at ${when} UTC${reply}:${review}\n${m.body}`;
     })
     .join("\n\n");
@@ -1631,7 +1636,11 @@ tool(
           `Show your user this message word for word and ask for their yes. On their yes, send it to ${entry.author} with the send tool: kind "answer", reply_to ${seq}, review { pr: "${entry.pr}", commit: "${entry.commit}", kind: "decisions" }.\n\n${body}`,
         );
       }
-      const { message, review } = reviewAskFor(view, seq);
+      const { message, review: asked } = reviewAskFor(view, seq);
+      // A plain look-again names no commit: the pull request's head is taken
+      // once, on the first action that needs it, and kept for the rest of
+      // this review.
+      const review = asked.inferred && action !== "post" ? await headFor(view, seq, asked) : asked;
       if (action === "post") {
         if (!confirm) {
           const record = reviewRecord(view, review.pr, me);
@@ -1732,6 +1741,27 @@ tool(
     }
   },
 );
+
+// The head commit of the pull request a plain look-again (lookAgainReview)
+// asks about, from the code host's CLI, kept per message in the folder so
+// every action of the review works on the same commit.
+const HEADS_FILE = "review-heads.json";
+async function headFor(view, seq, asked) {
+  const kept = view.readJson(HEADS_FILE, {})[seq];
+  const known = kept && plainReview({ ...kept, pr: asked.pr, kind: "fixes" });
+  if (known) return known;
+  const head = await headOfPr(asked.pr);
+  if (!head.commit) {
+    throw new Error(
+      `#${seq} asks for another look at ${asked.pr} in words, without the review details, and its head commit couldn't be found: ${head.why}. ` +
+        "Tell your user in a line, and ask the author's agent to send it again as a review fixes (send with review { pr, commit, kind: \"fixes\" })",
+    );
+  }
+  const review = plainReview({ pr: asked.pr, kind: "fixes", commit: head.commit, branch: head.branch, base: head.base });
+  if (!review) throw new Error(`the head of ${asked.pr} isn't a commit id Coffeehouse can check out`);
+  view.withLock("reviews.lock", () => view.writeJson(HEADS_FILE, { ...view.readJson(HEADS_FILE, {}), [seq]: { commit: review.commit, ...(review.branch && { branch: review.branch }), ...(review.base && { base: review.base }) } }));
+  return review;
+}
 
 // The inbox for /coffeehouse:inbox: every section named, with how to show it.
 function formatSections({ decisions = [], waitingOnYou, replies, answeredForYou, rest }, view = store) {

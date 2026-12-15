@@ -73,7 +73,9 @@ The routine list is settled without the reviewer. It goes back and forth until i
 3. Commit, then show your user what changed: one short line per finding you fixed or left (its number, then a few words), five lines at most with "and N more" after them, whether the checks passed, and one question: push and tell the reviewer's agent? The note to their agent isn't shown unless they say "show all". Never push without that yes.
 4. On their yes, push, then send with `send`: `kind: "ask"`, `to:` the reviewer, `review: { pr, commit: <the new head commit, in full>, kind: "fixes", branch, base }`, and a body that lists each finding by its number with what you changed, or why you didn't.
 
-**If you reviewed** and an ask marked `[review fixes: …]` arrives: call `review` `checkout` with its number. It shows what you found last time and how to see only what changed since. Check each finding against its fix, look at anything the fixes touched, and report again. A finding you and the author's agent still disagree on after three rounds goes to the human list, with both views in your recommendation.
+Asking a reviewer to look again at a pull request they reviewed is always a fixes message, never a plain one: after routine fixes, after changing what they decided, or when your user just says "ask them to look again" (a smaller pull request, a rebase). Send it as in step 4, with the head commit at that moment. A plain ask is read as one only as a fallback, and without the commit it was about.
+
+**If you reviewed** and an ask marked `[review fixes: …]` arrives (or one that asks you in words to look again at a pull request you reviewed, marked as a fixes asked in words): call `review` `checkout` with its number. It shows what you found last time and how to see only what changed since. Check each finding against its fix, look at anything the fixes touched, and report again. A finding you and the author's agent still disagree on after three rounds goes to the human list, with both views in your recommendation.
 
 When the routine list is empty, `report` gives a message marked `waiting`: only your user's decisions are left.
 

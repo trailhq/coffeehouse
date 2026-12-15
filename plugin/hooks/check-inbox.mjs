@@ -63,7 +63,7 @@ import { clearAnswered, firstWords, headlineItems, needsYou, newRoomOffer, noteA
 import { cleanLabel, githubRemoteRepo, repoInvite } from "../server/src/invite.mjs";
 import { originUrl, repoTop } from "../server/src/repo.mjs";
 import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
-import { heldReviews, insideDir, plainReview, reviewAsksWaiting, reviewsRoot } from "../server/src/review.mjs";
+import { heldReviews, insideDir, reviewAsksWaiting, reviewOf, reviewedPrs, reviewsRoot } from "../server/src/review.mjs";
 import { vetSkill } from "../server/src/review-skill.mjs";
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
@@ -927,6 +927,7 @@ function printStatus() {
   const unread = store.unread();
   const forMe = store.unreadForMe();
   const waitingReviews = reviewAsksWaiting(store);
+  const reviewed = reviewedPrs(store, room.name);
   const latest = unread.at(-1);
   const pending = store.pending();
   const plain = (name) => (isPlainName(name) ? name : "a teammate");
@@ -1064,7 +1065,9 @@ function printStatus() {
       ...(drafts.has(m.seq) ? { draft: drafts.get(m.seq) } : {}),
       // A review message's stage and pull request link, so its card can
       // offer to review it; a field this plugin can't read leaves it plain.
-      ...(plainReview(m.review) ? { review: { kind: plainReview(m.review).kind, pr: plainReview(m.review).pr } } : {}),
+      // A plain ask to look again at a pull request I reviewed shows as the
+      // fixes it is read as (lookAgainReview).
+      ...(reviewOf(m, room.name, reviewed) ? { review: { kind: reviewOf(m, room.name, reviewed).kind, pr: reviewOf(m, room.name, reviewed).pr } } : {}),
       ...repliedTo(m, bySeq),
       ...personBadge(plain(m.from)),
     })),

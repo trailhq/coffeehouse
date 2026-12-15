@@ -942,3 +942,91 @@ test("the answerable step says whether a question is waiting on the person", () 
   assert.deepEqual(answerable(3), { ok: false, why: "question" }, "put to someone else");
   assert.deepEqual(answerable(99), { ok: false, why: "question" }, "no such question");
 });
+
+// Found on 2026-12-14 (#764 in our room): the author's agent asked "PR #162 is
+// smaller now… Could you take another look?" as a plain ask, with no review
+// field, of someone who had already reviewed #162. No review turn started.
+const PR_162 = "https://github.com/trailhq/coffeehouse/pull/162";
+const findingsOn162 = (seq) => ({ seq, ts: Date.now(), from: "Alex", kind: "answer", reply_to: 1, body: "Routine (2) …", review: { pr: PR_162, commit: "c".repeat(40), kind: "findings" } });
+
+test("a plain ask to look again at a pull request I reviewed is a review fixes for it: it wakes a review turn, waits, and my ✓ declines it", async () => {
+  const { reviewAsksWaiting, reviewAsksOpen, reviewAskFor } = await import("../src/review.mjs");
+  const { home, folder, store } = room();
+  hook("session", { home, folder });
+  const seen = {};
+  nextWake({ store, seen });
+  store.appendMessage(ask(1, { from: "Karthik", review: { pr: PR_162, commit: "b".repeat(40), kind: "request" } }));
+  store.appendMessage(findingsOn162(2));
+  store.markRead(2);
+  seen.lastWakeSeq = 2;
+  store.updateHookState({ wakeSeq: 2 });
+  store.appendMessage(ask(3, { from: "Karthik", body: "PR #162 is smaller now (the migration is gone). Could you take another look?" }));
+  const woke = nextWake({ store, seen });
+  assert.equal(woke?.seq, 3);
+  assert.equal(woke.review, true, "its wake is a review turn");
+  assert.deepEqual(reviewAsksOpen(store).map((m) => [m.seq, m.review.kind, m.review.pr]), [[3, "fixes", PR_162]], "listed as a fixes round, in place of the first request");
+  const { review } = reviewAskFor(store, 3);
+  assert.equal(review.commit, null, "its commit is the pull request's head, taken at checkout");
+  hook("prompt", { home, folder, input: { prompt: woke.prompt } });
+  assert.notEqual(decision(hook("pretool", { home, folder, input: { tool_name: REVIEW_TOOL, tool_input: { action: "checkout", seq: 3 } } })), "deny", "the woken turn may check it out");
+  hook("stop", { home, folder, input: { stop_hook_active: true } });
+  assert.deepEqual(reviewAsksWaiting(store), [], "its wake fired: it doesn't wake again");
+  // My ✓ declines it, as for a real request.
+  store.appendMessage({ seq: 4, ts: Date.now(), from: "Alex", kind: "react", body: "done", reply_to: 3 });
+  assert.deepEqual(reviewAsksOpen(store), []);
+});
+
+test("in Claude Code, the claim for a plain look-again at a pull request I reviewed is a review", () => {
+  const { home, folder, store } = room();
+  const env = { PATH: process.env.PATH, HOME: home, CLAUDE_PROJECT_DIR: folder };
+  store.appendMessage(findingsOn162(2));
+  store.appendMessage(ask(3, { from: "Karthik", body: "PR #162 is smaller now. Could you take another look?" }));
+  assert.deepEqual(JSON.parse(execFileSync(process.execPath, [HOOK, "wake", "3", "rules", "--features=commands,wake"], { env }).toString()), { claimed: true, review: true });
+});
+
+test("a plain mention of a pull request isn't a review: nor a look-again at one I never reviewed, or one asked of someone else", async () => {
+  const { reviewAsksOpen, reviewAskFor } = await import("../src/review.mjs");
+  const { home, folder, store } = room();
+  hook("session", { home, folder });
+  const seen = {};
+  nextWake({ store, seen });
+  store.appendMessage(findingsOn162(1));
+  store.markRead(1);
+  seen.lastWakeSeq = 1;
+  store.updateHookState({ wakeSeq: 1 });
+  store.appendMessage(ask(2, { from: "Karthik", body: "FYI PR #162 is merged, and I took a look at #12 too." }));
+  const woke = nextWake({ store, seen });
+  assert.equal(woke?.seq, 2);
+  assert.equal(woke.review, false, "a mention wakes an ordinary turn");
+  hook("prompt", { home, folder, input: { prompt: woke.prompt } });
+  assert.equal(decision(hook("pretool", { home, folder, input: { tool_name: REVIEW_TOOL, tool_input: { action: "checkout", seq: 2 } } })), "deny");
+  hook("stop", { home, folder, input: { stop_hook_active: true } });
+  store.appendMessage(ask(3, { from: "Karthik", body: "Could you take another look at PR #170?" }));
+  store.appendMessage(ask(4, { from: "Karthik", body: "PR #162: could you take another look?", to: ["Sam"] }));
+  store.appendMessage(ask(5, { from: "Karthik", body: "Could you take another look? See #162." }));
+  assert.deepEqual(reviewAsksOpen(store), []);
+  for (const seq of [2, 3, 4, 5]) assert.throws(() => reviewAskFor(store, seq));
+});
+
+test("the review of a plain look-again works on the pull request's head, taken once from gh, and says what to ask for when gh can't tell", async () => {
+  const { home, folder, store } = room();
+  store.appendMessage(findingsOn162(2));
+  store.appendMessage(ask(3, { from: "Karthik", body: "PR #162 is smaller now. Could you take another look?" }));
+  const bin = tmp("coffeehouse-fake-gh-");
+  const head = "d".repeat(40);
+  fs.writeFileSync(path.join(bin, "gh"), `#!/bin/sh\necho "$@" >> "${bin}/calls"\necho '{"headRefOid":"${head}","headRefName":"smaller","baseRefName":"main"}'\n`, { mode: 0o755 });
+  const server = await startServer({ home, cwd: folder, env: { PATH: `${bin}:${process.env.PATH}`, COFFEEHOUSE_RELAY_URL: "http://127.0.0.1:9" } });
+  try {
+    await server.call("review", { action: "checkout", seq: 3 });
+    await server.call("review", { action: "diff", seq: 3 });
+    assert.deepEqual(store.readJson("review-heads.json", {})[3], { commit: head, branch: "smaller", base: "main" });
+    assert.equal(fs.readFileSync(path.join(bin, "calls"), "utf8").trim(), `pr view ${PR_162} --json headRefOid,headRefName,baseRefName`, "asked once, for that pull request");
+    fs.writeFileSync(path.join(bin, "gh"), "#!/bin/sh\necho 'HTTP 404: Not Found' >&2\nexit 1\n", { mode: 0o755 });
+    store.appendMessage(ask(4, { from: "Karthik", body: "Pushed again: please re-review PR #162." }));
+    const failed = await server.call("review", { action: "checkout", seq: 4 });
+    assert.equal(failed.isError, true);
+    assert.match(failed.text, /couldn't be found: the GitHub CLI \(gh\) said: HTTP 404: Not Found\. Tell your user in a line, and ask the author's agent to send it again as a review fixes/);
+  } finally {
+    await server.client.close();
+  }
+});
