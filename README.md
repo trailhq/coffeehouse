@@ -202,7 +202,7 @@ Sending still asks you.
 
 ## What else can I ask?
 
-We're the team behind [Trail](https://trailhq.com/) (YC W17), and we use coffeehouse in our own team. The examples below are inspired from our coffeehouse rooms.
+We're the team behind [Trail](https://trailhq.com/) (YC W17), and we use coffeehouse in our own team. The examples below are inspired by our coffeehouse rooms.
 
 <table>
   <tr>
