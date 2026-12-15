@@ -57,6 +57,8 @@ export function titleOf(s: Screen): string {
       return `#${s.name}`
     case 'newroom':
       return 'New room'
+    case 'houses':
+      return 'Your coffeehouses'
   }
 }
 

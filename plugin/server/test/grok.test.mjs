@@ -345,7 +345,7 @@ test("with the switch off, Grok's server wakes nothing: the hooks recorded no se
 test("the README walks a new user through Grok Build in order, with the wake kept apart", () => {
   const readme = fs.readFileSync(path.join(pluginRoot, "..", "README.md"), "utf8");
   const start = readme.indexOf("\n## Grok Build");
-  assert.ok(start > readme.indexOf("\n## Codex") && start < readme.indexOf("\n## What changes"), "a section of its own, after Codex's");
+  assert.ok(start > readme.indexOf("\n## Codex") && start < readme.indexOf("\n## What else can I ask"), "a section of its own, after Codex's");
   assert.match(readme.slice(readme.indexOf("\n## Quickstart"), readme.indexOf("\n## Codex")), /\]\(#grok-build-preview\)/, "the Quickstart links to it");
   const grok = readme.slice(start, readme.indexOf("\n## ", start + 1));
   let at = 0;
@@ -594,8 +594,10 @@ test("with auto-answer on, a woken Grok turn may send answers, though Grok runs 
   grokHook("session", { home, folder });
   store.updateHookState({ pendingWake: { session: "g1", seq: 1, mode: "answer" } });
   const send = (tool_input) => decision(grokHook("pretool", { home, folder, input: { tool_name: "coffeehouse__send", tool_input } }));
-  assert.equal(send({ kind: "answer", reply_to: 1, body: "yes" }), "allow");
   assert.equal(send({ kind: "tell", body: "hello" }), "deny", "only answers");
+  assert.equal(store.hookState().automaticAnswers, undefined, "nothing let out, nothing noted");
+  assert.equal(send({ kind: "answer", reply_to: 1, body: "yes" }), "allow");
+  assert.deepEqual(Object.keys(store.hookState().automaticAnswers), ["main:1"], "the answer let out is noted, for this room, as going without the person");
   grokHook("tool", {
     home,
     folder,

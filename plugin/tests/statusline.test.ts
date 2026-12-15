@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { freshSeen, headline, isWakeTurn, wakeFor, wakeLine, wakeRules, welcomePrompt } from '../hooks/statusline'
+import { WOKEN_REVIEW_REFUSAL, freshSeen, headline, isWakeTurn, wakeFor, wakeLine, wakeRules, welcomePrompt } from '../hooks/statusline'
 
 const ME = { inRoom: true, name: 'Prathamesh', connected: true }
 const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?' }] }
@@ -1304,6 +1304,21 @@ test('with auto-answer on, a woken review turn sends its findings as an answer a
   expect(shown.logs).toEqual([
     "Coffeehouse sent your agent's review of https://github.com/acme/app/pull/12 to Rushabh without you (answering #1): 5 routine findings for their agent, 1 decision kept for you. /coffeehouse:inbox shows your decisions and what was sent.",
   ])
+})
+
+// check-inbox's answerable notes the answer as going without the person (its
+// sub-type, auto), so it is asked only once every other check has passed: a
+// refused send left noted would mark the person's own answer to that question
+// as auto for ten minutes.
+test('a woken answer refused for its review is never noted as going without the person', async ($, on) => {
+  const asked: number[] = []
+  engine(on, [{ ...NONE, autoAnswer: true }, { ...REVIEW_ASK, autoAnswer: true }], 1, {
+    inside: insideCopy,
+    answerable: (seq) => (asked.push(seq), { ok: true }),
+  })
+  const [refused] = await wokenTurn($, on, [{ kind: 'answer', reply_to: 1, to: ['Rushabh'], body: 'Decided: merge it.', review: { pr: 'https://github.com/acme/app/pull/12', kind: 'decisions' } }])
+  expect(refused.deny).toContain(WOKEN_REVIEW_REFUSAL)
+  expect(asked).toEqual([])
 })
 
 test("the turn after a woken review turn is the person's own, with every tool", async ($, on) => {

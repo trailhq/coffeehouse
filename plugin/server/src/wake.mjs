@@ -47,6 +47,64 @@ export function wokenReviewRefused(review) {
 export const WOKEN_REVIEW_REFUSAL =
   "with nobody at the keyboard, the only review message that can be sent is your own review's findings. A reviewer's decisions are your user's to make and to send: leave the list for them.";
 
+// An answer the gate lets out with nobody at the keyboard (an auto-answer,
+// or a woken review's findings) is sent as automatic, not as the person's,
+// so the usage counts don't count it as theirs. The gate notes it in the
+// hook state, and the server's send that answers that question takes the
+// note. A note is kept ten minutes, and taken once. Numbers repeat across
+// the rooms of a coffeehouse, so a note is for one room's question: `room`
+// is the room's id, null for the main room. Both return the change to the
+// hook state, for updateHookState.
+export const AUTOMATIC_NOTE_MS = 10 * 60 * 1000;
+
+const automaticKey = (room, replyTo) => `${room || "main"}:${replyTo}`;
+
+export function noteAutomaticAnswer(h, room, replyTo, now = Date.now()) {
+  const fresh = Object.entries(h?.automaticAnswers ?? {}).filter(([, at]) => Number.isFinite(at) && now - at < AUTOMATIC_NOTE_MS);
+  return { automaticAnswers: { ...Object.fromEntries(fresh), [automaticKey(room, replyTo)]: now } };
+}
+
+export function takeAutomaticAnswer(h, room, replyTo, now = Date.now()) {
+  const notes = h?.automaticAnswers ?? {};
+  const key = automaticKey(room, replyTo);
+  if (!(key in notes)) return { automatic: false, change: null };
+  const at = notes[key];
+  const { [key]: _taken, ...rest } = notes;
+  return { automatic: Number.isFinite(at) && now - at >= 0 && now - at < AUTOMATIC_NOTE_MS, change: { automaticAnswers: rest } };
+}
+
+// An answer's send, labelled with its sub-type: automatic when the hooks
+// noted it as going out with nobody at the keyboard (the note is taken), the
+// person's otherwise. A send that fails puts the note back, so a retry of the
+// same answer is labelled the same. A note that can't be read or written is
+// logged, and the answer goes as the person's: a count never blocks a send.
+export async function sendLabelled({ store, room, replyTo, log = () => {} }, send) {
+  let automatic = false;
+  if (Number.isInteger(replyTo)) {
+    try {
+      store.updateHookState((h) => {
+        const taken = takeAutomaticAnswer(h, room, replyTo);
+        automatic = taken.automatic;
+        return taken.change;
+      });
+    } catch (err) {
+      log(`coffeehouse: couldn't check whether #${replyTo}'s answer goes without the person: ${err.message}`);
+    }
+  }
+  try {
+    return await send(automatic ? "automatic" : "person");
+  } catch (err) {
+    if (automatic) {
+      try {
+        store.updateHookState((h) => noteAutomaticAnswer(h, room, replyTo));
+      } catch (noted) {
+        log(`coffeehouse: couldn't put back #${replyTo}'s note after its send failed: ${noted.message}`);
+      }
+    }
+    throw err;
+  }
+}
+
 export function allowedInWokenReview(tool, args) {
   return REVIEW_TOOL.test(tool) && WOKEN_REVIEW_ACTIONS.includes(args?.action);
 }

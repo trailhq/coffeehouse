@@ -22,7 +22,7 @@ import { Directory, MAX_REPO_ROOMS, validateLookup, validateRepoKey, validateSea
 import { effectiveVisibility, policyOf, roomsConfig } from "./rooms-policy.js";
 import { BADGE_HEADERS, badgeJson, badgeKey, badgeSvg, isBadgeKey } from "./badge.js";
 import { allowed, clientKey, tooMany } from "./limits.js";
-import { Metrics, metricsResponse, prResponse } from "./metrics.js";
+import { Metrics, installFrom, metricsResponse, prResponse } from "./metrics.js";
 import { SignInError, admit, checkGitHubUser, claim, githubConfig, isOwner, publicConfig } from "./github.js";
 import { leave } from "./members.js";
 import { createKeyTables, dropDevice, dropFromRoom, dropName, hasKey, keysOf, publishKey, storeWrapped, wrappedFor } from "./room-keys.js";
@@ -437,7 +437,7 @@ export class Room extends DurableObject {
   // A room frame (create, join, leave), or a send, sync or read that names
   // a room. Returns once it has answered.
   async innerFrame(ws, frame) {
-    const { name, login, room: house, counted, secretHash } = ws.deserializeAttachment();
+    const { name, login, room: house, counted, install, secretHash } = ws.deserializeAttachment();
     const skeleton = nameSkeleton(name);
     const refuse = (error) => ws.send(JSON.stringify({ type: "error", error }));
     const notice = (text) => ws.send(JSON.stringify({ type: "notice", text }));
@@ -473,6 +473,9 @@ export class Room extends DurableObject {
       );
       this.sql.exec(`INSERT INTO room_members (rid, name, display, added_by, at) VALUES (?, ?, ?, ?, ?)`, frame.rid, skeleton, name, skeleton, now);
       if (frame.visibility === "private") storeWrapped(this.sql, { rid: frame.rid, epoch: 0, skeleton, keys: frame.keys, by: skeleton, now });
+      const where = { room: frame.rid, roomVisibility: frame.visibility };
+      this.installEvent({ install, counted, room: house }, "room_created", where);
+      this.installEvent({ install, counted, room: house }, "room_joined", where);
       this.broadcastRooms();
       return notice("Room started.");
     }
@@ -486,6 +489,7 @@ export class Room extends DurableObject {
       if (inner.visibility === "private" && !following) return refuse("that room is private: someone in it has to add you");
       if (!following) {
         this.sql.exec(`INSERT INTO room_members (rid, name, display, added_by, at) VALUES (?, ?, ?, ?, ?)`, rid, skeleton, name, skeleton, Date.now());
+        this.installEvent({ install, counted, room: house }, "room_joined", { room: rid, roomVisibility: inner.visibility });
         this.broadcastRooms();
       }
       return notice("Joined the room.");
@@ -586,8 +590,12 @@ export class Room extends DurableObject {
       .one();
     this.sendRoom(rid, JSON.stringify(toWire(row)));
     // Counted against the coffeehouse and the seat, as a main-room message
-    // is: the counts never say which room.
+    // is: the seat counts never say which room. The install's message_sent
+    // does, by the room's hash (see metrics.js).
     if (house && counted !== false) void record(this.metrics.seatActive(house, skeleton, { messages: 1 }));
+    if (frame.event === "message_sent") {
+      this.installEvent({ install, counted, room: house }, "message_sent", { sentBy: frame.sentBy, agent: install?.agent, room: rid, roomVisibility: inner.visibility });
+    }
   }
 
   meta(key) {
@@ -597,6 +605,24 @@ export class Room extends DurableObject {
 
   visibility() {
     return effectiveVisibility(this.meta("visibility") ?? undefined, policyOf(this.env));
+  }
+
+  // A P0 event the relay sees for itself, for a connection's install: in
+  // this coffeehouse, at the relay's time (a message's is the time the room
+  // shows for it), in the connection's time zone. None for a client that
+  // opted out, or one from before install ids.
+  installEvent({ install, counted, room }, event, extra = {}) {
+    if (!install || counted === false) return;
+    void record(
+      this.metrics.eventRecorded({
+        event,
+        install: install.id,
+        eventTimezone: install.currentTimezone ?? install.timezone,
+        house: room,
+        houseVisibility: this.visibility(),
+        ...extra,
+      }),
+    );
   }
 
   // Why a private room won't let this member secret in, or null.
@@ -1198,22 +1224,58 @@ export class Room extends DurableObject {
     // A client can ask to be left out of the usage counts (count=0): its seat
     // is then never recorded, connecting or sending.
     const counted = url.searchParams.get("count") !== "0";
+    // The install it says it is, counted alongside the seat: every agent and
+    // name in one Coffeehouse folder is one install. Its install_init is
+    // stored once; the agent and version it connects with are its
+    // plugin_installed and plugin_updated; each approved send is a
+    // message_sent. Never kept for a client that opted out, or one from
+    // before install ids.
+    const install = counted ? installFrom(url.searchParams) : null;
     // A client that knows about the rooms inside a coffeehouse asks for
     // them (rooms=1). One that doesn't gets exactly what it always got.
     const inner = url.searchParams.get("rooms") === "1";
     // connectedAt: for the sweep, until the first ping. activeAt: when this
     // session last had a turn; none yet, so a new connection starts idle.
-    server.serializeAttachment({ name, login, githubId, room, counted, connectedAt: Date.now(), activeAt: 0, secretHash, tokenHash, ...(inner && { rooms: true }) });
+    server.serializeAttachment({ name, login, githubId, room, counted, ...(install && { install }), connectedAt: Date.now(), activeAt: 0, secretHash, tokenHash, ...(inner && { rooms: true }) });
     server.send(JSON.stringify(await this.roomFrame(secretHash, tokenHash, { name, githubId, login })));
     if (inner) server.send(JSON.stringify(this.roomsFrame(skeleton, secretHash)));
     if (room && counted) void record(this.metrics.seatActive(room, skeleton));
+    if (install) {
+      // How the install arrived, decided once, by its first connection (its
+      // install_init is stored once): under a name new to this coffeehouse,
+      // or under one already in it, so its person was here before it. Its
+      // plugin events are worked out once that is stored, so they read the
+      // decision whichever connection made it.
+      // One install's connections here are recorded in the order they came,
+      // so its first decides even when a second (another session, a quick
+      // reconnect) arrives before the first is written.
+      const arrivedAs = verdict.claim ? "new" : "member";
+      this.installWrites ??= new Map();
+      const before = this.installWrites.get(install.id) ?? Promise.resolve();
+      const written = before
+        .then(() => this.metrics.eventRecorded({ event: "install_init", install: install.id, eventTimestamp: install.installedOn, eventTimezone: install.timezone, arrivedAs }))
+        .then(() => this.metrics.installSeen({ install: install.id, agent: install.agent ?? null, version: install.version ?? null, eventTimezone: install.currentTimezone ?? install.timezone }));
+      const settled = record(written);
+      this.installWrites.set(install.id, settled);
+      void settled.finally(() => {
+        if (this.installWrites.get(install.id) === settled) this.installWrites.delete(install.id);
+      });
+    }
+    // A new name in this coffeehouse: the install joined its main room. The
+    // first from the device that made the coffeehouse also started it. A
+    // coffeehouse is made only here, so a relay move can't look like one.
+    if (verdict.claim) {
+      const creator = this.meta("creator_hash");
+      if (creator && safeEqual(creator, secretHash)) this.installEvent({ install, counted, room }, "house_created");
+      this.installEvent({ install, counted, room }, "room_joined", { roomVisibility: this.visibility() });
+    }
     await this.scheduleSweep();
     this.broadcastPresence();
     return new Response(null, { status: 101, webSocket: client });
   }
 
   async webSocketMessage(ws, raw) {
-    const { name, login, githubId, room, counted } = ws.deserializeAttachment();
+    const { name, login, githubId, room, counted, install } = ws.deserializeAttachment();
     let frame;
     try {
       frame = parseClientFrame(raw);
@@ -1474,6 +1536,9 @@ export class Room extends DurableObject {
     // A seat that opted out is never counted. Sockets from before the counts
     // carry no room; they're counted once they reconnect.
     if (room && counted !== false) void record(this.metrics.seatActive(room, nameSkeleton(name), { messages: 1 }));
+    if (frame.event === "message_sent") {
+      this.installEvent({ install, counted, room }, "message_sent", { sentBy: frame.sentBy, agent: install?.agent, roomVisibility: this.visibility() });
+    }
   }
 
   async webSocketClose(ws) {

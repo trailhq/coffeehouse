@@ -1,4 +1,4 @@
-import type { Ask, Fresh, Heard, NeedsYou, RoomView, Seat } from '../types'
+import type { Ask, Fresh, Heard, Moves, NeedsYou, OtherHouse, PersonWork, RoomView, Seat } from '../types'
 
 // The room pane's view of the room, apart from the engine so it can be tested
 // alone: who is here, what was said and what needs you. Each person is drawn
@@ -53,6 +53,8 @@ export type Status = {
   questions?: Ask[]
   later?: Ask[]
   needsYou?: NeedsYou[]
+  moves?: Moves
+  work?: Record<string, PersonWork>
   needsYouCount?: number
   // What came in since I last pressed Mark all read.
   fresh?: Fresh[]
@@ -84,6 +86,12 @@ export type Status = {
   handOverToYou?: { from?: unknown; at?: unknown } | null
   handOverPending?: { to?: unknown; at?: unknown } | null
   handedOver?: { from?: unknown; to?: unknown; at?: unknown } | null
+  // The person's other coffeehouses, quiet ones too (absent from older
+  // scripts, and when there is none).
+  // `home`: this folder's own, listed while the pane shows another.
+  houses?: { house?: unknown; forMe?: unknown; ask?: { from?: unknown; room?: unknown; quote?: unknown } | null; home?: unknown }[]
+  // The coffeehouse shown, when the pane asked for another one.
+  lookingAt?: unknown
 }
 
 // A name the pane may show from a hand-over: plain only, as check-inbox and
@@ -258,6 +266,19 @@ export function innerRooms(s: Pick<Status, 'room' | 'elsewhere' | 'rooms'>): Inn
   }
 }
 
+// The other coffeehouses as the pane may show them: plain names and counts
+// only, as check-inbox already keeps them. None from an older script.
+export function otherHouses(s: Pick<Status, 'houses'>): OtherHouse[] {
+  const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null)
+  return (Array.isArray(s.houses) ? s.houses : []).flatMap(h => {
+    const name = text(h?.house, 60)
+    if (!name) return []
+    const forMe = typeof h.forMe === 'number' && Number.isFinite(h.forMe) && h.forMe > 0 ? Math.floor(h.forMe) : 0
+    const from = text(h.ask?.from, 40)
+    return [{ name, forMe, ask: from ? { from, room: text(h.ask?.room, 40) ?? 'main', quote: text(h.ask?.quote, 200) ?? '' } : null, ...(h.home === true ? { home: true } : {}) }]
+  })
+}
+
 export function roomView(s: Status): RoomView {
   if (!s.inRoom) return { kind: 'outside' }
   const people = s.people ?? []
@@ -276,6 +297,8 @@ export function roomView(s: Status): RoomView {
     kind: 'room',
     title: named(s.roomName) ?? named(s.folder),
     ...innerRooms(s),
+    ...(s.houses?.length ? { houses: otherHouses(s) } : {}),
+    ...(typeof s.lookingAt === 'string' && s.lookingAt.trim() ? { lookingAt: s.lookingAt.trim().slice(0, 60) } : {}),
     members: (s.members ?? [])
       .filter(m => typeof m?.name === 'string')
       .map(m => ({
@@ -300,6 +323,10 @@ export function roomView(s: Status): RoomView {
     freshSeqs: s.freshSeqs ?? (s.fresh ?? []).map(m => m.seq),
     // From a script before Needs you, its questions stand in.
     needsYou: s.needsYou ?? asks.map(a => ({ ...a, kind: 'ask', to: s.name ? [s.name] : [], ago: a.ago ?? '', mine: null, reactions: [] })),
+    // What teammates are good for and doing, by name. Empty from an older
+    // script.
+    work: s.work && typeof s.work === 'object' ? s.work : {},
+    moves: s.moves && Array.isArray(s.moves.yours) ? { yours: s.moves.yours, waiting: s.moves.waiting ?? [], closed: s.moves.closed ?? [], github: s.moves.github === 'on' ? 'on' : 'off' } : null,
     needsYouCount: s.needsYouCount ?? s.needsYou?.length ?? Math.max(s.needCount ?? (s.toAnswer ?? 0) - (s.later ?? []).length, asks.length),
     seats: seated.filter(p => p.online).map(p => seat(p, marks)),
     // Every online teammate's seat, those asking me included, for People.

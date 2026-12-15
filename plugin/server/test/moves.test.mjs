@@ -1,0 +1,127 @@
+// Whose move: what is the person's to do, what they wait on, and what GitHub
+// closed, from the room's messages and the pull request state their own gh
+// read. The turn belongs to whoever didn't make the latest move.
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { firstLine, movesOf, prRefOf, roomRepo } from "../src/moves.mjs";
+import { prQuery, prStates, readCache, refresh, signedInHosts, stale } from "../src/pr-state.mjs";
+
+const NOW = Date.parse("2026-12-15T12:00:00Z");
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+const REPO = "https://github.com/acme/app/pull";
+let seq = 0;
+const msg = (from, to, body, extra = {}) => ({ seq: ++seq, from, to, kind: "ask", body, ts: NOW - 2 * HOUR + seq * 60000, ...extra });
+const moves = (messages, opts = {}) => movesOf({ messages, me: "Sam", myLogin: "sam-gh", now: NOW, names: ["Sam", "Rushabh", "Prats"], ...opts });
+const pr = (over = {}) => ({ state: "OPEN", title: "Rewrite the README", author: "rushabh-gh", decision: null, closedAt: null, reviews: [], ...over });
+
+test("an ask to me is my move until I reply, and mine waits on them", () => {
+  const ask = msg("Prats", ["Sam"], "Which relay do we deploy first?");
+  const mine = msg("Sam", ["Rushabh"], "Can you try the invite link?");
+  let m = moves([ask, mine]);
+  assert.deepEqual(m.yours.map((x) => [x.who, x.kind, x.line]), [["Prats", "answer", "Which relay do we deploy first?"]]);
+  assert.deepEqual(m.waiting.map((x) => [x.who, x.kind]), [["Rushabh", "waiting"]]);
+  // Each carries its message, so a pane whose history lost it can open it.
+  assert.equal(m.yours[0].body, "Which relay do we deploy first?");
+  // My reply is the latest move on Prats's ask; Rushabh's reply on mine.
+  m = moves([ask, mine, msg("Sam", ["Prats"], "Staging first.", { kind: "answer", reply_to: ask.seq }), msg("Rushabh", ["Sam"], "Works for me.", { kind: "answer", reply_to: mine.seq })]);
+  assert.deepEqual(m.yours, []);
+  assert.deepEqual(m.waiting, []);
+});
+
+test("an ask leaves when I mark it done, and after seven days", () => {
+  const ask = msg("Prats", ["Sam"], "Could you write the post?");
+  assert.equal(moves([ask], { done: new Set([ask.seq]) }).yours.length, 0);
+  // Someone it was asked of marking it done closes it too.
+  assert.equal(moves([ask], { doneBy: new Map([[ask.seq, ["Sam"]]]) }).yours.length, 0);
+  assert.equal(moves([{ ...ask, ts: NOW - 8 * DAY }]).yours.length, 0);
+  // An ask to the whole room isn't anyone's move.
+  assert.equal(moves([msg("Prats", [], "Anyone free?")]).yours.length, 0);
+});
+
+test("a bare #N is a room message, and PR N is a pull request in the room's repo", () => {
+  const link = msg("Rushabh", ["Sam"], `Please review ${REPO}/36`);
+  const repo = roomRepo([link]);
+  assert.equal(repo, "github.com/acme/app");
+  assert.equal(prRefOf(msg("Prats", ["Sam"], "See #36 above"), { repo }), null);
+  assert.equal(prRefOf(msg("Prats", ["Sam"], "Can you review PR 37?"), { repo })?.key, "github.com/acme/app#37");
+  // A host the person's gh isn't signed in to is never named.
+  assert.equal(prRefOf(msg("Prats", ["Sam"], "https://git.example.com/a/b/pull/3"), { repo }), null);
+  assert.equal(firstLine("**Rushabh:** From Rushabh. Please review it. More text"), "Please review it.");
+});
+
+test("their pull request is my move until I review it on GitHub", () => {
+  const ask = msg("Rushabh", ["Sam"], `Can you review ${REPO}/36?`);
+  const key = "github.com/acme/app#36";
+  let m = moves([ask], { prs: { [key]: pr() } });
+  assert.deepEqual(m.yours.map((x) => [x.who, x.kind, x.line, x.pr.number]), [["Rushabh", "review", "Review PR 36 · Rewrite the README", 36]]);
+  // My review on GitHub after the ask closes it, without a word in the room.
+  m = moves([ask], { prs: { [key]: pr({ reviews: [{ login: "sam-gh", state: "APPROVED", at: new Date(ask.ts + HOUR).toISOString() }] }) } });
+  assert.deepEqual(m.yours, []);
+  assert.deepEqual(m.closed.map((x) => x.why), ["you reviewed it"]);
+});
+
+test("my pull request comes back to me when they review it, and closes when it merges", () => {
+  const mine = msg("Sam", ["Rushabh"], `Please review ${REPO}/40`);
+  const key = "github.com/acme/app#40";
+  const review = (state) => ({ login: "rushabh-gh", state, at: new Date(mine.ts + HOUR).toISOString() });
+  let m = moves([mine], { prs: { [key]: pr({ author: "sam-gh" }) } });
+  assert.deepEqual(m.waiting.map((x) => [x.who, x.line]), [["Rushabh", "PR 40 · no review yet"]]);
+  m = moves([mine], { prs: { [key]: pr({ author: "sam-gh", reviews: [review("CHANGES_REQUESTED")] }) } });
+  assert.deepEqual(m.yours.map((x) => [x.who, x.kind]), [["Rushabh", "changes"]]);
+  m = moves([mine], { prs: { [key]: pr({ author: "sam-gh", reviews: [review("APPROVED")] }) } });
+  assert.deepEqual(m.yours.map((x) => [x.kind, x.line]), [["approved", "Approved your PR 40"]]);
+  m = moves([mine], { prs: { [key]: pr({ author: "sam-gh", state: "MERGED", closedAt: new Date(NOW - HOUR).toISOString() }) } });
+  assert.deepEqual([m.yours, m.waiting], [[], []]);
+  assert.deepEqual(m.closed.map((x) => [x.who, x.why]), [["Rushabh", "merged on GitHub"]]);
+});
+
+test("without GitHub, a pull request item comes from the room alone", () => {
+  const ask = msg("Rushabh", ["Sam"], `Can you review ${REPO}/41?`);
+  const m = moves([ask], { prs: {} });
+  assert.deepEqual(m.yours.map((x) => [x.kind, x.pr.state]), [["review", "open"]]);
+});
+
+test("pull request state is read with gh: hosts, the query, and what came back", async () => {
+  const hosts = await signedInHosts(async () => "github.com\n  ✓ Logged in to github.com account sam-gh\nghe.example.com\n  ✓ Logged in\n");
+  assert.deepEqual(hosts, ["github.com", "ghe.example.com"]);
+  const ref = prRefOf(msg("Rushabh", ["Sam"], `${REPO}/36`));
+  // Only plain owner and repo names go into the query.
+  assert.equal(prQuery([{ ...ref, owner: 'a") { x }' }]), null);
+  assert.match(prQuery([ref]), /repository\(owner: "acme", name: "app"\) \{ pullRequest\(number: 36\)/);
+  const states = prStates([ref], { p0: { pullRequest: { state: "MERGED", title: "T", mergedAt: "2026-12-14T00:00:00Z", author: { login: "r" }, reviewDecision: "APPROVED", latestReviews: { nodes: [{ state: "APPROVED", submittedAt: "2026-12-13T00:00:00Z", author: { __typename: "User", login: "sam-gh" } }] } } } });
+  assert.deepEqual(states[ref.key].reviews, [{ login: "sam-gh", bot: false, state: "APPROVED", at: "2026-12-13T00:00:00Z" }]);
+});
+
+test("a refresh signed out of gh reads nothing and says so in the kept file", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-prs-"));
+  const asked = [];
+  const run = async (args) => {
+    asked.push(args[0]);
+    throw Object.assign(new Error("not signed in"), { stdout: "", stderr: "You are not logged into any GitHub hosts." });
+  };
+  const ref = prRefOf(msg("Rushabh", ["Sam"], `${REPO}/36`));
+  const cache = await refresh(home, [ref], { run, now: NOW });
+  assert.deepEqual([cache.hosts, cache.login], [[], null]);
+  assert.deepEqual(asked, ["auth"]);
+  assert.deepEqual(readCache(home).hosts, []);
+  assert.equal(stale(readCache(home), [ref], NOW), true);
+});
+
+test("a review asked for in words is mine to review, a reply to me that names nobody included", () => {
+  const asked = { askedReview: { pr: `${REPO}/162`, kind: "request" } };
+  // "PR 162" alone, with no link in the room to say whose: read as it was
+  // when it arrived.
+  const look = msg("Rushabh", ["Sam"], "PR #162 is smaller now. Could you take another look?", { kind: "tell", ...asked });
+  let m = moves([look]);
+  assert.deepEqual(m.yours.map((x) => [x.who, x.kind, x.pr.url]), [["Rushabh", "review", `${REPO}/162`]]);
+  const mine = msg("Sam", null, "How is the relay change going?", { kind: "tell" });
+  m = moves([mine, msg("Rushabh", null, "Done: can you look at PR #162?", { kind: "answer", reply_to: mine.seq, ...asked })]);
+  assert.deepEqual(m.yours.map((x) => [x.who, x.kind, x.pr.url]), [["Rushabh", "review", `${REPO}/162`]]);
+  // Asked of someone else, it isn't mine.
+  assert.deepEqual(moves([{ ...look, to: ["Prats"] }]).yours, []);
+});

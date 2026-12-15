@@ -37,10 +37,43 @@ export type Reaction = { who: string; what: 'done' | 'seen' }
 // for a review message, its stage and the pull request's link.
 // The message a reply answers: who wrote it and its words whole.
 export type RepliedTo = { seq: number; from: string; body: string }
+// One item of Whose move: a subject between the person and one other
+// person, a pull request or a single ask. `seq` is the message the row
+// opens; `body` its words, so it opens when the history no longer holds it.
+export type MoveKind = 'review' | 'answer' | 'fix' | 'approved' | 'changes' | 'comments' | 'waiting' | 'closed'
+export type Move = {
+  key: string
+  seq: number
+  who: string
+  // The room it's in; absent from an older script, which reads only the
+  // folder's own room.
+  room?: string
+  from?: string
+  kind: MoveKind
+  line: string
+  ago: string
+  times?: number
+  pr?: { url: string; number: number; repo: string; title?: string; state: 'open' | 'merged' | 'closed' }
+  draft?: string
+  body?: string
+  why?: string
+  others?: string[]
+  // What has been done about it: handed to Claude here, On it or Done by
+  // someone, replies. Absent from an older script, or when nothing was.
+  acted?: Acted[]
+  // Waiting on a pull request: what GitHub says of them on it.
+  github?: { requested?: boolean; earlier?: { state: string; ago: string } }
+}
+export type Acted = { kind: 'started' | 'seen' | 'done' | 'replied'; by: string; what?: string; state?: 'prompt' | 'working' | 'input' | 'finished'; chat?: string; ago: string }
+export type Moves = { yours: Move[]; waiting: Move[]; closed: Move[]; github: 'on' | 'off' }
 export type NeedsYou = Badge & { seq: number; from: string; kind: string; to: string[]; body: string; ago: string; agent?: string; mine: 'done' | 'seen' | null; reactions: Reaction[]; draft?: string; replyTo?: RepliedTo; review?: { kind: 'request' | 'findings' | 'fixes' | 'waiting' | 'decisions'; pr: string } }
 export type Fresh = Badge & { seq: number; from: string; kind: string; to: string[]; replyToMe: boolean; body: string; ago: string; agent?: string }
 
 // What the pane draws: outside a room, the room itself, or why it can't be read.
+// Another coffeehouse of the person's: its name, how much is for them
+// there, and the newest open question to them, if any. `home`: this
+// folder's own, listed while the pane shows another.
+export type OtherHouse = { name: string; forMe: number; ask: { from: string; room: string; quote: string } | null; home?: boolean }
 export type RoomView =
   | { kind: 'outside' }
   | { kind: 'error'; why: string }
@@ -58,6 +91,12 @@ export type RoomView =
       // Every room, main included, in the order the list shows them.
       // needsYou: what needs the person in that room, as a count.
       list: { name: string; here: boolean; joined: boolean; unread: number; needsYou: number }[]
+      // The person's other coffeehouses on this computer, quiet ones too,
+      // for the switcher in the top row; absent from an older script.
+      houses?: OtherHouse[]
+      // The coffeehouse on screen when it isn't this folder's: its name as
+      // the switcher has it.
+      lookingAt?: string
       // Everyone in this room, me first; empty from an older script. `apart`:
       // members of the coffeehouse who aren't in it.
       members: ({ name: string; me: boolean; state: 'active' | 'idle' | 'offline' | 'online' } & Badge)[]
@@ -110,6 +149,12 @@ export type RoomView =
       // many in all. Empty from an older script.
       needsYou: NeedsYou[]
       needsYouCount: number
+      // Whose move (server/src/moves.mjs): what is the person's to do, what
+      // they wait on, and what GitHub closed. Null from an older script.
+      moves: Moves | null
+      // What each teammate is good for and doing now, by name, from their
+      // pull requests. Empty from an older script.
+      work: Record<string, PersonWork>
       // A hand-over of the coffeehouse: an offer to me (Accept, Decline), my
       // own offer waiting on someone (Cancel), and the last one made, until
       // this folder's pane has said it. Null when there is none.
@@ -193,6 +238,10 @@ export type Work = Badge & {
 // The work the pane shows: what you asked of others, what your agent is
 // doing, and what was sent to you and nobody picked up yet.
 // A person in the sample room, for People while the board is a prototype.
+// One teammate's work: up to three tags for what they're good for, and the
+// title of their newest open pull request.
+export type PersonWork = { tags: string[]; now: string | null }
+
 export type SamplePerson = Badge & { name: string; me?: boolean; agent?: string; status: 'active' | 'idle' | 'away' | 'offline'; said?: string; ago?: string; note?: string }
 export type WorkBoard = { asked: Work[]; onIt: Work[]; incoming: Work[]; done?: Work[]; people?: SamplePerson[] }
 // A folder as the room pane names it: its name, and its path with ~ for home.
@@ -228,6 +277,8 @@ export type HouseScreen =
   | { kind: 'peek'; name: string }
   | { kind: 'newroom' }
   | { kind: 'settings' }
+  // The person's coffeehouses, from the name in the top row.
+  | { kind: 'houses' }
 // How faces are drawn in the room pane: initials on a colour, or the
 // café's pixel characters. Kept across sessions in the plugin's store.
 export type FaceStyle = 'initials' | 'characters'
@@ -311,6 +362,10 @@ declare module 'claude-code' {
       houseReplyTo: Shaped<HouseReply | null>
       houseSending: boolean
       houseForYou: boolean
+      // With Whose move, the room's timeline is open instead of For you.
+      houseRoomOpen: boolean
+      // Whose move's closed list, open under its line.
+      houseClosedOpen: boolean
       houseFaces: FaceStyle
       houseLook: Shaped<CharacterLook | null>
       // What is typed in the reply box under a message and in New room's
@@ -324,6 +379,9 @@ declare module 'claude-code' {
       // New room's Private choice, and the name typed in Add people.
       houseRoomPrivate: boolean
       houseAddName: string
+      // The coffeehouse the pane shows when it isn't this folder's, by name,
+      // and the room of it on screen (null for its main room).
+      houseViewing: Shaped<{ house: string; room: string | null } | null>
     }
   }
 }

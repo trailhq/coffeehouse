@@ -826,6 +826,99 @@ function safeSameRelay(a, b) {
   }
 }
 
+// One coffeehouse, wherever it was joined from: its relay's origin and its
+// room id. Null for a room file that doesn't name both.
+export function houseKey(room) {
+  try {
+    return typeof room?.room === "string" && room.room ? `${new URL(room.relayUrl).origin}#${room.room}` : null;
+  } catch {
+    return null;
+  }
+}
+
+// The coffeehouses this person is in on this computer, from the room files
+// in <home>/projects: one per coffeehouse, however many folders joined it
+// (a repo's clones), the shortest path kept. A folder that is gone, or a
+// spare one, holds none. Read from those files alone, never git: the hooks
+// ask on every poll. [{ key, name, aliases, folder, store }], by name.
+// name: the folder's name, as people call a repo ("assign"), with the
+// folder above it when two share one. aliases: that name, the folder's
+// name and the coffeehouse's own label, lowercase, for finding it by what
+// the person typed.
+export function yourHouses(home) {
+  const projects = path.join(home, "projects");
+  let dirs;
+  try {
+    dirs = fs.readdirSync(projects);
+  } catch {
+    return [];
+  }
+  const byKey = new Map();
+  for (const d of dirs) {
+    let room;
+    try {
+      room = JSON.parse(fs.readFileSync(path.join(projects, d, "room.json"), "utf8"));
+    } catch {
+      continue;
+    }
+    const key = houseKey(room);
+    const folder = room?.projectDir;
+    if (!key || typeof folder !== "string" || !isPlainName(room.name) || isSpareFolder(folder) || !fs.existsSync(folder)) continue;
+    const was = byKey.get(key);
+    if (was && was.folder.length <= folder.length) continue;
+    const store = new Store(home, folder);
+    // Only the folder whose state this is: a moved or copied file isn't.
+    if (store.dir !== path.join(projects, d)) continue;
+    byKey.set(key, { key, folder, label: typeof room.label === "string" ? room.label : "", store });
+  }
+  const houses = [...byKey.values()];
+  const base = (h) => path.basename(h.folder);
+  const shared = (h) => houses.filter((o) => base(o).toLowerCase() === base(h).toLowerCase()).length > 1;
+  return houses
+    .map((h) => {
+      const name = (shared(h) ? `${path.basename(path.dirname(h.folder))}/${base(h)}` : base(h)).slice(0, 60);
+      const aliases = [...new Set([name, base(h), h.label.trim()].filter(Boolean).map((a) => a.toLowerCase()))];
+      return { key: h.key, name, aliases, folder: h.folder, store: h.store };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// Your coffeehouses other than the one `here` is in (a Store; null for a
+// folder in none). None when the person turned them off: "otherHouses":
+// false in settings.json.
+export function otherHouses(home, here = null) {
+  let off = false;
+  try {
+    off = settings(home).otherHouses === false;
+  } catch {
+    // An unreadable settings file says nothing about this.
+  }
+  if (off) return [];
+  const mine = here ? houseKey(here.room()) : null;
+  return yourHouses(home).filter((h) => h.key !== mine);
+}
+
+// A coffeehouse of yours, by what the person called it: its name, its
+// folder's name or its label, any case, a leading # dropped. Returns
+// { house } or { why } (none, or more than one, by that name).
+export function findHouse(houses, typed) {
+  const want = String(typed ?? "")
+    .trim()
+    .replace(/^#/, "")
+    .toLowerCase();
+  if (!want) return { why: "no coffeehouse named" };
+  const exact = houses.filter((h) => h.name.toLowerCase() === want);
+  const hits = exact.length ? exact : houses.filter((h) => h.aliases.includes(want));
+  if (hits.length === 1) return { house: hits[0] };
+  const all = houses.map((h) => `"${h.name}"`).join(", ");
+  if (hits.length > 1) return { why: `more than one of your coffeehouses is called "${want}": ${hits.map((h) => `"${h.name}" (${h.folder})`).join(", ")}` };
+  return { why: `you aren't in a coffeehouse called "${want}" on this computer${all ? `; yours are ${all}` : ""}` };
+}
+
+// How long a listener's claim on a coffeehouse lasts without a refresh: a
+// server refreshes it every couple of seconds while it runs.
+export const LISTENER_STALE_MS = 15_000;
+
 // What a room inside a coffeehouse may be called: lowercase letters, digits
 // and hyphens, like a branch or a channel. It is a teammate's text that
 // reaches the agent, so nothing else gets through. "main" is the room every
@@ -968,12 +1061,19 @@ export class Store {
   // there: [{ id, name, unread, forMe, ask }]. ask: the oldest question
   // put to me there that nobody has answered, or null. id is null for main.
   elsewhere() {
+    return this.followed({ except: this.rid ?? MAIN_ROOM });
+  }
+
+  // Every room I follow in this coffeehouse, main first, each with what is
+  // new for me there, as elsewhere() gives it. except: a room left out, by
+  // id ("main" for main).
+  followed({ except = null } = {}) {
     const house = this.house();
     if (!house.room()) return [];
     const followed = house.rooms().list.filter((r) => r.joined);
     const views = [{ id: null, name: MAIN_ROOM, store: house }, ...followed.map((r) => ({ id: r.id, name: r.name, store: house.inner(r.id) }))];
     return views
-      .filter((v) => v.id !== this.rid)
+      .filter((v) => (v.id ?? MAIN_ROOM) !== except)
       .map((v) => {
         const unread = v.store.unread();
         const ctx = v.store.forMeContext();
@@ -981,6 +1081,48 @@ export class Store {
         const ask = unread.find((m) => open.has(m.seq)) ?? null;
         return { id: v.id, name: v.name, unread: unread.length, forMe: unread.filter((m) => v.store.forMe(m, ctx)).length, ask: ask && { seq: ask.seq, from: ask.from, body: ask.body } };
       });
+  }
+
+  // What is new for me across the rooms I follow in this coffeehouse:
+  // { unread, forMe, ask }, ask the oldest open question put to me in the
+  // first room that has one ({ seq, from, body, room }), or null.
+  news() {
+    const rooms = this.house().followed();
+    const there = rooms.find((r) => r.ask);
+    return {
+      unread: rooms.reduce((n, r) => n + r.unread, 0),
+      forMe: rooms.reduce((n, r) => n + r.forMe, 0),
+      ask: there ? { ...there.ask, room: there.name } : null,
+    };
+  }
+
+  // Claims this coffeehouse for the one server on this computer that
+  // listens to it from a session in another folder (see otherHouses): true
+  // when this process holds the claim, now refreshed. A claim is free when
+  // nobody holds it, its process is gone, or it went LISTENER_STALE_MS
+  // without a refresh.
+  claimListener(pid = process.pid, now = Date.now()) {
+    const house = this.house();
+    house.ensureDir();
+    return house.withLock("listener.lock", () => {
+      const held = house.readJson("listener.json", null);
+      const free = !held || held.pid === pid || !Number.isInteger(held.pid) || !isAlive(held.pid) || !(now - held.at < LISTENER_STALE_MS);
+      if (!free) return false;
+      house.writeJson("listener.json", { pid, at: now });
+      return true;
+    });
+  }
+
+  // Gives the claim up, if this process holds it.
+  releaseListener(pid = process.pid) {
+    const house = this.house();
+    try {
+      house.withLock("listener.lock", () => {
+        if (house.readJson("listener.json", null)?.pid === pid) fs.rmSync(house.file("listener.json"), { force: true });
+      });
+    } catch {
+      // Gone with the folder, or busy: the claim goes stale by itself.
+    }
   }
 
   file(name) {

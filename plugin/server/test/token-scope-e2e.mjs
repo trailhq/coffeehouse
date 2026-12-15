@@ -20,6 +20,9 @@ import { WebSocketServer } from "ws";
 import { newKey } from "../src/crypto.mjs";
 import { encodeInvite } from "../src/invite.mjs";
 
+// Made-up people, new on every run: kept out of the relay's usage counts.
+process.env.COFFEEHOUSE_NO_COUNT = "1";
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverJs = process.argv[2] || path.join(here, "../dist/server.mjs");
 const CLIENT_ID = "Ov23li3ef8YVyzMtNKAp";
