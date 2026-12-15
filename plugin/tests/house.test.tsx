@@ -122,6 +122,22 @@ test('a message shows its replies, and the timeline lists only what starts somet
   expect(makeAgentPrompt('general')).toBe('Make me a coffeehouse agent in #general that ')
 })
 
+// Another coffeehouse of yours, as check-inbox's house-history reads it.
+const AWAY = {
+  house: 'pricing',
+  room: 'main',
+  me: 'Shrish',
+  messages: [msg(12, 'Rushabh', 'ask', ['Shrish'], 'Is the export job still on the old queue?'), msg(11, 'Karthik', 'tell', [], 'Moved the nightly sync to 02:00')],
+}
+// This room, with two other coffeehouses: one with a question for you, one quiet.
+const WITH_HOUSES = {
+  ...STATUS,
+  houses: [
+    { house: 'pricing', forMe: 2, ask: { from: 'Rushabh', room: 'main', quote: 'Is the export job still on the old queue?' } },
+    { house: 'site', forMe: 0, ask: null },
+  ],
+} as unknown as Status
+
 type Kit = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>
 type Call = { tool: string; args: Record<string, unknown> }
 async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'desktop', isInteractive = true, status: Status = STATUS, kept: Record<string, unknown> = {}) {
@@ -132,6 +148,7 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
   const toasts: string[] = []
   const looks: string[] = []
   on('process.run', (_, e) => {
+    if (e.argv.includes('house-history')) return ran(JSON.stringify(e.argv.at(-1) === 'pricing' ? AWAY : { messages: [], why: `you aren't in a coffeehouse called "${e.argv.at(-1)}" on this computer` }))
     if (e.argv.includes('history')) return ran(JSON.stringify({ messages: HISTORY }))
     if (e.argv.includes('look')) {
       looks.push(String(e.argv[e.argv.length - 1]))
@@ -474,4 +491,62 @@ test('with Characters on, Settings lets you pick your own character, kept and un
   expect(kept.houseLook).toBeUndefined()
   expect(looks.at(-1)).toBe('null')
   expect(await ui.find({ type: 'Button', key: 'look-reset' })).toBeFalsy()
+})
+
+test('the name in the top row switches coffeehouse, with a count of what is for you in the others; ▾ stays rooms', async ($, on) => {
+  await house($, on, 'desktop', true, WITH_HOUSES)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // The banner under the top row says how much and where.
+  expect(await texts(ui)).toContain('2 for you in pricing')
+  // ▾ lists this coffeehouse's rooms and nothing else.
+  await pressKeyed(ui, 'to-rooms')
+  expect((await ui.findAll({ type: 'Button' })).some(b => /^house-/.test(String(b.key)))).toBe(false)
+  await pressKeyed(ui, 'to-rooms')
+  // The name opens your coffeehouses: this one, then the others.
+  await pressKeyed(ui, 'to-houses')
+  const listed = await texts(ui)
+  expect(listed).toContain('✓ here')
+  expect(listed).toContain('pricing')
+  expect(listed).toContain('2 for you')
+  expect(listed).toContain('Rushabh asked you: “Is the export job still on the old queue?”')
+  expect(listed).toContain('Quiet')
+  // On this list the banner and the rooms make way.
+  expect(listed).not.toContain('2 for you in pricing')
+  expect(await ui.find({ type: 'Button', key: 'tab-general' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('another coffeehouse opens from the banner: its room, what is for you, and a box that sends there', async ($, on) => {
+  const { calls } = await house($, on, 'desktop', true, WITH_HOUSES)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await pressKeyed(ui, 'away-banner')
+  const shown = await texts(ui)
+  expect(shown).toContain('#main in pricing, another coffeehouse')
+  expect(shown).toContain('Is the export job still on the old queue?')
+  expect(shown).toContain('Moved the nightly sync to 02:00')
+  // Answer under the question for you aims the box at it; it goes to that
+  // coffeehouse, never to this one's room.
+  await pressKeyed(ui, 'aw-12-re')
+  expect(await texts(ui)).toContain('Replying to Rushabh')
+  await ui.input({ key: 'away-say', text: 'Yes, until Friday' })
+  expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'answer', reply_to: 12, body: 'Yes, until Friday', house: 'pricing' } })
+  expect(calls.at(-1)!.args.room).toBeUndefined()
+  // With nothing picked, it tells that coffeehouse's room.
+  await ui.input({ key: 'away-say', text: 'Back tomorrow' })
+  expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'tell', body: 'Back tomorrow', house: 'pricing' } })
+  // Back is this coffeehouse again, with its own box.
+  await pressKeyed(ui, 'back')
+  expect(await ui.find({ type: 'Input', key: 'say' })).toBeTruthy()
+  await ui.input({ key: 'say', text: 'Here again' })
+  expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'tell', body: 'Here again', room: 'general' } })
+  expect(calls.at(-1)!.args.house).toBeUndefined()
+  await ui.unmount()
+})
+
+test('with no other coffeehouse, or an older script, the top row is as it was: no switcher and no banner', async ($, on) => {
+  await house($, on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', key: 'to-houses' })).toBeFalsy()
+  expect((await ui.findAll({ type: 'Button' })).some(b => /^away-banner/.test(String(b.key)))).toBe(false)
+  await ui.unmount()
 })

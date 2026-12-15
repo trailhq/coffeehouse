@@ -4,7 +4,7 @@
 // decides which server listens to each.
 
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -194,4 +194,64 @@ test("a listening connection is uncounted until it is used, then reconnects coun
   // Once counted, again changes nothing.
   conn.countFromNow();
   assert.equal(closed, 1);
+});
+
+// The hook script, as the room pane runs it.
+const HOOK = path.join(path.dirname(new URL(import.meta.url).pathname), "..", "..", "hooks", "check-inbox.mjs");
+function hook(store, args) {
+  const env = { PATH: process.env.PATH, COFFEEHOUSE_HOME: store.home, COFFEEHOUSE_PROJECT_DIR: store.projectDir };
+  return JSON.parse(execFileSync(process.execPath, [HOOK, ...args], { env, input: "{}" }).toString() || "{}");
+}
+
+test("the pane's switcher lists every other coffeehouse, quiet ones too, and looks into one's room without marking it read", () => {
+  const home = tmp("coffeehouse-houses-home-");
+  const top = tmp("coffeehouse-houses-");
+  const here = joined(home, path.join(top, "coffeehouse"), { id: "c1" });
+  const assign = joined(home, path.join(top, "assign"), { relayUrl: "https://other-relay.example", id: "a1" });
+  joined(home, path.join(top, "site"), { relayUrl: "https://third.example", id: "s1" });
+  assign.updateState({ members: ["Me", "Rushabh", "Alex"], presenceKnown: true });
+  assign.appendMessage({ seq: 1, from: "Alex", ts: Date.now() - 60_000, id: "1", kind: "tell", body: "Moved the nightly sync to 02:00", reply_to: null, to: null });
+  assign.appendMessage({ seq: 2, from: "Rushabh", ts: Date.now(), id: "2", kind: "ask", body: "Is the export job still on the old queue?", reply_to: null, to: ["Me"] });
+
+  const status = hook(here, ["status", "--pane"]);
+  // Every other coffeehouse, by name, the quiet one too; this one isn't listed.
+  assert.deepEqual(
+    status.houses.map((h) => [h.house, h.forMe]),
+    [
+      ["assign", 1],
+      ["site", 0],
+    ],
+  );
+  // The question's first words only, as the line above the prompt shows it.
+  assert.equal(status.houses[0].ask.from, "Rushabh");
+  assert.equal(status.houses[0].ask.room, "main");
+  assert.match(status.houses[0].ask.quote, /^Is the export job still on the old/);
+  assert.equal(status.houses[1].ask, null);
+  // otherHouses is as it was: only where something is for you.
+  assert.deepEqual(
+    status.otherHouses.map((h) => h.house),
+    ["assign"],
+  );
+
+  // Looking into one: its room's last messages, newest first, and your name there.
+  const looked = hook(here, ["house-history", "assign"]);
+  assert.equal(looked.house, "assign");
+  assert.equal(looked.room, "main");
+  assert.equal(looked.me, "Me");
+  assert.deepEqual(
+    looked.messages.map((m) => [m.seq, m.from, m.kind]),
+    [
+      [2, "Rushabh", "ask"],
+      [1, "Alex", "tell"],
+    ],
+  );
+  assert.deepEqual(looked.messages[0].to, ["Me"]);
+  // Looking marks nothing read.
+  assert.equal(assign.news().forMe, 1);
+
+  // A name that isn't one of your other coffeehouses shows nothing, and says why.
+  const none = hook(here, ["house-history", "nowhere"]);
+  assert.deepEqual(none.messages, []);
+  assert.match(none.why, /aren't in a coffeehouse called "nowhere"/);
+  assert.match(hook(here, ["house-history", "coffeehouse"]).why, /aren't in a coffeehouse called "coffeehouse"/);
 });

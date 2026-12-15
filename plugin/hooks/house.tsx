@@ -65,6 +65,11 @@ const roomName = atom({ plugin: 'coffeehouse', key: 'houseRoomName' } as const, 
 const lookOpen = atom({ plugin: 'coffeehouse', key: 'houseLookOpen' } as const, false)
 const roomPrivate = atom({ plugin: 'coffeehouse', key: 'houseRoomPrivate' } as const, false)
 const addName = atom({ plugin: 'coffeehouse', key: 'houseAddName' } as const, '')
+// Another coffeehouse looked into from the switcher: what was read of it,
+// and the message its box answers.
+type Away = { name: string; room: string; me: string | null; messages: Heard[]; why?: string }
+const away = atom({ plugin: 'coffeehouse', key: 'houseAway' } as const, null as Away | null, { shape: 'house-away-1' })
+const awayReply = atom({ plugin: 'coffeehouse', key: 'houseAwayReply' } as const, null as HouseReply | null, { shape: 'house-reply-1' })
 // The face style and your own character are the person's, kept in the
 // plugin's store across sessions.
 const FACES_KEY = 'houseFaces'
@@ -153,6 +158,28 @@ async function readHeard($: EngineInterface): Promise<Heard[]> {
   return got.messages ?? []
 }
 
+// Another coffeehouse's room, by its name in the switcher. An older script
+// has no house-history: it says so rather than drawing nothing.
+async function readAway($: EngineInterface, name: string): Promise<Away> {
+  try {
+    const got = (await checkInbox($, ['house-history', name])) as { room?: string; me?: string | null; messages?: Heard[]; why?: string; error?: string }
+    if (!Array.isArray(got.messages)) return { name, room: 'main', me: null, messages: [], why: 'this version of Coffeehouse can only look into it through Claude' }
+    return { name, room: typeof got.room === 'string' ? got.room : 'main', me: typeof got.me === 'string' ? got.me : null, messages: got.messages, ...(got.why ? { why: got.why } : {}) }
+  } catch (err) {
+    const why = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim()
+    return { name, room: 'main', me: null, messages: [], why: why.length > 120 ? `${why.slice(0, 119)}…` : why }
+  }
+}
+
+// The coffeehouse on screen, when it is another one: read again on each
+// poll, so a message there shows while you look.
+async function pollAway($: EngineInterface): Promise<void> {
+  const top = (await read($, nav)).at(-1)
+  if (top?.kind !== 'house') return
+  const next = await readAway($, top.name)
+  if (JSON.stringify(await read($, away)) !== JSON.stringify(next)) await update($, away, () => next)
+}
+
 // Writes only what changed, so a quiet room draws nothing new.
 async function poll($: EngineInterface): Promise<void> {
   const next = await readView($)
@@ -161,6 +188,7 @@ async function poll($: EngineInterface): Promise<void> {
   const was = await read($, heard)
   const now = await readHeard($).catch(() => was)
   if (now && JSON.stringify(now) !== JSON.stringify(was)) await update($, heard, () => now)
+  await pollAway($).catch(() => undefined)
 }
 
 // ---------------------------------------------------------------- acting
@@ -199,7 +227,15 @@ async function callServer($: EngineInterface, name: string, args: Record<string,
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 160)
 
 async function goTo($: EngineInterface, to: Screen): Promise<void> {
+  // Another coffeehouse opens from its first page, with nothing answered
+  // yet; what was read of the last one is dropped.
+  if (to.kind === 'house') {
+    if ((await read($, away))?.name !== to.name) await update($, away, () => null)
+    await update($, awayReply, () => null)
+    await update($, shown, () => PAGE)
+  }
   await update($, nav, n => go(n, to))
+  if (to.kind === 'house') await pollAway($).catch(() => undefined)
   if (to.kind === 'room') {
     await update($, shown, () => PAGE)
     toFoot($)
@@ -259,7 +295,8 @@ async function sendFromPane($: EngineInterface, typed: string, target: Target, b
   const body = typed.trim()
   if (!body || (await read($, sending))) return
   const v = await read($, view)
-  const room = v?.kind === 'room' ? (v.room ?? undefined) : undefined
+  // Another coffeehouse's words go to its own room there, never this one's.
+  const room = target.house ? undefined : v?.kind === 'room' ? (v.room ?? undefined) : undefined
   const r = target.reply
   const args: Record<string, unknown> = r
     ? { kind: r.kind === 'ask' ? 'answer' : 'tell', reply_to: r.seq, body }
@@ -267,18 +304,21 @@ async function sendFromPane($: EngineInterface, typed: string, target: Target, b
       ? { kind: 'ask', to: [target.to], body }
       : { kind: 'tell', body }
   if (room) args.room = room
-  const who = r ? r.from : target.to ? target.to : room ? `#${room}` : 'the room'
+  if (target.house) args.house = target.house
+  const there = target.house ? ` in ${target.house}` : ''
+  const who = `${r ? r.from : target.to ? target.to : room ? `#${room}` : 'the room'}${there}`
   const failed = (why: string) => $.ui.toast(`Couldn't send to ${who}: ${why}`, { timeoutMs: 8000 })
   await update($, sending, () => true)
   try {
-    const { said, isError } = await callServer($, 'send', args, 'The user typed this message in the Coffeehouse pane and pressed Send.')
+    const { said, isError } = await callServer($, 'send', args, `The user typed this message in the Coffeehouse pane${there ? `, looking into their coffeehouse "${target.house}",` : ''} and pressed Send.`)
     if (isError) return void failed(oneLine(said) || 'the server refused it')
     const queued = said.startsWith('Queued')
     $.ui.toast(queued ? `Queued for ${who}: it goes when Coffeehouse reconnects` : `Sent to ${who}`, { timeoutMs: 4000 })
     // Only the box it went from is emptied.
     if (box === 'reply') await setReply($, '')
     else await setFoot($, '')
-    await clearTarget($)
+    if (target.house) await update($, awayReply, () => null)
+    else await clearTarget($)
     await poll($)
     if (!r) toFoot($)
   } catch (err) {
@@ -554,6 +594,10 @@ export const houseHooks: Hooks = on => {
         roomPrivate: await read($, roomPrivate),
         addName: await read($, addName),
         cafe: e.surface !== 'mobile' && (await roomActions.cafeHere().catch(() => false)),
+        away: await (async () => {
+          const a = await read($, away)
+          return a ? { ...a, reply: await read($, awayReply) } : null
+        })(),
       },
       {
         go: s => void goTo($, s),
@@ -604,6 +648,11 @@ export const houseHooks: Hooks = on => {
         typeAdd: text => void update($, addName, () => text),
         addPeople: (room, typed) => void addPeople($, room, typed),
         openCafe: () => void roomActions.cafe().catch(() => undefined),
+        replyAway: m =>
+          void (async () => {
+            await update($, awayReply, () => m)
+            await setReply($, '')
+          })(),
         send: (text, target, box) => void sendFromPane($, text, target, box),
         // The send icon sends what the box holds now, read when it is pressed.
         sendTyped: (target, box) =>

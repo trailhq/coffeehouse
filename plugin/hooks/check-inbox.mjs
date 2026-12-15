@@ -68,7 +68,7 @@ import { vetSkill } from "../server/src/review-skill.mjs";
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, noteAutomaticAnswer, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
-import { MAIN_ROOM, PENDING_MS, Store, claimMemberWake, closesAsk, otherHouses, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom, updateSettings } from "../server/src/store.mjs";
+import { MAIN_ROOM, PENDING_MS, Store, claimMemberWake, closesAsk, findHouse, otherHouses, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom, updateSettings } from "../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features and
 // --agent flags. --agent names the agent whose sessions these are, the same
@@ -129,7 +129,7 @@ const NOTE_OFFER_MS = 60 * 60 * 1000;
 const NEWCOMER_MS = 10 * 60 * 1000;
 
 let emitted = false;
-const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "inside", "skill", "switch", "look"].includes(event);
+const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "inside", "skill", "switch", "look", "house-history"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 // The session's folder, as its hooks see it: the one it's in now, wherever
@@ -250,6 +250,20 @@ if (event === "look") {
 }
 if (event === "history") {
   printHistory();
+  process.exit(0);
+}
+if (event === "house-history") {
+  // Another coffeehouse's room, for the pane's look into it: its last
+  // messages, as History gives this one's. Only one of the person's own,
+  // found by name as the tools find it; nothing is sent or marked read.
+  const found = findHouse(otherHouses(homeDir(), room ? store : null), args[1]);
+  if (!found.house) {
+    emit({ messages: [], why: found.why });
+    process.exit(0);
+  }
+  const there = found.house.store;
+  const inner = there.room() ? there.current() : there;
+  emit({ house: cleanLabel(found.house.name) || "another coffeehouse", room: inner.roomName() ?? MAIN_ROOM, me: there.room()?.name ?? null, ...historyOf({ store: inner, house: there, room: inner.room() }) });
   process.exit(0);
 }
 if (event === "wake") {
@@ -961,17 +975,24 @@ function noteJoins(online, now = Date.now()) {
 // them, a question first. Nothing there wakes this session: the line above
 // the prompt and a toast say it. The quote is a teammate's words, cut short,
 // for the person's eyes. [{ house, forMe, ask: { from, room, quote } | null }]
-function otherHousesNews() {
+// Every other coffeehouse of the person's on this computer, quiet ones too,
+// with what is for them there: the pane's switcher lists them all. By name.
+function allOtherHouses() {
   try {
     return otherHouses(homeDir(), room ? store : null)
       .map((h) => ({ house: cleanLabel(h.name) || "another coffeehouse", ...h.store.news() }))
-      .filter((n) => n.forMe > 0 || n.ask)
-      .map((n) => ({ house: n.house, forMe: n.forMe, ask: n.ask ? { from: isPlainName(n.ask.from) ? n.ask.from : "a teammate", room: isRoomName(n.ask.room) ? n.ask.room : MAIN_ROOM, quote: firstWords(n.ask.body) } : null }))
-      .sort((a, b) => Boolean(b.ask) - Boolean(a.ask) || b.forMe - a.forMe);
+      .map((n) => ({ house: n.house, forMe: n.forMe, ask: n.ask ? { from: isPlainName(n.ask.from) ? n.ask.from : "a teammate", room: isRoomName(n.ask.room) ? n.ask.room : MAIN_ROOM, quote: firstWords(n.ask.body) } : null }));
   } catch {
     // Another coffeehouse's files are never worth failing this one's status.
     return [];
   }
+}
+
+// The ones with something for the person: a question first, then the most.
+function otherHousesNews() {
+  return allOtherHouses()
+    .filter((n) => n.forMe > 0 || n.ask)
+    .sort((a, b) => Boolean(b.ask) - Boolean(a.ask) || b.forMe - a.forMe);
 }
 
 // The same, in a line for the agent, without anyone's words: who asked and
@@ -1073,6 +1094,13 @@ function printStatus() {
     ...(() => {
       const news = otherHousesNews();
       return news.length ? { otherHouses: news } : {};
+    })(),
+    // Every other coffeehouse, quiet ones too, for the pane's switcher (its
+    // name in the top row). Absent when there is none, and from an older
+    // script: then the name opens the café, as it did.
+    ...(() => {
+      const all = allOtherHouses();
+      return all.length ? { houses: all } : {};
     })(),
     connected: Boolean(s.connected),
     others,
@@ -1481,16 +1509,19 @@ function printPerson(name) {
 // signed message; your own sign-in for you), else from their name. So a
 // person who signed in part-way is one colour on their seat and on all
 // their messages, old ones too.
-function personBadge(name) {
-  const cache = (personBadge.cache ??= new Map());
+// `at`: whose room it is, this folder's unless another coffeehouse's.
+function personBadge(name, at = { store, house, room }) {
+  const caches = (personBadge.caches ??= new Map());
+  if (!caches.has(at.store)) caches.set(at.store, new Map());
+  const cache = caches.get(at.store);
   if (!cache.has(name)) {
-    let login = name === room.name ? (room.github?.login ?? null) : (store.state().signedIn?.[name] ?? null);
-    if (!login) for (const m of store.messages()) if (m.from === name && m.login) login = m.login;
+    let login = name === at.room.name ? (at.room.github?.login ?? null) : (at.store.state().signedIn?.[name] ?? null);
+    if (!login) for (const m of at.store.messages()) if (m.from === name && m.login) login = m.login;
     // Their character: my own as I picked it, a teammate's as the relay
     // last showed it (sealed, checked by the server).
     let look = null;
     try {
-      look = name === room.name ? settings(homeDir()).look : (house.state().looks?.[name] ?? null);
+      look = name === at.room.name ? settings(homeDir()).look : (at.house.state().looks?.[name] ?? null);
     } catch {
       // An unreadable settings file draws the default.
     }
@@ -1502,16 +1533,18 @@ function personBadge(name) {
 // The room's last messages from everyone, newest first, each whole: shown to
 // the person in the room pane's History and never put in a prompt.
 function printHistory() {
+  emit(room ? historyOf({ store, house, room }) : { messages: [] });
+}
+
+// A room's last messages, newest first: this folder's, or another
+// coffeehouse's (`at`, as personBadge takes it).
+function historyOf(at) {
   // Declared here, not beside the function: this runs before the rest of
   // this file's constants exist.
   const HISTORY_MAX = 50;
-  if (!room) {
-    emit({ messages: [] });
-    return;
-  }
   const now = Date.now();
-  const all = store.messages();
-  const reactions = store.reactionsBySeq();
+  const all = at.store.messages();
+  const reactions = at.store.reactionsBySeq();
   const messages = all
     .filter((m) => !m.status)
     .slice(-HISTORY_MAX)
@@ -1531,9 +1564,9 @@ function printHistory() {
       // Which agent sent it, as one of agentName's words, and the sender's
       // badge: the same as on their seat, whenever the message was sent.
       agent: agentName(m.client),
-      ...personBadge(isPlainName(m.from) ? m.from : "a teammate"),
+      ...personBadge(isPlainName(m.from) ? m.from : "a teammate", at),
     }));
-  emit({ messages });
+  return { messages };
 }
 
 // The message a reply answers, for the pane to show above it: who wrote it and

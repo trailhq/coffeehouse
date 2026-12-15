@@ -12,6 +12,10 @@
 // 5. Each coffeehouse's files still name its own relay, and nothing about
 //    assign reached site's relay: it has never heard of assign's room.
 // 6. A coffeehouse that isn't yours is refused, naming yours.
+// 7. With a second session running (in a folder of no coffeehouse), only
+//    one server listens to assign. When that server dies without giving the
+//    claim up, the other takes it within a few seconds, and Rushabh's next
+//    question reaches assign's files once.
 //
 // Usage: node test/other-houses-e2e.mjs [relayUrl] [secondRelayUrl]
 
@@ -40,7 +44,8 @@ const theirs = path.join(root, "rushabh-home");
 const dirAssign = path.join(root, "work", "assign");
 const dirSite = path.join(root, "work", "site");
 const dirRushabh = path.join(root, "rushabh", "assign");
-for (const d of [mine, theirs, dirAssign, dirSite, dirRushabh]) fs.mkdirSync(d, { recursive: true });
+const dirNotes = path.join(root, "work", "notes");
+for (const d of [mine, theirs, dirAssign, dirSite, dirRushabh, dirNotes]) fs.mkdirSync(d, { recursive: true });
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(what, check, ms = 20_000) {
@@ -54,21 +59,22 @@ async function until(what, check, ms = 20_000) {
 
 async function session(home, projectDir, relay) {
   const client = new Client({ name: "claude-code", version: "2.1.345" });
-  await client.connect(
-    new StdioClientTransport({
-      command: process.execPath,
-      args: [serverJs],
-      cwd: projectDir,
-      env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: projectDir, COFFEEHOUSE_RELAY_URL: relay, UNPAIR_RELAY_URL: "", COFFEEHOUSE_CLIENT_FEATURES: "commands,wake" },
-      stderr: "ignore",
-    }),
-  );
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [serverJs],
+    cwd: projectDir,
+    env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: projectDir, COFFEEHOUSE_RELAY_URL: relay, UNPAIR_RELAY_URL: "", COFFEEHOUSE_CLIENT_FEATURES: "commands,wake" },
+    stderr: "ignore",
+  });
+  await client.connect(transport);
   const call = async (name, args = {}) => {
     const res = await client.callTool({ name, arguments: args });
     return { text: res.content.map((c) => c.text).join("\n"), isError: res.isError === true };
   };
   return {
     client,
+    // The server's own process (the SDK keeps it on the transport).
+    pid: transport._process?.pid,
     call,
     ok: async (name, args = {}) => {
       const r = await call(name, args);
@@ -150,7 +156,44 @@ assert.equal(refused.isError, true);
 assert.match(refused.text, /You aren't in a coffeehouse called "pricing" on this computer; yours are "assign", "site"/);
 console.log("6 ok: an unknown coffeehouse is refused, naming yours");
 
-await site.client.close();
+// 7. A second session, in a folder of no coffeehouse, wants to listen to
+// assign too. The site session holds the claim and keeps it, refreshed,
+// across several of the servers' 2s rounds.
+const notes = await session(mine, dirNotes, relaySite);
+assert.ok(Number.isInteger(site.pid) && Number.isInteger(notes.pid) && site.pid !== notes.pid, "two server processes");
+const holder = () => assignStore.readJson("listener.json", null);
+assert.equal(holder()?.pid, site.pid, "the site session holds assign's claim");
+const claimedAt = holder().at;
+await wait(5000);
+assert.equal(holder()?.pid, site.pid, "the claim didn't move while its holder lives");
+assert.ok(holder().at > claimedAt, "its holder keeps refreshing it");
+// The holder dies at once, with no exit handler to give the claim up: the
+// claim names a process that's gone, and the other server takes it.
+process.kill(site.pid, "SIGKILL");
+await until("the claim to name the site server no longer", () => {
+  try {
+    process.kill(site.pid, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}, 5000);
+const tookAt = Date.now();
+await until("the other session to take the claim", () => holder()?.pid === notes.pid, 6000);
+console.log(`7 ok: the claim moved to the other session ${Date.now() - tookAt}ms after its holder died`);
+// Rushabh asks again: it reaches assign's files through the new listener,
+// once.
+const again = await rushabh.ok("send", { kind: "ask", body: "And the nightly sync?", to: ["Anirudh"] });
+const againSeq = Number(/#(\d+)/.exec(again)[1]);
+await until("Rushabh's second question to reach Anirudh's copy of assign", () => assignStore.messages().some((m) => m.seq === againSeq));
+await wait(2500);
+// The file itself, since reading it (messages()) drops repeats.
+assert.equal(assignStore.readLines("messages.jsonl").filter((m) => m.seq === againSeq).length, 1, "written to assign's files once");
+assert.equal(holder()?.pid, notes.pid, "and the claim stays with the new listener");
+console.log("7 ok: the new listener got Rushabh's next question, once");
+
+await site.client.close().catch(() => {});
+await notes.client.close();
 await rushabh.client.close();
 // The claim goes with the session that held it.
 await until("the claim to be given up", () => !fs.existsSync(path.join(assignStore.dir, "listener.json")), 5000).catch(() => {

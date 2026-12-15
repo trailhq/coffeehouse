@@ -1,4 +1,4 @@
-import type { Ask, Fresh, Heard, NeedsYou, RoomView, Seat } from '../types'
+import type { Ask, Fresh, Heard, NeedsYou, OtherHouse, RoomView, Seat } from '../types'
 
 // The room pane's view of the room, apart from the engine so it can be tested
 // alone: who is here, what was said and what needs you. Each person is drawn
@@ -84,6 +84,9 @@ export type Status = {
   handOverToYou?: { from?: unknown; at?: unknown } | null
   handOverPending?: { to?: unknown; at?: unknown } | null
   handedOver?: { from?: unknown; to?: unknown; at?: unknown } | null
+  // The person's other coffeehouses, quiet ones too (absent from older
+  // scripts, and when there is none).
+  houses?: { house?: unknown; forMe?: unknown; ask?: { from?: unknown; room?: unknown; quote?: unknown } | null }[]
 }
 
 // A name the pane may show from a hand-over: plain only, as check-inbox and
@@ -258,6 +261,19 @@ export function innerRooms(s: Pick<Status, 'room' | 'elsewhere' | 'rooms'>): Inn
   }
 }
 
+// The other coffeehouses as the pane may show them: plain names and counts
+// only, as check-inbox already keeps them. None from an older script.
+export function otherHouses(s: Pick<Status, 'houses'>): OtherHouse[] {
+  const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null)
+  return (Array.isArray(s.houses) ? s.houses : []).flatMap(h => {
+    const name = text(h?.house, 60)
+    if (!name) return []
+    const forMe = typeof h.forMe === 'number' && Number.isFinite(h.forMe) && h.forMe > 0 ? Math.floor(h.forMe) : 0
+    const from = text(h.ask?.from, 40)
+    return [{ name, forMe, ask: from ? { from, room: text(h.ask?.room, 40) ?? 'main', quote: text(h.ask?.quote, 200) ?? '' } : null }]
+  })
+}
+
 export function roomView(s: Status): RoomView {
   if (!s.inRoom) return { kind: 'outside' }
   const people = s.people ?? []
@@ -276,6 +292,7 @@ export function roomView(s: Status): RoomView {
     kind: 'room',
     title: named(s.roomName) ?? named(s.folder),
     ...innerRooms(s),
+    ...(s.houses?.length ? { houses: otherHouses(s) } : {}),
     members: (s.members ?? [])
       .filter(m => typeof m?.name === 'string')
       .map(m => ({

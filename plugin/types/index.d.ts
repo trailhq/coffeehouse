@@ -41,6 +41,9 @@ export type NeedsYou = Badge & { seq: number; from: string; kind: string; to: st
 export type Fresh = Badge & { seq: number; from: string; kind: string; to: string[]; replyToMe: boolean; body: string; ago: string; agent?: string }
 
 // What the pane draws: outside a room, the room itself, or why it can't be read.
+// Another coffeehouse of the person's: its name, how much is for them
+// there, and the newest open question to them, if any.
+export type OtherHouse = { name: string; forMe: number; ask: { from: string; room: string; quote: string } | null }
 export type RoomView =
   | { kind: 'outside' }
   | { kind: 'error'; why: string }
@@ -58,6 +61,9 @@ export type RoomView =
       // Every room, main included, in the order the list shows them.
       // needsYou: what needs the person in that room, as a count.
       list: { name: string; here: boolean; joined: boolean; unread: number; needsYou: number }[]
+      // The person's other coffeehouses on this computer, quiet ones too,
+      // for the switcher in the top row; absent from an older script.
+      houses?: OtherHouse[]
       // Everyone in this room, me first; empty from an older script. `apart`:
       // members of the coffeehouse who aren't in it.
       members: ({ name: string; me: boolean; state: 'active' | 'idle' | 'offline' | 'online' } & Badge)[]
@@ -228,6 +234,10 @@ export type HouseScreen =
   | { kind: 'peek'; name: string }
   | { kind: 'newroom' }
   | { kind: 'settings' }
+  // The person's coffeehouses, from the name in the top row, and one of the
+  // others looked into, by name.
+  | { kind: 'houses' }
+  | { kind: 'house'; name: string }
 // How faces are drawn in the room pane: initials on a colour, or the
 // café's pixel characters. Kept across sessions in the plugin's store.
 export type FaceStyle = 'initials' | 'characters'
@@ -324,6 +334,10 @@ declare module 'claude-code' {
       // New room's Private choice, and the name typed in Add people.
       houseRoomPrivate: boolean
       houseAddName: string
+      // Another coffeehouse looked into from the switcher, as read, and the
+      // message its box answers.
+      houseAway: Shaped<{ name: string; room: string; me: string | null; messages: Heard[]; why?: string } | null>
+      houseAwayReply: Shaped<HouseReply | null>
     }
   }
 }
