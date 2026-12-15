@@ -315,6 +315,18 @@ const MOVES = {
   github: 'on',
 }
 
+test('what went out without asking is listed at home under Sent for you, and nothing is drawn when there is none', async ($, on) => {
+  await house($, on, 'desktop', true, { ...STATUS, moves: MOVES, sentForYou: [{ seq: 9, to: ['Anay'], body: 'Please review PR 193.', ago: '2m' }] } as unknown as Status)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const t = await texts(ui)
+  expect(t).toContain('Sent for you')
+  expect(t).toContain('→ Anay: Please review PR 193.')
+})
+test('with nothing sent, there is no Sent for you', async ($, on) => {
+  await house($, on, 'desktop', true, { ...STATUS, moves: MOVES } as unknown as Status)
+  expect(await texts(await $.ui.mount({ ...PANE, surface: 'desktop' }))).not.toContain('Sent for you')
+})
+
 test('with Whose move, the coffeehouse is home: what is happening, your moves, what waits, what closed, then the rooms', async ($, on) => {
   const { filled } = await house($, on, 'desktop', true, { ...STATUS, moves: MOVES } as unknown as Status)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })

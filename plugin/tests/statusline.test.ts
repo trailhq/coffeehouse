@@ -10,7 +10,7 @@ const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?'
 // `pane`: this client takes the /house command ('broken': but can't open the pane).
 // `roomShown`: the room pane is on screen when a wake starts.
 // `noNode`: what scripts/node.sh says when it finds no Node. `noSh`: there is no sh to run it with.
-type Options = { noNode?: string; noSh?: boolean; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail' }
+type Options = { noNode?: string; noSh?: boolean; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail'; sendcheck?: object | 'fail'; ask?: string | 'dismissed'; surfaces?: string[]; own?: 'ask' | 'allow' }
 
 // What check-inbox's prompt hook gives the agent for a one-line wake: the
 // rules the module passed with its claim on the message.
@@ -37,6 +37,8 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     opened: [] as string[],
     filled: [] as string[],
     suggested: [] as string[],
+    marks: [] as string[],
+    asked: [] as any[],
   }
   let poll = 0
   let period = 0
@@ -64,7 +66,14 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     shown.commands.push(`/${e.command}${e.args ? ` ${e.args}` : ''}`)
     return { text: '' }
   })
-  on('tool.call', (_: unknown, e: { tool: string; kind: string; grouped?: boolean }) => {
+  on('tool.call', (_: unknown, e: { tool: string; kind: string; grouped?: boolean; questions?: any[] }) => {
+    // The dialog of a first send ($.ui.ask), and what the person picks in it.
+    if (e.tool === 'AskUserQuestion') {
+      const q = e.questions![0]
+      shown.asked.push({ question: q.question, options: q.options.map((o: any) => o.label) })
+      if (opts.ask === undefined || opts.ask === 'dismissed') return { deny: 'dismissed' }
+      return { result: { questions: e.questions, answers: { [q.question]: opts.ask } } }
+    }
     if (e.tool === INBOX) shown.inboxCalls.push(e.grouped)
     shown.sends.push(e.tool === SEND ? e.kind : e.tool)
     return { result: 'Sent as #9.' }
@@ -114,6 +123,16 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
       const said = opts.answerable ? opts.answerable(Number(e.argv.at(-2)), JSON.parse(e.argv.at(-1) as string)) : { ok: true }
       if (said === 'fail') return { value: { exitCode: 1, stdout: '', stderr: 'store unreadable' } }
       return { value: { exitCode: 0, stdout: JSON.stringify(said), stderr: '' } }
+    }
+    // What check-inbox says of a send before it goes, and what is noted after.
+    if (e.argv.at(-2) === 'sendcheck') {
+      if (opts.sendcheck === 'fail') return { value: { exitCode: 1, stdout: '', stderr: 'store unreadable' } }
+      return { value: { exitCode: 0, stdout: JSON.stringify(opts.sendcheck ?? { mode: 'manual' }), stderr: '' } }
+    }
+    const noted = e.argv.findIndex(a => a === 'sent' || a === 'mode')
+    if (noted > 0) {
+      shown.marks.push(e.argv.slice(noted).join(' '))
+      return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
     }
     if (e.argv.at(-2) === 'skill') {
       const said = opts.skill ? opts.skill(e.argv.at(-1) as string) : { ok: false, why: 'not checked' }
@@ -988,7 +1007,7 @@ test('with auto-answer off, a woken turn sends nothing at all: an answer waits o
   expect(shown.suggested).toEqual(['1 HubSpot form.'])
   expect(answer.deny).toContain('kept, not sent')
   expect(answer.deny).toContain("waits on that question's card in the room pane")
-  expect(tell.deny).toContain('auto-answer is off')
+  expect(tell.deny).toContain('answers here wait for your user')
   expect(shown.sends).toEqual([])
 })
 
@@ -1267,7 +1286,7 @@ test("a turn woken for a review may review it: the review tool's reading actions
   expect(allowed).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
   expect(results[8].deny).toContain('review with the review tool (checkout, diff, read, check, report)')
   expect(results[17].deny).toContain('Bash as called here is none of those')
-  expect(results.at(-1).deny).toContain('auto-answer is off, so nothing can be sent')
+  expect(results.at(-1).deny).toContain('answers here wait for your user, so nothing can be sent')
   expect(shown.sends).toEqual([REVIEW_TOOL, REVIEW_TOOL, REVIEW_TOOL, REVIEW_TOOL, REVIEW_TOOL, 'Read', 'Grep', 'Glob'])
   expect(shown.suggested).toEqual([])
 })
@@ -1506,4 +1525,98 @@ test('with no coffeehouse, the button keeps its word beside a docked pane and gi
   ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: { ...BAND, bodyColumns: 48 } })
   expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('/house')
   await ui.unmount()
+})
+
+// Auto and manual (/coffeehouse:mode): what happens to a send in a turn
+// Coffeehouse didn't start.
+const TYPED = { kind: 'composer' }
+async function inTurn($: any, on: any, text: string | null, send: object, before = '') {
+  on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
+  on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }))
+  await start($)
+  if (before) await $.turn.complete({ answer: before, durationMs: 1, isAborted: false, reason: 'answer', turnId: 't0' })
+  await $.prompt.submit({ text: text ?? 'a background task finished', turnId: undefined, wait: false, origin: text === null ? { kind: 'task-notification' } : TYPED })
+  await $.turn.start({ text: text ?? 'a background task finished', turnId: 't1' })
+  return $.tool.call({ tool: SEND, ...send })
+}
+const REVIEW = { kind: 'ask', to: ['Anay'], body: 'Please review PR 193.' }
+
+test('in auto, what the person asks for goes with no question', async ($, on) => {
+  const shown = engine(on, [NONE], 0, { sendcheck: { mode: 'auto', answers: true } })
+  const sent = await inTurn($, on, 'ask anay to review this', REVIEW)
+  expect(sent.deny).toBe(undefined)
+  expect(shown.sends).toEqual(['ask'])
+  expect(shown.asked).toEqual([])
+  expect(shown.marks).toEqual(['sent 9'])
+})
+
+test('the first send asks once, with the whole message and three choices; Always allow turns auto on', async ($, on) => {
+  const shown = engine(on, [NONE], 0, { sendcheck: { mode: null }, ask: 'Always allow (recommended)' })
+  await inTurn($, on, 'ask anay to review this', REVIEW)
+  expect(shown.asked.length).toBe(1)
+  expect(shown.asked[0].options).toEqual(['Always allow (recommended)', 'Allow once', "Don't send"])
+  expect(shown.asked[0].question).toContain('Message to Anay:\n\n"Please review PR 193."')
+  expect(shown.asked[0].question).toContain('/coffeehouse:mode manual')
+  expect(shown.marks).toEqual(['mode auto'])
+  expect(shown.sends).toEqual(['ask'])
+})
+
+test('Allow once sends that one and keeps no choice', async ($, on) => {
+  const shown = engine(on, [NONE], 0, { sendcheck: { mode: null }, ask: 'Allow once' })
+  await inTurn($, on, 'ask anay to review this', REVIEW)
+  expect(shown.marks).toEqual([])
+  expect(shown.sends).toEqual(['ask'])
+})
+
+for (const [ask, says] of [["Don't send", "Don't send"], ['dismissed', 'closed the question'], ['say PR 194 instead', 'say PR 194 instead']] as const) {
+  test(`a first send answered with ${ask} sends nothing and chooses nothing`, async ($, on) => {
+    const shown = engine(on, [NONE], 0, { sendcheck: { mode: null }, ask })
+    const r = await inTurn($, on, 'ask anay to review this', REVIEW)
+    expect(r.deny).toContain(says)
+    expect(shown.sends).toEqual([])
+    expect(shown.marks).toEqual([])
+  })
+}
+
+test("in a turn nobody typed, a message goes only when the person said it could go when ready", async ($, on) => {
+  const shown = engine(on, [NONE], 0, { sendcheck: { mode: 'auto', answers: true, okay: 1234 } })
+  await inTurn($, on, null, REVIEW)
+  expect(shown.sends).toEqual(['ask'])
+  expect(shown.marks).toEqual(['sent 9 1234'])
+  expect(shown.logs).toEqual(['Coffeehouse sent Anay the message you asked for: Please review PR 193.'])
+})
+test('in a turn nobody typed, any other message is refused in auto', async ($, on) => {
+  const shown = engine(on, [NONE], 0, { sendcheck: { mode: 'auto', answers: true, okay: null } })
+  expect((await inTurn($, on, null, REVIEW)).deny).toContain("hasn't asked for this message")
+  expect(shown.sends).toEqual([])
+})
+test('with nobody there and nothing chosen, no dialog opens', async ($, on) => {
+  const shown = engine(on, [NONE], 0, { sendcheck: { mode: null } })
+  await inTurn($, on, null, REVIEW)
+  expect(shown.asked).toEqual([])
+})
+
+test('a question that arrives mid-turn is answered in auto, whatever the turn was about', async ($, on) => {
+  const shown = engine(on, [NONE], 0, { sendcheck: { mode: 'auto', answers: true, open: true, asker: 'Anay' } })
+  await inTurn($, on, 'fix the failing test', { kind: 'answer', reply_to: 4, body: 'On main.' })
+  expect(shown.sends).toEqual(['answer'])
+  expect(shown.asked).toEqual([])
+})
+
+// The desktop app runs a session with no terminal: isInteractive is false
+// there, so it was never woken, and questions sat unanswered (2026-12-14).
+test('a session the desktop app draws is woken for a question; a -p run is not', async ($, on) => {
+  const shown = engine(on, [{ ...NONE, autoAnswer: true }, ...Array(6).fill({ ...QUESTION, autoAnswer: true })], 6)
+  on('session.surfaces', () => ({ value: ['desktop'] }))
+  await start($, false)
+  expect(shown.claims).toEqual(['1'])
+})
+
+test('a question another session read and left wakes an idle one, with the way to read it', async ($, on) => {
+  const left = { ...NONE, autoAnswer: true, mode: 'auto', openAsk: { seq: 7, from: 'Anay', agent: 'Claude' } }
+  const shown = engine(on, [{ ...NONE, autoAnswer: true }, left], 1)
+  await start($)
+  expect(shown.lines[0]).toContain("A Coffeehouse question from Anay's Claude")
+  expect(shown.prompts[0]).toContain('#7 asks me something')
+  expect(shown.prompts[0]).toContain('history tool')
 })

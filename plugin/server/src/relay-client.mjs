@@ -644,6 +644,9 @@ export class RelayConnection {
       // Part of a pull request's review (see review.mjs); absent otherwise,
       // and when the field isn't one this plugin can read.
       ...(plainReview(body.review) && { review: plainReview(body.review) }),
+      // An answer that only says the question was passed to the person, who
+      // will answer it themselves; absent otherwise.
+      ...(body.passed === true && body.kind === "answer" && { passed: true }),
     });
     // My own messages need no read mark: unread() never counts them. Marking
     // them read here would also mark a teammate's message that arrived just
@@ -665,14 +668,14 @@ export class RelayConnection {
   // sealed, so the relay can't tell these itself. When and where are the
   // relay's own: the time it shows for the message, and the connection's
   // time zone. Someone who opted out of the counts sends neither.
-  async send({ kind, body, reply_to = null, to = null, status = null, review = null, room = null, event = "message_sent", sentBy = "person" }, timeoutMs = 10_000) {
+  async send({ kind, body, reply_to = null, to = null, status = null, review = null, passed = false, room = null, event = "message_sent", sentBy = "person" }, timeoutMs = 10_000) {
     if (room && !this.roomsSupported) throw new Error("this coffeehouse's relay doesn't keep rooms, or isn't connected yet");
     const id = randomUUID();
     const client = plainClient(this.client());
     const key = room ? this.keyForRoom(room) : this.room.key;
     const payload = await encrypt(
       key,
-      { v: 1, from: this.room.name, id, kind, body, reply_to, ...(to?.length && { to }), ...(status && { status }), ...(this.version && { version: this.version }), ...(client && { client }), ...(plainReview(review) && { review: plainReview(review) }) },
+      { v: 1, from: this.room.name, id, kind, body, reply_to, ...(to?.length && { to }), ...(status && { status }), ...(this.version && { version: this.version }), ...(client && { client }), ...(plainReview(review) && { review: plainReview(review) }), ...(passed && { passed: true }) },
       room ? roomContext(this.room.room, room) : this.room.room,
     );
     const frame = {

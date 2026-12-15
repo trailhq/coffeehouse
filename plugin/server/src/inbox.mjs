@@ -227,14 +227,14 @@ export function reactTarget(store, seq) {
 // answer to their own question; following the room doesn't count, nor does
 // a room-wide note in a pair), and the questions still waiting on them. Less
 // any they reacted done to or replied to, and away notes. A seen (👀) keeps
-// it here.
+// it here, and so does their agent saying it was passed to them.
 export function needsYou(store, now = Date.now()) {
   const ctx = store.forMeContext();
   if (!ctx) return [];
   const strict = { ...ctx, followAll: false, othersOnline: Infinity };
   const open = new Set(store.pending(now).toAnswer);
   const all = store.messages();
-  const repliedTo = new Set(all.filter((m) => m.from === ctx.me && Number.isInteger(m.reply_to)).map((m) => m.reply_to));
+  const repliedTo = new Set(all.filter((m) => m.from === ctx.me && Number.isInteger(m.reply_to) && !m.passed).map((m) => m.reply_to));
   // My latest reaction on each message: done takes it off.
   const done = new Set([...store.reactionsBySeq()].filter(([, rs]) => rs.some((r) => r.who === ctx.me && r.what === "done")).map(([seq]) => seq));
   // A question only while it is still open: once someone answers or ✓s it,

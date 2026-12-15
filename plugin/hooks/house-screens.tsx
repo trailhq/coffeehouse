@@ -1225,6 +1225,23 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       </Box>
     )
   }
+  // In auto, what went out today without asking first: who it went to and its
+  // first line. A press opens the whole message.
+  const sentSection = () =>
+    (view.sentForYou ?? []).length ? (
+      <Box key="mv-sent" flexDirection="column" gap="xs">
+        {sectionHead('mv-sent-h', 'Sent for you', view.sentForYou.length, false)}
+        {view.sentForYou.map(x =>
+          press(`mv-s-${x.seq}`, `Open the message sent to ${x.to.join(', ') || 'the room'}`, () => act.go({ kind: 'message', seq: x.seq }), (
+            <Box flexDirection="column" {...edge}>
+              <Text size="footnote" wrap="truncate-end">{`→ ${x.to.join(', ') || 'the room'}: ${preview(x.body)}`}</Text>
+              {small(`mv-s-${x.seq}-ago`, x.ago)}
+            </Box>
+          )),
+        )}
+      </Box>
+    ) : null
+
   const movesScreen = () => {
     const mv = moves!
     return (
@@ -1246,6 +1263,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             {mv.waiting.map(x => moveRow(x, true))}
           </Box>
         ) : null}
+        {sentSection()}
         <Box key="mv-foot" flexDirection="column" gap="xs">
           {mv.closed.length
             ? press('mv-closed', d.closedOpen ? 'Hide what closed' : 'Show what closed on GitHub', act.toggleClosed, (

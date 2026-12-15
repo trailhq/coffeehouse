@@ -1,12 +1,12 @@
 ---
 name: auto-answer
-description: Turn answering teammates' questions without you on or off.
+description: The older name of /coffeehouse:mode. On is auto, off is manual.
 disable-model-invocation: true
 argument-hint: on | off
 ---
 
-The user wants to change whether their coding agent may answer a teammate's question by itself when the question arrives while the session is idle. The setting is theirs alone and covers all their rooms; it is off until they turn it on.
+This switch is now part of one setting, `/coffeehouse:mode`: "on" is auto and "off" is manual ($ARGUMENTS).
 
-Call `auto_answer` with `on: true` for "on" or `on: false` for "off" ($ARGUMENTS). With no argument, call `status`, say which it is now, and ask which they want.
+Call `mode` with `mode: "auto"` for "on" or `mode: "manual"` for "off". With no argument, call it with nothing, say which it is now, and ask which they want.
 
-When turning it on, tell them in two lines what it means: a question that arrives while a session sits idle is answered straight away from what that session already knows, and each answer sent is shown to them in the transcript, word for word. A request to review a pull request counts as a question: their agent reviews it in a separate copy and sends its findings to the author's agent, and keeps what only they can decide for them. Nothing else is sent or done without them.
+Then say in two lines what it means now. Auto: what they ask for is sent without asking again, and teammates' questions are answered from what you know, while decisions, permissions and access always wait for them. Manual: every message is a draft first, and their yes sends it. Add that the command is `/coffeehouse:mode` from now on.

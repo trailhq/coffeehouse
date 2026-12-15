@@ -147,8 +147,10 @@ export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set
     if (m.kind === "ask" && !fromMe && toMe) add(`seq:${m.seq}`, m.from, m, null);
     else if (m.kind === "ask" && fromMe && named(m).length) for (const who of named(m)) if (who !== me) add(`seq:${m.seq}`, who, m, null);
   }
-  // Replies count as moves on the item of the message they answer.
+  // Replies count as moves on the item of the message they answer. One that
+  // only says it was passed to the person isn't a move: it is still theirs.
   for (const m of live) {
+    if (m.passed) continue;
     const to = bySeq.get(m.reply_to);
     if (!to) continue;
     for (const it of items.values()) {

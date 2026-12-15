@@ -131,8 +131,12 @@ export function adoptRooms(home, oldHome) {
 }
 
 // One person's choices, for all their rooms: <home>/settings.json.
-//   autoAnswer   answer a teammate's question without the person, from a
-//                turn started while the session sat idle. Off unless true.
+//   mode         "auto" or "manual": how messages go out (mode.mjs, with
+//                modeAt, when it was chosen, and answerIn, the published
+//                coffeehouses questions are answered in). Absent until chosen.
+//   autoAnswer   the switch before mode: answer a teammate's question without
+//                the person, from a turn started while the session sat idle.
+//                Off unless true. Choosing a mode writes it too.
 //   usageCounts  false asks a relay that counts usage to leave me out.
 //   reviewChecks commands my agent may run in a pull request's review copy,
 //                by name ({ "test": "npm ci && npm test" }); none unless set.
@@ -1396,13 +1400,16 @@ export class Store {
     // A ✓ closes a question as an answer does (see closesAsk); 👀 doesn't.
     // Each person's latest reaction counts.
     const reacted = this.reactionsBySeq();
-    const answered = (ask) => messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from) || (reacted.get(ask.seq) ?? []).some((r) => closesAsk(ask, r));
+    // An answer that only says the question was passed to the person (passed)
+    // leaves it open: the person still has to answer it.
+    const passed = new Set(messages.filter((m) => m.passed).map((m) => m.reply_to));
+    const answered = (ask) => messages.some((m) => m.reply_to === ask.seq && m.from !== ask.from && !m.passed) || (reacted.get(ask.seq) ?? []).some((r) => closesAsk(ask, r));
     // Replies often come as a plain message, not as an answer pointing at the
     // ask. So an ask is also closed once someone else has written after it
     // and its asker has since asked something new that did get answered.
     const movedPast = (ask) => {
-      const heardBack = messages.find((m) => m.seq > ask.seq && m.from !== ask.from);
-      if (!heardBack) return false;
+      const heardBack = messages.find((m) => m.seq > ask.seq && m.from !== ask.from && !m.passed);
+      if (!heardBack || passed.has(ask.seq)) return false;
       return messages.some((m) => m.kind === "ask" && m.from === ask.from && m.seq > heardBack.seq && answered(m));
     };
     const open = (ask) => !answered(ask) && !movedPast(ask);
@@ -1414,7 +1421,7 @@ export class Store {
     // person still has to answer, so `toAnswer` keeps the stricter rule.
     const wroteBack = (ask) =>
       Boolean(ask.to?.length) &&
-      messages.some((m) => m.seq > ask.seq && m.from !== ask.from && ask.to.includes(m.from) && (!m.to?.length || m.to.includes(ask.from)));
+      messages.some((m) => m.seq > ask.seq && m.from !== ask.from && !m.passed && ask.to.includes(m.from) && (!m.to?.length || m.to.includes(ask.from)));
     const ctx = this.forMeContext();
     return {
       toAnswer: recent.filter((m) => this.askedOfMe(m, ctx) && open(m)).map((m) => m.seq),
