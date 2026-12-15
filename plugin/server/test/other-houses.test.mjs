@@ -145,6 +145,32 @@ test("what is new for me across a coffeehouse's rooms: how much is for me, and a
   assert.deepEqual(house.news(), { unread: 0, forMe: 0, ask: null });
 });
 
+test("a session in another folder doesn't take the coffeehouse's presence from a live session in its own folder", async () => {
+  const home = tmp("coffeehouse-houses-home-");
+  const house = joined(home, path.join(tmp("coffeehouse-houses-"), "assign"));
+  const room = house.room();
+  const own = new RelayConnection({ store: house, room });
+  const guest = new RelayConnection({ store: house, room, guest: true });
+  await own.handle(JSON.stringify({ type: "presence", members: ["Me", "Rushabh"] }));
+  // The guest's own view of the room doesn't replace the live session's, so
+  // its exit can't record the room as empty (only an owner does that).
+  await guest.handle(JSON.stringify({ type: "presence", members: ["Me"] }));
+  assert.deepEqual(house.state().members, ["Me", "Rushabh"]);
+  assert.equal(own.ownsState(), true);
+  assert.equal(guest.ownsState(), false);
+  // With nobody in the folder (its owner's process gone), the guest keeps it.
+  const dead = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
+  await new Promise((r) => dead.on("exit", r));
+  house.updateState({ ownerPid: dead.pid });
+  await guest.handle(JSON.stringify({ type: "presence", members: ["Me", "Karthik"] }));
+  assert.deepEqual(house.state().members, ["Me", "Karthik"]);
+  assert.equal(guest.ownsState(), true);
+  // A session in the folder takes it back at once.
+  await own.handle(JSON.stringify({ type: "presence", members: ["Me", "Rushabh"] }));
+  assert.equal(own.ownsState(), true);
+  assert.deepEqual(house.state().members, ["Me", "Rushabh"]);
+});
+
 test("one server on the computer listens to a coffeehouse: the claim is held, refreshed, and freed when its process goes", async () => {
   const home = tmp("coffeehouse-houses-home-");
   const house = joined(home, path.join(tmp("coffeehouse-houses-"), "assign"));
