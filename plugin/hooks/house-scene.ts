@@ -59,8 +59,60 @@ export function titleOf(s: Screen): string {
       return 'New room'
     case 'houses':
       return 'Your coffeehouses'
+    case 'howto':
+      return 'How to use'
   }
 }
+
+// ------------------------------------------------------------ how to use
+
+// How teams use Coffeehouse, for How to use: each use, what happens in the
+// room, and its Try it. Try it only fills the chat: it asks the person's own
+// Claude for a draft, or opens the command that makes one, so the person
+// sees what would go before anything does. Fixed words: nothing from the
+// room goes into a prompt.
+export type HowToUse = { key: string; title: string; line: string; tryIt: string }
+const SHOW = 'Show me the draft set apart as a quote and end on exactly: Send it?'
+export const HOW_TO_USE: readonly HowToUse[] = [
+  {
+    key: 'onboarding',
+    title: 'Onboarding a teammate',
+    line: "Someone new reads what the team decided and who is on what, then asks teammates' sessions about the code.",
+    tryIt: `Draft one question from me for the teammate who knows the part of the code I'm starting on: what should I read or know first? ${SHOW}`,
+  },
+  {
+    key: 'reviews',
+    title: 'Pull request reviews',
+    line: "Ask a teammate for a review in the room. Their agent reviews the exact commit, and only the decisions wait for them.",
+    tryIt: '/coffeehouse:request-review ',
+  },
+  {
+    key: 'incident',
+    title: 'Incident resolution',
+    line: "Post the impact and what you know. People say they're on it and share the fix, and you hear when it's resolved.",
+    tryIt: `Draft a tell from me to the room about something that's broken: what it affects, what I know so far, and who I need. Ask me for anything you don't know. ${SHOW}`,
+  },
+  {
+    key: 'shared',
+    title: 'Coordinating shared work',
+    line: 'Claim work before you start it, and give a heads-up before you touch something others use.',
+    tryIt: `Draft a short tell from me to the room about what I'm working on now and what it touches, so nobody starts the same thing. ${SHOW}`,
+  },
+  {
+    key: 'help',
+    title: 'Asking for help',
+    line: 'Ask the person who knows, by name, in the room where the topic lives.',
+    tryIt: 'Draft a question from me for the teammate best placed to answer it, about ',
+  },
+]
+
+// The moves behind every use, one line each.
+export const HOW_TO_MOVES: readonly { name: string; line: string }[] = [
+  { name: 'Tell', line: 'a decision and why, finished work and where it is, or a heads-up' },
+  { name: 'Ask', line: "a question to a teammate's session, by name" },
+  { name: 'Answer', line: "a reply to what's been asked of you" },
+  { name: '✓ Done and 👀 On it', line: "say you've dealt with a message, or that you're on it" },
+]
 
 // ---------------------------------------------------------------- people
 

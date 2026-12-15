@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { HOME, back, go, ownerOf, peopleOf, threadOf, timelineOf, makeAgentPrompt, whoTo, sentBy } from '../hooks/house-scene'
+import { HOME, HOW_TO_USE, back, go, ownerOf, peopleOf, threadOf, timelineOf, titleOf, makeAgentPrompt, whoTo, sentBy } from '../hooks/house-scene'
 import type { Screen } from '../hooks/house-scene'
 import { roomView } from '../hooks/room-scene'
 import type { Status } from '../hooks/room-scene'
@@ -695,5 +695,56 @@ test('with no other coffeehouse, or an older script, the top row is as it was: n
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Button', key: 'to-houses' })).toBeFalsy()
   expect((await ui.findAll({ type: 'Button' })).some(b => /^away-banner/.test(String(b.key)))).toBe(false)
+  await ui.unmount()
+})
+
+test('How to use is a page of its own, and each Try it only starts a draft, with nothing from the room in it', () => {
+  expect(titleOf({ kind: 'howto' })).toBe('How to use')
+  // Back from it is the room.
+  expect(back(go([HOME], { kind: 'howto' }))).toEqual([HOME])
+  // How teams use Coffeehouse, the most common first.
+  expect(HOW_TO_USE.map(u => u.title)).toEqual(['Onboarding a teammate', 'Pull request reviews', 'Incident resolution', 'Coordinating shared work', 'Asking for help'])
+  for (const u of HOW_TO_USE) {
+    expect(u.line.length).toBeGreaterThan(0)
+    // Try it asks the person's own Claude for a draft, or opens the command
+    // that makes one: the person sees it before anything goes.
+    expect(/^Draft |^\/coffeehouse:/.test(u.tryIt)).toBe(true)
+  }
+  // Keys are unique: each Try it is its own button.
+  expect(new Set(HOW_TO_USE.map(u => u.key)).size).toBe(HOW_TO_USE.length)
+})
+
+test('How to use opens from the top row: how teams use Coffeehouse, the moves, and Try it starts the draft in the chat', async ($, on) => {
+  const { filled, calls } = await house($, on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await pressKeyed(ui, 'howto')
+  const t = await texts(ui)
+  expect(t).toContain('How teams use Coffeehouse')
+  for (const u of HOW_TO_USE) {
+    expect(t).toContain(u.title)
+    expect(t).toContain(u.line)
+  }
+  expect(t).toContain('Your Claude drafts every message, and nothing goes without your yes.')
+  // A page, so no message box at its foot.
+  expect(await ui.find({ type: 'Input', key: 'say' })).toBeFalsy()
+  // Try it puts the start of a draft in the chat. Nothing is sent.
+  const sent = calls.length
+  await pressKeyed(ui, 'howto-try-incident')
+  expect(filled.splice(0)).toEqual([HOW_TO_USE.find(u => u.key === 'incident')!.tryIt])
+  expect(calls.length).toBe(sent)
+  // ‹ goes back to the room.
+  await pressKeyed(ui, 'back')
+  expect(await texts(ui)).toContain(LAUNCH)
+  await ui.unmount()
+})
+
+test('a terminal opens How to use from the top row too, and draws every use', async ($, on) => {
+  const { filled } = await house($, on, 'terminal')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await pressKeyed(ui, 'howto')
+  const t = await texts(ui)
+  for (const u of HOW_TO_USE) expect(t).toContain(u.title)
+  await pressKeyed(ui, 'howto-try-reviews')
+  expect(filled).toEqual([HOW_TO_USE.find(u => u.key === 'reviews')!.tryIt])
   await ui.unmount()
 })

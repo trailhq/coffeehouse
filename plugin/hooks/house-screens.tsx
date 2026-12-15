@@ -23,7 +23,7 @@ import { LOOK_CHOICES, agentBlob, characterSvg, lookOf } from './face-art'
 import { BADGE_SIZE, ON_BADGE, badgeColour, letters, preview, shortAgo } from './room-scene'
 import { pressedKey, pressing } from './pressed'
 import type { InRoom, People, Screen, Seat } from './house-scene'
-import { HOME, facesOf, initialsOf, reactionLine, seatLabel, seatOf, sentBy, threadOf, timelineOf, whoTo } from './house-scene'
+import { HOME, HOW_TO_MOVES, HOW_TO_USE, facesOf, initialsOf, reactionLine, seatLabel, seatOf, sentBy, threadOf, timelineOf, whoTo } from './house-scene'
 
 export type El = Pick<Elements['terminal'], 'Box' | 'Text' | 'Button' | 'Markdown'> & {
   Input?: Elements['terminal']['Input']
@@ -254,6 +254,11 @@ const LOGO_SVG = (() => {
 // The page it opens is open: the cog in the accent colour, no fill behind.
 const cogSvg = (open: boolean) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="${COG}" fill="${open ? '#d97757' : '#8a877f'}" fill-rule="evenodd"/></svg>`
+// How to use: a question mark in a ring, in the cog's colours.
+const helpSvg = (open: boolean) => {
+  const c = open ? '#d97757' : '#8a877f'
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><circle cx="8" cy="8" r="6.6" fill="none" stroke="${c}" stroke-width="1.4"/><path d="M6.1 6.3a1.95 1.95 0 1 1 2.7 1.8c-.5.2-.8.6-.8 1.1v.5" fill="none" stroke="${c}" stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="11.5" r=".85" fill="${c}"/></svg>`
+}
 
 // Where the tree's line turns from the owner's line to an agent: the
 // stroke in the middle, as the line is, rounded on the last one.
@@ -434,6 +439,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             <Text size="footnote">+ Invite</Text>
           </Button>
         )}
+        {moves ? howToPress() : null}
         {moves ? settingsPress() : null}
       </Box>
     </Box>
@@ -522,10 +528,17 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             {Pic ? <Pic key="to-rooms-icon" source={chevronSvg(open, open, true)} alt="" width={ICON} height={ICON} /> : <Text {...(open ? { color: 'claude' } : { dimColor: true })}>{open ? '▴' : '▾'}</Text>}
           </Box>
         )) : null}
+        {tools ? howToPress() : null}
         {tools ? settingsPress() : null}
       </Box>
     )
   }
+  const howToPress = () =>
+    press('howto', 'How to use Coffeehouse', () => (screen.kind === 'howto' ? act.back() : act.go({ kind: 'howto' })), (
+      <Box>
+        {Pic ? <Pic key="howto-icon" source={helpSvg(screen.kind === 'howto')} alt="" width={ICON} height={ICON} /> : <Text {...(screen.kind === 'howto' ? { color: 'claude' } : { dimColor: true })}>?</Text>}
+      </Box>
+    ))
   const settingsPress = () =>
     press('settings', 'Settings', () => (screen.kind === 'settings' ? act.back() : act.go({ kind: 'settings' })), (
       <Box>
@@ -1784,6 +1797,40 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // Settings: how faces look, shown, not described. Two choices, each with
   // three real faces from this room drawn that way.
   // Settings, a page of its own with ‹ back to where it was opened from.
+  // How teams use Coffeehouse: each use, what happens in the room, and a
+  // Try it that puts the start of a draft in the chat (nothing is sent from
+  // here); then the moves behind them all.
+  const howToScreen = () => (
+    <Box key="howto" flexDirection="column" gap="md" flexGrow={1} minHeight={0} {...(graphic ? { overflowY: 'scroll' as const } : {})}>
+      <Box key="howto-top" flexDirection="column" gap="sm" {...edge}>
+        {backRow()}
+        <Text weight="semibold">How teams use Coffeehouse</Text>
+        <Text key="howto-lead" size="footnote" dimColor wrap="wrap">It carries any discussion your team has. Try it puts the start of a draft in the chat, for you to send to your Claude.</Text>
+      </Box>
+      <Box key="howto-uses" flexDirection="column" gap="sm">
+        {HOW_TO_USE.map(u => (
+          <Box key={`howto-${u.key}`} flexDirection="column" gap="xs" {...(graphic ? { backgroundColor: CARD, paddingX: 'sm' as const, paddingY: 'sm' as const, ...round } : edge)}>
+            <Text key={`howto-${u.key}-t`} weight="semibold">{u.title}</Text>
+            <Text key={`howto-${u.key}-l`} dimColor wrap="wrap">{u.line}</Text>
+            <Box key={`howto-${u.key}-try-row`} flexDirection="row">
+              {press(`howto-try-${u.key}`, `Try it: ${u.title}`, () => act.fill(u.tryIt), <Text color="claude">Try it ›</Text>)}
+            </Box>
+          </Box>
+        ))}
+      </Box>
+      <Box key="howto-moves" flexDirection="column" gap="xs" {...edge}>
+        {small('howto-moves-h', 'The moves')}
+        {HOW_TO_MOVES.map(m => (
+          <Text key={`howto-move-${keyOf(m.name)}`} wrap="wrap">
+            <Text weight="semibold">{m.name}</Text>
+            {`: ${m.line}`}
+          </Text>
+        ))}
+        <Text key="howto-yes" wrap="wrap">Your Claude drafts every message, and nothing goes without your yes.</Text>
+      </Box>
+    </Box>
+  )
+
   const settingsScreen = () => {
     const sample = [people.me, ...people.others.slice(0, 1), people.me?.agents[0] ?? people.others.flatMap(s => s.agents)[0]].filter((s): s is Seat => Boolean(s))
     // One of two, so a radio on each row, the picked one filled; the two
@@ -1921,6 +1968,8 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         return peekScreen(s.name)
       case 'settings':
         return settingsScreen()
+      case 'howto':
+        return howToScreen()
       case 'houses':
         return housesScreen()
       default:
@@ -1932,7 +1981,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       ? addSheet()
       : screen.kind === 'newroom'
         ? newRoomSheet()
-        : screen.kind === 'settings' || screen.kind === 'houses'
+        : screen.kind === 'settings' || screen.kind === 'houses' || screen.kind === 'howto'
           ? null
           : screen.kind === 'peek'
           ? peekBar(screen.name)
