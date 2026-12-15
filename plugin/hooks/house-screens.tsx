@@ -1137,9 +1137,11 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     // line wraps between names where the pane is narrow.
     const shown = [...active, ...on.filter(s => !active.includes(s))].slice(0, 6)
     // Then who isn't named, as "2 idle · 5 away": it opens the list.
-    const idle = on.filter(s => !shown.includes(s)).length
+    const unnamed = on.filter(s => !shown.includes(s))
+    const more = unnamed.filter(s => active.includes(s)).length
+    const idle = unnamed.length - more
     const away = people.others.filter(s => !s.ghost && !s.isAgent && s.state === 'offline').length
-    const rest = [idle ? `${idle} idle` : '', away ? `${away} away` : ''].filter(Boolean).join(' · ')
+    const rest = [more ? `${more} active` : '', idle ? `${idle} idle` : '', away ? `${away} away` : ''].filter(Boolean).join(' · ')
     return (
       <Box key="people-line" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1} minWidth={0} {...edge}>
         <Text dimColor size="footnote">Here</Text>
@@ -1499,7 +1501,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         // In a terminal, a title and the way back, not a strip of initials.
         <Box key="people-top" flexDirection="row" alignItems="center" gap={1} {...edge}>
           {backRow()}
-          <Text weight="semibold">{`Who's here · ${people.others.filter(o => !o.ghost && o.state !== 'offline').length + 1} online`}</Text>
+          <Text weight="semibold">{`Who's here · ${people.others.filter(o => !o.ghost && !o.isAgent && o.state !== 'offline').length + 1} online`}</Text>
         </Box>
       ) : facesRow()}
       {alone ? aloneBlock() : null}

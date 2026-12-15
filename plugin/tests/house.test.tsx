@@ -374,6 +374,9 @@ test('in a terminal, who is here is one line on top, then For you', async ($, on
   // Who's here is one line of names, above For you.
   expect(at('Here')).toBeGreaterThan(-1)
   expect(at('Here')).toBeLessThan(at('For you'))
+  // The rooms are one line too, above For you, where no scroll is needed.
+  expect(at('Rooms')).toBeGreaterThan(at('Here'))
+  expect(at('Rooms')).toBeLessThan(at('For you'))
   expect(t).not.toContain("Here's what's up")
   expect(t.some(x => x.includes('Prats'))).toBe(true)
   await ui.unmount()

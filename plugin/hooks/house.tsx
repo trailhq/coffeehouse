@@ -507,8 +507,11 @@ function toFoot($: EngineInterface): void {
   void $.ui.scroll({ in: PANE, to: 'end' }).catch(() => undefined)
 }
 
-// Where home is the coffeehouse (Here's what's up, For you, Waiting on), it
-// opens at its top: in a terminal, at its foot, all but Rooms is out of sight.
+// In a terminal, where home is the coffeehouse (For you, Waiting on), the
+// pane opens at its top: at its foot, all but the last of it is out of
+// sight. Set as the pane opens; its first drawing with home does it, so a
+// coffeehouse not read yet when it opens still opens at the top.
+let topPending = false
 function toTop($: EngineInterface): void {
   void $.ui.scroll({ in: PANE, to: 'start' }).catch(() => undefined)
 }
@@ -532,10 +535,9 @@ async function openHouse($: EngineInterface): Promise<void> {
   // in a terminal that is about ten rows, and For you is out of sight. A
   // size the person dragged to still wins, and a pane docked beside the
   // transcript ignores it.
+  topPending = true
   await $.ui.open({ id: PANE, title: TITLE, rows: 24 })
-  const v = await read($, view)
-  if (v?.kind === 'room' && v.moves) toTop($)
-  else toFoot($)
+  toFoot($)
 }
 
 // ---------------------------------------------------------------- hooks
@@ -595,6 +597,10 @@ export const houseHooks: Hooks = on => {
     const { Box, Text, Button, Markdown, Input, ...rest } = $.ui.resolve(e)
     const v = await read($, view)
     if (!v) return <Text dimColor>Reading the coffeehouse…</Text>
+    if (topPending && v.kind === 'room' && v.moves) {
+      topPending = false
+      if (e.surface === 'terminal') toTop($)
+    }
     if (v.kind === 'error') {
       return (
         <Box flexDirection="column" gap="sm">
