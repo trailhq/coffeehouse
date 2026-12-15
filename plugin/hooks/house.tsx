@@ -56,6 +56,10 @@ const askTo = atom({ plugin: 'coffeehouse', key: 'houseTo' } as const, null as s
 const replyTo = atom({ plugin: 'coffeehouse', key: 'houseReplyTo' } as const, null as HouseReply | null, { shape: 'house-reply-1' })
 const sending = atom({ plugin: 'coffeehouse', key: 'houseSending' } as const, false)
 const forYouOnly = atom({ plugin: 'coffeehouse', key: 'houseForYou' } as const, false)
+// With Whose move from the status, its list (For you) is home; true shows
+// the room's timeline instead. Without it the pane is as it was.
+const roomOpen = atom({ plugin: 'coffeehouse', key: 'houseRoomOpen' } as const, false)
+const closedOpen = atom({ plugin: 'coffeehouse', key: 'houseClosedOpen' } as const, false)
 const faces = atom({ plugin: 'coffeehouse', key: 'houseFaces' } as const, 'initials' as FaceStyle)
 const look = atom({ plugin: 'coffeehouse', key: 'houseLook' } as const, null as CharacterLook | null, { shape: 'house-look-1' })
 const replyText = atom({ plugin: 'coffeehouse', key: 'houseReplyText' } as const, '')
@@ -385,6 +389,7 @@ async function openRoom($: EngineInterface, name: string, joined: boolean): Prom
     await update($, nav, () => [HOME])
     await update($, invite, () => null)
     await update($, forYouOnly, () => false)
+    await update($, roomOpen, () => false)
     await clearTarget($)
     await poll($)
   } catch (err) {
@@ -545,6 +550,8 @@ export const houseHooks: Hooks = on => {
         replyTo: await read($, replyTo),
         sending: await read($, sending),
         forYouOnly: await read($, forYouOnly),
+        roomOpen: await read($, roomOpen),
+        closedOpen: await read($, closedOpen),
         faces: await read($, faces),
         look: await read($, look),
         drawnReply: await read($, drawnReply),
@@ -594,6 +601,11 @@ export const houseHooks: Hooks = on => {
         more: () => void update($, shown, n => n + PAGE),
         toggleOffline: () => void update($, offlineOpen, o => !o),
         toggleForYou: () => void update($, forYouOnly, o => !o),
+        toggleRoom: () => void update($, roomOpen, o => !o),
+        toggleClosed: () => void update($, closedOpen, o => !o),
+        // A move's main action starts the sentence in Claude's prompt; the
+        // person presses Enter there, so nothing goes without them.
+        fill: text => void fill($, text),
         setFaces: style => void setFaces($, style),
         setLook: chosen => void setLook($, chosen),
         type: text => void typeFoot($, text),

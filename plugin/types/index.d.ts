@@ -37,6 +37,26 @@ export type Reaction = { who: string; what: 'done' | 'seen' }
 // for a review message, its stage and the pull request's link.
 // The message a reply answers: who wrote it and its words whole.
 export type RepliedTo = { seq: number; from: string; body: string }
+// One item of Whose move: a subject between the person and one other
+// person, a pull request or a single ask. `seq` is the message the row
+// opens; `body` its words, so it opens when the history no longer holds it.
+export type MoveKind = 'review' | 'answer' | 'fix' | 'approved' | 'changes' | 'comments' | 'waiting' | 'closed'
+export type Move = {
+  key: string
+  seq: number
+  who: string
+  from?: string
+  kind: MoveKind
+  line: string
+  ago: string
+  times?: number
+  pr?: { url: string; number: number; repo: string; title?: string; state: 'open' | 'merged' | 'closed' }
+  draft?: string
+  body?: string
+  why?: string
+  others?: string[]
+}
+export type Moves = { yours: Move[]; waiting: Move[]; closed: Move[]; github: 'on' | 'off' }
 export type NeedsYou = Badge & { seq: number; from: string; kind: string; to: string[]; body: string; ago: string; agent?: string; mine: 'done' | 'seen' | null; reactions: Reaction[]; draft?: string; replyTo?: RepliedTo; review?: { kind: 'request' | 'findings' | 'fixes' | 'waiting' | 'decisions'; pr: string } }
 export type Fresh = Badge & { seq: number; from: string; kind: string; to: string[]; replyToMe: boolean; body: string; ago: string; agent?: string }
 
@@ -110,6 +130,9 @@ export type RoomView =
       // many in all. Empty from an older script.
       needsYou: NeedsYou[]
       needsYouCount: number
+      // Whose move (server/src/moves.mjs): what is the person's to do, what
+      // they wait on, and what GitHub closed. Null from an older script.
+      moves: Moves | null
       // A hand-over of the coffeehouse: an offer to me (Accept, Decline), my
       // own offer waiting on someone (Cancel), and the last one made, until
       // this folder's pane has said it. Null when there is none.
@@ -311,6 +334,10 @@ declare module 'claude-code' {
       houseReplyTo: Shaped<HouseReply | null>
       houseSending: boolean
       houseForYou: boolean
+      // With Whose move, the room's timeline is open instead of For you.
+      houseRoomOpen: boolean
+      // Whose move's closed list, open under its line.
+      houseClosedOpen: boolean
       houseFaces: FaceStyle
       houseLook: Shaped<CharacterLook | null>
       // What is typed in the reply box under a message and in New room's

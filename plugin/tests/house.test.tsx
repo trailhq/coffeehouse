@@ -249,6 +249,43 @@ test('the room is a timeline: rooms as pills, oldest message first, what needs y
   await ui.unmount()
 })
 
+// Whose move, as check-inbox gives it: a review and an ask for me, an ask
+// of mine waiting, and a pull request GitHub merged.
+const PR37 = { url: 'https://github.com/acme/app/pull/37', number: 37, repo: 'app', title: 'Rewrite the README', state: 'open' }
+const MOVES = {
+  yours: [
+    { key: 'github.com/acme/app#37|Rushabh', seq: 194, who: 'Rushabh', from: 'Rushabh', kind: 'review', line: 'Review PR 37 · Rewrite the README', ago: '12m', pr: PR37, body: 'Can you review PR 37 today?' },
+    { key: 'seq:150|Prats', seq: 150, who: 'Prats', from: 'Prats', kind: 'answer', line: 'Which relay do we deploy first?', ago: '2h', body: 'Which relay do we deploy first?' },
+  ],
+  waiting: [{ key: 'seq:120|Anay', seq: 120, who: 'Anay', kind: 'waiting', line: 'Can you try the invite link?', ago: '1d', body: 'Can you try the invite link?' }],
+  closed: [{ key: 'github.com/acme/app#36|Rushabh', seq: 100, who: 'Rushabh', kind: 'closed', line: 'PR 36 · Get the repo ready', why: 'merged on GitHub', ago: '2d', pr: { ...PR37, number: 36, state: 'merged' }, others: [] }],
+  github: 'on',
+}
+
+test('with Whose move, For you is home: your moves, what waits, what closed, and the room a tab away', async ($, on) => {
+  const { filled } = await house($, on, 'desktop', true, { ...STATUS, moves: MOVES } as unknown as Status)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const t = await texts(ui)
+  expect(t).toContain('For you')
+  expect(t).toContain('Review PR 37 · Rewrite the README')
+  expect(t).toContain('Which relay do we deploy first?')
+  expect(t).toContain('Waiting on')
+  expect(t).toContain('Can you try the invite link?')
+  expect(t.some(x => x.includes('1 closed on GitHub'))).toBe(true)
+  expect(t).not.toContain(LAUNCH)
+  // The room's timeline is one press away, and back.
+  await pressKeyed(ui, 'tab-room')
+  expect(await texts(ui)).toContain(LAUNCH)
+  await pressKeyed(ui, 'tab-moves')
+  expect(await texts(ui)).not.toContain(LAUNCH)
+  // A review opens with its one action, which starts the sentence in
+  // Claude's prompt; the person presses Enter there.
+  await pressKeyed(ui, 'mv-github_com_acme_app_37_Rushabh')
+  await pressKeyed(ui, 'mv-main')
+  expect(filled.at(-1)).toBe('Review https://github.com/acme/app/pull/37 (Rushabh asked in #194)')
+  await ui.unmount()
+})
+
 test('every screen opens from the room in one press and goes back to it', async ($, on) => {
   await house($, on)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })

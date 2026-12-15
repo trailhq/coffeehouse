@@ -54,6 +54,7 @@
 
 // First, so a Node too old to run the rest says so and stops.
 import "../server/src/node-version.mjs";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -61,6 +62,8 @@ import { agentName, agentTag, clientFeatures, declaredFeatures, hint, recipientN
 import { badgeOf, plainLook } from "../server/src/badge.mjs";
 import { clearAnswered, firstWords, headlineItems, needsYou, newRoomOffer, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
 import { cleanLabel, githubRemoteRepo, repoInvite } from "../server/src/invite.mjs";
+import { MAX as PRS_MAX, STALE_MS as PRS_STALE_MS, readCache as readPrCache, refresh as refreshPrs, stale as prsStale, writeCache as writePrCache } from "../server/src/pr-state.mjs";
+import { PR_DAYS, movesOf, prRefOf, roomRepo } from "../server/src/moves.mjs";
 import { originUrl, repoTop } from "../server/src/repo.mjs";
 import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
 import { heldReviews, insideDir, plainReview, reviewAsksWaiting, reviewsRoot } from "../server/src/review.mjs";
@@ -129,7 +132,7 @@ const NOTE_OFFER_MS = 60 * 60 * 1000;
 const NEWCOMER_MS = 10 * 60 * 1000;
 
 let emitted = false;
-const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "inside", "skill", "switch", "look"].includes(event);
+const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "inside", "skill", "switch", "look", "prs"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 // The session's folder, as its hooks see it: the one it's in now, wherever
@@ -183,6 +186,20 @@ if (event === "skill") {
 }
 if (event === "status") {
   printStatus();
+  process.exit(0);
+}
+// Whose move's pull request state, read again with the person's own gh, in
+// the background (see prsDue): the status only ever reads the kept file.
+if (event === "prs") {
+  if (room) {
+    try {
+      const cache = await refreshPrs(homeDir(), prRefs(readPrCache(homeDir())));
+      // The first read learns which hosts gh is signed in to; the pull
+      // requests on them are read now too, not five minutes later.
+      const refs = prRefs(cache);
+      if (refs.length && prsStale(cache, refs)) await refreshPrs(homeDir(), refs);
+    } catch {}
+  }
   process.exit(0);
 }
 if (event === "person") {
@@ -973,6 +990,7 @@ function printStatus() {
   const replies = fresh.filter((m) => m.replyToMe);
   const others = (s.members || []).filter((m) => m !== room.name && isPlainName(m));
   const { joined, everSeen } = noteJoins(others);
+  const moves = whoseMove(reactions, drafts, [room.name, ...others]);
   emit({
     inRoom: true,
     autoAnswer: settings(homeDir()).autoAnswer === true,
@@ -1084,6 +1102,10 @@ function printStatus() {
       ...repliedTo(m, bySeq),
       ...personBadge(plain(m.from)),
     })),
+    // Whose move, for the room pane's For you: what is the person's to do
+    // (answer, review, fix, merge), what they wait on, and what GitHub
+    // closed. A field older panes don't read.
+    moves,
     // The questions themselves, oldest first, for the room pane: the ones
     // that need me, and the ones set aside.
     questions: asked(needs),
@@ -1132,6 +1154,67 @@ function printStatus() {
     update: newerAvailable(),
     latest: latest ? { seq: latest.seq, from: isPlainName(latest.from) ? latest.from : "a teammate", kind: latest.kind } : null,
   });
+}
+
+// Whose move (server/src/moves.mjs): each subject between the person and
+// one other person, a pull request or a single ask, and whose turn it is.
+// From the room's messages and their reactions, and from the pull request
+// state last read with the person's own gh (server/src/pr-state.mjs); with
+// no gh or no sign-in, from the room alone.
+function whoseMove(reactions, drafts, names) {
+  const home = homeDir();
+  const cache = readPrCache(home);
+  const done = new Set();
+  const doneBy = new Map();
+  for (const [seq, list] of reactions) {
+    for (const r of list) {
+      if (r.what !== "done") continue;
+      doneBy.set(seq, [...(doneBy.get(seq) ?? []), r.who]);
+      if (r.who === room.name) done.add(seq);
+    }
+  }
+  const signedIn = Boolean(cache.hosts?.length);
+  const found = movesOf({ messages: store.messages(), me: room.name, myLogin: cache.login ?? null, prs: cache.prs ?? {}, done, doneBy, drafts, names, hosts: signedIn ? cache.hosts : ["github.com"] });
+  prsDue(cache);
+  // Names as the rest of the status gives them; the two that name nobody stay.
+  const named = (who) => (who === "No one" || who === "the room" || isPlainName(who) ? who : "a teammate");
+  const item = ({ at, ...x }) => ({ ...x, who: named(x.who), ...(x.from ? { from: named(x.from) } : {}), ...(typeof x.body === "string" ? { body: whole(x.body) } : {}), ...(x.others ? { others: x.others.map(named) } : {}) });
+  return { yours: found.yours.map(item), waiting: found.waiting.map(item), closed: found.closed.map(item), github: signedIn ? "on" : "off" };
+}
+
+// The pull requests the room's messages name, on the hosts the person's gh
+// is signed in to: those in messages to or from the person first, since
+// only they can be the person's move, then the rest, newest first.
+function prRefs(cache, { mineOnly = false, hosts = cache.hosts?.length ? cache.hosts : [] } = {}) {
+  if (!hosts.length) return [];
+  const live = store.messages().filter((m) => !m.status && typeof m.body === "string");
+  const repo = roomRepo(live);
+  const mine = (m) => m.from === room.name || (Array.isArray(m.to) && m.to.includes(room.name));
+  // A message older than a pull request item stays can't make one.
+  const newest = [...live].reverse().filter((m) => Date.now() - (m.ts ?? 0) <= PR_DAYS * 24 * 60 * 60 * 1000);
+  const refs = new Map();
+  for (const m of [...newest.filter(mine), ...(mineOnly ? [] : newest.filter((m) => !mine(m)))]) {
+    if (refs.size >= PRS_MAX) break;
+    const ref = prRefOf(m, { repo, hosts });
+    if (ref && !refs.has(ref.key)) refs.set(ref.key, ref);
+  }
+  return [...refs.values()];
+}
+
+// Starts a read of GitHub in the background when the sign-in hasn't been
+// looked at today or a pull request's state is older than five minutes, at
+// most once in five minutes, so a status that runs every few seconds never
+// waits on gh or starts it again and again. Only once the room names a pull
+// request in a message to or from the person: until then gh isn't run.
+function prsDue(cache, now = Date.now()) {
+  if (!prRefs(cache, { mineOnly: true, hosts: cache.hosts?.length ? cache.hosts : ["github.com"] }).length) return;
+  const loginDue = !cache.loginAt || now - cache.loginAt > 24 * 60 * 60 * 1000;
+  if (!loginDue && !prsStale(cache, prRefs(cache), now)) return;
+  if (now - (cache.triedAt ?? 0) < PRS_STALE_MS) return;
+  try {
+    writePrCache(homeDir(), { ...cache, triedAt: now });
+    spawn(process.execPath, [fileURLToPath(import.meta.url), "prs"], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+  } catch {}
 }
 
 function handOverStatus() {

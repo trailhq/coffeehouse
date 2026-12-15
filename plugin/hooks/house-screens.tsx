@@ -18,7 +18,7 @@
 // Every screen goes back with its ‹ or ✕ and with Esc.
 
 import type { Elements, RenderElement, RenderNode, UiPressArgument } from 'claude-code'
-import type { CharacterLook, FaceStyle, Heard, HouseReply, MadeInvite, NeedsYou } from '../types'
+import type { CharacterLook, FaceStyle, Heard, HouseReply, MadeInvite, Move, NeedsYou } from '../types'
 import { LOOK_CHOICES, agentBlob, characterSvg, lookOf } from './face-art'
 import { BADGE_SIZE, ON_BADGE, badgeColour, letters, preview, shortAgo } from './room-scene'
 import { pressedKey, pressing } from './pressed'
@@ -55,6 +55,9 @@ export type Actions = {
   more: () => void
   toggleOffline: () => void
   toggleForYou: () => void
+  toggleRoom: () => void
+  toggleClosed: () => void
+  fill: (text: string) => void
   setFaces: (style: FaceStyle) => void
   // Your own character, or null for the one picked from your name.
   setLook: (chosen: CharacterLook | null) => void
@@ -90,6 +93,8 @@ export type HouseData = {
   replyTo: HouseReply | null
   sending: boolean
   forYouOnly: boolean
+  roomOpen: boolean
+  closedOpen: boolean
   faces: FaceStyle
   look: CharacterLook | null
   drawnReply: string | null
@@ -276,11 +281,17 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   const keyOf = (s: string) => s.replace(/[^A-Za-z0-9_-]/g, '_')
   const keep = (xs: (RenderNode | null | false)[]) => xs.filter((c): c is RenderNode => Boolean(c))
 
+  // Whose move: the person's moves and waits by the message each opens.
+  const moves = view.moves
+  const moveAt = (seq: number): Move | null => (moves ? ([...moves.yours, ...moves.waiting].find(x => x.seq === seq) ?? null) : null)
   const find = (seq: number): Msg | null => {
     const h = heard.find(x => x.seq === seq)
     const n = needs.get(seq)
     if (h) return n ? { ...h, needs: n } : h
-    if (!n) return null
+    if (!n) {
+      const mv = moveAt(seq)
+      return mv ? { seq: mv.seq, from: mv.from ?? mv.who, kind: 'ask', to: me ? [me] : [], ago: mv.ago, minutes: 0, body: mv.body ?? mv.line, reactions: [] } : null
+    }
     return { seq: n.seq, from: n.from, kind: n.kind, to: n.to, ago: n.ago, minutes: 0, body: n.body, reactions: n.reactions, agent: n.agent, colour: n.colour, initials: n.initials, needs: n }
   }
   const forMe = (m: Msg) => Boolean(m.needs && m.needs.mine !== 'done')
@@ -476,7 +487,22 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             </Box>
           ))}
         </Box>
-        {n && !open
+        {moves && !open ? (
+          <Box key="mv-tabs" flexDirection="row" alignItems="center" gap="xs" flexShrink={0}>
+            {press('tab-moves', d.roomOpen ? 'Show what is for you' : 'For you', d.roomOpen ? act.toggleRoom : () => undefined, (
+              <Box flexDirection="row" alignItems="center" gap="xs">
+                <Text size="footnote" weight={d.roomOpen ? 'regular' : 'semibold'} dimColor={d.roomOpen}>For you</Text>
+                {moves.yours.length ? <Text size="footnote" color="claude" weight="semibold">{String(moves.yours.length)}</Text> : null}
+              </Box>
+            ), !d.roomOpen)}
+            {press('tab-room', d.roomOpen ? 'Room' : 'Show every message', d.roomOpen ? () => undefined : act.toggleRoom, (
+              <Box flexDirection="row" alignItems="center" gap="xs">
+                <Text size="footnote" weight={d.roomOpen ? 'semibold' : 'regular'} dimColor={!d.roomOpen}>Room</Text>
+                {view.freshCount && !d.roomOpen ? <Text size="footnote" dimColor>{String(view.freshCount)}</Text> : null}
+              </Box>
+            ), d.roomOpen)}
+          </Box>
+        ) : n && !open
           ? press('for-you', d.forYouOnly ? 'Show every message' : `Show only the ${n} for you`, act.toggleForYou, (
               <Box flexDirection="row" alignItems="center" gap="xs">
                 <Text size="footnote" weight={d.forYouOnly ? 'semibold' : 'regular'} dimColor={!d.forYouOnly}>For you</Text>
@@ -673,10 +699,114 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     )
   }
 
+  // ------------------------------------------------------------ whose move
+
+  // A move as a row: the other person's face, their name and how long it
+  // has waited, then one line. The whole row opens it; nothing else on it.
+  const rowPress = (key: string, label: string, onPress: () => void, child: RenderNode) => (
+    <Box key={`${key}-at`} flexDirection="column" {...PRESS.out}>
+      <Button key={pressedKey(key)} label={label} plain onPress={pressing(key, onPress)} hover={{ color: 'text' }}>
+        {graphic ? <Box {...PRESS.in}>{child}</Box> : child}
+      </Button>
+    </Box>
+  )
+  const nobody = (who: string) => who === 'No one' || who === 'the room'
+  const moveRow = (x: Move, quietRow: boolean) => {
+    const k = `mv-${keyOf(x.key)}`
+    const seat = nobody(x.who) ? null : seatOf(people, x.who)
+    const f = { name: x.who, colour: seat?.colour, initials: nobody(x.who) ? '?' : (seat?.initials ?? initialsOf(x.who)), isAgent: seat?.isAgent, role: seat?.role, look: seat?.look }
+    const meta = [x.ago, x.times ? `asked ${x.times} times` : ''].filter(Boolean).join(' · ')
+    return rowPress(k, `Open: ${x.who}, ${x.line}`, () => act.go({ kind: 'message', seq: x.seq }), (
+      <Box flexDirection="row" alignItems="flex-start" gap={1} minWidth={0}>
+        <Box flexShrink={0} alignItems="flex-start">{face(`${k}-face`, f, 28, seat?.state)}</Box>
+        <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+          <Text wrap="truncate-end">
+            <Text weight="semibold" dimColor={quietRow}>{x.who}</Text>
+            <Text size="caption" dimColor>{`\u2002${meta}`}</Text>
+          </Text>
+          <Text wrap="truncate-end" dimColor={quietRow}>{x.line}</Text>
+        </Box>
+      </Box>
+    ))
+  }
+  const sectionHead = (key: string, title: string, n: number, lit: boolean) => (
+    <Box key={key} flexDirection="row" alignItems="center" gap="xs" {...edge}>
+      <Text size="footnote" weight="semibold">{title}</Text>
+      {n ? <Text size="footnote" weight="semibold" {...(lit ? { color: 'claude' } : { dimColor: true })}>{String(n)}</Text> : null}
+    </Box>
+  )
+  const movesScreen = () => {
+    const mv = moves!
+    return (
+      <Box key="moves" flexDirection="column" gap="md" flexGrow={1}>
+        {facesRow()}
+        {view.connected ? null : <Box key="offline-at" {...edge}>{small('offline', 'Reconnecting…')}</Box>}
+        <Box key="mv-yours" flexDirection="column" gap="xs">
+          {sectionHead('mv-yours-h', 'For you', mv.yours.length, true)}
+          {mv.yours.length ? mv.yours.map(x => moveRow(x, false)) : <Box key="mv-none" {...edge}>{small('mv-none-t', 'Nothing for you right now.')}</Box>}
+        </Box>
+        {mv.waiting.length ? (
+          <Box key="mv-waiting" flexDirection="column" gap="xs">
+            {sectionHead('mv-waiting-h', 'Waiting on', mv.waiting.length, false)}
+            {mv.waiting.map(x => moveRow(x, true))}
+          </Box>
+        ) : null}
+        <Box key="mv-foot" flexDirection="column" gap="xs">
+          {mv.closed.length
+            ? press('mv-closed', d.closedOpen ? 'Hide what closed' : 'Show what closed on GitHub', act.toggleClosed, (
+                <Text size="footnote" dimColor>{`✓ ${mv.closed.length} closed on GitHub ${d.closedOpen ? '▴' : '▾'}`}</Text>
+              ))
+            : null}
+          {d.closedOpen
+            ? mv.closed.map(x => (
+                <Box key={`mv-c-${keyOf(x.key)}`} flexDirection="column" {...edge}>
+                  <Text size="footnote" wrap="truncate-end">{x.line}</Text>
+                  {small(`mv-c-${keyOf(x.key)}-why`, `${x.why ?? 'closed'} · ${x.ago}`)}
+                </Box>
+              ))
+            : null}
+        </Box>
+      </Box>
+    )
+  }
+
+  // On an opened move: its one main action, which starts the sentence in
+  // Claude's prompt (the person presses Enter there), and Done.
+  const moveActs = (m: Msg) => {
+    const x = moveAt(m.seq)
+    if (!x || !moves?.yours.includes(x)) return null
+    const pr = x.pr
+    const where = pr ? `${pr.url}` : ''
+    const main =
+      x.kind === 'review' && pr
+        ? { label: 'Review it', text: `Review ${where} (${x.who} asked in #${x.seq})` }
+        : (x.kind === 'changes' || x.kind === 'comments') && pr
+          ? { label: 'Fix it', text: `Apply ${x.who}'s review on ${where}` }
+          : x.kind === 'fix' && pr
+            ? { label: 'Fix it', text: `Apply ${x.who}'s notes in #${x.seq} on ${where}` }
+            : x.kind === 'approved' && pr
+              ? { label: 'Merge it', text: `Merge ${where}` }
+              : null
+    const prLine = pr ? `${pr.title ? pr.title : `PR ${pr.number}`} · ${pr.state}` : null
+    return (
+      <Box key="mv-acts" flexDirection="column" gap="xs">
+        {prLine ? small('mv-acts-pr', prLine) : null}
+        <Box flexDirection="row" alignItems="center" gap="sm" flexWrap="wrap">
+          {main ? <Button key="mv-main" label={main.label} variant="primary" onPress={() => act.fill(main.text)} /> : <Button key="mv-answer" label={`Answer ${x.who}`} variant="primary" onPress={() => act.replyTo({ seq: m.seq, from: m.from, kind: m.kind })} />}
+          {main ? null : <Button key="mv-draft" label="✻ Draft" variant="secondary" onPress={() => act.draft({ seq: m.seq, from: m.from, kind: m.kind })} />}
+          <Button key="mv-done" label="✓ Done" variant="secondary" onPress={() => { act.react(m, 'done'); act.back() }} />
+        </Box>
+      </Box>
+    )
+  }
+
   const roomScreen = () => {
+    if (moves && !d.roomOpen) return movesScreen()
+    // With Whose move, its list is For you, so the room shows every message.
+    const onlyForYou = d.forYouOnly && !moves
     const forYou = view.needsYou.map(n => find(n.seq)).filter((m): m is Msg => m !== null && forMe(m))
     const seqs = new Set(heard.map(h => h.seq))
-    const all = d.forYouOnly
+    const all = onlyForYou
       ? forYou
       : [...timelineOf(heard).map(h => find(h.seq) ?? h), ...forYou.filter(m => !seqs.has(m.seq))].sort((a, b) => b.seq - a.seq)
     const shown = all.slice(0, d.shown).reverse()
@@ -709,7 +839,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         {facesRow()}
         {view.connected ? null : <Box key="offline-at" {...edge}>{small('offline', 'Reconnecting…')}</Box>}
         <Box key="timeline" flexDirection="column" flexGrow={1} {...(graphic ? { justifyContent: 'flex-end' as const } : { gap: 'sm' as const, minHeight: 0 })}>
-          {rows.length ? rows : alone && !d.forYouOnly ? aloneBlock() : <Box key="empty-at" {...edge}>{small('empty', d.forYouOnly ? 'Nothing waits on you.' : 'Nothing here yet. Say what you’re on below.')}</Box>}
+          {rows.length ? rows : alone && !onlyForYou ? aloneBlock() : <Box key="empty-at" {...edge}>{small('empty', onlyForYou ? 'Nothing waits on you.' : 'Nothing here yet. Say what you’re on below.')}</Box>}
         </Box>
       </Box>
     )
@@ -740,12 +870,12 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             <Markdown key="msg-body" text={m.body} />
             {waiting ? small('msg-wait', `○ Waiting on ${w.to === 'room' ? 'the room' : w.to}`) : null}
             {reacted ? small('msg-react', reacted) : null}
-            {mine ? (
+            {moveActs(m) ?? (mine ? (
               <Box key="msg-acts" flexDirection="row" gap="sm" flexWrap="wrap">
                 <Button key="done" label="✓ Done" variant="secondary" onPress={() => act.react(m, 'done')} />
                 {m.needs!.mine !== 'seen' ? <Button key="seen" label="👀 On it" variant="secondary" onPress={() => act.react(m, 'seen')} /> : null}
               </Box>
-            ) : null}
+            ) : null)}
           </Box>
         </Box>
         {t.replies.map(r => {
