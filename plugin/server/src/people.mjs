@@ -234,22 +234,20 @@ export function actsInSession(home, userHome = os.homedir()) {
 }
 
 // Whether a turn nobody typed, woken from message `since` on, may run what
-// the session's own permissions allow: only when every message meant for this
-// member from there on is from a person marked `acts`. One from anyone else
-// holds the whole turn: the agent can't tell which message a tool call is
-// for, so neither can this. Other people's notes to the room don't hold it,
-// because such a turn is never shown them (shownToActs). A review request still open from before is shown
+// the session's own permissions allow: only for messages from people marked
+// `acts`, which are all it is shown (shownToActs): the agent can't tell which
+// message a tool call is for, so nobody else's words may be in front of it.
+// What anyone else asked gets a turn of its own, for words only. A review request still open from before is shown
 // by the inbox too, so one from anyone else holds it as well. Returns whose
 // messages they are, or null.
 export function actsFor(s, store, { home, since } = {}) {
   if (!actsInSession(home) || !Number.isInteger(since) || since < 1 || !store.room()) return null;
   const me = store.room().name;
   const where = whereOf(store);
-  const ctx = store.forMeContext();
   const marked = (m) => entryFor(s, m, where)?.acts === true;
-  const put = store.messages().filter((m) => m.seq >= since && m.from !== me && (marked(m) || store.forMe(m, ctx)));
+  const put = store.messages().filter((m) => m.seq >= since && m.from !== me && marked(m));
   if (!put.length) return null;
-  return [...put, ...reviewAsksOpen(store)].every(marked) ? put.map((m) => ({ seq: m.seq, from: m.from })) : null;
+  return reviewAsksOpen(store).every(marked) ? put.map((m) => ({ seq: m.seq, from: m.from })) : null;
 }
 
 // Of these messages, the ones such a turn is shown: the marked people's and

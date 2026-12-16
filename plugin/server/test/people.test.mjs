@@ -420,10 +420,10 @@ test("by name only counts for nothing where a stranger can join", () => {
   actFor(home, store, "Rushabh");
   actFor(home, store, "Maya");
   assert.deepEqual(actsForNames(settings(home), store), ["Maya"]);
-  assert.equal(actsFor(settings(home), store, { home, since: 1 }), null, "anyone could have taken that name");
-  assert.deepEqual(actsFor(settings(home), store, { home, since: 2 }), [{ seq: 2, from: "Maya" }]);
+  assert.deepEqual(actsFor(settings(home), store, { home, since: 1 }), [{ seq: 2, from: "Maya" }], "not Rushabh: anyone could have taken that name");
   store.appendMessage(ask(3, { from: "Maya", login: "not-maya" }));
-  assert.equal(actsFor(settings(home), store, { home, since: 2 }), null, "the name under another login is somebody else");
+  assert.deepEqual(actsFor(settings(home), store, { home, since: 2 }).map((a) => a.seq), [2], "the name under another login is somebody else");
+  assert.deepEqual(shownToActs(settings(home), store, store.messages()).map((m) => m.seq), [2]);
 });
 
 test("the mode tool marks and unmarks people, alone, and says who has it", async () => {
@@ -480,11 +480,18 @@ test("the hook script says whether a woken turn may run tools, from the store at
   assert.equal(hook(r, "acts", ["2", "s1"]).ok, false, "another wake's number");
   assert.equal(hook(r, "acts", ["x", "s1"]).ok, false);
 
-  // Someone else writes while the turn runs: held from the next call on.
-  r.store.appendMessage(ask(2, { from: "Sam" }));
-  assert.equal(hook(r, "acts", ["1", "s1", "Bash"]).ok, false);
-  assert.equal(hook(r, "status", [], {}, "wake").acts, undefined);
-  assert.equal(logged(r.home).split("\n").filter(Boolean).length, 3, "and nothing more is written");
+  // Someone else writes while the turn runs: it isn't shown to the turn, and
+  // gets one of its own, for words only.
+  updateSettings(r.home, { mode: "auto", autoAnswer: true, modeAt: 1 });
+  r.store.appendMessage(ask(2, { from: "Sam", ts: Date.now() - 60 * 60 * 1000 }));
+  r.store.appendMessage(ask(3));
+  assert.equal(hook(r, "wake", ["3", "the rules", "s1"]).claimed, true);
+  assert.deepEqual(hook(r, "acts", ["3", "s1"]).recent, 2, "Priya's two");
+  r.store.markRead(3);
+  assert.equal(hook(r, "status", [], {}, "wake").openAsk?.seq, 2);
+  assert.equal(hook(r, "wake", ["2", "the rules", "s1"]).claimed, true);
+  assert.equal(hook(r, "acts", ["2", "s1"]).ok, false);
+  assert.equal(hook(r, "wake", ["2", "the rules", "s1"]).claimed, false, "once");
 });
 
 test("a wake's turn starts at the first unread message, whoever it is from", () => {
@@ -494,7 +501,7 @@ test("a wake's turn starts at the first unread message, whoever it is from", () 
   actFor(r.home, r.store, "Priya");
   hook(r, "wake", ["2", "the rules", "s1"]);
   assert.equal(r.store.hookState().wakeSinces["2"], 1);
-  assert.equal(hook(r, "acts", ["2", "s1"]).ok, false, "Sam's note is still unread, and the turn will read it");
+  assert.equal(hook(r, "acts", ["2", "s1"]).recent, 1, "Sam's note is still unread, and the turn isn't shown it");
   assert.deepEqual(noteWakeSince({ 1: 1 }, 2, 2), { 1: 1, 2: 2 });
   assert.equal(Object.keys(Array.from({ length: 30 }).reduce((all, _, i) => noteWakeSince(all, i + 1, i + 1), {})).length, 20, "only the last few are kept");
 });
@@ -673,5 +680,7 @@ test("in a turn that may run tools a marked person's note is answered too, once,
   store.appendMessage({ seq: 3, ts: Date.now(), from: "Alex", kind: "answer", to: ["Rushabh"], reply_to: 1, body: "Done." });
   assert.equal(actsMayReply(store, askers, 1, []), false, "once");
   store.appendMessage(ask(4, { from: "Sam", body: "me too?" }));
-  assert.equal(actsFor(settings(home), store, { home, since: 1 }), null, "a message to the agent from anyone else still holds the turn");
+  assert.deepEqual(actsFor(settings(home), store, { home, since: 1 }).map((a) => a.seq), [1], "someone else's question doesn't hold it: the turn isn't shown it");
+  assert.equal(actsFor(settings(home), store, { home, since: 4 }), null, "a turn for their question alone runs nothing");
+  assert.ok(!shownToActs(settings(home), store, store.messages()).some((m) => m.from === "Sam"));
 });

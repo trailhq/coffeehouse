@@ -1755,7 +1755,7 @@ tool(
     const all = view.unread();
     const unread = marked_only ? shownToActs(settings(home), view, all) : all;
     const hidden = all.length - unread.length;
-    const others = hidden ? `\n\n${hidden} other message${hidden === 1 ? "" : "s"} to the room, from people tools don't run for, not shown in this turn.` : "";
+    const others = hidden ? `\n\n${hidden} other message${hidden === 1 ? "" : "s"} to the room, from ${[...new Set(all.filter((m) => !unread.includes(m)).map((m) => m.from))].slice(0, 5).join(", ")}, not shown in this turn. Tell your user.` : "";
     // What the person marked in the room pane, which Claude can't otherwise
     // know: a line after the messages.
     const marked = reactionsToTell(view);
