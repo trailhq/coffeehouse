@@ -269,3 +269,29 @@ test("sharing a room just started: a draft first, except in auto, where asking t
   assert.match(auto, /If they only asked for the room, send nothing/);
   assert.doesNotMatch(auto, /Send it\?/);
 });
+
+test("a decision waiting in another room of the coffeehouse is the person's there too", () => {
+  const r = room();
+  setMode(r.home, "auto");
+  const rid = "a".repeat(32);
+  r.store.saveRooms([{ id: rid, name: "pricing", visibility: "public", joined: true, members: ["Alex", "Priya"], lastSeq: 2 }]);
+  const pricing = r.store.inner(rid);
+  pricing.appendMessage(ask(1, { body: "Can I have access to billing?" }));
+  pricing.appendMessage(mine(2, { reply_to: 1, passed: true }));
+  const check = (send) => hook(r, "sendcheck", [JSON.stringify({ kind: "answer", reply_to: 1, body: "Approved.", ...send })]);
+  const there = check({ room: "pricing" });
+  assert.equal(there.passedOn, true);
+  assert.equal(there.asker, "Priya");
+  assert.deepEqual(check({ room: "pricing", kind: "tell", reply_to: undefined, to: ["Priya"], body: "You can have access." }).waiting, { seq: 1, from: "Priya" });
+  assert.equal(check({ room: "main" }).passedOn, false, "nothing waits in main");
+  assert.equal(check({ room: "nowhere" }).passedOn, false, "no such room: the send tool refuses it");
+});
+
+test("naming the coffeehouse they are in is the same as leaving it out", () => {
+  const r = room();
+  setMode(r.home, "auto");
+  const check = (house) => hook(r, "sendcheck", [JSON.stringify({ kind: "tell", to: ["Priya"], body: "Done.", room: "main", house })]);
+  assert.equal(check(path.basename(r.folder)).own, true);
+  assert.equal(check(path.basename(r.folder)).here, true);
+  assert.equal(check("other").own, undefined);
+});

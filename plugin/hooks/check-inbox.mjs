@@ -90,7 +90,7 @@ import { noteSessionFresh, notePrompt, nobodyThere, promptNote } from "../server
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
 import { noteWakeSince, STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, noteAutomaticAnswer, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
-import { MAIN_ROOM, PENDING_MS, Store, claimMemberWake, closesAsk, findHouse, otherHouses, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom, updateSettings } from "../server/src/store.mjs";
+import { MAIN_ROOM, PENDING_MS, Store, claimMemberWake, closesAsk, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom, updateSettings } from "../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features and
 // --agent flags. --agent names the agent whose sessions these are, the same
@@ -1152,9 +1152,28 @@ function unanswerable(replyTo, to) {
   return answersAsker(settings(homeDir()), store, asked) ? null : "person";
 }
 
-// What the module asks before a send (statusline.ts decides with it). Only
-// this folder's own room is looked into: a send that names another room or
-// coffeehouse is the person's to ask for. Anything that can't be read throws,
+// The other room of this coffeehouse a send names, when the person is in it:
+// its store, or null.
+function otherRoom(named) {
+  const name = roomNameFrom(String(named));
+  if (name === MAIN_ROOM) return house;
+  const found = name && house.rooms().list.find((r) => r.name === name && r.joined && r.keyed !== false);
+  return found ? house.inner(found.id) : null;
+}
+
+// Whether a send names this folder's own coffeehouse, which changes nothing
+// about where it goes.
+function ownHouse(named) {
+  try {
+    return findHouse(otherHouses(homeDir(), null), named).house?.key === houseKey(house.room());
+  } catch {
+    return false;
+  }
+}
+
+// What the module asks before a send (statusline.ts decides with it). Of
+// another room in this coffeehouse only one thing is looked into: whether a
+// decision there waits for the person. Anything that can't be read throws,
 // and the module then holds the send as it always was.
 // `sid`: the session that sends it, as for claimWake.
 function sendCheck(json, sid = args[2] ?? "") {
@@ -1162,6 +1181,8 @@ function sendCheck(json, sid = args[2] ?? "") {
   const mode = modeOf(s);
   if (json === "later" || !room) return { mode };
   const send = JSON.parse(json);
+  const own = Boolean(send.house) && ownHouse(send.house);
+  if (own) delete send.house;
   const here = !send.house && (!send.room || roomNameFrom(String(send.room)) === store.roomName());
   const known = new Set([...house.state().members, ...store.followers(), ...store.messages().map((m) => m.from)]);
   const to = (Array.isArray(send.to) ? send.to : []).map((n) => recipientName(String(n), known));
@@ -1181,7 +1202,11 @@ function sendCheck(json, sid = args[2] ?? "") {
   // yes was for a message of its own. So it never covers an answer to a
   // question, anything to someone whose question is with the person, or words
   // that decide something for someone who has asked.
-  const waiting = here ? decisionWaiting(store, asked && !to.length ? [asked.from] : to) : null;
+  const there = here || send.house ? null : otherRoom(send.room);
+  const askedThere = there && Number.isInteger(send.reply_to) ? there.messages().find((m) => m.seq === send.reply_to) : null;
+  const waiting = here
+    ? decisionWaiting(store, asked && !to.length ? [asked.from] : to)
+    : there && decisionWaiting(there, askedThere && !to.length ? [askedThere.from] : to);
   const open = new Set(store.pending().toAnswer);
   const openFrom = new Set(store.messages().filter((m) => open.has(m.seq)).map((m) => m.from));
   const deciding = decides(send.body);
@@ -1193,6 +1218,7 @@ function sendCheck(json, sid = args[2] ?? "") {
     // It names the room they are in: nothing more for them to say about where
     // it goes.
     ...(here && send.room && { here: true }),
+    ...(own && { own: true }),
     // Everyone is answered here, or whoever asked is a person they named.
     // Never from a session nobody is at, such as a scheduled task that read the
     // inbox itself.
@@ -1205,11 +1231,11 @@ function sendCheck(json, sid = args[2] ?? "") {
     secret: looksSecret(send.body),
     // It answers a question waiting on the person, back to whoever asked.
     open: why === null,
-    passedOn: why === "passed",
+    passedOn: why === "passed" || Boolean(askedThere && there.pending().toAnswer.includes(askedThere.seq) && passedOn(there, askedThere.seq)),
     // A question of theirs that only the person can answer still waits, and
     // this message reads like the answer to it.
     waiting: waiting && deciding ? { seq: waiting.seq, from: isPlainName(waiting.from) ? waiting.from : null } : null,
-    asker: asked && isPlainName(asked.from) ? asked.from : null,
+    asker: [asked, askedThere].find((m) => m && isPlainName(m.from))?.from ?? null,
     okay: okay ? okay.at : null,
   };
 }

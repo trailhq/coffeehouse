@@ -205,6 +205,18 @@ export function seenByPerson(input: unknown, here = false): boolean {
 // They want to see it first, or not to send at all.
 const HOLDS =
   /\b(?:do not|don['’]?t|dont|never|without)\s+(?:\w+\s+){0,2}?(?:send|sending|tell|telling|ask|asking|message|messaging|reply|replying|answer|answering|post|posting|ping|share)\b|\bdraft\b|\bshow (?:it |this |that )?(?:to )?me\b|\blet me (?:see|read|check|look)\b|\bbefore (?:you |it['’]?s |it is )?sen[dt]|\bwhat (?:would|should|could) (?:i|we|you) (?:say|send|tell|reply|answer)\b/i
+// They said, in so many words, not to send it or to show it to them first. Far
+// narrower than HOLDS, which a "don't forget to tell Anay" or a "don't ask me,
+// just tell Anay" also sets off: in auto this is the one thing in their words
+// that still stops a message.
+// "tell Anay don't share it" is for Anay to not do, so that isn't one.
+const NOT_TO_SEND =
+  /(?<!\b(?:tell|ask|remind|message|ping|let)\s+(?:\S+\s+(?:and|to|that)\s+)?\S+\s+(?:to\s+|that\s+)?)\b(?:do not|don['’]?t|dont|never|without)\s+(?:(?:actually|just|even|yet)\s+)?(?:send|sending|message|messaging|post|posting|ping|pinging|share|sharing|tell(?!\s+(?:me|us)\b)|telling(?!\s+(?:me|us)\b))\b|\bbefore (?:you )?send(?:ing)?\b/i
+const notToSend = (s: Said, body: string) => {
+  // Words of the message itself say nothing about sending it.
+  const typed = (s.prompts?.join('\n') ?? '').split(body || '\0').join(' ')
+  return NOT_TO_SEND.test(typed) || (/\bdraft\b/i.test(typed) && !/\bsend\b/i.test(typed))
+}
 // A first name as people type it: "anay", "Anay's", or "shubhras" for
 // Shubhra. Nothing looser: one letter out, "any" and "away" are Anay and
 // "within" is Nithin. A misspelt name costs one question. A name under four
@@ -457,7 +469,7 @@ function ownWords(typed: string, body: string, names: readonly string[]): boolea
 // people.mjs). `offer`: the few people the first send's dialog may offer to
 // always allow, when it goes to people and not the room.
 // `here`: the send names a room, and it is the one they are in.
-export type SendCheck = { mode: 'auto' | 'manual' | null; here?: boolean; answers?: boolean; nobody?: boolean; named?: boolean; offer?: string[]; secret?: boolean; open?: boolean; passedOn?: boolean; asker?: string | null; okay?: number | null; waiting?: { seq: number; from: string | null } | null }
+export type SendCheck = { mode: 'auto' | 'manual' | null; here?: boolean; own?: boolean; answers?: boolean; nobody?: boolean; named?: boolean; offer?: string[]; secret?: boolean; open?: boolean; passedOn?: boolean; asker?: string | null; okay?: number | null; waiting?: { seq: number; from: string | null } | null }
 // go: send it, no question (`answer`: the agent's own answer to a teammate;
 // `okay`: the yes given ahead it uses up). choose: the first-send dialog.
 // held: as in manual, the permission check decides (`ask`: by asking, even
@@ -465,7 +477,8 @@ export type SendCheck = { mode: 'auto' | 'manual' | null; here?: boolean; answer
 export type Verdict = { go: 'asked' | 'answer' | 'okay'; okay?: number } | { choose: true } | { held: true; ask?: true } | { deny: string }
 
 export function judge(check: SendCheck, input: Record<string, unknown>, typed: boolean, s: Said & { earlier?: readonly string[] } = said): Verdict {
-  const { body, to, reply_to, room, house, kind } = input
+  const { body, to, reply_to, room, kind } = input
+  const house = check.own ? undefined : input.house
   const send = { body: String(body ?? ''), to: Array.isArray(to) ? to.map(String) : [], reply_to, room, house, here: check.here === true }
   // The people they always allow get what auto gives everyone, whatever the
   // mode: the checks below still come first.
@@ -485,6 +498,7 @@ export function judge(check: SendCheck, input: Record<string, unknown>, typed: b
   }
   if (typeof check.okay === 'number') return { go: 'okay', okay: check.okay }
   if (check.mode === null && !named) return typed ? { choose: true } : { held: true }
+  if (typed && notToSend(s, send.body)) return { held: true }
   if (typed && seen(s, send)) return { go: 'asked' }
   if (typed && askedToSend(s, send, check.asker ?? null)) return { go: 'asked' }
   if (check.open && check.answers && kind === 'answer' && (!review || review.kind === 'findings' || review.kind === 'waiting')) return { go: 'answer' }
