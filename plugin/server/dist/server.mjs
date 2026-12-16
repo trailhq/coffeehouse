@@ -43050,9 +43050,7 @@ async function signInToRelay(room, githubToken, fetchImpl = fetch) {
 
 // src/guide-events.mjs
 var GUIDE_EVENTS = Object.freeze({
-  guide_banner_shown: null,
-  guide_banner_closed: null,
-  guide_open: Object.freeze(["banner", "button"]),
+  guide_open: Object.freeze(["button"]),
   guide_nudge_click: Object.freeze(["hello", "onboarding", "reviews", "incident", "help", "general"])
 });
 function guideEvent(event, detail = null) {

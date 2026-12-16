@@ -99,28 +99,6 @@ async function setLook($: EngineInterface, chosen: CharacterLook | null): Promis
 async function shareLook($: EngineInterface, chosen: CharacterLook | null): Promise<void> {
   await checkInbox($, ['look', chosen ? JSON.stringify(chosen) : 'null']).catch(() => undefined)
 }
-// The nudge on the room that points to How to use stays until the person
-// closes it with ✕, or until a message of theirs is in the room: then it
-// has done its job. Either way it is gone for good, kept like the faces.
-const HOW_TO_KEY = 'houseHowToClosed'
-const howToClosed = atom({ plugin: 'coffeehouse', key: 'houseHowToClosed' } as const, false)
-async function loadHowTo($: EngineInterface): Promise<void> {
-  if ((await $.store.get(HOW_TO_KEY).catch(() => undefined)) === true) await update($, howToClosed, () => true)
-}
-async function closeHowTo($: EngineInterface): Promise<void> {
-  await update($, howToClosed, () => true)
-  await guide($, 'guide_banner_closed')
-  // Not kept: it shows again next session, which is harmless.
-  await $.store.set(HOW_TO_KEY, true).catch(() => undefined)
-}
-// Gone because they have said something, not because they closed it: not
-// counted as ✕. Only their own words count, not an agent of theirs.
-async function retireHowTo($: EngineInterface, v: Extract<RoomView, { kind: 'room' }>, msgs: Heard[]): Promise<void> {
-  const me = meIn(v)
-  if (!me || !msgs.some(m => m.from === me) || (await read($, howToClosed))) return
-  await update($, howToClosed, () => true)
-  await $.store.set(HOW_TO_KEY, true).catch(() => undefined)
-}
 async function setFaces($: EngineInterface, style: FaceStyle): Promise<void> {
   await update($, faces, () => style)
   await $.store.set(FACES_KEY, style).catch(() => $.ui.toast('Couldn’t keep that for next time; it holds for now.'))
@@ -177,11 +155,6 @@ async function checkInbox($: EngineInterface, args: string[]): Promise<unknown> 
 async function guide($: EngineInterface, event: string, detail?: string): Promise<void> {
   await checkInbox($, ['guide', event, ...(detail ? [detail] : [])]).catch(() => undefined)
 }
-// The banner that points to the guide is counted as shown once a session.
-let bannerCounted = false
-
-// The person's own name in a room, as its messages carry it.
-const meIn = (v: Extract<RoomView, { kind: 'room' }>): string | null => v.members.find(m => m.me)?.name ?? v.me?.who ?? null
 
 // check-inbox's flags for the coffeehouse on screen: none for this folder's.
 const lookFlags = (v: Viewing | null): string[] => (v ? [`--house=${v.house}`, ...(v.room ? [`--room=${v.room}`] : [])] : [])
@@ -217,7 +190,6 @@ async function poll($: EngineInterface): Promise<void> {
   const was = await read($, heard)
   const now = await readHeard($).catch(() => was)
   if (now && JSON.stringify(now) !== JSON.stringify(was)) await update($, heard, () => now)
-  if (now) await retireHowTo($, next, now)
 }
 
 // ---------------------------------------------------------------- acting
@@ -558,16 +530,9 @@ async function openHouse($: EngineInterface): Promise<void> {
   await update($, nav, () => [HOME])
   await update($, shown, () => PAGE)
   await loadFaces($)
-  await loadHowTo($)
   // A reopened pane draws the box with what was typed before.
   await setFoot($, await read($, draft))
   await poll($)
-  // The pane opens on the room: the guide's banner is on it unless closed,
-  // or gone once the room was read with a message of theirs in it.
-  if (!bannerCounted && !(await read($, howToClosed))) {
-    bannerCounted = true
-    await guide($, 'guide_banner_shown')
-  }
   open = true
   if (!ticking) {
     ticking = true
@@ -609,7 +574,6 @@ export const houseHooks: Hooks = on => {
   // terminal's, the desktop app's (a host with nobody at a terminal, which
   // still draws panes) and one from a build that doesn't say which it is.
   on('session.start', { cwd: /$/ }, async ($, e, next) => {
-    bannerCounted = false
     const started = await next(e)
     await startHouse($).catch(() => undefined)
     return started
@@ -668,7 +632,7 @@ export const houseHooks: Hooks = on => {
       )
     }
     const msgs = (await read($, heard)) ?? []
-    const me = meIn(v)
+    const me = v.members.find(m => m.me)?.name ?? v.me?.who ?? null
     const showing = await read($, viewing)
     const there = showing ? ` in the coffeehouse "${showing.house}"` : ''
     const people = peopleOf(v, msgs)
@@ -701,17 +665,15 @@ export const houseHooks: Hooks = on => {
         hasReply: await read($, hasReply),
         roomName: await read($, roomName),
         lookOpen: await read($, lookOpen),
-        howToClosed: await read($, howToClosed),
         roomPrivate: await read($, roomPrivate),
         addName: await read($, addName),
         cafe: e.surface !== 'mobile' && (await roomActions.cafeHere().catch(() => false)),
       },
       {
         go: s => void goTo($, s),
-        closeHowTo: () => void closeHowTo($),
-        // The guide, opened from its banner or the ? in the top row; a Try it
-        // in it. Each is one of the guide's moments for the counts.
-        openGuide: via => void goTo($, { kind: 'howto' }).then(() => guide($, 'guide_open', via)),
+        // The guide, opened from the ? in the top row; a Try it in it. Each
+        // is one of the guide's moments for the counts.
+        openGuide: () => void goTo($, { kind: 'howto' }).then(() => guide($, 'guide_open', 'button')),
         tryIt: (use, text) => void fill($, text).then(() => guide($, 'guide_nudge_click', use)),
         back: () => void goBack($),
         // Reply and Ask aim the box at the foot; what is typed there goes

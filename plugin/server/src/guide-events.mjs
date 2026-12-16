@@ -5,9 +5,7 @@
 // GUIDE_EVENTS); a test checks the two match.
 
 export const GUIDE_EVENTS = Object.freeze({
-  guide_banner_shown: null,
-  guide_banner_closed: null,
-  guide_open: Object.freeze(["banner", "button"]),
+  guide_open: Object.freeze(["button"]),
   guide_nudge_click: Object.freeze(["hello", "onboarding", "reviews", "incident", "help", "general"]),
 });
 
@@ -16,7 +14,7 @@ export const GUIDE_EVENTS = Object.freeze({
 export const MAX_QUEUED = 50;
 
 // { event, detail } when it is one of the guide's events with a detail it
-// takes (null for the two that take none), else null.
+// takes (null for one that takes none), else null.
 export function guideEvent(event, detail = null) {
   if (typeof event !== "string" || !Object.hasOwn(GUIDE_EVENTS, event)) return null;
   const details = GUIDE_EVENTS[event];

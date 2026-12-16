@@ -140,12 +140,10 @@ const INNER_ROOM_ID = /^[a-z0-9]{8,32}$/;
 export const FEATURES = ["add", "private", "look", "events"];
 
 // The guide's events (How to use in the room pane), and the detail each
-// takes: none, or one of a few words. guide_open's is how it was opened;
-// guide_nudge_click's is which Try it.
+// takes: one of a few words. guide_open's is how it was opened (the ? in
+// the pane's top row); guide_nudge_click's is which Try it.
 export const GUIDE_EVENTS = Object.freeze({
-  guide_banner_shown: null,
-  guide_banner_closed: null,
-  guide_open: Object.freeze(["banner", "button"]),
+  guide_open: Object.freeze(["button"]),
   guide_nudge_click: Object.freeze(["hello", "onboarding", "reviews", "incident", "help", "general"]),
 });
 // A sealed public key or look: a 32-byte key or a few small numbers, plus a

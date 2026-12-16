@@ -37,10 +37,8 @@ export type SendBox = 'foot' | 'reply'
 export type Actions = {
   go: (s: Screen) => void
   back: () => void
-  // ✕ on the nudge that points to How to use: it goes for good.
-  closeHowTo: () => void
-  // How to use opened from the nudge (its banner) or the ? in the top row.
-  openGuide: (via: 'banner' | 'button') => void
+  // How to use opened from the ? in the top row.
+  openGuide: () => void
   // A Try it in How to use: the start of a draft in the chat.
   tryIt: (use: string, text: string) => void
   replyTo: (m: HouseReply | null) => void
@@ -118,8 +116,6 @@ export type HouseData = {
   addName: string
   // The café can open here: the session runs on this machine.
   cafe: boolean
-  // The nudge to How to use was closed with ✕: not shown again.
-  howToClosed: boolean
 }
 
 const DOT: Record<string, string> = { active: '#2EA043', online: '#2EA043', idle: '#D29922' }
@@ -542,9 +538,9 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     )
   }
   // The guide is this folder's coffeehouse's: while another is on screen, its
-  // ? and banner are not offered, so no Try it drafts for the wrong one.
+  // ? is not offered, so no Try it drafts for the wrong one.
   const howToPress = () =>
-    press('howto', 'How to use Coffeehouse', () => (screen.kind === 'howto' ? act.back() : act.openGuide('button')), (
+    press('howto', 'How to use Coffeehouse', () => (screen.kind === 'howto' ? act.back() : act.openGuide()), (
       <Box>
         {Pic ? <Pic key="howto-icon" source={helpSvg(screen.kind === 'howto')} alt="" width={ICON} height={ICON} /> : <Text {...(screen.kind === 'howto' ? { color: 'claude' } : { dimColor: true })}>?</Text>}
       </Box>
@@ -1807,20 +1803,6 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // Settings: how faces look, shown, not described. Two choices, each with
   // three real faces from this room drawn that way.
   // Settings, a page of its own with ‹ back to where it was opened from.
-  // On the room until the person closes it: a nudge to How to use, in the
-  // colour of what is for you. A press opens How to use; ✕ closes it for good.
-  const howToNudge = () => (
-    <Box key="howto-nudge-card" flexDirection="column" gap="xs" {...(graphic ? { backgroundColor: TINT, paddingX: 'sm' as const, paddingY: 'sm' as const, ...round } : edge)}>
-      <Box key="howto-nudge-row" flexDirection="row" alignItems="center" justifyContent="space-between" gap={1}>
-        <Box flexShrink={1} minWidth={0}>
-          {press('howto-nudge', 'Learn how to use Coffeehouse', () => act.openGuide('banner'), <Text color="claude" weight="semibold" wrap="truncate-end">Learn how to use Coffeehouse ›</Text>)}
-        </Box>
-        {press('howto-nudge-close', 'Close this for good', act.closeHowTo, <Text dimColor>✕</Text>)}
-      </Box>
-      {small('howto-nudge-sub', 'How teams use it, with a Try it for each')}
-    </Box>
-  )
-
   // How to use, for someone new: a welcome, the ways teams use Coffeehouse,
   // each with a short note and a Try it that puts the start of a draft in the
   // chat (nothing is sent from here), and last what keeps them in control.
@@ -2029,7 +2011,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     // alone): the pane is at least as tall as its window, so the box sits
     // at the foot, and grows past it with the room.
     <Box flexDirection="column" gap="md" {...(graphic ? { minHeight: '100%' } : { height: '100%' })}>
-      {keep([houseRow(), graphic ? awayBanner() : null, switching || moves ? null : tabs(), screen.kind === 'room' && !d.howToClosed && !looking ? howToNudge() : null, main(base), foot, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null])}
+      {keep([houseRow(), graphic ? awayBanner() : null, switching || moves ? null : tabs(), main(base), foot, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null])}
     </Box>
   )
 }

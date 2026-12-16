@@ -1,9 +1,7 @@
 // The guide's events: How to use in the room pane. Like the P0 events, the
 // relay records each against the install on the connection that says it, in
-// that connection's coffeehouse, by its own clock: guide_banner_shown and
-// guide_banner_closed (the room's banner that points to the guide),
-// guide_open (via the banner or the ? button) and guide_nudge_click (a Try
-// it, with which one as its use). The plugin sends them only to a relay
+// that connection's coffeehouse, by its own clock: guide_open (from the ?
+// button) and guide_nudge_click (a Try it, with which one as its use). The plugin sends them only to a relay
 // that lists "events" in its features, and never when the person opted out.
 
 import assert from "node:assert/strict";
@@ -64,11 +62,8 @@ test("a relay that records the guide's events says so in its features", () => {
   assert.ok(FEATURES.includes("events"));
 });
 
-test("an event frame is one of the guide's four, with only the detail it takes", () => {
+test("an event frame is one of the guide's two, with only the detail it takes", () => {
   const ok = [
-    [{ type: "event", event: "guide_banner_shown" }, null],
-    [{ type: "event", event: "guide_banner_closed" }, null],
-    [{ type: "event", event: "guide_open", detail: "banner" }, "banner"],
     [{ type: "event", event: "guide_open", detail: "button" }, "button"],
     ...["hello", "onboarding", "reviews", "incident", "help", "general"].map((use) => [{ type: "event", event: "guide_nudge_click", detail: use }, use]),
   ];
@@ -79,7 +74,10 @@ test("an event frame is one of the guide's four, with only the detail it takes",
     { type: "event", event: "guide_open" },
     { type: "event", event: "guide_open", detail: "first_join" },
     { type: "event", event: "guide_nudge_click", detail: "ask" },
-    { type: "event", event: "guide_banner_shown", detail: "banner" },
+    // The room has no banner, so nothing about one is counted.
+    { type: "event", event: "guide_banner_shown" },
+    { type: "event", event: "guide_banner_closed" },
+    { type: "event", event: "guide_open", detail: "banner" },
     { type: "event" },
   ];
   for (const frame of bad) assert.throws(() => parseClientFrame(JSON.stringify(frame)), /event/, JSON.stringify(frame));
@@ -89,18 +87,16 @@ test("a counted install's guide events are kept with its install, its coffeehous
   const { join, say, events } = await setup();
   const asha = join("Asha", { counted: true, install: { ...INSTALL, currentTimezone: "Asia/Kolkata" } });
   const before = Date.now();
-  await say(asha, { type: "event", event: "guide_banner_shown" });
-  await say(asha, { type: "event", event: "guide_open", detail: "banner" });
+  await say(asha, { type: "event", event: "guide_open", detail: "button" });
   await say(asha, { type: "event", event: "guide_nudge_click", detail: "incident" });
-  await say(asha, { type: "event", event: "guide_banner_closed" });
+  await say(asha, { type: "event", event: "guide_nudge_click", detail: "hello" });
   const got = await events();
   assert.deepEqual(
     got.map((e) => [e.event, e.install_id, e.event_timezone, e.detail]),
     [
-      ["guide_banner_shown", ID, "Asia/Kolkata", null],
-      ["guide_open", ID, "Asia/Kolkata", "banner"],
+      ["guide_open", ID, "Asia/Kolkata", "button"],
       ["guide_nudge_click", ID, "Asia/Kolkata", "incident"],
-      ["guide_banner_closed", ID, "Asia/Kolkata", null],
+      ["guide_nudge_click", ID, "Asia/Kolkata", "hello"],
     ],
   );
   for (const e of got) {

@@ -46,18 +46,18 @@ test("a Try it is counted by the pane's own keys for it", () => {
   assert.deepEqual([...GUIDE_EVENTS.guide_nudge_click], ["hello", "onboarding", "reviews", "incident", "help", "general"]);
 });
 
-test("a guide event is one of the four, with only the detail it takes", () => {
-  assert.deepEqual(guideEvent("guide_open", "banner"), { event: "guide_open", detail: "banner" });
+test("a guide event is one of the two, with only the detail it takes", () => {
+  assert.deepEqual(guideEvent("guide_open", "button"), { event: "guide_open", detail: "button" });
   assert.deepEqual(guideEvent("guide_nudge_click", "incident"), { event: "guide_nudge_click", detail: "incident" });
-  assert.deepEqual(guideEvent("guide_banner_shown"), { event: "guide_banner_shown", detail: null });
-  for (const [event, detail] of [["guide_open"], ["guide_open", "first_join"], ["guide_nudge_click", "ask"], ["guide_banner_closed", "banner"], ["message_sent"], [undefined]]) {
+  // The room has no banner, so nothing about one is counted.
+  for (const [event, detail] of [["guide_open"], ["guide_open", "banner"], ["guide_open", "first_join"], ["guide_nudge_click", "ask"], ["guide_banner_shown"], ["guide_banner_closed"], ["message_sent"], [undefined]]) {
     assert.equal(guideEvent(event, detail), null, `${event} ${detail}`);
   }
 });
 
 test("the queue keeps its events in order, and only the latest few", () => {
   let h = {};
-  for (let i = 0; i < MAX_QUEUED + 5; i++) h = { ...h, ...queueGuideEvent(h, { event: "guide_banner_shown", detail: null }, 1000 + i) };
+  for (let i = 0; i < MAX_QUEUED + 5; i++) h = { ...h, ...queueGuideEvent(h, { event: "guide_open", detail: "button" }, 1000 + i) };
   assert.equal(h.guideEvents.length, MAX_QUEUED);
   assert.equal(h.guideEvents[0].at, 1005, "the oldest go first");
   const { events, change } = takeGuideEvents(h);
@@ -68,18 +68,18 @@ test("the queue keeps its events in order, and only the latest few", () => {
 
 test("the server sends queued guide events to a relay that takes them, in order, and then forgets them", async () => {
   const { store, conn, events, rooms, queue } = setup();
-  queue("guide_open", "banner");
+  queue("guide_open", "button");
   queue("guide_nudge_click", "hello");
   await rooms();
   await conn.sendGuideEvents();
   assert.deepEqual(events(), [
-    { type: "event", event: "guide_open", detail: "banner" },
+    { type: "event", event: "guide_open", detail: "button" },
     { type: "event", event: "guide_nudge_click", detail: "hello" },
   ]);
   assert.deepEqual(store.hookState().guideEvents, []);
-  queue("guide_banner_closed");
+  queue("guide_nudge_click", "general");
   await conn.sendGuideEvents();
-  assert.deepEqual(events().at(-1), { type: "event", event: "guide_banner_closed", detail: null });
+  assert.deepEqual(events().at(-1), { type: "event", event: "guide_nudge_click", detail: "general" });
   assert.equal(events().length, 3, "nothing is sent twice");
 });
 
@@ -121,7 +121,8 @@ test("the pane's guide step queues a moment in this folder's state, and refuses 
   for (const name of ["CLAUDE_PLUGIN_DATA", "CLAUDE_PID", "CLAUDE_CONFIG_DIR", "COFFEEHOUSE_PROJECT_DIR", "UNPAIR_HOME"]) delete env[name];
   const run = (...args) => JSON.parse(execFileSync(process.execPath, [script, ...args], { env, encoding: "utf8" }));
   assert.deepEqual(run("guide", "guide_open", "button"), { ok: true });
-  assert.deepEqual(run("guide", "guide_banner_shown"), { ok: true });
+  assert.deepEqual(run("guide", "guide_nudge_click", "reviews"), { ok: true });
+  assert.deepEqual(run("guide", "guide_banner_shown"), { ok: false });
   assert.deepEqual(run("guide", "guide_open", "first_join"), { ok: false });
   assert.deepEqual(run("guide", "message_sent"), { ok: false });
   const queued = new Store(home, project).hookState().guideEvents;
@@ -129,7 +130,7 @@ test("the pane's guide step queues a moment in this folder's state, and refuses 
     queued.map(({ event, detail }) => [event, detail]),
     [
       ["guide_open", "button"],
-      ["guide_banner_shown", null],
+      ["guide_nudge_click", "reviews"],
     ],
   );
   assert.ok(queued.every((e) => Number.isFinite(e.at)));
