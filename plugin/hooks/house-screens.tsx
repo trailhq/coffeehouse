@@ -371,9 +371,22 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         </Box>
       )
     const m = mark(f)
+    const label = f.isAgent ? `[${m}]` : ` ${m} `
+    // In a terminal, in a box that never shrinks and is one row tall: beside
+    // words too long to break (a link), a bare Text was squeezed to a
+    // letter's width, and its letters wrapped down the rows under it. An app
+    // that draws no pictures keeps the bare Text it always had.
+    if (!graphic)
+      return (
+        <Box key={key} flexShrink={0} alignSelf="flex-start">
+          <Text backgroundColor={badgeColour(f.colour)} color={ON_BADGE} weight="semibold" wrap="truncate-end">
+            {label}
+          </Text>
+        </Box>
+      )
     return (
       <Text key={key} backgroundColor={badgeColour(f.colour)} color={ON_BADGE} weight="semibold">
-        {f.isAgent ? `[${m}]` : ` ${m} `}
+        {label}
       </Text>
     )
   }
@@ -1331,8 +1344,35 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     )
   }
 
+  // In a terminal's room, what is for you, on top: how many, the first two,
+  // and what you wait on as a count. The line opens Activity, where all of
+  // it is. A terminal's room otherwise showed nothing of what needs you, and
+  // only letter-badges for who is here.
+  const ROOM_YOURS = 2
+  const yoursOnTop = () => {
+    const mv = moves!
+    const top = mv.yours.slice(0, ROOM_YOURS)
+    const rest = [mv.yours.length > top.length ? `${mv.yours.length - top.length} more` : '', mv.waiting.length ? `waiting on ${mv.waiting.length}` : ''].filter(Boolean).join(' · ')
+    return (
+      <Box key="room-yours" flexDirection="column" gap="xs" flexShrink={0}>
+        {press('room-yours-open', 'Open Activity, with everything for you', () => act.tab('activity'), (
+          <Box flexDirection="row" alignItems="center" gap={1} {...edge}>
+            <Text size="footnote" weight="semibold">For you</Text>
+            {mv.yours.length ? <Text size="footnote" weight="semibold" color="claude">{String(mv.yours.length)}</Text> : <Text size="footnote" dimColor>Nothing right now</Text>}
+            <Text size="footnote" dimColor>{rest ? `· ${rest} ›` : '›'}</Text>
+          </Box>
+        ))}
+        {top.map(x => moveRow(x, false))}
+      </Box>
+    )
+  }
+
   const roomScreen = () => {
     if (moves && !d.roomOpen) return movesScreen()
+    // A terminal's room has who is here as a line of names and For you on
+    // top, as Activity does. The desktop app, VS Code and mobile keep the
+    // faces row (graphic), and so does a room of one.
+    const terminalHead = Boolean(moves) && !graphic && !alone
     // With Whose move, its list is For you, so the room shows every message.
     const onlyForYou = d.forYouOnly && !moves
     const forYou = view.needsYou.map(n => find(n.seq)).filter((m): m is Msg => m !== null && forMe(m))
@@ -1373,9 +1413,14 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             <Text weight="semibold">{`#${room}`}</Text>
           </Box>
         ) : null}
-        {facesRow()}
+        {terminalHead ? peopleLine() : facesRow()}
+        {terminalHead ? yoursOnTop() : null}
         {view.connected ? null : <Box key="offline-at" {...edge}>{small('offline', 'Reconnecting…')}</Box>}
-        <Box key="timeline" flexDirection="column" flexGrow={1} {...(graphic ? { justifyContent: 'flex-end' as const } : { gap: 'sm' as const, minHeight: 0 })}>
+        {/* In a terminal the pane is as tall as the window, so the messages
+            are the part that scrolls, as Activity's lists are: who is here
+            and For you stay above them and the message box below. Otherwise
+            the terminal shows the pane's foot and cuts its top. */}
+        <Box key="timeline" flexDirection="column" flexGrow={1} {...(graphic ? { justifyContent: 'flex-end' as const } : { gap: 'sm' as const, minHeight: 0, ...(terminalHead && { overflowY: 'scroll' as const, paddingRight: 3 }) })}>
           {rows.length ? rows : alone && !onlyForYou ? aloneBlock() : <Box key="empty-at" {...edge}>{small('empty', onlyForYou ? 'Nothing waits on you.' : 'Nothing here yet. Say what you’re on below.')}</Box>}
         </Box>
       </Box>

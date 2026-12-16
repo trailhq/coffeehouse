@@ -418,6 +418,40 @@ test('in a terminal, who is here is one line on top, then For you', async ($, on
   await ui.unmount()
 })
 
+test("in a terminal's room, who is here and For you stay on top of its messages, and For you opens Activity", async ($, on) => {
+  await house($, on, 'terminal', true, { ...STATUS, moves: MOVES } as unknown as Status)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await pressKeyed(ui, 'tab-rooms')
+  await pressKeyed(ui, 'room-general')
+  let t = await texts(ui)
+  const at = (s: string) => t.findIndex(x => x.includes(s))
+  expect(t).toContain(LAUNCH)
+  // Who is here as a line of names, then For you, then the messages.
+  expect(await ui.find({ type: 'Button', key: 'pl-all' })).toBeTruthy()
+  expect(at('Here')).toBeLessThan(at('For you'))
+  expect(at('For you')).toBeLessThan(at(LAUNCH))
+  expect(at('Review PR 37')).toBeGreaterThan(-1)
+  // What you wait on is a count here; the list is on Activity.
+  expect(t).not.toContain('Waiting on')
+  expect(t.some(x => x.includes('waiting on'))).toBe(true)
+  await pressKeyed(ui, 'room-yours-open')
+  t = await texts(ui)
+  expect(t).toContain('Waiting on')
+  expect(t).not.toContain(LAUNCH)
+  await ui.unmount()
+})
+
+test("in an app the room keeps its faces row, with no For you on top: only the terminal's room changed", async ($, on) => {
+  await house($, on, 'desktop', true, { ...STATUS, moves: MOVES } as unknown as Status)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await pressKeyed(ui, 'tab-rooms')
+  await pressKeyed(ui, 'room-general')
+  expect(await texts(ui)).toContain(LAUNCH)
+  expect(await ui.find({ type: 'Button', key: 'pl-all' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'room-yours-open' })).toBeFalsy()
+  await ui.unmount()
+})
+
 test('every screen opens from the room in one press and goes back to it', async ($, on) => {
   await house($, on)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })

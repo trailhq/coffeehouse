@@ -601,6 +601,18 @@ function toFoot($: EngineInterface): void {
 // sight. Set as the pane opens; its first drawing with home does it, so a
 // coffeehouse not read yet when it opens still opens at the top.
 let topPending = false
+// In a terminal's room the messages scroll in a box of their own (who is
+// here and For you stay above it), which opens at its top, the oldest: the
+// newest is brought into view when it changes (the room opened, another
+// room, a new message). Scrolling the pane, as scrollSoon does, doesn't
+// reach inside that box.
+let newestShown: string | null = null
+function toNewest($: EngineInterface, seq: number): void {
+  void (async () => {
+    await $.clock.sleep(60).catch(() => undefined)
+    await $.ui.scroll({ in: PANE, to: { key: `tl-${seq}-at` }, block: 'end' }).catch(() => undefined)
+  })()
+}
 function toTop($: EngineInterface): void {
   void $.ui.scroll({ in: PANE, to: 'start' }).catch(() => undefined)
 }
@@ -721,6 +733,14 @@ export const houseHooks: Hooks = on => {
       )
     }
     const msgs = (await read($, heard)) ?? []
+    if (e.surface === 'terminal' && (await read($, roomOpen))) {
+      const newest = msgs.reduce((n, m) => Math.max(n, m.seq), 0)
+      const mark = newest ? `${v.room ?? 'main'}:${newest}` : null
+      if (mark !== newestShown) {
+        newestShown = mark
+        if (newest) toNewest($, newest)
+      }
+    } else newestShown = null
     const me = v.members.find(m => m.me)?.name ?? v.me?.who ?? null
     const showing = await read($, viewing)
     const there = showing ? ` in the coffeehouse "${showing.house}"` : ''
