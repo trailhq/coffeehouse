@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { newKey } from "../src/crypto.mjs";
 import { encodeInvite } from "../src/invite.mjs";
 import { isPublished, modeOf, setMode } from "../src/mode.mjs";
-import { NAMED_AT_ONCE, mayName, whereOf, addPerson, answerFor, answersAsker, answersSomeone, coversName, coversPerson, describePeople, namedAsksToAnswer, namedOnly, removePerson, ACTS_AGENT_ONLY, actFor, actsFor, actsForNames, actsInSession, logActed, stopActingFor } from "../src/people.mjs";
+import { NAMED_AT_ONCE, mayName, whereOf, addPerson, answerFor, answersAsker, answersSomeone, coversName, coversPerson, describePeople, namedAsksToAnswer, namedOnly, removePerson, ACTS_AGENT_ONLY, actFor, actsFor, actsForNames, actsInSession, actsMayReply, shownToActs, logActed, stopActingFor } from "../src/people.mjs";
 import { Store, settings, updateSettings } from "../src/store.mjs";
 import { WAKE_MARK, actsRules, nextWake, noteWakeSince, peopleOnly, wakePrompt, wakeRules } from "../src/wake.mjs";
 import { startServer } from "./session.mjs";
@@ -379,10 +379,12 @@ test("a turn may run tools only when every message from anyone else since the wa
   assert.deepEqual(actsFor(s(), store, { home, since: 1 }), [{ seq: 1, from: "Rushabh" }, { seq: 2, from: "Rushabh" }]);
   for (const since of [undefined, null, 0, "1", 9]) assert.equal(actsFor(s(), store, { home, since }), null, `no start, or nothing since it: held (${since})`);
 
-  // A note to the whole room from someone else, addressed to nobody: the
-  // inbox shows it to the turn all the same, so it holds the turn.
-  store.appendMessage(ask(3, { from: "Sam", kind: "fyi", to: [] }));
-  assert.equal(actsFor(s(), store, { home, since: 1 }), null, "one message from anyone else holds the whole turn");
+  // A note to the whole room from someone else, addressed to nobody: the turn
+  // is never shown it, so it doesn't hold the turn.
+  store.updateState({ members: ["Alex", "Rushabh", "Sam"] });
+  store.appendMessage(ask(3, { from: "Sam", kind: "tell", to: [] }));
+  assert.deepEqual(actsFor(s(), store, { home, since: 1 })?.map((a) => a.seq), [1, 2]);
+  assert.deepEqual(shownToActs(s(), store, store.messages()).map((m) => m.seq), [1, 2]);
   assert.deepEqual(actsFor(s(), store, { home, since: 4 }), null);
   store.appendMessage(ask(4, { from: "Rushabh" }));
   assert.deepEqual(actsFor(s(), store, { home, since: 4 }), [{ seq: 4, from: "Rushabh" }], "a later wake, for their message alone");
@@ -654,4 +656,22 @@ test("naming someone isn't offered where it would do nothing, and a name-only pi
 // every turn held.
 test("the module waits on no classic event for the mode: the prompt hook's script says it", () => {
   assert.ok(!fs.readFileSync(path.join(pluginRoot, "hooks", "statusline.ts"), "utf8").includes("on('classic."));
+});
+
+test("in a turn that may run tools a marked person's note is answered too, once, and only to them", () => {
+  const { home, store } = room({ agent: true });
+  store.updateState({ members: ["Alex", "Rushabh", "Sam"] });
+  store.appendMessage(ask(1, { from: "Rushabh", kind: "tell", body: "I need Vercel access" }));
+  store.appendMessage(ask(2, { from: "Sam", kind: "tell", to: [], body: "lunch?" }));
+  actFor(home, store, "Rushabh");
+  const askers = actsFor(settings(home), store, { home, since: 1 });
+  assert.equal(actsMayReply(store, askers, 1, []), true);
+  assert.equal(actsMayReply(store, askers, 1, ["Rushabh"]), true);
+  assert.equal(actsMayReply(store, askers, 1, ["Sam"]), false);
+  assert.equal(actsMayReply(store, askers, 2, []), false, "not a message the turn is for");
+  assert.equal(actsMayReply(store, null, 1, []), false);
+  store.appendMessage({ seq: 3, ts: Date.now(), from: "Alex", kind: "answer", to: ["Rushabh"], reply_to: 1, body: "Done." });
+  assert.equal(actsMayReply(store, askers, 1, []), false, "once");
+  store.appendMessage(ask(4, { from: "Sam", body: "me too?" }));
+  assert.equal(actsFor(settings(home), store, { home, since: 1 }), null, "a message to the agent from anyone else still holds the turn");
 });

@@ -35,6 +35,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { recipientName } from "./agent.mjs";
 import { answersHere, isPublished, modeOf, passedOn } from "./mode.mjs";
 import { reviewAsksOpen } from "./review.mjs";
 import { ASKED_HOLD_MS, houseKey, isPlainName, settings, updateSettings } from "./store.mjs";
@@ -233,20 +234,42 @@ export function actsInSession(home, userHome = os.homedir()) {
 }
 
 // Whether a turn nobody typed, woken from message `since` on, may run what
-// the session's own permissions allow: only when every message from anyone
-// else from there on (what the inbox tool shows the turn, whoever it is
-// addressed to) is from a person marked `acts`. One message from anyone else
+// the session's own permissions allow: only when every message meant for this
+// member from there on is from a person marked `acts`. One from anyone else
 // holds the whole turn: the agent can't tell which message a tool call is
-// for, so neither can this. A review request still open from before is shown
+// for, so neither can this. Other people's notes to the room don't hold it,
+// because such a turn is never shown them (shownToActs). A review request still open from before is shown
 // by the inbox too, so one from anyone else holds it as well. Returns whose
 // messages they are, or null.
 export function actsFor(s, store, { home, since } = {}) {
   if (!actsInSession(home) || !Number.isInteger(since) || since < 1 || !store.room()) return null;
   const me = store.room().name;
-  const put = store.messages().filter((m) => m.seq >= since && m.from !== me);
-  if (!put.length) return null;
   const where = whereOf(store);
-  return [...put, ...reviewAsksOpen(store)].every((m) => entryFor(s, m, where)?.acts === true) ? put.map((m) => ({ seq: m.seq, from: m.from })) : null;
+  const ctx = store.forMeContext();
+  const marked = (m) => entryFor(s, m, where)?.acts === true;
+  const put = store.messages().filter((m) => m.seq >= since && m.from !== me && (marked(m) || store.forMe(m, ctx)));
+  if (!put.length) return null;
+  return [...put, ...reviewAsksOpen(store)].every(marked) ? put.map((m) => ({ seq: m.seq, from: m.from })) : null;
+}
+
+// Of these messages, the ones such a turn is shown: the marked people's and
+// this member's own.
+export function shownToActs(s, store, messages) {
+  const where = whereOf(store);
+  const me = store.room()?.name;
+  return messages.filter((m) => m.from === me || entryFor(s, m, where)?.acts === true);
+}
+
+// Whether the turn may reply to message `seq` with nobody at the keyboard
+// though it isn't an open question: a marked person's message this turn is
+// for, whatever its kind, back to them, once, and not one already passed to
+// the person. So "I need Vercel access" sent as a note is answered too.
+export function actsMayReply(store, askers, seq, to) {
+  const asked = store.messages().find((m) => m.seq === seq);
+  if (!asked || !askers?.some((a) => a.seq === seq)) return false;
+  if (!(to ?? []).every((n) => typeof n === "string" && recipientName(n, new Set([asked.from])) === asked.from)) return false;
+  const me = store.room()?.name;
+  return !store.messages().some((m) => m.from === me && m.reply_to === seq);
 }
 
 // One line for such a turn: when, and whose messages it was for. Only ever

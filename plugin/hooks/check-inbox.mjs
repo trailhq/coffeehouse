@@ -80,7 +80,7 @@ import { cleanLabel, githubRemoteRepo, repoInvite } from "../server/src/invite.m
 import { STALE_MS as WORK_STALE_MS, readCache as readWorkCache, refresh as refreshWork, workFor } from "../server/src/people-work.mjs";
 import { MAX as PRS_MAX, STALE_MS as PRS_STALE_MS, readCache as readPrCache, refresh as refreshPrs, stale as prsStale, writeCache as writePrCache } from "../server/src/pr-state.mjs";
 import { PR_DAYS, movesOf, prRefOf, roomRepo } from "../server/src/moves.mjs";
-import { NAMED_AT_ONCE, mayName, whereOf, addPerson, answerFor, answersAsker, answersSomeone, coversName, coversPerson, namedAsksToAnswer, namedOnly, actsFor, actsForNames, logActed, logActedTool } from "../server/src/people.mjs";
+import { NAMED_AT_ONCE, mayName, whereOf, addPerson, answerFor, answersAsker, answersSomeone, coversName, coversPerson, namedAsksToAnswer, namedOnly, actsFor, actsMayReply, shownToActs, actsForNames, logActed, logActedTool } from "../server/src/people.mjs";
 import { MODES, answersHere, asksToAnswer, decides, decisionWaiting, isPublished, looksSecret, modeOf, noteSentForYou, okayFor, passedOn, returnOkay, sentForYou, setMode, takeOkay } from "../server/src/mode.mjs";
 import { originUrl, repoTop } from "../server/src/repo.mjs";
 import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
@@ -374,7 +374,13 @@ if (event === "answerable") {
   } catch {
     to = [null];
   }
-  const why = room ? unanswerable(Number(args[1]), to) : "question";
+  let why = room ? unanswerable(Number(args[1]), to) : "question";
+  // A turn that may run tools (args[3]: the message it was woken for) also
+  // replies to a marked person's message that isn't a question.
+  if (why === "question" && room && args[3]) {
+    const askers = actsFor(settings(homeDir()), store, { home: homeDir(), since: store.hookState().wakeSinces?.[args[3]] });
+    if (actsMayReply(store, askers, Number(args[1]), Array.isArray(to) ? to : [to])) why = null;
+  }
   // It goes out next, with nobody at the keyboard: noted, so it is sent as
   // automatic (see noteAutomaticAnswer).
   if (!why) noteAutomatic(store.rid, Number(args[1]));
@@ -1282,7 +1288,7 @@ function actsNow(seq, sid, tool) {
     return {
       ok: true,
       mode: said?.seq === seq && said.session === sid ? said.mode : null,
-      recent: store.messages().filter((m) => m.seq >= since).length,
+      recent: shownToActs(settings(home), store, store.messages().filter((m) => m.seq >= since)).length,
     };
   } catch (err) {
     process.stderr.write(`coffeehouse: couldn't check who this turn is for, so it is held: ${err.message}\n`);

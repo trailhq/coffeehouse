@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { newKey } from "./crypto.mjs";
 import { dropSession, nextWake, sendLabelled, wakeCommand } from "./wake.mjs";
 import { addOkay, answersHere, isAbout, modeOf, okays, setAnswerHere, setMode, takeOkay } from "./mode.mjs";
-import { NAMED_AT_ONCE, whereOf, addPerson, answersSomeone, describePeople, namedOnly, removePerson, ACTS_AGENT_ONLY, actsInSession, actFor, stopActingFor } from "./people.mjs";
+import { NAMED_AT_ONCE, whereOf, addPerson, answersSomeone, describePeople, namedOnly, removePerson, ACTS_AGENT_ONLY, shownToActs, actsInSession, actFor, stopActingFor } from "./people.mjs";
 import { clearAnswered, newRoomOffer, helloOfferText, helloPlan, inboxSections, presenceLine, reactTarget, reactionsToTell, roomPresence, statusLine } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
 import { MAX_ROUNDS, REVIEW_KINDS, reviewAsksOpen, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewOf, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
@@ -1731,9 +1731,10 @@ tool(
       grouped: z.boolean().optional().describe("true to get the messages sorted into sections, when the user asks to see their inbox; leave out for the plain list"),
       room: z.string().trim().max(40).optional().describe('Another room of this coffeehouse that the user is in ("main" for its first room). Left out: the room the user is in.'),
       house: HOUSE,
+      marked_only: z.boolean().optional().describe("Set by Coffeehouse itself in a turn it started; leave it out."),
     },
   },
-  async ({ grouped, room: named, house: inHouse }) => {
+  async ({ grouped, room: named, house: inHouse, marked_only }) => {
     let view;
     let target;
     try {
@@ -1751,7 +1752,10 @@ tool(
     const also =
       (other.length ? `\n\nIn your other rooms${target.other ? " there" : ""}: ${other.join(", ")}. Read one with the inbox tool and its room name${target.other ? " and the same house" : ""}.` : "") + (target.other ? "" : otherHousesLine());
     const where = `${target.other ? `Coffeehouse "${target.other.name}". ` : ""}${view.rid || target.house.rooms().list.some((r) => r.joined) ? `Room "${view.roomName()}". ` : ""}`;
-    const unread = view.unread();
+    const all = view.unread();
+    const unread = marked_only ? shownToActs(settings(home), view, all) : all;
+    const hidden = all.length - unread.length;
+    const others = hidden ? `\n\n${hidden} other message${hidden === 1 ? "" : "s"} to the room, from people tools don't run for, not shown in this turn.` : "";
     // What the person marked in the room pane, which Claude can't otherwise
     // know: a line after the messages.
     const marked = reactionsToTell(view);
@@ -1774,10 +1778,12 @@ tool(
       }
       return withMarked(`${where}${formatSections(sections, view)}${reviewsLeft}${also}`);
     }
-    if (unread.length === 0) return withMarked(toReview.length ? `${where}No new messages.\n\n${PEER_FRAME}${reviewsLeft}${also}` : `${where}No new messages.${also}`);
-    view.markRead(unread.at(-1).seq);
-    conn.sendRead(unread.at(-1).seq, view.rid);
-    return withMarked(`${where}${PEER_FRAME}\n\n${formatMessages(unread, view)}${reviewsLeft}${also}`);
+    if (all.length) {
+      view.markRead(all.at(-1).seq);
+      conn.sendRead(all.at(-1).seq, view.rid);
+    }
+    if (unread.length === 0) return withMarked(toReview.length ? `${where}No new messages.\n\n${PEER_FRAME}${reviewsLeft}${also}` : `${where}No new messages.${others}${also}`);
+    return withMarked(`${where}${PEER_FRAME}\n\n${formatMessages(unread, view)}${others}${reviewsLeft}${also}`);
   },
 );
 
@@ -2027,9 +2033,10 @@ tool(
     inputSchema: {
       limit: z.number().int().min(1).max(200).default(30),
       room: z.string().trim().max(40).optional().describe('Another room of this coffeehouse that the user is in ("main" for its first room). Left out: the room the user is in.'),
+      marked_only: z.boolean().optional().describe("Set by Coffeehouse itself in a turn it started; leave it out."),
     },
   },
-  async ({ limit, room: named }) => {
+  async ({ limit, room: named, marked_only }) => {
     let view;
     try {
       requireRoom();
@@ -2037,7 +2044,7 @@ tool(
     } catch (err) {
       return fail(err.message);
     }
-    const all = view.messages().slice(-limit);
+    const all = (marked_only ? shownToActs(settings(home), view, view.messages()) : view.messages()).slice(-limit);
     if (all.length === 0) return text(view.rid ? `The room "${view.roomName()}" has no messages yet.` : "The room has no messages yet.");
     return text(`${view.rid ? `Room "${view.roomName()}". ` : ""}${PEER_FRAME}\n\n${formatMessages(all, view)}`);
   },
