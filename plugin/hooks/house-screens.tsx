@@ -10,7 +10,7 @@
 // frames, and the rest a press or a hover away. Screens (section 8's map):
 //   Room            faces, + and For you, then the timeline, oldest at the top
 //   Who's here      the faces open into people, each with their agents
-//   Inside a message  ‹ #room, the message whole, who it went to, its replies
+//   Inside a message  ‹ #room, the message whole with Copy, who it went to, its replies
 //   All rooms       ▾, every room; one not joined opens Looking in
 //   Looking in      a room you're not in, with ‹ back and Join
 //   Settings        faces, initials or characters, and your character
@@ -52,6 +52,9 @@ export type Actions = {
   createRoom: (name: string) => void
   makeInvite: () => void
   copyInvite: (press: UiPressArgument) => void
+  // Copy: a message's words as they were sent, links and code included, on
+  // the clipboard of the surface the press came from.
+  copyMessage: (m: { seq: number; body: string }, press: UiPressArgument) => void
   more: () => void
   toggleOffline: () => void
   toggleForYou: () => void
@@ -93,6 +96,8 @@ export type HouseData = {
   making: boolean
   invite: MadeInvite | null
   copied: boolean
+  // The message Copy last put on the clipboard: it says Copied.
+  copiedSeq: number | null
   drawnDraft: string | null
   hasDraft: boolean
   longDraft: boolean
@@ -182,6 +187,7 @@ const TOOL_PATHS = {
   seen: '<path d="M1.75 8S4 3.75 8 3.75 14.25 8 14.25 8 12 12.25 8 12.25 1.75 8 1.75 8Z"/><circle cx="8" cy="8" r="2"/>',
   done: '<circle cx="8" cy="8" r="5.75"/><path d="M5.6 8.1 7.3 9.8 10.5 6.4"/>',
   nudge: '<path d="M4 11.5V7.5a4 4 0 0 1 8 0v4l1 1.25H3Z"/><path d="M6.75 14a1.4 1.4 0 0 0 2.5 0"/>',
+  copy: '<path d="M7 5.25h5A1.75 1.75 0 0 1 13.75 7v5A1.75 1.75 0 0 1 12 13.75H7A1.75 1.75 0 0 1 5.25 12V7A1.75 1.75 0 0 1 7 5.25Z"/><path d="M10.75 2.25h-7a1.5 1.5 0 0 0-1.5 1.5v7"/>',
   github: '<path d="M6 13.5c-3 1-3-1.5-4.25-1.75M10 15v-2.4a2 2 0 0 0-.6-1.6c2-.25 4.1-1 4.1-4.5a3.5 3.5 0 0 0-1-2.4 3.2 3.2 0 0 0-.05-2.4s-.8-.25-2.6 1a9 9 0 0 0-4.7 0C3.35 2.45 2.55 2.7 2.55 2.7a3.2 3.2 0 0 0-.05 2.4 3.5 3.5 0 0 0-1 2.4c0 3.5 2.1 4.25 4.1 4.5a2 2 0 0 0-.6 1.6V15"/>',
 } as const
 const toolSvg = (path: keyof typeof TOOL_PATHS) =>
@@ -358,7 +364,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   const bleed = (x: number, y: number) => (graphic ? { out: { marginX: -x, marginY: -y }, in: { paddingX: x, paddingY: y } } : { out: {}, in: {} })
   const PRESS = bleed(0.8, 0.5)
   const ROOMY = bleed(1.3, 0.8)
-  const press = (key: string, label: string, onPress: () => void, child: RenderNode, on?: boolean) => (
+  const press = (key: string, label: string, onPress: (p: UiPressArgument) => void, child: RenderNode, on?: boolean) => (
     <Box key={`${key}-at`} flexDirection="row" {...PRESS.out}>
       <Button key={pressedKey(key)} label={label} plain onPress={pressing(key, onPress)} hover={{ color: 'text' }}>
         {graphic ? (
@@ -378,6 +384,28 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // ‹ and where it goes back to: the room's name, or the screen under it.
   const backTo = (s: Screen) => (s.kind === 'room' ? `#${room}` : s.kind === 'people' ? "Who's here" : s.kind === 'person' ? s.name : s.kind === 'rooms' ? 'All rooms' : s.kind === 'houses' ? 'Your coffeehouses' : 'Back')
   const backRow = () => press('back', `Back to ${backTo(under)}`, act.back, <Text dimColor size="footnote">‹ Back</Text>)
+
+  const copyLabel = (m: Msg) => {
+    const from = whoTo(m, me).from
+    return `Copy ${from === 'You' ? 'your' : `${from}'s`} message`
+  }
+  // Copy under a message opened whole: its words as sent, markdown, links
+  // and code included, on the clipboard of the surface it was pressed on.
+  // The words above it are in no press, so a drag selects them where the
+  // surface lets a pane's text be selected (the terminal's own selection
+  // does); Copy works on every surface.
+  const copyPress = (key: string, m: Msg) => {
+    const done = d.copiedSeq === m.seq
+    return press(
+      key,
+      done ? 'Copied' : copyLabel(m),
+      p => act.copyMessage(m, p),
+      <Box flexDirection="row" alignItems="center" gap="xs">
+        {Pic ? <Pic key={`${key}-icon`} source={toolSvg(done ? 'done' : 'copy')} alt="" width={13} height={13} /> : null}
+        <Text dimColor size="footnote">{done ? (Pic ? 'Copied' : '✓ Copied') : 'Copy'}</Text>
+      </Box>,
+    )
+  }
 
   // ------------------------------------------------------------ the frame
 
@@ -588,7 +616,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     // you've said it, ✻ once Claude drafted.
     const others = m.from !== me
     const onIt = mine ? m.needs!.mine === 'seen' : (m.reactions ?? []).some(x => x.who === me && x.what === 'seen')
-    const tool = (key: string, label: string, icon: keyof typeof TOOL_PATHS, onPress: () => void) =>
+    const tool = (key: string, label: string, icon: keyof typeof TOOL_PATHS, onPress: (p: UiPressArgument) => void) =>
       Pic ? (
         <Button key={pressedKey(key)} label={label} plain onPress={pressing(key, onPress)}>
           <Box flexShrink={0} padding="xs">
@@ -601,6 +629,11 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       others && !m.needs?.draft ? tool(`${k}-draft`, 'Ask your Claude for a draft', 'claude', () => act.draft(r)) : null,
       others && !onIt ? tool(`${k}-seen`, `On it: tell ${w.from} you're on it`, 'seen', () => act.react(m, 'seen')) : null,
       others ? tool(`${k}-done`, `Done: tell ${w.from} it's done`, 'done', () => act.react(m, 'done')) : null,
+      // The words are inside the press that opens the message, so in an app
+      // a drag over them can't select them; and they are a preview, three
+      // lines with the markdown taken out. Copy takes the whole message, as
+      // it was sent, without opening it.
+      d.copiedSeq === m.seq ? tool(`${k}-copy`, 'Copied', 'done', p => act.copyMessage(m, p)) : tool(`${k}-copy`, copyLabel(m), 'copy', p => act.copyMessage(m, p)),
     ].filter(Boolean)
     const who = { name: m.from, colour: m.colour ?? seat?.colour, initials: m.initials ?? seat?.initials, isAgent: seat?.isAgent, role: seat?.role, look: m.look ?? seat?.look }
     // The words, the replies and what came of them: one press opens it.
@@ -1384,6 +1417,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             {head('msg-head', w.from, shortAgo(m.ago), false, m.seq)}
             {small('msg-meta', owner ? `${owner} ${to}` : to)}
             <Markdown key="msg-body" text={m.body} />
+            {copyPress('msg-copy', m)}
             {waiting ? small('msg-wait', `○ Waiting on ${w.to === 'room' ? 'the room' : w.to}`) : null}
             {reacted ? small('msg-react', reacted) : null}
             {moveActs(m) ?? (mine ? (

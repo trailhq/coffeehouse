@@ -44,6 +44,9 @@ const offlineOpen = atom({ plugin: 'coffeehouse', key: 'houseOffline' } as const
 const making = atom({ plugin: 'coffeehouse', key: 'houseMaking' } as const, false)
 const invite = atom({ plugin: 'coffeehouse', key: 'houseInvite' } as const, null, { shape: 'house-invite-1' })
 const copied = atom({ plugin: 'coffeehouse', key: 'houseCopied' } as const, false)
+// The message Copy last put on the clipboard, which says Copied till the
+// pane moves to another screen or another message is copied.
+const copiedSeq = atom({ plugin: 'coffeehouse', key: 'houseCopiedSeq' } as const, null as number | null)
 const draft = atom({ plugin: 'coffeehouse', key: 'houseDraft' } as const, '')
 // What the box is drawn holding: null leaves it the person's own typing,
 // which the app keeps through every redraw; a string puts that text in it.
@@ -222,6 +225,7 @@ const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 160)
 
 async function goTo($: EngineInterface, to: Screen): Promise<void> {
   await update($, nav, n => go(n, to))
+  await update($, copiedSeq, () => null)
   if (to.kind === 'room') {
     await update($, shown, () => PAGE)
     toFoot($)
@@ -371,6 +375,7 @@ async function addPeople($: EngineInterface, room: string, typed: string): Promi
 
 async function goBack($: EngineInterface): Promise<void> {
   await update($, nav, n => back(n))
+  await update($, copiedSeq, () => null)
 }
 
 // ✓ Done or 👀 On it: the press is the person's yes to that reaction.
@@ -499,6 +504,21 @@ async function copyInvite($: EngineInterface, press: UiPressArgument): Promise<v
     // Said below.
   }
   $.ui.toast("Couldn't copy: select the code in the pane instead", { timeoutMs: 4000 })
+}
+
+// Copy on a message: its words as they were sent, markdown, links and code
+// included, on the clipboard of the surface it was pressed on. On the
+// timeline a message is a preview inside the press that opens it, which an
+// app's drag can't select; Copy gets the whole of it out on every surface.
+// Nothing is sent.
+async function copyMessage($: EngineInterface, m: { seq: number; body: string }, press: UiPressArgument): Promise<void> {
+  try {
+    const done = await $.ui.copy({ text: m.body, surface: press.surface })
+    if (done.isCopied) return void (await update($, copiedSeq, () => m.seq))
+  } catch {
+    // Said below.
+  }
+  $.ui.toast("Couldn't copy it. Open the message and select its words instead.", { timeoutMs: 4000 })
 }
 
 // Desktop scrolls the whole pane, so it opens at its foot: the newest
@@ -643,6 +663,7 @@ export const houseHooks: Hooks = on => {
         making: await read($, making),
         invite: await read($, invite),
         copied: await read($, copied),
+        copiedSeq: await read($, copiedSeq),
         drawnDraft: await read($, drawnDraft),
         hasDraft: await read($, hasDraft),
         longDraft: await read($, longDraft),
@@ -704,6 +725,7 @@ export const houseHooks: Hooks = on => {
         createRoom: name => void createRoom($, name),
         makeInvite: () => void makeInvite($),
         copyInvite: press => void copyInvite($, press),
+        copyMessage: (m, press) => void copyMessage($, m, press),
         more: () => void update($, shown, n => n + PAGE),
         toggleOffline: () => void update($, offlineOpen, o => !o),
         toggleForYou: () => void update($, forYouOnly, o => !o),

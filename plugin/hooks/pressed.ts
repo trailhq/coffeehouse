@@ -11,10 +11,12 @@ export function pressedKey(key: string): string {
 }
 
 // A press: counted before it runs, so the drawing it causes has the new key.
-export function pressing<T>(key: string, run: () => T): () => T {
-  return () => {
+// What the press passes (which surface it came from, which Copy needs) goes
+// on to `run`.
+export function pressing<A extends unknown[], T>(key: string, run: (...args: A) => T): (...args: A) => T {
+  return (...args: A) => {
     presses.set(key, (presses.get(key) ?? 0) + 1)
-    return run()
+    return run(...args)
   }
 }
 
