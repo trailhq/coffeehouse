@@ -144,6 +144,17 @@ test("a yes given ahead never covers a decision that waits for the person", () =
   assert.equal(decides("Yes, granted."), true);
 });
 
+test("the check on a send says when the room it names is the one the person is in", () => {
+  const r = room();
+  setMode(r.home, "auto");
+  const here = (send) => hook(r, "sendcheck", [JSON.stringify({ kind: "tell", to: ["Riley"], body: "Done.", ...send })]).here;
+  assert.equal(here({ room: "main" }), true);
+  assert.equal(here({ room: "#main" }), true);
+  assert.equal(here({ room: "pricing" }), undefined);
+  assert.equal(here({ room: "main", house: "other" }), undefined);
+  assert.equal(here({}), undefined);
+});
+
 test("the module's list of what looks like a credential is the server's", () => {
   const list = (file) => /const SECRETS = \[[\s\S]*?\n\]/.exec(fs.readFileSync(path.join(path.dirname(HOOK), file), "utf8"))[0];
   assert.equal(list("one-yes.ts"), list("../server/src/mode.mjs"));

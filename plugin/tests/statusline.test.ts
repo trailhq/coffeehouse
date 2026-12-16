@@ -1780,6 +1780,20 @@ for (const mode of ['auto', 'manual'] as const) {
   })
 }
 
+// A draft that doesn't name the room, sent with the room they are in: in manual
+// the check on the call holds it, and the permission check after it must still
+// count it as seen. Another room isn't what they saw.
+const ROOM_DRAFT = 'Here it is, for Anay:\n\n> The build is green.\n\nSend it?'
+for (const here of [true, false]) {
+  test(`in manual, a draft they saw ${here ? 'goes when it names the room they are in' : 'is asked about when it names another room'}`, async ($, on) => {
+    on('tool.check', () => ({ decision: 'allow' }))
+    const shown = engine(on, [NONE], 0, { sendcheck: { mode: 'manual', ...(here && { here }) } })
+    const sent = await inTurn($, on, 'yes', { kind: 'tell', to: ['Anay'], body: 'The build is green.', room: here ? 'main' : 'pricing' }, ROOM_DRAFT)
+    expect(shown.sends).toEqual(here ? ['tell'] : [])
+    expect(sent.isError === true).toBe(!here)
+  })
+}
+
 test('a question that arrives mid-turn is answered in auto, whatever the turn was about', async ($, on) => {
   const shown = engine(on, [NONE], 0, { sendcheck: { mode: 'auto', answers: true, open: true, asker: 'Anay' } })
   await inTurn($, on, 'fix the failing test', { kind: 'answer', reply_to: 4, body: 'On main.' })
