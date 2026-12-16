@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { ANSWERS_WAIT, NOBODY_ANSWERS, answeredPassed, askedToSend, firstSend, forgetSaid, judge, laterTopic, namesIn, namesNearly, notePress, offeredReaction, placeIn, seen, shownIn, takePress, typedBy, words, ALSO_EVERYONE, ALSO_NAMED, ALWAYS, DONT, EVERYONE, ONCE, THEN_CLAUDE_CODE, alwaysFor, choicesFor, firstLater, namesPeople, opensUp, PEOPLE_AND_MODE_REASON, PEOPLE_REASON } from '../hooks/one-yes'
+import { ANSWERS_WAIT, NOBODY_ANSWERS, answeredPassed, askedToSend, firstSend, forgetSaid, judge, laterTopic, namesIn, namesNearly, notePress, offeredReaction, placeIn, seen, shownIn, takePress, typedBy, words, ALSO_EVERYONE, ALSO_NAMED, ALWAYS, DONT, EVERYONE, ONCE, THEN_CLAUDE_CODE, alwaysFor, choicesFor, firstLater, namesPeople, opensUp, PEOPLE_AND_MODE_REASON, PEOPLE_REASON, ACT_ALONE, ACT_REASON, actsPeople } from '../hooks/one-yes'
 
 const SEND = 'mcp__plugin_coffeehouse_coffeehouse__send'
 
@@ -611,6 +611,46 @@ test('naming a person to always allow is the person\'s to do: asked about in a t
   const both = await check2({ mode: 'auto', ...name })
   expect(both.decision).toBe('ask')
   expect(both.reason).toBe(PEOPLE_AND_MODE_REASON)
+})
+test("letting a person have tools run for them is the person's to do: asked about on its own in a turn they typed, refused in any other", async ($, on) => {
+  settings(on, 'allow')
+  const check2 = (input: object, agentId?: string) => $.tool.check({ tool: MODE, input, tool_use_id: 'tu6', ...(agentId && { agentId }) } as any)
+  const act = { act_for: ['Rushabh'] }
+  expect(opensUp(act)).toBe(true)
+  expect(opensUp({ act_for: [] })).toBe(false)
+  expect(opensUp({ act_for: 'Rushabh' })).toBe(true)
+  expect(opensUp({ stop_acting_for: ['Rushabh'] })).toBe(false)
+  expect(actsPeople({ act_for: ['Rushabh', 'Maya'] })).toEqual(['Rushabh', 'Maya'])
+  expect(actsPeople({ answer_for: ['Rushabh'] })).toBe(null)
+  // A turn nobody typed (a woken turn, a finished task): refused.
+  await typed($, 'a task finished', { kind: 'task-notification' })
+  expect((await check2(act)).decision).toBe('deny')
+  // Ending it gives nothing away.
+  expect((await check2({ stop_acting_for: ['Rushabh'] })).decision).toBe('allow')
+  // A turn they typed: Coffeehouse's own question, which says what it opens.
+  await typed($, 'let rushabh run tools')
+  const asked = await check2(act)
+  expect(asked.decision).toBe('ask')
+  expect(asked.reason).toBe(ACT_REASON)
+  expect(ACT_REASON).toContain("what this session's own permission settings already allow")
+  // With any other change that opens something up, it is refused: the
+  // question couldn't say all the call does.
+  for (const also of [{ mode: 'auto' }, { answer_for: ['Maya'] }, { answer_here: true }]) {
+    const both = await check2({ ...act, ...also })
+    expect(both.decision).toBe('deny')
+    expect(both.reason).toBe(ACT_ALONE)
+  }
+  // A subagent is never the person.
+  expect((await check2(act, 'agent-1')).decision).toBe('deny')
+  await answered($, 'Done.')
+  // No command names a person: the command that turns auto on doesn't skip it.
+  await typed($, '/coffeehouse:mode auto')
+  expect((await check2(act)).decision).toBe('ask')
+})
+test("letting a person have tools run for them is refused when the person's own settings refuse the tool", async ($, on) => {
+  settings(on, 'deny')
+  await typed($, 'let rushabh run tools')
+  expect((await $.tool.check({ tool: MODE, input: { act_for: ['Rushabh'] }, tool_use_id: 'tu7' } as any)).decision).toBe('deny')
 })
 test("naming a person is refused when the person's own settings refuse the tool", async ($, on) => {
   settings(on, 'deny')

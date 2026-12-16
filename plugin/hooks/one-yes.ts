@@ -595,7 +595,14 @@ const numbersIn = (text: string) => new Set([...text.matchAll(/(?:#|\bPR\s*#?|\b
 // Naming a person to always allow gives as much away, for that person.
 export function opensUp(input: unknown): boolean {
   const { mode, answer_here, on } = (input ?? {}) as { mode?: unknown; answer_here?: unknown; on?: unknown }
-  return mode === 'auto' || answer_here === true || on === true || namesPeople(input) !== null
+  return mode === 'auto' || answer_here === true || on === true || namesPeople(input) !== null || actsPeople(input) !== null
+}
+// The people a mode call would let have tools run for them while the person
+// is away, or null. Anything in act_for counts, as in answer_for.
+export function actsPeople(input: unknown): string[] | null {
+  const people = (input as { act_for?: unknown } | null)?.act_for
+  if (people === undefined || people === null || (Array.isArray(people) && people.length === 0)) return null
+  return (Array.isArray(people) ? people : [people]).map(n => String(n).slice(0, 60))
 }
 // The people a mode call would always allow, or null. Anything in
 // answer_for counts, well-formed or not, so a malformed call is still held.
@@ -612,7 +619,7 @@ export function namesPeople(input: unknown): string[] | null {
 export function askedForMode(input: unknown = { mode: 'auto' }): boolean {
   if ((input as { answer_here?: unknown } | null)?.answer_here === true) return false
   // No command names a person, so naming one is always asked about.
-  if (namesPeople(input) !== null) return false
+  if (namesPeople(input) !== null || actsPeople(input) !== null) return false
   return (said.prompts ?? []).some(p => /^\s*\/coffeehouse:(?:mode\s+(?:auto|on)|auto-answer\s+(?:on|auto))\s*$/i.test(p))
 }
 
@@ -641,6 +648,11 @@ export const MODE_REASON = 'Coffeehouse: send what you ask for, and answer teamm
 // with the names.
 export const PEOPLE_REASON = 'Coffeehouse: always allow the people this names? What you ask to send them goes without asking again, and their questions are answered without you.'
 export const PEOPLE_AND_MODE_REASON = 'Coffeehouse: always allow the people this names, and send what you ask for and answer teammates without asking you each time?'
+// Letting people have tools run for them is asked on its own, so the question
+// says all the call does.
+export const ACT_REASON =
+  "Coffeehouse: let the people this names have tools run for them while you're away? In a turn started for their messages alone, Claude Code will run what this session's own permission settings already allow, with nobody asked, and they become always allowed."
+export const ACT_ALONE = 'coffeehouse: not changed. Letting someone have tools run for them is asked on its own: call mode with act_for and nothing else.'
 export const LATER_REASON = "Coffeehouse: let this message go out later, when it's ready, without asking you again?"
 export const PERSON_ONLY = "coffeehouse: not changed. Only your user can ask for this, in a turn they typed. Tell them what you'd change and wait."
 export const OWN_DENY = "coffeehouse: not changed. Your user's own settings refuse this tool."

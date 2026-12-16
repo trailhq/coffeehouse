@@ -20,12 +20,26 @@
 // so it is listed as "by name only" and counts for nothing in a coffeehouse a
 // repo publishes, where a stranger can join. The login is whatever the relay
 // vouches for; nothing here asks which provider it came from.
+//
+// One more thing, which being on the list never gives by itself: a person
+// the list marks `acts` (the person said "let <name> run tools", a choice of
+// its own, confirmed as naming them is). A turn nobody typed, started for
+// messages that are all from such people, isn't held to Coffeehouse's own
+// tools: Claude Code's module asks the session's own permission verdict for
+// each other tool and lets through only a call that verdict already allows
+// (hooks/statusline.ts). Nothing here allows a tool, and a turn in an agent
+// whose hooks can't ask that verdict (Codex, Grok) stays held. Each such turn
+// is one line in acted-for.md, in the person's Coffeehouse folder, written
+// here and never by the agent.
 
+import fs from "node:fs";
+import path from "node:path";
 import { answersHere, isPublished, modeOf, passedOn } from "./mode.mjs";
 import { ASKED_HOLD_MS, isPlainName, settings, updateSettings } from "./store.mjs";
 
 const LOGIN = /^[A-Za-z0-9-]{1,39}$/;
 const PEOPLE_MAX = 50;
+const ACTED_LOG = "acted-for.md";
 // How many people one "always allow for" may name.
 export const NAMED_AT_ONCE = 3;
 
@@ -34,7 +48,7 @@ export function answerFor(s) {
   const kept = Array.isArray(s?.answerFor) ? s.answerFor : [];
   return kept
     .filter((p) => p && isPlainName(p.name) && (p.login === undefined || p.login === null || LOGIN.test(String(p.login))))
-    .map((p) => ({ name: p.name, ...(p.login && { login: String(p.login) }), ...(Number.isFinite(p.at) && { at: p.at }) }));
+    .map((p) => ({ name: p.name, ...(p.login && { login: String(p.login) }), ...(Number.isFinite(p.at) && { at: p.at }), ...(p.acts === true && { acts: true }) }));
 }
 
 // The entry a message's sender matches, or null. `published`: the coffeehouse
@@ -113,7 +127,9 @@ export function addPerson(home, store, name, now = Date.now()) {
   const login = loginOf(store, name);
   const before = answerFor(settings(home));
   const was = before.find((p) => (login ? p.login === login : !p.login && p.name === name));
-  const entry = { name, ...(login && { login }), at: was?.at ?? now };
+  // Naming someone again keeps what the same entry was let do; an entry bound
+  // to a login for the first time is a new one, and starts with words only.
+  const entry = { name, ...(login && { login }), at: was?.at ?? now, ...(was?.acts && { acts: true }) };
   const others = before.filter((p) => p.name !== name && (!login || p.login !== login));
   updateSettings(home, { answerFor: [...others, entry].slice(-PEOPLE_MAX) });
   return entry;
@@ -134,5 +150,73 @@ export function describePeople(s) {
   const people = answerFor(s);
   if (!people.length) return "";
   const one = (p) => (p.login ? `${p.name} (signed in as ${p.login})` : `${p.name} (by name only: anyone who takes that name counts as them, and it doesn't count in a coffeehouse whose invite is saved in a repo)`);
-  return `Always allowed, whatever the mode: ${people.map(one).join("; ")}. What you ask to send them goes without asking again, and their questions are answered from what your agent knows; say "stop answering <name>" to take one off.`;
+  const acting = people.filter((p) => p.acts).map((p) => p.name);
+  return (
+    `Always allowed, whatever the mode: ${people.map(one).join("; ")}. What you ask to send them goes without asking again, and their questions are answered from what your agent knows; say "stop answering <name>" to take one off.` +
+    (acting.length
+      ? ` May have tools run for them while you're away: ${acting.join(", ")}. In a turn started for their messages alone, Claude Code runs what this session's own permission settings already allow, and nothing else; each such turn is a line in ${ACTED_LOG} in your Coffeehouse folder. Say "stop running tools for <name>" to end it.`
+      : "")
+  );
+}
+
+// Lets a teammate have tools run for them (and names them, if they weren't):
+// the entry addPerson keeps, marked. Throws as addPerson does.
+export function actFor(home, store, name, now = Date.now()) {
+  const entry = addPerson(home, store, name, now);
+  const same = (p) => (entry.login ? p.login === entry.login : !p.login && p.name === entry.name);
+  updateSettings(home, { answerFor: answerFor(settings(home)).map((p) => (same(p) ? { ...p, acts: true } : p)) });
+  return { ...entry, acts: true };
+}
+
+// Ends that for a person, by name or login; they stay on the list. Returns
+// whether anything changed.
+export function stopActingFor(home, name) {
+  const before = answerFor(settings(home));
+  const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+  const theirs = (p) => same(p.name, name) || (p.login && same(p.login, name));
+  if (!before.some((p) => p.acts && theirs(p))) return false;
+  updateSettings(home, { answerFor: before.map(({ acts, ...p }) => (theirs(p) ? p : { ...p, ...(acts && { acts }) })) });
+  return true;
+}
+
+// The names tools may run for here, for status and a wake's rules.
+export function actsForNames(s, store) {
+  const published = isPublished(store);
+  return answerFor(s).filter((p) => p.acts && (p.login || !published)).map((p) => p.name);
+}
+
+// Which of the person's sessions this applies in. Every one today: the
+// person's own and their coffeehouse agent's alike. To keep it to an agent's
+// session (a Coffeehouse folder of its own), this is the one line to change.
+export function actsInSession(_home) {
+  return true;
+}
+
+// Whether a turn nobody typed, woken from message `since` on, may run what
+// the session's own permissions allow: only when every message from anyone
+// else from there on (what the inbox tool shows the turn, whoever it is
+// addressed to) is from a person marked `acts`. One message from anyone else
+// holds the whole turn: the agent can't tell which message a tool call is
+// for, so neither can this. Returns whose messages they are, or null.
+export function actsFor(s, store, { home, since } = {}) {
+  if (!actsInSession(home) || !Number.isInteger(since) || since < 1 || !store.room()) return null;
+  const me = store.room().name;
+  const put = store.messages().filter((m) => m.seq >= since && m.from !== me);
+  if (!put.length) return null;
+  const published = isPublished(store);
+  return put.every((m) => entryFor(s, m, published)?.acts === true) ? put.map((m) => ({ seq: m.seq, from: m.from })) : null;
+}
+
+// One line for such a turn: when, and whose messages it was for. Only ever
+// added to. Throws when it can't be written, and the turn is then held.
+export function logActed(home, askers, now = Date.now()) {
+  const at = new Date(now).toISOString().replace("T", " ").slice(0, 16);
+  const who = askers.map((a) => `${JSON.stringify(String(a.from).replace(/\s+/g, " ").slice(0, 60))} (#${a.seq})`).join(", ");
+  fs.mkdirSync(home, { recursive: true });
+  fs.appendFileSync(path.join(home, ACTED_LOG), `- ${at} UTC · a turn nobody typed could run what this session's permissions allow, for ${who}\n`);
+}
+
+// Under it, each tool that was let through to those permissions.
+export function logActedTool(home, tool) {
+  fs.appendFileSync(path.join(home, ACTED_LOG), `  - ${String(tool).replace(/[^\w.:-]/g, "").slice(0, 80) || "a tool"}\n`);
 }
