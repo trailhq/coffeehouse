@@ -403,14 +403,16 @@ test('common words one letter from a name are not that name', () => {
   expect(answered('yes, for Anay', 'Anay wants access (#14).')).toBe(true)
 })
 
-test('naming the room they are already in asks for nothing more; another room does', () => {
+test('in auto, a message in a turn they typed goes with no question, whatever room it is for', () => {
   const said = { prompts: ['yes'], before: "Prats's branch needs three fixes.\n\nWant me to fix it and let Prats know?" }
   const tell = { kind: 'tell', to: ['Prats'], body: "I'm fixing the three points.", room: 'main' }
   expect(judge({ mode: 'auto', here: true }, tell, true, said)).toEqual({ go: 'asked' })
-  expect(judge({ mode: 'auto' }, tell, true, said)).toEqual({ held: true })
-  expect(judge({ mode: 'auto' }, { ...tell, room: 'pricing' }, true, said)).toEqual({ held: true })
-  // Being there isn't asking for the message.
-  expect(judge({ mode: 'auto', here: true }, tell, true, { prompts: ['fix the test'], before: 'All done.' })).toEqual({ held: true })
+  expect(judge({ mode: 'auto' }, tell, true, said)).toEqual({ go: 'asked' })
+  expect(judge({ mode: 'auto' }, { ...tell, room: 'pricing' }, true, said)).toEqual({ go: 'asked' })
+  // Whether they asked for it isn't guessed from their words.
+  expect(judge({ mode: 'auto', here: true }, tell, true, { prompts: ['fix the test'], before: 'All done.' })).toEqual({ go: 'asked' })
+  // With nobody there it is still refused.
+  expect(judge({ mode: 'auto' }, tell, false, { prompts: null, before: null })).toHaveProperty('deny')
   // Another coffeehouse is still theirs to name.
   expect(judge({ mode: 'auto', here: true }, { ...tell, house: 'other' }, true, said)).toEqual({ held: true })
 })
@@ -570,9 +572,10 @@ test("always allowing a person doesn't skip the other checks", () => {
   const waiting = { mode: 'manual', named: true, waiting: { seq: 4, from: 'Anay' } } as const
   expect(judge(waiting, { kind: 'tell', to: ['Anay'], body: 'Yes, merge it.' }, true, { prompts: ['fix the build'], before: '', answer: '', earlier: [] } as any)).toEqual({ held: true, ask: true })
   expect('deny' in judge(waiting, { kind: 'tell', to: ['Anay'], body: 'Yes, merge it.' }, false, saidIt)).toBe(true)
-  // A message nobody asked for: held in a typed turn, refused otherwise.
+  // With nobody there, a message is refused; in a turn they typed it goes, as in auto.
   const unasked = { prompts: ['fix the build'], before: '', answer: '', earlier: [] } as any
-  expect(judge({ mode: 'manual', named: true }, ASK_ANAY, true, unasked)).toEqual({ held: true })
+  expect(judge({ mode: 'manual', named: true }, ASK_ANAY, true, unasked)).toEqual({ go: 'asked' })
+  expect(judge({ mode: 'manual' }, ASK_ANAY, true, unasked)).toEqual({ held: true })
   expect('deny' in judge({ mode: null, named: true }, ASK_ANAY, false, unasked)).toBe(true)
   // A reviewer's decisions are always shown first.
   expect(judge({ mode: null, named: true }, { ...ASK_ANAY, review: { kind: 'decisions' } }, true, saidIt)).toEqual({ held: true })

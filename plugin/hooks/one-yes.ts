@@ -23,10 +23,11 @@ import { coffeehouseTool } from './tool-names'
 //
 // Auto, where these go with no question, and everything else is held as in
 // manual:
-// - a message they asked for in this turn: they told their agent to send it,
-//   and said who it's for right there ("ask Anay to review this", "tell the
-//   room we ship Friday"). A name or a word for sending elsewhere in what they
-//   typed isn't enough ("tell me what Anay asked");
+// - a message in a turn they typed, to any room of this coffeehouse. The agent
+//   is told to send only what they asked for; that isn't checked against their
+//   words here, because every wrong guess was a question about a message they
+//   had asked for. In another coffeehouse they must have asked for it and said
+//   who it's for;
 // - one they said could go when it's ready (the send_later tool), once;
 // - an answer to a teammate's question that waits on them, back to whoever
 //   asked. A question passed to the person is theirs alone to answer.
@@ -487,7 +488,11 @@ export function judge(check: SendCheck, input: Record<string, unknown>, typed: b
   if (typed && seen(s, send)) return { go: 'asked' }
   if (typed && askedToSend(s, send, check.asker ?? null)) return { go: 'asked' }
   if (check.open && check.answers && kind === 'answer' && (!review || review.kind === 'findings' || review.kind === 'waiting')) return { go: 'answer' }
-  if (typed) return { held: true }
+  // In a turn they typed, auto sends with no question: whether they asked for
+  // it is the agent's to know (SKILL.md), not guessed here from their words.
+  // Two still wait: an answer where strangers can ask, and another coffeehouse
+  // they didn't name, which has other people in it.
+  if (typed) return house === undefined && !(check.open && !check.answers && kind === 'answer') ? { go: 'asked' } : { held: true }
   return { deny: check.open ? (check.nobody ? NOBODY_ANSWERS : ANSWERS_WAIT) : NOT_ASKED }
 }
 export function judgeSend(check: SendCheck, input: Record<string, unknown>, agentId?: unknown): Verdict {

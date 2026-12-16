@@ -260,3 +260,12 @@ test("in manual a question that arrives mid-turn is drafted for a yes, as before
   assert.match(hook(r, "stop").reason, /for a yes/);
   assert.equal(hook(r, "stop"), null);
 });
+
+test("sharing a room just started: a draft first, except in auto, where asking to share it is the yes", async () => {
+  const { newRoomOffer } = await import("../src/inbox.mjs");
+  assert.match(newRoomOffer("pricing"), /Send it only on their yes/);
+  const auto = newRoomOffer("pricing", true);
+  assert.match(auto, /with no draft and no question/);
+  assert.match(auto, /If they only asked for the room, send nothing/);
+  assert.doesNotMatch(auto, /Send it\?/);
+});
