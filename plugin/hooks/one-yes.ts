@@ -192,10 +192,11 @@ export function sentByPerson(agentId?: unknown): boolean {
 }
 
 // Whether the person has seen this send's words and who they go to.
-export function seenByPerson(input: unknown): boolean {
+// `here`: it names the room they are in (takeHere).
+export function seenByPerson(input: unknown, here = false): boolean {
   const { body, to, reply_to, room } = (input ?? {}) as { body?: unknown; to?: unknown; reply_to?: unknown; room?: unknown }
   if (typeof body !== 'string') return false
-  return seen(said, { body, to: Array.isArray(to) ? to.map(String) : [], reply_to, room, here: hereKey !== null && hereKey === keyOf(input) })
+  return seen(said, { body, to: Array.isArray(to) ? to.map(String) : [], reply_to, room, here })
 }
 
 // --- Auto: did they ask for this message? ---
@@ -526,11 +527,16 @@ export function takeAsk(input: unknown): boolean {
 }
 
 // A held send that names the room they are in, as the check on the call found,
-// for the permission check that follows it: seenByPerson asks for no more about
-// where it goes.
+// for the permission check that follows it, once: seenByPerson then asks for no
+// more about where it goes.
 let hereKey: string | null = null
 export function noteHere(input: unknown, here: boolean): void {
   hereKey = here ? keyOf(input) : null
+}
+export function takeHere(input: unknown): boolean {
+  const here = hereKey !== null && hereKey === keyOf(input)
+  hereKey = null
+  return here
 }
 
 // --- The first send ---

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { ANSWERS_WAIT, NOBODY_ANSWERS, answeredPassed, askedToSend, firstSend, forgetSaid, judge, laterTopic, namesIn, namesNearly, notePress, offeredReaction, placeIn, seen, shownIn, takePress, typedBy, words, ALSO_EVERYONE, ALSO_NAMED, ALWAYS, DONT, ONCE, THEN_CLAUDE_CODE, alwaysFor, choicesFor, firstLater, namesPeople, opensUp, PEOPLE_AND_MODE_REASON, PEOPLE_REASON } from '../hooks/one-yes'
+import { ANSWERS_WAIT, NOBODY_ANSWERS, answeredPassed, askedToSend, firstSend, forgetSaid, judge, laterTopic, namesIn, namesNearly, notePress, offeredReaction, placeIn, seen, shownIn, takeHere, takePress, typedBy, words, ALSO_EVERYONE, ALSO_NAMED, ALWAYS, DONT, ONCE, THEN_CLAUDE_CODE, alwaysFor, choicesFor, firstLater, namesPeople, noteHere, opensUp, PEOPLE_AND_MODE_REASON, PEOPLE_REASON } from '../hooks/one-yes'
 
 const SEND = 'mcp__plugin_coffeehouse_coffeehouse__send'
 
@@ -413,6 +413,18 @@ test('naming the room they are already in asks for nothing more; another room do
   expect(judge({ mode: 'auto', here: true }, tell, true, { prompts: ['fix the test'], before: 'All done.' })).toEqual({ held: true })
   // Another coffeehouse is still theirs to name.
   expect(judge({ mode: 'auto', here: true }, { ...tell, house: 'other' }, true, said)).toEqual({ held: true })
+})
+
+test('that a send names the room they are in is used once, for that send alone', () => {
+  const send = { kind: 'tell', to: ['Prats'], body: 'The build is green.', room: 'main' }
+  noteHere(send, true)
+  expect(takeHere(send)).toBe(true)
+  expect(takeHere(send)).toBe(false)
+  noteHere(send, true)
+  expect(takeHere({ ...send, room: 'pricing' })).toBe(false)
+  expect(takeHere(send)).toBe(false)
+  noteHere(send, false)
+  expect(takeHere(send)).toBe(false)
 })
 
 test('what goes, what asks and what is refused, by mode', () => {
