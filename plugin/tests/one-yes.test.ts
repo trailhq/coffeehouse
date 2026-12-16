@@ -661,3 +661,21 @@ test("naming this coffeehouse is the same as leaving it out", () => {
   expect(judge({ mode: 'auto', own: true }, send, true, s)).toEqual({ go: 'asked' })
   expect(judge({ mode: 'auto' }, send, true, s)).toEqual({ held: true })
 })
+
+test("an answer they typed to a question that waited for them goes in the agent's words; somebody else's answer doesn't", () => {
+  const go = (typed: string, body: string, before: string | null = 'Prats asks when the launch is (#4). I told him it is with you.') =>
+    judge({ mode: 'auto', passedOn: true, asker: 'Prats' }, { kind: 'answer', reply_to: 4, body }, true, { prompts: [typed], before } as any)
+  const yes = { go: 'asked' }, box = { held: true, ask: true }
+  expect(go('csv', 'From Sam: use CSV for the export.')).toEqual(yes)
+  expect(go('20', 'The annual discount is 20%.')).toEqual(yes)
+  expect(go('tell him friday, and yeah were keeping the old page', "Sam says Friday, and we're keeping the old page.")).toEqual(yes)
+  expect(go('thx tell her also to skip the header row', 'Also, skip the header row.', null)).toEqual(yes)
+  expect(go('give prats staging access till friday', 'Yes, you can have staging access until Friday.', null)).toEqual(yes)
+  expect(go('fix the build', 'Approved.')).toEqual(box)
+  expect(go('fix the build', 'Yes, you can have access.', null)).toEqual(box)
+  expect(go('no dont give staging access', 'Yes, you can have staging access.')).toEqual(box)
+  expect(go('give staging access', 'No, you cannot have staging access: not approved.')).toEqual(box)
+  expect(go('what is the launch date?', 'The launch date is Friday.')).toEqual(box)
+  expect(go('go with 10%', 'The discount is 20%.')).toEqual(box)
+  expect(go('friday, but dont send it yet', "It's Friday.")).toEqual(box)
+})
