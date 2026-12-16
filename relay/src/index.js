@@ -14,6 +14,8 @@
 //   POST /repos/:repoKey/rooms                  -> { ok } (a member lists the room under its repo)
 //   DELETE /repos/:repoKey/rooms/:room          -> { ok } (the creator takes it off)
 //   GET  /repos/:repoKey/rooms                  -> { rooms } (a repo's rooms, by its first commit)
+//   POST /rooms/:room/snapshot                  -> 204 (the creator puts a shared session's sealed snapshot)
+//   GET  /rooms/:room/snapshot                  -> { data } (anyone; CORS *)
 //
 // The room token is checked on every connection; only its SHA-256 is stored.
 
@@ -122,6 +124,21 @@ export default {
       return env.ROOMS.getByName(codes[1]).fetch(request);
     }
 
+    // A shared session's sealed snapshot, kept by the coffeehouse it was
+    // shared in: its creator puts it, any page may read it (ciphertext; the
+    // key is only in the link's #).
+    const snapshot = url.pathname.match(/^\/rooms\/([^/]+)\/snapshot$/);
+    if (snapshot && (request.method === "GET" || request.method === "POST")) {
+      if (request.method === "POST" && !(await allowed(env.LIMIT_CONNECTS, clientKey(request)))) return tooMany("snapshots");
+      try {
+        validateRoomId(snapshot[1]);
+      } catch (err) {
+        return withCors(new Response(err.message, { status: 400 }));
+      }
+      const res = await env.ROOMS.getByName(snapshot[1]).fetch(request);
+      return request.method === "GET" ? withCors(res) : res;
+    }
+
     const code = url.pathname.match(/^\/codes\/([^/]+)$/);
     if (code && request.method === "GET") return withCors(await lookupCode(code[1], request, env));
 
@@ -198,6 +215,8 @@ const MAX_CODES_PER_ROOM = 100;
 // made, so more than one means it lost it; each member counts once against
 // MAX_CODES_PER_ROOM.
 const MAX_CODES_PER_MEMBER = 20;
+// A shared session's sealed snapshot, as base64url text.
+const MAX_SNAPSHOT = 4 * 1024 * 1024;
 // A private room's invites that are neither used nor expired.
 const MAX_OPEN_TICKETS = 100;
 // How long an offer to hand a coffeehouse over stands. Long enough for
@@ -341,6 +360,11 @@ export class Room extends DurableObject {
       this.sql.exec(`ALTER TABLE members ADD COLUMN display TEXT`);
       this.sql.exec(`ALTER TABLE members ADD COLUMN look TEXT`);
       this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '10')`);
+    }
+    //  11: snapshot, a shared session's sealed transcript (one per coffeehouse).
+    if (version < 11) {
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL, at INTEGER NOT NULL)`);
+      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '11')`);
     }
     // Who made each standing code (their member-secret hash), so a member's
     // newer code takes the place of their older one in the count. Added in
@@ -645,6 +669,34 @@ export class Room extends DurableObject {
     const former = this.sql.exec(`SELECT 1 FROM former_tokens WHERE hash = ?`, tokenHash).toArray().length > 0;
     if (!former) return { status: 403, reason: "wrong room token" };
     return this.isMemberSecret(secretHash) ? null : { status: 403, reason: "this room's invite was changed; ask a member for the new one" };
+  }
+
+  // ---- A shared session's snapshot ----
+
+  async putSnapshot(request) {
+    if (!this.meta("token_hash")) return new Response("no such room", { status: 404 });
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return new Response("expected a JSON body", { status: 400 });
+    }
+    if (typeof body?.data !== "string" || !body.data) return new Response("expected data", { status: 400 });
+    let secretHash;
+    try {
+      secretHash = await sha256(validateMemberSecret(body?.member));
+    } catch (err) {
+      return new Response(err.message, { status: 400 });
+    }
+    if (!this.isCreator(secretHash)) return new Response("only the coffeehouse's creator can share a snapshot in it", { status: 403 });
+    if (body.data.length > MAX_SNAPSHOT) return new Response("the snapshot is too big", { status: 413 });
+    this.sql.exec(`INSERT OR REPLACE INTO snapshot (id, data, at) VALUES (1, ?, ?)`, body.data, Date.now());
+    return new Response(null, { status: 204 });
+  }
+
+  getSnapshot() {
+    const row = this.sql.exec(`SELECT data FROM snapshot WHERE id = 1`).toArray()[0];
+    return row ? Response.json({ data: row.data }) : new Response("no snapshot", { status: 404 });
   }
 
   isCreator(secretHash) {
@@ -1165,6 +1217,7 @@ export class Room extends DurableObject {
     if (request.method === "POST" && url.pathname.endsWith("/redeem")) return this.redeem(request);
     if (url.pathname.startsWith("/repos/")) return this.repoEntry(request);
     if (request.method === "GET" && url.pathname.includes("/badge/")) return this.badge(url);
+    if (url.pathname.endsWith("/snapshot")) return request.method === "POST" ? this.putSnapshot(request) : this.getSnapshot();
     const stored = this.sql.exec(`SELECT value FROM meta WHERE key = 'token_hash'`).toArray();
     if (stored.length === 0) return new Response("no such room", { status: 404 });
 
