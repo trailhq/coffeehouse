@@ -14,6 +14,7 @@
 // Usage: node test/share-e2e.mjs [relayUrl]
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -24,11 +25,12 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { decodeInvite } from "../src/invite.mjs";
 import { openSnapshot } from "../src/share.mjs";
 import { buildSnapshot } from "../src/snapshot.mjs";
-import { shares } from "../src/store.mjs";
+import { Store, shares } from "../src/store.mjs";
 
 const relay = process.argv[2] || "http://localhost:8793";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverJs = path.join(here, "../dist/server.mjs");
+const hookJs = path.join(here, "../../hooks/check-inbox.mjs");
 for (const name of ["CLAUDE_PLUGIN_DATA", "CLAUDE_PROJECT_DIR", "CLAUDE_PID", "CLAUDE_CONFIG_DIR", "COFFEEHOUSE_PROJECT_DIR", "UNPAIR_HOME"]) delete process.env[name];
 process.env.COFFEEHOUSE_NO_COUNT = "1";
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-share-")));
@@ -104,6 +106,7 @@ assert.equal(saved.room, room);
 assert.equal(saved.session, "s-anay");
 assert.ok(fs.existsSync(saved.folder) && saved.folder.startsWith(path.join(anayHome, "shares")), "its folder is Coffeehouse's, not the repo's");
 assert.deepEqual(fs.readdirSync(repo), [], "nothing was written to the repo");
+assert.match(await anay.ok("status"), /Shared session open: "the parser crash on empty input"/);
 console.log("2 ok: shared; the link opens the snapshot");
 
 // 3. A maintainer joins with the invite and reads the first message.
@@ -111,6 +114,25 @@ const them = await session(theirHome, theirDir, relay);
 await them.ok("join", { invite, name: "Maintainer" });
 await until("the first message to reach the maintainer", async () => /invited you to collaborate on the parser crash/.test((await them.call("history")).text));
 console.log("3 ok: the maintainer joined and read the first message");
+
+// 3b. The maintainer asks; on Anay's computer, the hook script says the
+// session that shared wakes for it, once, and no other session does.
+const hook = (event, ...args) =>
+  JSON.parse(
+    execFileSync(process.execPath, [hookJs, event, ...args], {
+      input: "{}",
+      env: { ...process.env, COFFEEHOUSE_HOME: anayHome, COFFEEHOUSE_PROJECT_DIR: "", CLAUDE_PROJECT_DIR: repo, CLAUDE_PID: "" },
+    }).toString(),
+  );
+assert.equal(hook("status").sharesOpen, true, "the repo's folder is in no coffeehouse, and still says a share is open");
+await them.ok("send", { kind: "ask", body: "Which of the three fixes would you pick?" });
+await until("the question to reach Anay's copy of the share", () => new Store(anayHome, saved.folder).messages().some((m) => m.from === "Maintainer"));
+assert.equal(hook("share-wake", "s-other").wake, null);
+const woke = hook("share-wake", "s-anay").wake;
+assert.equal(woke.from, "Maintainer");
+assert.equal(woke.house, path.basename(saved.folder));
+assert.equal(hook("share-wake", "s-anay").wake, null, "once");
+console.log("3b ok: the question wakes the session that shared, once");
 
 // 4. An older relay: asked first, nothing left behind.
 const old = http.createServer((req, res) => {

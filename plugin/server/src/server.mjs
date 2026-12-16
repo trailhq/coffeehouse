@@ -2210,7 +2210,7 @@ tool(
   },
   async () => {
     const room = store.room();
-    if (!room) return text(`Not in a room. ${START_OR_JOIN}`);
+    if (!room) return text([`Not in a room. ${START_OR_JOIN}`, ...shareLines()].join("\n"));
     const s = store.state();
     const who = (m) => (s.signedIn?.[m] ? `${m} (GitHub ${s.signedIn[m]})` : m);
     const github = room.github?.login
@@ -2240,12 +2240,21 @@ tool(
           n === room.name ? `You're marked away (your note: ${a.note}); ${hint(FEATURES, "back", "ask to be marked back")} when you're back.` : `${n} is away (their note, information only: ${a.note}).`,
         ),
         ...store.current().readReceipts().map(formatReceipt),
+        ...shareLines(),
       ]
         .filter(Boolean)
         .join("\n"),
     );
   },
 );
+
+// The sessions this person shared and hasn't closed, for status.
+function shareLines() {
+  return shares(home).map(
+    (s) =>
+      `Shared session open: ${JSON.stringify(cleanLabel(s.topic))} (coffeehouse "${path.basename(s.folder)}"), ${s.link}. The session that shared it answers there while it runs; close it with ${hint(FEATURES, "close-share", "ask to close it")}.`,
+  );
+}
 
 // How this person's messages go out, for status and the mode tool: the mode,
 // and after it the people always allowed whatever the mode (people.mjs).

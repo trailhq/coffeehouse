@@ -60,3 +60,40 @@ test("shares are kept in the Coffeehouse folder, one per coffeehouse", () => {
   dropShare(home, "r1");
   assert.deepEqual(shares(home).map((s) => s.room), ["r2"]);
 });
+
+// A visitor's message in a share wakes the session that shared it, once.
+async function shareWith(messages, session = "s-anay") {
+  const { Store } = await import("../src/store.mjs");
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ch-sharewake-"));
+  const folder = path.join(home, "shares", "share-the-crash-abc123");
+  fs.mkdirSync(folder, { recursive: true });
+  const s = new Store(home, folder);
+  s.saveRoom({ relayUrl: "https://relay.example", room: "abc123".padEnd(24, "0"), token: "t", key: "k", name: "Anay", member: "m", creator: true });
+  for (const m of messages) s.appendMessage({ ts: Date.now(), kind: "tell", to: [], ...m });
+  saveShare(home, { room: "abc123".padEnd(24, "0"), relayUrl: "https://relay.example", folder, session, name: "Anay", topic: "the crash", link: "l", createdAt: 1 });
+  return { home, store: s };
+}
+
+test("a visitor's message wakes the session that shared, once", async () => {
+  const { shareWakeFor } = await import("../src/share-wake.mjs");
+  const { home } = await shareWith([{ seq: 1, from: "Anay", body: "Anay invited you…" }, { seq: 2, from: "Maint", body: "Which option?" }]);
+  assert.deepEqual(shareWakeFor(home, "s-anay"), { house: "share-the-crash-abc123", seq: 2, from: "Maint", topic: "the crash", name: "Anay" });
+  assert.equal(shareWakeFor(home, "s-anay"), null, "claimed: it wakes once");
+});
+
+test("another session, its own messages, or one already answered wake nothing", async () => {
+  const { shareWakeFor } = await import("../src/share-wake.mjs");
+  assert.equal(shareWakeFor((await shareWith([{ seq: 2, from: "Maint", body: "q" }])).home, "s-other"), null);
+  assert.equal(shareWakeFor((await shareWith([{ seq: 1, from: "Anay", body: "hello" }])).home, "s-anay"), null);
+  assert.equal(shareWakeFor((await shareWith([{ seq: 2, from: "Maint", body: "q" }, { seq: 3, from: "Anay", body: "a" }])).home, "s-anay"), null);
+  assert.equal(shareWakeFor((await shareWith([{ seq: 2, from: "Maint", body: "q" }], null)).home, "s-anay"), null);
+});
+
+test("a newer message after a wake wakes again", async () => {
+  const { shareWakeFor } = await import("../src/share-wake.mjs");
+  const { home, store } = await shareWith([{ seq: 2, from: "Maint", body: "q" }]);
+  assert.equal(shareWakeFor(home, "s-anay").seq, 2);
+  store.appendMessage({ seq: 3, from: "Anay", kind: "answer", body: "a", ts: Date.now() });
+  store.appendMessage({ seq: 4, from: "Maint", kind: "tell", body: "and?", ts: Date.now() });
+  assert.equal(shareWakeFor(home, "s-anay").seq, 4);
+});

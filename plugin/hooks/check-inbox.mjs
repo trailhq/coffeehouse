@@ -88,6 +88,7 @@ import { heldReviews, insideDir, reviewAsksWaiting, reviewOf, reviewsRoot } from
 import { vetSkill } from "../server/src/review-skill.mjs";
 import { noteSessionFresh, notePrompt, nobodyThere, promptNote } from "../server/src/attended.mjs";
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
+import { shareWakeFor } from "../server/src/share-wake.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, noteAutomaticAnswer, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
 import { MAIN_ROOM, PENDING_MS, Store, claimMemberWake, closesAsk, findHouse, otherHouses, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, shares, toldNoRoom, updateSettings } from "../server/src/store.mjs";
@@ -160,7 +161,7 @@ const NOTE_OFFER_MS = 60 * 60 * 1000;
 const NEWCOMER_MS = 10 * 60 * 1000;
 
 let emitted = false;
-const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "inside", "skill", "switch", "look", "prs", "guide"].includes(event);
+const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "share-wake", "inside", "skill", "switch", "look", "prs", "guide"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 // The session's folder, as its hooks see it: the one it's in now, wherever
@@ -286,6 +287,18 @@ if (event === "rooms") {
   process.exit(0);
 }
 // The room pane's Share with the repo, pressed by the person.
+// The module asks, while this session is idle, whether a visitor's message
+// in a session it shared should wake it (share-wake.mjs); claimed once.
+if (event === "share-wake") {
+  let wake = null;
+  try {
+    wake = shareWakeFor(homeDir(), String(args[1] ?? ""));
+  } catch (err) {
+    process.stderr.write(`coffeehouse: couldn't look at the shared sessions: ${err.message}\n`);
+  }
+  emit({ wake });
+  process.exit(0);
+}
 if (event === "publish") {
   emit(publishRoom(house));
   process.exit(0);
@@ -1382,7 +1395,7 @@ function printStatus() {
     // Outside a room the line says Coffeehouse is here: the folder (what a
     // person hides the line for), and whether its repo has a room to join.
     const news = otherHousesNews();
-    emit({ inRoom: false, dir: store.projectDir ?? null, offer: roomOffered(), ...(news.length && { otherHouses: news }) });
+    emit({ inRoom: false, dir: store.projectDir ?? null, offer: roomOffered(), ...(news.length && { otherHouses: news }), ...(shares(homeDir()).length > 0 && { sharesOpen: true }) });
     return;
   }
   const s = store.state();
@@ -1512,6 +1525,9 @@ function printStatus() {
     // A coffeehouse made for a session the person shared: the pane offers
     // to close it.
     ...(shares(homeDir()).some((x) => x.room === room.room) && { shared: true }),
+    // Any session this person shared is open: the module then asks
+    // (share-wake) whether a visitor's message there wakes this session.
+    ...(shares(homeDir()).length > 0 && { sharesOpen: true }),
     connected: Boolean(s.connected),
     others,
     // Who came into the room for the first time, and when: the line above
