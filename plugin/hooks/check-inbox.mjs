@@ -374,7 +374,7 @@ if (event === "answerable") {
   } catch {
     to = [null];
   }
-  const why = room ? unanswerable(Number(args[1]), to) : "question";
+  const why = room ? unanswerable(Number(args[1]), to, { notes: true }) : "question";
   // It goes out next, with nobody at the keyboard: noted, so it is sent as
   // automatic (see noteAutomaticAnswer).
   if (!why) noteAutomatic(store.rid, Number(args[1]));
@@ -1141,14 +1141,20 @@ function denyTool(reason) {
 // "person" when whoever asked isn't someone answered without the person here
 // (people.mjs): checked for each answer, since one turn can hold questions
 // from several people.
-function unanswerable(replyTo, to) {
-  if (!store.pending().toAnswer.includes(replyTo)) return "question";
+// `notes`: a turn nobody started may also reply to a note addressed to the
+// person by name (store.notesToMe), but only when its sender is someone the
+// person named to always allow. Auto alone doesn't cover a note: auto's
+// standing yes is for answering questions.
+function unanswerable(replyTo, to, { notes = false } = {}) {
+  const note = notes && !store.pending().toAnswer.includes(replyTo) && store.notesToMe().includes(replyTo);
+  if (!note && !store.pending().toAnswer.includes(replyTo)) return "question";
   const asked = store.messages().find((m) => m.seq === replyTo);
   const asker = asked?.from;
   const named = Array.isArray(to) ? to : to == null ? [] : [to];
   if (!named.every((name) => typeof name === "string" && recipientName(name, new Set([asker])) === asker)) return "to";
   // Passed to the person already: only they answer it now.
   if (passedOn(store, replyTo)) return "passed";
+  if (note) return coversPerson(settings(homeDir()), asked, whereOf(store)) ? null : "person";
   return answersAsker(settings(homeDir()), store, asked) ? null : "person";
 }
 
@@ -1301,8 +1307,8 @@ function gateTool() {
   if (args.kind !== "answer" || !Number.isInteger(args.reply_to)) {
     return denyTool("with nobody at the keyboard, only an answer to a question (kind answer, with reply_to) can be sent. Draft this one and show it to your user for a yes.");
   }
-  const why = unanswerable(args.reply_to, args.to);
-  if (why === "question") return denyTool(`with nobody at the keyboard, only an answer to a question that's waiting on your user can be sent, and #${args.reply_to} isn't one. Draft it and show it to your user for a yes.`);
+  const why = unanswerable(args.reply_to, args.to, { notes: true });
+  if (why === "question") return denyTool(`with nobody at the keyboard, only an answer to a question that's waiting on your user, or to a note addressed to them by name from someone they always allow, can be sent, and #${args.reply_to} is neither. Draft it and show it to your user for a yes.`);
   if (why === "to") return denyTool("with nobody at the keyboard, an answer goes back to whoever asked, and to no one else. Draft it and show it to your user for a yes.");
   if (why === "person") return denyTool("nobody is at the keyboard, and your user hasn't chosen to have whoever asked this answered without them. Draft the reply and show it to your user for a yes.");
   if (why === "passed") return denyTool(`your user was already told about #${args.reply_to}, and only they can answer it now. Leave it for them.`);
