@@ -167,7 +167,7 @@ const PRICING_HISTORY: Heard[] = [msg(12, 'Rushabh', 'ask', ['Shrish'], 'Is the 
 
 type Kit = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>
 type Call = { tool: string; args: Record<string, unknown> }
-async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'desktop', isInteractive = true, status: Status = STATUS, kept: Record<string, unknown> = {}) {
+async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'desktop', isInteractive = true, status: Status = STATUS, kept: Record<string, unknown> = {}, history: Heard[] = HISTORY) {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   const filled: string[] = []
   const switched: string[] = []
@@ -191,7 +191,7 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
       if (e.argv.includes('history')) return ran(JSON.stringify({ messages: PRICING_HISTORY }))
       return ran(JSON.stringify({ ...PRICING, room: inRoom, rooms: (PRICING as unknown as { rooms: { name: string }[] }).rooms.map(r => ({ ...r, here: r.name === inRoom })) }))
     }
-    if (e.argv.includes('history')) return ran(JSON.stringify({ messages: HISTORY }))
+    if (e.argv.includes('history')) return ran(JSON.stringify({ messages: history }))
     if (e.argv.includes('look')) {
       looks.push(String(e.argv[e.argv.length - 1]))
       return ran(JSON.stringify({ ok: true }))
@@ -814,9 +814,12 @@ test('a terminal opens How to use from the top row too, and draws every use', as
 })
 
 const NUDGE = 'Learn how to use Coffeehouse ›'
+// The banner is for someone who hasn't said anything yet: the same room,
+// without Shrish's own message in it.
+const NEW_HISTORY = HISTORY.filter(m => m.from !== 'Shrish')
 
 test('the nudge on the room opens How to use, and stays until the person closes it', async ($, on) => {
-  const { kept } = await house($, on)
+  const { kept } = await house($, on, 'desktop', true, STATUS, {}, NEW_HISTORY)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await texts(ui)).toContain(NUDGE)
   await pressKeyed(ui, 'howto-nudge')
@@ -829,7 +832,7 @@ test('the nudge on the room opens How to use, and stays until the person closes 
 })
 
 test('✕ closes the nudge for good, and How to use is still one press away', async ($, on) => {
-  const { kept } = await house($, on)
+  const { kept } = await house($, on, 'desktop', true, STATUS, {}, NEW_HISTORY)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await pressKeyed(ui, 'howto-nudge-close')
   expect(await texts(ui)).not.toContain(NUDGE)
@@ -840,7 +843,7 @@ test('✕ closes the nudge for good, and How to use is still one press away', as
 })
 
 test('in a terminal too, the nudge stays after How to use is opened from the top row', async ($, on) => {
-  const { kept } = await house($, on, 'terminal')
+  const { kept } = await house($, on, 'terminal', true, STATUS, {}, NEW_HISTORY)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await texts(ui)).toContain(NUDGE)
   await pressKeyed(ui, 'howto')
@@ -853,7 +856,7 @@ test('in a terminal too, the nudge stays after How to use is opened from the top
 })
 
 test('a nudge closed in an earlier session stays closed as the pane opens', async ($, on) => {
-  await house($, on, 'desktop', true, STATUS, { houseHowToClosed: true })
+  await house($, on, 'desktop', true, STATUS, { houseHowToClosed: true }, NEW_HISTORY)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await texts(ui)).toContain(LAUNCH)
   expect(await texts(ui)).not.toContain(NUDGE)
@@ -861,7 +864,7 @@ test('a nudge closed in an earlier session stays closed as the pane opens', asyn
 })
 
 test("the guide's moments go to the counts: the banner shown once, the guide opened from it or from ?, a Try it, and ✕", async ($, on) => {
-  const { guides } = await house($, on)
+  const { guides } = await house($, on, 'desktop', true, STATUS, {}, NEW_HISTORY)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(guides).toEqual([['guide_banner_shown']])
   await pressKeyed(ui, 'howto-nudge')
@@ -883,19 +886,51 @@ test("the guide's moments go to the counts: the banner shown once, the guide ope
 })
 
 test('a banner closed in an earlier session is never counted as shown', async ($, on) => {
-  const { guides } = await house($, on, 'desktop', true, STATUS, { houseHowToClosed: true })
+  const { guides } = await house($, on, 'desktop', true, STATUS, { houseHowToClosed: true }, NEW_HISTORY)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(guides).toEqual([])
   await ui.unmount()
 })
 
 test("the guide is this folder's coffeehouse's: while another is on screen, neither its banner nor ? is there to draft for the wrong one", async ($, on) => {
-  await house($, on, 'desktop', true, WITH_HOUSES)
+  await house($, on, 'desktop', true, WITH_HOUSES, {}, NEW_HISTORY)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await texts(ui)).toContain(NUDGE)
   await pressKeyed(ui, 'away-banner')
   expect(await texts(ui)).toContain('Goes out in pricing. Claude in this folder stays in work.')
   expect(await texts(ui)).not.toContain(NUDGE)
   expect((await ui.findAll({ type: 'Button' })).some(b => /^howto/.test(String(b.key)))).toBe(false)
+  await ui.unmount()
+})
+
+test("once a message of yours is in the room, the banner has done its job: it goes for good, and that isn't counted as ✕", async ($, on) => {
+  const history = [...NEW_HISTORY]
+  const { kept, guides } = await house($, on, 'desktop', true, STATUS, {}, history)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await texts(ui)).toContain(NUDGE)
+  const reread = () => $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  // Your own agent answering for you isn't you starting: the banner stays.
+  history.unshift(msg(208, "Shrish's review agent", 'answer', ['Prats'], 'Looked at the launch post', { replyTo: 207 }))
+  await reread()
+  expect(await texts(ui)).toContain(NUDGE)
+  // Your hello goes out, from the chat or the pane, and the pane reads the room again.
+  history.unshift(msg(209, 'Shrish', 'tell', [], "Hello, everyone! I'm on the pane this week."))
+  await reread()
+  expect(await texts(ui)).not.toContain(NUDGE)
+  expect(kept.houseHowToClosed).toBe(true)
+  expect(guides).toEqual([['guide_banner_shown']])
+  // How to use is still one press away.
+  await pressKeyed(ui, 'howto')
+  expect(await texts(ui)).toContain(WELCOME)
+  await ui.unmount()
+})
+
+test('someone who has already said something in the room is never shown the banner, nor counted as shown', async ($, on) => {
+  const { kept, guides } = await house($, on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await texts(ui)).toContain(LAUNCH)
+  expect(await texts(ui)).not.toContain(NUDGE)
+  expect(guides).toEqual([])
+  expect(kept.houseHowToClosed).toBe(true)
   await ui.unmount()
 })
