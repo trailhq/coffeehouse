@@ -27,7 +27,7 @@ import { askedReviewCache, askedReviewFor, ownPr } from "./asked-review.mjs";
 // What gh said about earlier reviews on GitHub, kept for this process.
 const askedReviews = askedReviewCache();
 import { checkoutReview, reviewSearchRoots, removeCopy, reviewChecks, reviewDiff, reviewFile, runCheck } from "./review-copy.mjs";
-import { AGENT_LABEL, agentTag, clientFeatures, experimentalWakeDeclared, hint, installText, inviteReply, inviteText, isClaudeCode, isPlaceholderName, PLACEHOLDER_NAME, messageLabel, placeholderNameAnswer, plainClient, recipientName } from "./agent.mjs";
+import { AGENT_LABEL, agentTag, clientFeatures, experimentalWakeDeclared, hint, installText, inviteReply, inviteText, startedReply, isClaudeCode, isPlaceholderName, PLACEHOLDER_NAME, messageLabel, placeholderNameAnswer, plainClient, recipientName } from "./agent.mjs";
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
 import { BUILT_IN_RELAY, moveKey, moveOffer, moveRoom, moveTarget, pendingMove, relayMove, undoMove } from "./relay-move.mjs";
 import { countsOff as countsOffIn } from "./pr-report.mjs";
@@ -39,7 +39,7 @@ import { adoptRepoCode, adoptRepoToken, autoJoinPlan, republishRoom } from "./ro
 import { cleanLabel, findRepoRooms, originUrl, repoKeyOf, repoTop, rootCommits, sharedWithRepo, shouldRegister } from "./repo.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
 import { installIdFor, readInstall } from "./install.mjs";
-import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
+import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, isAgentSessionId, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 
 // How long one message to the room can be.
 const MAX_BODY_CHARS = 8000;
@@ -97,13 +97,20 @@ function currentProjectDir() {
 function followRequestSession(meta) {
   if (!FEATURES.serverWake) return;
   const id = meta?.threadId ?? meta?.sessionId;
-  const dir = typeof id === "string" ? agentSessionDir(home, id) : null;
-  if (dir) sessionDir = dir;
+  if (!isAgentSessionId(id)) return;
+  // A session its hooks never recorded is one whose hooks aren't trusted
+  // yet: its folder is unknown (the tool asks for the hooks), never the one
+  // an earlier session left, which may be another folder entirely.
+  sessionDir = agentSessionDir(home, id);
 }
 
 // Said instead of "not in a room" while a Codex session's folder is unknown.
 const NO_FOLDER =
-  "Coffeehouse doesn't know which folder this session is in yet: its hooks tell it. Ask your user to trust Coffeehouse's hooks (/hooks in Codex), then send any prompt.";
+  "Coffeehouse can't see this chat's folder yet: its hooks tell it, and they run only once your user approves them, which only they can do. Tell them exactly this, with only the line for where they are (the ChatGPT app, or Codex in a terminal), and ask nothing else (not their name, not private or public) until they say it's done; then try again:\n\n" +
+  "Before I start, Coffeehouse needs one approval from you.\n\n" +
+  "In the ChatGPT app: Open **Settings**, then **Hooks**, then **Coffeehouse**, and press **Trust all**. You'll see a warning about the sandbox: that's normal, it's how Coffeehouse knows which room you're in.\n" +
+  "In a terminal: Type **/hooks** and trust Coffeehouse's.\n\n" +
+  "Tell me when you're done.";
 
 // Whether the person opted out of the relay's usage counts: the environment
 // variable COFFEEHOUSE_NO_COUNT=1, or "usageCounts": false in settings.json.
@@ -813,14 +820,15 @@ tool(
   {
     description:
       "Create a new coffeehouse for this project and return an invite for the user to send a teammate by direct message. " +
-      "Use only when the user asks to start pairing.",
+      "Use only when the user asks to start pairing." +
+      " Before asking the user anything, call the status tool: if it asks for Coffeehouse's hooks, show that first and ask your questions only once they say it's done; if it says this folder is already in a coffeehouse, say so and ask whether to keep it before anything else.",
     inputSchema: {
-      name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").describe("The user's name, as teammates should see it"),
+      name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").describe("The user's own name, as teammates should see it. Ask exactly \"What name do you want to join with?\", together with any other question you have (one set of questions, this one first); a person's name, never the agent's (Coffeehouse adds the agent's name after it)"),
       visibility: z
         .enum(["public", "private"])
         .optional()
         .describe(
-          "Public: one invite that keeps working and can go in the repo. Private: a new invite per person, each working once within 12 hours. Ask the user every time; never choose for them. Left out (by older callers and scripts), the room is public.",
+          "Ask the user every time, in the same set of questions as their name, right after it, exactly as \"Should this coffeehouse be private or public?\", listing Private first: Private (recommended): a new invite for each person, which works once, within 12 hours. Public: one invite that keeps working, so anyone you share it with can join. Ask it in just those two lines. Never choose for them. Left out (by older callers and scripts), the room is public.",
         ),
       share_with_repo: z
         .boolean()
@@ -875,10 +883,10 @@ tool(
     quietSignIn(room);
     // A repo's file chose the relay: say so, since the person didn't.
     const where = REPO_ROOM_FILES.includes(chosen.source) ? `The room is on ${relayUrl}, the relay this repo names in ${chosen.source}.\n\n` : "";
-    const kind = visibility === "private" ? "Private coffeehouse started, with its first room, main: each invite works once, for one person. " : "Coffeehouse started, with its first room, main. ";
     // Who can find it, said plainly: listed under the repo only on the person's choice.
-    const found = share_with_repo && rootCommits(store.projectDir).length ? "People who work in this repo are offered it from their clones. " : "Only people you send the code to can join. ";
-    return text(where + kind + found + (await invitation()));
+    const found = share_with_repo && rootCommits(store.projectDir).length ? " People who work in this repo are offered it from their clones." : "";
+    const youreIn = `**You're in.** You started a ${visibility === "private" ? "private " : ""}coffeehouse for this folder, with one room, **#main**. Your teammates' coding agents join it to share notes and ask each other questions while you all work.${found}`;
+    return text(where + (await invitation({ youreIn })));
   },
 );
 
@@ -1024,7 +1032,8 @@ async function makeStandingCode() {
 // The text for the user to send a teammate: a short code when the relay
 // keeps them, else the up1. invite, which names the address that answered
 // last, so a teammate on an older plugin can join while our relay moves.
-async function invitation() {
+// youreIn: the lines a just-started coffeehouse opens with (see start).
+async function invitation({ youreIn } = {}) {
   const room = store.room();
   // A code saved before lives on the gone relay: offer the move instead.
   if (relayGone() && !store.state().connected) return `No invite was made: ${UNREACHABLE(room.relayUrl)}\n${moveOffer(relayGone())} Once it's moved, ask for the invite again.`;
@@ -1049,7 +1058,9 @@ async function invitation() {
     // command naming that relay (see inviteLink).
     const link = inviteLink(got.code, room.relayUrl, { builtIn: BUILT_IN_RELAY });
     const code = `${relayPrefix(room.relayUrl, BUILT_IN_RELAY)}${got.code}`;
-    return inviteReply("Here is the invite for a teammate.", installText(repository()), inviteText(null, { code, oneTime: got.oneTime === true, link }), caveat);
+    const message = inviteText(null, { code, oneTime: got.oneTime === true, link });
+    if (youreIn) return startedReply(youreIn, message, { isPrivate, install: link ? null : installText(repository()) });
+    return inviteReply("Here is the invite for a teammate.", installText(repository()), message, caveat);
   }
   if (isPrivate) {
     const why = got.notYet ? "the relay hasn't let this session in yet; try again in a moment" : got.failed;
@@ -1272,11 +1283,13 @@ tool(
 tool(
   "join",
   {
-    description: "Join a teammate's coffeehouse from an invite the user pasted. Use only when the user asks to join.",
+    description:
+      "Join a teammate's coffeehouse from an invite the user pasted. Use only when the user asks to join." +
+      " Before asking the user anything, call the status tool: if it asks for Coffeehouse's hooks, show that first and ask your questions only once they say it's done; if it says this folder is already in a coffeehouse, say so and ask whether to keep it before anything else.",
     inputSchema: {
       invite: z.string().optional().describe("The invite exactly as the user pasted it: a link to a /join page (pass it whole, with everything after the #), a code like K7QM-4XPA-9RTW-HD3F, a relay and a code like relay.example.com/K7QM-4XPA-9RTW-HD3F, or older up1. text"),
       repo_room: z.number().int().min(0).optional().describe("Instead of an invite: the number of a room this repo has, as the start tool listed it"),
-      name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").describe("The user's name, as teammates should see it"),
+      name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").describe("The user's own name, as teammates should see it. Ask exactly \"What name do you want to join with?\", together with any other question you have (one set of questions, this one first); a person's name, never the agent's (Coffeehouse adds the agent's name after it)"),
     },
   },
   async ({ invite, repo_room, name }) => {

@@ -1371,7 +1371,7 @@ function otherHousesLine() {
   const news = otherHousesNews();
   if (!news.length) return "";
   const said = news.map((n) => (n.ask ? `${JSON.stringify(n.ask.from)} asked your user in the coffeehouse "${n.house}"${n.ask.room !== MAIN_ROOM ? ` (room "${n.ask.room}")` : ""}` : `${n.forMe} message(s) for your user in the coffeehouse "${n.house}"`));
-  return `In your user's other coffeehouses: ${said.join("; ")}. Read them with the inbox tool and the coffeehouse's name as house if they could bear on this request; otherwise mention them in a line.`;
+  return `In your user's other coffeehouses: ${said.join("; ")}. Read them with the inbox tool and the coffeehouse's name as house if they could bear on this request; otherwise ${AGENT === "codex" ? "don't mention them unless your user asks: Codex shows nothing else of Coffeehouse's, so the line would read as noise" : "mention them in a line"}.`;
 }
 
 function printStatus() {
@@ -2238,7 +2238,7 @@ function offerRepoRoom() {
     return;
   }
   const mine = membershipElsewhere(homeDir(), repo.relayUrl, repo.room);
-  const name = mine ? ` They joined it before as "${mine.name}"; offer that name.` : " Ask what name teammates should see.";
+  const name = mine ? ` They joined it before as "${mine.name}"; offer that name.` : ` Ask "What name do you want to join with?" (a person's name, not the agent's).`;
   emit({
     hookSpecificOutput: {
       hookEventName: START_EVENT,
@@ -2289,7 +2289,7 @@ function offerListedRoom() {
   if (!first) return;
   const label = first.label.replace(/[^\w ./'-]/g, "").slice(0, 60);
   const how = first.joinable
-    ? `To join, call the join tool with repo_room: ${listed.indexOf(first)}. Ask what name teammates should see.`
+    ? `To join, call the join tool with repo_room: ${listed.indexOf(first)}. Ask "What name do you want to join with?" (a person's name, not the agent's).`
     : `It's private: to join, the user asks ${(first.ask ?? []).filter(isPlainName).join(" or ") || "someone in it"} for an invite.`;
   emit({
     hookSpecificOutput: {

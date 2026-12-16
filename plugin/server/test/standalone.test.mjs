@@ -439,3 +439,23 @@ test("joining from a code that names its house and repo saves neither, so the sa
     relay.close();
   }
 });
+
+test("a just-started coffeehouse says you're in, then the invite, and nothing else", async () => {
+  const { startedReply } = await import("../src/agent.mjs");
+  const youreIn = "**You're in.** You started a private coffeehouse for this folder, with one room, **#main**.";
+  const link = startedReply(youreIn, "Join my coffeehouse.\nhttps://coffeehouse.example/join#K7QM-4XPA-9RTW-HD3F", { isPrivate: true });
+  assert.ok(link.indexOf("You're in") < link.indexOf("send them this invite by DM") && link.indexOf("send them this invite by DM") < link.indexOf("join#K7QM"));
+  assert.match(link, /Nothing added: no other rooms or coffeehouses/);
+  assert.match(link, /It's for one person: it works once, within 12 hours\.$/);
+  assert.doesNotMatch(link, /install it first/, "the link's page shows how to get Coffeehouse");
+  const command = startedReply(youreIn, "Join my coffeehouse.\n/coffeehouse:join relay.example.com/K7QM-4XPA-9RTW-HD3F", { isPrivate: false, install: "claude plugin install coffeehouse@coffeehouse" });
+  assert.match(command, /send them this join command by DM/);
+  assert.match(command, /install it first[\s\S]*claude plugin install/);
+  assert.match(command, /Anyone with it can join/);
+});
+
+test("a private invite that already says it works once isn't followed by the same line", async () => {
+  const { startedReply } = await import("../src/agent.mjs");
+  const reply = startedReply("**You're in.**", "Join my coffeehouse.\nhttps://coffeehouse.example/join#K7QM-4XPA-9RTW-HD3F\nIt's just for you: it works once, within 12 hours.", { isPrivate: true });
+  assert.equal(reply.split("works once").length - 1, 1);
+});

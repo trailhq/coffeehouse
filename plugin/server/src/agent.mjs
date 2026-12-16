@@ -151,6 +151,27 @@ export function installText(repository) {
   ].join("\n");
 }
 
+// The reply for a just-started coffeehouse: says the person is in and what
+// they started, then the invite (and, with no invite link, the install
+// command a teammate without Coffeehouse needs).
+export function startedReply(youreIn, message, { isPrivate, install = null }) {
+  const isLink = /^https?:\/\/\S+$/m.test(String(message));
+  return [
+    "The coffeehouse is started. Show the user only what is below, as it is, each command or invite in its own code block. Nothing added: no other rooms or coffeehouses, no messages waiting.",
+    "",
+    youreIn,
+    "",
+    `To bring someone in, send them this ${isLink ? "invite" : "join command"} by DM:`,
+    "",
+    "```text",
+    String(message).trim(),
+    "```",
+    ...(install && !isLink ? ["", "If they don't have Coffeehouse yet, they install it first:", "", "```text", install, "```"] : []),
+    // A private invite's own text already says it works once.
+    ...(isPrivate && /works once/.test(String(message)) ? [] : [isPrivate ? "It's for one person: it works once, within 12 hours." : "Anyone with it can join and read the coffeehouse."]),
+  ].join("\n");
+}
+
 // The tool reply around an invite, short enough to scan: what was done, the
 // join command in a code block (the desktop app gives it a copy button, a
 // terminal sets it apart), the install command in another for a teammate
@@ -196,7 +217,7 @@ export function isPlaceholderName(name) {
 }
 
 export function placeholderNameAnswer(name) {
-  return `"${String(name).trim()}" is the placeholder from the invite text, not a name, so nothing was joined or started. Ask the user what name teammates should see, then call this again with it.`;
+  return `"${String(name).trim()}" is the placeholder from the invite text, not a name, so nothing was joined or started. Ask the user "What name do you want to join with?", then call this again with it.`;
 }
 
 // With a link (the site's /join page, the code after #), the link is what

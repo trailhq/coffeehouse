@@ -758,7 +758,7 @@ test("a session in a repo that publishes its room is offered it, and asked befor
   const out = JSON.parse(sessionHook(home, repo)).hookSpecificOutput.additionalContext;
   assert.match(out, /This repo has a coffeehouse/);
   assert.match(out, /don't join unless they say yes/);
-  assert.match(out, /Ask what name/);
+  assert.match(out, /What name do you want to join with\?/);
   // No room published: no offer; that Coffeehouse is installed is said once
   // for the folder (see first-exchange.test.mjs), then nothing.
   const bare = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-repo-"));
