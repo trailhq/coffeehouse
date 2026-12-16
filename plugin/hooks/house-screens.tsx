@@ -8,7 +8,9 @@
 // quiet on purpose (Laws of UX): two rows of chrome, three choices on what
 // needs you, orange only for what is for you, tone and space instead of
 // frames, and the rest a press or a hover away. Screens (section 8's map):
-//   Room            faces, + and For you, then the timeline, oldest at the top
+//   Room            faces, + and For you, then the timeline, oldest at the top.
+//                   In a terminal it is where the pane opens: who is here as
+//                   one line of names, the rooms, For you, then the timeline
 //   Who's here      the faces open into people, each with their agents
 //   Inside a message  ‹ #room, the message whole, who it went to, its replies
 //   All rooms       ▾, every room; one not joined opens Looking in
@@ -56,6 +58,7 @@ export type Actions = {
   toggleOffline: () => void
   toggleForYou: () => void
   toggleRoom: () => void
+  toggleHouse: () => void
   toggleClosed: () => void
   fill: (text: string, about?: { room?: string; seq: number; what: string }) => void
   setFaces: (style: FaceStyle) => void
@@ -101,6 +104,7 @@ export type HouseData = {
   sending: boolean
   forYouOnly: boolean
   roomOpen: boolean
+  houseOpen: boolean
   closedOpen: boolean
   faces: FaceStyle
   look: CharacterLook | null
@@ -290,6 +294,12 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
 
   // Whose move: the person's moves and waits by the message each opens.
   const moves = view.moves
+  // Which of the two is showing, the coffeehouse (For you, Waiting on) or
+  // the room. In an app the pane opens on the coffeehouse and a press opens
+  // the room. In a terminal it opens in the room, as a channel does, with who
+  // is here and For you on top, and a press opens the coffeehouse.
+  const atHouse = Boolean(moves) && (graphic ? !d.roomOpen : d.houseOpen)
+  const flip = graphic ? act.toggleRoom : act.toggleHouse
   const moveAt = (seq: number): Move | null => (moves ? ([...moves.yours, ...moves.waiting].find(x => x.seq === seq) ?? null) : null)
   const find = (seq: number): Msg | null => {
     const h = heard.find(x => x.seq === seq)
@@ -1184,7 +1194,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         {joined.map(r => {
           const k = `home-room-${keyOf(r.name)}`
           const n = r.needsYou + r.unread
-          return rowPress(k, r.here ? `Open #${r.name}, the room you're in` : `Open #${r.name}`, () => (r.here ? act.toggleRoom() : act.openRoom(r.name, true)), (
+          return rowPress(k, r.here ? `Open #${r.name}, the room you're in` : `Open #${r.name}`, () => (r.here ? flip() : act.openRoom(r.name, true)), (
             <Box flexDirection="row" alignItems="center" gap={1} minWidth={0}>
               <Text dimColor>#</Text>
               <Box flexGrow={1} flexShrink={1} minWidth={0}>
@@ -1211,7 +1221,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
           const n = r.needsYou + r.unread
           return (
             <Box key={`${k}-at`} flexShrink={0}>
-              {press(k, r.here ? `Open #${r.name}, the room you're in` : `Open #${r.name}`, () => (r.here ? act.toggleRoom() : act.openRoom(r.name, true)), (
+              {press(k, r.here ? `Open #${r.name}, the room you're in` : `Open #${r.name}`, () => (r.here ? flip() : act.openRoom(r.name, true)), (
                 <Text wrap="truncate-end">
                   <Text dimColor>#</Text>
                   <Text weight={r.here ? 'semibold' : 'regular'}>{r.name}</Text>
@@ -1251,6 +1261,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       // included. Desktop scrolls the whole pane.
       <Box key="moves" flexDirection="column" gap="md" {...(graphic ? { flexGrow: 1 } : { overflowY: 'scroll' as const, paddingRight: 3 })}>
         {view.connected ? null : <Box key="offline-at" {...edge}>{small('offline', 'Reconnecting…')}</Box>}
+        {graphic ? null : press('to-room', `Back to #${room}`, flip, <Box {...edge}><Text dimColor size="footnote">{`‹ #${room}`}</Text></Box>)}
         {happening()}
         {graphic ? null : roomsLine()}
         <Box key="mv-yours" flexDirection="column" gap="sm">
@@ -1314,8 +1325,30 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     )
   }
 
+  // In a terminal's room, what is for you, on top: how many, the first two,
+  // and what you wait on as a count. The line opens the coffeehouse, where
+  // all of it is.
+  const ROOM_YOURS = 2
+  const yoursOnTop = () => {
+    const mv = moves!
+    const top = mv.yours.slice(0, ROOM_YOURS)
+    const rest = [mv.yours.length > top.length ? `${mv.yours.length - top.length} more` : '', mv.waiting.length ? `waiting on ${mv.waiting.length}` : ''].filter(Boolean).join(' · ')
+    return (
+      <Box key="room-yours" flexDirection="column" gap="xs" flexShrink={0}>
+        {press('to-house', `Open everything for you in ${view.title ?? 'the coffeehouse'}`, flip, (
+          <Box flexDirection="row" alignItems="center" gap={1} {...edge}>
+            <Text size="footnote" weight="semibold">For you</Text>
+            {mv.yours.length ? <Text size="footnote" weight="semibold" color="claude">{String(mv.yours.length)}</Text> : <Text size="footnote" dimColor>Nothing right now</Text>}
+            <Text size="footnote" dimColor>{rest ? `· ${rest} ›` : '›'}</Text>
+          </Box>
+        ))}
+        {top.map(x => moveRow(x, false))}
+      </Box>
+    )
+  }
+
   const roomScreen = () => {
-    if (moves && !d.roomOpen) return movesScreen()
+    if (atHouse) return movesScreen()
     // With Whose move, its list is For you, so the room shows every message.
     const onlyForYou = d.forYouOnly && !moves
     const forYou = view.needsYou.map(n => find(n.seq)).filter((m): m is Msg => m !== null && forMe(m))
@@ -1350,9 +1383,11 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     })
     return (
       <Box key="room" flexDirection="column" gap="sm" flexGrow={1} {...(graphic ? {} : { minHeight: 0 })}>
-        {moves ? press('to-house', `Back to ${view.title ?? 'the coffeehouse'}`, act.toggleRoom, <Box {...edge}><Text dimColor size="footnote">{`‹ ${view.title ?? 'Coffeehouse'}`}</Text></Box>) : null}
+        {moves && graphic ? press('to-house', `Back to ${view.title ?? 'the coffeehouse'}`, act.toggleRoom, <Box {...edge}><Text dimColor size="footnote">{`‹ ${view.title ?? 'Coffeehouse'}`}</Text></Box>) : null}
+        {graphic || alone ? null : peopleLine()}
         {moves ? tabs(false) : null}
-        {facesRow()}
+        {graphic || alone ? facesRow() : null}
+        {moves && !graphic ? yoursOnTop() : null}
         {view.connected ? null : <Box key="offline-at" {...edge}>{small('offline', 'Reconnecting…')}</Box>}
         <Box key="timeline" flexDirection="column" flexGrow={1} {...(graphic ? { justifyContent: 'flex-end' as const } : { gap: 'sm' as const, minHeight: 0 })}>
           {rows.length ? rows : alone && !onlyForYou ? aloneBlock() : <Box key="empty-at" {...edge}>{small('empty', onlyForYou ? 'Nothing waits on you.' : 'Nothing here yet. Say what you’re on below.')}</Box>}

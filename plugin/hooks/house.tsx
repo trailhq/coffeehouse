@@ -59,6 +59,9 @@ const forYouOnly = atom({ plugin: 'coffeehouse', key: 'houseForYou' } as const, 
 // With Whose move from the status, its list (For you) is home; true shows
 // the room's timeline instead. Without it the pane is as it was.
 const roomOpen = atom({ plugin: 'coffeehouse', key: 'houseRoomOpen' } as const, false)
+// In a terminal the pane opens in the room; this is the coffeehouse (For you,
+// Waiting on) opened from it.
+const houseOpen = atom({ plugin: 'coffeehouse', key: 'houseHomeOpen' } as const, false)
 const closedOpen = atom({ plugin: 'coffeehouse', key: 'houseClosedOpen' } as const, false)
 const faces = atom({ plugin: 'coffeehouse', key: 'houseFaces' } as const, 'initials' as FaceStyle)
 const look = atom({ plugin: 'coffeehouse', key: 'houseLook' } as const, null as CharacterLook | null, { shape: 'house-look-1' })
@@ -436,6 +439,7 @@ async function openRoom($: EngineInterface, name: string, joined: boolean, seq?:
     await update($, invite, () => null)
     await update($, forYouOnly, () => false)
     await update($, roomOpen, () => !seq)
+    await update($, houseOpen, () => false)
     await clearTarget($)
     await poll($)
   } catch (err) {
@@ -507,9 +511,9 @@ function toFoot($: EngineInterface): void {
   void $.ui.scroll({ in: PANE, to: 'end' }).catch(() => undefined)
 }
 
-// In a terminal, where home is the coffeehouse (For you, Waiting on), the
-// pane opens at its top: at its foot, all but the last of it is out of
-// sight. Set as the pane opens; its first drawing with home does it, so a
+// In a terminal, where the pane opens in the room with who is here and For
+// you above its messages, the pane opens at its top: at its foot, those are
+// out of sight. Set as the pane opens; its first drawing with home does it, so a
 // coffeehouse not read yet when it opens still opens at the top.
 let topPending = false
 function toTop($: EngineInterface): void {
@@ -521,6 +525,7 @@ async function openHouse($: EngineInterface): Promise<void> {
   // The pane opens on this folder's own coffeehouse.
   await update($, viewing, () => null)
   await update($, nav, () => [HOME])
+  await update($, houseOpen, () => false)
   await update($, shown, () => PAGE)
   await loadFaces($)
   // A reopened pane draws the box with what was typed before.
@@ -651,6 +656,7 @@ export const houseHooks: Hooks = on => {
         sending: await read($, sending),
         forYouOnly: await read($, forYouOnly),
         roomOpen: await read($, roomOpen),
+        houseOpen: await read($, houseOpen),
         closedOpen: await read($, closedOpen),
         faces: await read($, faces),
         look: await read($, look),
@@ -708,6 +714,7 @@ export const houseHooks: Hooks = on => {
         toggleOffline: () => void update($, offlineOpen, o => !o),
         toggleForYou: () => void update($, forYouOnly, o => !o),
         toggleRoom: () => void update($, roomOpen, o => !o),
+        toggleHouse: () => void update($, houseOpen, o => !o),
         toggleClosed: () => void update($, closedOpen, o => !o),
         // A move's main action starts the sentence in Claude's prompt; the
         // person presses Enter there, so nothing goes without them.

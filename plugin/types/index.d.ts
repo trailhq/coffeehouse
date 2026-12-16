@@ -368,6 +368,9 @@ declare module 'claude-code' {
       houseForYou: boolean
       // With Whose move, the room's timeline is open instead of For you.
       houseRoomOpen: boolean
+      // In a terminal the pane opens in the room; this is the coffeehouse
+      // (For you, Waiting on) opened from it.
+      houseHomeOpen: boolean
       // Whose move's closed list, open under its line.
       houseClosedOpen: boolean
       houseFaces: FaceStyle

@@ -374,11 +374,18 @@ test("For you says what's been done about an ask, and your Claude's chat for it 
   await ui.unmount()
 })
 
-test('in a terminal, who is here is one line on top, then For you', async ($, on) => {
+test('in a terminal the pane opens in the room, with who is here, the rooms and For you on top of its messages', async ($, on) => {
   await house($, on, 'terminal', true, { ...STATUS, moves: MOVES } as unknown as Status)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   const t = await texts(ui)
   const at = (s: string) => t.findIndex(x => x.includes(s))
+  // The room, as a channel: its messages are there without a press.
+  expect(t).toContain(LAUNCH)
+  expect(at('For you')).toBeLessThan(at(LAUNCH))
+  // No way back is drawn, since this is where it opens.
+  expect(await ui.find({ type: 'Button', key: 'to-room' })).toBeFalsy()
+  // What you wait on is a count here; the list is in the coffeehouse.
+  expect(t).not.toContain('Waiting on')
   expect(at('For you')).toBeGreaterThan(-1)
   // A pull request's line is its number alone: its title is what would be cut.
   expect(at('Review PR 37')).toBeGreaterThan(-1)
@@ -391,6 +398,31 @@ test('in a terminal, who is here is one line on top, then For you', async ($, on
   expect(at('Rooms')).toBeLessThan(at('For you'))
   expect(t).not.toContain("Here's what's up")
   expect(t.some(x => x.includes('Prats'))).toBe(true)
+  await ui.unmount()
+})
+
+test('in a terminal, For you opens the coffeehouse, with all of it and what you wait on, and ‹ goes back to the room', async ($, on) => {
+  await house($, on, 'terminal', true, { ...STATUS, moves: MOVES } as unknown as Status)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await pressKeyed(ui, 'to-house')
+  let t = await texts(ui)
+  expect(t).toContain('Waiting on')
+  expect(t.some(x => x.includes('Can you try the invite link?'))).toBe(true)
+  expect(t).not.toContain(LAUNCH)
+  await pressKeyed(ui, 'to-room')
+  t = await texts(ui)
+  expect(t).toContain(LAUNCH)
+  expect(t).not.toContain('Waiting on')
+  await ui.unmount()
+})
+
+test('in an app the pane still opens on the coffeehouse, and the room is a press away', async ($, on) => {
+  await house($, on, 'desktop', true, { ...STATUS, moves: MOVES } as unknown as Status)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const t = await texts(ui)
+  expect(t).toContain('Waiting on')
+  expect(t).not.toContain(LAUNCH)
+  expect(await ui.find({ type: 'Button', key: 'to-room' })).toBeFalsy()
   await ui.unmount()
 })
 
@@ -555,7 +587,9 @@ test('rooms switch from the pills and the list, and the terminal draws every scr
   await pressKeyed(ui, 'tl-207')
   expect(await ui.find({ type: 'Button', key: 'back' })).toBeTruthy()
   await pressKeyed(ui, 'back')
-  await pressKeyed(ui, 'to-people')
+  // In a terminal's room who is here is a line of names; its end opens everyone.
+  expect(await ui.find({ type: 'Button', key: 'to-people' })).toBeFalsy()
+  await pressKeyed(ui, 'pl-all')
   // In a terminal each person is a row that opens them; Ask is on their
   // page, not a button on every row.
   expect(await ui.find({ type: 'Button', key: 'p-Prats-ask' })).toBeFalsy()
