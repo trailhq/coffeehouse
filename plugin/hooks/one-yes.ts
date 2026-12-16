@@ -427,23 +427,36 @@ export function askedToSend(said: Said & { earlier?: readonly string[] }, send: 
 // the message's own words. "fix the flaky test first" is neither, so the
 // message is shown to them first.
 // Their answer, put in the agent's words: "csv" as "Please use CSV for the
-// export.", "tell him friday" as "It's Friday." They were just told of the
-// question or say who the answer is for, the message keeps something they
-// said, and it doesn't turn a no into a yes or the other way round, nor give
-// an access or approval they didn't speak of.
-const SMALL_WORDS = new Set('a an the and or but so to of for in on at it is are be was that this they them he she him her we you i my our your yes yeah yep ok okay no not just also tell let know say send ask please can will would should do does dont don with from as if all me us thx thanks'.split(' '))
-const NEGATIVE = /\b(?:no|nope|not|never|dont|cant|wont|deny|denied|refuse\w*|declin\w*|reject\w*|without)\b|n['’]t\b/i
+// export.", "nah tell her to wait" as "Sam says not yet." They were just told
+// of the question, or say who the answer is for; then it goes, unless the
+// message plainly isn't what they said: it says yes, or gives an access or
+// approval, when they said no or spoke of neither; it says no to what they
+// gave; or it names other numbers than theirs.
+const SAYS_NO = /\b(?:no|nope|nah|not|never|dont|cant|wont|deny|denied|refuse\w*|declin\w*|reject\w*)\b|n['’]t\b/i
+// A yes that is the whole of what they typed and can't be about something
+// else; a bare "ok" or "yes" is answeredPassed's to read.
+const WHOLE_YES = /^\W*(?:(?:yes|yeah|yea|yep|yup|ya|sure|ok|okay|cool)\W+)?(?:(?:that['’]?s|its|it['’]s|is)\s+)?(?:fine|good|cool|sounds good|works(?: for me)?|lgtm|go for it|go ahead|do it)(?:\s+(?:by|with) me)?\W*$/i
+const GAVE = /\b(?:give|grant\w*|approv\w*|authori[sz]\w*|permi(?:t|ssion)\w*|access|allow\w*|let (?:him|her|them)(?! know))\b/i
+const OPENING = /^\s*(?:[\w.'-]+ (?:says?|said)(?: that)?[:,]?\s*)?/i
 const GIVES = /\b(?:grant\w*|approv\w*|authori[sz]\w*|permi(?:t|ssion)\w*|access|allow\w*)\b/i
 export function answeredInWords(said: Said, replyTo: number, asker: string | null, body: string): boolean {
   const about = (text: string) => new RegExp(`#${replyTo}(?!\\d)`).test(text) || (asker !== null && namesNearly(text, asker))
   const told = said.before !== null && about(said.before)
-  const kept = new Set(words(body))
+  const opens = body.replace(OPENING, '')
+  const no = /^(?:no|nope|nah|you (?:can['’]?t|cannot|can not))\b/i.test(opens)
+  const yes = /^(?:yes|yeah|yep|sure|ok|okay|approved|go ahead|you (?:can|may)\b(?! ?not))\b/i.test(opens)
+  const numbers = (text: string): string[] => text.replace(/#\d+/g, ' ').match(/\d+/g) ?? []
   return (said.prompts ?? []).some((typed, i) => {
-    if (/\?\s*$/.test(typed.trim()) || (GIVES.test(body) && !GIVES.test(typed))) return false
+    if (/\?\s*$/.test(typed.trim())) return false
     if (!about(typed) && !(told && i === 0) && !/\b(?:tell|let|answer|reply to|send) (?:him|her|them)\b/i.test(typed)) return false
-    const name = asker === null ? [] : words(asker)
-    const theirs = words(typed).filter(w => !SMALL_WORDS.has(w) && !name.includes(w))
-    return theirs.some(w => kept.has(w)) && NEGATIVE.test(typed) === NEGATIVE.test(body)
+    const refuses = SAYS_NO.test(typed)
+    const agrees = WHOLE_YES.test(typed) || GAVE.test(typed)
+    // Words that say yes or give something need theirs to have done so.
+    const gives = yes || (GIVES.test(opens) && !no)
+    if (gives && (refuses || !agrees)) return refuses && SAYS_NO.test(body) && !yes
+    if (no && !refuses && (agrees || /^\W*(?:yes|yeah|yea|yep|yup|ya|sure|ok|okay)\b/i.test(typed))) return false
+    const theirs = numbers(typed)
+    return !theirs.length || theirs.some(n => numbers(body).includes(n))
   })
 }
 
