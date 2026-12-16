@@ -292,7 +292,7 @@ The first time a message is about to go out, coffeehouse shows it to you and ask
 | You pick | What happens |
 |---|---|
 | **Always allow** (recommended) | Turns on auto. What you ask for is sent without asking again ("ask Maya to review this"), also later when you said "once it's ready". Your Claude answers teammates' questions from what it knows. |
-| **Always allow for** the people it goes to | Offered first when the message goes to one to three people (then the row above reads **Always allow for everyone**). The same as above, for those people only: what you ask to send them, and answers to their questions. `/coffeehouse:mode` lists them, and "stop answering <name>" takes one off. |
+| **Always allow for** the people it goes to | Offered in place of the row above when the message goes to one to three people, where naming them would do something (not for someone who isn't signed in, in a coffeehouse whose invite is saved in a repo). The same as above, for those people only: what you ask to send them, and answers to their questions. `/coffeehouse:mode` lists them, and "stop answering <name>" takes one off. |
 | **Allow once** | Sends this one. The next one asks again. |
 | **Don't send** | Nothing goes. |
 

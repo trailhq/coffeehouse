@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { ANSWERS_WAIT, NOBODY_ANSWERS, answeredPassed, askedToSend, firstSend, forgetSaid, judge, laterTopic, namesIn, namesNearly, notePress, offeredReaction, placeIn, seen, shownIn, takePress, typedBy, words, ALSO_EVERYONE, ALSO_NAMED, ALWAYS, DONT, EVERYONE, ONCE, THEN_CLAUDE_CODE, alwaysFor, choicesFor, firstLater, namesPeople, opensUp, PEOPLE_AND_MODE_REASON, PEOPLE_REASON } from '../hooks/one-yes'
+import { ANSWERS_WAIT, NOBODY_ANSWERS, answeredPassed, askedToSend, firstSend, forgetSaid, judge, laterTopic, namesIn, namesNearly, notePress, offeredReaction, placeIn, seen, shownIn, takePress, typedBy, words, ALSO_EVERYONE, ALSO_NAMED, ALWAYS, DONT, ONCE, THEN_CLAUDE_CODE, alwaysFor, choicesFor, firstLater, namesPeople, opensUp, PEOPLE_AND_MODE_REASON, PEOPLE_REASON } from '../hooks/one-yes'
 
 const SEND = 'mcp__plugin_coffeehouse_coffeehouse__send'
 
@@ -502,27 +502,31 @@ for (const words of ['fix the dark mode toggle', 'run the auto formatter', 'swit
   })
 }
 
-test('the first-send dialog is the message and one line on what an always choice adds', () => {
+test('the first-send dialog is the message and three short lines on what an always choice adds and never does', () => {
   const q = firstSend({ to: ['Anay'], body: 'Please review PR 193.' })
-  expect(q).toBe(`Message to Anay:\n\n"Please review PR 193."\n\nAlways allow also answers teammates' questions without you. Change with /coffeehouse:mode.\n\nSend it?`)
+  expect(q).toBe(`Message to Anay:\n\n"Please review PR 193."\n\nAlways allow sends what you ask and answers teammates' questions without you.\nAnswers are words only: no commands or file changes while you're away.\nChange with /coffeehouse:mode.\n\nSend it?`)
   const named = firstSend({ to: ['Anay'], body: 'x' }, null, ['Anay'])
-  expect(named).toBe('Message to Anay:\n\n"x"\n\nAlways allow also answers their questions without you. Change with /coffeehouse:mode.\n\nSend it?')
+  expect(named).toBe(`Message to Anay:\n\n"x"\n\nAlways allow sends what you ask and answers their questions without you.\nAnswers are words only: no commands or file changes while you're away.\nChange with /coffeehouse:mode.\n\nSend it?`)
   // Claude Code's own prompt is a toast after an always choice, not a
   // sentence in the box.
   for (const text of [q, named, firstLater({ to: ['Anay'], about: 'PR 193' })]) expect(text).not.toContain('Claude Code')
   expect(firstLater({ to: ['Anay'], about: 'PR 193' })).toBe(`A message to Anay about PR 193, once it's ready.\n\n${ALSO_EVERYONE}\n\nSend it then without asking you again?`)
   expect(THEN_CLAUDE_CODE).toContain("don't ask again")
-  expect(ALSO_NAMED.length).toBeLessThan(100)
+  // Three lines, each short enough to read at a glance.
+  for (const also of [ALSO_NAMED, ALSO_EVERYONE]) {
+    expect(also.split('\n')).toHaveLength(3)
+    for (const line of also.split('\n')) expect(line.length).toBeLessThan(80)
+  }
 })
 
 test('the options name the people first when there are people to name', () => {
   expect(alwaysFor(['Anay'])).toBe('Always allow for Anay (recommended)')
-  expect(choicesFor(['Anay', 'Maya'])).toEqual(['Always allow for Anay, Maya (recommended)', EVERYONE, ONCE, DONT])
+  expect(choicesFor(['Anay', 'Maya'])).toEqual(['Always allow for Anay, Maya (recommended)', ONCE, DONT])
   expect(choicesFor(null)).toEqual([ALWAYS, ONCE, DONT])
   expect(choicesFor([])).toEqual([ALWAYS, ONCE, DONT])
-  expect(EVERYONE).toBe('Always allow for everyone')
-  // $.ui.ask takes two to four options.
-  expect(choicesFor(['A', 'B', 'C']).length).toBe(4)
+  // Three choices either way: auto for everyone is /coffeehouse:mode's.
+  expect(choicesFor(['Anay'])).toHaveLength(3)
+  expect(choicesFor(['A', 'B', 'C']).length).toBe(3)
 })
 
 // --- People they always allow ---

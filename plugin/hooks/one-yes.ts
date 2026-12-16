@@ -525,7 +525,6 @@ export function takeAsk(input: unknown): boolean {
 // --- The first send ---
 
 export const ALWAYS = 'Always allow (recommended)'
-export const EVERYONE = 'Always allow for everyone'
 export const ONCE = 'Allow once'
 export const DONT = "Don't send"
 // A message to the whole room: there is nobody to name.
@@ -542,15 +541,17 @@ export function peopleOffered(check: { offer?: unknown }): string[] | null {
 export function alwaysFor(names: readonly string[]): string {
   return `Always allow for ${names.join(', ')} (recommended)`
 }
-// The dialog's options: with people to name, they come first, and auto for
-// everyone second.
+// The dialog's options: three either way. With people to name, the always
+// choice is for them alone; always allowing everyone is /coffeehouse:mode's.
 export function choicesFor(names: readonly string[] | null): string[] {
-  return names?.length ? [alwaysFor(names), EVERYONE, ONCE, DONT] : [...CHOICES]
+  return names?.length ? [alwaysFor(names), ONCE, DONT] : [...CHOICES]
 }
-// Everyone knows what a permission box does: one line says what an always
-// choice adds, and how to change it.
-export const ALSO_EVERYONE = "Always allow also answers teammates' questions without you. Change with /coffeehouse:mode."
-export const ALSO_NAMED = 'Always allow also answers their questions without you. Change with /coffeehouse:mode.'
+// Everyone knows what a permission box does: three short lines say what an
+// always choice adds, what it never does, and how to change it.
+const WORDS_ONLY = "Answers are words only: no commands or file changes while you're away."
+const CHANGE_IT = 'Change with /coffeehouse:mode.'
+export const ALSO_EVERYONE = `Always allow sends what you ask and answers teammates' questions without you.\n${WORDS_ONLY}\n${CHANGE_IT}`
+export const ALSO_NAMED = `Always allow sends what you ask and answers their questions without you.\n${WORDS_ONLY}\n${CHANGE_IT}`
 // Claude Code's own question comes after this one until the person settles it
 // there: no plugin may answer it for them. Said once an always choice is
 // picked, and only when Claude Code will in fact ask.

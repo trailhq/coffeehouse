@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { newKey } from "./crypto.mjs";
 import { dropSession, nextWake, sendLabelled, wakeCommand } from "./wake.mjs";
 import { addOkay, answersHere, isAbout, modeOf, okays, setAnswerHere, setMode, takeOkay } from "./mode.mjs";
-import { NAMED_AT_ONCE, addPerson, answersSomeone, describePeople, namedOnly, removePerson } from "./people.mjs";
+import { NAMED_AT_ONCE, whereOf, addPerson, answersSomeone, describePeople, namedOnly, removePerson } from "./people.mjs";
 import { clearAnswered, newRoomOffer, helloOfferText, helloPlan, inboxSections, presenceLine, reactTarget, reactionsToTell, roomPresence, statusLine } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
 import { MAX_ROUNDS, REVIEW_KINDS, reviewAsksOpen, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewOf, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
@@ -2095,7 +2095,7 @@ tool(
 // How this person's messages go out, for status and the mode tool: the mode,
 // and after it the people always allowed whatever the mode (people.mjs).
 function modeLine() {
-  const named = describePeople(settings(homeDir()));
+  const named = describePeople(settings(homeDir()), store.room() ? whereOf(store).house : null);
   return modeWords() + (named ? ` ${named}` : "");
 }
 function modeWords() {
@@ -2148,9 +2148,9 @@ tool(
     const notes = [];
     for (const name of names) {
       const entry = addPerson(home, store.current(), name);
-      notes.push(entry.login ? `${name} is always allowed from now on (signed in as ${entry.login}).` : `${name} is always allowed from now on, by name only: the relay vouches for no sign-in of theirs, so anyone who takes that name here counts as them.`);
+      notes.push(entry.login ? `${name} is always allowed from now on (signed in as ${entry.login}).` : `${name} is always allowed from now on, by name only, in this coffeehouse alone: the relay vouches for no sign-in of theirs, so anyone who takes that name here counts as them.`);
     }
-    for (const name of stop_answering_for ?? []) notes.push(removePerson(home, name) ? `${name} is no longer always allowed.` : `${name} wasn't on the list.`);
+    for (const name of stop_answering_for ?? []) notes.push(removePerson(home, name, store.room() ? whereOf(store.current()).house : null) ? `${name} is no longer always allowed.` : `${name} wasn't on the list.`);
     if (mode) setMode(home, mode);
     if (answer_here !== undefined) {
       if (!store.room()) return fail("Not changed: this folder is in no coffeehouse.");

@@ -79,7 +79,7 @@ import { cleanLabel, githubRemoteRepo, repoInvite } from "../server/src/invite.m
 import { STALE_MS as WORK_STALE_MS, readCache as readWorkCache, refresh as refreshWork, workFor } from "../server/src/people-work.mjs";
 import { MAX as PRS_MAX, STALE_MS as PRS_STALE_MS, readCache as readPrCache, refresh as refreshPrs, stale as prsStale, writeCache as writePrCache } from "../server/src/pr-state.mjs";
 import { PR_DAYS, movesOf, prRefOf, roomRepo } from "../server/src/moves.mjs";
-import { NAMED_AT_ONCE, addPerson, answerFor, answersAsker, answersSomeone, coversName, coversPerson, namedAsksToAnswer, namedOnly } from "../server/src/people.mjs";
+import { NAMED_AT_ONCE, mayName, whereOf, addPerson, answerFor, answersAsker, answersSomeone, coversName, coversPerson, namedAsksToAnswer, namedOnly } from "../server/src/people.mjs";
 import { MODES, answersHere, asksToAnswer, decides, decisionWaiting, isPublished, looksSecret, modeOf, noteSentForYou, okayFor, passedOn, returnOkay, sentForYou, setMode, takeOkay } from "../server/src/mode.mjs";
 import { originUrl, repoTop } from "../server/src/repo.mjs";
 import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
@@ -1150,7 +1150,7 @@ function sendCheck(json, sid = args[2] ?? "") {
   const people = to.length ? to : asked && isPlainName(asked.from) ? [asked.from] : [];
   const mine = store.room()?.name;
   const named = here && people.length > 0 && people.every((n) => coversName(s, store, n));
-  const offer = here && people.length >= 1 && people.length <= NAMED_AT_ONCE && people.every((n) => isPlainName(n) && n !== mine && known.has(n)) ? people : null;
+  const offer = here && people.length >= 1 && people.length <= NAMED_AT_ONCE && people.every((n) => isPlainName(n) && n !== mine && known.has(n) && mayName(store, n)) ? people : null;
   // A decision waiting for the person comes before any yes given ahead: that
   // yes was for a message of its own. So it never covers an answer to a
   // question, anything to someone whose question is with the person, or words
@@ -1167,7 +1167,7 @@ function sendCheck(json, sid = args[2] ?? "") {
     // Everyone is answered here, or whoever asked is a person they named.
     // Never from a session nobody is at, such as a scheduled task that read the
     // inbox itself.
-    answers: (answersHere(s, store) || (Boolean(asked) && coversPerson(s, asked, { published: isPublished(store) }))) && !nobody,
+    answers: (answersHere(s, store) || (Boolean(asked) && coversPerson(s, asked, whereOf(store)))) && !nobody,
     nobody,
     ...(named && !nobody && { named: true }),
     // Only the first send's dialog offers, and it opens only before a mode

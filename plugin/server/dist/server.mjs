@@ -42764,7 +42764,13 @@ var PEOPLE_MAX = 50;
 var NAMED_AT_ONCE = 3;
 function answerFor(s) {
   const kept = Array.isArray(s?.answerFor) ? s.answerFor : [];
-  return kept.filter((p) => p && isPlainName(p.name) && (p.login === void 0 || p.login === null || LOGIN.test(String(p.login)))).map((p) => ({ name: p.name, ...p.login && { login: String(p.login) }, ...Number.isFinite(p.at) && { at: p.at } }));
+  return kept.filter((p) => p && isPlainName(p.name) && (p.login === void 0 || p.login === null || LOGIN.test(String(p.login)))).map((p) => ({ name: p.name, ...p.login && { login: String(p.login) }, ...!p.login && typeof p.house === "string" && p.house && { house: p.house }, ...Number.isFinite(p.at) && { at: p.at } }));
+}
+function whereOf(store2) {
+  return { published: isPublished(store2), house: houseKey(store2.house().room()) };
+}
+function countsHere(p, { published: published2 = false, house = null } = {}) {
+  return Boolean(p.login) || !published2 && Boolean(house) && p.house === house;
 }
 function loginOf(store2, name) {
   const said = store2.messages().reduce((found, m) => m.from === name && typeof m.login === "string" && LOGIN.test(m.login) ? m.login : found, null);
@@ -42774,13 +42780,13 @@ function loginOf(store2, name) {
 }
 function answersSomeone(s, store2) {
   if (answersHere(s, store2)) return true;
-  const published2 = isPublished(store2);
-  return answerFor(s).some((p) => p.login || !published2);
+  const where2 = whereOf(store2);
+  return answerFor(s).some((p) => countsHere(p, where2));
 }
 function namedOnly(s, store2) {
   if (answersHere(s, store2)) return null;
-  const published2 = isPublished(store2);
-  const names = answerFor(s).filter((p) => p.login || !published2).map((p) => p.name);
+  const where2 = whereOf(store2);
+  const names = answerFor(s).filter((p) => countsHere(p, where2)).map((p) => p.name);
   return names.length ? names : null;
 }
 function addPerson(home2, store2, name, now = Date.now()) {
@@ -42789,24 +42795,29 @@ function addPerson(home2, store2, name, now = Date.now()) {
   const known = store2.messages().some((m) => m.from === name) || (store2.house().state().members ?? []).includes(name);
   if (!known) throw new Error(`nobody called ${JSON.stringify(name)} has been in this coffeehouse; check the name with the status tool`);
   const login = loginOf(store2, name);
+  const here = houseKey(store2.house().room());
+  const house = login ? null : here;
+  if (!login && !house) throw new Error("this coffeehouse can't be told apart from another, so nobody can be named by name only here");
   const before = answerFor(settings(home2));
-  const was = before.find((p) => login ? p.login === login : !p.login && p.name === name);
-  const entry = { name, ...login && { login }, at: was?.at ?? now };
-  const others2 = before.filter((p) => p.name !== name && (!login || p.login !== login));
+  const same = (p) => login ? p.login === login : !p.login && p.name === name && p.house === house;
+  const was = before.find(same);
+  const entry = { name, ...login ? { login } : { house }, at: was?.at ?? now };
+  const others2 = before.filter((p) => !same(p) && !(p.name === name && (p.login || p.house === here)));
   updateSettings(home2, { answerFor: [...others2, entry].slice(-PEOPLE_MAX) });
   return entry;
 }
-function removePerson(home2, name) {
+function removePerson(home2, name, house = null) {
   const before = answerFor(settings(home2));
   const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
-  const after = before.filter((p) => !same(p.name, name) && !(p.login && same(p.login, name)));
+  const gone = (p) => p.login ? same(p.name, name) || same(p.login, name) : same(p.name, name) && p.house === house;
+  const after = before.filter((p) => !gone(p));
   if (after.length !== before.length) updateSettings(home2, { answerFor: after });
   return after.length !== before.length;
 }
-function describePeople(s) {
-  const people = answerFor(s);
+function describePeople(s, house = null) {
+  const people = answerFor(s).filter((p) => p.login || Boolean(house) && p.house === house);
   if (!people.length) return "";
-  const one = (p) => p.login ? `${p.name} (signed in as ${p.login})` : `${p.name} (by name only: anyone who takes that name counts as them, and it doesn't count in a coffeehouse whose invite is saved in a repo)`;
+  const one = (p) => p.login ? `${p.name} (signed in as ${p.login})` : `${p.name} (by name only, in this coffeehouse alone: anyone who takes that name here counts as them, and it doesn't count if this coffeehouse's invite is saved in a repo)`;
   return `Always allowed, whatever the mode: ${people.map(one).join("; ")}. What you ask to send them goes without asking again, and their questions are answered from what your agent knows; say "stop answering <name>" to take one off.`;
 }
 
@@ -46569,7 +46580,7 @@ tool(
   }
 );
 function modeLine() {
-  const named = describePeople(settings(homeDir()));
+  const named = describePeople(settings(homeDir()), store.room() ? whereOf(store).house : null);
   return modeWords() + (named ? ` ${named}` : "");
 }
 function modeWords() {
@@ -46612,9 +46623,9 @@ tool(
     const notes = [];
     for (const name of names) {
       const entry = addPerson(home2, store.current(), name);
-      notes.push(entry.login ? `${name} is always allowed from now on (signed in as ${entry.login}).` : `${name} is always allowed from now on, by name only: the relay vouches for no sign-in of theirs, so anyone who takes that name here counts as them.`);
+      notes.push(entry.login ? `${name} is always allowed from now on (signed in as ${entry.login}).` : `${name} is always allowed from now on, by name only, in this coffeehouse alone: the relay vouches for no sign-in of theirs, so anyone who takes that name here counts as them.`);
     }
-    for (const name of stop_answering_for ?? []) notes.push(removePerson(home2, name) ? `${name} is no longer always allowed.` : `${name} wasn't on the list.`);
+    for (const name of stop_answering_for ?? []) notes.push(removePerson(home2, name, store.room() ? whereOf(store.current()).house : null) ? `${name} is no longer always allowed.` : `${name} wasn't on the list.`);
     if (mode) setMode(home2, mode);
     if (answer_here !== void 0) {
       if (!store.room()) return fail("Not changed: this folder is in no coffeehouse.");

@@ -3,7 +3,7 @@ import type { EngineInterface, RenderElement, RenderNode, SessionStartInput, Too
 import type { Hooks } from './register'
 import { roomActions, roomCommand } from './room'
 import type { SendCheck } from './one-yes'
-import { ALWAYS, EVERYONE, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffered, DIDNT_SEND, DISMISSED, DONT, LATER_TOOL, LATER_NUMBER, LOOKS_SECRET, OKAY_USED, laterTopic, ONCE, PASSED_ON, askAbout, dropGrant, firstLater, firstSend, grantSend, heardAnswer, heardPrompt, judgeSend, saidInstead, sentByPerson } from './one-yes'
+import { ALWAYS, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffered, DIDNT_SEND, DISMISSED, DONT, LATER_TOOL, LATER_NUMBER, LOOKS_SECRET, OKAY_USED, laterTopic, ONCE, PASSED_ON, askAbout, dropGrant, firstLater, firstSend, grantSend, heardAnswer, heardPrompt, judgeSend, saidInstead, sentByPerson } from './one-yes'
 import { heardPromptForPr, startPrClock } from './pr-time'
 import { NoNode, noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
@@ -942,8 +942,10 @@ function sentSeq(sent: ToolCallResult): number {
 // a few people and not the room. `claudeAsks`: Claude Code's own settings
 // will ask about the send too, which an always choice is told of.
 async function firstChoice($: EngineInterface, question: string, names: string[] | null = null, claudeAsks = false): Promise<{ picked: 'named' | 'everyone' | 'once' } | { deny: string } | undefined> {
+  // One always choice: for the people it goes to, or, for the whole room,
+  // for everyone.
   const forThem = names ? alwaysFor(names) : null
-  const everyone = names ? EVERYONE : ALWAYS
+  const everyone = names ? null : ALWAYS
   let said: string
   try {
     said = await $.ui.ask(question, { options: choicesFor(names), header: 'Coffeehouse' })
