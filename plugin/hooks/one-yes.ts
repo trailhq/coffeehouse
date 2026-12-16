@@ -113,7 +113,8 @@ export function namesIn(text: string, to: readonly string[]): boolean {
 export type Said = { prompts: readonly string[] | null; before: string | null }
 
 // The parts of a send call these rules read.
-export type Send = { body: string; to: readonly string[]; reply_to?: unknown; room?: unknown }
+// `here`: the room it names is the one they are in, so it goes nowhere else.
+export type Send = { body: string; to: readonly string[]; reply_to?: unknown; room?: unknown; here?: boolean }
 
 // Where the message goes was said to the person too: everyone it names; the
 // question it answers, written as #N; another room of the coffeehouse, by
@@ -121,7 +122,7 @@ export type Send = { body: string; to: readonly string[]; reply_to?: unknown; ro
 export function placeIn(text: string, send: Send): boolean {
   if (!namesIn(text, send.to)) return false
   if (send.reply_to !== undefined && !new RegExp(`#${Number(send.reply_to)}(?!\\d)`).test(text)) return false
-  if (send.room !== undefined && !words(String(send.room)).every(w => words(text).includes(w))) return false
+  if (send.room !== undefined && !send.here && !words(String(send.room)).every(w => words(text).includes(w))) return false
   return true
 }
 
@@ -391,7 +392,7 @@ export function askedToSend(said: Said & { earlier?: readonly string[] }, send: 
   if (!said.prompts?.length) return false
   const typed = said.prompts.join('\n')
   const place = (v: unknown) => v === undefined || words(String(v)).every(w => words(typed).some(t => t.replace(/^#/, '') === w))
-  if (!place(send.room) || !place(send.house)) return false
+  if ((!send.here && !place(send.room)) || !place(send.house)) return false
   const people = send.to.length ? send.to : asker ? [asker] : []
   if (send.reply_to !== undefined && send.to.every(n => n === asker) && !HOLDS.test(typed)) {
     const numbered = new RegExp(`^(?:reply|respond|answer)(?: \\S+){0,4}? #${Number(send.reply_to)}$`)
@@ -452,7 +453,8 @@ function ownWords(typed: string, body: string, names: readonly string[]): boolea
 // `named`: everyone it goes to is a person they always allow (server/src/
 // people.mjs). `offer`: the few people the first send's dialog may offer to
 // always allow, when it goes to people and not the room.
-export type SendCheck = { mode: 'auto' | 'manual' | null; answers?: boolean; nobody?: boolean; named?: boolean; offer?: string[]; secret?: boolean; open?: boolean; passedOn?: boolean; asker?: string | null; okay?: number | null; waiting?: { seq: number; from: string | null } | null }
+// `here`: the send names a room, and it is the one they are in.
+export type SendCheck = { mode: 'auto' | 'manual' | null; here?: boolean; answers?: boolean; nobody?: boolean; named?: boolean; offer?: string[]; secret?: boolean; open?: boolean; passedOn?: boolean; asker?: string | null; okay?: number | null; waiting?: { seq: number; from: string | null } | null }
 // go: send it, no question (`answer`: the agent's own answer to a teammate;
 // `okay`: the yes given ahead it uses up). choose: the first-send dialog.
 // held: as in manual, the permission check decides (`ask`: by asking, even
@@ -461,7 +463,7 @@ export type Verdict = { go: 'asked' | 'answer' | 'okay'; okay?: number } | { cho
 
 export function judge(check: SendCheck, input: Record<string, unknown>, typed: boolean, s: Said & { earlier?: readonly string[] } = said): Verdict {
   const { body, to, reply_to, room, house, kind } = input
-  const send = { body: String(body ?? ''), to: Array.isArray(to) ? to.map(String) : [], reply_to, room, house }
+  const send = { body: String(body ?? ''), to: Array.isArray(to) ? to.map(String) : [], reply_to, room, house, here: check.here === true }
   // The people they always allow get what auto gives everyone, whatever the
   // mode: the checks below still come first.
   const named = check.named === true

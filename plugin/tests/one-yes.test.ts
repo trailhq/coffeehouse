@@ -403,6 +403,18 @@ test('common words one letter from a name are not that name', () => {
   expect(answered('yes, for Anay', 'Anay wants access (#14).')).toBe(true)
 })
 
+test('naming the room they are already in asks for nothing more; another room does', () => {
+  const said = { prompts: ['yes'], before: "Prats's branch needs three fixes.\n\nWant me to fix it and let Prats know?" }
+  const tell = { kind: 'tell', to: ['Prats'], body: "I'm fixing the three points.", room: 'main' }
+  expect(judge({ mode: 'auto', here: true }, tell, true, said)).toEqual({ go: 'asked' })
+  expect(judge({ mode: 'auto' }, tell, true, said)).toEqual({ held: true })
+  expect(judge({ mode: 'auto' }, { ...tell, room: 'pricing' }, true, said)).toEqual({ held: true })
+  // Being there isn't asking for the message.
+  expect(judge({ mode: 'auto', here: true }, tell, true, { prompts: ['fix the test'], before: 'All done.' })).toEqual({ held: true })
+  // Another coffeehouse is still theirs to name.
+  expect(judge({ mode: 'auto', here: true }, { ...tell, house: 'other' }, true, said)).toEqual({ held: true })
+})
+
 test('what goes, what asks and what is refused, by mode', () => {
   const none = { prompts: null, before: null }
   const typed = { prompts: ['ask Anay to review PR 193'], before: null }
