@@ -28,6 +28,7 @@ import { leave } from "./members.js";
 import { createKeyTables, dropDevice, dropFromRoom, dropName, hasKey, keysOf, publishKey, storeWrapped, wrappedFor } from "./room-keys.js";
 import { SILENT_CLOSE, SWEEP_MS, isActive, isSilent, presenceOf, turnTime } from "./presence.js";
 import { installTag, roomCounts } from "./room-counts.js";
+import { LINK_CODE_MS, LINK_CODES_PER_NAME, aliasesFrame, canonicalOf, linkVerdict, newLinkCode, normalLinkCode } from "./aliases.js";
 import {
   FEATURES,
   MAX_INNER_ROOMS,
@@ -240,6 +241,11 @@ export class Room extends DurableObject {
   //  10: private rooms' keys (member_keys, room_keys, see room-keys.js),
   //      and on each member row the name as they typed it (display, for
   //      someone added to a room by another) and their sealed look.
+  //  11: member_installs, which install each name connected from (room-counts.js).
+  //  12: one person, one name (aliases.js): aliases, a person's other names
+  //      folded into the one they keep; name_devices, member secrets that
+  //      may connect under a name they didn't claim (a person's other
+  //      computer, linked); link_codes, the one-time codes that link one.
   migrate() {
     const row = this.sql.exec(`SELECT value FROM meta WHERE key = 'schema'`).toArray();
     const version = row.length ? Number(row[0].value) : 1;
@@ -349,6 +355,12 @@ export class Room extends DurableObject {
       // count users, an agent on its person's machine being the same one.
       this.sql.exec(`CREATE TABLE IF NOT EXISTS member_installs (name TEXT NOT NULL, tag TEXT NOT NULL, seen_at INTEGER NOT NULL, PRIMARY KEY (name, tag))`);
       this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '11')`);
+    }
+    if (version < 12) {
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS aliases (name TEXT PRIMARY KEY, display TEXT NOT NULL, to_name TEXT NOT NULL, at INTEGER NOT NULL)`);
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS name_devices (secret_hash TEXT PRIMARY KEY, name TEXT NOT NULL, at INTEGER NOT NULL)`);
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS link_codes (hash TEXT PRIMARY KEY, name TEXT NOT NULL, expires_at INTEGER NOT NULL)`);
+      this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '12')`);
     }
     // Who made each standing code (their member-secret hash), so a member's
     // newer code takes the place of their older one in the count. Added in
@@ -837,6 +849,88 @@ export class Room extends DurableObject {
     return this.sql.exec(`SELECT github_id, checked_at FROM devices WHERE secret_hash = ?`, secretHash).toArray()[0] ?? null;
   }
 
+  // ---- One person, one name (aliases.js) ----
+
+  // The name (skeleton) a member secret was linked to, or null.
+  linkedName(secretHash) {
+    return this.sql.exec(`SELECT name FROM name_devices WHERE secret_hash = ?`, secretHash).toArray()[0]?.name ?? null;
+  }
+
+  // Whether this member secret holds the name: its own, a device of its
+  // GitHub account, or a device linked to it.
+  holdsName(skeleton, secretHash) {
+    const row = this.memberRow(skeleton);
+    if (!row) return false;
+    if (safeEqual(row.secret_hash, secretHash)) return true;
+    if (row.github_id != null && this.deviceRow(secretHash)?.github_id === row.github_id) return true;
+    return this.linkedName(secretHash) === skeleton;
+  }
+
+  // A link code for this name, minted for one use. A name's oldest open
+  // code goes once it has LINK_CODES_PER_NAME.
+  async mintLinkCode(skeleton, now = Date.now()) {
+    this.sql.exec(`DELETE FROM link_codes WHERE expires_at <= ?`, now);
+    const open = this.sql.exec(`SELECT hash FROM link_codes WHERE name = ? ORDER BY expires_at`, skeleton).toArray();
+    for (const r of open.slice(0, Math.max(0, open.length - LINK_CODES_PER_NAME + 1))) this.sql.exec(`DELETE FROM link_codes WHERE hash = ?`, r.hash);
+    const code = newLinkCode();
+    const expiresAt = now + LINK_CODE_MS;
+    this.sql.exec(`INSERT INTO link_codes (hash, name, expires_at) VALUES (?, ?, ?)`, await sha256(normalLinkCode(code)), skeleton, expiresAt);
+    return { code, expiresAt };
+  }
+
+  // The name a link code was for, used up; null when there's no such code
+  // standing. `only`: use it up only if it is for this name.
+  async takeLinkCode(code, only = null, now = Date.now()) {
+    const plain = normalLinkCode(code);
+    if (!plain) return null;
+    const hash = await sha256(plain);
+    const row = this.sql.exec(`SELECT name, expires_at FROM link_codes WHERE hash = ?`, hash).toArray()[0];
+    if (!row || row.expires_at <= now || (only && row.name !== only)) return null;
+    this.sql.exec(`DELETE FROM link_codes WHERE hash = ?`, hash);
+    return row.name;
+  }
+
+  // Folds the name `from` into `to` (skeletons): `from` becomes an alias of
+  // `to`, the secret that held it (fromSecret) a device of `to`, and its
+  // rooms and private-room keys `to`'s. `from` stays reserved for its own
+  // secret, so nobody else can take it and receive what's sent to it.
+  foldName(from, fromDisplay, to, fromSecret, now = Date.now()) {
+    // A name folded into `from` before now stands for `to`; and `to` was
+    // never an alias of `from` (that would loop).
+    this.sql.exec(`DELETE FROM aliases WHERE name = ?`, to);
+    this.sql.exec(`UPDATE aliases SET to_name = ? WHERE to_name = ?`, to, from);
+    this.sql.exec(`INSERT OR REPLACE INTO aliases (name, display, to_name, at) VALUES (?, ?, ?, ?)`, from, fromDisplay, to, now);
+    this.sql.exec(`UPDATE name_devices SET name = ? WHERE name = ?`, to, from);
+    if (fromSecret) this.sql.exec(`INSERT OR REPLACE INTO name_devices (secret_hash, name, at) VALUES (?, ?, ?)`, fromSecret, to, now);
+    // Its private-room keys go with it: room keys are wrapped per device,
+    // so the device keeps reading the rooms it could.
+    this.sql.exec(`UPDATE member_keys SET name = ? WHERE name = ?`, to, from);
+    const toDisplay = this.displayOf(to, to);
+    let moved = false;
+    for (const { rid } of this.sql.exec(`SELECT rid FROM room_members WHERE name = ?`, from).toArray()) {
+      this.sql.exec(`INSERT OR IGNORE INTO room_members (rid, name, display, added_by, at) VALUES (?, ?, ?, ?, ?)`, rid, to, toDisplay, to, now);
+      moved = true;
+    }
+    this.sql.exec(`DELETE FROM room_members WHERE name = ?`, from);
+    return moved;
+  }
+
+  // A name given up or removed: what tied other names and devices to it.
+  forgetLinks(skeleton) {
+    this.sql.exec(`DELETE FROM aliases WHERE to_name = ? OR name = ?`, skeleton, skeleton);
+    this.sql.exec(`DELETE FROM name_devices WHERE name = ?`, skeleton);
+    this.sql.exec(`DELETE FROM link_codes WHERE name = ?`, skeleton);
+  }
+
+  aliasMap() {
+    return new Map(this.sql.exec(`SELECT name, to_name FROM aliases`).toArray().map((r) => [r.name, r.to_name]));
+  }
+
+  aliases() {
+    const rows = this.sql.exec(`SELECT name, display, to_name FROM aliases ORDER BY at`).toArray();
+    return aliasesFrame(rows, (s) => this.displayOf(s, s));
+  }
+
   // The connections that count. A socket this relay closed can stay in
   // getWebSockets() until its peer answers the close, which a dead peer never
   // does, so each is marked gone first and left out from then on.
@@ -926,6 +1020,15 @@ export class Room extends DurableObject {
 
     const skeleton = nameSkeleton(name);
     const row = this.memberRow(skeleton);
+    // A computer linked to the name (aliases.js) gives up only its link: the
+    // name stays with the rest of its devices.
+    if (row && !safeEqual(row.secret_hash, secretHash) && this.linkedName(secretHash) === skeleton) {
+      this.sql.exec(`DELETE FROM name_devices WHERE secret_hash = ?`, secretHash);
+      dropDevice(this.sql, secretHash);
+      this.closeWhere((a) => a.secretHash != null && safeEqual(a.secretHash, secretHash), 1000, "left the room");
+      this.broadcastPresence();
+      return Response.json({ freed: false });
+    }
     const otherDevices =
       row?.github_id != null
         ? this.sql.exec(`SELECT COUNT(*) AS n FROM devices WHERE github_id = ? AND secret_hash != ?`, row.github_id, secretHash).one().n
@@ -939,6 +1042,7 @@ export class Room extends DurableObject {
     if (verdict.freeName) {
       dropName(this.sql, skeleton);
       this.forgetInstalls(skeleton);
+      this.forgetLinks(skeleton);
       this.sql.exec(`DELETE FROM members WHERE name = ?`, skeleton);
       this.sql.exec(`DELETE FROM reads WHERE name = ?`, name);
       // Out of the coffeehouse is out of every room in it, as for a removal.
@@ -1280,10 +1384,21 @@ export class Room extends DurableObject {
     // the same name.
     const skeleton = nameSkeleton(name);
     const row = this.memberRow(skeleton);
-    const verdict = admit(
+    let verdict = admit(
       { requireSignIn: this.requireSignIn(), row, secretHash, device: this.deviceRow(secretHash) },
       safeEqual,
     );
+    // The person's other computer (aliases.js): a device linked to the name
+    // before, or one bringing a link code made under it now. Only where the
+    // name would otherwise be refused as someone else's, and never past a
+    // sign-in the room requires.
+    if (!verdict.ok && (verdict.status === 409 || verdict.status === 401) && row && !this.requireSignIn()) {
+      const linked = this.linkedName(secretHash) === skeleton || (credentials.link && (await this.takeLinkCode(credentials.link, skeleton)) === skeleton);
+      if (linked) {
+        this.sql.exec(`INSERT OR REPLACE INTO name_devices (secret_hash, name, at) VALUES (?, ?, ?)`, secretHash, skeleton, Date.now());
+        verdict = { ok: true, claim: false, signedIn: false };
+      }
+    }
     if (!verdict.ok) {
       const reason =
         verdict.status === 409
@@ -1381,6 +1496,9 @@ export class Room extends DurableObject {
       }
       return this.innerFrame(ws, frame);
     }
+
+    if (frame.type === "link_code") return this.linkCodeFrame(ws);
+    if (frame.type === "link") return this.linkFrame(ws, frame);
 
     if (frame.type === "sync") {
       const rows = this.sql
@@ -1581,6 +1699,7 @@ export class Room extends DurableObject {
       }
       dropName(this.sql, skeleton);
       this.forgetInstalls(skeleton);
+      this.forgetLinks(skeleton);
       this.sql.exec(`DELETE FROM members WHERE name = ?`, skeleton);
       // Out of the coffeehouse is out of every room in it.
       const followed = this.sql.exec(`SELECT 1 FROM room_members WHERE name = ?`, skeleton).toArray().length > 0;
@@ -1726,6 +1845,63 @@ export class Room extends DurableObject {
     return this.broadcastRoom();
   }
 
+  // A link code for this connection's name, for the person's other computer
+  // (aliases.js). Only the name's holder gets one: a connection under a name
+  // is admitted only with a secret that holds it.
+  async linkCodeFrame(ws) {
+    const { name } = ws.deserializeAttachment();
+    if (this.requireSignIn()) {
+      ws.send(JSON.stringify({ type: "error", error: "this room requires GitHub sign-in: sign in with the same account on both computers instead of linking" }));
+      return;
+    }
+    const { code, expiresAt } = await this.mintLinkCode(nameSkeleton(name));
+    ws.send(JSON.stringify({ type: "link_code", code, expiresAt }));
+  }
+
+  // Folds one of the person's names into another (aliases.js). From the
+  // connection under the name to fold, with a link code made under the name
+  // to keep; or from the connection under the name to keep, with the
+  // secret of the name to fold. Answers the asker with "linked", then tells
+  // everyone through presence (its aliases) and the rooms frame.
+  async linkFrame(ws, frame) {
+    const { name, secretHash } = ws.deserializeAttachment();
+    const here = nameSkeleton(name);
+    let from, fromDisplay, to, fromSecret, proven;
+    if (frame.code !== undefined) {
+      from = here;
+      fromDisplay = name;
+      fromSecret = secretHash;
+      // The code is used up only by a link that goes through.
+      const plain = normalLinkCode(frame.code);
+      const row = plain ? this.sql.exec(`SELECT name, expires_at FROM link_codes WHERE hash = ?`, await sha256(plain)).toArray()[0] : null;
+      to = row && row.expires_at > Date.now() ? row.name : null;
+      proven = Boolean(to);
+    } else {
+      from = nameSkeleton(frame.name);
+      fromDisplay = this.displayOf(from, frame.name);
+      to = here;
+      fromSecret = await sha256(frame.member);
+      proven = this.holdsName(from, fromSecret);
+    }
+    // Always into the name the person keeps now, never into one already
+    // folded; a name already folded into it is answered as linked again.
+    if (to) to = canonicalOf(this.aliasMap(), to);
+    if (to && proven && from !== to && canonicalOf(this.aliasMap(), from) === to) {
+      ws.send(JSON.stringify({ type: "linked", from: fromDisplay, to: this.displayOf(to, to) }));
+      return;
+    }
+    const verdict = linkVerdict({ from, to: to ?? "", toRow: to ? this.memberRow(to) : null, proven, requireSignIn: this.requireSignIn() });
+    if (!verdict.ok) {
+      ws.send(JSON.stringify({ type: "error", error: `couldn't link: ${verdict.reason}` }));
+      return;
+    }
+    if (frame.code !== undefined) await this.takeLinkCode(frame.code, to);
+    const moved = this.foldName(from, fromDisplay, to, fromSecret);
+    ws.send(JSON.stringify({ type: "linked", from: fromDisplay, to: this.displayOf(to, to) }));
+    if (moved) this.broadcastRooms();
+    this.broadcastPresence();
+  }
+
   sendAll(wire) {
     for (const s of this.live()) {
       try {
@@ -1750,7 +1926,10 @@ export class Room extends DurableObject {
       const look = this.memberRow(nameSkeleton(m))?.look;
       if (look) looks[m] = look;
     }
-    const wire = JSON.stringify({ type: "presence", members, signedIn, requireSignIn: this.requireSignIn(), active, ...(Object.keys(looks).length && { looks }) });
+    // A person's other names and the one each stands for now (aliases.js).
+    // Left out when there are none, so the frame is what it always was.
+    const aliases = this.aliases();
+    const wire = JSON.stringify({ type: "presence", members, signedIn, requireSignIn: this.requireSignIn(), active, ...(Object.keys(looks).length && { looks }), ...(Object.keys(aliases).length && { aliases }) });
     for (const s of sockets) {
       try {
         s.send(wire);
