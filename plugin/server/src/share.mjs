@@ -11,7 +11,7 @@
 // SNAPSHOT_CONTEXT as additional data; base64url of the 12-byte IV followed
 // by the ciphertext.
 
-import { webcrypto } from "node:crypto";
+import { createHash, webcrypto } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
@@ -40,6 +40,13 @@ export async function openSnapshot(data, key) {
 
 export function shareLink({ key, invite, env = process.env }) {
   return `${siteUrl(env)}/s#${key}~${invite}`;
+}
+
+// The key a share call's session note is filed under (store.mjs,
+// noteShareCall): its topic and summary, as the tool reads them (trimmed).
+export function shareCallKey({ topic, summary }) {
+  const t = (v) => (typeof v === "string" ? v.trim() : "");
+  return createHash("sha256").update(JSON.stringify([t(topic), t(summary)])).digest("base64url");
 }
 
 export function firstMessage({ name, topic, summary }) {

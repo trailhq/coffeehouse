@@ -1143,7 +1143,8 @@ async function shareTurnCall(e: ToolCallInput, next: (e: ToolCallInput) => Promi
   if ((e as { house?: unknown }).house !== house) return { deny: `coffeehouse: this turn reads and answers only in ${there}. Pass house: "${house}".` }
   const room = (e as { room?: unknown }).room
   if (typeof room === 'string' && room.trim() && room.trim() !== 'main') return { deny: `coffeehouse: this turn answers only in the main room of ${there}. Leave the room argument out.` }
-  if (INBOX_TOOL.test(e.tool)) return next((e as { grouped?: unknown }).grouped ? ({ ...e, grouped: false } as typeof e) : e)
+  // Refused, not rewritten: auto mode refuses a call whose input a hook changed.
+  if (INBOX_TOOL.test(e.tool) && (e as { grouped?: unknown }).grouped) return { deny: `coffeehouse: read ${there} in full: call the inbox tool again without grouped.` }
   if (SEND_TOOL.test(e.tool) && looksSecret(e)) return { deny: `coffeehouse: ${LOOKS_SECRET}` }
   return next(e)
 }
@@ -1501,10 +1502,12 @@ export const headlineHooks: Hooks = on => {
       }
       return next(e)
     }
-    // Sharing this session: the server is given the session's own
-    // transcript and id, which the agent can't name (whatever it put there
-    // is replaced), and the yes to the preview comes in a later turn, as for
-    // a report. A subagent can't share, and a woken turn can't call it.
+    // Sharing this session: the server is told the session's own transcript
+    // and id, which the agent can't name, through the store (share-context),
+    // filed under the call's topic and summary. The call itself is left as
+    // the agent wrote it: Claude Code's auto mode refuses a call whose input
+    // a hook changed. The yes to the preview comes in a later turn, as for a
+    // report. A subagent can't share, and a woken turn can't call it.
     if (!unattended.now && SHARE_TOOL.test(e.tool)) {
       if (e.agentId !== undefined) return { deny: "coffeehouse: a subagent can't share the session; the main session asks the person." }
       if (!(e as { confirm?: unknown }).confirm) {
@@ -1517,7 +1520,11 @@ export const headlineHooks: Hooks = on => {
       }
       const info = (await $.session.info().catch(() => null)) as { transcriptPath?: unknown } | null
       const transcript = typeof info?.transcriptPath === 'string' ? info.transcriptPath : undefined
-      return next({ ...e, transcript_path: transcript, session_id: (await sessionId($)) || undefined })
+      const id = await sessionId($)
+      const call = JSON.stringify({ topic: (e as { topic?: unknown }).topic, summary: (e as { summary?: unknown }).summary })
+      const noted = transcript && id ? await inbox($, ['share-context', call, transcript, id]).catch(() => null) : null
+      if (!noted) return { deny: "coffeehouse: couldn't note which session this is for the share, so nothing was shared. Tell your user, and that trying again may work." }
+      return next(e)
     }
     if (!unattended.now && (SEND_TOOL.test(e.tool) || LATER_TOOL.test(e.tool))) return sendFor($, e, next)
     if (!unattended.now) return next(e)

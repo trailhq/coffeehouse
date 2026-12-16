@@ -89,9 +89,10 @@ import { vetSkill } from "../server/src/review-skill.mjs";
 import { noteSessionFresh, notePrompt, nobodyThere, promptNote } from "../server/src/attended.mjs";
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
 import { shareWakeFor } from "../server/src/share-wake.mjs";
+import { shareCallKey } from "../server/src/share.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, noteAutomaticAnswer, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
-import { MAIN_ROOM, PENDING_MS, Store, claimMemberWake, closesAsk, findHouse, otherHouses, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, shares, toldNoRoom, updateSettings } from "../server/src/store.mjs";
+import { MAIN_ROOM, PENDING_MS, Store, claimMemberWake, closesAsk, findHouse, otherHouses, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteShareCall, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, shares, toldNoRoom, updateSettings } from "../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features and
 // --agent flags. --agent names the agent whose sessions these are, the same
@@ -161,7 +162,7 @@ const NOTE_OFFER_MS = 60 * 60 * 1000;
 const NEWCOMER_MS = 10 * 60 * 1000;
 
 let emitted = false;
-const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "share-wake", "inside", "skill", "switch", "look", "prs", "guide"].includes(event);
+const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "share-wake", "share-context", "inside", "skill", "switch", "look", "prs", "guide"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 // The session's folder, as its hooks see it: the one it's in now, wherever
@@ -287,6 +288,18 @@ if (event === "rooms") {
   process.exit(0);
 }
 // The room pane's Share with the repo, pressed by the person.
+// The module notes which session a share call comes from, just before the
+// call (store.mjs, noteShareCall): args are the call's {topic, summary} as
+// JSON, the transcript and the session id.
+if (event === "share-context") {
+  let call = {};
+  try {
+    call = JSON.parse(String(args[1] ?? "{}"));
+  } catch {}
+  noteShareCall(homeDir(), shareCallKey(call ?? {}), { transcript: String(args[2] ?? ""), session: String(args[3] ?? "") });
+  emit({ ok: true });
+  process.exit(0);
+}
 // The module asks, while this session is idle, whether a visitor's message
 // in a session it shared should wake it (share-wake.mjs); claimed once.
 if (event === "share-wake") {

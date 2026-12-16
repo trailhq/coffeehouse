@@ -871,6 +871,40 @@ export function saveShare(home, share) {
   writeShares(home, list);
 }
 
+// Which Claude Code session a share call comes from: its transcript and id,
+// noted by the session's own hooks just before the call (Claude Code's auto
+// mode refuses a call whose input a hook changed, so they can't go in it),
+// filed under the call's topic and summary (shareCallKey). Notes are kept ten
+// minutes, the newest twenty.
+const SHARE_CALLS_FILE = "share-calls.json";
+const SHARE_CALL_MS = 10 * 60_000;
+
+function shareCalls(home) {
+  try {
+    const all = JSON.parse(fs.readFileSync(path.join(home, SHARE_CALLS_FILE), "utf8"));
+    return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+  } catch {
+    return {};
+  }
+}
+
+export function noteShareCall(home, key, { transcript, session }, now = Date.now()) {
+  const kept = Object.entries(shareCalls(home))
+    .filter(([k, v]) => k !== key && now - (v?.at ?? 0) < SHARE_CALL_MS)
+    .sort((a, b) => b[1].at - a[1].at)
+    .slice(0, 19);
+  fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
+  const file = path.join(home, SHARE_CALLS_FILE);
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries([[key, { transcript, session, at: now }], ...kept])), { mode: FILE_MODE });
+  fs.renameSync(tmp, file);
+}
+
+export function shareCall(home, key, now = Date.now()) {
+  const v = shareCalls(home)[key];
+  return v && typeof v.transcript === "string" && now - (v.at ?? 0) < SHARE_CALL_MS ? { transcript: v.transcript, session: typeof v.session === "string" ? v.session : null } : null;
+}
+
 export function dropShare(home, room) {
   writeShares(
     home,

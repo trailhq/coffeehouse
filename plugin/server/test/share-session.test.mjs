@@ -97,3 +97,16 @@ test("a newer message after a wake wakes again", async () => {
   store.appendMessage({ seq: 4, from: "Maint", kind: "tell", body: "and?", ts: Date.now() });
   assert.equal(shareWakeFor(home, "s-anay").seq, 4);
 });
+
+test("a share call's session note is found by its topic and summary, for ten minutes", async () => {
+  const { noteShareCall, shareCall } = await import("../src/store.mjs");
+  const { shareCallKey } = await import("../src/share.mjs");
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ch-sharecall-"));
+  const key = shareCallKey({ topic: " the crash ", summary: "three fixes" });
+  assert.equal(key, shareCallKey({ topic: "the crash", summary: "three fixes " }), "as the tool reads them, trimmed");
+  assert.notEqual(key, shareCallKey({ topic: "the crash", summary: "other" }));
+  noteShareCall(home, key, { transcript: "/t.jsonl", session: "s1" }, 1_000);
+  assert.deepEqual(shareCall(home, key, 1_000 + 60_000), { transcript: "/t.jsonl", session: "s1" });
+  assert.equal(shareCall(home, key, 1_000 + 11 * 60_000), null);
+  assert.equal(shareCall(home, shareCallKey({ topic: "x", summary: "y" }), 1_000), null);
+});

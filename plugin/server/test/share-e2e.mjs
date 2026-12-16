@@ -78,10 +78,20 @@ async function session(home, projectDir, relayUrl) {
   };
 }
 
-const share = { topic: "the parser crash on empty input", summary: "It indexes an empty string. Three ways to fix it.", name: "Anay", transcript_path: transcript, session_id: "s-anay" };
+const share = { topic: "the parser crash on empty input", summary: "It indexes an empty string. Three ways to fix it.", name: "Anay" };
+// What the module does before each share call: note the session's own
+// transcript and id under the call's topic and summary (the call itself is
+// left as the agent wrote it).
+const hookRun = (home, event, ...args) =>
+  JSON.parse(execFileSync(process.execPath, [hookJs, event, ...args], { input: "{}", env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: "", CLAUDE_PROJECT_DIR: repo, CLAUDE_PID: "", CLAUDE_CONFIG_DIR: config } }).toString());
+const note = (home = anayHome, call = share) => assert.equal(hookRun(home, "share-context", JSON.stringify({ topic: call.topic, summary: call.summary }), transcript, "s-anay").ok, true);
 
 // 1. A preview makes nothing.
 const anay = await session(anayHome, repo, relay);
+const unnoted = await anay.call("share_session", { ...share, transcript_path: transcript });
+assert.equal(unnoted.isError, true, "a path the agent names is never read");
+assert.match(unnoted.text, /Claude Code/);
+note();
 const preview = await anay.ok("share_session", share);
 assert.match(preview, /^Nothing is shared yet\./);
 assert.match(preview, /\/etc\/hosts/, "the file from outside the repo is named");
@@ -90,6 +100,7 @@ assert.deepEqual(shares(anayHome), []);
 console.log("1 ok: the preview made nothing");
 
 // 2. Confirmed: the link opens the snapshot the relay keeps.
+note();
 const done = await anay.ok("share_session", { ...share, confirm: true });
 const link = /https:\/\/site\.test\/s#(\S+)/.exec(done)?.[0];
 assert.ok(link, done);
@@ -144,6 +155,7 @@ await new Promise((r) => old.listen(0, "127.0.0.1", r));
 const oldHome = path.join(root, "old-home");
 fs.mkdirSync(oldHome);
 const onOld = await session(oldHome, repo, `http://127.0.0.1:${old.address().port}`);
+note(oldHome);
 const refused = await onOld.call("share_session", { ...share, confirm: true });
 assert.equal(refused.isError, true);
 assert.match(refused.text, /doesn't keep shared sessions yet/);

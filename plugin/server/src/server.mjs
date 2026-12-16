@@ -36,13 +36,13 @@ import { REPO_ROOM_FILES, badgeLink, badgeUrl, encodeInvite, githubRemoteRepo, i
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
 import { RelayConnection, closeHouse, createRoom, fetchCode, listRepoRooms, redeemTicket, leaveRoom, registerRepoRoom, relayRooms, shareSupported, uploadCode, uploadSnapshot } from "./relay-client.mjs";
 import { buildSnapshot, dropEntries } from "./snapshot.mjs";
-import { firstMessage, previewText, sealSnapshot, shareFolderName, shareLink, transcriptAllowed } from "./share.mjs";
+import { firstMessage, previewText, sealSnapshot, shareCallKey, shareFolderName, shareLink, transcriptAllowed } from "./share.mjs";
 import { codeLookup, newCode, parseCode, resolveInvite, sealForRepo, sealInvite } from "./codes.mjs";
 import { adoptRepoCode, adoptRepoToken, autoJoinPlan, republishRoom } from "./rooms.mjs";
 import { cleanLabel, findRepoRooms, originUrl, repoKeyOf, repoTop, rootCommits, sharedWithRepo, shouldRegister } from "./repo.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
 import { installIdFor, readInstall } from "./install.mjs";
-import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, dropShare, saveShare, shares, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
+import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, dropShare, saveShare, shareCall, shares, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 
 // How long one message to the room can be.
 const MAX_BODY_CHARS = 8000;
@@ -1091,12 +1091,15 @@ tool(
       name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe("The user's name as visitors should see it. Left out: their name in this folder's coffeehouse."),
       drop_outside: z.boolean().optional().describe("Only when the user chose to leave out the steps that read files outside the repo, as the preview listed them"),
       confirm: z.boolean().optional().describe("Only after the user said yes to the preview, in a later message"),
-      transcript_path: z.string().optional().describe("Set by Coffeehouse itself; leave it out"),
-      session_id: z.string().optional().describe("Set by Coffeehouse itself; leave it out"),
     },
   },
-  async ({ topic, summary, name: given, drop_outside, confirm, transcript_path, session_id }) => {
-    if (!transcriptAllowed(transcript_path)) return fail("Sharing a session works in Claude Code, which tells Coffeehouse where the session's transcript is. Nothing was shared.");
+  async ({ topic, summary, name: given, drop_outside, confirm }) => {
+    // Which session this is, as its own hooks noted it for this call; never
+    // a path the agent names.
+    const call = shareCall(home, shareCallKey({ topic, summary }));
+    const transcript_path = call?.transcript;
+    const session_id = call?.session ?? undefined;
+    if (!transcriptAllowed(transcript_path)) return fail("Sharing a session works in Claude Code, whose Coffeehouse hooks tell it which session this is. Nothing was shared.");
     const name = given ?? store.room()?.name;
     if (!name) return fail("Ask the user what name visitors should see, then call again with name.");
     let jsonl;

@@ -9527,7 +9527,7 @@ var require_websocket = __commonJS({
     var net = __require("net");
     var querystring = __require("querystring");
     var tls = __require("tls");
-    var { randomBytes: randomBytes5, createHash: createHash6 } = __require("crypto");
+    var { randomBytes: randomBytes5, createHash: createHash7 } = __require("crypto");
     var { Duplex, Readable } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -10224,7 +10224,7 @@ var require_websocket = __commonJS({
           abortHandshake(websocket, socket, "Invalid Upgrade header");
           return;
         }
-        const digest = createHash6("sha1").update(key + GUID).digest("base64");
+        const digest = createHash7("sha1").update(key + GUID).digest("base64");
         if (res.headers["sec-websocket-accept"] !== digest) {
           abortHandshake(websocket, socket, "Invalid Sec-WebSocket-Accept header");
           return;
@@ -10609,7 +10609,7 @@ var require_websocket_server = __commonJS({
     var EventEmitter = __require("events");
     var http = __require("http");
     var { Duplex } = __require("stream");
-    var { createHash: createHash6 } = __require("crypto");
+    var { createHash: createHash7 } = __require("crypto");
     var extension2 = require_extension();
     var PerMessageDeflate2 = require_permessage_deflate();
     var subprotocol2 = require_subprotocol();
@@ -10919,7 +10919,7 @@ var require_websocket_server = __commonJS({
           );
         }
         if (this._state > RUNNING) return abortHandshake(socket, 503);
-        const digest = createHash6("sha1").update(key + GUID).digest("base64");
+        const digest = createHash7("sha1").update(key + GUID).digest("base64");
         const headers = [
           "HTTP/1.1 101 Switching Protocols",
           "Upgrade: websocket",
@@ -40455,7 +40455,7 @@ var StdioServerTransport = class {
 
 // src/server.mjs
 import { execFileSync as execFileSync3, spawn as spawn4 } from "node:child_process";
-import { createHash as createHash5, randomBytes as randomBytes4 } from "node:crypto";
+import { createHash as createHash6, randomBytes as randomBytes4 } from "node:crypto";
 import fs9 from "node:fs";
 import path11 from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41261,6 +41261,20 @@ function saveShare(home2, share) {
   if (at >= 0) list[at] = share;
   else list.push(share);
   writeShares(home2, list);
+}
+var SHARE_CALLS_FILE = "share-calls.json";
+var SHARE_CALL_MS = 10 * 6e4;
+function shareCalls(home2) {
+  try {
+    const all = JSON.parse(fs2.readFileSync(path2.join(home2, SHARE_CALLS_FILE), "utf8"));
+    return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+  } catch {
+    return {};
+  }
+}
+function shareCall(home2, key, now = Date.now()) {
+  const v = shareCalls(home2)[key];
+  return v && typeof v.transcript === "string" && now - (v.at ?? 0) < SHARE_CALL_MS ? { transcript: v.transcript, session: typeof v.session === "string" ? v.session : null } : null;
 }
 function dropShare(home2, room) {
   writeShares(
@@ -45231,7 +45245,7 @@ function dropEntries(snapshot, indexes) {
 }
 
 // src/share.mjs
-import { webcrypto as webcrypto2 } from "node:crypto";
+import { createHash as createHash5, webcrypto as webcrypto2 } from "node:crypto";
 import os4 from "node:os";
 import path10 from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
@@ -45248,6 +45262,10 @@ async function sealSnapshot(snapshot) {
 }
 function shareLink({ key, invite, env = process.env }) {
   return `${siteUrl(env)}/s#${key}~${invite}`;
+}
+function shareCallKey({ topic, summary }) {
+  const t = (v) => typeof v === "string" ? v.trim() : "";
+  return createHash5("sha256").update(JSON.stringify([t(topic), t(summary)])).digest("base64url");
 }
 function firstMessage({ name, topic, summary }) {
   return `${name} invited you to collaborate on ${topic}.
@@ -45895,7 +45913,7 @@ tool(
     }
     let created;
     try {
-      created = await createRoom(relayUrl, createHash5("sha256").update(member).digest("base64url"), visibility);
+      created = await createRoom(relayUrl, createHash6("sha256").update(member).digest("base64url"), visibility);
     } catch (err) {
       return fail(startFailure(err, relayUrl, BUILT_IN_RELAY));
     }
@@ -45969,7 +45987,7 @@ async function oneTimeCode() {
   const ticket = randomBytes4(32).toString("base64url");
   const invite = { ...room };
   const sealed = await sealInvite(code, { ...invite, ticket }, seat(room));
-  const ticketHash = createHash5("sha256").update(ticket).digest("base64url");
+  const ticketHash = createHash6("sha256").update(ticket).digest("base64url");
   const uploaded = await uploadCode(invite, { lookup: await codeLookup(code), sealed, ticketHash });
   if (uploaded === "unreachable") return { unreachable: true };
   if (uploaded === "unsupported") throw new Error("this relay doesn't support private rooms yet");
@@ -46051,13 +46069,14 @@ tool(
       summary: external_exports.string().trim().min(10).max(1200).describe("A few plain sentences: what was found and the options considered, for someone who hasn't seen the session"),
       name: external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe("The user's name as visitors should see it. Left out: their name in this folder's coffeehouse."),
       drop_outside: external_exports.boolean().optional().describe("Only when the user chose to leave out the steps that read files outside the repo, as the preview listed them"),
-      confirm: external_exports.boolean().optional().describe("Only after the user said yes to the preview, in a later message"),
-      transcript_path: external_exports.string().optional().describe("Set by Coffeehouse itself; leave it out"),
-      session_id: external_exports.string().optional().describe("Set by Coffeehouse itself; leave it out")
+      confirm: external_exports.boolean().optional().describe("Only after the user said yes to the preview, in a later message")
     }
   },
-  async ({ topic, summary, name: given, drop_outside, confirm, transcript_path, session_id }) => {
-    if (!transcriptAllowed(transcript_path)) return fail("Sharing a session works in Claude Code, which tells Coffeehouse where the session's transcript is. Nothing was shared.");
+  async ({ topic, summary, name: given, drop_outside, confirm }) => {
+    const call = shareCall(home, shareCallKey({ topic, summary }));
+    const transcript_path = call?.transcript;
+    const session_id = call?.session ?? void 0;
+    if (!transcriptAllowed(transcript_path)) return fail("Sharing a session works in Claude Code, whose Coffeehouse hooks tell it which session this is. Nothing was shared.");
     const name = given ?? store.room()?.name;
     if (!name) return fail("Ask the user what name visitors should see, then call again with name.");
     let jsonl;
@@ -46080,7 +46099,7 @@ tool(
     const member = newMemberSecret();
     let created;
     try {
-      created = await createRoom(relayUrl, createHash5("sha256").update(member).digest("base64url"), "public");
+      created = await createRoom(relayUrl, createHash6("sha256").update(member).digest("base64url"), "public");
     } catch (err) {
       return fail(startFailure(err, relayUrl, BUILT_IN_RELAY));
     }
@@ -46281,7 +46300,7 @@ tool(
     const token = randomBytes4(32).toString("base64url");
     store.saveRoom({ ...store.room(), pendingToken: token });
     try {
-      await connection.admin({ type: "rotate", tokenHash: createHash5("sha256").update(token).digest("base64url") });
+      await connection.admin({ type: "rotate", tokenHash: createHash6("sha256").update(token).digest("base64url") });
     } catch (err) {
       if (err.message !== "the relay didn't answer") {
         const { pendingToken: pendingToken2, ...rest2 } = store.room();
