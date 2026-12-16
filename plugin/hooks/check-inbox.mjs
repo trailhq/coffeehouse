@@ -1190,6 +1190,9 @@ function sendCheck(json, sid = args[2] ?? "") {
   const okay = ahead ? okayFor(house, { to, body: send.body, review: send.review }) : null;
   return {
     mode,
+    // It names the room they are in: nothing more for them to say about where
+    // it goes.
+    ...(here && send.room && { here: true }),
     // Everyone is answered here, or whoever asked is a person they named.
     // Never from a session nobody is at, such as a scheduled task that read the
     // inbox itself.

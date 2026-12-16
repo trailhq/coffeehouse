@@ -3,7 +3,7 @@ import type { EngineInterface, RenderElement, RenderNode, SessionStartInput, Too
 import type { Hooks } from './register'
 import { roomActions, roomCommand } from './room'
 import type { SendCheck } from './one-yes'
-import { ALWAYS, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffered, DIDNT_SEND, DISMISSED, DONT, LATER_TOOL, LATER_NUMBER, LOOKS_SECRET, OKAY_USED, laterTopic, ONCE, PASSED_ON, askAbout, dropGrant, firstLater, firstSend, grantSend, heardAnswer, heardPrompt, judgeSend, saidInstead, sentByPerson } from './one-yes'
+import { ALWAYS, noteHere, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffered, DIDNT_SEND, DISMISSED, DONT, LATER_TOOL, LATER_NUMBER, LOOKS_SECRET, OKAY_USED, laterTopic, ONCE, PASSED_ON, askAbout, dropGrant, firstLater, firstSend, grantSend, heardAnswer, heardPrompt, judgeSend, saidInstead, sentByPerson } from './one-yes'
 import { heardPromptForPr, startPrClock } from './pr-time'
 import { NoNode, noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
@@ -1061,6 +1061,7 @@ async function sendFor($: EngineInterface, e: ToolCallInput, next: (e: ToolCallI
   const verdict = judgeSend(check, input, agentId)
   if ('held' in verdict) {
     if (verdict.ask) askAbout(input)
+    noteHere(input, check.here === true)
     return next(e)
   }
   if ('deny' in verdict) return { deny: verdict.deny }
