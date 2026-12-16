@@ -37998,14 +37998,14 @@ var Protocol = class {
     const handler = this._requestHandlers.get(request.method) ?? this.fallbackRequestHandler;
     const capturedTransport = this._transport;
     const relatedTaskId = request.params?._meta?.[RELATED_TASK_META_KEY]?.taskId;
-    const sessionId = capturedTransport?.sessionId;
+    const sessionId2 = capturedTransport?.sessionId;
     const store2 = this._taskStore;
     let relatedTaskFound = true;
     let relatedTaskLookup;
-    if (relatedTaskId && store2 && this._taskMessageQueue && sessionId !== void 0) {
+    if (relatedTaskId && store2 && this._taskMessageQueue && sessionId2 !== void 0) {
       relatedTaskFound = false;
       relatedTaskLookup = (async () => {
-        if (!await store2.getTask(relatedTaskId, sessionId)) {
+        if (!await store2.getTask(relatedTaskId, sessionId2)) {
           throw new McpError(ErrorCode.InvalidParams, `Task not found: ${relatedTaskId}`);
         }
         relatedTaskFound = true;
@@ -38022,7 +38022,7 @@ var Protocol = class {
       };
       if (relatedTaskId && relatedTaskLookup) {
         const queuedError = { type: "error", message: errorResponse, timestamp: Date.now() };
-        relatedTaskLookup.then(() => this._enqueueTaskMessage(relatedTaskId, queuedError, sessionId), () => capturedTransport?.send(errorResponse)).catch((error62) => this._onerror(new Error(`Failed to send an error response: ${error62}`)));
+        relatedTaskLookup.then(() => this._enqueueTaskMessage(relatedTaskId, queuedError, sessionId2), () => capturedTransport?.send(errorResponse)).catch((error62) => this._onerror(new Error(`Failed to send an error response: ${error62}`)));
       } else if (relatedTaskId && this._taskMessageQueue) {
         this._enqueueTaskMessage(relatedTaskId, {
           type: "error",
@@ -38587,21 +38587,21 @@ var Protocol = class {
    * the error appropriately (e.g., by failing the task, logging, etc.). The Protocol layer
    * simply propagates the error.
    */
-  async _enqueueTaskMessage(taskId, message, sessionId) {
+  async _enqueueTaskMessage(taskId, message, sessionId2) {
     if (!this._taskStore || !this._taskMessageQueue) {
       throw new Error("Cannot enqueue task message: taskStore and taskMessageQueue are not configured");
     }
     const maxQueueSize = this._options?.maxTaskQueueSize;
-    await this._taskMessageQueue.enqueue(taskId, message, sessionId ?? this._transport?.sessionId, maxQueueSize);
+    await this._taskMessageQueue.enqueue(taskId, message, sessionId2 ?? this._transport?.sessionId, maxQueueSize);
   }
   /**
    * Clears the message queue for a task and rejects any pending request resolvers.
    * @param taskId The task ID whose queue should be cleared
    * @param sessionId Optional session ID for binding the operation to a specific session
    */
-  async _clearTaskQueue(taskId, sessionId) {
+  async _clearTaskQueue(taskId, sessionId2) {
     if (this._taskMessageQueue) {
-      const messages = await this._taskMessageQueue.dequeueAll(taskId, sessionId);
+      const messages = await this._taskMessageQueue.dequeueAll(taskId, sessionId2);
       for (const message of messages) {
         if (message.type === "request" && isJSONRPCRequest(message.message)) {
           const requestId = message.message.id;
@@ -38624,10 +38624,10 @@ var Protocol = class {
    * @param sessionId Session of the request that waits, passed to the task store
    * @returns Promise that resolves when an update occurs or rejects if aborted
    */
-  async _waitForTaskUpdate(taskId, signal, sessionId) {
+  async _waitForTaskUpdate(taskId, signal, sessionId2) {
     let interval = this._options?.defaultTaskPollInterval ?? 1e3;
     try {
-      const task = await this._taskStore?.getTask(taskId, sessionId);
+      const task = await this._taskStore?.getTask(taskId, sessionId2);
       if (task?.pollInterval) {
         interval = task.pollInterval;
       }
@@ -38645,7 +38645,7 @@ var Protocol = class {
       }, { once: true });
     });
   }
-  requestTaskStore(request, sessionId) {
+  requestTaskStore(request, sessionId2) {
     const taskStore = this._taskStore;
     if (!taskStore) {
       throw new Error("No task store configured");
@@ -38658,18 +38658,18 @@ var Protocol = class {
         return await taskStore.createTask(taskParams, request.id, {
           method: request.method,
           params: request.params
-        }, sessionId);
+        }, sessionId2);
       },
       getTask: async (taskId) => {
-        const task = await taskStore.getTask(taskId, sessionId);
+        const task = await taskStore.getTask(taskId, sessionId2);
         if (!task) {
           throw new McpError(ErrorCode.InvalidParams, "Failed to retrieve task: Task not found");
         }
         return task;
       },
       storeTaskResult: async (taskId, status, result) => {
-        await taskStore.storeTaskResult(taskId, status, result, sessionId);
-        const task = await taskStore.getTask(taskId, sessionId);
+        await taskStore.storeTaskResult(taskId, status, result, sessionId2);
+        const task = await taskStore.getTask(taskId, sessionId2);
         if (task) {
           const notification = TaskStatusNotificationSchema.parse({
             method: "notifications/tasks/status",
@@ -38682,18 +38682,18 @@ var Protocol = class {
         }
       },
       getTaskResult: (taskId) => {
-        return taskStore.getTaskResult(taskId, sessionId);
+        return taskStore.getTaskResult(taskId, sessionId2);
       },
       updateTaskStatus: async (taskId, status, statusMessage) => {
-        const task = await taskStore.getTask(taskId, sessionId);
+        const task = await taskStore.getTask(taskId, sessionId2);
         if (!task) {
           throw new McpError(ErrorCode.InvalidParams, `Task "${taskId}" not found - it may have been cleaned up`);
         }
         if (isTerminal(task.status)) {
           throw new McpError(ErrorCode.InvalidParams, `Cannot update task "${taskId}" from terminal status "${task.status}" to "${status}". Terminal states (completed, failed, cancelled) cannot transition to other states.`);
         }
-        await taskStore.updateTaskStatus(taskId, status, statusMessage, sessionId);
-        const updatedTask = await taskStore.getTask(taskId, sessionId);
+        await taskStore.updateTaskStatus(taskId, status, statusMessage, sessionId2);
+        const updatedTask = await taskStore.getTask(taskId, sessionId2);
         if (updatedTask) {
           const notification = TaskStatusNotificationSchema.parse({
             method: "notifications/tasks/status",
@@ -38706,7 +38706,7 @@ var Protocol = class {
         }
       },
       listTasks: (cursor) => {
-        return taskStore.listTasks(cursor, sessionId);
+        return taskStore.listTasks(cursor, sessionId2);
       }
     };
   }
@@ -39057,8 +39057,8 @@ var Server = class extends Protocol {
     this._serverInfo = _serverInfo;
     this._loggingLevels = /* @__PURE__ */ new Map();
     this.LOG_LEVEL_SEVERITY = new Map(LoggingLevelSchema.options.map((level, index) => [level, index]));
-    this.isMessageIgnored = (level, sessionId) => {
-      const currentLevel = this._loggingLevels.get(sessionId);
+    this.isMessageIgnored = (level, sessionId2) => {
+      const currentLevel = this._loggingLevels.get(sessionId2);
       return currentLevel ? this.LOG_LEVEL_SEVERITY.get(level) < this.LOG_LEVEL_SEVERITY.get(currentLevel) : false;
     };
     this._capabilities = options?.capabilities ?? {};
@@ -39392,9 +39392,9 @@ var Server = class extends Protocol {
    * @param params
    * @param sessionId optional for stateless and backward compatibility
    */
-  async sendLoggingMessage(params, sessionId) {
+  async sendLoggingMessage(params, sessionId2) {
     if (this._capabilities.logging) {
-      if (!this.isMessageIgnored(params.level, sessionId)) {
+      if (!this.isMessageIgnored(params.level, sessionId2)) {
         return this.notification({ method: "notifications/message", params });
       }
     }
@@ -40242,8 +40242,8 @@ var McpServer = class {
    * @param params
    * @param sessionId optional for stateless and backward compatibility
    */
-  async sendLoggingMessage(params, sessionId) {
-    return this.server.sendLoggingMessage(params, sessionId);
+  async sendLoggingMessage(params, sessionId2) {
+    return this.server.sendLoggingMessage(params, sessionId2);
   }
   /**
    * Sends a resource list changed event to the client, if connected.
@@ -41025,6 +41025,14 @@ function realOrResolved(dir) {
 function sessionFile(home2, pid) {
   return path2.join(home2, "sessions", `${pid}.json`);
 }
+function boundPluginVersion(home2, pid) {
+  try {
+    const v = JSON.parse(fs2.readFileSync(sessionFile(home2, pid), "utf8")).pluginVersion;
+    return isVersion(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
 function boundProjectDir(home2, pid) {
   try {
     return JSON.parse(fs2.readFileSync(sessionFile(home2, pid), "utf8")).projectDir ?? null;
@@ -41065,6 +41073,11 @@ function agentSessionDir(home2, id) {
   } catch {
     return null;
   }
+}
+function agentSessionPluginVersion(home2, id) {
+  if (!SESSION_ID.test(String(id))) return null;
+  const v = readSession(home2, id).pluginVersion;
+  return isVersion(v) ? v : null;
 }
 function claimAgentSession(home2, claimant, agent = null) {
   const dir = path2.join(home2, AGENT_SESSIONS);
@@ -43861,7 +43874,11 @@ function guideEvent(event, detail = null) {
 function takeGuideEvents(h) {
   const queued = Array.isArray(h.guideEvents) ? h.guideEvents : [];
   if (!queued.length) return { events: [], change: null };
-  return { events: queued.map((e) => guideEvent(e?.event, e?.detail)).filter(Boolean), change: { guideEvents: [] } };
+  const events = queued.flatMap((e) => {
+    const one = guideEvent(e?.event, e?.detail);
+    return one ? [{ ...one, ...isVersion(e.pluginVersion) && { pluginVersion: e.pluginVersion } }] : [];
+  });
+  return { events, change: { guideEvents: [] } };
 }
 
 // src/install.mjs
@@ -43985,14 +44002,15 @@ function installAgent(client) {
   if (/cursor|grok/i.test(plain.name)) return "grok";
   return "other";
 }
-function installParams({ id, installedAt, timezone: madeIn }, { agent = null, version: version2 = null, timezone }) {
+function installParams({ id, installedAt, timezone: madeIn }, { agent = null, version: version2 = null, pluginVersion: pluginVersion2 = null, timezone }) {
   return {
     install: id,
     installed_on: dayIn(installedAt, madeIn),
     ...madeIn && { installed_tz: madeIn },
     tz: timezone,
     ...AGENTS2.includes(agent) && { agent },
-    ...typeof version2 === "string" && VERSION2.test(version2) && { version: version2 }
+    ...typeof version2 === "string" && VERSION2.test(version2) && { version: version2 },
+    ...typeof pluginVersion2 === "string" && VERSION2.test(pluginVersion2) && { plugin_version: pluginVersion2 }
   };
 }
 
@@ -44180,13 +44198,14 @@ var RelayConnection = class {
   // stored message asks, in words, for a review (asked-review.mjs); null for
   // a connection that leaves that to others.
   constructor({ store: store2, room, log: log2 = () => {
-  }, heartbeatMs = HEARTBEAT_MS, version: version2 = null, githubToken = null, client = () => null, commands = false, noCount = false, install = null, timezone = currentTimezone, guest = false, askedReview = null }) {
+  }, heartbeatMs = HEARTBEAT_MS, version: version2 = null, githubToken = null, client = () => null, commands = false, noCount = false, install = null, timezone = currentTimezone, guest = false, askedReview = null, pluginVersion: pluginVersion2 = () => null }) {
     this.askedReview = askedReview;
     this.deciding = /* @__PURE__ */ new Set();
     this.client = client;
     this.commands = commands;
     this.githubToken = githubToken ?? (async () => this.store.room()?.github?.token ?? null);
     this.version = version2;
+    this.pluginVersion = pluginVersion2;
     this.noCount = noCount === true;
     this.guest = guest === true;
     this.install = install;
@@ -44275,7 +44294,7 @@ var RelayConnection = class {
     }
     if (this.noCount) u.searchParams.set("count", "0");
     else if (this.install) {
-      const told = installParams(this.install, { agent: installAgent(this.client()), version: this.version, timezone: this.timezone() });
+      const told = installParams(this.install, { agent: installAgent(this.client()), version: this.version, pluginVersion: this.currentPluginVersion(), timezone: this.timezone() });
       for (const [key, value] of Object.entries(told)) u.searchParams.set(key, value);
     }
     u.searchParams.set("rooms", "1");
@@ -44612,7 +44631,7 @@ var RelayConnection = class {
       id,
       payload,
       ...room && { room },
-      ...!this.noCount && { event, sent_by: sentBy }
+      ...!this.noCount && { event, sent_by: sentBy, ...this.pluginField() }
     };
     return new Promise((resolve) => {
       const timer = setTimeout(() => resolve(null), timeoutMs);
@@ -44826,7 +44845,7 @@ var RelayConnection = class {
     const rid = randomBytes3(8).toString("hex");
     const meta3 = await encrypt(this.room.key, { v: 1, name }, roomMetaContext(this.room.room, rid));
     if (visibility !== "private") {
-      await this.admin({ type: "room_create", rid, meta: meta3, visibility: "public" });
+      await this.admin({ type: "room_create", rid, meta: meta3, visibility: "public", ...this.pluginField() });
       return rid;
     }
     await this.publishKey();
@@ -44835,7 +44854,7 @@ var RelayConnection = class {
     const roomKey2 = newKey();
     this.roomKeys.set(rid, roomKey2);
     try {
-      await this.admin({ type: "room_create", rid, meta: meta3, visibility: "private", keys: [{ kid, box: wrapKey(roomKey2, kp.pub, roomKeyInfo(this.room.room, rid, 0, kid)) }] });
+      await this.admin({ type: "room_create", rid, meta: meta3, visibility: "private", keys: [{ kid, box: wrapKey(roomKey2, kp.pub, roomKeyInfo(this.room.room, rid, 0, kid)) }], ...this.pluginField() });
     } catch (err) {
       this.roomKeys.delete(rid);
       throw err;
@@ -44962,7 +44981,22 @@ var RelayConnection = class {
       return change;
     });
     if (this.noCount) return;
-    for (const e of taken) this.ws.send(JSON.stringify({ type: "event", event: e.event, detail: e.detail }));
+    for (const e of taken) this.ws.send(JSON.stringify({ type: "event", event: e.event, detail: e.detail, ...e.pluginVersion ? { plugin_version: e.pluginVersion } : this.pluginField() }));
+  }
+  // The plugin's version as its session's hooks last recorded it, or null.
+  currentPluginVersion() {
+    try {
+      const v = this.pluginVersion?.();
+      return isVersion(v) ? v : null;
+    } catch {
+      return null;
+    }
+  }
+  // plugin_version for a frame that can make an event; none for someone who
+  // opted out, or when the hooks haven't said. Older relays ignore it.
+  pluginField() {
+    const v = this.noCount ? null : this.currentPluginVersion();
+    return v ? { plugin_version: v } : {};
   }
   async sendLook() {
     if (!this.features.has("look") || this.ws?.readyState !== 1) return;
@@ -45006,7 +45040,7 @@ var RelayConnection = class {
   // resolves.
   joinInnerRoom(rid) {
     if (!this.roomsSupported) return Promise.reject(new Error("this coffeehouse's relay doesn't keep rooms, or isn't connected yet"));
-    return this.admin({ type: "room_join", room: rid });
+    return this.admin({ type: "room_join", room: rid, ...this.pluginField() });
   }
   // Archives a room (its starter, or the coffeehouse's creator or owner):
   // gone from every list, its name kept taken. Resolves with the relay's notice.
@@ -45089,21 +45123,33 @@ for (const oldHome of oldHomes()) {
   for (const key of adoptRooms(home, oldHome)) log(`coffeehouse: moved project ${key}'s room from ${oldHome} into ${home}`);
 }
 var sessionDir = null;
+var sessionId = null;
 var store = new Store(home, currentProjectDir());
 var connection = null;
 var autoJoining = null;
 function currentProjectDir() {
   if (FEATURES.serverWake) {
-    sessionDir ??= claimAgentSession(home, process.pid, AGENT)?.projectDir ?? null;
+    if (sessionDir == null) {
+      const claimed = claimAgentSession(home, process.pid, AGENT);
+      sessionDir = claimed?.projectDir ?? null;
+      sessionId = claimed?.id ?? null;
+    }
     return sessionDir ?? PLUGIN_ROOT;
   }
   return boundProjectDir(home, process.ppid) ?? projectDirFrom();
+}
+function currentPluginVersion() {
+  if (FEATURES.serverWake) return sessionId ? agentSessionPluginVersion(home, sessionId) : null;
+  return boundPluginVersion(home, process.ppid);
 }
 function followRequestSession(meta3) {
   if (!FEATURES.serverWake) return;
   const id = meta3?.threadId ?? meta3?.sessionId;
   const dir = typeof id === "string" ? agentSessionDir(home, id) : null;
-  if (dir) sessionDir = dir;
+  if (dir) {
+    sessionDir = dir;
+    sessionId = id;
+  }
 }
 var NO_FOLDER = "Coffeehouse doesn't know which folder this session is in yet: its hooks tell it. Ask your user to trust Coffeehouse's hooks (/hooks in Codex), then send any prompt.";
 function countsOff2() {
@@ -45145,6 +45191,7 @@ function connect(room) {
     room,
     log,
     version: VERSION3,
+    pluginVersion: currentPluginVersion,
     githubToken: () => tokenFor(store.room() ?? room),
     client: () => plainClient(server.server.getClientVersion()),
     commands: FEATURES.commands,
@@ -45330,6 +45377,7 @@ function openHouse(h, counted) {
     room,
     log,
     version: VERSION3,
+    pluginVersion: currentPluginVersion,
     // A sign-in for this coffeehouse's own relay only (see tokenFor).
     githubToken: () => tokenFor(h.store.room() ?? room),
     client: () => plainClient(server.server.getClientVersion()),

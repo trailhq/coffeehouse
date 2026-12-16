@@ -481,7 +481,7 @@ export class Room extends DurableObject {
       );
       this.sql.exec(`INSERT INTO room_members (rid, name, display, added_by, at) VALUES (?, ?, ?, ?, ?)`, frame.rid, skeleton, name, skeleton, now);
       if (frame.visibility === "private") storeWrapped(this.sql, { rid: frame.rid, epoch: 0, skeleton, keys: frame.keys, by: skeleton, now });
-      const where = { room: frame.rid, roomVisibility: frame.visibility };
+      const where = { room: frame.rid, roomVisibility: frame.visibility, pluginVersion: frame.pluginVersion };
       this.installEvent({ install, counted, room: house }, "room_created", where);
       this.installEvent({ install, counted, room: house }, "room_joined", where, { rid: frame.rid, name: skeleton });
       this.broadcastRooms();
@@ -497,7 +497,7 @@ export class Room extends DurableObject {
       if (inner.visibility === "private" && !following) return refuse("that room is private: someone in it has to add you");
       if (!following) {
         this.sql.exec(`INSERT INTO room_members (rid, name, display, added_by, at) VALUES (?, ?, ?, ?, ?)`, rid, skeleton, name, skeleton, Date.now());
-        this.installEvent({ install, counted, room: house }, "room_joined", { room: rid, roomVisibility: inner.visibility }, { rid, name: skeleton });
+        this.installEvent({ install, counted, room: house }, "room_joined", { room: rid, roomVisibility: inner.visibility, pluginVersion: frame.pluginVersion }, { rid, name: skeleton });
         this.broadcastRooms();
       }
       return notice("Joined the room.");
@@ -602,7 +602,7 @@ export class Room extends DurableObject {
     // does, by the room's hash (see metrics.js).
     if (house && counted !== false) void record(this.metrics.seatActive(house, skeleton, { messages: 1 }));
     if (frame.event === "message_sent") {
-      this.installEvent({ install, counted, room: house }, "message_sent", { sentBy: frame.sentBy, agent: install?.agent, room: rid, roomVisibility: inner.visibility }, { rid, name: skeleton, messages: stats.last });
+      this.installEvent({ install, counted, room: house }, "message_sent", { sentBy: frame.sentBy, agent: install?.agent, room: rid, roomVisibility: inner.visibility, pluginVersion: frame.pluginVersion }, { rid, name: skeleton, messages: stats.last });
     }
   }
 
@@ -623,9 +623,13 @@ export class Room extends DurableObject {
   // also says who was in it and how many messages it had before (messages,
   // when the caller knows it, else read): see room-counts.js. Read here, at
   // once and locally, then worked out with the write, which nothing waits for.
+  // Every event says which code made it: the local server (the connection's
+  // version) and the plugin's files (the frame's plugin version, else the
+  // connection's, else none).
   installEvent({ install, counted, room }, event, extra = {}, inRoom = null) {
     if (!install || counted === false) return;
     const seen = inRoom ? this.roomNow(inRoom) : null;
+    const { pluginVersion, ...rest } = extra;
     void record(
       this.metrics.eventRecorded({
         event,
@@ -633,7 +637,9 @@ export class Room extends DurableObject {
         eventTimezone: install.currentTimezone ?? install.timezone,
         house: room,
         houseVisibility: this.visibility(),
-        ...extra,
+        ...rest,
+        serverVersion: install.version ?? null,
+        pluginVersion: pluginVersion ?? install.pluginVersion ?? null,
         ...(seen && { counts: this.countsFrom(seen, install.id) }),
       }),
     );
@@ -1334,8 +1340,8 @@ export class Room extends DurableObject {
       this.installWrites ??= new Map();
       const before = this.installWrites.get(install.id) ?? Promise.resolve();
       const written = before
-        .then(() => this.metrics.eventRecorded({ event: "install_init", install: install.id, eventTimestamp: install.installedOn, eventTimezone: install.timezone, arrivedAs }))
-        .then(() => this.metrics.installSeen({ install: install.id, agent: install.agent ?? null, version: install.version ?? null, eventTimezone: install.currentTimezone ?? install.timezone }));
+        .then(() => this.metrics.eventRecorded({ event: "install_init", install: install.id, eventTimestamp: install.installedOn, eventTimezone: install.timezone, arrivedAs, serverVersion: install.version ?? null, pluginVersion: install.pluginVersion ?? null }))
+        .then(() => this.metrics.installSeen({ install: install.id, agent: install.agent ?? null, version: install.version ?? null, pluginVersion: install.pluginVersion ?? null, eventTimezone: install.currentTimezone ?? install.timezone }));
       const settled = record(written);
       this.installWrites.set(install.id, settled);
       void settled.finally(() => {
@@ -1420,7 +1426,7 @@ export class Room extends DurableObject {
     // One of the guide's events, for the usage counts: recorded against this
     // connection's install, never for someone who opted out. Silent.
     if (frame.type === "event") {
-      this.installEvent({ install, counted, room }, frame.event, { detail: frame.detail }, { rid: null, name: nameSkeleton(name) });
+      this.installEvent({ install, counted, room }, frame.event, { detail: frame.detail, pluginVersion: frame.pluginVersion }, { rid: null, name: nameSkeleton(name) });
       return;
     }
 
@@ -1626,7 +1632,7 @@ export class Room extends DurableObject {
     // carry no room; they're counted once they reconnect.
     if (room && counted !== false) void record(this.metrics.seatActive(room, nameSkeleton(name), { messages: 1 }));
     if (frame.event === "message_sent") {
-      this.installEvent({ install, counted, room }, "message_sent", { sentBy: frame.sentBy, agent: install?.agent, roomVisibility: this.visibility() }, { rid: null, name: nameSkeleton(name), messages: row.seq - 1 });
+      this.installEvent({ install, counted, room }, "message_sent", { sentBy: frame.sentBy, agent: install?.agent, roomVisibility: this.visibility(), pluginVersion: frame.pluginVersion }, { rid: null, name: nameSkeleton(name), messages: row.seq - 1 });
     }
   }
 

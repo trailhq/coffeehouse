@@ -193,9 +193,9 @@ async function house(visibility = "public") {
     accepted.push(ws);
     accept(ws);
   };
-  const connect = async (name, member, { install = ID, tz = LA, count, agent, version } = {}) => {
+  const connect = async (name, member, { install = ID, tz = LA, count, agent, version, pluginVersion } = {}) => {
     // install: null is a plugin from before install ids.
-    const q = new URLSearchParams({ token: TOKEN, name, member, ...(install && { install, installed_on: "2026-12-11", installed_tz: LA }), tz, rooms: "1", ...(count === 0 && { count: "0" }), ...(agent && { agent }), ...(version && { version }) });
+    const q = new URLSearchParams({ token: TOKEN, name, member, ...(install && { install, installed_on: "2026-12-11", installed_tz: LA }), tz, rooms: "1", ...(count === 0 && { count: "0" }), ...(agent && { agent }), ...(version && { version }), ...(pluginVersion && { plugin_version: pluginVersion }) });
     const res = await room.fetch(new Request(`https://relay.test/rooms/${HOUSE}/ws?${q}`));
     assert.equal(res.upgraded, true, await res.text());
     return accepted.at(-1);
@@ -235,7 +235,14 @@ async function house(visibility = "public") {
       .all()
       .map((r) => ({ ...r }));
   };
-  return { connect, say, events, seatHouse, plugin, arrivals, settle, counts, outside, room };
+  const versions = async () => {
+    await settle();
+    return METRICS.raw
+      .prepare("SELECT event, install_id, server_version, plugin_version FROM events ORDER BY rowid")
+      .all()
+      .map((r) => [r.event, r.install_id, r.server_version, r.plugin_version]);
+  };
+  return { connect, say, events, seatHouse, plugin, arrivals, settle, counts, outside, versions, room };
 }
 
 const none = { event_timezone: LA, house_id: null, house_visibility: null, room_id: null, room_visibility: null, sent_by: null };
@@ -540,4 +547,60 @@ test("the guide's events say who was in the coffeehouse; an install's own events
   const own = await outside();
   assert.deepEqual([...new Set(own.map((r) => r.event))].sort(), ["install_init", "plugin_installed"]);
   for (const r of own) assert.deepEqual([r.num_members, r.num_users, r.num_members_active, r.num_users_active, r.room_messages], [null, null, null, null, null], r.event);
+});
+
+// Which code made each event: the local server that sent it (server_version,
+// the connection's version, which it reads once as it starts) and the
+// plugin's files its session runs on (plugin_version), which a reload can
+// move on while the server stays. Plugins from before plugin_version say none.
+test("a connection may say the plugin's own version beside its local server's", () => {
+  const base = `install=${ID}&installed_on=2026-12-11&installed_tz=${LA}`;
+  const got = installFrom(params(`${base}&version=0.1.67&plugin_version=0.1.68`));
+  assert.deepEqual([got.version, got.pluginVersion], ["0.1.67", "0.1.68"]);
+  assert.equal("pluginVersion" in installFrom(params(`${base}&plugin_version=${"9".repeat(40)}`)), false, "only a version that looks like one");
+});
+
+test("a frame that can make an event may say the plugin's version; one that isn't a version is dropped", () => {
+  const p = (f) => parseClientFrame(JSON.stringify(f));
+  assert.equal(p({ type: "send", id: "m1", payload: "p", plugin_version: "0.1.68" }).pluginVersion, "0.1.68");
+  assert.equal(p({ type: "event", event: "guide_open", detail: "button", plugin_version: "0.1.68" }).pluginVersion, "0.1.68");
+  assert.equal(p({ type: "room_join", room: "pricing0001", plugin_version: "0.1.68" }).pluginVersion, "0.1.68");
+  assert.equal(p({ type: "room_create", rid: "pricing0001", meta: "m", plugin_version: "0.1.68" }).pluginVersion, "0.1.68");
+  assert.equal("pluginVersion" in p({ type: "send", id: "m1", payload: "p", plugin_version: "not a version!" }), false);
+});
+
+test("every event says its local server's version and its plugin's; a frame's plugin version wins over the connection's; an old plugin's is empty", opts, async () => {
+  const { connect, say, versions } = await house("public");
+  const alex = await connect("Alex", CREATOR, { agent: "claude-code", version: "0.1.68", pluginVersion: "0.1.68" });
+  // Alex reloads the plugin: the files are 0.1.69, the local server stays 0.1.68.
+  await say(alex, { ...message("m1", "2026-12-16T10:00:00.000Z", "person"), plugin_version: "0.1.69" });
+  await say(alex, { type: "event", event: "guide_open", detail: "button", plugin_version: "0.1.69" });
+  await say(alex, { type: "room_create", rid: "pricing0001", meta: "sealed", visibility: "public", plugin_version: "0.1.69" });
+  const sam = await connect("Sam", "s".repeat(43), { install: ID_B, agent: "codex", version: "0.1.62" });
+  await say(sam, message("m2", "2026-12-16T10:05:00.000Z", "person"));
+  const maya = `1.${"m".repeat(22)}`;
+  await connect("Maya", "m".repeat(43), { install: maya });
+  assert.deepEqual(anyOrder(await versions()), anyOrder([
+    ["install_init", ID, "0.1.68", "0.1.68"],
+    ["plugin_installed", ID, "0.1.68", "0.1.68"],
+    ["house_created", ID, "0.1.68", "0.1.68"],
+    ["room_joined", ID, "0.1.68", "0.1.68"],
+    ["message_sent", ID, "0.1.68", "0.1.69"],
+    ["guide_open", ID, "0.1.68", "0.1.69"],
+    ["room_created", ID, "0.1.68", "0.1.69"],
+    ["room_joined", ID, "0.1.68", "0.1.69"],
+    ["install_init", ID_B, "0.1.62", null],
+    ["plugin_installed", ID_B, "0.1.62", null],
+    ["room_joined", ID_B, "0.1.62", null],
+    ["message_sent", ID_B, "0.1.62", null],
+    ["install_init", maya, null, null],
+    ["room_joined", maya, null, null],
+  ]));
+});
+
+test("a version that isn't one is stored as none", opts, async () => {
+  const { Metrics } = await import("../src/metrics.js");
+  const db = fakeD1();
+  await new Metrics(db).eventRecorded({ event: "install_init", install: ID, eventTimestamp: "2026-12-11", serverVersion: "x y", pluginVersion: "9".repeat(40) });
+  assert.deepEqual({ ...db.raw.prepare("SELECT server_version, plugin_version FROM events").get() }, { server_version: null, plugin_version: null });
 });
