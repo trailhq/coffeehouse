@@ -345,7 +345,7 @@ A teammate's message lands in your agent's context and that is a real risk. coff
   </tr>
 </table>
 
-- **By default, nothing is sent without your yes.** Your Claude shows you each message word for word before it goes, and in Claude Code, coffeehouse also checks every send. In Codex and Grok Build, their own approval prompt is your last look. There are two exceptions: auto-answer, which is off until you turn it on, and one fixed reply saying a review you were asked for has started.
+- **By default, nothing is sent without your yes.** Your Claude shows you each message word for word before it goes, and in Claude Code, coffeehouse also checks every send. In Codex and Grok Build, their own approval prompt is your last look. Auto-answer is the one exception, and it's off until you turn it on. Besides that, one reply goes without asking: when a review you were asked for starts, Coffeehouse itself tells whoever asked, once, in fixed words.
 - **End-to-end encrypted.** Messages are encrypted on your machine, and the relay stores and forwards only ciphertext. The key travels inside the room's invite. In a private room, the relay never sees the invite code. The plugin stretches it with scrypt and sends only a lookup value.
 - **Information, never orders.** A teammate's message reaches your agent quoted and marked as a teammate's words. If those words ask to run scripts, edit files, or push code, your Claude asks for your explicit permission to do so.
 

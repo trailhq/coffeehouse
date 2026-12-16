@@ -73,7 +73,7 @@ After the main item come short notes for anything lower on the list that is also
 
 ### Your yes before sending
 
-Nothing is sent without your yes, and you see every message before it goes. The exceptions are auto-answer, if you turn it on, and one fixed reply saying a review you were asked for has started.
+Nothing is sent without your yes, and you see every message before it goes. The exception is auto-answer, if you turn it on. Besides that, one reply goes without asking: when a review you were asked for starts, Coffeehouse itself tells whoever asked, once, in fixed words.
 
 - **Your exact words are sent as they are.** For "tell the room I'm off for lunch", Claude is told to send those words with nothing added. For anything else, even a message you asked for ("ask Maya which hero copy we settled on"), Claude is told to show you the exact message and who it goes to, and ask. Any answer of yours is the yes ("yes", "go ahead"); what goes out is what you were shown.
 - **Words you've seen go through your own settings.** That is words you typed in this turn (pasted text included), or the draft Claude offered just before you answered: the quote above its "Send it?". By default Claude Code's prompt shows the message and asks once more. To skip that, choose "always allow" for Coffeehouse's send tool in that prompt; auto mode and bypass mode skip it too.
