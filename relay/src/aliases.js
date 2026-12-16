@@ -31,11 +31,20 @@ const CODE_CHARS = 10;
 // the newest, so chains stay one step long; this only stops a bad row looping.
 const MAX_HOPS = 8;
 
-// A fresh link code: "ABCDE-FGHJK", about 49 bits.
+// A fresh link code: "ABCDE-FGHJK", about 49 bits. A byte is used only when
+// it falls below the largest multiple of the alphabet's length (248 for 31
+// letters); taking every byte modulo 31 would make the first eight letters
+// come up 9 times in 256 and the rest 8, so codes would be easier to guess.
+const UNBIASED_BELOW = 256 - (256 % ALPHABET.length);
 export function newLinkCode(random = (n) => crypto.getRandomValues(new Uint8Array(n))) {
-  const bytes = random(CODE_CHARS);
   let code = "";
-  for (let i = 0; i < CODE_CHARS; i++) code += ALPHABET[bytes[i] % ALPHABET.length];
+  while (code.length < CODE_CHARS) {
+    for (const byte of random(CODE_CHARS)) {
+      if (byte >= UNBIASED_BELOW) continue;
+      code += ALPHABET[byte % ALPHABET.length];
+      if (code.length === CODE_CHARS) break;
+    }
+  }
   return `${code.slice(0, 5)}-${code.slice(5)}`;
 }
 

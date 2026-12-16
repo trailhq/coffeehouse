@@ -869,21 +869,27 @@ export class Room extends DurableObject {
   // A link code for this name, minted for one use. A name's oldest open
   // code goes once it has LINK_CODES_PER_NAME.
   async mintLinkCode(skeleton, now = Date.now()) {
+    // Hashed first, so the cap and the insert below run without a wait.
+    const code = newLinkCode();
+    const hash = await linkCodeHash(code);
     this.sql.exec(`DELETE FROM link_codes WHERE expires_at <= ?`, now);
     const open = this.sql.exec(`SELECT hash FROM link_codes WHERE name = ? ORDER BY expires_at`, skeleton).toArray();
     for (const r of open.slice(0, Math.max(0, open.length - LINK_CODES_PER_NAME + 1))) this.sql.exec(`DELETE FROM link_codes WHERE hash = ?`, r.hash);
-    const code = newLinkCode();
     const expiresAt = now + LINK_CODE_MS;
-    this.sql.exec(`INSERT INTO link_codes (hash, name, expires_at) VALUES (?, ?, ?)`, await sha256(normalLinkCode(code)), skeleton, expiresAt);
+    this.sql.exec(`INSERT INTO link_codes (hash, name, expires_at) VALUES (?, ?, ?)`, hash, skeleton, expiresAt);
     return { code, expiresAt };
   }
 
   // The name a link code was for, used up; null when there's no such code
   // standing. `only`: use it up only if it is for this name.
   async takeLinkCode(code, only = null, now = Date.now()) {
-    const plain = normalLinkCode(code);
-    if (!plain) return null;
-    const hash = await sha256(plain);
+    const hash = await linkCodeHash(code);
+    return hash ? this.takeLinkCodeHash(hash, only, now) : null;
+  }
+
+  // The same, from the code's hash. Synchronous, so nothing else can use
+  // the code between finding it and deleting it.
+  takeLinkCodeHash(hash, only = null, now = Date.now()) {
     const row = this.sql.exec(`SELECT name, expires_at FROM link_codes WHERE hash = ?`, hash).toArray()[0];
     if (!row || row.expires_at <= now || (only && row.name !== only)) return null;
     this.sql.exec(`DELETE FROM link_codes WHERE hash = ?`, hash);
@@ -1867,14 +1873,20 @@ export class Room extends DurableObject {
     const { name, secretHash } = ws.deserializeAttachment();
     const here = nameSkeleton(name);
     let from, fromDisplay, to, fromSecret, proven;
+    // With a code: its hash, and the name it was made under. Both are known
+    // before anything below is decided, and nothing below waits, so the
+    // code can't be used by anyone else in between.
+    let codeHash = null;
+    let minted = null;
     if (frame.code !== undefined) {
       from = here;
       fromDisplay = name;
       fromSecret = secretHash;
       // The code is used up only by a link that goes through.
-      const plain = normalLinkCode(frame.code);
-      const row = plain ? this.sql.exec(`SELECT name, expires_at FROM link_codes WHERE hash = ?`, await sha256(plain)).toArray()[0] : null;
-      to = row && row.expires_at > Date.now() ? row.name : null;
+      codeHash = await linkCodeHash(frame.code);
+      const row = codeHash ? this.sql.exec(`SELECT name, expires_at FROM link_codes WHERE hash = ?`, codeHash).toArray()[0] : null;
+      minted = row && row.expires_at > Date.now() ? row.name : null;
+      to = minted;
       proven = Boolean(to);
     } else {
       from = nameSkeleton(frame.name);
@@ -1886,7 +1898,11 @@ export class Room extends DurableObject {
     // Always into the name the person keeps now, never into one already
     // folded; a name already folded into it is answered as linked again.
     if (to) to = canonicalOf(this.aliasMap(), to);
+    // A code is spent by the name it was made under, not the name that one
+    // stands for now, and a link that can't spend it doesn't go through.
+    const spend = () => !codeHash || this.takeLinkCodeHash(codeHash, minted) === minted;
     if (to && proven && from !== to && canonicalOf(this.aliasMap(), from) === to) {
+      spend();
       ws.send(JSON.stringify({ type: "linked", from: fromDisplay, to: this.displayOf(to, to) }));
       return;
     }
@@ -1895,7 +1911,10 @@ export class Room extends DurableObject {
       ws.send(JSON.stringify({ type: "error", error: `couldn't link: ${verdict.reason}` }));
       return;
     }
-    if (frame.code !== undefined) await this.takeLinkCode(frame.code, to);
+    if (!spend()) {
+      ws.send(JSON.stringify({ type: "error", error: "couldn't link: that link code was just used; ask for a new one" }));
+      return;
+    }
     const moved = this.foldName(from, fromDisplay, to, fromSecret);
     ws.send(JSON.stringify({ type: "linked", from: fromDisplay, to: this.displayOf(to, to) }));
     if (moved) this.broadcastRooms();
@@ -1938,6 +1957,13 @@ export class Room extends DurableObject {
       }
     }
   }
+}
+
+// How a link code is kept: the hash of the code as typed, made comparable.
+// Null for anything that can't be a code.
+async function linkCodeHash(code) {
+  const plain = normalLinkCode(code);
+  return plain ? sha256(plain) : null;
 }
 
 // Counting must never hold up or break the room: a failed write is logged

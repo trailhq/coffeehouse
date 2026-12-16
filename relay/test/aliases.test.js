@@ -29,6 +29,24 @@ test("a link code is ten letters and digits nobody misreads, in two fives", () =
   for (const bad of ["", "ABCDE", "ABCDE-FGHJ0", "ABCDE-FGHJI", null, 42]) assert.equal(normalLinkCode(bad), null, String(bad));
 });
 
+test("a link code's letters are drawn evenly: bytes past the last whole round of the alphabet are skipped", () => {
+  // 31 letters: bytes 248..255 would make the first eight letters likelier.
+  const feeds = [[248, 255, 0, 30, 31, 247, 249, 62, 93, 1, 2, 3, 4, 5], [6, 7, 8]];
+  const asked = [];
+  const code = newLinkCode((n) => (asked.push(n), Uint8Array.from(feeds.shift() ?? [])));
+  // 0→A 30→9 31→A 247→9 62→A 93→A 1→B 2→C 3→D 4→E, skipping 248, 255, 249.
+  assert.equal(code, "A9A9A-ABCDE");
+  assert.deepEqual(asked, [10], "enough good bytes in one draw: no second draw");
+  // Every letter comes up equally often over every byte that's used.
+  const counts = new Map();
+  for (let b = 0; b < 248; b++) {
+    const letter = newLinkCode((n) => Uint8Array.from({ length: n }, () => b))[0];
+    counts.set(letter, (counts.get(letter) ?? 0) + 1);
+  }
+  assert.equal(counts.size, 31);
+  assert.deepEqual(new Set(counts.values()), new Set([8]));
+});
+
 test("a name stands for where its alias chain ends, and a loop stops", () => {
   assert.equal(canonicalOf({ b: "a" }, "b"), "a");
   assert.equal(canonicalOf(new Map([["c", "b"], ["b", "a"]]), "c"), "a");
@@ -175,8 +193,32 @@ test("a third name folds in too, and earlier ones follow it to the name kept", o
   assert.deepEqual(laptop.last("presence").aliases, { "Sam tmp": "Sam", "Sam R": "Sam" });
   // A code from a folded name links to the name it stands for now.
   const spare = await connect("Spare", "z".repeat(43));
-  await say(spare, { type: "link", code: await codeFor(old) });
+  const fromOld = await codeFor(old);
+  await say(spare, { type: "link", code: fromOld });
   assert.deepEqual(spare.last("linked"), { type: "linked", from: "Spare", to: "Sam" });
+  // ...and is spent by it, though it was made under the folded name.
+  const late = await connect("Late", "y".repeat(43));
+  await say(late, { type: "link", code: fromOld });
+  assert.match(late.last("error").error, /couldn't link/, "a used code links nobody else");
+  assert.equal(late.last("linked"), undefined);
+  assert.equal((await connect("Late", "y".repeat(43))).refused, undefined, "and Late is still only Late");
+  assert.equal(laptop.last("presence").aliases.Late, undefined);
+});
+
+test("a code presented for a link already made is spent too", opts, async () => {
+  const { room, connect, say, codeFor } = await setup();
+  const laptop = await connect("Sam", LAPTOP);
+  const desktop = await connect("Sam tmp", DESKTOP);
+  await say(desktop, { type: "link", code: await codeFor(laptop) });
+  // Asked again with a fresh code: answered as linked, and that code is gone.
+  const again = await codeFor(laptop);
+  await say(desktop, { type: "link", code: again });
+  assert.equal(desktop.sent.filter((f) => f.type === "linked").length, 2);
+  assert.equal(room.sql.exec(`SELECT COUNT(*) AS n FROM link_codes`).one().n, 0);
+  const stranger = await connect("Eve", STRANGER);
+  await say(stranger, { type: "link", code: again });
+  assert.match(stranger.last("error").error, /couldn't link/);
+  assert.equal(laptop.last("presence").aliases.Eve, undefined);
 });
 
 test("the folded name's rooms become the kept name's", opts, async () => {
