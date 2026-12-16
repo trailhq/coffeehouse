@@ -648,3 +648,16 @@ test("naming a person is refused when the person's own settings refuse the tool"
   await typed($, 'always allow rushabh')
   expect((await $.tool.check({ tool: MODE, input: { answer_for: ['Rushabh'] }, tool_use_id: 'tu5' } as any)).decision).toBe('deny')
 })
+
+test('in auto, only being told not to send stops a message in a turn they typed', () => {
+  const go = (typed: string, body = 'The launch moved to Friday.') => judge({ mode: 'auto' }, { kind: 'tell', to: ['Prats'], body }, true, { prompts: [typed], before: null } as any)
+  for (const said of ["draft a note to prats about friday, dont send", "don't tell prats yet", 'fix it without telling prats', 'show me before you send it', 'draft something for prats', "dont send this to prats yet: The launch moved to Friday."]) expect([said, go(said)]).toEqual([said, { held: true }])
+  for (const said of ["don't forget to tell prats", "dont ask me, just tell prats", "tell prats dont share the link", 'tell prats and shubhra dont post it yet', 'draft a note to prats and send it', 'prats should know', 'yes', "dont tell me, tell prats", 'can you let prats know?', 'fix the typo n tell prats']) expect([said, go(said)]).toEqual([said, { go: 'asked' }])
+  expect(go("tell prats: don't send the invoice", "don't send the invoice")).toEqual({ go: 'asked' })
+})
+test("naming this coffeehouse is the same as leaving it out", () => {
+  const send = { kind: 'tell', to: ['Prats'], body: 'Done.', house: 'mine' }
+  const s = { prompts: ['let prats know'], before: null } as any
+  expect(judge({ mode: 'auto', own: true }, send, true, s)).toEqual({ go: 'asked' })
+  expect(judge({ mode: 'auto' }, send, true, s)).toEqual({ held: true })
+})
