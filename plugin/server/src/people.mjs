@@ -36,7 +36,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { answersHere, isPublished, modeOf, passedOn } from "./mode.mjs";
-import { ASKED_HOLD_MS, isPlainName, settings, updateSettings } from "./store.mjs";
+import { ASKED_HOLD_MS, houseKey, isPlainName, settings, updateSettings } from "./store.mjs";
 
 const LOGIN = /^[A-Za-z0-9-]{1,39}$/;
 const PEOPLE_MAX = 50;
@@ -49,19 +49,39 @@ export function answerFor(s) {
   const kept = Array.isArray(s?.answerFor) ? s.answerFor : [];
   return kept
     .filter((p) => p && isPlainName(p.name) && (p.login === undefined || p.login === null || LOGIN.test(String(p.login))))
-    .map((p) => ({ name: p.name, ...(p.login && { login: String(p.login) }), ...(Number.isFinite(p.at) && { at: p.at }), ...(p.acts === true && { acts: true }) }));
+    .map((p) => ({ name: p.name, ...(p.login && { login: String(p.login) }), ...(!p.login && typeof p.house === "string" && p.house && { house: p.house }), ...(Number.isFinite(p.at) && { at: p.at }), ...(p.acts === true && { acts: true }) }));
 }
 
-// The entry a message's sender matches, or null. `published`: the coffeehouse
-// is one a repo publishes, where a name alone proves nothing.
-function entryFor(s, message, published) {
+// Where a message is judged: whether a repo publishes this coffeehouse, and
+// which coffeehouse it is. An entry by name only is kept to the coffeehouse it
+// was picked in: the same name somewhere else is somebody else until the
+// person says otherwise there.
+export function whereOf(store) {
+  return { published: isPublished(store), house: houseKey(store.house().room()) };
+}
+// Whether an entry counts here at all.
+function countsHere(p, { published = false, house = null } = {}) {
+  return Boolean(p.login) || (!published && Boolean(house) && p.house === house);
+}
+
+// The entry a message's sender matches, or null. `where` (whereOf): in a
+// coffeehouse a repo publishes a name alone proves nothing, and anywhere an
+// entry by name only counts in the coffeehouse it was picked in and no other.
+function entryFor(s, message, where) {
   if (!message || typeof message.from !== "string") return null;
-  return answerFor(s).find((p) => (p.login ? message.login === p.login : !published && p.name === message.from)) ?? null;
+  return answerFor(s).find((p) => (p.login ? message.login === p.login : countsHere(p, where) && p.name === message.from)) ?? null;
 }
 
 // Whether a message is from someone on the list.
-export function coversPerson(s, message, { published = false } = {}) {
-  return entryFor(s, message, published) !== null;
+export function coversPerson(s, message, where = {}) {
+  return entryFor(s, message, where) !== null;
+}
+
+// Whether naming this teammate here would do anything: the relay vouches for
+// a sign-in of theirs, or no repo publishes this coffeehouse. Where it would
+// do nothing, the choice isn't offered.
+export function mayName(store, name) {
+  return isPlainName(name) && (Boolean(loginOf(store, name)) || !isPublished(store));
 }
 
 // The login the relay vouches for under this name now: on their latest
@@ -76,29 +96,29 @@ function loginOf(store, name) {
 // Whether a teammate, by the name a message is addressed to, is on the list.
 export function coversName(s, store, name) {
   if (!isPlainName(name) || !answerFor(s).length) return false;
-  return coversPerson(s, { from: name, login: loginOf(store, name) }, { published: isPublished(store) });
+  return coversPerson(s, { from: name, login: loginOf(store, name) }, whereOf(store));
 }
 
 // Whether an answer to this message may go without the person: everyone is
 // answered here, or its sender is on the list.
 export function answersAsker(s, store, message) {
-  return answersHere(s, store) || coversPerson(s, message, { published: isPublished(store) });
+  return answersHere(s, store) || coversPerson(s, message, whereOf(store));
 }
 
 // Whether anyone at all is answered here without the person, so a woken turn
 // may send (each answer is then checked against its own asker).
 export function answersSomeone(s, store) {
   if (answersHere(s, store)) return true;
-  const published = isPublished(store);
-  return answerFor(s).some((p) => p.login || !published);
+  const where = whereOf(store);
+  return answerFor(s).some((p) => countsHere(p, where));
 }
 
 // The names to tell the agent when only some people are answered, or null
 // when everyone is (or nobody).
 export function namedOnly(s, store) {
   if (answersHere(s, store)) return null;
-  const published = isPublished(store);
-  const names = answerFor(s).filter((p) => p.login || !published).map((p) => p.name);
+  const where = whereOf(store);
+  const names = answerFor(s).filter((p) => countsHere(p, where)).map((p) => p.name);
   return names.length ? names : null;
 }
 
@@ -108,11 +128,11 @@ export function namedOnly(s, store) {
 export function namedAsksToAnswer(store, s, now = Date.now()) {
   if (modeOf(s) === "auto" && answersHere(s, store)) return [];
   if (!answerFor(s).length) return [];
-  const published = isPublished(store);
+  const where = whereOf(store);
   const open = new Set(store.pending().toAnswer);
   return store.messages().filter((m) => {
     if (!open.has(m.seq) || m.review || m.askedReview || (m.mayAskReview && now - m.mayAskReview < ASKED_HOLD_MS)) return false;
-    const entry = entryFor(s, m, published);
+    const entry = entryFor(s, m, where);
     return entry !== null && (m.ts ?? 0) >= (entry.at ?? Infinity) && !passedOn(store, m.seq);
   });
 }
@@ -126,31 +146,42 @@ export function addPerson(home, store, name, now = Date.now()) {
   const known = store.messages().some((m) => m.from === name) || (store.house().state().members ?? []).includes(name);
   if (!known) throw new Error(`nobody called ${JSON.stringify(name)} has been in this coffeehouse; check the name with the status tool`);
   const login = loginOf(store, name);
+  // By name only, it is for this coffeehouse: the name is somebody else's
+  // in another.
+  const here = houseKey(store.house().room());
+  const house = login ? null : here;
+  if (!login && !house) throw new Error("this coffeehouse can't be told apart from another, so nobody can be named by name only here");
   const before = answerFor(settings(home));
-  const was = before.find((p) => (login ? p.login === login : !p.login && p.name === name));
+  const same = (p) => (login ? p.login === login : !p.login && p.name === name && p.house === house);
+  const was = before.find(same);
   // Naming someone again keeps what the same entry was let do; an entry bound
   // to a login for the first time is a new one, and starts with words only.
-  const entry = { name, ...(login && { login }), at: was?.at ?? now, ...(was?.acts && { acts: true }) };
-  const others = before.filter((p) => p.name !== name && (!login || p.login !== login));
+  const entry = { name, ...(login ? { login } : { house }), at: was?.at ?? now, ...(was?.acts && { acts: true }) };
+  // Their entry by name only in another coffeehouse stays as it is.
+  const others = before.filter((p) => !same(p) && !(p.name === name && (p.login || p.house === here)));
   updateSettings(home, { answerFor: [...others, entry].slice(-PEOPLE_MAX) });
   return entry;
 }
 
-// Takes a person off, by the name they were added under or their login.
-// Returns whether anyone was taken off.
-export function removePerson(home, name) {
+// Takes a person off, by the name they were added under or their login. One
+// who is there by name only is taken off for this coffeehouse (`house`, as
+// whereOf gives it), and stays named in any other. Returns whether anyone
+// was taken off.
+export function removePerson(home, name, house = null) {
   const before = answerFor(settings(home));
   const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
-  const after = before.filter((p) => !same(p.name, name) && !(p.login && same(p.login, name)));
+  const gone = (p) => (p.login ? same(p.name, name) || same(p.login, name) : same(p.name, name) && p.house === house);
+  const after = before.filter((p) => !gone(p));
   if (after.length !== before.length) updateSettings(home, { answerFor: after });
   return after.length !== before.length;
 }
 
-// The list in words, for status and the mode tool.
-export function describePeople(s) {
-  const people = answerFor(s);
+// The list in words, for status and the mode tool: the people who are on it
+// for this coffeehouse (`house`, as whereOf gives it).
+export function describePeople(s, house = null) {
+  const people = answerFor(s).filter((p) => p.login || (Boolean(house) && p.house === house));
   if (!people.length) return "";
-  const one = (p) => (p.login ? `${p.name} (signed in as ${p.login})` : `${p.name} (by name only: anyone who takes that name counts as them, and it doesn't count in a coffeehouse whose invite is saved in a repo)`);
+  const one = (p) => (p.login ? `${p.name} (signed in as ${p.login})` : `${p.name} (by name only, in this coffeehouse alone: anyone who takes that name here counts as them, and it doesn't count if this coffeehouse's invite is saved in a repo)`);
   const acting = people.filter((p) => p.acts).map((p) => p.name);
   return (
     `Always allowed, whatever the mode: ${people.map(one).join("; ")}. What you ask to send them goes without asking again, and their questions are answered from what your agent knows; say "stop answering <name>" to take one off.` +
@@ -164,17 +195,18 @@ export function describePeople(s) {
 // the entry addPerson keeps, marked. Throws as addPerson does.
 export function actFor(home, store, name, now = Date.now()) {
   const entry = addPerson(home, store, name, now);
-  const same = (p) => (entry.login ? p.login === entry.login : !p.login && p.name === entry.name);
+  const same = (p) => (entry.login ? p.login === entry.login : !p.login && p.name === entry.name && p.house === entry.house);
   updateSettings(home, { answerFor: answerFor(settings(home)).map((p) => (same(p) ? { ...p, acts: true } : p)) });
   return { ...entry, acts: true };
 }
 
-// Ends that for a person, by name or login; they stay on the list. Returns
-// whether anything changed.
-export function stopActingFor(home, name) {
+// Ends that for a person, by name or login; they stay on the list. One who is
+// there by name only is unmarked for this coffeehouse (`house`, as whereOf
+// gives it), as removePerson does. Returns whether anything changed.
+export function stopActingFor(home, name, house = null) {
   const before = answerFor(settings(home));
   const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
-  const theirs = (p) => same(p.name, name) || (p.login && same(p.login, name));
+  const theirs = (p) => (p.login ? same(p.name, name) || same(p.login, name) : same(p.name, name) && p.house === house);
   if (!before.some((p) => p.acts && theirs(p))) return false;
   updateSettings(home, { answerFor: before.map(({ acts, ...p }) => (theirs(p) ? p : { ...p, ...(acts && { acts }) })) });
   return true;
@@ -182,8 +214,8 @@ export function stopActingFor(home, name) {
 
 // The names tools may run for here, for status and a wake's rules.
 export function actsForNames(s, store) {
-  const published = isPublished(store);
-  return answerFor(s).filter((p) => p.acts && (p.login || !published)).map((p) => p.name);
+  const where = whereOf(store);
+  return answerFor(s).filter((p) => p.acts && countsHere(p, where)).map((p) => p.name);
 }
 
 // Which of the person's sessions this applies in: only one with a Coffeehouse
@@ -210,8 +242,8 @@ export function actsFor(s, store, { home, since } = {}) {
   const me = store.room().name;
   const put = store.messages().filter((m) => m.seq >= since && m.from !== me);
   if (!put.length) return null;
-  const published = isPublished(store);
-  return put.every((m) => entryFor(s, m, published)?.acts === true) ? put.map((m) => ({ seq: m.seq, from: m.from })) : null;
+  const where = whereOf(store);
+  return put.every((m) => entryFor(s, m, where)?.acts === true) ? put.map((m) => ({ seq: m.seq, from: m.from })) : null;
 }
 
 // One line for such a turn: when, and whose messages it was for. Only ever

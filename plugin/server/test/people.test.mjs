@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { newKey } from "../src/crypto.mjs";
 import { encodeInvite } from "../src/invite.mjs";
 import { isPublished, modeOf, setMode } from "../src/mode.mjs";
-import { ACTS_AGENT_ONLY, NAMED_AT_ONCE, actFor, actsFor, actsForNames, actsInSession, addPerson, answerFor, logActed, stopActingFor, answersAsker, answersSomeone, coversName, coversPerson, describePeople, namedAsksToAnswer, namedOnly, removePerson } from "../src/people.mjs";
+import { NAMED_AT_ONCE, mayName, whereOf, addPerson, answerFor, answersAsker, answersSomeone, coversName, coversPerson, describePeople, namedAsksToAnswer, namedOnly, removePerson, ACTS_AGENT_ONLY, actFor, actsFor, actsForNames, actsInSession, logActed, stopActingFor } from "../src/people.mjs";
 import { Store, settings, updateSettings } from "../src/store.mjs";
 import { WAKE_MARK, actsRules, nextWake, noteWakeSince, peopleOnly, wakePrompt, wakeRules } from "../src/wake.mjs";
 import { startServer } from "./session.mjs";
@@ -22,6 +22,8 @@ const pluginRoot = path.resolve(here, "..", "..");
 const HOOK = path.join(pluginRoot, "hooks", "check-inbox.mjs");
 const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
 
+// The coffeehouse every room() here is: its relay and room id.
+const HERE = "http://127.0.0.1:9#r1";
 // `agent`: a Coffeehouse folder of its own, as a coffeehouse agent has; the
 // only kind of session tools run for anyone in.
 function room({ published = false, agent = false } = {}) {
@@ -65,9 +67,11 @@ test("a person is added as the relay knows them: by their login when it vouched 
   store.appendMessage(ask(2, { from: "Priya" }));
 
   assert.deepEqual(addPerson(home, store, "Rushabh", 5), { name: "Rushabh", login: "rushabh-gh", at: 5 });
-  assert.deepEqual(addPerson(home, store, "Priya", 6), { name: "Priya", at: 6 });
-  assert.deepEqual(entries(home), [{ name: "Rushabh", login: "rushabh-gh" }, { name: "Priya" }]);
-  assert.match(describePeople(settings(home)), /^Always allowed, whatever the mode: Rushabh \(signed in as rushabh-gh\); Priya \(by name only/);
+  assert.deepEqual(addPerson(home, store, "Priya", 6), { name: "Priya", house: HERE, at: 6 });
+  assert.deepEqual(entries(home), [{ name: "Rushabh", login: "rushabh-gh" }, { name: "Priya", house: HERE }]);
+  assert.match(describePeople(settings(home), HERE), /^Always allowed, whatever the mode: Rushabh \(signed in as rushabh-gh\); Priya \(by name only, in this coffeehouse alone/);
+  assert.match(describePeople(settings(home), "http://127.0.0.1:9#other"), /Rushabh \(signed in as rushabh-gh\)\. /, "in another coffeehouse Priya isn't on it");
+  assert.deepEqual(whereOf(store), { published: false, house: HERE });
 
   assert.throws(() => addPerson(home, store, "Nobody"), /nobody called "Nobody" has been in this coffeehouse/);
   assert.throws(() => addPerson(home, store, "Alex"), /isn't a teammate's name/, "not the person themself");
@@ -109,13 +113,19 @@ test("what isn't an entry is left out of the list, and settings without one are 
 });
 
 test("an entry with a login matches that login alone; one without matches the name, and not where a stranger can join", () => {
-  const s = { answerFor: [{ name: "Rushabh", login: "rushabh-gh" }, { name: "Priya" }] };
+  const s = { answerFor: [{ name: "Rushabh", login: "rushabh-gh" }, { name: "Priya", house: HERE }] };
+  const here = { house: HERE };
   assert.equal(coversPerson(s, { from: "Rushabh", login: "rushabh-gh" }), true);
   assert.equal(coversPerson(s, { from: "Renamed", login: "rushabh-gh" }), true, "the same person under another name");
   assert.equal(coversPerson(s, { from: "Rushabh" }), false, "the name alone, with no login: someone else may have taken it");
   assert.equal(coversPerson(s, { from: "Rushabh", login: "mallory" }), false);
-  assert.equal(coversPerson(s, { from: "Priya" }), true);
-  assert.equal(coversPerson(s, { from: "Priya" }, { published: true }), false, "a name proves nothing in a published coffeehouse");
+  assert.equal(coversPerson(s, { from: "Priya" }, here), true);
+  assert.equal(coversPerson(s, { from: "Priya" }, { house: "http://127.0.0.1:9#other" }), false, "another coffeehouse's Priya is somebody else");
+  assert.equal(coversPerson(s, { from: "Priya" }, { house: "https://elsewhere.example#r1" }), false, "and so is the same room id on another relay");
+  assert.equal(coversPerson(s, { from: "Priya" }), false, "a coffeehouse that can't be told apart counts for none");
+  assert.equal(coversPerson({ answerFor: [{ name: "Priya" }] }, { from: "Priya" }, here), false, "an entry that names no coffeehouse counts in none");
+  assert.equal(coversPerson(s, { from: "Priya" }, { ...here, published: true }), false, "a name proves nothing in a published coffeehouse");
+  assert.equal(coversPerson(s, { from: "Rushabh", login: "rushabh-gh" }, { house: "http://127.0.0.1:9#other" }), true, "a sign-in is the same person everywhere");
   assert.equal(coversPerson(s, { from: "Rushabh", login: "rushabh-gh" }, { published: true }), true);
   assert.equal(coversPerson(s, { from: "Sam" }), false);
   assert.equal(coversPerson(s, null), false);
@@ -176,7 +186,7 @@ test("the mode tool adds and removes people, and status lists them", async () =>
     const added = await call("mode", { answer_for: ["Priya"] });
     assert.match(added.text, /Priya is always allowed from now on, by name only/);
     assert.match(added.text, /Messages: not chosen yet\..* Always allowed, whatever the mode: Priya \(by name only/);
-    assert.deepEqual(entries(r.home), [{ name: "Priya" }]);
+    assert.deepEqual(entries(r.home), [{ name: "Priya", house: HERE }]);
     assert.equal(modeOf(settings(r.home)), null, "naming a person chooses no mode");
     assert.match((await call("mode")).text, /Always allowed, whatever the mode: Priya/);
     assert.match((await call("status")).text, /Always allowed, whatever the mode: Priya/);
@@ -212,7 +222,7 @@ test("a send's check says when everyone it goes to is always allowed, and whom t
   assert.deepEqual(check({ kind: "answer", reply_to: 2, body: "yes" }).offer, ["Sam"]);
 
   assert.deepEqual(hook(r, "answer-for", [JSON.stringify(["Priya"])]), { ok: true });
-  assert.deepEqual(entries(r.home), [{ name: "Priya" }]);
+  assert.deepEqual(entries(r.home), [{ name: "Priya", house: HERE }]);
   assert.equal(modeOf(settings(r.home)), null, "the mode stays unchosen");
   assert.equal(tell(["Priya"]).named, true);
   assert.equal(tell(["Priya"]).offer, undefined, "nothing left to offer");
@@ -259,7 +269,7 @@ test("a woken turn sends an answer only to a question from someone who is answer
   assert.equal(decision(tool("mcp__coffeehouse__mode", { answer_for: ["Sam"] })), "deny");
   assert.equal(decision(tool("Bash", { command: "ls" })), "deny", "and the turn is held to Coffeehouse's own tools as ever");
 
-  removePerson(r.home, "Priya");
+  removePerson(r.home, "Priya", HERE);
   assert.equal(decision(send(1)), "deny", "taken off the list: held from the next call on");
 });
 
@@ -557,4 +567,24 @@ test("in a session the person works in, nobody can be marked and nothing opens",
   hook(r, "session", [], {}, "wake");
   hook(r, "wake", ["1", "", "s1"]);
   assert.notEqual(hook(r, "acts", ["1", "s1"])?.ok, true, "and no call is let through");
+});
+
+test("naming someone isn't offered where it would do nothing, and a name-only pick stays in its coffeehouse", () => {
+  const open = room();
+  open.store.appendMessage(ask(1));
+  assert.equal(mayName(open.store, "Priya"), true, "no repo publishes it: a name counts");
+  const pub = room({ published: true });
+  pub.store.appendMessage(ask(1));
+  pub.store.appendMessage(ask(2, { from: "Maya", login: "maya-gh" }));
+  assert.equal(mayName(pub.store, "Priya"), false, "not signed in, where a stranger can join: picking them would do nothing");
+  assert.equal(mayName(pub.store, "Maya"), true, "signed in: the relay vouches for them");
+  assert.equal(hook(pub, "sendcheck", [JSON.stringify({ to: ["Priya"], body: "hi" }), "s1"]).offer, undefined, "so the box doesn't offer Priya there");
+  assert.deepEqual(hook(pub, "sendcheck", [JSON.stringify({ to: ["Maya"], body: "hi" }), "s1"]).offer, ["Maya"]);
+  // Picked by name in one coffeehouse, the same settings in another.
+  addPerson(open.home, open.store, "Priya");
+  const s = settings(open.home);
+  assert.equal(coversPerson(s, { from: "Priya" }, whereOf(open.store)), true);
+  assert.equal(coversPerson(s, { from: "Priya" }, { published: false, house: "http://127.0.0.1:9#r2" }), false, "a different Priya there is not answered");
+  assert.equal(removePerson(open.home, "Priya", "http://127.0.0.1:9#r2"), false, "and isn't taken off from there");
+  assert.equal(removePerson(open.home, "Priya", HERE), true);
 });

@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { newKey } from "./crypto.mjs";
 import { dropSession, nextWake, sendLabelled, wakeCommand } from "./wake.mjs";
 import { addOkay, answersHere, isAbout, modeOf, okays, setAnswerHere, setMode, takeOkay } from "./mode.mjs";
-import { ACTS_AGENT_ONLY, actsInSession, NAMED_AT_ONCE, actFor, addPerson, answersSomeone, describePeople, namedOnly, removePerson, stopActingFor } from "./people.mjs";
+import { NAMED_AT_ONCE, whereOf, addPerson, answersSomeone, describePeople, namedOnly, removePerson, ACTS_AGENT_ONLY, actsInSession, actFor, stopActingFor } from "./people.mjs";
 import { clearAnswered, newRoomOffer, helloOfferText, helloPlan, inboxSections, presenceLine, reactTarget, reactionsToTell, roomPresence, statusLine } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
 import { MAX_ROUNDS, REVIEW_KINDS, reviewAsksOpen, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewOf, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
@@ -2095,7 +2095,7 @@ tool(
 // How this person's messages go out, for status and the mode tool: the mode,
 // and after it the people always allowed whatever the mode (people.mjs).
 function modeLine() {
-  const named = describePeople(settings(homeDir()));
+  const named = describePeople(settings(homeDir()), store.room() ? whereOf(store).house : null);
   return modeWords() + (named ? ` ${named}` : "");
 }
 function modeWords() {
@@ -2158,15 +2158,15 @@ tool(
     for (const name of acting) {
       const entry = actFor(home, store.current(), name);
       notes.push(
-        `${name} may have tools run for them from now on${entry.login ? ` (signed in as ${entry.login})` : ", by name only: the relay vouches for no sign-in of theirs, so anyone who takes that name here counts as them"}: in Claude Code, a turn started for their messages alone runs what this session's own permission settings already allow, and nothing else. They are always allowed too.`,
+        `${name} may have tools run for them from now on${entry.login ? ` (signed in as ${entry.login})` : ", by name only, in this coffeehouse alone: the relay vouches for no sign-in of theirs, so anyone who takes that name here counts as them"}: in Claude Code, a turn started for their messages alone runs what this session's own permission settings already allow, and nothing else. They are always allowed too.`,
       );
     }
-    for (const name of stop_acting_for ?? []) notes.push(stopActingFor(home, name) ? `Tools no longer run for ${name}; they are still always allowed.` : `Tools weren't run for ${name}.`);
+    for (const name of stop_acting_for ?? []) notes.push(stopActingFor(home, name, store.room() ? whereOf(store.current()).house : null) ? `Tools no longer run for ${name}; they are still always allowed.` : `Tools weren't run for ${name}.`);
     for (const name of names) {
       const entry = addPerson(home, store.current(), name);
-      notes.push(entry.login ? `${name} is always allowed from now on (signed in as ${entry.login}).` : `${name} is always allowed from now on, by name only: the relay vouches for no sign-in of theirs, so anyone who takes that name here counts as them.`);
+      notes.push(entry.login ? `${name} is always allowed from now on (signed in as ${entry.login}).` : `${name} is always allowed from now on, by name only, in this coffeehouse alone: the relay vouches for no sign-in of theirs, so anyone who takes that name here counts as them.`);
     }
-    for (const name of stop_answering_for ?? []) notes.push(removePerson(home, name) ? `${name} is no longer always allowed.` : `${name} wasn't on the list.`);
+    for (const name of stop_answering_for ?? []) notes.push(removePerson(home, name, store.room() ? whereOf(store.current()).house : null) ? `${name} is no longer always allowed.` : `${name} wasn't on the list.`);
     if (mode) setMode(home, mode);
     if (answer_here !== undefined) {
       if (!store.room()) return fail("Not changed: this folder is in no coffeehouse.");

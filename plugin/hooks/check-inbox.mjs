@@ -74,12 +74,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentName, agentTag, clientFeatures, declaredFeatures, hint, recipientName } from "../server/src/agent.mjs";
 import { badgeOf, plainLook } from "../server/src/badge.mjs";
+import { queueGuideEvent } from "../server/src/guide-events.mjs";
 import { clearAnswered, firstWords, headlineItems, needsYou, newRoomOffer, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
 import { cleanLabel, githubRemoteRepo, repoInvite } from "../server/src/invite.mjs";
 import { STALE_MS as WORK_STALE_MS, readCache as readWorkCache, refresh as refreshWork, workFor } from "../server/src/people-work.mjs";
 import { MAX as PRS_MAX, STALE_MS as PRS_STALE_MS, readCache as readPrCache, refresh as refreshPrs, stale as prsStale, writeCache as writePrCache } from "../server/src/pr-state.mjs";
 import { PR_DAYS, movesOf, prRefOf, roomRepo } from "../server/src/moves.mjs";
-import { NAMED_AT_ONCE, actsFor, actsForNames, addPerson, answerFor, logActed, logActedTool, answersAsker, answersSomeone, coversName, coversPerson, namedAsksToAnswer, namedOnly } from "../server/src/people.mjs";
+import { NAMED_AT_ONCE, mayName, whereOf, addPerson, answerFor, answersAsker, answersSomeone, coversName, coversPerson, namedAsksToAnswer, namedOnly, actsFor, actsForNames, logActed, logActedTool } from "../server/src/people.mjs";
 import { MODES, answersHere, asksToAnswer, decides, decisionWaiting, isPublished, looksSecret, modeOf, noteSentForYou, okayFor, passedOn, returnOkay, sentForYou, setMode, takeOkay } from "../server/src/mode.mjs";
 import { originUrl, repoTop } from "../server/src/repo.mjs";
 import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
@@ -159,7 +160,7 @@ const NOTE_OFFER_MS = 60 * 60 * 1000;
 const NEWCOMER_MS = 10 * 60 * 1000;
 
 let emitted = false;
-const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "inside", "skill", "switch", "look", "prs"].includes(event);
+const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "inside", "skill", "switch", "look", "prs", "guide"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 // The session's folder, as its hooks see it: the one it's in now, wherever
@@ -318,6 +319,16 @@ if (event === "note-offer") {
   emit({ ok });
   process.exit(0);
 }
+// The room pane's guide (How to use): one of its moments, queued in this
+// folder's state for the server to send to the relay's usage counts
+// (relay-client.mjs's sendGuideEvents). Anything but a guide event is
+// refused.
+if (event === "guide") {
+  const change = house.updateHookState((h) => queueGuideEvent(h, { event: args[1], detail: args[2] ?? null }));
+  emit({ ok: change !== null });
+  process.exit(0);
+}
+
 // The room pane's Settings: the character the person picked (JSON), or
 // "null" for the one drawn from their name. One for all their coffeehouses,
 // in settings.json; each server sends it to its relay (RelayConnection's
@@ -1161,7 +1172,7 @@ function sendCheck(json, sid = args[2] ?? "") {
   const people = to.length ? to : asked && isPlainName(asked.from) ? [asked.from] : [];
   const mine = store.room()?.name;
   const named = here && people.length > 0 && people.every((n) => coversName(s, store, n));
-  const offer = here && people.length >= 1 && people.length <= NAMED_AT_ONCE && people.every((n) => isPlainName(n) && n !== mine && known.has(n)) ? people : null;
+  const offer = here && people.length >= 1 && people.length <= NAMED_AT_ONCE && people.every((n) => isPlainName(n) && n !== mine && known.has(n) && mayName(store, n)) ? people : null;
   // A decision waiting for the person comes before any yes given ahead: that
   // yes was for a message of its own. So it never covers an answer to a
   // question, anything to someone whose question is with the person, or words
@@ -1178,7 +1189,7 @@ function sendCheck(json, sid = args[2] ?? "") {
     // Everyone is answered here, or whoever asked is a person they named.
     // Never from a session nobody is at, such as a scheduled task that read the
     // inbox itself.
-    answers: (answersHere(s, store) || (Boolean(asked) && coversPerson(s, asked, { published: isPublished(store) }))) && !nobody,
+    answers: (answersHere(s, store) || (Boolean(asked) && coversPerson(s, asked, whereOf(store)))) && !nobody,
     nobody,
     ...(named && !nobody && { named: true }),
     // Only the first send's dialog offers, and it opens only before a mode
@@ -1511,6 +1522,12 @@ function printStatus() {
     // A private room is never told to main.
     toldMain: store.rid ? currentPrivate() || toldMainAbout(store.roomName()) : false,
     roomsKept: house.rooms().supported,
+    // main's newest message, for the pane's glimpse of it; the other rooms
+    // carry theirs in `rooms`.
+    ...(() => {
+      const last = lastSaid(house);
+      return last ? { mainLast: last } : {};
+    })(),
     elsewhere: store
       .elsewhere()
       .map((e) => ({ name: e.name, unread: unseen(e.id ? house.inner(e.id) : house), forMe: e.forMe, needsYou: needsYou(e.id ? house.inner(e.id) : house).length, ask: e.ask ? { from: plain(e.ask.from), quote: firstWords(e.ask.body) } : null }))
@@ -1524,6 +1541,12 @@ function printStatus() {
       people: (r.members ?? []).filter(isPlainName).length,
       by: plain(r.createdBy),
       at: Number.isFinite(r.lastTs) ? r.lastTs : 0,
+      // The newest message there, for the pane's glimpse; only in a room
+      // this folder can read.
+      ...(() => {
+        const last = r.joined && r.keyed !== false ? lastSaid(house.inner(r.id)) : null;
+        return last ? { last } : {};
+      })(),
       ...(r.visibility === "private" && { private: true, ...(r.keyed === false && { keyless: true }) }),
     })),
     // What is for me in my other coffeehouses on this computer, kept apart
@@ -2004,6 +2027,17 @@ function orderFresh(fresh) {
 // The person pressed Mark all read in the room pane, up to `seq`.
 // What's new in another room for its row: unread by Claude and not yet seen
 // in the pane, others' messages only.
+// A room's newest message from a person or an agent, as one short line:
+// who, the start of what they said, and how long ago.
+function lastSaid(s) {
+  try {
+    const m = [...s.messages()].reverse().find((x) => isPlainName(x.from) && typeof x.body === "string" && x.body.trim());
+    return m ? { from: m.from, quote: firstWords(readable(unsigned(m.body))), ago: ago(Date.now() - m.ts) } : null;
+  } catch {
+    return null;
+  }
+}
+
 function unseen(s) {
   const looked = s.hookState().lookedSeq ?? 0;
   return s.unread().filter((m) => m.seq > looked).length;

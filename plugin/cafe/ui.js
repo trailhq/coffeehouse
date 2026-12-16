@@ -1,6 +1,8 @@
 // The controls around the café: the room's name at the top left, cards for
-// whoever you're near along the top, the bar along the bottom, and the list
-// of everyone in the room. All text goes in with textContent.
+// whoever you're near along the top, the bar along the bottom, and a panel
+// that lists everyone in the room or the room's messages in full. All text
+// goes in with textContent; a link in a message becomes a link only when it
+// is http or https.
 ;(function () {
   const $ = (id) => document.getElementById(id)
   const el = (tag, cls, text) => {
@@ -16,6 +18,7 @@
     plus: '<path d="M10 5v10M5 10h10"/>',
     find: '<circle cx="10" cy="10" r="3"/><path d="M10 2v3m0 10v3M2 10h3m10 0h3"/>',
     close: '<path d="M5 5l10 10M15 5 5 15"/>',
+    chat: '<path d="M4 4.5h12a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5H9l-3.5 3v-3H4A1.5 1.5 0 0 1 2.5 13V6A1.5 1.5 0 0 1 4 4.5Z"/>',
   }
   const icon = (name) => `<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${ICON[name]}</svg>`
   const WORD = { active: 'Working', idle: 'Around', offline: 'Away' }
@@ -29,6 +32,41 @@
     img.alt = ''
     f.append(img)
     return f
+  }
+
+  // A message's words as the list shows them: lines kept, markdown marks
+  // dropped, and its links as links.
+  const LINK = /\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)|https?:\/\/[^\s<>()]*[^\s<>().,;:!?'"]/g
+  const plainText = (s) => s.replace(/\*\*|__|`/g, '').replace(/(^|\n)#{1,6} /g, '$1')
+  function link(href, text) {
+    let url
+    try {
+      url = new URL(href)
+    } catch {
+      return document.createTextNode(text)
+    }
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return document.createTextNode(text)
+    const a = el('a', '', text)
+    a.href = url.href
+    a.target = '_blank'
+    a.rel = 'noopener noreferrer'
+    return a
+  }
+  function words(body) {
+    const p = el('div', 'msg-body')
+    const text = String(body ?? '')
+      .replace(/^\[review request:[^\]]*\]\s*/i, 'Review request. ')
+      .replace(/\r/g, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+    let at = 0
+    for (const m of text.matchAll(LINK)) {
+      if (m.index > at) p.append(plainText(text.slice(at, m.index)))
+      p.append(m[2] ? link(m[2], plainText(m[1])) : link(m[0], m[0]))
+      at = m.index + m[0].length
+    }
+    if (at < text.length) p.append(plainText(text.slice(at)))
+    return p
   }
 
   window.CafeUI = function (on) {
@@ -58,7 +96,8 @@
       }
       return b
     }
-    const peopleBtn = btn('people', 'People', () => toggle(), true)
+    const peopleBtn = btn('people', 'People', () => show('people'), true)
+    const messagesBtn = btn('chat', 'Messages', () => show('messages'))
     const tools = el('div', 'tools')
     tools.append(
       btn('find', 'Back to you', on.find),
@@ -66,39 +105,74 @@
       btn('plus', 'Zoom in', () => on.zoom(1)),
       btn('replay', 'Replay recent messages', on.replay),
       el('span', 'sep'),
+      messagesBtn,
       peopleBtn,
     )
     bar.append(meBox, tools)
 
-    // The list of everyone.
+    // The panel: everyone in the room, or the room's messages in full.
     const head = el('div', 'panel-head')
     const title = el('div', 'panel-title', 'People')
-    const close = btn('close', 'Close', () => toggle(false))
+    const close = btn('close', 'Close', () => setOpen(false))
     head.append(title, close)
     const list = el('div', 'list')
-    panel.append(head, list)
+    const thread = el('div', 'list thread')
+    panel.append(head, list, thread)
     let open = innerWidth > 980
-    function toggle(want = !open) {
+    let view = 'people'
+    function setOpen(want) {
       open = want
       panel.classList.toggle('open', open)
-      peopleBtn.classList.toggle('on', open)
+      panel.classList.toggle('messages', view === 'messages')
+      list.hidden = view !== 'people'
+      thread.hidden = view !== 'messages'
+      title.textContent = view === 'messages' ? 'Messages' : 'People'
+      peopleBtn.classList.toggle('on', open && view === 'people')
+      messagesBtn.classList.toggle('on', open && view === 'messages')
+      // Beside the café on a wide window, the bar, cards and hint centre
+      // on what the panel leaves, as the view does.
+      document.body.style.setProperty('--side', open && innerWidth > 980 ? `${panel.offsetWidth + 24}px` : '0px')
     }
-    toggle(open)
-    // The list rides beside the café on a wide window and closes itself
+    // A bar button opens its list, or closes the panel when it already shows it.
+    function show(want) {
+      if (open && view === want) return setOpen(false)
+      view = want
+      setOpen(true)
+      if (view === 'messages') thread.scrollTop = thread.scrollHeight
+    }
+    setOpen(open)
+    // The panel rides beside the café on a wide window and closes itself
     // when the window gets too narrow to show both.
     let wide = innerWidth > 980
     addEventListener('resize', () => {
       if (wide === innerWidth > 980) return
       wide = !wide
-      toggle(wide)
+      setOpen(wide)
     })
+
+    // One message, whole, picked out in the list.
+    let picked = null
+    function read(seq) {
+      const row = thread.querySelector(`[data-seq="${Number(seq)}"]`)
+      if (!row) return false
+      view = 'messages'
+      setOpen(true)
+      picked?.classList.remove('picked')
+      picked = row
+      row.classList.add('picked')
+      row.scrollIntoView({ block: 'nearest' })
+      return true
+    }
 
     let meKey = ''
     let listKey = ''
     let cardKey = ''
+    let threadKey = ''
     return {
       room(roomName, here) {
         chip.replaceChildren(el('span', 'cup'), el('span', 'chip-name', roomName), el('span', 'chip-count', `${here} here`))
+        // The cards across the top keep clear of this chip.
+        document.body.style.setProperty('--chip', `${chip.offsetWidth + 22}px`)
         peopleBtn.count.textContent = String(here)
       },
       me(p, url) {
@@ -130,9 +204,39 @@
           }
         }
       },
+      // The room's messages, oldest at the top, each in full under who sent
+      // it, who it's for and when. A list read to its foot stays there as
+      // new ones come in.
+      messages(ms) {
+        const key = JSON.stringify(ms.map((m) => [m.seq, m.ago, m.url.length]))
+        if (key === threadKey) return
+        threadKey = key
+        const atFoot = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 24
+        const was = picked?.dataset.seq
+        thread.replaceChildren()
+        picked = null
+        if (!ms.length) thread.append(el('p', 'empty', 'Nothing said in the room yet.'))
+        for (const m of ms) {
+          const row = el('div', 'msg')
+          row.dataset.seq = String(m.seq)
+          const top = el('div', 'msg-top')
+          const who = el('div', 'msg-who')
+          who.append(el('div', 'msg-name', m.from), el('div', 'msg-sub', [m.label, m.ago].filter(Boolean).join(' · ')))
+          top.append(face(m.url, m.colour, 28), who)
+          row.append(top, words(m.body))
+          if (String(m.seq) === was) {
+            row.classList.add('picked')
+            picked = row
+          }
+          thread.append(row)
+        }
+        if (atFoot) thread.scrollTop = thread.scrollHeight
+      },
+      read,
       // Cards for the people beside you, as gather-style tiles across the top.
+      // A card opens what its person last said, whole, in the message list.
       nearby(ps) {
-        const key = ps.map((p) => `${p.name}|${p.state}|${p.said}|${p.ago}`).join('\n')
+        const key = ps.map((p) => `${p.name}|${p.state}|${p.said}|${p.saidSeq}|${p.ago}`).join('\n')
         if (key === cardKey) return
         cardKey = key
         cards.replaceChildren()
@@ -146,9 +250,20 @@
           who.append(sub)
           top.append(face(p.url, p.colour, 40), who)
           card.append(top)
-          if (p.said) card.append(el('p', 'card-said', p.said), el('div', 'card-ago', p.ago))
-          else card.append(el('p', 'card-said quiet', 'Nothing said in the room yet.'))
+          if (!p.said) {
+            card.append(el('p', 'card-said quiet', 'Nothing said in the room yet.'))
+            cards.append(card)
+            continue
+          }
+          const said = el('p', 'card-said', p.said)
+          const foot = el('div', 'card-foot')
+          foot.append(el('span', 'card-ago', p.ago))
+          card.append(said, foot)
           cards.append(card)
+          if (p.saidSeq == null) continue
+          card.classList.add('opens')
+          card.onclick = () => read(p.saidSeq)
+          if (said.scrollHeight > said.clientHeight + 1) foot.append(el('span', 'more', 'Show more'))
         }
       },
       hint(text) {
@@ -157,6 +272,15 @@
       },
       get panelOpen() {
         return open
+      },
+      get panelWidth() {
+        return panel.offsetWidth
+      },
+      get reading() {
+        return open && view === 'messages'
+      },
+      closePanel() {
+        setOpen(false)
       },
     }
   }

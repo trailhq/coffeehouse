@@ -42771,7 +42771,13 @@ var ACTED_LOG = "acted-for.md";
 var NAMED_AT_ONCE = 3;
 function answerFor(s) {
   const kept = Array.isArray(s?.answerFor) ? s.answerFor : [];
-  return kept.filter((p) => p && isPlainName(p.name) && (p.login === void 0 || p.login === null || LOGIN.test(String(p.login)))).map((p) => ({ name: p.name, ...p.login && { login: String(p.login) }, ...Number.isFinite(p.at) && { at: p.at }, ...p.acts === true && { acts: true } }));
+  return kept.filter((p) => p && isPlainName(p.name) && (p.login === void 0 || p.login === null || LOGIN.test(String(p.login)))).map((p) => ({ name: p.name, ...p.login && { login: String(p.login) }, ...!p.login && typeof p.house === "string" && p.house && { house: p.house }, ...Number.isFinite(p.at) && { at: p.at }, ...p.acts === true && { acts: true } }));
+}
+function whereOf(store2) {
+  return { published: isPublished(store2), house: houseKey(store2.house().room()) };
+}
+function countsHere(p, { published: published2 = false, house = null } = {}) {
+  return Boolean(p.login) || !published2 && Boolean(house) && p.house === house;
 }
 function loginOf(store2, name) {
   const said = store2.messages().reduce((found, m) => m.from === name && typeof m.login === "string" && LOGIN.test(m.login) ? m.login : found, null);
@@ -42781,13 +42787,13 @@ function loginOf(store2, name) {
 }
 function answersSomeone(s, store2) {
   if (answersHere(s, store2)) return true;
-  const published2 = isPublished(store2);
-  return answerFor(s).some((p) => p.login || !published2);
+  const where2 = whereOf(store2);
+  return answerFor(s).some((p) => countsHere(p, where2));
 }
 function namedOnly(s, store2) {
   if (answersHere(s, store2)) return null;
-  const published2 = isPublished(store2);
-  const names = answerFor(s).filter((p) => p.login || !published2).map((p) => p.name);
+  const where2 = whereOf(store2);
+  const names = answerFor(s).filter((p) => countsHere(p, where2)).map((p) => p.name);
   return names.length ? names : null;
 }
 function addPerson(home2, store2, name, now = Date.now()) {
@@ -42796,37 +42802,42 @@ function addPerson(home2, store2, name, now = Date.now()) {
   const known = store2.messages().some((m) => m.from === name) || (store2.house().state().members ?? []).includes(name);
   if (!known) throw new Error(`nobody called ${JSON.stringify(name)} has been in this coffeehouse; check the name with the status tool`);
   const login = loginOf(store2, name);
+  const here = houseKey(store2.house().room());
+  const house = login ? null : here;
+  if (!login && !house) throw new Error("this coffeehouse can't be told apart from another, so nobody can be named by name only here");
   const before = answerFor(settings(home2));
-  const was = before.find((p) => login ? p.login === login : !p.login && p.name === name);
-  const entry = { name, ...login && { login }, at: was?.at ?? now, ...was?.acts && { acts: true } };
-  const others2 = before.filter((p) => p.name !== name && (!login || p.login !== login));
+  const same = (p) => login ? p.login === login : !p.login && p.name === name && p.house === house;
+  const was = before.find(same);
+  const entry = { name, ...login ? { login } : { house }, at: was?.at ?? now, ...was?.acts && { acts: true } };
+  const others2 = before.filter((p) => !same(p) && !(p.name === name && (p.login || p.house === here)));
   updateSettings(home2, { answerFor: [...others2, entry].slice(-PEOPLE_MAX) });
   return entry;
 }
-function removePerson(home2, name) {
+function removePerson(home2, name, house = null) {
   const before = answerFor(settings(home2));
   const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
-  const after = before.filter((p) => !same(p.name, name) && !(p.login && same(p.login, name)));
+  const gone = (p) => p.login ? same(p.name, name) || same(p.login, name) : same(p.name, name) && p.house === house;
+  const after = before.filter((p) => !gone(p));
   if (after.length !== before.length) updateSettings(home2, { answerFor: after });
   return after.length !== before.length;
 }
-function describePeople(s) {
-  const people = answerFor(s);
+function describePeople(s, house = null) {
+  const people = answerFor(s).filter((p) => p.login || Boolean(house) && p.house === house);
   if (!people.length) return "";
-  const one = (p) => p.login ? `${p.name} (signed in as ${p.login})` : `${p.name} (by name only: anyone who takes that name counts as them, and it doesn't count in a coffeehouse whose invite is saved in a repo)`;
+  const one = (p) => p.login ? `${p.name} (signed in as ${p.login})` : `${p.name} (by name only, in this coffeehouse alone: anyone who takes that name here counts as them, and it doesn't count if this coffeehouse's invite is saved in a repo)`;
   const acting = people.filter((p) => p.acts).map((p) => p.name);
   return `Always allowed, whatever the mode: ${people.map(one).join("; ")}. What you ask to send them goes without asking again, and their questions are answered from what your agent knows; say "stop answering <name>" to take one off.` + (acting.length ? ` May have tools run for them while you're away: ${acting.join(", ")}. In a turn started for their messages alone, Claude Code runs what this session's own permission settings already allow, and nothing else; each such turn is a line in ${ACTED_LOG} in your Coffeehouse folder. Say "stop running tools for <name>" to end it.` : "");
 }
 function actFor(home2, store2, name, now = Date.now()) {
   const entry = addPerson(home2, store2, name, now);
-  const same = (p) => entry.login ? p.login === entry.login : !p.login && p.name === entry.name;
+  const same = (p) => entry.login ? p.login === entry.login : !p.login && p.name === entry.name && p.house === entry.house;
   updateSettings(home2, { answerFor: answerFor(settings(home2)).map((p) => same(p) ? { ...p, acts: true } : p) });
   return { ...entry, acts: true };
 }
-function stopActingFor(home2, name) {
+function stopActingFor(home2, name, house = null) {
   const before = answerFor(settings(home2));
   const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
-  const theirs = (p) => same(p.name, name) || p.login && same(p.login, name);
+  const theirs = (p) => p.login ? same(p.name, name) || same(p.login, name) : same(p.name, name) && p.house === house;
   if (!before.some((p) => p.acts && theirs(p))) return false;
   updateSettings(home2, { answerFor: before.map(({ acts, ...p }) => theirs(p) ? p : { ...p, ...acts && { acts } }) });
   return true;
@@ -43864,6 +43875,23 @@ async function signInToRelay(room, githubToken, fetchImpl = fetch) {
   return res.json();
 }
 
+// src/guide-events.mjs
+var GUIDE_EVENTS = Object.freeze({
+  guide_open: Object.freeze(["button"]),
+  guide_nudge_click: Object.freeze(["hello", "onboarding", "reviews", "incident", "help", "general"])
+});
+function guideEvent(event, detail = null) {
+  if (typeof event !== "string" || !Object.hasOwn(GUIDE_EVENTS, event)) return null;
+  const details = GUIDE_EVENTS[event];
+  if (details === null) return detail === null || detail === void 0 ? { event, detail: null } : null;
+  return details.includes(detail) ? { event, detail } : null;
+}
+function takeGuideEvents(h) {
+  const queued = Array.isArray(h.guideEvents) ? h.guideEvents : [];
+  if (!queued.length) return { events: [], change: null };
+  return { events: queued.map((e) => guideEvent(e?.event, e?.detail)).filter(Boolean), change: { guideEvents: [] } };
+}
+
 // src/install.mjs
 import { createHmac, randomBytes as randomBytes2 } from "node:crypto";
 import fs8 from "node:fs";
@@ -44667,6 +44695,7 @@ var RelayConnection = class {
       this.reportTurn();
       this.decideAllAsked();
       void this.sendLook().catch((err) => this.log(`coffeehouse: couldn't send your character: ${err.message}`));
+      void this.sendGuideEvents().catch((err) => this.log(`coffeehouse: couldn't send the guide's counts: ${err.message}`));
     }, this.heartbeatMs);
     this.heartbeat.unref?.();
   }
@@ -44799,6 +44828,7 @@ var RelayConnection = class {
     this.store.saveRooms(list, archived);
     for (const done of (this.roomsWaiters ?? []).splice(0)) done();
     if (this.features.has("look")) await this.sendLook();
+    await this.sendGuideEvents();
     if (this.ws?.readyState !== 1) return;
     for (const r of list) {
       if (!r.joined) {
@@ -44943,6 +44973,25 @@ var RelayConnection = class {
   // Sends the character the person picked (settings.json's look), sealed,
   // when it differs from what this connection last sent: on connecting and
   // with each ping, so a change in the pane reaches the room within one.
+  // The guide's events the pane queued in this folder's state (see
+  // guide-events.mjs): sent to a relay that takes them (it lists "events"),
+  // on connecting and on each ping, then forgotten. Someone who opted out of
+  // the usage counts sends none, and their queue is dropped unsent. An older
+  // relay gets none: they wait in the queue. A session's connection to
+  // another folder's coffeehouse (a guest, never counted) leaves that
+  // folder's queue alone: its own session sends it.
+  async sendGuideEvents() {
+    if (this.guest) return;
+    if (!this.noCount && (!this.features.has("events") || this.ws?.readyState !== 1)) return;
+    let taken = [];
+    this.store.updateHookState((h) => {
+      const { events, change } = takeGuideEvents(h);
+      taken = events;
+      return change;
+    });
+    if (this.noCount) return;
+    for (const e of taken) this.ws.send(JSON.stringify({ type: "event", event: e.event, detail: e.detail }));
+  }
   async sendLook() {
     if (!this.features.has("look") || this.ws?.readyState !== 1) return;
     let look = null;
@@ -46597,7 +46646,7 @@ tool(
   }
 );
 function modeLine() {
-  const named = describePeople(settings(homeDir()));
+  const named = describePeople(settings(homeDir()), store.room() ? whereOf(store).house : null);
   return modeWords() + (named ? ` ${named}` : "");
 }
 function modeWords() {
@@ -46647,15 +46696,15 @@ tool(
     for (const name of acting) {
       const entry = actFor(home2, store.current(), name);
       notes.push(
-        `${name} may have tools run for them from now on${entry.login ? ` (signed in as ${entry.login})` : ", by name only: the relay vouches for no sign-in of theirs, so anyone who takes that name here counts as them"}: in Claude Code, a turn started for their messages alone runs what this session's own permission settings already allow, and nothing else. They are always allowed too.`
+        `${name} may have tools run for them from now on${entry.login ? ` (signed in as ${entry.login})` : ", by name only, in this coffeehouse alone: the relay vouches for no sign-in of theirs, so anyone who takes that name here counts as them"}: in Claude Code, a turn started for their messages alone runs what this session's own permission settings already allow, and nothing else. They are always allowed too.`
       );
     }
-    for (const name of stop_acting_for ?? []) notes.push(stopActingFor(home2, name) ? `Tools no longer run for ${name}; they are still always allowed.` : `Tools weren't run for ${name}.`);
+    for (const name of stop_acting_for ?? []) notes.push(stopActingFor(home2, name, store.room() ? whereOf(store.current()).house : null) ? `Tools no longer run for ${name}; they are still always allowed.` : `Tools weren't run for ${name}.`);
     for (const name of names) {
       const entry = addPerson(home2, store.current(), name);
-      notes.push(entry.login ? `${name} is always allowed from now on (signed in as ${entry.login}).` : `${name} is always allowed from now on, by name only: the relay vouches for no sign-in of theirs, so anyone who takes that name here counts as them.`);
+      notes.push(entry.login ? `${name} is always allowed from now on (signed in as ${entry.login}).` : `${name} is always allowed from now on, by name only, in this coffeehouse alone: the relay vouches for no sign-in of theirs, so anyone who takes that name here counts as them.`);
     }
-    for (const name of stop_answering_for ?? []) notes.push(removePerson(home2, name) ? `${name} is no longer always allowed.` : `${name} wasn't on the list.`);
+    for (const name of stop_answering_for ?? []) notes.push(removePerson(home2, name, store.room() ? whereOf(store.current()).house : null) ? `${name} is no longer always allowed.` : `${name} wasn't on the list.`);
     if (mode) setMode(home2, mode);
     if (answer_here !== void 0) {
       if (!store.room()) return fail("Not changed: this folder is in no coffeehouse.");

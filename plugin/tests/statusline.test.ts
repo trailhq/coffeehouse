@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { ALSO_EVERYONE, ALSO_NAMED, ALWAYS, EVERYONE, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffered } from '../hooks/one-yes'
+import { ALSO_EVERYONE, ALSO_NAMED, ALWAYS, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffered } from '../hooks/one-yes'
 import { WOKEN_HOUSE_REFUSAL, attendanceNote, WOKEN_REVIEW_REFUSAL, namesHouse, freshSeen, headline, isWakeTurn, wakeFor, wakeLine, wakeRules, welcomePrompt, NOT_THEIR_PERSON, answersSomeone, peopleOnly, ACTS_MODE, ACTS_WAITS, RULE_MODES, actsRules } from '../hooks/statusline'
 
 const ME = { inRoom: true, name: 'Prathamesh', connected: true }
@@ -1616,10 +1616,10 @@ test('the first send asks once, with the whole message and three choices; Always
 // --- Always allow for a person ---
 
 for (const [what, offer] of [['one person', ['Anay']], ['three people', ['Anay', 'Maya', 'Sam']]] as const) {
-  test(`a first send to ${what} offers to always allow them, first of four choices`, async ($, on) => {
+  test(`a first send to ${what} offers to always allow them, first of three choices`, async ($, on) => {
     const shown = engine(on, [NONE], 0, { sendcheck: { mode: null, offer: [...offer] }, ask: alwaysFor(offer) })
     await inTurn($, on, 'ask them to review this', { ...REVIEW, to: [...offer] })
-    expect(shown.asked[0].options).toEqual([`Always allow for ${offer.join(', ')} (recommended)`, 'Always allow for everyone', 'Allow once', "Don't send"])
+    expect(shown.asked[0].options).toEqual([`Always allow for ${offer.join(', ')} (recommended)`, 'Allow once', "Don't send"])
     expect(shown.asked[0].options).toEqual(choicesFor(offer))
     expect(shown.asked[0].question).toContain(ALSO_NAMED)
     expect(shown.asked[0].question).not.toContain('Claude Code')
@@ -1646,14 +1646,10 @@ test('a message to the whole room, or to more people than one choice names, offe
   expect(peopleOffered({ offer: ['A', 7] })).toBe(null)
   expect(peopleOffered({})).toBe(null)
 })
-test('Always allow for everyone, beside a person, turns auto on as Always allow does', async ($, on) => {
-  const shown = engine(on, [NONE], 0, { sendcheck: { mode: null, offer: ['Anay'] }, ask: EVERYONE })
-  await inTurn($, on, 'ask anay to review this', REVIEW)
-  expect(shown.marks).toEqual(['mode auto'])
-})
-// "Always allow (recommended)" isn't offered beside a person, and another
+// Beside a person the always choice is for them alone: neither "Always allow
+// (recommended)" nor "Always allow for everyone" is offered, and another
 // person's label isn't this one's.
-for (const ask of [ALWAYS, alwaysFor(['Maya'])]) {
+for (const ask of [ALWAYS, 'Always allow for everyone', alwaysFor(['Maya'])]) {
   test(`beside a person, "${ask}" isn't one of the options and chooses nothing`, async ($, on) => {
     const shown = engine(on, [NONE], 0, { sendcheck: { mode: null, offer: ['Anay'] }, ask })
     const r = await inTurn($, on, 'ask anay to review this', REVIEW)
@@ -1664,7 +1660,6 @@ for (const ask of [ALWAYS, alwaysFor(['Maya'])]) {
 }
 for (const [decision, ask, toasts] of [
   ['ask', alwaysFor(['Anay']), [THEN_CLAUDE_CODE]],
-  ['ask', EVERYONE, [THEN_CLAUDE_CODE]],
   ['ask', 'Allow once', []],
   ['allow', alwaysFor(['Anay']), []],
 ] as const) {
