@@ -619,7 +619,7 @@ export const LOOKS_SECRET =
 export const PASSED_ON =
   "coffeehouse: not sent. This question was already passed to your user, and only they can answer it now. When they tell you their answer, send it."
 export const ANSWERS_WAIT =
-  'coffeehouse: not sent. Strangers may be able to ask in this coffeehouse (status says why), so answers here wait for your user even in auto. Show them your draft and end the turn.'
+  "coffeehouse: not sent. This coffeehouse's invite is saved in a repo, so anyone who can open the repo can ask, and answers here wait for your user even in auto. Show them your draft and end the turn."
 export const NOBODY_ANSWERS =
   'coffeehouse: not sent. Nobody is at this session (a scheduled task, or one another program or agent started), so it answers no teammate. Leave the question: your user sees it in their own session.'
 export const NOT_ASKED =

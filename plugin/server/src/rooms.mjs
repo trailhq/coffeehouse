@@ -336,9 +336,6 @@ export function publishedRoomId(dir, userHome = os.homedir()) {
   return isSpareFolder(dir) || repoRoot(dir, userHome) === null ? null : publishedNear(dir, userHome)?.room ?? null;
 }
 
-// Whether a folder is in a repo, by the same rule.
-export const inRepo = (dir, userHome = os.homedir()) => !isSpareFolder(dir) && repoRoot(dir, userHome) !== null;
-
 // A repo's room as the pane lists it; its invite only when it's this
 // session's folder's.
 function openRoom(found, here, userHome) {

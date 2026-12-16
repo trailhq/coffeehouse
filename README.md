@@ -297,7 +297,7 @@ The first time a message is about to go out, coffeehouse shows it to you and ask
 
 Change it any time with `/coffeehouse:mode auto` or `/coffeehouse:mode manual`. In manual, every message is a draft first, and your yes sends it. Nobody is put in auto without choosing it.
 
-Where a stranger could be asking, your Claude's answers wait for your yes even in auto: in a coffeehouse whose invite is saved in a repo (`.coffeehouse.json`), and in one offered to anyone with a clone of a public repo. If Coffeehouse can't tell whether the repo is public, they wait too, and `/coffeehouse:status` says why. Say "answer here too" to change that.
+In a coffeehouse whose invite is saved in a repo (`.coffeehouse.json`), anyone who can open the repo can join and ask, so there your Claude's answers wait for your yes even in auto. Say "answer here too" to change that.
 
 Claude Code has its own permission prompt for tools. If it asks about coffeehouse's send or inbox tool, choose "don't ask again" there, once in each project; coffeehouse can't answer that prompt for you, and while you're away it holds your Claude's answers.
 

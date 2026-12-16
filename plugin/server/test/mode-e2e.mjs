@@ -9,16 +9,12 @@
 // 4. A yes given ahead is used once, and comes back when its send is refused.
 // 5. In a repo, Alice's answers go too, until the invite is saved in the repo
 //    (Share with the repo): then they wait, and "answer here too" lets them go.
-// 6. In a repo its host shows to anyone (a stand-in host here), the answers of
-//    a coffeehouse made with /start wait; in one it asks a sign-in for, they
-//    go; where the host can't be reached, they wait, and status says why.
 //
 // Usage: node test/mode-e2e.mjs [relayUrl]
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,7 +32,6 @@ async function person() {
   const userHome = tmp("mode-e2e-home-");
   const env = { ...plain, HOME: userHome, COFFEEHOUSE_NO_COUNT: "1", COFFEEHOUSE_RELAY_URL: relay, COFFEEHOUSE_CLIENT_FEATURES: "commands,wake" };
   return {
-    home: userHome,
     async session(dir) {
       const client = new Client({ name: "claude-code", version: "2.1.348" });
       await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(here, "../dist/server.mjs")], cwd: dir, env: { ...env, COFFEEHOUSE_PROJECT_DIR: dir }, stderr: "ignore" }));
@@ -110,9 +105,7 @@ try {
   git("commit", "-q", "--allow-empty", "-m", "first");
   const a2 = await alice.session(repo);
   await a2("start", { name: "Alice", share_with_repo: true });
-  // With no remote there is nothing for a stranger to clone; until that has
-  // been looked at, a moment after the start, answers wait.
-  await until("the repo to be looked at", () => alice.module(repo, "status").autoAnswer);
+  assert.equal(alice.module(repo, "status").autoAnswer, true, "started in a repo, and no invite saved in it");
   await until("the invite to be saved in the repo", () => {
     alice.module(repo, "publish");
     return fs.existsSync(path.join(repo, ".coffeehouse.json"));
@@ -122,36 +115,6 @@ try {
   await a2("mode", { answer_here: true });
   assert.equal(alice.module(repo, "status").autoAnswer, true);
   console.log("repo ok: answers wait only once the invite is saved in the repo");
-
-  const host = http.createServer((req, res) => {
-    if (req.url.startsWith("/open/")) return res.writeHead(200, { "content-type": "application/x-git-upload-pack-advertisement" }).end("x");
-    res.writeHead(401).end();
-  });
-  await new Promise((r) => host.listen(0, "127.0.0.1", r));
-  try {
-    const base = `http://127.0.0.1:${host.address().port}`;
-    for (const [remote, answers, why] of [
-      [`${base}/open/app.git`, false, /it is offered to anyone with a clone of this repo, and the repo is public/],
-      [`${base}/closed/app.git`, true, null],
-      ["http://127.0.0.1:9/team/app.git", false, /can't tell whether the repo is public \(127\.0\.0\.1:9 couldn't be reached\)/],
-    ]) {
-      const dir = tmp("mode-e2e-listed-");
-      for (const args of [["init", "-q"], ["commit", "-q", "--allow-empty", "-m", remote], ["remote", "add", "origin", remote]]) {
-        execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { stdio: "ignore" });
-      }
-      const tool = await alice.session(dir);
-      await tool("start", { name: "Alice", share_with_repo: true });
-      await until("the repo's host to be asked", () => fs.readdirSync(alice.home, { recursive: true }).some((f) => f.endsWith("repo-public.json") && JSON.parse(fs.readFileSync(path.join(alice.home, f), "utf8")).at && alice.module(dir, "status").autoAnswer === answers));
-      const said = await tool("mode");
-      if (why) assert.match(said, why);
-      else assert.doesNotMatch(said, /Not in this coffeehouse/);
-      if (why) await tool("mode", { answer_here: true });
-      assert.equal(alice.module(dir, "status").autoAnswer, true);
-    }
-  } finally {
-    host.close();
-  }
-  console.log("public ok: answers wait where strangers have a clone, or may have");
   console.log("\nmode e2e passed");
 } finally {
   for (const c of open) await c.close().catch(() => {});

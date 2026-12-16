@@ -12,16 +12,14 @@ import { fileURLToPath } from "node:url";
 import { newKey } from "../src/crypto.mjs";
 import { needsYou } from "../src/inbox.mjs";
 import { encodeInvite } from "../src/invite.mjs";
-import { addOkay, answersHere, strangersMayAsk, asksToAnswer, decides, decisionWaiting, isAbout, looksSecret, modeOf, noteSentForYou, okayFor, okays, passedOn, returnOkay, sentForYou, setAnswerHere, setMode, takeOkay } from "../src/mode.mjs";
-import { checkRepoPublic } from "../src/repo-public.mjs";
+import { addOkay, answersHere, asksToAnswer, decides, decisionWaiting, isAbout, looksSecret, modeOf, noteSentForYou, okayFor, okays, passedOn, returnOkay, sentForYou, setAnswerHere, setMode, takeOkay } from "../src/mode.mjs";
 import { Store, settings, updateSettings } from "../src/store.mjs";
 
 const HOOK = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "hooks", "check-inbox.mjs");
 const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
 const DAY = 24 * 60 * 60 * 1000;
 
-// isPublic: what the repo's host said of it, as checkRepoPublic keeps it.
-function room({ published = false, repo = published, isPublic, saved = {} } = {}) {
+function room({ published = false, repo = published, saved = {} } = {}) {
   const userHome = tmp("coffeehouse-mode-home-");
   const home = path.join(userHome, ".coffeehouse");
   const folder = tmp("coffeehouse-mode-proj-");
@@ -30,7 +28,6 @@ function room({ published = false, repo = published, isPublic, saved = {} } = {}
   if (repo) execFileSync("git", ["init", "-q", folder]);
   store.saveRoom({ ...creds, name: "Alex", member: "m".repeat(43), ...saved });
   if (published) fs.writeFileSync(path.join(folder, ".coffeehouse.json"), JSON.stringify({ invite: encodeInvite(creds) }));
-  if (isPublic !== undefined) store.writeJson("repo-public.json", { key: "k", public: isPublic, ...(isPublic === null && { why: "git.example couldn't be reached" }), at: Date.now(), tried: Date.now() });
   return { userHome, home, folder, store };
 }
 const ask = (seq, extra = {}) => ({ seq, ts: Date.now(), from: "Priya", kind: "ask", body: `question ${seq}`, to: ["Alex"], ...extra });
@@ -79,7 +76,7 @@ test("where a repo publishes the coffeehouse, answers wait even in auto, until t
 // the repo's clones, and the listing once the relay took it.
 test("a coffeehouse made with /start isn't published, in a folder with no repo or in one", () => {
   for (const repo of [false, true]) {
-    const { home, store, folder } = room({ repo, isPublic: false, saved: { creator: true, repoShare: true, ...(repo && { registered: ["abc:public"] }) } });
+    const { home, store, folder } = room({ repo, saved: { creator: true, repoShare: true, ...(repo && { registered: ["abc:public"] }) } });
     setMode(home, "auto");
     assert.equal(answersHere(settings(home), store), true, "Alex's answers go");
     assert.equal(fs.existsSync(path.join(folder, ".coffeehouse.json")), false);
@@ -89,51 +86,10 @@ test("a coffeehouse made with /start isn't published, in a folder with no repo o
   setMode(shared.home, "auto");
   assert.equal(answersHere(settings(shared.home), shared.store), false);
   // A repo that publishes another coffeehouse doesn't publish this one.
-  const other = room({ published: true, isPublic: false });
+  const other = room({ published: true });
   other.store.saveRoom({ ...other.store.room(), room: "r2" });
   setMode(other.home, "auto");
   assert.equal(answersHere(settings(other.home), other.store), true);
-});
-
-// Who may be asking where a coffeehouse is listed under a repo: anyone with a
-// clone, so a stranger when the repo is public.
-const STARTED = { creator: true, repoShare: true, registered: ["abc:public"] };
-for (const [what, options, because] of [
-  ["listed under a public repo", { repo: true, isPublic: true, saved: STARTED }, "public"],
-  ["listed under a repo that can't be told to be private", { repo: true, isPublic: null, saved: STARTED }, "unknown"],
-  ["listed under a repo not checked yet", { repo: true, saved: STARTED }, "unknown"],
-  ["joined by code in a public repo, where it may be listed", { repo: true, isPublic: true }, "public"],
-  ["listed under a private repo", { repo: true, isPublic: false, saved: STARTED }, null],
-  ["joined in a private repo", { repo: true, isPublic: false }, null],
-  ["started in a public repo and not shared with it", { repo: true, isPublic: true, saved: { creator: true } }, null],
-  ["started in a folder that is no repo", { saved: { creator: true, repoShare: true } }, null],
-  ["joined in a folder that is no repo", {}, null],
-]) {
-  test(`in auto, answers ${because ? "wait" : "go"} in a coffeehouse ${what}`, () => {
-    const r = room(options);
-    setMode(r.home, "auto");
-    assert.equal(strangersMayAsk(r.store)?.because ?? null, because);
-    assert.equal(answersHere(settings(r.home), r.store), because === null);
-    assert.equal(hook(r, "status").autoAnswer, because === null, "what wakes a session to answer reads the same");
-    setAnswerHere(r.home, "r1", true);
-    assert.equal(answersHere(settings(r.home), r.store), true, "answer here too");
-  });
-}
-
-test("a private coffeehouse in a public repo has no strangers in it", () => {
-  const r = room({ repo: true, isPublic: true, saved: STARTED });
-  r.store.updateState({ visibility: "private" });
-  setMode(r.home, "auto");
-  assert.equal(answersHere(settings(r.home), r.store), true);
-});
-
-test("an answer that a repo is private holds for a day, then counts as not known", async () => {
-  const r = room({ repo: true, saved: STARTED });
-  setMode(r.home, "auto");
-  execFileSync("git", ["-C", r.folder, "remote", "add", "origin", "https://git.example/a/b.git"]);
-  const t = Date.now() - DAY - 1000;
-  await checkRepoPublic(r.store, { now: t, fetchImpl: async () => new Response("", { status: 401 }) });
-  assert.equal(strangersMayAsk(r.store).because, "unknown");
 });
 
 // A scheduled task's session is never woken, and can't answer by reading the
