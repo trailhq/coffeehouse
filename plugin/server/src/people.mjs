@@ -33,6 +33,7 @@
 // here and never by the agent.
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { answersHere, isPublished, modeOf, passedOn } from "./mode.mjs";
 import { ASKED_HOLD_MS, isPlainName, settings, updateSettings } from "./store.mjs";
@@ -185,11 +186,17 @@ export function actsForNames(s, store) {
   return answerFor(s).filter((p) => p.acts && (p.login || !published)).map((p) => p.name);
 }
 
-// Which of the person's sessions this applies in. Every one today: the
-// person's own and their coffeehouse agent's alike. To keep it to an agent's
-// session (a Coffeehouse folder of its own), this is the one line to change.
-export function actsInSession(_home) {
-  return true;
+// Which of the person's sessions this applies in: only one with a Coffeehouse
+// folder of its own, which is what a coffeehouse agent is (skills/agent). The
+// person's own sessions, on the usual folder, stay words only: a teammate's
+// question never runs a tool in the checkout they are working in. A folder
+// that can't be told apart from the usual one counts as the usual one.
+export const ACTS_AGENT_ONLY =
+  "Not changed: tools run for a teammate only in a coffeehouse agent's session, which has a Coffeehouse folder of its own (/coffeehouse:agent makes one). Ask for it there.";
+export function actsInSession(home, userHome = os.homedir()) {
+  if (typeof home !== "string" || !home || typeof userHome !== "string" || !userHome) return false;
+  const at = path.resolve(home);
+  return ![".coffeehouse", ".unpair"].some((d) => at === path.resolve(userHome, d));
 }
 
 // Whether a turn nobody typed, woken from message `since` on, may run what

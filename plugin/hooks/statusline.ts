@@ -257,11 +257,13 @@ const COFFEEHOUSE_TOOLS = /^mcp__(?:plugin_.+_)?coffeehouse__/
 // answer it. Not in a permission mode that allows everything, where an allow
 // says nothing; a mode this list doesn't know, or one Claude Code never
 // said, holds the turn too.
-export const RULE_MODES = ['default', 'acceptEdits', 'plan', 'dontAsk', 'auto']
+// Not acceptEdits: there the session's own answer to a file edit is yes, and
+// a teammate's question must never change the person's files with nobody there.
+export const RULE_MODES = ['default', 'plan', 'dontAsk', 'auto']
 export const ACTS_WAITS =
   "coffeehouse: nobody is at the keyboard, and this session's own permission settings don't already allow this call, so it waits for your user. Don't try it another way: say in your answer what you couldn't do."
 export const ACTS_MODE =
-  "coffeehouse: nobody is at the keyboard, and this session's permission mode allows calls without checking them, or Claude Code didn't say which mode it is in, so no tool but Coffeehouse's own runs in this turn. Answer from what you know, and say what you couldn't check."
+  "coffeehouse: nobody is at the keyboard, and this session's permission mode allows calls or file edits without asking, or Claude Code didn't say which mode it is in, so no tool but Coffeehouse's own runs in this turn. Answer from what you know, and say what you couldn't check."
 // A call's own arguments, as the permission check reads them.
 function callInput(e: unknown): Record<string, unknown> {
   const { tool: _tool, tool_use_id: _id, agentId: _agent, requestMeta: _meta, ...input } = e as Record<string, unknown>

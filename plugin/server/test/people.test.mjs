@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { newKey } from "../src/crypto.mjs";
 import { encodeInvite } from "../src/invite.mjs";
 import { isPublished, modeOf, setMode } from "../src/mode.mjs";
-import { NAMED_AT_ONCE, actFor, actsFor, actsForNames, actsInSession, addPerson, answerFor, logActed, stopActingFor, answersAsker, answersSomeone, coversName, coversPerson, describePeople, namedAsksToAnswer, namedOnly, removePerson } from "../src/people.mjs";
+import { ACTS_AGENT_ONLY, NAMED_AT_ONCE, actFor, actsFor, actsForNames, actsInSession, addPerson, answerFor, logActed, stopActingFor, answersAsker, answersSomeone, coversName, coversPerson, describePeople, namedAsksToAnswer, namedOnly, removePerson } from "../src/people.mjs";
 import { Store, settings, updateSettings } from "../src/store.mjs";
 import { WAKE_MARK, actsRules, nextWake, noteWakeSince, peopleOnly, wakePrompt, wakeRules } from "../src/wake.mjs";
 import { startServer } from "./session.mjs";
@@ -22,9 +22,11 @@ const pluginRoot = path.resolve(here, "..", "..");
 const HOOK = path.join(pluginRoot, "hooks", "check-inbox.mjs");
 const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
 
-function room({ published = false } = {}) {
+// `agent`: a Coffeehouse folder of its own, as a coffeehouse agent has; the
+// only kind of session tools run for anyone in.
+function room({ published = false, agent = false } = {}) {
   const userHome = tmp("coffeehouse-people-home-");
-  const home = path.join(userHome, ".coffeehouse");
+  const home = agent ? path.join(userHome, ".coffeehouse-agents", "review") : path.join(userHome, ".coffeehouse");
   const folder = tmp("coffeehouse-people-proj-");
   const store = new Store(home, folder);
   const creds = { relayUrl: "http://127.0.0.1:9", room: "r1", token: "t", key: newKey() };
@@ -349,7 +351,7 @@ test("letting someone have tools run for them is a mark of its own: naming them 
 });
 
 test("a person bound to a login for the first time starts with words only", () => {
-  const { home, store } = room();
+  const { home, store } = room({ agent: true });
   store.appendMessage(ask(1, { from: "Rushabh" }));
   actFor(home, store, "Rushabh");
   store.appendMessage(ask(2, { from: "Rushabh", login: "someone-else" }));
@@ -358,7 +360,7 @@ test("a person bound to a login for the first time starts with words only", () =
 });
 
 test("a turn may run tools only when every message from anyone else since the wake's first is from a person so marked", () => {
-  const { home, store } = room();
+  const { home, store } = room({ agent: true });
   store.appendMessage(ask(1, { from: "Rushabh" }));
   store.appendMessage(ask(2, { from: "Rushabh" }));
   actFor(home, store, "Rushabh");
@@ -377,11 +379,16 @@ test("a turn may run tools only when every message from anyone else since the wa
 
   stopActingFor(home, "Rushabh");
   assert.equal(actsFor(s(), store, { home, since: 4 }), null);
-  assert.equal(actsInSession(home), true, "every session of the person's today; the one line to change to keep it to an agent's");
+  assert.equal(actsInSession(home), true, "a Coffeehouse folder of its own: an agent's session");
+  assert.equal(actsInSession(path.join("/u/sam", ".coffeehouse"), "/u/sam"), false, "the person's own sessions stay words only");
+  assert.equal(actsInSession(path.join("/u/sam", ".unpair"), "/u/sam"), false, "and so does the folder's older name");
+  assert.equal(actsInSession(path.join("/u/sam", ".coffeehouse-agents", "review"), "/u/sam"), true);
+  assert.equal(actsInSession(undefined), false, "a folder that can't be read is the usual one");
+  assert.equal(actsFor(s(), store, { home: path.join(os.homedir(), ".coffeehouse"), since: 4 }), null, "so nothing opens there, whoever is marked");
 });
 
 test("by name only counts for nothing where a stranger can join", () => {
-  const { home, store } = room({ published: true });
+  const { home, store } = room({ published: true, agent: true });
   store.appendMessage(ask(1, { from: "Rushabh" }));
   store.appendMessage(ask(2, { from: "Maya", login: "maya-gh" }));
   actFor(home, store, "Rushabh");
@@ -394,9 +401,9 @@ test("by name only counts for nothing where a stranger can join", () => {
 });
 
 test("the mode tool marks and unmarks people, alone, and says who has it", async () => {
-  const r = room();
+  const r = room({ agent: true });
   r.store.appendMessage(ask(1));
-  const { client, call } = await startServer({ home: r.userHome, cwd: r.folder });
+  const { client, call } = await startServer({ home: r.userHome, cwd: r.folder, env: { COFFEEHOUSE_HOME: r.home } });
   try {
     for (const also of [{ mode: "auto" }, { answer_for: ["Priya"] }, { answer_here: true }]) {
       const both = await call("mode", { act_for: ["Priya"], ...also });
@@ -428,7 +435,7 @@ test("the mode tool marks and unmarks people, alone, and says who has it", async
 // What Claude Code's module asks before it lets a call go on to the
 // session's own permissions: `acts <wake's message> <session> [tool]`.
 test("the hook script says whether a woken turn may run tools, from the store at every call, and writes its line", () => {
-  const r = room();
+  const r = room({ agent: true });
   r.store.appendMessage(ask(1));
   actFor(r.home, r.store, "Priya");
   assert.equal(hook(r, "status", [], {}, "wake").acts, true, "a turn woken now would be for Priya alone");
@@ -455,7 +462,7 @@ test("the hook script says whether a woken turn may run tools, from the store at
 });
 
 test("a wake's turn starts at the first unread message, whoever it is from", () => {
-  const r = room();
+  const r = room({ agent: true });
   r.store.appendMessage(ask(1, { from: "Sam", kind: "fyi", to: [] }));
   r.store.appendMessage(ask(2));
   actFor(r.home, r.store, "Priya");
@@ -467,7 +474,7 @@ test("a wake's turn starts at the first unread message, whoever it is from", () 
 });
 
 test("a log that can't be written holds the turn", () => {
-  const r = room();
+  const r = room({ agent: true });
   r.store.appendMessage(ask(1));
   actFor(r.home, r.store, "Priya");
   hook(r, "wake", ["1", "the rules", "s1"]);
@@ -479,7 +486,7 @@ test("a log that can't be written holds the turn", () => {
 });
 
 test("named without the mark stays words only", () => {
-  const r = room();
+  const r = room({ agent: true });
   r.store.appendMessage(ask(1));
   addPerson(r.home, r.store, "Priya");
   hook(r, "wake", ["1", "the rules", "s1"]);
@@ -489,7 +496,7 @@ test("named without the mark stays words only", () => {
 });
 
 test("Codex and Grok stay held: their gate can't ask the session's own verdict", () => {
-  const r = room();
+  const r = room({ agent: true });
   r.store.appendMessage(ask(1));
   actFor(r.home, r.store, "Priya");
   r.store.updateHookState({ wakeSinces: { 1: 1 } });
@@ -522,11 +529,32 @@ test("the rules of such a turn, and both wordings of them", () => {
 });
 
 test("the prompt hook's own rules for a wake, when the module's didn't arrive, say tools may run only in Claude Code", () => {
-  const r = room();
+  const r = room({ agent: true });
   r.store.appendMessage(ask(1));
   actFor(r.home, r.store, "Priya");
   hook(r, "session", [], {}, "wake");
   hook(r, "wake", ["1", "", "s1"]);
   const out = hook(r, "prompt", [], { prompt: `A new Coffeehouse message from "Priya" ${WAKE_MARK}. Coffeehouse started this turn to read it and answer for you; type anything to take over.` }, "wake");
   assert.ok(JSON.stringify(out).includes("let have tools run for them"), "Claude Code: the module asks the verdict");
+});
+
+test("in a session the person works in, nobody can be marked and nothing opens", async () => {
+  const r = room();
+  r.store.appendMessage(ask(1));
+  const { client, call } = await startServer({ home: r.userHome, cwd: r.folder });
+  try {
+    const refused = await call("mode", { act_for: ["Priya"] });
+    assert.equal(refused.isError, true);
+    assert.equal(refused.text, ACTS_AGENT_ONLY);
+    assert.deepEqual(actsForNames(settings(r.home), r.store), [], "nobody was marked");
+  } finally {
+    await client.close();
+  }
+  // Marked some other way, such as a settings file copied from an agent's
+  // folder: still held, since the folder is the usual one.
+  actFor(r.home, r.store, "Priya");
+  assert.notEqual(hook(r, "status", [], {}, "wake").acts, true, "a turn woken there is words only");
+  hook(r, "session", [], {}, "wake");
+  hook(r, "wake", ["1", "", "s1"]);
+  assert.notEqual(hook(r, "acts", ["1", "s1"])?.ok, true, "and no call is let through");
 });

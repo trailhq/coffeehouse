@@ -1951,7 +1951,8 @@ for (const mode of ['bypassPermissions', 'someNewMode', null]) {
 }
 test('the modes whose allow is a rule or a check of the call', () => {
   expect(RULE_MODES).not.toContain('bypassPermissions')
-  expect(RULE_MODES).toEqual(['default', 'acceptEdits', 'plan', 'dontAsk', 'auto'])
+  expect(RULE_MODES).not.toContain('acceptEdits')
+  expect(RULE_MODES).toEqual(['default', 'plan', 'dontAsk', 'auto'])
 })
 
 test("the mode is the one this turn's prompt hook said, never an earlier turn's", async ($, on) => {
