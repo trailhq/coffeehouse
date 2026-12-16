@@ -343,10 +343,15 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         </Box>
       )
     const m = mark(f)
+    // In a box that never shrinks and is one row tall: beside words too long
+    // to break (a link), a bare Text was squeezed to a letter's width, and
+    // its letters wrapped down the rows under it.
     return (
-      <Text key={key} backgroundColor={badgeColour(f.colour)} color={ON_BADGE} weight="semibold">
-        {f.isAgent ? `[${m}]` : ` ${m} `}
-      </Text>
+      <Box key={key} flexShrink={0} alignSelf="flex-start">
+        <Text backgroundColor={badgeColour(f.colour)} color={ON_BADGE} weight="semibold" wrap="truncate-end">
+          {f.isAgent ? `[${m}]` : ` ${m} `}
+        </Text>
+      </Box>
     )
   }
 
@@ -1389,7 +1394,11 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         {graphic || alone ? facesRow() : null}
         {moves && !graphic ? yoursOnTop() : null}
         {view.connected ? null : <Box key="offline-at" {...edge}>{small('offline', 'Reconnecting…')}</Box>}
-        <Box key="timeline" flexDirection="column" flexGrow={1} {...(graphic ? { justifyContent: 'flex-end' as const } : { gap: 'sm' as const, minHeight: 0 })}>
+        {/* In a terminal the pane is as tall as the window, so the messages
+            are the part that scrolls, as home's lists are: who is here, the
+            rooms and For you stay above them and the message box below.
+            Otherwise the terminal shows the pane's foot and cuts its top. */}
+        <Box key="timeline" flexDirection="column" flexGrow={1} {...(graphic ? { justifyContent: 'flex-end' as const } : { gap: 'sm' as const, minHeight: 0, overflowY: 'scroll' as const, paddingRight: 3 })}>
           {rows.length ? rows : alone && !onlyForYou ? aloneBlock() : <Box key="empty-at" {...edge}>{small('empty', onlyForYou ? 'Nothing waits on you.' : 'Nothing here yet. Say what you’re on below.')}</Box>}
         </Box>
       </Box>

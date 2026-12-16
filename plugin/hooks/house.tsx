@@ -516,6 +516,16 @@ function toFoot($: EngineInterface): void {
 // out of sight. Set as the pane opens; its first drawing with home does it, so a
 // coffeehouse not read yet when it opens still opens at the top.
 let topPending = false
+// In a terminal's room the messages scroll in a box of their own, which opens
+// at its top, the oldest: the newest is brought into view when it changes
+// (the pane opened, another room, a new message).
+let newestShown: string | null = null
+function toNewest($: EngineInterface, seq: number): void {
+  void (async () => {
+    await $.clock.sleep(60).catch(() => undefined)
+    await $.ui.scroll({ in: PANE, to: { key: `tl-${seq}-at` }, block: 'end' }).catch(() => undefined)
+  })()
+}
 function toTop($: EngineInterface): void {
   void $.ui.scroll({ in: PANE, to: 'start' }).catch(() => undefined)
 }
@@ -541,6 +551,7 @@ async function openHouse($: EngineInterface): Promise<void> {
   // size the person dragged to still wins, and a pane docked beside the
   // transcript ignores it.
   topPending = true
+  newestShown = null
   await $.ui.open({ id: PANE, title: TITLE, rows: 24 })
   toFoot($)
 }
@@ -630,6 +641,14 @@ export const houseHooks: Hooks = on => {
       )
     }
     const msgs = (await read($, heard)) ?? []
+    if (e.surface === 'terminal') {
+      const newest = msgs.reduce((n, m) => Math.max(n, m.seq), 0)
+      const mark = newest ? `${v.room ?? 'main'}:${newest}` : null
+      if (mark !== newestShown) {
+        newestShown = mark
+        if (newest) toNewest($, newest)
+      }
+    }
     const me = v.members.find(m => m.me)?.name ?? v.me?.who ?? null
     const showing = await read($, viewing)
     const there = showing ? ` in the coffeehouse "${showing.house}"` : ''
