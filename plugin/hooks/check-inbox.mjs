@@ -1451,6 +1451,12 @@ function printStatus() {
     // A private room is never told to main.
     toldMain: store.rid ? currentPrivate() || toldMainAbout(store.roomName()) : false,
     roomsKept: house.rooms().supported,
+    // main's newest message, for the pane's glimpse of it; the other rooms
+    // carry theirs in `rooms`.
+    ...(() => {
+      const last = lastSaid(house);
+      return last ? { mainLast: last } : {};
+    })(),
     elsewhere: store
       .elsewhere()
       .map((e) => ({ name: e.name, unread: unseen(e.id ? house.inner(e.id) : house), forMe: e.forMe, needsYou: needsYou(e.id ? house.inner(e.id) : house).length, ask: e.ask ? { from: plain(e.ask.from), quote: firstWords(e.ask.body) } : null }))
@@ -1464,6 +1470,12 @@ function printStatus() {
       people: (r.members ?? []).filter(isPlainName).length,
       by: plain(r.createdBy),
       at: Number.isFinite(r.lastTs) ? r.lastTs : 0,
+      // The newest message there, for the pane's glimpse; only in a room
+      // this folder can read.
+      ...(() => {
+        const last = r.joined && r.keyed !== false ? lastSaid(house.inner(r.id)) : null;
+        return last ? { last } : {};
+      })(),
       ...(r.visibility === "private" && { private: true, ...(r.keyed === false && { keyless: true }) }),
     })),
     // What is for me in my other coffeehouses on this computer, kept apart
@@ -1944,6 +1956,17 @@ function orderFresh(fresh) {
 // The person pressed Mark all read in the room pane, up to `seq`.
 // What's new in another room for its row: unread by Claude and not yet seen
 // in the pane, others' messages only.
+// A room's newest message from a person or an agent, as one short line:
+// who, the start of what they said, and how long ago.
+function lastSaid(s) {
+  try {
+    const m = [...s.messages()].reverse().find((x) => isPlainName(x.from) && typeof x.body === "string" && x.body.trim());
+    return m ? { from: m.from, quote: firstWords(readable(unsigned(m.body))), ago: ago(Date.now() - m.ts) } : null;
+  } catch {
+    return null;
+  }
+}
+
 function unseen(s) {
   const looked = s.hookState().lookedSeq ?? 0;
   return s.unread().filter((m) => m.seq > looked).length;

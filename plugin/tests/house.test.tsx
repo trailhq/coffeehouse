@@ -344,11 +344,16 @@ test('with Whose move, the coffeehouse is home: what is happening, your moves, w
   await pressKeyed(ui, 'pc-Prats')
   expect(await texts(ui)).toContain(LAUNCH)
   await pressKeyed(ui, 'back')
-  // A room's conversation is a page of its own under the coffeehouse, and back.
-  await pressKeyed(ui, 'home-room-main')
+  // Rooms is a tab: each room a card with its newest message, and a room's
+  // conversation opens from it; Back goes to Rooms, Activity to home.
+  await pressKeyed(ui, 'tab-rooms')
   expect(await texts(ui)).not.toContain("Here's what's up")
+  expect(await ui.find({ type: 'Button', key: 'room-main' })).toBeTruthy()
+  await pressKeyed(ui, 'room-general')
   expect(await texts(ui)).toContain(LAUNCH)
   await pressKeyed(ui, 'to-house')
+  expect(await ui.find({ type: 'Button', key: 'room-main' })).toBeTruthy()
+  await pressKeyed(ui, 'tab-activity')
   expect(await texts(ui)).toContain("Here's what's up")
   // A review opens with its one action, which starts the sentence in
   // Claude's prompt; the person presses Enter there.
@@ -386,9 +391,9 @@ test('in a terminal, who is here is one line on top, then For you', async ($, on
   // Who's here is one line of names, above For you.
   expect(at('Here')).toBeGreaterThan(-1)
   expect(at('Here')).toBeLessThan(at('For you'))
-  // The rooms are one line too, above For you, where no scroll is needed.
-  expect(at('Rooms')).toBeGreaterThan(at('Here'))
-  expect(at('Rooms')).toBeLessThan(at('For you'))
+  // Activity and Rooms are tabs on top, where no scroll is needed.
+  expect(at('Activity')).toBeGreaterThan(-1)
+  expect(at('Rooms')).toBeLessThan(at('Here'))
   expect(t).not.toContain("Here's what's up")
   expect(t.some(x => x.includes('Prats'))).toBe(true)
   await ui.unmount()
@@ -415,7 +420,8 @@ test('every screen opens from the room in one press and goes back to it', async 
   expect(await texts(ui)).toContain(LAUNCH)
   await pressKeyed(ui, 'close')
   expect(await texts(ui)).not.toContain('Add people to #general')
-  // ▾ lists every room; one not joined is looked into before joining.
+  // ▾ lists every room in a small menu over the room; one not joined is
+  // looked into before joining.
   await pressKeyed(ui, 'to-rooms')
   let t = await texts(ui)
   expect(t).toContain('3 people · not joined')
@@ -456,6 +462,61 @@ test("Who's here nests agents under their owner, and New agent starts the senten
   await pressKeyed(ui, 'back')
   expect(await texts(ui)).toContain('New agent')
   await ui.unmount()
+})
+
+test('a For you item you reply to stays, marked replied, until you leave home', async ($, on) => {
+  // Once the reply goes, the item counts as answered and the next read leaves it out.
+  const status = { ...STATUS } as Record<string, unknown>
+  const { calls } = await house($, on, 'desktop', true, status as unknown as Status)
+  Object.defineProperty(status, 'moves', { enumerable: true, get: () => (calls.length ? { ...MOVES, yours: [MOVES.yours[0]!] } : MOVES) })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // Reply opens a box right under the item.
+  await pressKeyed(ui, 'mv-seq_150_Prats-t-re')
+  expect(await ui.find({ type: 'Input', key: 'reply-150' })).toBeTruthy()
+  await ui.input({ key: 'reply-150', text: 'Staging first' })
+  expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'answer', reply_to: 150, body: 'Staging first' } })
+  const t = await texts(ui)
+  expect(t).toContain('Which relay do we deploy first?')
+  expect(t.some(x => x.includes('↩ Replied just now'))).toBe(true)
+  // The box goes once it's sent, and the item is still there to add to.
+  expect(await ui.find({ type: 'Input', key: 'reply-150' })).toBeFalsy()
+  await pressKeyed(ui, 'mv-seq_150_Prats-t-re')
+  expect(await ui.find({ type: 'Input', key: 'reply-150' })).toBeTruthy()
+  // Leaving home lets it go, and closes the box.
+  await pressKeyed(ui, 'pc-Prats')
+  await pressKeyed(ui, 'back')
+  expect(await texts(ui)).not.toContain('Which relay do we deploy first?')
+  expect(await ui.find({ type: 'Input', key: 'reply-150' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('a reply box left open closes when the pane opens again', async ($, on) => {
+  await house($, on, 'desktop', true, { ...STATUS, moves: MOVES } as unknown as Status)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await pressKeyed(ui, 'mv-seq_150_Prats-t-re')
+  expect(await ui.find({ type: 'Input', key: 'reply-150' })).toBeTruthy()
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  expect(await ui.find({ type: 'Input', key: 'reply-150' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('Done on a Waiting on item hides it on this computer, sends nothing, and holds next time', async ($, on) => {
+  const store: Record<string, unknown> = {}
+  const { calls } = await house($, on, 'desktop', true, { ...STATUS, moves: MOVES } as unknown as Status, store)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await texts(ui)).toContain('Can you try the invite link?')
+  await pressKeyed(ui, 'mv-seq_120_Anay-t-done')
+  expect(calls).toHaveLength(0)
+  expect(await texts(ui)).not.toContain('Can you try the invite link?')
+  expect(store.houseStopped).toEqual(['||seq:120|Anay|120'])
+  await ui.unmount()
+})
+
+test('a Waiting on item stopped before stays hidden as the pane opens', async ($, on) => {
+  await house($, on, 'desktop', true, { ...STATUS, moves: MOVES } as unknown as Status, { houseStopped: ['||seq:120|Anay|120'] })
+  const t = await texts(await $.ui.mount({ ...PANE, surface: 'desktop' }))
+  expect(t).not.toContain('Can you try the invite link?')
+  expect(t).toContain('Which relay do we deploy first?')
 })
 
 test('the message box sends what was typed: to the room, as a reply, and as an ask', async ($, on) => {
@@ -628,30 +689,32 @@ test('with Characters on, Settings lets you pick your own character, kept and un
 test('the name in the top row switches coffeehouse, with a count of what is for you in the others; ▾ stays rooms', async ($, on) => {
   await house($, on, 'desktop', true, WITH_HOUSES)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  // The banner under the top row says how much and where.
-  expect(await texts(ui)).toContain('2 for you in pricing')
+  // The count sits beside the name alone: no banner under the top row.
+  expect(await texts(ui)).not.toContain('2 for you in pricing')
   // ▾ lists this coffeehouse's rooms and nothing else.
   await pressKeyed(ui, 'to-rooms')
   expect((await ui.findAll({ type: 'Button' })).some(b => /^house-/.test(String(b.key)))).toBe(false)
   await pressKeyed(ui, 'to-rooms')
-  // The name opens your coffeehouses: this one, then the others.
+  // The name opens your coffeehouses as a small menu: this one, then the
+  // others, a line each with its count, over the screen it opened from.
   await pressKeyed(ui, 'to-houses')
+  expect(await ui.find({ type: 'Box', key: 'houses-menu' })).toBeTruthy()
   const listed = await texts(ui)
-  expect(listed).toContain('✓ this folder')
   expect(listed).toContain('pricing')
-  expect(listed).toContain('2 for you')
-  expect(listed).toContain('Rushabh asked you: “Is the export job still on the old queue?”')
-  expect(listed).toContain('Quiet')
-  // On this list the banner and the rooms make way.
-  expect(listed).not.toContain('2 for you in pricing')
-  expect(await ui.find({ type: 'Button', key: 'tab-general' })).toBeFalsy()
+  expect(listed).toContain('✓')
+  expect(listed).not.toContain('Quiet')
+  expect(await ui.find({ type: 'Button', key: 'house-pricing' })).toBeTruthy()
+  // The name again closes it.
+  await pressKeyed(ui, 'to-houses')
+  expect(await ui.find({ type: 'Box', key: 'houses-menu' })).toBeFalsy()
   await ui.unmount()
 })
 
 test('picking another coffeehouse switches the whole pane to it; Claude and this folder stay in their own', async ($, on) => {
   const { calls, switched, reads, filled } = await house($, on, 'desktop', true, WITH_HOUSES)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await pressKeyed(ui, 'away-banner')
+  await pressKeyed(ui, 'to-houses')
+  await pressKeyed(ui, 'house-pricing')
   // The top row, the rooms, the faces, For you and the timeline are pricing's.
   const shown = await texts(ui)
   expect(shown).toContain('pricing')
@@ -661,9 +724,7 @@ test('picking another coffeehouse switches the whole pane to it; Claude and this
   expect(shown).toContain('Is the export job still on the old queue?')
   expect(shown).toContain('Moved the nightly sync to 02:00')
   expect(reads.at(-1)).toEqual(['--house=pricing'])
-  // The banner now says what is for you in this folder's coffeehouse, and
-  // the box says where its words go.
-  expect(shown).toContain('1 for you in work')
+  // The box says where its words go.
   expect(shown).toContain('Goes out in pricing. Claude in this folder stays in work.')
   // What acts on this folder's coffeehouse alone isn't offered here.
   expect(await ui.find({ type: 'Button', key: 'invite-top' })).toBeFalsy()
@@ -682,8 +743,9 @@ test('picking another coffeehouse switches the whole pane to it; Claude and this
   expect(reads.at(-1)).toEqual(['--house=pricing', '--room=billing'])
   await ui.input({ key: 'say', text: 'Billing too' })
   expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'tell', body: 'Billing too', room: 'billing', house: 'pricing' } })
-  // The banner goes back to this folder's coffeehouse, with its own box.
-  await pressKeyed(ui, 'away-banner')
+  // The name goes back to this folder's coffeehouse, with its own box.
+  await pressKeyed(ui, 'to-houses')
+  await pressKeyed(ui, 'house-work')
   expect(await texts(ui)).toContain('#general')
   expect(await ui.find({ type: 'Button', key: 'invite-top' })).toBeTruthy()
   await ui.input({ key: 'say', text: 'Here again' })

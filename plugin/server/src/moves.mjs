@@ -154,7 +154,13 @@ export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set
     // No pull request: an ask is its own subject; an answer to it is a move
     // on it.
     if (m.kind === "ask" && !fromMe && toMe) add(`seq:${m.seq}`, m.from, m, null);
-    else if (m.kind === "ask" && fromMe && named(m).length) for (const who of named(m)) if (who !== me) add(`seq:${m.seq}`, who, m, null);
+    else if (m.kind === "ask" && fromMe && named(m).length) {
+      for (const who of named(m)) if (who !== me) add(`seq:${m.seq}`, who, m, null);
+    }
+    // Any other message addressed to me is mine to read and maybe answer,
+    // unless it replies to a question (it is a move on that one) or only
+    // says it was passed to me.
+    else if (m.kind !== "ask" && !fromMe && toMe && !m.passed && bySeq.get(m.reply_to)?.kind !== "ask") add(`seq:${m.seq}`, m.from, m, null);
   }
   // Replies count as moves on the item of the message they answer. One that
   // only says it was passed to the person isn't a move: it is still theirs.
@@ -186,10 +192,20 @@ export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set
       // reply; mine waits until they do.
       if (now - latest.ts > ASK_DAYS * DAY) continue;
       const ask = it.msgs[0];
+      const item = { ...base, who: it.other, line: firstLine(ask.body), ago: ago(now - ask.ts), at: ask.ts };
+      // A message to me that isn't a question: mine until I reply.
+      if (ask.kind !== "ask") {
+        if (!it.msgs.some((m) => m.from === me)) yours.push({ ...item, kind: "note" });
+        continue;
+      }
       // A reply from the other side, or a ✓ from someone it was asked of.
       const answered = it.msgs.some((m) => m !== ask && m.from !== ask.from) || (doneBy.get(ask.seq) ?? []).some((w) => w !== ask.from && (named(ask).includes(w) || w === it.other));
-      if (answered) continue;
-      const item = { ...base, who: it.other, line: firstLine(ask.body), ago: ago(now - ask.ts), at: ask.ts };
+      if (answered) {
+        // Their answer to my question is mine to read, until I reply or mark
+        // it done.
+        if (ask.from === me && latest.from !== me) yours.push({ ...base, who: it.other, kind: "answered", line: firstLine(latest.body), ago: ago(now - latest.ts), at: latest.ts });
+        continue;
+      }
       if (ask.from === me) waiting.push({ ...item, kind: "waiting" });
       else yours.push({ ...item, kind: "answer", ...(drafts.has(ask.seq) ? { draft: drafts.get(ask.seq) } : {}) });
       continue;
