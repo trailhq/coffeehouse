@@ -1,0 +1,326 @@
+// The process Claude Code starts as Coffeehouse's MCP server
+// (dist/supervisor.mjs, built from start-supervisor.mjs): it keeps the
+// agent's pipe open and runs the real server (dist/server.mjs) behind it, so
+// the server can move to a newer version in the middle of a session.
+//
+// Claude Code starts a plugin's server once per session and keeps it: an
+// update or /reload-plugins moves the hooks and the pane to the new files,
+// but the server keeps the code it started with until the session ends, and
+// the desktop app never restarts it. Here, every pollMs, the supervisor asks
+// its server whether a newer version is installed (the server decides, in
+// swap.mjs). At a quiet moment, with no call being answered and nothing held
+// for the person, it starts the newer server, gives it the session's
+// handshake as the agent sent it, holds any call that arrives meanwhile, and
+// then stops the old one. The agent sees one server that never went away:
+// - The tools stay the ones the session started with. A tool a newer version
+//   adds comes with the next session, and the agent is never told the list
+//   changed: the hooks and the pane that check each send (register.ts) may
+//   be older than the server, and know only those tools.
+// - It runs only a server inside the plugin's own install: the same folder,
+//   rewritten in place, or another version's folder beside it.
+// - A newer server that doesn't start, or that answers the handshake in
+//   another protocol version, is stopped and never tried again; the old one
+//   keeps serving.
+// - A server that stops on its own is started again. A call it was
+//   answering gets an error rather than no answer.
+//
+// This file never moves on itself during a session, so it does as little as
+// it can, uses only Node's own modules, and leaves every rule it can to the
+// server. What the two say to each other is additive, and unknown messages
+// are ignored, so any supervisor can run any later server:
+//   server → supervisor  { type: "ready", version }  started, and connected
+//                         to its relay if it is in a room
+//   supervisor → server  { type: "swap?" }
+//   server → supervisor  { type: "swap", to: { root, version, engine } | null, holds: [string] }
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+
+// More than this many stops on its own within CRASH_WINDOW_MS and the
+// supervisor gives up, as a server that keeps failing did before.
+const MAX_CRASHES = 3;
+const CRASH_WINDOW_MS = 60 * 1000;
+// How long a server stopped by the supervisor gets to close before it is killed.
+const STOP_MS = 5000;
+
+const STOPPED_MID_CALL = "Coffeehouse's server stopped while answering this. It has started again: try once more.";
+
+// engine: the server file to run first, <plugin>/server/dist/server.mjs.
+export function supervise({ engine, input = process.stdin, output = process.stdout, env = process.env, pollMs = 15000, askMs = 2000, startMs = 20000, readyMs = 10000, log = (line) => process.stderr.write(`${line}\n`) }) {
+  const hostPid = /^\d+$/.test(env.COFFEEHOUSE_HOST_PID ?? "") ? env.COFFEEHOUSE_HOST_PID : String(process.ppid);
+  let current = null;
+  let gen = 0;
+  // While a server starts, the agent's lines wait here.
+  let paused = true;
+  const queue = [];
+  // Calls the agent made that the current server hasn't answered, and the
+  // other way round.
+  const calls = new Map(); // key -> { id, method }
+  const asked = new Set();
+  // The session's handshake, as the agent sent it, and what came of it.
+  let initParams = null;
+  let initialized = false;
+  let protocolVersion = null;
+  let toolNames = null;
+  const refused = new Set();
+  const crashes = [];
+  let ended = false;
+  let asking = false;
+  let lastHolds = "";
+
+  const key = (id) => JSON.stringify(id);
+  const real = (p) => {
+    try {
+      return fs.realpathSync(p);
+    } catch {
+      return path.resolve(p);
+    }
+  };
+  const write = (line) => output.write(`${line}\n`);
+  const quiet = () => !paused && !asking && calls.size === 0 && asked.size === 0 && queue.length === 0;
+
+  function start(file, root) {
+    const c = { file, root, gen: gen++, ready: false, version: null, retired: false, waiters: [] };
+    c.child = spawn(process.execPath, [file], { env: { ...env, COFFEEHOUSE_HOST_PID: hostPid }, stdio: ["pipe", "pipe", "inherit", "ipc"] });
+    c.child.stdin.on("error", () => {});
+    let buffered = "";
+    c.child.stdout.setEncoding("utf8");
+    c.child.stdout.on("data", (chunk) => {
+      buffered += chunk;
+      let nl;
+      while ((nl = buffered.indexOf("\n")) >= 0) {
+        const line = buffered.slice(0, nl).replace(/\r$/, "");
+        buffered = buffered.slice(nl + 1);
+        fromServer(c, line);
+      }
+    });
+    c.child.on("message", (m) => {
+      if (m?.type === "ready") {
+        c.ready = true;
+        c.version = typeof m.version === "string" ? m.version : null;
+      }
+      for (const w of [...c.waiters]) w(m);
+    });
+    c.child.on("exit", (code, signal) => stopped(c, code, signal));
+    return c;
+  }
+
+  // The next IPC message from c that passes test, or null after ms.
+  function next(c, test, ms) {
+    return new Promise((resolve) => {
+      const done = (value) => {
+        clearTimeout(timer);
+        c.waiters = c.waiters.filter((w) => w !== waiter);
+        resolve(value);
+      };
+      const waiter = (m) => (m === EXITED ? done(null) : test(m) && done(m));
+      const timer = setTimeout(() => done(null), ms);
+      c.waiters.push(waiter);
+    });
+  }
+  const EXITED = Symbol("exited");
+
+  // A server started behind a session that is already going: it gets the
+  // agent's handshake, and its answer stays here.
+  async function handshake(c) {
+    if (initParams) {
+      const id = `coffeehouse-supervisor-${c.gen}`;
+      const answer = new Promise((resolve) => (c.onInit = resolve));
+      c.initId = id;
+      c.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method: "initialize", params: initParams })}\n`);
+      const res = await Promise.race([answer, new Promise((resolve) => setTimeout(() => resolve(null), startMs)), next(c, () => false, startMs + 1000)]);
+      if (c.exited) throw new Error(`it stopped as it started (${c.exited})`);
+      if (!res?.result) throw new Error(res?.error ? `it refused the handshake: ${res.error.message}` : "it didn't answer the handshake");
+      if (protocolVersion && res.result.protocolVersion !== protocolVersion) throw new Error(`it speaks protocol ${res.result.protocolVersion}, the session ${protocolVersion}`);
+      if (initialized) c.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+    }
+    if (!c.ready) await next(c, (m) => m?.type === "ready", readyMs);
+    if (c.exited) throw new Error(`it stopped as it started (${c.exited})`);
+  }
+
+  function fromServer(c, line) {
+    if (!line.trim()) return;
+    let msg = null;
+    try {
+      msg = JSON.parse(line);
+    } catch {}
+    if (msg && c.initId !== undefined && msg.id === c.initId && !("method" in msg)) return c.onInit?.(msg);
+    // A server starting or stopping speaks to no one.
+    if (c !== current || c.retired) return;
+    if (!msg || typeof msg !== "object" || Array.isArray(msg)) return write(line);
+    if ("method" in msg) {
+      if (msg.id !== undefined) asked.add(key(msg.id));
+      else if (msg.method === "notifications/tools/list_changed" && c.gen > 0) return;
+      return write(line);
+    }
+    const call = calls.get(key(msg.id));
+    calls.delete(key(msg.id));
+    if (call?.method === "initialize" && msg.result && !protocolVersion) protocolVersion = msg.result.protocolVersion;
+    if (call?.method === "tools/list" && Array.isArray(msg.result?.tools)) {
+      if (!toolNames) toolNames = new Set(msg.result.tools.map((t) => t.name));
+      else {
+        const kept = msg.result.tools.filter((t) => toolNames.has(t.name));
+        if (kept.length !== msg.result.tools.length) return write(JSON.stringify({ ...msg, result: { ...msg.result, tools: kept } }));
+      }
+    }
+    write(line);
+  }
+
+  function fromAgent(line) {
+    if (!line.trim()) return;
+    let msg = null;
+    try {
+      msg = JSON.parse(line);
+    } catch {}
+    if (msg?.method === "initialize" && msg.id !== undefined) initParams = msg.params ?? {};
+    if (msg?.method === "notifications/initialized") initialized = true;
+    if (paused || !current) return void queue.push({ line, msg });
+    deliver(line, msg);
+  }
+
+  function deliver(line, msg) {
+    if (msg && typeof msg === "object" && msg.id !== undefined) {
+      if ("method" in msg) calls.set(key(msg.id), { id: msg.id, method: msg.method });
+      else asked.delete(key(msg.id));
+    }
+    current.child.stdin.write(`${line}\n`);
+  }
+
+  function flush() {
+    paused = false;
+    while (queue.length && !paused) {
+      const { line, msg } = queue.shift();
+      deliver(line, msg);
+    }
+  }
+
+  function retire(c) {
+    c.retired = true;
+    c.child.stdin.end();
+    setTimeout(() => c.child.kill("SIGTERM"), STOP_MS).unref();
+  }
+
+  function stopped(c, code, signal) {
+    c.exited = signal ?? `code ${code}`;
+    for (const w of [...c.waiters]) w(EXITED);
+    if (c.retired || c !== current) return;
+    if (ended) process.exit(code ?? 0);
+    // Stopped on its own: its unanswered calls get an error, and it starts
+    // again. A restart that fails ends up here too, as one more stop.
+    for (const call of calls.values()) write(JSON.stringify({ jsonrpc: "2.0", id: call.id, error: { code: -32603, message: STOPPED_MID_CALL } }));
+    calls.clear();
+    asked.clear();
+    const now = Date.now();
+    crashes.push(now);
+    while (crashes.length && now - crashes[0] > CRASH_WINDOW_MS) crashes.shift();
+    if (crashes.length > MAX_CRASHES) {
+      log(`coffeehouse: the server stopped ${crashes.length} times in a minute (last: ${c.exited}); giving up`);
+      process.exit(1);
+    }
+    log(`coffeehouse: the server stopped (${c.exited}); starting it again`);
+    paused = true;
+    const again = start(c.file, c.root);
+    current = again;
+    // One that is running but won't take the handshake is stopped, which
+    // brings it back here.
+    handshake(again).then(flush, (err) => {
+      log(`coffeehouse: the server didn't start again: ${err.message}`);
+      if (!again.exited) again.child.kill("SIGTERM");
+    });
+  }
+
+  // Whether a server the current one names may run: inside the plugin's own
+  // install, and not one that failed before. Why not, or null. Paths are
+  // compared as they really are: a server names its own folder by its real
+  // path, which a link in the way (macOS's /var, a linked home) changes.
+  function refusal(to) {
+    if (!to || typeof to.root !== "string" || typeof to.engine !== "string" || !path.isAbsolute(to.root)) return "it isn't a server";
+    if (!fs.existsSync(to.engine)) return "its file is missing";
+    const root = real(to.root);
+    const file = real(to.engine);
+    if (!file.startsWith(root + path.sep)) return "it isn't inside its plugin folder";
+    const here = real(current.root);
+    if (root !== here && path.dirname(root) !== path.dirname(here)) return "it is outside this plugin's install";
+    return null;
+  }
+
+  async function poll() {
+    if (!current?.ready || !quiet() || ended) return;
+    asking = true;
+    const c = current;
+    c.child.send({ type: "swap?" }, () => {});
+    const answer = await next(c, (m) => m?.type === "swap", askMs);
+    asking = false;
+    if (!answer || c !== current || !answer.to) return;
+    const holds = Array.isArray(answer.holds) ? answer.holds.filter((h) => typeof h === "string") : [];
+    if (holds.length) {
+      if (holds.join() !== lastHolds) log(`coffeehouse: ${answer.to.version} is installed; waiting for ${holds.join(", ")}`);
+      lastHolds = holds.join();
+      return;
+    }
+    lastHolds = "";
+    const id = `${answer.to.engine}@${answer.to.version}`;
+    if (refused.has(id)) return;
+    const why = refusal(answer.to);
+    if (why) {
+      refused.add(id);
+      return log(`coffeehouse: won't run ${answer.to.engine}: ${why}`);
+    }
+    if (!quiet()) return;
+    await move(answer.to, id);
+  }
+
+  async function move(to, id) {
+    paused = true;
+    const old = current;
+    log(`coffeehouse: moving this session's server to ${to.version} (from ${old.version ?? "an unknown version"})`);
+    const fresh = start(path.resolve(to.engine), path.resolve(to.root));
+    try {
+      await handshake(fresh);
+    } catch (err) {
+      refused.add(id);
+      fresh.retired = true;
+      fresh.child.kill("SIGTERM");
+      log(`coffeehouse: couldn't move to ${to.version}: ${err.message}; staying on ${old.version ?? "the running version"}`);
+      return flush();
+    }
+    current = fresh;
+    retire(old);
+    flush();
+    log(`coffeehouse: this session's server is now ${fresh.version ?? to.version}`);
+  }
+
+  // The agent's side.
+  let buffered = "";
+  input.setEncoding("utf8");
+  input.on("data", (chunk) => {
+    buffered += chunk;
+    let nl;
+    while ((nl = buffered.indexOf("\n")) >= 0) {
+      const line = buffered.slice(0, nl).replace(/\r$/, "");
+      buffered = buffered.slice(nl + 1);
+      fromAgent(line);
+    }
+  });
+  input.on("end", () => {
+    ended = true;
+    if (!current) process.exit(0);
+    current.child.stdin.end();
+    setTimeout(() => {
+      current.child.kill("SIGTERM");
+      process.exit(0);
+    }, STOP_MS).unref();
+  });
+  output.on("error", () => process.exit(0));
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+    process.on(signal, () => {
+      ended = true;
+      current?.child.kill(signal);
+      setTimeout(() => process.exit(0), STOP_MS).unref();
+    });
+  }
+
+  current = start(path.resolve(engine), path.resolve(path.dirname(engine), "..", ".."));
+  flush();
+  setInterval(() => void poll().catch((err) => log(`coffeehouse: couldn't check for a newer server: ${err.message}`)), pollMs).unref();
+}

@@ -31,6 +31,7 @@ import { AGENT_LABEL, agentTag, clientFeatures, experimentalWakeDeclared, hint, 
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
 import { BUILT_IN_RELAY, moveKey, moveOffer, moveRoom, moveTarget, pendingMove, relayMove, undoMove } from "./relay-move.mjs";
 import { countsOff as countsOffIn } from "./pr-report.mjs";
+import { holdsNow, newerPlugin, settle } from "./swap.mjs";
 import { REPO_ROOM_FILES, badgeLink, badgeUrl, encodeInvite, githubRemoteRepo, inviteLink, newRoomRelay, relayPrefix, repoInvite } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
 import { RelayConnection, createRoom, fetchCode, listRepoRooms, redeemTicket, leaveRoom, registerRepoRoom, relayRooms, uploadCode } from "./relay-client.mjs";
@@ -39,7 +40,7 @@ import { adoptRepoCode, adoptRepoToken, autoJoinPlan, republishRoom } from "./ro
 import { cleanLabel, findRepoRooms, originUrl, repoKeyOf, repoTop, rootCommits, sharedWithRepo, shouldRegister } from "./repo.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
 import { installIdFor, readInstall } from "./install.mjs";
-import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, boundPluginVersion, agentSessionDir, agentSessionPluginVersion, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
+import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, boundPluginRoot, boundPluginVersion, agentSessionDir, agentSessionPluginVersion, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 
 // How long one message to the room can be.
 const MAX_BODY_CHARS = 8000;
@@ -69,6 +70,10 @@ const START_OR_JOIN = FEATURES.commands ? "Start one with /coffeehouse:start or 
 for (const oldHome of oldHomes()) {
   for (const key of adoptRooms(home, oldHome)) log(`coffeehouse: moved project ${key}'s room from ${oldHome} into ${home}`);
 }
+// The agent's process, under which its hooks record each session: this
+// server's parent, or, when the supervisor runs it (supervisor.mjs), the
+// supervisor's parent, which it names.
+const HOST_PID = /^\d+$/.test(process.env.COFFEEHOUSE_HOST_PID ?? "") ? Number(process.env.COFFEEHOUSE_HOST_PID) : process.ppid;
 // The folder of the Codex session this server serves (see currentProjectDir).
 let sessionDir = null;
 // That session's id, for the plugin version its hooks record.
@@ -95,7 +100,7 @@ function currentProjectDir() {
     }
     return sessionDir ?? PLUGIN_ROOT;
   }
-  return boundProjectDir(home, process.ppid) ?? projectDirFrom();
+  return boundProjectDir(home, HOST_PID) ?? projectDirFrom();
 }
 
 // The version of the plugin's files this session's hooks run from, as they
@@ -103,7 +108,7 @@ function currentProjectDir() {
 // fresh for each frame that can make an event (relay-client.mjs).
 function currentPluginVersion() {
   if (FEATURES.serverWake) return sessionId ? agentSessionPluginVersion(home, sessionId) : null;
-  return boundPluginVersion(home, process.ppid);
+  return boundPluginVersion(home, HOST_PID);
 }
 
 // A request names its session (Codex: threadId, sessionId); follow it to the
@@ -2909,3 +2914,35 @@ try {
 }
 // Once everything above is set up: a folder with no room joins its repo's.
 if (!store.room()) autoJoin();
+
+// Run by the supervisor (supervisor.mjs), which asks now and then whether
+// this session should move to a newer version of the plugin, installed
+// beside this one or over it (swap.mjs), and moves only when nothing waits
+// on this server. It is told when this server is ready: started, and
+// connected to its relay if the folder is in a room, so the new server is
+// in the room before the old one leaves it.
+const SWAP_SETTLE_MS = /^\d+$/.test(process.env.COFFEEHOUSE_SWAP_SETTLE_MS ?? "") ? Number(process.env.COFFEEHOUSE_SWAP_SETTLE_MS) : 10 * 1000;
+let swapSeen = null;
+let holdingSince = null;
+function swapAnswer(now = Date.now()) {
+  const hooks = FEATURES.serverWake ? {} : { version: boundPluginVersion(home, HOST_PID), root: boundPluginRoot(home, HOST_PID) };
+  let ready;
+  ({ seen: swapSeen, ready } = settle(swapSeen, newerPlugin({ version: VERSION, pluginRoot: PLUGIN_ROOT, hooks }), now, SWAP_SETTLE_MS));
+  let holds;
+  ({ holds, since: holdingSince } = holdsNow({ drafted, draftedPost, draftedDecisions, signIn, pendingJoins, autoJoining, standingCodeRun }, holdingSince, now));
+  return { type: "swap", to: ready, holds };
+}
+if (process.send) {
+  process.channel?.unref();
+  process.on("message", (m) => {
+    if (m?.type !== "swap?") return;
+    try {
+      process.send(swapAnswer(), () => {});
+    } catch (err) {
+      log(`coffeehouse: couldn't check for a newer version: ${err.message}`);
+    }
+  });
+  const until = Date.now() + 8000;
+  while (store.room() && !connection?.open && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
+  process.send({ type: "ready", version: VERSION }, () => {});
+}

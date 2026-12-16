@@ -3268,8 +3268,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path11) {
-      let input2 = path11;
+    function removeDotSegments(path12) {
+      let input2 = path12;
       const output2 = [];
       let nextSlash = -1;
       let len = 0;
@@ -3343,11 +3343,11 @@ var require_utils = __commonJS({
       }
       return output2.join("");
     }
-    function removeDotSegmentsRelative(path11) {
-      if (path11 === "" || path11[0] === "/") {
-        return removeDotSegments(path11);
+    function removeDotSegmentsRelative(path12) {
+      if (path12 === "" || path12[0] === "/") {
+        return removeDotSegments(path12);
       }
-      const segments = path11.split("/");
+      const segments = path12.split("/");
       const last = segments.length - 1;
       const output2 = [];
       let trailingDirectory = false;
@@ -3710,8 +3710,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path11 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path11 && path11 !== "/" ? path11 : void 0;
+        const path12 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path12 && path12 !== "/" ? path12 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -7248,12 +7248,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs9, exportName) {
+    function addFormats(ajv, list, fs10, exportName) {
       var _a3;
       var _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 ? _a3 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs9[f]);
+        ajv.addFormat(f, fs10[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -11428,8 +11428,8 @@ function getErrorMap() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path11, errorMaps, issueData } = params;
-  const fullPath = [...path11, ...issueData.path || []];
+  const { data, path: path12, errorMaps, issueData } = params;
+  const fullPath = [...path12, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -11544,11 +11544,11 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path11, key) {
+  constructor(parent, value, path12, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path11;
+    this._path = path12;
     this._key = key;
   }
   get path() {
@@ -15503,10 +15503,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path11) {
-  if (!path11)
+function getElementAtPath(obj, path12) {
+  if (!path12)
     return obj;
-  return path11.reduce((acc, key) => acc?.[key], obj);
+  return path12.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -15846,11 +15846,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path11, issues) {
+function prefixIssues(path12, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path11);
+    iss.path.unshift(path12);
     return iss;
   });
 }
@@ -16312,16 +16312,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path11 = []) => {
+  const processError = (error63, path12 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path11, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path12, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path12, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path12, ...issue2.path]);
       } else {
-        const fullpath = [...path11, ...issue2.path];
+        const fullpath = [...path12, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -16360,17 +16360,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path11 = []) => {
+  const processError = (error63, path12 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path11, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path12, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path12, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path12, ...issue2.path]);
       } else {
-        const fullpath = [...path11, ...issue2.path];
+        const fullpath = [...path12, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -16409,8 +16409,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path11 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path11) {
+  const path12 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path12) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -31961,11 +31961,11 @@ function normalizeObjectSchema(schema) {
   }
   return void 0;
 }
-function getDotPath(path11) {
-  if (path11.length === 0) {
+function getDotPath(path12) {
+  if (path12.length === 0) {
     return "object root";
   }
-  return path11.reduce((acc, seg, index) => {
+  return path12.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -34192,13 +34192,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path11 = ref.slice(1).split("/").filter(Boolean);
-  if (path11.length === 0) {
+  const path12 = ref.slice(1).split("/").filter(Boolean);
+  if (path12.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path11[0] === defsKey) {
-    const key = path11[1] === void 0 ? void 0 : decodeJSONPointerSegment(path11[1]);
+  if (path12[0] === defsKey) {
+    const key = path12[1] === void 0 ? void 0 : decodeJSONPointerSegment(path12[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -40456,7 +40456,7 @@ var StdioServerTransport = class {
 // src/server.mjs
 import { execFileSync as execFileSync3, spawn as spawn4 } from "node:child_process";
 import { createHash as createHash5, randomBytes as randomBytes4 } from "node:crypto";
-import path10 from "node:path";
+import path11 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/crypto.mjs
@@ -41024,6 +41024,14 @@ function realOrResolved(dir) {
 }
 function sessionFile(home2, pid) {
   return path2.join(home2, "sessions", `${pid}.json`);
+}
+function boundPluginRoot(home2, pid) {
+  try {
+    const root = JSON.parse(fs2.readFileSync(sessionFile(home2, pid), "utf8")).pluginRoot;
+    return typeof root === "string" && path2.isAbsolute(root) ? root : null;
+  } catch {
+    return null;
+  }
 }
 function boundPluginVersion(home2, pid) {
   try {
@@ -43846,6 +43854,49 @@ function countsOff(home2, env = process.env) {
   }
 }
 
+// src/swap.mjs
+import fs8 from "node:fs";
+import path9 from "node:path";
+function serverFile(root) {
+  return path9.join(root, "server", "dist", "server.mjs");
+}
+function versionAt(root) {
+  return packageVersion(path9.join(root, "server")) ?? pluginVersion(root);
+}
+function newerPlugin({ version: version2, pluginRoot, hooks = {} }) {
+  if (!isVersion(version2)) return null;
+  const found = [];
+  if (pluginRoot) found.push({ root: pluginRoot, version: versionAt(pluginRoot) });
+  if (hooks.root && path9.isAbsolute(hooks.root) && isVersion(hooks.version) && versionAt(hooks.root) === hooks.version) found.push({ root: hooks.root, version: hooks.version });
+  let best = null;
+  for (const f of found) {
+    if (!isVersion(f.version) || !newerVersion(f.version, version2)) continue;
+    if (!fs8.existsSync(serverFile(f.root))) continue;
+    if (!best || newerVersion(f.version, best.version)) best = f;
+  }
+  return best && { root: best.root, version: best.version, engine: serverFile(best.root) };
+}
+function settle2(seen, found, now, settleMs) {
+  if (!found) return { seen: null, ready: null };
+  const key = `${found.root}@${found.version}`;
+  const next = seen?.key === key ? seen : { key, at: now };
+  return { seen: next, ready: now - next.at >= settleMs ? found : null };
+}
+var HOLD_MAX_MS = 30 * 60 * 1e3;
+function holdsNow(held, since, now) {
+  const holds2 = [];
+  if (held.drafted) holds2.push("a feedback report waiting for a yes");
+  if (held.draftedPost) holds2.push("a pull request review waiting for a yes");
+  if (held.draftedDecisions) holds2.push("a review's decisions waiting to be sent");
+  if (held.signIn?.status === "waiting") holds2.push("a GitHub sign-in");
+  if (held.pendingJoins?.size) holds2.push("an invite being joined");
+  if (held.autoJoining) holds2.push("joining the repo's room");
+  if (held.standingCodeRun) holds2.push("making the room's code");
+  if (!holds2.length) return { holds: holds2, since: null };
+  const start = since ?? now;
+  return { holds: now - start > HOLD_MAX_MS ? [] : holds2, since: start };
+}
+
 // src/github.mjs
 var GITHUB = (process.env.COFFEEHOUSE_GITHUB_URL || process.env.UNPAIR_GITHUB_URL || "https://github.com").replace(/\/+$/, "");
 var SCOPE = "read:org";
@@ -43934,8 +43985,8 @@ function takeGuideEvents(h) {
 
 // src/install.mjs
 import { createHmac, randomBytes as randomBytes2 } from "node:crypto";
-import fs8 from "node:fs";
-import path9 from "node:path";
+import fs9 from "node:fs";
+import path10 from "node:path";
 var INSTALL_FILE = "install.json";
 var SECRET = /^[A-Za-z0-9_-]{43}$/;
 function dayIn(iso, tz) {
@@ -43954,12 +44005,12 @@ function currentTimezone() {
   }
 }
 function readInstall(home2, { now = Date.now(), timezone = currentTimezone() } = {}) {
-  const file2 = path9.join(home2, INSTALL_FILE);
+  const file2 = path10.join(home2, INSTALL_FILE);
   const existing2 = readFile(file2);
   if (existing2 !== void 0) return existing2;
   const made = { v: 1, secret: randomBytes2(32).toString("base64url"), created_at: new Date(oldestOwnMessage(home2) ?? now).toISOString(), timezone };
   try {
-    fs8.mkdirSync(home2, { recursive: true, mode: 448 });
+    fs9.mkdirSync(home2, { recursive: true, mode: 448 });
     publish(file2, JSON.stringify(made));
   } catch (err) {
     if (err.code === "EEXIST") return readFile(file2) ?? null;
@@ -43969,20 +44020,20 @@ function readInstall(home2, { now = Date.now(), timezone = currentTimezone() } =
 }
 function publish(file2, text2) {
   const tmp = `${file2}.${process.pid}.${randomBytes2(4).toString("hex")}`;
-  fs8.writeFileSync(tmp, text2, { flag: "wx", mode: 384 });
+  fs9.writeFileSync(tmp, text2, { flag: "wx", mode: 384 });
   try {
-    fs8.linkSync(tmp, file2);
+    fs9.linkSync(tmp, file2);
   } catch (err) {
     if (err.code === "EEXIST") throw err;
-    fs8.writeFileSync(file2, text2, { flag: "wx", mode: 384 });
+    fs9.writeFileSync(file2, text2, { flag: "wx", mode: 384 });
   } finally {
-    fs8.rmSync(tmp, { force: true });
+    fs9.rmSync(tmp, { force: true });
   }
 }
 function readFile(file2) {
   let text2;
   try {
-    text2 = fs8.readFileSync(file2, "utf8");
+    text2 = fs9.readFileSync(file2, "utf8");
   } catch (err) {
     return err.code === "ENOENT" ? void 0 : null;
   }
@@ -43996,16 +44047,16 @@ function readFile(file2) {
 }
 function oldestOwnMessage(home2) {
   let oldest = null;
-  for (const house of entries(path9.join(home2, "projects"))) {
-    const dir = path9.join(home2, "projects", house);
+  for (const house of entries(path10.join(home2, "projects"))) {
+    const dir = path10.join(home2, "projects", house);
     let name;
     try {
-      name = JSON.parse(fs8.readFileSync(path9.join(dir, "room.json"), "utf8")).name;
+      name = JSON.parse(fs9.readFileSync(path10.join(dir, "room.json"), "utf8")).name;
     } catch {
       continue;
     }
     if (typeof name !== "string" || !name) continue;
-    const files = [path9.join(dir, "messages.jsonl"), ...entries(path9.join(dir, "rooms")).map((rid) => path9.join(dir, "rooms", rid, "messages.jsonl"))];
+    const files = [path10.join(dir, "messages.jsonl"), ...entries(path10.join(dir, "rooms")).map((rid) => path10.join(dir, "rooms", rid, "messages.jsonl"))];
     for (const file2 of files) {
       const ts = oldestFrom(file2, name);
       if (ts != null && (oldest == null || ts < oldest)) oldest = ts;
@@ -44015,7 +44066,7 @@ function oldestOwnMessage(home2) {
 }
 function entries(dir) {
   try {
-    return fs8.readdirSync(dir);
+    return fs9.readdirSync(dir);
   } catch {
     return [];
   }
@@ -44023,7 +44074,7 @@ function entries(dir) {
 function oldestFrom(file2, name) {
   let text2;
   try {
-    text2 = fs8.readFileSync(file2, "utf8");
+    text2 = fs9.readFileSync(file2, "utf8");
   } catch {
     return null;
   }
@@ -44141,7 +44192,7 @@ function plainLook(v) {
 var WebSocketImpl = import_websocket.default;
 var handOverField = (v, key) => isPlainName(v?.[key]) && Number.isFinite(v?.at) ? { [key]: v[key], at: v.at } : null;
 var handedOverField = (v) => isPlainName(v?.from) && isPlainName(v?.to) && Number.isFinite(v?.at) ? { from: v.from, to: v.to, at: v.at } : null;
-var relayFetch = (relayUrl, path11, init, fetchImpl = fetch) => fetchImpl(new URL(path11, relayUrl), init);
+var relayFetch = (relayUrl, path12, init, fetchImpl = fetch) => fetchImpl(new URL(path12, relayUrl), init);
 var MAX_BACKOFF_MS = 3e4;
 var HEARTBEAT_MS = 2e4;
 var DEAD_AFTER = 2;
@@ -45160,8 +45211,8 @@ var askedReviews = askedReviewCache();
 var MAX_BODY_CHARS = 8e3;
 var log = (line) => process.stderr.write(line + "\n");
 var home = homeDir();
-var SERVER_ROOT = path10.resolve(path10.dirname(fileURLToPath(import.meta.url)), "..");
-var PLUGIN_ROOT = path10.resolve(SERVER_ROOT, "..");
+var SERVER_ROOT = path11.resolve(path11.dirname(fileURLToPath(import.meta.url)), "..");
+var PLUGIN_ROOT = path11.resolve(SERVER_ROOT, "..");
 var VERSION3 = packageVersion(SERVER_ROOT) ?? pluginVersion(PLUGIN_ROOT);
 var FEATURES = clientFeatures();
 var AGENT = agentTag(process.env.COFFEEHOUSE_AGENT);
@@ -45173,6 +45224,7 @@ var START_OR_JOIN = FEATURES.commands ? "Start one with /coffeehouse:start or jo
 for (const oldHome of oldHomes()) {
   for (const key of adoptRooms(home, oldHome)) log(`coffeehouse: moved project ${key}'s room from ${oldHome} into ${home}`);
 }
+var HOST_PID = /^\d+$/.test(process.env.COFFEEHOUSE_HOST_PID ?? "") ? Number(process.env.COFFEEHOUSE_HOST_PID) : process.ppid;
 var sessionDir = null;
 var sessionId = null;
 var store = new Store(home, currentProjectDir());
@@ -45187,11 +45239,11 @@ function currentProjectDir() {
     }
     return sessionDir ?? PLUGIN_ROOT;
   }
-  return boundProjectDir(home, process.ppid) ?? projectDirFrom();
+  return boundProjectDir(home, HOST_PID) ?? projectDirFrom();
 }
 function currentPluginVersion() {
   if (FEATURES.serverWake) return sessionId ? agentSessionPluginVersion(home, sessionId) : null;
-  return boundPluginVersion(home, process.ppid);
+  return boundPluginVersion(home, HOST_PID);
 }
 function followRequestSession(meta3) {
   if (!FEATURES.serverWake) return;
@@ -45288,7 +45340,7 @@ async function registerRoom() {
   const creator = store.state().creator ?? room.creator === true;
   if (!shouldRegister({ creator, shared: sharedWithRepo(room), repoFilePublishesThisRoom: publishes2 })) return;
   const visibility = roomVisibility();
-  const label = room.label ?? (publishes2 ? published2.roomName : null) ?? githubRemoteRepo(originUrl(dir)) ?? path10.basename(top ?? dir);
+  const label = room.label ?? (publishes2 ? published2.roomName : null) ?? githubRemoteRepo(originUrl(dir)) ?? path11.basename(top ?? dir);
   const done = new Set(room.registered ?? []);
   const invite = { ...room };
   for (const commit of commits) {
@@ -45673,7 +45725,7 @@ var server = new McpServer({ name: "coffeehouse", version: VERSION3 ?? "0.0.0" }
 var STATUS_LINE_URI = "ui://coffeehouse/statusline";
 server.registerResource("statusline", STATUS_LINE_URI, { title: "Coffeehouse status line", mimeType: "application/json" }, async (uri, extra) => {
   const cwd = extra?._meta?.["com.openai/codex-statusline-state"]?.thread?.workspace?.cwd;
-  const shown = typeof cwd === "string" && path10.isAbsolute(cwd) ? new Store(home, cwd) : store;
+  const shown = typeof cwd === "string" && path11.isAbsolute(cwd) ? new Store(home, cwd) : store;
   return { contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(statusLine(shown)) }] };
 });
 var HOUSE = external_exports.string().trim().max(60).optional().describe(
@@ -47372,6 +47424,33 @@ try {
   log(`coffeehouse: couldn't make this install's id: ${err.message}`);
 }
 if (!store.room()) autoJoin();
+var SWAP_SETTLE_MS = /^\d+$/.test(process.env.COFFEEHOUSE_SWAP_SETTLE_MS ?? "") ? Number(process.env.COFFEEHOUSE_SWAP_SETTLE_MS) : 10 * 1e3;
+var swapSeen = null;
+var holdingSince = null;
+function swapAnswer(now = Date.now()) {
+  const hooks = FEATURES.serverWake ? {} : { version: boundPluginVersion(home, HOST_PID), root: boundPluginRoot(home, HOST_PID) };
+  let ready;
+  ({ seen: swapSeen, ready } = settle2(swapSeen, newerPlugin({ version: VERSION3, pluginRoot: PLUGIN_ROOT, hooks }), now, SWAP_SETTLE_MS));
+  let holds2;
+  ({ holds: holds2, since: holdingSince } = holdsNow({ drafted, draftedPost, draftedDecisions, signIn, pendingJoins, autoJoining, standingCodeRun }, holdingSince, now));
+  return { type: "swap", to: ready, holds: holds2 };
+}
+if (process.send) {
+  process.channel?.unref();
+  process.on("message", (m) => {
+    if (m?.type !== "swap?") return;
+    try {
+      process.send(swapAnswer(), () => {
+      });
+    } catch (err) {
+      log(`coffeehouse: couldn't check for a newer version: ${err.message}`);
+    }
+  });
+  const until = Date.now() + 8e3;
+  while (store.room() && !connection?.open && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
+  process.send({ type: "ready", version: VERSION3 }, () => {
+  });
+}
 export {
   welcomeBrief
 };

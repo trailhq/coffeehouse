@@ -106,7 +106,8 @@ const DECLARED = { COFFEEHOUSE_CLIENT_FEATURES: flag ? flag.slice("--features=".
 const FEATURES = clientFeatures({ ...DECLARED, COFFEEHOUSE_EXPERIMENTAL_WAKE: process.env.COFFEEHOUSE_EXPERIMENTAL_WAKE });
 
 // This session's plugin version, and a newer one a teammate is running.
-const MINE = pluginVersion(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
+const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const MINE = pluginVersion(PLUGIN_ROOT);
 // The marketplace's name depends on where the person installed from, so it
 // isn't named here: /plugin shows it.
 const UPDATE_STEPS = FEATURES.commands
@@ -193,8 +194,9 @@ const looking = houseFlag && LOOKS.includes(event) ? lookAt(houseFlag.slice("--h
 const house = looking ? looking.house : folderHouse;
 const store = looking ? looking.store : house.room() ? house.current() : house;
 // With the version of the plugin these hooks run from: the session's local
-// server tells the relay which code made each event (see bindSession).
-if (process.env.CLAUDE_PID && !fromMod) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir, MINE);
+// server tells the relay which code made each event, and moves to these
+// files when they are newer than its own (see bindSession).
+if (process.env.CLAUDE_PID && !fromMod) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir, MINE, PLUGIN_ROOT);
 if (FEATURES.serverWake && event === "pretool") {
   try {
     gateTool();

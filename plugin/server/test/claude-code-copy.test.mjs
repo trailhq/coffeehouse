@@ -81,7 +81,9 @@ test("the copy runs: its hooks' script answers, and its server starts at the plu
   const status = JSON.parse(execFileSync(process.execPath, [path.join(copy, "hooks/check-inbox.mjs"), "status", "--features=commands,wake"], { env, encoding: "utf8" }));
   assert.equal(status.inRoom, false);
   const hello = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "test", version: "0" } } };
-  const ran = spawnSync(process.execPath, [path.join(copy, "server/dist/server.mjs")], { env, input: `${JSON.stringify(hello)}\n`, encoding: "utf8", timeout: 20000 });
+  // The file Claude Code runs, as the copy's adapter names it.
+  const [entry] = readJson(path.join(copy, "adapters/claude-code/mcp.json")).mcpServers.coffeehouse.args;
+  const ran = spawnSync(process.execPath, [entry.replace("${CLAUDE_PLUGIN_ROOT}", copy)], { env, input: `${JSON.stringify(hello)}\n`, encoding: "utf8", timeout: 20000 });
   const answer = JSON.parse(ran.stdout.split("\n")[0]);
   // No package.json in the copy: the version is the manifest's.
   assert.equal(answer.result.serverInfo.version, readJson(path.join(copy, ".claude-plugin/plugin.json")).version);
