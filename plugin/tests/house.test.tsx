@@ -458,6 +458,50 @@ test("Who's here nests agents under their owner, and New agent starts the senten
   await ui.unmount()
 })
 
+test('a For you item you reply to stays, marked replied, until you leave home', async ($, on) => {
+  // Once the reply goes, the item counts as answered and the next read leaves it out.
+  const status = { ...STATUS } as Record<string, unknown>
+  const { calls } = await house($, on, 'desktop', true, status as unknown as Status)
+  Object.defineProperty(status, 'moves', { enumerable: true, get: () => (calls.length ? { ...MOVES, yours: [MOVES.yours[0]!] } : MOVES) })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // Reply opens a box right under the item.
+  await pressKeyed(ui, 'mv-seq_150_Prats-t-re')
+  expect(await ui.find({ type: 'Input', key: 'reply-150' })).toBeTruthy()
+  await ui.input({ key: 'reply-150', text: 'Staging first' })
+  expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'answer', reply_to: 150, body: 'Staging first' } })
+  const t = await texts(ui)
+  expect(t).toContain('Which relay do we deploy first?')
+  expect(t.some(x => x.includes('↩ Replied just now'))).toBe(true)
+  // The box goes once it's sent, and the item is still there to add to.
+  expect(await ui.find({ type: 'Input', key: 'reply-150' })).toBeFalsy()
+  await pressKeyed(ui, 'mv-seq_150_Prats-t-re')
+  expect(await ui.find({ type: 'Input', key: 'reply-150' })).toBeTruthy()
+  // Leaving home lets it go.
+  await pressKeyed(ui, 'pc-Prats')
+  await pressKeyed(ui, 'back')
+  expect(await texts(ui)).not.toContain('Which relay do we deploy first?')
+  await ui.unmount()
+})
+
+test('Done on a Waiting on item hides it on this computer, sends nothing, and holds next time', async ($, on) => {
+  const store: Record<string, unknown> = {}
+  const { calls } = await house($, on, 'desktop', true, { ...STATUS, moves: MOVES } as unknown as Status, store)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await texts(ui)).toContain('Can you try the invite link?')
+  await pressKeyed(ui, 'mv-seq_120_Anay-t-done')
+  expect(calls).toHaveLength(0)
+  expect(await texts(ui)).not.toContain('Can you try the invite link?')
+  expect(store.houseStopped).toEqual(['||seq:120|Anay|120'])
+  await ui.unmount()
+})
+
+test('a Waiting on item stopped before stays hidden as the pane opens', async ($, on) => {
+  await house($, on, 'desktop', true, { ...STATUS, moves: MOVES } as unknown as Status, { houseStopped: ['||seq:120|Anay|120'] })
+  const t = await texts(await $.ui.mount({ ...PANE, surface: 'desktop' }))
+  expect(t).not.toContain('Can you try the invite link?')
+  expect(t).toContain('Which relay do we deploy first?')
+})
+
 test('the message box sends what was typed: to the room, as a reply, and as an ask', async ($, on) => {
   const { calls } = await house($, on)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })

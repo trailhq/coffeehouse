@@ -39,6 +39,8 @@ export type Actions = {
   back: () => void
   replyTo: (m: HouseReply | null) => void
   react: (m: { seq: number; from: string; room?: string }, what: 'done' | 'seen') => void
+  // Done on a Waiting on item: hides it on this computer; nothing is sent.
+  stopWaiting: (x: Move) => void
   // ↗: work it in the chat; ✻ Draft: ask Claude there for a draft.
   chat: (m: HouseReply) => void
   draft: (m: HouseReply) => void
@@ -191,6 +193,9 @@ const toolSvg = (path: keyof typeof TOOL_PATHS) =>
 const SEND = 28
 const sendSvg = (ready: boolean) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${SEND} ${SEND}" width="${SEND}" height="${SEND}"><circle cx="14" cy="14" r="14" fill="${ready ? '#d97757' : 'rgba(128,128,128,0.30)'}"/><path d="M14 19.5V8.5M9 13.5l5-5 5 5" fill="none" stroke="${ready ? '#ffffff' : '#8a877f'}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+// Stop replying: a round button the size of Send, its cross in red.
+const cancelSvg = () =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${SEND} ${SEND}" width="${SEND}" height="${SEND}"><circle cx="14" cy="14" r="14" fill="rgba(128,128,128,0.30)"/><path d="M10 10l8 8M18 10l-8 8" fill="none" stroke="#e5534b" stroke-width="2" stroke-linecap="round"/></svg>`
 // A checkbox: a rounded square, filled in the accent colour with a tick
 // when it's on.
 const checkSvg = (on: boolean) =>
@@ -688,17 +693,35 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       </Button>
     </Box>
   )
+  // A reply's box, the same under a message in the room and under a For you
+  // item: the field across the whole width, then ✕ and send side by side
+  // at its foot, round and the same size. Who it goes to is plain from where
+  // it opens. Esc puts it away too.
   const replyBox = (m: Msg, from: string) => {
     const r: HouseReply = { seq: m.seq, from: m.from, kind: m.kind }
+    const answering = m.kind === 'ask'
+    const stop = Pic ? (
+      <Box key={`reply-${m.seq}-stop-at`} flexShrink={0} paddingBottom="xs">
+        <Button key={pressedKey('stop-reply')} label="Stop replying" plain onPress={pressing('stop-reply', () => act.replyTo(null))}>
+          <Box flexShrink={0}>
+            <Pic source={cancelSvg()} alt="" width={SEND} height={SEND} />
+          </Box>
+        </Button>
+      </Box>
+    ) : (
+      press('stop-reply', 'Stop replying', () => act.replyTo(null), <Text dimColor size="footnote">✕</Text>)
+    )
     return (
-      <Box key={`reply-${m.seq}-at`} flexDirection="row" alignItems={graphic ? 'flex-end' : 'flex-start'} gap="sm" {...(graphic ? {} : { paddingLeft: 4 })}>
+      <Box key={`reply-${m.seq}-at`} flexDirection="row" alignItems={graphic ? 'flex-end' : 'flex-start'} gap="sm" width="100%" minWidth={0} {...(graphic ? {} : { paddingLeft: 4 })}>
         {Input ? (
           <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
-            <Input key={`reply-${m.seq}`} placeholder={m.kind === 'ask' ? `Answer ${from}` : `Reply to ${from}`} {...(d.drawnReply === null ? {} : { value: d.drawnReply })} autoFocus rows={graphic ? 2 : 1} {...(Pic ? {} : { submitLabel: d.sending ? 'Sending' : 'Send' })} onInput={value => act.typeReply(value)} onSubmit={value => act.send(value, { reply: r }, 'reply')} />
+            <Input key={`reply-${m.seq}`} placeholder={answering ? `Answer ${from}` : `Reply to ${from}`} {...(d.drawnReply === null ? {} : { value: d.drawnReply })} autoFocus rows={graphic ? 2 : 1} {...(Pic ? {} : { submitLabel: d.sending ? 'Sending' : 'Send' })} onInput={value => act.typeReply(value)} onSubmit={value => act.send(value, { reply: r }, 'reply')} />
           </Box>
         ) : null}
-        {Input && Pic ? sendIcon(`reply-${m.seq}-send`, d.hasReply, () => act.sendTyped({ reply: r }, 'reply')) : null}
-        {press('stop-reply', 'Stop replying', () => act.replyTo(null), <Text dimColor size="footnote">✕</Text>)}
+        <Box key={`reply-${m.seq}-btns`} flexDirection="row" alignItems="flex-end" gap="xs" flexShrink={0}>
+          {stop}
+          {Input && Pic ? sendIcon(`reply-${m.seq}-send`, d.hasReply, () => act.sendTyped({ reply: r }, 'reply')) : null}
+        </Box>
       </Box>
     )
   }
@@ -831,7 +854,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
           ? [
               t(`${k}-t-re`, `Add to your message to ${x.who}`, 'Reply', 'reply', () => reply(m)),
               t(`${k}-t-nudge`, `Nudge ${x.who}: your Claude drafts a follow-up`, 'Nudge', 'nudge', () => act.fill(`Draft a follow-up to my ${x.kind === 'waiting' ? 'question' : 'message'} #${x.seq}${x.room ? ` in #${x.room}` : ''}, for ${x.who}`)),
-              t(`${k}-t-done`, `Done: you're not waiting on ${x.who} any more`, 'Done', 'done', () => act.react({ ...m, ...(x.room ? { room: x.room } : {}) }, 'done')),
+              t(`${k}-t-done`, `Done: you're not waiting on ${x.who} any more`, 'Done', 'done', () => act.stopWaiting(x)),
             ]
           : [
               t(`${k}-t-re`, `Reply to ${m.from}`, 'Reply', 'reply', () => reply(m)),
@@ -893,7 +916,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             ? 'Not asked on GitHub'
             : ''
       : ''
-    const meta = [x.room ? `#${x.room}` : '', x.ago, x.times ? `asked ${x.times} times` : '', ...(quietRow ? [] : said)].filter(Boolean).join(' · ')
+    const meta = [x.kind === 'answered' ? 'answered you' : '', x.room ? `#${x.room}` : '', x.ago, x.times ? `asked ${x.times} times` : '', ...(quietRow ? [] : said)].filter(Boolean).join(' · ')
     // Waiting on: one line under it, the newest thing on their side.
     const theirSide = (() => {
       if (!quietRow) return ''
@@ -943,6 +966,15 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         {mine ? sessionCard(`${k}-chat`, x, mine) : null}
       </Box>
     ) : null
+    // Reply opens its box right under the item, as under a message in the
+    // room; what is sent there answers it.
+    const replying = d.replyTo?.seq === x.seq && !(x.room && x.room !== room)
+    const from = quietRow ? (me ?? x.who) : (x.from ?? x.who)
+    const box = replying ? (
+      <Box key={`${k}-replying`} flexDirection="column" width="100%" minWidth={0} paddingTop="sm" paddingBottom="xs" {...(graphic ? { paddingLeft: 4.2, paddingRight: 1 } : {})}>
+        {replyBox({ seq: x.seq, from, kind: x.kind === 'answer' || x.kind === 'waiting' ? 'ask' : 'tell' } as Msg, quietRow ? x.who : from)}
+      </Box>
+    ) : null
     // Padded by as much as the row's hover reaches past it, so the gap
     // between items shows.
     return (
@@ -950,6 +982,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         {row}
         {done}
         {tools}
+        {box}
       </Box>
     )
   }
@@ -1005,12 +1038,13 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     ) : null
     return (
       <Box key={`${k}-cell`} width="25%" flexShrink={0} minWidth={0} flexDirection="column" paddingRight={2}>
-        {/* Lit while the pointer is anywhere in the person, the Ping icon
-            included: the button's own highlight ends when it leaves it. */}
+        {/* The button's own highlight is the only one, so it never doubles
+            up. The card still joins the Ping icon's hover group, so the
+            icon shows while the pointer is anywhere on the person. */}
         <Box key={`${k}-lit`} flexDirection="column" minWidth={0} position="relative" >
 
         <Button key={pressedKey(k)} label={`Open ${s.me ? 'you' : s.name}${s.state === 'idle' ? ', idle' : ''}`} plain onPress={pressing(k, () => act.go({ kind: 'person', name: s.name }))} hover={{ color: 'text' }}>
-          <Box flexDirection="column" alignItems="flex-start" gap="xs" minWidth={0} padding="sm" {...(graphic ? { borderStyle: 'round', borderColor: CLEAR, hover: { scope: `${k}-h`, backgroundColor: 'rgba(128,128,128,0.14)' } } : {})}>
+          <Box flexDirection="column" alignItems="flex-start" gap="xs" minWidth={0} padding="sm" {...(graphic ? { borderStyle: 'round', borderColor: CLEAR, hover: { scope: `${k}-h` } } : {})}>
             <Box flexDirection="column" alignItems="flex-start">
               <Box flexDirection="row" alignItems="flex-end" gap="xs" paddingX="xs">
                 {face(`${k}-face`, s, 32, s.state, 'characters')}
@@ -1306,7 +1340,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       <Box key="mv-acts" flexDirection="column" gap="xs">
         {prLine ? small('mv-acts-pr', prLine) : null}
         <Box flexDirection="row" alignItems="center" gap="sm" flexWrap="wrap">
-          {main ? <Button key="mv-main" label={main.label} variant="primary" onPress={() => act.fill(main.text, { room: x.room, seq: x.seq, what: main.label.split(' ')[0]!.toLowerCase() })} /> : <Button key="mv-answer" label={`Answer ${x.who}`} variant="primary" onPress={() => act.replyTo({ seq: m.seq, from: m.from, kind: m.kind })} />}
+          {main ? <Button key="mv-main" label={main.label} variant="primary" onPress={() => act.fill(main.text, { room: x.room, seq: x.seq, what: main.label.split(' ')[0]!.toLowerCase() })} /> : <Button key="mv-answer" label={`${m.kind === 'ask' ? 'Answer' : 'Reply to'} ${x.who}`} variant="primary" onPress={() => act.replyTo({ seq: m.seq, from: m.from, kind: m.kind })} />}
           {main ? null : <Button key="mv-draft" label="✻ Draft" variant="secondary" onPress={() => act.draft({ seq: m.seq, from: m.from, kind: m.kind })} />}
           <Button key="mv-done" label="✓ Done" variant="secondary" onPress={() => { act.react(m, 'done'); act.back() }} />
         </Box>
