@@ -10,7 +10,7 @@
 - [ ] `claude plugin test` in `plugin/`
 - [ ] e2e: `node test/e2e.mjs <relay>`
 - [ ] Relay change: tried on staging first
-- [ ] UI change: looked at it in a real session, on each surface it draws on. Tick the ones tried; for the rest, say who is asked to try it.
+- [ ] UI change: looked at it in a real session. Tick the surfaces tried; for the rest, say who is asked to try it. A reviewer who tries one names it in their review.
   - [ ] Claude Code in the terminal
   - [ ] Claude desktop app
   - [ ] VS Code
