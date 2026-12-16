@@ -426,6 +426,27 @@ export function askedToSend(said: Said & { earlier?: readonly string[] }, send: 
 // is a clear yes or no and nothing else, which the message keeps to, or holds
 // the message's own words. "fix the flaky test first" is neither, so the
 // message is shown to them first.
+// Their answer, put in the agent's words: "csv" as "Please use CSV for the
+// export.", "tell him friday" as "It's Friday." They were just told of the
+// question or say who the answer is for, the message keeps something they
+// said, and it doesn't turn a no into a yes or the other way round, nor give
+// an access or approval they didn't speak of.
+const SMALL_WORDS = new Set('a an the and or but so to of for in on at it is are be was that this they them he she him her we you i my our your yes yeah yep ok okay no not just also tell let know say send ask please can will would should do does dont don with from as if all me us thx thanks'.split(' '))
+const NEGATIVE = /\b(?:no|nope|not|never|dont|cant|wont|deny|denied|refuse\w*|declin\w*|reject\w*|without)\b|n['’]t\b/i
+const GIVES = /\b(?:grant\w*|approv\w*|authori[sz]\w*|permi(?:t|ssion)\w*|access|allow\w*)\b/i
+export function answeredInWords(said: Said, replyTo: number, asker: string | null, body: string): boolean {
+  const about = (text: string) => new RegExp(`#${replyTo}(?!\\d)`).test(text) || (asker !== null && namesNearly(text, asker))
+  const told = said.before !== null && about(said.before)
+  const kept = new Set(words(body))
+  return (said.prompts ?? []).some((typed, i) => {
+    if (/\?\s*$/.test(typed.trim()) || (GIVES.test(body) && !GIVES.test(typed))) return false
+    if (!about(typed) && !(told && i === 0) && !/\b(?:tell|let|answer|reply to|send) (?:him|her|them)\b/i.test(typed)) return false
+    const name = asker === null ? [] : words(asker)
+    const theirs = words(typed).filter(w => !SMALL_WORDS.has(w) && !name.includes(w))
+    return theirs.some(w => kept.has(w)) && NEGATIVE.test(typed) === NEGATIVE.test(body)
+  })
+}
+
 export function answeredPassed(said: Said, replyTo: number, asker: string | null, body: string): boolean {
   if (!said.prompts?.length) return false
   const number = new RegExp(`#${replyTo}(?!\\d)`)
@@ -494,7 +515,8 @@ export function judge(check: SendCheck, input: Record<string, unknown>, typed: b
   const decision = check.passedOn && typeof reply_to === 'number' ? { seq: reply_to, from: check.asker ?? null } : check.waiting
   if ((check.mode !== null || named) && decision) {
     if (!typed) return { deny: PASSED_ON }
-    return agreedTo(s, send) || answeredPassed(s, decision.seq, decision.from, send.body) ? { go: 'asked' } : { held: true, ask: true }
+    if (notToSend(s, send.body)) return { held: true, ask: true }
+    return agreedTo(s, send) || answeredPassed(s, decision.seq, decision.from, send.body) || answeredInWords(s, decision.seq, decision.from, send.body) ? { go: 'asked' } : { held: true, ask: true }
   }
   if (typeof check.okay === 'number') return { go: 'okay', okay: check.okay }
   if (check.mode === null && !named) return typed ? { choose: true } : { held: true }
