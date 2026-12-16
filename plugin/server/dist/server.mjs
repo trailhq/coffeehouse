@@ -42853,7 +42853,12 @@ var SEND_IT = "Send it?";
 function newRoomTell(name) {
   return `I started a room called "${name}" in this coffeehouse. Join it with /coffeehouse:room ${name} (update the Coffeehouse plugin if that command is missing).`;
 }
-function newRoomOffer(name) {
+function newRoomOffer(name, auto = false) {
+  if (auto) {
+    return `If the user asked you to share this room or tell anyone about it, do it now, with no draft and no question: send those people a note in main (send tool, kind "tell", room "main", to: their names), since they may not have looked here, then say in one line what went out. If they only asked for the room, send nothing and say in one line that you can tell people about it. The note, to which you can add what the room is for:
+
+${newRoomTell(name)}`;
+  }
   return `Offer the user this note for main, for teammates who haven't looked (and those on an older Coffeehouse, who see only main). Show it set apart as a quote, ask nothing else after it, and end your reply on exactly: ${SEND_IT} Send it only on their yes (send tool, kind "tell", room "main").
 
 ${newRoomTell(name)}`;
@@ -47093,7 +47098,7 @@ tool(
           return text(`A room called ${name} already exists${by}; you're in it now.${hereLine(store.inner(other.id))}`);
         }
         if (isPrivate) return text(`Started the private room ${name}. You're in ${name} now, alone: only people you add can see it or read it, and nobody has been messaged. To add someone, ask the user who, then call this tool with action "add".`);
-        return text(`Started ${name}. You're in ${name} now. Members on this version can see #${name} in their list; nobody has been messaged. ${newRoomOffer(name)}`);
+        return text(`Started ${name}. You're in ${name} now. Members on this version can see #${name} in their list; nobody has been messaged. ${newRoomOffer(name, modeOf(settings(homeDir())) === "auto")}`);
       }
       if (action === "add") {
         if (name === MAIN_ROOM2) return fail('Everyone in the coffeehouse is in "main" already. To bring in someone new, make an invite (invite tool).');

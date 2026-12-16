@@ -2668,7 +2668,7 @@ tool(
           return text(`A room called ${name} already exists${by}; you're in it now.${hereLine(store.inner(other.id))}`);
         }
         if (isPrivate) return text(`Started the private room ${name}. You're in ${name} now, alone: only people you add can see it or read it, and nobody has been messaged. To add someone, ask the user who, then call this tool with action "add".`);
-        return text(`Started ${name}. You're in ${name} now. Members on this version can see #${name} in their list; nobody has been messaged. ${newRoomOffer(name)}`);
+        return text(`Started ${name}. You're in ${name} now. Members on this version can see #${name} in their list; nobody has been messaged. ${newRoomOffer(name, modeOf(settings(homeDir())) === "auto")}`);
       }
       if (action === "add") {
         if (name === MAIN_ROOM) return fail('Everyone in the coffeehouse is in "main" already. To bring in someone new, make an invite (invite tool).');
