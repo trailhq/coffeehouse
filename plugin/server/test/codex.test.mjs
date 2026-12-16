@@ -325,9 +325,13 @@ test("Codex can show the room in its status line, read from this machine alone",
     assert.equal(res.contents.length, 1);
     assert.equal(res.contents[0].mimeType, "application/json");
     const line = JSON.parse(res.contents[0].text);
-    assert.match(line, /Alex/);
-    assert.match(line, /1 question/);
-    assert.match(line, /Priya asks: which relay\?/, "who is waiting, and the start of what they asked");
+    assert.equal(line, "☕ main · offline · 1 for you");
+    const unjoined = tmp("coffeehouse-codex-unjoined-");
+    const outside = await client.readResource({
+      uri: "ui://coffeehouse/statusline",
+      _meta: { "com.openai/codex-statusline-state": { thread: { workspace: { cwd: unjoined } } } },
+    });
+    assert.equal(JSON.parse(outside.contents[0].text), "Coffeehouse · not joined");
   } finally {
     await client.close();
   }

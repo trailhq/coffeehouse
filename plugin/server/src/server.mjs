@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { newKey } from "./crypto.mjs";
 import { dropSession, nextWake, sendLabelled, wakeCommand } from "./wake.mjs";
 import { addOkay, answersHere, isAbout, modeOf, okays, setAnswerHere, setMode, takeOkay } from "./mode.mjs";
-import { clearAnswered, newRoomOffer, helloOfferText, helloPlan, inboxSections, presenceLine, reactTarget, reactionsToTell, roomPresence, statusLine } from "./inbox.mjs";
+import { clearAnswered, newRoomOffer, helloOfferText, helloPlan, inboxSections, presenceLine, reactTarget, reactionsToTell, roomPresence } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
 import { MAX_ROUNDS, REVIEW_KINDS, reviewAsksOpen, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewOf, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
 import { headOfPr, postReview, reviewRecord } from "./review-post.mjs";
@@ -39,6 +39,7 @@ import { cleanLabel, findRepoRooms, originUrl, repoKeyOf, repoTop, rootCommits, 
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
 import { installIdFor, readInstall } from "./install.mjs";
 import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
+import { registerStatusLine, statusLineMetadata } from "../../adapters/codex/status-line.mjs";
 
 // How long one message to the room can be.
 const MAX_BODY_CHARS = 8000;
@@ -759,17 +760,7 @@ const PEER_FRAME =
 
 const server = new McpServer({ name: "coffeehouse", version: VERSION ?? "0.0.0" });
 
-// The room in one line, for an agent's status line (see status's _meta).
-// Codex reads it about once a second and gives each read a second, so it
-// comes from the local store alone. JSON: a string is shown as it is, null
-// clears the line.
-const STATUS_LINE_URI = "ui://coffeehouse/statusline";
-server.registerResource("statusline", STATUS_LINE_URI, { title: "Coffeehouse status line", mimeType: "application/json" }, async (uri, extra) => {
-  // Codex says which session's line it wants, and that session's folder.
-  const cwd = extra?._meta?.["com.openai/codex-statusline-state"]?.thread?.workspace?.cwd;
-  const shown = typeof cwd === "string" && path.isAbsolute(cwd) ? new Store(home, cwd) : store;
-  return { contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(statusLine(shown)) }] };
-});
+registerStatusLine(server, home, () => store);
 
 // Another coffeehouse of the person's, for send, react, inbox and room.
 const HOUSE = z
@@ -2047,7 +2038,7 @@ tool(
     inputSchema: {},
     // Offers the room as a status line to an agent that shows one from an
     // MCP server (Codex: /statusline). Others ignore it.
-    _meta: { "openai/ui": { entrypoints: [{ type: "statusline", resourceUri: STATUS_LINE_URI }] } },
+    _meta: statusLineMetadata,
   },
   async () => {
     const room = store.room();

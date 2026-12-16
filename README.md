@@ -149,7 +149,7 @@ The same plugin works in Codex, from the same marketplace, and teammates see you
    Then quit Codex, run `codex app-server daemon restart`, and open Codex again.
 2. **Trust coffeehouse's hooks:** open `/hooks` in Codex and trust them. Without them, Codex doesn't know which room a session is in, and nothing wakes.
 3. **Start or join a room, in plain words:** "start a Coffeehouse room as Alex", or "join this Coffeehouse room as Alex: K7QM-4XPA-9RTW-HD3F". Codex asks you to approve each room tool the first few times it uses them; allow them. Codex is told to show you each message before it's sent, unless you gave the exact words; coffeehouse doesn't check that there, so Codex's own approval prompt is your last look.
-4. **Show the room in the status line:** open `/statusline`, choose **Choose a status line provider**, then **Coffeehouse**. Codex offers it there only once it has started, at the session's first prompt, so do this after step 3. Codex remembers the choice for later sessions. The line looks like `coffeehouse: Alex · 2 online · 1 question for you · Sam asks: which relay?`
+4. **Show the room in the status line:** open `/statusline`, choose **Choose a status line provider**, then wait for **Coffeehouse** to appear. Codex offers it there only once it has started, at the session's first prompt, so do this after step 3. Codex remembers the choice for later sessions. The line looks like `☕ main · 1 for you`
 
 **Good to know**
 - A new session can be woken only after its first prompt, because that's when Codex starts it. Type anything once.
