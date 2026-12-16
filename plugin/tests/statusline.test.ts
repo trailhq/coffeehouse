@@ -918,8 +918,8 @@ test('with auto-answer on, a woken answer only answers a question waiting on the
     { kind: 'answer', reply_to: 1, body: 'HubSpot form.' },
   ])
   expect(elsewhere.deny).toContain('goes back to whoever asked')
-  expect(notWaiting.deny).toContain("isn't one")
-  expect(failed.deny).toContain("isn't one")
+  expect(notWaiting.deny).toContain('#7 is neither')
+  expect(failed.deny).toContain('#99 is neither')
   expect(fine.deny).toBe(undefined)
   expect(shown.sends).toEqual(['answer'])
 })

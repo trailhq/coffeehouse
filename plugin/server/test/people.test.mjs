@@ -273,6 +273,50 @@ test("a woken turn sends an answer only to a question from someone who is answer
   assert.equal(decision(send(1)), "deny", "taken off the list: held from the next call on");
 });
 
+// People often ask in a note ("please add me to ImageKit"), not a question.
+const note = (seq, extra = {}) => ({ ...ask(seq), kind: "tell", body: `note ${seq}`, ...extra });
+
+test("a woken turn may reply to a note addressed to the person by name, from someone they always allow", () => {
+  const r = room();
+  r.store.appendMessage(note(1));
+  r.store.appendMessage(note(2, { from: "Sam" }));
+  r.store.appendMessage(note(3, { to: [] }));
+  r.store.appendMessage(note(4, { to: ["Jo"] }));
+  r.store.appendMessage(note(5, { to: [], body: "@Alex note 5" }));
+  addPerson(r.home, r.store, "Priya");
+  const tool = woken(r, { seq: 1 });
+  const send = (reply_to, extra = {}) => tool("mcp__coffeehouse__send", { kind: "answer", reply_to, body: "done", ...extra });
+
+  assert.equal(decision(send(1)), "none", "to Alex by name, from Priya, who is named");
+  assert.equal(hook(r, "answerable", ["1", "[]"]).ok, true, "the same rule for Claude Code's module");
+  assert.deepEqual(hook(r, "answerable", ["2", "[]"]), { ok: false, why: "person" }, "Sam isn't named");
+  assert.deepEqual(hook(r, "answerable", ["3", "[]"]), { ok: false, why: "question" }, "a note to the whole room isn't addressed to Alex");
+  assert.deepEqual(hook(r, "answerable", ["4", "[]"]), { ok: false, why: "question" }, "nor is one to someone else");
+  assert.deepEqual(hook(r, "answerable", ["5", "[]"]), { ok: false, why: "question" }, "a mention alone isn't addressing");
+  assert.deepEqual(hook(r, "answerable", ["1", '["Sam"]']), { ok: false, why: "to" }, "and the reply goes back to whoever wrote it");
+  assert.match(reason(send(3)), /or to a note addressed to them by name from someone they always allow, can be sent, and #3 is neither/);
+  assert.equal(decision(tool("mcp__coffeehouse__send", { kind: "tell", body: "hi" })), "deny", "still only replies: a note of its own waits");
+});
+
+test("auto alone doesn't answer a note, and a note passed on or replied to is closed", () => {
+  const r = room();
+  setMode(r.home, "auto");
+  r.store.appendMessage(note(1, { from: "Sam" }));
+  r.store.appendMessage(note(2));
+  r.store.appendMessage(note(3, { ts: Date.now() - 9 * 60 * 60 * 1000 }));
+  addPerson(r.home, r.store, "Priya");
+  r.store.appendMessage({ seq: 4, ts: Date.now(), from: "Alex", kind: "answer", reply_to: 2, passed: true, body: "passed to Alex", to: ["Priya"] });
+  r.store.appendMessage(note(5));
+  r.store.appendMessage({ seq: 6, ts: Date.now(), from: "Jo", kind: "answer", reply_to: 5, body: "I'll do it", to: ["Priya"] });
+  woken(r, { seq: 1 });
+
+  assert.deepEqual(hook(r, "answerable", ["1", "[]"]), { ok: false, why: "person" }, "auto's yes is for questions; Sam isn't named");
+  assert.deepEqual(hook(r, "answerable", ["2", "[]"]), { ok: false, why: "passed" }, "passed to the person: theirs to answer");
+  assert.deepEqual(hook(r, "answerable", ["3", "[]"]), { ok: false, why: "question" }, "older than a working day");
+  assert.deepEqual(hook(r, "answerable", ["5", "[]"]), { ok: false, why: "question" }, "someone else already replied");
+  assert.deepEqual(r.store.notesToMe(), [1, 2]);
+});
+
 test("with nobody named and no mode, a woken turn still sends nothing", () => {
   const r = room();
   r.store.appendMessage(ask(1));

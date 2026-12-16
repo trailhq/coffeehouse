@@ -1467,6 +1467,23 @@ export class Store {
     };
   }
 
+  // Notes (tells) from the last working day addressed to me by name, in `to`
+  // (not the whole room, not only a mention), that nobody else has replied
+  // to. People often ask for something in a note rather than a question
+  // ("please add me to ImageKit"): a woken turn may reply to one of these
+  // when its sender is someone the person always allows (check-inbox's
+  // unanswerable). A reply that only passes it to the person leaves it here,
+  // so that it is refused as passed on, not as not a question.
+  notesToMe(now = Date.now()) {
+    const room = this.room();
+    if (!room) return [];
+    const messages = this.messages();
+    const replied = (note) => messages.some((m) => m.reply_to === note.seq && m.from !== note.from && !m.passed);
+    return messages
+      .filter((m) => m.kind === "tell" && m.from !== room.name && Array.isArray(m.to) && m.to.includes(room.name) && now - m.ts < PENDING_MS && !replied(m))
+      .map((m) => m.seq);
+  }
+
   // For each teammate who has sent or been seen in the room: how far they've
   // read (null if no read receipt from them yet) and which of my messages
   // after that they haven't read. A message I addressed to other people is
