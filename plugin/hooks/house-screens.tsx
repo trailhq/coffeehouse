@@ -87,6 +87,8 @@ export type Actions = {
 
 export type HouseData = {
   graphic: boolean
+  // VS Code and the phones draw a button's label alone, not what it holds.
+  labelOnly?: boolean
   nav: Screen[]
   view: InRoom
   heard: Heard[]
@@ -282,10 +284,197 @@ const NEW_SVG =
 // past them, from For you.
 type Msg = Heard & { needs?: NeedsYou }
 
+// VS Code and the phones draw a button's label alone, as a blue chip, so a
+// row that is one big button (a message, a person, an item of For you)
+// shows as "Open Rushabh's message" and nothing of what it says. There a
+// button becomes a link, which they draw as text: a short one its own words
+// ("# main ›"), a row or card what it holds with its name as the link. The
+// link carries the button's own press, and one of an icon alone is a link of
+// its label (Settings).
+type Node = { type?: string; props?: Record<string, unknown>; children?: unknown[]; [k: string]: unknown }
+function textsOf(n: unknown): string[] {
+  if (typeof n === 'string') return [n]
+  if (!n || typeof n !== 'object') return []
+  const e = n as Node
+  return (e.children ?? []).flatMap(textsOf)
+}
+// The Texts that hold words, outermost only.
+function wordyTexts(n: unknown): unknown[] {
+  if (!n || typeof n !== 'object') return []
+  const e = n as Node
+  if (e.type === 'Text') return /[A-Za-z]/.test(textsOf(e).join('')) ? [e] : []
+  return (e.children ?? []).flatMap(wordyTexts)
+}
+function holdsPicture(n: unknown): boolean {
+  if (!n || typeof n !== 'object') return false
+  const e = n as Node
+  return e.type === 'Svg' || e.type === 'Image' || (e.children ?? []).some(holdsPicture)
+}
+export const PRESS_URL = 'https://coffeehouse.invalid/press/'
+// A link that wraps onto two lines underlines both; a long name keeps its
+// first word.
+function short(name: string): string {
+  return name.length > 14 ? name.split(/[\s-]/)[0]! : name
+}
+// The key a press address ends with, decoded.
+function tail(href: string): string {
+  const at = href.lastIndexOf('/press/')
+  return decodeURIComponent((at >= 0 ? href.slice(at + 7) : href).replace(/\/+$/, '')).toLowerCase()
+}
+function mdEscape(s: string): string {
+  return s.replace(/[\\`*_{}\[\]()#+\-.!|<>~]/g, c => `\\${c}`)
+}
+// A line of text and links, drawn as one Markdown: VS Code draws each
+// Markdown as a block on a line of its own, even in a row, so links that sit
+// side by side (Visit your coffeehouse · + Invite) have to share one.
+type Seg = { text: string; href?: string; press?: (e: never) => unknown }
+// `inset`: the column a Button keeps at its left, kept by the link that
+// takes its place, so it lines up with the rest of the pane.
+type Line = { key: string; segs: Seg[]; inset?: boolean }
+function asLinks(el: El): El {
+  const lines = new WeakMap<object, Line>()
+  const draw = (line: Line, around: Record<string, unknown> = {}): RenderNode => {
+    const text = line.segs.map(g => (g.href ? `[${mdEscape(g.text)}](${g.href})` : mdEscape(g.text))).join('')
+    const md = el.Markdown({
+      key: line.key,
+      dimColor: true,
+      text,
+      // Matched by the key at the end of the address, so a surface that
+      // tidies the address (a slash added, the case changed) still lands on
+      // the link that was pressed, and never on its neighbour.
+      onLinkPress: (link: { href?: string }, e: never) => void line.segs.find(g => g.href && tail(g.href) === tail(String(link.href ?? '')))?.press?.(e),
+    } as unknown as Parameters<El['Markdown']>[0]) as unknown as object
+    // The inset sits inside whatever padding the row already had.
+    const inner = line.inset ? el.Box({ paddingLeft: 1, children: [md as RenderNode] } as Parameters<El['Box']>[0]) : md
+    const node = (Object.keys(around).length ? el.Box({ ...around, children: [inner as RenderNode] } as Parameters<El['Box']>[0]) : inner) as object
+    lines.set(node, line)
+    return node as RenderNode
+  }
+  const Button = ((p: Parameters<El['Button']>[0]) => {
+    const kids = ([] as unknown[]).concat((p as { children?: unknown }).children ?? [])
+    const words = kids.flatMap(textsOf).map(t => t.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' ')
+    const key = (p as { key?: string }).key
+    if (!key || !p.onPress) return el.Button(p)
+    // VS Code makes a link only of an https address. This one is on the
+    // reserved .invalid domain, so it can never open anything: the press
+    // comes back here (onLinkPress).
+    const seg = (text: string): Seg => ({ text, href: `${PRESS_URL}${encodeURIComponent(key)}`, press: p.onPress as Seg['press'] })
+    const link = (text: string) => draw({ key, segs: [seg(text)], inset: true })
+    // A button of its label alone (Ask, Send, Back), or of an icon alone
+    // (Settings), is a link of that label.
+    if (!kids.length || !words) return p.label ? link(String(p.label)) : el.Button(p)
+    // A short button of one line of words (# main ›, All rooms ›) is that
+    // line as a link; a row of several (a name, then what they asked) is not.
+    if (words.length <= 40 && !kids.some(holdsPicture) && kids.flatMap(wordyTexts).length <= 1) return link(words)
+    // A row or a card keeps its shape: its first words (the person's name)
+    // become the link, so nothing is added under it and a grid stays a grid.
+    let done = false
+    const swap = (n: unknown): unknown => {
+      if (done || !n || typeof n !== 'object') return n
+      const e = n as Node
+      if (e.type === 'Text') {
+        // A line that opens with a name in bold (Rushil #main · 11d): the
+        // name is the link, the rest plain text beside it, on one line.
+        const parts = (e.children ?? []) as unknown[]
+        const at = parts.findIndex(c => c && typeof c === 'object' && (c as Node).type === 'Text' && /[A-Za-z]/.test(textsOf(c).join('')))
+        const whole = textsOf(e).join('').replace(/\s+/g, ' ').trim()
+        if (!/[A-Za-z]/.test(whole)) return n
+        done = true
+        if (at >= 0 && parts.length > 1) {
+          const name = textsOf(parts[at]).join('').trim()
+          const before = parts.slice(0, at).flatMap(textsOf).join('')
+          const rest = parts.slice(at + 1).flatMap(textsOf).join('').replace(/\s+/g, ' ').trim()
+          return draw({ key, segs: [...(before ? [{ text: before }] : []), seg(short(name)), ...(rest ? [{ text: ` ${rest}` }] : [])] })
+        }
+        return draw({ key, segs: [seg(short(whole))] })
+      }
+      if (!e.children) return n
+      const kids2 = e.children.map(swap)
+      // A row built before its name became a link (the name, then 25m)
+      // joins up now.
+      const p2 = (e.props ?? {}) as Record<string, unknown>
+      return e.type === 'Box' && p2.flexDirection === 'row' ? Box({ ...p2, children: kids2 } as Parameters<El['Box']>[0]) : { ...e, children: kids2 }
+    }
+    const held = kids.map(swap)
+    if (!done) held.push(draw({ key, segs: [seg('Open ›')] }))
+    return el.Box({ flexDirection: 'column', minWidth: 0, paddingLeft: 1, children: held as RenderNode[] } as Parameters<El['Box']>[0])
+  }) as El['Button']
+  // In a row, links side by side join into one line, with a dot between,
+  // and a plain Text beside a link joins it (Rushabh 25m, ‹ Rooms #general).
+  const SPACING = ['padding', 'paddingX', 'paddingY', 'paddingTop', 'paddingBottom', 'paddingLeft', 'paddingRight', 'margin', 'marginX', 'marginY', 'marginTop', 'marginBottom', 'marginLeft', 'marginRight']
+  const plainText = (n: unknown): string | undefined => {
+    if (!n || typeof n !== 'object') return undefined
+    const e = n as Node
+    if (e.type !== 'Text') return undefined
+    const flat = (c: unknown): boolean => typeof c === 'string' || (!!c && typeof c === 'object' && (c as Node).type === 'Text' && ((c as Node).children ?? []).every(flat))
+    return (e.children ?? []).every(flat) ? textsOf(e).join('') : undefined
+  }
+  const Box = ((p: Parameters<El['Box']>[0]) => {
+    if ((p as { flexDirection?: string }).flexDirection !== 'row') return el.Box(p)
+    const kids = ([] as unknown[]).concat((p as { children?: unknown }).children ?? []).filter(k => k != null && k !== false)
+    const out: unknown[] = []
+    let run: (Line | string)[] = []
+    let orig: unknown[] = []
+    const flush = () => {
+      const ls = run.filter((x): x is Line => typeof x !== 'string')
+      // Texts that met no link stay the elements they were, styles and all.
+      if (!ls.length || run.length === 1) out.push(...orig)
+      else {
+        const segs: Seg[] = []
+        run.forEach((x, i) => {
+          const prev = run[i - 1]
+          if (i) segs.push({ text: typeof x !== 'string' && prev !== undefined && typeof prev !== 'string' ? ' · ' : ' ' })
+          if (typeof x === 'string') segs.push({ text: x.trim() })
+          else segs.push(...x.segs)
+        })
+        out.push(draw({ key: ls[0]!.key, segs, inset: typeof run[0] !== 'string' && run[0]!.inset }))
+      }
+      run = []
+      orig = []
+    }
+    for (const k of kids) {
+      const line = k && typeof k === 'object' ? lines.get(k as object) : undefined
+      const t = line ? undefined : plainText(k)
+      if (line) {
+        run.push(line)
+        orig.push(k)
+      } else if (t !== undefined && t.trim()) {
+        run.push(t)
+        orig.push(k)
+      } else {
+        // Anything else stays as it was, and ends the run.
+        flush()
+        out.push(k)
+      }
+    }
+    flush()
+    // A row that is now one line is that line, keeping the row's own spacing,
+    // so the row it sits in can join it with its neighbours.
+    if (out.length === 1 && out[0] && typeof out[0] === 'object' && lines.has(out[0] as object)) {
+      const around = Object.fromEntries(SPACING.filter(k => (p as Record<string, unknown>)[k] !== undefined).map(k => [k, (p as Record<string, unknown>)[k]]))
+      return draw(lines.get(out[0] as object)!, around) as RenderElement
+    }
+    return el.Box({ ...p, children: out as RenderNode[] } as Parameters<El['Box']>[0])
+  }) as El['Box']
+  return { ...el, Button, Box }
+}
+
 export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
+  return drawPane(d.labelOnly ? asLinks(el) : el, d, act)
+}
+
+function drawPane(el: El, d: HouseData, act: Actions): RenderElement {
   const { Box, Text, Button, Markdown, Input, Svg } = el
   const { graphic, view, heard, people, me } = d
   const Pic = graphic && Svg ? Svg : null
+  // VS Code doesn't float a box over another, so there what would float sits
+  // in line, with no room kept for it.
+  const floats = graphic && !d.labelOnly
+  // A person's card in the grid: a quarter of the row on desktop; in VS Code
+  // one of three equal columns. Its padding there is even top and bottom:
+  // the face sits at the top of its box and the last line has room under it.
+  const cellSize = floats ? { width: '25%', flexShrink: 0, paddingRight: 2 } : { width: 0, flexGrow: 1, flexShrink: 1 }
+  const cardPad = floats ? {} : { paddingTop: 0.4, paddingBottom: 0.2 }
   const screen = d.nav[d.nav.length - 1] ?? HOME
   const under = d.nav[d.nav.length - 2] ?? HOME
   const room = view.room ?? 'main'
@@ -361,7 +550,10 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // press that can be selected (`on` given) is a rounded pill, filled while
   // selected; its clear frame is there either way, so selecting moves
   // nothing.
-  const bleed = (x: number, y: number) => (graphic ? { out: { marginX: -x, marginY: -y }, in: { paddingX: x, paddingY: y } } : { out: {}, in: {} })
+  // VS Code draws no highlight behind a press (its links are text), so there
+  // nothing bleeds: a margin pulled out with no padding put back would shift
+  // the link left of everything else.
+  const bleed = (x: number, y: number) => (graphic && !d.labelOnly ? { out: { marginX: -x, marginY: -y }, in: { paddingX: x, paddingY: y } } : { out: {}, in: {} })
   const PRESS = bleed(0.8, 0.5)
   const ROOMY = bleed(1.3, 0.8)
   const press = (key: string, label: string, onPress: () => void, child: RenderNode, on?: boolean) => (
@@ -424,7 +616,18 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     <Box key="house" flexDirection="row" alignItems="center" justifyContent="space-between" gap={1} {...edge}>
       <Box flexShrink={1} minWidth={0}>
         {houses.length
-          ? press('to-houses', open ? 'Close your coffeehouses' : `Your coffeehouses${forYouAway ? `, ${forYouAway} for you in the others` : ''}`, () => (open ? act.back() : act.go({ kind: 'houses' })), switcher)
+          ? d.labelOnly
+            ? (
+              // VS Code draws a press as a link of text, so there the logo
+              // stays outside it and the name and its arrow are one link:
+              // the arrow presses too. The count is left to the line that
+              // says what it counts (2 for you in pricing ›).
+              <Box flexDirection="row" alignItems="center" gap="sm" minWidth={0}>
+                {Pic ? <Box key="logo" flexShrink={0}><Pic source={LOGO_SVG} alt="Coffeehouse" width={LOGO} height={LOGO} /></Box> : null}
+                {press('to-houses', open ? 'Close your coffeehouses' : 'Your coffeehouses', () => (open ? act.back() : act.go({ kind: 'houses' })), <Text>{`${view.title ?? ''} ${open ? '▴' : '▾'}`}</Text>)}
+              </Box>
+            )
+            : press('to-houses', open ? 'Close your coffeehouses' : `Your coffeehouses${forYouAway ? `, ${forYouAway} for you in the others` : ''}`, () => (open ? act.back() : act.go({ kind: 'houses' })), switcher)
           : brand}
       </Box>
       {/* The café and Invite act on this folder's coffeehouse alone. */}
@@ -439,7 +642,6 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             <Text size="footnote">+ Invite</Text>
           </Button>
         )}
-        {moves ? settingsPress() : null}
       </Box>
     </Box>
     )
@@ -615,8 +817,10 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     const who = { name: m.from, colour: m.colour ?? seat?.colour, initials: m.initials ?? seat?.initials, isAgent: seat?.isAgent, role: seat?.role, look: m.look ?? seat?.look }
     // The words, the replies and what came of them: one press opens it.
     const words = (
-      <Box flexDirection="column" gap="xs" flexGrow={1} flexShrink={1} minWidth={0} {...(graphic ? { paddingTop: 1, paddingBottom: 1 } : {})}>
-        <Box flexDirection="row" alignItems="center" minWidth={0} height={graphic ? 1 : undefined} {...(graphic ? { paddingRight: tools.length * 3 + String(m.seq).length + 2 } : {})}>
+      <Box flexDirection="column" gap="xs" flexGrow={1} flexShrink={1} minWidth={0} {...(floats ? { paddingTop: 1, paddingBottom: 1 } : graphic ? { paddingBottom: 0.5 } : {})}>
+        {/* Room on the right for the tools that float there on hover; VS
+            Code floats nothing, and its link is taller than one line. */}
+        <Box flexDirection="row" alignItems="center" minWidth={0} height={floats ? 1 : undefined} {...(floats ? { paddingRight: tools.length * 3 + String(m.seq).length + 2 } : {})}>
           {head(`${k}-head`, w.from, shortAgo(m.ago), toMe)}
         </Box>
         <Text maxLines={3} wrap="wrap">
@@ -653,15 +857,19 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       <Box key={`${k}-at`} flexDirection="column">
         <Button key={pressedKey(k)} label={`Open ${w.from}'s message`} plain onPress={pressing(k, open)}>
           <Box flexDirection="row" gap={1} minWidth={0} paddingX={ROW_IN}>
-            <Box flexDirection="column" alignItems="center" width={TL_COL} flexShrink={0} paddingTop={1}>
-              {face(`${k}-face`, who, 32)}
-            </Box>
+            {/* VS Code draws the face on a line of its own, far above the
+                name: there the message is its words alone. */}
+            {d.labelOnly ? null : (
+              <Box flexDirection="column" alignItems="center" width={TL_COL} flexShrink={0} paddingTop={1}>
+                {face(`${k}-face`, who, 32)}
+              </Box>
+            )}
             {words}
           </Box>
         </Button>
         {under.length ? (
           <Box flexDirection="row" gap={1} minWidth={0} paddingLeft={ROW_IN}>
-            <Box width={TL_COL} flexShrink={0} />
+            {d.labelOnly ? null : <Box width={TL_COL} flexShrink={0} />}
             <Box flexDirection="column" gap="sm" flexGrow={1} minWidth={0} paddingBottom={1} paddingRight="sm">
               {under}
             </Box>
@@ -935,7 +1143,9 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     const tools = moveTools(x, x.room ? `${k}-${keyOf(x.room)}` : k, quietRow)
     const row = rowPress(x.room ? `${k}-${keyOf(x.room)}` : k, `Open: ${x.who}, ${x.line}${x.room ? `, in #${x.room}` : ''}`, () => act.openMove(x), (
       <Box flexDirection="row" alignItems="flex-start" gap={1} minWidth={0}>
-        <Box flexShrink={0} alignItems="flex-start">{face(`${k}-face`, f, 28, seat?.state)}</Box>
+        {/* VS Code draws the face on a line of its own, far above the
+            name: there the row is its words alone. */}
+        {d.labelOnly ? null : <Box flexShrink={0} alignItems="flex-start">{face(`${k}-face`, f, 28, seat?.state)}</Box>}
         <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
           <Text wrap="truncate-end">
             <Text weight="semibold" dimColor={quietRow}>{x.who}</Text>
@@ -955,14 +1165,14 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             </Box>
           ) : null}
           {/* Room for the tags, drawn over it below. */}
-          {mine && graphic ? <Box height={3.7} /> : null}
+          {mine && floats ? <Box height={3.7} /> : null}
         </Box>
       </Box>
     ))
     // What's been done about it, under the row and outside its button: a
     // chat's card is a button of its own, and a button can't hold one.
     const done = mine ? (
-      <Box key={`${k}-acted`} flexDirection="column" gap="xs" {...(graphic ? { position: 'absolute' as const, bottom: 0, left: 4.2, right: 1 } : { paddingLeft: 3 })}>
+      <Box key={`${k}-acted`} flexDirection="column" gap="xs" {...(floats ? { position: 'absolute' as const, bottom: 0, left: 4.2, right: 1 } : { paddingLeft: 3 })}>
         {mine ? sessionCard(`${k}-chat`, x, mine) : null}
       </Box>
     ) : null
@@ -978,7 +1188,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     // Padded by as much as the row's hover reaches past it, so the gap
     // between items shows.
     return (
-      <Box key={`${k}-hov-${keyOf(x.room ?? '')}`} position="relative" flexDirection="column" {...(graphic ? { paddingY: 0.5 } : {})}>
+      <Box key={`${k}-hov-${keyOf(x.room ?? '')}`} position="relative" flexDirection="column" {...(floats ? { paddingY: 0.5 } : d.labelOnly ? { paddingBottom: 0.5 } : {})}>
         {row}
         {done}
         {tools}
@@ -1021,7 +1231,8 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     const agents = s.agents.filter(a => !a.ghost)
     const on = agents.filter(a => a.state !== 'offline')
     const w = view.work[s.name]
-    const good = w?.tags.length ? w.tags.join(' · ') : s.state === 'idle' ? 'Idle' : s.state === 'offline' ? 'Offline' : 'Active'
+    // VS Code's cards are narrow: there the first tag alone, whole.
+    const good = w?.tags.length ? (floats ? w.tags.join(' · ') : w.tags[0]!) : s.state === 'idle' ? 'Idle' : s.state === 'offline' ? 'Offline' : 'Active'
     // On hover, one small button in the top right corner: ping them.
     const pop = !s.me ? (
       <Box position="absolute" top={0.4} right={1} {...(graphic ? { display: 'none' as const, hover: { display: 'flex' as const, scope: `${k}-h` } } : {})}>
@@ -1037,33 +1248,36 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       </Box>
     ) : null
     return (
-      <Box key={`${k}-cell`} width="25%" flexShrink={0} minWidth={0} flexDirection="column" paddingRight={2}>
+      <Box key={`${k}-cell`} {...cellSize} minWidth={0} flexDirection="column">
         {/* The button's own highlight is the only one, so it never doubles
             up. The card still joins the Ping icon's hover group, so the
             icon shows while the pointer is anywhere on the person. */}
         <Box key={`${k}-lit`} flexDirection="column" minWidth={0} position="relative" >
 
         <Button key={pressedKey(k)} label={`Open ${s.me ? 'you' : s.name}${s.state === 'idle' ? ', idle' : ''}`} plain onPress={pressing(k, () => act.go({ kind: 'person', name: s.name }))} hover={{ color: 'text' }}>
-          <Box flexDirection="column" alignItems="flex-start" gap="xs" minWidth={0} padding="sm" {...(graphic ? { borderStyle: 'round', borderColor: CLEAR, hover: { scope: `${k}-h` } } : {})}>
+          <Box flexDirection="column" alignItems="flex-start" gap="xs" minWidth={0} padding="sm" {...cardPad} {...(graphic ? { borderStyle: 'round', borderColor: CLEAR, hover: { scope: `${k}-h` } } : {})}>
             <Box flexDirection="column" alignItems="flex-start">
               <Box flexDirection="row" alignItems="flex-end" gap="xs" paddingX="xs">
                 {face(`${k}-face`, s, 32, s.state, 'characters')}
-                {on.slice(0, 2).map(a => face(`${k}-a-${keyOf(a.name)}`, a, 16, a.state, 'characters'))}
+                {/* VS Code's cards are narrow: an agent's face beside
+                    theirs drops to a line of its own, so there the person
+                    alone, and every card the same height. */}
+                {floats ? on.slice(0, 2).map(a => face(`${k}-a-${keyOf(a.name)}`, a, 16, a.state, 'characters')) : null}
               </Box>
-              {Pic ? <Pic source={tableSvg(tableW(on.length), s.state === 'active' || s.state === 'online')} alt="" width={tableW(on.length)} height={14} /> : null}
+              {Pic ? <Pic source={tableSvg(tableW(floats ? on.length : 0), s.state === 'active' || s.state === 'online')} alt="" width={tableW(floats ? on.length : 0)} height={14} /> : null}
             </Box>
             <Box flexDirection="column" width="100%" minWidth={0}>
               <Box flexDirection="row" alignItems="center" gap="xs" minWidth={0}>
                 <Box flexShrink={1} minWidth={0}>
                   <Text weight="semibold" color="text" wrap="truncate-end">{s.me ? (me ?? 'You') : s.name}</Text>
                 </Box>
-                {s.me ? (
+                {s.me && floats ? (
                   <Box flexShrink={0} backgroundColor="rgba(128,128,128,0.22)" paddingX="xs">
                     <Text size="caption">You</Text>
                   </Box>
                 ) : null}
               </Box>
-              <Text size="footnote" dimColor wrap="truncate-end">{good}</Text>
+              <Text size="footnote" dimColor wrap="truncate-end">{s.me && !floats ? 'You' : good}</Text>
             </Box>
           </Box>
         </Button>
@@ -1078,8 +1292,30 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // or right lands over its neighbours, not under them.
   const grid = (key: string, list: Seat[], last?: RenderNode) => {
     const cells: RenderNode[] = [...list.map((p, i) => card(p, i)), ...(last ? [last] : [])]
+    // VS Code's pane is narrow and wraps a row that doesn't fit, so there
+    // it is three to a row, in plain order; nothing floats there, so the
+    // reversed drawing that keeps a hover card on top isn't needed.
+    const per = floats ? 4 : 3
     const rows: RenderNode[][] = []
-    for (let i = 0; i < cells.length; i += 4) rows.push(cells.slice(i, i + 4))
+    for (let i = 0; i < cells.length; i += per) rows.push(cells.slice(i, i + per))
+    if (!floats) {
+      // Three equal columns. Each card keeps a button's column at its left,
+      // which is also the margin on the left: the grid keeps one column on
+      // the right to match, and one more between cards, so the gaps across
+      // are two columns. A line is about 2.4 columns tall, so 0.85 of one
+      // between rows is the same gap down. A short last row keeps empty
+      // cells, so its cards stay the width of the rest.
+      return (
+        <Box key={key} flexDirection="column" rowGap={0.85} paddingRight={1}>
+          {rows.map((row, r) => (
+            <Box key={`${key}-r${r}`} flexDirection="row" flexWrap="nowrap" alignItems="stretch" columnGap={1}>
+              {row}
+              {Array.from({ length: per - row.length }, (_, i) => <Box key={`${key}-r${r}-gap${i}`} {...cellSize} />)}
+            </Box>
+          ))}
+        </Box>
+      )
+    }
     return (
       <Box key={key} flexDirection="column-reverse" rowGap="xs" {...edge}>
         {rows
@@ -1092,10 +1328,11 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       </Box>
     )
   }
+
   // Everyone online, most relevant first: you, then whoever has something
   // open with you (your moves and what you wait on), then whoever you've
   // heard from lately, then the active, then the idle.
-  const SHOWN = 8
+  const SHOWN = floats ? 8 : 6
   const ranked = () => {
     const here = people.others.filter(s => !s.ghost && s.state !== 'offline')
     const open = new Set([...(moves?.yours ?? []), ...(moves?.waiting ?? [])].map(x => x.who))
@@ -1115,20 +1352,26 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // offline, opening the page with everyone.
   const summaryCard = (hidden: Seat[], off: number) => {
     const more = hidden.length
+    // VS Code's cards are narrow: one face there, the size of a person's,
+    // at the same table, so the card matches the others.
+    const fit = floats ? 3 : 1
+    const size = 32
     return (
-    <Box key="pc-sum-cell" width="25%" flexShrink={0} minWidth={0} flexDirection="column" paddingRight={2}>
+    <Box key="pc-sum-cell" {...cellSize} minWidth={0} flexDirection="column">
       <Button key={pressedKey('pc-sum')} label={`Everyone: ${more ? `${more} more online, ` : ''}${off} offline`} plain onPress={pressing('pc-sum', () => act.go({ kind: 'people' }))} hover={{ color: 'text' }}>
-        <Box flexDirection="column" alignItems="flex-start" gap="xs" minWidth={0} padding="sm" {...(graphic ? { borderStyle: 'round', borderColor: CLEAR } : {})}>
+        <Box flexDirection="column" alignItems="flex-start" gap="xs" minWidth={0} padding="sm" {...cardPad} {...(graphic ? { borderStyle: 'round', borderColor: CLEAR } : {})}>
           {/* The same shape as a person's card, so the rows line up: the
               people it hides at one table. */}
           <Box flexDirection="column" alignItems="flex-start">
             <Box flexDirection="row" alignItems="flex-end" gap="xs" paddingX="xs">
-              {hidden.slice(0, 3).map(p => face(`pc-sum-${keyOf(p.name)}`, p, 32, p.state, 'characters'))}
+              {hidden.slice(0, fit).map(p => face(`pc-sum-${keyOf(p.name)}`, p, size, p.state, 'characters'))}
             </Box>
-            {Pic ? <Pic source={tableSvg(Math.min(3, Math.max(1, hidden.length)) * 36 + 8, false)} alt="" width={Math.min(3, Math.max(1, hidden.length)) * 36 + 8} height={14} /> : null}
+            {Pic ? (floats
+              ? <Pic source={tableSvg(Math.min(fit, Math.max(1, hidden.length)) * (size + 4) + 8, false)} alt="" width={Math.min(fit, Math.max(1, hidden.length)) * (size + 4) + 8} height={14} />
+              : <Pic source={tableSvg(tableW(0), false)} alt="" width={tableW(0)} height={14} />) : null}
           </Box>
-          <Text weight="semibold" color="text" wrap="truncate-end">{more ? `+${more} more online` : `${off} offline`}</Text>
-          <Text size="footnote" dimColor wrap="truncate-end">{more ? `${off} offline · See all ›` : 'See all ›'}</Text>
+          <Text weight="semibold" color="text" wrap="truncate-end">{more ? `+${more}${floats ? ' more' : ''} online` : `${off} offline`}</Text>
+          <Text size="footnote" dimColor wrap="truncate-end">{more ? (floats ? `${off} offline · See all ›` : `${off} offline`) : 'See all ›'}</Text>
         </Box>
       </Button>
     </Box>
@@ -1395,7 +1638,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             `Open ${r.from}'s reply`,
             () => act.go({ kind: 'message', seq: r.seq }),
             <Box flexDirection="row" alignItems="flex-start" gap={1} paddingLeft={graphic ? 4 : 2} minWidth={0}>
-              {face(`re-${r.seq}-face`, { name: r.from, colour: r.colour ?? rs?.colour, initials: r.initials ?? rs?.initials, isAgent: rs?.isAgent, role: rs?.role }, 22)}
+              {d.labelOnly ? null : face(`re-${r.seq}-face`, { name: r.from, colour: r.colour ?? rs?.colour, initials: r.initials ?? rs?.initials, isAgent: rs?.isAgent, role: rs?.role }, 22)}
               <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
                 <Box flexDirection="row" alignItems="center" gap={1}>
                   <Text weight="semibold" size="footnote" wrap="truncate-end">{whoTo(r, me).from}</Text>
@@ -1603,7 +1846,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     const order = (r: { joined: boolean; here: boolean }) => (r.here || r.joined ? 0 : 1)
     const rooms = view.list.map((r, i) => ({ r, i })).sort((a, b) => order(a.r) - order(b.r) || a.i - b.i).map(x => x.r)
     return (
-      <Box key="rooms" flexDirection="column" gap={graphic ? 'sm' : 'xs'} flexGrow={1} minHeight={0} {...(graphic ? {} : { overflowY: 'scroll' as const })}>
+      <Box key="rooms" flexDirection="column" gap={graphic ? 'sm' : 'xs'} flexGrow={1} minHeight={0} {...(graphic ? {} : { overflowY: 'scroll' as const })} {...(d.labelOnly ? { rowGap: 0.5 } : {})}>
         {rooms.map(r => {
           const k = `room-${keyOf(r.name)}`
           const n = r.needsYou + r.unread
@@ -1722,7 +1965,9 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       </Box>
     )
     return (
-      <Box key="houses-menu" position="absolute" top={2.4} left={0.5} width={34} flexDirection="column" backgroundColor="#262626" borderStyle="round" borderColor="rgba(128,128,128,0.28)" padding="xs">
+      // VS Code draws no box floating over another, so there the menu sits in
+      // place under the coffeehouse's name, pushing the screen down.
+      <Box key="houses-menu" {...(floats ? { position: 'absolute' as const, top: 2.4, left: 0.5, width: 34 } : { marginX: 1 })} flexDirection="column" backgroundColor="#262626" borderStyle="round" borderColor="rgba(128,128,128,0.28)" padding="xs">
         {row('house-here', `${shownName}, the one on screen`, shownName, act.back, <Text size="footnote" dimColor>✓</Text>)}
         {houses.map(other =>
           row(`house-${keyOf(other.name)}`, `Open ${other.name}${other.home ? ", this folder's" : ''}${other.forMe ? `, ${other.forMe} for you` : ''}`, other.name, () => act.house(other.home ? null : other.name), other.forMe ? <Text size="footnote" color="claude" weight="semibold">{String(other.forMe)}</Text> : null),
@@ -2029,7 +2274,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     // alone): the pane is at least as tall as its window, so the box sits
     // at the foot, and grows past it with the room.
     <Box flexDirection="column" gap="md" {...(graphic ? { minHeight: '100%' } : { height: '100%' })}>
-      {keep([houseRow(), switching && !menuOpen ? null : moves ? (onTab ? topTabs() : null) : tabs(), main(base), foot, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null, menuOpen ? housesMenu() : null])}
+      {keep([houseRow(), menuOpen && !floats ? housesMenu() : null, switching && !menuOpen ? null : moves ? (onTab ? topTabs() : null) : tabs(), main(base), foot, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null, menuOpen && floats ? housesMenu() : null])}
     </Box>
   )
 }

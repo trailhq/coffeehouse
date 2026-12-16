@@ -1337,6 +1337,26 @@ export const headlineHooks: Hooks = on => {
       return element(h(Box, { flexDirection: 'row', gap: 1 }, h(Box, { flexGrow: 1, flexShrink: 1 }, whole), go, room))
     }
     if (!command) return hideButton ? element(h(Box, { flexDirection: 'row', gap: 1 }, h(Box, { flexGrow: 1, flexShrink: 1 }, row), hideButton)) : element(row)
+    // VS Code and the phones draw a button as a chip of its label alone, so
+    // the line would be one blue chip. There it is plain text, and the way
+    // in a link, which they draw as text.
+    if (e.surface === 'vscode' || e.surface === 'mobile') {
+      const { Markdown } = $.ui.resolve(e) as unknown as { Markdown: (p: object) => unknown }
+      // One Markdown for the whole line: VS Code puts each Markdown on a line
+      // of its own, so the line and a link beside it would be two lines. As
+      // on desktop, the line is the way in: its main item is the link, what
+      // follows it plain text, then Hide.
+      const esc = (text: string) => text.replace(/[\\`*_[\]()#<>|~]/g, c => `\\${c}`)
+      const md = (key: string, text: string) => `[${esc(text)}](https://coffeehouse.invalid/press/${key})`
+      const rest = [line.rest, line.after].filter(Boolean).map(t => esc(t!)).join(' · ')
+      const text = [md('room', line.main), ...(rest ? [rest] : []), ...(hide ? [md('hide-line', hide)] : [])].join(' · ')
+      const whole = h(Markdown as never, {
+        key: 'room',
+        text,
+        onLinkPress: (link: { href?: string }) => void (/\/hide-line\/?$/i.test(String(link.href ?? '')) ? hideLine() : open()),
+      } as never)
+      return element(whole)
+    }
     // The line itself, without chrome, then the label as a button; both open
     // the room. The label is full strength, not dim: it is the way in.
     const whole = h(Button, { key: 'room-line', label: lineText(line), plain: true, onPress: open }, row)
