@@ -3268,8 +3268,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path10) {
-      let input2 = path10;
+    function removeDotSegments(path12) {
+      let input2 = path12;
       const output2 = [];
       let nextSlash = -1;
       let len = 0;
@@ -3343,11 +3343,11 @@ var require_utils = __commonJS({
       }
       return output2.join("");
     }
-    function removeDotSegmentsRelative(path10) {
-      if (path10 === "" || path10[0] === "/") {
-        return removeDotSegments(path10);
+    function removeDotSegmentsRelative(path12) {
+      if (path12 === "" || path12[0] === "/") {
+        return removeDotSegments(path12);
       }
-      const segments = path10.split("/");
+      const segments = path12.split("/");
       const last = segments.length - 1;
       const output2 = [];
       let trailingDirectory = false;
@@ -3710,8 +3710,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path10 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path10 && path10 !== "/" ? path10 : void 0;
+        const path12 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path12 && path12 !== "/" ? path12 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -7248,12 +7248,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs9, exportName) {
+    function addFormats(ajv, list, fs10, exportName) {
       var _a3;
       var _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 ? _a3 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs9[f]);
+        ajv.addFormat(f, fs10[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -11428,8 +11428,8 @@ function getErrorMap() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path10, errorMaps, issueData } = params;
-  const fullPath = [...path10, ...issueData.path || []];
+  const { data, path: path12, errorMaps, issueData } = params;
+  const fullPath = [...path12, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -11544,11 +11544,11 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path10, key) {
+  constructor(parent, value, path12, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path10;
+    this._path = path12;
     this._key = key;
   }
   get path() {
@@ -15503,10 +15503,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path10) {
-  if (!path10)
+function getElementAtPath(obj, path12) {
+  if (!path12)
     return obj;
-  return path10.reduce((acc, key) => acc?.[key], obj);
+  return path12.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -15846,11 +15846,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path10, issues) {
+function prefixIssues(path12, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path10);
+    iss.path.unshift(path12);
     return iss;
   });
 }
@@ -16312,16 +16312,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path10 = []) => {
+  const processError = (error63, path12 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path10, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path12, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path12, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path12, ...issue2.path]);
       } else {
-        const fullpath = [...path10, ...issue2.path];
+        const fullpath = [...path12, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -16360,17 +16360,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path10 = []) => {
+  const processError = (error63, path12 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path10, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path12, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path12, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path12, ...issue2.path]);
       } else {
-        const fullpath = [...path10, ...issue2.path];
+        const fullpath = [...path12, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -16409,8 +16409,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path10 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path10) {
+  const path12 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path12) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -25397,8 +25397,8 @@ var error43 = () => {
       case "not_multiple_of":
         return `N\xFAmero inv\xE1lido: deve ser m\xFAltiplo de ${issue2.divisor}`;
       case "unrecognized_keys": {
-        const plural2 = issue2.keys.length > 1 ? "s" : "";
-        return `Chave${plural2} inv\xE1lida${plural2}: ${joinValues(issue2.keys, ", ")}`;
+        const plural3 = issue2.keys.length > 1 ? "s" : "";
+        return `Chave${plural3} inv\xE1lida${plural3}: ${joinValues(issue2.keys, ", ")}`;
       }
       case "invalid_key":
         return `Entrada inv\xE1lida n${translateOriginWithArticle(issue2.origin, "definite")}`;
@@ -25542,8 +25542,8 @@ var error44 = () => {
       case "not_multiple_of":
         return `N\xFAmero inv\xE1lido: deve ser m\xFAltiplo de ${issue2.divisor}`;
       case "unrecognized_keys": {
-        const plural2 = issue2.keys.length > 1 ? "s" : "";
-        return `Chave${plural2} inv\xE1lida${plural2}: ${joinValues(issue2.keys, ", ")}`;
+        const plural3 = issue2.keys.length > 1 ? "s" : "";
+        return `Chave${plural3} inv\xE1lida${plural3}: ${joinValues(issue2.keys, ", ")}`;
       }
       case "invalid_key":
         return `Entrada inv\xE1lida n${translateOriginWithArticle(issue2.origin, "definite")}`;
@@ -31961,11 +31961,11 @@ function normalizeObjectSchema(schema) {
   }
   return void 0;
 }
-function getDotPath(path10) {
-  if (path10.length === 0) {
+function getDotPath(path12) {
+  if (path12.length === 0) {
     return "object root";
   }
-  return path10.reduce((acc, seg, index) => {
+  return path12.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -34192,13 +34192,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path10 = ref.slice(1).split("/").filter(Boolean);
-  if (path10.length === 0) {
+  const path12 = ref.slice(1).split("/").filter(Boolean);
+  if (path12.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path10[0] === defsKey) {
-    const key = path10[1] === void 0 ? void 0 : decodeJSONPointerSegment(path10[1]);
+  if (path12[0] === defsKey) {
+    const key = path12[1] === void 0 ? void 0 : decodeJSONPointerSegment(path12[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -40456,7 +40456,8 @@ var StdioServerTransport = class {
 // src/server.mjs
 import { execFileSync as execFileSync3, spawn as spawn4 } from "node:child_process";
 import { createHash as createHash5, randomBytes as randomBytes4 } from "node:crypto";
-import path9 from "node:path";
+import fs9 from "node:fs";
+import path11 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/crypto.mjs
@@ -41237,6 +41238,29 @@ function safeSameRelay(a, b) {
   } catch {
     return false;
   }
+}
+var SHARES_FILE = "shares.json";
+function shares(home2) {
+  try {
+    const list = JSON.parse(fs2.readFileSync(path2.join(home2, SHARES_FILE), "utf8"));
+    return Array.isArray(list) ? list.filter((s) => s && typeof s.room === "string") : [];
+  } catch {
+    return [];
+  }
+}
+function writeShares(home2, list) {
+  fs2.mkdirSync(home2, { recursive: true, mode: DIR_MODE });
+  const file2 = path2.join(home2, SHARES_FILE);
+  const tmp = `${file2}.${process.pid}.tmp`;
+  fs2.writeFileSync(tmp, JSON.stringify(list, null, 2), { mode: FILE_MODE });
+  fs2.renameSync(tmp, file2);
+}
+function saveShare(home2, share) {
+  const list = shares(home2);
+  const at = list.findIndex((s) => s.room === share.room);
+  if (at >= 0) list[at] = share;
+  else list.push(share);
+  writeShares(home2, list);
 }
 function houseKey(room) {
   try {
@@ -42756,6 +42780,18 @@ function isAbout(about, { body, review }) {
   const telling = wordsIn(about).filter((w) => !SMALL.has(w));
   return telling.length > 0 && telling.every((w) => said.has(w));
 }
+var SECRETS = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+  /\b(?:sk|pk|rk)[-_](?:live|test|ant|proj|or)?[-_A-Za-z0-9]{20,}/,
+  /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,})/,
+  /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/,
+  /\bxox[abprs]-[A-Za-z0-9-]{10,}/,
+  /\bAIza[A-Za-z0-9_-]{30,}/,
+  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/,
+  /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]{3,}@/i,
+  /\b[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?)\s*[=:]\s*["']?[^\s"'<$]{8,}/,
+  /\b(?:password|passwd|api[ _-]?key|secret|token)\s*(?:is|=|:)\s*["'`]?(?=[^\s"'`]*\d)[^\s"'`]{8,}/i
+];
 var SENT_MS = 24 * 60 * 60 * 1e3;
 
 // src/people.mjs
@@ -44072,7 +44108,7 @@ function plainLook(v) {
 var WebSocketImpl = import_websocket.default;
 var handOverField = (v, key) => isPlainName(v?.[key]) && Number.isFinite(v?.at) ? { [key]: v[key], at: v.at } : null;
 var handedOverField = (v) => isPlainName(v?.from) && isPlainName(v?.to) && Number.isFinite(v?.at) ? { from: v.from, to: v.to, at: v.at } : null;
-var relayFetch = (relayUrl, path10, init, fetchImpl = fetch) => fetchImpl(new URL(path10, relayUrl), init);
+var relayFetch = (relayUrl, path12, init, fetchImpl = fetch) => fetchImpl(new URL(path12, relayUrl), init);
 var MAX_BACKOFF_MS = 3e4;
 var HEARTBEAT_MS = 2e4;
 var DEAD_AFTER = 2;
@@ -44148,6 +44184,41 @@ async function leaveRoom(room, fetchImpl = fetch) {
   if (res.ok) return res.json();
   const why = await res.text();
   if (res.status === 404 && !/no such room/.test(why)) return RELAY_FALLBACK.test(why) ? "unsupported" : "unreachable";
+  throw new Error(why || `the relay answered ${res.status}`);
+}
+async function shareSupported(relayUrl, fetchImpl = fetch) {
+  let res;
+  try {
+    res = await relayFetch(relayUrl, `/rooms/${"0".repeat(24)}/snapshot`, { method: "GET" }, fetchImpl);
+  } catch {
+    throw new Error(`couldn't reach ${relayUrl}`);
+  }
+  return !(res.status === 404 && RELAY_FALLBACK.test(await res.text()));
+}
+async function uploadSnapshot(room, data, fetchImpl = fetch) {
+  const res = await relayFetch(
+    room.relayUrl,
+    `/rooms/${room.room}/snapshot`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ member: room.member, data }) },
+    fetchImpl
+  );
+  if (res.ok) return "ok";
+  const why = await res.text();
+  if (res.status === 404 && RELAY_FALLBACK.test(why)) return "unsupported";
+  if (res.status === 413) return "too big";
+  if (res.status === 410) return "closed";
+  throw new Error(why || `the relay answered ${res.status}`);
+}
+async function closeHouse(room, fetchImpl = fetch) {
+  const res = await relayFetch(
+    room.relayUrl,
+    `/rooms/${room.room}/close`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ member: room.member }) },
+    fetchImpl
+  );
+  if (res.ok || res.status === 410) return "ok";
+  const why = await res.text();
+  if (res.status === 404 && RELAY_FALLBACK.test(why)) return "unsupported";
   throw new Error(why || `the relay answered ${res.status}`);
 }
 async function fetchCode(relayUrl, lookup, fetchImpl = fetch) {
@@ -45036,6 +45107,185 @@ var RelayConnection = class {
   }
 };
 
+// src/snapshot.mjs
+import path9 from "node:path";
+var REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
+var COMMAND = /^\s*<(?:command-name|command-message|local-command-[a-z-]+)>/;
+var MAX_RESULT = 2e4;
+var PATH_KEYS = ["file_path", "notebook_path", "path"];
+function buildSnapshot(jsonlText, { repoDir, title = null } = {}) {
+  const removed = { context: 0, secrets: 0 };
+  const entries2 = [];
+  const pending = /* @__PURE__ */ new Map();
+  let aiTitle = null;
+  const clean = (text2) => {
+    let t = String(text2 ?? "");
+    const reminders = t.match(REMINDER)?.length ?? 0;
+    removed.context += reminders;
+    if (reminders) t = t.replace(REMINDER, "");
+    const spans = [];
+    for (const re of SECRETS) {
+      for (const m of t.matchAll(new RegExp(re.source, re.flags.includes("g") ? re.flags : re.flags + "g"))) spans.push([m.index, m.index + m[0].length]);
+    }
+    spans.sort((a, b) => a[0] - b[0]);
+    const merged = [];
+    for (const s of spans) {
+      const last = merged.at(-1);
+      if (last && s[0] < last[1]) last[1] = Math.max(last[1], s[1]);
+      else merged.push([...s]);
+    }
+    for (const [from, to] of merged.reverse()) t = t.slice(0, from) + "[removed]" + t.slice(to);
+    removed.secrets += merged.length;
+    return t.trim();
+  };
+  const cleanInput = (v) => typeof v === "string" ? clean(v) : Array.isArray(v) ? v.map(cleanInput) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cleanInput(x)])) : v;
+  for (const line of String(jsonlText).split("\n")) {
+    if (!line.trim()) continue;
+    let o;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (o?.type === "ai-title" && typeof o.aiTitle === "string") {
+      aiTitle = o.aiTitle;
+      continue;
+    }
+    if (o?.type === "attachment" || o?.type === "system") {
+      removed.context++;
+      continue;
+    }
+    if (o?.type !== "user" && o?.type !== "assistant") continue;
+    if (o.isSidechain) continue;
+    if (o.isMeta || o.isCompactSummary) {
+      removed.context++;
+      continue;
+    }
+    const at = typeof o.timestamp === "string" ? o.timestamp : null;
+    const content = o.message?.content;
+    const blocks = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
+    for (const b of blocks) {
+      if (b?.type === "text") {
+        if (o.type === "user" && COMMAND.test(b.text ?? "")) {
+          removed.context++;
+          continue;
+        }
+        const text2 = clean(b.text);
+        if (text2) entries2.push({ kind: o.type, text: text2, at });
+      } else if (b?.type === "tool_use" && o.type === "assistant") {
+        const entry = { kind: "tool", tool: String(b.name ?? "tool"), input: cleanInput(b.input ?? {}), at };
+        entries2.push(entry);
+        if (b.id) pending.set(b.id, entry);
+      } else if (b?.type === "tool_result" && o.type === "user") {
+        const entry = pending.get(b.tool_use_id);
+        if (!entry) continue;
+        pending.delete(b.tool_use_id);
+        let result = clean(resultText(b.content));
+        if (result.length > MAX_RESULT) result = result.slice(0, MAX_RESULT) + "\n\u2026 [cut]";
+        entry.result = result;
+        if (b.is_error) entry.error = true;
+      }
+    }
+  }
+  return { version: 1, title: title ?? aiTitle, entries: entries2, removed, outside: outsideOf(entries2, repoDir) };
+}
+function resultText(content) {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.map((c) => c?.type === "text" ? c.text : c?.type === "image" ? "[image]" : "").filter(Boolean).join("\n");
+}
+function outsideOf(entries2, repoDir) {
+  const root = repoDir ? path9.resolve(repoDir) : null;
+  const out = [];
+  entries2.forEach((e, index) => {
+    if (e.kind !== "tool" || !root) return;
+    for (const key of PATH_KEYS) {
+      const p = e.input?.[key];
+      if (typeof p !== "string" || !path9.isAbsolute(p)) continue;
+      const rel = path9.relative(root, path9.resolve(p));
+      if (rel.startsWith("..") || path9.isAbsolute(rel)) out.push({ index, path: p });
+    }
+  });
+  return out;
+}
+function dropEntries(snapshot, indexes) {
+  const drop = new Set(indexes);
+  const entries2 = snapshot.entries.filter((_, i) => !drop.has(i));
+  const kept = /* @__PURE__ */ new Map();
+  snapshot.entries.forEach((e, i) => {
+    if (!drop.has(i)) kept.set(e, kept.size);
+  });
+  const outside = snapshot.outside.filter((o) => !drop.has(o.index)).map((o) => ({ ...o, index: kept.get(snapshot.entries[o.index]) }));
+  return { ...snapshot, entries: entries2, outside };
+}
+
+// src/share.mjs
+import { webcrypto as webcrypto2 } from "node:crypto";
+import os4 from "node:os";
+import path10 from "node:path";
+import { gunzipSync, gzipSync } from "node:zlib";
+var SNAPSHOT_CONTEXT = "coffeehouse-snapshot/v1";
+var { subtle: subtle2 } = webcrypto2;
+var aad = new TextEncoder().encode(SNAPSHOT_CONTEXT);
+var importKey2 = (key) => subtle2.importKey("raw", Buffer.from(key, "base64url"), "AES-GCM", false, ["encrypt", "decrypt"]);
+async function sealSnapshot(snapshot) {
+  const key = newKey();
+  const iv = webcrypto2.getRandomValues(new Uint8Array(12));
+  const plain = gzipSync(Buffer.from(JSON.stringify(snapshot), "utf8"));
+  const cipher = new Uint8Array(await subtle2.encrypt({ name: "AES-GCM", iv, additionalData: aad }, await importKey2(key), plain));
+  return { data: Buffer.concat([iv, cipher]).toString("base64url"), key };
+}
+function shareLink({ key, invite, env = process.env }) {
+  return `${siteUrl(env)}/s#${key}~${invite}`;
+}
+function firstMessage({ name, topic, summary }) {
+  return `${name} invited you to collaborate on ${topic}.
+
+${summary}
+
+You can talk with ${name} and their Claude session here.`;
+}
+function transcriptAllowed(file2, { env = process.env, home: home2 = os4.homedir() } = {}) {
+  if (typeof file2 !== "string" || !path10.isAbsolute(file2) || !file2.endsWith(".jsonl")) return false;
+  const projects = path10.resolve(env.CLAUDE_CONFIG_DIR?.trim() || path10.join(home2, ".claude"), "projects");
+  const rel = path10.relative(projects, path10.resolve(file2));
+  return !rel.startsWith("..") && !path10.isAbsolute(rel) && rel !== "";
+}
+function shareFolderName(topic, room) {
+  const words = String(topic ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean);
+  let slug = "";
+  for (const w of words) {
+    if ((slug ? slug.length + 1 : 0) + w.length > 30) break;
+    slug = slug ? `${slug}-${w}` : w;
+  }
+  return ["share", slug, String(room).slice(0, 6)].filter(Boolean).join("-");
+}
+var plural2 = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+function previewText({ snapshot, name, topic, summary }) {
+  const said = snapshot.entries.filter((e) => e.kind !== "tool").length;
+  const steps = snapshot.entries.length - said;
+  const { context, secrets } = snapshot.removed;
+  const lines = [
+    "Nothing is shared yet. If the user says yes, this goes out:",
+    `- A page anyone with the link can open, showing this session as it is now: ${plural2(said, "message")} and ${plural2(steps, "step")} (each tool call with its result).`
+  ];
+  const left = [context && `${plural2(context, "piece")} of hidden context (memory, CLAUDE.md, reminders, hook output, skill text)`, secrets && `${plural2(secrets, "thing")} that looked like a secret, shown as [removed]`].filter(Boolean);
+  if (left.length) lines.push(`- Left out: ${left.join("; ")}.`);
+  if (snapshot.outside.length) {
+    const files = [...new Set(snapshot.outside.map((o) => o.path))];
+    lines.push(`- Files read from outside this repo, which the page would show: ${files.join(", ")}. To leave those steps out, call again with drop_outside: true.`);
+  }
+  lines.push(
+    `- A public coffeehouse anyone with the link can join with npx, to ask about ${topic}. This session answers there without asking the user each time, only from what it already knows and only about this topic; it runs no commands and opens no files for them.`,
+    "",
+    "Its first message, word for word:",
+    firstMessage({ name, topic, summary }),
+    "",
+    "Show all of this to the user and ask once. Call again with confirm: true only after they say yes in a later message."
+  );
+  return lines.join("\n");
+}
+
 // src/names.mjs
 function nameOffers(refused2, { gitName = null, login = null } = {}) {
   const words = String(gitName ?? "").trim().split(/\s+/).filter(Boolean);
@@ -45075,8 +45325,8 @@ var askedReviews = askedReviewCache();
 var MAX_BODY_CHARS = 8e3;
 var log = (line) => process.stderr.write(line + "\n");
 var home = homeDir();
-var SERVER_ROOT = path9.resolve(path9.dirname(fileURLToPath(import.meta.url)), "..");
-var PLUGIN_ROOT = path9.resolve(SERVER_ROOT, "..");
+var SERVER_ROOT = path11.resolve(path11.dirname(fileURLToPath(import.meta.url)), "..");
+var PLUGIN_ROOT = path11.resolve(SERVER_ROOT, "..");
 var VERSION3 = packageVersion(SERVER_ROOT) ?? pluginVersion(PLUGIN_ROOT);
 var FEATURES = clientFeatures();
 var AGENT = agentTag(process.env.COFFEEHOUSE_AGENT);
@@ -45190,7 +45440,7 @@ async function registerRoom() {
   const creator = store.state().creator ?? room.creator === true;
   if (!shouldRegister({ creator, shared: sharedWithRepo(room), repoFilePublishesThisRoom: publishes2 })) return;
   const visibility = roomVisibility();
-  const label = room.label ?? (publishes2 ? published2.roomName : null) ?? githubRemoteRepo(originUrl(dir)) ?? path9.basename(top ?? dir);
+  const label = room.label ?? (publishes2 ? published2.roomName : null) ?? githubRemoteRepo(originUrl(dir)) ?? path11.basename(top ?? dir);
   const done = new Set(room.registered ?? []);
   const invite = { ...room };
   for (const commit of commits) {
@@ -45574,7 +45824,7 @@ var server = new McpServer({ name: "coffeehouse", version: VERSION3 ?? "0.0.0" }
 var STATUS_LINE_URI = "ui://coffeehouse/statusline";
 server.registerResource("statusline", STATUS_LINE_URI, { title: "Coffeehouse status line", mimeType: "application/json" }, async (uri, extra) => {
   const cwd = extra?._meta?.["com.openai/codex-statusline-state"]?.thread?.workspace?.cwd;
-  const shown = typeof cwd === "string" && path9.isAbsolute(cwd) ? new Store(home, cwd) : store;
+  const shown = typeof cwd === "string" && path11.isAbsolute(cwd) ? new Store(home, cwd) : store;
   return { contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(statusLine(shown)) }] };
 });
 var HOUSE = external_exports.string().trim().max(60).optional().describe(
@@ -45779,6 +46029,102 @@ ${moveOffer(gone)} Once it's moved, ask for the invite again.` : ""}`;
   const why = got.unsupported ? "This relay doesn't support short codes yet, so here is the full invite." : got.notYet ? "The relay hasn't let this session in yet, so here is the full invite; /coffeehouse:invite gives a short code once it has." : `A short code couldn't be made (${got.failed}), so here is the full invite.`;
   const invite = encodeInvite({ ...room });
   return inviteReply(why, installText(repository()), `/coffeehouse:join ${invite} ${PLACEHOLDER_NAME}`, caveat);
+}
+var SHARE_UNSUPPORTED = (relayUrl) => `The relay at ${relayUrl} doesn't keep shared sessions yet (it's older than them). Ask whoever runs it to update it; nothing was shared.`;
+tool(
+  "share_session",
+  {
+    description: "Share this Claude Code session as a read-only page, with a public coffeehouse where whoever opens the page can ask this session about it. Use only when the user asks to share the session. Write the topic and summary yourself from the session. Call first without confirm: that only returns a preview and shares nothing. Show the preview to the user and ask once; call again with confirm: true only after they say yes.",
+    inputSchema: {
+      topic: external_exports.string().trim().min(3).max(80).describe('What was worked on, as a phrase that completes "invited you to collaborate on \u2026" (e.g. "the parser crash on empty input")'),
+      summary: external_exports.string().trim().min(10).max(1200).describe("A few plain sentences: what was found and the options considered, for someone who hasn't seen the session"),
+      name: external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe("The user's name as visitors should see it. Left out: their name in this folder's coffeehouse."),
+      drop_outside: external_exports.boolean().optional().describe("Only when the user chose to leave out the steps that read files outside the repo, as the preview listed them"),
+      confirm: external_exports.boolean().optional().describe("Only after the user said yes to the preview, in a later message"),
+      transcript_path: external_exports.string().optional().describe("Set by Coffeehouse itself; leave it out"),
+      session_id: external_exports.string().optional().describe("Set by Coffeehouse itself; leave it out")
+    }
+  },
+  async ({ topic, summary, name: given, drop_outside, confirm, transcript_path, session_id }) => {
+    if (!transcriptAllowed(transcript_path)) return fail("Sharing a session works in Claude Code, which tells Coffeehouse where the session's transcript is. Nothing was shared.");
+    const name = given ?? store.room()?.name;
+    if (!name) return fail("Ask the user what name visitors should see, then call again with name.");
+    let jsonl;
+    try {
+      jsonl = fs9.readFileSync(transcript_path, "utf8");
+    } catch (err) {
+      return fail(`Couldn't read this session's transcript (${err.message}). Nothing was shared.`);
+    }
+    let snapshot = buildSnapshot(jsonl, { repoDir: repoTop(store.projectDir) ?? store.projectDir, title: topic });
+    if (drop_outside) snapshot = dropEntries(snapshot, snapshot.outside.map((o) => o.index));
+    if (!snapshot.entries.length) return fail("This session has nothing to share yet.");
+    if (!confirm) return text(previewText({ snapshot, name, topic, summary }));
+    const relayUrl = newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY }).url;
+    try {
+      if (!(await relayRooms(relayUrl)).visibilities.includes("public")) return fail(`The relay at ${relayUrl} keeps private rooms only, and a shared session's coffeehouse is public. Nothing was shared.`);
+      if (!await shareSupported(relayUrl)) return fail(SHARE_UNSUPPORTED(relayUrl));
+    } catch (err) {
+      return fail(startFailure(err, relayUrl, BUILT_IN_RELAY));
+    }
+    const member = newMemberSecret();
+    let created;
+    try {
+      created = await createRoom(relayUrl, createHash5("sha256").update(member).digest("base64url"), "public");
+    } catch (err) {
+      return fail(startFailure(err, relayUrl, BUILT_IN_RELAY));
+    }
+    const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name, member, creator: true, visibility: "public", label: topic };
+    const folder = path11.join(home, "shares", shareFolderName(topic, created.room));
+    const undo = async (why) => {
+      await closeHouse(room).catch(() => null);
+      removeShareFolder(folder);
+      return fail(`${why} Nothing was shared.`);
+    };
+    let sealed;
+    try {
+      sealed = await sealSnapshot(snapshot);
+      const put = await uploadSnapshot(room, sealed.data);
+      if (put === "unsupported") return undo(SHARE_UNSUPPORTED(relayUrl));
+      if (put === "too big") return undo("This session is too long to share (the page holds about 4 MB).");
+      if (put !== "ok") return undo(`The relay refused the snapshot (${put}).`);
+    } catch (err) {
+      return undo(`The relay refused the snapshot (${err.message}).`);
+    }
+    fs9.mkdirSync(folder, { recursive: true, mode: 448 });
+    new Store(home, folder).saveRoom(room);
+    const invite = encodeInvite({ relayUrl, room: room.room, token: room.token, key: room.key });
+    const link = shareLink({ key: sealed.key, invite });
+    const houseName = path11.basename(folder);
+    saveShare(home, { room: room.room, relayUrl, folder, session: typeof session_id === "string" && session_id ? session_id : null, name, topic, link, createdAt: Date.now() });
+    let posted = true;
+    try {
+      const h = otherHouses(home, store.room() ? store : null).find((x) => x.key === houseKey(room));
+      if (!h) throw new Error("its folder wasn't found");
+      const open2 = useHouse(h);
+      await houseReady(open2);
+      await open2.conn.send({ kind: "tell", body: firstMessage({ name, topic, summary }) });
+    } catch (err) {
+      posted = false;
+      log(`coffeehouse: couldn't post the shared session's first message: ${err.message}`);
+    }
+    return text(
+      [
+        `Shared. The link: ${link}`,
+        `Anyone with it sees this session and can join its coffeehouse, "${houseName}", with npx to ask about it. This session answers there while it's open.`,
+        posted ? null : `Its first message didn't go out yet; send it with the send tool and house "${houseName}".`,
+        "Close it any time with /coffeehouse:close-share: the page then says it was closed.",
+        "Give the user the link exactly as it is: everything after # is what opens it."
+      ].filter(Boolean).join("\n")
+    );
+  }
+);
+function removeShareFolder(folder) {
+  try {
+    const s = new Store(home, folder);
+    fs9.rmSync(s.dir, { recursive: true, force: true });
+  } catch {
+  }
+  fs9.rmSync(folder, { recursive: true, force: true });
 }
 tool(
   "make_private",

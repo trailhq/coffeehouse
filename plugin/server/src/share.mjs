@@ -12,6 +12,8 @@
 // by the ciphertext.
 
 import { webcrypto } from "node:crypto";
+import os from "node:os";
+import path from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { newKey } from "./crypto.mjs";
 import { siteUrl } from "./invite.mjs";
@@ -42,4 +44,60 @@ export function shareLink({ key, invite, env = process.env }) {
 
 export function firstMessage({ name, topic, summary }) {
   return `${name} invited you to collaborate on ${topic}.\n\n${summary}\n\nYou can talk with ${name} and their Claude session here.`;
+}
+
+// Whether `file` is a Claude Code transcript: a .jsonl under the projects
+// folder of Claude Code's config (CLAUDE_CONFIG_DIR, else ~/.claude). The
+// path reaches the share tool from the session's own hooks; anything else is
+// never read, so the tool can't be pointed at another file to publish.
+export function transcriptAllowed(file, { env = process.env, home = os.homedir() } = {}) {
+  if (typeof file !== "string" || !path.isAbsolute(file) || !file.endsWith(".jsonl")) return false;
+  const projects = path.resolve(env.CLAUDE_CONFIG_DIR?.trim() || path.join(home, ".claude"), "projects");
+  const rel = path.relative(projects, path.resolve(file));
+  return !rel.startsWith("..") && !path.isAbsolute(rel) && rel !== "";
+}
+
+// The folder name of a share's coffeehouse, which is also what the person
+// calls it in the tools' house: share-<topic, a few words>-<room, 6>.
+export function shareFolderName(topic, room) {
+  const words = String(topic ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(" ")
+    .filter(Boolean);
+  let slug = "";
+  for (const w of words) {
+    if ((slug ? slug.length + 1 : 0) + w.length > 30) break;
+    slug = slug ? `${slug}-${w}` : w;
+  }
+  return ["share", slug, String(room).slice(0, 6)].filter(Boolean).join("-");
+}
+
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+// What the share tool shows before anything leaves the computer.
+export function previewText({ snapshot, name, topic, summary }) {
+  const said = snapshot.entries.filter((e) => e.kind !== "tool").length;
+  const steps = snapshot.entries.length - said;
+  const { context, secrets } = snapshot.removed;
+  const lines = [
+    "Nothing is shared yet. If the user says yes, this goes out:",
+    `- A page anyone with the link can open, showing this session as it is now: ${plural(said, "message")} and ${plural(steps, "step")} (each tool call with its result).`,
+  ];
+  const left = [context && `${plural(context, "piece")} of hidden context (memory, CLAUDE.md, reminders, hook output, skill text)`, secrets && `${plural(secrets, "thing")} that looked like a secret, shown as [removed]`].filter(Boolean);
+  if (left.length) lines.push(`- Left out: ${left.join("; ")}.`);
+  if (snapshot.outside.length) {
+    const files = [...new Set(snapshot.outside.map((o) => o.path))];
+    lines.push(`- Files read from outside this repo, which the page would show: ${files.join(", ")}. To leave those steps out, call again with drop_outside: true.`);
+  }
+  lines.push(
+    `- A public coffeehouse anyone with the link can join with npx, to ask about ${topic}. This session answers there without asking the user each time, only from what it already knows and only about this topic; it runs no commands and opens no files for them.`,
+    "",
+    "Its first message, word for word:",
+    firstMessage({ name, topic, summary }),
+    "",
+    "Show all of this to the user and ask once. Call again with confirm: true only after they say yes in a later message.",
+  );
+  return lines.join("\n");
 }

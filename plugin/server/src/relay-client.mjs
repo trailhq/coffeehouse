@@ -143,6 +143,54 @@ export async function leaveRoom(room, fetchImpl = fetch) {
   throw new Error(why || `the relay answered ${res.status}`);
 }
 
+// ---- A shared session (share.mjs) ----
+
+// Whether a relay keeps shared sessions: an older one answers the snapshot's
+// address with its fallback. Asked before anything is made there, so nothing
+// is left behind on a relay that can't keep the snapshot.
+export async function shareSupported(relayUrl, fetchImpl = fetch) {
+  let res;
+  try {
+    res = await relayFetch(relayUrl, `/rooms/${"0".repeat(24)}/snapshot`, { method: "GET" }, fetchImpl);
+  } catch {
+    throw new Error(`couldn't reach ${relayUrl}`);
+  }
+  return !(res.status === 404 && RELAY_FALLBACK.test(await res.text()));
+}
+
+// Puts the sealed snapshot in the coffeehouse made for it, as its creator.
+// "ok", "unsupported" (an older relay), "too big" or "closed"; throws on
+// any other refusal.
+export async function uploadSnapshot(room, data, fetchImpl = fetch) {
+  const res = await relayFetch(
+    room.relayUrl,
+    `/rooms/${room.room}/snapshot`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ member: room.member, data }) },
+    fetchImpl,
+  );
+  if (res.ok) return "ok";
+  const why = await res.text();
+  if (res.status === 404 && RELAY_FALLBACK.test(why)) return "unsupported";
+  if (res.status === 413) return "too big";
+  if (res.status === 410) return "closed";
+  throw new Error(why || `the relay answered ${res.status}`);
+}
+
+// Closes the whole coffeehouse, as its creator: its snapshot and messages go
+// and nobody gets in again. "ok" (closed already counts), or "unsupported".
+export async function closeHouse(room, fetchImpl = fetch) {
+  const res = await relayFetch(
+    room.relayUrl,
+    `/rooms/${room.room}/close`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ member: room.member }) },
+    fetchImpl,
+  );
+  if (res.ok || res.status === 410) return "ok";
+  const why = await res.text();
+  if (res.status === 404 && RELAY_FALLBACK.test(why)) return "unsupported";
+  throw new Error(why || `the relay answered ${res.status}`);
+}
+
 // An invite code's sealed copy, by its lookup; null when the relay has none.
 export async function fetchCode(relayUrl, lookup, fetchImpl = fetch) {
   let res;

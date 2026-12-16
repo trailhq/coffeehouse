@@ -13,6 +13,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { newKey } from "./crypto.mjs";
@@ -33,13 +34,15 @@ import { BUILT_IN_RELAY, moveKey, moveOffer, moveRoom, moveTarget, pendingMove, 
 import { countsOff as countsOffIn } from "./pr-report.mjs";
 import { REPO_ROOM_FILES, badgeLink, badgeUrl, encodeInvite, githubRemoteRepo, inviteLink, newRoomRelay, relayPrefix, repoInvite } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
-import { RelayConnection, createRoom, fetchCode, listRepoRooms, redeemTicket, leaveRoom, registerRepoRoom, relayRooms, uploadCode } from "./relay-client.mjs";
+import { RelayConnection, closeHouse, createRoom, fetchCode, listRepoRooms, redeemTicket, leaveRoom, registerRepoRoom, relayRooms, shareSupported, uploadCode, uploadSnapshot } from "./relay-client.mjs";
+import { buildSnapshot, dropEntries } from "./snapshot.mjs";
+import { firstMessage, previewText, sealSnapshot, shareFolderName, shareLink, transcriptAllowed } from "./share.mjs";
 import { codeLookup, newCode, parseCode, resolveInvite, sealForRepo, sealInvite } from "./codes.mjs";
 import { adoptRepoCode, adoptRepoToken, autoJoinPlan, republishRoom } from "./rooms.mjs";
 import { cleanLabel, findRepoRooms, originUrl, repoKeyOf, repoTop, rootCommits, sharedWithRepo, shouldRegister } from "./repo.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
 import { installIdFor, readInstall } from "./install.mjs";
-import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
+import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, dropShare, saveShare, shares, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 
 // How long one message to the room can be.
 const MAX_BODY_CHARS = 8000;
@@ -1062,6 +1065,122 @@ async function invitation() {
       : `A short code couldn't be made (${got.failed}), so here is the full invite.`;
   const invite = encodeInvite({ ...room });
   return inviteReply(why, installText(repository()), `/coffeehouse:join ${invite} ${PLACEHOLDER_NAME}`, caveat);
+}
+
+// --- Sharing this session (share.mjs) ---
+//
+// The session becomes a page (its snapshot, sealed, kept by the relay) and a
+// public coffeehouse of its own where whoever opens the page can ask this
+// session about it. Nothing leaves the computer on the first call: it returns
+// a preview, and only a second call with confirm, after the person's yes,
+// makes anything (the hooks hold confirm to a later turn than the preview).
+// The transcript's path comes from the session's own hooks (statusline.ts),
+// never from the agent: an agent without them can't share.
+
+const SHARE_UNSUPPORTED = (relayUrl) => `The relay at ${relayUrl} doesn't keep shared sessions yet (it's older than them). Ask whoever runs it to update it; nothing was shared.`;
+
+tool(
+  "share_session",
+  {
+    description:
+      "Share this Claude Code session as a read-only page, with a public coffeehouse where whoever opens the page can ask this session about it. Use only when the user asks to share the session. " +
+      "Write the topic and summary yourself from the session. Call first without confirm: that only returns a preview and shares nothing. Show the preview to the user and ask once; call again with confirm: true only after they say yes.",
+    inputSchema: {
+      topic: z.string().trim().min(3).max(80).describe('What was worked on, as a phrase that completes "invited you to collaborate on …" (e.g. "the parser crash on empty input")'),
+      summary: z.string().trim().min(10).max(1200).describe("A few plain sentences: what was found and the options considered, for someone who hasn't seen the session"),
+      name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe("The user's name as visitors should see it. Left out: their name in this folder's coffeehouse."),
+      drop_outside: z.boolean().optional().describe("Only when the user chose to leave out the steps that read files outside the repo, as the preview listed them"),
+      confirm: z.boolean().optional().describe("Only after the user said yes to the preview, in a later message"),
+      transcript_path: z.string().optional().describe("Set by Coffeehouse itself; leave it out"),
+      session_id: z.string().optional().describe("Set by Coffeehouse itself; leave it out"),
+    },
+  },
+  async ({ topic, summary, name: given, drop_outside, confirm, transcript_path, session_id }) => {
+    if (!transcriptAllowed(transcript_path)) return fail("Sharing a session works in Claude Code, which tells Coffeehouse where the session's transcript is. Nothing was shared.");
+    const name = given ?? store.room()?.name;
+    if (!name) return fail("Ask the user what name visitors should see, then call again with name.");
+    let jsonl;
+    try {
+      jsonl = fs.readFileSync(transcript_path, "utf8");
+    } catch (err) {
+      return fail(`Couldn't read this session's transcript (${err.message}). Nothing was shared.`);
+    }
+    let snapshot = buildSnapshot(jsonl, { repoDir: repoTop(store.projectDir) ?? store.projectDir, title: topic });
+    if (drop_outside) snapshot = dropEntries(snapshot, snapshot.outside.map((o) => o.index));
+    if (!snapshot.entries.length) return fail("This session has nothing to share yet.");
+    if (!confirm) return text(previewText({ snapshot, name, topic, summary }));
+
+    const relayUrl = newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY }).url;
+    try {
+      if (!(await relayRooms(relayUrl)).visibilities.includes("public")) return fail(`The relay at ${relayUrl} keeps private rooms only, and a shared session's coffeehouse is public. Nothing was shared.`);
+      if (!(await shareSupported(relayUrl))) return fail(SHARE_UNSUPPORTED(relayUrl));
+    } catch (err) {
+      return fail(startFailure(err, relayUrl, BUILT_IN_RELAY));
+    }
+    const member = newMemberSecret();
+    let created;
+    try {
+      created = await createRoom(relayUrl, createHash("sha256").update(member).digest("base64url"), "public");
+    } catch (err) {
+      return fail(startFailure(err, relayUrl, BUILT_IN_RELAY));
+    }
+    const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name, member, creator: true, visibility: "public", label: topic };
+    const folder = path.join(home, "shares", shareFolderName(topic, created.room));
+    const undo = async (why) => {
+      await closeHouse(room).catch(() => null);
+      removeShareFolder(folder);
+      return fail(`${why} Nothing was shared.`);
+    };
+    let sealed;
+    try {
+      sealed = await sealSnapshot(snapshot);
+      const put = await uploadSnapshot(room, sealed.data);
+      if (put === "unsupported") return undo(SHARE_UNSUPPORTED(relayUrl));
+      if (put === "too big") return undo("This session is too long to share (the page holds about 4 MB).");
+      if (put !== "ok") return undo(`The relay refused the snapshot (${put}).`);
+    } catch (err) {
+      return undo(`The relay refused the snapshot (${err.message}).`);
+    }
+    fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+    new Store(home, folder).saveRoom(room);
+    const invite = encodeInvite({ relayUrl, room: room.room, token: room.token, key: room.key });
+    const link = shareLink({ key: sealed.key, invite });
+    const houseName = path.basename(folder);
+    saveShare(home, { room: room.room, relayUrl, folder, session: typeof session_id === "string" && session_id ? session_id : null, name, topic, link, createdAt: Date.now() });
+    let posted = true;
+    try {
+      const h = otherHouses(home, store.room() ? store : null).find((x) => x.key === houseKey(room));
+      if (!h) throw new Error("its folder wasn't found");
+      const open = useHouse(h);
+      await houseReady(open);
+      await open.conn.send({ kind: "tell", body: firstMessage({ name, topic, summary }) });
+    } catch (err) {
+      posted = false;
+      log(`coffeehouse: couldn't post the shared session's first message: ${err.message}`);
+    }
+    return text(
+      [
+        `Shared. The link: ${link}`,
+        `Anyone with it sees this session and can join its coffeehouse, "${houseName}", with npx to ask about it. This session answers there while it's open.`,
+        posted ? null : `Its first message didn't go out yet; send it with the send tool and house "${houseName}".`,
+        "Close it any time with /coffeehouse:close-share: the page then says it was closed.",
+        "Give the user the link exactly as it is: everything after # is what opens it.",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    );
+  },
+);
+
+// A share's own folder and the state Coffeehouse keeps for it, gone.
+function removeShareFolder(folder) {
+  try {
+    const s = new Store(home, folder);
+    fs.rmSync(s.dir, { recursive: true, force: true });
+  } catch {
+    // Only its state, which a later share never reads.
+  }
+  fs.rmSync(folder, { recursive: true, force: true });
 }
 
 tool(

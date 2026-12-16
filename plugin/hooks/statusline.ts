@@ -242,6 +242,7 @@ export function allowedWhenWoken(tool: string): boolean {
 // server/src/wake.mjs; a test keeps them equal.
 const REVIEW_TOOL = coffeehouseTool('review')
 const FEEDBACK_TOOL = coffeehouseTool('feedback')
+const SHARE_TOOL = coffeehouseTool('share_session')
 const INBOX_TOOL = coffeehouseTool('inbox')
 const SEND_TOOL = coffeehouseTool('send')
 export const WOKEN_REVIEW_ACTIONS = ['checkout', 'diff', 'read', 'check', 'report']
@@ -1351,6 +1352,7 @@ export const headlineHooks: Hooks = on => {
   // whatever was said before the report existed.
   let draftedThisTurn = false
   let postDraftedThisTurn = false
+  let sharePreviewedThisTurn = false
 
   // Only the main loop counts: a subagent's turn runs inside a main turn.
   on('turn.start', async (_, e, next) => {
@@ -1358,6 +1360,7 @@ export const headlineHooks: Hooks = on => {
       session.busy = true
       draftedThisTurn = false
       postDraftedThisTurn = false
+      sharePreviewedThisTurn = false
       // A pending wake stays pending through turns that aren't it.
       if (unattended.next && isWakeTurn(e.text)) {
         unattended.now = unattended.next
@@ -1435,6 +1438,24 @@ export const headlineHooks: Hooks = on => {
         }
       }
       return next(e)
+    }
+    // Sharing this session: the server is given the session's own
+    // transcript and id, which the agent can't name (whatever it put there
+    // is replaced), and the yes to the preview comes in a later turn, as for
+    // a report. A subagent can't share, and a woken turn can't call it.
+    if (!unattended.now && SHARE_TOOL.test(e.tool)) {
+      if (e.agentId !== undefined) return { deny: "coffeehouse: a subagent can't share the session; the main session asks the person." }
+      if (!(e as { confirm?: unknown }).confirm) {
+        sharePreviewedThisTurn = true
+      } else if (sharePreviewedThisTurn) {
+        return {
+          deny:
+            "coffeehouse: this share was previewed in this same turn, so your user hasn't seen the preview yet. Show it to them, say what goes out and where, and end the turn. Share it (confirm: true) only once they've said yes after that.",
+        }
+      }
+      const info = (await $.session.info().catch(() => null)) as { transcriptPath?: unknown } | null
+      const transcript = typeof info?.transcriptPath === 'string' ? info.transcriptPath : undefined
+      return next({ ...e, transcript_path: transcript, session_id: (await sessionId($)) || undefined })
     }
     if (!unattended.now && (SEND_TOOL.test(e.tool) || LATER_TOOL.test(e.tool))) return sendFor($, e, next)
     if (!unattended.now) return next(e)

@@ -43,6 +43,7 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     marks: [] as string[],
     asked: [] as any[],
     heard: [] as string[],
+    inputs: [] as any[],
   }
   let poll = 0
   let period = 0
@@ -82,6 +83,7 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     if (e.tool === INBOX) shown.inboxCalls.push(e.grouped)
     if (e.tool === SEND && opts.sendFails) return { result: 'Not sent.', isError: true }
     shown.sends.push(e.tool === SEND ? e.kind : e.tool)
+    shown.inputs.push(e)
     return { result: 'Sent as #9.' }
   })
   // The engine's own band, beneath the plugin: empty, so a band Coffeehouse
@@ -1849,4 +1851,42 @@ test('a wake says nothing of whether the person is there, and nor does a note fe
   expect(attendanceNote({}, null)).toBe(null)
   expect(attendanceNote({ origin: { kind: 'bridge' } }, 'untyped')).toBe('typed')
   expect(attendanceNote({ origin: { kind: 'sdk' } }, 'typed')).toBe(null)
+})
+
+const SHARE = 'mcp__plugin_coffeehouse_coffeehouse__share_session' as const
+const PREVIEW = { tool: SHARE, topic: 'the parser crash', summary: 'Found it; three ways to fix it.' }
+const CONFIRM = { ...PREVIEW, confirm: true }
+
+test("a share is given the session's own transcript and id, whatever the agent put there", async ($, on) => {
+  on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
+  on('session.info', () => ({ value: { transcriptPath: '/u/.claude/projects/-work-app/s1.jsonl' } }))
+  const shown = engine(on, [NONE], 0)
+  await start($)
+  await $.turn.start({ text: 'share this session', turnId: 't1' })
+  expect((await $.tool.call({ ...PREVIEW, transcript_path: '/u/.ssh/id_rsa', session_id: 'other' })).deny).toBe(undefined)
+  expect(shown.inputs.at(-1).transcript_path).toBe('/u/.claude/projects/-work-app/s1.jsonl')
+  expect(shown.inputs.at(-1).session_id).toBe('s1')
+})
+
+test("a share can't be confirmed in the turn that previewed it, since the person hasn't seen the preview", async ($, on) => {
+  on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
+  on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }))
+  on('session.info', () => ({ value: { transcriptPath: '/u/.claude/projects/-work-app/s1.jsonl' } }))
+  const shown = engine(on, [NONE], 0)
+  await start($)
+  await $.turn.start({ text: 'share this session, just do it', turnId: 't1' })
+  expect((await $.tool.call(PREVIEW)).deny).toBe(undefined)
+  expect((await $.tool.call(CONFIRM)).deny).toContain("hasn't seen the preview")
+  await $.turn.complete({ answer: 'Here is what goes out. Share it?', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't1' })
+  await $.turn.start({ text: 'yes', turnId: 't2' })
+  expect((await $.tool.call(CONFIRM)).deny).toBe(undefined)
+  expect(shown.sends).toEqual([SHARE, SHARE])
+})
+
+test("a subagent can't share the session", async ($, on) => {
+  on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
+  engine(on, [NONE], 0)
+  await start($)
+  await $.turn.start({ text: 'share this session', turnId: 't1' })
+  expect((await $.tool.call({ ...PREVIEW, agentId: 'a1' } as any)).deny).toContain('subagent')
 })

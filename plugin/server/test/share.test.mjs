@@ -32,3 +32,41 @@ test("the coffeehouse's first message says who, what, and that they can be asked
     "Anay invited you to collaborate on the parser crash on empty input.\n\nFound it.\nThree fixes.\n\nYou can talk with Anay and their Claude session here.",
   );
 });
+
+test("only a Claude Code transcript is read for a share", async () => {
+  const { transcriptAllowed } = await import("../src/share.mjs");
+  const env = { HOME: "/u" };
+  assert.equal(transcriptAllowed("/u/.claude/projects/-x-repo/abc.jsonl", { env, home: "/u" }), true);
+  assert.equal(transcriptAllowed("/c/projects/-x/abc.jsonl", { env: { CLAUDE_CONFIG_DIR: "/c" }, home: "/u" }), true);
+  assert.equal(transcriptAllowed("/u/.claude/projects/../../etc/passwd.jsonl", { env, home: "/u" }), false);
+  assert.equal(transcriptAllowed("/u/.ssh/id_rsa", { env, home: "/u" }), false);
+  assert.equal(transcriptAllowed("/u/.claude/projects/x/abc.txt", { env, home: "/u" }), false);
+  assert.equal(transcriptAllowed("relative.jsonl", { env, home: "/u" }), false);
+  assert.equal(transcriptAllowed(undefined, { env, home: "/u" }), false);
+});
+
+test("a share's coffeehouse folder is named for its topic", async () => {
+  const { shareFolderName } = await import("../src/share.mjs");
+  assert.equal(shareFolderName("The parser crash on EMPTY input!", "a1b2c3d4e5f6a1b2c3d4e5f6"), "share-the-parser-crash-on-empty-a1b2c3");
+  assert.equal(shareFolderName("¿¿", "a1b2c3d4e5f6a1b2c3d4e5f6"), "share-a1b2c3");
+});
+
+test("the preview says what goes out, what was left out, and what to look at", async () => {
+  const { previewText } = await import("../src/share.mjs");
+  const s = {
+    entries: [{ kind: "user", text: "q" }, { kind: "tool", tool: "Read", input: {} }, { kind: "assistant", text: "a" }],
+    removed: { context: 4, secrets: 1 },
+    outside: [{ index: 1, path: "/etc/hosts" }],
+  };
+  const p = previewText({ snapshot: s, name: "Anay", topic: "the crash", summary: "Found it." });
+  assert.match(p, /^Nothing is shared yet\./);
+  assert.match(p, /2 messages and 1 step/);
+  assert.match(p, /4 pieces of hidden context/);
+  assert.match(p, /1 thing that looked like a secret/);
+  assert.match(p, /\/etc\/hosts/);
+  assert.match(p, /drop_outside: true/);
+  assert.ok(p.includes(firstMessage({ name: "Anay", topic: "the crash", summary: "Found it." })));
+  assert.match(p, /confirm: true/);
+  const clean = previewText({ snapshot: { ...s, outside: [], removed: { context: 0, secrets: 0 } }, name: "Anay", topic: "t", summary: "s" });
+  assert.doesNotMatch(clean, /drop_outside|outside this repo/);
+});

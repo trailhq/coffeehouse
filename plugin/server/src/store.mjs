@@ -836,6 +836,48 @@ function safeSameRelay(a, b) {
   }
 }
 
+// ---- Shared sessions (see share.mjs) ----
+//
+// <home>/shares.json: one entry per session this person shared, by the room
+// id of the coffeehouse made for it: { room, relayUrl, folder, session,
+// name, topic, link, createdAt }. folder is that coffeehouse's own folder
+// under <home>/shares, never the repo's: sharing writes nothing to the repo.
+// session is the Claude Code session that shared it, the one woken to
+// answer there.
+const SHARES_FILE = "shares.json";
+
+export function shares(home) {
+  try {
+    const list = JSON.parse(fs.readFileSync(path.join(home, SHARES_FILE), "utf8"));
+    return Array.isArray(list) ? list.filter((s) => s && typeof s.room === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeShares(home, list) {
+  fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
+  const file = path.join(home, SHARES_FILE);
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(list, null, 2), { mode: FILE_MODE });
+  fs.renameSync(tmp, file);
+}
+
+export function saveShare(home, share) {
+  const list = shares(home);
+  const at = list.findIndex((s) => s.room === share.room);
+  if (at >= 0) list[at] = share;
+  else list.push(share);
+  writeShares(home, list);
+}
+
+export function dropShare(home, room) {
+  writeShares(
+    home,
+    shares(home).filter((s) => s.room !== room),
+  );
+}
+
 // One coffeehouse, wherever it was joined from: its relay's origin and its
 // room id. Null for a room file that doesn't name both.
 export function houseKey(room) {

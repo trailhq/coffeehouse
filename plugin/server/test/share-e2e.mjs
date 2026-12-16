@@ -1,0 +1,142 @@
+// End-to-end check of sharing a session, against a running relay (npx
+// wrangler dev --port 8793 in relay/), with the bundled server as Claude Code
+// runs it:
+// 1. Anay's session previews a share: nothing is made on the relay.
+// 2. With confirm, the share is made: the link's key opens the snapshot the
+//    relay keeps, and it is the session as the snapshot builder makes it.
+// 3. A maintainer joins with the link's invite and reads the first message.
+// 4. A relay older than shared sessions is asked first, and nothing is left
+//    behind: no share is saved.
+// 5. Closing the share closes its coffeehouse: the snapshot is gone (410),
+//    the share is forgotten, and its folder is removed.
+//
+// Usage: node test/share-e2e.mjs [relayUrl]
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { decodeInvite } from "../src/invite.mjs";
+import { openSnapshot } from "../src/share.mjs";
+import { buildSnapshot } from "../src/snapshot.mjs";
+import { shares } from "../src/store.mjs";
+
+const relay = process.argv[2] || "http://localhost:8793";
+const here = path.dirname(fileURLToPath(import.meta.url));
+const serverJs = path.join(here, "../dist/server.mjs");
+for (const name of ["CLAUDE_PLUGIN_DATA", "CLAUDE_PROJECT_DIR", "CLAUDE_PID", "CLAUDE_CONFIG_DIR", "COFFEEHOUSE_PROJECT_DIR", "UNPAIR_HOME"]) delete process.env[name];
+process.env.COFFEEHOUSE_NO_COUNT = "1";
+const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-share-")));
+const anayHome = path.join(root, "anay-home");
+const theirHome = path.join(root, "their-home");
+const repo = path.join(root, "work", "parser");
+const theirDir = path.join(root, "theirs", "parser");
+const config = path.join(root, "claude-config");
+const transcript = path.join(config, "projects", "-work-parser", "s-anay.jsonl");
+for (const d of [anayHome, theirHome, repo, theirDir, path.dirname(transcript)]) fs.mkdirSync(d, { recursive: true });
+fs.copyFileSync(path.join(here, "fixtures", "transcript.jsonl"), transcript);
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(what, check, ms = 20_000) {
+  const start = Date.now();
+  for (;;) {
+    if (await check()) return;
+    if (Date.now() - start > ms) throw new Error(`timed out waiting for ${what}`);
+    await wait(150);
+  }
+}
+
+async function session(home, projectDir, relayUrl) {
+  const client = new Client({ name: "claude-code", version: "2.1.345" });
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [serverJs],
+    cwd: projectDir,
+    env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: projectDir, COFFEEHOUSE_RELAY_URL: relayUrl, UNPAIR_RELAY_URL: "", CLAUDE_CONFIG_DIR: config, COFFEEHOUSE_SITE_URL: "https://site.test", COFFEEHOUSE_CLIENT_FEATURES: "commands,wake" },
+    stderr: "ignore",
+  });
+  await client.connect(transport);
+  const call = async (name, args = {}) => {
+    const res = await client.callTool({ name, arguments: args });
+    return { text: res.content.map((c) => c.text).join("\n"), isError: res.isError === true };
+  };
+  return {
+    client,
+    call,
+    ok: async (name, args = {}) => {
+      const r = await call(name, args);
+      if (r.isError) throw new Error(`${name} failed: ${r.text}`);
+      return r.text;
+    },
+  };
+}
+
+const share = { topic: "the parser crash on empty input", summary: "It indexes an empty string. Three ways to fix it.", name: "Anay", transcript_path: transcript, session_id: "s-anay" };
+
+// 1. A preview makes nothing.
+const anay = await session(anayHome, repo, relay);
+const preview = await anay.ok("share_session", share);
+assert.match(preview, /^Nothing is shared yet\./);
+assert.match(preview, /\/etc\/hosts/, "the file from outside the repo is named");
+assert.match(preview, /Anay invited you to collaborate on the parser crash on empty input\./);
+assert.deepEqual(shares(anayHome), []);
+console.log("1 ok: the preview made nothing");
+
+// 2. Confirmed: the link opens the snapshot the relay keeps.
+const done = await anay.ok("share_session", { ...share, confirm: true });
+const link = /https:\/\/site\.test\/s#(\S+)/.exec(done)?.[0];
+assert.ok(link, done);
+const [key, invite] = link.split("#")[1].split("~");
+const { relayUrl, room } = decodeInvite(invite);
+assert.equal(new URL(relayUrl).origin, new URL(relay).origin);
+const res = await fetch(new URL(`/rooms/${room}/snapshot`, relayUrl));
+assert.equal(res.status, 200);
+const opened = await openSnapshot((await res.json()).data, key);
+assert.deepEqual(opened.entries, buildSnapshot(fs.readFileSync(transcript, "utf8"), { repoDir: repo }).entries);
+assert.equal(opened.title, share.topic);
+const [saved] = shares(anayHome);
+assert.equal(saved.room, room);
+assert.equal(saved.session, "s-anay");
+assert.ok(fs.existsSync(saved.folder) && saved.folder.startsWith(path.join(anayHome, "shares")), "its folder is Coffeehouse's, not the repo's");
+assert.deepEqual(fs.readdirSync(repo), [], "nothing was written to the repo");
+console.log("2 ok: shared; the link opens the snapshot");
+
+// 3. A maintainer joins with the invite and reads the first message.
+const them = await session(theirHome, theirDir, relay);
+await them.ok("join", { invite, name: "Maintainer" });
+await until("the first message to reach the maintainer", async () => /invited you to collaborate on the parser crash/.test((await them.call("history")).text));
+console.log("3 ok: the maintainer joined and read the first message");
+
+// 4. An older relay: asked first, nothing left behind.
+const old = http.createServer((req, res) => {
+  res.writeHead(404);
+  res.end("Coffeehouse relay. POST /rooms, then GET /rooms/:room/ws");
+});
+await new Promise((r) => old.listen(0, "127.0.0.1", r));
+const oldHome = path.join(root, "old-home");
+fs.mkdirSync(oldHome);
+const onOld = await session(oldHome, repo, `http://127.0.0.1:${old.address().port}`);
+const refused = await onOld.call("share_session", { ...share, confirm: true });
+assert.equal(refused.isError, true);
+assert.match(refused.text, /doesn't keep shared sessions yet/);
+assert.deepEqual(shares(oldHome), []);
+await onOld.client.close();
+old.close();
+console.log("4 ok: an older relay is refused before anything is made");
+
+// 5. Closing the share closes its coffeehouse.
+const closed = await anay.ok("close_share", {});
+assert.match(closed, /^Closed\./);
+assert.equal((await fetch(new URL(`/rooms/${room}/snapshot`, relayUrl))).status, 410);
+assert.deepEqual(shares(anayHome), []);
+assert.equal(fs.existsSync(saved.folder), false);
+console.log("5 ok: closed; the page's snapshot is gone");
+
+await anay.client.close();
+await them.client.close();
+fs.rmSync(root, { recursive: true, force: true });
+console.log("share e2e: all ok");
