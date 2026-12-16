@@ -79,7 +79,7 @@ import { PR_DAYS, movesOf, prRefOf, roomRepo } from "../server/src/moves.mjs";
 import { MODES, answersHere, asksToAnswer, looksSecret, modeOf, noteSentForYou, okayFor, passedOn, sentForYou, setMode, takeOkay } from "../server/src/mode.mjs";
 import { originUrl, repoTop } from "../server/src/repo.mjs";
 import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
-import { heldReviews, insideDir, plainReview, reviewAsksWaiting, reviewsRoot } from "../server/src/review.mjs";
+import { heldReviews, insideDir, reviewAsksWaiting, reviewOf, reviewsRoot } from "../server/src/review.mjs";
 import { vetSkill } from "../server/src/review-skill.mjs";
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, noteAutomaticAnswer, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
@@ -1378,11 +1378,16 @@ function printStatus() {
     reviewAsks: waitingReviews.length,
     // The newest of them, read or not: it wakes the session once a turn
     // that read it ends, since being read doesn't mean it was reviewed.
-    reviewAsk: waitingReviews.length ? { seq: waitingReviews.at(-1).seq, from: plain(waitingReviews.at(-1).from), agent: agentName(waitingReviews.at(-1).client) } : null,
+    // `at`: when one asked for in words was read as a request, which can be
+    // after a newer message woke the session.
+    reviewAsk: waitingReviews.length ? { ...(waitingReviews.at(-1).askedReview?.at && { at: waitingReviews.at(-1).askedReview.at }), seq: waitingReviews.at(-1).seq, from: plain(waitingReviews.at(-1).from), agent: agentName(waitingReviews.at(-1).client) } : null,
     // When the prompt hook last gave a woken turn its rules.
     wakeRulesAt: store.hookState().wakeRulesAt ?? 0,
     // `agent`: which agent sent it ("Codex"), one of agentName's few words.
     latestForMe: forMe.length ? { seq: forMe.at(-1).seq, from: plain(forMe.at(-1).from), kind: forMe.at(-1).kind, agent: agentName(forMe.at(-1).client), quote: firstWords(forMe.at(-1).body) } : null,
+    // The newest message for me that may wake the session now: not one still
+    // being read for a review request (see wakeable in store.mjs). 0: none.
+    wakeSeq: store.wakeable().at(-1)?.seq ?? 0,
     toAnswer: pending.toAnswer.length,
     // How many of those need me, set-aside ones left out: `questions`
     // and `later` carry only the first few, so the pane can't count them.
@@ -1413,7 +1418,8 @@ function printStatus() {
       ...(drafts.has(m.seq) ? { draft: drafts.get(m.seq) } : {}),
       // A review message's stage and pull request link, so its card can
       // offer to review it; a field this plugin can't read leaves it plain.
-      ...(plainReview(m.review) ? { review: { kind: plainReview(m.review).kind, pr: plainReview(m.review).pr } } : {}),
+      // A review asked for in words shows as the review it was read as.
+      ...(reviewOf(m, room.name) ? { review: { kind: reviewOf(m, room.name).kind, pr: reviewOf(m, room.name).pr } } : {}),
       ...repliedTo(m, bySeq),
       ...personBadge(plain(m.from)),
     })),
@@ -2015,12 +2021,16 @@ function claimWake(seq) {
   // `review`: whether the message is a review request still waiting, which
   // alone makes the turn a review turn (decided here, from the store).
   const rules = typeof args[2] === "string" && args[2] ? args[2] : null;
-  const review = reviewAsksWaiting(store).some((m) => m.seq === seq);
+  const asked = reviewAsksWaiting(store).find((m) => m.seq === seq);
+  const review = Boolean(asked);
   let claimed = false;
   store.updateHookState((h) => {
-    if (seq <= (h.wakeSeq ?? 0)) return null;
+    // One asked for in words may be known as a request only after a newer
+    // message's wake: the person's own claim then decides alone.
+    if (seq <= (h.wakeSeq ?? 0) && !asked?.askedReview?.at) return null;
+    const wakeSeq = Math.max(seq, h.wakeSeq ?? 0);
     claimed = claimMemberWake(homeDir(), room.room, seq);
-    return claimed ? { wakeSeq: seq, wakeRulesText: rules, wakeReview: review } : { wakeSeq: seq };
+    return claimed ? { wakeSeq, wakeRulesText: rules, wakeReview: review } : { wakeSeq };
   });
   emit({ claimed, review: claimed && review });
 }

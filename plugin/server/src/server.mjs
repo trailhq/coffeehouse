@@ -20,8 +20,11 @@ import { dropSession, nextWake, sendLabelled, wakeCommand } from "./wake.mjs";
 import { addOkay, answersHere, isAbout, modeOf, okays, setAnswerHere, setMode, takeOkay } from "./mode.mjs";
 import { clearAnswered, newRoomOffer, helloOfferText, helloPlan, inboxSections, presenceLine, reactTarget, reactionsToTell, roomPresence, statusLine } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
-import { MAX_ROUNDS, REVIEW_KINDS, reviewAsksOpen, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
-import { postReview, reviewRecord } from "./review-post.mjs";
+import { MAX_ROUNDS, REVIEW_KINDS, reviewAsksOpen, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewOf, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
+import { headOfPr, postReview, reviewRecord } from "./review-post.mjs";
+import { askedReviewCache, askedReviewFor, ownPr } from "./asked-review.mjs";
+// What gh said about earlier reviews on GitHub, kept for this process.
+const askedReviews = askedReviewCache();
 import { checkoutReview, reviewSearchRoots, removeCopy, reviewChecks, reviewDiff, reviewFile, runCheck } from "./review-copy.mjs";
 import { AGENT_LABEL, agentTag, clientFeatures, experimentalWakeDeclared, hint, installText, inviteReply, inviteText, isClaudeCode, isPlaceholderName, PLACEHOLDER_NAME, messageLabel, placeholderNameAnswer, plainClient, recipientName } from "./agent.mjs";
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
@@ -161,6 +164,7 @@ function connect(room) {
     commands: FEATURES.commands,
     noCount: countsOff(),
     install: installFor(room.relayUrl),
+    askedReview: (s, m) => askedReviewFor(s, m, { cache: askedReviews, log }),
   });
   connection.connect();
   // Once in, list the room under this folder's repo, if this member should.
@@ -424,8 +428,13 @@ function openHouse(h, counted) {
     client: () => plainClient(server.server.getClientVersion()),
     commands: FEATURES.commands,
     noCount: !counted || countsOff(),
+    // It shares the coffeehouse folder's state with any session there.
+    guest: true,
     // This relay's own install id, sent only once the connection counts.
     install: installFor(room.relayUrl),
+    // This connection may be the first to store a message its folder's own
+    // sessions then read, so it decides this as theirs would.
+    askedReview: (s, m) => askedReviewFor(s, m, { cache: askedReviews, log }),
   });
   conn.connect();
   const open = { key: h.key, name: h.name, folder: h.folder, store: h.store, conn, counted };
@@ -720,14 +729,17 @@ async function startSignIn(room) {
 
 // Peer messages are framed as information so the reading agent doesn't take
 // them as instructions from its own user.
-function formatMessages(messages) {
+function formatMessages(messages, view = store.current()) {
+  // A review asked for in words is labelled as the review it was read as.
+  const me = view?.room()?.name;
   return messages
     .map((m) => {
       const when = new Date(m.ts).toISOString().slice(11, 16);
       const reply = m.reply_to ? ` (${m.passed ? "passed to their user, not answered yet: " : ""}reply to #${m.reply_to})` : "";
       const to = m.to?.length ? ` to ${m.to.join(", ")}` : "";
       const gh = m.login ? ` (GitHub ${m.login})` : "";
-      const review = m.review ? `\n${reviewLabel(m.review)}` : "";
+      const as = m.review ?? (me ? reviewOf(m, me) : null);
+      const review = as ? `\n${reviewLabel(as)}` : "";
       return `#${m.seq} ${m.kind.toUpperCase()} from ${messageLabel(m)}${gh}${to} at ${when} UTC${reply}:${review}\n${m.body}`;
     })
     .join("\n\n");
@@ -1746,7 +1758,7 @@ tool(
     const unreadSeqs = new Set(unread.map((m) => m.seq));
     const toReview = reviewAsksOpen(view).filter((m) => !unreadSeqs.has(m.seq));
     const reviewsLeft = toReview.length
-      ? `\n\n== Review requests not yet reviewed (${toReview.length}) ==\nRead before, still waiting for your review (review, action checkout, with its number).\n\n${formatMessages(toReview)}`
+      ? `\n\n== Review requests not yet reviewed (${toReview.length}) ==\nRead before, still waiting for your review (review, action checkout, with its number).\n\n${formatMessages(toReview, view)}`
       : "";
     if (grouped) {
       const sections = inboxSections(view);
@@ -1761,7 +1773,7 @@ tool(
     if (unread.length === 0) return withMarked(toReview.length ? `${where}No new messages.\n\n${PEER_FRAME}${reviewsLeft}${also}` : `${where}No new messages.${also}`);
     view.markRead(unread.at(-1).seq);
     conn.sendRead(unread.at(-1).seq, view.rid);
-    return withMarked(`${where}${PEER_FRAME}\n\n${formatMessages(unread)}${reviewsLeft}${also}`);
+    return withMarked(`${where}${PEER_FRAME}\n\n${formatMessages(unread, view)}${reviewsLeft}${also}`);
   },
 );
 
@@ -1841,7 +1853,11 @@ tool(
           `Show your user this message word for word and ask for their yes. On their yes, send it to ${entry.author} with the send tool: kind "answer", reply_to ${seq}, review { pr: "${entry.pr}", commit: "${entry.commit}", kind: "decisions" }.\n\n${body}`,
         );
       }
-      const { message, review } = reviewAskFor(view, seq);
+      const { message, review: asked } = reviewAskFor(view, seq);
+      // A review asked for in words names no commit: the pull request's head is taken
+      // once, on the first action that needs it, and kept for the rest of
+      // this review.
+      const review = asked.inferred && action !== "post" ? await headFor(view, seq, asked) : asked;
       if (action === "post") {
         if (!confirm) {
           const record = reviewRecord(view, review.pr, me);
@@ -1943,12 +1959,43 @@ tool(
   },
 );
 
+// The head commit of the pull request a review asked for in words
+// (reviewOf in review.mjs) is about, from the code host's CLI, kept per message in the folder so
+// every action of the review works on the same commit.
+const HEADS_FILE = "review-heads.json";
+async function headFor(view, seq, asked) {
+  const kept = view.readJson(HEADS_FILE, {})[seq];
+  const known = kept && plainReview({ ...kept, pr: asked.pr, kind: asked.kind });
+  if (known) return known;
+  const head = await headOfPr(asked.pr);
+  if (!head.commit) {
+    throw new Error(
+      `#${seq} asks your user in words to review ${asked.pr}, and its head commit couldn't be found: ${head.why}. ` +
+        "Tell your user in a line: they can review it themselves, or ask for the pull request's head commit",
+    );
+  }
+  // A plain message never starts a review of one's own pull request, and what
+  // gh couldn't say when it came it may say now.
+  const own = await ownPr(view, asked.pr, { cache: askedReviews, log });
+  if (own !== false) {
+    throw new Error(
+      own
+        ? `${asked.pr} is your user's own pull request, so there is nothing to review for #${seq}: tell them so in a line`
+        : `#${seq} asks your user in words to review ${asked.pr}, and the GitHub CLI (gh) couldn't say whether it is their own. Tell your user in a line: they can review it themselves`,
+    );
+  }
+  const review = plainReview({ pr: asked.pr, kind: asked.kind, commit: head.commit, branch: head.branch, base: head.base });
+  if (!review) throw new Error(`the head of ${asked.pr} isn't a commit id Coffeehouse can check out`);
+  view.withLock("reviews.lock", () => view.writeJson(HEADS_FILE, { ...view.readJson(HEADS_FILE, {}), [seq]: { commit: review.commit, ...(review.branch && { branch: review.branch }), ...(review.base && { base: review.base }) } }));
+  return review;
+}
+
 // The inbox for /coffeehouse:inbox: every section named, with how to show it.
 function formatSections({ decisions = [], waitingOnYou, replies, answeredForYou, rest }, view = store) {
   if (!decisions.length && !waitingOnYou.length && !replies.length && !answeredForYou.length && !rest.length) {
     return "Nothing new: no question is waiting on your user, and there are no replies, no answers sent for them, and no other unread messages.";
   }
-  const section = (title, how, messages) => `== ${title} (${messages.length}) ==\n${messages.length ? `${how}\n\n${formatMessages(messages)}` : "None."}`;
+  const section = (title, how, messages) => `== ${title} (${messages.length}) ==\n${messages.length ? `${how}\n\n${formatMessages(messages, view)}` : "None."}`;
   // The person opened their inbox, so they are shown their lists.
   if (decisions.length) markHeldSeen(view);
   return [
@@ -1988,7 +2035,7 @@ tool(
     }
     const all = view.messages().slice(-limit);
     if (all.length === 0) return text(view.rid ? `The room "${view.roomName()}" has no messages yet.` : "The room has no messages yet.");
-    return text(`${view.rid ? `Room "${view.roomName()}". ` : ""}${PEER_FRAME}\n\n${formatMessages(all)}`);
+    return text(`${view.rid ? `Room "${view.roomName()}". ` : ""}${PEER_FRAME}\n\n${formatMessages(all, view)}`);
   },
 );
 

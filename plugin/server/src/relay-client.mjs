@@ -13,8 +13,9 @@ const WebSocketImpl = WsWebSocket;
 import { decrypt, encrypt, isKeyPair, keyId, newKey, newKeyPair, unwrapKey, wrapKey } from "./crypto.mjs";
 import { nameSkeleton, plainLook } from "./badge.mjs";
 import { signInToRelay } from "./github.mjs";
-import { KINDS, REACT, REACTIONS, isPlainName, isRoomId, isRoomName, isVersion, leftMembership, membershipElsewhere, settings } from "./store.mjs";
+import { KINDS, REACT, REACTIONS, isPlainName, isRoomId, isRoomName, isAlive, isVersion, leftMembership, membershipElsewhere, settings } from "./store.mjs";
 import { plainClient } from "./agent.mjs";
+import { mightAskReview } from "./asked-review.mjs";
 import { plainReview } from "./review.mjs";
 import { restoreFormerToken } from "./rooms.mjs";
 import { RELAY_FALLBACK } from "./relay-move.mjs";
@@ -179,12 +180,21 @@ export class RelayConnection {
   // install: { id, installedAt, timezone }, this install's id for this relay,
   // when it was made and where (see install.mjs), or null to send none.
   // timezone: () => the machine's time zone now, said on each connection.
-  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null, githubToken = null, client = () => null, commands = false, noCount = false, install = null, timezone = currentTimezone }) {
+  // askedReview: async (store, message) => { pr, kind } | null, whether a
+  // stored message asks, in words, for a review (asked-review.mjs); null for
+  // a connection that leaves that to others.
+  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null, githubToken = null, client = () => null, commands = false, noCount = false, install = null, timezone = currentTimezone, guest = false, askedReview = null }) {
+    this.askedReview = askedReview;
+    this.deciding = new Set(); // the messages askedReview is looking at now
     this.client = client;
     this.commands = commands;
     this.githubToken = githubToken ?? (async () => this.store.room()?.github?.token ?? null);
     this.version = version; // this plugin's version, sealed into each message
     this.noCount = noCount === true; // the person opted out of the relay's usage counts
+    // A connection to this coffeehouse from a session in another folder (see
+    // otherHouses in store.mjs): it shares the coffeehouse folder's state
+    // with the sessions there (see mayOwnState).
+    this.guest = guest === true;
     this.install = install;
     this.timezone = timezone;
     this.heartbeatMs = heartbeatMs;
@@ -244,6 +254,17 @@ export class RelayConnection {
 
   ownsState() {
     return this.store.state().owner === this.instance;
+  }
+
+  // Whether this connection may take the shared state (who is online) for
+  // itself. A guest leaves it to a live process in the coffeehouse's own
+  // folder: had it taken it, the guest's exit would record the room as empty
+  // while that process is still connected, until its next pong put it back.
+  mayOwnState() {
+    if (!this.guest) return true;
+    const s = this.store.state();
+    if (s.owner === this.instance) return true;
+    return !(s.connected && Number.isInteger(s.ownerPid) && isAlive(s.ownerPid));
   }
 
   // Whether this process's own connection is up. The state file's
@@ -375,7 +396,7 @@ export class RelayConnection {
       this.features = new Set();
       this.sentKey = false;
       this.sentLook = undefined;
-      if (!this.quietly(() => this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance }))) return;
+      if (!this.quietly(() => this.mayOwnState() && this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance, ownerPid: process.pid }))) return;
       ws.send(JSON.stringify({ type: "sync", since: this.store.state().lastSeq }));
       // A message for a room waits for the relay's `rooms` frame (see there).
       for (const { frame } of this.pending.values()) if (!frame.room) ws.send(JSON.stringify(frame));
@@ -384,6 +405,7 @@ export class RelayConnection {
       const { receiptSeq } = this.store.state();
       if (receiptSeq) ws.send(JSON.stringify({ type: "read", seq: receiptSeq }));
       this.watch(ws);
+      this.decideAllAsked();
     };
 
     ws.onmessage = (event) => {
@@ -477,7 +499,7 @@ export class RelayConnection {
         Object.entries(frame.signedIn ?? {}).filter(([n, login]) => isPlainName(n) && /^[A-Za-z0-9-]{1,39}$/.test(String(login))),
       );
       const looks = await this.readLooks(frame.looks, members);
-      this.store.updateState({ members, active, presenceKnown: true, signedIn, requireSignIn: frame.requireSignIn === true, connected: true, owner: this.instance, looks });
+      if (this.mayOwnState()) this.store.updateState({ members, active, presenceKnown: true, signedIn, requireSignIn: frame.requireSignIn === true, connected: true, owner: this.instance, ownerPid: process.pid, looks });
       this.reportTurn();
       return;
     }
@@ -623,7 +645,7 @@ export class RelayConnection {
       this.log(`coffeehouse: skipped message #${frame.seq}: a kind this plugin doesn't know`);
       return;
     }
-    store.appendMessage({
+    const message = {
       seq: frame.seq,
       from: body.from,
       ts: frame.ts,
@@ -647,7 +669,13 @@ export class RelayConnection {
       // An answer that only says the question was passed to the person, who
       // will answer it themselves; absent otherwise.
       ...(body.passed === true && body.kind === "answer" && { passed: true }),
-    });
+    };
+    // Whether it may ask this person, in words, to review a pull request.
+    // Stored with it, so a wake waits for the answer (see undecided in
+    // store.mjs), which takes git and gh and so comes after: nothing else, my
+    // own sends among it, waits behind them.
+    if (this.askedReview && message.kind !== REACT && mightAskReview(store, message)) message.mayAskReview = Date.now();
+    store.appendMessage(message);
     // My own messages need no read mark: unread() never counts them. Marking
     // them read here would also mark a teammate's message that arrived just
     // before as read, unseen.
@@ -657,6 +685,31 @@ export class RelayConnection {
       this.pending.delete(frame.id);
       waiter.resolve(frame.seq);
     }
+    if (message.mayAskReview) this.decideAsked(store);
+  }
+
+  // Works out which of a room's stored messages ask for a review in words,
+  // those nobody has decided yet: one just stored, and any a process that
+  // ended left undecided. Each on its own, so a slow gh holds up no other.
+  decideAsked(store) {
+    if (!this.askedReview) return;
+    for (const m of store.undecided()) {
+      const key = `${store.dir} ${m.seq}`;
+      if (this.deciding.has(key)) continue;
+      this.deciding.add(key);
+      this.askedReview(store, m)
+        .then((asked) => !this.closed && this.stillHere() && store.decideAsked(m.seq, asked))
+        .catch((err) => this.log(`coffeehouse: couldn't decide whether #${m.seq} asks for a review: ${err.message}`))
+        .finally(() => this.deciding.delete(key));
+    }
+  }
+
+  // The same in every room this member follows here.
+  decideAllAsked() {
+    this.quietly(() => {
+      this.decideAsked(this.store);
+      for (const r of this.store.rooms().list) if (r.joined) this.decideAsked(this.store.inner(r.id));
+    });
   }
 
   // Resolves with the relay's seq once stored, or with null after timeoutMs
@@ -706,7 +759,8 @@ export class RelayConnection {
     if (!this.members || !this.stillHere()) return;
     const s = this.store.state();
     if (s.connected && s.members.length && s.presenceKnown !== false) return;
-    this.quietly(() => this.store.updateState({ members: this.members, active: this.active, presenceKnown: true, connected: true, owner: this.instance }));
+    if (!this.mayOwnState()) return;
+    this.quietly(() => this.store.updateState({ members: this.members, active: this.active, presenceKnown: true, connected: true, owner: this.instance, ownerPid: process.pid }));
   }
 
   // Tells the relay this session had a turn, when the hooks have noted one
@@ -738,6 +792,7 @@ export class RelayConnection {
       }
       ws.send("ping");
       this.reportTurn();
+      this.decideAllAsked();
       void this.sendLook().catch((err) => this.log(`coffeehouse: couldn't send your character: ${err.message}`));
     }, this.heartbeatMs);
     this.heartbeat.unref?.();

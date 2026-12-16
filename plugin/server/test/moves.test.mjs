@@ -111,3 +111,17 @@ test("a refresh signed out of gh reads nothing and says so in the kept file", as
   assert.deepEqual(readCache(home).hosts, []);
   assert.equal(stale(readCache(home), [ref], NOW), true);
 });
+
+test("a review asked for in words is mine to review, a reply to me that names nobody included", () => {
+  const asked = { askedReview: { pr: `${REPO}/162`, kind: "request" } };
+  // "PR 162" alone, with no link in the room to say whose: read as it was
+  // when it arrived.
+  const look = msg("Rushabh", ["Sam"], "PR #162 is smaller now. Could you take another look?", { kind: "tell", ...asked });
+  let m = moves([look]);
+  assert.deepEqual(m.yours.map((x) => [x.who, x.kind, x.pr.url]), [["Rushabh", "review", `${REPO}/162`]]);
+  const mine = msg("Sam", null, "How is the relay change going?", { kind: "tell" });
+  m = moves([mine, msg("Rushabh", null, "Done: can you look at PR #162?", { kind: "answer", reply_to: mine.seq, ...asked })]);
+  assert.deepEqual(m.yours.map((x) => [x.who, x.kind, x.pr.url]), [["Rushabh", "review", `${REPO}/162`]]);
+  // Asked of someone else, it isn't mine.
+  assert.deepEqual(moves([{ ...look, to: ["Prats"] }]).yours, []);
+});

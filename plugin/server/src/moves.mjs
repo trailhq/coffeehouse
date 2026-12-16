@@ -11,6 +11,8 @@
 // The turn belongs to whoever didn't make the latest move. A move is a room
 // message between the two about the subject, or a review on GitHub.
 
+import { reviewOf } from "./review.mjs";
+
 const DAY = 24 * 60 * 60 * 1000;
 // How long an item with a pull request stays without a move.
 export const PR_DAYS = 14;
@@ -116,7 +118,14 @@ const isBot = (r) => r?.bot === true || /\[bot\]$/i.test(r?.login ?? "");
 //   hosts: GitHub hosts the person is signed in to
 // Returns { yours, waiting, closed }, newest move first in each.
 export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set(), doneBy = new Map(), drafts = new Map(), names = [], signedIn = {}, hosts = ["github.com"], now = Date.now() }) {
-  const live = messages.filter((m) => !m.status && typeof m.body === "string");
+  // A review asked for in words counts as the review it was read as when it
+  // arrived (reviewOf in review.mjs), a reply that names nobody included.
+  const live = messages
+    .filter((m) => !m.status && typeof m.body === "string")
+    .map((m) => {
+      const asked = m.review ? null : reviewOf(m, me);
+      return asked ? { ...m, review: asked, to: m.to?.length ? m.to : [me] } : m;
+    });
   const repo = roomRepo(live);
   const bySeq = new Map(live.map((m) => [m.seq, m]));
   const mineLogin = (login) => Boolean(myLogin && login && login.toLowerCase() === myLogin.toLowerCase());

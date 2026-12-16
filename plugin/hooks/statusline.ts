@@ -119,7 +119,11 @@ type Status = {
   // The newest request to review a pull request that isn't reviewed yet,
   // read or not: it wakes the session even once it was read mid-turn.
   // Absent from hooks before it.
-  reviewAsk?: { seq: number; from: string; agent?: string } | null
+  // `at`: when one asked for in words was read as a request.
+  reviewAsk?: { seq: number; from: string; agent?: string; at?: number } | null
+  // The newest unread message for me that may wake the session now, 0 for
+  // none. Absent from hooks before it: then `latestForMe`.
+  wakeSeq?: number
   // When the prompt hook last gave a woken turn its rules.
   wakeRulesAt?: number
   // What the coffeehouse is called (its own name, else this folder's).
@@ -189,7 +193,7 @@ const COLORS: Record<Tone, string> = { attention: 'error', news: 'suggestion', q
 // for the session would let main's count hide every message in a quieter
 // room. A room first seen sets its baseline, as the first poll does.
 // `otherHouses`: the same, per other coffeehouse of mine.
-export type Seen = { toastSeq: Record<string, number>; wakeSeq: Record<string, number>; lastJoinAt: number; isFirstPoll: boolean; elsewhere?: Record<string, number>; otherHouses?: Record<string, number> }
+export type Seen = { toastSeq: Record<string, number>; wakeSeq: Record<string, number>; wakeSince?: Record<string, number>; lastJoinAt: number; isFirstPoll: boolean; elsewhere?: Record<string, number>; otherHouses?: Record<string, number> }
 
 export function freshSeen(): Seen {
   return { toastSeq: {}, wakeSeq: {}, lastJoinAt: 0, isFirstPoll: true }
@@ -674,7 +678,7 @@ export function welcomePrompt(names: string[]): string {
 // the newest review request still waiting, whichever came later.
 export function wakeTarget(s: Status): number {
   const latest = s.latestForMe
-  return Math.max(latest && s.unreadForMe ? latest.seq : 0, s.reviewAsk?.seq ?? 0, s.openAsk?.seq ?? 0)
+  return Math.max(s.wakeSeq ?? (latest && s.unreadForMe ? latest.seq : 0), s.reviewAsk?.seq ?? 0, s.openAsk?.seq ?? 0)
 }
 
 export function wakeFor(s: Status, seen: Seen, session: Session): number | undefined {
@@ -685,11 +689,15 @@ export function wakeFor(s: Status, seen: Seen, session: Session): number | undef
   // it) sets its baseline: what already waits there never wakes.
   if (seen.isFirstPoll || before === undefined) {
     seen.wakeSeq[key] = Math.max(before ?? 0, target)
+    ;(seen.wakeSince ??= {})[key] = Date.now()
     return undefined
   }
   if (!target) return undefined
-  if (target <= before) return undefined
   if (!session.interactive || session.busy || session.typing) return undefined
+  // A review asked for in words may be known as one only after a newer
+  // message woke the session: it still gets its own wake, once (the claim
+  // takes it out of the status).
+  if (target <= before) return (s.reviewAsk?.at ?? 0) >= (seen.wakeSince?.[key] ?? Infinity) ? s.reviewAsk?.seq : undefined
   seen.wakeSeq[key] = target
   return target
 }
@@ -726,7 +734,7 @@ export function wakeLine(s: Status, review = s.reviewAsk?.seq !== undefined && s
   // Nothing unread: the wake is for a review request, or a question nobody
   // answered, read in an earlier turn.
   const open = openAskWakes(s)
-  const from = agentLabel((open ? s.openAsk : s.unreadForMe ? s.latestForMe : s.reviewAsk) ?? s.latestForMe ?? { from: 'a teammate' })
+  const from = agentLabel((open ? s.openAsk : s.unreadForMe && !(review && s.reviewAsk) ? s.latestForMe : s.reviewAsk) ?? s.latestForMe ?? { from: 'a teammate' })
   const count = open ? 'A Coffeehouse question' : !s.unreadForMe ? 'A Coffeehouse review request' : s.unreadForMe === 1 ? 'A new Coffeehouse message' : `${s.unreadForMe} new Coffeehouse messages`
   const what = review
     ? s.autoAnswer
