@@ -107,7 +107,7 @@ async function stopWaiting($: EngineInterface, x: Move): Promise<void> {
 }
 // What home shows: For you with each kept item back where it was, and
 // Waiting on less what the person said they're done waiting on.
-function withKept(v: RoomView, k: Kept[], gone: string[] = [], house: string | null = null): RoomView {
+function withKept<V extends RoomView>(v: V, k: Kept[], gone: string[] = [], house: string | null = null): V {
   if (v.kind !== 'room' || !v.moves || (!k.length && !gone.length)) return v
   const yours = [...v.moves.yours]
   for (const { move, at } of [...k].sort((a, b) => a.at - b.at)) if (!yours.some(x => sameMove(x, move))) yours.splice(Math.min(at, yours.length), 0, move)

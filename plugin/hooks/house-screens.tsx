@@ -1709,7 +1709,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     const shownName = looking ?? view.title ?? 'This coffeehouse'
     // Full-width rows that sit flush, so one's hover never spills onto the
     // next: a plain button each, with no pill of its own.
-    const row = (key: string, label: string, name: string, onPress: () => void, right: RenderNode) => (
+    const row = (key: string, label: string, name: string, onPress: () => void, right: RenderNode | null) => (
       <Box key={`${key}-at`} flexDirection="column" width="100%">
         <Button key={pressedKey(key)} label={label} plain onPress={pressing(key, onPress)}>
           <Box flexDirection="row" alignItems="center" gap={1} minWidth={0} width="100%" paddingX="sm" paddingY="xs">

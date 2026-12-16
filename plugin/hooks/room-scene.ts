@@ -273,7 +273,7 @@ export function innerRooms(s: Pick<Status, 'room' | 'elsewhere' | 'rooms' | 'mai
     list: orderRooms([
       { name: 'main', here: room === 'main', joined: true, unread: news.get('main') ?? 0, needsYou: needs.get('main') ?? 0, at: 0, ...glimpse(s.mainLast) },
       ...rooms.map(r => ({ name: r.name, here: r.name === room, joined: Boolean(r.joined), unread: r.joined ? (news.get(r.name) ?? 0) : 0, needsYou: r.joined ? (needs.get(r.name) ?? 0) : 0, at: r.at ?? 0, people: r.people ?? 0, ...glimpse(r.last) })),
-    ]).map(({ name, here, joined, unread, needsYou, people, last }) => ({ name, here, joined, unread, needsYou, ...(people !== undefined ? { people } : {}), ...(last ? { last } : {}) })),
+    ]).map(r => ({ name: r.name, here: r.here, joined: r.joined, unread: r.unread, needsYou: r.needsYou, ...('people' in r ? { people: r.people } : {}), ...(r.last ? { last: r.last } : {}) })),
   }
 }
 
