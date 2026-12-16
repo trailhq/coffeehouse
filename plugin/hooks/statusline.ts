@@ -275,13 +275,13 @@ function callInput(e: unknown): Record<string, unknown> {
 // may run tools, in which permission mode, and how many of the room's latest
 // messages it is for. `wake`: the message it was woken for; `tool`: one about
 // to run. Null when it can't be read.
-type ActsTurn = { ok?: unknown; mode?: unknown; recent?: unknown } | null
+type ActsTurn = { ok?: unknown; mode?: unknown; recent?: unknown; words?: unknown } | null
 // A turn once told no stays at no: it may have been shown anyone's words.
-const toldNo = new Set<number>()
+const toldNo = new Map<number, boolean>()
 async function actsTurn($: EngineInterface, wake: number, tool?: string): Promise<ActsTurn> {
-  if (toldNo.has(wake)) return { ok: false }
+  if (toldNo.has(wake)) return { ok: false, words: toldNo.get(wake) }
   const turn = (await inbox($, ['acts', String(wake), await sessionId($), ...(tool ? [tool] : [])]).catch(() => null)) as ActsTurn
-  if (turn?.ok !== true) toldNo.add(wake)
+  if (turn?.ok !== true) toldNo.set(wake, turn?.words === true)
   return turn
 }
 
@@ -854,8 +854,12 @@ export function wakeLine(s: Status, review = s.reviewAsk?.seq !== undefined && s
 
 // `roomShown`: the room pane is on screen, so a drafted reply waits on its
 // card there and isn't asked about in the chat as well.
+// Whether a turn woken now is given the rules of one that may run tools.
+function runsTools(s: Status, review: boolean): boolean {
+  return !review && !openAskWakes(s) && answersSomeone(s) && s.acts === true && Array.isArray(s.actsFor) && s.actsFor.length > 0
+}
 export function wakeRules(s: Status, roomShown = false, review = s.reviewAsk?.seq !== undefined && s.reviewAsk.seq === wakeTarget(s)): string {
-  const acts = !review && !openAskWakes(s) && answersSomeone(s) && s.acts === true && Array.isArray(s.actsFor) && s.actsFor.length > 0
+  const acts = runsTools(s, review)
   return (
     WAKE_RULES +
     (openAskWakes(s)
@@ -1171,7 +1175,7 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
   // never because some other request waits while an ordinary message wakes it.
   const forReview = s.reviewAsk?.seq === seq
   const rules = wakeRules(s, await roomOnScreen($), forReview)
-  const claimed = (await inbox($, ['wake', String(seq), rules, await sessionId($)])) as { claimed: boolean; review?: boolean }
+  const claimed = (await inbox($, ['wake', String(seq), rules, await sessionId($), ...(s.actsFor?.length && answersSomeone(s) && !runsTools(s, forReview) ? ['words'] : [])])) as { claimed: boolean; review?: boolean }
   if (!claimed.claimed) return
   // The message stays unread, so the status line and the next prompt still
   // surface it; say why Claude didn't pick it up on its own.
@@ -1593,9 +1597,11 @@ export const headlineHooks: Hooks = on => {
     // reading it should; with nobody here, the plain list is read instead.
     // A turn that may run tools is shown only what marked people wrote.
     if (INBOX_TOOL.test(e.tool)) {
-      const acts = unattended.now === 'answer' && !unattended.reviewNow && typeof unattended.wakeNow === 'number' && (await actsTurn($, unattended.wakeNow))?.ok === true
+      const turn = unattended.now === 'answer' && !unattended.reviewNow && typeof unattended.wakeNow === 'number' ? await actsTurn($, unattended.wakeNow) : null
+      const acts = turn?.ok === true
+      const words = turn?.words === true
       const grouped = Boolean((e as { grouped?: unknown }).grouped)
-      return next(grouped || acts ? ({ ...e, ...(grouped && { grouped: false }), ...(acts && { marked_only: true }) } as typeof e) : e)
+      return next(grouped || acts || words ? ({ ...e, ...(grouped && { grouped: false }), ...(acts && { marked_only: true }), ...(words && { words_only: true }) } as typeof e) : e)
     }
     // A turn that may run tools reads only the messages it was started for,
     // which are all from people marked so: further back are other people's
@@ -1604,6 +1610,7 @@ export const headlineHooks: Hooks = on => {
       const turn = await actsTurn($, unattended.wakeNow)
       if (turn === null) return { deny: HISTORY_UNREAD }
       const asked = (e as { limit?: unknown }).limit
+      if (turn.words === true) return next({ ...e, words_only: true } as typeof e)
       if (turn.ok === true) return next({ ...e, marked_only: true, limit: Math.max(1, Math.min(typeof asked === 'number' ? asked : 30, Number(turn.recent) || 1)) } as typeof e)
     }
     if (!SEND_TOOL.test(e.tool)) return next(e)
@@ -1650,6 +1657,7 @@ export const headlineHooks: Hooks = on => {
     // marked person's note ("I need Vercel access").
     if (verdict?.why === 'question' && !unattended.reviewNow && typeof unattended.wakeNow === 'number' && (await actsTurn($, unattended.wakeNow))?.ok === true) verdict = await answerable(String(unattended.wakeNow))
     if (verdict?.ok !== true) {
+      if (verdict?.why === 'later') return { deny: `coffeehouse: #${reply_to} isn't for this turn: it gets one of its own right after. Leave it.` }
       if (verdict?.why === 'person') {
         // Kept on the question's card, as a draft is, for the person's one press.
         const plain = review === undefined || review === null

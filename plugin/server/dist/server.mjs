@@ -42858,6 +42858,14 @@ function shownToActs(s, store2, messages) {
   const me = store2.room()?.name;
   return messages.filter((m) => m.from === me || entryFor(s, m, where2)?.acts === true);
 }
+function shownInTurn(s, store2, words, messages) {
+  if (!words) return shownToActs(s, store2, messages);
+  const where2 = whereOf(store2);
+  const read = store2.state().readSeq;
+  const me = store2.room()?.name;
+  const next = store2.messages().find((m) => m.seq > read && m.from !== me && entryFor(s, m, where2)?.acts === true);
+  return next ? messages.filter((m) => m.seq < next.seq) : messages;
+}
 
 // src/inbox.mjs
 function roomPresence(state, me) {
@@ -46351,10 +46359,11 @@ tool(
       grouped: external_exports.boolean().optional().describe("true to get the messages sorted into sections, when the user asks to see their inbox; leave out for the plain list"),
       room: external_exports.string().trim().max(40).optional().describe('Another room of this coffeehouse that the user is in ("main" for its first room). Left out: the room the user is in.'),
       house: HOUSE,
-      marked_only: external_exports.boolean().optional().describe("Set by Coffeehouse itself in a turn it started; leave it out.")
+      marked_only: external_exports.boolean().optional().describe("Set by Coffeehouse itself in a turn it started; leave it out."),
+      words_only: external_exports.boolean().optional().describe("Set by Coffeehouse itself in a turn it started; leave it out.")
     }
   },
-  async ({ grouped, room: named, house: inHouse, marked_only }) => {
+  async ({ grouped, room: named, house: inHouse, marked_only, words_only }) => {
     let view;
     let target;
     try {
@@ -46370,11 +46379,11 @@ tool(
 In your other rooms${target.other ? " there" : ""}: ${other.join(", ")}. Read one with the inbox tool and its room name${target.other ? " and the same house" : ""}.` : "") + (target.other ? "" : otherHousesLine());
     const where2 = `${target.other ? `Coffeehouse "${target.other.name}". ` : ""}${view.rid || target.house.rooms().list.some((r) => r.joined) ? `Room "${view.roomName()}". ` : ""}`;
     const all = view.unread();
-    const unread = marked_only ? shownToActs(settings(home), view, all) : all;
+    const unread = marked_only || words_only ? shownInTurn(settings(home), view, words_only === true, all) : all;
     const hidden = all.length - unread.length;
     const others2 = hidden ? `
 
-${hidden} other message${hidden === 1 ? "" : "s"} to the room, from ${[...new Set(all.filter((m) => !unread.includes(m)).map((m) => m.from))].slice(0, 5).join(", ")}, not shown in this turn. Tell your user.` : "";
+${hidden} other message${hidden === 1 ? "" : "s"} to the room, from ${[...new Set(all.filter((m) => !unread.includes(m)).map((m) => m.from))].slice(0, 5).join(", ")}, not shown in this turn.${words_only ? " They get a turn of their own right after this one: leave them." : " Tell your user."}` : "";
     const marked = reactionsToTell(view);
     const withMarked = (said) => text(marked ? `${said}
 
@@ -46396,9 +46405,10 @@ ${formatMessages(toReview, view)}` : "";
       }
       return withMarked(`${where2}${formatSections(sections, view)}${reviewsLeft}${also}`);
     }
-    if (all.length) {
-      view.markRead(all.at(-1).seq);
-      conn.sendRead(all.at(-1).seq, view.rid);
+    const upTo = (words_only ? unread : all).at(-1)?.seq;
+    if (upTo) {
+      view.markRead(upTo);
+      conn.sendRead(upTo, view.rid);
     }
     if (unread.length === 0) return withMarked(toReview.length ? `${where2}No new messages.
 
@@ -46607,10 +46617,11 @@ tool(
     inputSchema: {
       limit: external_exports.number().int().min(1).max(200).default(30),
       room: external_exports.string().trim().max(40).optional().describe('Another room of this coffeehouse that the user is in ("main" for its first room). Left out: the room the user is in.'),
-      marked_only: external_exports.boolean().optional().describe("Set by Coffeehouse itself in a turn it started; leave it out.")
+      marked_only: external_exports.boolean().optional().describe("Set by Coffeehouse itself in a turn it started; leave it out."),
+      words_only: external_exports.boolean().optional().describe("Set by Coffeehouse itself in a turn it started; leave it out.")
     }
   },
-  async ({ limit, room: named, marked_only }) => {
+  async ({ limit, room: named, marked_only, words_only }) => {
     let view;
     try {
       requireRoom();
@@ -46618,7 +46629,7 @@ tool(
     } catch (err) {
       return fail(err.message);
     }
-    const all = (marked_only ? shownToActs(settings(home), view, view.messages()) : view.messages()).slice(-limit);
+    const all = (marked_only || words_only ? shownInTurn(settings(home), view, words_only === true, view.messages()) : view.messages()).slice(-limit);
     if (all.length === 0) return text(view.rid ? `The room "${view.roomName()}" has no messages yet.` : "The room has no messages yet.");
     return text(`${view.rid ? `Room "${view.roomName()}". ` : ""}${PEER_FRAME}
 

@@ -494,6 +494,35 @@ test("the hook script says whether a woken turn may run tools, from the store at
   assert.equal(hook(r, "wake", ["2", "the rules", "s1"]).claimed, false, "once");
 });
 
+test("a marked person's ask that comes during a turn for words only waits, and gets a turn of its own right after", async () => {
+  const r = room({ agent: true });
+  updateSettings(r.home, { mode: "auto", autoAnswer: true, modeAt: 1 });
+  r.store.appendMessage(ask(1, { kind: "tell", ts: 1 }));
+  r.store.markRead(1);
+  actFor(r.home, r.store, "Priya");
+  r.store.appendMessage(ask(2, { from: "Sam" }));
+  assert.equal(hook(r, "wake", ["2", "the rules", "s1", "words"]).claimed, true);
+  const prompt = `A new Coffeehouse message from "Sam" ${WAKE_MARK}. Coffeehouse started this turn to read it and answer for you; type anything to take over.`;
+  hook(r, "prompt", [], { prompt, session_id: "s1", permission_mode: "auto" }, "wake");
+  r.store.appendMessage(ask(3));
+  assert.deepEqual(hook(r, "acts", ["2", "s1"]), { ok: false, words: true }, "it stays a turn for words only");
+  assert.deepEqual(hook(r, "answerable", ["3", "[]"]), { ok: false, why: "later" });
+  assert.equal(hook(r, "answerable", ["2", "[]"]).ok, true);
+  const { client, call } = await startServer({ home: r.userHome, cwd: r.folder, env: { COFFEEHOUSE_HOME: r.home } });
+  try {
+    const { text } = await call("inbox", { words_only: true });
+    assert.match(text, /#2 ASK/);
+    assert.doesNotMatch(text, /#3 ASK/);
+    assert.doesNotMatch((await call("history", { words_only: true })).text, /#3 ASK/);
+  } finally {
+    await client.close();
+  }
+  assert.deepEqual(r.store.unread().map((m) => m.seq), [3], "Priya's stays unread");
+  assert.equal(hook(r, "status", [], {}, "wake").acts, true);
+  assert.equal(hook(r, "wake", ["3", "the rules", "s1"]).claimed, true);
+  assert.equal(hook(r, "acts", ["3", "s1"]).ok, true, "its own turn may run tools");
+});
+
 test("a wake's turn starts at the first unread message, whoever it is from", () => {
   const r = room({ agent: true });
   r.store.appendMessage(ask(1, { from: "Sam", kind: "fyi", to: [] }));

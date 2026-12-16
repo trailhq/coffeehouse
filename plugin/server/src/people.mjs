@@ -262,6 +262,19 @@ export function shownToActs(s, store, messages) {
 // though it isn't an open question: a marked person's message this turn is
 // for, whatever its kind, back to them, once, and not one already passed to
 // the person. So "I need Vercel access" sent as a note is answered too.
+// The messages a woken turn of a coffeehouse agent may be shown. What kind of
+// turn it is was settled when it started and doesn't change: one that may run
+// tools is shown only marked people's words, and one for words only (`words`)
+// nothing from the first unread message of a marked person on. That message
+// stays unread and unanswered, and gets a turn of its own right after.
+export function shownInTurn(s, store, words, messages) {
+  if (!words) return shownToActs(s, store, messages);
+  const where = whereOf(store);
+  const read = store.state().readSeq;
+  const me = store.room()?.name;
+  const next = store.messages().find((m) => m.seq > read && m.from !== me && entryFor(s, m, where)?.acts === true);
+  return next ? messages.filter((m) => m.seq < next.seq) : messages;
+}
 export function actsMayReply(store, askers, seq, to) {
   const asked = store.messages().find((m) => m.seq === seq);
   if (!asked || !askers?.some((a) => a.seq === seq)) return false;

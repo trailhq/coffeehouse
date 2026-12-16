@@ -80,7 +80,7 @@ import { cleanLabel, githubRemoteRepo, repoInvite } from "../server/src/invite.m
 import { STALE_MS as WORK_STALE_MS, readCache as readWorkCache, refresh as refreshWork, workFor } from "../server/src/people-work.mjs";
 import { MAX as PRS_MAX, STALE_MS as PRS_STALE_MS, readCache as readPrCache, refresh as refreshPrs, stale as prsStale, writeCache as writePrCache } from "../server/src/pr-state.mjs";
 import { PR_DAYS, movesOf, prRefOf, roomRepo } from "../server/src/moves.mjs";
-import { NAMED_AT_ONCE, mayName, whereOf, addPerson, answerFor, answersAsker, answersSomeone, coversName, coversPerson, namedAsksToAnswer, namedOnly, actsFor, actsMayReply, shownToActs, actsForNames, logActed, logActedTool } from "../server/src/people.mjs";
+import { NAMED_AT_ONCE, mayName, whereOf, addPerson, answerFor, answersAsker, answersSomeone, coversName, coversPerson, namedAsksToAnswer, namedOnly, actsFor, actsMayReply, shownInTurn, shownToActs, actsForNames, logActed, logActedTool } from "../server/src/people.mjs";
 import { MODES, answersHere, asksToAnswer, decides, decisionWaiting, isPublished, looksSecret, modeOf, noteSentForYou, okayFor, passedOn, returnOkay, sentForYou, setMode, takeOkay } from "../server/src/mode.mjs";
 import { originUrl, repoTop } from "../server/src/repo.mjs";
 import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
@@ -375,6 +375,7 @@ if (event === "answerable") {
     to = [null];
   }
   let why = room ? unanswerable(Number(args[1]), to) : "question";
+  if (room && !inThisTurn({ seq: Number(args[1]) })) why = "later";
   // A turn that may run tools (args[3]: the message it was woken for) also
   // replies to a marked person's message that isn't a question.
   if (why === "question" && room && args[3]) {
@@ -395,7 +396,7 @@ if (event === "answerable") {
 // written is a no, and the module then holds the call. Nothing here allows a
 // tool, and gateTool below (Codex, Grok) never asks.
 if (event === "acts") {
-  emit((room && actsNow(Number(args[1]), args[2] ?? "", args[3] ?? "")) || { ok: false });
+  emit((room && actsNow(Number(args[1]), args[2] ?? "", args[3] ?? "")) || { ok: false, ...(room && store.hookState().wakeSinces?.[args[1]] === null && actsForNames(settings(homeDir()), store).length > 0 && { words: true }) });
   process.exit(0);
 }
 if (event === "sendcheck") {
@@ -550,6 +551,12 @@ if (!room) {
   process.exit(0);
 }
 
+// Which kind of turn this is, for what it is told of and may answer.
+if (event === "prompt" && claudeCode && store.room()) {
+  const h = store.hookState();
+  const kind = isShortWake(input.prompt) ? h.wakeKind ?? null : null;
+  if (kind || h.agentTurn) store.updateHookState({ agentTurn: kind ? { session: input.session_id ?? null, kind } : null });
+}
 if (event === "prompt" || event === "tool" || event === "stop") {
   try {
     // A tool call or stop in a turn a wake started isn't the person's. Grok
@@ -642,7 +649,7 @@ function newForMe(which) {
   if (!askCtx) return [];
   const from = toldUpTo(which);
   const addressed = store.messages().filter((m) => m.seq > from && store.forMe(m, { ...askCtx, followAll: false }));
-  return [...new Map([...forMe.filter((m) => m.seq > from), ...addressed].map((m) => [m.seq, m])).values()].sort((a, b) => a.seq - b.seq);
+  return [...new Map([...forMe.filter((m) => m.seq > from), ...addressed].map((m) => [m.seq, m])).values()].filter(inThisTurn).sort((a, b) => a.seq - b.seq);
 }
 const forYou = newForMe("toldFor");
 const asks = forYou.filter((m) => store.askedOfMe(m, askCtx));
@@ -909,7 +916,7 @@ if (event === "session") {
   } else {
     // A question read earlier and left: said once, so that being read (or
     // judged already covered) doesn't leave whoever asked with nothing.
-    const left = input.stop_hook_active ? [] : [...asksToAnswer(store, settings(homeDir())), ...namedAsksToAnswer(store, settings(homeDir()))].filter((m) => !(store.hookState().leftOpenTold ?? []).includes(m.seq));
+    const left = input.stop_hook_active ? [] : [...asksToAnswer(store, settings(homeDir())), ...namedAsksToAnswer(store, settings(homeDir()))].filter((m) => inThisTurn(m) && !(store.hookState().leftOpenTold ?? []).includes(m.seq));
     if (left.length) {
       store.updateHookState((h) => ({ leftOpenTold: [...(h.leftOpenTold ?? []), ...left.map((m) => m.seq)].slice(-100) }));
       emit({
@@ -1244,6 +1251,24 @@ function sendCheck(json, sid = args[2] ?? "") {
     asker: [asked, askedThere].find((m) => m && isPlainName(m.from))?.from ?? null,
     okay: okay ? okay.at : null,
   };
+}
+
+// In a turn Coffeehouse started in an agent tools may run for: "acts" or
+// "words", as it was when it started; null in any other turn.
+function agentTurn() {
+  // Noted by the turn's prompt hook. The module asks with no session of the
+  // hook's own, and only in a turn it started.
+  const turn = hookStateOr()?.agentTurn;
+  if (!turn?.kind || (input?.session_id && turn.session !== input.session_id)) return null;
+  return actsForNames(settings(homeDir()), store).length ? turn.kind : null;
+}
+// Whether the running turn is the one for this message: in an agent's turn,
+// one it isn't shown waits for a turn of its own (shownInTurn).
+function inThisTurn({ seq }) {
+  const kind = agentTurn();
+  if (!kind) return true;
+  const m = store.messages().find((x) => x.seq === seq);
+  return !m || shownInTurn(settings(homeDir()), store, kind === "words", [m]).length > 0;
 }
 
 // The first message a turn woken now would be shown as new, or null.
@@ -2313,7 +2338,12 @@ function claimWake(seq, sid = args[3] ?? "") {
     claimed = claimMemberWake(homeDir(), room.room, seq);
     // With the claim, the first message the turn will be shown as new, for
     // when the module asks whether the turn may run tools (event "acts").
-    return claimed ? { wakeSeq, wakeRulesText: rules, wakeReview: review, wakeSinces: noteWakeSince(h.wakeSinces, seq, left ? null : Math.min(wakeSince() ?? seq, seq)) } : { wakeSeq };
+    if (!claimed) return { wakeSeq };
+    // What kind of turn an agent's is, settled here with its rules: one given
+    // the rules for words only never runs tools, whoever writes while it runs.
+    const since = Math.min(wakeSince() ?? seq, seq);
+    const runs = !left && !review && args[4] !== "words" && actsFor(settings(homeDir()), store, { home: homeDir(), since }) !== null;
+    return { wakeSeq, wakeRulesText: rules, wakeReview: review, wakeKind: runs ? "acts" : "words", wakeSinces: noteWakeSince(h.wakeSinces, seq, runs ? since : null) };
   });
   emit({ claimed, review: claimed && review });
 }
