@@ -182,6 +182,7 @@ export function forgetSaid(): void {
   said.earlier = []
   grant = null
   mustAsk = null
+  hereKey = null
 }
 
 // Whether this send is made with the person there: by the main loop, in a
@@ -194,7 +195,7 @@ export function sentByPerson(agentId?: unknown): boolean {
 export function seenByPerson(input: unknown): boolean {
   const { body, to, reply_to, room } = (input ?? {}) as { body?: unknown; to?: unknown; reply_to?: unknown; room?: unknown }
   if (typeof body !== 'string') return false
-  return seen(said, { body, to: Array.isArray(to) ? to.map(String) : [], reply_to, room })
+  return seen(said, { body, to: Array.isArray(to) ? to.map(String) : [], reply_to, room, here: hereKey !== null && hereKey === keyOf(input) })
 }
 
 // --- Auto: did they ask for this message? ---
@@ -522,6 +523,14 @@ export function takeAsk(input: unknown): boolean {
   const ask = mustAsk !== null && mustAsk === keyOf(input)
   if (ask) mustAsk = null
   return ask
+}
+
+// A held send that names the room they are in, as the check on the call found,
+// for the permission check that follows it: seenByPerson asks for no more about
+// where it goes.
+let hereKey: string | null = null
+export function noteHere(input: unknown, here: boolean): void {
+  hereKey = here ? keyOf(input) : null
 }
 
 // --- The first send ---
