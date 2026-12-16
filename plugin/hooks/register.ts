@@ -84,7 +84,8 @@ export const register: Register = on => {
       if (!decision && seenByPerson(e.input)) return next(e)
       const mine = await $.tool.check({ tool: e.tool, input: e.input }).catch(() => null)
       if (mine?.decision !== 'allow' && mine?.decision !== 'ask') return { decision: 'deny', reason: SEND_DENIED }
-      return { decision: 'ask', reason: decision ? ASK_DECISION : NOT_SEEN }
+      if (decision) return { decision: 'ask', reason: ASK_DECISION }
+      return { decision: 'ask', reason: NOT_SEEN }
     }
     // A reaction, by the same rule as a send. The room pane's press calls
     // the server itself and never comes here, except before Claude Code
