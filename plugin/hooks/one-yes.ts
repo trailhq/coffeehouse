@@ -436,6 +436,10 @@ const SAYS_NO = /\b(?:no|nope|nah|not|never|dont|cant|wont|deny|denied|refuse\w*
 // A yes that is the whole of what they typed and can't be about something
 // else; a bare "ok" or "yes" is answeredPassed's to read.
 const WHOLE_YES = /^\W*(?:(?:yes|yeah|yea|yep|yup|ya|sure|ok|okay|cool)\W+)?(?:(?:that['’]?s|its|it['’]s|is)\s+)?(?:fine|good|cool|sounds good|works(?: for me)?|lgtm|go for it|go ahead|do it)(?:\s+(?:by|with) me)?\W*$/i
+// A yes with a condition: "ya 2 weeks max", "sure, just not on friday". It
+// covers a message that keeps the condition.
+const YES_BUT = /^\W*(?:yes|yeah|yea|yep|yup|ya|yh|sure|ok|okay|k|kk|fine|cool)\b/i
+const CONDITION = /\b(?:but|only|max|until|till|after|before|by|from|not|except|unless|if|as long as|just|at most|\d+)\b/i
 const GAVE = /\b(?:give|grant\w*|approv\w*|authori[sz]\w*|permi(?:t|ssion)\w*|access|allow\w*|let (?:him|her|them)(?! know))\b/i
 const OPENING = /^\s*(?:[\w.'-]+ (?:says?|said)(?: that)?[:,]?\s*)?/i
 const GIVES = /\b(?:grant\w*|approv\w*|authori[sz]\w*|permi(?:t|ssion)\w*|access|allow\w*)\b/i
@@ -453,6 +457,8 @@ export function answeredInWords(said: Said, replyTo: number, asker: string | nul
     const agrees = WHOLE_YES.test(typed) || GAVE.test(typed)
     // Words that say yes or give something need theirs to have done so.
     const gives = yes || (GIVES.test(opens) && !no)
+    const kept = words(body)
+    if (gives && YES_BUT.test(typed) && CONDITION.test(typed) && words(typed).slice(1).some(w => w.length > 1 && !/^(?:and|the|that|it|is|to|of|on|in|you|for|but|so)$/.test(w) && kept.includes(w))) return numbers(typed).every(n => numbers(body).includes(n))
     if (gives && (refuses || !agrees)) return refuses && SAYS_NO.test(body) && !yes
     if (no && !refuses && (agrees || /^\W*(?:yes|yeah|yea|yep|yup|ya|sure|ok|okay)\b/i.test(typed))) return false
     const theirs = numbers(typed)
