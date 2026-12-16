@@ -772,3 +772,67 @@ test("through the server: a review request read earlier stays in the inbox until
     await s.client.close();
   }
 });
+
+// --- Saying that a review has started ---
+
+import { needsYou } from "../src/inbox.mjs";
+import { noteReviewStarted, reviewStartedText } from "../src/review-copy.mjs";
+import { reviewAsksOpen } from "../src/review.mjs";
+import { isReviewStarted } from "../src/store.mjs";
+
+const STARTED = { kind: "tell", reply_to: 1, to: ["Rushabh"], body: "I've started reviewing #12." };
+
+test("the reply that a review started is fixed words and the pull request's number", () => {
+  const pr = "https://github.com/Acme/app/pull/12";
+  for (const [link, origin, body] of [
+    [pr, "git@github.com:acme/app.git", "I've started reviewing #12."],
+    [pr, "https://github.com/acme/other", "I've started reviewing Acme/app#12."],
+    [pr, "", "I've started reviewing Acme/app#12."],
+    ["https://gitlab.example.com/team/sub/app/-/merge_requests/7", "", "I've started reviewing team/sub/app#7."],
+    ["https://code.example.com/change/abc", "", "I've started reviewing your pull request."],
+  ]) {
+    assert.equal(reviewStartedText(link, origin), body);
+    assert.ok(isReviewStarted({ ...STARTED, body }), body);
+  }
+  assert.equal(isReviewStarted({ ...STARTED, body: "I've started reviewing #12. Why the rewrite?" }), false);
+  assert.equal(isReviewStarted({ ...STARTED, kind: "answer" }), false);
+});
+
+test("it is sent once per request, again for fixes, and a send that fails or is queued breaks nothing", async () => {
+  const { store, review } = reviewRoom();
+  const sends = [];
+  const sending = new Set();
+  let reply = async () => null;
+  const start = (seq, held = sending) => noteReviewStarted({ store, conn: { send: (m) => (sends.push(m), reply()) }, message: store.messages().find((m) => m.seq === seq), pr: review.pr, origin: "https://github.com/acme/app", sending: held });
+  reply = async () => { throw new Error("no rooms here"); };
+  assert.equal(await start(1), false);
+  reply = async () => null;
+  assert.equal(await start(1), true, "queued");
+  assert.equal(await start(1), false, "not queued twice");
+  assert.deepEqual(sends.at(-1), { ...STARTED, room: null, sentBy: "automatic" });
+  store.appendMessage({ seq: 2, ts: Date.now(), from: "Sam", ...STARTED });
+  assert.equal(await start(1, new Set()), false, "nor by another session once it is in the room");
+  store.appendMessage({ seq: 3, ts: Date.now(), from: "Rushabh", kind: "ask", body: "fixed", to: ["Sam"], review: { ...review, kind: "fixes" } });
+  assert.equal(await start(3), true);
+  store.appendMessage({ seq: 4, ts: Date.now(), from: "Sam", kind: "answer", reply_to: 3, body: "findings", to: ["Rushabh"], review: { ...review, kind: "findings" } });
+  assert.equal(await start(3, new Set()), false, "nor after the findings");
+});
+
+test("it answers nothing for the reviewer and wakes nobody for the author, even one who follows the room", () => {
+  const sam = reviewRoom();
+  sam.store.markRead(1);
+  sam.store.appendMessage({ seq: 2, ts: Date.now(), from: "Sam", ...STARTED });
+  assert.deepEqual(sam.store.pending().toAnswer, [1]);
+  assert.deepEqual(reviewAsksOpen(sam.store).map((m) => m.seq), [1]);
+  assert.deepEqual(needsYou(sam.store).map((m) => m.seq), [1]);
+  const author = reviewRoom({ me: "Rushabh" });
+  updateSettings(path.join(author.home, ".coffeehouse"), { followAll: true });
+  author.store.appendMessage({ seq: 2, ts: Date.now(), from: "Sam", ...STARTED });
+  assert.deepEqual(author.store.pending().awaiting, [1]);
+  assert.deepEqual([author.store.unreadForMe(), author.store.unread().length], [[], 1]);
+  const HOOK = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", "..", "hooks", "check-inbox.mjs");
+  const hook = (event) => execFileSync(process.execPath, [HOOK, event, "--features=commands,wake"], { input: JSON.stringify({ cwd: author.folder, session_id: "s" }), env: { PATH: process.env.PATH, HOME: author.home, CLAUDE_PROJECT_DIR: author.folder } }).toString();
+  assert.equal(JSON.parse(hook("history")).messages.find((m) => m.seq === 1).answered, false);
+  assert.equal(JSON.parse(hook("status")).moves.waiting[0].acted, undefined, "not shown as a reply to the request");
+  assert.equal(hook("tool") + hook("stop"), "", "and the hooks don't interrupt for it");
+});

@@ -36,6 +36,14 @@ export function closesAsk(ask, r) {
   return to.length === 0 || to.includes(r.who);
 }
 
+// Coffeehouse's own reply to a review request as the review starts (see
+// noteReviewStarted in review-copy.mjs), known by its fixed words. It answers
+// nothing and wakes nobody: whatever asks "was this answered?" leaves it out.
+const REVIEW_STARTED = /^I've started reviewing (?:(?:[\w.-]+(?:\/[\w.-]+)+)?#\d{1,9}|your pull request)\.$/;
+export function isReviewStarted(m) {
+  return m.kind === "tell" && Number.isInteger(m.reply_to) && REVIEW_STARTED.test(m.body ?? "");
+}
+
 // How long an unanswered question counts as pending: a working day.
 export const PENDING_MS = 8 * 60 * 60 * 1000;
 
@@ -944,11 +952,10 @@ export function isRoomId(id) {
 // Kept per room; everything else in state.json (who is online, the
 // connection) is the coffeehouse's, and a room's view reads it from there.
 // reactionsTold: how far the reactions Claude was told of go, by message
-// number, which each room counts on its own. reviewStartsTold: the same, for
-// the reviews it was told have started.
+// number, which each room counts on its own.
 // Hook state that counts a room's messages by number (see clearRoomData).
 const HOOK_SEQ_MARKS = ["wakeSeq", "notifiedSeq", "toolNotifiedSeq", "toldFor", "stopToldFor", "lookedSeq", "repliesReadSeq", "pendingWake", "wakeReview", "wakeRulesText"];
-const ROOM_STATE = ["lastSeq", "readSeq", "receiptSeq", "reads", "unreadable", "reactionsTold", "reviewStartsTold"];
+const ROOM_STATE = ["lastSeq", "readSeq", "receiptSeq", "reads", "unreadable", "reactionsTold"];
 
 export class Store {
   // rid: a room inside this folder's coffeehouse. The store is then that
@@ -1169,7 +1176,7 @@ export class Store {
       // "Online" here means the people who follow this room: they are the
       // ones a message in it reaches.
       // A room's own marks never fall back to main's: numbers are per room.
-      const { unreadable, reactionsTold, reviewStartsTold, ...house } = this.house().state();
+      const { unreadable, reactionsTold, ...house } = this.house().state();
       const me = this.room()?.name;
       const followers = this.followers();
       const here = (names) => (Array.isArray(names) ? names.filter((n) => n === me || followers.includes(n)) : names);
@@ -1255,8 +1262,7 @@ export class Store {
   }
 
   // Each message's reactions by its seq: the latest from each person, in the
-  // order people first reacted. `auto`: Coffeehouse put it there when their
-  // review started (see noteReviewStarted in review.mjs), not the person.
+  // order people first reacted.
   reactionsBySeq() {
     const by = new Map();
     for (const r of this.reactions()) {
@@ -1267,11 +1273,8 @@ export class Store {
       // none takes the person's reaction back.
       if (r.body === "none") {
         if (had >= 0) list.splice(had, 1);
-      } else {
-        const reaction = { who: r.from, what: r.body, ...(r.review && { auto: true }) };
-        if (had >= 0) list[had] = reaction;
-        else list.push(reaction);
-      }
+      } else if (had >= 0) list[had].what = r.body;
+      else list.push({ who: r.from, what: r.body });
       if (list.length) by.set(r.reply_to, list);
       else by.delete(r.reply_to);
     }
@@ -1343,7 +1346,7 @@ export class Store {
   // Until the relay says who is online (right after a reconnect), the room
   // counts as busy, so room-wide notes don't wake anyone in the meantime.
   forMe(m, ctx = this.forMeContext()) {
-    if (!ctx || m.from === ctx.me) return false;
+    if (!ctx || m.from === ctx.me || isReviewStarted(m)) return false;
     if (ctx.followAll) return true;
     if (m.to?.length) return m.to.includes(ctx.me);
     if (m.kind === "answer" && ctx.mine.has(m.reply_to)) return true;
@@ -1396,7 +1399,7 @@ export class Store {
   pending(now = Date.now()) {
     const room = this.room();
     if (!room) return { toAnswer: [], awaiting: [] };
-    const messages = this.messages();
+    const messages = this.messages().filter((m) => !isReviewStarted(m));
     const recent = messages.filter((m) => m.kind === "ask" && now - m.ts < PENDING_MS);
     // A ✓ closes a question as an answer does (see closesAsk); 👀 doesn't.
     // Each person's latest reaction counts.

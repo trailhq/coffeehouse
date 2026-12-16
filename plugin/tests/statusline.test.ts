@@ -196,26 +196,6 @@ test('shows the room, then toasts a new question once', async ($, on) => {
   expect(shown.toasts).toEqual(["Shrish's Claude asked you a question · app"])
 })
 
-test('a review I asked for that starts pops up once, and starts no turn', async ($, on) => {
-  const waiting = { who: ['Shrish'], quote: 'Please review PR 12', seen: true }
-  const before = { ...ME, others: [], unread: 0, latest: null, waitingOn: [waiting], reviewsStarted: [] }
-  const after = { ...before, waitingOn: [{ ...waiting, reviewing: { who: ['Shrish'], pr: 'PR #12' } }], reviewsStarted: [{ seq: 4, who: 'Shrish', pr: 'PR #12' }] }
-  const shown = engine(on, [before, after, after], 2)
-  await start($)
-
-  expect(await band($)).toBe("☕️ ⏳ Shrish's agent has started reviewing PR #12")
-  expect(shown.toasts).toEqual(["Shrish's agent has started reviewing PR #12 · app"])
-  expect(shown.prompts).toEqual([])
-})
-
-test('a review that had started before the session did does not pop up', async ($, on) => {
-  const s = { ...ME, others: [], unread: 0, latest: null, reviewsStarted: [{ seq: 4, who: 'Shrish', pr: 'PR #12' }] }
-  const shown = engine(on, [s, s], 1)
-  await start($)
-
-  expect(shown.toasts).toEqual([])
-})
-
 test("messages already waiting when the session starts don't pop up", async ($, on) => {
   const waiting = { ...ME, others: [], unread: 2, latest: { seq: 5, from: 'Shrish', kind: 'tell' } }
   const shown = engine(on, [waiting, waiting], 1)
@@ -565,8 +545,6 @@ const ROWS: [string, object, string][] = [
   ['5. my Claude answered for me', { answeredForYou: [A_REVANTH] }, '☕️ ✓ Answered Revanth for you: "PR 9 is stacked…" · Online: Aarsh, Nithin +4'],
   ['6. waiting on an answer, not seen', { waitingOn: [W_PRATS] }, `☕️ ⏳ You're waiting on Prats: "which angles to test?" · not seen yet · Online: Aarsh, Nithin +4`],
   ['6. waiting on an answer, seen', { waitingOn: [{ ...W_PRATS, seen: true }] }, `☕️ ⏳ You're waiting on Prats: "which angles to test?" · seen · Online: Aarsh, Nithin +4`],
-  ['6. waiting on a review that has started', { waitingOn: [{ ...W_PRATS, seen: true, reviewing: { who: ['Prats'], pr: 'PR #12' } }] }, `☕️ ⏳ Prats's agent has started reviewing PR #12 · Online: Aarsh, Nithin +4`],
-  ['6. one of two reviewers has started', { waitingOn: [{ who: ['Prats', 'Aarsh'], quote: 'x', seen: true, reviewing: { who: ['Prats'], pr: 'PR #12' } }] }, `☕️ ⏳ Prats's agent has started reviewing PR #12 · waiting on Aarsh · Online: Aarsh, Nithin +4`],
   ['6. waiting on the whole room', { waitingOn: [{ who: [], quote: 'who owns the relay?', seen: true }] }, `☕️ ⏳ You're waiting on the room: "who owns the relay?" · seen · Online: Aarsh, Nithin +4`],
   ['6. several open asks', { waitingOn: [W_PRATS, { who: ['Aarsh'], quote: 'a', seen: true }, { who: [], quote: 'b', seen: false }] }, `☕️ ⏳ You're waiting on Prats, Aarsh +1 · Online: Aarsh, Nithin +4`],
   ['7. only other unread messages', { unread: 7 }, '☕️ ✉ 7 new · Online: Aarsh, Nithin +4'],

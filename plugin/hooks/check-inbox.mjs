@@ -74,10 +74,9 @@ import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
 import { heldReviews, insideDir, plainReview, reviewAsksWaiting, reviewsRoot } from "../server/src/review.mjs";
 import { vetSkill } from "../server/src/review-skill.mjs";
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
-import { prLabel, reviewsStarted, reviewStartsToTell } from "../server/src/review.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, noteAutomaticAnswer, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
-import { MAIN_ROOM, PENDING_MS, Store, claimMemberWake, closesAsk, findHouse, otherHouses, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom, updateSettings } from "../server/src/store.mjs";
+import { MAIN_ROOM, PENDING_MS, Store, claimMemberWake, closesAsk, isReviewStarted, findHouse, otherHouses, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom, updateSettings } from "../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features and
 // --agent flags. --agent names the agent whose sessions these are, the same
@@ -652,12 +651,6 @@ if (event === "session") {
   } catch {
     // Saying so is never worth failing the prompt for.
   }
-  // A review the person asked for has started: said once, in a turn they
-  // typed. Nothing wakes or interrupts for it.
-  if (!isShortWake(input.prompt)) {
-    const started = reviewStartsToTell(store);
-    if (started) lines.push(`coffeehouse: ${started}`);
-  }
   // A hand-over of the coffeehouse, said once each (the relay keeps sending
   // them), and only to a turn the person typed: an offer to them, the
   // answer to their own offer, and the hand-over itself. Names are quoted.
@@ -1158,9 +1151,7 @@ function printStatus() {
   // What still needs the person, with their own reaction on each.
   const reactions = store.reactionsBySeq();
   const need = needsYou(store);
-  // The 👀 Coffeehouse put there as a review started isn't the person saying
-  // they're on it: the request still waits on them.
-  const mineOn = (seq) => (reactions.get(seq) ?? []).find((r) => r.who === room.name && !r.auto)?.what ?? null;
+  const mineOn = (seq) => (reactions.get(seq) ?? []).find((r) => r.who === room.name)?.what ?? null;
   const NEEDS_MAX = 8;
   // Replies Claude drafted while nobody was at the keyboard, by question.
   const drafts = suggestedOpen(pending.toAnswer);
@@ -1271,8 +1262,6 @@ function printStatus() {
     // How many of those ask me to review a pull request (a request or fixes
     // addressed to me): a turn woken for them may review.
     reviewAsks: waitingReviews.length,
-    // The reviews I asked for that have started, for a toast, once each.
-    reviewsStarted: reviewsStarted(store).map((r) => ({ seq: r.seq, who: r.who, pr: prLabel(r.pr) })),
     // The newest of them, read or not: it wakes the session once a turn
     // that read it ends, since being read doesn't mean it was reviewed.
     reviewAsk: waitingReviews.length ? { seq: waitingReviews.at(-1).seq, from: plain(waitingReviews.at(-1).from), agent: agentName(waitingReviews.at(-1).client) } : null,
@@ -1407,7 +1396,7 @@ function whoseMove(names) {
         }
       }
       const drafts = suggestedOpen(st.pending().toAnswer, st);
-      found = movesOf({ messages: st.messages(), me: room.name, myLogin: cache.login ?? null, prs: cache.prs ?? {}, done, doneBy, drafts, names, hosts: signedIn ? cache.hosts : ["github.com"] });
+      found = movesOf({ messages: st.messages().filter((m) => !isReviewStarted(m)), me: room.name, myLogin: cache.login ?? null, prs: cache.prs ?? {}, done, doneBy, drafts, names, hosts: signedIn ? cache.hosts : ["github.com"] });
     } catch {
       continue;
     }
@@ -1435,7 +1424,7 @@ function actedOn(st, roomName) {
     started = house.readJson("started.json", {});
   } catch {}
   const reactions = st.reactionsBySeq();
-  const messages = st.messages();
+  const messages = st.messages().filter((m) => !isReviewStarted(m));
   const now = Date.now();
   return (x) => {
     if (!Number.isInteger(x.seq)) return null;
@@ -1447,7 +1436,7 @@ function actedOn(st, roomName) {
       const state = !mine.session ? "prompt" : mine.endedAt || now - mine.at > 3 * 60 * 60 * 1000 ? "finished" : mine.needsInput ? "input" : "working";
       out.push({ kind: "started", what: String(mine.what), state, by: room.name, ago: ago(now - (mine.endedAt ?? mine.at)), at: mine.at, ...(typeof mine.host === "string" ? { chat: mine.host } : {}) });
     }
-    for (const r of reactions.get(x.asked ?? x.seq) ?? []) if ((r.what === "seen" || r.what === "done") && isPlainName(r.who)) out.push({ kind: r.what, by: r.who, ago: "", at: 0 });
+    for (const r of reactions.get(x.seq) ?? []) if ((r.what === "seen" || r.what === "done") && isPlainName(r.who)) out.push({ kind: r.what, by: r.who, ago: "", at: 0 });
     for (const m of messages) {
       // A reply from whoever asked isn't news; on what I wait on, mine isn't.
       if (m.reply_to !== x.seq || m.status || !isPlainName(m.from) || m.from === x.from || (m.from === room.name && x.from === room.name)) continue;
@@ -1681,7 +1670,7 @@ function newSinceLooked(open) {
   const ctx = store.forMeContext();
   const all = store.messages();
   // A question the person answered was read where it waited on them.
-  const answered = new Set(all.filter((m) => m.from === room.name && Number.isInteger(m.reply_to)).map((m) => m.reply_to));
+  const answered = new Set(all.filter((m) => m.from === room.name && Number.isInteger(m.reply_to) && !isReviewStarted(m)).map((m) => m.reply_to));
   return all
     .filter((m) => m.seq > upTo && m.from !== room.name && !m.status && !open.has(m.seq) && !answered.has(m.seq))
     .map((m) => ({ ...m, replyToMe: m.kind === "answer" && ctx.mine.has(m.reply_to) }));
@@ -1787,7 +1776,7 @@ function printPerson(name) {
       // Whole, without its opening "From Name,": the name is above it. The
       // pane draws it as markdown, so its links can be opened.
       body: whole(m.body),
-      ...(m.kind === "ask" ? { answered: all.some((a) => a.reply_to === m.seq && a.from !== m.from) || (reactions.get(m.seq) ?? []).some((r) => closesAsk(m, r)) } : {}),
+      ...(m.kind === "ask" ? { answered: all.some((a) => a.reply_to === m.seq && a.from !== m.from && !isReviewStarted(a)) || (reactions.get(m.seq) ?? []).some((r) => closesAsk(m, r)) } : {}),
       reactions: reactions.get(m.seq) ?? [],
       agent: agentName(m.client),
     }));
@@ -1849,7 +1838,7 @@ function printHistory() {
       ago: ago(now - m.ts),
       minutes: Math.max(0, Math.round((now - m.ts) / 60000)),
       body: whole(m.body),
-      ...(m.kind === "ask" ? { answered: all.some((a) => a.reply_to === m.seq && a.from !== m.from) || (reactions.get(m.seq) ?? []).some((r) => closesAsk(m, r)) } : {}),
+      ...(m.kind === "ask" ? { answered: all.some((a) => a.reply_to === m.seq && a.from !== m.from && !isReviewStarted(a)) || (reactions.get(m.seq) ?? []).some((r) => closesAsk(m, r)) } : {}),
       reactions: reactions.get(m.seq) ?? [],
       // The message it replies to, so the pane can show a message's replies.
       ...(Number.isInteger(m.reply_to) ? { replyTo: m.reply_to } : {}),

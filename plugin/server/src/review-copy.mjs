@@ -20,6 +20,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { insideDir, reviewDir, reviewsRoot } from "./review.mjs";
+import { isPlainName, isReviewStarted } from "./store.mjs";
 
 const MAX_DIFF_CHARS = 60_000;
 const MAX_FILE_BYTES = 400_000;
@@ -106,6 +107,37 @@ export function prRepo(pr) {
   const number = /^\d+$/.test(parts[at + 1] ?? "") ? parts[at + 1] : null;
   const ref = number && (parts[at] === "pull" || parts[at] === "pulls") ? `refs/pull/${number}/head` : number && parts[at] === "merge_requests" ? `refs/merge-requests/${number}/head` : null;
   return { host: url.hostname.toLowerCase(), key: `${url.hostname}/${repoPath}`.toLowerCase(), url: `https://${url.host}/${repoPath}.git`, ref };
+}
+
+// The one reply Coffeehouse sends by itself as a review starts, so whoever
+// asked knows it was picked up: fixed words and the pull request's number,
+// with its repository when that isn't the folder's (`origin`, its remote).
+export function reviewStartedText(pr, origin) {
+  const repo = prRepo(pr);
+  const number = /\/(\d{1,9})\/?$/.exec(pr)?.[1];
+  if (!repo || !number) return "I've started reviewing your pull request.";
+  const where = repo.key === remoteKey(origin) ? "" : new URL(repo.url).pathname.slice(1, -".git".length);
+  return `I've started reviewing ${where}#${number}.`;
+}
+
+// Sends it on request `message`, once: not again once it went, nor after the
+// review's own answer. `sending` holds what this process sent and hasn't seen
+// come back (offline). True when it was sent or queued. Never throws, and
+// waits two seconds at most: the review doesn't depend on it.
+export async function noteReviewStarted({ store, conn, message, pr, origin, sending, log = () => {} }) {
+  const me = store.room().name;
+  const key = `${store.room().room}:${store.rid ?? "main"}:${message.seq}`;
+  if (sending.has(key) || store.messages().some((m) => m.from === me && m.reply_to === message.seq && (m.review || isReviewStarted(m)))) return false;
+  sending.add(key);
+  try {
+    const to = isPlainName(message.from) ? [message.from] : [];
+    await conn.send({ kind: "tell", body: reviewStartedText(pr, origin), reply_to: message.seq, to, room: store.rid, sentBy: "automatic" }, 2000);
+    return true;
+  } catch (err) {
+    sending.delete(key);
+    log(`coffeehouse: couldn't say that the review of #${message.seq} started: ${err.message}`);
+    return false;
+  }
 }
 
 // A remote's address as the same kind of key: https://host/a/b.git,

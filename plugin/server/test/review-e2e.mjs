@@ -91,30 +91,25 @@ assert.match(inbox, new RegExp(`ASK from Rushabh's Claude to Saxena[^\\n]*\\n\\[
 console.log("ask ok: the request reached the reviewer marked as a review");
 
 // 2. Reviewing, in a copy of its own.
-// A checkout that fails tells the author nothing; one that works tells them
-// once, by the reviewer's 👀, with nothing to read and nothing to wake for.
-const startsTold = () => status(authorDir, homes.author).reviewsStarted.map((r) => [r.who, r.pr]);
+// A checkout that fails says nothing. One that works replies to the request,
+// once, and the request is still open on both sides.
+const starts = async () => [...(await author.call("history", { limit: 50 })).matchAll(/^#\d+ TELL from Saxena's Claude to Rushabh at [^\n]*\(reply to #(\d+)\):\n(I've started[^\n]*)$/gm)].map((m) => [Number(m[1]), m[2]]);
 const bad = seqOf(await author.call("send", { kind: "ask", to: ["Saxena"], body: "Please review PR 13.", review: { pr: "https://github.com/acme/app/pull/13", commit: "b".repeat(40), kind: "request" } }));
 await wait(500);
 await assert.rejects(reviewer.call("review", { action: "checkout", seq: bad }));
-await wait(500);
-assert.deepEqual(startsTold(), []);
-// The reviewer's person declines that one, so it doesn't wait on them below.
 await reviewer.call("react", { seq: bad, what: "done" });
 const out = await reviewer.call("review", { action: "checkout", seq: request });
-assert.match(out, new RegExp(`Coffeehouse put your user's 👀 on #${request}, so Rushabh knows this review has started\\.`));
+assert.match(out, new RegExp(`Coffeehouse replied to #${request} that this review has started`));
+assert.doesNotMatch(await reviewer.call("review", { action: "checkout", seq: request }), /has started/);
 await wait(500);
-const told = status(authorDir, homes.author);
-assert.deepEqual(startsTold(), [["Saxena", "PR #12"]]);
-assert.deepEqual([told.unreadForMe, told.latestForMe], [0, null], "nothing wakes or interrupts the author");
-assert.ok(told.awaiting >= 1, "the request is still open");
-assert.deepEqual(told.moves.waiting.find((m) => m.pr.number === 12).acted, [{ kind: "seen", by: "Saxena", ago: "" }], "the pane's Waiting on shows it");
-assert.doesNotMatch(await reviewer.call("review", { action: "checkout", seq: request }), /👀/, "once per request");
-await wait(300);
-assert.equal(status(authorDir, homes.author).reviewsStarted[0].seq, told.reviewsStarted[0].seq);
-assert.match(await author.call("inbox"), /"Saxena"'s agent has started reviewing PR #12 \(your user's request #\d+\)/);
-assert.doesNotMatch(await author.call("inbox"), /started reviewing/, "and the agent is told once");
-console.log("started ok: the author saw the reviewer's 👀, once, with nothing to wake for");
+assert.deepEqual(await starts(), [[request, "I've started reviewing acme/app#12."]]);
+const asker = status(authorDir, homes.author);
+assert.deepEqual([asker.unreadForMe, asker.latestForMe, asker.needsYouCount], [0, null, 0], "nothing wakes or interrupts the author");
+assert.deepEqual([asker.awaiting, asker.moves.waiting.some((m) => m.seq === request)], [1, true], "the author still waits on it");
+const asked = status(reviewerDir, homes.reviewer);
+assert.ok(asked.needsYou.some((m) => m.seq === request) && asked.moves.yours.some((m) => m.seq === request), "and the reviewer still has it to do");
+assert.match(await reviewer.call("inbox"), new RegExp(`not yet reviewed \\(1\\) ==[\\s\\S]*#${request} ASK`));
+console.log("started ok: one reply says so, and the request stays open");
 const copy = out.match(/in (\/.*\/reviews\/[0-9a-f]{16})/)[1];
 assert.ok(copy.startsWith(homes.reviewer), "the copy is under Coffeehouse's folder");
 assert.equal(git(reviewerDir, "rev-parse", "--abbrev-ref", "HEAD"), "main", "the reviewer's checkout is untouched");
@@ -146,9 +141,8 @@ assert.equal(status(reviewerDir, homes.reviewer).reviewAsks, 1);
 await reviewer.call("inbox");
 const again = await reviewer.call("review", { action: "checkout", seq: fixes });
 assert.match(again, new RegExp(`at commit ${second}`));
-assert.match(again, new RegExp(`your user's 👀 on #${fixes}`), "a round of fixes is a request of its own");
-await wait(500);
-assert.deepEqual(startsTold(), [["Saxena", "PR #12"]]);
+await wait(300);
+assert.deepEqual((await starts()).map(([seq]) => seq), [request, fixes], "a round of fixes is a request of its own");
 assert.match(again, new RegExp(`You reviewed this pull request before, at commit ${first.slice(0, 12)} \\(#${findingsSeq}\\)`));
 assert.match(await reviewer.call("review", { action: "diff", seq: fixes, since: first }), /\+export const greet = \(name = 'there'\)/);
 const report2 = await reviewer.call("review", { action: "report", seq: fixes, human });

@@ -1355,7 +1355,8 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     const to = `→ ${w.to === 'room' ? `#${room}` : w.to}`
     const reacted = reactionLine(m, me)
     const mine = forMe(m)
-    const waiting = m.kind === 'ask' && !t.replies.length && !(m.reactions ?? []).some(r => r.what === 'done')
+    // Coffeehouse's "I've started reviewing #12." isn't the answer.
+    const waiting = m.kind === 'ask' && t.replies.every(r => r.kind === 'tell' && r.body.startsWith("I've started reviewing ")) && !(m.reactions ?? []).some(r => r.what === 'done')
     return (
       <Box key="message" flexDirection="column" gap="sm" flexGrow={1} minHeight={0} {...edge} {...(graphic ? { overflowY: 'scroll' as const } : {})}>
         {backRow()}

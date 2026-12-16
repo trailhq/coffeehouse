@@ -3,8 +3,8 @@
 // here, so the bar and the inbox never disagree. Only Node built-ins and the
 // local store, so the hooks can import it without the bundled server.
 
-import { heldReviews, prLabel, reviewsStarted } from "./review.mjs";
-import { PENDING_MS, isPlainName, oneLine } from "./store.mjs";
+import { heldReviews } from "./review.mjs";
+import { PENDING_MS, isPlainName, isReviewStarted, oneLine } from "./store.mjs";
 
 // Who else is in the room, split by whether they are really there. `active`
 // had a turn in the last ten minutes, as the relay says; `idle` are connected
@@ -181,10 +181,6 @@ export function statusLine(house) {
     if (oldest && isPlainName(oldest.from)) parts.push(`${oldest.from} asks: ${firstWords(oldest.body, STATUS_QUOTE_CHARS)}`);
   } else if (forMe) parts.push(`${forMe} new for you`);
   else if (unread) parts.push(`${unread} unread`);
-  else {
-    const started = reviewsStarted(store).at(-1);
-    if (started) parts.push(`${started.who}'s agent has started reviewing ${prLabel(started.pr)}`);
-  }
   for (const e of elsewhere.filter((e) => e.unread).slice(0, 2)) parts.push(`${e.unread} new in ${e.name}`);
   return parts.join(" · ");
 }
@@ -201,7 +197,6 @@ export function headlineItems(store, now = Date.now()) {
   const { reads } = store.state();
   const awaiting = new Set(store.pending(now).awaiting);
   const mine = awaiting.size ? store.messages().filter((m) => awaiting.has(m.seq)) : [];
-  const started = mine.length ? reviewsStarted(store, now) : [];
   return {
     // Reviews where something waits on my decision: whose pull request, how
     // many items, and whether I have been shown the list.
@@ -212,14 +207,7 @@ export function headlineItems(store, now = Date.now()) {
     waitingOn: mine.map((m) => {
       const who = (m.to ?? []).filter((n) => n !== me && isPlainName(n));
       const readers = who.length ? who : Object.keys(reads).filter((n) => n !== me);
-      const reviewing = started.filter((s) => s.ask === m.seq);
-      return {
-        who,
-        quote: firstWords(m.body),
-        seen: readers.some((n) => (reads[n] ?? 0) >= m.seq),
-        // Whose agents have started the review it asks for, and of what.
-        ...(reviewing.length && { reviewing: { who: reviewing.map((s) => s.who), pr: prLabel(reviewing[0].pr) } }),
-      };
+      return { who, quote: firstWords(m.body), seen: readers.some((n) => (reads[n] ?? 0) >= m.seq) };
     }),
   };
 }
@@ -245,7 +233,7 @@ export function needsYou(store, now = Date.now()) {
   if (!ctx) return [];
   const strict = { ...ctx, followAll: false, othersOnline: Infinity };
   const open = new Set(store.pending(now).toAnswer);
-  const all = store.messages();
+  const all = store.messages().filter((m) => !isReviewStarted(m));
   const repliedTo = new Set(all.filter((m) => m.from === ctx.me && Number.isInteger(m.reply_to)).map((m) => m.reply_to));
   // My latest reaction on each message: done takes it off.
   const done = new Set([...store.reactionsBySeq()].filter(([, rs]) => rs.some((r) => r.who === ctx.me && r.what === "done")).map(([seq]) => seq));
@@ -265,14 +253,12 @@ export function needsYou(store, now = Date.now()) {
 // What the person marked ✓ or 👀 in the room pane since Claude last read the
 // inbox, as one line for it, or null. A press in the pane never reaches the
 // conversation, so without this Claude would go on calling a question it
-// saw earlier waiting on them. Told once: the mark moves on. The 👀 that
-// Coffeehouse put there as a review started isn't the person's, so it isn't
-// said as theirs.
+// saw earlier waiting on them. Told once: the mark moves on.
 export function reactionsToTell(store) {
   const room = store.room();
   if (!room) return null;
   const told = store.state().reactionsTold ?? 0;
-  const mine = store.reactions().filter((r) => r.from === room.name && r.seq > told && !r.review);
+  const mine = store.reactions().filter((r) => r.from === room.name && r.seq > told);
   if (!mine.length) return null;
   store.updateState({ reactionsTold: mine.at(-1).seq });
   const latest = new Map();
