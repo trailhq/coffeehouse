@@ -11,6 +11,8 @@
 // The turn belongs to whoever didn't make the latest move. A move is a room
 // message between the two about the subject, or a review on GitHub.
 
+import { reviewOf } from "./review.mjs";
+
 const DAY = 24 * 60 * 60 * 1000;
 // How long an item with a pull request stays without a move.
 export const PR_DAYS = 14;
@@ -116,7 +118,14 @@ const isBot = (r) => r?.bot === true || /\[bot\]$/i.test(r?.login ?? "");
 //   hosts: GitHub hosts the person is signed in to
 // Returns { yours, waiting, closed }, newest move first in each.
 export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set(), doneBy = new Map(), drafts = new Map(), names = [], signedIn = {}, hosts = ["github.com"], now = Date.now() }) {
-  const live = messages.filter((m) => !m.status && typeof m.body === "string");
+  // A review asked for in words counts as the review it was read as when it
+  // arrived (reviewOf in review.mjs), a reply that names nobody included.
+  const live = messages
+    .filter((m) => !m.status && typeof m.body === "string")
+    .map((m) => {
+      const asked = m.review ? null : reviewOf(m, me);
+      return asked ? { ...m, review: asked, to: m.to?.length ? m.to : [me] } : m;
+    });
   const repo = roomRepo(live);
   const bySeq = new Map(live.map((m) => [m.seq, m]));
   const mineLogin = (login) => Boolean(myLogin && login && login.toLowerCase() === myLogin.toLowerCase());
@@ -145,10 +154,18 @@ export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set
     // No pull request: an ask is its own subject; an answer to it is a move
     // on it.
     if (m.kind === "ask" && !fromMe && toMe) add(`seq:${m.seq}`, m.from, m, null);
-    else if (m.kind === "ask" && fromMe && named(m).length) for (const who of named(m)) if (who !== me) add(`seq:${m.seq}`, who, m, null);
+    else if (m.kind === "ask" && fromMe && named(m).length) {
+      for (const who of named(m)) if (who !== me) add(`seq:${m.seq}`, who, m, null);
+    }
+    // Any other message addressed to me is mine to read and maybe answer,
+    // unless it replies to a question (it is a move on that one) or only
+    // says it was passed to me.
+    else if (m.kind !== "ask" && !fromMe && toMe && !m.passed && bySeq.get(m.reply_to)?.kind !== "ask") add(`seq:${m.seq}`, m.from, m, null);
   }
-  // Replies count as moves on the item of the message they answer.
+  // Replies count as moves on the item of the message they answer. One that
+  // only says it was passed to the person isn't a move: it is still theirs.
   for (const m of live) {
+    if (m.passed) continue;
     const to = bySeq.get(m.reply_to);
     if (!to) continue;
     for (const it of items.values()) {
@@ -175,10 +192,20 @@ export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set
       // reply; mine waits until they do.
       if (now - latest.ts > ASK_DAYS * DAY) continue;
       const ask = it.msgs[0];
+      const item = { ...base, who: it.other, line: firstLine(ask.body), ago: ago(now - ask.ts), at: ask.ts };
+      // A message to me that isn't a question: mine until I reply.
+      if (ask.kind !== "ask") {
+        if (!it.msgs.some((m) => m.from === me)) yours.push({ ...item, kind: "note" });
+        continue;
+      }
       // A reply from the other side, or a ✓ from someone it was asked of.
       const answered = it.msgs.some((m) => m !== ask && m.from !== ask.from) || (doneBy.get(ask.seq) ?? []).some((w) => w !== ask.from && (named(ask).includes(w) || w === it.other));
-      if (answered) continue;
-      const item = { ...base, who: it.other, line: firstLine(ask.body), ago: ago(now - ask.ts), at: ask.ts };
+      if (answered) {
+        // Their answer to my question is mine to read, until I reply or mark
+        // it done.
+        if (ask.from === me && latest.from !== me) yours.push({ ...base, who: it.other, kind: "answered", line: firstLine(latest.body), ago: ago(now - latest.ts), at: latest.ts });
+        continue;
+      }
       if (ask.from === me) waiting.push({ ...item, kind: "waiting" });
       else yours.push({ ...item, kind: "answer", ...(drafts.has(ask.seq) ? { draft: drafts.get(ask.seq) } : {}) });
       continue;

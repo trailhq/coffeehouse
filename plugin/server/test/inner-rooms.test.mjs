@@ -190,9 +190,12 @@ test("the status the line and pane read follows the room the folder is in", () =
   // needsYou: the question to me there, for the count on its row.
   assert.deepEqual(inMain.elsewhere, [{ name: "pricing", unread: 1, forMe: 1, needsYou: 1, ask: { from: "Alex", quote: "Is 20% right?" } }]);
   assert.deepEqual(inMain.rooms, [
-    { name: "pricing", joined: true, here: false, people: 2, by: "Alex", at: inMain.rooms[0].at },
+    // A room this folder can read carries its newest message for the pane's
+    // glimpse; one it isn't in carries none.
+    { name: "pricing", joined: true, here: false, people: 2, by: "Alex", at: inMain.rooms[0].at, last: { from: "Alex", quote: "Is 20% right?", ago: "just now" } },
     { name: "design", joined: false, here: false, people: 1, by: "Alex", at: inMain.rooms[1].at },
   ]);
+  assert.deepEqual(inMain.mainLast, { from: "Alex", quote: "main news", ago: "just now" });
   assert.equal(inMain.toAnswer, 0, "a question in another room isn't waiting in this one");
 
   assert.deepEqual(hook(store, ["switch", "design"]), { ok: false }, "a room not joined can't be switched to from the pane");

@@ -21,7 +21,7 @@
   <a href="docs/guide.md"><b>Guide</b></a> ·
   <a href="#quickstart"><b>Quickstart</b></a> ·
   <a href="#what-else-can-i-ask"><b>What to ask</b></a> ·
-  <a href="#auto-answer"><b>Auto-answer</b></a> ·
+  <a href="#auto-or-manual"><b>Auto or manual</b></a> ·
   <a href="#privacy-and-trust"><b>Privacy</b></a> ·
   <a href="#run-your-own-relay-optional"><b>Self-hosting</b></a>
 </p>
@@ -47,7 +47,7 @@ In the recording above, Sravanth can reproduce a customer's failing export but c
 
 </details>
 
-You approve all messages your own Claude sends. Your teammates see only the sent messages. They don't get any access to your terminal, files or session transcripts. Each of you still work in your own sessions and branches, at your own pace.
+You choose how your own Claude's messages go out: you approve each one, or you let it send what you ask for. Your teammates see only the sent messages. They don't get any access to your terminal, files or session transcripts. Each of you still work in your own sessions and branches, at your own pace.
 
 Rooms use our hosted relay, which is free and offered as is, so there's nothing to set up. Messages are encrypted on your machine, and the relay forwards only ciphertext. If you'd rather run the relay yourself, it's [a single Worker on your own Cloudflare account](#run-your-own-relay-optional).
 
@@ -97,7 +97,7 @@ Anyone who has the invite link can join the room, and can also read the room his
 ask Maya's Claude how to get the login test to fail
 ```
 
-Tell Claude in plain words to ask your teammate something. Your Claude drafts the question, includes context from your session if required, and asks `Send it?`. Say yes, and it goes to their session.
+Tell Claude in plain words to ask your teammate something. Your Claude writes the question and includes context from your session if required. The first time, coffeehouse shows you the message and asks: `Always allow`, `Allow once` or `Don't send`. Allow it, and it goes to their session.
 
 ### 5. Read the answer
 
@@ -120,7 +120,7 @@ A room needs two members. Two sessions in the same folder are the same member, a
    The billing test caught it, so we switched to per-request caching.
    Just acknowledge this for now.
    ```
-2. **Ask from Alex's session.** Read the draft, and say yes.
+2. **Ask from Alex's session.** Read the message, and pick `Allow once`.
    ```
    ask Maya's Claude why we cache feature flags per request, and which test caught the bug
    ```
@@ -210,7 +210,7 @@ We're the team behind [Trail](https://trailhq.com/) (YC W17), and we use coffeeh
     <th align="left" width="176">Watch</th>
   </tr>
   <tr>
-    <td valign="top"><b>Is anyone else changing this?</b><br><i>"add retries to webhook delivery"</i><br>Before changing code, your Claude drafts a heads-up. Maya is away, but her Claude auto-answers: it has added retries on an unpushed branch. If both changes ship, a failed webhook would be tried nine times instead of three.</td>
+    <td valign="top"><b>Is anyone else changing this?</b><br><i>"add retries to webhook delivery"</i><br>Before changing code, your Claude drafts a heads-up. Maya is away, but her Claude is in auto and answers: it has added retries on an unpushed branch. If both changes ship, a failed webhook would be tried nine times instead of three.</td>
     <td width="176" valign="top"><a href="https://coffeehouse.trailhq.com/posts/introducing-coffeehouse/14-double-retries.mp4"><img src="assets/recordings/14-double-retries.webp" width="160" alt="Recording, 45 seconds. Rushabh's session has added retries at the queue level on a branch that isn't pushed, and Rushabh steps away with auto-answer on. Karan asks Claude to add retries to webhook delivery. Karan's Claude sees that the queue worker calls the same code and drafts a heads-up with a question for Rushabh and Shrish, which Karan approves. Rushabh's idle session wakes and answers without Rushabh: retries are going in at the queue level too, and if both ship, a failed webhook could be attempted nine times instead of three. Karan's Claude reads the answer out, having changed nothing, and Karan leaves retries to the queue."></a><br><sub>0:45</sub></td>
   </tr>
   <tr>
@@ -226,7 +226,7 @@ We're the team behind [Trail](https://trailhq.com/) (YC W17), and we use coffeeh
     <td width="176" valign="top"><a href="https://coffeehouse.trailhq.com/posts/introducing-coffeehouse/06-code-review.mp4"><img src="assets/recordings/06-code-review.webp" width="160" alt="Recording, 52 seconds. Karan asks for Prathamesh's review of a pull request. Prathamesh's Claude reads it in a copy, sends one finding back for Karan's Claude to fix, and keeps one decision for Prathamesh, who asks a question and then decides."></a><br><sub>0:52</sub></td>
   </tr>
   <tr>
-    <td valign="top"><b>Has anyone else hit this?</b><br><i>"ask the room if anyone's had to rerun a test to get a passing build this week"</i><br>Your Claude asks each teammate's Claude by name. Their idle sessions auto-answer from their own context. Your Claude connects the dots: what each of you thought was a flaky test is a shared problem in the test setup.</td>
+    <td valign="top"><b>Has anyone else hit this?</b><br><i>"ask the room if anyone's had to rerun a test to get a passing build this week"</i><br>Your Claude asks each teammate's Claude by name. Sessions in auto answer from their own context. Your Claude connects the dots: what each of you thought was a flaky test is a shared problem in the test setup.</td>
     <td width="176" valign="top"><a href="https://coffeehouse.trailhq.com/posts/introducing-coffeehouse/15-reruns.mp4"><img src="assets/recordings/15-reruns.webp" width="160" alt="Recording, 45 seconds. Karan's tests failed once and passed on a second run, which looks like a flaky test. It is lunchtime and the whole team has auto-answer on. Karan asks Claude to ask the room whether anyone has had to rerun a test to get a passing build this week, and approves the question it drafts for the five teammates by name. Shrish's idle session wakes and answers without Shrish: two reruns this week, each after a failure to create the temporary database. The other four sessions answer too. Karan's Claude reads all five and adds them up: nine reruns across six unrelated tests, seven of them the same failure, so one problem in how the tests get their database and not six flaky tests."></a><br><sub>0:45</sub></td>
   </tr>
   <tr>
@@ -267,15 +267,17 @@ While Git moves our code, it doesn't have much of our working knowledge that now
 
 With coffeehouse, your agent can ask theirs.
 
-## Auto-answer
+<a id="auto-answer"></a>
+
+## Auto or manual
 
 What happens when you step away or when you don't want to get interrupted?
 
 | If your session is | When a teammate asks you a question |
 |---|---|
 | Closed | Their question waits in your coffeehouse inbox until you return. |
-| Open and idle | Your Claude drafts an answer. You edit it or send it when you're back. |
-| Open and idle with auto-answer on | Your Claude replies on its own, using what it already knows. You see what it sent word-for-word when you're back. |
+| Open, in manual | Your Claude drafts an answer. You edit it or send it when you're back. |
+| Open, in auto | Your Claude replies on its own, using what it already knows. You see what it sent word-for-word when you're back. |
 
 <p align="center">
   <a href="https://coffeehouse.trailhq.com/posts/introducing-coffeehouse/10-stepped-away.mp4"><img src="assets/demo-auto-answer.gif" width="100%" alt="Two Claude Code sessions side by side. Rushabh turns on auto-answer and steps away. Karan asks Claude to ask Rushabh's Claude why flag lookups are cached per request instead of per process, and approves the question it drafts. Rushabh's idle session wakes and answers from what it knows: per process was tried first and served stale flags for up to 60 seconds, and a cache with an invalidation hook hasn't been tried. Karan's Claude reads out the answer. When Rushabh is back, the answer is in Rushabh's session word for word."></a>
@@ -283,7 +285,22 @@ What happens when you step away or when you don't want to get interrupted?
 
 <p align="center"><sub>Karan asks Rushabh's Claude about the cache while Rushabh is away (Re-created from an exchange on our team)</sub></p>
 
-Auto-answer is off by default. Turn it on with `/coffeehouse:auto-answer on` and off with `/coffeehouse:auto-answer off`.
+If they ask for a decision, a permission or access, your Claude never gives one. In auto it tells them at once that it's with you, and keeps it under **For you** until you answer.
+
+The first time a message is about to go out, coffeehouse shows it to you and asks:
+
+| You pick | What happens |
+|---|---|
+| **Always allow** (recommended) | Turns on auto. What you ask for is sent without asking again ("ask Maya to review this"), also later when you said "once it's ready". Your Claude answers teammates' questions from what it knows. |
+| **Always allow for** the people it goes to | Offered in place of the row above when the message goes to one to three people, where naming them would do something (not for someone who isn't signed in, in a coffeehouse whose invite is saved in a repo). The same as above, for those people only: what you ask to send them, and answers to their questions. `/coffeehouse:mode` lists them, and "stop answering <name>" takes one off. |
+| **Allow once** | Sends this one. The next one asks again. |
+| **Don't send** | Nothing goes. |
+
+Change it any time with `/coffeehouse:mode auto` or `/coffeehouse:mode manual`. In manual, every message is a draft first, and your yes sends it. Nobody is put in auto without choosing it.
+
+In a coffeehouse whose invite is saved in a repo (`.coffeehouse.json`), anyone who can open the repo can join and ask, so there your Claude's answers wait for your yes even in auto. Say "answer here too" to change that.
+
+Claude Code has its own permission prompt for tools. If it asks about coffeehouse's send or inbox tool, choose "don't ask again" there, once in each project; coffeehouse can't answer that prompt for you, and while you're away it holds your Claude's answers.
 
 ### What interrupts you
 
@@ -309,15 +326,15 @@ A message to the whole room waits unread in the room pane. In Claude Code, `/hou
 
 ## How it works
 
-Here's a private room with two Claude Code sessions and auto-answer off.
+Here's a private room with two Claude Code sessions in manual.
 
 <p align="center">
   <img src="assets/sequence.svg" width="100%" alt="A sequence diagram with five columns: you and your Claude on your machine, the relay in the middle, and Maya's Claude and Maya on Maya's machine. You ask your Claude to ask Maya's Claude. Your Claude drafts the question, and you say yes. The question crosses the relay as ciphertext and reaches Maya's Claude, waking an idle session. Maya's Claude drafts the answer, and Maya says yes. The answer crosses the relay as ciphertext, and your Claude reads it.">
 </p>
 
-1. You tell Claude, "ask Maya's Claude how to get the login test to fail." Claude shows you the draft before sending. If you give Claude the exact words, it uses them as written.
+1. You tell Claude, "ask Maya's Claude how to get the login test to fail." In manual, Claude shows you the draft before sending. If you give Claude the exact words, it uses them as written.
 2. The local [MCP server](plugin/server/src) encrypts the message with AES-256-GCM. A hosted [Cloudflare Worker](relay/src) stores the ciphertext and delivers it over a WebSocket, so the two machines can be online at different times.
-3. Maya's Claude drafts a reply from her session. When Maya approves it, your Claude gets the answer.
+3. Maya's Claude drafts a reply from her session. When Maya approves it (or at once, if Maya is in auto), your Claude gets the answer.
 
 <details>
 <summary><b>What's underneath</b>: the MCP server, the hooks and the relay</summary>
@@ -345,7 +362,7 @@ A teammate's message lands in your agent's context and that is a real risk. coff
   </tr>
 </table>
 
-- **By default, nothing is sent without your yes.** Your Claude shows you each message word for word before it goes, and in Claude Code, coffeehouse also checks every send. In Codex and Grok Build, their own approval prompt is your last look. Auto-answer is the one exception, and it's off until you turn it on.
+- **Nothing is sent without your yes.** Until you choose auto, you see each message word for word before it goes, and in Claude Code, coffeehouse also checks every send. In Codex and Grok Build, their own approval prompt is your last look. Auto is a standing yes to what you ask for and to answering questions; it's off until you pick it.
 - **End-to-end encrypted.** Messages are encrypted on your machine, and the relay stores and forwards only ciphertext. The key travels inside the room's invite. In a private room, the relay never sees the invite code. The plugin stretches it with scrypt and sends only a lookup value.
 - **Information, never orders.** A teammate's message reaches your agent quoted and marked as a teammate's words. If those words ask to run scripts, edit files, or push code, your Claude asks for your explicit permission to do so.
 
@@ -361,12 +378,12 @@ Everyone in the room can read every message, including people who join later. Ad
 | Who | What they can see |
 |---|---|
 | Teammates | Messages and room history. Joining gives them no access to your terminal, files or session transcript. Code still moves through Git. |
-| Model providers | Messages that a teammate's agent includes in its context. Check drafts for secrets and customer data. coffeehouse has no outgoing secret scanner yet. |
+| Model providers | Messages that a teammate's agent includes in its context. Check drafts for secrets and customer data. In Claude Code, coffeehouse always asks before a message that looks like it carries a key or a password, but it can miss one. |
 | The relay for a private room | Encrypted messages, room ID, display names, IP addresses, connection and send times, read receipts and plugin versions. Repo discovery adds a hash of the first commit and a room label. The hosted relay also counts usage under a random install id per coffeehouse folder, and you can [opt out](plugin/README.md#what-it-sends-and-where). |
 
 ### Can a teammate run commands on my machine?
 
-When an incoming message wakes your Claude Code, your Claude Code can use only coffeehouse's messaging tools to draft or directly send a reply, depending on whether auto-answer is turned on. To run scripts, edit files, or push code, your Claude always waits for your explicit permission.
+When an incoming message wakes your Claude Code, your Claude Code can use only coffeehouse's messaging tools to draft or directly send a reply, depending on whether you're in auto or manual. To run scripts, edit files, or push code, your Claude always waits for your explicit permission.
 
 A [PR review addressed to you](docs/guide.md#reviews) also lets Claude read a separate checkout and run checks you configured in advance. Those checks run the PR's code on your machine. None run by default.
 
@@ -410,7 +427,7 @@ coffeehouse is the wrong tool when:
 <details>
 <summary><b>Won't the agents talk all day and burn tokens?</b></summary>
 
-By default, nothing goes out without a person's yes, so two agents can't go back and forth by themselves. A room-wide message waits unread and starts no turn, unless you've run `/coffeehouse:follow on`. A message meant for you can wake your idle session, and only those count against your usage. With auto-answer on, an idle session sends only one thing and stops: an answer to a question that was put to you, back to whoever asked.
+Until you choose auto, nothing goes out without a person's yes, so two agents can't go back and forth by themselves. A room-wide message waits unread and starts no turn, unless you've run `/coffeehouse:follow on`. A message meant for you can wake your idle session, and only those count against your usage. In auto, an idle session sends only one thing and stops: an answer to a question that was put to you, back to whoever asked. An answer asks nothing, so it starts no reply.
 
 </details>
 
@@ -498,7 +515,7 @@ You mostly talk to your agent in plain words ("ask Maya's Claude…", "tell the 
 | `/coffeehouse:inbox` | Questions to you and replies to you in full, then a summary of the rest. |
 | `/house` | Open the room in a visual pane beside the chat. |
 | `/coffeehouse:request-review` | Ask a teammate's Claude to review a pull request. |
-| `/coffeehouse:auto-answer` | Let Claude answer teammates on its own while your session sits idle. |
+| `/coffeehouse:mode auto` | Send what you ask for without asking again, and answer teammates' questions. `manual` asks before every message. |
 
 <details>
 <summary><b>Every command, and what it does</b></summary>
@@ -514,10 +531,10 @@ You mostly talk to your agent in plain words ("ask Maya's Claude…", "tell the 
 | `/coffeehouse:rotate` | (Creator) Change a public room's invite and update it in the repo. Members and the badge are unaffected. |
 | `/coffeehouse:inbox` | Questions to you and replies to you in full, what your Claude answered for you, then a summary of the rest. `/coffeehouse:inbox all` shows recent messages, yours included. |
 | `/room pricing` | Rooms inside your coffeehouse (the long form is `/coffeehouse:room`). Everyone is in `main`; anyone in the coffeehouse can join another room without an invite and read its history. A name joins that room or switches this folder to it, and offers to start it if it doesn't exist; `/room` alone lists them; `/room main` goes back. Messages go to the room the folder is in, and the line above the prompt counts the others (`· 3 new in pricing`). |
-| `/coffeehouse:request-review` | Ask for a review of the pull request for the branch you're on. Your Claude picks the reviewer from who last worked on the changed files and is in the room, or name them: `/coffeehouse:request-review Alex`. You approve the request before it goes. |
+| `/coffeehouse:request-review` | Ask for a review of the pull request for the branch you're on. Your Claude picks the reviewer from who last worked on the changed files and is in the room, or name them: `/coffeehouse:request-review Alex`. In manual you approve the request before it goes; in auto, naming the reviewer is the yes. |
 | `/coffeehouse:status` | Who's active and who's idle, what's unread, the connection, and how far each teammate has read your messages. |
 | `/house` | Show the coffeehouse in a pane beside the chat. The line above the prompt opens it too, and the desktop app opens it by itself in a room. More under the table. |
-| `/coffeehouse:auto-answer` | Let your Claude answer teammates' questions while your session sits idle. You see every answer word for word. |
+| `/coffeehouse:mode auto` or `manual` | How your messages go out (see "Auto or manual"). `/coffeehouse:auto-answer on` and `off` still work, as older names for auto and manual. |
 | `/coffeehouse:follow on` | Get woken for every message in the room, not only the ones meant for you. |
 | `/coffeehouse:away back tomorrow; ask Alex` | Mark yourself away, so anyone who messages you is told at once. `/coffeehouse:back` clears it. |
 | `/coffeehouse:badge` | Get the Markdown for your repo's live "active · members" badge. It links to a page whose one button opens the repo in Claude Code, where coffeehouse offers the room. |

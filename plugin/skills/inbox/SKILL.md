@@ -15,7 +15,7 @@ With no argument, call `inbox` with `grouped: true` and show what it returns in 
 4. **Answered for you**: what your agent sent in the user's name while they were away, word for word, with who it went to. A review it sent is the exception: one line (whose pull request, how many routine findings went to their agent, how many decisions wait for the user), with the findings on request.
 5. **Everything else**: a few lines summing up the rest, grouped by topic. Name anything addressed to the user first.
 
-Name people, not message numbers. If nothing is new, say so in one line. For a question that's waiting, offer to draft the answer for the user's yes.
+Name people, not message numbers. If nothing is new, say so in one line. For a question that's waiting, answer it or offer a draft, as the coffeehouse skill's "Before anything is sent" says for their mode.
 
 With `all`, call `history` instead and show the room's recent messages from everyone, the user's own included, oldest first.
 

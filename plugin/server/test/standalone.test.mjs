@@ -193,7 +193,7 @@ test("Claude Code and another agent in one folder share that folder's room, and 
     assert.equal((await codex.call("follow", { on: true })).isError, true);
 
     assert.equal((await claude.call("auto_answer", { on: true })).isError, false);
-    assert.match((await claude.call("status")).text, /\/coffeehouse:auto-answer/);
+    assert.match((await claude.call("status")).text, /\/coffeehouse:mode auto/);
   } finally {
     await codex.client.close();
     await claude.client.close();
@@ -269,7 +269,7 @@ test("the tools are named for what they do in a room, with no pair_ prefix left 
   const s = await plainSession({ home, cwd: tmp("coffeehouse-names-proj-") });
   try {
     const tools = (await s.client.listTools()).tools.map((t) => t.name).sort();
-    assert.deepEqual(tools, ["auto_answer", "away", "badge", "feedback", "follow", "hand_over", "hand_over_answer", "history", "inbox", "invite", "invites", "join", "leave", "make_private", "move_room", "react", "remove", "require_sign_in", "review", "room", "rotate", "send", "start", "stats", "status", "verify"]);
+    assert.deepEqual(tools, ["auto_answer", "away", "badge", "feedback", "follow", "hand_over", "hand_over_answer", "history", "inbox", "invite", "invites", "join", "leave", "make_private", "mode", "move_room", "react", "remove", "require_sign_in", "review", "room", "rotate", "send", "send_later", "start", "stats", "status", "verify"]);
   } finally {
     await s.client.close();
   }

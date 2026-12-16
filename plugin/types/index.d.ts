@@ -40,7 +40,8 @@ export type RepliedTo = { seq: number; from: string; body: string }
 // One item of Whose move: a subject between the person and one other
 // person, a pull request or a single ask. `seq` is the message the row
 // opens; `body` its words, so it opens when the history no longer holds it.
-export type MoveKind = 'review' | 'answer' | 'fix' | 'approved' | 'changes' | 'comments' | 'waiting' | 'closed'
+// answered: their answer to your question; note: any other message to you.
+export type MoveKind = 'review' | 'answer' | 'answered' | 'note' | 'fix' | 'approved' | 'changes' | 'comments' | 'waiting' | 'closed'
 export type Move = {
   key: string
   seq: number
@@ -66,6 +67,8 @@ export type Move = {
 }
 export type Acted = { kind: 'started' | 'seen' | 'done' | 'replied'; by: string; what?: string; state?: 'prompt' | 'working' | 'input' | 'finished'; chat?: string; ago: string }
 export type Moves = { yours: Move[]; waiting: Move[]; closed: Move[]; github: 'on' | 'off' }
+// A message that went out today without asking the person first (auto).
+export type SentForYou = { seq: number; to: string[]; body: string; ago: string }
 export type NeedsYou = Badge & { seq: number; from: string; kind: string; to: string[]; body: string; ago: string; agent?: string; mine: 'done' | 'seen' | null; reactions: Reaction[]; draft?: string; replyTo?: RepliedTo; review?: { kind: 'request' | 'findings' | 'fixes' | 'waiting' | 'decisions'; pr: string } }
 export type Fresh = Badge & { seq: number; from: string; kind: string; to: string[]; replyToMe: boolean; body: string; ago: string; agent?: string }
 
@@ -90,7 +93,9 @@ export type RoomView =
       joinable: { name: string; people: number; by: string | null }[]
       // Every room, main included, in the order the list shows them.
       // needsYou: what needs the person in that room, as a count.
-      list: { name: string; here: boolean; joined: boolean; unread: number; needsYou: number }[]
+      // people: how many are in it; last: its newest message, for the
+      // rooms list's glimpse (absent where it can't be read here).
+      list: { name: string; here: boolean; joined: boolean; unread: number; needsYou: number; people?: number; last?: { from: string; quote: string; ago: string } }[]
       // The person's other coffeehouses on this computer, quiet ones too,
       // for the switcher in the top row; absent from an older script.
       houses?: OtherHouse[]
@@ -152,6 +157,8 @@ export type RoomView =
       // Whose move (server/src/moves.mjs): what is the person's to do, what
       // they wait on, and what GitHub closed. Null from an older script.
       moves: Moves | null
+      // What went out today without a question first, newest first.
+      sentForYou: SentForYou[]
       // What each teammate is good for and doing now, by name, from their
       // pull requests. Empty from an older script.
       work: Record<string, PersonWork>
@@ -384,6 +391,12 @@ declare module 'claude-code' {
       // The coffeehouse the pane shows when it isn't this folder's, by name,
       // and the room of it on screen (null for its main room).
       houseViewing: Shaped<{ house: string; room: string | null } | null>
+      // For you items replied to from the pane, kept on screen (where they
+      // were) until the person leaves home, so they can add to the reply.
+      houseKept: Shaped<{ move: Move; at: number }[]>
+      // Waiting on items the person pressed Done on: hidden on this computer
+      // only, since Waiting on is theirs alone. Nothing is sent.
+      houseStopped: string[]
     }
   }
 }
