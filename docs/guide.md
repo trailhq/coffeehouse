@@ -166,6 +166,18 @@ The person who started a coffeehouse can hand it to another member, say a mainta
 
 The reviewer needs a session open in a room with you, and the commit has to be pushed. Their session doesn't have to be in the pull request's repository: if it isn't, Coffeehouse looks for a clone of it in the usual places for code in their home folder (`~/work`, `~/code`, `~/src`, `~/projects`, `~/dev` and a few more), and in any folder they list in `~/.coffeehouse/settings.json` (`"reviewRepos": ["~/somewhere/app"]`, a clone or a folder of clones). Their clones are only read. The commit is checked out from a clone Coffeehouse keeps for reviews under `~/.coffeehouse/clones`, made over https the first time, only from a host one of their own clones already uses, with their own git credentials, and borrowing what it can from their clone. Nothing is fetched into their clones, and the review copy is separate from every checkout of theirs. Their Claude sends its findings without them only if they turned on `/coffeehouse:auto-answer`; otherwise the review is done and waits as a draft for their yes.
 
+## Sharing a session
+
+`/coffeehouse:share-session` turns the Claude Code session you're in into a link for someone outside your team, such as the maintainer of a project you're working on: they read what the session did, then ask about it.
+
+1. **Your Claude drafts** a topic and a short summary, and shows you a preview: how many messages and tool steps the page will have, what was left out, and any file the session read from outside the repo (`drop_outside` leaves those steps out). Nothing is made yet. Your yes, in a later message, shares it.
+2. **The page.** Every message and tool step of the session, read-only, at `coffeehouse.trailhq.com/s#…`. Thinking, subagents, the context Claude Code adds (system reminders, typed commands) and anything that looks like a key or a password are removed first. The session is encrypted on your machine; the key is the part of the link after `#`, which browsers never send to any server, so the relay keeps only what it can't read. The site has one page for every share and is never redeployed for one.
+3. **The room.** The share comes with its own public coffeehouse, kept in `~/.coffeehouse/shares`, apart from your project's. Its first message says you invited them to collaborate on the topic, then the summary. The page shows the `npx` command that joins it.
+4. **Answering.** While the session that shared is open and idle, a visitor's message wakes it, and it answers in that room only, from what it already knows: no commands, no files, nothing about you, your other work or other repos, and nothing that looks like a secret. A decision or access waits for you. Other sessions never answer for a share. `status` lists your open shares and their links.
+5. **Closing.** `/coffeehouse:close-share`, or **Close shared session** in the room pane while you're looking at the share's room. The relay deletes the snapshot and the room's messages, the page then says the session was closed, and nobody can join or write there again.
+
+Anyone with the link can read the session and join the room, so share it like the session itself. A share needs a relay that keeps public rooms and is new enough to keep snapshots; on an older one, nothing is made and the command says so.
+
 ## GitHub sign-in
 
 By default a name is whatever you typed at join, owned by a secret your install keeps, and anyone with the invite can join under any free name. Signing in ties your name to your GitHub account.
