@@ -1105,11 +1105,15 @@ function sendCheck(json, sid = args[2] ?? "") {
   const open = new Set(store.pending().toAnswer);
   const openFrom = new Set(store.messages().filter((m) => open.has(m.seq)).map((m) => m.from));
   const deciding = decides(send.body);
+  const nobody = nobodyThere(homeDir(), sid);
   const ahead = here && send.kind !== "answer" && send.reply_to == null && !waiting && !(deciding && to.some((n) => openFrom.has(n)));
   const okay = ahead ? okayFor(house, { to, body: send.body, review: send.review }) : null;
   return {
     mode,
-    answers: answersHere(s, store),
+    // Never from a session nobody is at, such as a scheduled task that read the
+    // inbox itself.
+    answers: answersHere(s, store) && !nobody,
+    nobody,
     secret: looksSecret(send.body),
     // It answers a question waiting on the person, back to whoever asked.
     open: why === null,
@@ -2078,7 +2082,8 @@ function ago(ms) {
 // before the claim is written, so that another session still wakes for it.
 function claimWake(seq, sid = args[3] ?? "") {
   if (!Number.isInteger(seq) || seq < 1) throw new Error(`coffeehouse: wake needs a message number, got ${args[1]}`);
-  if (!room) {
+  // Refused before anything is written: the person's own session still wakes.
+  if (!room || nobodyThere(homeDir(), sid)) {
     emit({ claimed: false, review: false });
     return;
   }

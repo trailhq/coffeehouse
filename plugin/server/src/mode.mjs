@@ -13,7 +13,9 @@
 // it too, so an older plugin on the same computer does the nearest thing, and
 // one that turns it off takes auto off here.
 
-import { publishedRoomId } from "./rooms.mjs";
+import { sharedWithRepo } from "./repo.mjs";
+import { repoPublic } from "./repo-public.mjs";
+import { inRepo, publishedRoomId } from "./rooms.mjs";
 import { ASKED_HOLD_MS, settings, updateSettings } from "./store.mjs";
 
 export const MODES = ["auto", "manual"];
@@ -34,32 +36,51 @@ export function setMode(home, mode, now = Date.now()) {
   updateSettings(home, { mode, modeAt: modeOf(before) === mode ? before.modeAt ?? now : now, autoAnswer: mode === "auto", ...(everywhere && { answerIn: ALL }) });
 }
 
-// Whether a repo publishes this coffeehouse: its invite is saved in the repo
-// this folder is in (.coffeehouse.json, see REPO_ROOM_FILES), there for anyone
-// who can open the repo, so the person asking may be a stranger. Nothing else
-// counts. In particular, one made with /start isn't published: the relay
-// offers it to people starting Coffeehouse in a clone of the same repo, but no
-// invite is in the repo, and in a folder that is no repo there is nobody to
-// offer it to. A private one, or a private room inside it, never is.
-export function isPublished(store) {
+// Whether this coffeehouse may be listed under the repo this folder is in, so
+// that the relay offers it to anyone who starts Coffeehouse in a clone. Its
+// creator's own folder knows: they shared it with the repo, or they didn't.
+// Anywhere else nothing here says, so in a repo it may be.
+export function maybeListed(store) {
+  const room = store.house().room();
+  if (Array.isArray(room?.registered) && room.registered.length) return true;
+  if (!room || (room.creator === true && !sharedWithRepo(room))) return false;
+  return inRepo(store.projectDir);
+}
+
+// Why the person asking here may be a stranger, or null when nothing says so:
+//   saved    the invite is saved in the repo this folder is in
+//            (.coffeehouse.json, see REPO_ROOM_FILES), for anyone who can
+//            open the repo
+//   public   it is, or may be (`listed` says which), listed under this repo,
+//            and the repo is public
+//   unknown  the same, and whether the repo is public can't be told (`why`)
+// A private coffeehouse never counts, nor a private room inside one: their
+// invites are one-time. One made with /start in a private repo, or in a
+// folder that is no repo, doesn't either.
+export function strangersMayAsk(store) {
   const house = store.house();
   const room = house.room();
-  if (!room || house.state().visibility === "private") return false;
-  if (store.rid && house.rooms().list.some((r) => r.id === store.rid && r.visibility === "private")) return false;
-  return publishedRoomId(store.projectDir) === room.room;
+  if (!room || house.state().visibility === "private") return null;
+  if (store.rid && house.rooms().list.some((r) => r.id === store.rid && r.visibility === "private")) return null;
+  if (publishedRoomId(store.projectDir) === room.room) return { because: "saved" };
+  if (!maybeListed(store)) return null;
+  const repo = repoPublic(house);
+  if (repo.public === false) return null;
+  const listed = sharedWithRepo(room);
+  return repo.public ? { because: "public", listed } : { because: "unknown", listed, why: repo.why };
 }
 
 // Whether the agent may answer teammates here without the person. In auto it
-// may, except in a published coffeehouse, until they say it may there too
+// may, except where a stranger may be asking, until they say it may there too
 // (settings.answerIn, by the coffeehouse's id). Someone who only turned on
 // the old switch keeps what it did, everywhere.
 export function answersHere(s, store) {
   if (modeOf(s) !== "auto") return s?.autoAnswer === true;
-  if (!isPublished(store)) return true;
-  return s.answerIn === ALL || (Array.isArray(s.answerIn) && s.answerIn.includes(store.house().room()?.room));
+  if (s.answerIn === ALL || (Array.isArray(s.answerIn) && s.answerIn.includes(store.house().room()?.room))) return true;
+  return strangersMayAsk(store) === null;
 }
 
-// Turns that on or off for one published coffeehouse.
+// Turns that on or off for one coffeehouse where strangers may ask.
 export function setAnswerHere(home, roomId, on) {
   const now = settings(home).answerIn;
   if (now === ALL && on) return;

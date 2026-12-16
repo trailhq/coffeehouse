@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { answeredPassed, askedToSend, firstSend, forgetSaid, judge, laterTopic, namesIn, namesNearly, notePress, offeredReaction, placeIn, seen, shownIn, takePress, typedBy, words } from '../hooks/one-yes'
+import { ANSWERS_WAIT, NOBODY_ANSWERS, answeredPassed, askedToSend, firstSend, forgetSaid, judge, laterTopic, namesIn, namesNearly, notePress, offeredReaction, placeIn, seen, shownIn, takePress, typedBy, words } from '../hooks/one-yes'
 
 const SEND = 'mcp__plugin_coffeehouse_coffeehouse__send'
 
@@ -377,6 +377,13 @@ test('names match as people type them, and not by accident', () => {
   expect(namesNearly('the main thing', 'Maya')).toBe(false)
   for (const p of ["Anay's question", 'the anays', 'Anay, look']) expect(namesNearly(p, 'Anay')).toBe(true)
   expect(namesNearly('it has landed', 'Ha')).toBe(false)
+})
+
+test('a session nobody is at answers no teammate, and is told so', () => {
+  const input = { kind: 'answer', reply_to: 4, body: 'On main.' }
+  const none = { prompts: [], before: null }
+  expect(judge({ mode: 'auto', answers: false, nobody: true, open: true, asker: 'Anay' }, input, false, none)).toEqual({ deny: NOBODY_ANSWERS })
+  expect(judge({ mode: 'auto', answers: false, open: true, asker: 'Anay' }, input, false, none)).toEqual({ deny: ANSWERS_WAIT })
 })
 
 // From the review of #201: a word one letter from a name isn't the name, in

@@ -449,7 +449,7 @@ function ownWords(typed: string, body: string, names: readonly string[]): boolea
 }
 
 // What check-inbox says about a send (its sendcheck).
-export type SendCheck = { mode: 'auto' | 'manual' | null; answers?: boolean; secret?: boolean; open?: boolean; passedOn?: boolean; asker?: string | null; okay?: number | null; waiting?: { seq: number; from: string | null } | null }
+export type SendCheck = { mode: 'auto' | 'manual' | null; answers?: boolean; nobody?: boolean; secret?: boolean; open?: boolean; passedOn?: boolean; asker?: string | null; okay?: number | null; waiting?: { seq: number; from: string | null } | null }
 // go: send it, no question (`answer`: the agent's own answer to a teammate;
 // `okay`: the yes given ahead it uses up). choose: the first-send dialog.
 // held: as in manual, the permission check decides (`ask`: by asking, even
@@ -478,7 +478,7 @@ export function judge(check: SendCheck, input: Record<string, unknown>, typed: b
   if (typed && askedToSend(s, send, check.asker ?? null)) return { go: 'asked' }
   if (check.open && check.answers && kind === 'answer' && (!review || review.kind === 'findings' || review.kind === 'waiting')) return { go: 'answer' }
   if (typed) return { held: true }
-  return { deny: check.open ? ANSWERS_WAIT : NOT_ASKED }
+  return { deny: check.open ? (check.nobody ? NOBODY_ANSWERS : ANSWERS_WAIT) : NOT_ASKED }
 }
 export function judgeSend(check: SendCheck, input: Record<string, unknown>, agentId?: unknown): Verdict {
   return agentId === undefined ? judge(check, input, sentByPerson()) : { held: true }
@@ -619,7 +619,9 @@ export const LOOKS_SECRET =
 export const PASSED_ON =
   "coffeehouse: not sent. This question was already passed to your user, and only they can answer it now. When they tell you their answer, send it."
 export const ANSWERS_WAIT =
-  "coffeehouse: not sent. This coffeehouse's invite is saved in a repo, so anyone who can open the repo can ask, and answers here wait for your user even in auto. Show them your draft and end the turn."
+  'coffeehouse: not sent. Strangers may be able to ask in this coffeehouse (status says why), so answers here wait for your user even in auto. Show them your draft and end the turn.'
+export const NOBODY_ANSWERS =
+  'coffeehouse: not sent. Nobody is at this session (a scheduled task, or one another program or agent started), so it answers no teammate. Leave the question: your user sees it in their own session.'
 export const NOT_ASKED =
   "coffeehouse: not sent. Your user didn't start this turn and hasn't asked for this message, or what it's about isn't what they said could go when ready (a pull request's number must be in it). Tell them what you would send and to whom, and send it once they answer."
 export const DIDNT_SEND = 'coffeehouse: not sent. Your user chose "Don\'t send". Don\'t send it again unless they ask.'
