@@ -716,6 +716,9 @@ export const houseHooks: Hooks = on => {
       { Box, Text, Button, Markdown, Input, ...('Svg' in rest ? { Svg: rest.Svg } : {}) },
       {
         graphic: e.surface !== 'terminal',
+        // VS Code and the phones draw a button as a chip of its label alone
+        // (see asLinks).
+        labelOnly: e.surface === 'vscode' || e.surface === 'mobile',
         nav: await read($, nav),
         view: withKept(v, await read($, kept), await read($, stopped), showing?.house ?? null),
         heard: msgs,

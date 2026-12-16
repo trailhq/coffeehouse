@@ -167,7 +167,7 @@ const PRICING_HISTORY: Heard[] = [msg(12, 'Rushabh', 'ask', ['Shrish'], 'Is the 
 
 type Kit = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>
 type Call = { tool: string; args: Record<string, unknown> }
-async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'desktop', isInteractive = true, status: Status = STATUS, kept: Record<string, unknown> = {}) {
+async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' | 'vscode' = 'desktop', isInteractive = true, status: Status = STATUS, kept: Record<string, unknown> = {}) {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   const filled: string[] = []
   const switched: string[] = []
@@ -396,6 +396,41 @@ test('in a terminal, who is here is one line on top, then For you', async ($, on
   expect(at('Rooms')).toBeLessThan(at('Here'))
   expect(t).not.toContain("Here's what's up")
   expect(t.some(x => x.includes('Prats'))).toBe(true)
+  await ui.unmount()
+})
+
+test('in VS Code, which draws a button as a blue chip of its label, rows show what they say and open by a link', async ($, on) => {
+  const { filled } = await house($, on, 'vscode', true, { ...STATUS, moves: MOVES } as unknown as Status)
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  const t = await texts(ui)
+  // Links side by side share one line, since VS Code draws each Markdown on
+  // a line of its own: the tabs and Settings, and a row's name and its age.
+  const mds = (await ui.findAll({ type: 'Markdown' })).map(m => String(m.props.text ?? ''))
+  expect(mds.some(x => x.includes('Activity') && x.includes('Rooms') && x.includes('[Settings]'))).toBe(true)
+  // Settings once, on the tabs row: not again in the header, and not a chip.
+  expect(mds.filter(x => x.includes('[Settings]')).length).toBe(1)
+  expect((await ui.findAll({ type: 'Button' })).some(b => b.key === 'settings')).toBe(false)
+  // Nothing is pulled out for a hover highlight VS Code doesn't draw, so
+  // every link lines up with the text around it.
+  expect((await ui.findAll({ type: 'Box' })).some(b => b.props.marginX !== undefined || b.props.marginY !== undefined)).toBe(false)
+  // What the row says is drawn as text, not hidden in a button's label.
+  expect(t).toContain('Review PR 37 · Rewrite the README')
+  expect(t).toContain('Which relay do we deploy first?')
+  // No button holds a row: a row is its text and an Open link.
+  const labels = (await ui.findAll({ type: 'Button' })).map(b => String(b.props.label ?? ''))
+  expect(labels.some(l => l.startsWith('Open: '))).toBe(false)
+  const links = await ui.findAll({ type: 'Markdown' })
+  const open = links.find(m => String(m.key ?? '').startsWith('mv-github_com_acme_app_37_Rushabh'))
+  expect(String(open?.props.text ?? '')).toContain('Rushabh')
+  // The name and what follows it share the line.
+  expect(String(open?.props.text ?? '')).toMatch(/\[Rushabh\]\([^)]+\) \S/)
+  // The link does what the row's press did: it opens the item.
+  await ui.press({ key: String(open!.key), link: { href: `https://coffeehouse.invalid/press/${encodeURIComponent(String(open!.key))}` } })
+  // Review it, a button of its label alone, is a link too: no blue chips.
+  expect((await ui.findAll({ type: 'Button' })).some(b => String(b.key ?? '').startsWith('mv-main'))).toBe(false)
+  const go = (await ui.findAll({ type: 'Markdown' })).find(m => /^mv-main(~\d+)?$/.test(String(m.key ?? '')))
+  await ui.press({ key: String(go!.key), link: { href: `https://coffeehouse.invalid/press/${encodeURIComponent(String(go!.key))}` } })
+  expect(filled.at(-1)).toBe('Review https://github.com/acme/app/pull/37 (Rushabh asked in #194)')
   await ui.unmount()
 })
 
@@ -769,5 +804,25 @@ test('with no other coffeehouse, or an older script, the top row is as it was: n
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Button', key: 'to-houses' })).toBeFalsy()
   expect((await ui.findAll({ type: 'Button' })).some(b => /^away-banner/.test(String(b.key)))).toBe(false)
+  await ui.unmount()
+})
+
+test('in VS Code the coffeehouse name and its arrow are one link that opens your coffeehouses', async ($, on) => {
+  await house($, on, 'vscode', true, { ...WITH_HOUSES, moves: MOVES } as unknown as Status)
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  const name = (await ui.findAll({ type: 'Markdown' })).find(m => String(m.props.text).includes('/press/to-houses'))
+  // The arrow is inside the link, so it presses too; the count without a
+  // label is gone (the line that says what it counts keeps it).
+  expect(String(name?.props.text)).toMatch(/^\[[^\]]+ ▾\]\(/)
+  expect(String(name?.props.text)).not.toContain('2')
+  // A surface that tidies the address still lands on this link.
+  await ui.press({ key: String(name!.key), link: { href: 'https://coffeehouse.invalid/press/to-houses/' } })
+  // VS Code floats nothing, so the menu sits in place, and its other
+  // coffeehouse is a link that switches to it.
+  const menu = await ui.find({ type: 'Box', key: 'houses-menu' })
+  expect(menu).toBeTruthy()
+  expect(menu!.props.position).toBeUndefined()
+  const other = (await ui.findAll({ type: 'Markdown' })).find(m => String(m.props.text).includes('/press/house-pricing'))
+  expect(String(other?.props.text)).toContain('pricing')
   await ui.unmount()
 })
