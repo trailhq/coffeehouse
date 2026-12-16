@@ -36,6 +36,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { answersHere, isPublished, modeOf, passedOn } from "./mode.mjs";
+import { reviewAsksOpen } from "./review.mjs";
 import { ASKED_HOLD_MS, houseKey, isPlainName, settings, updateSettings } from "./store.mjs";
 
 const LOGIN = /^[A-Za-z0-9-]{1,39}$/;
@@ -236,14 +237,16 @@ export function actsInSession(home, userHome = os.homedir()) {
 // else from there on (what the inbox tool shows the turn, whoever it is
 // addressed to) is from a person marked `acts`. One message from anyone else
 // holds the whole turn: the agent can't tell which message a tool call is
-// for, so neither can this. Returns whose messages they are, or null.
+// for, so neither can this. A review request still open from before is shown
+// by the inbox too, so one from anyone else holds it as well. Returns whose
+// messages they are, or null.
 export function actsFor(s, store, { home, since } = {}) {
   if (!actsInSession(home) || !Number.isInteger(since) || since < 1 || !store.room()) return null;
   const me = store.room().name;
   const put = store.messages().filter((m) => m.seq >= since && m.from !== me);
   if (!put.length) return null;
   const where = whereOf(store);
-  return put.every((m) => entryFor(s, m, where)?.acts === true) ? put.map((m) => ({ seq: m.seq, from: m.from })) : null;
+  return [...put, ...reviewAsksOpen(store)].every((m) => entryFor(s, m, where)?.acts === true) ? put.map((m) => ({ seq: m.seq, from: m.from })) : null;
 }
 
 // One line for such a turn: when, and whose messages it was for. Only ever

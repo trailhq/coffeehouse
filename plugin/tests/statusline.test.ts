@@ -11,7 +11,7 @@ const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?'
 // `pane`: this client takes the /house command ('broken': but can't open the pane).
 // `roomShown`: the room pane is on screen when a wake starts.
 // `noNode`: what scripts/node.sh says when it finds no Node. `noSh`: there is no sh to run it with.
-type Options = { noNode?: string; noSh?: boolean; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail'; sendcheck?: object | 'fail'; ask?: string | 'dismissed'; surfaces?: string[]; own?: 'ask' | 'allow'; okay?: 'used' | 'fail'; sendFails?: boolean; acts?: boolean | 'fail' }
+type Options = { noNode?: string; noSh?: boolean; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail'; sendcheck?: object | 'fail'; ask?: string | 'dismissed'; surfaces?: string[]; own?: 'ask' | 'allow'; okay?: 'used' | 'fail'; sendFails?: boolean; acts?: boolean | 'fail'; mode?: string | null; recent?: number }
 const OKAY = { to: ['Anay'], about: 'PR 193', at: 1234 }
 
 // What check-inbox's prompt hook gives the agent for a one-line wake: the
@@ -33,6 +33,7 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     envs: [] as unknown[],
     logs: [] as string[],
     sends: [] as string[],
+    limits: [] as unknown[],
     notes: [] as string[],
     commands: [] as string[],
     inboxCalls: [] as unknown[],
@@ -72,7 +73,7 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     shown.commands.push(`/${e.command}${e.args ? ` ${e.args}` : ''}`)
     return { text: '' }
   })
-  on('tool.call', (_: unknown, e: { tool: string; kind: string; grouped?: boolean; questions?: any[] }) => {
+  on('tool.call', (_: unknown, e: { tool: string; kind: string; grouped?: boolean; limit?: unknown; questions?: any[] }) => {
     // The dialog of a first send ($.ui.ask), and what the person picks in it.
     if (e.tool === 'AskUserQuestion') {
       const q = e.questions![0]
@@ -81,6 +82,7 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
       return { result: { questions: e.questions, answers: { [q.question]: opts.ask } } }
     }
     if (e.tool === INBOX) shown.inboxCalls.push(e.grouped)
+    if (e.tool === HISTORY) shown.limits.push(e.limit)
     if (e.tool === SEND && opts.sendFails) return { result: 'Not sent.', isError: true }
     shown.sends.push(e.tool === SEND ? e.kind : e.tool)
     return { result: 'Sent as #9.' }
@@ -161,7 +163,7 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     if (acts > 0) {
       shown.acts.push(e.argv.slice(acts + 1).join(' '))
       if (opts.acts === 'fail') return { value: { exitCode: 1, stdout: '', stderr: 'store unreadable' } }
-      return { value: { exitCode: 0, stdout: JSON.stringify({ ok: opts.acts === true }), stderr: '' } }
+      return { value: { exitCode: 0, stdout: JSON.stringify(opts.acts === true ? { ok: true, mode: opts.mode === undefined ? 'default' : opts.mode, recent: opts.recent ?? 1 } : { ok: false }), stderr: '' } }
     }
     const noted = e.argv.findIndex(a => a === 'sent' || a === 'mode' || a === 'answer-for')
     if (noted > 0) {
@@ -1849,16 +1851,14 @@ test('a wake says nothing of whether the person is there, and nor does a note fe
 
 // --- Tools run for people the person let have them (server/src/people.mjs) ---
 
+const HISTORY = 'mcp__plugin_coffeehouse_coffeehouse__history'
 const ACTING = { autoAnswer: false, answerFor: ['Rushabh'], actsFor: ['Rushabh'], acts: true }
 const HELD = "only reading and replying through Coffeehouse can run in it"
-// A woken turn in which the agent calls `calls`, in a session whose prompt
-// hook said permission mode `mode` (null: it never said), and whose own
-// settings answer a query `verdict` ('fail': the query fails). `endsFirst`:
-// an earlier turn ends between that prompt hook and the woken turn.
-async function actingTurn($: any, on: any, calls: any[], { mode = 'default' as string | null, verdict = 'allow' as string, queries = [] as any[], endsFirst = false } = {}) {
+// A woken turn in which the agent calls `calls`, in a session whose own
+// settings answer a query `verdict` ('fail': the query fails).
+async function actingTurn($: any, on: any, calls: any[], { verdict = 'allow' as string, queries = [] as any[] } = {}) {
   on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
   on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }))
-  on('classic.UserPromptSubmit', () => ({}))
   on('tool.check', (_: unknown, e: { tool: string; input: unknown; tool_use_id?: string }) => {
     // The engine's own check of a call that went on carries the call's id;
     // the module's query doesn't.
@@ -1868,8 +1868,6 @@ async function actingTurn($: any, on: any, calls: any[], { mode = 'default' as s
     return { decision: verdict }
   })
   await start($)
-  if (mode !== null) await $.classic.UserPromptSubmit({ hook_event_name: 'UserPromptSubmit', prompt: shownPrompt(), permission_mode: mode, session_id: 's1', transcript_path: '', cwd: '/work/app' })
-  if (endsFirst) await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't0' })
   await $.turn.start({ text: shownPrompt(), turnId: 't1' })
   const results = []
   for (const call of calls) results.push(await $.tool.call(call))
@@ -1899,7 +1897,7 @@ test("a call the session's own permissions already allow goes on, and the hook s
   // The session's own verdict was asked, for the call's own arguments.
   expect(queries).toEqual([{ tool: 'Bash', input: { command: 'git log -1' } }, { tool: 'Read', input: { file_path: 'a.md' } }])
   // The wake's message, this session, and the tool about to run.
-  expect(shown.acts).toEqual(['1 s1 Bash', '1 s1 Read'])
+  expect(shown.acts).toEqual(['1 s1', '1 s1 Bash', '1 s1', '1 s1 Read'])
 })
 
 for (const verdict of ['ask', 'deny', 'fail']) {
@@ -1933,11 +1931,11 @@ test('a person who is named, without the mark, gets words only: the script says 
   expect(shown.sends).toEqual(['answer'])
 })
 
-for (const mode of ['bypassPermissions', 'someNewMode', null]) {
+for (const mode of ['bypassPermissions', 'acceptEdits', 'someNewMode', null]) {
   test(`in a permission mode that allows without checking, or isn't known (${mode}), nothing but Coffeehouse's own tools runs`, async ($, on) => {
-    const shown = engine(on, [{ ...NONE, ...ACTING }, { ...QUESTION, ...ACTING }], 1, { acts: true })
+    const shown = engine(on, [{ ...NONE, ...ACTING }, { ...QUESTION, ...ACTING }], 1, { acts: true, mode })
     const queries: any[] = []
-    const [ran] = await actingTurn($, on, [{ tool: 'Bash', command: 'ls' }], { mode, queries })
+    const [ran] = await actingTurn($, on, [{ tool: 'Bash', command: 'ls' }], { queries })
     expect(ran.deny).toBe(ACTS_MODE)
     expect(queries).toEqual([])
     expect(shown.sends).toEqual([])
@@ -1950,13 +1948,17 @@ test('the modes whose allow is a rule or a check of the call', () => {
   expect(RULE_MODES).toEqual(['default', 'plan', 'dontAsk', 'auto'])
 })
 
-test("the mode is the one this turn's prompt hook said, never an earlier turn's", async ($, on) => {
-  // A turn ended after the mode was last said: what it said is forgotten,
-  // so a woken turn whose own prompt hook never ran is held.
-  const shown = engine(on, [{ ...NONE, ...ACTING }, { ...QUESTION, ...ACTING }], 1, { acts: true })
-  const [ran] = await actingTurn($, on, [{ tool: 'Bash', command: 'ls' }], { endsFirst: true })
-  expect(ran.deny).toBe(ACTS_MODE)
-  expect(shown.sends).toEqual([])
+test('in such a turn the history shows only the messages it was started for', async ($, on) => {
+  const shown = engine(on, [{ ...NONE, ...ACTING }, { ...QUESTION, ...ACTING }], 1, { acts: true, recent: 2 })
+  await actingTurn($, on, [{ tool: HISTORY }, { tool: HISTORY, limit: 200 }, { tool: HISTORY, limit: 1 }])
+  expect(shown.limits).toEqual([2, 2, 1])
+  expect(shown.acts).toEqual(['1 s1', '1 s1', '1 s1'])
+})
+
+test('in any other woken turn the history is as it was', async ($, on) => {
+  const shown = engine(on, [{ ...NONE, ...ACTING }, { ...QUESTION, ...ACTING }], 1, { acts: false })
+  await actingTurn($, on, [{ tool: HISTORY, limit: 50 }])
+  expect(shown.limits).toEqual([50])
 })
 
 test("Coffeehouse's own tools stay held in such a turn: a message can't change the mode or who is marked", async ($, on) => {

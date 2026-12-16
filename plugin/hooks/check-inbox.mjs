@@ -389,7 +389,7 @@ if (event === "answerable") {
 // written is a no, and the module then holds the call. Nothing here allows a
 // tool, and gateTool below (Codex, Grok) never asks.
 if (event === "acts") {
-  emit({ ok: room ? actsNow(Number(args[1]), args[2] ?? "", args[3] ?? "") : false });
+  emit((room && actsNow(Number(args[1]), args[2] ?? "", args[3] ?? "")) || { ok: false });
   process.exit(0);
 }
 if (event === "sendcheck") {
@@ -717,7 +717,11 @@ if (event === "session") {
   // They are the person's standing words; no message chooses a prompt's text.
   if (isShortWake(input.prompt)) {
     lines.push(store.hookState().wakeRulesText || wakeRules({ autoAnswer: answersSomeone(settings(homeDir()), store), review: store.hookState().wakeReview === true, people: namedOnly(settings(homeDir()), store), acts: claudeCode ? actsNamesFor(store.hookState().wakeSeq) : null }));
-    store.updateHookState({ wakeRulesAt: Date.now() });
+    // With them, the permission mode Claude Code says this session is in, for
+    // when the module asks whether the turn may run tools (event "acts"): the
+    // module isn't told it. Kept with the wake and the session it is for, so
+    // another turn's is never read as this one's.
+    store.updateHookState({ wakeRulesAt: Date.now(), wakeMode: { seq: store.hookState().wakeSeq ?? null, session: input.session_id ?? null, mode: typeof input.permission_mode === "string" ? input.permission_mode : null } });
   }
   // The move offer, once per offer, and only to a turn someone typed: the
   // move needs the person's yes.
@@ -1228,24 +1232,32 @@ function actsNamesFor(seq) {
 // session's own permissions allow. Fails closed: a wake nobody noted the
 // start of, a session nobody is at by its own setup (attended.mjs), a store
 // that can't be read, a log that can't be written are all a no. The first
-// yes of a turn writes its line; `tool`, when given, goes under it.
+// yes of a turn writes its line; `tool`, when given, goes under it. With a
+// yes, `mode`: the permission mode this turn's prompt hook was told, null
+// when it wasn't; `recent`: how many of the room's latest messages the turn
+// is for, all that its history tool may show.
 function actsNow(seq, sid, tool) {
   try {
     const home = homeDir();
-    if (nobodyThere(home, sid)) return false;
+    if (nobodyThere(home, sid)) return null;
     const since = store.hookState().wakeSinces?.[String(seq)];
     const askers = actsFor(settings(home), store, { home, since });
-    if (!askers) return false;
+    if (!askers) return null;
     const key = `${sid}:${seq}:${since}:${askers.at(-1).seq}`;
     if (store.hookState().actsLogged !== key) {
       logActed(home, askers);
       store.updateHookState({ actsLogged: key });
     }
     if (tool) logActedTool(home, tool);
-    return true;
+    const said = store.hookState().wakeMode;
+    return {
+      ok: true,
+      mode: said?.seq === seq && said.session === sid ? said.mode : null,
+      recent: store.messages().filter((m) => m.seq >= since).length,
+    };
   } catch (err) {
     process.stderr.write(`coffeehouse: couldn't check who this turn is for, so it is held: ${err.message}\n`);
-    return false;
+    return null;
   }
 }
 
