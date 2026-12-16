@@ -13,9 +13,8 @@
 // it too, so an older plugin on the same computer does the nearest thing, and
 // one that turns it off takes auto off here.
 
-import { sharedWithRepo } from "./repo.mjs";
 import { publishedRoomId } from "./rooms.mjs";
-import { settings, updateSettings } from "./store.mjs";
+import { ASKED_HOLD_MS, settings, updateSettings } from "./store.mjs";
 
 export const MODES = ["auto", "manual"];
 // settings.answerIn when questions are answered in every coffeehouse.
@@ -35,16 +34,19 @@ export function setMode(home, mode, now = Date.now()) {
   updateSettings(home, { mode, modeAt: modeOf(before) === mode ? before.modeAt ?? now : now, autoAnswer: mode === "auto", ...(everywhere && { answerIn: ALL }) });
 }
 
-// Whether a repo publishes this coffeehouse: its invite is there for anyone
-// who can open the repo, so the person asking may be a stranger. (A public
-// coffeehouse that no repo publishes is one a person was sent an invite to.)
-// A private one, or a private room inside it, never is.
+// Whether a repo publishes this coffeehouse: its invite is saved in the repo
+// this folder is in (.coffeehouse.json, see REPO_ROOM_FILES), there for anyone
+// who can open the repo, so the person asking may be a stranger. Nothing else
+// counts. In particular, one made with /start isn't published: the relay
+// offers it to people starting Coffeehouse in a clone of the same repo, but no
+// invite is in the repo, and in a folder that is no repo there is nobody to
+// offer it to. A private one, or a private room inside it, never is.
 export function isPublished(store) {
   const house = store.house();
   const room = house.room();
   if (!room || house.state().visibility === "private") return false;
   if (store.rid && house.rooms().list.some((r) => r.id === store.rid && r.visibility === "private")) return false;
-  return sharedWithRepo(room) || publishedRoomId(store.projectDir) === room.room;
+  return publishedRoomId(store.projectDir) === room.room;
 }
 
 // Whether the agent may answer teammates here without the person. In auto it
@@ -68,12 +70,13 @@ export function setAnswerHere(home, roomId, on) {
 // Questions the agent answers in a turn already running, or that were read
 // and left: open ones put to the person, since they chose auto (an old
 // question isn't answered because they just switched), less requests to
-// review (a review has a turn of its own) and those passed on to them.
-export function asksToAnswer(store, s) {
+// review (a review has a turn of its own), one asked for in words included,
+// and those passed on to them.
+export function asksToAnswer(store, s, now = Date.now()) {
   if (modeOf(s) !== "auto" || !answersHere(s, store)) return [];
   const since = Number.isFinite(s.modeAt) ? s.modeAt : Infinity;
   const open = new Set(store.pending().toAnswer);
-  return store.messages().filter((m) => open.has(m.seq) && !m.review && (m.ts ?? 0) >= since && !passedOn(store, m.seq));
+  return store.messages().filter((m) => open.has(m.seq) && !m.review && !m.askedReview && !(m.mayAskReview && now - m.mayAskReview < ASKED_HOLD_MS) && (m.ts ?? 0) >= since && !passedOn(store, m.seq));
 }
 
 // The person's agent already told the asker that this one is with the person:
@@ -83,11 +86,27 @@ export function passedOn(store, seq) {
   return store.messages().some((m) => m.from === me && m.reply_to === seq && m.passed === true);
 }
 
+// The newest question from one of these people that was passed to the person
+// and still waits for their answer, or null: until they give it, nothing that
+// reads like one goes to whoever asked (one-yes.ts). `to` empty: anyone's.
+export function decisionWaiting(store, to) {
+  const open = new Set(store.pending().toAnswer);
+  return store.messages().findLast((m) => open.has(m.seq) && (!to.length || to.includes(m.from)) && passedOn(store, m.seq)) ?? null;
+}
+
+// Words that grant, refuse or decide something. Only ever used to hold a
+// message back, so a word too many costs the person one question.
+const DECIDES = /\b(?:grant(?:ed|ing|s)?|approv\w*|authori[sz]\w*|permission|permit(?:ted)?|access|allow(?:ed|s)?|go ahead|you (?:can|may)|deny|denied|declin\w*|refus\w*|reject\w*)\b|^\s*(?:yes|yep|yeah|no|nope|sure|ok|okay)\b/i;
+export const decides = (text) => DECIDES.test(String(text ?? ""));
+
 // --- "Send it when it's ready" ---
 //
 // A yes given ahead, for one message: to these people, about this one thing.
 // It lets that message go in a later turn nobody typed (a background task
-// finishing). Used once, dropped after a week, kept with the coffeehouse.
+// finishing). Crossed off before the message is sent, so it can't go twice;
+// put back if the send is refused. Dropped after a week, kept with the
+// coffeehouse.
+const OKAYS_LOCK = "send-later.lock";
 const OKAYS_FILE = "send-later.json";
 const OKAY_MS = 7 * 24 * 60 * 60 * 1000;
 const OKAYS_MAX = 50;
@@ -99,11 +118,25 @@ export function okays(house, now = Date.now()) {
 
 export function addOkay(house, { to, about }, now = Date.now()) {
   const same = (o) => o.about.toLowerCase() === about.toLowerCase() && [...o.to].sort().join() === [...to].sort().join();
-  house.writeJson(OKAYS_FILE, [...okays(house, now).filter((o) => !same(o)), { to, about, at: now }].slice(-OKAYS_MAX));
+  house.withLock(OKAYS_LOCK, () => house.writeJson(OKAYS_FILE, [...okays(house, now).filter((o) => !same(o)), { to, about, at: now }].slice(-OKAYS_MAX)));
 }
 
+// Crosses one off and returns it, or null when it was used already. Under the
+// lock, so of two sessions only one gets it. Throws when it can't be written:
+// the message then doesn't go.
 export function takeOkay(house, at) {
-  house.writeJson(OKAYS_FILE, okays(house).filter((o) => o.at !== at));
+  return house.withLock(OKAYS_LOCK, () => {
+    const all = okays(house);
+    const taken = all.find((o) => o.at === at) ?? null;
+    if (taken) house.writeJson(OKAYS_FILE, all.filter((o) => o !== taken));
+    return taken;
+  });
+}
+
+// Puts one back whose send was refused, with the time it was given.
+export function returnOkay(house, okay) {
+  if (!Array.isArray(okay?.to) || typeof okay.about !== "string" || !Number.isFinite(okay.at)) return;
+  house.withLock(OKAYS_LOCK, () => house.writeJson(OKAYS_FILE, [...okays(house).filter((o) => o.at !== okay.at), { to: okay.to, about: okay.about, at: okay.at }].slice(-OKAYS_MAX)));
 }
 
 // The numbers a subject or a message names as a pull request or an issue.
@@ -131,7 +164,8 @@ export function okayFor(house, { to, body, review }, now = Date.now()) {
 
 // Words that look like a credential: a key or token in a shape its issuer
 // uses, a private key, a link with a password in it, or a line of an .env
-// file. It only ever holds a message back for the person to look at.
+// file. It only ever holds a message back for the person to look at. The same
+// list as in hooks/one-yes.ts; a test keeps them equal.
 const SECRETS = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
   /\b(?:sk|pk|rk)[-_](?:live|test|ant|proj|or)?[-_A-Za-z0-9]{20,}/,

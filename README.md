@@ -297,7 +297,7 @@ The first time a message is about to go out, coffeehouse shows it to you and ask
 
 Change it any time with `/coffeehouse:mode auto` or `/coffeehouse:mode manual`. In manual, every message is a draft first, and your yes sends it. Nobody is put in auto without choosing it.
 
-In a coffeehouse whose invite is published in a repo, anyone who can open the repo can join and ask, so there your Claude's answers wait for your yes even in auto. Say "answer here too" to change that.
+In a coffeehouse whose invite is saved in a repo (`.coffeehouse.json`), anyone who can open the repo can join and ask, so there your Claude's answers wait for your yes even in auto. Say "answer here too" to change that.
 
 Claude Code has its own permission prompt for tools. If it asks about coffeehouse's send or inbox tool, choose "don't ask again" there, once in each project; coffeehouse can't answer that prompt for you, and while you're away it holds your Claude's answers.
 
@@ -377,7 +377,7 @@ Everyone in the room can read every message, including people who join later. Ad
 | Who | What they can see |
 |---|---|
 | Teammates | Messages and room history. Joining gives them no access to your terminal, files or session transcript. Code still moves through Git. |
-| Model providers | Messages that a teammate's agent includes in its context. Check drafts for secrets and customer data. In auto, coffeehouse holds back a message that looks like it carries a key or a password, but it can miss one. |
+| Model providers | Messages that a teammate's agent includes in its context. Check drafts for secrets and customer data. In Claude Code, coffeehouse always asks before a message that looks like it carries a key or a password, but it can miss one. |
 | The relay for a private room | Encrypted messages, room ID, display names, IP addresses, connection and send times, read receipts and plugin versions. Repo discovery adds a hash of the first commit and a room label. The hosted relay also counts usage under a random install id per coffeehouse folder, and you can [opt out](plugin/README.md#what-it-sends-and-where). |
 
 ### Can a teammate run commands on my machine?

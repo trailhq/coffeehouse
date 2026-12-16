@@ -12,20 +12,21 @@ import { fileURLToPath } from "node:url";
 import { newKey } from "../src/crypto.mjs";
 import { needsYou } from "../src/inbox.mjs";
 import { encodeInvite } from "../src/invite.mjs";
-import { addOkay, answersHere, asksToAnswer, isAbout, looksSecret, modeOf, noteSentForYou, okayFor, okays, passedOn, sentForYou, setAnswerHere, setMode, takeOkay } from "../src/mode.mjs";
+import { addOkay, answersHere, asksToAnswer, decides, decisionWaiting, isAbout, looksSecret, modeOf, noteSentForYou, okayFor, okays, passedOn, returnOkay, sentForYou, setAnswerHere, setMode, takeOkay } from "../src/mode.mjs";
 import { Store, settings, updateSettings } from "../src/store.mjs";
 
 const HOOK = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "hooks", "check-inbox.mjs");
 const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
 const DAY = 24 * 60 * 60 * 1000;
 
-function room({ published = false } = {}) {
+function room({ published = false, repo = published, saved = {} } = {}) {
   const userHome = tmp("coffeehouse-mode-home-");
   const home = path.join(userHome, ".coffeehouse");
   const folder = tmp("coffeehouse-mode-proj-");
   const store = new Store(home, folder);
   const creds = { relayUrl: "http://127.0.0.1:9", room: "r1", token: "t", key: newKey() };
-  store.saveRoom({ ...creds, name: "Alex", member: "m".repeat(43) });
+  if (repo) execFileSync("git", ["init", "-q", folder]);
+  store.saveRoom({ ...creds, name: "Alex", member: "m".repeat(43), ...saved });
   if (published) fs.writeFileSync(path.join(folder, ".coffeehouse.json"), JSON.stringify({ invite: encodeInvite(creds) }));
   return { userHome, home, folder, store };
 }
@@ -71,6 +72,64 @@ test("where a repo publishes the coffeehouse, answers wait even in auto, until t
   assert.equal(answersHere(settings(before.home), before.store), true, "answered there before: choosing auto takes nothing away");
 });
 
+// What /start saves (server.mjs, the start tool): the choice to list it for
+// the repo's clones, and the listing once the relay took it.
+test("a coffeehouse made with /start isn't published, in a folder with no repo or in one", () => {
+  for (const repo of [false, true]) {
+    const { home, store, folder } = room({ repo, saved: { creator: true, repoShare: true, ...(repo && { registered: ["abc:public"] }) } });
+    setMode(home, "auto");
+    assert.equal(answersHere(settings(home), store), true, "Alex's answers go");
+    assert.equal(fs.existsSync(path.join(folder, ".coffeehouse.json")), false);
+  }
+  // Sharing it with the repo saves its invite there: from then on it is.
+  const shared = room({ published: true, saved: { creator: true, repoShare: true } });
+  setMode(shared.home, "auto");
+  assert.equal(answersHere(settings(shared.home), shared.store), false);
+  // A repo that publishes another coffeehouse doesn't publish this one.
+  const other = room({ published: true });
+  other.store.saveRoom({ ...other.store.room(), room: "r2" });
+  setMode(other.home, "auto");
+  assert.equal(answersHere(settings(other.home), other.store), true);
+});
+
+test("a yes given ahead is crossed off once, and comes back as it was when its send was refused", () => {
+  const { store } = room();
+  addOkay(store, { to: ["Priya"], about: "PR 7" }, Date.now() - DAY);
+  addOkay(store, { to: ["Sam"], about: "PR 8" });
+  const [first] = okays(store);
+  assert.deepEqual(takeOkay(store, first.at), first);
+  assert.equal(takeOkay(store, first.at), null, "another session finds it used");
+  assert.deepEqual(okays(store).map((o) => o.about), ["PR 8"]);
+  returnOkay(store, first);
+  assert.deepEqual(okays(store).map((o) => [o.about, o.at]).sort(), [["PR 7", first.at], ["PR 8", okays(store).find((o) => o.about === "PR 8").at]]);
+});
+
+test("a yes given ahead never covers a decision that waits for the person", () => {
+  const r = room();
+  setMode(r.home, "auto");
+  addOkay(r.store, { to: ["Riley"], about: "PR 5" });
+  const check = (send) => hook(r, "sendcheck", [JSON.stringify(send)]);
+  const ready = { kind: "tell", to: ["Riley"], body: "PR 5 is ready." };
+  const granted = { kind: "tell", to: ["Riley"], body: "PR 5 is ready, and access is granted." };
+  r.store.appendMessage(mine(1, { kind: "tell", to: ["Riley"] }));
+  assert.ok(check(granted).okay, "nobody is waiting for a decision");
+  r.store.appendMessage(ask(2, { from: "Riley", body: "Can I have access to the production database?" }));
+  assert.ok(check(ready).okay, "a plain message still goes");
+  assert.equal(check(granted).okay, null, "not words that decide something");
+  assert.equal(check({ kind: "answer", reply_to: 2, body: "PR 5 is ready." }).okay, null, "nor any answer to a question");
+  r.store.appendMessage(mine(3, { to: ["Riley"], reply_to: 2, passed: true }));
+  assert.equal(check(ready).okay, null, "nor anything to them once it is with the person");
+  assert.deepEqual(check(granted).waiting, { seq: 2, from: "Riley" });
+  assert.equal(check({ ...ready, body: "Tests are green." }).waiting, null);
+  assert.equal(decisionWaiting(r.store, ["Priya"]), null);
+  assert.equal(decides("Yes, granted."), true);
+});
+
+test("the module's list of what looks like a credential is the server's", () => {
+  const list = (file) => /const SECRETS = \[[\s\S]*?\n\]/.exec(fs.readFileSync(path.join(path.dirname(HOOK), file), "utf8"))[0];
+  assert.equal(list("one-yes.ts"), list("../server/src/mode.mjs"));
+});
+
 test("a question passed to the person stays open for both until they answer, and the agent doesn't answer it again", () => {
   const { home, store } = room();
   setMode(home, "auto", Date.now() - DAY);
@@ -91,7 +150,12 @@ test("questions from before auto was chosen are left for the person, and so are 
   setMode(home, "auto", Date.now() - 1000);
   store.appendMessage(ask(2, { review: { pr: "https://github.com/a/b/pull/1", commit: "a".repeat(40), kind: "request" } }));
   store.appendMessage(ask(3));
+  // One that may ask for a review in words waits until that is known.
+  store.appendMessage(ask(4, { mayAskReview: Date.now() }));
   assert.deepEqual(asksToAnswer(store, settings(home)).map((m) => m.seq), [3]);
+  assert.deepEqual(asksToAnswer(store, settings(home), Date.now() + 2 * 60_000).map((m) => m.seq), [3, 4]);
+  store.decideAsked(4, { pr: "https://github.com/a/b/pull/2", kind: "request" });
+  assert.deepEqual(asksToAnswer(store, settings(home), Date.now() + 2 * 60_000).map((m) => m.seq), [3]);
 });
 
 test("send it when it's ready covers one message, to that person, about that thing, for a week", () => {
@@ -124,15 +188,14 @@ test("the check on a send, and what is noted once it went", () => {
   r.store.appendMessage(ask(1));
   const check = (send) => hook(r, "sendcheck", [JSON.stringify(send)]);
   const answer = { kind: "answer", reply_to: 1, body: "On main." };
-  assert.deepEqual(check(answer), { mode: "auto", answers: true, secret: false, open: true, passedOn: false, asker: "Priya", okay: null });
+  assert.deepEqual(check(answer), { mode: "auto", answers: true, secret: false, open: true, passedOn: false, asker: "Priya", waiting: null, okay: null });
   assert.equal(check({ ...answer, to: ["Sam"] }).open, false, "an answer goes back to whoever asked");
   assert.equal(check({ kind: "tell", body: "AWS_SECRET=abcdefgh1234" }).secret, true);
   addOkay(r.store, { to: ["Priya"], about: "PR 7" });
   const { okay } = check({ kind: "ask", to: ["Priya"], body: "Please review PR 7" });
   assert.ok(okay);
   r.store.appendMessage(mine(2, { kind: "ask" }));
-  hook(r, "sent", ["2", String(okay)]);
-  assert.deepEqual(okays(r.store), [], "used once");
+  hook(r, "sent", ["2"]);
   assert.deepEqual(sentForYou(r.store).map((m) => m.seq), [2]);
   noteSentForYou(r.store, 1);
   assert.deepEqual(sentForYou(r.store).map((m) => m.seq), [2], "only my own messages");

@@ -76,7 +76,7 @@ import { cleanLabel, githubRemoteRepo, repoInvite } from "../server/src/invite.m
 import { STALE_MS as WORK_STALE_MS, readCache as readWorkCache, refresh as refreshWork, workFor } from "../server/src/people-work.mjs";
 import { MAX as PRS_MAX, STALE_MS as PRS_STALE_MS, readCache as readPrCache, refresh as refreshPrs, stale as prsStale, writeCache as writePrCache } from "../server/src/pr-state.mjs";
 import { PR_DAYS, movesOf, prRefOf, roomRepo } from "../server/src/moves.mjs";
-import { MODES, answersHere, asksToAnswer, looksSecret, modeOf, noteSentForYou, okayFor, passedOn, sentForYou, setMode, takeOkay } from "../server/src/mode.mjs";
+import { MODES, answersHere, asksToAnswer, decides, decisionWaiting, looksSecret, modeOf, noteSentForYou, okayFor, passedOn, returnOkay, sentForYou, setMode, takeOkay } from "../server/src/mode.mjs";
 import { originUrl, repoTop } from "../server/src/repo.mjs";
 import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
 import { heldReviews, insideDir, reviewAsksWaiting, reviewOf, reviewsRoot } from "../server/src/review.mjs";
@@ -154,7 +154,7 @@ const NOTE_OFFER_MS = 60 * 60 * 1000;
 const NEWCOMER_MS = 10 * 60 * 1000;
 
 let emitted = false;
-const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "mode", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "inside", "skill", "switch", "look", "prs"].includes(event);
+const fromMod = ["status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "inside", "skill", "switch", "look", "prs"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 // The session's folder, as its hooks see it: the one it's in now, wherever
@@ -361,8 +361,18 @@ if (event === "sendcheck") {
 if (event === "sent") {
   if (room) {
     noteSentForYou(store, Number(args[1]));
-    if (args[2]) takeOkay(house, Number(args[2]));
   }
+  emit({ ok: Boolean(room) });
+  process.exit(0);
+}
+// A yes given ahead, crossed off before its message goes (the module sends
+// nothing unless this says taken), and put back when the send was refused.
+if (event === "take-okay") {
+  emit({ taken: room ? takeOkay(house, Number(args[1])) : null });
+  process.exit(0);
+}
+if (event === "return-okay") {
+  if (room) returnOkay(house, JSON.parse(args[1]));
   emit({ ok: Boolean(room) });
   process.exit(0);
 }
@@ -1031,7 +1041,8 @@ function unanswerable(replyTo, to) {
 // this folder's own room is looked into: a send that names another room or
 // coffeehouse is the person's to ask for. Anything that can't be read throws,
 // and the module then holds the send as it always was.
-function sendCheck(json) {
+// `sid`: the session that sends it, as for claimWake.
+function sendCheck(json, sid = args[2] ?? "") {
   const s = settings(homeDir());
   const mode = modeOf(s);
   if (json === "later" || !room) return { mode };
@@ -1041,7 +1052,16 @@ function sendCheck(json) {
   const to = (Array.isArray(send.to) ? send.to : []).map((n) => recipientName(String(n), known));
   const asked = here && Number.isInteger(send.reply_to) ? store.messages().find((m) => m.seq === send.reply_to) : null;
   const why = send.kind === "answer" && asked ? unanswerable(send.reply_to, send.to) : "question";
-  const okay = here ? okayFor(house, { to, body: send.body, review: send.review }) : null;
+  // A decision waiting for the person comes before any yes given ahead: that
+  // yes was for a message of its own. So it never covers an answer to a
+  // question, anything to someone whose question is with the person, or words
+  // that decide something for someone who has asked.
+  const waiting = here ? decisionWaiting(store, asked && !to.length ? [asked.from] : to) : null;
+  const open = new Set(store.pending().toAnswer);
+  const openFrom = new Set(store.messages().filter((m) => open.has(m.seq)).map((m) => m.from));
+  const deciding = decides(send.body);
+  const ahead = here && send.kind !== "answer" && send.reply_to == null && !waiting && !(deciding && to.some((n) => openFrom.has(n)));
+  const okay = ahead ? okayFor(house, { to, body: send.body, review: send.review }) : null;
   return {
     mode,
     answers: answersHere(s, store),
@@ -1049,6 +1069,9 @@ function sendCheck(json) {
     // It answers a question waiting on the person, back to whoever asked.
     open: why === null,
     passedOn: why === "passed",
+    // A question of theirs that only the person can answer still waits, and
+    // this message reads like the answer to it.
+    waiting: waiting && deciding ? { seq: waiting.seq, from: isPlainName(waiting.from) ? waiting.from : null } : null,
     asker: asked && isPlainName(asked.from) ? asked.from : null,
     okay: okay ? okay.at : null,
   };
@@ -2006,7 +2029,9 @@ function ago(ms) {
 }
 
 // The first session to claim a message wakes for it; the others see it taken.
-function claimWake(seq) {
+// `sid`: the session that claims it. One that nobody is at must be refused
+// before the claim is written, so that another session still wakes for it.
+function claimWake(seq, sid = args[3] ?? "") {
   if (!Number.isInteger(seq) || seq < 1) throw new Error(`coffeehouse: wake needs a message number, got ${args[1]}`);
   if (!room) {
     emit({ claimed: false, review: false });

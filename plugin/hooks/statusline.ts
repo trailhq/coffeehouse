@@ -3,7 +3,7 @@ import type { EngineInterface, RenderElement, RenderNode, SessionStartInput, Too
 import type { Hooks } from './register'
 import { roomActions, roomCommand } from './room'
 import type { SendCheck } from './one-yes'
-import { ALWAYS, CHOICES, DIDNT_SEND, DISMISSED, DONT, LATER_TOOL, LOOKS_SECRET, ONCE, PASSED_ON, dropGrant, firstLater, firstSend, grantSend, heardAnswer, heardPrompt, judgeSend, saidInstead, sentByPerson } from './one-yes'
+import { ALWAYS, CHOICES, DIDNT_SEND, DISMISSED, DONT, LATER_TOOL, LATER_NUMBER, LOOKS_SECRET, OKAY_USED, laterTopic, ONCE, PASSED_ON, askAbout, dropGrant, firstLater, firstSend, grantSend, heardAnswer, heardPrompt, judgeSend, saidInstead, sentByPerson } from './one-yes'
 import { heardPromptForPr, startPrClock } from './pr-time'
 import { NoNode, noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
@@ -891,6 +891,16 @@ async function inbox($: EngineInterface, args: string[]): Promise<unknown> {
   return JSON.parse(ran.stdout)
 }
 
+// This session's id, for check-inbox to know which session asks; '' where
+// Claude Code doesn't say.
+async function sessionId($: EngineInterface): Promise<string> {
+  try {
+    return String(await $.session.id())
+  } catch {
+    return ''
+  }
+}
+
 // A send call's own arguments, as the checks read them.
 const SEND_FIELDS = ['kind', 'body', 'reply_to', 'to', 'review', 'passed', 'room', 'house', 'about', 'cancel']
 function sendInput(e: unknown): Record<string, unknown> {
@@ -929,7 +939,7 @@ async function sendFor($: EngineInterface, e: ToolCallInput, next: (e: ToolCallI
   const agentId = (e as { agentId?: unknown }).agentId
   const input = sendInput(e)
   const later = LATER_TOOL.test(e.tool)
-  const check = (await inbox($, ['sendcheck', later ? 'later' : JSON.stringify(input)]).catch(() => null)) as SendCheck | null
+  const check = (await inbox($, ['sendcheck', later ? 'later' : JSON.stringify(input), await sessionId($)]).catch(() => null)) as SendCheck | null
   if (!check) return next(e)
   const go = async () => {
     grantSend(input)
@@ -941,11 +951,15 @@ async function sendFor($: EngineInterface, e: ToolCallInput, next: (e: ToolCallI
   }
   if (later) {
     if (check.mode !== null || !sentByPerson(agentId) || input.cancel === true) return next(e)
+    if (laterTopic(input) === 'number') return { deny: LATER_NUMBER }
     const choice = await firstChoice($, firstLater(input))
     return choice === undefined ? next(e) : 'deny' in choice ? { deny: choice.deny } : go()
   }
   const verdict = judgeSend(check, input, agentId)
-  if ('held' in verdict) return next(e)
+  if ('held' in verdict) {
+    if (verdict.ask) askAbout(input)
+    return next(e)
+  }
   if ('deny' in verdict) return { deny: verdict.deny }
   if ('choose' in verdict) {
     // Whether their own settings will ask about the send too.
@@ -957,10 +971,21 @@ async function sendFor($: EngineInterface, e: ToolCallInput, next: (e: ToolCallI
   const typed = sentByPerson(agentId)
   // An answer the agent gave on its own is counted as that, not as theirs.
   if (verdict.go === 'answer') await inbox($, ['answerable', String(input.reply_to), JSON.stringify(input.to ?? [])]).catch(() => undefined)
+  // A yes given ahead is crossed off before the message goes, so it can't
+  // send twice; when it can't be, nothing goes. Put back when the send was
+  // refused. One that broke off part way may have gone, so its yes stays used.
+  let okay: unknown = null
+  if (verdict.go === 'okay') {
+    okay = ((await inbox($, ['take-okay', String(verdict.okay)]).catch(() => null)) as { taken?: unknown } | null)?.taken ?? null
+    if (!okay) return { deny: OKAY_USED }
+  }
   const sent = await go()
-  if (sent.deny !== undefined || sent.isError === true) return sent
+  if (sent.deny !== undefined || sent.isError === true) {
+    if (okay) await inbox($, ['return-okay', JSON.stringify(okay)]).catch(() => $.ui.toast("Coffeehouse couldn't keep your yes for a message that didn't go out. It will ask you about it.", { timeoutMs: 8000 }))
+    return sent
+  }
   const seq = sentSeq(sent)
-  await inbox($, ['sent', String(seq), ...(verdict.okay !== undefined ? [String(verdict.okay)] : [])]).catch(() => undefined)
+  await inbox($, ['sent', String(seq)]).catch(() => undefined)
   // In a turn they typed, Claude tells them in its answer; otherwise the
   // transcript keeps what went out, word for word.
   if (!typed) {
@@ -999,7 +1024,7 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
   for (const other of elsewhereToasts(s, seen, folder)) $.ui.toast(other, { timeoutMs: 8000 })
   for (const other of otherHouseToasts(s, seen)) $.ui.toast(other, { timeoutMs: 8000 })
 
-  session.interactive ||= await drawnOn($)
+  session.interactive ||= await inDesktopApp($)
   const typing = session.interactive && !session.busy && (await $.prompt.read()).text.trim() !== ''
   // An app keeps many sessions open in one folder: the ones the person used
   // lately get a head start on a message, so it isn't answered in one they
@@ -1019,7 +1044,7 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
   // never because some other request waits while an ordinary message wakes it.
   const forReview = s.reviewAsk?.seq === seq
   const rules = wakeRules(s, await roomOnScreen($), forReview)
-  const claimed = (await inbox($, ['wake', String(seq), rules])) as { claimed: boolean; review?: boolean }
+  const claimed = (await inbox($, ['wake', String(seq), rules, await sessionId($)])) as { claimed: boolean; review?: boolean }
   if (!claimed.claimed) return
   // The message stays unread, so the status line and the next prompt still
   // surface it; say why Claude didn't pick it up on its own.
@@ -1035,11 +1060,15 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
   if (entered.drop !== undefined) $.ui.toast(`Coffeehouse couldn't start a turn for the new message: ${entered.drop}`, { timeoutMs: 8000 })
 }
 
-// Whether some screen draws this session (the desktop app, an editor): false
-// in a -p run, and in a Claude Code from before it could say.
-async function drawnOn($: EngineInterface): Promise<boolean> {
+// Whether the Claude desktop app draws this session. It runs its sessions with
+// no terminal, so isInteractive is false there too. The sessions woken for a
+// message are these two kinds and no other: one in a terminal, and one in the
+// desktop app. One that another program runs (claude -p, the Agent SDK, a
+// script, an editor, the web or a phone) isn't, whatever draws it; nor is one
+// in a Claude Code from before it could say.
+async function inDesktopApp($: EngineInterface): Promise<boolean> {
   try {
-    return (await $.session.surfaces()).length > 0
+    return (await $.session.surfaces()).some(s => s === 'desktop')
   } catch {
     return false
   }
@@ -1415,7 +1444,7 @@ export const headlineHooks: Hooks = on => {
     // The hook script checks the store; if it can't, the answer is held. It
     // is the last check before the send.
     const to = (e as { to?: unknown }).to
-    const check = (await inbox($, ['sendcheck', JSON.stringify(sendInput(e))]).catch(() => null)) as SendCheck | null
+    const check = (await inbox($, ['sendcheck', JSON.stringify(sendInput(e)), await sessionId($)]).catch(() => null)) as SendCheck | null
     if (!check) return { deny: "coffeehouse: not sent. Coffeehouse couldn't check this answer, and nobody is at the keyboard. Leave the question for your user." }
     if (check.secret) return { deny: LOOKS_SECRET }
     if (check.passedOn) return { deny: PASSED_ON }

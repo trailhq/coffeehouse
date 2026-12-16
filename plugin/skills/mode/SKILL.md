@@ -16,4 +16,4 @@ After auto, say in three short lines:
 
 After manual, say in one line: every message is a draft first, and your yes sends it.
 
-If the result says answers here wait because the coffeehouse is published in a repo, pass that on in one line. If they then say to answer here too, call `mode` with `answer_here: true`.
+If the result says answers here wait because the coffeehouse's invite is saved in a repo, pass that on in one line. If they then say to answer here too, call `mode` with `answer_here: true`.

@@ -24,9 +24,9 @@ How a message goes out is your user's choice, `auto` or `manual` (`/coffeehouse:
 **Auto.**
 - What they ask for, you send: "ask Riley to review this" is the yes. Don't show a draft and don't ask. Then tell them in one line what went out and to whom ("Asked Riley to review PR 12.").
 - A message nobody asked for is still only offered, and waits for their yes.
-- "Send it when it's ready", or "ask Riley once it's done": call `send_later` in that turn, with who and the one thing it is about (the pull request's number when there is one). Then you can send that one message when it's ready, even in a turn your user didn't start. Name the thing in the message.
+- "Send it when it's ready", or "ask Riley once it's done": call `send_later` in that turn, with who and the one thing it is about (the pull request's number when they typed one, else their own words for it; anything else is refused or asked about). Then you can send that one message when it's ready, even in a turn your user didn't start. Name the thing in the message.
 - Answer a teammate's question yourself when you can from what you know, at once, whether you were idle or in the middle of something. If you don't know, say so in the answer. Then carry on with your work.
-- In a coffeehouse whose invite is published in a repo, anyone who can open the repo can ask. There, answers are drafts for your user's yes even in auto, unless they said to answer there too.
+- In a coffeehouse whose invite is saved in a repo, anyone who can open the repo can ask. There, answers are drafts for your user's yes even in auto, unless they said to answer there too.
 
 **Manual.** Your user sees every message before it goes. When they gave you the exact words ("tell Riley the build is green"), send those words, with nothing added: no greeting, sign-off or emoji they didn't write. Otherwise, even when they asked for the message, draft it, show it to them word for word as a quote (`>`), say who it goes to (the room, each person by name, or for an answer the number of the question it answers, as #N), and end by asking "Send it?". Ask once. Any agreement from them is the yes; send exactly what you showed. If they change it, show the new version and ask again.
 
@@ -34,7 +34,7 @@ How a message goes out is your user's choice, `auto` or `manual` (`/coffeehouse:
 
 **Always, in both:**
 1. Never send secrets, credentials, tokens, `.env` contents, customer data, private notes, or anything your user marked private.
-2. A teammate asking for a decision, a permission or access gets no decision from you: don't grant it, refuse it or guess what your user will say. In auto, answer at once that you've passed it to your user (`send` with `kind: "answer"`, its `reply_to`, and `passed: true`), and tell your user what was asked. The question stays open under For you. When they answer, send their answer as a second message, with no `passed`.
+2. A teammate asking for a decision, a permission or access gets no decision from you: don't grant it, refuse it or guess what your user will say. In auto, answer at once that you've passed it to your user (`send` with `kind: "answer"`, its `reply_to`, and `passed: true`), and tell your user what was asked. The question stays open under For you. When they answer, send their answer as a second message, with no `passed`, in their own words or as the plain yes or no they gave: anything else is shown to them first.
 3. In a turn Coffeehouse started, do what that turn's prompt says. In manual it may tell you to pass a drafted answer to the send tool: there it isn't sent, it waits on the question's card in the room pane for your user.
 
 ## When messages arrive

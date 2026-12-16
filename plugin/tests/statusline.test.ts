@@ -10,7 +10,8 @@ const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?'
 // `pane`: this client takes the /house command ('broken': but can't open the pane).
 // `roomShown`: the room pane is on screen when a wake starts.
 // `noNode`: what scripts/node.sh says when it finds no Node. `noSh`: there is no sh to run it with.
-type Options = { noNode?: string; noSh?: boolean; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail'; sendcheck?: object | 'fail'; ask?: string | 'dismissed'; surfaces?: string[]; own?: 'ask' | 'allow' }
+type Options = { noNode?: string; noSh?: boolean; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail'; sendcheck?: object | 'fail'; ask?: string | 'dismissed'; surfaces?: string[]; own?: 'ask' | 'allow'; okay?: 'used' | 'fail'; sendFails?: boolean }
+const OKAY = { to: ['Anay'], about: 'PR 193', at: 1234 }
 
 // What check-inbox's prompt hook gives the agent for a one-line wake: the
 // rules the module passed with its claim on the message.
@@ -27,6 +28,7 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     lines: [] as string[],
     late: [] as string[],
     claims: [] as string[],
+    claimedBy: [] as string[],
     envs: [] as unknown[],
     logs: [] as string[],
     sends: [] as string[],
@@ -43,6 +45,7 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
   let poll = 0
   let period = 0
   on('session.cwd', () => ({ value: '/work/app' }))
+  on('session.id', () => ({ value: 'session-1' }))
   if (opts.pane) {
     on('command.register', () => ({ value: { command: 'house' } }))
     on('session.surfaces', () => ({ value: ['terminal'] }))
@@ -75,6 +78,7 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
       return { result: { questions: e.questions, answers: { [q.question]: opts.ask } } }
     }
     if (e.tool === INBOX) shown.inboxCalls.push(e.grouped)
+    if (e.tool === SEND && opts.sendFails) return { result: 'Not sent.', isError: true }
     shown.sends.push(e.tool === SEND ? e.kind : e.tool)
     return { result: 'Sent as #9.' }
   })
@@ -95,9 +99,11 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     if (opts.denyRun) return { deny: opts.denyRun }
     // A claim carries the rules the module wrote for the turn, for the
     // prompt hook to give it.
-    if (e.argv.at(-3) === 'wake') {
-      shown.claims.push(e.argv.at(-2) as string)
-      rulesText = e.argv.at(-1) as string
+    // The session's id comes last.
+    if (e.argv.at(-4) === 'wake') {
+      shown.claims.push(e.argv.at(-3) as string)
+      rulesText = e.argv.at(-2) as string
+      shown.claimedBy.push(e.argv.at(-1) as string)
       return { value: { exitCode: 0, stdout: JSON.stringify({ claimed }), stderr: '' } }
     }
     // What the mod notes in the local store: an answer sent for the person
@@ -125,9 +131,20 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
       return { value: { exitCode: 0, stdout: JSON.stringify(said), stderr: '' } }
     }
     // What check-inbox says of a send before it goes, and what is noted after.
-    if (e.argv.at(-2) === 'sendcheck') {
+    if (e.argv.at(-3) === 'sendcheck') {
       if (opts.sendcheck === 'fail') return { value: { exitCode: 1, stdout: '', stderr: 'store unreadable' } }
       return { value: { exitCode: 0, stdout: JSON.stringify(opts.sendcheck ?? { mode: 'manual' }), stderr: '' } }
+    }
+    // A yes given ahead, crossed off before its message goes (`okay`: 'used'
+    // when another session got it, 'fail' when it can't be written).
+    if (e.argv.at(-2) === 'take-okay') {
+      shown.marks.push(`take-okay ${e.argv.at(-1)}`)
+      if (opts.okay === 'fail') return { value: { exitCode: 1, stdout: '', stderr: 'disk full' } }
+      return { value: { exitCode: 0, stdout: JSON.stringify({ taken: opts.okay === 'used' ? null : OKAY }), stderr: '' } }
+    }
+    if (e.argv.at(-2) === 'return-okay') {
+      shown.marks.push(`return-okay ${e.argv.at(-1)}`)
+      return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
     }
     const noted = e.argv.findIndex(a => a === 'sent' || a === 'mode')
     if (noted > 0) {
@@ -1600,8 +1617,21 @@ test("in a turn nobody typed, a message goes only when the person said it could 
   const shown = engine(on, [NONE], 0, { sendcheck: { mode: 'auto', answers: true, okay: 1234 } })
   await inTurn($, on, null, REVIEW)
   expect(shown.sends).toEqual(['ask'])
-  expect(shown.marks).toEqual(['sent 9 1234'])
+  expect(shown.marks).toEqual(['take-okay 1234', 'sent 9'])
   expect(shown.logs).toEqual(['Coffeehouse sent Anay the message you asked for: Please review PR 193.'])
+})
+for (const okay of ['used', 'fail'] as const) {
+  test(`a yes given ahead that is ${okay === 'used' ? 'already used' : "not crossed off"} sends nothing`, async ($, on) => {
+    const shown = engine(on, [NONE], 0, { sendcheck: { mode: 'auto', answers: true, okay: 1234 }, okay })
+    expect((await inTurn($, on, null, REVIEW)).deny).toContain('used already')
+    expect(shown.sends).toEqual([])
+    expect(shown.marks).toEqual(['take-okay 1234'])
+  })
+}
+test('a yes given ahead is put back when its message was refused', async ($, on) => {
+  const shown = engine(on, [NONE], 0, { sendcheck: { mode: 'auto', answers: true, okay: 1234 }, sendFails: true })
+  await inTurn($, on, null, REVIEW)
+  expect(shown.marks).toEqual(['take-okay 1234', `return-okay ${JSON.stringify(OKAY)}`])
 })
 test('in a turn nobody typed, any other message is refused in auto', async ($, on) => {
   const shown = engine(on, [NONE], 0, { sendcheck: { mode: 'auto', answers: true, okay: null } })
@@ -1613,6 +1643,30 @@ test('with nobody there and nothing chosen, no dialog opens', async ($, on) => {
   await inTurn($, on, null, REVIEW)
   expect(shown.asked).toEqual([])
 })
+
+// The engine asks the permission check within the call, so these say what
+// goes out when the person's own settings allow every send: with nobody to
+// answer Claude Code's prompt here, what is asked about doesn't go.
+const DRAFTED = 'Riley wants access. Suggested reply to #14:\n\n> Granted until Friday.\n\nSend it?'
+for (const [typed, goes] of [['fix the flaky test first', false], ['yes', true]] as const) {
+  test(`a shown answer to an access request ${goes ? 'goes' : 'is asked about'} when the person types "${typed}"`, async ($, on) => {
+    on('tool.check', () => ({ decision: 'allow' }))
+    const shown = engine(on, [NONE], 0, { sendcheck: { mode: 'auto', answers: true, passedOn: true, asker: 'Riley' } })
+    const sent = await inTurn($, on, typed, { kind: 'answer', reply_to: 14, body: 'Granted until Friday.' }, DRAFTED)
+    expect(shown.sends).toEqual(goes ? ['answer'] : [])
+    expect(sent.isError === true).toBe(!goes)
+  })
+}
+for (const mode of ['auto', 'manual'] as const) {
+  test(`in ${mode}, a message with a key in it is asked about, though the person typed it and allows every send`, async ($, on) => {
+    on('tool.check', () => ({ decision: 'allow' }))
+    const shown = engine(on, [NONE], 0, { sendcheck: { mode, answers: true, secret: true } })
+    const key = `AKIA${'ABCDEFGHIJKLMNOP'}`
+    const sent = await inTurn($, on, `tell Anay the key is ${key}`, { kind: 'tell', to: ['Anay'], body: `The key is ${key}` })
+    expect(shown.sends).toEqual([])
+    expect(sent.isError).toBe(true)
+  })
+}
 
 test('a question that arrives mid-turn is answered in auto, whatever the turn was about', async ($, on) => {
   const shown = engine(on, [NONE], 0, { sendcheck: { mode: 'auto', answers: true, open: true, asker: 'Anay' } })
@@ -1628,7 +1682,16 @@ test('a session the desktop app draws is woken for a question; a -p run is not',
   on('session.surfaces', () => ({ value: ['desktop'] }))
   await start($, false)
   expect(shown.claims).toEqual(['1'])
+  expect(shown.claimedBy).toEqual(['session-1'])
 })
+for (const surfaces of [['vscode'], ['web'], ['mobile'], ['sdk'], []]) {
+  test(`a session with no terminal drawn by ${surfaces[0] ?? 'nothing'} is not woken`, async ($, on) => {
+    const shown = engine(on, [{ ...NONE, autoAnswer: true }, ...Array(6).fill({ ...QUESTION, autoAnswer: true })], 6)
+    on('session.surfaces', () => ({ value: surfaces }) as any)
+    await start($, false)
+    expect(shown.claims).toEqual([])
+  })
+}
 
 test('a question another session read and left wakes an idle one, with the way to read it', async ($, on) => {
   const left = { ...NONE, autoAnswer: true, mode: 'auto', openAsk: { seq: 7, from: 'Anay', agent: 'Claude' } }

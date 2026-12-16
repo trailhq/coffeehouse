@@ -330,9 +330,10 @@ export function publishedHere(dir, userHome = os.homedir()) {
 }
 
 // The id of the room this folder's repo publishes, or null: how mode.mjs
-// tells a coffeehouse anyone who can open the repo may join.
+// tells a coffeehouse anyone who can open the repo may join. A folder in no
+// repo publishes nothing.
 export function publishedRoomId(dir, userHome = os.homedir()) {
-  return isSpareFolder(dir) ? null : publishedNear(dir, userHome)?.room ?? null;
+  return isSpareFolder(dir) || repoRoot(dir, userHome) === null ? null : publishedNear(dir, userHome)?.room ?? null;
 }
 
 // A repo's room as the pane lists it; its invite only when it's this

@@ -3,7 +3,7 @@ import type { On, Register } from 'claude-code'
 import { headlineHooks, headlineStartHooks, inWokenTurn } from './statusline'
 import { roomHooks } from './room'
 import { houseHooks } from './house'
-import { LATER_REASON, LATER_TOOL, MODE_REASON, MODE_TOOL, OWN_DENY, PERSON_ONLY, askedForLater, askedForMode, opensUp, takeGrant } from './one-yes'
+import { LATER_REASON, LATER_TOOL, MODE_REASON, MODE_TOOL, OWN_DENY, ASK_DECISION, ASK_SECRET, LATER_NUMBER, LOOKS_SECRET, PERSON_ONLY, askedForLater, askedForMode, laterTopic, looksSecret, opensUp, takeAsk, takeGrant } from './one-yes'
 import { NOBODY_TYPED, NOBODY_TYPED_REACT, NOT_SEEN, REACT_DENIED, REACT_NOT_PROPOSED, REACT_TOOL, SEND_DENIED, SEND_TOOL, forgetSaid, proposedReaction, seenByPerson, sentByPerson, takePress } from './one-yes'
 import { prTimeHooks } from './pr-time'
 import { SECOND_ROOM_REASON, START_DENIED, START_TOOL, SUBAGENT_SECOND_ROOM, wantsSecondRoom } from './second-room'
@@ -41,12 +41,23 @@ export const register: Register = on => {
   // turn Coffeehouse started for a message is held by its own gate
   // (statusline.ts).
   //
+  // A send that looks like it holds a key or a password always gets that
+  // prompt too, before anything else lets it by: words they typed, a draft
+  // they saw, auto and "always allow" included. With nobody there it is
+  // refused.
+  //
   // A second room in a repo that has one always gets Claude Code's prompt
   // (second-room.ts), even where the person allowed start. Their own deny of
   // start still stands: the query asks the session's own verdict (their rules
   // and mode, this hook skipped) and only picks which fixed answer to give.
   // A query that fails refuses. Any other start goes on to their settings.
   on('tool.check', async ($, e, next) => {
+    if (SEND_TOOL.test(e.tool) && looksSecret(e.input)) {
+      if (inWokenTurn() || !sentByPerson(e.agentId)) return { decision: 'deny', reason: LOOKS_SECRET }
+      const own = await $.tool.check({ tool: e.tool, input: e.input }).catch(() => null)
+      if (own?.decision !== 'allow' && own?.decision !== 'ask') return { decision: 'deny', reason: SEND_DENIED }
+      return { decision: 'ask', reason: ASK_SECRET }
+    }
     if ((SEND_TOOL.test(e.tool) || LATER_TOOL.test(e.tool)) && e.agentId === undefined && takeGrant(e.input)) return next(e)
     // A yes given ahead, and the mode: the person's own words in a turn they
     // typed, or Claude Code's prompt. Going to manual, or reading the mode,
@@ -54,13 +65,14 @@ export const register: Register = on => {
     if (LATER_TOOL.test(e.tool)) {
       if (!sentByPerson(e.agentId)) return { decision: 'deny', reason: PERSON_ONLY }
       if (askedForLater(e.input)) return next(e)
+      if (laterTopic(e.input) === 'number') return { decision: 'deny', reason: LATER_NUMBER }
       const own = await $.tool.check({ tool: e.tool, input: e.input }).catch(() => null)
       if (own?.decision !== 'allow' && own?.decision !== 'ask') return { decision: 'deny', reason: OWN_DENY }
       return { decision: 'ask', reason: LATER_REASON }
     }
     if (MODE_TOOL.test(e.tool) && opensUp(e.input)) {
       if (!sentByPerson(e.agentId)) return { decision: 'deny', reason: PERSON_ONLY }
-      if (askedForMode()) return next(e)
+      if (askedForMode(e.input)) return next(e)
       const own = await $.tool.check({ tool: e.tool, input: e.input }).catch(() => null)
       if (own?.decision !== 'allow' && own?.decision !== 'ask') return { decision: 'deny', reason: OWN_DENY }
       return { decision: 'ask', reason: MODE_REASON }
@@ -68,10 +80,11 @@ export const register: Register = on => {
     if (SEND_TOOL.test(e.tool)) {
       if (inWokenTurn()) return next(e)
       if (!sentByPerson(e.agentId)) return { decision: 'deny', reason: NOBODY_TYPED }
-      if (seenByPerson(e.input)) return next(e)
+      const decision = takeAsk(e.input)
+      if (!decision && seenByPerson(e.input)) return next(e)
       const mine = await $.tool.check({ tool: e.tool, input: e.input }).catch(() => null)
       if (mine?.decision !== 'allow' && mine?.decision !== 'ask') return { decision: 'deny', reason: SEND_DENIED }
-      return { decision: 'ask', reason: NOT_SEEN }
+      return { decision: 'ask', reason: decision ? ASK_DECISION : NOT_SEEN }
     }
     // A reaction, by the same rule as a send. The room pane's press calls
     // the server itself and never comes here, except before Claude Code
