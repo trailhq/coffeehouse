@@ -741,7 +741,8 @@ test("a woken review turn loads a skill only when every file its name could mean
 
 test("the author is asked to send a review request in one line, with the detail kept for the reviewer's agent", () => {
   const skill = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "..", "..", "skills", "request-review", "SKILL.md"), "utf8");
-  assert.match(skill, /Ask the user for a yes in one line/);
+  assert.match(skill, /In manual, ask the user for a yes in one line/);
+  assert.match(skill, /In auto, the command is the yes/);
   assert.match(skill, /\n   Ask <reviewer> to review PR #<number>, "<title>"\?\n/);
   assert.match(skill, /"show all", show the whole draft word for word/);
   // What the reviewer's agent gets is still the full request.

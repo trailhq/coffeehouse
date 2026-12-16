@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { namesIn, notePress, offeredReaction, placeIn, seen, shownIn, takePress, typedBy, words } from '../hooks/one-yes'
+import { ANSWERS_WAIT, NOBODY_ANSWERS, answeredPassed, askedToSend, firstSend, forgetSaid, judge, laterTopic, namesIn, namesNearly, notePress, offeredReaction, placeIn, seen, shownIn, takePress, typedBy, words } from '../hooks/one-yes'
 
 const SEND = 'mcp__plugin_coffeehouse_coffeehouse__send'
 
@@ -312,4 +312,227 @@ test('a reaction is offered only by the paragraph that asks, naming #N, one reac
   // Another room is named, or it isn't offered there.
   expect(offeredReaction("I'll mark #116 ✓ done. React?", r('done', 'pricing'))).toBe(false)
   expect(offeredReaction("I'll mark #116 in pricing ✓ done. React?", r('done', 'pricing'))).toBe(true)
+})
+
+// Auto: whether the person asked for this message.
+const ask = (prompts: string[], to: string[], extra: object = {}, before: string | null = null, earlier: string[] = []) =>
+  askedToSend({ prompts, before, earlier }, { body: 'x', to, ...extra })
+
+test('in auto, asking for a message to someone is the yes to it', () => {
+  for (const p of ['ask Anay to review this', 'can you tell anay the build is green', "send it to Anay's agent", 'let anay know', 'fix the typo, then message Anay', '/coffeehouse:request-review Anay']) {
+    expect(ask([p], ['Anay'])).toBe(true)
+  }
+  expect(ask(['tell shubhras the relay is up'], ['Shubhra'])).toBe(true)
+  expect(ask(['tell the room we ship Friday'], [])).toBe(true)
+  expect(ask(['tell Anay and Riley we ship Friday'], ['Anay', 'Riley'])).toBe(true)
+})
+
+test('in auto, words that ask for no message are not a yes', () => {
+  for (const p of ['fix the failing test', "read Anay's message and fix the bug", 'what did Anay ask?', 'has Anay replied to me', 'draft a message to Anay', "don't tell Anay yet", 'ask Anay to review this, but show me first', 'what should I tell Anay?']) {
+    expect(ask([p], ['Anay'])).toBe(false)
+  }
+  expect(ask(['tell Anay we ship Friday'], ['Riley'])).toBe(false)
+  expect(ask(['tell Anay we ship Friday'], ['Anay', 'Riley'])).toBe(false)
+  expect(ask(['tell Anay we ship Friday'], [])).toBe(false)
+  expect(ask(['tell Anay we ship Friday'], ['Anay'], { room: 'pricing' })).toBe(false)
+  expect(ask(['tell Anay we ship Friday'], ['Anay'], { house: 'Other' })).toBe(false)
+})
+
+// The sentences of the review of #201: each has a word for sending and a name
+// or a word for the room, and asks for no message.
+test('in auto, a word for sending and a name in the same line are not a yes', () => {
+  expect(ask(['tell me what Anay asked'], ['Anay'])).toBe(false)
+  for (const p of ['tell me about all the failing tests', 'update the README and post a comment']) {
+    expect(ask([p], [])).toBe(false)
+    expect(ask([p], ['Anay'])).toBe(false)
+  }
+  for (const p of ['push it to main and tell me', 'post the results in main', 'tell me what the team said', 'update the team page', 'share the room component']) expect(ask([p], [])).toBe(false)
+  for (const p of ['send me what Riley wrote to Anay', 'tell me, Anay asked for it?', "update Anay's branch", 'tell Riley what Anay said', 'tell Riley, Anay is out', 'did you tell Anay?', 'should I tell Anay?', "I'll tell Anay myself", 'find the code that tells the server to ping Anay', 'look at Anay\n> tell Anay yes']) {
+    expect(ask([p], ['Anay'])).toBe(false)
+  }
+})
+
+test('in auto, the ways people ask for a message still count', () => {
+  for (const p of ['when the tests pass tell Anay', "once it's merged, ping Anay", 'reply to Anay that it is on main', "answer Anay's question", 'share this with Riley and Anay', 'send Anay the link', 'please check with Anay', 'I want you to tell Anay', 'request a review from Anay', 'tell Riley, Sam and Anay we ship', '@Riley is out. Tell @Anay instead']) {
+    expect(ask([p], ['Anay'])).toBe(true)
+  }
+  for (const p of ['post it in the room', 'let the team know we ship', 'tell everyone the relay is up', 'announce it to the team']) expect(ask([p], [])).toBe(true)
+  expect(ask(['tell the pricing room we ship'], [], { room: 'pricing' })).toBe(true)
+  expect(ask(['answer #4 with yes'], [], { reply_to: 4 })).toBe(true)
+  expect(ask(['what is #4 about? tell me'], [], { reply_to: 4 })).toBe(false)
+  expect(ask(['please fix the flaky test'], ['Anay'], {}, 'The fix is in.\n\nWant me to tell Anay?')).toBe(false)
+  expect(ask(['yes, and then run the tests'], ['Anay'], {}, 'The fix is in.\n\nWant me to tell Anay?')).toBe(true)
+})
+
+test('"them" is the one person just talked about, and a yes takes in the question it answers', () => {
+  expect(ask(['tell them yes'], ['Anay'], {}, 'Anay asks if you ship Friday.')).toBe(true)
+  expect(ask(['tell them yes'], ['Riley'], {}, 'Anay asks if you ship Friday.')).toBe(false)
+  expect(ask(['yes'], ['Anay'], {}, 'The fix is in.\n\nWant me to tell Anay?')).toBe(true)
+  expect(ask(['yes'], ['Anay'], {}, 'The fix is in.\n\nShould I merge it?')).toBe(false)
+})
+
+test('names match as people type them, and not by accident', () => {
+  expect(namesNearly('ping riley', 'Riley')).toBe(true)
+  expect(namesNearly('ping sam', 'Samir')).toBe(false)
+  expect(namesNearly('the main thing', 'Maya')).toBe(false)
+  for (const p of ["Anay's question", 'the anays', 'Anay, look']) expect(namesNearly(p, 'Anay')).toBe(true)
+  expect(namesNearly('it has landed', 'Ha')).toBe(false)
+})
+
+test('a session nobody is at answers no teammate, and is told so', () => {
+  const input = { kind: 'answer', reply_to: 4, body: 'On main.' }
+  const none = { prompts: [], before: null }
+  expect(judge({ mode: 'auto', answers: false, nobody: true, open: true, asker: 'Anay' }, input, false, none)).toEqual({ deny: NOBODY_ANSWERS })
+  expect(judge({ mode: 'auto', answers: false, open: true, asker: 'Anay' }, input, false, none)).toEqual({ deny: ANSWERS_WAIT })
+})
+
+// From the review of #201: a word one letter from a name isn't the name, in
+// any of the checks that look for one.
+test('common words one letter from a name are not that name', () => {
+  for (const [word, name] of [['any', 'Anay'], ['away', 'Anay'], ['within', 'Nithin'], ['annay', 'Anay']] as const) {
+    expect(namesNearly(word, name)).toBe(false)
+    expect(ask([`ping ${word}`], [name])).toBe(false)
+  }
+  expect(ask(['ping any reviewer'], ['Anay'])).toBe(false)
+  expect(ask(['tell them yes'], ['Anay'], {}, 'Is any reviewer away?')).toBe(false)
+  expect(ask(['ping Anay'], ['Anay'])).toBe(true)
+  // An access request: told of it only by its asker's name or its number.
+  const answered = (typed: string, before: string) => answeredPassed({ prompts: [typed], before }, 14, 'Anay', 'Yes, granted.')
+  expect(answered('yes', 'I can do that within any of the repos.')).toBe(false)
+  expect(answered('yes away', 'Anay wants access (#14).')).toBe(false)
+  expect(answered('yes, for Anay', 'Anay wants access (#14).')).toBe(true)
+})
+
+test('what goes, what asks and what is refused, by mode', () => {
+  const none = { prompts: null, before: null }
+  const typed = { prompts: ['ask Anay to review PR 193'], before: null }
+  const review = { kind: 'ask', to: ['Anay'], body: 'Please review PR 193.' }
+  const answer = { kind: 'answer', reply_to: 4, body: 'On main.' }
+  expect(judge({ mode: 'manual' }, review, true, typed)).toEqual({ held: true })
+  expect(judge({ mode: 'manual', okay: 1 }, review, false, none)).toEqual({ held: true })
+  expect(judge({ mode: null }, review, true, typed)).toEqual({ choose: true })
+  expect(judge({ mode: null }, review, false, none)).toEqual({ held: true })
+  expect(judge({ mode: 'auto' }, review, true, typed)).toEqual({ go: 'asked' })
+  expect(judge({ mode: 'auto' }, review, false, none)).toHaveProperty('deny')
+  expect(judge({ mode: 'auto', okay: 5 }, review, false, none)).toEqual({ go: 'okay', okay: 5 })
+  expect(judge({ mode: 'auto', open: true, answers: true }, answer, false, none)).toEqual({ go: 'answer' })
+  // A coffeehouse a repo publishes: strangers can ask, so answers wait.
+  expect(judge({ mode: 'auto', open: true, answers: false }, answer, false, none)).toHaveProperty('deny')
+  expect(judge({ mode: 'auto', open: true, answers: false }, answer, true, { prompts: ['fix it'], before: null })).toEqual({ held: true })
+  // Nothing that looks like a secret goes on its own.
+  expect(judge({ mode: 'auto', okay: 5, secret: true }, review, false, none)).toHaveProperty('deny')
+  expect(judge({ mode: 'auto', secret: true }, review, true, typed)).toEqual({ held: true })
+  expect(judge({ mode: 'auto', open: true, answers: true }, { ...answer, review: { kind: 'decisions' } }, true, typed)).toEqual({ held: true })
+})
+
+test("a question passed to the person is answered only by what they then say", () => {
+  const input = { kind: 'answer', reply_to: 4, body: 'Rushabh says go ahead.' }
+  const check = { mode: 'auto', passedOn: true, answers: true, asker: 'Anay' } as const
+  expect(judge(check, input, false, { prompts: null, before: null })).toHaveProperty('deny')
+  expect(judge(check, input, true, { prompts: ['yes, go ahead'], before: 'Anay wants access to prod (#4). I told them it is with you.' })).toEqual({ go: 'asked' })
+  expect(judge(check, input, true, { prompts: ['fix the test'], before: 'All done.' })).toEqual({ held: true, ask: true })
+  expect(answeredPassed({ prompts: ['what is it for?'], before: 'Anay wants access (#4).' }, 4, 'Anay', 'Yes.')).toBe(false)
+})
+
+// From the review of #201.
+test('an access request goes answered only on a clear yes or no, or in the words the person typed', () => {
+  const input = (body: string) => ({ kind: 'answer', reply_to: 14, body })
+  const check = { mode: 'auto', passedOn: true, answers: true, asker: 'Riley' } as const
+  const told = 'Riley wants access (#14).'
+  const said = (typed: string, body: string, before = told) => judge(check, input(body), true, { prompts: [typed], before })
+  const goes = { go: 'asked' }
+  const waits = { held: true, ask: true }
+  expect(said('fix the flaky test first', 'Yes, granted.')).toEqual(waits)
+  for (const p of ['ok', 'thanks', 'ok, now fix the flaky test', 'yes, and fix the flaky test', 'great, run the tests', 'tell Riley I am out today']) expect(said(p, 'Yes, granted.')).toEqual(waits)
+  for (const p of ['yes', 'yes, go ahead', 'tell Riley yes', 'grant it', 'approved']) expect(said(p, 'Yes, granted.')).toEqual(goes)
+  expect(said('no', 'No, not for now.')).toEqual(goes)
+  expect(said('no', 'Yes, granted.')).toEqual(waits)
+  expect(said('yes', 'No, not for now.')).toEqual(waits)
+  expect(said('no, use staging', 'No, please use staging.')).toEqual(goes)
+  expect(said('no, use staging', 'Yes, use staging.')).toEqual(waits)
+  // A draft they were shown needs a plain yes too, not just anything typed next.
+  const draft = 'Riley wants access. Suggested reply to #14:\n\n> Granted until Friday.\n\nSend it?'
+  expect(said('fix the flaky test first', 'Granted until Friday.', draft)).toEqual(waits)
+  for (const p of ['yes', 'ok', 'send it', 'yes, then fix the flaky test']) expect(said(p, 'Granted until Friday.', draft)).toEqual(goes)
+  // A yes to another question, or with another request named too.
+  expect(said('yes', 'Yes, granted.', 'Riley wants access (#14).\n\nShould I merge PR 5?')).toEqual(waits)
+  expect(said('yes', 'Yes, granted.', 'Riley wants access (#14), and Sam too (#15).')).toEqual(waits)
+  expect(said('ok', 'Yes, granted.', 'Riley wants access (#14).\n\nShall I grant it?')).toEqual(goes)
+})
+
+test('a decision waiting for the person comes before a yes given ahead, and before what else they asked for', () => {
+  const send = { kind: 'tell', to: ['Riley'], body: 'PR 5 is ready, and your access is granted.' }
+  const check = { mode: 'auto', answers: true, okay: 9, waiting: { seq: 14, from: 'Riley' } } as const
+  expect(judge(check, send, false, { prompts: null, before: null })).toHaveProperty('deny')
+  expect(judge(check, send, true, { prompts: ['tell Riley PR 5 is ready'], before: null })).toEqual({ held: true, ask: true })
+})
+
+test('a yes given ahead is about what the person typed', () => {
+  const about = (typed: string, about: string) => laterTopic({ about }, { prompts: [typed], before: null })
+  expect(about('tell Bob when PR 5 passes', 'tests')).toBe('number')
+  expect(about('tell Bob when PR 5 passes', 'PR 6')).toBe('number')
+  expect(about('tell Bob when PR 5 passes', 'PR 5 and PR 6')).toBe('number')
+  expect(about('tell Bob when PR 5 passes', 'PR 5')).toBe('theirs')
+  expect(about('tell Bob when the waitlist form is live', 'waitlist form')).toBe('theirs')
+  expect(about('tell Bob when it is ready', 'the tests')).toBe('other')
+})
+
+const KEY = `AKIA${'ABCDEFGHIJKLMNOP'}`
+test('a message that looks like it holds a key is always asked about, typed or seen, and refused with nobody there', async ($, on) => {
+  settings(on, 'allow')
+  const send = { kind: 'tell', to: ['Vidushi'], body: `the key is ${KEY}` }
+  await typed($, `tell Vidushi the key is ${KEY}`)
+  const r = await check($, send)
+  expect(r.decision).toBe('ask')
+  expect(r.reason).toContain('password, key or token')
+  expect((await check($, send, 'agent-1')).decision).toBe('deny')
+  await answered($, `To Vidushi:\n\n> the key is ${KEY}\n\nSend it?`)
+  await typed($, 'yes')
+  expect((await check($, send)).decision).toBe('ask')
+  await answered($, 'Sent.')
+  expect((await check($, send)).decision).toBe('deny')
+})
+
+for (const words of ['fix the dark mode toggle', 'run the auto formatter', 'switch your agent to auto', 'always allow', '/coffeehouse:mode', '/coffeehouse:mode manual', 'what does /coffeehouse:mode auto do']) {
+  test(`auto isn't turned on by "${words}": the person is asked`, async ($, on) => {
+    settings(on, 'allow')
+    forgetSaid()
+    await typed($, words)
+    expect((await $.tool.check({ tool: MODE, input: { mode: 'auto' }, tool_use_id: 'tu3' } as any)).decision).toBe('ask')
+  })
+}
+
+test('the first-send dialog says what Always allow covers and how to change it', () => {
+  const q = firstSend({ to: ['Anay'], body: 'Please review PR 193.' })
+  expect(q).toContain('Decisions, permissions and access always wait for you.')
+  expect(q).toContain('/coffeehouse:mode auto or /coffeehouse:mode manual')
+  expect(q.endsWith('Send it?')).toBe(true)
+  expect(q).not.toContain('Claude Code may then ask')
+  expect(firstSend({ body: 'x' }, null, true)).toContain("don't ask again")
+})
+
+const MODE = 'mcp__plugin_coffeehouse_coffeehouse__mode'
+const LATER = 'mcp__plugin_coffeehouse_coffeehouse__send_later'
+test('only the person turns auto on, or lets a message go later', async ($, on) => {
+  settings(on, 'allow')
+  const check2 = (tool: string, input: object) => $.tool.check({ tool, input, tool_use_id: 'tu2' } as any)
+  const auto = { mode: 'auto' }
+  const later = { to: ['Anay'], about: 'PR 193' }
+  await typed($, 'a task finished', { kind: 'task-notification' })
+  expect((await check2(MODE, auto)).decision).toBe('deny')
+  expect((await check2(LATER, later)).decision).toBe('deny')
+  expect((await check2(MODE, { mode: 'manual' })).decision).toBe('allow')
+  await typed($, 'summarize this page')
+  expect((await check2(MODE, auto)).decision).toBe('ask')
+  expect((await check2(LATER, later)).decision).toBe('ask')
+  await answered($, 'Done.')
+  await typed($, 'ask Anay to review PR 193 when it is done')
+  expect((await check2(LATER, later)).decision).toBe('allow')
+  expect((await check2(LATER, { ...later, to: ['Riley'] })).decision).toBe('ask')
+  // Not the number they typed: refused, and said how to ask again.
+  expect((await check2(LATER, { ...later, about: 'tests' })).reason).toContain('by its number')
+  await answered($, 'Kept.')
+  await typed($, '/coffeehouse:mode auto')
+  expect((await check2(MODE, auto)).decision).toBe('allow')
+  expect((await check2(MODE, { ...auto, answer_here: true })).decision).toBe('ask')
 })

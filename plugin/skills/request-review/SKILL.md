@@ -7,7 +7,7 @@ argument-hint: "[reviewer names]"
 
 The user wants a review of the pull request for the branch they are on, done by a teammate's own coding agent. Reviewers they named, if any: $ARGUMENTS
 
-Nothing below changes files, pushes, or sends anything until the user says yes to the draft in step 5.
+Nothing below changes files, pushes, or sends anything before step 5.
 
 1. **Find the pull request for this branch.** Run `git rev-parse --abbrev-ref HEAD` and `git rev-parse HEAD`. Then ask the code host for the open pull request of that branch: on GitHub, `gh pr view --json url,number,title,headRefName,headRefOid,baseRefName`; on GitLab, `glab mr view --output json`; on another host, its own tool. If the host has no tool here, ask the user for the pull request's link and its base branch. If there is no open pull request for the branch, stop and say so in one line ("No open pull request for branch X: open one, then run this again"). Don't open one yourself.
 
@@ -22,7 +22,9 @@ Nothing below changes files, pushes, or sends anything until the user says yes t
    - **How to try it**: the commands for its checks, how they last ran in one line, and a preview link or seed data if there is one
    Leave out secrets, credentials, customer data and anything the user marked private.
 
-5. **Ask the user for a yes in one line.** They wrote the change and don't need it told back to them. The whole of what you show is:
+5. **In auto, the command is the yes.** If `status` says "Messages: auto" and the user named the reviewer, go straight to step 6. If it says "not chosen yet", also go to step 6: in Claude Code, Coffeehouse asks them itself; in another agent, ask as below. If you picked the reviewer, or some of their work isn't pushed, ask first as below, in either mode.
+
+   **In manual, ask the user for a yes in one line.** They wrote the change and don't need it told back to them. The whole of what you show is:
 
    ```
    Ask <reviewer> to review PR #<number>, "<title>"?
@@ -30,6 +32,6 @@ Nothing below changes files, pushes, or sends anything until the user says yes t
 
    Nothing about what changed, the risks, how long the request is, or how you found the reviewer when they named one. Say more only when something is wrong or theirs to choose, each in a few plain words on a line of its own before the question: you picked the reviewer yourself (who, and why: "Saxena last worked on these files"), the reviewer is away, or some of their work isn't pushed. Use no internal names (function, file or event names) in anything the user reads. If they say "show all", show the whole draft word for word and ask again. If they edit it, send their version.
 
-6. **On their yes, send it** with `send`: `kind: "ask"`, `to:` the reviewer, `body:` the draft, and `review: { pr: <link>, commit: <full head commit id>, kind: "request", branch: <branch>, base: <base branch> }`. Then tell the user in one or two lines what happens next: the reviewer's agent reviews it in a copy of its own, routine findings come back here to be fixed, and only what needs a person's decision goes to the reviewer. If `send` says the reviewer is away or nobody is online, pass that on.
+6. **Send it** with `send`: `kind: "ask"`, `to:` the reviewer, `body:` the draft, and `review: { pr: <link>, commit: <full head commit id>, kind: "request", branch: <branch>, base: <base branch> }`. If this reviewer already reviewed this pull request (their findings, waiting note or decisions on its link are in the room), this is a request to look again: send `kind: "fixes"` in `review` instead, with a body that says what changed since. Then tell the user in one or two lines what happens next: the reviewer's agent reviews it in a copy of its own, routine findings come back here to be fixed, and only what needs a person's decision goes to the reviewer. If `send` says the reviewer is away or nobody is online, pass that on.
 
 What comes back, and what to do with it, is in the coffeehouse skill under "Reviews".

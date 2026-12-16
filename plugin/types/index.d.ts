@@ -66,6 +66,8 @@ export type Move = {
 }
 export type Acted = { kind: 'started' | 'seen' | 'done' | 'replied'; by: string; what?: string; state?: 'prompt' | 'working' | 'input' | 'finished'; chat?: string; ago: string }
 export type Moves = { yours: Move[]; waiting: Move[]; closed: Move[]; github: 'on' | 'off' }
+// A message that went out today without asking the person first (auto).
+export type SentForYou = { seq: number; to: string[]; body: string; ago: string }
 export type NeedsYou = Badge & { seq: number; from: string; kind: string; to: string[]; body: string; ago: string; agent?: string; mine: 'done' | 'seen' | null; reactions: Reaction[]; draft?: string; replyTo?: RepliedTo; review?: { kind: 'request' | 'findings' | 'fixes' | 'waiting' | 'decisions'; pr: string } }
 export type Fresh = Badge & { seq: number; from: string; kind: string; to: string[]; replyToMe: boolean; body: string; ago: string; agent?: string }
 
@@ -152,6 +154,8 @@ export type RoomView =
       // Whose move (server/src/moves.mjs): what is the person's to do, what
       // they wait on, and what GitHub closed. Null from an older script.
       moves: Moves | null
+      // What went out today without a question first, newest first.
+      sentForYou: SentForYou[]
       // What each teammate is good for and doing now, by name, from their
       // pull requests. Empty from an older script.
       work: Record<string, PersonWork>

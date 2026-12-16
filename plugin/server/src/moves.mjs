@@ -11,6 +11,8 @@
 // The turn belongs to whoever didn't make the latest move. A move is a room
 // message between the two about the subject, or a review on GitHub.
 
+import { reviewOf } from "./review.mjs";
+
 const DAY = 24 * 60 * 60 * 1000;
 // How long an item with a pull request stays without a move.
 export const PR_DAYS = 14;
@@ -116,7 +118,14 @@ const isBot = (r) => r?.bot === true || /\[bot\]$/i.test(r?.login ?? "");
 //   hosts: GitHub hosts the person is signed in to
 // Returns { yours, waiting, closed }, newest move first in each.
 export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set(), doneBy = new Map(), drafts = new Map(), names = [], signedIn = {}, hosts = ["github.com"], now = Date.now() }) {
-  const live = messages.filter((m) => !m.status && typeof m.body === "string");
+  // A review asked for in words counts as the review it was read as when it
+  // arrived (reviewOf in review.mjs), a reply that names nobody included.
+  const live = messages
+    .filter((m) => !m.status && typeof m.body === "string")
+    .map((m) => {
+      const asked = m.review ? null : reviewOf(m, me);
+      return asked ? { ...m, review: asked, to: m.to?.length ? m.to : [me] } : m;
+    });
   const repo = roomRepo(live);
   const bySeq = new Map(live.map((m) => [m.seq, m]));
   const mineLogin = (login) => Boolean(myLogin && login && login.toLowerCase() === myLogin.toLowerCase());
@@ -147,8 +156,10 @@ export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set
     if (m.kind === "ask" && !fromMe && toMe) add(`seq:${m.seq}`, m.from, m, null);
     else if (m.kind === "ask" && fromMe && named(m).length) for (const who of named(m)) if (who !== me) add(`seq:${m.seq}`, who, m, null);
   }
-  // Replies count as moves on the item of the message they answer.
+  // Replies count as moves on the item of the message they answer. One that
+  // only says it was passed to the person isn't a move: it is still theirs.
   for (const m of live) {
+    if (m.passed) continue;
     const to = bySeq.get(m.reply_to);
     if (!to) continue;
     for (const it of items.values()) {

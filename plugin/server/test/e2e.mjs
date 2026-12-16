@@ -72,7 +72,7 @@ const a = await session(dirA);
 const b = await session(dirB);
 
 const tools = (await a.client.listTools()).tools.map((t) => t.name).sort();
-assert.deepEqual(tools, ["auto_answer", "away", "badge", "feedback", "follow", "hand_over", "hand_over_answer", "history", "inbox", "invite", "invites", "join", "leave", "make_private", "move_room", "react", "remove", "require_sign_in", "review", "room", "rotate", "send", "start", "stats", "status", "verify"]);
+assert.deepEqual(tools, ["auto_answer", "away", "badge", "feedback", "follow", "hand_over", "hand_over_answer", "history", "inbox", "invite", "invites", "join", "leave", "make_private", "mode", "move_room", "react", "remove", "require_sign_in", "review", "room", "rotate", "send", "send_later", "start", "stats", "status", "verify"]);
 
 const started = await a.call("start", { name: "Prathamesh", visibility: "public" });
 const invite = inviteIn(started);
@@ -351,6 +351,21 @@ await assert.rejects(x.call("auto_answer", { on: true }), /can't start a turn/);
 await x.call("leave");
 await x.client.close();
 console.log("codex ok: a Codex-style session and Claude Code read each other");
+
+// Only the person can decide: their agent says it is with them, and the
+// question stays open on both sides until their own answer goes.
+const wish = "May I have access to the billing repo?";
+const decideSeq = Number(/Sent as #(\d+)/.exec(await b2.call("send", { kind: "ask", body: wish, to: ["Prathamesh"] }))[1]);
+const openFor = () => [statusOf(dirA).needsYou.some((m) => m.seq === decideSeq), statusOf(dirB).waitingOn.some((w) => w.quote === wish)];
+await wait(800);
+await a.call("send", { kind: "answer", reply_to: decideSeq, body: "I've passed this to Prathamesh.", passed: true });
+await wait(800);
+assert.deepEqual(openFor(), [true, true], "still his to answer, and Shrish still waits");
+assert.match(await b2.call("inbox"), /passed to their user, not answered yet/);
+await a.call("send", { kind: "answer", reply_to: decideSeq, body: "Yes, I've added you." });
+await wait(800);
+assert.deepEqual(openFor(), [false, false], "his own answer closes it");
+console.log("passed ok: a question only the person can decide stays open until they answer");
 
 await a.call("leave");
 assert.match(await a.call("status"), /Not in a room/);

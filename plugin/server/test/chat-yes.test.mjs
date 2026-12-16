@@ -1,5 +1,6 @@
-// The person sees every message before it goes: their own exact words are
-// sent as they are, and anything else is shown to them first. Claude Code
+// In manual the person sees every message before it goes: their own exact
+// words are sent as they are, and anything else is shown to them first. In
+// auto (/coffeehouse:mode) asking for a message is the yes to it. Claude Code
 // checks it (plugin/hooks/one-yes.ts); these tests keep every place that
 // tells an agent or a person how sending works saying the same.
 
@@ -29,14 +30,15 @@ function sendRules() {
   return {
     "the send tool": between(server, "Send a message to the teammates' coding agents", "kind: tell"),
     "the skill": between(skill, "## Before anything is sent", "\n## "),
-    "the session note": between(read("hooks", "check-inbox.mjs"), "Teammates' coding agents can send you notes", "`,"),
+    "the session note": between(read("hooks", "check-inbox.mjs"), "const show = `unless they gave you", "\n}"),
     "the guide": between(guide, "### Your yes before sending", "\n### "),
     "the README": between(readme, "1. You tell Claude, \"ask Maya's Claude", "\n"),
   };
 }
 
-test("no one is told that asking for a message is the yes to words the person hasn't seen", () => {
+test("no one is told, outside auto, that asking for a message is the yes to words the person hasn't seen", () => {
   for (const [where, text] of Object.entries(sendRules())) {
+    assert.match(text, /manual|Send it\?/, `${where} says what manual does`);
     assert.doesNotMatch(text, /(?:their|your) request is the yes|that was the yes/i, where);
   }
 });

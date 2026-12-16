@@ -8,7 +8,8 @@
 //    reaches Anirudh's computer with no session in assign's folder.
 // 3. Site's hooks say so (the status and the prompt), and nothing wakes for it.
 // 4. The site session reads it with house "assign", and answers there: the
-//    answer goes on assign's relay, and Rushabh reads it.
+//    answer goes on assign's relay, and Rushabh reads it. A review he asks
+//    for there in words is kept, and labelled, as a review request.
 // 5. Each coffeehouse's files still name its own relay, and nothing about
 //    assign reached site's relay: it has never heard of assign's room.
 // 6. A coffeehouse that isn't yours is refused, naming yours.
@@ -46,6 +47,12 @@ const dirSite = path.join(root, "work", "site");
 const dirRushabh = path.join(root, "rushabh", "assign");
 const dirNotes = path.join(root, "work", "notes");
 for (const d of [mine, theirs, dirAssign, dirSite, dirRushabh, dirNotes]) fs.mkdirSync(d, { recursive: true });
+
+// A gh that fails, so a review asked for in words never reaches GitHub.
+const bin = path.join(root, "bin");
+fs.mkdirSync(bin);
+fs.writeFileSync(path.join(bin, "gh"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(what, check, ms = 20_000) {
@@ -99,7 +106,8 @@ const rushabh = await session(theirs, dirRushabh, relayAssign);
 await rushabh.ok("join", { invite, name: "Rushabh" });
 await assignStart.client.close();
 const site = await session(mine, dirSite, relaySite);
-await site.ok("start", { name: "Anirudh", visibility: "public" });
+// Another name here than in assign: each coffeehouse is read as who I am in it.
+await site.ok("start", { name: "Ani", visibility: "public" });
 const assignStore = new Store(mine, dirAssign);
 const siteStore = new Store(mine, dirSite);
 assert.equal(new URL(assignStore.room().relayUrl).origin, new URL(relayAssign).origin);
@@ -140,6 +148,13 @@ assert.equal(hook(mine, "status", dirSite).otherHouses, undefined, "read there: 
 const answered = await site.ok("send", { kind: "answer", reply_to: askSeq, body: "Yes, it shipped this morning.", house: "assign" });
 assert.match(answered, /^Sent as #\d+ in the coffeehouse "assign" to Rushabh\./);
 await until("Rushabh to get the answer", async () => /shipped this morning/.test((await rushabh.ok("inbox")) ?? ""));
+const pr = "https://github.com/acme/app/pull/162";
+const look = Number(/#(\d+)/.exec(await rushabh.ok("send", { kind: "ask", body: `${pr} is smaller now. Could you take another look?`, to: ["Anirudh"] }))[1]);
+await until("Rushabh's request to reach Anirudh's copy of assign", () => assignStore.messages().some((m) => m.seq === look));
+await until("it to be read as one", () => !assignStore.undecided().length);
+const { at, ...read4 } = assignStore.messages().find((m) => m.seq === look).askedReview ?? {};
+assert.deepEqual(read4, { pr, kind: "request" }, "read as a review request by the session that stored it");
+assert.ok((await site.ok("inbox", { house: "assign" })).includes(`[review request: ${pr}, asked in words`), "and labelled as one");
 console.log("4 ok: read and answered in assign from the site session");
 
 // 5. Each coffeehouse keeps its own relay; site's relay never heard of
