@@ -2015,3 +2015,16 @@ test('once the person types, the turn is theirs and nothing here is asked', asyn
   expect(ran.deny).toBe(undefined)
   expect(shown.acts).toEqual([])
 })
+
+test("wakeFor: what came while a coffeehouse agent was closed wakes it at its first look, once, and nobody else's session", () => {
+  const idle = { interactive: true, busy: false, typing: false }
+  const waiting = { ...ME, unreadForMe: 1, latestForMe: { seq: 4, from: 'Anay', kind: 'ask' } }
+  expect(wakeFor(waiting as never, freshSeen(), idle)).toBe(undefined)
+  const agent = { ...waiting, actsFor: ['Anay'] }
+  const seen = freshSeen()
+  expect(wakeFor(agent as never, seen, { ...idle, busy: true })).toBe(undefined)
+  seen.isFirstPoll = false
+  expect(wakeFor(agent as never, seen, idle)).toBe(4)
+  expect(wakeFor(agent as never, seen, idle)).toBe(undefined)
+  expect(wakeFor({ ...agent, unreadForMe: 0, latestForMe: null } as never, freshSeen(), idle)).toBe(undefined)
+})

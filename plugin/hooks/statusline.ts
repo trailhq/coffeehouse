@@ -739,14 +739,18 @@ export function wakeFor(s: Status, seen: Seen, session: Session): number | undef
   if (seen.isFirstPoll || before === undefined) {
     seen.wakeSeq[key] = Math.max(before ?? 0, target)
     ;(seen.wakeSince ??= {})[key] = Date.now()
-    return undefined
+    // A coffeehouse agent that tools may run for (act_for) is there to answer
+    // while its owner is away, so what came while it was closed or asleep
+    // wakes it too. The claim keeps one message from waking it twice.
+    if (!s.actsFor?.length) return undefined
+    seen.wakeSeq[key] = before ?? 0
   }
   if (!target) return undefined
   if (!session.interactive || session.busy || session.typing) return undefined
   // A review asked for in words may be known as one only after a newer
   // message woke the session: it still gets its own wake, once (the claim
   // takes it out of the status).
-  if (target <= before) return (s.reviewAsk?.at ?? 0) >= (seen.wakeSince?.[key] ?? Infinity) ? s.reviewAsk?.seq : undefined
+  if (target <= (seen.wakeSeq[key] ?? 0)) return (s.reviewAsk?.at ?? 0) >= (seen.wakeSince?.[key] ?? Infinity) ? s.reviewAsk?.seq : undefined
   seen.wakeSeq[key] = target
   return target
 }
