@@ -199,6 +199,11 @@ const VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$/;
 const IN_A_HOUSE = new Set(["house_created", "room_joined", "room_created", "message_sent", ...Object.keys(GUIDE_EVENTS)]);
 const IN_A_ROOM = new Set(["room_joined", "room_created", "message_sent"]);
 const given = (v) => typeof v === "string" && v.length > 0;
+// Who was in the room (room-counts.js), on every event in a coffeehouse but
+// the two that start one: whole numbers only.
+const ROOM_COUNTS = ["num_members", "num_users", "num_members_active", "num_users_active"];
+const CREATED = new Set(["house_created", "room_created"]);
+const whole = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
 const visibility = (v) => (VISIBILITIES.has(v) ? v : null);
 
 export class Metrics {
@@ -244,9 +249,12 @@ export class Metrics {
   // isn't kept. Stored with both clocks. An event time more than a day ahead
   // of the relay's is a wrong clock, so the relay's time is used instead; a
   // time zone that isn't a real one is stored as none.
-  async eventRecorded({ event, install, eventTimestamp, eventTimezone = null, arrivedAs = null, sentBy = null, agent = null, fromVersion = null, toVersion = null, house = null, houseVisibility = null, room = null, roomVisibility = null, detail = null, now = Date.now() }) {
+  async eventRecorded({ event, install, eventTimestamp, eventTimezone = null, arrivedAs = null, sentBy = null, agent = null, fromVersion = null, toVersion = null, house = null, houseVisibility = null, room = null, roomVisibility = null, detail = null, counts = null, now = Date.now() }) {
+    // The room counts may still be being worked out (index.js): wait for them
+    // here, where nothing else does. Ones that can't be worked out are none.
+    counts = await Promise.resolve(counts).catch(() => null);
     if (!this.db || !STORED.has(event) || typeof install !== "string" || !INSTALL_ID.test(install)) return;
-    const own = { arrived_as: null, sent_by: null, agent: null, from_version: null, to_version: null, house_id: null, house_visibility: null, room_id: null, room_visibility: null, detail: null };
+    const own = { arrived_as: null, sent_by: null, agent: null, from_version: null, to_version: null, house_id: null, house_visibility: null, room_id: null, room_visibility: null, detail: null, ...Object.fromEntries([...ROOM_COUNTS, "room_messages"].map((k) => [k, null])) };
     // A guide event's detail, when it takes one: only one of its own words.
     if (Object.hasOwn(GUIDE_EVENTS, event)) {
       const details = GUIDE_EVENTS[event];
@@ -287,6 +295,11 @@ export class Metrics {
       own.room_id = given(room) ? await innerRoomHash(house, room) : "main";
       own.room_visibility = visibility(roomVisibility);
     }
+    // Who was in the room when it happened, and how many messages the room had
+    // before it: on every event in a coffeehouse but its starting and its
+    // rooms' (one person, nothing said yet), none outside one. A count the
+    // relay couldn't read stays null.
+    if (counts && own.house_id && !CREATED.has(event)) for (const k of [...ROOM_COUNTS, "room_messages"]) own[k] = whole(counts[k]);
     const received = new Date(now).toISOString();
     const at = typeof eventTimestamp === "string" ? Date.parse(eventTimestamp) : NaN;
     let happened = Number.isNaN(at) || at > now + DAY_MS ? received : new Date(at).toISOString();

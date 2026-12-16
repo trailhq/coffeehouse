@@ -76,6 +76,16 @@ test("each event keeps the installs table current", opts, async () => {
   ]);
 });
 
+test("rebuilding keeps every column of every event, the guide's detail and the room counts too", opts, async () => {
+  const db = await story();
+  db.raw.exec("UPDATE events SET detail = 'button' WHERE rowid = 1");
+  db.raw.exec("UPDATE events SET num_members = 3, num_users = 2, num_members_active = 2, num_users_active = 1, room_messages = 40 WHERE event = 'room_joined'");
+  const all = () => db.raw.prepare("SELECT * FROM events ORDER BY rowid").all().map((r) => ({ ...r }));
+  const before = all();
+  db.raw.exec(fs.readFileSync(new URL("../scripts/rebuild-state.sql", import.meta.url), "utf8"));
+  assert.deepEqual(all(), before);
+});
+
 test("the installs rebuilt from events come out the same", opts, async () => {
   const db = await story();
   const before = tables(db);
