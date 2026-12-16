@@ -44935,7 +44935,7 @@ ${offerList(offers)}
   or another name`;
 }
 
-// ../adapters/codex/status-line.mjs
+// src/codex-status-line.mjs
 import path9 from "node:path";
 var URI = "ui://coffeehouse/statusline";
 var statusLineMetadata = { "openai/ui": { entrypoints: [{ type: "statusline", resourceUri: URI }] } };

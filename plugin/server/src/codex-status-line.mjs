@@ -1,5 +1,5 @@
 import path from "node:path";
-import { Store } from "../../server/src/store.mjs";
+import { Store } from "./store.mjs";
 
 const URI = "ui://coffeehouse/statusline";
 export const statusLineMetadata = { "openai/ui": { entrypoints: [{ type: "statusline", resourceUri: URI }] } };

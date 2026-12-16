@@ -39,7 +39,7 @@ import { cleanLabel, findRepoRooms, originUrl, repoKeyOf, repoTop, rootCommits, 
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
 import { installIdFor, readInstall } from "./install.mjs";
 import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
-import { registerStatusLine, statusLineMetadata } from "../../adapters/codex/status-line.mjs";
+import { registerStatusLine, statusLineMetadata } from "./codex-status-line.mjs";
 
 // How long one message to the room can be.
 const MAX_BODY_CHARS = 8000;
