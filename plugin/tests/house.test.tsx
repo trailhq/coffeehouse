@@ -167,7 +167,7 @@ const PRICING_HISTORY: Heard[] = [msg(12, 'Rushabh', 'ask', ['Shrish'], 'Is the 
 
 type Kit = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>
 type Call = { tool: string; args: Record<string, unknown> }
-async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'desktop', isInteractive = true, status: Status = STATUS, kept: Record<string, unknown> = {}, history: Heard[] = HISTORY) {
+async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'desktop', isInteractive = true, status: Status = STATUS, kept: Record<string, unknown> = {}, history: Heard[] = HISTORY, pricing: Record<string, unknown> = {}) {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   const filled: string[] = []
   const switched: string[] = []
@@ -189,7 +189,7 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
       if (there !== 'pricing') return ran(JSON.stringify({ why: `you aren't in a coffeehouse called "${there}" on this computer` }))
       const inRoom = e.argv.find(a => a.startsWith('--room='))?.slice('--room='.length) ?? 'main'
       if (e.argv.includes('history')) return ran(JSON.stringify({ messages: PRICING_HISTORY }))
-      return ran(JSON.stringify({ ...PRICING, room: inRoom, rooms: (PRICING as unknown as { rooms: { name: string }[] }).rooms.map(r => ({ ...r, here: r.name === inRoom })) }))
+      return ran(JSON.stringify({ ...PRICING, ...pricing, room: inRoom, rooms: (PRICING as unknown as { rooms: { name: string }[] }).rooms.map(r => ({ ...r, here: r.name === inRoom })) }))
     }
     if (e.argv.includes('history')) return ran(JSON.stringify({ messages: history }))
     if (e.argv.includes('look')) {
@@ -206,7 +206,7 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
     filled.push(e.text)
     return { isFilled: true }
   })
-  ;(on as any)('tool.list', () => ({ value: ['send', 'room', 'react', 'invite'].map(n => ({ name: `mcp__plugin_coffeehouse_coffeehouse__${n}` })) }))
+  ;(on as any)('tool.list', () => ({ value: ['send', 'room', 'react', 'invite', 'close_share'].map(n => ({ name: `mcp__plugin_coffeehouse_coffeehouse__${n}` })) }))
   on('mcp.call', (_, e) => {
     calls.push(e as unknown as Call)
     return { value: { content: [{ type: 'text', text: 'Sent.' }], isError: false } }
@@ -934,5 +934,27 @@ test("the guide is this folder's coffeehouse's: while another is on screen, ? is
   await pressKeyed(ui, 'house-pricing')
   expect(await texts(ui)).toContain('#billing')
   expect((await ui.findAll({ type: 'Button' })).some(b => /^howto/.test(String(b.key)))).toBe(false)
+  await ui.unmount()
+})
+
+test("a shared session's coffeehouse can be closed from the pane, and the pane goes back to this folder's", async ($, on) => {
+  const { calls, toasts } = await house($, on, 'desktop', true, WITH_HOUSES, {}, HISTORY, { shared: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', key: 'close-share' })).toBeFalsy()
+  await pressKeyed(ui, 'to-houses')
+  await pressKeyed(ui, 'house-pricing')
+  await pressKeyed(ui, 'close-share')
+  expect(calls.at(-1)).toMatchObject({ tool: 'close_share', args: { share: 'pricing' } })
+  expect(toasts.at(-1)).toBe('Sent.')
+  expect(await texts(ui)).toContain('#general')
+  await ui.unmount()
+})
+
+test('a coffeehouse that is no shared session offers no Close shared session', async ($, on) => {
+  await house($, on, 'desktop', true, WITH_HOUSES)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await pressKeyed(ui, 'to-houses')
+  await pressKeyed(ui, 'house-pricing')
+  expect(await ui.find({ type: 'Button', key: 'close-share' })).toBeFalsy()
   await ui.unmount()
 })

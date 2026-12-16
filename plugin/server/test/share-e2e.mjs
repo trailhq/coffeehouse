@@ -9,6 +9,7 @@
 //    behind: no share is saved.
 // 5. Closing the share closes its coffeehouse: the snapshot is gone (410),
 //    the share is forgotten, and its folder is removed.
+// 6. The maintainer is told; a late joiner is turned away.
 //
 // Usage: node test/share-e2e.mjs [relayUrl]
 
@@ -135,6 +136,19 @@ assert.equal((await fetch(new URL(`/rooms/${room}/snapshot`, relayUrl))).status,
 assert.deepEqual(shares(anayHome), []);
 assert.equal(fs.existsSync(saved.folder), false);
 console.log("5 ok: closed; the page's snapshot is gone");
+
+// 6. The maintainer who was in it is told, and anyone joining later is
+// turned away rather than left retrying.
+await until("the maintainer to be told it closed", async () => /this coffeehouse was closed/.test((await them.call("status")).text));
+const lateHome = path.join(root, "late-home");
+const lateDir = path.join(root, "late", "parser");
+fs.mkdirSync(lateHome);
+fs.mkdirSync(lateDir, { recursive: true });
+const late = await session(lateHome, lateDir, relay);
+const turnedAway = await late.call("join", { invite, name: "Late" });
+assert.match(turnedAway.text, /this coffeehouse was closed/);
+await late.client.close();
+console.log("6 ok: the maintainer was told, and a late joiner is turned away");
 
 await anay.client.close();
 await them.client.close();

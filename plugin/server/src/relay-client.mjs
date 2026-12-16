@@ -485,6 +485,12 @@ export class RelayConnection {
         this.lastError = "the repo's invite for this room was refused, so the saved one is used";
         return;
       }
+      // 410: the coffeehouse was closed by its creator (a shared session's).
+      if (status === "410") {
+        this.refused = "this coffeehouse was closed";
+        this.lastError = this.refused;
+        return;
+      }
       if (status === "409") {
         this.refused = `the name "${this.room.name}" is already taken in this room by another member (or looks too much like one that is)`;
         // Told apart from a removal, so joining can offer other names.

@@ -97,6 +97,8 @@ export type Status = {
   houses?: { house?: unknown; forMe?: unknown; ask?: { from?: unknown; room?: unknown; quote?: unknown } | null; home?: unknown }[]
   // The coffeehouse shown, when the pane asked for another one.
   lookingAt?: unknown
+  // That coffeehouse is one made for a session the person shared.
+  shared?: unknown
 }
 
 // A name the pane may show from a hand-over: plain only, as check-inbox and
@@ -310,6 +312,7 @@ export function roomView(s: Status): RoomView {
     ...innerRooms(s),
     ...(s.houses?.length ? { houses: otherHouses(s) } : {}),
     ...(typeof s.lookingAt === 'string' && s.lookingAt.trim() ? { lookingAt: s.lookingAt.trim().slice(0, 60) } : {}),
+    ...(s.shared === true ? { shared: true } : {}),
     members: (s.members ?? [])
       .filter(m => typeof m?.name === 'string')
       .map(m => ({

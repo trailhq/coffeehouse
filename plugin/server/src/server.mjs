@@ -1172,6 +1172,42 @@ tool(
   },
 );
 
+tool(
+  "close_share",
+  {
+    description:
+      "Close a session the user shared (share_session): its page then says it was closed, its coffeehouse closes, and nobody can join or ask there again. Use only when the user asks to close a shared session.",
+    inputSchema: {
+      share: z.string().trim().max(80).optional().describe("Which share, by its topic or its coffeehouse's name, when the user named one. Left out with one share open: that one."),
+    },
+  },
+  async ({ share }) => {
+    const open = shares(home);
+    if (!open.length) return fail("No shared session is open.");
+    const want = share?.toLowerCase();
+    const hits = want ? open.filter((s) => s.room === share || s.topic?.toLowerCase() === want || path.basename(s.folder).toLowerCase() === want) : open;
+    if (hits.length !== 1) {
+      const list = open.map((s) => `- "${s.topic}" (${path.basename(s.folder)}), shared ${new Date(s.createdAt).toISOString().slice(0, 10)}`).join("\n");
+      return text(`${want ? `No single share matches "${share}".` : "More than one session is shared."} Ask the user which to close, then call again with share set to its topic:\n${list}`);
+    }
+    const s = hits[0];
+    const room = new Store(home, s.folder).room();
+    if (room) {
+      let closed;
+      try {
+        closed = await closeHouse(room);
+      } catch (err) {
+        return fail(`Couldn't close it: ${err.message}. Nothing changed; try again.`);
+      }
+      if (closed === "unsupported") return fail(`The relay at ${room.relayUrl} can't close a coffeehouse (it's older than shared sessions). Nothing changed.`);
+      dropHouse(houseKey(room));
+    }
+    dropShare(home, s.room);
+    removeShareFolder(s.folder);
+    return text("Closed. The page now says the session was closed, and nobody can join or ask there again.");
+  },
+);
+
 // A share's own folder and the state Coffeehouse keeps for it, gone.
 function removeShareFolder(folder) {
   try {

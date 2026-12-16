@@ -102,6 +102,9 @@ export type RoomView =
       // The coffeehouse on screen when it isn't this folder's: its name as
       // the switcher has it.
       lookingAt?: string
+      // The coffeehouse shown is one made for a session the person shared
+      // (share_session): the pane offers to close it.
+      shared?: boolean
       // Everyone in this room, me first; empty from an older script. `apart`:
       // members of the coffeehouse who aren't in it.
       members: ({ name: string; me: boolean; state: 'active' | 'idle' | 'offline' | 'online' } & Badge)[]

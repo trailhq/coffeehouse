@@ -41262,6 +41262,12 @@ function saveShare(home2, share) {
   else list.push(share);
   writeShares(home2, list);
 }
+function dropShare(home2, room) {
+  writeShares(
+    home2,
+    shares(home2).filter((s) => s.room !== room)
+  );
+}
 function houseKey(room) {
   try {
     return typeof room?.room === "string" && room.room ? `${new URL(room.relayUrl).origin}#${room.room}` : null;
@@ -44444,6 +44450,11 @@ var RelayConnection = class {
         this.lastError = "the repo's invite for this room was refused, so the saved one is used";
         return;
       }
+      if (status === "410") {
+        this.refused = "this coffeehouse was closed";
+        this.lastError = this.refused;
+        return;
+      }
       if (status === "409") {
         this.refused = `the name "${this.room.name}" is already taken in this room by another member (or looks too much like one that is)`;
         this.nameTaken = true;
@@ -46116,6 +46127,41 @@ tool(
         "Give the user the link exactly as it is: everything after # is what opens it."
       ].filter(Boolean).join("\n")
     );
+  }
+);
+tool(
+  "close_share",
+  {
+    description: "Close a session the user shared (share_session): its page then says it was closed, its coffeehouse closes, and nobody can join or ask there again. Use only when the user asks to close a shared session.",
+    inputSchema: {
+      share: external_exports.string().trim().max(80).optional().describe("Which share, by its topic or its coffeehouse's name, when the user named one. Left out with one share open: that one.")
+    }
+  },
+  async ({ share }) => {
+    const open2 = shares(home);
+    if (!open2.length) return fail("No shared session is open.");
+    const want = share?.toLowerCase();
+    const hits = want ? open2.filter((s2) => s2.room === share || s2.topic?.toLowerCase() === want || path11.basename(s2.folder).toLowerCase() === want) : open2;
+    if (hits.length !== 1) {
+      const list = open2.map((s2) => `- "${s2.topic}" (${path11.basename(s2.folder)}), shared ${new Date(s2.createdAt).toISOString().slice(0, 10)}`).join("\n");
+      return text(`${want ? `No single share matches "${share}".` : "More than one session is shared."} Ask the user which to close, then call again with share set to its topic:
+${list}`);
+    }
+    const s = hits[0];
+    const room = new Store(home, s.folder).room();
+    if (room) {
+      let closed;
+      try {
+        closed = await closeHouse(room);
+      } catch (err) {
+        return fail(`Couldn't close it: ${err.message}. Nothing changed; try again.`);
+      }
+      if (closed === "unsupported") return fail(`The relay at ${room.relayUrl} can't close a coffeehouse (it's older than shared sessions). Nothing changed.`);
+      dropHouse(houseKey(room));
+    }
+    dropShare(home, s.room);
+    removeShareFolder(s.folder);
+    return text("Closed. The page now says the session was closed, and nobody can join or ask there again.");
   }
 );
 function removeShareFolder(folder) {
