@@ -59,6 +59,18 @@ export const WAKE_MARK = "arrived while this session was idle";
 // How often, at most, a session's turns are noted for the room.
 export const TURN_NOTE_MS = 60_000;
 
+// The name a name stands for now, by the relay's aliases ({ old: kept }):
+// where its chain ends, a few steps at most.
+export function canonicalName(aliases, name) {
+  let at = name;
+  for (let hops = 0; hops < 8; hops++) {
+    const next = aliases?.[at];
+    if (typeof next !== "string" || next === at) return at;
+    at = next;
+  }
+  return at;
+}
+
 export function isPlainName(name) {
   return typeof name === "string" && PLAIN_NAME.test(name);
 }
@@ -709,6 +721,66 @@ export function membershipElsewhere(home, relayUrl, roomId, exceptDir = null) {
   return null;
 }
 
+// Every name this computer holds in a coffeehouse, with its member secret:
+// the room files of every folder that joined it, and the memberships given
+// up by leaving (left.json). One entry per name, a folder's first. For
+// folding a person's other names into the one they keep (link): holding a
+// name's secret is what shows it is theirs. Agents keep their own homes, so
+// theirs aren't here.
+export function membershipsHere(home, relayUrl, roomId) {
+  const found = new Map();
+  const add = (m, from) => {
+    if (!m || typeof m.member !== "string" || !isPlainName(m.name) || found.has(m.name)) return;
+    found.set(m.name, { name: m.name, member: m.member, from });
+  };
+  let dirs = [];
+  try {
+    dirs = fs.readdirSync(path.join(home, "projects"));
+  } catch (err) {
+    if (err.code !== "ENOENT") throw err;
+  }
+  for (const dir of dirs) {
+    try {
+      const room = JSON.parse(fs.readFileSync(path.join(home, "projects", dir, "room.json"), "utf8"));
+      if (room?.room === roomId && safeSameRelay(room.relayUrl, relayUrl)) add(room, "folder");
+    } catch {
+      continue;
+    }
+  }
+  for (const e of readLeft(home)) if (e.room === roomId && safeSameRelay(e.relayUrl, relayUrl)) add(e, "left");
+  return [...found.values()];
+}
+
+// After `from` was folded into `to` (link): every room file on this computer
+// for that coffeehouse saved under `from` with this member secret says `to`
+// now, so each folder's session connects again under the name kept (the
+// relay linked the secret to it). Returns how many folders changed.
+export function renameMemberships(home, relayUrl, roomId, from, to, member) {
+  let dirs = [];
+  try {
+    dirs = fs.readdirSync(path.join(home, "projects"));
+  } catch (err) {
+    if (err.code === "ENOENT") return 0;
+    throw err;
+  }
+  let changed = 0;
+  for (const dir of dirs) {
+    const file = path.join(home, "projects", dir, "room.json");
+    let room;
+    try {
+      room = JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch {
+      continue;
+    }
+    if (room?.room !== roomId || room.name !== from || room.member !== member || !safeSameRelay(room.relayUrl, relayUrl)) continue;
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ ...room, name: to }, null, 2), { mode: FILE_MODE });
+    fs.renameSync(tmp, file);
+    changed++;
+  }
+  return changed;
+}
+
 // The relays of the rooms this person saved, in any folder, the most recently
 // saved first: the relays they already use (see pr-report.mjs). Unreadable
 // entries are skipped.
@@ -1024,6 +1096,27 @@ export class Store {
   // The coffeehouse this store's room is in (itself, for the main room).
   house() {
     return this.rid ? new Store(this.home, this.projectDir) : this;
+  }
+
+  // A person's other names in this coffeehouse and the name each stands for
+  // now, as the relay said in its last presence (its aliases.js): { "Sam
+  // tmp": "Sam" }. Empty from a relay that doesn't link names.
+  aliases() {
+    const kept = this.house().state().aliases;
+    return kept && typeof kept === "object" && !Array.isArray(kept) ? kept : {};
+  }
+
+  // The name a teammate goes by now: the one a name of theirs was folded
+  // into, or the name itself.
+  canonical(name, aliases = this.aliases()) {
+    return canonicalName(aliases, name);
+  }
+
+  // Every name that means this person: their own and the ones folded into it.
+  myNames(aliases = this.aliases()) {
+    const me = this.room()?.name;
+    if (!me) return new Set();
+    return new Set([me, ...Object.keys(aliases).filter((n) => canonicalName(aliases, n) === me)]);
   }
 
   // A room inside this coffeehouse.
@@ -1402,9 +1495,11 @@ export class Store {
   // Until the relay says who is online (right after a reconnect), the room
   // counts as busy, so room-wide notes don't wake anyone in the meantime.
   forMe(m, ctx = this.forMeContext()) {
-    if (!ctx || m.from === ctx.me) return false;
+    if (!ctx || m.from === ctx.me || ctx.names?.has(m.from)) return false;
     if (ctx.followAll) return true;
-    if (m.to?.length) return m.to.includes(ctx.me);
+    // A message to a name of mine that was folded into the one I keep is
+    // still to me.
+    if (m.to?.length) return m.to.some((n) => n === ctx.me || ctx.names?.has(n));
     if (m.kind === "answer" && ctx.mine.has(m.reply_to)) return true;
     if (ctx.mention.test(m.body ?? "")) return true;
     return ctx.othersOnline <= 1;
@@ -1413,15 +1508,18 @@ export class Store {
   forMeContext() {
     const room = this.room();
     if (!room) return null;
-    const escaped = room.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const names = this.myNames();
+    const escaped = [...names].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
     const state = this.state();
     return {
       me: room.name,
-      mine: new Set(this.messages().filter((m) => m.from === room.name).map((m) => m.seq)),
-      mention: new RegExp(`@${escaped}(?![A-Za-z0-9_])`, "i"),
+      names,
+      mine: new Set(this.messages().filter((m) => names.has(m.from)).map((m) => m.seq)),
+      mention: new RegExp(`@(?:${escaped})(?![A-Za-z0-9_])`, "i"),
       // In a room inside the coffeehouse, state() lists only the people who
       // follow it: a room of two is a pair however many are in the coffeehouse.
-      othersOnline: state.presenceKnown === false ? Infinity : state.members.filter((n) => n !== room.name).length,
+      // One person under two names (one of them folded) is one.
+      othersOnline: state.presenceKnown === false ? Infinity : new Set(state.members.filter((n) => !names.has(n)).map((n) => this.canonical(n))).size,
       // The person chose to follow the whole room (/coffeehouse:follow).
       followAll: settings(this.home).followAll === true,
     };
@@ -1498,15 +1596,22 @@ export class Store {
     if (!room) return [];
     const s = this.state();
     const messages = this.messages();
-    const names = new Set([...Object.keys(s.reads), ...s.members, ...messages.map((m) => m.from)]);
-    names.delete(room.name);
+    // One line per person: a name folded into another is read as that
+    // one, with the furthest either has read.
+    const aliases = this.aliases();
+    const mine = this.myNames(aliases);
+    const canon = (n) => canonicalName(aliases, n);
+    const names = new Set([...Object.keys(s.reads), ...s.members, ...messages.map((m) => m.from)].map(canon));
+    for (const n of mine) names.delete(n);
+    const reads = {};
+    for (const [n, seq] of Object.entries(s.reads)) if (Number.isFinite(seq)) reads[canon(n)] = Math.max(reads[canon(n)] ?? 0, seq);
     return [...names]
       .filter(isPlainName)
       .sort()
       .map((name) => {
-        const read = s.reads[name] ?? null;
-        const theirs = (m) => !m.to?.length || m.to.includes(name);
-        const unreadMine = messages.filter((m) => m.from === room.name && m.seq > (read ?? 0) && theirs(m)).map((m) => m.seq);
+        const read = reads[name] ?? null;
+        const theirs = (m) => !m.to?.length || m.to.some((t) => canon(t) === name);
+        const unreadMine = messages.filter((m) => mine.has(m.from) && m.seq > (read ?? 0) && theirs(m)).map((m) => m.seq);
         return { name, read, unreadMine };
       });
   }

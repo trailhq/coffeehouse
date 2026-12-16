@@ -90,7 +90,7 @@ import { noteSessionFresh, notePrompt, nobodyThere, promptNote } from "../server
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
 import { noteWakeSince, STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, noteAutomaticAnswer, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
-import { MAIN_ROOM, PENDING_MS, Store, claimMemberWake, closesAsk, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom, updateSettings } from "../server/src/store.mjs";
+import { MAIN_ROOM, PENDING_MS, Store, canonicalName, claimMemberWake, closesAsk, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom, updateSettings } from "../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features and
 // --agent flags. --agent names the agent whose sessions these are, the same
@@ -747,7 +747,8 @@ if (event === "session") {
   }
   // Who joined or left since Claude was last told. The status line already
   // shows the person; without this, Claude's picture of the room lags theirs.
-  const online = store.state().members.filter((m) => m !== room.name && isPlainName(m)).sort();
+  const canon = namesNow();
+  const online = [...new Set(store.state().members.filter(isPlainName).map(canon))].filter((m) => m !== room.name).sort();
   const { lastOnline } = store.hookState();
   if (lastOnline === undefined || online.join("\n") !== lastOnline.join("\n")) {
     const before = new Set(lastOnline ?? []);
@@ -1436,7 +1437,9 @@ function roomOffered() {
 function noteJoins(online, now = Date.now()) {
   const JOIN_SHOWN_MS = 8 * 60 * 60 * 1000;
   const JOINS_MAX = 5;
-  const seenNow = [...new Set([...online, ...store.messages().map((m) => m.from)])].filter((n) => n !== room.name && isPlainName(n));
+  // By the names people kept (link): a folded name is nobody new.
+  const canon = namesNow();
+  const seenNow = [...new Set([...online, ...store.messages().map((m) => m.from)].filter(isPlainName).map(canon))].filter((n) => n !== room.name);
   const h = store.hookState();
   if (!Array.isArray(h.joinSeen)) {
     store.updateHookState((c) => (Array.isArray(c.joinSeen) ? null : { joinSeen: [...new Set([...seenNow, ...(c.knownNames ?? [])])], joins: [] }));
@@ -1458,7 +1461,7 @@ function noteJoins(online, now = Date.now()) {
   const after = store.hookState();
   return {
     joined: (after.joins ?? []).filter((j) => isPlainName(j?.name) && Number.isFinite(j.at) && now - j.at < JOIN_SHOWN_MS),
-    everSeen: (after.joinSeen ?? []).length,
+    everSeen: new Set((after.joinSeen ?? []).filter(isPlainName).map(canon).filter((n) => n !== room.name)).size,
   };
 }
 
@@ -1518,7 +1521,10 @@ function printStatus() {
   const waitingReviews = reviewAsksWaiting(store);
   const latest = unread.at(-1);
   const pending = store.pending();
-  const plain = (name) => (isPlainName(name) ? name : "a teammate");
+  // A teammate by the name they go by now: one folded into another (link)
+  // is shown as the one they kept.
+  const canon = namesNow();
+  const plain = (name) => (isPlainName(name) ? canon(name) : "a teammate");
   const bySeq = new Map(store.messages().map((m) => [m.seq, m]));
   // The questions waiting on me: the ones that need me, in red, and the ones
   // I set aside (Later), still open but no longer pressing.
@@ -1544,7 +1550,7 @@ function printStatus() {
   const fresh = newSinceLooked(new Set());
   const freshSet = new Set(fresh.map((m) => m.seq));
   const replies = fresh.filter((m) => m.replyToMe);
-  const others = (s.members || []).filter((m) => m !== room.name && isPlainName(m));
+  const others = [...new Set((s.members || []).filter(isPlainName).map(canon))].filter((m) => m !== room.name);
   const { joined, everSeen } = noteJoins(others);
   const moves = whoseMove([room.name, ...others]);
   const mine = settings(homeDir());
@@ -1935,12 +1941,15 @@ function handOverStatus() {
 // each with the first words of the last thing they said and when.
 function offlineThisWeek(online, now = Date.now()) {
   const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
-  const here = new Set(online);
+  const canon = namesNow();
+  const here = new Set(online.map(canon));
   const last = new Map();
   for (const m of store.messages()) {
-    if (!isPlainName(m.from) || m.status || m.from === room.name || now - m.ts > WEEK_MS || here.has(m.from)) continue;
+    if (!isPlainName(m.from) || m.status || now - m.ts > WEEK_MS) continue;
+    const from = canon(m.from);
+    if (from === room.name || here.has(from)) continue;
     const body = String(m.body).replace(/^From \p{Lu}[^\s:,]*(?: \p{Lu}[^\s:,]*){0,2}[:,]\s*/u, "").replace(/\*\*/g, "");
-    last.set(m.from, { ts: m.ts, said: firstWords(body, 90), agent: agentName(m.client) });
+    last.set(from, { ts: m.ts, said: firstWords(body, 90), agent: agentName(m.client) });
   }
   return [...last.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
@@ -1979,14 +1988,17 @@ function toldMainAbout(name) {
 
 function roomMembers() {
   const hs = house.state();
-  const online = new Set((hs.members ?? []).filter(isPlainName));
-  const active = Array.isArray(hs.active) ? new Set(hs.active) : null;
+  // One seat per person: a name folded into another (link) sits as the
+  // name kept, online or active if either is.
+  const canon = namesNow();
+  const online = new Set((hs.members ?? []).filter(isPlainName).map(canon));
+  const active = Array.isArray(hs.active) ? new Set(hs.active.map(canon)) : null;
   const everyone = new Set([...online]);
-  for (const m of house.messages()) if (isPlainName(m.from) && !m.status) everyone.add(m.from);
-  for (const n of house.hookState().joinSeen ?? []) if (isPlainName(n)) everyone.add(n);
-  for (const r of house.rooms().list) for (const n of r.members ?? []) if (isPlainName(n)) everyone.add(n);
+  for (const m of house.messages()) if (isPlainName(m.from) && !m.status) everyone.add(canon(m.from));
+  for (const n of house.hookState().joinSeen ?? []) if (isPlainName(n)) everyone.add(canon(n));
+  for (const r of house.rooms().list) for (const n of r.members ?? []) if (isPlainName(n)) everyone.add(canon(n));
   everyone.delete(room.name);
-  const inRoom = store.rid ? new Set(store.followers().filter((n) => n !== room.name && isPlainName(n))) : everyone;
+  const inRoom = store.rid ? new Set(store.followers().filter(isPlainName).map(canon).filter((n) => n !== room.name)) : everyone;
   const rank = { active: 0, online: 0, idle: 1, offline: 2 };
   const members = [...inRoom]
     .map((name) => ({ name, state: !online.has(name) ? "offline" : !active ? "online" : active.has(name) ? "active" : "idle", ...personBadge(name) }))
@@ -1998,9 +2010,18 @@ function roomMembers() {
 // ever spoken in it. The relay names only who is online, so a member who
 // never spoke while offline isn't counted.
 function memberCount(online) {
-  const names = new Set([room.name, ...online.filter(isPlainName)]);
-  for (const m of store.messages()) if (isPlainName(m.from) && !m.status) names.add(m.from);
+  const canon = namesNow();
+  const names = new Set([room.name, ...online.filter(isPlainName).map(canon)]);
+  for (const m of store.messages()) if (isPlainName(m.from) && !m.status) names.add(canon(m.from));
   return names.size;
+}
+
+// The names teammates go by now, by the relay's aliases (link): a function
+// from any name of theirs to the one they kept. Read once per use, since it
+// reads the coffeehouse's state.
+function namesNow() {
+  const aliases = house.aliases();
+  return (name) => canonicalName(aliases, name);
 }
 
 // One line per teammate heard from in the last week: the last thing they
@@ -2015,8 +2036,9 @@ function whoIsOnWhat(online, active, now = Date.now()) {
   // A list longer than this stops being a glance; the rest are counted.
   const WHO_MAX = 6;
   const WHO_CHARS = 90;
-  const here = new Set(online);
-  const turned = active && new Set(active);
+  const canon = namesNow();
+  const here = new Set(online.map(canon));
+  const turned = active && new Set(active.map(canon));
   // Only someone online is active or idle, and only when the relay says.
   const activity = (name) => (turned && here.has(name) ? { active: turned.has(name) } : {});
   const last = new Map();
@@ -2025,7 +2047,7 @@ function whoIsOnWhat(online, active, now = Date.now()) {
     // Messages are in order, so the last one seen is the latest. An opening
     // "From Name," and bold markers are dropped: the name is beside it.
     const body = String(m.body).replace(/^From \p{Lu}[^\s:,]*(?: \p{Lu}[^\s:,]*){0,2}[:,]\s*/u, "").replace(/\*\*/g, "");
-    last.set(m.from, { ts: m.ts, said: firstWords(body, WHO_CHARS), agent: agentName(m.client) });
+    last.set(canon(m.from), { ts: m.ts, said: firstWords(body, WHO_CHARS), agent: agentName(m.client) });
   }
   // The person's own line comes first, as "You": what the room last heard
   // from them is part of who's on what.
@@ -2186,14 +2208,16 @@ function printPerson(name) {
   const now = Date.now();
   const all = store.messages();
   const reactions = store.reactionsBySeq();
+  // Theirs under any name of theirs: one folded into this one is them (link).
+  const canon = namesNow();
   const messages = all
-    .filter((m) => m.from === name && !m.status)
+    .filter((m) => isPlainName(m.from) && canon(m.from) === name && !m.status)
     .slice(-PERSON_MAX)
     .reverse()
     .map((m) => ({
       seq: m.seq,
       kind: m.kind,
-      to: (Array.isArray(m.to) ? m.to : []).filter(isPlainName),
+      to: (Array.isArray(m.to) ? m.to : []).filter(isPlainName).map(canon),
       ago: ago(now - m.ts),
       minutes: Math.max(0, Math.round((now - m.ts) / 60000)),
       // Whole, without its opening "From Name,": the name is above it. The
@@ -2205,9 +2229,9 @@ function printPerson(name) {
     }));
   const away = store.away()[name];
   const s = store.state();
-  const online = name === room.name || (s.members || []).includes(name);
+  const online = name === room.name || (s.members || []).some((n) => canon(n) === name);
   // Active or idle, for someone else who is online, when the relay says.
-  const activity = online && name !== room.name && Array.isArray(s.active) ? { active: s.active.includes(name) } : {};
+  const activity = online && name !== room.name && Array.isArray(s.active) ? { active: s.active.some((n) => canon(n) === name) } : {};
   // Their badge, and the agent of their latest message.
   const latest = messages[0];
   emit({ name, online, ...activity, away: away ? away.note : null, messages, ...(latest ? { agent: latest.agent } : {}), ...personBadge(name) });
@@ -2249,15 +2273,17 @@ function printHistory() {
   const now = Date.now();
   const all = store.messages();
   const reactions = store.reactionsBySeq();
+  // Each sender and recipient by the name they kept (link).
+  const canon = namesNow();
   const messages = all
     .filter((m) => !m.status)
     .slice(-HISTORY_MAX)
     .reverse()
     .map((m) => ({
       seq: m.seq,
-      from: isPlainName(m.from) ? m.from : "a teammate",
+      from: isPlainName(m.from) ? canon(m.from) : "a teammate",
       kind: m.kind,
-      to: (Array.isArray(m.to) ? m.to : []).filter(isPlainName),
+      to: (Array.isArray(m.to) ? m.to : []).filter(isPlainName).map(canon),
       ago: ago(now - m.ts),
       minutes: Math.max(0, Math.round((now - m.ts) / 60000)),
       body: whole(m.body),
@@ -2268,7 +2294,7 @@ function printHistory() {
       // Which agent sent it, as one of agentName's words, and the sender's
       // badge: the same as on their seat, whenever the message was sent.
       agent: agentName(m.client),
-      ...personBadge(isPlainName(m.from) ? m.from : "a teammate"),
+      ...personBadge(isPlainName(m.from) ? canon(m.from) : "a teammate"),
     }));
   emit({ messages });
 }

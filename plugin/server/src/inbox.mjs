@@ -4,16 +4,19 @@
 // local store, so the hooks can import it without the bundled server.
 
 import { heldReviews } from "./review.mjs";
-import { PENDING_MS, isPlainName, oneLine } from "./store.mjs";
+import { PENDING_MS, canonicalName, isPlainName, oneLine } from "./store.mjs";
 
 // Who else is in the room, split by whether they are really there. `active`
 // had a turn in the last ten minutes, as the relay says; `idle` are connected
 // but haven't. Both are null on a relay that doesn't say (one from before
 // activity): then all that is known is who is online.
 export function roomPresence(state, me) {
-  const others = (state?.members ?? []).filter((m) => m !== me && isPlainName(m));
+  // One person under a name folded into another (link) is listed once, by
+  // the name they kept.
+  const canon = (n) => canonicalName(state?.aliases, n);
+  const others = [...new Set((state?.members ?? []).filter(isPlainName).map(canon))].filter((m) => m !== me);
   if (!Array.isArray(state?.active)) return { others, active: null, idle: null };
-  const on = new Set(state.active);
+  const on = new Set(state.active.map(canon));
   return { others, active: others.filter((n) => on.has(n)), idle: others.filter((n) => !on.has(n)) };
 }
 

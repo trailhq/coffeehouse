@@ -302,7 +302,14 @@ export class RelayConnection {
   // The room's credentials as headers, named so Cloudflare's logs show the
   // secret ones as REDACTED (see the relay's credentials.js).
   credentialHeaders() {
-    return { "X-Coffeehouse-Token": this.room.token, "X-Coffeehouse-Name": this.room.name, "X-Coffeehouse-Member-Secret": this.room.member };
+    return {
+      "X-Coffeehouse-Token": this.room.token,
+      "X-Coffeehouse-Name": this.room.name,
+      "X-Coffeehouse-Member-Secret": this.room.member,
+      // Joining under the person's name from their other computer: the
+      // one-time code made there (link). A relay from before ignores it.
+      ...(typeof this.room.linkCode === "string" && { "X-Coffeehouse-Link-Token": this.room.linkCode }),
+    };
   }
 
   url() {
@@ -503,8 +510,36 @@ export class RelayConnection {
         Object.entries(frame.signedIn ?? {}).filter(([n, login]) => isPlainName(n) && /^[A-Za-z0-9-]{1,39}$/.test(String(login))),
       );
       const looks = await this.readLooks(frame.looks, members);
-      if (this.mayOwnState()) this.store.updateState({ members, active, presenceKnown: true, signedIn, requireSignIn: frame.requireSignIn === true, connected: true, owner: this.instance, ownerPid: process.pid, looks });
+      // A person's other names and the name each stands for now (the
+      // relay's aliases.js). Plain names only; a relay from before sends none.
+      const aliases = Object.fromEntries(Object.entries(frame.aliases ?? {}).filter(([from, to]) => isPlainName(from) && isPlainName(to) && from !== to));
+      if (this.mayOwnState()) this.store.updateState({ members, active, presenceKnown: true, signedIn, requireSignIn: frame.requireSignIn === true, connected: true, owner: this.instance, ownerPid: process.pid, looks, aliases });
       this.reportTurn();
+      // In under a link code: the relay linked this computer to the name for
+      // good, so the code is spent and not kept.
+      if (typeof this.room.linkCode === "string") {
+        const { linkCode, ...room } = this.room;
+        this.room = room;
+        const saved = this.store.room();
+        if (saved?.linkCode) {
+          const { linkCode: spent, ...rest } = saved;
+          this.store.saveRoom(rest);
+        }
+      }
+      // This name was folded into another (link, from here or from another
+      // folder on this computer): the saved room says the name to use now.
+      if (aliases[this.room.name]) {
+        const saved = this.store.room();
+        if (saved && saved.member === this.room.member && isPlainName(saved.name) && saved.name !== this.room.name) this.renamed(saved);
+      }
+      return;
+    }
+    if (frame.type === "link_code") {
+      this.waiters.shift()?.resolve({ code: String(frame.code ?? ""), expiresAt: Number.isFinite(frame.expiresAt) ? frame.expiresAt : null });
+      return;
+    }
+    if (frame.type === "linked") {
+      this.waiters.shift()?.resolve({ from: isPlainName(frame.from) ? frame.from : null, to: isPlainName(frame.to) ? frame.to : null });
       return;
     }
     if (frame.type === "error") {
@@ -852,6 +887,34 @@ export class RelayConnection {
         this.backoff = Math.min(this.backoff * 2, MAX_BACKOFF_MS);
         return false;
       });
+  }
+
+  // Connects again under the name the saved room says now: this name was
+  // folded into the one the person keeps (link).
+  renamed(room) {
+    this.room = room;
+    this.sentKey = false;
+    this.refused = null;
+    this.nameTaken = false;
+    this.backoff = 1000;
+    if (this.ws && this.ws.readyState <= 1) this.ws.close();
+    else this.connect();
+  }
+
+  // One person, one name (the relay's aliases.js). A code for the person's
+  // other computer, made under this name: { code, expiresAt }.
+  requestLinkCode() {
+    if (!this.features.has("link")) return Promise.reject(new Error("this coffeehouse's relay can't link names yet; ask whoever runs it to update it"));
+    return this.admin({ type: "link_code" });
+  }
+
+  // Folds a name into another: with { code }, this connection's name into
+  // the one the code was made under; with { name, member }, that name (its
+  // secret kept on this computer) into this connection's. Resolves with
+  // { from, to } as the relay says.
+  link(frame) {
+    if (!this.features.has("link")) return Promise.reject(new Error("this coffeehouse's relay can't link names yet; ask whoever runs it to update it"));
+    return this.admin({ type: "link", ...frame });
   }
 
   // After the user signs in: clear the wait and connect again.
