@@ -72,7 +72,7 @@ test("a part that couldn't be read leaves only its own counts empty", () => {
   assert.deepEqual(roomCounts({ ...room, members: null }), { num_members: null, num_users: null, num_members_active: null, num_users_active: null });
 });
 
-test("the counts are kept on every event in a coffeehouse but its starting and its rooms', on none outside one, and only as whole numbers", opts, async () => {
+test("the counts are kept on joins and sends only, which name their room, and only as whole numbers", opts, async () => {
   const db = fakeD1();
   const metrics = new Metrics(db);
   const ID = `1.${"a".repeat(22)}`;
@@ -93,7 +93,7 @@ test("the counts are kept on every event in a coffeehouse but its starting and i
     { event: "message_sent", ...all },
     { event: "room_created", ...none },
     { event: "room_joined", ...none, room_messages: 7 },
-    { event: "guide_open", ...all },
+    { event: "guide_open", ...none },
     { event: "plugin_updated", ...none },
     { event: "message_sent", ...none },
   ]);

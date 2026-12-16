@@ -441,9 +441,10 @@ test("a newcomer's two connections at once still arrive new: its first connectio
   }
 });
 
-// Who was in the room: counts on every event that happens in a coffeehouse
-// but its starting and its rooms' (always one person, nothing said), never
-// names or ids (see room-counts.js). Members are names, people and their
+// Who was in the room: counts on the events that name their room, joins and
+// sends, never names or ids (see room-counts.js). Not on starting a
+// coffeehouse or a room (always one person, nothing said), nor on the
+// guide's events (which room the pane showed isn't known). Members are names, people and their
 // agents; users are installs. The person acting is counted, active too.
 // room_messages: the messages the room had before the event.
 const seen = (r) => [r.event, r.install_id, r.num_members, r.num_users, r.num_members_active, r.num_users_active, r.room_messages];
@@ -535,7 +536,7 @@ test("a scramble that fails once is tried again next time, not remembered as fai
   }
 });
 
-test("the guide's events say who was in the coffeehouse; an install's own events, in no room, say nothing of one", opts, async () => {
+test("the guide's events say nothing of a room, since which one the pane showed isn't known; nor do an install's own events", opts, async () => {
   const { connect, say, counts, outside } = await house("public");
   const alex = await connect("Alex", CREATOR, { agent: "claude-code", version: "0.1.67" });
   await say(alex, message("m1", "2026-12-16T10:00:00.000Z", "person"));
@@ -543,7 +544,7 @@ test("the guide's events say who was in the coffeehouse; an install's own events
   const sam = await connect("Sam", "s".repeat(43), { install: ID_B, agent: "claude-code", version: "0.1.67" });
   await say(sam, { type: "event", event: "guide_nudge_click", detail: "hello" });
   const guide = (await counts()).filter((r) => r.event.startsWith("guide_"));
-  assert.deepEqual(guide.map(seen), [["guide_nudge_click", ID_B, 2, 2, 2, 2, 1]]);
+  assert.deepEqual(guide.map(seen), [["guide_nudge_click", ID_B, null, null, null, null, null]]);
   const own = await outside();
   assert.deepEqual([...new Set(own.map((r) => r.event))].sort(), ["install_init", "plugin_installed"]);
   for (const r of own) assert.deepEqual([r.num_members, r.num_users, r.num_members_active, r.num_users_active, r.room_messages], [null, null, null, null, null], r.event);

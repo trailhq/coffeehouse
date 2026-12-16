@@ -1,6 +1,5 @@
-// Who was in a room when an event happened in it, as counts only, for joins,
-// sends and the guide's events (see metrics.js and
-// migrations/0006_room_counts.sql): never a name or an id.
+// Who was in a room when someone joined it or sent to it, as counts only (see
+// metrics.js and migrations/0006_room_counts.sql): never a name or an id.
 //
 // Members are names: people and their agents ("Sam's agent" is a member of
 // its own). Users are installs, one per Coffeehouse folder, so an agent on its

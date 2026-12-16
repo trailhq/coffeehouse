@@ -1426,7 +1426,7 @@ export class Room extends DurableObject {
     // One of the guide's events, for the usage counts: recorded against this
     // connection's install, never for someone who opted out. Silent.
     if (frame.type === "event") {
-      this.installEvent({ install, counted, room }, frame.event, { detail: frame.detail, pluginVersion: frame.pluginVersion }, { rid: null, name: nameSkeleton(name) });
+      this.installEvent({ install, counted, room }, frame.event, { detail: frame.detail, pluginVersion: frame.pluginVersion });
       return;
     }
 

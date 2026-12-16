@@ -203,10 +203,10 @@ const VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$/;
 const IN_A_HOUSE = new Set(["house_created", "room_joined", "room_created", "message_sent", ...Object.keys(GUIDE_EVENTS)]);
 const IN_A_ROOM = new Set(["room_joined", "room_created", "message_sent"]);
 const given = (v) => typeof v === "string" && v.length > 0;
-// Who was in the room (room-counts.js), on every event in a coffeehouse but
-// the two that start one: whole numbers only.
+// Who was in the room (room-counts.js), on the events that name their room:
+// joins and sends. Whole numbers only.
 const ROOM_COUNTS = ["num_members", "num_users", "num_members_active", "num_users_active"];
-const CREATED = new Set(["house_created", "room_created"]);
+const COUNTED_IN_A_ROOM = new Set(["room_joined", "message_sent"]);
 const whole = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
 const visibility = (v) => (VISIBILITIES.has(v) ? v : null);
 
@@ -304,10 +304,11 @@ export class Metrics {
       own.room_visibility = visibility(roomVisibility);
     }
     // Who was in the room when it happened, and how many messages the room had
-    // before it: on every event in a coffeehouse but its starting and its
-    // rooms' (one person, nothing said yet), none outside one. A count the
-    // relay couldn't read stays null.
-    if (counts && own.house_id && !CREATED.has(event)) for (const k of [...ROOM_COUNTS, "room_messages"]) own[k] = whole(counts[k]);
+    // before it: on joins and sends, which name their room. Not on starting a
+    // coffeehouse or a room (one person, nothing said yet), nor on the guide's
+    // events (which room the pane showed isn't known): null, never a guess. A
+    // count the relay couldn't read stays null too.
+    if (counts && own.house_id && COUNTED_IN_A_ROOM.has(event)) for (const k of [...ROOM_COUNTS, "room_messages"]) own[k] = whole(counts[k]);
     const received = new Date(now).toISOString();
     const at = typeof eventTimestamp === "string" ? Date.parse(eventTimestamp) : NaN;
     let happened = Number.isNaN(at) || at > now + DAY_MS ? received : new Date(at).toISOString();
