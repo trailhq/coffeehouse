@@ -47,6 +47,12 @@
 //   The four above go only to a relay whose `rooms` frame lists them in
 //   `features` ("add", "private", "look"): an older relay answers them with
 //   an error.
+//   { type: "event", event, detail? }
+//                                   one of the guide's events (GUIDE_EVENTS),
+//                                   for the usage counts: the relay records it
+//                                   against the connection's install. Sent only
+//                                   to a relay listing "events", and never by
+//                                   someone who opted out of the counts
 //
 // Relay -> client frames:
 //   { type: "msg", seq, from, ts, id, payload, login? }
@@ -131,7 +137,15 @@ const INNER_ROOM_ID = /^[a-z0-9]{8,32}$/;
 
 // What this relay takes beyond rooms, listed in the `rooms` frame so a
 // client sends these frames only to a relay that knows them.
-export const FEATURES = ["add", "private", "look"];
+export const FEATURES = ["add", "private", "look", "events"];
+
+// The guide's events (How to use in the room pane), and the detail each
+// takes: one of a few words. guide_open's is how it was opened (the ? in
+// the pane's top row); guide_nudge_click's is which Try it.
+export const GUIDE_EVENTS = Object.freeze({
+  guide_open: Object.freeze(["button"]),
+  guide_nudge_click: Object.freeze(["hello", "onboarding", "reviews", "incident", "help", "general"]),
+});
 // A sealed public key or look: a 32-byte key or a few small numbers, plus a
 // name, once sealed and encoded is well under this. A wrapped room key (an
 // ephemeral public key, an IV, the key and its tag) is about 125 characters.
@@ -290,6 +304,17 @@ export function parseClientFrame(raw) {
 
   if (frame.type === "look") {
     return { type: "look", look: frame.look === null ? null : sealedString(frame.look, "a sealed look") };
+  }
+
+  if (frame.type === "event") {
+    const details = Object.hasOwn(GUIDE_EVENTS, frame.event) ? GUIDE_EVENTS[frame.event] : undefined;
+    if (details === undefined) throw new ProtocolError(`event must be one of ${Object.keys(GUIDE_EVENTS).join(", ")}`);
+    if (details === null) {
+      if (frame.detail !== undefined && frame.detail !== null) throw new ProtocolError(`the ${frame.event} event takes no detail`);
+      return { type: "event", event: frame.event, detail: null };
+    }
+    if (!details.includes(frame.detail)) throw new ProtocolError(`the ${frame.event} event needs a detail: ${details.join(", ")}`);
+    return { type: "event", event: frame.event, detail: frame.detail };
   }
 
   if (frame.type === "rooms") return { type: "rooms" };

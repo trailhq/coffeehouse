@@ -43847,6 +43847,23 @@ async function signInToRelay(room, githubToken, fetchImpl = fetch) {
   return res.json();
 }
 
+// src/guide-events.mjs
+var GUIDE_EVENTS = Object.freeze({
+  guide_open: Object.freeze(["button"]),
+  guide_nudge_click: Object.freeze(["hello", "onboarding", "reviews", "incident", "help", "general"])
+});
+function guideEvent(event, detail = null) {
+  if (typeof event !== "string" || !Object.hasOwn(GUIDE_EVENTS, event)) return null;
+  const details = GUIDE_EVENTS[event];
+  if (details === null) return detail === null || detail === void 0 ? { event, detail: null } : null;
+  return details.includes(detail) ? { event, detail } : null;
+}
+function takeGuideEvents(h) {
+  const queued = Array.isArray(h.guideEvents) ? h.guideEvents : [];
+  if (!queued.length) return { events: [], change: null };
+  return { events: queued.map((e) => guideEvent(e?.event, e?.detail)).filter(Boolean), change: { guideEvents: [] } };
+}
+
 // src/install.mjs
 import { createHmac, randomBytes as randomBytes2 } from "node:crypto";
 import fs8 from "node:fs";
@@ -44650,6 +44667,7 @@ var RelayConnection = class {
       this.reportTurn();
       this.decideAllAsked();
       void this.sendLook().catch((err) => this.log(`coffeehouse: couldn't send your character: ${err.message}`));
+      void this.sendGuideEvents().catch((err) => this.log(`coffeehouse: couldn't send the guide's counts: ${err.message}`));
     }, this.heartbeatMs);
     this.heartbeat.unref?.();
   }
@@ -44782,6 +44800,7 @@ var RelayConnection = class {
     this.store.saveRooms(list, archived);
     for (const done of (this.roomsWaiters ?? []).splice(0)) done();
     if (this.features.has("look")) await this.sendLook();
+    await this.sendGuideEvents();
     if (this.ws?.readyState !== 1) return;
     for (const r of list) {
       if (!r.joined) {
@@ -44926,6 +44945,25 @@ var RelayConnection = class {
   // Sends the character the person picked (settings.json's look), sealed,
   // when it differs from what this connection last sent: on connecting and
   // with each ping, so a change in the pane reaches the room within one.
+  // The guide's events the pane queued in this folder's state (see
+  // guide-events.mjs): sent to a relay that takes them (it lists "events"),
+  // on connecting and on each ping, then forgotten. Someone who opted out of
+  // the usage counts sends none, and their queue is dropped unsent. An older
+  // relay gets none: they wait in the queue. A session's connection to
+  // another folder's coffeehouse (a guest, never counted) leaves that
+  // folder's queue alone: its own session sends it.
+  async sendGuideEvents() {
+    if (this.guest) return;
+    if (!this.noCount && (!this.features.has("events") || this.ws?.readyState !== 1)) return;
+    let taken = [];
+    this.store.updateHookState((h) => {
+      const { events, change } = takeGuideEvents(h);
+      taken = events;
+      return change;
+    });
+    if (this.noCount) return;
+    for (const e of taken) this.ws.send(JSON.stringify({ type: "event", event: e.event, detail: e.detail }));
+  }
   async sendLook() {
     if (!this.features.has("look") || this.ws?.readyState !== 1) return;
     let look = null;

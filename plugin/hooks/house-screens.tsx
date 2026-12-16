@@ -22,8 +22,8 @@ import type { Acted, CharacterLook, FaceStyle, Heard, HouseReply, MadeInvite, Mo
 import { LOOK_CHOICES, agentBlob, characterSvg, lookOf } from './face-art'
 import { BADGE_SIZE, ON_BADGE, badgeColour, letters, preview, shortAgo } from './room-scene'
 import { pressedKey, pressing } from './pressed'
-import type { InRoom, People, Screen, Seat } from './house-scene'
-import { HOME, facesOf, initialsOf, reactionLine, seatLabel, seatOf, threadOf, timelineOf, whoTo } from './house-scene'
+import type { HowToUse, InRoom, People, Screen, Seat } from './house-scene'
+import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, facesOf, initialsOf, reactionLine, seatLabel, seatOf, threadOf, timelineOf, whoTo } from './house-scene'
 
 export type El = Pick<Elements['terminal'], 'Box' | 'Text' | 'Button' | 'Markdown'> & {
   Input?: Elements['terminal']['Input']
@@ -37,6 +37,10 @@ export type SendBox = 'foot' | 'reply'
 export type Actions = {
   go: (s: Screen) => void
   back: () => void
+  // How to use opened from the ? in the top row.
+  openGuide: () => void
+  // A Try it in How to use: the start of a draft in the chat.
+  tryIt: (use: string, text: string) => void
   replyTo: (m: HouseReply | null) => void
   react: (m: { seq: number; from: string; room?: string }, what: 'done' | 'seen') => void
   // Done on a Waiting on item: hides it on this computer; nothing is sent.
@@ -260,6 +264,11 @@ const LOGO_SVG = (() => {
 // The page it opens is open: the cog in the accent colour, no fill behind.
 const cogSvg = (open: boolean) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="${COG}" fill="${open ? '#d97757' : '#8a877f'}" fill-rule="evenodd"/></svg>`
+// How to use: a question mark in a ring, in the cog's colours.
+const helpSvg = (open: boolean) => {
+  const c = open ? '#d97757' : '#8a877f'
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><circle cx="8" cy="8" r="6.6" fill="none" stroke="${c}" stroke-width="1.4"/><path d="M6.1 6.3a1.95 1.95 0 1 1 2.7 1.8c-.5.2-.8.6-.8 1.1v.5" fill="none" stroke="${c}" stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="11.5" r=".85" fill="${c}"/></svg>`
+}
 
 // Where the tree's line turns from the owner's line to an agent: the
 // stroke in the middle, as the line is, rounded on the last one.
@@ -439,6 +448,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             <Text size="footnote">+ Invite</Text>
           </Button>
         )}
+        {moves && !looking ? howToPress() : null}
         {moves ? settingsPress() : null}
       </Box>
     </Box>
@@ -507,10 +517,19 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             {Pic ? <Pic key="to-rooms-icon" source={chevronSvg(open, open, true)} alt="" width={ICON} height={ICON} /> : <Text {...(open ? { color: 'claude' } : { dimColor: true })}>{open ? '▴' : '▾'}</Text>}
           </Box>
         )) : null}
+        {tools && !looking ? howToPress() : null}
         {tools ? settingsPress() : null}
       </Box>
     )
   }
+  // The guide is this folder's coffeehouse's: while another is on screen, its
+  // ? is not offered, so no Try it drafts for the wrong one.
+  const howToPress = () =>
+    press('howto', 'How to use Coffeehouse', () => (screen.kind === 'howto' ? act.back() : act.openGuide()), (
+      <Box>
+        {Pic ? <Pic key="howto-icon" source={helpSvg(screen.kind === 'howto')} alt="" width={ICON} height={ICON} /> : <Text {...(screen.kind === 'howto' ? { color: 'claude' } : { dimColor: true })}>?</Text>}
+      </Box>
+    ))
   // Activity and Rooms, the two tabs under the coffeehouse's name: what
   // needs you, and every room with a glimpse of it. ⚙ at the right.
   const topTabs = () => {
@@ -1854,6 +1873,51 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // Settings: how faces look, shown, not described. Two choices, each with
   // three real faces from this room drawn that way.
   // Settings, a page of its own with ‹ back to where it was opened from.
+  // How to use, for someone new: a welcome, the ways teams use Coffeehouse,
+  // each with a short note and a Try it that puts the start of a draft in the
+  // chat (nothing is sent from here), and last what keeps them in control.
+  // One use, or the hello: its title, a short note, and its Try it.
+  const howToCard = (u: HowToUse, title: string) => (
+    <Box key={`howto-${u.key}`} flexDirection="column" gap="xs" {...(graphic ? { backgroundColor: CARD, paddingX: 'sm' as const, paddingY: 'sm' as const, ...round } : edge)}>
+      <Text key={`howto-${u.key}-t`} weight="semibold">{title}</Text>
+      <Text key={`howto-${u.key}-l`} dimColor wrap="wrap">{u.line}</Text>
+      <Box key={`howto-${u.key}-try-row`} flexDirection="row">
+        {press(`howto-try-${u.key}`, `Try it: ${u.title}`, () => act.tryIt(u.key, u.tryIt), <Text color="claude">Try it ›</Text>)}
+      </Box>
+    </Box>
+  )
+  const howToScreen = () => (
+    <Box key="howto" flexDirection="column" gap="md" flexGrow={1} minHeight={0} {...(graphic ? { overflowY: 'scroll' as const } : {})}>
+      {/* Room between the welcome's lines, so it doesn't read as one blob. */}
+      <Box key="howto-top" flexDirection="column" gap={graphic ? 'md' : 1} {...edge}>
+        {backRow()}
+        <Text key="howto-hello" weight="semibold">Hello there! Welcome to Coffeehouse!</Text>
+        <Text key="howto-lead" wrap="wrap">Coffeehouse helps you get more done by facilitating collaboration between your teammates and their agents.</Text>
+      </Box>
+      {/* For anyone unsure where to start: a hello, before the ways teams use it. */}
+      {howToCard(HOW_TO_HELLO, HOW_TO_HELLO.title)}
+      <Box key="howto-ways-at" {...edge}>
+        <Text key="howto-ways" wrap="wrap">{'Here are some of the ways teams use Coffeehouse \u2615\uFE0F'}</Text>
+      </Box>
+      {/* The terminal draws no card behind each use: a blank line between them. */}
+      <Box key="howto-uses" flexDirection="column" gap={graphic ? 'sm' : 1}>
+        {HOW_TO_USE.map((u, i) => howToCard(u, `${i + 1}. ${u.title}`))}
+      </Box>
+      <Box key="howto-try-note" {...edge}>
+        <Text size="footnote" dimColor wrap="wrap">Try it puts a request in your chat, for your agent to draft.</Text>
+      </Box>
+      <Box key="howto-privacy" flexDirection="column" gap={graphic ? 'md' : 1} {...edge}>
+        <Text key="howto-privacy-h" weight="semibold">Privacy and control</Text>
+        {HOW_TO_PROMISES.map(p => (
+          <Text key={`howto-promise-${keyOf(p.name)}`} wrap="wrap">
+            <Text weight="semibold">{p.name}</Text>
+            {` ${p.line}`}
+          </Text>
+        ))}
+      </Box>
+    </Box>
+  )
+
   const settingsScreen = () => {
     const sample = [people.me, ...people.others.slice(0, 1), people.me?.agents[0] ?? people.others.flatMap(s => s.agents)[0]].filter((s): s is Seat => Boolean(s))
     // One of two, so a radio on each row, the picked one filled; the two
@@ -2005,6 +2069,8 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         return peekScreen(s.name)
       case 'settings':
         return settingsScreen()
+      case 'howto':
+        return howToScreen()
       case 'houses':
         return housesScreen()
       default:
@@ -2016,7 +2082,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       ? addSheet()
       : fs.kind === 'newroom'
         ? newRoomSheet()
-        : fs.kind === 'settings' || fs.kind === 'houses'
+        : fs.kind === 'settings' || fs.kind === 'houses' || fs.kind === 'howto'
           ? null
           : fs.kind === 'peek'
           ? peekBar(fs.name)

@@ -74,6 +74,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentName, agentTag, clientFeatures, declaredFeatures, hint, recipientName } from "../server/src/agent.mjs";
 import { badgeOf, plainLook } from "../server/src/badge.mjs";
+import { queueGuideEvent } from "../server/src/guide-events.mjs";
 import { clearAnswered, firstWords, headlineItems, needsYou, newRoomOffer, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
 import { cleanLabel, githubRemoteRepo, repoInvite } from "../server/src/invite.mjs";
 import { STALE_MS as WORK_STALE_MS, readCache as readWorkCache, refresh as refreshWork, workFor } from "../server/src/people-work.mjs";
@@ -159,7 +160,7 @@ const NOTE_OFFER_MS = 60 * 60 * 1000;
 const NEWCOMER_MS = 10 * 60 * 1000;
 
 let emitted = false;
-const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "inside", "skill", "switch", "look", "prs"].includes(event);
+const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "inside", "skill", "switch", "look", "prs", "guide"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 // The session's folder, as its hooks see it: the one it's in now, wherever
@@ -318,6 +319,16 @@ if (event === "note-offer") {
   emit({ ok });
   process.exit(0);
 }
+// The room pane's guide (How to use): one of its moments, queued in this
+// folder's state for the server to send to the relay's usage counts
+// (relay-client.mjs's sendGuideEvents). Anything but a guide event is
+// refused.
+if (event === "guide") {
+  const change = house.updateHookState((h) => queueGuideEvent(h, { event: args[1], detail: args[2] ?? null }));
+  emit({ ok: change !== null });
+  process.exit(0);
+}
+
 // The room pane's Settings: the character the person picked (JSON), or
 // "null" for the one drawn from their name. One for all their coffeehouses,
 // in settings.json; each server sends it to its relay (RelayConnection's

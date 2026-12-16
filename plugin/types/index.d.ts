@@ -284,6 +284,8 @@ export type HouseScreen =
   | { kind: 'peek'; name: string }
   | { kind: 'newroom' }
   | { kind: 'settings' }
+  // How teams use Coffeehouse, and the moves behind each, from the top row.
+  | { kind: 'howto' }
   // The person's coffeehouses, from the name in the top row.
   | { kind: 'houses' }
 // How faces are drawn in the room pane: initials on a colour, or the

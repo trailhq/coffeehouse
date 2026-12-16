@@ -1336,6 +1336,13 @@ export class Room extends DurableObject {
       return;
     }
 
+    // One of the guide's events, for the usage counts: recorded against this
+    // connection's install, never for someone who opted out. Silent.
+    if (frame.type === "event") {
+      this.installEvent({ install, counted, room }, frame.event, { detail: frame.detail });
+      return;
+    }
+
     // The character this member picked, sealed by the client: kept on their
     // member row and shown in presence. Silent, like "key".
     if (frame.type === "look") {
