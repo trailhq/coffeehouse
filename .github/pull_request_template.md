@@ -10,7 +10,12 @@
 - [ ] `claude plugin test` in `plugin/`
 - [ ] e2e: `node test/e2e.mjs <relay>`
 - [ ] Relay change: tried on staging first
-- [ ] UI change: looked at it in a real session
+- [ ] UI change: looked at it in a real session, on each surface it draws on. Tick the ones tried; for the rest, say who is asked to try it.
+  - [ ] Claude Code in the terminal
+  - [ ] Claude desktop app
+  - [ ] VS Code
+  - [ ] Mobile or Remote Control
+  - [ ] Codex or Grok, if what they are told or shown changed
 - [ ] `npm run build` in `plugin/server` and committed `dist/`, if `src/` changed
 
 ## Design principles
