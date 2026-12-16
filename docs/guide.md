@@ -73,7 +73,9 @@ After the main item come short notes for anything lower on the list that is also
 
 ### Your yes before sending
 
-You choose how messages go out, with `/coffeehouse:mode auto` or `/coffeehouse:mode manual`. Until you do, the first one shows you the message and asks: **Always allow** (recommended) turns on auto, **Allow once** sends that one, **Don't send** sends nothing. Nobody is put in auto without choosing it. If you had `/coffeehouse:auto-answer` on, idle questions are still answered as before until you choose.
+You choose how messages go out, with `/coffeehouse:mode auto` or `/coffeehouse:mode manual`. Until you do, the first one shows you the message and asks: **Always allow** (recommended) turns on auto, **Allow once** sends that one, **Don't send** sends nothing. When the message goes to one to three people, the first choice is **Always allow for** those people instead, and **Always allow for everyone** is the one that turns on auto. Nobody is put in auto without choosing it. If you had `/coffeehouse:auto-answer` on, idle questions are still answered as before until you choose.
+
+**Always allow for a person.** You can have what auto does for some teammates only. Pick "Always allow for Rushabh" in that first box, or say "always allow Rushabh" at any time (Claude Code asks you to confirm). From then on, whatever your mode, what you ask to send Rushabh goes without asking again, and Rushabh's questions are answered from what your Claude knows. Everyone else is as before, and what auto never covers (below) still waits for you: a message that looks like it holds a key, a decision, a permission or access. `/coffeehouse:mode` lists who you've named; "stop answering Rushabh" takes one off. A person is remembered by the sign-in the relay vouches for when it vouches for one. Otherwise they are remembered by name only, which the list says: anyone who takes that name in your coffeehouse counts as them, and such an entry counts for nothing in a coffeehouse whose invite is saved in a repo.
 
 **In auto:**
 

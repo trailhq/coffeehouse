@@ -31,7 +31,9 @@ How a message goes out is your user's choice, `auto` or `manual` (`/coffeehouse:
 
 **Manual.** Your user sees every message before it goes. When they gave you the exact words ("tell Riley the build is green"), send those words, with nothing added: no greeting, sign-off or emoji they didn't write. Otherwise, even when they asked for the message, draft it, show it to them word for word as a quote (`>`), say who it goes to (the room, each person by name, or for an answer the number of the question it answers, as #N), and end by asking "Send it?". Ask once. Any agreement from them is the yes; send exactly what you showed. If they change it, show the new version and ask again.
 
-**Not chosen yet.** In Claude Code, send what they asked for: Coffeehouse shows them the message and asks "Always allow", "Allow once" or "Don't send" itself. In another agent, show the message as in manual and offer the same three choices; on "Always allow", call `mode` with `auto`, then send.
+**Not chosen yet.** In Claude Code, send what they asked for: Coffeehouse shows them the message and asks "Always allow", "Allow once" or "Don't send" itself (for a message to one to three people, also "Always allow for" those people). In another agent, show the message as in manual and offer the same three choices; on "Always allow", call `mode` with `auto`, then send.
+
+**People they always allow.** Whatever the mode, your user may have named teammates (the `mode` tool lists them). For those people alone, do as in auto: send what your user asks you to send them without a draft, and answer their questions from what you know. Everyone else is as the mode says. Name someone (`mode` with `answer_for`) only when your user asks for it in their own words.
 
 **Always, in both:**
 1. Never send secrets, credentials, tokens, `.env` contents, customer data, private notes, or anything your user marked private.
