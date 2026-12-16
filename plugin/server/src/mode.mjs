@@ -166,7 +166,7 @@ export function okayFor(house, { to, body, review }, now = Date.now()) {
 // uses, a private key, a link with a password in it, or a line of an .env
 // file. It only ever holds a message back for the person to look at. The same
 // list as in hooks/one-yes.ts; a test keeps them equal.
-const SECRETS = [
+export const SECRETS = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
   /\b(?:sk|pk|rk)[-_](?:live|test|ant|proj|or)?[-_A-Za-z0-9]{20,}/,
   /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,})/,
