@@ -201,19 +201,13 @@ export function seenByPerson(input: unknown): boolean {
 // They want to see it first, or not to send at all.
 const HOLDS =
   /\b(?:do not|don['’]?t|dont|never|without)\s+(?:\w+\s+){0,2}?(?:send|sending|tell|telling|ask|asking|message|messaging|reply|replying|answer|answering|post|posting|ping|share)\b|\bdraft\b|\bshow (?:it |this |that )?(?:to )?me\b|\blet me (?:see|read|check|look)\b|\bbefore (?:you |it['’]?s |it is )?sen[dt]|\bwhat (?:would|should|could) (?:i|we|you) (?:say|send|tell|reply|answer)\b/i
-// A name as people type it: "anay", "Anay's", "shubhras" for Shubhra, or one
-// letter out. Every word of a longer name counts by its first one too.
+// A first name as people type it: "anay", "Anay's", or "shubhras" for
+// Shubhra. Nothing looser: one letter out, "any" and "away" are Anay and
+// "within" is Nithin. A misspelt name costs one question. A name under four
+// letters takes no plain s, which can make another word of it ("Ha", "has").
 function near(word: string, name: string): boolean {
-  if (word === name) return true
-  if (name.length < 4 || Math.abs(word.length - name.length) > 2) return false
-  if (word.startsWith(name)) return true
-  if (Math.abs(word.length - name.length) > 1) return false
-  let i = 0
-  while (i < word.length && word[i] === name[i]) i++
-  let a = word.length - 1
-  let b = name.length - 1
-  while (a >= i && b >= i && word[a] === name[b]) a--, b--
-  return a - i < 1 && b - i < 1
+  const w = word.replace(/'s$/, '')
+  return w === name || (name.length >= 4 && w === `${name}s`)
 }
 export function namesNearly(text: string, name: string): boolean {
   const first = words(name.replace(/'s (?:Claude|Codex|Cursor|Grok Build|agent)$/i, ''))[0]

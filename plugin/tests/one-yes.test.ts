@@ -319,7 +319,7 @@ const ask = (prompts: string[], to: string[], extra: object = {}, before: string
   askedToSend({ prompts, before, earlier }, { body: 'x', to, ...extra })
 
 test('in auto, asking for a message to someone is the yes to it', () => {
-  for (const p of ['ask Anay to review this', 'can you tell anay the build is green', "send it to Anay's agent", 'let anay know', 'fix the typo, then message Anay', '/coffeehouse:request-review Anay', 'ask annay to look']) {
+  for (const p of ['ask Anay to review this', 'can you tell anay the build is green', "send it to Anay's agent", 'let anay know', 'fix the typo, then message Anay', '/coffeehouse:request-review Anay']) {
     expect(ask([p], ['Anay'])).toBe(true)
   }
   expect(ask(['tell shubhras the relay is up'], ['Shubhra'])).toBe(true)
@@ -375,6 +375,25 @@ test('names match as people type them, and not by accident', () => {
   expect(namesNearly('ping riley', 'Riley')).toBe(true)
   expect(namesNearly('ping sam', 'Samir')).toBe(false)
   expect(namesNearly('the main thing', 'Maya')).toBe(false)
+  for (const p of ["Anay's question", 'the anays', 'Anay, look']) expect(namesNearly(p, 'Anay')).toBe(true)
+  expect(namesNearly('it has landed', 'Ha')).toBe(false)
+})
+
+// From the review of #201: a word one letter from a name isn't the name, in
+// any of the checks that look for one.
+test('common words one letter from a name are not that name', () => {
+  for (const [word, name] of [['any', 'Anay'], ['away', 'Anay'], ['within', 'Nithin'], ['annay', 'Anay']] as const) {
+    expect(namesNearly(word, name)).toBe(false)
+    expect(ask([`ping ${word}`], [name])).toBe(false)
+  }
+  expect(ask(['ping any reviewer'], ['Anay'])).toBe(false)
+  expect(ask(['tell them yes'], ['Anay'], {}, 'Is any reviewer away?')).toBe(false)
+  expect(ask(['ping Anay'], ['Anay'])).toBe(true)
+  // An access request: told of it only by its asker's name or its number.
+  const answered = (typed: string, before: string) => answeredPassed({ prompts: [typed], before }, 14, 'Anay', 'Yes, granted.')
+  expect(answered('yes', 'I can do that within any of the repos.')).toBe(false)
+  expect(answered('yes away', 'Anay wants access (#14).')).toBe(false)
+  expect(answered('yes, for Anay', 'Anay wants access (#14).')).toBe(true)
 })
 
 test('what goes, what asks and what is refused, by mode', () => {
