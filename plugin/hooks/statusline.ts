@@ -1167,8 +1167,34 @@ export const headlineStartHooks: Hooks = on => {
   })
 }
 
+// Whether the person is at this session, for the hook script (see
+// server/src/attended.mjs): their own prompt, or a first prompt that wasn't
+// theirs (a schedule, another session, the desktop app's prompt to a session
+// an agent started). Noted before the prompt goes on, so the script's prompt
+// hook already knows. Said once each per process: `typed` once they typed,
+// `untyped` only while nothing has been said.
+type Attendance = { said: 'typed' | 'untyped' | null }
+export function attendanceNote(e: { origin?: { kind?: string }; isMeta?: true }, said: Attendance['said']): 'typed' | 'untyped' | null {
+  const kind = e.origin?.kind
+  if (kind === 'composer' || kind === 'bridge') return e.isMeta || said === 'typed' ? null : 'typed'
+  if (said !== null || kind === undefined || kind === 'plugin' || kind === 'slack-ping' || kind === 'channel') return null
+  return 'untyped'
+}
+async function noteAttendance($: EngineInterface, e: { origin?: { kind?: string }; isMeta?: true }, attendance: Attendance): Promise<void> {
+  const note = attendanceNote(e, attendance.said)
+  if (note === null) return
+  attendance.said = note
+  try {
+    const id = await $.session.id()
+    await inbox($, ['heard', e.origin?.kind ?? '', e.isMeta ? 'meta' : '-', id])
+  } catch {
+    // Unknown stays today's behaviour; never worth holding the prompt for.
+  }
+}
+
 export const headlineHooks: Hooks = on => {
   state = freshState()
+  const attendance: Attendance = { said: null }
   const { seen, session, shown, unattended, hidden } = state
 
   // `h` is typed as returning an element, a string or nothing, but a band
@@ -1324,6 +1350,7 @@ export const headlineHooks: Hooks = on => {
   on('prompt.submit', async ($, e, next) => {
     heardPrompt(e)
     heardPromptForPr(e)
+    await noteAttendance($, e, attendance)
     if (e.origin.kind === 'composer' || e.origin.kind === 'bridge') {
       session.usedAt = Date.now()
       unattended.now = null
