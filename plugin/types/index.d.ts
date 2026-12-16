@@ -93,7 +93,9 @@ export type RoomView =
       joinable: { name: string; people: number; by: string | null }[]
       // Every room, main included, in the order the list shows them.
       // needsYou: what needs the person in that room, as a count.
-      list: { name: string; here: boolean; joined: boolean; unread: number; needsYou: number }[]
+      // people: how many are in it; last: its newest message, for the
+      // rooms list's glimpse (absent where it can't be read here).
+      list: { name: string; here: boolean; joined: boolean; unread: number; needsYou: number; people?: number; last?: { from: string; quote: string; ago: string } }[]
       // The person's other coffeehouses on this computer, quiet ones too,
       // for the switcher in the top row; absent from an older script.
       houses?: OtherHouse[]

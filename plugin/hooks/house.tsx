@@ -266,6 +266,7 @@ const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 160)
 
 async function goTo($: EngineInterface, to: Screen): Promise<void> {
   await forgetKept($)
+  await closeReply($)
   await update($, nav, n => go(n, to))
   if (to.kind === 'room') {
     await update($, shown, () => PAGE)
@@ -308,6 +309,15 @@ async function setReply($: EngineInterface, text: string): Promise<void> {
   await update($, replyText, () => text)
   await update($, drawnReply, () => text)
   await update($, hasReply, () => text.trim() !== '')
+}
+
+// An open reply box closes, its words with it, whenever what it sits under
+// may have moved: the pane opening, a reload, another screen. Left open it
+// stayed under an old item and was taken for the reply to a newer one.
+async function closeReply($: EngineInterface): Promise<void> {
+  if (!(await read($, replyTo))) return
+  await update($, replyTo, () => null)
+  await setReply($, '')
 }
 
 // Who the box asks and what it answers start over, as in a new room.
@@ -463,6 +473,28 @@ async function makeAgent($: EngineInterface): Promise<void> {
   })()
 }
 
+// Activity (what needs you), Rooms (the list), or the room you're in,
+// opened from Rooms: Back there goes to Rooms.
+async function showTab($: EngineInterface, to: 'activity' | 'rooms' | 'room'): Promise<void> {
+  await closeReply($)
+  await update($, roomOpen, () => to === 'room')
+  await update($, nav, () => (to === 'rooms' ? [HOME, { kind: 'rooms' }] : [HOME]))
+  // A room opens at its newest message, as a chat does; a tab at its top.
+  scrollSoon($, to === 'room' ? 'end' : 'start')
+}
+
+// After a switch of screen, once the new one is drawn: scrolling as the
+// press lands moves the screen being left, and the next keeps its place.
+// Twice, as a long room may still be laying out at the first.
+function scrollSoon($: EngineInterface, to: 'start' | 'end'): void {
+  void (async () => {
+    for (const ms of [120, 400]) {
+      await $.clock.sleep(ms).catch(() => undefined)
+      await $.ui.scroll({ in: PANE, to }).catch(() => undefined)
+    }
+  })()
+}
+
 // `seq`: a message there to open once the room is switched to, from For
 // you; the coffeehouse stays home under it. Otherwise the room's own page
 // opens.
@@ -485,6 +517,7 @@ async function openRoom($: EngineInterface, name: string, joined: boolean, seq?:
     await update($, roomOpen, () => !seq)
     await clearTarget($)
     await poll($)
+    if (!seq) scrollSoon($, 'end')
   } catch (err) {
     $.ui.toast(`Couldn't open #${name}: ${err instanceof Error ? err.message : String(err)}`)
   }
@@ -573,6 +606,7 @@ async function openHouse($: EngineInterface): Promise<void> {
   await loadFaces($)
   // A reopened pane draws the box with what was typed before.
   await setFoot($, await read($, draft))
+  await closeReply($)
   await poll($)
   open = true
   if (!ticking) {
@@ -597,6 +631,7 @@ async function openHouse($: EngineInterface): Promise<void> {
 async function startHouse($: EngineInterface): Promise<void> {
   roomActions.house = () => openHouse($)
   await update($, viewing, () => null)
+  await closeReply($)
   const inApp = (await $.session.surfaces()).some(s => s !== 'terminal')
   if (!inApp || (await $.store.get(CLOSED)) === true) return
   await poll($)
@@ -757,6 +792,7 @@ export const houseHooks: Hooks = on => {
         toggleOffline: () => void update($, offlineOpen, o => !o),
         toggleForYou: () => void update($, forYouOnly, o => !o),
         toggleRoom: () => void update($, roomOpen, o => !o),
+        tab: to => void showTab($, to),
         toggleClosed: () => void update($, closedOpen, o => !o),
         // A move's main action starts the sentence in Claude's prompt; the
         // person presses Enter there, so nothing goes without them.
