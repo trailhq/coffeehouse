@@ -1,5 +1,6 @@
 import { expect, test } from 'claude-code/testing'
-import { WOKEN_HOUSE_REFUSAL, attendanceNote, WOKEN_REVIEW_REFUSAL, namesHouse, freshSeen, headline, isWakeTurn, wakeFor, wakeLine, wakeRules, welcomePrompt } from '../hooks/statusline'
+import { ALSO_EVERYONE, ALSO_NAMED, ALWAYS, EVERYONE, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffered } from '../hooks/one-yes'
+import { WOKEN_HOUSE_REFUSAL, attendanceNote, WOKEN_REVIEW_REFUSAL, namesHouse, freshSeen, headline, isWakeTurn, wakeFor, wakeLine, wakeRules, welcomePrompt, NOT_THEIR_PERSON, answersSomeone, peopleOnly } from '../hooks/statusline'
 
 const ME = { inRoom: true, name: 'Prathamesh', connected: true }
 const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?' }] }
@@ -152,7 +153,7 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
       shown.marks.push(`return-okay ${e.argv.at(-1)}`)
       return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
     }
-    const noted = e.argv.findIndex(a => a === 'sent' || a === 'mode')
+    const noted = e.argv.findIndex(a => a === 'sent' || a === 'mode' || a === 'answer-for')
     if (noted > 0) {
       shown.marks.push(e.argv.slice(noted).join(' '))
       return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
@@ -1597,9 +1598,119 @@ test('the first send asks once, with the whole message and three choices; Always
   expect(shown.asked.length).toBe(1)
   expect(shown.asked[0].options).toEqual(['Always allow (recommended)', 'Allow once', "Don't send"])
   expect(shown.asked[0].question).toContain('Message to Anay:\n\n"Please review PR 193."')
-  expect(shown.asked[0].question).toContain('/coffeehouse:mode manual')
+  expect(shown.asked[0].question).toContain(ALSO_EVERYONE)
   expect(shown.marks).toEqual(['mode auto'])
   expect(shown.sends).toEqual(['ask'])
+})
+
+// --- Always allow for a person ---
+
+for (const [what, offer] of [['one person', ['Anay']], ['three people', ['Anay', 'Maya', 'Sam']]] as const) {
+  test(`a first send to ${what} offers to always allow them, first of four choices`, async ($, on) => {
+    const shown = engine(on, [NONE], 0, { sendcheck: { mode: null, offer: [...offer] }, ask: alwaysFor(offer) })
+    await inTurn($, on, 'ask them to review this', { ...REVIEW, to: [...offer] })
+    expect(shown.asked[0].options).toEqual([`Always allow for ${offer.join(', ')} (recommended)`, 'Always allow for everyone', 'Allow once', "Don't send"])
+    expect(shown.asked[0].options).toEqual(choicesFor(offer))
+    expect(shown.asked[0].question).toContain(ALSO_NAMED)
+    expect(shown.asked[0].question).not.toContain('Claude Code')
+    // Those people go on the list, the mode stays unchosen, and this one goes.
+    expect(shown.marks).toEqual([`answer-for ${JSON.stringify(offer)}`])
+    expect(shown.sends).toEqual(['ask'])
+  })
+}
+test('an answer offers to always allow whoever asked', async ($, on) => {
+  const shown = engine(on, [NONE], 0, { sendcheck: { mode: null, asker: 'Anay', offer: ['Anay'] }, ask: 'Allow once' })
+  await inTurn($, on, 'tell anay yes', { kind: 'answer', reply_to: 4, body: 'Yes, go ahead.' })
+  expect(shown.asked[0].options[0]).toBe(alwaysFor(['Anay']))
+  expect(shown.asked[0].question).toContain('Message to Anay:')
+  expect(shown.marks).toEqual([])
+  expect(shown.sends).toEqual(['answer'])
+})
+test('a message to the whole room, or to more people than one choice names, offers nobody', async ($, on) => {
+  const shown = engine(on, [NONE], 0, { sendcheck: { mode: null }, ask: 'Allow once' })
+  await inTurn($, on, 'tell everyone the relay is back', { kind: 'tell', body: 'The relay is back.' })
+  expect(shown.asked[0].options).toEqual(['Always allow (recommended)', 'Allow once', "Don't send"])
+  expect(shown.asked[0].question).toContain(ALSO_EVERYONE)
+  expect(peopleOffered({ offer: ['A', 'B', 'C', 'D'] })).toBe(null)
+  expect(peopleOffered({ offer: [] })).toBe(null)
+  expect(peopleOffered({ offer: ['A', 7] })).toBe(null)
+  expect(peopleOffered({})).toBe(null)
+})
+test('Always allow for everyone, beside a person, turns auto on as Always allow does', async ($, on) => {
+  const shown = engine(on, [NONE], 0, { sendcheck: { mode: null, offer: ['Anay'] }, ask: EVERYONE })
+  await inTurn($, on, 'ask anay to review this', REVIEW)
+  expect(shown.marks).toEqual(['mode auto'])
+})
+// "Always allow (recommended)" isn't offered beside a person, and another
+// person's label isn't this one's.
+for (const ask of [ALWAYS, alwaysFor(['Maya'])]) {
+  test(`beside a person, "${ask}" isn't one of the options and chooses nothing`, async ($, on) => {
+    const shown = engine(on, [NONE], 0, { sendcheck: { mode: null, offer: ['Anay'] }, ask })
+    const r = await inTurn($, on, 'ask anay to review this', REVIEW)
+    expect(r.deny).toContain(ask)
+    expect(shown.marks).toEqual([])
+    expect(shown.sends).toEqual([])
+  })
+}
+for (const [decision, ask, toasts] of [
+  ['ask', alwaysFor(['Anay']), [THEN_CLAUDE_CODE]],
+  ['ask', EVERYONE, [THEN_CLAUDE_CODE]],
+  ['ask', 'Allow once', []],
+  ['allow', alwaysFor(['Anay']), []],
+] as const) {
+  test(`Claude Code's own prompt is ${toasts.length ? 'mentioned' : 'not mentioned'} after "${ask}" when its settings say ${decision}`, async ($, on) => {
+    // The call's own check comes first here and nobody answers a prompt in a
+    // test, so it is let by; the module's query (no tool_use_id) gets what
+    // the person's settings would say.
+    on('tool.check', (_: unknown, e: { tool_use_id?: string }) => ({ decision: e.tool_use_id ? 'allow' : decision }))
+    const shown = engine(on, [NONE], 0, { sendcheck: { mode: null, offer: ['Anay'] }, ask })
+    await inTurn($, on, 'ask anay to review this', REVIEW)
+    expect(shown.asked[0].question).not.toContain('Claude Code')
+    expect(shown.toasts).toEqual([...toasts])
+  })
+}
+for (const mode of [null, 'manual', 'auto'] as const) {
+  test(`what the person asks to send someone they always allow goes with no question (mode ${mode})`, async ($, on) => {
+    const shown = engine(on, [NONE], 0, { sendcheck: { mode, named: true } })
+    const sent = await inTurn($, on, 'ask anay to review this', REVIEW)
+    expect(sent.deny).toBe(undefined)
+    expect(shown.asked).toEqual([])
+    expect(shown.sends).toEqual(['ask'])
+    expect(shown.marks).toEqual(['sent 9'])
+  })
+}
+test('someone they do not always allow is asked about as before', async ($, on) => {
+  const shown = engine(on, [NONE], 0, { sendcheck: { mode: null, offer: ['Sam'] }, ask: "Don't send" })
+  await inTurn($, on, 'ask sam to review this', { ...REVIEW, to: ['Sam'] })
+  expect(shown.asked.length).toBe(1)
+  expect(shown.sends).toEqual([])
+})
+test('the wake says who is answered when the person named people and not everyone', () => {
+  expect(answersSomeone({ ...NONE, answerFor: ['Priya'] } as any)).toBe(true)
+  expect(answersSomeone({ ...NONE } as any)).toBe(false)
+  expect(answersSomeone({ ...NONE, autoAnswer: true } as any)).toBe(true)
+  expect(wakeRules({ ...NONE, answerFor: ['Priya'] } as any)).toContain(peopleOnly(['Priya']))
+  expect(wakeRules({ ...NONE, autoAnswer: true, answerFor: ['Priya'] } as any)).not.toContain('only these people')
+})
+test('with only named people answered, a woken turn answers them and keeps an answer to anyone else as a draft', async ($, on) => {
+  // Question 1 is from someone the person named; 2 is from someone else.
+  const named = { answerFor: ['Rushabh'] }
+  const shown = engine(on, [{ ...NONE, ...named }, { ...QUESTION, ...named }], 1, {
+    answerable: (seq) => (seq === 1 ? { ok: true } : { ok: false, why: 'person' }),
+  })
+  const [theirs, other, findings] = await wokenTurn($, on, [
+    { kind: 'answer', reply_to: 1, body: 'HubSpot form.' },
+    { kind: 'answer', reply_to: 2, body: 'Not yet.' },
+    { kind: 'answer', reply_to: 2, body: 'Two findings.', review: { kind: 'findings' } },
+  ])
+  expect(theirs.deny).toBe(undefined)
+  expect(shown.sends).toEqual(['answer'])
+  // Kept on the question's card for the person's one press, and not sent.
+  expect(shown.suggested).toEqual(['2 Not yet.'])
+  expect(other.deny).not.toBe(undefined)
+  // A review's findings can't be kept on a card: refused, saying why.
+  expect(findings.deny).toBe(NOT_THEIR_PERSON)
+  expect(NOT_THEIR_PERSON).toContain("hasn't chosen to have whoever asked this answered without them")
 })
 
 test('Allow once sends that one and keeps no choice', async ($, on) => {

@@ -1,0 +1,138 @@
+// "Always allow" for some people and not everyone: a list of the person's own
+// choosing (settings.json, `answerFor`), beside the mode (mode.mjs).
+//
+//   nobody     the list is empty and the mode isn't auto: every message is
+//              asked about
+//   named      for the people on the list, what auto does for everyone: a
+//              message the person asks to send them goes without a second
+//              question, and their questions are answered from what the agent
+//              knows. Everyone else is as the mode says.
+//   everyone   the mode is auto: what answersHere says, as before
+//
+// The list only ever lets words out. A decision, a permission or access still
+// waits for the person, and so does anything that looks like a key, whoever
+// it is for (one-yes.ts and mode.mjs check those before this is read).
+//
+// A person on the list is whoever the relay vouched for when they were added:
+// an entry keeps the login the relay put on their messages, when there was
+// one, and then matches that login alone, whatever name it comes under. With
+// no login it matches the name, which anyone in the coffeehouse could take,
+// so it is listed as "by name only" and counts for nothing in a coffeehouse a
+// repo publishes, where a stranger can join. The login is whatever the relay
+// vouches for; nothing here asks which provider it came from.
+
+import { answersHere, isPublished, modeOf, passedOn } from "./mode.mjs";
+import { ASKED_HOLD_MS, isPlainName, settings, updateSettings } from "./store.mjs";
+
+const LOGIN = /^[A-Za-z0-9-]{1,39}$/;
+const PEOPLE_MAX = 50;
+// How many people one "always allow for" may name.
+export const NAMED_AT_ONCE = 3;
+
+// The list as kept, less anything that isn't an entry.
+export function answerFor(s) {
+  const kept = Array.isArray(s?.answerFor) ? s.answerFor : [];
+  return kept
+    .filter((p) => p && isPlainName(p.name) && (p.login === undefined || p.login === null || LOGIN.test(String(p.login))))
+    .map((p) => ({ name: p.name, ...(p.login && { login: String(p.login) }), ...(Number.isFinite(p.at) && { at: p.at }) }));
+}
+
+// The entry a message's sender matches, or null. `published`: the coffeehouse
+// is one a repo publishes, where a name alone proves nothing.
+function entryFor(s, message, published) {
+  if (!message || typeof message.from !== "string") return null;
+  return answerFor(s).find((p) => (p.login ? message.login === p.login : !published && p.name === message.from)) ?? null;
+}
+
+// Whether a message is from someone on the list.
+export function coversPerson(s, message, { published = false } = {}) {
+  return entryFor(s, message, published) !== null;
+}
+
+// The login the relay vouches for under this name now: on their latest
+// message here that carries one, else what it says they are signed in with.
+function loginOf(store, name) {
+  const said = store.messages().reduce((found, m) => (m.from === name && typeof m.login === "string" && LOGIN.test(m.login) ? m.login : found), null);
+  if (said) return said;
+  const login = store.house().state().signedIn?.[name];
+  return typeof login === "string" && LOGIN.test(login) ? login : null;
+}
+
+// Whether a teammate, by the name a message is addressed to, is on the list.
+export function coversName(s, store, name) {
+  if (!isPlainName(name) || !answerFor(s).length) return false;
+  return coversPerson(s, { from: name, login: loginOf(store, name) }, { published: isPublished(store) });
+}
+
+// Whether an answer to this message may go without the person: everyone is
+// answered here, or its sender is on the list.
+export function answersAsker(s, store, message) {
+  return answersHere(s, store) || coversPerson(s, message, { published: isPublished(store) });
+}
+
+// Whether anyone at all is answered here without the person, so a woken turn
+// may send (each answer is then checked against its own asker).
+export function answersSomeone(s, store) {
+  if (answersHere(s, store)) return true;
+  const published = isPublished(store);
+  return answerFor(s).some((p) => p.login || !published);
+}
+
+// The names to tell the agent when only some people are answered, or null
+// when everyone is (or nobody).
+export function namedOnly(s, store) {
+  if (answersHere(s, store)) return null;
+  const published = isPublished(store);
+  const names = answerFor(s).filter((p) => p.login || !published).map((p) => p.name);
+  return names.length ? names : null;
+}
+
+// The open questions of people on the list, asked since they were put on it,
+// that the agent answers in a turn already running: what asksToAnswer
+// (mode.mjs) is for everyone in auto, less the ones it already holds.
+export function namedAsksToAnswer(store, s, now = Date.now()) {
+  if (modeOf(s) === "auto" && answersHere(s, store)) return [];
+  if (!answerFor(s).length) return [];
+  const published = isPublished(store);
+  const open = new Set(store.pending().toAnswer);
+  return store.messages().filter((m) => {
+    if (!open.has(m.seq) || m.review || m.askedReview || (m.mayAskReview && now - m.mayAskReview < ASKED_HOLD_MS)) return false;
+    const entry = entryFor(s, m, published);
+    return entry !== null && (m.ts ?? 0) >= (entry.at ?? Infinity) && !passedOn(store, m.seq);
+  });
+}
+
+// Adds a teammate, as the store knows them now: with the login the relay
+// vouches for, if it vouches for one. Throws, saying why, for a name that is
+// nobody here.
+export function addPerson(home, store, name, now = Date.now()) {
+  const me = store.room()?.name;
+  if (!isPlainName(name) || name === me) throw new Error(`${JSON.stringify(String(name))} isn't a teammate's name`);
+  const known = store.messages().some((m) => m.from === name) || (store.house().state().members ?? []).includes(name);
+  if (!known) throw new Error(`nobody called ${JSON.stringify(name)} has been in this coffeehouse; check the name with the status tool`);
+  const login = loginOf(store, name);
+  const before = answerFor(settings(home));
+  const was = before.find((p) => (login ? p.login === login : !p.login && p.name === name));
+  const entry = { name, ...(login && { login }), at: was?.at ?? now };
+  const others = before.filter((p) => p.name !== name && (!login || p.login !== login));
+  updateSettings(home, { answerFor: [...others, entry].slice(-PEOPLE_MAX) });
+  return entry;
+}
+
+// Takes a person off, by the name they were added under or their login.
+// Returns whether anyone was taken off.
+export function removePerson(home, name) {
+  const before = answerFor(settings(home));
+  const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+  const after = before.filter((p) => !same(p.name, name) && !(p.login && same(p.login, name)));
+  if (after.length !== before.length) updateSettings(home, { answerFor: after });
+  return after.length !== before.length;
+}
+
+// The list in words, for status and the mode tool.
+export function describePeople(s) {
+  const people = answerFor(s);
+  if (!people.length) return "";
+  const one = (p) => (p.login ? `${p.name} (signed in as ${p.login})` : `${p.name} (by name only: anyone who takes that name counts as them, and it doesn't count in a coffeehouse whose invite is saved in a repo)`);
+  return `Always allowed, whatever the mode: ${people.map(one).join("; ")}. What you ask to send them goes without asking again, and their questions are answered from what your agent knows; say "stop answering <name>" to take one off.`;
+}

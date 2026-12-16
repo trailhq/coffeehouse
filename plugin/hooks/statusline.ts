@@ -3,7 +3,7 @@ import type { EngineInterface, RenderElement, RenderNode, SessionStartInput, Too
 import type { Hooks } from './register'
 import { roomActions, roomCommand } from './room'
 import type { SendCheck } from './one-yes'
-import { ALWAYS, CHOICES, DIDNT_SEND, DISMISSED, DONT, LATER_TOOL, LATER_NUMBER, LOOKS_SECRET, OKAY_USED, laterTopic, ONCE, PASSED_ON, askAbout, dropGrant, firstLater, firstSend, grantSend, heardAnswer, heardPrompt, judgeSend, saidInstead, sentByPerson } from './one-yes'
+import { ALWAYS, EVERYONE, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffered, DIDNT_SEND, DISMISSED, DONT, LATER_TOOL, LATER_NUMBER, LOOKS_SECRET, OKAY_USED, laterTopic, ONCE, PASSED_ON, askAbout, dropGrant, firstLater, firstSend, grantSend, heardAnswer, heardPrompt, judgeSend, saidInstead, sentByPerson } from './one-yes'
 import { heardPromptForPr, startPrClock } from './pr-time'
 import { NoNode, noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
@@ -71,6 +71,9 @@ type Status = {
   joined?: { name: string; at: number }[]
   // Whether a turn started for a message may answer it here.
   autoAnswer?: boolean
+  // The people answered without the person when it isn't everyone
+  // (server/src/people.mjs). Absent from a script before them.
+  answerFor?: string[]
   // In auto, a question put to me that another session read and nobody has
   // answered: it wakes an idle session once.
   openAsk?: { seq: number; from: string; agent?: string } | null
@@ -730,6 +733,24 @@ function openAskWakes(s: Status): boolean {
   return seq !== undefined && seq === wakeTarget(s) && seq !== s.reviewAsk?.seq && !(s.unreadForMe && s.latestForMe?.seq === seq)
 }
 
+// Whether a turn started for a message may send answers: everyone is
+// answered here, or some people the person named are. Each answer is then
+// checked against whoever asked it.
+export function answersSomeone(s: Status): boolean {
+  return s.autoAnswer === true || (Array.isArray(s.answerFor) && s.answerFor.length > 0)
+}
+
+// Added to the answering rules when only some people are answered without
+// the person. The same words as peopleOnly in server/src/wake.mjs; a test
+// keeps them equal.
+export function peopleOnly(names: string[]): string {
+  const quoted = names.slice(0, 20).map(n => JSON.stringify(String(n).slice(0, 60))).join(', ')
+  return ` I chose to have only these people answered without me: ${quoted}. For a question from anyone else, draft the reply and show it to me; the send tool holds it.`
+}
+
+export const NOT_THEIR_PERSON =
+  "coffeehouse: nobody is at the keyboard, and your user hasn't chosen to have whoever asked this answered without them. Draft the reply and show it to your user for a yes."
+
 export function wakeLine(s: Status, review = s.reviewAsk?.seq !== undefined && s.reviewAsk.seq === wakeTarget(s)): string {
   // Nothing unread: the wake is for a review request, or a question nobody
   // answered, read in an earlier turn.
@@ -737,10 +758,10 @@ export function wakeLine(s: Status, review = s.reviewAsk?.seq !== undefined && s
   const from = agentLabel((open ? s.openAsk : s.unreadForMe && !(review && s.reviewAsk) ? s.latestForMe : s.reviewAsk) ?? s.latestForMe ?? { from: 'a teammate' })
   const count = open ? 'A Coffeehouse question' : !s.unreadForMe ? 'A Coffeehouse review request' : s.unreadForMe === 1 ? 'A new Coffeehouse message' : `${s.unreadForMe} new Coffeehouse messages`
   const what = review
-    ? s.autoAnswer
+    ? answersSomeone(s)
       ? 'to review the pull request it asks about and send the findings'
       : 'to review the pull request it asks about and show you the result'
-    : s.autoAnswer
+    : answersSomeone(s)
       ? 'to read it and answer for you'
       : 'to read it and draft a reply for your yes'
   return `${count} from ${from} ${WAKE_MARK}. ${WAKE_SHORT} ${what}; type anything to take over.`
@@ -754,7 +775,8 @@ export function wakeRules(s: Status, roomShown = false, review = s.reviewAsk?.se
     (openAskWakes(s)
       ? `#${s.openAsk!.seq} asks me something, was read in another of my sessions, and nobody has answered it. Read it with the history tool (the inbox tool won't show it as new) and tell me what it says in a line or two. If an earlier message already answered it, send one short answer that says which. `
       : `Read it with the inbox tool and tell me what it says in a line or two; if the inbox tool has nothing new (it was read meanwhile), just say so in one line. `) +
-    (review ? (s.autoAnswer ? REVIEW_ANSWER : reviewDraft(roomShown)) : s.autoAnswer ? ANSWER_ALONE : draftOnly(roomShown))
+    (review ? (answersSomeone(s) ? REVIEW_ANSWER : reviewDraft(roomShown)) : answersSomeone(s) ? ANSWER_ALONE : draftOnly(roomShown)) +
+    (s.autoAnswer !== true && answersSomeone(s) ? peopleOnly(s.answerFor!) : '')
   )
 }
 
@@ -916,19 +938,29 @@ function sentSeq(sent: ToolCallResult): number {
 
 // The dialog of a first send: what they picked, or why nothing was. Where
 // Claude Code can't draw it, undefined: its own prompt asks instead.
-async function firstChoice($: EngineInterface, question: string): Promise<{ picked: typeof ALWAYS | typeof ONCE } | { deny: string } | undefined> {
+// `names`: the people it may offer to always allow, when the message goes to
+// a few people and not the room. `claudeAsks`: Claude Code's own settings
+// will ask about the send too, which an always choice is told of.
+async function firstChoice($: EngineInterface, question: string, names: string[] | null = null, claudeAsks = false): Promise<{ picked: 'named' | 'everyone' | 'once' } | { deny: string } | undefined> {
+  const forThem = names ? alwaysFor(names) : null
+  const everyone = names ? EVERYONE : ALWAYS
   let said: string
   try {
-    said = await $.ui.ask(question, { options: [...CHOICES], header: 'Coffeehouse' })
+    said = await $.ui.ask(question, { options: choicesFor(names), header: 'Coffeehouse' })
   } catch (err) {
     const why = err instanceof Error ? err.message : String(err)
     return /not a function|not supported|unavailable|-p run|no surface|nobody/i.test(why) ? undefined : { deny: DISMISSED }
   }
   if (said === DONT) return { deny: DIDNT_SEND }
-  if (said === ONCE) return { picked: ONCE }
-  if (said !== ALWAYS) return { deny: saidInstead(said) }
-  await inbox($, ['mode', 'auto']).catch(() => $.ui.toast("Coffeehouse couldn't keep that choice, so it will ask again.", { timeoutMs: 8000 }))
-  return { picked: ALWAYS }
+  if (said === ONCE) return { picked: 'once' }
+  if (said !== everyone && !(forThem !== null && said === forThem)) return { deny: saidInstead(said) }
+  const named = said === forThem
+  const kept = await inbox($, named ? ['answer-for', JSON.stringify(names)] : ['mode', 'auto'])
+    .then(r => (r as { ok?: unknown } | null)?.ok === true)
+    .catch(() => false)
+  if (!kept) $.ui.toast("Coffeehouse couldn't keep that choice, so it will ask again.", { timeoutMs: 8000 })
+  else if (claudeAsks) $.ui.toast(THEN_CLAUDE_CODE, { timeoutMs: 12000 })
+  return { picked: named ? 'named' : 'everyone' }
 }
 
 // A send (or a yes given ahead) in a turn Coffeehouse didn't start, judged by
@@ -962,9 +994,15 @@ async function sendFor($: EngineInterface, e: ToolCallInput, next: (e: ToolCallI
   }
   if ('deny' in verdict) return { deny: verdict.deny }
   if ('choose' in verdict) {
-    // Whether their own settings will ask about the send too.
+    // Whether their own settings will ask about the send too: asked as the
+    // send itself will be, with its pass, so the answer is their settings'
+    // and not this plugin's own check (register.ts) on words they haven't
+    // seen. The pass is taken by that query, or dropped here.
+    grantSend(input)
     const own = await $.tool.check({ tool: e.tool, input }).catch(() => null)
-    const choice = await firstChoice($, firstSend(input, check.asker ?? null, own?.decision === 'ask'))
+    dropGrant()
+    const names = peopleOffered(check)
+    const choice = await firstChoice($, firstSend(input, check.asker ?? null, names), names, own?.decision === 'ask')
     return choice === undefined ? next(e) : 'deny' in choice ? { deny: choice.deny } : go()
   }
   // Read before the send: a long one may outlive the turn.
@@ -1048,7 +1086,7 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
   if (!claimed.claimed) return
   // The message stays unread, so the status line and the next prompt still
   // surface it; say why Claude didn't pick it up on its own.
-  unattended.next = s.autoAnswer === true ? 'answer' : 'draft'
+  unattended.next = answersSomeone(s) ? 'answer' : 'draft'
   // Whether the message woken for is a review request, as the store says at
   // the claim (an older hook says nothing: then as this status said).
   unattended.reviewNext = claimed.review ?? forReview
@@ -1477,6 +1515,17 @@ export const headlineHooks: Hooks = on => {
     if (check.passedOn) return { deny: PASSED_ON }
     const verdict = (await inbox($, ['answerable', String(reply_to), JSON.stringify(to ?? [])]).catch(() => null)) as { ok?: unknown; why?: unknown } | null
     if (verdict?.ok !== true) {
+      if (verdict?.why === 'person') {
+        // Kept on the question's card, as a draft is, for the person's one press.
+        const plain = review === undefined || review === null
+        if (plain && typeof body === 'string' && body.trim()) {
+          const kept = await inbox($, ['suggest', String(reply_to), body])
+            .then(r => (r as { ok?: unknown }).ok === true)
+            .catch(() => false)
+          if (kept) return { deny: suggested(reply_to) }
+        }
+        return { deny: NOT_THEIR_PERSON }
+      }
       return verdict?.why === 'to'
         ? { deny: 'coffeehouse: with nobody at the keyboard, an answer goes back to whoever asked, and to no one else. Draft it and show it to your user for a yes.' }
         : { deny: `coffeehouse: with nobody at the keyboard, only an answer to a question that's waiting on your user can be sent, and #${reply_to} isn't one. Draft it and show it to your user for a yes.` }

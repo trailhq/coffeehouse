@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { ANSWERS_WAIT, NOBODY_ANSWERS, answeredPassed, askedToSend, firstSend, forgetSaid, judge, laterTopic, namesIn, namesNearly, notePress, offeredReaction, placeIn, seen, shownIn, takePress, typedBy, words } from '../hooks/one-yes'
+import { ANSWERS_WAIT, NOBODY_ANSWERS, answeredPassed, askedToSend, firstSend, forgetSaid, judge, laterTopic, namesIn, namesNearly, notePress, offeredReaction, placeIn, seen, shownIn, takePress, typedBy, words, ALSO_EVERYONE, ALSO_NAMED, ALWAYS, DONT, EVERYONE, ONCE, THEN_CLAUDE_CODE, alwaysFor, choicesFor, firstLater, namesPeople, opensUp, PEOPLE_AND_MODE_REASON, PEOPLE_REASON } from '../hooks/one-yes'
 
 const SEND = 'mcp__plugin_coffeehouse_coffeehouse__send'
 
@@ -502,13 +502,60 @@ for (const words of ['fix the dark mode toggle', 'run the auto formatter', 'swit
   })
 }
 
-test('the first-send dialog says what Always allow covers and how to change it', () => {
+test('the first-send dialog is the message and one line on what an always choice adds', () => {
   const q = firstSend({ to: ['Anay'], body: 'Please review PR 193.' })
-  expect(q).toContain('Decisions, permissions and access always wait for you.')
-  expect(q).toContain('/coffeehouse:mode auto or /coffeehouse:mode manual')
-  expect(q.endsWith('Send it?')).toBe(true)
-  expect(q).not.toContain('Claude Code may then ask')
-  expect(firstSend({ body: 'x' }, null, true)).toContain("don't ask again")
+  expect(q).toBe(`Message to Anay:\n\n"Please review PR 193."\n\nAlways allow also answers teammates' questions without you. Change with /coffeehouse:mode.\n\nSend it?`)
+  const named = firstSend({ to: ['Anay'], body: 'x' }, null, ['Anay'])
+  expect(named).toBe('Message to Anay:\n\n"x"\n\nAlways allow also answers their questions without you. Change with /coffeehouse:mode.\n\nSend it?')
+  // Claude Code's own prompt is a toast after an always choice, not a
+  // sentence in the box.
+  for (const text of [q, named, firstLater({ to: ['Anay'], about: 'PR 193' })]) expect(text).not.toContain('Claude Code')
+  expect(firstLater({ to: ['Anay'], about: 'PR 193' })).toBe(`A message to Anay about PR 193, once it's ready.\n\n${ALSO_EVERYONE}\n\nSend it then without asking you again?`)
+  expect(THEN_CLAUDE_CODE).toContain("don't ask again")
+  expect(ALSO_NAMED.length).toBeLessThan(100)
+})
+
+test('the options name the people first when there are people to name', () => {
+  expect(alwaysFor(['Anay'])).toBe('Always allow for Anay (recommended)')
+  expect(choicesFor(['Anay', 'Maya'])).toEqual(['Always allow for Anay, Maya (recommended)', EVERYONE, ONCE, DONT])
+  expect(choicesFor(null)).toEqual([ALWAYS, ONCE, DONT])
+  expect(choicesFor([])).toEqual([ALWAYS, ONCE, DONT])
+  expect(EVERYONE).toBe('Always allow for everyone')
+  // $.ui.ask takes two to four options.
+  expect(choicesFor(['A', 'B', 'C']).length).toBe(4)
+})
+
+// --- People they always allow ---
+
+const ASK_ANAY = { kind: 'ask', to: ['Anay'], body: 'Please review PR 193.' }
+const saidIt = { prompts: ['ask anay to review PR 193'], before: '', answer: '', earlier: [] } as any
+test('a typed send to people they always allow goes in any mode; to anyone else it is as the mode says', () => {
+  for (const mode of [null, 'manual', 'auto'] as const) expect(judge({ mode, named: true }, ASK_ANAY, true, saidIt)).toEqual({ go: 'asked' })
+  expect(judge({ mode: null }, ASK_ANAY, true, saidIt)).toEqual({ choose: true })
+  expect(judge({ mode: 'manual' }, ASK_ANAY, true, saidIt)).toEqual({ held: true })
+})
+test("always allowing a person doesn't skip the other checks", () => {
+  // Looks like a secret: asked about when typed, refused otherwise.
+  expect(judge({ mode: null, named: true, secret: true }, ASK_ANAY, true, saidIt)).toEqual({ held: true })
+  expect('deny' in judge({ mode: null, named: true, secret: true }, ASK_ANAY, false, saidIt)).toBe(true)
+  // A decision of theirs is waiting: only the person's own answer goes.
+  const waiting = { mode: 'manual', named: true, waiting: { seq: 4, from: 'Anay' } } as const
+  expect(judge(waiting, { kind: 'tell', to: ['Anay'], body: 'Yes, merge it.' }, true, { prompts: ['fix the build'], before: '', answer: '', earlier: [] } as any)).toEqual({ held: true, ask: true })
+  expect('deny' in judge(waiting, { kind: 'tell', to: ['Anay'], body: 'Yes, merge it.' }, false, saidIt)).toBe(true)
+  // A message nobody asked for: held in a typed turn, refused otherwise.
+  const unasked = { prompts: ['fix the build'], before: '', answer: '', earlier: [] } as any
+  expect(judge({ mode: 'manual', named: true }, ASK_ANAY, true, unasked)).toEqual({ held: true })
+  expect('deny' in judge({ mode: null, named: true }, ASK_ANAY, false, unasked)).toBe(true)
+  // A reviewer's decisions are always shown first.
+  expect(judge({ mode: null, named: true }, { ...ASK_ANAY, review: { kind: 'decisions' } }, true, saidIt)).toEqual({ held: true })
+})
+test("a question from someone they always allow is answered from what the agent knows, and nobody else's is", () => {
+  const answer = { kind: 'answer', reply_to: 4, body: 'It retries three times.' }
+  const unasked = { prompts: ['fix the build'], before: '', answer: '', earlier: [] } as any
+  expect(judge({ mode: 'manual', named: true, answers: true, open: true, asker: 'Anay' }, answer, true, unasked)).toEqual({ go: 'answer' })
+  expect(judge({ mode: null, named: true, answers: true, open: true, asker: 'Anay' }, answer, false, unasked)).toEqual({ go: 'answer' })
+  expect(judge({ mode: 'manual', answers: false, open: true, asker: 'Sam' }, answer, true, unasked)).toEqual({ held: true })
+  expect(judge({ mode: null, answers: false, open: true, asker: 'Sam' }, answer, false, unasked)).toEqual({ held: true })
 })
 
 const MODE = 'mcp__plugin_coffeehouse_coffeehouse__mode'
@@ -535,4 +582,38 @@ test('only the person turns auto on, or lets a message go later', async ($, on) 
   await typed($, '/coffeehouse:mode auto')
   expect((await check2(MODE, auto)).decision).toBe('allow')
   expect((await check2(MODE, { ...auto, answer_here: true })).decision).toBe('ask')
+})
+
+test('naming a person to always allow is the person\'s to do: asked about in a turn they typed, refused in any other', async ($, on) => {
+  settings(on, 'allow')
+  const check2 = (input: object, agentId?: string) => $.tool.check({ tool: MODE, input, tool_use_id: 'tu4', ...(agentId && { agentId }) } as any)
+  const name = { answer_for: ['Rushabh'] }
+  expect(opensUp(name)).toBe(true)
+  expect(opensUp({ answer_for: [] })).toBe(false)
+  expect(opensUp({ stop_answering_for: ['Rushabh'] })).toBe(false)
+  expect(opensUp({ answer_for: 'Rushabh' })).toBe(true)
+  expect(namesPeople({ answer_for: ['Rushabh', 'Maya'] })).toEqual(['Rushabh', 'Maya'])
+  // A turn nobody typed (a woken turn, a finished task): refused.
+  await typed($, 'a task finished', { kind: 'task-notification' })
+  expect((await check2(name)).decision).toBe('deny')
+  // Taking someone off gives nothing away.
+  expect((await check2({ stop_answering_for: ['Rushabh'] })).decision).toBe('allow')
+  // A turn they typed: Coffeehouse's own question, naming who.
+  await typed($, 'always allow rushabh')
+  const asked = await check2(name)
+  expect(asked.decision).toBe('ask')
+  expect(asked.reason).toBe(PEOPLE_REASON)
+  // A subagent is never the person.
+  expect((await check2(name, 'agent-1')).decision).toBe('deny')
+  await answered($, 'Done.')
+  // No command names a person: the command that turns auto on doesn't skip it.
+  await typed($, '/coffeehouse:mode auto')
+  const both = await check2({ mode: 'auto', ...name })
+  expect(both.decision).toBe('ask')
+  expect(both.reason).toBe(PEOPLE_AND_MODE_REASON)
+})
+test("naming a person is refused when the person's own settings refuse the tool", async ($, on) => {
+  settings(on, 'deny')
+  await typed($, 'always allow rushabh')
+  expect((await $.tool.check({ tool: MODE, input: { answer_for: ['Rushabh'] }, tool_use_id: 'tu5' } as any)).decision).toBe('deny')
 })

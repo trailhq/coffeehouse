@@ -999,6 +999,10 @@ test("the answerable step says whether a question is waiting on the person", () 
   store.appendMessage(ask(3, { to: ["Riley"] }));
   const answerable = (seq, to = []) =>
     JSON.parse(execFileSync(process.execPath, [HOOK, "answerable", String(seq), JSON.stringify(to)], { env: { PATH: process.env.PATH, HOME: home, CLAUDE_PROJECT_DIR: folder } }).toString());
+  // Each answer is checked against whoever asked (people.mjs): with nobody
+  // answered without the person, none goes.
+  assert.deepEqual(answerable(2), { ok: false, why: "person" });
+  updateSettings(path.join(home, ".coffeehouse"), { autoAnswer: true });
   assert.deepEqual(answerable(2), { ok: true });
   assert.deepEqual(answerable(2, ["Priya"]), { ok: true }, "back to whoever asked");
   assert.deepEqual(answerable(2, ["Riley"]), { ok: false, why: "to" }, "to someone else");

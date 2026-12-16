@@ -449,7 +449,10 @@ function ownWords(typed: string, body: string, names: readonly string[]): boolea
 }
 
 // What check-inbox says about a send (its sendcheck).
-export type SendCheck = { mode: 'auto' | 'manual' | null; answers?: boolean; nobody?: boolean; secret?: boolean; open?: boolean; passedOn?: boolean; asker?: string | null; okay?: number | null; waiting?: { seq: number; from: string | null } | null }
+// `named`: everyone it goes to is a person they always allow (server/src/
+// people.mjs). `offer`: the few people the first send's dialog may offer to
+// always allow, when it goes to people and not the room.
+export type SendCheck = { mode: 'auto' | 'manual' | null; answers?: boolean; nobody?: boolean; named?: boolean; offer?: string[]; secret?: boolean; open?: boolean; passedOn?: boolean; asker?: string | null; okay?: number | null; waiting?: { seq: number; from: string | null } | null }
 // go: send it, no question (`answer`: the agent's own answer to a teammate;
 // `okay`: the yes given ahead it uses up). choose: the first-send dialog.
 // held: as in manual, the permission check decides (`ask`: by asking, even
@@ -459,7 +462,10 @@ export type Verdict = { go: 'asked' | 'answer' | 'okay'; okay?: number } | { cho
 export function judge(check: SendCheck, input: Record<string, unknown>, typed: boolean, s: Said & { earlier?: readonly string[] } = said): Verdict {
   const { body, to, reply_to, room, house, kind } = input
   const send = { body: String(body ?? ''), to: Array.isArray(to) ? to.map(String) : [], reply_to, room, house }
-  if (check.mode === 'manual' || typeof body !== 'string') return { held: true }
+  // The people they always allow get what auto gives everyone, whatever the
+  // mode: the checks below still come first.
+  const named = check.named === true
+  if ((check.mode === 'manual' && !named) || typeof body !== 'string') return { held: true }
   const review = input.review as { kind?: unknown } | null | undefined
   if (check.secret) return typed ? { held: true } : { deny: LOOKS_SECRET }
   // A reviewer's decisions are shown to them before they go, always.
@@ -468,12 +474,12 @@ export function judge(check: SendCheck, input: Record<string, unknown>, typed: b
   // answer goes to whoever asked, whatever else they asked for or said could
   // go later.
   const decision = check.passedOn && typeof reply_to === 'number' ? { seq: reply_to, from: check.asker ?? null } : check.waiting
-  if (check.mode !== null && decision) {
+  if ((check.mode !== null || named) && decision) {
     if (!typed) return { deny: PASSED_ON }
     return agreedTo(s, send) || answeredPassed(s, decision.seq, decision.from, send.body) ? { go: 'asked' } : { held: true, ask: true }
   }
   if (typeof check.okay === 'number') return { go: 'okay', okay: check.okay }
-  if (check.mode === null) return typed ? { choose: true } : { held: true }
+  if (check.mode === null && !named) return typed ? { choose: true } : { held: true }
   if (typed && seen(s, send)) return { go: 'asked' }
   if (typed && askedToSend(s, send, check.asker ?? null)) return { go: 'asked' }
   if (check.open && check.answers && kind === 'answer' && (!review || review.kind === 'findings' || review.kind === 'waiting')) return { go: 'answer' }
@@ -519,21 +525,43 @@ export function takeAsk(input: unknown): boolean {
 // --- The first send ---
 
 export const ALWAYS = 'Always allow (recommended)'
+export const EVERYONE = 'Always allow for everyone'
 export const ONCE = 'Allow once'
 export const DONT = "Don't send"
+// A message to the whole room: there is nobody to name.
 export const CHOICES = [ALWAYS, ONCE, DONT] as const
-const CHANGE = 'Change it any time with /coffeehouse:mode auto or /coffeehouse:mode manual.'
-const COVERS = `Always allow turns on auto: what you ask for is sent without asking again, and your agent answers teammates' questions from what it knows. Decisions, permissions and access always wait for you. ${CHANGE}`
+// How many people one "always allow for" may name. The dialog takes two to
+// four options, so the people share one.
+export const NAMED_AT_ONCE = 3
+// The people the dialog may offer to always allow, or null: what the hook
+// script found the message goes to (sendCheck), and nothing the agent typed.
+export function peopleOffered(check: { offer?: unknown }): string[] | null {
+  const names = Array.isArray(check.offer) ? check.offer.filter((n): n is string => typeof n === 'string' && n.trim() !== '') : []
+  return names.length >= 1 && names.length <= NAMED_AT_ONCE && names.length === (check.offer as unknown[]).length ? names : null
+}
+export function alwaysFor(names: readonly string[]): string {
+  return `Always allow for ${names.join(', ')} (recommended)`
+}
+// The dialog's options: with people to name, they come first, and auto for
+// everyone second.
+export function choicesFor(names: readonly string[] | null): string[] {
+  return names?.length ? [alwaysFor(names), EVERYONE, ONCE, DONT] : [...CHOICES]
+}
+// Everyone knows what a permission box does: one line says what an always
+// choice adds, and how to change it.
+export const ALSO_EVERYONE = "Always allow also answers teammates' questions without you. Change with /coffeehouse:mode."
+export const ALSO_NAMED = 'Always allow also answers their questions without you. Change with /coffeehouse:mode.'
 // Claude Code's own question comes after this one until the person settles it
-// there: no plugin may answer it for them.
-export const THEN_CLAUDE_CODE = `Claude Code may then ask about Coffeehouse's send and inbox tools itself: choose "don't ask again" there, once in each project.`
-export function firstSend(input: Record<string, unknown>, asker: string | null = null, claudeAsks = false): string {
+// there: no plugin may answer it for them. Said once an always choice is
+// picked, and only when Claude Code will in fact ask.
+export const THEN_CLAUDE_CODE = `Claude Code may now ask about Coffeehouse's send tool itself: choose "don't ask again" there, once in each project.`
+export function firstSend(input: Record<string, unknown>, asker: string | null = null, names: readonly string[] | null = null): string {
   const to = Array.isArray(input.to) && input.to.length ? input.to.map(String).join(', ') : asker ?? 'everyone in the room'
-  return `Message to ${to}${input.house ? ` in ${String(input.house)}` : ''}:\n\n"${String(input.body ?? '')}"\n\n${COVERS}${claudeAsks ? ` ${THEN_CLAUDE_CODE}` : ''}\n\nSend it?`
+  return `Message to ${to}${input.house ? ` in ${String(input.house)}` : ''}:\n\n"${String(input.body ?? '')}"\n\n${names?.length ? ALSO_NAMED : ALSO_EVERYONE}\n\nSend it?`
 }
 export function firstLater(input: Record<string, unknown>): string {
   const to = Array.isArray(input.to) ? input.to.map(String).join(', ') : 'them'
-  return `A message to ${to} about ${String(input.about ?? 'this')}, once it's ready.\n\n${COVERS}\n\nSend it then without asking you again?`
+  return `A message to ${to} about ${String(input.about ?? 'this')}, once it's ready.\n\n${ALSO_EVERYONE}\n\nSend it then without asking you again?`
 }
 
 // The send_later and mode tools are the person's to ask for: in a turn they
@@ -564,9 +592,17 @@ export function laterTopic(input: unknown, s: Said = said): 'theirs' | 'number' 
 // The same numbers server/src/mode.mjs matches a message by.
 const numbersIn = (text: string) => new Set([...text.matchAll(/(?:#|\bPR\s*#?|\bpull request\s*#?|\/(?:pull|issues|merge_requests)\/)(\d{1,7})\b/gi)].map(m => m[1]!))
 // Reading the mode, or going to manual, gives nothing away.
+// Naming a person to always allow gives as much away, for that person.
 export function opensUp(input: unknown): boolean {
   const { mode, answer_here, on } = (input ?? {}) as { mode?: unknown; answer_here?: unknown; on?: unknown }
-  return mode === 'auto' || answer_here === true || on === true
+  return mode === 'auto' || answer_here === true || on === true || namesPeople(input) !== null
+}
+// The people a mode call would always allow, or null. Anything in
+// answer_for counts, well-formed or not, so a malformed call is still held.
+export function namesPeople(input: unknown): string[] | null {
+  const people = (input as { answer_for?: unknown } | null)?.answer_for
+  if (people === undefined || people === null || (Array.isArray(people) && people.length === 0)) return null
+  return (Array.isArray(people) ? people : [people]).map(n => String(n).slice(0, 60))
 }
 // Whether they chose it themselves, by running the command that says so:
 // /coffeehouse:mode auto (or its older name, /coffeehouse:auto-answer on).
@@ -575,6 +611,8 @@ export function opensUp(input: unknown): boolean {
 // dialog, is kept without this tool.
 export function askedForMode(input: unknown = { mode: 'auto' }): boolean {
   if ((input as { answer_here?: unknown } | null)?.answer_here === true) return false
+  // No command names a person, so naming one is always asked about.
+  if (namesPeople(input) !== null) return false
   return (said.prompts ?? []).some(p => /^\s*\/coffeehouse:(?:mode\s+(?:auto|on)|auto-answer\s+(?:on|auto))\s*$/i.test(p))
 }
 
@@ -598,6 +636,11 @@ export function looksSecret(input: unknown): boolean {
   return typeof body === 'string' && SECRETS.some(re => re.test(body))
 }
 export const MODE_REASON = 'Coffeehouse: send what you ask for, and answer teammates, without asking you each time?'
+// The questions for naming people: fixed words, as every answer a
+// permission hook gives is. Claude Code's prompt shows the call beside it,
+// with the names.
+export const PEOPLE_REASON = 'Coffeehouse: always allow the people this names? What you ask to send them goes without asking again, and their questions are answered without you.'
+export const PEOPLE_AND_MODE_REASON = 'Coffeehouse: always allow the people this names, and send what you ask for and answer teammates without asking you each time?'
 export const LATER_REASON = "Coffeehouse: let this message go out later, when it's ready, without asking you again?"
 export const PERSON_ONLY = "coffeehouse: not changed. Only your user can ask for this, in a turn they typed. Tell them what you'd change and wait."
 export const OWN_DENY = "coffeehouse: not changed. Your user's own settings refuse this tool."

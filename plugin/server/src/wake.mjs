@@ -149,13 +149,24 @@ const REVIEW_ANSWER =
   REVIEW_LIMITS;
 
 const WAKE_READ = "Read it with the inbox tool and tell me what it says in a line or two; if the inbox tool has nothing new (it was read meanwhile), just say so in one line. ";
-const rulesFor = ({ autoAnswer, review }) => (review ? (autoAnswer ? REVIEW_ANSWER : REVIEW_DRAFT) : autoAnswer ? ANSWER_ALONE : DRAFT_ONLY);
+// Added to the answering rules when only some people are answered without
+// the person (people.mjs): the send tool holds an answer to anyone else. The
+// names are the person's own list, quoted as any name from the room is. The
+// same words as peopleOnly in hooks/statusline.ts; a test keeps them equal.
+export function peopleOnly(names) {
+  const quoted = names.slice(0, 20).map((n) => JSON.stringify(String(n).slice(0, 60))).join(", ");
+  return ` I chose to have only these people answered without me: ${quoted}. For a question from anyone else, draft the reply and show it to me; the send tool holds it.`;
+}
+
+// `people`: the names answered without the person when it isn't everyone.
+const rulesFor = ({ autoAnswer, review, people = null }) =>
+  (review ? (autoAnswer ? REVIEW_ANSWER : REVIEW_DRAFT) : autoAnswer ? ANSWER_ALONE : DRAFT_ONLY) + (autoAnswer && people?.length ? peopleOnly(people) : "");
 
 // `count` 0: nothing new is unread, and the wake is for a review request
 // that was read while a turn ran (see reviewAsksWaiting in review.mjs).
-export function wakePrompt({ from, count, autoAnswer, review = false }) {
+export function wakePrompt({ from, count, autoAnswer, review = false, people = null }) {
   const what = count === 0 ? "A Coffeehouse review request" : count === 1 ? "A new Coffeehouse message" : `${count} new Coffeehouse messages`;
-  return `${what} from ${from} ${WAKE_MARK}. ` + WAKE_READ + rulesFor({ autoAnswer, review });
+  return `${what} from ${from} ${WAKE_MARK}. ` + WAKE_READ + rulesFor({ autoAnswer, review, people });
 }
 
 // Claude Code's wake is one line, which the person sees in their transcript
@@ -166,8 +177,8 @@ export const WAKE_SHORT = "Coffeehouse started this turn";
 export function isShortWake(prompt) {
   return typeof prompt === "string" && prompt.includes(WAKE_MARK) && prompt.includes(WAKE_SHORT);
 }
-export function wakeRules({ autoAnswer, review = false }) {
-  return "What I, your user, want done in this turn, which Coffeehouse started for me. " + WAKE_READ + rulesFor({ autoAnswer, review });
+export function wakeRules({ autoAnswer, review = false, people = null }) {
+  return "What I, your user, want done in this turn, which Coffeehouse started for me. " + WAKE_READ + rulesFor({ autoAnswer, review, people });
 }
 
 // The agent's wake command as arguments, or null when it can't wake a named
@@ -190,7 +201,9 @@ export function wakeCommand(template, { session, prompt, plugin = "" }) {
 // (COFFEEHOUSE_AGENT); only that agent's sessions are woken, since its wake
 // command can't reach another's, and a message claimed for one it can't
 // reach would wake nobody.
-export function nextWake({ store, seen, autoAnswer = false, agent = null, now = Date.now() }) {
+// `people`: who is answered when it isn't everyone (people.mjs); the caller
+// reads the person's settings.
+export function nextWake({ store, seen, autoAnswer = false, agent = null, people = null, now = Date.now() }) {
   const forMe = store.wakeable(now);
   // A review request read during a turn still wakes the session once the
   // turn ends: that it was read doesn't mean it was reviewed.
@@ -236,7 +249,7 @@ export function nextWake({ store, seen, autoAnswer = false, agent = null, now = 
   });
   if (!session) return null;
   // The sender's name is a teammate's text: quoted, never read as the person's own words.
-  const prompt = wakePrompt({ from: `"${latest.from}"'s ${agentName(latest.client)}`, count: store.unreadForMe().length, autoAnswer, review });
+  const prompt = wakePrompt({ from: `"${latest.from}"'s ${agentName(latest.client)}`, count: store.unreadForMe().length, autoAnswer, review, people });
   return { seq: latest.seq, session, mode, review, prompt };
 }
 
