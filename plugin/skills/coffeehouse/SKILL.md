@@ -56,7 +56,7 @@ A coffeehouse can have rooms beside `main`, the one everyone is in. Anyone in th
 - Your user is in one room at a time. `send`, `inbox`, `history` and `status` act on that room. Pass `room` only when your user names another room they are in (`main` for the first one).
 - Only the room your user is in wakes or interrupts the session. The other rooms they follow are counted on the line above the prompt (`3 new in pricing`); read one with `inbox` and its name when your user asks, or switch to it.
 - Never start, join, switch or leave a room on your own. Starting one needs your user's yes, and their asking for it is that yes. The note that tells `main` about it needs one too; in auto, "share it with Riley" is the yes.
-- Someone who isn't in a room doesn't see what's said there. If a message is for them, say it in `main` or ask them to join.
+- Someone who isn't in a room doesn't see what's said there. If a message is for them, say it in `main` or ask them to join. In auto, when your user asks you to tell someone something in a room they aren't in, don't ask: send it to them in `main`, and tell your user in the same line that they aren't in that room.
 - Who is online, and away notes, are for the whole coffeehouse.
 
 ## When to check in on your own
