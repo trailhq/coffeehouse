@@ -101,6 +101,7 @@ assert.equal(res.status, 200);
 const opened = await openSnapshot((await res.json()).data, key);
 assert.deepEqual(opened.entries, buildSnapshot(fs.readFileSync(transcript, "utf8"), { repoDir: repo }).entries);
 assert.equal(opened.title, share.topic);
+assert.equal(opened.by, "Anay", "the page names who shared it");
 const [saved] = shares(anayHome);
 assert.equal(saved.room, room);
 assert.equal(saved.session, "s-anay");

@@ -1133,7 +1133,8 @@ tool(
     };
     let sealed;
     try {
-      sealed = await sealSnapshot(snapshot);
+      // The page names who shared it (by): the snapshot is all it has.
+      sealed = await sealSnapshot({ ...snapshot, by: name });
       const put = await uploadSnapshot(room, sealed.data);
       if (put === "unsupported") return undo(SHARE_UNSUPPORTED(relayUrl));
       if (put === "too big") return undo("This session is too long to share (the page holds about 4 MB).");
