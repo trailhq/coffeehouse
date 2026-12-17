@@ -232,6 +232,24 @@ test("the folded name's rooms become the kept name's", opts, async () => {
   assert.deepEqual(laptop.last("rooms").rooms[0].members, ["Sam"], "the rooms list is told");
 });
 
+test("for the counts, a folded name is the person it stands for: not a member of its own, and its installs are theirs", opts, async () => {
+  const { room, connect, say, codeFor } = await setup();
+  const laptop = await connect("Sam", LAPTOP);
+  const desktop = await connect("Sam tmp", DESKTOP);
+  await connect("Ana", STRANGER);
+  room.sql.exec(`INSERT INTO member_installs (name, tag, seen_at) VALUES (?, 'L', 5), (?, 'D', 1), (?, 'L', 9)`, nameSkeleton("Sam"), nameSkeleton("Sam tmp"), nameSkeleton("Sam tmp"));
+  const members = () => room.roomNow({ rid: null, name: nameSkeleton("Sam"), messages: 0 }).members.sort();
+  assert.equal(members().length, 3, "two entries for one person: the bug");
+
+  await say(desktop, { type: "link", code: await codeFor(laptop) });
+  assert.deepEqual(members(), [nameSkeleton("Ana"), nameSkeleton("Sam")].sort());
+  assert.deepEqual(
+    room.sql.exec(`SELECT name, tag, seen_at FROM member_installs ORDER BY tag`).toArray().map((r) => [r.name, r.tag, r.seen_at]),
+    [[nameSkeleton("Sam"), "D", 1], [nameSkeleton("Sam"), "L", 9]],
+    "an install both names were seen on is one, last seen when either was",
+  );
+});
+
 test("a room that requires sign-in gives no link codes", opts, async () => {
   const { say } = await setup({ requireSignIn: true });
   // Nobody unsigned gets in there, so this stands in for a signed-in device.

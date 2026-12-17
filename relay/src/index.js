@@ -672,7 +672,9 @@ export class Room extends DurableObject {
     const now = Date.now();
     return {
       self: name,
-      members: read(() => (rid ? this.sql.exec(`SELECT name FROM room_members WHERE rid = ?`, rid) : this.sql.exec(`SELECT name FROM members`)).toArray().map((r) => r.name)),
+      // A name folded into another (aliases.js) stays reserved in members but
+      // is the same person: not a member of its own.
+      members: read(() => (rid ? this.sql.exec(`SELECT name FROM room_members WHERE rid = ?`, rid) : this.sql.exec(`SELECT name FROM members WHERE name NOT IN (SELECT name FROM aliases)`)).toArray().map((r) => r.name)),
       stored: read(() => this.sql.exec(`SELECT name, tag FROM member_installs`).toArray().map((r) => ({ name: r.name, tag: r.tag }))),
       live: read(() =>
         this.live()
@@ -713,6 +715,17 @@ export class Room extends DurableObject {
       this.sql.exec(`DELETE FROM member_installs WHERE name = ?`, skeleton);
     } catch (err) {
       console.error(`coffeehouse: couldn't forget ${skeleton}'s installs: ${err.message}`);
+    }
+  }
+
+  // A name folded into another (foldName): the installs it connected from
+  // are the kept name's. Only for the counts, so it never stands in the way.
+  moveInstalls(from, to) {
+    try {
+      this.sql.exec(`INSERT INTO member_installs (name, tag, seen_at) SELECT ?, tag, seen_at FROM member_installs WHERE name = ? ON CONFLICT (name, tag) DO UPDATE SET seen_at = MAX(seen_at, excluded.seen_at)`, to, from);
+      this.sql.exec(`DELETE FROM member_installs WHERE name = ?`, from);
+    } catch (err) {
+      console.error(`coffeehouse: couldn't move ${from}'s installs to ${to}: ${err.message}`);
     }
   }
 
@@ -911,6 +924,7 @@ export class Room extends DurableObject {
     // Its private-room keys go with it: room keys are wrapped per device,
     // so the device keeps reading the rooms it could.
     this.sql.exec(`UPDATE member_keys SET name = ? WHERE name = ?`, to, from);
+    this.moveInstalls(from, to);
     const toDisplay = this.displayOf(to, to);
     let moved = false;
     for (const { rid } of this.sql.exec(`SELECT rid FROM room_members WHERE name = ?`, from).toArray()) {
