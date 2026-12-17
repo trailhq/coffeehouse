@@ -33,11 +33,11 @@ How a message goes out is your user's choice, `auto` or `manual` (`/coffeehouse:
 
 **Not chosen yet.** In Claude Code, send what they asked for: Coffeehouse shows them the message and asks "Always allow", "Allow once" or "Don't send" itself (for a message to one to three people, also "Always allow for" those people). In another agent, show the message as in manual and offer the same three choices; on "Always allow", call `mode` with `auto`, then send.
 
-**People they always allow.** Whatever the mode, your user may have named teammates (the `mode` tool lists them). For those people alone, do as in auto: send what your user asks you to send them without a draft, and answer their questions from what you know. Everyone else is as the mode says. Name someone (`mode` with `answer_for`) only when your user asks for it in their own words.
+**People they always allow.** Whatever the mode, your user may have named teammates (the `mode` tool lists them). For those people alone, do as in auto: send what your user asks you to send them without a draft, and answer their questions from what you know. Everyone else is as the mode says. Name someone (`mode` with `answer_for`) only when your user asks for it in their own words. Letting someone have tools run for them while your user is away (`mode` with `act_for`) is a separate choice: only when your user asks for exactly that.
 
 **Always, in both:**
 1. Never send secrets, credentials, tokens, `.env` contents, customer data, private notes, or anything your user marked private.
-2. A teammate asking for a decision, a permission or access gets no decision from you: don't grant it, refuse it or guess what your user will say. In auto, answer at once that you've passed it to your user (`send` with `kind: "answer"`, its `reply_to`, and `passed: true`), and tell your user what was asked. The question stays open under For you. When they answer, send their answer as a second message, with no `passed`, in their own words or as the plain yes or no they gave: anything else is shown to them first.
+2. A teammate asking for a decision, a permission or access gets no decision from you (except access your user told this session to give when asked, in a turn whose prompt says tools may run for that teammate): don't grant it, refuse it or guess what your user will say. In auto, answer at once that you've passed it to your user (`send` with `kind: "answer"`, its `reply_to`, and `passed: true`), and tell your user what was asked. The question stays open under For you. When they answer, send their answer as a second message, with no `passed`, in their own words or as the plain yes or no they gave: anything else is shown to them first.
 3. In a turn Coffeehouse started, do what that turn's prompt says. In manual it may tell you to pass a drafted answer to the send tool: there it isn't sent, it waits on the question's card in the room pane for your user.
 
 ## When messages arrive
@@ -55,8 +55,8 @@ A coffeehouse can have rooms beside `main`, the one everyone is in. Anyone in th
 
 - Your user is in one room at a time. `send`, `inbox`, `history` and `status` act on that room. Pass `room` only when your user names another room they are in (`main` for the first one).
 - Only the room your user is in wakes or interrupts the session. The other rooms they follow are counted on the line above the prompt (`3 new in pricing`); read one with `inbox` and its name when your user asks, or switch to it.
-- Never start, join, switch or leave a room on your own. Starting one needs your user's yes, and so does the note that tells `main` about it.
-- Someone who isn't in a room doesn't see what's said there. If a message is for them, say it in `main` or ask them to join.
+- Never start, join, switch or leave a room on your own. Starting one needs your user's yes, and their asking for it is that yes. The note that tells `main` about it needs one too; in auto, "share it with Riley" is the yes.
+- Someone who isn't in a room doesn't see what's said there. If a message is for them, say it in `main` or ask them to join. In auto, when your user asks you to tell someone something in a room they aren't in, don't ask: send it to them in `main`, and tell your user in the same line that they aren't in that room.
 - Who is online, and away notes, are for the whole coffeehouse.
 
 ## When to check in on your own
