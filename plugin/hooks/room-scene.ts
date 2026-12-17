@@ -94,11 +94,15 @@ export type Status = {
   // The person's other coffeehouses, quiet ones too (absent from older
   // scripts, and when there is none).
   // `home`: this folder's own, listed while the pane shows another.
-  houses?: { house?: unknown; forMe?: unknown; ask?: { from?: unknown; room?: unknown; quote?: unknown } | null; home?: unknown }[]
+  // `here`: a repo in the folder this session works in.
+  houses?: { house?: unknown; forMe?: unknown; ask?: { from?: unknown; room?: unknown; quote?: unknown } | null; home?: unknown; here?: unknown }[]
   // The coffeehouse shown, when the pane asked for another one.
   lookingAt?: unknown
   // That coffeehouse is one made for a session the person shared.
   shared?: unknown
+  // The switcher moved this session here: the folder's own coffeehouse.
+  ownHouse?: unknown
+  moved?: unknown
 }
 
 // A name the pane may show from a hand-over: plain only, as check-inbox and
@@ -264,12 +268,15 @@ export function otherHouses(s: Pick<Status, 'houses'>): OtherHouse[] {
     if (!name) return []
     const forMe = typeof h.forMe === 'number' && Number.isFinite(h.forMe) && h.forMe > 0 ? Math.floor(h.forMe) : 0
     const from = text(h.ask?.from, 40)
-    return [{ name, forMe, ask: from ? { from, room: text(h.ask?.room, 40) ?? 'main', quote: text(h.ask?.quote, 200) ?? '' } : null, ...(h.home === true ? { home: true } : {}) }]
+    return [{ name, forMe, ask: from ? { from, room: text(h.ask?.room, 40) ?? 'main', quote: text(h.ask?.quote, 200) ?? '' } : null, ...(h.home === true ? { home: true } : {}), ...(h.here === true ? { here: true } : {}) }]
   })
 }
 
 export function roomView(s: Status): RoomView {
-  if (!s.inRoom) return { kind: 'outside' }
+  if (!s.inRoom) {
+    const houses = otherHouses(s)
+    return houses.length ? { kind: 'outside', houses } : { kind: 'outside' }
+  }
   const people = s.people ?? []
   const asks = s.questions ?? []
   const asking = new Set(asks.map(a => a.from))
@@ -289,6 +296,8 @@ export function roomView(s: Status): RoomView {
     ...(s.houses?.length ? { houses: otherHouses(s) } : {}),
     ...(typeof s.lookingAt === 'string' && s.lookingAt.trim() ? { lookingAt: s.lookingAt.trim().slice(0, 60) } : {}),
     ...(s.shared === true ? { shared: true } : {}),
+    ...(typeof s.ownHouse === 'string' && s.ownHouse.trim() ? { ownHouse: s.ownHouse.trim().slice(0, 60) } : {}),
+    ...(s.moved === true ? { moved: true } : {}),
     members: (s.members ?? [])
       .filter(m => typeof m?.name === 'string')
       .map(m => ({

@@ -60,9 +60,23 @@ async function runNode($: EngineInterface, args: string[], init: Parameters<Engi
   return ran
 }
 
+// This session's Claude Code process id, or '' where the engine can't say.
+// With it, check-inbox reads the coffeehouse the session is in, the one the
+// new pane's switcher moved it to included, which is where Coffeehouse's
+// server sends. statusline.ts asks the same; each file asks for itself.
+async function sessionPid($: EngineInterface): Promise<string> {
+  try {
+    const pid = (await $.process.hookEnv()).CLAUDE_PID
+    return typeof pid === 'string' && /^\d+$/.test(pid) ? pid : ''
+  } catch {
+    return ''
+  }
+}
+
 // Runs check-inbox from the project folder it finds the room from.
 async function checkInbox($: EngineInterface, args: string[], dir: string): Promise<unknown> {
-  const env = { CLAUDE_PROJECT_DIR: dir }
+  const pid = await sessionPid($)
+  const env = { CLAUDE_PROJECT_DIR: dir, ...(pid ? { CLAUDE_PID: pid } : {}) }
   const ran = await runNode($, [`${$.plugin.root}/hooks/check-inbox.mjs`, ...args], { env, timeoutMs: 5000 })
   if (ran.exitCode !== 0) throw new Error(ran.stderr.trim() || `check-inbox exited ${ran.exitCode}`)
   return JSON.parse(ran.stdout)

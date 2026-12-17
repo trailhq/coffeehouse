@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentTag, clientFeatures } from "../../server/src/agent.mjs";
 import { cleanLabel } from "../../server/src/invite.mjs";
-import { MAIN_ROOM, Store, findHouse, otherHouses, roomNameFrom, adoptRooms, agentSessionDir, bindSession, boundProjectDir, homeDir, hookProjectDir, oldHomes, pluginVersion } from "../../server/src/store.mjs";
+import { MAIN_ROOM, Store, findHouse, forgetFocus, otherHouses, roomNameFrom, adoptRooms, agentSessionDir, bindSession, boundProjectDir, homeDir, hookProjectDir, oldHomes, pluginVersion, sessionFocus } from "../../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features and
 // --agent flags. --agent names the agent whose sessions these are, the same
@@ -36,10 +36,17 @@ export const event = args[0];
 // Whether this run has answered already (see emit): a session's start says
 // one thing, not two.
 export let emitted = false;
-const fromMod = ["heard", "status", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "unlist", "inside", "skill", "review-start", "review-run", "reviewer", "switch", "look", "prs", "guide", "share-context", "started", "note-offer", "work"].includes(event);
+const fromMod = ["heard", "status", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "focus", "rooms", "publish", "unlist", "inside", "skill", "review-start", "review-run", "reviewer", "switch", "look", "prs", "guide", "share-context", "started", "note-offer", "work"].includes(event);
 // What every event shares, set by setUp() in check-inbox.mjs's order;
 // `room` is read after the pretool hold (readRoom).
 export let input, session, claudePid, bound, folderHouse, looking, house, store, room;
+// The pane can move this session to another coffeehouse of the person's (see
+// focusSession): focused is that coffeehouse's folder, else null, and
+// ownHouse stays the coffeehouse of the folder the session works in (the
+// same as folderHouse when it wasn't moved).
+export let focused, ownHouse;
+// --house=NAME, for the focus step: the coffeehouse to move to.
+export const houseNamed = houseFlag?.slice("--house=".length) ?? "";
 
 // The setup every event needs, in the order it always ran: the hook's
 // input (not for the module's and the panes' steps), rooms of an older
@@ -67,7 +74,18 @@ export async function setUp() {
   // moved into a folder with a room of its own (a worktree of a repo that
   // publishes one) left the folder it started in, and a pane still reading
   // that one named rooms the server didn't know. The pane never records one.
-  folderHouse = new Store(homeDir(), fromMod && bound ? bound : hookProjectDir(process.env, input.cwd, bound));
+  //
+  // The person can move a session to another coffeehouse of theirs from the
+  // pane (see focusSession): then that coffeehouse's folder is used instead,
+  // for everything below, while ownHouse stays the folder the session works
+  // in, which is what gets recorded for it.
+  const ownFolder = fromMod && bound ? bound : hookProjectDir(process.env, input.cwd, bound);
+  // A new Claude Code process starts in its folder's own coffeehouse: its
+  // process id may have been an earlier one's, which its pane moved.
+  if (claudePid && event === "session" && input.source === "startup") forgetFocus(homeDir(), claudePid);
+  focused = claudePid ? sessionFocus(homeDir(), claudePid) : null;
+  folderHouse = new Store(homeDir(), focused ?? ownFolder);
+  ownHouse = focused ? new Store(homeDir(), ownFolder) : folderHouse;
   // The room pane can show another coffeehouse of the person's instead
   // (--house=NAME, found by name as the tools find it, and --room=NAME for one
   // of its rooms they're in; else its main room, as the tools take it). Only
@@ -79,7 +97,7 @@ export async function setUp() {
   store = looking ? looking.store : house.room() ? house.current() : house;
   // With the version of the plugin these hooks run from: the session's local
   // server tells the relay which code made each event (see bindSession).
-  if (process.env.CLAUDE_PID && !fromMod) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir, MINE);
+  if (process.env.CLAUDE_PID && !fromMod) bindSession(homeDir(), process.env.CLAUDE_PID, focused ? ownHouse.projectDir : store.projectDir, MINE);
 }
 
 export function readRoom() {

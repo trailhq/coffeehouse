@@ -18,7 +18,7 @@ import path from "node:path";
 import { REPO_ROOM_FILES, cleanLabel, codeForRepo, decodeInvite, encodeInvite, githubRemoteRepo, parseCode, publishedCode, repoInvite } from "./invite.mjs";
 import { originUrl } from "./repo.mjs";
 import { sameRelay } from "./store.mjs";
-import { autoJoinNote, isPlainName, isSpareFolder, membershipElsewhere, settings } from "./store.mjs";
+import { autoJoinNote, isPlainName, isSpareFolder, keptName, membershipElsewhere, settings } from "./store.mjs";
 
 // Whether a session in this folder joins the room its repo publishes
 // (.coffeehouse.json) by itself, and as whom. A repo that commits its room
@@ -47,7 +47,7 @@ export function autoJoinPlan({ home, projectDir }) {
   const note = autoJoinNote(home, projectDir);
   if (note?.state === "left" || note?.state === "failed") return null;
   const mine = membershipElsewhere(home, published.relayUrl, published.room);
-  const name = mine?.name ?? lastName(home);
+  const name = mine?.name ?? usualName(home);
   if (!isPlainName(name)) return null;
   return { published, name, member: mine?.name === name ? mine.member : null };
 }
@@ -82,7 +82,7 @@ export function roomsHere({ home, here, env = process.env, userHome = os.homedir
       repo: repoRoot(here, userHome) !== null,
       published: hereRoom !== null,
     },
-    name: lastName(home),
+    name: usualName(home),
     joined: joined.map(({ key, ...room }) => room),
     open: [...open.values()],
   };
@@ -371,6 +371,12 @@ function joinedRooms(home, userHome) {
 }
 
 // The name this person last joined or started a room with.
+// The name the person goes by here: the one kept on this computer (see
+// keptName), else the one in the room file changed last.
+export function usualName(home) {
+  return keptName(home) ?? lastName(home);
+}
+
 function lastName(home) {
   const named = roomFiles(home).filter(({ room }) => isPlainName(room.name));
   named.sort((a, b) => b.mtimeMs - a.mtimeMs);

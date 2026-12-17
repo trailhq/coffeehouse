@@ -11,7 +11,7 @@ const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?'
 // `pane`: this client takes the /house command ('broken': but can't open the pane).
 // `roomShown`: the room pane is on screen when a wake starts (true: /house's, or the id of the pane shown).
 // `noNode`: what scripts/node.sh says when it finds no Node. `noSh`: there is no sh to run it with.
-type Options = { noNode?: string; noSh?: boolean; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean | string; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail'; sendcheck?: object | 'fail'; ask?: string | 'dismissed'; surfaces?: string[]; own?: 'ask' | 'allow'; okay?: 'used' | 'fail'; sendFails?: boolean; acts?: boolean | 'fail'; mode?: string | null; recent?: number; shareWake?: object | null; shareContext?: 'fail'; reviewer?: number }
+type Options = { noNode?: string; noSh?: boolean; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean | string; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail'; sendcheck?: object | 'fail'; ask?: string | 'dismissed'; surfaces?: string[]; own?: 'ask' | 'allow'; okay?: 'used' | 'fail'; sendFails?: boolean; acts?: boolean | 'fail'; mode?: string | null; recent?: number; shareWake?: object | null; shareContext?: 'fail'; reviewer?: number; pid?: string }
 const OKAY = { to: ['Anay'], about: 'PR 193', at: 1234 }
 
 // What check-inbox's prompt hook gives the agent for a one-line wake: the
@@ -23,6 +23,8 @@ let rulesText = ''
 // and records what the mod showed and the prompts it submitted.
 function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
   const { exitCode = 0, draft = '', claimed = true } = opts
+  // This session's process id, as Claude Code gives the hooks.
+  if (opts.pid) on('process.hookEnv', () => ({ value: { CLAUDE_PROJECT_DIR: '/work', CLAUDE_PID: opts.pid } }))
   const shown = {
     toasts: [] as string[],
     prompts: [] as string[],
@@ -1702,6 +1704,25 @@ test('in auto, what the person asks for goes with no question', async ($, on) =>
   expect(shown.sends).toEqual(['ask'])
   expect(shown.asked).toEqual([])
   expect(shown.marks).toEqual(['sent 9'])
+})
+
+// The pane's switcher can move this session to another coffeehouse of the
+// person's. check-inbox finds which from the session's process id, so the
+// checks on what is sent, and the wake, judge the coffeehouse the message
+// goes to, not the folder's own.
+test('the checks on a send name this session, so a move in the pane moves them too', async ($, on) => {
+  const shown = engine(on, [NONE], 0, { sendcheck: { mode: 'auto', answers: true }, pid: '4242' })
+  await inTurn($, on, 'ask anay to review this', REVIEW)
+  expect(shown.sends).toEqual(['ask'])
+  expect(shown.envs.length).toBeGreaterThan(0)
+  expect(shown.envs.every(e => (e as { CLAUDE_PID?: string }).CLAUDE_PID === '4242')).toBe(true)
+})
+
+test('where Claude Code gives no process id, the checks run from the folder as before', async ($, on) => {
+  const shown = engine(on, [NONE], 0, { sendcheck: { mode: 'auto', answers: true } })
+  await inTurn($, on, 'ask anay to review this', REVIEW)
+  expect(shown.sends).toEqual(['ask'])
+  expect(shown.envs.some(e => 'CLAUDE_PID' in (e as object))).toBe(false)
 })
 
 test('the first send asks once, with the whole message and three choices; Always allow turns auto on', async ($, on) => {
