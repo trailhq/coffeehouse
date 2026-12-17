@@ -64,6 +64,14 @@ test("leaving frees the name, its read mark, and closes the leaver's connections
   assert.equal(theirs.closed, null, "nobody else is disconnected");
 });
 
+test("leaving also forgets which installs the name connected from; everyone else's stay", opts, async () => {
+  const { room } = await setup();
+  room.sql.exec(`INSERT INTO member_installs (name, tag, seen_at) VALUES (?, 'A', 1), ('bob', 'B', 1)`, ALICE_KEY);
+  const res = await leave(room);
+  assert.equal(res.status, 200);
+  assert.deepEqual(room.sql.exec(`SELECT name FROM member_installs ORDER BY name`).toArray().map((r) => r.name), ["bob"]);
+});
+
 test("the creator stays the creator after leaving, so coming back with the same secret keeps it", opts, async () => {
   const { room } = await setup();
   await leave(room);
