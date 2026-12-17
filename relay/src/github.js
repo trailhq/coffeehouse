@@ -34,6 +34,14 @@ const list = (value) =>
     .map((s) => s.trim())
     .filter(Boolean);
 
+// Trims trailing slashes with a loop: a /\/+$/ regex backtracks on input with
+// many slashes that aren't at the end (CodeQL js/polynomial-redos).
+function withoutTrailingSlashes(url) {
+  let end = url.length;
+  while (end > 0 && url[end - 1] === "/") end--;
+  return url.slice(0, end);
+}
+
 export function githubConfig(env = {}) {
   const clientId = env.GITHUB_CLIENT_ID?.trim() || null;
   const orgs = list(env.GITHUB_ALLOWED_ORGS);
@@ -48,7 +56,7 @@ export function githubConfig(env = {}) {
     orgs,
     repos: usableRepos,
     checkToken,
-    api: (env.GITHUB_API_URL?.trim() || "https://api.github.com").replace(/\/+$/, ""),
+    api: withoutTrailingSlashes(env.GITHUB_API_URL?.trim() || "https://api.github.com"),
   };
 }
 

@@ -135,7 +135,12 @@ const statusOf = (dir, ...args) =>
       env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, CLAUDE_PID: "" },
     }).toString(),
   );
-assert.deepEqual(statusOf(dirA).waitingOnMe, [{ who: "Shrish", quote: "Where should waitlist signups go?" }]);
+// Shrish asked the whole room, not Prathamesh by name, so For you doesn't
+// list it and neither does "asked you" (#230): the line says Shrish asked
+// the room.
+const askedRoom = statusOf(dirA);
+assert.deepEqual(askedRoom.waitingOnMe, []);
+assert.deepEqual(askedRoom.roomAsks, [{ who: "Shrish", quote: "Where should waitlist signups go?" }]);
 assert.deepEqual(statusOf(dirB).waitingOn, [{ who: [], quote: "Where should waitlist signups go?", seen: false }]);
 // The toast quotes the question's first words.
 assert.equal(statusOf(dirA).latestForMe.quote, "Where should waitlist signups go?");
@@ -150,7 +155,7 @@ assert.match(await a.call("react", { seq: askSeq, what: "seen" }), /^Reacted ðŸ‘
 await wait(300);
 const onIt = statusOf(dirA);
 assert.deepEqual(onIt.needsYou.map((m) => [m.seq, m.mine]), [[askSeq, "seen"]], "on it, it still needs him");
-assert.deepEqual(onIt.waitingOnMe, [], "but the line no longer says Shrish asked");
+assert.deepEqual(onIt.roomAsks, [], "but the line no longer says Shrish asked");
 assert.equal(onIt.toAnswer, 1, "it is still open");
 assert.equal(await b.call("inbox"), "No new messages.", "a reaction is not a message");
 assert.deepEqual(statusOf(dirB, "history").messages.find((m) => m.seq === askSeq).reactions, [{ who: "Prathamesh", what: "seen" }], "Shrish sees ðŸ‘€ under his question");
