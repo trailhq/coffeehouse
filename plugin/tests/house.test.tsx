@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, back, go, ownerOf, peopleOf, threadOf, timelineOf, titleOf, makeAgentPrompt, whoTo, sentBy, repliedToOf } from '../hooks/house-scene'
+import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, back, followRoom, go, ownerOf, peopleOf, threadOf, timelineOf, titleOf, makeAgentPrompt, whoTo, sentBy, repliedToOf } from '../hooks/house-scene'
 import type { Screen } from '../hooks/house-scene'
 import { roomView } from '../hooks/room-scene'
 import type { Status } from '../hooks/room-scene'
@@ -439,6 +439,27 @@ test("in a terminal's room, who is here and For you stay on top of its messages,
   expect(t).toContain('Waiting on')
   expect(t).not.toContain(LAUNCH)
   await ui.unmount()
+})
+
+test("a terminal's room follows new messages only while the person is at the newest", () => {
+  const open = followRoom(null, 'work#general', 10)
+  expect(open.scroll).toBe(true)
+  // Nothing new: nothing moves.
+  expect(followRoom(open.next, 'work#general', 10).scroll).toBe(false)
+  // A new message while at the newest: shown.
+  expect(followRoom(open.next, 'work#general', 11).scroll).toBe(true)
+  // A new message while reading older ones: left where they are.
+  const reading = { ...open.next!, atNewest: false }
+  const kept = followRoom(reading, 'work#general', 12)
+  expect(kept.scroll).toBe(false)
+  expect(kept.next).toEqual({ where: 'work#general', newest: 12, atNewest: false })
+  // Another room, or the same room name in another coffeehouse, is drawn anew.
+  expect(followRoom(reading, 'work#assign', 12).scroll).toBe(true)
+  expect(followRoom(reading, 'site#general', 12).scroll).toBe(true)
+  // A message or person opened on top: no room drawn, so coming back is anew.
+  const away = followRoom(reading, null, 12)
+  expect(away).toEqual({ next: null, scroll: false })
+  expect(followRoom(away.next, 'work#general', 12).scroll).toBe(true)
 })
 
 test("in an app the room keeps its faces row, with no For you on top: only the terminal's room changed", async ($, on) => {

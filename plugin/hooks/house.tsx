@@ -21,8 +21,8 @@ import { inviteMessages, inviteToPaste, openInBrowser, replyStart, roomActions }
 import { notePress } from './one-yes'
 import { noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
-import type { Screen, Seat } from './house-scene'
-import { HOME, back, go, makeAgentPrompt, peopleOf, stopAgentPrompt } from './house-scene'
+import type { RoomFollow, Screen, Seat } from './house-scene'
+import { HOME, back, followRoom, go, makeAgentPrompt, peopleOf, stopAgentPrompt } from './house-scene'
 import type { SendBox, Target } from './house-screens'
 import { drawHouse } from './house-screens'
 
@@ -602,15 +602,16 @@ function toFoot($: EngineInterface): void {
 // coffeehouse not read yet when it opens still opens at the top.
 let topPending = false
 // In a terminal's room the messages scroll in a box of their own (who is
-// here and For you stay above it), which opens at its top, the oldest: the
-// newest is brought into view when it changes (the room opened, another
-// room, a new message). Scrolling the pane, as scrollSoon does, doesn't
-// reach inside that box.
-let newestShown: string | null = null
-function toNewest($: EngineInterface, seq: number): void {
+// here and For you stay above it), which opens at its top, the oldest. The
+// newest is brought into view when the room is drawn anew, and when a new
+// message comes while the person is at the newest (followRoom). Scrolling to
+// the end, not to a message's row, also reaches a reply, which has no row of
+// its own in the timeline.
+let following: RoomFollow | null = null
+function toNewest($: EngineInterface): void {
   void (async () => {
     await $.clock.sleep(60).catch(() => undefined)
-    await $.ui.scroll({ in: PANE, to: { key: `tl-${seq}-at` }, block: 'end' }).catch(() => undefined)
+    await $.ui.scroll({ in: PANE, to: 'end' }).catch(() => undefined)
   })()
 }
 function toTop($: EngineInterface): void {
@@ -701,6 +702,13 @@ export const houseHooks: Hooks = on => {
     return next(e)
   })
 
+  // Whether the person is at the room's newest message, from where they
+  // scrolled it last (the room's box counts its own rows).
+  on('ui.scroll', { component: 'Pane', requestId: PANE }, ($, e, next) => {
+    if (following) following = { ...following, atNewest: e.offset >= e.contentRows - e.bodyRows }
+    return next(e)
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Markdown, Input, ...rest } = $.ui.resolve(e)
     const v = await read($, view)
@@ -733,14 +741,13 @@ export const houseHooks: Hooks = on => {
       )
     }
     const msgs = (await read($, heard)) ?? []
-    if (e.surface === 'terminal' && (await read($, roomOpen))) {
-      const newest = msgs.reduce((n, m) => Math.max(n, m.seq), 0)
-      const mark = newest ? `${v.room ?? 'main'}:${newest}` : null
-      if (mark !== newestShown) {
-        newestShown = mark
-        if (newest) toNewest($, newest)
-      }
-    } else newestShown = null
+    // The room is drawn when it is on top of what the pane shows, not a
+    // message or a person opened from it.
+    const drawn = e.surface === 'terminal' && (await read($, nav)).at(-1)?.kind === 'room' && (await read($, roomOpen))
+    const where = drawn ? `${(await read($, viewing))?.house ?? ''}#${v.room ?? 'main'}` : null
+    const followed = followRoom(following, where, msgs.reduce((n, m) => Math.max(n, m.seq), 0))
+    following = followed.next
+    if (followed.scroll) toNewest($)
     const me = v.members.find(m => m.me)?.name ?? v.me?.who ?? null
     const showing = await read($, viewing)
     const there = showing ? ` in the coffeehouse "${showing.house}"` : ''
