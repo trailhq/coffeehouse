@@ -64,6 +64,10 @@ export type Move = {
   acted?: Acted[]
   // Waiting on a pull request: what GitHub says of them on it.
   github?: { requested?: boolean; earlier?: { state: string; ago: string } }
+  // A reply: who wrote the message it answers, and the first message of its
+  // thread. Absent from an older script.
+  repliedTo?: string
+  thread?: { seq: number; from: string; kind: string }
 }
 export type Acted = { kind: 'started' | 'seen' | 'done' | 'replied'; by: string; what?: string; state?: 'prompt' | 'working' | 'input' | 'finished'; chat?: string; ago: string }
 export type Moves = { yours: Move[]; waiting: Move[]; closed: Move[]; github: 'on' | 'off' }

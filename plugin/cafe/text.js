@@ -16,11 +16,33 @@
     c.closePath()
   }
 
-  // A tag's size, so tags can be moved apart before they're drawn.
-  function pillSize(c, name) {
+  // A tag's size, so tags can be moved apart before they're drawn. `mark`
+  // adds a small pull request mark after the name, for someone working on one.
+  function pillSize(c, name, mark) {
     c.font = `600 12px ${FONT}`
     const label = name.length > 20 ? `${name.slice(0, 19)}…` : name
-    return { label, w: Math.round(c.measureText(label).width + 27), h: 20 }
+    return { label, mark: Boolean(mark), w: Math.round(c.measureText(label).width + 27 + (mark ? 15 : 0)), h: 20 }
+  }
+  // A pull request mark, 8 wide and 9 high, centred on (x, y): two rounds
+  // joined by a line, and a third with a line bending back over to them.
+  function prMark(c, x, y, colour) {
+    const l = x - 3
+    c.save()
+    c.strokeStyle = colour
+    c.lineWidth = 1.2
+    c.beginPath()
+    c.arc(l, y - 3.5, 1.6, 0, Math.PI * 2)
+    c.moveTo(l + 1.6, y + 3.5)
+    c.arc(l, y + 3.5, 1.6, 0, Math.PI * 2)
+    c.moveTo(l, y - 1.9)
+    c.lineTo(l, y + 1.9)
+    c.moveTo(l + 7.6, y + 3.5)
+    c.arc(l + 6, y + 3.5, 1.6, 0, Math.PI * 2)
+    c.moveTo(l + 6, y + 1.9)
+    c.lineTo(l + 6, y - 1.5)
+    c.quadraticCurveTo(l + 6, y - 3.5, l + 4, y - 3.5)
+    c.stroke()
+    c.restore()
   }
   // A dark tag with a status dot, its top left at (left, top), its tail
   // pointing down at x; a thin line runs on to y when it was lifted.
@@ -43,6 +65,7 @@
     c.fillStyle = '#ffffff'
     c.textBaseline = 'middle'
     c.fillText(label, left + 19, top + h / 2 + 0.5)
+    if (size.mark) prMark(c, left + w - 14, top + h / 2, '#a9afc0')
     return top
   }
 
@@ -138,6 +161,36 @@
     return { left, top, w, h: h + 7, cut }
   }
 
+  // What someone is working on (their newest open pull request's title),
+  // while the pointer is on them: their tag grows upward into a small card
+  // with the title above the name. The name row stays exactly where it was,
+  // so nothing moves, and it is drawn over everything else.
+  const CARD_W = 220
+  function tagCard(c, size, state, x, y, text) {
+    const { left: pl, top: pt, w: pw, h: ph } = size
+    c.font = `500 12px ${FONT}`
+    const { lines } = wrap(c, text, CARD_W - 24, 2)
+    const tw = Math.max(...lines.map((l) => c.measureText(l).width))
+    const w = Math.round(Math.max(pw, tw + 24))
+    const th = 8 + lines.length * 16
+    const view = c.canvas.width / (window.devicePixelRatio || 1)
+    const left = Math.round(Math.min(Math.max(x - w / 2, 8), view - w - 8))
+    const top = pt - th
+    c.fillStyle = 'rgba(30,24,40,0.18)'
+    round(c, left + 1, top + 3, w, th + ph, 10)
+    c.fill()
+    c.fillStyle = 'rgba(52,58,92,0.97)'
+    round(c, left, top, w, th + ph, 10)
+    c.fill()
+    pill(c, pl, pt, size, state, true, x, y)
+    c.font = `500 12px ${FONT}`
+    c.fillStyle = '#d9dce5'
+    c.textAlign = 'center'
+    c.textBaseline = 'top'
+    lines.forEach((l, i) => c.fillText(l, left + w / 2, top + 8 + i * 16))
+    c.textAlign = 'left'
+  }
+
   // Three dots that rise in turn, for whoever's agent is working.
   function typing(c, x, y, t) {
     const w = 30
@@ -173,5 +226,5 @@
     c.textAlign = 'left'
   }
 
-  window.CafeText = { pill, pillSize, bubble, typing, label, DOT }
+  window.CafeText = { pill, pillSize, tagCard, bubble, typing, label, DOT }
 })()

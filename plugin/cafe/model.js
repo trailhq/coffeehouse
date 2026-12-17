@@ -42,6 +42,12 @@
       return p
     }
 
+    // A pull request's title, as a bubble shows it: one line, its first word
+    // capitalised unless it already has capitals of its own ("iOS" stays).
+    function titleOf(t) {
+      const s = typeof t === 'string' ? t.replace(/\s+/g, ' ').trim() : ''
+      return s ? (/^[a-z]+\b/.test(s) ? s[0].toUpperCase() + s.slice(1) : s) : null
+    }
     // A message as a bubble can hold it: no markdown, links shortened.
     function tidy(s) {
       return String(s ?? '')
@@ -133,12 +139,15 @@
       // Active, offline, or else around: a relay that doesn't track activity says "online".
       const stateOf = (m) => (m.state === 'active' ? 'active' : !m.state || m.state === 'offline' ? 'offline' : 'idle')
       const states = new Map((status.members ?? []).map((m) => [m.me ? myName : m.name, stateOf(m)]))
+      // What each person is working on: their newest open pull request's
+      // title, as the room pane has it. Gone when they have none open.
+      const working = status.working && typeof status.working === 'object' ? status.working : {}
       for (const name of new Set([...states.keys(), ...info.keys()])) {
         const p = person(name)
         const i = info.get(name) ?? {}
         const state = states.get(name) ?? 'offline'
         if (state !== p.state) p.wantSince = now
-        Object.assign(p, { state, member: states.has(name), colour: i.colour ?? p.colour, agent: i.agent ?? p.agent, said: tidy(i.said ?? p.said), saidSeq: i.saidSeq ?? p.saidSeq, ago: i.ago ?? p.ago, look: i.look ?? p.look })
+        Object.assign(p, { state, member: states.has(name), colour: i.colour ?? p.colour, agent: i.agent ?? p.agent, said: tidy(i.said ?? p.said), saidSeq: i.saidSeq ?? p.saidSeq, ago: i.ago ?? p.ago, look: i.look ?? p.look, working: titleOf(working[name]) })
       }
       if (!me) {
         me = person(myName)
