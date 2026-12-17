@@ -90,7 +90,7 @@ import { noteSessionFresh, notePrompt, nobodyThere, promptNote } from "../server
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
 import { noteWakeSince, STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, noteAutomaticAnswer, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
-import { MAIN_ROOM, PENDING_MS, Store, claimMemberWake, closesAsk, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom, updateSettings } from "../server/src/store.mjs";
+import { MAIN_ROOM, PENDING_MS, Store, claimMemberWake, closesAsk, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, updateSettings } from "../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features and
 // --agent flags. --agent names the agent whose sessions these are, the same
@@ -2543,13 +2543,7 @@ function offerListedRoom() {
 // which can't keep a room, and not in a session nobody is at, which has
 // nobody to offer to.
 function sayInstalled() {
-  try {
-    if (!store.projectDir || isSpareFolder(store.projectDir) || quiet) return;
-    noteToldNoRoom(homeDir(), store.projectDir);
-  } catch {
-    // Saying so is never worth failing the session's start for.
-    return;
-  }
+  if (!store.projectDir || isSpareFolder(store.projectDir) || quiet) return;
   emit({
     hookSpecificOutput: {
       hookEventName: START_EVENT,

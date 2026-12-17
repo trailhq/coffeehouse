@@ -91,7 +91,7 @@ It reads no credentials from your environment and sends nothing to any other ser
 
 ## What it keeps on your machine
 
-`~/.coffeehouse/` holds your rooms (invite, room key, your member secret), message history, read marks and settings, and `auto-join.json`: per folder, whether its repo's room was joined by itself, needed you, or was left; and `told-no-room.json`: the folders where your Claude was already told that Coffeehouse is installed with no room there, so it's said once. `install.json` holds a random secret, when it was made and its time zone: the secret never leaves your machine, and a relay gets only an id made from it for that relay (see "Usage counts" above). Leaving a room deletes its folder. Claude Code's own plugin store keeps the folders where you hid the line above the prompt, kept your room invite-only, or closed the room pane. Nothing is stored in Claude's memory or chat history.
+`~/.coffeehouse/` holds your rooms (invite, room key, your member secret), message history, read marks and settings, and `auto-join.json`: per folder, whether its repo's room was joined by itself, needed you, or was left. Versions before this one also kept `told-no-room.json`, the folders where your Claude was told that Coffeehouse is installed with no room there; nothing reads it now, and you can delete it. `install.json` holds a random secret, when it was made and its time zone: the secret never leaves your machine, and a relay gets only an id made from it for that relay (see "Usage counts" above). Leaving a room deletes its folder. Claude Code's own plugin store keeps the folders where you hid the line above the prompt, kept your room invite-only, or closed the room pane. Nothing is stored in Claude's memory or chat history.
 
 ## Settings
 

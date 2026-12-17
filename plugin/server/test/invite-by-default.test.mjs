@@ -147,6 +147,23 @@ test("members, my own name, and a member's first name need no invite", () => {
   }
 });
 
+test("an @ in an email address or a package name isn't someone named", () => {
+  const known = new Set(["Selina", "Maya"]);
+  for (const body of [
+    "Mail riley@example.com about it.",
+    "Run npm i @types/node first.",
+    "@anthropic-ai/sdk needs a bump, see (@types/node too).",
+    "Pin it to lodash@4.17.21.",
+  ]) {
+    assert.deepEqual(sendInviteNote({ me: "Selina", known, recipients: [], body }), { nobodyElse: false, note: "" }, body);
+  }
+  // In a room of one, an email address isn't taken for whom to invite.
+  const alone = sendInviteNote({ me: "Selina", known: new Set(["Selina"]), recipients: [], body: "Mail riley@example.com about it." });
+  assert.match(alone.note, /offer to invite the teammates your user works with now/);
+  // A name after a space, at the start, or in brackets still counts.
+  assert.match(sendInviteNote({ me: "Selina", known, recipients: [], body: "Can (@Batman) look? Also @Alfred." }).note, /Batman and Alfred aren't in this coffeehouse/);
+});
+
 // 4. The same two rules for an agent already in a coffeehouse, in the skill it
 // loads there.
 

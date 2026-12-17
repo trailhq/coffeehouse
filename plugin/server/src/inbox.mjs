@@ -43,7 +43,10 @@ export function sendInviteNote({ me, known, recipients = [], body = "" }) {
   const others = [...known].filter((n) => n !== me);
   const lower = (n) => n.toLowerCase();
   const isMember = (n) => lower(n) === lower(me) || others.some((k) => lower(k) === lower(n) || lower(k).split(" ")[0] === lower(n));
-  const mentioned = [...String(body).matchAll(/@([A-Za-z0-9._'-]+)/g)].map((m) => m[1].replace(/[.']+$/, ""));
+  // An @name at the start, after a space or in brackets, and not running on
+  // into a / or another @: not an email address, a pinned version
+  // (lodash@4) or a package name (@types/node).
+  const mentioned = [...String(body).matchAll(/(?:^|[\s(])@([A-Za-z0-9._'-]+)(?![A-Za-z0-9._'\/@-])/g)].map((m) => m[1].replace(/[.']+$/, ""));
   const missing = [...new Set([...recipients, ...mentioned].filter((n) => n && !isMember(n)))];
   const names = (list) => (list.length === 1 ? list[0] : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`);
   const draft = "get an invite with the invite tool, and draft a short message for your user to send with it, carrying what you just sent as the reason to join";
