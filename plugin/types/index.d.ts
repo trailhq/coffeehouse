@@ -263,9 +263,14 @@ export type OpenRoom = Place & { file: string; here: boolean; invite?: string }
 // What the room pane lists in a folder with no room, as check-inbox's
 // `rooms` prints it: this folder, the name last used, the rooms the person
 // is in elsewhere and the repo rooms they could join.
+export type ListedRoom = { index: number; label: string; visibility: 'public' | 'private'; joinable: boolean; ask: string[]; members?: number }
 export type RoomsHere = {
-  here: Place & { noFolder: boolean; repo: boolean; published: boolean }
+  // asked: this folder's room is listed for its repo with only whom to ask.
+  here: Place & { noFolder: boolean; repo: boolean; published: boolean; asked?: boolean }
   name: string | null
+  // The rooms the relay lists for this folder's repo, as the last start
+  // found them (none until then): by their number in that list.
+  listed?: ListedRoom[]
   joined: Place[]
   open: OpenRoom[]
 }

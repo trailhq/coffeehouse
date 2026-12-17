@@ -12,6 +12,10 @@
 // 5. A repo that publishes its room by code: a clone joins from the file, a
 //    session joins it by itself, and after a rotation a member who pulls
 //    takes the new token from the newer code.
+// 6. A room started before the repo's first commit is listed once there is
+//    one, and taken off when its creator leaves.
+// 7. Take it off the list, in the pane: a listed room comes off its repo's
+//    list while its creator stays in it, and isn't listed again.
 //
 // Usage: node test/onboarding-e2e.mjs [relayUrl]
 
@@ -25,7 +29,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { codeForRepo, decodeInvite, encodeInvite } from "../src/invite.mjs";
 import { repoKeyOf, rootCommits } from "../src/repo.mjs";
-import { publishRoom } from "../src/rooms.mjs";
+import { publishRoom, unlistRoom } from "../src/rooms.mjs";
 import { Store } from "../src/store.mjs";
 import { CODE, inviteIn } from "./invite-of.mjs";
 
@@ -112,27 +116,40 @@ fs.writeFileSync(path.join(repo, "README.md"), "hi");
 git(repo, "add", ".");
 git(repo, "commit", "-q", "-m", "first");
 const r = await session(repo);
-// Started as the pane starts it (share_with_repo left false): open to anyone
-// sent the code, and not listed under the repo.
-const rStarted = await r.call("start", { name: "Rhea", visibility: "public", share_with_repo: false });
-assert.match(rStarted, /Only people you send the code to can join\./);
+// Started as the pane starts it (share_with_repo left out): open to anyone
+// sent the code, and listed under the repo with only whom to ask.
+const rStarted = await r.call("start", { name: "Rhea", visibility: "public" });
+assert.match(rStarted, /Only people you send the code to can join; teammates who start Coffeehouse in a clone of this repo are told to ask you for it\./);
 const rCode = inviteIn(rStarted);
 const repoRooms = async () => (await (await fetch(`${relay}/repos/${repoKeyOf(rootCommits(repo)[0])}/rooms`)).json()).rooms;
-await until("Rhea connected", () => new Store(r.home, repo).state().connected);
-await wait(4000); // well past the connect, when a listing used to happen
-assert.deepEqual(await repoRooms(), [], "a pane Start isn't in the repo's directory");
-assert.deepEqual(new Store(r.home, repo).room().registered ?? [], []);
-// Share with the repo, pressed: listed within seconds, without a reconnect.
-assert.equal(publishRoom(new Store(r.home, repo), os.tmpdir()).ok, true);
-await until("the room listed under its repo", () => (new Store(r.home, repo).room()?.registered ?? []).length > 0);
-assert.equal((await repoRooms()).length, 1, "listed once shared");
-console.log("pane start unlisted, listed after Share ok");
+await until("the room listed to ask", () => (new Store(r.home, repo).room()?.asked ?? []).length > 0);
+const asking = await repoRooms();
+assert.equal(asking.length, 1, "a pane Start is in the repo's directory");
+assert.deepEqual(asking[0].ask, ["Rhea"]);
+assert.equal(asking[0].members, 1, "with how many are in it");
+assert.equal(asking[0].sealed, undefined, "without its invite");
+assert.equal(asking[0].label, "coffeehouse", "and without the repo's name");
+assert.deepEqual(new Store(r.home, repo).room().registered ?? [], [], "kept apart from a shared listing");
 const clone = path.join(tmp("clone-"), "repo");
 execFileSync("git", ["clone", "-q", `file://${repo}`, clone], { stdio: "ignore" });
 const e = await session(clone);
+const told = await e.call("start", { name: "Emil", visibility: "public" });
+assert.match(told, /No coffeehouse was started: this repo already has one/);
+assert.match(told, new RegExp(`0\\. "${path.basename(clone)}" \\(public, 1 person in it, listed`), "the clone names its own repo");
+assert.match(told, /\(public, 1 person in it, listed/);
+assert.match(told, /0\. "[^"]+" \(public, 1 person in it, listed on the relay by a member of that room\): ask "Rhea" for an invite/);
+await assert.rejects(e.call("join", { repo_room: 0, name: "Emil" }));
+// Share with the repo, pressed: listed with its invite within seconds, without a reconnect.
+assert.equal(publishRoom(new Store(r.home, repo), os.tmpdir()).ok, true);
+await until("the room listed with its invite", () => (new Store(r.home, repo).room()?.registered ?? []).length > 0);
+const sharedEntries = await repoRooms();
+assert.equal(sharedEntries.length, 1, "one entry, now with its invite");
+assert.equal(typeof sharedEntries[0].sealed, "string");
+assert.equal(sharedEntries[0].label, path.basename(repo), "named once shared");
+console.log("pane start listed to ask, joinable after Share ok");
 const offered = await e.call("start", { name: "Emil", visibility: "public" });
 assert.match(offered, /No coffeehouse was started: this repo already has one/);
-assert.match(offered, /0\. "[^"]+" \(public, listed on the relay by a member of that room\): join it with the join tool and repo_room: 0\./);
+assert.match(offered, /0\. "[^"]+" \(public, 1 person in it, listed on the relay by a member of that room\): join it with the join tool and repo_room: 0\./);
 assert.match(await e.call("join", { repo_room: 0, name: "Emil" }), /Joined as Emil/);
 console.log("directory ok");
 
@@ -221,5 +238,45 @@ assert.equal(new Store(h.home, odd).room(), null, "nothing kept");
 await h.close();
 console.log("published code ok");
 
-for (const s of [a, b2, c, d, x, p, q, r, e2, s1, f2, g]) await s.close();
+// 6. A room started before the repo's first commit is listed once there is
+// one (tried again within a minute), and its creator leaving takes the
+// ask-only listing off: the next person to start one there isn't sent to them.
+const early = tmp("repo-");
+git(early, "init", "-q", "-b", "main");
+const l = await session(early);
+await l.call("start", { name: "Lena", visibility: "public" });
+await until("Lena connected", () => new Store(l.home, early).state().connected);
+fs.writeFileSync(path.join(early, "README.md"), "hi");
+git(early, "add", ".");
+git(early, "commit", "-q", "-m", "first");
+await until("the room listed after the first commit", () => (new Store(l.home, early).room()?.asked ?? []).length > 0, 90_000);
+const earlyRooms = async () => (await (await fetch(`${relay}/repos/${repoKeyOf(rootCommits(early)[0])}/rooms`)).json()).rooms;
+assert.equal((await earlyRooms()).length, 1);
+assert.match(await l.call("leave"), /Left the room/);
+assert.deepEqual(await earlyRooms(), [], "leaving took the ask-only listing off");
+const earlyClone = path.join(tmp("clone-"), "repo");
+execFileSync("git", ["clone", "-q", `file://${early}`, earlyClone], { stdio: "ignore" });
+const m = await session(earlyClone);
+assert.doesNotMatch(await m.call("start", { name: "Mira", visibility: "public" }), /already has one/);
+console.log("listed after the first commit, unlisted on leaving ok");
+
+// 7. The pane's Take it off the list: the room stays, its listing goes, and
+// a reconnect doesn't list it again.
+const said = tmp("repo-");
+git(said, "init", "-q", "-b", "main");
+fs.writeFileSync(path.join(said, "README.md"), "hi");
+git(said, "add", ".");
+git(said, "commit", "-q", "-m", "first");
+const n = await session(said);
+await n.call("start", { name: "Nora", visibility: "public" });
+await until("Nora's room listed", () => (new Store(n.home, said).room()?.asked ?? []).length > 0);
+const saidRooms = async () => (await (await fetch(`${relay}/repos/${repoKeyOf(rootCommits(said)[0])}/rooms`)).json()).rooms;
+assert.equal((await saidRooms()).length, 1);
+assert.deepEqual(unlistRoom(new Store(n.home, said)), { ok: true });
+await until("the listing taken off", async () => (await saidRooms()).length === 0);
+await until("the room forgets it was listed", () => (new Store(n.home, said).room()?.asked ?? []).length === 0);
+assert.equal(new Store(n.home, said).room()?.repoShare, false, "still in the room, marked not to list");
+console.log("taken off the list from the pane ok");
+
+for (const s of [a, b2, c, d, x, p, q, r, e2, s1, f2, g, l, m, n]) await s.close();
 console.log("ONBOARDING E2E PASS");

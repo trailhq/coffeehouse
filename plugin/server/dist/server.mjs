@@ -42382,11 +42382,27 @@ function rootCommits(dir) {
 function repoKeyOf(commit) {
   return createHash4("sha256").update(`coffeehouse-repo:${commit}`).digest("base64url");
 }
-function shouldRegister({ creator, shared = false, repoFilePublishesThisRoom }) {
-  return creator === true && shared === true || repoFilePublishesThisRoom === true;
+function repoListing(room) {
+  if (room?.repoShare === true) return "join";
+  if (room?.repoShare === "ask") return "ask";
+  if (room?.repoShare === false) return null;
+  return Array.isArray(room?.registered) && room.registered.length > 0 ? "join" : null;
 }
-function sharedWithRepo(room) {
-  return room?.repoShare === true || Array.isArray(room?.registered) && room.registered.length > 0;
+function listedField(listing) {
+  return listing === "ask" ? "asked" : "registered";
+}
+var UNNAMED_LABEL = "coffeehouse";
+function listingLabel({ listing, room, publishedName = null, repoName }) {
+  if (listing === "ask") return cleanLabel(room?.label ?? "") || UNNAMED_LABEL;
+  return room?.label ?? publishedName ?? repoName;
+}
+function localRepoName(dir) {
+  const top = repoTop(dir) ?? dir;
+  return githubRemoteRepo(originUrl(dir)) ?? path4.basename(top);
+}
+function listingFor({ creator, room, repoFilePublishesThisRoom }) {
+  if (repoFilePublishesThisRoom === true) return "join";
+  return creator === true ? repoListing(room) : null;
 }
 function repoTop(dir) {
   try {
@@ -42438,13 +42454,18 @@ async function findRepoRooms({ projectDir, home: home2, listRepoRooms: listRepoR
     if (!Array.isArray(entries2)) continue;
     for (const e of entries2) {
       if (typeof e?.room !== "string" || typeof e?.label !== "string") continue;
-      const label = cleanLabel(e.label);
+      const label = e.label === UNNAMED_LABEL ? cleanLabel(localRepoName(projectDir)) || UNNAMED_LABEL : cleanLabel(e.label);
       if (!label) continue;
+      const size = Number.isInteger(e.members) && e.members > 0 ? { members: Math.min(e.members, 9999) } : {};
       if (e.visibility === "private") {
-        add(defaultRelay2, e.room, { source: "directory", label, visibility: "private", joinable: false, ask: plainNames(e.ask) });
+        add(defaultRelay2, e.room, { source: "directory", label, visibility: "private", joinable: false, ask: plainNames(e.ask), ...size });
         continue;
       }
-      if (typeof e.sealed !== "string" || opened >= MAX_OPENED) continue;
+      if (typeof e.sealed !== "string") {
+        add(defaultRelay2, e.room, { source: "directory", label, visibility: "public", joinable: false, ask: plainNames(e.ask), ...size });
+        continue;
+      }
+      if (opened >= MAX_OPENED) continue;
       opened += 1;
       let invite;
       try {
@@ -42453,7 +42474,7 @@ async function findRepoRooms({ projectDir, home: home2, listRepoRooms: listRepoR
         continue;
       }
       if (!sameRelay(invite.relayUrl, defaultRelay2) || invite.room !== e.room) continue;
-      add(invite.relayUrl, invite.room, { source: "directory", label, visibility: "public", joinable: true, invite });
+      add(invite.relayUrl, invite.room, { source: "directory", label, visibility: "public", joinable: true, ...size, invite });
     }
   }
   return [...found.values()];
@@ -43821,7 +43842,7 @@ async function relayMove({ relayUrl, defaultRelay: defaultRelay2, probe = relayA
 }
 function moveRoom(store2, to) {
   const before = store2.room();
-  const { code, myCode, registered, ...rest } = before;
+  const { code, myCode, registered, asked, ...rest } = before;
   store2.saveRoom({ ...rest, relayUrl: to, movedFrom: before.relayUrl });
   return before;
 }
@@ -44173,6 +44194,18 @@ async function relayRooms(relayUrl, fetchImpl = fetch) {
 async function registerRepoRoom(room, repoKey, { label, sealed = null, ask = null }, fetchImpl = fetch) {
   const body = { room: room.room, token: room.token, member: room.member, label, ...sealed && { sealed }, ...ask && { ask } };
   const res = await relayFetch(room.relayUrl, `/repos/${repoKey}/rooms`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, fetchImpl);
+  if (res.ok) return "ok";
+  const why = await res.text();
+  if (res.status === 404) return /no repo directory/.test(why) ? "off" : "unsupported";
+  throw new Error(why || `the relay answered ${res.status}`);
+}
+async function unregisterRepoRoom(room, repoKey, fetchImpl = fetch) {
+  const res = await relayFetch(
+    room.relayUrl,
+    `/repos/${repoKey}/rooms/${room.room}`,
+    { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: room.token, member: room.member }) },
+    fetchImpl
+  );
   if (res.ok) return "ok";
   const why = await res.text();
   if (res.status === 404) return /no repo directory/.test(why) ? "off" : "unsupported";
@@ -45267,14 +45300,49 @@ async function checkRelayGone(room) {
   if (move) log(`coffeehouse: no relay answers at ${move.from}; the default relay, ${move.to}, can take the room on the person's yes`);
 }
 var relayGone = () => pendingMove(store.state(), store.room());
+var REGISTER_RETRY_MS = 6e4;
 var registerTried = null;
 function registerIfShared() {
   const room = store.room();
-  if (!room || room.repoShare !== true || !store.state().connected) return;
-  const key = `${store.dir}:${room.room}:${roomVisibility()}`;
-  if (registerTried === key || (room.registered ?? []).some((r) => r.endsWith(`:${roomVisibility()}`))) return;
-  registerTried = key;
-  void registerRoom().catch((err) => log(`coffeehouse: couldn't list the room under its repo: ${err.message}`));
+  if (!room || !store.state().connected) return;
+  const listing = repoListing(room);
+  if (!listing) return void unlistIfRefused(room);
+  const key = `${store.dir}:${room.room}:${roomVisibility()}:${listing}`;
+  if (registerTried?.key === key && Date.now() - registerTried.at < REGISTER_RETRY_MS) return;
+  if ((room[listedField(listing)] ?? []).some((r) => r.endsWith(`:${roomVisibility()}`))) return;
+  const tried = { key, at: Date.now() };
+  registerTried = tried;
+  void registerRoom().then((result) => {
+    if (result === "off" || result === "unsupported") tried.at = Infinity;
+  }).catch((err) => log(`coffeehouse: couldn't list the room under its repo: ${err.message}`));
+}
+var unlistTried = null;
+function unlistIfRefused(room) {
+  if (room.repoShare !== false || !(room.asked ?? []).length) return;
+  const key = `${store.dir}:${room.room}`;
+  if (unlistTried?.key === key && (unlistTried.busy || Date.now() - unlistTried.at < REGISTER_RETRY_MS)) return;
+  const tried = { key, at: Date.now(), busy: true };
+  unlistTried = tried;
+  void unregisterAsked(room, "on the person's no").then((gone) => {
+    const now = store.room();
+    if (gone && now?.room === room.room) store.saveRoom({ ...now, asked: [] });
+  }).finally(() => {
+    tried.busy = false;
+    tried.at = Date.now();
+  });
+}
+async function unregisterAsked(room, why) {
+  const asked = Array.isArray(room.asked) ? room.asked : [];
+  let gone = true;
+  for (const key of new Set(asked.map((entry) => entry.split(":")[0]))) {
+    try {
+      await unregisterRepoRoom(room, key);
+    } catch (err) {
+      gone = false;
+      log(`coffeehouse: couldn't take the room off its repo's list ${why}: ${err.message}`);
+    }
+  }
+  return gone;
 }
 async function registerRoom() {
   const room = store.room();
@@ -45286,21 +45354,24 @@ async function registerRoom() {
   const published2 = top && repoInvite(top) || repoInvite(dir);
   const publishes2 = Boolean(published2 && published2.room === room.room && sameRelay(published2.relayUrl, room.relayUrl));
   const creator = store.state().creator ?? room.creator === true;
-  if (!shouldRegister({ creator, shared: sharedWithRepo(room), repoFilePublishesThisRoom: publishes2 })) return;
+  const listing = listingFor({ creator, room, repoFilePublishesThisRoom: publishes2 });
+  if (!listing) return;
   const visibility = roomVisibility();
-  const label = room.label ?? (publishes2 ? published2.roomName : null) ?? githubRemoteRepo(originUrl(dir)) ?? path10.basename(top ?? dir);
-  const done = new Set(room.registered ?? []);
+  const field = listedField(listing);
+  const label = listingLabel({ listing, room, publishedName: publishes2 ? published2.roomName : null, repoName: githubRemoteRepo(originUrl(dir)) ?? path10.basename(top ?? dir) });
+  const done = new Set(room[field] ?? []);
   const invite = { ...room };
   for (const commit of commits) {
     const key = repoKeyOf(commit);
     if (done.has(`${key}:${visibility}`)) continue;
-    const sealed = visibility === "public" ? await sealForRepo(commit, invite) : null;
-    const ask = visibility === "private" ? [room.name] : null;
+    const withInvite = visibility === "public" && listing === "join";
+    const sealed = withInvite ? await sealForRepo(commit, invite) : null;
+    const ask = withInvite ? null : [room.name];
     const result = await registerRepoRoom(invite, key, { label, sealed, ask });
-    if (result !== "ok") return;
+    if (result !== "ok") return result;
     done.add(`${key}:${visibility}`);
   }
-  if (store.room()?.room === room.room) store.saveRoom({ ...store.room(), repoKeys: commits.map(repoKeyOf), registered: [...done] });
+  if (store.room()?.room === room.room) store.saveRoom({ ...store.room(), repoKeys: commits.map(repoKeyOf), [field]: [...done] });
 }
 var existing = store.room();
 if (existing) connect(existing);
@@ -45702,14 +45773,14 @@ tool(
         "Public: one invite that keeps working and can go in the repo. Private: a new invite per person, each working once within 12 hours. Ask the user every time; never choose for them. Left out (by older callers and scripts), the room is public."
       ),
       share_with_repo: external_exports.boolean().optional().describe(
-        "Only when the user chose to let people who work in this repo find the coffeehouse: it is then listed under the repo on the relay, so anyone with a clone is offered it (a private one: offered to ask for an invite). Left out, only people the user sends the code to can join."
+        "True only when the user chose to let people who work in this repo join the coffeehouse from their clones: it is listed under the repo on the relay with its invite (a private one: with who to ask for an invite). False only when the user asked that it not be listed at all. Left out, it is listed with only its name and who to ask for an invite, so a teammate who starts Coffeehouse in a clone is told to ask rather than starting a second one."
       ),
       relay_url: external_exports.string().url().optional().describe("Relay to use; defaults to the configured relay"),
       separate: external_exports.boolean().optional().describe("Only after the user chose to start a separate room over joining the one this repo already has. Leave out otherwise."),
       purpose: external_exports.string().trim().min(1).max(40).optional().describe("With separate: what the separate room is for, as the user put it (it becomes the room's label)")
     }
   },
-  async ({ name, visibility = "public", share_with_repo = false, relay_url, separate, purpose }) => {
+  async ({ name, visibility = "public", share_with_repo, relay_url, separate, purpose }) => {
     if (store.room()) return fail(`${alreadyInRoom()} Use the status tool, or the leave tool first.`);
     if (isPlaceholderName(name)) return fail(placeholderNameAnswer(name));
     if (separate) {
@@ -45737,7 +45808,7 @@ tool(
     } catch (err) {
       return fail(startFailure(err, relayUrl, BUILT_IN_RELAY));
     }
-    const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member, creator: true, visibility, ...share_with_repo && { repoShare: true }, ...separate && { label: purpose } };
+    const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member, creator: true, visibility, repoShare: share_with_repo ?? "ask", ...separate && { label: purpose } };
     beginEmpty(store);
     store.saveRoom(room);
     connect(room);
@@ -45746,7 +45817,9 @@ tool(
 
 ` : "";
     const kind = visibility === "private" ? "Private coffeehouse started, with its first room, main: each invite works once, for one person. " : "Coffeehouse started, with its first room, main. ";
-    const found = share_with_repo && rootCommits(store.projectDir).length ? "People who work in this repo are offered it from their clones. " : "Only people you send the code to can join. ";
+    const listing = repoListing(room);
+    const inRepo = listing && rootCommits(store.projectDir).length > 0;
+    const found = !inRepo ? "Only people you send the code to can join. " : listing === "join" && visibility === "public" ? "People who work in this repo are offered it from their clones. " : `Only people you send the code to can join; teammates who start Coffeehouse in a clone of this repo are told to ask you for it. `;
     return text(where2 + kind + found + await invitation());
   }
 );
@@ -45769,18 +45842,19 @@ function repoRoomsAnswer(found) {
   const lines = found.map((r, i) => {
     const label = `"${cleanLabel(r.label)}"`;
     const by = r.source === "directory" ? ", listed on the relay by a member of that room" : r.source === "file" ? ", named in the repo's .coffeehouse.json" : "";
+    const size = r.members ? `, ${r.members === 1 ? "1 person" : `${r.members} people`} in it` : "";
     if (r.joinable) {
       const as = r.name ? `, where they are "${r.name}" from another folder` : "";
-      return `${i}. ${label} (${r.visibility}${as}${by}): join it with the join tool and repo_room: ${i}.`;
+      return `${i}. ${label} (${r.visibility}${size}${as}${by}): join it with the join tool and repo_room: ${i}.`;
     }
     const ask = r.ask?.length ? r.ask.map((n) => `"${n}"`).join(" or ") : "someone in it";
-    return `${i}. ${label} (private${by}): ask ${ask} for an invite; they make one with /coffeehouse:invite.`;
+    return `${i}. ${label} (${r.visibility}${size}${by}): ask ${ask} for an invite; they make one with /coffeehouse:invite.`;
   });
   return [
     "No coffeehouse was started: this repo already has one, and a second splits the team.",
     ...lines,
     "",
-    "Show the user these, and offer, in this order: join it (or ask for an invite, for a private one), or start a separate room anyway. Ask once and don't choose for them.",
+    "Show the user these, and offer, in this order: join it (or ask for an invite, where it says to), or start a separate room anyway. Ask once and don't choose for them.",
     "If they choose a separate room, ask what it is for, then call the start tool again with separate: true and purpose set to their words. Claude Code then asks them once more itself."
   ].join("\n");
 }
@@ -46074,7 +46148,7 @@ tool(
       const found = repoRooms[repo_room] ? repoRooms : await repoRoomsHere();
       chosen = found[repo_room];
       if (!chosen) return fail("There's no such room in this repo's list; call the start tool to see it again.");
-      if (!chosen.joinable) return fail(`That room is private: ask ${chosen.ask?.join(" or ") || "someone in it"} for an invite.`);
+      if (!chosen.joinable) return fail(`${chosen.visibility === "private" ? "That room is private: ask" : "That room's invite isn't listed: ask"} ${chosen.ask?.join(" or ") || "someone in it"} for an invite.`);
       invite = typeof chosen.invite === "string" ? chosen.invite : encodeInvite(chosen.invite);
     }
     let parts;
@@ -47305,6 +47379,7 @@ tool(
       kept = false;
       log(`coffeehouse: couldn't keep the membership for a rejoin: ${err.message}`);
     }
+    await dropAskListings(left);
     const nameNote = await giveNameBack(left, kept);
     store.leave();
     forgetRoomInMemory();
@@ -47326,8 +47401,16 @@ function forgetRoomInMemory() {
   draftedDecisions = null;
   signIn = null;
   registerTried = null;
+  unlistTried = null;
   standingCodeRun = null;
   repoRooms = [];
+}
+async function dropAskListings(left) {
+  const asked = Array.isArray(left.asked) ? left.asked : [];
+  if (!asked.length) return;
+  const elsewhere = membershipElsewhere(home, left.relayUrl, left.room, store.dir);
+  if (elsewhere && elsewhere.member === left.member) return;
+  await unregisterAsked(left, "on leaving");
 }
 async function giveNameBack(left, kept) {
   if (!isPlainName(left.name)) return "";
