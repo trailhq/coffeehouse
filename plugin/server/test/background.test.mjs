@@ -169,6 +169,34 @@ test("only the session Coffeehouse started is a reviewer, and its server refuses
   assert.equal(holdReviewer(home, run.session), null, "and not once it is over");
 });
 
+test("the reviewer finds its request however many messages came after it, and whichever room the person moved to", async () => {
+  const { home, folder, store } = setup();
+  const rid = "b".repeat(22);
+  store.writeJson("rooms.json", { supported: true, list: [{ id: rid, name: "pricing", visibility: "open", joined: true, members: ["Sam"] }] });
+  request(store, 1);
+  for (let seq = 2; seq <= 60; seq++) store.appendMessage({ seq, ts: Date.now(), from: "Anay", kind: "tell", body: `note ${seq}`, to: [] });
+  store.setCurrentRoom(rid);
+  assert.equal(store.currentRoom(), rid, "the person moved to another room");
+  const run = nextReview(store);
+  holdReviewer(home, run.session);
+  const args = reviewerArgs({ plugin: "/p", node: "node", session: run.session, seq: run.seq, rid: run.rid, copies: "/c" });
+  const { env } = JSON.parse(args[args.indexOf("--mcp-config") + 1]).mcpServers.coffeehouse;
+  assert.match(args[1], /history tool, seq 1\./);
+  const s = await startServer({ home, cwd: folder, env: { ...env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: folder } });
+  try {
+    const one = await s.call("history", { seq: 1 });
+    assert.match(one.text, /Please review 1/);
+    assert.doesNotMatch(one.text, /note 60/);
+    assert.equal((await s.call("history", { seq: 99 })).isError, true);
+  } finally {
+    await s.client.close();
+  }
+  // The same for its process, whose hooks read the room too.
+  const out = path.join(tmp("coffeehouse-bg-out-"), "room");
+  await runReview(home, run.session, { claude: fake(`printf %s "$COFFEEHOUSE_REVIEW_ROOM" > ${out}`), plugin: "/p" });
+  assert.equal(fs.readFileSync(out, "utf8"), "main");
+});
+
 test("the reviewer's command line loads nothing that writes or runs, and never bypasses permissions", () => {
   const args = reviewerArgs({ plugin: "/p", node: "/node", session: "s", seq: 7, copies: "/home/sam/.coffeehouse/projects/x/reviews" });
   const after = (flag) => args[args.indexOf(flag) + 1];

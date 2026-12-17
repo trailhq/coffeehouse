@@ -1072,7 +1072,9 @@ export class Store {
   // that is gone, or that I no longer follow, is main again.
   currentRoom() {
     const house = this.house();
-    const rid = house.readJson("current-room.json", {})[house.projectDir];
+    // A background review stays in the room its request came to, whichever
+    // room the person moves to meanwhile (background.mjs, reviewerRoom).
+    const rid = process.env.COFFEEHOUSE_REVIEW_ROOM ?? house.readJson("current-room.json", {})[house.projectDir];
     if (!isRoomId(rid)) return null;
     return house.rooms().list.some((r) => r.id === rid && r.joined) ? rid : null;
   }

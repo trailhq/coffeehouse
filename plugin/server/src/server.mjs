@@ -2072,12 +2072,13 @@ tool(
     description: "Show the room's recent messages from everyone, including your own, oldest first.",
     inputSchema: {
       limit: z.number().int().min(1).max(200).default(30),
+      seq: z.number().int().positive().optional().describe("One message by its number, however old; limit is then ignored."),
       room: z.string().trim().max(40).optional().describe('Another room of this coffeehouse that the user is in ("main" for its first room). Left out: the room the user is in.'),
       marked_only: z.boolean().optional().describe("Set by Coffeehouse itself in a turn it started; leave it out."),
       words_only: z.boolean().optional().describe("Set by Coffeehouse itself in a turn it started; leave it out."),
     },
   },
-  async ({ limit, room: named, marked_only, words_only }) => {
+  async ({ limit, seq, room: named, marked_only, words_only }) => {
     let view;
     try {
       requireRoom();
@@ -2085,7 +2086,9 @@ tool(
     } catch (err) {
       return fail(err.message);
     }
-    const all = (marked_only || words_only ? shownInTurn(settings(home), view, words_only === true, view.messages()) : view.messages()).slice(-limit);
+    const shown = marked_only || words_only ? shownInTurn(settings(home), view, words_only === true, view.messages()) : view.messages();
+    const all = seq ? shown.filter((m) => m.seq === seq) : shown.slice(-limit);
+    if (seq && all.length === 0) return fail(`There's no message #${seq} to show in this room.`);
     if (all.length === 0) return text(view.rid ? `The room "${view.roomName()}" has no messages yet.` : "The room has no messages yet.");
     return text(`${view.rid ? `Room "${view.roomName()}". ` : ""}${PEER_FRAME}\n\n${formatMessages(all, view)}`);
   },
