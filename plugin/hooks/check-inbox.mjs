@@ -2332,10 +2332,11 @@ function claimWake(seq, sid = args[3] ?? "") {
     // One asked for in words may be known as a request only after a newer
     // message's wake: the person's own claim then decides alone.
     // So may a question left by an agent's turn that ran tools for others.
-    const left = seq < (h.wakeSeq ?? 0) && actsForNames(settings(homeDir()), store).length > 0 && asksToAnswer(store, settings(homeDir())).some((m) => m.seq === seq);
+    const left = seq <= (h.wakeSeq ?? 0) && h.leftClaimed !== seq && actsForNames(settings(homeDir()), store).length > 0 && asksToAnswer(store, settings(homeDir())).some((m) => m.seq === seq);
     if (seq <= (h.wakeSeq ?? 0) && !asked?.askedReview?.at && !left) return null;
     const wakeSeq = Math.max(seq, h.wakeSeq ?? 0);
-    claimed = claimMemberWake(homeDir(), room.room, seq);
+    // One that started the turn it was left by is claimed already: again, once.
+    claimed = claimMemberWake(homeDir(), room.room, seq) || (left && seq === h.wakeSeq);
     // With the claim, the first message the turn will be shown as new, for
     // when the module asks whether the turn may run tools (event "acts").
     if (!claimed) return { wakeSeq };
@@ -2343,7 +2344,7 @@ function claimWake(seq, sid = args[3] ?? "") {
     // the rules for words only never runs tools, whoever writes while it runs.
     const since = Math.min(wakeSince() ?? seq, seq);
     const runs = !left && !review && args[4] !== "words" && actsFor(settings(homeDir()), store, { home: homeDir(), since }) !== null;
-    return { wakeSeq, wakeRulesText: rules, wakeReview: review, wakeKind: runs ? "acts" : "words", wakeSinces: noteWakeSince(h.wakeSinces, seq, runs ? since : null) };
+    return { wakeSeq, ...(left && { leftClaimed: seq }), wakeRulesText: rules, wakeReview: review, wakeKind: runs ? "acts" : "words", wakeSinces: noteWakeSince(h.wakeSinces, seq, runs ? since : null) };
   });
   emit({ claimed, review: claimed && review });
 }

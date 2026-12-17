@@ -523,6 +523,20 @@ test("a marked person's ask that comes during a turn for words only waits, and g
   assert.equal(hook(r, "acts", ["3", "s1"]).ok, true, "its own turn may run tools");
 });
 
+test("someone else's question that itself started a turn for a marked person gets its own turn, once", () => {
+  const r = room({ agent: true });
+  updateSettings(r.home, { mode: "auto", autoAnswer: true, modeAt: 1 });
+  r.store.appendMessage(ask(1));
+  actFor(r.home, r.store, "Priya");
+  r.store.appendMessage(ask(2, { from: "Sam", ts: Date.now() - 60 * 60 * 1000 }));
+  assert.equal(hook(r, "wake", ["2", "the rules", "s1"]).claimed, true);
+  assert.equal(hook(r, "acts", ["2", "s1"]).recent, 1, "Priya's alone");
+  r.store.markRead(2);
+  assert.equal(hook(r, "wake", ["2", "the rules", "s1", "words"]).claimed, true);
+  assert.deepEqual(hook(r, "acts", ["2", "s1"]), { ok: false, words: true });
+  assert.equal(hook(r, "wake", ["2", "the rules", "s1", "words"]).claimed, false, "once");
+});
+
 test("a wake's turn starts at the first unread message, whoever it is from", () => {
   const r = room({ agent: true });
   r.store.appendMessage(ask(1, { from: "Sam", kind: "fyi", to: [] }));

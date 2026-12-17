@@ -758,7 +758,8 @@ export function wakeFor(s: Status, seen: Seen, session: Session): number | undef
   // A question someone else asked while an agent's turn ran tools for the
   // people it may was not shown to that turn: it gets its own, for words only.
   const left = s.actsFor?.length && s.openAsk && !s.unreadForMe ? s.openAsk.seq : 0
-  if (left && left < (seen.wakeSeq[key] ?? 0) && seen.leftWoken?.[key] !== left) {
+  // Theirs may be the very message that started that turn.
+  if (left && left <= (seen.wakeSeq[key] ?? 0) && seen.leftWoken?.[key] !== left) {
     ;(seen.leftWoken ??= {})[key] = left
     return left
   }
