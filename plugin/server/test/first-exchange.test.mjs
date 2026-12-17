@@ -36,17 +36,16 @@ function roomOf(members = ["Me"]) {
 
 // 1. Outside a room.
 
-test("outside a room, a session's start tells the agent Coffeehouse is installed, once per folder", () => {
+test("outside a room, every session's start tells the agent Coffeehouse is installed, until there's a room", () => {
   const home = tmp("coffeehouse-test-");
   const dir = tmp("coffeehouse-proj-");
   const said = JSON.parse(hook(home, dir, ["session", "--features=commands,wake"])).hookSpecificOutput;
   assert.equal(said.hookEventName, "SessionStart");
   assert.match(said.additionalContext, /^Coffeehouse is installed, and this project has no coffeehouse yet\./);
   assert.match(said.additionalContext, /start one with \/coffeehouse:start, or join a teammate's with \/coffeehouse:join/);
-  assert.match(said.additionalContext, /Mention it in one line when it's relevant .*never push it/);
   assert.equal(toldNoRoom(home, dir), true);
-  // Every later session in that folder: nothing.
-  assert.equal(hook(home, dir, ["session", "--features=commands,wake"]), "");
+  // Every later session in that folder is told again (see invite-by-default.test.mjs).
+  assert.match(hook(home, dir, ["session", "--features=commands,wake"]), /Coffeehouse is installed/);
   // Another folder is told for itself.
   assert.match(hook(home, tmp("coffeehouse-proj-"), ["session", "--features=commands,wake"]), /Coffeehouse is installed/);
 });
