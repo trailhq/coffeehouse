@@ -204,7 +204,14 @@ test("a question to me answered or ✓'d by someone else leaves needs you and th
   const answered = both(ask, { seq: 2, from: "Rushabh", kind: "answer", reply_to: 1, to: ["Karthik"], body: "I reviewed it" }).anay;
   assert.deepEqual(needsYou(answered), []);
   const s = hook(answered);
-  assert.deepEqual([s.needsYouCount, s.waitingOnMe], [0, []]);
+  assert.equal(s.needsYouCount, 0);
+  // The line says what For you lists, and For you keeps a question to me
+  // that someone else answered until I reply or ✓ it: the two agree.
+  assert.deepEqual(
+    s.moves.yours.map((x) => x.seq),
+    [1],
+  );
+  assert.deepEqual(s.waitingOnMe, [{ who: "Karthik", quote: "can you review #116?" }]);
   // ✓'d by another of the people it was for.
   const ticked = both({ ...ask, to: ["Anay", "Rushabh"] }, react(2, "done", { from: "Rushabh" })).anay;
   assert.deepEqual(needsYou(ticked), []);

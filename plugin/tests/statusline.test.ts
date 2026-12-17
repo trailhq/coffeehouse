@@ -660,6 +660,26 @@ test('notes from two people name them both', async ($, on) => {
   expect(await says($, on, status)).toBe('☕️ ✉ Rushabh, Karthik Ravi sent you notes · Online: Aarsh, Nithin +4')
 })
 
+// Another room is counted by what the pane's For you lists from it, so the
+// count on the line is what the person finds when they open the pane.
+test('another room is counted by what For you lists there, not by Needs you or what is unread', async ($, on) => {
+  const elsewhere = [
+    { name: 'pricing', unread: 4, forMe: 3, needsYou: 2, forYou: 1 },
+    { name: 'design', unread: 2, forMe: 2, needsYou: 2, forYou: 0 },
+  ]
+  expect(await says($, on, { needsYouCount: 0, room: 'main', elsewhere })).toBe('☕️ ● #main · Online: Aarsh, Nithin +4 · all caught up · 1 for you in pricing')
+})
+
+test('a question in another room that For you lists is named once, not counted again', async ($, on) => {
+  const elsewhere = [
+    { name: 'pricing', unread: 1, forMe: 1, needsYou: 1, forYou: 1, ask: { from: 'Priya', quote: 'Can you sign off the price?' } },
+    { name: 'design', unread: 0, forMe: 0, needsYou: 0, forYou: 2 },
+  ]
+  expect(await says($, on, { needsYouCount: 0, room: 'main', elsewhere })).toBe(
+    '☕️ ↩ #main · Priya asked you in pricing: "Can you sign off the price?" · /room pricing · 2 for you in design · Online: Aarsh, Nithin +4',
+  )
+})
+
 test("a question I'm on, or done with, no longer says asked you", async ($, on) => {
   expect(await says($, on, { needsYouCount: 1, waitingOnMe: [], notesForMe: [], freshCount: 3 })).toBe('☕️ ● Online: Aarsh, Nithin +4 · all caught up')
 })
