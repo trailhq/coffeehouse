@@ -134,7 +134,7 @@ console.log("loop ok: fixes were checked against the last round, and nothing rou
 // 4. The reviewer's own list waits for them, and nothing in it is approved.
 await wait(500);
 assert.match(await author.call("inbox"), /\[review waiting: [^\]]*\][\s\S]*Needs Saxena \(1\), not yet seen by Saxena\. Nothing here is approved:/);
-assert.deepEqual(status(reviewerDir, homes.reviewer).decisions, [{ who: "Rushabh", count: 1, seen: false }]);
+assert.deepEqual(status(reviewerDir, homes.reviewer).decisions, [{ who: "Rushabh", pr: "#12", count: 1, seen: false }]);
 const grouped = await reviewer.call("inbox", { grouped: true });
 assert.match(grouped, /== Reviews waiting on your decision \(1\) ==[\s\S]*1\. app\.js:1 \[behaviour change\]: Callers now have to pass a name\.\n   Recommended: Keep the old greeting/);
 assert.equal(status(reviewerDir, homes.reviewer).decisions[0].seen, true);
