@@ -330,6 +330,10 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       {num ? <Text size="caption" dimColor>{`\u2002#${num}`}</Text> : null}
     </Text>
   )
+  // The name with who it went to, as a message's own screen says it:
+  // "Ana → Ben", or "→ #main" for the room. One to you alone keeps the
+  // name: @you, or having opened it, says that.
+  const nameTo = (w: { from: string; to: string }) => (w.to === 'You' ? w.from : `${w.from} → ${w.to === 'room' ? `#${room}` : w.to}`)
   const small = (key: string, text: string, color?: string) => (
     <Text key={key} dimColor={!color} {...(color ? { color } : {})} size="footnote" wrap="truncate-end">
       {text}
@@ -597,8 +601,10 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
 
   // A message on the line: its face, who and when, its words, what came of
   // it. Pressing it opens it, where who it went to and the rest are; the
-  // line keeps only what you read it for. Tools show on hover.
-  const messageRow = (m: Msg, prefix = 'tl', first = false, _last = false) => {
+  // line keeps only what you read it for. Tools show on hover. On a
+  // person's screen (withTo) every row has the same name, so each says who
+  // it went to, as the message's own screen does.
+  const messageRow = (m: Msg, prefix = 'tl', first = false, _last = false, withTo = false) => {
     const k = `${prefix}-${m.seq}`
     const seat = seatOf(people, m.from)
     const w = whoTo(m, me)
@@ -607,6 +613,8 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     const reacted = reactionLine(m, me)
     const faces = [...new Set(replies.map(r => r.from))].slice(0, 3)
     const toMe = Boolean(me && m.to.includes(me))
+    // With who it went to, @you only where the line doesn't already say You.
+    const nameLine = withTo ? nameTo(w) : w.from
     const r: HouseReply = { seq: m.seq, from: m.from, kind: m.kind }
     const replying = d.replyTo?.seq === m.seq
     const open = () => act.go({ kind: 'message', seq: m.seq })
@@ -636,7 +644,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     const words = (
       <Box flexDirection="column" gap="xs" flexGrow={1} flexShrink={1} minWidth={0} {...(graphic ? { paddingTop: 1, paddingBottom: 1 } : {})}>
         <Box flexDirection="row" alignItems="center" minWidth={0} height={graphic ? 1 : undefined} {...(graphic ? { paddingRight: tools.length * 3 + String(m.seq).length + 2 } : {})}>
-          {head(`${k}-head`, w.from, shortAgo(m.ago), toMe)}
+          {head(`${k}-head`, nameLine, shortAgo(m.ago), toMe && nameLine === w.from)}
         </Box>
         <Text maxLines={3} wrap="wrap">
           {preview(m.body)}
@@ -1375,7 +1383,6 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     const t = threadOf(seq, heard)
     const seat = seatOf(people, m.from)
     const w = whoTo(m, me)
-    const to = `→ ${w.to === 'room' ? `#${room}` : w.to}`
     const reacted = reactionLine(m, me)
     const mine = forMe(m)
     const waiting = m.kind === 'ask' && !t.replies.length && !(m.reactions ?? []).some(r => r.what === 'done')
@@ -1387,7 +1394,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
           <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0} gap="xs">
             {/* Who it went to, on the name's line, only when that isn't you:
                 yours is plain from where you opened it. */}
-            {head('msg-head', w.to === 'You' ? w.from : `${w.from} ${to}`, shortAgo(m.ago), false)}
+            {head('msg-head', nameTo(w), shortAgo(m.ago), false)}
             {/* What it answers, as a quote above its words; a press opens it. */}
             {t.parent
               ? press('parent', `Open ${t.parent.from}'s message`, () => act.go({ kind: 'message', seq: t.parent!.seq }), (
@@ -1604,7 +1611,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
           </Box>
         )}
         {s.agents.map((a, i) => seatRow('pa', a, 1, i === s.agents.length - 1, false))}
-        {theirs.length ? <Box key="recent" flexDirection="column" gap="xs">{[<Box key="recent-h-at" {...edge}>{small('recent-h', 'Recent')}</Box>, ...theirs.map(m => messageRow(m, 'pr'))]}</Box> : null}
+        {theirs.length ? <Box key="recent" flexDirection="column" gap="xs">{[<Box key="recent-h-at" {...edge}>{small('recent-h', 'Recent')}</Box>, ...theirs.map(m => messageRow(m, 'pr', false, false, true))]}</Box> : null}
       </Box>
     )
   }

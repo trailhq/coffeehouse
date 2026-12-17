@@ -470,6 +470,35 @@ test("Who's here nests agents under their owner, and New agent starts the senten
   await ui.unmount()
 })
 
+// Utkarsh, in #feature-plg-coffeehouse: a person's screen should say who
+// each message went to, as a message's own screen already does.
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`a person's Recent says who each message went to, as the message's own screen does (${surface})`, async ($, on) => {
+    // One of Rushabh's asks went to you and Prats together.
+    const both = msg(196, 'Rushabh', 'ask', ['Shrish', 'Prats'], 'Can you both try the invite link?')
+    await house($, on, surface, true, STATUS, {}, [...HISTORY.slice(0, 3), both, ...HISTORY.slice(3)])
+    const ui = await $.ui.mount({ ...PANE, surface })
+    // Each message's name line, whole: the name, who it went to, @you and
+    // the time (set off by an en space).
+    const lines = async (who: string) => (await texts(ui)).map(x => x.replace(/ /g, ' ')).filter(x => x.startsWith(`${who} `) && / \d+m$/.test(x))
+    // In the room the line keeps only the name: who it went to is inside.
+    expect(await lines('Prats')).toEqual(['Prats 20m', 'Prats 27m'])
+    // Prats's Recent: one to the room, one to an agent.
+    await pressKeyed(ui, 'to-people')
+    await pressKeyed(ui, 'p-Prats')
+    expect(await lines('Prats')).toEqual(['Prats → #general 27m', 'Prats → Rushabh\'s web agent 20m'])
+    // Rushabh's: one to you and Prats names you there, so no @you beside
+    // it; one to you alone keeps the name and @you, as before.
+    await pressKeyed(ui, 'back')
+    await pressKeyed(ui, 'p-Rushabh')
+    expect(await lines('Rushabh')).toEqual(['Rushabh → You, Prats 16m', 'Rushabh @you 14m'])
+    // A message's own screen says it the same way.
+    await pressKeyed(ui, 'pr-196')
+    expect(await lines('Rushabh')).toEqual(['Rushabh → You, Prats 16m'])
+    await ui.unmount()
+  })
+}
+
 test('a For you item you reply to stays, marked replied, until you leave home', async ($, on) => {
   // Once the reply goes, the item counts as answered and the next read leaves it out.
   const status = { ...STATUS } as Record<string, unknown>
