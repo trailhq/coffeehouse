@@ -9,7 +9,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { openFromRepo, sealForRepo } from "../src/codes.mjs";
 import { listRepoRooms, registerRepoRoom } from "../src/relay-client.mjs";
-import { listedField, listingFor, repoKeyOf, repoListing, rootCommits } from "../src/repo.mjs";
+import { UNNAMED_LABEL, listedField, listingFor, listingLabel, repoKeyOf, repoListing, rootCommits } from "../src/repo.mjs";
 
 const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 const git = (dir, ...args) => execFileSync("git", ["-C", dir, "-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -150,6 +150,26 @@ test("findRepoRooms lists the repo file's room first, adds the directory's, and 
     ],
   );
   assert.deepEqual(found[0].invite, INVITE);
+});
+
+test("listingLabel: an ask listing never names the repo; a shared one does, as before", () => {
+  assert.equal(listingLabel({ listing: "ask", room: {}, repoName: "acme/payments" }), UNNAMED_LABEL);
+  assert.equal(listingLabel({ listing: "ask", room: { label: "release crew" }, repoName: "acme/payments" }), "release crew");
+  assert.equal(listingLabel({ listing: "join", room: {}, repoName: "acme/payments" }), "acme/payments");
+  assert.equal(listingLabel({ listing: "join", room: {}, publishedName: "Checkout team", repoName: "acme/payments" }), "Checkout team");
+});
+
+test("findRepoRooms: an unnamed listing is shown with the clone's own repo name", async () => {
+  const dir = repoWithCommit();
+  git(dir, "remote", "add", "origin", "git@github.com:acme/payments.git");
+  const commit = git(dir, "rev-parse", "HEAD");
+  const found = await findRepoRooms({
+    projectDir: dir,
+    home: tmp("home-"),
+    defaultRelay: RELAY,
+    listRepoRooms: directoryHolding({ [repoKeyOf(commit)]: [{ room: INVITE.room, visibility: "private", label: UNNAMED_LABEL, ask: ["Anay"] }] }),
+  });
+  assert.deepEqual(found, [{ source: "directory", label: "acme/payments", visibility: "private", joinable: false, ask: ["Anay"] }]);
 });
 
 test("findRepoRooms: a public room listed without its invite says whom to ask", async () => {

@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { openFromRepo } from "./codes.mjs";
-import { REPO_ROOM_FILES, cleanLabel, relayUrlOrNull, repoInvite } from "./invite.mjs";
+import { REPO_ROOM_FILES, cleanLabel, githubRemoteRepo, relayUrlOrNull, repoInvite } from "./invite.mjs";
 
 export { cleanLabel };
 import { isPlainName, sameRelay } from "./store.mjs";
@@ -64,6 +64,27 @@ export function repoListing(room) {
 // person's choice to share the room's invite.
 export function listedField(listing) {
   return listing === "ask" ? "asked" : "registered";
+}
+
+// The label an ask-only listing carries when the room has no name of its
+// own. Such a listing is made without the person's yes, so it doesn't tell
+// the relay which repo it is (the owner/name, or a folder name that can be
+// a client's): a clone, which knows its own repo, shows that name instead.
+export const UNNAMED_LABEL = "coffeehouse";
+
+// The label a room is listed under: an ask-only listing gives only the
+// room's own name, else UNNAMED_LABEL; a listing the person chose to share
+// (or that the repo's file publishes) names the repo as before.
+export function listingLabel({ listing, room, publishedName = null, repoName }) {
+  if (listing === "ask") return cleanLabel(room?.label ?? "") || UNNAMED_LABEL;
+  return room?.label ?? publishedName ?? repoName;
+}
+
+// This folder's repo, as a clone names it: its GitHub owner/name, else its
+// folder's name.
+export function localRepoName(dir) {
+  const top = repoTop(dir) ?? dir;
+  return githubRemoteRepo(originUrl(dir)) ?? path.basename(top);
 }
 
 // How this member lists the room under the repo they're in, or null: its
@@ -147,7 +168,8 @@ export async function findRepoRooms({ projectDir, home, listRepoRooms, defaultRe
     if (!Array.isArray(entries)) continue;
     for (const e of entries) {
       if (typeof e?.room !== "string" || typeof e?.label !== "string") continue;
-      const label = cleanLabel(e.label);
+      // An unnamed listing: shown with this clone's own repo name.
+      const label = e.label === UNNAMED_LABEL ? cleanLabel(localRepoName(projectDir)) || UNNAMED_LABEL : cleanLabel(e.label);
       if (!label) continue;
       if (e.visibility === "private") {
         add(defaultRelay, e.room, { source: "directory", label, visibility: "private", joinable: false, ask: plainNames(e.ask) });

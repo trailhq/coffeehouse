@@ -36,7 +36,7 @@ import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./g
 import { RelayConnection, createRoom, fetchCode, listRepoRooms, redeemTicket, leaveRoom, registerRepoRoom, relayRooms, uploadCode } from "./relay-client.mjs";
 import { codeLookup, newCode, parseCode, resolveInvite, sealForRepo, sealInvite } from "./codes.mjs";
 import { adoptRepoCode, adoptRepoToken, autoJoinPlan, republishRoom } from "./rooms.mjs";
-import { cleanLabel, findRepoRooms, listedField, listingFor, originUrl, repoKeyOf, repoListing, repoTop, rootCommits } from "./repo.mjs";
+import { cleanLabel, findRepoRooms, listedField, listingFor, listingLabel, originUrl, repoKeyOf, repoListing, repoTop, rootCommits } from "./repo.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
 import { installIdFor, readInstall } from "./install.mjs";
 import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
@@ -238,7 +238,7 @@ async function registerRoom() {
   if (!listing) return;
   const visibility = roomVisibility();
   const field = listedField(listing);
-  const label = room.label ?? (publishes ? published.roomName : null) ?? githubRemoteRepo(originUrl(dir)) ?? path.basename(top ?? dir);
+  const label = listingLabel({ listing, room, publishedName: publishes ? published.roomName : null, repoName: githubRemoteRepo(originUrl(dir)) ?? path.basename(top ?? dir) });
   const done = new Set(room[field] ?? []);
   const invite = { ...room };
   for (const commit of commits) {

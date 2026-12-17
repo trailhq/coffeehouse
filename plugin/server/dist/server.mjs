@@ -42373,6 +42373,15 @@ function repoListing(room) {
 function listedField(listing) {
   return listing === "ask" ? "asked" : "registered";
 }
+var UNNAMED_LABEL = "coffeehouse";
+function listingLabel({ listing, room, publishedName = null, repoName }) {
+  if (listing === "ask") return cleanLabel(room?.label ?? "") || UNNAMED_LABEL;
+  return room?.label ?? publishedName ?? repoName;
+}
+function localRepoName(dir) {
+  const top = repoTop(dir) ?? dir;
+  return githubRemoteRepo(originUrl(dir)) ?? path4.basename(top);
+}
 function listingFor({ creator, room, repoFilePublishesThisRoom }) {
   if (repoFilePublishesThisRoom === true) return "join";
   return creator === true ? repoListing(room) : null;
@@ -42427,7 +42436,7 @@ async function findRepoRooms({ projectDir, home: home2, listRepoRooms: listRepoR
     if (!Array.isArray(entries2)) continue;
     for (const e of entries2) {
       if (typeof e?.room !== "string" || typeof e?.label !== "string") continue;
-      const label = cleanLabel(e.label);
+      const label = e.label === UNNAMED_LABEL ? cleanLabel(localRepoName(projectDir)) || UNNAMED_LABEL : cleanLabel(e.label);
       if (!label) continue;
       if (e.visibility === "private") {
         add(defaultRelay2, e.room, { source: "directory", label, visibility: "private", joinable: false, ask: plainNames(e.ask) });
@@ -45203,7 +45212,7 @@ async function registerRoom() {
   if (!listing) return;
   const visibility = roomVisibility();
   const field = listedField(listing);
-  const label = room.label ?? (publishes2 ? published2.roomName : null) ?? githubRemoteRepo(originUrl(dir)) ?? path9.basename(top ?? dir);
+  const label = listingLabel({ listing, room, publishedName: publishes2 ? published2.roomName : null, repoName: githubRemoteRepo(originUrl(dir)) ?? path9.basename(top ?? dir) });
   const done = new Set(room[field] ?? []);
   const invite = { ...room };
   for (const commit of commits) {
