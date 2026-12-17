@@ -29,6 +29,39 @@ export function presenceLine(state, me, { show = (n) => n, full = false } = {}) 
   return [active.length ? `Active: ${active.map(show).join(", ")}.` : "Nobody else is active.", idle.length ? `Idle: ${idleWords}.` : null].filter(Boolean).join(" ");
 }
 
+// A message sent to someone who isn't in the coffeehouse yet reaches nobody,
+// so the send's reply turns it into an invite: the agent offers its user to
+// bring that person in, with what was just sent as the reason to join. In a
+// room of one (`nobodyElse`) that leads the reply, for whoever the message
+// names, else for the teammates the user works with. With others in, it's
+// said for anyone named (`to`, or @name in the text) who isn't a member,
+// with a spelling check as the other way out. `known` holds the names the
+// coffeehouse knows: its members, the room's followers and who has written;
+// a mention may be a member's first name. Nothing is invited or sent without
+// the user's yes (principle 3).
+export function sendInviteNote({ me, known, recipients = [], body = "" }) {
+  const others = [...known].filter((n) => n !== me);
+  const lower = (n) => n.toLowerCase();
+  const isMember = (n) => lower(n) === lower(me) || others.some((k) => lower(k) === lower(n) || lower(k).split(" ")[0] === lower(n));
+  const mentioned = [...String(body).matchAll(/@([A-Za-z0-9._'-]+)/g)].map((m) => m[1].replace(/[.']+$/, ""));
+  const missing = [...new Set([...recipients, ...mentioned].filter((n) => n && !isMember(n)))];
+  const names = (list) => (list.length === 1 ? list[0] : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`);
+  const draft = "get an invite with the invite tool, and draft a short message for your user to send with it, carrying what you just sent as the reason to join";
+  if (!others.length) {
+    const whom = missing.length ? names(missing) : "the teammates your user works with";
+    return {
+      nobodyElse: true,
+      note: ` Nobody else is in this coffeehouse yet, so nobody will read it until someone joins. Say so plainly to your user, and lead your reply with an offer to invite ${whom} now: ${draft}. Nothing goes out without your user's yes.`,
+    };
+  }
+  if (!missing.length) return { nobodyElse: false, note: "" };
+  const they = missing.length === 1 ? "isn't" : "aren't";
+  return {
+    nobodyElse: false,
+    note: ` ${names(missing)} ${they} in this coffeehouse, so they won't see it. If they're ${missing.length === 1 ? "a teammate" : "teammates"}, offer your user an invite for them now: ${draft}. If a name is misspelled, check it with the status tool.`,
+  };
+}
+
 // Where a newcomer's first hello goes, so that someone sees it: a message to
 // the whole room interrupts nobody in a room of more than two. To whoever is
 // active now; with nobody active, to whoever made the invite they joined

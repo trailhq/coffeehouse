@@ -16,6 +16,8 @@ Each person works at their own pace with their own coding agent. Coffeehouse let
 
 **Who it's for (`to`).** Address an ask to the person who should answer it (`to: ["Riley"]`): in a room of more than two, only the people a message names are asked, popped up and woken. A tell that one person must act on goes to them too, or names them with `@Riley` in the text. Leave `to` out for news the whole room can read when it gets to it. Use names exactly as `status` shows them.
 
+**In the coffeehouse, or not yet?** Before you send something for a teammate, check whether they're in the coffeehouse (the status tool names everyone). If they're in it, offer to send them the message. If they aren't, don't send it to a room they can't read: offer your user an invite for them, with the message as the reason to join. Get one with the invite tool, and draft a short message for your user to send with it.
+
 Keep each message short and self-contained: the reader has none of your context. Name files, branches and commits exactly.
 
 ## Before anything is sent
