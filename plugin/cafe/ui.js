@@ -19,6 +19,7 @@
     find: '<circle cx="10" cy="10" r="3"/><path d="M10 2v3m0 10v3M2 10h3m10 0h3"/>',
     close: '<path d="M5 5l10 10M15 5 5 15"/>',
     chat: '<path d="M4 4.5h12a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5H9l-3.5 3v-3H4A1.5 1.5 0 0 1 2.5 13V6A1.5 1.5 0 0 1 4 4.5Z"/>',
+    pr: '<circle cx="5.5" cy="4.5" r="2"/><circle cx="5.5" cy="15.5" r="2"/><circle cx="14.5" cy="15.5" r="2"/><path d="M5.5 6.5v7M14.5 13.5V8a2.5 2.5 0 0 0-2.5-2.5H9.5m1.5-2-2 2 2 2"/>',
   }
   const icon = (name) => `<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${ICON[name]}</svg>`
   const WORD = { active: 'Working', idle: 'Around', offline: 'Away' }
@@ -185,7 +186,7 @@
         meRoom.replaceChildren(el('span', `dot ${p.state}`), el('span', '', WORD[p.state] ?? 'Here'))
       },
       people(groups) {
-        const key = JSON.stringify(groups.map((g) => [g.state, g.rows.map((p) => [p.name, p.agent, p.ago, p.url.length])]))
+        const key = JSON.stringify(groups.map((g) => [g.state, g.rows.map((p) => [p.name, p.working, p.agent, p.ago, p.url.length])]))
         if (key === listKey) return
         listKey = key
         list.replaceChildren()
@@ -195,7 +196,14 @@
           for (const p of g.rows) {
             const row = el('button', `row ${g.state}`)
             const text = el('div', 'row-text')
-            text.append(el('div', 'row-name', p.name), el('div', 'row-sub', [p.agent, p.ago].filter(Boolean).join(' · ')))
+            // The name, and under it what they're working on when they have
+            // a pull request open, as Gather puts a status under a name;
+            // otherwise their agent and when they were last seen.
+            text.append(el('div', 'row-name', p.name))
+            if (p.working) {
+              text.append(el('div', 'row-work', p.working))
+              row.title = p.working
+            } else text.append(el('div', 'row-sub', [p.agent, p.ago].filter(Boolean).join(' · ')))
             const f = face(p.url, p.colour, 30)
             if (g.state !== 'offline') f.append(el('span', `dot ${g.state}`))
             row.append(f, text)
@@ -236,7 +244,7 @@
       // Cards for the people beside you, as gather-style tiles across the top.
       // A card opens what its person last said, whole, in the message list.
       nearby(ps) {
-        const key = ps.map((p) => `${p.name}|${p.state}|${p.said}|${p.saidSeq}|${p.ago}`).join('\n')
+        const key = ps.map((p) => `${p.name}|${p.state}|${p.working}|${p.said}|${p.saidSeq}|${p.ago}`).join('\n')
         if (key === cardKey) return
         cardKey = key
         cards.replaceChildren()
@@ -250,6 +258,14 @@
           who.append(sub)
           top.append(face(p.url, p.colour, 40), who)
           card.append(top)
+          // What they're working on: their newest open pull request.
+          if (p.working) {
+            const now = el('div', 'card-now')
+            const mark = el('span', 'card-now-mark')
+            mark.innerHTML = icon('pr')
+            now.append(mark, el('span', 'card-now-text', p.working))
+            card.append(now)
+          }
           if (!p.said) {
             card.append(el('p', 'card-said quiet', 'Nothing said in the room yet.'))
             cards.append(card)

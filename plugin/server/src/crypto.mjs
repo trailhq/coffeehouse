@@ -94,7 +94,7 @@ export function unwrapKey(box, keyPair, info) {
   if (bytes.length !== 32 + 12 + 32 + 16) throw new Error("a wrapped key is 92 bytes");
   const privateKey = createPrivateKey({ key: { ...X25519, x: keyPair.pub, d: keyPair.priv }, format: "jwk" });
   const shared = diffieHellman({ privateKey, publicKey: publicKeyOf(bytes.subarray(0, 32).toString("base64url")) });
-  const decipher = createDecipheriv("aes-256-gcm", wrapKeyFor(shared, info), bytes.subarray(32, 44));
+  const decipher = createDecipheriv("aes-256-gcm", wrapKeyFor(shared, info), bytes.subarray(32, 44), { authTagLength: 16 });
   decipher.setAAD(Buffer.from(info));
   decipher.setAuthTag(bytes.subarray(76));
   return Buffer.concat([decipher.update(bytes.subarray(44, 76)), decipher.final()]).toString("base64url");

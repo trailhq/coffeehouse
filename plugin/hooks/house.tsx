@@ -433,6 +433,7 @@ async function addPeople($: EngineInterface, room: string, typed: string): Promi
 }
 
 async function goBack($: EngineInterface): Promise<void> {
+  await closeReply($)
   await update($, nav, n => back(n))
 }
 
@@ -665,9 +666,14 @@ export const houseHooks: Hooks = on => {
   // Esc puts an open reply away, then goes back a screen, as Back does; in
   // the room it closes the pane.
   on('ui.key', { component: 'Pane', requestId: PANE, key: 'escape' }, async ($, e, next) => {
-    // An open reply box goes first, before any screen.
+    // Esc puts away what's open, one thing a press: a reply box, then who
+    // the box asks, then a screen or sheet. Nothing has a ✕ for this.
     if (await read($, replyTo)) {
-      await update($, replyTo, () => null)
+      await closeReply($)
+      return {}
+    }
+    if (await read($, askTo)) {
+      await update($, askTo, () => null)
       return {}
     }
     const n = await read($, nav)
