@@ -1134,7 +1134,7 @@ tool(
     const member = newMemberSecret();
     let created;
     try {
-      created = await createRoom(relayUrl, createHash("sha256").update(member).digest("base64url"), "public");
+      created = await createRoom(relayUrl, createHash("sha256").update(member).digest("base64url"), "public", fetch, "share");
     } catch (err) {
       return fail(startFailure(err, relayUrl, BUILT_IN_RELAY));
     }
@@ -1151,7 +1151,7 @@ tool(
       sealed = await sealSnapshot({ ...snapshot, by: name });
       const put = await uploadSnapshot(room, sealed.data);
       if (put === "unsupported") return undo(SHARE_UNSUPPORTED(relayUrl));
-      if (put === "too big") return undo("This session is too long to share (the page holds about 4 MB).");
+      if (put === "too big") return undo("This session is too long to share (a shared page holds about 1.9 MB, sealed).");
       if (put !== "ok") return undo(`The relay refused the snapshot (${put}).`);
     } catch (err) {
       return undo(`The relay refused the snapshot (${err.message}).`);

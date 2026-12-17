@@ -44,14 +44,14 @@ const DEAD_AFTER = 2;
 // the room's owner.
 // `visibility`: "public" or "private", as the person chose; a relay from
 // before private rooms ignores it.
-export async function createRoom(relayUrl, creator, visibility = null, fetchImpl = fetch) {
+export async function createRoom(relayUrl, creator, visibility = null, fetchImpl = fetch, kind = null) {
   const res = await relayFetch(
     relayUrl,
     "/rooms",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...(creator && { creator }), ...(visibility && { visibility }) }),
+      body: JSON.stringify({ ...(creator && { creator }), ...(visibility && { visibility }), ...(kind && { kind }) }),
     },
     fetchImpl,
   );

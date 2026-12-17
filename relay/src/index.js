@@ -86,16 +86,20 @@ export default {
       // GitHub sign-in from that device makes them the room's owner.
       let creator = null;
       let visibility = null;
+      // "share": a shared session's coffeehouse, the only kind that keeps a
+      // snapshot and can be closed. Older clients never send it.
+      let kind = null;
       try {
         const body = await request.json();
         if (typeof body?.creator === "string" && /^[A-Za-z0-9_-]{43}$/.test(body.creator)) creator = body.creator;
         if (body?.visibility === "public" || body?.visibility === "private") visibility = body.visibility;
+        if (body?.kind === "share") kind = "share";
       } catch {
         // No body: a client from before sign-in.
       }
       const policy = policyOf(env);
       if (policy.privateOnly && visibility === "public") return new Response("this relay allows private rooms only", { status: 400 });
-      await stub.init(await sha256(token), creator, policy.privateOnly ? "private" : visibility);
+      await stub.init(await sha256(token), creator, policy.privateOnly ? "private" : visibility, kind);
       ctx.waitUntil(record(new Metrics(env.METRICS).roomCreated(room)));
       return Response.json({ room, token });
     }
@@ -229,7 +233,9 @@ const MAX_CODES_PER_ROOM = 100;
 // MAX_CODES_PER_ROOM.
 const MAX_CODES_PER_MEMBER = 20;
 // A shared session's sealed snapshot, as base64url text.
-const MAX_SNAPSHOT = 4 * 1024 * 1024;
+// The snapshot is kept in one row, and a Durable Object row holds at most
+// 2 MB.
+const MAX_SNAPSHOT = 1_900_000;
 // What a closed coffeehouse says, to a connection it drops and to anyone
 // who comes later.
 const CLOSED = "this coffeehouse was closed";
@@ -701,6 +707,7 @@ export class Room extends DurableObject {
       return new Response(err.message, { status: 400 });
     }
     if (!this.isCreator(secretHash)) return new Response("only the coffeehouse's creator can close it", { status: 403 });
+    if (this.meta("kind") !== "share") return new Response("only a shared session's coffeehouse can be closed", { status: 403 });
     if (!this.meta("closed_at")) {
       this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('closed_at', ?)`, String(Date.now()));
       this.sql.exec(`DELETE FROM snapshot`);
@@ -729,6 +736,7 @@ export class Room extends DurableObject {
       return new Response(err.message, { status: 400 });
     }
     if (!this.isCreator(secretHash)) return new Response("only the coffeehouse's creator can share a snapshot in it", { status: 403 });
+    if (this.meta("kind") !== "share") return new Response("only a shared session's coffeehouse keeps a snapshot", { status: 403 });
     if (body.data.length > MAX_SNAPSHOT) return new Response("the snapshot is too big", { status: 413 });
     this.sql.exec(`INSERT OR REPLACE INTO snapshot (id, data, at) VALUES (1, ?, ?)`, body.data, Date.now());
     return new Response(null, { status: 204 });
@@ -1239,12 +1247,13 @@ export class Room extends DurableObject {
     return this.sql.exec(`SELECT 1 FROM devices WHERE secret_hash = ?`, secretHash).toArray().length > 0;
   }
 
-  async init(tokenHash, creatorHash = null, visibility = null) {
+  async init(tokenHash, creatorHash = null, visibility = null, kind = null) {
     const existing = this.sql.exec(`SELECT value FROM meta WHERE key = 'token_hash'`).toArray();
     if (existing.length > 0) throw new Error("room already exists");
     this.sql.exec(`INSERT INTO meta (key, value) VALUES ('token_hash', ?)`, tokenHash);
     if (creatorHash) this.sql.exec(`INSERT INTO meta (key, value) VALUES ('creator_hash', ?)`, creatorHash);
     if (visibility) this.sql.exec(`INSERT INTO meta (key, value) VALUES ('visibility', ?)`, visibility);
+    if (kind === "share") this.sql.exec(`INSERT INTO meta (key, value) VALUES ('kind', 'share')`);
     // A private room's creator is its first admitted member.
     if (visibility === "private" && creatorHash) this.sql.exec(`INSERT INTO admitted (secret_hash, via, at) VALUES (?, 'creator', ?)`, creatorHash, Date.now());
   }

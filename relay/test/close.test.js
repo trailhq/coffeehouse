@@ -22,7 +22,7 @@ async function setup() {
   env.DIRECTORY = namespace(Directory, env);
   env.ROOMS = namespace(Room, env);
   const room = env.ROOMS.getByName(ROOM);
-  await room.init(await sha256(TOKEN), await sha256(ALICE), "public");
+  await room.init(await sha256(TOKEN), await sha256(ALICE), "public", "share");
   return { env, room };
 }
 
@@ -77,4 +77,26 @@ test("someone who didn't make the coffeehouse can't close it", opts, async () =>
   assert.equal((await close(env, BOB)).status, 403);
   assert.equal(bob.closed, null);
   assert.equal((await getSnapshot(env)).status, 200);
+});
+
+test("an ordinary coffeehouse can't be closed, even by its creator: only a shared session's", opts, async () => {
+  const env = {};
+  env.DIRECTORY = namespace(Directory, env);
+  env.ROOMS = namespace(Room, env);
+  const room = env.ROOMS.getByName(ROOM);
+  await room.init(await sha256(TOKEN), await sha256(ALICE), "public");
+  const bob = socket("Bob");
+  room.ctx.acceptWebSocket(bob);
+  assert.equal((await close(env, ALICE)).status, 403);
+  assert.equal(bob.closed, null);
+});
+
+test("POST /rooms with kind share makes a coffeehouse its creator can close", opts, async () => {
+  const env = {};
+  env.DIRECTORY = namespace(Directory, env);
+  env.ROOMS = namespace(Room, env);
+  const made = await (await worker.fetch(post("/rooms", { creator: await sha256(ALICE), visibility: "public", kind: "share" }), env, ctx)).json();
+  assert.equal((await worker.fetch(post(`/rooms/${made.room}/close`, { member: ALICE }), env, ctx)).status, 204);
+  const plain = await (await worker.fetch(post("/rooms", { creator: await sha256(ALICE), visibility: "public" }), env, ctx)).json();
+  assert.equal((await worker.fetch(post(`/rooms/${plain.room}/close`, { member: ALICE }), env, ctx)).status, 403);
 });

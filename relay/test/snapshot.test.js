@@ -15,13 +15,14 @@ const ROOM = "f".repeat(24);
 const TOKEN = "t".repeat(43);
 const ALICE = "a".repeat(43);
 const BOB = "b".repeat(43);
-const MAX = 4 * 1024 * 1024;
+// A Durable Object keeps at most 2 MB in a row; the snapshot is one row.
+const MAX = 1_900_000;
 
 async function setup() {
   const env = {};
   env.DIRECTORY = namespace(Directory, env);
   env.ROOMS = namespace(Room, env);
-  await env.ROOMS.getByName(ROOM).init(await sha256(TOKEN), await sha256(ALICE), "public");
+  await env.ROOMS.getByName(ROOM).init(await sha256(TOKEN), await sha256(ALICE), "public", "share");
   return env;
 }
 
@@ -50,7 +51,7 @@ test("someone who didn't make the coffeehouse can't put one", opts, async () => 
   assert.equal((await get(env)).status, 404);
 });
 
-test("a snapshot over 4 MiB is refused", opts, async () => {
+test("a snapshot over what a row holds is refused", opts, async () => {
   const env = await setup();
   assert.equal((await put(env, { member: ALICE, data: "x".repeat(MAX + 1) })).status, 413);
   assert.equal((await put(env, { member: ALICE, data: "x".repeat(MAX) })).status, 204);
@@ -61,4 +62,12 @@ test("before any snapshot, and for a room that doesn't exist, there is none", op
   assert.equal((await get(env)).status, 404);
   const other = await worker.fetch(new Request(`https://relay.test/rooms/${"9".repeat(24)}/snapshot`), env, { waitUntil() {} });
   assert.equal(other.status, 404);
+});
+
+test("an ordinary coffeehouse keeps no snapshot", opts, async () => {
+  const env = {};
+  env.DIRECTORY = namespace(Directory, env);
+  env.ROOMS = namespace(Room, env);
+  await env.ROOMS.getByName(ROOM).init(await sha256(TOKEN), await sha256(ALICE), "public");
+  assert.equal((await put(env, { member: ALICE, data: "sealed" })).status, 403);
 });

@@ -44155,14 +44155,14 @@ var relayFetch = (relayUrl, path12, init, fetchImpl = fetch) => fetchImpl(new UR
 var MAX_BACKOFF_MS = 3e4;
 var HEARTBEAT_MS = 2e4;
 var DEAD_AFTER = 2;
-async function createRoom(relayUrl, creator, visibility = null, fetchImpl = fetch) {
+async function createRoom(relayUrl, creator, visibility = null, fetchImpl = fetch, kind = null) {
   const res = await relayFetch(
     relayUrl,
     "/rooms",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...creator && { creator }, ...visibility && { visibility } })
+      body: JSON.stringify({ ...creator && { creator }, ...visibility && { visibility }, ...kind && { kind } })
     },
     fetchImpl
   );
@@ -46142,7 +46142,7 @@ tool(
     const member = newMemberSecret();
     let created;
     try {
-      created = await createRoom(relayUrl, createHash6("sha256").update(member).digest("base64url"), "public");
+      created = await createRoom(relayUrl, createHash6("sha256").update(member).digest("base64url"), "public", fetch, "share");
     } catch (err) {
       return fail(startFailure(err, relayUrl, BUILT_IN_RELAY));
     }
@@ -46158,7 +46158,7 @@ tool(
       sealed = await sealSnapshot({ ...snapshot, by: name });
       const put = await uploadSnapshot(room, sealed.data);
       if (put === "unsupported") return undo(SHARE_UNSUPPORTED(relayUrl));
-      if (put === "too big") return undo("This session is too long to share (the page holds about 4 MB).");
+      if (put === "too big") return undo("This session is too long to share (a shared page holds about 1.9 MB, sealed).");
       if (put !== "ok") return undo(`The relay refused the snapshot (${put}).`);
     } catch (err) {
       return undo(`The relay refused the snapshot (${err.message}).`);
