@@ -46,11 +46,13 @@
     return top
   }
 
-  // Wrap words into at most `max` lines no wider than `width`.
+  // Wrap words into at most `max` lines no wider than `width`, and say
+  // whether any of the text had to be cut to fit.
   function wrap(c, text, width, max) {
     const words = text.split(' ')
     const lines = []
     let line = ''
+    let cut = false
     for (let i = 0; i < words.length; i++) {
       const next = line ? `${line} ${words[i]}` : words[i]
       if (c.measureText(next).width <= width || !line) {
@@ -61,12 +63,13 @@
       line = words[i]
       if (lines.length === max) {
         line = ''
+        cut = true
         lines[max - 1] = ellipsis(c, `${lines[max - 1]} ${words.slice(i).join(' ')}`, width)
         break
       }
     }
     if (line) lines.push(line)
-    return lines.map((l) => ellipsis(c, l, width))
+    return { lines: lines.map((l) => ellipsis(c, l, width)), cut: cut || lines.some((l) => c.measureText(l).width > width) }
   }
   function ellipsis(c, s, width) {
     if (c.measureText(s).width <= width) return s
@@ -75,15 +78,19 @@
   }
 
   // What someone says: a white bubble above their tag, with who it's for.
+  // One too long to fit says "Show more" (a click on the bubble opens it
+  // whole in the page's message list). Answers where it was drawn.
+  const MORE = 'Show more'
   function bubble(c, x, y, text, label, alpha) {
     c.save()
     c.globalAlpha = alpha
     c.font = `13px ${FONT}`
-    const lines = wrap(c, text, 210, 3)
+    const { lines, cut } = wrap(c, text, 210, 3)
     const tw = Math.max(...lines.map((l) => c.measureText(l).width))
     c.font = `600 11px ${FONT}`
     const lw = label ? c.measureText(label).width : 0
-    const w = Math.round(Math.max(tw, lw) + 22)
+    const mw = cut ? c.measureText(MORE).width + 14 : 0
+    const w = Math.round(Math.max(tw, lw + mw) + 22)
     const h = 12 + (label ? 16 : 0) + lines.length * 17
     const left = Math.round(Math.min(Math.max(x - w / 2, 8), c.canvas.width / (window.devicePixelRatio || 1) - w - 8))
     const top = Math.round(y - h - 8)
@@ -113,6 +120,12 @@
       c.font = `600 11px ${FONT}`
       c.fillStyle = '#7a7486'
       c.fillText(label, left + 11, ty)
+      if (cut) {
+        c.fillStyle = '#4c5fd5'
+        c.textAlign = 'right'
+        c.fillText(MORE, left + w - 11, ty)
+        c.textAlign = 'left'
+      }
       ty += 16
     }
     c.font = `13px ${FONT}`
@@ -122,7 +135,7 @@
       ty += 17
     }
     c.restore()
-    return top
+    return { left, top, w, h: h + 7, cut }
   }
 
   // Three dots that rise in turn, for whoever's agent is working.

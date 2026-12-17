@@ -28,9 +28,26 @@ test("an ask to me is my move until I reply, and mine waits on them", () => {
   // Each carries its message, so a pane whose history lost it can open it.
   assert.equal(m.yours[0].body, "Which relay do we deploy first?");
   // My reply is the latest move on Prats's ask; Rushabh's reply on mine.
-  m = moves([ask, mine, msg("Sam", ["Prats"], "Staging first.", { kind: "answer", reply_to: ask.seq }), msg("Rushabh", ["Sam"], "Works for me.", { kind: "answer", reply_to: mine.seq })]);
-  assert.deepEqual(m.yours, []);
+  // Rushabh's answer to mine is then mine to read.
+  const works = msg("Rushabh", ["Sam"], "Works for me.", { kind: "answer", reply_to: mine.seq });
+  m = moves([ask, mine, msg("Sam", ["Prats"], "Staging first.", { kind: "answer", reply_to: ask.seq }), works]);
+  assert.deepEqual(m.yours.map((x) => [x.who, x.kind, x.line, x.seq]), [["Rushabh", "answered", "Works for me.", works.seq]]);
   assert.deepEqual(m.waiting, []);
+  // Until I reply to it or mark it done.
+  assert.deepEqual(moves([mine, works, msg("Sam", ["Rushabh"], "Thanks!", { kind: "tell", reply_to: works.seq })]).yours, []);
+  assert.deepEqual(moves([mine, works], { done: new Set([works.seq]) }).yours, []);
+});
+
+test("a message to me that isn't a question is mine until I reply", () => {
+  const note = msg("Prats", ["Sam"], "Deployed the relay to staging.", { kind: "tell" });
+  assert.deepEqual(moves([note]).yours.map((x) => [x.who, x.kind, x.line]), [["Prats", "note", "Deployed the relay to staging."]]);
+  assert.deepEqual(moves([note, msg("Sam", ["Prats"], "Nice.", { kind: "tell", reply_to: note.seq })]).yours, []);
+  assert.deepEqual(moves([note], { done: new Set([note.seq]) }).yours, []);
+  // Not one to the whole room, nor one only saying it was passed to me.
+  assert.deepEqual(moves([msg("Prats", [], "Lunch?", { kind: "tell" }), msg("Prats", ["Sam"], "Passed it on.", { kind: "tell", passed: true })]).yours, []);
+  // A follow-up on a question to me stays one item.
+  const ask = msg("Prats", ["Sam"], "Which relay first?");
+  assert.equal(moves([ask, msg("Prats", ["Sam"], "Any thoughts?", { kind: "tell", reply_to: ask.seq })]).yours.length, 1);
 });
 
 test("an ask leaves when I mark it done, and after seven days", () => {

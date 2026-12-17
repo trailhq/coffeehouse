@@ -79,11 +79,15 @@ test('the pane lists the rooms you follow, to switch between, and the ones you c
     // As the list shows them: where you are, what needs you, what's new,
     // then the rest. What needs you elsewhere is a count on its row.
     list: [
-      { name: 'pricing', here: true, joined: true, unread: 0, needsYou: 0 },
+      { name: 'pricing', here: true, joined: true, unread: 0, needsYou: 0, people: 2 },
       { name: 'main', here: false, joined: true, unread: 2, needsYou: 1 },
-      { name: 'design', here: false, joined: false, unread: 0, needsYou: 0 },
+      { name: 'design', here: false, joined: false, unread: 0, needsYou: 0, people: 1 },
     ],
   })
+  // Each room's newest message rides along for the Rooms tab's glimpse.
+  const glimpsed = innerRooms({ ...s, mainLast: { from: 'Prats', quote: 'Shipped it', ago: '2h ago' }, rooms: [{ ...s.rooms[0]!, last: { from: 'Alex', quote: 'Pricing v2 is up', ago: '5m ago' } }] })
+  expect(glimpsed.list.find(r => r.name === 'main')?.last).toEqual({ from: 'Prats', quote: 'Shipped it', ago: '2h ago' })
+  expect(glimpsed.list.find(r => r.name === 'pricing')?.last?.quote).toBe('Pricing v2 is up')
   const view = roomView({ inRoom: true, ...s })
   expect(view.kind === 'room' && view.room).toBe('pricing')
 })

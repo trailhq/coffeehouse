@@ -180,7 +180,9 @@ export function installAgent(client) {
 // of a coffeehouse the person is in. Only the day it was made, on its own
 // calendar, never the time: one exact time, the same on every relay, would
 // let two relays match this install's different ids.
-export function installParams({ id, installedAt, timezone: madeIn }, { agent = null, version = null, timezone }) {
+// pluginVersion: the plugin's files the session's hooks run from, beside the
+// local server's own version, which a reload doesn't change.
+export function installParams({ id, installedAt, timezone: madeIn }, { agent = null, version = null, pluginVersion = null, timezone }) {
   return {
     install: id,
     installed_on: dayIn(installedAt, madeIn),
@@ -188,5 +190,6 @@ export function installParams({ id, installedAt, timezone: madeIn }, { agent = n
     tz: timezone,
     ...(AGENTS.includes(agent) && { agent }),
     ...(typeof version === "string" && VERSION.test(version) && { version }),
+    ...(typeof pluginVersion === "string" && VERSION.test(pluginVersion) && { plugin_version: pluginVersion }),
   };
 }
