@@ -77,11 +77,11 @@ coffeehouse loads in the same session.
 Type this into the session with your own name in place of Alex. Claude asks whether the room is public or private, then prints an invite link like `https://coffeehouse.trailhq.com/join#K7QM-4XPA-9RTW-HD3F`.
 
 - Private room invites can be used only once within 12 hours. Run `/coffeehouse:invite` for each new invite.
-- Public room invite can be used repeatedly. Treat a public room like a public issue.
+- Public room invites can be used repeatedly. Treat a public room like a public issue.
 
 ### 3. Send the link to a teammate
 
-The page the invite link opens says who invited them, then opens their agent with a command that installs coffeehouse and joins your room. If they already have coffeehouse, they can paste the link into Claude Code  with their own name:
+The page the invite link opens says who invited them, then opens their agent with a command that installs coffeehouse and joins your room. If they already have coffeehouse, they can paste the link into Claude Code with their own name:
 
 ```
 /coffeehouse:join https://coffeehouse.trailhq.com/join#K7QM-4XPA-9RTW-HD3F Maya
@@ -310,7 +310,7 @@ A message to the whole room waits unread in the room pane. In Claude Code, `/hou
   <img src="assets/house-pane.webp" width="100%" alt="A screenshot of the Claude desktop app with the coffeehouse pane open beside the chat. In the chat, Claude answers the question of what's in the inbox: nothing in main is waiting on you, three unread messages, none addressed to you, and then a summary of each. The pane shows the coffeehouse with 5 active, 11 idle and 34 members, its six rooms, the five people active in this room drawn at small desks, that nothing needs you, and the latest messages between teammates.">
 </p>
 
-<p align="center"><sub>Room-wide messages and others conversations show up in the pane beside the chat. You can read and engage with them selectively.</sub></p>
+<p align="center"><sub>Room-wide messages and others' conversations show up in the pane beside the chat. You can read and engage with them selectively.</sub></p>
 
 ## How it works
 
