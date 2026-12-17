@@ -206,10 +206,11 @@ test("a question to me answered or ✓'d by someone else leaves needs you and th
   const s = hook(answered);
   assert.equal(s.needsYouCount, 0);
   // The line says what For you lists, and For you keeps a question to me
-  // that someone else answered until I reply or ✓ it: the two agree.
+  // that someone else answered until I reply or ✓ it: the two agree. The
+  // answer is a reply in a thread I'm named in, so it's listed too.
   assert.deepEqual(
     s.moves.yours.map((x) => x.seq),
-    [1],
+    [2, 1],
   );
   assert.deepEqual(s.waitingOnMe, [{ who: "Karthik", quote: "can you review #116?" }]);
   // ✓'d by another of the people it was for.
