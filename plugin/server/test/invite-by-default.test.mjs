@@ -13,8 +13,10 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { newKey } from "../src/crypto.mjs";
 import { sendInviteNote } from "../src/inbox.mjs";
-import { updateSettings } from "../src/store.mjs";
+import { Store, updateSettings } from "../src/store.mjs";
+import { WebSocketServer } from "ws";
 import { startServer } from "./session.mjs";
 
 const HOOK = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "hooks", "check-inbox.mjs");
@@ -193,12 +195,65 @@ test("a member's possessive or hyphenated name, @here and the like, and code are
   assert.match(sendInviteNote({ me: "Selina", known, recipients: [], body: "@Batman's agent knows." }).note, /The text names @Batman,/);
 });
 
+test("a member this computer has seen in the coffeehouse counts as in it, though offline and silent", { timeout: 60_000 }, async () => {
+  // Found live: Batman had joined Robin's coffeehouse, then went offline
+  // without writing. The relay names only who is online, so the send's reply
+  // said nobody else was in it. The names this computer has seen there
+  // (the hooks' joinSeen, as the pane's member count uses) count too.
+  // A stand-in relay: only Robin is online, and each send comes back as a
+  // message, as the relay echoes it, so the send is delivered.
+  const http = await import("node:http");
+  const server = http.createServer((req, res) => res.writeHead(404).end());
+  const wss = new WebSocketServer({ server });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  let seq = 0;
+  wss.on("connection", (ws) => {
+    ws.send(JSON.stringify({ type: "presence", members: ["Robin"] }));
+    ws.on("message", (data) => {
+      const raw = String(data);
+      if (raw === "ping") return void ws.send("pong");
+      const frame = JSON.parse(raw);
+      if (frame.type === "send") ws.send(JSON.stringify({ type: "msg", seq: ++seq, ts: Date.now(), from: "Robin", id: frame.id, payload: frame.payload }));
+    });
+  });
+  const relayUrl = `http://127.0.0.1:${server.address().port}`;
+  const send = async (seen) => {
+    const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-seen-home-")));
+    const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-seen-proj-")));
+    const store = new Store(path.join(home, ".coffeehouse"), folder);
+    store.saveRoom({ relayUrl, room: "r1", token: "t", key: newKey(), name: "Robin", member: "m".repeat(43) });
+    if (seen) store.updateHookState(() => seen);
+    const { client, call } = await startServer({ home, cwd: folder });
+    try {
+      return (await call("send", { kind: "ask", body: "Why does the health check hit the database?", to: ["Batman"] })).text;
+    } finally {
+      await client.close();
+    }
+  };
+  try {
+    // Never seen: a coffeehouse of one, and the invite.
+    assert.match(await send(null), /^Sent as #\d+.*Nobody else is in this coffeehouse yet.*offer to invite Batman now/s);
+    const seenBefore = await send({ joinSeen: ["Batman"] });
+    assert.match(seenBefore, /^Sent as #\d+/);
+    assert.doesNotMatch(seenBefore, /Nobody else is in this coffeehouse/);
+    assert.doesNotMatch(seenBefore, /Batman isn't in this coffeehouse/);
+    // The names the prompt hook knew before joinSeen existed count too.
+    assert.doesNotMatch(await send({ knownNames: ["Batman"] }), /Nobody else is in this coffeehouse/);
+  } finally {
+    for (const c of wss.clients) c.terminate();
+    wss.close();
+    server.close();
+  }
+});
+
 // 4. The same two rules for an agent already in a coffeehouse, in the skill it
 // loads there.
 
 test("the coffeehouse skill says: a teammate in the coffeehouse gets a message, one who isn't gets an invite", () => {
   const skill = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "skills", "coffeehouse", "SKILL.md"), "utf8");
-  assert.match(skill, /\*\*In the coffeehouse, or not yet\?\*\* Before you send something for a teammate, check whether they're in the coffeehouse \(the status tool names everyone\)/);
+  // Status names only who is online, so the skill doesn't promise more.
+  assert.match(skill, /\*\*In the coffeehouse, or not yet\?\*\* Before you send something for a teammate, check whether they're in the coffeehouse: the status tool names who is online, and anyone who has written here is in it too\. If you can't tell, send it: the send's reply says when someone it names isn't in the coffeehouse\./);
+  assert.doesNotMatch(skill, /the status tool names everyone/);
   assert.match(skill, /If they're in it, send it as \*\*Before anything is sent\*\* says: in auto, a message your user asked for goes without asking, and one nobody asked for is offered first/);
   assert.doesNotMatch(skill, /offer to send them the message/);
   assert.match(skill, /If they aren't, don't send it to a room they can't read: offer your user an invite for them, with the message as the reason to join/);

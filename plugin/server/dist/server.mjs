@@ -46371,7 +46371,11 @@ tool(
     }
     const me = view.room().name;
     const asked = reply_to ? view.messages().find((m) => m.seq === reply_to) : null;
-    const known = /* @__PURE__ */ new Set([...target.house.state().members, ...view.followers(), ...view.messages().map((m) => m.from)]);
+    const seenIn = (st) => {
+      const h = st.hookState?.() ?? {};
+      return [...Array.isArray(h.joinSeen) ? h.joinSeen : [], ...Array.isArray(h.knownNames) ? h.knownNames : []].filter(isPlainName);
+    };
+    const known = /* @__PURE__ */ new Set([...target.house.state().members, ...view.followers(), ...view.messages().map((m) => m.from), ...seenIn(target.house), ...view === target.house ? [] : seenIn(view)]);
     const named = to?.length ? to.map((n) => recipientName(n, known)) : null;
     const recipients = [...new Set(named ?? (kind === "answer" && asked && asked.from !== me ? [asked.from] : []))].filter((n) => n !== me);
     const unknown2 = recipients.filter((n) => !known.has(n));

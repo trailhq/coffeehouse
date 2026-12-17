@@ -1659,7 +1659,16 @@ tool(
     const me = view.room().name;
     // An answer goes back to whoever asked, unless addressed otherwise.
     const asked = reply_to ? view.messages().find((m) => m.seq === reply_to) : null;
-    const known = new Set([...target.house.state().members, ...view.followers(), ...view.messages().map((m) => m.from)]);
+    // Who is in the coffeehouse, as far as this computer knows: the relay names
+    // only who is online, so also everyone who has written here and everyone
+    // the hooks have seen here (joinSeen, and knownNames from before it), as
+    // the pane's member count does. A member who went offline without
+    // writing is still in it.
+    const seenIn = (st) => {
+      const h = st.hookState?.() ?? {};
+      return [...(Array.isArray(h.joinSeen) ? h.joinSeen : []), ...(Array.isArray(h.knownNames) ? h.knownNames : [])].filter(isPlainName);
+    };
+    const known = new Set([...target.house.state().members, ...view.followers(), ...view.messages().map((m) => m.from), ...seenIn(target.house), ...(view === target.house ? [] : seenIn(view))]);
     // A name written as the label messages show ("Alex's Codex") goes to Alex.
     const named = to?.length ? to.map((n) => recipientName(n, known)) : null;
     const recipients = [...new Set(named ?? (kind === "answer" && asked && asked.from !== me ? [asked.from] : []))].filter((n) => n !== me);
