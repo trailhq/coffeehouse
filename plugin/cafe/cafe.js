@@ -99,12 +99,19 @@
     }
     return best
   }
-  // The bubbles drawn last frame, in page pixels, front one last.
+  // The bubbles and tags drawn last frame, in page pixels, front one last.
   let bubbles = []
+  let lastTags = []
+  const tagAt = (e) => lastTags.find((g) => e.clientX >= g.left && e.clientX <= g.left + g.size.w && e.clientY >= g.top && e.clientY <= g.top + g.size.h)?.p ?? null
   const bubbleAt = (e) => bubbles.findLast((b) => e.clientX >= b.left && e.clientX <= b.left + b.w && e.clientY >= b.top && e.clientY <= b.top + b.h)
   view.addEventListener('mousemove', (e) => {
-    hover = whoIsAt(toWorld(e))
+    hover = tagAt(e) ?? whoIsAt(toWorld(e))
     view.style.cursor = hover || bubbleAt(e) ? 'pointer' : 'default'
+  })
+  // Off the map (onto the panel, or out of the window), nothing is under
+  // the pointer, so no title card stays up.
+  view.addEventListener('mouseleave', () => {
+    hover = null
   })
   function goTo(p) {
     pinned = p
@@ -116,8 +123,8 @@
     const said = bubbleAt(e)
     if (said && ui.read(said.seq)) return
     const at = toWorld(e)
-    const hit = whoIsAt(at)
-    if (hit) return goTo(hit)
+    const hit = tagAt(e) ?? whoIsAt(at)
+    if (hit && !hit.isMe) return goTo(hit)
     pinned = null
     M.walkTo(at)
   })
@@ -141,12 +148,13 @@
   window.Cafe = { apply, play: M.play, people, route, tidy, cam, get me() { return M.me }, get k() { return k }, set k(v) { k = v } }
 
   // Tags go where they'd sit, and lift above any tag already placed that
-  // they'd overlap; people nearer the front keep their place.
+  // they'd overlap; people nearer the front keep their place. Someone working
+  // on a pull request has a small mark on theirs.
   function placeTags(list, sx, sy) {
     const placed = []
     for (const p of list.slice().sort((a, b) => b.y - a.y)) {
       const s = draw.spriteOf(p)
-      const size = TX.pillSize(c, p.name)
+      const size = TX.pillSize(c, p.name, p.working)
       const x = sx(s.x + 8)
       const y = sy(p.sat && p.seat.tagY != null && p.state === 'active' ? p.seat.tagY : s.y + 1)
       const left = Math.round(x - size.w / 2)
@@ -207,6 +215,7 @@
       TX.pill(c, g.left, g.top, g.size, g.p.state, g.p === hover || g.p === pinned, g.x, g.y)
       if (g.p.sat && g.p.state === 'active' && !g.p.bubble) TX.typing(c, g.left + g.size.w - 6, g.top - 12, t)
     }
+    lastTags = tags
     bubbles = []
     for (const g of tags) {
       const b = g.p.bubble
@@ -214,6 +223,9 @@
       const at = TX.bubble(c, g.x, g.top, b.text, b.label, Math.min(1, (now - b.born) / 0.25, (b.until - now) / 0.4))
       if (b.seq != null) bubbles.push({ ...at, seq: b.seq })
     }
+    // What the person under the pointer is working on, over everything.
+    const under = hover && !hover.bubble && hover.working && tags.find((g) => g.p === hover)
+    if (under) TX.tagCard(c, { ...under.size, left: under.left, top: under.top }, hover.state, under.x, under.y, hover.working)
     cards()
     requestAnimationFrame(frame)
   }
@@ -227,7 +239,7 @@
       const near = [...people.values()].filter((q) => q.here && !q.isMe && !q.npc && q !== pinned).map((q) => [Math.hypot(q.x - me.x, q.y - me.y), q]).filter(([d]) => d < NEAR).sort((a, b) => a[0] - b[0])
       for (const [, q] of near) if (list.length < 3) list.push(q)
     }
-    ui.nearby(list.map((p) => ({ name: p.name, state: p.state, agent: p.agent, said: p.said, saidSeq: p.saidSeq, ago: p.ago, colour: p.colour, url: faceUrl(p) })))
+    ui.nearby(list.map((p) => ({ name: p.name, state: p.state, agent: p.agent, working: p.working, said: p.said, saidSeq: p.saidSeq, ago: p.ago, colour: p.colour, url: faceUrl(p) })))
   }
 
   const ui = window.CafeUI({
