@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { openFromRepo, sealForRepo } from "../src/codes.mjs";
-import { listRepoRooms, registerRepoRoom } from "../src/relay-client.mjs";
+import { listRepoRooms, registerRepoRoom, unregisterRepoRoom } from "../src/relay-client.mjs";
 import { UNNAMED_LABEL, listedField, listingFor, listingLabel, repoKeyOf, repoListing, rootCommits } from "../src/repo.mjs";
 
 const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -127,6 +127,21 @@ const RELAY = "https://relay.example.com";
 function directoryHolding(entriesFor) {
   return async (relayUrl, repoKey) => (relayUrl === RELAY ? (entriesFor[repoKey] ?? []) : []);
 }
+
+test("unregisterRepoRoom asks the relay to take the room off the repo's list, as a member", async () => {
+  const room = { ...INVITE, member: "m".repeat(43) };
+  let sent;
+  const ok = await unregisterRepoRoom(room, "R".repeat(43), async (url, init) => {
+    sent = { url: String(url), method: init.method, body: JSON.parse(init.body) };
+    return new Response("{}");
+  });
+  assert.equal(ok, "ok");
+  assert.equal(sent.method, "DELETE");
+  assert.equal(sent.url, `${RELAY}/repos/${"R".repeat(43)}/rooms/${INVITE.room}`);
+  assert.deepEqual(sent.body, { token: INVITE.token, member: room.member });
+  assert.equal(await unregisterRepoRoom(room, "R".repeat(43), async () => new Response("no repo directory", { status: 404 })), "off");
+  await assert.rejects(unregisterRepoRoom(room, "R".repeat(43), async () => new Response("only the room's creator can take it out", { status: 403 })), /creator/);
+});
 
 test("findRepoRooms lists the repo file's room first, adds the directory's, and de-duplicates", async () => {
   const dir = repoWithCommit();

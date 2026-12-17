@@ -44198,6 +44198,18 @@ async function registerRepoRoom(room, repoKey, { label, sealed = null, ask = nul
   if (res.status === 404) return /no repo directory/.test(why) ? "off" : "unsupported";
   throw new Error(why || `the relay answered ${res.status}`);
 }
+async function unregisterRepoRoom(room, repoKey, fetchImpl = fetch) {
+  const res = await relayFetch(
+    room.relayUrl,
+    `/repos/${repoKey}/rooms/${room.room}`,
+    { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: room.token, member: room.member }) },
+    fetchImpl
+  );
+  if (res.ok) return "ok";
+  const why = await res.text();
+  if (res.status === 404) return /no repo directory/.test(why) ? "off" : "unsupported";
+  throw new Error(why || `the relay answered ${res.status}`);
+}
 async function listRepoRooms(relayUrl, repoKey, fetchImpl = fetch) {
   const res = await relayFetch(relayUrl, `/repos/${repoKey}/rooms`, { method: "GET" }, fetchImpl);
   if (res.status === 404) return /no repo directory/.test(await res.text()) ? "off" : "unsupported";
@@ -45287,14 +45299,21 @@ async function checkRelayGone(room) {
   if (move) log(`coffeehouse: no relay answers at ${move.from}; the default relay, ${move.to}, can take the room on the person's yes`);
 }
 var relayGone = () => pendingMove(store.state(), store.room());
+var REGISTER_RETRY_MS = 6e4;
 var registerTried = null;
 function registerIfShared() {
   const room = store.room();
-  if (!room || room.repoShare !== true || !store.state().connected) return;
-  const key = `${store.dir}:${room.room}:${roomVisibility()}`;
-  if (registerTried === key || (room.registered ?? []).some((r) => r.endsWith(`:${roomVisibility()}`))) return;
-  registerTried = key;
-  void registerRoom().catch((err) => log(`coffeehouse: couldn't list the room under its repo: ${err.message}`));
+  if (!room || !store.state().connected) return;
+  const listing = repoListing(room);
+  if (!listing) return;
+  const key = `${store.dir}:${room.room}:${roomVisibility()}:${listing}`;
+  if (registerTried?.key === key && Date.now() - registerTried.at < REGISTER_RETRY_MS) return;
+  if ((room[listedField(listing)] ?? []).some((r) => r.endsWith(`:${roomVisibility()}`))) return;
+  const tried = { key, at: Date.now() };
+  registerTried = tried;
+  void registerRoom().then((result) => {
+    if (result === "off" || result === "unsupported") tried.at = Infinity;
+  }).catch((err) => log(`coffeehouse: couldn't list the room under its repo: ${err.message}`));
 }
 async function registerRoom() {
   const room = store.room();
@@ -45320,7 +45339,7 @@ async function registerRoom() {
     const sealed = withInvite ? await sealForRepo(commit, invite) : null;
     const ask = withInvite ? null : [room.name];
     const result = await registerRepoRoom(invite, key, { label, sealed, ask });
-    if (result !== "ok") return;
+    if (result !== "ok") return result;
     done.add(`${key}:${visibility}`);
   }
   if (store.room()?.room === room.room) store.saveRoom({ ...store.room(), repoKeys: commits.map(repoKeyOf), [field]: [...done] });
@@ -47330,6 +47349,7 @@ tool(
       kept = false;
       log(`coffeehouse: couldn't keep the membership for a rejoin: ${err.message}`);
     }
+    await dropAskListings(left);
     const nameNote = await giveNameBack(left, kept);
     store.leave();
     forgetRoomInMemory();
@@ -47353,6 +47373,19 @@ function forgetRoomInMemory() {
   registerTried = null;
   standingCodeRun = null;
   repoRooms = [];
+}
+async function dropAskListings(left) {
+  const asked = Array.isArray(left.asked) ? left.asked : [];
+  if (!asked.length) return;
+  const elsewhere = membershipElsewhere(home, left.relayUrl, left.room, store.dir);
+  if (elsewhere && elsewhere.member === left.member) return;
+  for (const key of new Set(asked.map((entry) => entry.split(":")[0]))) {
+    try {
+      await unregisterRepoRoom(left, key);
+    } catch (err) {
+      log(`coffeehouse: couldn't take the room off its repo's list on leaving: ${err.message}`);
+    }
+  }
 }
 async function giveNameBack(left, kept) {
   if (!isPlainName(left.name)) return "";

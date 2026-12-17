@@ -58,8 +58,9 @@ export function repoListing(room) {
 }
 
 // Where a room remembers the repo keys it was listed under, as
-// `${key}:${visibility}`: "registered" for a listing with its invite (and a
-// private room's listing, as before), "asked" for one with only who to ask.
+// `${key}:${visibility}`: "registered" for a listing the creator chose (a
+// public room's with its invite, a private room's with who to ask), "asked"
+// for a default listing of either kind, with only who to ask.
 // Apart, so a version from before "ask" never reads an ask listing as the
 // person's choice to share the room's invite.
 export function listedField(listing) {

@@ -211,6 +211,23 @@ test("a repo lists at most 20 rooms", opts, async () => {
   assert.equal(await res.text(), "this repo already lists 20 rooms");
 });
 
+test("a full list makes room for a shared entry by dropping the oldest one listed only to ask", opts, async () => {
+  const { env } = await directorySetup();
+  const entry = env.DIRECTORY.getByName(`repo:${REPO}`);
+  const id = (i) => `r${String(i).padStart(23, "0")}`;
+  for (let i = 0; i < 20; i++) await entry.setRoom({ room: id(i), visibility: "public", label: "x", sealed: i < 18 ? SEALED : null, ask: i < 18 ? [] : ["Anay"] });
+  entry.sql.exec(`UPDATE rooms SET at = 1000 + CAST(substr(room, 2) AS INTEGER)`);
+  // Another default listing, without an invite, doesn't push one out.
+  assert.equal((await register(env, { sealed: undefined, ask: ["Alice"] })).status, 409);
+  // A shared one does: the oldest ask-only entry (room 18) goes.
+  assert.equal((await register(env)).status, 200);
+  const rooms = (await (await call(env, "GET", `/repos/${REPO}/rooms`)).json()).rooms.map((r) => r.room);
+  assert.equal(rooms.length, 20);
+  assert.ok(rooms.includes(ROOM));
+  assert.ok(!rooms.includes(id(18)));
+  assert.ok(rooms.includes(id(19)));
+});
+
 // From review (#102): an expired code is retired, not deleted, so its lookup
 // can't be claimed by another room.
 test("an expired code says so and can't be claimed again", opts, async (t) => {

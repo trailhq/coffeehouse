@@ -33,7 +33,7 @@ import { BUILT_IN_RELAY, moveKey, moveOffer, moveRoom, moveTarget, pendingMove, 
 import { countsOff as countsOffIn } from "./pr-report.mjs";
 import { REPO_ROOM_FILES, badgeLink, badgeUrl, encodeInvite, githubRemoteRepo, inviteLink, newRoomRelay, relayPrefix, repoInvite } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
-import { RelayConnection, createRoom, fetchCode, listRepoRooms, redeemTicket, leaveRoom, registerRepoRoom, relayRooms, uploadCode } from "./relay-client.mjs";
+import { RelayConnection, createRoom, fetchCode, listRepoRooms, redeemTicket, leaveRoom, registerRepoRoom, relayRooms, unregisterRepoRoom, uploadCode } from "./relay-client.mjs";
 import { codeLookup, newCode, parseCode, resolveInvite, sealForRepo, sealInvite } from "./codes.mjs";
 import { adoptRepoCode, adoptRepoToken, autoJoinPlan, republishRoom } from "./rooms.mjs";
 import { cleanLabel, findRepoRooms, listedField, listingFor, listingLabel, originUrl, repoKeyOf, repoListing, repoTop, rootCommits } from "./repo.mjs";
@@ -222,18 +222,29 @@ async function checkRelayGone(room) {
 
 const relayGone = () => pendingMove(store.state(), store.room());
 
-// A room shared with its repo after it connected (Share with the repo in the
-// pane writes repoShare into the room): listed now, not at the next connect.
-// Tried once per room and kind, so a folder with no commits doesn't ask git
-// every two seconds.
+// A room to list that isn't listed yet: shared with its repo after it
+// connected (Share with the repo in the pane writes repoShare into the room),
+// or started before the repo's first commit. Listed now, not at the next
+// connect; tried again at most once a minute per room and kind, so a folder
+// with no commits doesn't ask git every two seconds.
+const REGISTER_RETRY_MS = 60_000;
 let registerTried = null;
 function registerIfShared() {
   const room = store.room();
-  if (!room || room.repoShare !== true || !store.state().connected) return;
-  const key = `${store.dir}:${room.room}:${roomVisibility()}`;
-  if (registerTried === key || (room.registered ?? []).some((r) => r.endsWith(`:${roomVisibility()}`))) return;
-  registerTried = key;
-  void registerRoom().catch((err) => log(`coffeehouse: couldn't list the room under its repo: ${err.message}`));
+  if (!room || !store.state().connected) return;
+  const listing = repoListing(room);
+  if (!listing) return;
+  const key = `${store.dir}:${room.room}:${roomVisibility()}:${listing}`;
+  if (registerTried?.key === key && Date.now() - registerTried.at < REGISTER_RETRY_MS) return;
+  if ((room[listedField(listing)] ?? []).some((r) => r.endsWith(`:${roomVisibility()}`))) return;
+  const tried = { key, at: Date.now() };
+  registerTried = tried;
+  void registerRoom()
+    .then((result) => {
+      // A relay with no repo directory, or older than one: not asked again.
+      if (result === "off" || result === "unsupported") tried.at = Infinity;
+    })
+    .catch((err) => log(`coffeehouse: couldn't list the room under its repo: ${err.message}`));
 }
 
 // Lists this folder's room under its repo on the relay (the repo directory),
@@ -266,7 +277,7 @@ async function registerRoom() {
     const sealed = withInvite ? await sealForRepo(commit, invite) : null;
     const ask = withInvite ? null : [room.name];
     const result = await registerRepoRoom(invite, key, { label, sealed, ask });
-    if (result !== "ok") return; // an older relay, or one without a directory
+    if (result !== "ok") return result; // an older relay, or one without a directory
     done.add(`${key}:${visibility}`);
   }
   if (store.room()?.room === room.room) store.saveRoom({ ...store.room(), repoKeys: commits.map(repoKeyOf), [field]: [...done] });
@@ -2822,6 +2833,7 @@ tool(
       kept = false;
       log(`coffeehouse: couldn't keep the membership for a rejoin: ${err.message}`);
     }
+    await dropAskListings(left);
     const nameNote = await giveNameBack(left, kept);
     store.leave();
     forgetRoomInMemory();
@@ -2855,6 +2867,25 @@ function forgetRoomInMemory() {
   registerTried = null;
   standingCodeRun = null;
   repoRooms = [];
+}
+
+// The creator leaving takes the room's ask-only listings off its repo's list:
+// they tell teammates to ask this person, who is gone. Not while the same
+// member is still in the room from another folder on this computer, where
+// asking them still works. A listing with the room's invite stays, as before:
+// whoever is left can still be joined. Best effort: leaving never waits on it.
+async function dropAskListings(left) {
+  const asked = Array.isArray(left.asked) ? left.asked : [];
+  if (!asked.length) return;
+  const elsewhere = membershipElsewhere(home, left.relayUrl, left.room, store.dir);
+  if (elsewhere && elsewhere.member === left.member) return;
+  for (const key of new Set(asked.map((entry) => entry.split(":")[0]))) {
+    try {
+      await unregisterRepoRoom(left, key);
+    } catch (err) {
+      log(`coffeehouse: couldn't take the room off its repo's list on leaving: ${err.message}`);
+    }
+  }
 }
 
 // Tells the room's relay that this member left, so its name is free for

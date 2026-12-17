@@ -232,5 +232,27 @@ assert.equal(new Store(h.home, odd).room(), null, "nothing kept");
 await h.close();
 console.log("published code ok");
 
-for (const s of [a, b2, c, d, x, p, q, r, e2, s1, f2, g]) await s.close();
+// 6. A room started before the repo's first commit is listed once there is
+// one (tried again within a minute), and its creator leaving takes the
+// ask-only listing off: the next person to start one there isn't sent to them.
+const early = tmp("repo-");
+git(early, "init", "-q", "-b", "main");
+const l = await session(early);
+await l.call("start", { name: "Lena", visibility: "public" });
+await until("Lena connected", () => new Store(l.home, early).state().connected);
+fs.writeFileSync(path.join(early, "README.md"), "hi");
+git(early, "add", ".");
+git(early, "commit", "-q", "-m", "first");
+await until("the room listed after the first commit", () => (new Store(l.home, early).room()?.asked ?? []).length > 0, 90_000);
+const earlyRooms = async () => (await (await fetch(`${relay}/repos/${repoKeyOf(rootCommits(early)[0])}/rooms`)).json()).rooms;
+assert.equal((await earlyRooms()).length, 1);
+assert.match(await l.call("leave"), /Left the room/);
+assert.deepEqual(await earlyRooms(), [], "leaving took the ask-only listing off");
+const earlyClone = path.join(tmp("clone-"), "repo");
+execFileSync("git", ["clone", "-q", `file://${early}`, earlyClone], { stdio: "ignore" });
+const m = await session(earlyClone);
+assert.doesNotMatch(await m.call("start", { name: "Mira", visibility: "public" }), /already has one/);
+console.log("listed after the first commit, unlisted on leaving ok");
+
+for (const s of [a, b2, c, d, x, p, q, r, e2, s1, f2, g, l, m]) await s.close();
 console.log("ONBOARDING E2E PASS");
