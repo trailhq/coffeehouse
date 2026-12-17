@@ -74,7 +74,8 @@ async function session(fam, first) {
   };
   const offer = (v) => fs.writeFileSync(path.join(ctl, "newer.json"), JSON.stringify(v && { root: fam.roots[v], version: v, engine: fam.engine(v) }));
   const starts = () => fs.readFileSync(path.join(ctl, "starts"), "utf8").trim().split("\n").map((l) => l.split(" "));
-  return { client, call, offer, ctl, starts, logs: () => logs, changed: () => changed, close: () => client.close() };
+  const asked = () => (fs.existsSync(path.join(ctl, "asked")) ? fs.readFileSync(path.join(ctl, "asked"), "utf8").trim().split("\n").length : 0);
+  return { client, call, offer, ctl, starts, asked, logs: () => logs, changed: () => changed, close: () => client.close() };
 }
 const safeJson = (t) => {
   try {
@@ -191,6 +192,22 @@ test("a newer server that can't start leaves the old one serving, and isn't trie
     await sleep(500);
     assert.equal((await s.call("whoami")).version, "1.0.0");
     assert.equal(s.starts().filter(([v]) => v === "1.1.0").length, 1, "tried once");
+  } finally {
+    await s.close();
+  }
+});
+
+test("a server that names its own version as the newer one isn't moved to: the session stays on it", async () => {
+  const fam = family(["1.0.0"]);
+  const s = await session(fam, "1.0.0");
+  try {
+    const before = await s.call("whoami");
+    s.offer("1.0.0");
+    const from = s.asked();
+    await until(() => s.asked() >= from + 5, "the server to be asked five times since");
+    assert.doesNotMatch(s.logs(), /moving this session's server/);
+    assert.equal(s.starts().length, 1, "no second server was started");
+    assert.equal((await s.call("whoami")).pid, before.pid, "the same server still answers");
   } finally {
     await s.close();
   }

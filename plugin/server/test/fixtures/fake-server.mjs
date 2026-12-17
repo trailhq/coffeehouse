@@ -9,7 +9,8 @@
 //   <its folder>/crash-soon  stops on its own 800 ms after it is ready
 //   <ctl>/newer.json         what it answers when asked for a newer version
 //   <ctl>/holds.json         what it says it is holding for the person
-// and records each start in <ctl>/starts.
+// and records each start in <ctl>/starts, and each time it is asked for a
+// newer version in <ctl>/asked.
 import fs from "node:fs";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -47,7 +48,9 @@ if (fs.existsSync(path.join(root, "other-protocol"))) {
   server.server.setRequestHandler(InitializeRequestSchema, async () => ({ protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "fake-coffeehouse", version } }));
 }
 process.on("message", (m) => {
-  if (m?.type === "swap?") process.send({ type: "swap", to: readJson("newer.json", null), holds: readJson("holds.json", []) });
+  if (m?.type !== "swap?") return;
+  fs.appendFileSync(path.join(ctl, "asked"), `${version}\n`);
+  process.send({ type: "swap", to: readJson("newer.json", null), holds: readJson("holds.json", []) });
 });
 process.channel?.unref();
 process.stdin.on("end", () => process.exit(0));
