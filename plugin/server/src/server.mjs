@@ -951,12 +951,13 @@ function repoRoomsAnswer(found) {
   const lines = found.map((r, i) => {
     const label = `"${cleanLabel(r.label)}"`;
     const by = r.source === "directory" ? ", listed on the relay by a member of that room" : r.source === "file" ? ", named in the repo's .coffeehouse.json" : "";
+    const size = r.members ? `, ${r.members === 1 ? "1 person" : `${r.members} people`} in it` : "";
     if (r.joinable) {
       const as = r.name ? `, where they are "${r.name}" from another folder` : "";
-      return `${i}. ${label} (${r.visibility}${as}${by}): join it with the join tool and repo_room: ${i}.`;
+      return `${i}. ${label} (${r.visibility}${size}${as}${by}): join it with the join tool and repo_room: ${i}.`;
     }
     const ask = r.ask?.length ? r.ask.map((n) => `"${n}"`).join(" or ") : "someone in it";
-    return `${i}. ${label} (${r.visibility}${by}): ask ${ask} for an invite; they make one with /coffeehouse:invite.`;
+    return `${i}. ${label} (${r.visibility}${size}${by}): ask ${ask} for an invite; they make one with /coffeehouse:invite.`;
   });
   return [
     "No coffeehouse was started: this repo already has one, and a second splits the team.",

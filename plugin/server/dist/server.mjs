@@ -42456,12 +42456,13 @@ async function findRepoRooms({ projectDir, home: home2, listRepoRooms: listRepoR
       if (typeof e?.room !== "string" || typeof e?.label !== "string") continue;
       const label = e.label === UNNAMED_LABEL ? cleanLabel(localRepoName(projectDir)) || UNNAMED_LABEL : cleanLabel(e.label);
       if (!label) continue;
+      const size = Number.isInteger(e.members) && e.members > 0 ? { members: Math.min(e.members, 9999) } : {};
       if (e.visibility === "private") {
-        add(defaultRelay2, e.room, { source: "directory", label, visibility: "private", joinable: false, ask: plainNames(e.ask) });
+        add(defaultRelay2, e.room, { source: "directory", label, visibility: "private", joinable: false, ask: plainNames(e.ask), ...size });
         continue;
       }
       if (typeof e.sealed !== "string") {
-        add(defaultRelay2, e.room, { source: "directory", label, visibility: "public", joinable: false, ask: plainNames(e.ask) });
+        add(defaultRelay2, e.room, { source: "directory", label, visibility: "public", joinable: false, ask: plainNames(e.ask), ...size });
         continue;
       }
       if (opened >= MAX_OPENED) continue;
@@ -42473,7 +42474,7 @@ async function findRepoRooms({ projectDir, home: home2, listRepoRooms: listRepoR
         continue;
       }
       if (!sameRelay(invite.relayUrl, defaultRelay2) || invite.room !== e.room) continue;
-      add(invite.relayUrl, invite.room, { source: "directory", label, visibility: "public", joinable: true, invite });
+      add(invite.relayUrl, invite.room, { source: "directory", label, visibility: "public", joinable: true, ...size, invite });
     }
   }
   return [...found.values()];
@@ -45813,12 +45814,13 @@ function repoRoomsAnswer(found) {
   const lines = found.map((r, i) => {
     const label = `"${cleanLabel(r.label)}"`;
     const by = r.source === "directory" ? ", listed on the relay by a member of that room" : r.source === "file" ? ", named in the repo's .coffeehouse.json" : "";
+    const size = r.members ? `, ${r.members === 1 ? "1 person" : `${r.members} people`} in it` : "";
     if (r.joinable) {
       const as = r.name ? `, where they are "${r.name}" from another folder` : "";
-      return `${i}. ${label} (${r.visibility}${as}${by}): join it with the join tool and repo_room: ${i}.`;
+      return `${i}. ${label} (${r.visibility}${size}${as}${by}): join it with the join tool and repo_room: ${i}.`;
     }
     const ask = r.ask?.length ? r.ask.map((n) => `"${n}"`).join(" or ") : "someone in it";
-    return `${i}. ${label} (${r.visibility}${by}): ask ${ask} for an invite; they make one with /coffeehouse:invite.`;
+    return `${i}. ${label} (${r.visibility}${size}${by}): ask ${ask} for an invite; they make one with /coffeehouse:invite.`;
   });
   return [
     "No coffeehouse was started: this repo already has one, and a second splits the team.",

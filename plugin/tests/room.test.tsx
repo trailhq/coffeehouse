@@ -1625,6 +1625,38 @@ test('when no invite could be made the pane says why, and a room with a second p
   await ui.unmount()
 })
 
+// A repo that already has a coffeehouse, found when Start was pressed: the
+// pane offers it, with how many are in it and whom to ask, instead of Start.
+test('a coffeehouse the relay lists for this repo is offered in place of Start, with its size and whom to ask', async ($, on) => {
+  const JOIN = 'mcp__plugin_coffeehouse_coffeehouse__join'
+  const calls: { tool: string; args: object }[] = []
+  ;(on as any)('tool.list', () => ({ value: [{ name: JOIN }] }))
+  on('mcp.call', (_, e) => {
+    calls.push(e as unknown as { tool: string; args: object })
+    return { value: { content: [{ type: 'text', text: 'Joined as Asha.' }], isError: false } }
+  })
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.log', () => ({ value: undefined }))
+  const listed = [
+    { index: 0, label: 'acme/payments', visibility: 'public', joinable: true, ask: [], members: 3 },
+    { index: 1, label: 'design review', visibility: 'private', joinable: false, ask: ['Anay'] },
+  ]
+  const fresh = { here: { label: 'payments', path: '/work', shown: '~/work', noFolder: false, repo: true, published: false }, name: 'Asha', joined: [], open: [], listed }
+  await roomSession($, on, { status: () => ({ inRoom: false }), step: argv => (argv.includes('rooms') ? fresh : undefined) })
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const texts = (await ui.findAll({ type: 'Text' })).map(t => String(t.text))
+  expect(texts).toContain('This repo already has a coffeehouse')
+  expect(texts).toContain('· 3 people')
+  expect(texts).toContain('· ask Anay for an invite')
+  expect(texts).not.toContain('Start a coffeehouse here')
+  expect(await ui.find({ type: 'Button', key: 'start' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'join-listed-1' })).toBeFalsy()
+  await ui.press({ key: 'join-listed-0' })
+  expect(calls.at(-1)).toMatchObject({ tool: 'join', args: { repo_room: 0, name: 'Asha' } })
+  await ui.unmount()
+})
+
 // No coffeehouse here: the pane is two steps, and Start is one press.
 test('with no coffeehouse, the pane is two steps: Start makes one here, open to whoever is invited, and goes straight to the invite', async ($, on) => {
   const START = 'mcp__plugin_coffeehouse_coffeehouse__start'

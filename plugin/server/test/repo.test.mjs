@@ -194,9 +194,10 @@ test("findRepoRooms: a public room listed without its invite says whom to ask", 
     projectDir: dir,
     home: tmp("home-"),
     defaultRelay: RELAY,
-    listRepoRooms: directoryHolding({ [repoKeyOf(commit)]: [{ room: INVITE.room, visibility: "public", label: "acme/payments", ask: ["Anay", "bad\nname"] }] }),
+    listRepoRooms: directoryHolding({ [repoKeyOf(commit)]: [{ room: INVITE.room, visibility: "public", label: "acme/payments", ask: ["Anay", "bad\nname"], members: 3 }] }),
   });
-  assert.deepEqual(found, [{ source: "directory", label: "acme/payments", visibility: "public", joinable: false, ask: ["Anay"] }]);
+  // With how many are in it, as the relay counts them.
+  assert.deepEqual(found, [{ source: "directory", label: "acme/payments", visibility: "public", joinable: false, ask: ["Anay"], members: 3 }]);
 });
 
 test("ignores a directory entry for another relay", async () => {

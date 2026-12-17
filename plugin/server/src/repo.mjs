@@ -120,7 +120,8 @@ export function originUrl(dir) {
 // (in order) the relay's repo directory, the repo's .coffeehouse.json, and
 // rooms this person is in from another clone or worktree of the same repo.
 // One entry per room. Each is { source, label, visibility, joinable, ask?,
-// name?, room?, invite? }; `invite` (credentials, or a published code's
+// members?, name?, room?, invite? } (members: how many are in it, from the
+// relay's list); `invite` (credentials, or a published code's
 // text) stays in the server, which joins with it, and is never shown. A
 // directory entry whose room is on another relay than the one asked is
 // dropped: it can't send credentials elsewhere.
@@ -172,15 +173,17 @@ export async function findRepoRooms({ projectDir, home, listRepoRooms, defaultRe
       // An unnamed listing: shown with this clone's own repo name.
       const label = e.label === UNNAMED_LABEL ? cleanLabel(localRepoName(projectDir)) || UNNAMED_LABEL : cleanLabel(e.label);
       if (!label) continue;
+      // How many people are in it, where the relay says (a public room's).
+      const size = Number.isInteger(e.members) && e.members > 0 ? { members: Math.min(e.members, 9999) } : {};
       if (e.visibility === "private") {
-        add(defaultRelay, e.room, { source: "directory", label, visibility: "private", joinable: false, ask: plainNames(e.ask) });
+        add(defaultRelay, e.room, { source: "directory", label, visibility: "private", joinable: false, ask: plainNames(e.ask), ...size });
         continue;
       }
       // A public room listed without its invite (by default, until its
       // creator shares it with the repo, or after its invite changed): who to
       // ask, as for a private one.
       if (typeof e.sealed !== "string") {
-        add(defaultRelay, e.room, { source: "directory", label, visibility: "public", joinable: false, ask: plainNames(e.ask) });
+        add(defaultRelay, e.room, { source: "directory", label, visibility: "public", joinable: false, ask: plainNames(e.ask), ...size });
         continue;
       }
       if (opened >= MAX_OPENED) continue;
@@ -192,7 +195,7 @@ export async function findRepoRooms({ projectDir, home, listRepoRooms, defaultRe
         continue;
       }
       if (!sameRelay(invite.relayUrl, defaultRelay) || invite.room !== e.room) continue;
-      add(invite.relayUrl, invite.room, { source: "directory", label, visibility: "public", joinable: true, invite });
+      add(invite.relayUrl, invite.room, { source: "directory", label, visibility: "public", joinable: true, ...size, invite });
     }
   }
 

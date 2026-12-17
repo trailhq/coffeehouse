@@ -122,7 +122,25 @@ test("registers and lists a repo's rooms", opts, async () => {
   assert.equal((await register(env)).status, 200);
   const res = await call(env, "GET", `/repos/${REPO}/rooms`);
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { rooms: [{ room: ROOM, visibility: "public", label: "acme/payments", ask: [], sealed: SEALED }] });
+  // With how many people are in it: alice and bob.
+  assert.deepEqual(await res.json(), { rooms: [{ room: ROOM, visibility: "public", label: "acme/payments", ask: [], sealed: SEALED, members: 2 }] });
+});
+
+test("a room nobody is in any more isn't offered, and comes off the list", opts, async () => {
+  const { env, room } = await directorySetup();
+  assert.equal((await register(env, { sealed: undefined, ask: ["alice"] })).status, 200);
+  room.sql.exec(`DELETE FROM members`);
+  assert.deepEqual(await (await call(env, "GET", `/repos/${REPO}/rooms`)).json(), { rooms: [] });
+  assert.deepEqual(await env.DIRECTORY.getByName(`repo:${REPO}`).listRooms(), [], "dropped, not only hidden");
+});
+
+test("a private room's entry doesn't say how many are in it", opts, async () => {
+  const { env, room } = await directorySetup();
+  room.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('visibility', 'private')`);
+  assert.equal((await register(env, { sealed: undefined, ask: ["alice"] })).status, 200);
+  const [entry] = (await (await call(env, "GET", `/repos/${REPO}/rooms`)).json()).rooms;
+  assert.equal(entry.visibility, "private");
+  assert.equal("members" in entry, false);
 });
 
 test("an unknown repo has no rooms", opts, async () => {
@@ -221,7 +239,7 @@ test("a full list makes room for a shared entry by dropping the oldest one liste
   assert.equal((await register(env, { sealed: undefined, ask: ["Alice"] })).status, 409);
   // A shared one does: the oldest ask-only entry (room 18) goes.
   assert.equal((await register(env)).status, 200);
-  const rooms = (await (await call(env, "GET", `/repos/${REPO}/rooms`)).json()).rooms.map((r) => r.room);
+  const rooms = (await entry.listRooms()).map((r) => r.room);
   assert.equal(rooms.length, 20);
   assert.ok(rooms.includes(ROOM));
   assert.ok(!rooms.includes(id(18)));

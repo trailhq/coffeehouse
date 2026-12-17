@@ -288,7 +288,7 @@ if (event === "rooms") {
   // Listed for its repo with only whom to ask (the default): the pane's
   // Share card says so.
   const asked = (house.room()?.asked ?? []).length > 0;
-  emit(asked ? { ...found, here: { ...found.here, asked } } : found);
+  emit({ ...found, ...(asked && { here: { ...found.here, asked } }), ...(!house.room() && { listed: listedHere() }) });
   process.exit(0);
 }
 // The room pane's Share with the repo, pressed by the person.
@@ -2424,6 +2424,30 @@ function offerAfterFailedJoin() {
   });
 }
 
+// The rooms the relay listed for this folder's repo when start last looked
+// (the server wrote them without invites), for the room pane: each with its
+// number for the join tool's repo_room. Room members' words, cleaned.
+function listedHere() {
+  let listed;
+  try {
+    listed = store.readJson("repo-rooms.json", []);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(listed)) return [];
+  return listed
+    .map((r, index) => ({ r, index }))
+    .filter(({ r }) => r?.source === "directory" && typeof r.label === "string" && cleanLabel(r.label))
+    .map(({ r, index }) => ({
+      index,
+      label: cleanLabel(r.label),
+      visibility: r.visibility === "private" ? "private" : "public",
+      joinable: r.joinable === true,
+      ask: (Array.isArray(r.ask) ? r.ask : []).filter(isPlainName).slice(0, 3),
+      ...(Number.isInteger(r.members) && r.members > 0 && { members: r.members }),
+    }));
+}
+
 // No repo file, but the relay's repo directory listed rooms for this repo
 // (the server wrote what it found, without invites): offer the first one.
 function offerListedRoom() {
@@ -2436,6 +2460,7 @@ function offerListedRoom() {
   const first = Array.isArray(listed) ? listed.find((r) => typeof r?.label === "string") : null;
   if (!first) return;
   const label = first.label.replace(/[^\w ./'-]/g, "").slice(0, 60);
+  const size = Number.isInteger(first.members) && first.members > 0 ? ` (${first.members === 1 ? "1 person" : `${first.members} people`} in it)` : "";
   const how = first.joinable
     ? `To join, call the join tool with repo_room: ${listed.indexOf(first)}. Ask what name teammates should see.`
     : `${first.visibility === "private" ? "It's private: to" : "To"} join, the user asks ${(first.ask ?? []).filter(isPlainName).join(" or ") || "someone in it"} for an invite.`;
@@ -2443,7 +2468,7 @@ function offerListedRoom() {
     hookSpecificOutput: {
       hookEventName: START_EVENT,
       additionalContext:
-        `This repo has a coffeehouse, "${label}", for the people working on it. When the user first writes, mention it in one line and ask whether to join; don't join unless they say yes. ${how}`,
+        `This repo has a coffeehouse, "${label}"${size}, for the people working on it. When the user first writes, mention it in one line and ask whether to join; don't join unless they say yes. ${how}`,
     },
   });
 }
