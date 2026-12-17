@@ -43892,9 +43892,10 @@ function holdsNow(held, since, now) {
   if (held.pendingJoins?.size) holds2.push("an invite being joined");
   if (held.autoJoining) holds2.push("joining the repo's room");
   if (held.standingCodeRun) holds2.push("making the room's code");
-  if (!holds2.length) return { holds: holds2, since: null };
+  if (!holds2.length && !held.queued) return { holds: holds2, since: null };
   const start = since ?? now;
-  return { holds: now - start > HOLD_MAX_MS ? [] : holds2, since: start };
+  const kept = now - start > HOLD_MAX_MS ? [] : holds2;
+  return { holds: held.queued ? [...kept, "a message waiting to reach the relay"] : kept, since: start };
 }
 
 // src/github.mjs
@@ -47432,7 +47433,8 @@ function swapAnswer(now = Date.now()) {
   let ready;
   ({ seen: swapSeen, ready } = settle2(swapSeen, newerPlugin({ version: VERSION3, pluginRoot: PLUGIN_ROOT, hooks }), now, SWAP_SETTLE_MS));
   let holds2;
-  ({ holds: holds2, since: holdingSince } = holdsNow({ drafted, draftedPost, draftedDecisions, signIn, pendingJoins, autoJoining, standingCodeRun }, holdingSince, now));
+  const queued = [connection, ...[...others.values()].map((o) => o.conn)].reduce((n, c) => n + (c?.pending?.size ?? 0), 0);
+  ({ holds: holds2, since: holdingSince } = holdsNow({ drafted, draftedPost, draftedDecisions, signIn, pendingJoins, autoJoining, standingCodeRun, queued }, holdingSince, now));
   return { type: "swap", to: ready, holds: holds2 };
 }
 if (process.send) {

@@ -18,7 +18,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { HOLD_MAX_MS, holdsNow, newerPlugin, settle } from "../src/swap.mjs";
-import { bindSession, boundPluginRoot } from "../src/store.mjs";
+import { newKey } from "../src/crypto.mjs";
+import { Store, bindSession, boundPluginRoot } from "../src/store.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -263,6 +264,26 @@ test("when the agent closes the pipe, the supervisor and its server both exit", 
   }, "the server to exit");
 });
 
+test("a newer server that stops mid-call after a move: that call gets an error, and the newer version answers the next", async () => {
+  const fam = family(["1.0.0", "1.1.0"]);
+  const s = await session(fam, "1.0.0");
+  try {
+    s.offer("1.1.0");
+    await until(async () => (await s.call("whoami")).version === "1.1.0", "the move");
+    const moved = await s.call("whoami");
+    const crashed = await s.client.callTool({ name: "crash", arguments: {} }).then(
+      (r) => r.isError === true,
+      () => true,
+    );
+    assert.equal(crashed, true, "the call in flight gets an error, not silence");
+    const after = await s.call("whoami");
+    assert.equal(after.version, "1.1.0", "started again from the file it had moved to");
+    assert.notEqual(after.pid, moved.pid);
+  } finally {
+    await s.close();
+  }
+});
+
 test("a server that keeps stopping as it starts is given up on, as one that failed always was", async () => {
   const fam = family(["1.0.0"], { "1.0.0": ["broken"] });
   const ctl = tmp("coffeehouse-swap-ctl-");
@@ -365,7 +386,7 @@ test("a newer version is named only once it has stayed put a while: files may st
 });
 
 test("the server holds a move while something waits for the person's yes, but not forever", () => {
-  const none = { drafted: null, draftedPost: null, draftedDecisions: null, signIn: null, pendingJoins: new Map(), autoJoining: null, standingCodeRun: null };
+  const none = { drafted: null, draftedPost: null, draftedDecisions: null, signIn: null, pendingJoins: new Map(), autoJoining: null, standingCodeRun: null, queued: 0 };
   let since = null;
   let holds;
   ({ holds, since } = holdsNow(none, since, 0));
@@ -381,6 +402,16 @@ test("the server holds a move while something waits for the person's yes, but no
 });
 
 // The real server, as the supervisor runs it.
+
+test("a message the person sent that hasn't reached the relay yet holds a move: it lives only in the old server", () => {
+  const none = { drafted: null, draftedPost: null, draftedDecisions: null, signIn: null, pendingJoins: new Map(), autoJoining: null, standingCodeRun: null };
+  assert.deepEqual(holdsNow({ ...none, queued: 2 }, null, 0).holds, ["a message waiting to reach the relay"]);
+  assert.deepEqual(holdsNow({ ...none, queued: 0 }, null, 0).holds, []);
+  // Unlike a draft, it isn't let go after a while: they were told it would go
+  // when the relay is back, and moving would lose it without a word.
+  const long = holdsNow({ ...none, drafted: { report: "r" }, queued: 1 }, 0, HOLD_MAX_MS + 1);
+  assert.deepEqual(long.holds, ["a message waiting to reach the relay"]);
+});
 
 test("under a supervisor the server finds its session by the agent's process, and names the hooks' newer folder", async () => {
   const home = tmp("coffeehouse-swap-home-");
@@ -461,5 +492,45 @@ test("the real server moves to a reload's new version folder, then to its own fo
     assert.doesNotMatch(logs, /couldn't move|won't run|stopped/);
   } finally {
     await client.close();
+  }
+});
+
+test("the real server holds a move while a message it was asked to send waits for an unreachable relay", async () => {
+  const home = tmp("coffeehouse-swap-home-");
+  const project = fs.realpathSync(tmp("coffeehouse-swap-project-"));
+  // A room on a relay nothing answers at: a send is queued, to go on reconnect.
+  new Store(home, project).saveRoom({ relayUrl: "http://127.0.0.1:9", room: "r1", token: "t", key: newKey(), name: "Me", member: "m".repeat(43) });
+  const cache = tmp("coffeehouse-swap-cache-");
+  const next = pluginFolder(cache, "99.0.0");
+  bindSession(home, process.pid, project, "99.0.0", next);
+  const child = spawn(process.execPath, [path.join(here, "..", "src", "server.mjs")], {
+    cwd: project,
+    env: { PATH: process.env.PATH, HOME: home, COFFEEHOUSE_HOME: home, COFFEEHOUSE_NO_COUNT: "1", COFFEEHOUSE_HOST_PID: String(process.pid), COFFEEHOUSE_SWAP_SETTLE_MS: "0" },
+    stdio: ["pipe", "pipe", "ignore", "ipc"],
+  });
+  try {
+    const messages = [];
+    child.on("message", (m) => messages.push(m));
+    let out = "";
+    child.stdout.on("data", (c) => (out += c));
+    const line = (m) => child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n");
+    const ask = async () => {
+      const before = messages.length;
+      child.send({ type: "swap?" });
+      await until(() => messages.slice(before).some((m) => m.type === "swap"), "its answer");
+      return messages.slice(before).find((m) => m.type === "swap");
+    };
+    await until(() => messages.some((m) => m.type === "ready"), "the server to say it's ready");
+    assert.deepEqual((await ask()).holds, [], "nothing waits yet");
+    line({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "claude-code", version: "2.1.350" } } });
+    line({ method: "notifications/initialized" });
+    line({ id: 2, method: "tools/call", params: { name: "send", arguments: { kind: "tell", body: "Waiting for the relay." } } });
+    // The send answers once it gives up waiting for the relay; the message stays queued.
+    await until(() => out.split("\n").some((l) => l.includes('"id":2')), "the send's answer", 60000);
+    const answer = await ask();
+    assert.ok(answer.to, "a newer version is there to move to");
+    assert.deepEqual(answer.holds, ["a message waiting to reach the relay"]);
+  } finally {
+    child.kill();
   }
 });

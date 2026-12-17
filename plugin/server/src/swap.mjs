@@ -64,7 +64,8 @@ export function settle(seen, found, now, settleMs) {
 // How long something left waiting for the person's yes holds a move back.
 // After that the move goes ahead: what was held is dropped with the old
 // server, so sending it then fails (nothing unseen goes out), and the person
-// asks for it again.
+// asks for it again. A message already sent and waiting for the relay is the
+// exception: it holds for as long as it waits.
 export const HOLD_MAX_MS = 30 * 60 * 1000;
 
 // What the server holds in memory for the person, which a move would drop:
@@ -79,7 +80,11 @@ export function holdsNow(held, since, now) {
   if (held.pendingJoins?.size) holds.push("an invite being joined");
   if (held.autoJoining) holds.push("joining the repo's room");
   if (held.standingCodeRun) holds.push("making the room's code");
-  if (!holds.length) return { holds, since: null };
+  if (!holds.length && !held.queued) return { holds, since: null };
   const start = since ?? now;
-  return { holds: now - start > HOLD_MAX_MS ? [] : holds, since: start };
+  const kept = now - start > HOLD_MAX_MS ? [] : holds;
+  // A message sent while the relay was out of reach waits in the server's
+  // memory to go on the next connect. It holds for as long as it waits: the
+  // person was told it will go, and stopping the server would lose it.
+  return { holds: held.queued ? [...kept, "a message waiting to reach the relay"] : kept, since: start };
 }

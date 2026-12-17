@@ -2929,7 +2929,10 @@ function swapAnswer(now = Date.now()) {
   let ready;
   ({ seen: swapSeen, ready } = settle(swapSeen, newerPlugin({ version: VERSION, pluginRoot: PLUGIN_ROOT, hooks }), now, SWAP_SETTLE_MS));
   let holds;
-  ({ holds, since: holdingSince } = holdsNow({ drafted, draftedPost, draftedDecisions, signIn, pendingJoins, autoJoining, standingCodeRun }, holdingSince, now));
+  // Messages sent that the relay hasn't taken yet, on this folder's
+  // connection and those to the person's other coffeehouses.
+  const queued = [connection, ...[...others.values()].map((o) => o.conn)].reduce((n, c) => n + (c?.pending?.size ?? 0), 0);
+  ({ holds, since: holdingSince } = holdsNow({ drafted, draftedPost, draftedDecisions, signIn, pendingJoins, autoJoining, standingCodeRun, queued }, holdingSince, now));
   return { type: "swap", to: ready, holds };
 }
 if (process.send) {
