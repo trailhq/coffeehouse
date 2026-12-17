@@ -88,7 +88,7 @@ export function shareFolderName(topic, room) {
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 // What the share tool shows before anything leaves the computer.
-export function previewText({ snapshot, name, topic, summary }) {
+export function previewText({ snapshot, name, topic, summary, page = null }) {
   const said = snapshot.entries.filter((e) => e.kind !== "tool").length;
   const steps = snapshot.entries.length - said;
   const { context, secrets, coffeehouse = 0 } = snapshot.removed;
@@ -96,18 +96,19 @@ export function previewText({ snapshot, name, topic, summary }) {
     "Nothing is shared yet. If the user says yes, this goes out:",
     `- A page anyone with the link can open, showing this session as it is now: ${plural(said, "message")} and ${plural(steps, "step")} (each tool call with its result).`,
   ];
-  const left = [context && `${plural(context, "piece")} of hidden context (memory, CLAUDE.md, reminders, hook output, skill text)`, secrets && `${plural(secrets, "thing")} that looked like a secret, shown as [removed] (most keys and passwords are caught, not every shape)`, coffeehouse && `${plural(coffeehouse, "Coffeehouse step")} and invites (your rooms, what teammates said)`].filter(Boolean);
+  const left = [context && `${plural(context, "piece")} of hidden context (memory, CLAUDE.md, reminders, hook output, skill text)`, secrets && `${plural(secrets, "thing")} that looked like a secret, shown as [removed] (most keys and passwords are caught, not every shape)`, coffeehouse && `${plural(coffeehouse, "Coffeehouse step")} and invite codes (the Coffeehouse tool calls themselves; anything Claude wrote about them, such as a teammate's message it repeated, stays on the page)`].filter(Boolean);
   if (left.length) lines.push(`- Left out: ${left.join("; ")}.`);
   if (snapshot.outside.length) {
     const files = [...new Set(snapshot.outside.map((o) => o.path))];
     lines.push(`- Files read from outside this repo, which the page would show: ${files.join(", ")}. To leave those steps out, call again with drop_outside: true.`);
   }
   lines.push(
-    `- A public coffeehouse anyone with the link can join with npx, to ask about ${topic}. This session answers there without asking the user each time, and runs no commands and opens no files for them (Coffeehouse checks that). It is told to answer only about this topic and to give nothing the page leaves out, but that is an instruction to it, not a check: it still holds everything it was given, so the user should share only a session whose context they'd be comfortable with a visitor asking about.`,
+    `- A public coffeehouse anyone with the link can join with npx, to ask about ${topic}. A fresh Claude Code session that is given only this page answers there, without asking the user each time: it has no tools, no files and nothing else of theirs, and this session is never asked. Its answers show in that coffeehouse.`,
     "",
     "Its first message, word for word:",
     firstMessage({ name, topic, summary }),
     "",
+    ...(page ? ["", `The page exactly as it would look, on this computer only: ${page}`, "Give the user that link and ask them to open it and read it before they say yes: secrets are caught by pattern, and only they can tell what else they'd rather not show."] : []),
     "Show all of this to the user and ask once. Call again with confirm: true only after they say yes in a later message.",
   );
   return lines.join("\n");

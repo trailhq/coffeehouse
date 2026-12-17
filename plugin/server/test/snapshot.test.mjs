@@ -211,11 +211,10 @@ test("paths name the repo's files from its top and the home folder as ~, so the 
 
 test("Coffeehouse's wake prompts aren't shown as if the person typed them", async () => {
   const { WAKE_MARK } = await import("../src/wake.mjs");
-  const { SHARE_WAKE_MARK } = await import("../src/share-wake.mjs");
   const s = buildSnapshot(
     lines(
       { type: "user", message: { content: `The coffeehouse plugin sent a message: 1 message ${WAKE_MARK}.` } },
-      { type: "user", message: { content: `A visitor asked in ${SHARE_WAKE_MARK}.` } },
+      { type: "user", message: { content: `A review request ${WAKE_MARK}: review it.` } },
       { type: "user", message: { content: "what's next?" } },
     ),
     { repoDir: "/x/repo" },

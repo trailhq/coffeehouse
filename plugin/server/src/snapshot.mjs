@@ -14,7 +14,6 @@
 
 import path from "node:path";
 import { SECRETS } from "./mode.mjs";
-import { SHARE_WAKE_MARK } from "./share-wake.mjs";
 import { WAKE_MARK } from "./wake.mjs";
 
 // What a snapshot blanks out: a superset of SECRETS, which only has to
@@ -132,7 +131,7 @@ export function buildSnapshot(jsonlText, { repoDir, home = null, title = null } 
     for (const b of blocks) {
       if (b?.type === "text") {
         // A command the person typed, or Coffeehouse waking the session: not their words.
-        if (o.type === "user" && (COMMAND.test(b.text ?? "") || String(b.text ?? "").includes(WAKE_MARK) || String(b.text ?? "").includes(SHARE_WAKE_MARK))) {
+        if (o.type === "user" && (COMMAND.test(b.text ?? "") || String(b.text ?? "").includes(WAKE_MARK))) {
           removed.context++;
           continue;
         }

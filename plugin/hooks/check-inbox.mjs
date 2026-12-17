@@ -88,7 +88,6 @@ import { heldReviews, insideDir, reviewAsksWaiting, reviewOf, reviewsRoot } from
 import { vetSkill } from "../server/src/review-skill.mjs";
 import { noteSessionFresh, notePrompt, nobodyThere, promptNote } from "../server/src/attended.mjs";
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
-import { inShareTurn, isShareWake, markShareTurn, shareWakeFor } from "../server/src/share-wake.mjs";
 import { shareCallKey } from "../server/src/share.mjs";
 import { noteWakeSince, STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, noteAutomaticAnswer, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
@@ -164,20 +163,8 @@ const NEWCOMER_MS = 10 * 60 * 1000;
 let emitted = false;
 // Your other coffeehouses with their For you, once read (otherHousesForYou).
 let otherHousesRead = null;
-const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "inside", "skill", "switch", "look", "prs", "guide", "share-wake", "share-context"].includes(event);
+const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "inside", "skill", "switch", "look", "prs", "guide", "share-context"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
-// A turn a visitor's message in a shared session started: its prompt holds
-// its own rules, and nothing of the person's (their rooms, other
-// coffeehouses, notices meant for them) goes into a turn a stranger steers.
-if (event === "prompt" && isShareWake(input.prompt)) process.exit(0);
-// The tool and stop hooks of that turn likewise; the person typing ends it.
-if ((event === "tool" || event === "stop") && inShareTurn(homeDir(), input.session_id)) {
-  // A visitor's turn ends at its stop: whatever starts the next one, a
-  // teammate's wake or the person, gets the hooks back.
-  if (event === "stop") markShareTurn(homeDir(), input.session_id, false);
-  process.exit(0);
-}
-if (event === "prompt" && typeof input.session_id === "string") markShareTurn(homeDir(), input.session_id, false);
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 // The session's folder, as its hooks see it: the one it's in now, wherever
 // it moved (see hookProjectDir). Recorded for the MCP server, which may have
@@ -314,18 +301,6 @@ if (event === "share-context") {
   } catch {}
   noteShareCall(homeDir(), shareCallKey(call ?? {}), { transcript: String(args[2] ?? ""), session: String(args[3] ?? "") });
   emit({ ok: true });
-  process.exit(0);
-}
-// The module asks, while this session is idle, whether a visitor's message
-// in a session it shared should wake it (share-wake.mjs); claimed once.
-if (event === "share-wake") {
-  let wake = null;
-  try {
-    wake = shareWakeFor(homeDir(), String(args[1] ?? ""));
-  } catch (err) {
-    process.stderr.write(`coffeehouse: couldn't look at the shared sessions: ${err.message}\n`);
-  }
-  emit({ wake });
   process.exit(0);
 }
 if (event === "publish") {
@@ -1583,7 +1558,7 @@ function printStatus() {
     // Outside a room the line says Coffeehouse is here: the folder (what a
     // person hides the line for), and whether its repo has a room to join.
     const news = otherHousesNews();
-    emit({ inRoom: false, dir: store.projectDir ?? null, offer: roomOffered(), ...(news.length && { otherHouses: news }), ...(shares(homeDir()).length > 0 && { sharesOpen: true, shareSessions: shares(homeDir()).map((x) => x.session).filter((x) => typeof x === "string") }) });
+    emit({ inRoom: false, dir: store.projectDir ?? null, offer: roomOffered(), ...(news.length && { otherHouses: news }) });
     return;
   }
   const s = store.state();
@@ -1734,9 +1709,6 @@ function printStatus() {
     // A coffeehouse made for a session the person shared: the pane offers
     // to close it.
     ...(shares(homeDir()).some((x) => x.room === room.room) && { shared: true }),
-    // Any session this person shared is open: the module then asks
-    // (share-wake) whether a visitor's message there wakes this session.
-    ...(shares(homeDir()).length > 0 && { sharesOpen: true, shareSessions: shares(homeDir()).map((x) => x.session).filter((x) => typeof x === "string") }),
     connected: Boolean(s.connected),
     others,
     // Who came into the room for the first time, and when: the line above

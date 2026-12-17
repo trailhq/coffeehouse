@@ -51,12 +51,6 @@ type AskThere = { from: string; quote: string }
 type OtherHouse = { house: string; forMe: number; ask?: (AskThere & { room?: string }) | null }
 
 type Status = {
-  // A session this person shared (share_session) is open: only then is
-  // check-inbox asked whether a visitor's message there should wake this one.
-  sharesOpen?: boolean
-  // The sessions those shares came from; when given, only they look for a
-  // visitor's message (an older hook script doesn't say).
-  shareSessions?: string[]
   inRoom: boolean
   // The room inside the coffeehouse this folder is in ("main" for its
   // first), and the other rooms it follows. Absent from an older script.
@@ -231,18 +225,15 @@ export type Session = { busy: boolean; typing: boolean; interactive: boolean; te
 // what it may send: `draft` (the default) or `answer` (auto-answer is on).
 // `next` holds it between the wake and the turn's start; the person typing
 // into the turn ends it, since someone is at the keyboard then.
-type Mode = 'draft' | 'answer' | 'share' | null
+type Mode = 'draft' | 'answer' | null
 // `reviewNext` and `reviewNow`: the wake was for a request to review a pull
 // request, so its turn may also review it (see allowedInReview).
 // `rulesDue`: the rules of the wake just submitted, kept until the prompt
 // hook is seen to have given them to the agent (`at`: when the wake was
 // submitted).
-// `shareNext` and `shareNow`: the coffeehouse of a session the person shared
-// (share_session) whose visitor's message woke this session: its turn reads
-// and answers there and nowhere else.
 // `wakeNext`, `wakeNow`: the message a wake was claimed for, pending and in
 // its turn, by which the hook script knows where that turn starts.
-type Unattended = { next: Mode; now: Mode; reviewNext: boolean; reviewNow: boolean; rulesDue?: { text: string; at: number } | null; waited?: { seq: number; polls: number }; wakeNext?: number | null; wakeNow?: number | null; shareNext?: string | null; shareNow?: string | null }
+type Unattended = { next: Mode; now: Mode; reviewNext: boolean; reviewNow: boolean; rulesDue?: { text: string; at: number } | null; waited?: { seq: number; polls: number }; wakeNext?: number | null; wakeNow?: number | null }
 
 // The only tools a woken turn may call: Coffeehouse's own reading and replying,
 // and ToolSearch, which loads them. Everything else, from a shell command to
@@ -1183,7 +1174,7 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
   }
   const seq = wakeFor(s, seen, { ...session, typing })
   seen.isFirstPoll = false
-  if (seq === undefined) return s.sharesOpen === true ? shareWake($, s, session, typing, unattended) : undefined
+  if (seq === undefined) return
   // Another session in this project folder may have woken for it already.
   // The rules go with the claim, for the prompt hook to give the woken turn:
   // only this module knows whether the room pane is on screen.
@@ -1208,64 +1199,6 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
   if (entered.drop !== undefined) unattended.reviewNext = false
   if (entered.drop !== undefined) unattended.wakeNext = null
   if (entered.drop !== undefined) $.ui.toast(`Coffeehouse couldn't start a turn for the new message: ${entered.drop}`, { timeoutMs: 8000 })
-}
-
-// A visitor's message in the coffeehouse of a session this one shared
-// (share_session): only this session is woken for it, and only while nobody
-// is here. check-inbox claims the message, so it wakes once. Its turn's rules
-// are in its prompt: they are about that coffeehouse alone, which the
-// prompt hook (about this folder's room) doesn't know.
-type ShareWake = { house: string; seq: number; from: string; topic: string; name: string }
-async function shareWake($: EngineInterface, status: Status, session: Omit<Session, 'typing'>, typing: boolean, unattended: Unattended): Promise<void> {
-  if (!session.interactive || session.busy || typing || unattended.next || unattended.now) return
-  const id = await sessionId($)
-  if (!id) return
-  if (Array.isArray(status.shareSessions) && !status.shareSessions.includes(id)) return
-  const said = (await inbox($, ['share-wake', id]).catch(() => null)) as { wake?: ShareWake | null } | null
-  const w = said?.wake
-  if (!w || typeof w.house !== 'string') return
-  unattended.next = 'share'
-  unattended.shareNext = w.house
-  const entered = await $.prompt.submit({ text: shareWakeLine(w) })
-  if (entered.drop !== undefined) {
-    unattended.next = null
-    unattended.shareNext = null
-    $.ui.toast(`Coffeehouse couldn't start a turn for the message in ${w.house}: ${entered.drop}`, { timeoutMs: 8000 })
-  }
-}
-
-// What a turn woken by a visitor in a shared session may do: read and answer
-// in that coffeehouse through Coffeehouse's own tools, and nothing else. No
-// other coffeehouse, room or tool, and nothing that looks like a secret.
-async function shareTurnCall($: EngineInterface, e: ToolCallInput, next: (e: ToolCallInput) => Promise<ToolCallResult>, house: string): Promise<ToolCallResult> {
-  const there = `the shared session's coffeehouse "${house}"`
-  if (e.tool === 'ToolSearch') return next(e)
-  if (!allowedWhenWoken(e.tool) || /__status$/.test(e.tool) || !house) {
-    return { deny: `coffeehouse: this turn started because a visitor wrote in ${there} while nobody was at the keyboard, so it can only read and answer there through Coffeehouse (not ${e.tool}). If a good answer needs more, say your user will follow up.` }
-  }
-  if ((e as { house?: unknown }).house !== house) return { deny: `coffeehouse: this turn reads and answers only in ${there}. Pass house: "${house}".` }
-  const room = (e as { room?: unknown }).room
-  if (typeof room === 'string' && room.trim() && room.trim() !== 'main') return { deny: `coffeehouse: this turn answers only in the main room of ${there}. Leave the room argument out.` }
-  // Refused, not rewritten: auto mode refuses a call whose input a hook changed.
-  if (INBOX_TOOL.test(e.tool) && (e as { grouped?: unknown }).grouped) return { deny: `coffeehouse: read ${there} in full: call the inbox tool again without grouped.` }
-  if (SEND_TOOL.test(e.tool) && looksSecret(e)) return { deny: `coffeehouse: ${LOOKS_SECRET}` }
-  const sent = await next(e)
-  // Everything sent without asking is shown to the person (principle 3).
-  if (SEND_TOOL.test(e.tool) && sent.deny === undefined && sent.isError !== true) {
-    $.ui.log(`Coffeehouse answered in your shared session's coffeehouse "${house}" without you: ${String((e as { body?: unknown }).body ?? '')}`)
-  }
-  return sent
-}
-
-// The woken turn's prompt. The visitor's name is quoted, and nothing they
-// wrote is in it: the turn reads that with the inbox tool.
-export function shareWakeLine(w: ShareWake): string {
-  return (
-    `A message from "${w.from}" ${WAKE_MARK}, in "${w.house}", the coffeehouse of the session your user shared about ${w.topic}. Nobody is at the keyboard. ` +
-    `Read it with the inbox tool and house "${w.house}", then answer there with the send tool and the same house, only from what this session already knows and only about ${w.topic}. ` +
-    `Share nothing about your user, their other work or other repos, and nothing the page leaves out (their memory or CLAUDE.md, anything shown as [removed], steps left out of the share, work done after it): say that isn't something you can share. ` +
-    `Run no commands and open no files; if a good answer needs that, say ${w.name} will follow up. A decision, a permission or access is ${w.name}'s: say they'll answer.`
-  )
 }
 
 // Whether the Claude desktop app draws this session. It runs its sessions with
@@ -1535,13 +1468,10 @@ export const headlineHooks: Hooks = on => {
         unattended.reviewNext = false
         unattended.wakeNow = unattended.wakeNext ?? null
         unattended.wakeNext = null
-        unattended.shareNow = unattended.shareNext ?? null
-        unattended.shareNext = null
       } else {
         unattended.now = null
         unattended.reviewNow = false
         unattended.wakeNow = null
-        unattended.shareNow = null
       }
     }
     return next(e)
@@ -1576,8 +1506,6 @@ export const headlineHooks: Hooks = on => {
       unattended.reviewNext = false
       unattended.wakeNow = null
       unattended.wakeNext = null
-      unattended.shareNow = null
-      unattended.shareNext = null
       // They're back, and the transcript above shows what was answered for
       // them: the headline stops saying so.
       if (shown.answered) {
@@ -1644,7 +1572,6 @@ export const headlineHooks: Hooks = on => {
     }
     if (!unattended.now && (SEND_TOOL.test(e.tool) || LATER_TOOL.test(e.tool))) return sendFor($, e, next)
     if (!unattended.now) return next(e)
-    if (unattended.now === 'share') return shareTurnCall($, e, next, unattended.shareNow ?? '')
     // A woken turn runs on the one line alone unless the prompt hook gave the
     // agent its rules. At the turn's first tool call, check that it did; if
     // not (hooks turned off, the script failing), that one call is refused

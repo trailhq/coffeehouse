@@ -37,6 +37,8 @@ import { REPO_ROOM_FILES, badgeLink, badgeUrl, encodeInvite, githubRemoteRepo, i
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
 import { RelayConnection, closeHouse, createRoom, fetchCode, listRepoRooms, redeemTicket, leaveRoom, registerRepoRoom, relayRooms, shareSupported, uploadCode, uploadSnapshot } from "./relay-client.mjs";
 import { buildSnapshot, dropEntries, firstEntries } from "./snapshot.mjs";
+import { answerShare, saveShareSnapshot } from "./share-answer.mjs";
+import { writePreviewPage } from "./share-page.mjs";
 import { firstMessage, previewText, sealSnapshot, shareCallKey, shareFolderName, shareLink, transcriptAllowed } from "./share.mjs";
 import { codeLookup, newCode, parseCode, resolveInvite, sealForRepo, sealInvite } from "./codes.mjs";
 import { adoptRepoCode, adoptRepoToken, autoJoinPlan, republishRoom } from "./rooms.mjs";
@@ -403,6 +405,23 @@ function safeFollow() {
     tendOtherHouses();
   } catch (err) {
     log(`coffeehouse: couldn't look after your other coffeehouses: ${err.message}`);
+  }
+  answerShares();
+}
+
+// Visitors in the coffeehouse of a session the person shared are answered by
+// a fresh session given only the page (share-answer.mjs), from the one server
+// that listens to that coffeehouse. One answer at a time per share.
+const answering = new Set();
+function answerShares() {
+  for (const share of shares(home)) {
+    if (answering.has(share.room)) continue;
+    const open = [...others.values()].find((o) => o.store.room()?.room === share.room);
+    if (!open?.conn.open) continue;
+    answering.add(share.room);
+    answerShare({ share, store: open.store, send: (m) => open.conn.send(m), log })
+      .catch((err) => log(`coffeehouse: couldn't answer in the shared session "${share.topic}": ${err.message}`))
+      .finally(() => answering.delete(share.room));
   }
 }
 
@@ -1142,7 +1161,15 @@ tool(
     if (!snapshot.entries.length) return fail("This session has nothing to share yet.");
     if (!confirm) {
       noteSharePreview(home, callKey, { session: session_id, count, drop: drop_outside === true, name });
-      return text(previewText({ snapshot, name, topic, summary }));
+      // The page itself, on this computer only, for the person to read
+      // before their yes: counts alone don't show what slipped through.
+      let page = null;
+      try {
+        page = writePreviewPage(home, callKey, snapshot, { name, topic, summary });
+      } catch (err) {
+        log(`coffeehouse: couldn't write the share's preview page: ${err.message}`);
+      }
+      return text(previewText({ snapshot, name, topic, summary, page }));
     }
 
     const relayUrl = newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY }).url;
@@ -1180,6 +1207,8 @@ tool(
     }
     fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
     new Store(home, folder).saveRoom(room);
+    // The page as visitors see it, for the fresh session that answers them.
+    saveShareSnapshot(folder, { ...snapshot, by: name, summary });
     const houseName = path.basename(folder);
     // Into the room (the relay takes a code only from a member), then its
     // first message, then the short code that opens both the page and the
@@ -1209,7 +1238,7 @@ tool(
       [
         `Shared. The link: ${link}`,
         `Or, to join from a terminal: ${joinCommand}`,
-        `Anyone with it sees this session and can join its coffeehouse, "${houseName}", with npx to ask about it. This session answers there while it's open.`,
+        `Anyone with it sees this session and can join its coffeehouse, "${houseName}", with npx to ask about it. A fresh Claude Code session that has only the page answers them there, while Coffeehouse runs on this computer; this session is never asked.`,
         "Close it any time with /coffeehouse:close-share: the page then says it was closed.",
         "Give the user the link and the command exactly as they are, each in a code block: the code is what opens them.",
       ]
@@ -2312,7 +2341,7 @@ tool(
 function shareLines() {
   return shares(home).map(
     (s) =>
-      `Shared session open: ${JSON.stringify(cleanLabel(s.topic))} (coffeehouse "${path.basename(s.folder)}"), ${s.link}. The session that shared it answers there while it is open and idle; once it has ended, messages there wait for you. Close it with ${hint(FEATURES, "close-share", "ask to close it")}.`,
+      `Shared session open: ${JSON.stringify(cleanLabel(s.topic))} (coffeehouse "${path.basename(s.folder)}"), ${s.link}. A fresh session given only the page answers visitors there while Coffeehouse runs on this computer. Close it with ${hint(FEATURES, "close-share", "ask to close it")}.`,
   );
 }
 

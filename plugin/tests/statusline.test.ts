@@ -1965,73 +1965,15 @@ test("a subagent can't share the session", async ($, on) => {
   expect((await $.tool.call({ ...PREVIEW, agentId: 'a1' } as any)).deny).toContain('subagent')
 })
 
-const SHARE_HOUSE = 'share-the-parser-crash-a1b2c3'
-const SHARE_WAKE = { house: SHARE_HOUSE, seq: 4, from: 'Maint', topic: 'the parser crash', name: 'Anay' }
-const SHARING = { ...NONE, sharesOpen: true }
-const SEND_T = 'mcp__plugin_coffeehouse_coffeehouse__send' as const
-const INBOX_T = 'mcp__plugin_coffeehouse_coffeehouse__inbox' as const
+const SHARE_WAKE = { house: 'share-the-parser-crash-a1b2c3', seq: 4, from: 'Maint', topic: 'the parser crash', name: 'Anay' }
 
-test("a visitor's message in a shared session wakes the session that shared it, with the rules in its prompt", async ($, on) => {
-  const shown = engine(on, [SHARING, SHARING, SHARING], 2, { shareWake: SHARE_WAKE })
-  await start($)
-  expect(shown.shareClaims[0]).toBe('s1')
-  const line = shown.lines.find(l => l.includes(SHARE_HOUSE))
-  expect(line).toBeTruthy()
-  expect(line).toContain('"Maint"')
-  expect(line).toContain('the parser crash')
-  expect(line).toContain('only from what this session already knows')
-  // What the prompt hook knows such a turn by (share-wake.mjs, SHARE_WAKE_MARK).
-  expect(line).toContain('the coffeehouse of the session your user shared')
-  expect(shown.claims).toEqual([])
-})
-
-test("a shared session's woken turn answers there and nowhere else, and runs nothing", async ($, on) => {
-  on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
-  const shown = engine(on, [SHARING, SHARING, SHARING], 2, { shareWake: SHARE_WAKE })
-  await start($)
-  const line = shown.lines.find(l => l.includes(SHARE_HOUSE))!
-  await $.turn.start({ text: line, turnId: 'w1' })
-  expect((await $.tool.call({ tool: INBOX_T, house: SHARE_HOUSE } as any)).deny).toBe(undefined)
-  expect((await $.tool.call({ tool: INBOX_T, house: SHARE_HOUSE, grouped: true } as any)).deny).toContain('without grouped')
-  expect((await $.tool.call({ tool: SEND_T, kind: 'answer', body: 'Option 2 is the safest.', reply_to: 4, house: SHARE_HOUSE } as any)).deny).toBe(undefined)
-  // Shown to the person, as everything sent without asking is.
-  expect(shown.logs.some(l => l.includes(SHARE_HOUSE) && l.includes('Option 2 is the safest.'))).toBe(true)
-  expect((await $.tool.call({ tool: SEND_T, kind: 'tell', body: 'hi', house: 'work' } as any)).deny).toContain(SHARE_HOUSE)
-  expect((await $.tool.call({ tool: SEND_T, kind: 'tell', body: 'hi' } as any)).deny).toContain(SHARE_HOUSE)
-  expect((await $.tool.call({ tool: SEND_T, kind: 'tell', body: 'hi', house: SHARE_HOUSE, room: 'other' } as any)).deny).toBeTruthy()
-  expect((await $.tool.call({ tool: SEND_T, kind: 'answer', body: 'the key is sk-ant-api03-abcdefghijklmnopqrstuvwxyz012', reply_to: 4, house: SHARE_HOUSE } as any)).deny).toBeTruthy()
-  expect((await $.tool.call({ tool: 'Bash', command: 'ls' } as any)).deny).toContain('shared session')
-  expect((await $.tool.call({ tool: 'Read', file_path: '/etc/hosts' } as any)).deny).toContain('shared session')
-  // Typing takes the turn back: every tool again.
-  await $.prompt.submit({ text: 'what did they ask?', turnId: 'w1', wait: false, origin: { kind: 'composer' } })
-  await $.turn.start({ text: 'what did they ask?', turnId: 't2' })
-  expect((await $.tool.call({ tool: 'Bash', command: 'ls' } as any)).deny).toBe(undefined)
-})
-
-test('a share is not woken for while the person is typing or a turn runs', async ($, on) => {
-  const shown = engine(on, [SHARING, SHARING, SHARING], 2, { shareWake: SHARE_WAKE, draft: 'half a thought' })
-  await start($)
-  expect(shown.lines.some(l => l.includes(SHARE_HOUSE))).toBe(false)
-})
-
-test("a share another session made isn't looked for here", async ($, on) => {
-  const elsewhere = { ...SHARING, shareSessions: ['s-other'] }
-  const shown = engine(on, [elsewhere, elsewhere, elsewhere], 2, { shareWake: SHARE_WAKE })
+test("a visitor's message in a shared session never wakes this session: a fresh one answers it", async ($, on) => {
+  // Even when an older hook script says a share is open.
+  const sharing = { ...NONE, sharesOpen: true, shareSessions: ['s1'] }
+  const shown = engine(on, [sharing, sharing, sharing], 2, { shareWake: SHARE_WAKE })
   await start($)
   expect(shown.shareClaims).toEqual([])
-})
-
-test("this session's own share is looked for", async ($, on) => {
-  const mine = { ...SHARING, shareSessions: ['s1'] }
-  const shown = engine(on, [mine, mine, mine], 2, { shareWake: SHARE_WAKE })
-  await start($)
-  expect(shown.shareClaims[0]).toBe('s1')
-})
-
-test('with no share open, nothing more is run to look for one', async ($, on) => {
-  const shown = engine(on, [NONE, NONE, NONE], 2, { shareWake: SHARE_WAKE })
-  await start($)
-  expect(shown.shareClaims).toEqual([])
+  expect(shown.lines.some(l => l.includes(SHARE_WAKE.house))).toBe(false)
 })
 
 // --- Tools run for people the person let have them (server/src/people.mjs) ---
