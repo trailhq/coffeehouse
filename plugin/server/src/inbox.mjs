@@ -57,11 +57,18 @@ export const SEND_IT = "Send it?";
 
 // The note for main about a room just started, and what the agent is told
 // to do with it: the room tool's create answer and, for a room started from
-// the pane, the next prompt's line both use these, so they can't differ.
+// the pane, the next prompt's line both use these, so they can't differ. In
+// auto, telling people they asked to tell is already asked for: no draft.
 export function newRoomTell(name) {
   return `I started a room called "${name}" in this coffeehouse. Join it with /coffeehouse:room ${name} (update the Coffeehouse plugin if that command is missing).`;
 }
-export function newRoomOffer(name) {
+export function newRoomOffer(name, auto = false) {
+  if (auto) {
+    return (
+      `If the user asked you to share this room or tell anyone about it, do it now, with no draft and no question: send those people a note in main (send tool, kind "tell", room "main", to: their names), since they may not have looked here, then say in one line what went out. ` +
+      `If they only asked for the room, send nothing and say in one line that you can tell people about it. The note, to which you can add what the room is for:\n\n${newRoomTell(name)}`
+    );
+  }
   return (
     `Offer the user this note for main, for teammates who haven't looked (and those on an older Coffeehouse, who see only main). Show it set apart as a quote, ask nothing else after it, and end your reply on exactly: ${SEND_IT} Send it only on their yes (send tool, kind "tell", room "main").\n\n${newRoomTell(name)}`
   );

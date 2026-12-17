@@ -23,10 +23,11 @@ import { coffeehouseTool } from './tool-names'
 //
 // Auto, where these go with no question, and everything else is held as in
 // manual:
-// - a message they asked for in this turn: they told their agent to send it,
-//   and said who it's for right there ("ask Anay to review this", "tell the
-//   room we ship Friday"). A name or a word for sending elsewhere in what they
-//   typed isn't enough ("tell me what Anay asked");
+// - a message in a turn they typed, to any room of this coffeehouse. The agent
+//   is told to send only what they asked for; that isn't checked against their
+//   words here, because every wrong guess was a question about a message they
+//   had asked for. In another coffeehouse they must have asked for it and said
+//   who it's for;
 // - one they said could go when it's ready (the send_later tool), once;
 // - an answer to a teammate's question that waits on them, back to whoever
 //   asked. A question passed to the person is theirs alone to answer.
@@ -113,7 +114,8 @@ export function namesIn(text: string, to: readonly string[]): boolean {
 export type Said = { prompts: readonly string[] | null; before: string | null }
 
 // The parts of a send call these rules read.
-export type Send = { body: string; to: readonly string[]; reply_to?: unknown; room?: unknown }
+// `here`: the room it names is the one they are in, so it goes nowhere else.
+export type Send = { body: string; to: readonly string[]; reply_to?: unknown; room?: unknown; here?: boolean }
 
 // Where the message goes was said to the person too: everyone it names; the
 // question it answers, written as #N; another room of the coffeehouse, by
@@ -121,7 +123,7 @@ export type Send = { body: string; to: readonly string[]; reply_to?: unknown; ro
 export function placeIn(text: string, send: Send): boolean {
   if (!namesIn(text, send.to)) return false
   if (send.reply_to !== undefined && !new RegExp(`#${Number(send.reply_to)}(?!\\d)`).test(text)) return false
-  if (send.room !== undefined && !words(String(send.room)).every(w => words(text).includes(w))) return false
+  if (send.room !== undefined && !send.here && !words(String(send.room)).every(w => words(text).includes(w))) return false
   return true
 }
 
@@ -181,6 +183,7 @@ export function forgetSaid(): void {
   said.earlier = []
   grant = null
   mustAsk = null
+  hereKey = null
 }
 
 // Whether this send is made with the person there: by the main loop, in a
@@ -190,10 +193,11 @@ export function sentByPerson(agentId?: unknown): boolean {
 }
 
 // Whether the person has seen this send's words and who they go to.
-export function seenByPerson(input: unknown): boolean {
+// `here`: it names the room they are in (takeHere).
+export function seenByPerson(input: unknown, here = false): boolean {
   const { body, to, reply_to, room } = (input ?? {}) as { body?: unknown; to?: unknown; reply_to?: unknown; room?: unknown }
   if (typeof body !== 'string') return false
-  return seen(said, { body, to: Array.isArray(to) ? to.map(String) : [], reply_to, room })
+  return seen(said, { body, to: Array.isArray(to) ? to.map(String) : [], reply_to, room, here })
 }
 
 // --- Auto: did they ask for this message? ---
@@ -201,6 +205,18 @@ export function seenByPerson(input: unknown): boolean {
 // They want to see it first, or not to send at all.
 const HOLDS =
   /\b(?:do not|don['’]?t|dont|never|without)\s+(?:\w+\s+){0,2}?(?:send|sending|tell|telling|ask|asking|message|messaging|reply|replying|answer|answering|post|posting|ping|share)\b|\bdraft\b|\bshow (?:it |this |that )?(?:to )?me\b|\blet me (?:see|read|check|look)\b|\bbefore (?:you |it['’]?s |it is )?sen[dt]|\bwhat (?:would|should|could) (?:i|we|you) (?:say|send|tell|reply|answer)\b/i
+// They said, in so many words, not to send it or to show it to them first. Far
+// narrower than HOLDS, which a "don't forget to tell Anay" or a "don't ask me,
+// just tell Anay" also sets off: in auto this is the one thing in their words
+// that still stops a message.
+// "tell Anay don't share it" is for Anay to not do, so that isn't one.
+const NOT_TO_SEND =
+  /(?<!\b(?:tell|ask|remind|message|ping|let)\s+(?:\S+\s+(?:and|to|that)\s+)?\S+\s+(?:to\s+|that\s+)?)\b(?:do not|don['’]?t|dont|never|without)\s+(?:(?:actually|just|even|yet)\s+)?(?:send|sending|message|messaging|post|posting|ping|pinging|share|sharing|tell(?!\s+(?:me|us)\b)|telling(?!\s+(?:me|us)\b))\b|\bbefore (?:you )?send(?:ing)?\b/i
+const notToSend = (s: Said, body: string) => {
+  // Words of the message itself say nothing about sending it.
+  const typed = (s.prompts?.join('\n') ?? '').split(body || '\0').join(' ')
+  return NOT_TO_SEND.test(typed) || (/\bdraft\b/i.test(typed) && !/\bsend\b/i.test(typed))
+}
 // A first name as people type it: "anay", "Anay's", or "shubhras" for
 // Shubhra. Nothing looser: one letter out, "any" and "away" are Anay and
 // "within" is Nithin. A misspelt name costs one question. A name under four
@@ -391,7 +407,7 @@ export function askedToSend(said: Said & { earlier?: readonly string[] }, send: 
   if (!said.prompts?.length) return false
   const typed = said.prompts.join('\n')
   const place = (v: unknown) => v === undefined || words(String(v)).every(w => words(typed).some(t => t.replace(/^#/, '') === w))
-  if (!place(send.room) || !place(send.house)) return false
+  if ((!send.here && !place(send.room)) || !place(send.house)) return false
   const people = send.to.length ? send.to : asker ? [asker] : []
   if (send.reply_to !== undefined && send.to.every(n => n === asker) && !HOLDS.test(typed)) {
     const numbered = new RegExp(`^(?:reply|respond|answer)(?: \\S+){0,4}? #${Number(send.reply_to)}$`)
@@ -410,6 +426,46 @@ export function askedToSend(said: Said & { earlier?: readonly string[] }, send: 
 // is a clear yes or no and nothing else, which the message keeps to, or holds
 // the message's own words. "fix the flaky test first" is neither, so the
 // message is shown to them first.
+// Their answer, put in the agent's words: "csv" as "Please use CSV for the
+// export.", "nah tell her to wait" as "Sam says not yet." They were just told
+// of the question, or say who the answer is for; then it goes, unless the
+// message plainly isn't what they said: it says yes, or gives an access or
+// approval, when they said no or spoke of neither; it says no to what they
+// gave; or it names other numbers than theirs.
+const SAYS_NO = /\b(?:no|nope|nah|not|never|dont|cant|wont|deny|denied|refuse\w*|declin\w*|reject\w*)\b|n['’]t\b/i
+// A yes that is the whole of what they typed and can't be about something
+// else; a bare "ok" or "yes" is answeredPassed's to read.
+const WHOLE_YES = /^\W*(?:(?:yes|yeah|yea|yep|yup|ya|sure|ok|okay|cool)\W+)?(?:(?:that['’]?s|its|it['’]s|is)\s+)?(?:fine|good|cool|sounds good|works(?: for me)?|lgtm|go for it|go ahead|do it)(?:\s+(?:by|with) me)?\W*$/i
+// A yes with a condition: "ya 2 weeks max", "sure, just not on friday". It
+// covers a message that keeps the condition.
+const YES_BUT = /^\W*(?:yes|yeah|yea|yep|yup|ya|yh|sure|ok|okay|k|kk|fine|cool)\b/i
+const CONDITION = /\b(?:but|only|max|until|till|after|before|by|from|not|except|unless|if|as long as|just|at most|\d+)\b/i
+const GAVE = /\b(?:give|grant\w*|approv\w*|authori[sz]\w*|permi(?:t|ssion)\w*|access|allow\w*|let (?:him|her|them)(?! know))\b/i
+const OPENING = /^\s*(?:[\w.'-]+ (?:says?|said)(?: that)?[:,]?\s*)?/i
+const GIVES = /\b(?:grant\w*|approv\w*|authori[sz]\w*|permi(?:t|ssion)\w*|access|allow\w*)\b/i
+export function answeredInWords(said: Said, replyTo: number, asker: string | null, body: string): boolean {
+  const about = (text: string) => new RegExp(`#${replyTo}(?!\\d)`).test(text) || (asker !== null && namesNearly(text, asker))
+  const told = said.before !== null && about(said.before)
+  const opens = body.replace(OPENING, '')
+  const no = /^(?:no|nope|nah|you (?:can['’]?t|cannot|can not))\b/i.test(opens)
+  const yes = /^(?:yes|yeah|yep|sure|ok|okay|approved|go ahead|you (?:can|may)\b(?! ?not))\b/i.test(opens)
+  const numbers = (text: string): string[] => text.replace(/#\d+/g, ' ').match(/\d+/g) ?? []
+  return (said.prompts ?? []).some((typed, i) => {
+    if (/\?\s*$/.test(typed.trim())) return false
+    if (!about(typed) && !(told && i === 0) && !/\b(?:tell|let|answer|reply to|send) (?:him|her|them)\b/i.test(typed)) return false
+    const refuses = SAYS_NO.test(typed)
+    const agrees = WHOLE_YES.test(typed) || GAVE.test(typed)
+    // Words that say yes or give something need theirs to have done so.
+    const gives = yes || (GIVES.test(opens) && !no)
+    const kept = words(body)
+    if (gives && YES_BUT.test(typed) && CONDITION.test(typed) && words(typed).slice(1).some(w => w.length > 1 && !/^(?:and|the|that|it|is|to|of|on|in|you|for|but|so)$/.test(w) && kept.includes(w))) return numbers(typed).every(n => numbers(body).includes(n))
+    if (gives && (refuses || !agrees)) return refuses && SAYS_NO.test(body) && !yes
+    if (no && !refuses && (agrees || /^\W*(?:yes|yeah|yea|yep|yup|ya|sure|ok|okay)\b/i.test(typed))) return false
+    const theirs = numbers(typed)
+    return !theirs.length || theirs.some(n => numbers(body).includes(n))
+  })
+}
+
 export function answeredPassed(said: Said, replyTo: number, asker: string | null, body: string): boolean {
   if (!said.prompts?.length) return false
   const number = new RegExp(`#${replyTo}(?!\\d)`)
@@ -452,7 +508,8 @@ function ownWords(typed: string, body: string, names: readonly string[]): boolea
 // `named`: everyone it goes to is a person they always allow (server/src/
 // people.mjs). `offer`: the few people the first send's dialog may offer to
 // always allow, when it goes to people and not the room.
-export type SendCheck = { mode: 'auto' | 'manual' | null; answers?: boolean; nobody?: boolean; named?: boolean; offer?: string[]; secret?: boolean; open?: boolean; passedOn?: boolean; asker?: string | null; okay?: number | null; waiting?: { seq: number; from: string | null } | null }
+// `here`: the send names a room, and it is the one they are in.
+export type SendCheck = { mode: 'auto' | 'manual' | null; here?: boolean; own?: boolean; answers?: boolean; nobody?: boolean; named?: boolean; offer?: string[]; secret?: boolean; open?: boolean; passedOn?: boolean; asker?: string | null; okay?: number | null; waiting?: { seq: number; from: string | null } | null }
 // go: send it, no question (`answer`: the agent's own answer to a teammate;
 // `okay`: the yes given ahead it uses up). choose: the first-send dialog.
 // held: as in manual, the permission check decides (`ask`: by asking, even
@@ -460,8 +517,9 @@ export type SendCheck = { mode: 'auto' | 'manual' | null; answers?: boolean; nob
 export type Verdict = { go: 'asked' | 'answer' | 'okay'; okay?: number } | { choose: true } | { held: true; ask?: true } | { deny: string }
 
 export function judge(check: SendCheck, input: Record<string, unknown>, typed: boolean, s: Said & { earlier?: readonly string[] } = said): Verdict {
-  const { body, to, reply_to, room, house, kind } = input
-  const send = { body: String(body ?? ''), to: Array.isArray(to) ? to.map(String) : [], reply_to, room, house }
+  const { body, to, reply_to, room, kind } = input
+  const house = check.own ? undefined : input.house
+  const send = { body: String(body ?? ''), to: Array.isArray(to) ? to.map(String) : [], reply_to, room, house, here: check.here === true }
   // The people they always allow get what auto gives everyone, whatever the
   // mode: the checks below still come first.
   const named = check.named === true
@@ -476,14 +534,20 @@ export function judge(check: SendCheck, input: Record<string, unknown>, typed: b
   const decision = check.passedOn && typeof reply_to === 'number' ? { seq: reply_to, from: check.asker ?? null } : check.waiting
   if ((check.mode !== null || named) && decision) {
     if (!typed) return { deny: PASSED_ON }
-    return agreedTo(s, send) || answeredPassed(s, decision.seq, decision.from, send.body) ? { go: 'asked' } : { held: true, ask: true }
+    if (notToSend(s, send.body)) return { held: true, ask: true }
+    return agreedTo(s, send) || answeredPassed(s, decision.seq, decision.from, send.body) || answeredInWords(s, decision.seq, decision.from, send.body) ? { go: 'asked' } : { held: true, ask: true }
   }
   if (typeof check.okay === 'number') return { go: 'okay', okay: check.okay }
   if (check.mode === null && !named) return typed ? { choose: true } : { held: true }
+  if (typed && notToSend(s, send.body)) return { held: true }
   if (typed && seen(s, send)) return { go: 'asked' }
   if (typed && askedToSend(s, send, check.asker ?? null)) return { go: 'asked' }
   if (check.open && check.answers && kind === 'answer' && (!review || review.kind === 'findings' || review.kind === 'waiting')) return { go: 'answer' }
-  if (typed) return { held: true }
+  // In a turn they typed, auto sends with no question: whether they asked for
+  // it is the agent's to know (SKILL.md), not guessed here from their words.
+  // Two still wait: an answer where strangers can ask, and another coffeehouse
+  // they didn't name, which has other people in it.
+  if (typed) return house === undefined && !(check.open && !check.answers && kind === 'answer') ? { go: 'asked' } : { held: true }
   return { deny: check.open ? (check.nobody ? NOBODY_ANSWERS : ANSWERS_WAIT) : NOT_ASKED }
 }
 export function judgeSend(check: SendCheck, input: Record<string, unknown>, agentId?: unknown): Verdict {
@@ -520,6 +584,19 @@ export function takeAsk(input: unknown): boolean {
   const ask = mustAsk !== null && mustAsk === keyOf(input)
   if (ask) mustAsk = null
   return ask
+}
+
+// A held send that names the room they are in, as the check on the call found,
+// for the permission check that follows it, once: seenByPerson then asks for no
+// more about where it goes.
+let hereKey: string | null = null
+export function noteHere(input: unknown, here: boolean): void {
+  hereKey = here ? keyOf(input) : null
+}
+export function takeHere(input: unknown): boolean {
+  const here = hereKey !== null && hereKey === keyOf(input)
+  hereKey = null
+  return here
 }
 
 // --- The first send ---
@@ -596,7 +673,14 @@ const numbersIn = (text: string) => new Set([...text.matchAll(/(?:#|\bPR\s*#?|\b
 // Naming a person to always allow gives as much away, for that person.
 export function opensUp(input: unknown): boolean {
   const { mode, answer_here, on } = (input ?? {}) as { mode?: unknown; answer_here?: unknown; on?: unknown }
-  return mode === 'auto' || answer_here === true || on === true || namesPeople(input) !== null
+  return mode === 'auto' || answer_here === true || on === true || namesPeople(input) !== null || actsPeople(input) !== null
+}
+// The people a mode call would let have tools run for them while the person
+// is away, or null. Anything in act_for counts, as in answer_for.
+export function actsPeople(input: unknown): string[] | null {
+  const people = (input as { act_for?: unknown } | null)?.act_for
+  if (people === undefined || people === null || (Array.isArray(people) && people.length === 0)) return null
+  return (Array.isArray(people) ? people : [people]).map(n => String(n).slice(0, 60))
 }
 // The people a mode call would always allow, or null. Anything in
 // answer_for counts, well-formed or not, so a malformed call is still held.
@@ -613,7 +697,7 @@ export function namesPeople(input: unknown): string[] | null {
 export function askedForMode(input: unknown = { mode: 'auto' }): boolean {
   if ((input as { answer_here?: unknown } | null)?.answer_here === true) return false
   // No command names a person, so naming one is always asked about.
-  if (namesPeople(input) !== null) return false
+  if (namesPeople(input) !== null || actsPeople(input) !== null) return false
   return (said.prompts ?? []).some(p => /^\s*\/coffeehouse:(?:mode\s+(?:auto|on)|auto-answer\s+(?:on|auto))\s*$/i.test(p))
 }
 
@@ -642,6 +726,11 @@ export const MODE_REASON = 'Coffeehouse: send what you ask for, and answer teamm
 // with the names.
 export const PEOPLE_REASON = 'Coffeehouse: always allow the people this names? What you ask to send them goes without asking again, and their questions are answered without you.'
 export const PEOPLE_AND_MODE_REASON = 'Coffeehouse: always allow the people this names, and send what you ask for and answer teammates without asking you each time?'
+// Letting people have tools run for them is asked on its own, so the question
+// says all the call does.
+export const ACT_REASON =
+  "Coffeehouse: let the people this names have tools run for them while you're away? In a turn started for their messages alone, Claude Code will run what this session's own permission settings already allow, with nobody asked, and they become always allowed."
+export const ACT_ALONE = 'coffeehouse: not changed. Letting someone have tools run for them is asked on its own: call mode with act_for and nothing else.'
 export const LATER_REASON = "Coffeehouse: let this message go out later, when it's ready, without asking you again?"
 export const PERSON_ONLY = "coffeehouse: not changed. Only your user can ask for this, in a turn they typed. Tell them what you'd change and wait."
 export const OWN_DENY = "coffeehouse: not changed. Your user's own settings refuse this tool."

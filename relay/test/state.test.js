@@ -76,10 +76,47 @@ test("each event keeps the installs table current", opts, async () => {
   ]);
 });
 
+test("rebuilding keeps every column of every event, the guide's detail, the room counts and the versions too", opts, async () => {
+  const db = await story();
+  db.raw.exec("UPDATE events SET detail = 'button' WHERE rowid = 1");
+  db.raw.exec("UPDATE events SET num_members = 3, num_users = 2, num_members_active = 2, num_users_active = 1, room_messages = 40 WHERE event = 'room_joined'");
+  db.raw.exec("UPDATE events SET server_version = '0.1.68', plugin_version = '0.1.69'");
+  const all = () => db.raw.prepare("SELECT * FROM events ORDER BY rowid").all().map((r) => ({ ...r }));
+  const before = all();
+  db.raw.exec(fs.readFileSync(new URL("../scripts/rebuild-state.sql", import.meta.url), "utf8"));
+  assert.deepEqual(all(), before);
+});
+
 test("the installs rebuilt from events come out the same", opts, async () => {
   const db = await story();
   const before = tables(db);
   db.raw.exec(fs.readFileSync(new URL("../scripts/rebuild-state.sql", import.meta.url), "utf8"));
   assert.deepEqual(tables(db), before);
   assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM events").get().n, 18, "every event is still there");
+});
+
+test("migration 0007 fills the local server's version on past plugin_installed and plugin_updated rows, from to_version, and nothing else", opts, async () => {
+  const sqlite = await import("node:sqlite");
+  const db = new sqlite.DatabaseSync(":memory:");
+  const dir = new URL("../migrations/", import.meta.url);
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith(".sql")).sort();
+  const at = files.indexOf("0007_versions.sql");
+  assert.ok(at > 0, "migration 0007 is there");
+  for (const f of files.slice(0, at)) db.exec(fs.readFileSync(new URL(f, dir), "utf8"));
+  const add = db.prepare("INSERT INTO events (event, install_id, event_timestamp, received_timestamp, agent, from_version, to_version, sent_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+  const t = (m) => `2026-12-15T10:${String(m).padStart(2, "0")}:00.000Z`;
+  add.run("install_init", A, "2026-12-11", t(0), null, null, null, null);
+  add.run("plugin_installed", A, t(1), t(1), "claude-code", null, "0.1.63", null);
+  add.run("plugin_updated", A, t(2), t(2), null, "0.1.63", "0.1.64", null);
+  add.run("plugin_updated", B, t(3), t(3), "codex", null, "0.1.63", null); // a member's, from before install ids
+  add.run("message_sent", A, t(4), t(4), "claude-code", null, null, "person");
+  db.exec(fs.readFileSync(new URL(files[at], dir), "utf8"));
+  const rows = db.prepare("SELECT event, server_version, plugin_version FROM events ORDER BY rowid").all().map((r) => [r.event, r.server_version, r.plugin_version]);
+  assert.deepEqual(rows, [
+    ["install_init", null, null],
+    ["plugin_installed", "0.1.63", null],
+    ["plugin_updated", "0.1.64", null],
+    ["plugin_updated", "0.1.63", null],
+    ["message_sent", null, null],
+  ]);
 });
