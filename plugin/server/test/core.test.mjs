@@ -571,6 +571,47 @@ test("a live connection puts the room back online after another session marked i
   assert.equal(conn.ownsState(), true);
 });
 
+test("a session that closes hands who is online to another open session, and only the last records the room offline", async () => {
+  const { store, conn: a } = roomWith("Me");
+  const b = new RelayConnection({ store, room: store.room() });
+  a.nowOpen();
+  b.nowOpen(); // another session in this folder
+  await a.handle(JSON.stringify({ type: "presence", members: ["Me", "Rushabh"] }));
+  await b.handle(JSON.stringify({ type: "presence", members: ["Me", "Rushabh"] }));
+  assert.equal(b.ownsState(), true);
+  b.letGo(); // its session ends
+  assert.equal(store.state().connected, true);
+  assert.deepEqual(store.state().members, ["Me", "Rushabh"]);
+  assert.equal(a.ownsState(), true);
+  a.letGo();
+  assert.equal(store.state().connected, false);
+  assert.deepEqual(store.state().members, []);
+  assert.deepEqual(store.state().connections, {});
+});
+
+test("a closing session that doesn't hold who is online leaves it alone", async () => {
+  const { store, conn: a } = roomWith("Me");
+  const b = new RelayConnection({ store, room: store.room() });
+  a.nowOpen();
+  b.nowOpen();
+  await b.handle(JSON.stringify({ type: "presence", members: ["Me", "Rushabh"] }));
+  a.letGo();
+  assert.equal(b.ownsState(), true);
+  assert.deepEqual(store.state().members, ["Me", "Rushabh"]);
+  assert.deepEqual(Object.keys(store.state().connections), [b.instance]);
+});
+
+test("who is online, left by a session that died without saying so, isn't believed unless another open session stands behind it", () => {
+  const { store } = roomWith("Me");
+  const dead = Number(execFileSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"]));
+  store.updateState({ connected: true, presenceKnown: true, members: ["Me", "Rushabh"], owner: "gone", ownerPid: dead });
+  assert.equal(store.state().connected, false);
+  assert.deepEqual(store.state().members, []);
+  store.writeJson("state.json", { ...store.readJson("state.json", {}), connected: true, members: ["Me", "Rushabh"], connections: { gone: dead, other: process.pid } });
+  assert.equal(store.state().connected, true);
+  assert.deepEqual(store.state().members, ["Me", "Rushabh"]);
+});
+
 test("a message that doesn't decrypt is remembered once, not dropped silently", async () => {
   const { store, conn } = roomWith("Me");
   const payload = await encrypt(newKey(), { v: 1, kind: "tell", body: "x", from: "revanth", id: "m1" }, "r1");

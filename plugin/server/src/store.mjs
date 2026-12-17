@@ -518,6 +518,14 @@ export function pruneSessions(home) {
   }
 }
 
+// The open connections of a coffeehouse, from its shared state: connection
+// instance -> process id, only those whose process is still running, and
+// not `except`.
+export function openConnections(list, except = null) {
+  if (!list || typeof list !== "object") return {};
+  return Object.fromEntries(Object.entries(list).filter(([id, pid]) => id !== except && Number.isInteger(pid) && isAlive(pid)));
+}
+
 export function isAlive(pid) {
   try {
     process.kill(pid, 0);
@@ -1206,7 +1214,13 @@ export class Store {
       const here = (names) => (Array.isArray(names) ? names.filter((n) => n === me || followers.includes(n)) : names);
       return { ...house, members: here(house.members) ?? [], active: here(house.active), ...fresh, ...this.readJson("state.json", {}) };
     }
-    return { ...fresh, members: [], connected: false, ...this.readJson("state.json", {}) };
+    const s = { ...fresh, members: [], connected: false, ...this.readJson("state.json", {}) };
+    // Who is online, as written by a session that is gone without saying so
+    // (killed, or the app quit), isn't believed unless another open
+    // connection of this coffeehouse stands behind it, having had the same
+    // presence frames. Believed, it showed everyone from last time as here.
+    if (s.connected && Number.isInteger(s.ownerPid) && !isAlive(s.ownerPid) && !Object.keys(openConnections(s.connections)).length) return { ...s, connected: false, members: [] };
+    return s;
   }
 
   updateState(patch) {
