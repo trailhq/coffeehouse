@@ -1147,8 +1147,9 @@ tool(
     };
     let sealed;
     try {
-      // The page names who shared it (by): the snapshot is all it has.
-      sealed = await sealSnapshot({ ...snapshot, by: name });
+      // The page names who shared it and says why (by, summary): the
+      // snapshot is all it has.
+      sealed = await sealSnapshot({ ...snapshot, by: name, summary });
       const put = await uploadSnapshot(room, sealed.data);
       if (put === "unsupported") return undo(SHARE_UNSUPPORTED(relayUrl));
       if (put === "too big") return undo("This session is too long to share (a shared page holds about 1.9 MB, sealed).");
@@ -1158,28 +1159,34 @@ tool(
     }
     fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
     new Store(home, folder).saveRoom(room);
-    const invite = encodeInvite({ relayUrl, room: room.room, token: room.token, key: room.key });
-    const link = shareLink({ key: sealed.key, invite });
     const houseName = path.basename(folder);
-    saveShare(home, { room: room.room, relayUrl, folder, session: typeof session_id === "string" && session_id ? session_id : null, name, topic, link, createdAt: Date.now() });
-    let posted = true;
+    // Into the room (the relay takes a code only from a member), then its
+    // first message, then the short code that opens both the page and the
+    // room: the invite it seals carries the snapshot's key.
+    let link;
     try {
       const h = otherHouses(home, store.room() ? store : null).find((x) => x.key === houseKey(room));
       if (!h) throw new Error("its folder wasn't found");
       const open = useHouse(h);
       await houseReady(open);
+      if (!open.conn.open) throw new Error("its coffeehouse didn't connect");
       await open.conn.send({ kind: "tell", body: firstMessage({ name, topic, summary }) });
+      const code = newCode();
+      const invite = { relayUrl, room: room.room, token: room.token, key: room.key };
+      const uploaded = await uploadCode(room, { lookup: await codeLookup(code), sealed: await sealInvite(code, invite, { by: name, house: topic, snapshotKey: sealed.key }) });
+      if (uploaded !== "ok") throw new Error(`the relay didn't keep its code (${uploaded})`);
+      link = shareLink({ code, relayUrl, builtIn: BUILT_IN_RELAY });
     } catch (err) {
-      posted = false;
-      log(`coffeehouse: couldn't post the shared session's first message: ${err.message}`);
+      dropHouse(houseKey(room));
+      return undo(`Couldn't open the shared session's coffeehouse (${err.message}).`);
     }
+    saveShare(home, { room: room.room, relayUrl, folder, session: typeof session_id === "string" && session_id ? session_id : null, name, topic, link, createdAt: Date.now() });
     return text(
       [
         `Shared. The link: ${link}`,
         `Anyone with it sees this session and can join its coffeehouse, "${houseName}", with npx to ask about it. This session answers there while it's open.`,
-        posted ? null : `Its first message didn't go out yet; send it with the send tool and house "${houseName}".`,
         "Close it any time with /coffeehouse:close-share: the page then says it was closed.",
-        "Give the user the link exactly as it is: everything after # is what opens it.",
+        "Give the user the link exactly as it is: the code after # is what opens it.",
       ]
         .filter(Boolean)
         .join("\n"),

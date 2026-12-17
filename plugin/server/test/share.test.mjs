@@ -22,8 +22,10 @@ test("the wrong key doesn't open it", async () => {
 });
 
 test("the link is the site's /s page, with the key and the invite after #", () => {
-  assert.equal(shareLink({ key: "KEY", invite: "up1.abc", env: { COFFEEHOUSE_SITE_URL: "https://x.test/" } }), "https://x.test/s#KEY~up1.abc");
-  assert.equal(shareLink({ key: "KEY", invite: "up1.abc", env: {} }), "https://coffeehouse.trailhq.com/s#KEY~up1.abc");
+  const builtIn = "https://relay.example";
+  assert.equal(shareLink({ code: "K7QM-4XPA-9RTW-HD3F", relayUrl: builtIn, builtIn, env: { COFFEEHOUSE_SITE_URL: "https://x.test/" } }), "https://x.test/s#K7QM-4XPA-9RTW-HD3F");
+  assert.equal(shareLink({ code: "K7QM-4XPA-9RTW-HD3F", relayUrl: builtIn, builtIn, env: {} }), "https://coffeehouse.trailhq.com/s#K7QM-4XPA-9RTW-HD3F");
+  assert.equal(shareLink({ code: "K7QM-4XPA-9RTW-HD3F", relayUrl: "https://own.example", builtIn, env: {} }), "https://coffeehouse.trailhq.com/s#own.example/K7QM-4XPA-9RTW-HD3F");
 });
 
 test("the coffeehouse's first message says who, what, and that they can be asked", () => {

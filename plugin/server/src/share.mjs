@@ -16,7 +16,7 @@ import os from "node:os";
 import path from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { newKey } from "./crypto.mjs";
-import { siteUrl } from "./invite.mjs";
+import { relayPrefix, siteUrl } from "./invite.mjs";
 
 export const SNAPSHOT_CONTEXT = "coffeehouse-snapshot/v1";
 const { subtle } = webcrypto;
@@ -38,8 +38,11 @@ export async function openSnapshot(data, key) {
   return JSON.parse(gunzipSync(Buffer.from(plain)).toString("utf8"));
 }
 
-export function shareLink({ key, invite, env = process.env }) {
-  return `${siteUrl(env)}/s#${key}~${invite}`;
+// The page's link: a short code, which opens the room's invite and in it the
+// snapshot's key (codes.mjs, sealInvite), with the relay's address before it
+// when it isn't the built-in one, as a /join link has.
+export function shareLink({ code, relayUrl, builtIn, env = process.env }) {
+  return `${siteUrl(env)}/s#${relayPrefix(relayUrl, builtIn)}${code}`;
 }
 
 // The key a share call's session note is filed under (store.mjs,

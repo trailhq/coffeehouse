@@ -42349,13 +42349,13 @@ async function codeLookup(code) {
 async function wrapKey2(secret, salt) {
   return Buffer.from(await scrypt(secret, salt, 32, SCRYPT)).toString("base64url");
 }
-async function sealInvite(code, invite, { by = null, house = null, github = null } = {}) {
+async function sealInvite(code, invite, { by = null, house = null, github = null, snapshotKey = null } = {}) {
   const { key } = await codeKeys(code);
   const { relayUrl, room, token, key: roomKey2, ticket } = invite;
   const label = cleanLabel(house);
   return encrypt(
     key,
-    { u: relayUrl, r: room, t: token, k: roomKey2, ...ticket && { x: ticket }, ...isPlainName(by) && { b: by }, ...label && { h: label }, ...isRepoSlug(github) && { g: github } },
+    { u: relayUrl, r: room, t: token, k: roomKey2, ...ticket && { x: ticket }, ...isPlainName(by) && { b: by }, ...label && { h: label }, ...isRepoSlug(github) && { g: github }, ...typeof snapshotKey === "string" && snapshotKey && { s: snapshotKey } },
     SEAL_CONTEXT
   );
 }
@@ -42366,7 +42366,7 @@ async function openInvite(code, sealed) {
   } catch {
     throw new Error("this code doesn't open the invite");
   }
-  const { u, r, t, k, x, b, h, g } = opened ?? {};
+  const { u, r, t, k, x, b, h, g, s } = opened ?? {};
   if (![u, r, t, k].every((v) => typeof v === "string" && v.length > 0)) throw new Error("this code doesn't open the invite");
   const house = typeof h === "string" ? cleanLabel(h) : "";
   return {
@@ -42377,7 +42377,8 @@ async function openInvite(code, sealed) {
     ...typeof x === "string" && x.length > 0 && { ticket: x },
     ...isPlainName(b) && { by: b },
     ...house && { house },
-    ...isRepoSlug(g) && { github: g }
+    ...isRepoSlug(g) && { github: g },
+    ...typeof s === "string" && /^[A-Za-z0-9_-]{43}$/.test(s) && { snapshotKey: s }
   };
 }
 var REPO_CONTEXT = "coffeehouse-repo";
@@ -45294,8 +45295,8 @@ async function sealSnapshot(snapshot) {
   const cipher = new Uint8Array(await subtle2.encrypt({ name: "AES-GCM", iv, additionalData: aad }, await importKey2(key), plain));
   return { data: Buffer.concat([iv, cipher]).toString("base64url"), key };
 }
-function shareLink({ key, invite, env = process.env }) {
-  return `${siteUrl(env)}/s#${key}~${invite}`;
+function shareLink({ code, relayUrl, builtIn, env = process.env }) {
+  return `${siteUrl(env)}/s#${relayPrefix(relayUrl, builtIn)}${code}`;
 }
 function shareCallKey({ topic, summary }) {
   const t = (v) => typeof v === "string" ? v.trim() : "";
@@ -46155,7 +46156,7 @@ tool(
     };
     let sealed;
     try {
-      sealed = await sealSnapshot({ ...snapshot, by: name });
+      sealed = await sealSnapshot({ ...snapshot, by: name, summary });
       const put = await uploadSnapshot(room, sealed.data);
       if (put === "unsupported") return undo(SHARE_UNSUPPORTED(relayUrl));
       if (put === "too big") return undo("This session is too long to share (a shared page holds about 1.9 MB, sealed).");
@@ -46165,28 +46166,31 @@ tool(
     }
     fs9.mkdirSync(folder, { recursive: true, mode: 448 });
     new Store(home, folder).saveRoom(room);
-    const invite = encodeInvite({ relayUrl, room: room.room, token: room.token, key: room.key });
-    const link = shareLink({ key: sealed.key, invite });
     const houseName = path11.basename(folder);
-    saveShare(home, { room: room.room, relayUrl, folder, session: typeof session_id === "string" && session_id ? session_id : null, name, topic, link, createdAt: Date.now() });
-    let posted = true;
+    let link;
     try {
       const h = otherHouses(home, store.room() ? store : null).find((x) => x.key === houseKey(room));
       if (!h) throw new Error("its folder wasn't found");
       const open2 = useHouse(h);
       await houseReady(open2);
+      if (!open2.conn.open) throw new Error("its coffeehouse didn't connect");
       await open2.conn.send({ kind: "tell", body: firstMessage({ name, topic, summary }) });
+      const code = newCode();
+      const invite = { relayUrl, room: room.room, token: room.token, key: room.key };
+      const uploaded = await uploadCode(room, { lookup: await codeLookup(code), sealed: await sealInvite(code, invite, { by: name, house: topic, snapshotKey: sealed.key }) });
+      if (uploaded !== "ok") throw new Error(`the relay didn't keep its code (${uploaded})`);
+      link = shareLink({ code, relayUrl, builtIn: BUILT_IN_RELAY });
     } catch (err) {
-      posted = false;
-      log(`coffeehouse: couldn't post the shared session's first message: ${err.message}`);
+      dropHouse(houseKey(room));
+      return undo(`Couldn't open the shared session's coffeehouse (${err.message}).`);
     }
+    saveShare(home, { room: room.room, relayUrl, folder, session: typeof session_id === "string" && session_id ? session_id : null, name, topic, link, createdAt: Date.now() });
     return text(
       [
         `Shared. The link: ${link}`,
         `Anyone with it sees this session and can join its coffeehouse, "${houseName}", with npx to ask about it. This session answers there while it's open.`,
-        posted ? null : `Its first message didn't go out yet; send it with the send tool and house "${houseName}".`,
         "Close it any time with /coffeehouse:close-share: the page then says it was closed.",
-        "Give the user the link exactly as it is: everything after # is what opens it."
+        "Give the user the link exactly as it is: the code after # is what opens it."
       ].filter(Boolean).join("\n")
     );
   }
