@@ -14,7 +14,7 @@ const WebSocketImpl = WsWebSocket;
 import { decrypt, encrypt, isKeyPair, keyId, newKey, newKeyPair, unwrapKey, wrapKey } from "./crypto.mjs";
 import { nameSkeleton, plainLook } from "./badge.mjs";
 import { signInToRelay } from "./github.mjs";
-import { KINDS, REACT, REACTIONS, isPlainName, isRoomId, isRoomName, isAlive, isVersion, leftMembership, membershipElsewhere, settings } from "./store.mjs";
+import { KINDS, REACT, REACTIONS, isPlainName, isRoomId, isRoomName, isAlive, isVersion, leftMembership, membershipElsewhere, openConnections, settings } from "./store.mjs";
 import { plainClient } from "./agent.mjs";
 import { mightAskReview } from "./asked-review.mjs";
 import { plainReview } from "./review.mjs";
@@ -260,6 +260,31 @@ export class RelayConnection {
     return this.store.state().owner === this.instance;
   }
 
+  // This connection is open: it joins the coffeehouse's open connections, so
+  // one that closes can hand who is online to it (see letGo), and it takes
+  // the shared state as the newest, unless it is a guest of a live session.
+  nowOpen() {
+    const connections = { ...openConnections(this.store.state().connections, this.instance), [this.instance]: process.pid };
+    this.store.updateState(this.mayOwnState() ? { connections, connected: true, presenceKnown: false, owner: this.instance, ownerPid: process.pid } : { connections });
+  }
+
+  // This connection is closing, or its session is ending. If it holds the
+  // shared list of who is online, it hands it to another open connection of
+  // this coffeehouse (another session in this folder, or one visiting),
+  // which had the same presence frames and gets the relay's next. Only with
+  // none left is the room recorded as `offline`. Before, one session closing
+  // emptied the list while the others were still connected, until one of
+  // them next pinged: everyone looked gone for up to 20 seconds.
+  letGo(offline = { connected: false, members: [], presenceKnown: false }) {
+    const s = this.store.state();
+    const owner = s.owner === this.instance;
+    const listed = Boolean(s.connections && typeof s.connections === "object" && Object.hasOwn(s.connections, this.instance));
+    if (!owner && !listed) return;
+    const connections = openConnections(s.connections, this.instance);
+    const next = Object.keys(connections)[0];
+    this.store.updateState(!owner ? { connections } : next ? { connections, owner: next, ownerPid: connections[next] } : { connections, ...offline });
+  }
+
   // Whether this connection may take the shared state (who is online) for
   // itself. A guest leaves it to a live process in the coffeehouse's own
   // folder: had it taken it, the guest's exit would record the room as empty
@@ -400,7 +425,7 @@ export class RelayConnection {
       this.features = new Set();
       this.sentKey = false;
       this.sentLook = undefined;
-      if (!this.quietly(() => this.mayOwnState() && this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance, ownerPid: process.pid }))) return;
+      if (!this.quietly(() => this.nowOpen())) return;
       ws.send(JSON.stringify({ type: "sync", since: this.store.state().lastSeq }));
       // A message for a room waits for the relay's `rooms` frame (see there).
       for (const { frame } of this.pending.values()) if (!frame.room) ws.send(JSON.stringify(frame));
@@ -460,7 +485,7 @@ export class RelayConnection {
       if (!this.stillHere()) return;
       // A write that fails closes this connection only if the folder left the
       // room (see quietly); otherwise it reconnects as for any close.
-      this.quietly(() => this.ownsState() && this.store.updateState({ connected: false, members: [], presenceKnown: false }));
+      this.quietly(() => this.letGo());
       // This member left the room (from another session in this folder, or
       // another folder with the same membership): don't take the name back.
       if (event?.code === 1000 && event?.reason === "left the room") this.refused = "you left this room";

@@ -41055,6 +41055,10 @@ function pruneSessions(home2) {
     fs2.rmSync(path2.join(home2, "sessions", name), { force: true });
   }
 }
+function openConnections(list, except = null) {
+  if (!list || typeof list !== "object") return {};
+  return Object.fromEntries(Object.entries(list).filter(([id, pid]) => id !== except && Number.isInteger(pid) && isAlive(pid)));
+}
 function isAlive(pid) {
   try {
     process.kill(pid, 0);
@@ -41516,7 +41520,9 @@ var Store = class _Store {
       const here = (names) => Array.isArray(names) ? names.filter((n) => n === me || followers.includes(n)) : names;
       return { ...house, members: here(house.members) ?? [], active: here(house.active), ...fresh, ...this.readJson("state.json", {}) };
     }
-    return { ...fresh, members: [], connected: false, ...this.readJson("state.json", {}) };
+    const s = { ...fresh, members: [], connected: false, ...this.readJson("state.json", {}) };
+    if (s.connected && Number.isInteger(s.ownerPid) && !isAlive(s.ownerPid) && !Object.keys(openConnections(s.connections)).length) return { ...s, connected: false, members: [] };
+    return s;
   }
   updateState(patch) {
     if (this.rid) {
@@ -44295,6 +44301,29 @@ var RelayConnection = class {
   ownsState() {
     return this.store.state().owner === this.instance;
   }
+  // This connection is open: it joins the coffeehouse's open connections, so
+  // one that closes can hand who is online to it (see letGo), and it takes
+  // the shared state as the newest, unless it is a guest of a live session.
+  nowOpen() {
+    const connections = { ...openConnections(this.store.state().connections, this.instance), [this.instance]: process.pid };
+    this.store.updateState(this.mayOwnState() ? { connections, connected: true, presenceKnown: false, owner: this.instance, ownerPid: process.pid } : { connections });
+  }
+  // This connection is closing, or its session is ending. If it holds the
+  // shared list of who is online, it hands it to another open connection of
+  // this coffeehouse (another session in this folder, or one visiting),
+  // which had the same presence frames and gets the relay's next. Only with
+  // none left is the room recorded as `offline`. Before, one session closing
+  // emptied the list while the others were still connected, until one of
+  // them next pinged: everyone looked gone for up to 20 seconds.
+  letGo(offline = { connected: false, members: [], presenceKnown: false }) {
+    const s = this.store.state();
+    const owner = s.owner === this.instance;
+    const listed = Boolean(s.connections && typeof s.connections === "object" && Object.hasOwn(s.connections, this.instance));
+    if (!owner && !listed) return;
+    const connections = openConnections(s.connections, this.instance);
+    const next = Object.keys(connections)[0];
+    this.store.updateState(!owner ? { connections } : next ? { connections, owner: next, ownerPid: connections[next] } : { connections, ...offline });
+  }
   // Whether this connection may take the shared state (who is online) for
   // itself. A guest leaves it to a live process in the coffeehouse's own
   // folder: had it taken it, the guest's exit would record the room as empty
@@ -44414,7 +44443,7 @@ var RelayConnection = class {
       this.features = /* @__PURE__ */ new Set();
       this.sentKey = false;
       this.sentLook = void 0;
-      if (!this.quietly(() => this.mayOwnState() && this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance, ownerPid: process.pid }))) return;
+      if (!this.quietly(() => this.nowOpen())) return;
       ws.send(JSON.stringify({ type: "sync", since: this.store.state().lastSeq }));
       for (const { frame } of this.pending.values()) if (!frame.room) ws.send(JSON.stringify(frame));
       const { receiptSeq } = this.store.state();
@@ -44455,7 +44484,7 @@ var RelayConnection = class {
     ws.onclose = (event) => {
       if (this.ws === ws) this.stopWatching();
       if (!this.stillHere()) return;
-      this.quietly(() => this.ownsState() && this.store.updateState({ connected: false, members: [], presenceKnown: false }));
+      this.quietly(() => this.letGo());
       if (event?.code === 1e3 && event?.reason === "left the room") this.refused = "you left this room";
       if (event?.code === 4003) this.refused = event.reason || "removed from this room by its owner";
       if (event?.code === 4001) {
@@ -45452,7 +45481,7 @@ function dropHouse(key) {
   if (!open2) return;
   others.delete(key);
   try {
-    if (open2.conn.ownsState()) open2.store.updateState({ connected: false, members: [] });
+    open2.conn.letGo({ connected: false, members: [] });
   } catch {
   }
   open2.conn.close();
@@ -47353,7 +47382,7 @@ function alreadyInRoom() {
 }
 function markOffline() {
   try {
-    if (store.room() && connection?.ownsState()) store.updateState({ connected: false, members: [] });
+    if (store.room()) connection?.letGo({ connected: false, members: [] });
   } catch (err) {
     log(`coffeehouse: couldn't record going offline: ${err.message}`);
   }
