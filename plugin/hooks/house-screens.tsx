@@ -347,10 +347,10 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       </Box>
     </Button>
   )
-  const floatBar = (_key: string, items: RenderNode[], lead?: RenderNode | null) => (
+  const floatBar = (_key: string, items: readonly (RenderElement | null)[], lead?: RenderNode | null) => (
     <Box position="absolute" top={-0.5} right={1} display="none" hover={{ display: 'flex' }} flexDirection="row" alignItems="center" backgroundColor="inverseText" borderStyle="single" borderColor={RULE} paddingX="xs" height={1.6}>
       {lead ?? null}
-      {items}
+      {items.filter((x): x is RenderElement => x !== null)}
     </Box>
   )
   const small = (key: string, text: string, color?: string) => (
@@ -650,7 +650,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
           others ? barItem(`${k}-done`, `Done: tell ${w.from} it's done`, 'Done', 'done', () => act.react(m, 'done')) : null,
         ]
       : []
-    ).filter((x): x is RenderNode => Boolean(x))
+    )
     const who = { name: m.from, colour: m.colour ?? seat?.colour, initials: m.initials ?? seat?.initials, isAgent: seat?.isAgent, role: seat?.role, look: m.look ?? seat?.look }
     // The words, the replies and what came of them: one press opens it.
     const words = (
@@ -1405,7 +1405,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       draft && !x.needs?.draft ? barItem(`${key}-draft`, 'Ask your Claude for a draft', 'Draft', 'claude', () => act.draft(r)) : null,
       onIt ? null : barItem(`${key}-seen`, `On it: tell ${x.from} you're on it`, 'On it', 'seen', () => act.react(x, 'seen')),
       barItem(`${key}-done`, `Done: tell ${x.from} it's done`, 'Done', 'done', () => act.react(x, 'done')),
-    ].filter((n): n is RenderNode => Boolean(n))
+    ]
     return floatBar(key, items, num)
   }
   // A message here you can act on greys under the pointer, as a room row
