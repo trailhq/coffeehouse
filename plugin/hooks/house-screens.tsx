@@ -120,7 +120,18 @@ export type HouseData = {
   addName: string
   // The café can open here: the session runs on this machine.
   cafe: boolean
+  // The desktop app, where the pane is as wide as the person drags it, down
+  // to a side panel of about 320 px: there the top row wraps, a name in a
+  // card takes two lines rather than lose its letters, and the people grid
+  // puts as many in a row as `columns` (the pane's width in cells) holds.
+  desktop?: boolean
+  columns?: number
 }
+
+// How many people's cards a row of the grid holds on desktop: four in a wide
+// pane, as before; three in the side panel's usual width; two at its
+// narrowest. Below that a card is too narrow for a name.
+export const peoplePerRow = (columns?: number): number => (!columns || columns >= 64 ? 4 : columns >= 46 ? 3 : 2)
 
 const DOT: Record<string, string> = { active: '#2EA043', online: '#2EA043', idle: '#D29922' }
 // Greys that read on a light pane and a dark one alike.
@@ -292,6 +303,10 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   const { Box, Text, Button, Markdown, Input, Svg } = el
   const { graphic, view, heard, people, me } = d
   const Pic = graphic && Svg ? Svg : null
+  const desktop = graphic && d.desktop === true
+  const perRow = desktop ? peoplePerRow(d.columns) : 4
+  // A whole percentage, as the surfaces take one: 25%, 33% or 50%.
+  const cellWidth = `${Math.floor(100 / perRow)}%`
   const screen = d.nav[d.nav.length - 1] ?? HOME
   const under = d.nav[d.nav.length - 2] ?? HOME
   const room = view.room ?? 'main'
@@ -454,14 +469,17 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       </Box>
     )
     return (
-    <Box key="house" flexDirection="row" alignItems="center" justifyContent="space-between" gap={1} {...edge}>
+    // On desktop the row wraps: where the pane is too narrow for both sides,
+    // Visit and Invite move to a line of their own under the name, rather
+    // than the name shrinking under them.
+    <Box key="house" flexDirection="row" alignItems="center" justifyContent="space-between" gap={1} {...(desktop ? { flexWrap: 'wrap' as const, rowGap: 'sm' as const } : {})} {...edge}>
       <Box flexShrink={1} minWidth={0}>
         {houses.length
           ? press('to-houses', open ? 'Close your coffeehouses' : `Your coffeehouses${forYouAway ? `, ${forYouAway} for you in the others` : ''}`, () => (open ? act.back() : act.go({ kind: 'houses' })), switcher)
           : brand}
       </Box>
       {/* The café and Invite act on this folder's coffeehouse alone. */}
-      <Box flexDirection="row" alignItems="center" gap="sm" flexShrink={0}>
+      <Box flexDirection="row" alignItems="center" gap="sm" flexShrink={0} {...(desktop ? { flexWrap: 'wrap' as const, rowGap: 'xs' as const } : {})}>
         {d.cafe && !looking && graphic ? (
           <Button key="visit-top" label="Visit your coffeehouse in your browser" variant="secondary" onPress={act.openCafe}>
             <Text size="footnote">Visit your coffeehouse</Text>
@@ -1064,7 +1082,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       </Box>
     ) : null
     return (
-      <Box key={`${k}-cell`} width="25%" flexShrink={0} minWidth={0} flexDirection="column" paddingRight={2}>
+      <Box key={`${k}-cell`} width={cellWidth} flexShrink={0} minWidth={0} flexDirection="column" paddingRight={2}>
         {/* The button's own highlight is the only one, so it never doubles
             up. The card still joins the Ping icon's hover group, so the
             icon shows while the pointer is anywhere on the person. */}
@@ -1082,7 +1100,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             <Box flexDirection="column" width="100%" minWidth={0}>
               <Box flexDirection="row" alignItems="center" gap="xs" minWidth={0}>
                 <Box flexShrink={1} minWidth={0}>
-                  <Text weight="semibold" color="text" wrap="truncate-end">{s.me ? (me ?? 'You') : s.name}</Text>
+                  <Text weight="semibold" color="text" {...(desktop ? { maxLines: 2 } : { wrap: 'truncate-end' as const })}>{s.me ? (me ?? 'You') : s.name}</Text>
                 </Box>
                 {s.me ? (
                   <Box flexShrink={0} backgroundColor="rgba(128,128,128,0.22)" paddingX="xs">
@@ -1099,14 +1117,15 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       </Box>
     )
   }
-  // Four to a row. Drawn in reverse, bottom row first and each row right to
-  // left, while column-reverse and row-reverse put them back where they
-  // read: the pane draws later boxes on top, so a hover card reaching down
-  // or right lands over its neighbours, not under them.
+  // Four to a row (on desktop, as many as the pane's width holds). Drawn in
+  // reverse, bottom row first and each row right to left, while
+  // column-reverse and row-reverse put them back where they read: the pane
+  // draws later boxes on top, so a hover card reaching down or right lands
+  // over its neighbours, not under them.
   const grid = (key: string, list: Seat[], last?: RenderNode) => {
     const cells: RenderNode[] = [...list.map((p, i) => card(p, i)), ...(last ? [last] : [])]
     const rows: RenderNode[][] = []
-    for (let i = 0; i < cells.length; i += 4) rows.push(cells.slice(i, i + 4))
+    for (let i = 0; i < cells.length; i += perRow) rows.push(cells.slice(i, i + perRow))
     return (
       <Box key={key} flexDirection="column-reverse" rowGap="xs" {...edge}>
         {rows
@@ -1122,7 +1141,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // Everyone online, most relevant first: you, then whoever has something
   // open with you (your moves and what you wait on), then whoever you've
   // heard from lately, then the active, then the idle.
-  const SHOWN = 8
+  const SHOWN = perRow * 2
   const ranked = () => {
     const here = people.others.filter(s => !s.ghost && s.state !== 'offline')
     const open = new Set([...(moves?.yours ?? []), ...(moves?.waiting ?? [])].map(x => x.who))
@@ -1143,7 +1162,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   const summaryCard = (hidden: Seat[], off: number) => {
     const more = hidden.length
     return (
-    <Box key="pc-sum-cell" width="25%" flexShrink={0} minWidth={0} flexDirection="column" paddingRight={2}>
+    <Box key="pc-sum-cell" width={cellWidth} flexShrink={0} minWidth={0} flexDirection="column" paddingRight={2}>
       <Button key={pressedKey('pc-sum')} label={`Everyone: ${more ? `${more} more online, ` : ''}${off} offline`} plain onPress={pressing('pc-sum', () => act.go({ kind: 'people' }))} hover={{ color: 'text' }}>
         <Box flexDirection="column" alignItems="flex-start" gap="xs" minWidth={0} padding="sm" {...(graphic ? { borderStyle: 'round', borderColor: CLEAR } : {})}>
           {/* The same shape as a person's card, so the rows line up: the
@@ -1162,7 +1181,8 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     )
   }
   // Two rows at most, so the home screen is the same size for ten people or
-  // a thousand: seven people, then the summary, when there is more to see.
+  // a thousand: the people, then the summary in the last spot, when there
+  // is more to see.
   const peopleGrid = () => {
     const order = ranked()
     const off = people.offline.length
