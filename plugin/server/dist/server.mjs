@@ -45250,14 +45250,23 @@ var BLANK = [
   /\bBearer\s+(?<v>[A-Za-z0-9._~+\/-]{16,}=*)/,
   /[\w.-]*(?:api[_-]?key|secret|token|password|passwd|auth|credentials?|access[_-]?key)[\w.-]*["']?\s*[:=]\s*["']?(?<v>[^\s"',}]{8,})/i
 ];
+var INVITES = [/\bup\d+\.[A-Za-z0-9_-]{16,}/, /\b[0-9A-HJKMNP-TV-Z]{4}(?:-[0-9A-HJKMNP-TV-Z]{4}){3}\b/i];
+var COFFEEHOUSE_TOOL = /coffeehouse/i;
+var COFFEEHOUSE_FOLDER = /[/\\]\.(?:coffeehouse|unpair)\b|COFFEEHOUSE_HOME|UNPAIR_HOME/;
+function coffeehouseStep(name, input2) {
+  if (COFFEEHOUSE_TOOL.test(name)) return true;
+  const strings = JSON.stringify(input2 ?? {});
+  return name === "ToolSearch" && COFFEEHOUSE_TOOL.test(strings) || COFFEEHOUSE_FOLDER.test(strings);
+}
 var REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 var COMMAND = /^\s*<(?:command-name|command-message|local-command-[a-z-]+)>/;
 var MAX_RESULT = 2e4;
 var PATH_KEYS = ["file_path", "notebook_path", "path"];
 function buildSnapshot(jsonlText, { repoDir, title = null } = {}) {
-  const removed = { context: 0, secrets: 0 };
+  const removed = { context: 0, secrets: 0, coffeehouse: 0 };
   const entries2 = [];
   const pending = /* @__PURE__ */ new Map();
+  const leftOut = /* @__PURE__ */ new Set();
   let aiTitle = null;
   const clean = (text2) => {
     let t = String(text2 ?? "");
@@ -45265,9 +45274,13 @@ function buildSnapshot(jsonlText, { repoDir, title = null } = {}) {
     removed.context += reminders;
     if (reminders) t = t.replace(REMINDER, "");
     const spans = [];
-    for (const re of BLANK) {
+    let invites = 0;
+    for (const re of [...BLANK, ...INVITES]) {
       const flags = [.../* @__PURE__ */ new Set([...re.flags, "g", "d"])].join("");
-      for (const m of t.matchAll(new RegExp(re.source, flags))) spans.push(m.indices.groups?.v ?? [m.index, m.index + m[0].length]);
+      for (const m of t.matchAll(new RegExp(re.source, flags))) {
+        spans.push(m.indices.groups?.v ?? [m.index, m.index + m[0].length]);
+        if (INVITES.includes(re)) invites++;
+      }
     }
     spans.sort((a, b) => a[0] - b[0]);
     const merged = [];
@@ -45277,7 +45290,8 @@ function buildSnapshot(jsonlText, { repoDir, title = null } = {}) {
       else merged.push([...s]);
     }
     for (const [from, to] of merged.reverse()) t = t.slice(0, from) + "[removed]" + t.slice(to);
-    removed.secrets += merged.length;
+    removed.coffeehouse += Math.min(invites, merged.length);
+    removed.secrets += merged.length - Math.min(invites, merged.length);
     return t.trim();
   };
   const cleanInput = (v) => typeof v === "string" ? clean(v) : Array.isArray(v) ? v.map(cleanInput) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cleanInput(x)])) : v;
@@ -45315,10 +45329,16 @@ function buildSnapshot(jsonlText, { repoDir, title = null } = {}) {
         const text2 = clean(b.text);
         if (text2) entries2.push({ kind: o.type, text: text2, at });
       } else if (b?.type === "tool_use" && o.type === "assistant") {
+        if (coffeehouseStep(String(b.name ?? ""), b.input)) {
+          removed.coffeehouse++;
+          if (b.id) leftOut.add(b.id);
+          continue;
+        }
         const entry = { kind: "tool", tool: String(b.name ?? "tool"), input: cleanInput(b.input ?? {}), at };
         entries2.push(entry);
         if (b.id) pending.set(b.id, entry);
       } else if (b?.type === "tool_result" && o.type === "user") {
+        if (leftOut.has(b.tool_use_id)) continue;
         const entry = pending.get(b.tool_use_id);
         if (!entry) continue;
         pending.delete(b.tool_use_id);
@@ -45413,12 +45433,12 @@ var plural2 = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 function previewText({ snapshot, name, topic, summary }) {
   const said = snapshot.entries.filter((e) => e.kind !== "tool").length;
   const steps = snapshot.entries.length - said;
-  const { context, secrets } = snapshot.removed;
+  const { context, secrets, coffeehouse = 0 } = snapshot.removed;
   const lines = [
     "Nothing is shared yet. If the user says yes, this goes out:",
     `- A page anyone with the link can open, showing this session as it is now: ${plural2(said, "message")} and ${plural2(steps, "step")} (each tool call with its result).`
   ];
-  const left = [context && `${plural2(context, "piece")} of hidden context (memory, CLAUDE.md, reminders, hook output, skill text)`, secrets && `${plural2(secrets, "thing")} that looked like a secret, shown as [removed] (most keys and passwords are caught, not every shape)`].filter(Boolean);
+  const left = [context && `${plural2(context, "piece")} of hidden context (memory, CLAUDE.md, reminders, hook output, skill text)`, secrets && `${plural2(secrets, "thing")} that looked like a secret, shown as [removed] (most keys and passwords are caught, not every shape)`, coffeehouse && `${plural2(coffeehouse, "Coffeehouse step")} and invites (your rooms, what teammates said)`].filter(Boolean);
   if (left.length) lines.push(`- Left out: ${left.join("; ")}.`);
   if (snapshot.outside.length) {
     const files = [...new Set(snapshot.outside.map((o) => o.path))];

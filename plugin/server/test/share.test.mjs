@@ -57,7 +57,7 @@ test("the preview says what goes out, what was left out, and what to look at", a
   const { previewText } = await import("../src/share.mjs");
   const s = {
     entries: [{ kind: "user", text: "q" }, { kind: "tool", tool: "Read", input: {} }, { kind: "assistant", text: "a" }],
-    removed: { context: 4, secrets: 1 },
+    removed: { context: 4, secrets: 1, coffeehouse: 3 },
     outside: [{ index: 1, path: "/etc/hosts" }],
   };
   const p = previewText({ snapshot: s, name: "Anay", topic: "the crash", summary: "Found it." });
@@ -65,6 +65,7 @@ test("the preview says what goes out, what was left out, and what to look at", a
   assert.match(p, /2 messages and 1 step/);
   assert.match(p, /4 pieces of hidden context/);
   assert.match(p, /1 thing that looked like a secret/);
+  assert.match(p, /3 Coffeehouse steps and invites \(your rooms, what teammates said\)/);
   assert.match(p, /\/etc\/hosts/);
   assert.match(p, /drop_outside: true/);
   assert.ok(p.includes(firstMessage({ name: "Anay", topic: "the crash", summary: "Found it." })));

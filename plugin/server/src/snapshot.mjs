@@ -4,7 +4,10 @@
 // system reminders (memory, CLAUDE.md, hook output), skill bodies, the
 // summary of turns from before a compaction, hook and system lines. Thinking
 // and side chains (subagents) aren't shared. Text that looks like a secret
-// becomes "[removed]". A file read from outside the repo is flagged for the
+// becomes "[removed]". Nothing of the person's coffeehouses is shared:
+// Coffeehouse's own steps (what rooms said, who is in them, their invites)
+// and steps that read Coffeehouse's folder are left out, and an invite or a
+// join code anywhere else becomes "[removed]". A file read from outside the repo is flagged for the
 // person to look at before anything is shared, not dropped.
 //
 // Pure: it reads only the transcript text it is given.
@@ -24,6 +27,19 @@ const BLANK = [
   /[\w.-]*(?:api[_-]?key|secret|token|password|passwd|auth|credentials?|access[_-]?key)[\w.-]*["']?\s*[:=]\s*["']?(?<v>[^\s"',}]{8,})/i,
 ];
 
+// Invites and join codes (invite.mjs, codes.mjs): each lets someone into a
+// coffeehouse, so none is shared, the person's other coffeehouses' least of all.
+const INVITES = [/\bup\d+\.[A-Za-z0-9_-]{16,}/, /\b[0-9A-HJKMNP-TV-Z]{4}(?:-[0-9A-HJKMNP-TV-Z]{4}){3}\b/i];
+// A step of Coffeehouse's own (its tools, by any plugin or server name, or a
+// tool search that loads them), or one that reads its folder.
+const COFFEEHOUSE_TOOL = /coffeehouse/i;
+const COFFEEHOUSE_FOLDER = /[/\\]\.(?:coffeehouse|unpair)\b|COFFEEHOUSE_HOME|UNPAIR_HOME/;
+function coffeehouseStep(name, input) {
+  if (COFFEEHOUSE_TOOL.test(name)) return true;
+  const strings = JSON.stringify(input ?? {});
+  return (name === "ToolSearch" && COFFEEHOUSE_TOOL.test(strings)) || COFFEEHOUSE_FOLDER.test(strings);
+}
+
 const REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 // A command the person typed (/clear) and its output, as Claude Code records them.
 const COMMAND = /^\s*<(?:command-name|command-message|local-command-[a-z-]+)>/;
@@ -33,9 +49,10 @@ const MAX_RESULT = 20_000;
 const PATH_KEYS = ["file_path", "notebook_path", "path"];
 
 export function buildSnapshot(jsonlText, { repoDir, title = null } = {}) {
-  const removed = { context: 0, secrets: 0 };
+  const removed = { context: 0, secrets: 0, coffeehouse: 0 };
   const entries = [];
   const pending = new Map(); // tool_use id -> its entry
+  const leftOut = new Set(); // tool_use ids of Coffeehouse's steps
   let aiTitle = null;
 
   const clean = (text) => {
@@ -46,9 +63,13 @@ export function buildSnapshot(jsonlText, { repoDir, title = null } = {}) {
     // Every pattern's matches, overlapping ones merged, so one key that two
     // patterns see is one secret.
     const spans = [];
-    for (const re of BLANK) {
+    let invites = 0;
+    for (const re of [...BLANK, ...INVITES]) {
       const flags = [...new Set([...re.flags, "g", "d"])].join("");
-      for (const m of t.matchAll(new RegExp(re.source, flags))) spans.push(m.indices.groups?.v ?? [m.index, m.index + m[0].length]);
+      for (const m of t.matchAll(new RegExp(re.source, flags))) {
+        spans.push(m.indices.groups?.v ?? [m.index, m.index + m[0].length]);
+        if (INVITES.includes(re)) invites++;
+      }
     }
     spans.sort((a, b) => a[0] - b[0]);
     const merged = [];
@@ -58,7 +79,8 @@ export function buildSnapshot(jsonlText, { repoDir, title = null } = {}) {
       else merged.push([...s]);
     }
     for (const [from, to] of merged.reverse()) t = t.slice(0, from) + "[removed]" + t.slice(to);
-    removed.secrets += merged.length;
+    removed.coffeehouse += Math.min(invites, merged.length);
+    removed.secrets += merged.length - Math.min(invites, merged.length);
     return t.trim();
   };
   // Each string in a tool's input on its own, so a removal never cuts
@@ -100,10 +122,16 @@ export function buildSnapshot(jsonlText, { repoDir, title = null } = {}) {
         const text = clean(b.text);
         if (text) entries.push({ kind: o.type, text, at });
       } else if (b?.type === "tool_use" && o.type === "assistant") {
+        if (coffeehouseStep(String(b.name ?? ""), b.input)) {
+          removed.coffeehouse++;
+          if (b.id) leftOut.add(b.id);
+          continue;
+        }
         const entry = { kind: "tool", tool: String(b.name ?? "tool"), input: cleanInput(b.input ?? {}), at };
         entries.push(entry);
         if (b.id) pending.set(b.id, entry);
       } else if (b?.type === "tool_result" && o.type === "user") {
+        if (leftOut.has(b.tool_use_id)) continue;
         const entry = pending.get(b.tool_use_id);
         if (!entry) continue;
         pending.delete(b.tool_use_id);

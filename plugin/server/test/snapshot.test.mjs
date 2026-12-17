@@ -127,3 +127,47 @@ test("ordinary text that mentions keys and tokens is kept", () => {
   const text = "The token count is 42. Set the password in the settings page. key = value";
   assert.equal(buildSnapshot(withResult(text), { repoDir: "/x/repo" }).entries[0].result, text);
 });
+
+// A shared page shows the session's work, never the person's coffeehouses:
+// their other rooms, teammates' messages, invites.
+const lines = (...rows) => rows.map((r) => JSON.stringify(r)).join("\n");
+const call = (id, name, input) => ({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } });
+const result = (id, text) => ({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: text }] } });
+
+test("Coffeehouse's own steps aren't shared: what the room said, and the person's rooms, stay with them", () => {
+  const s = buildSnapshot(
+    lines(
+      { type: "user", message: { content: "fix the parser" } },
+      call("a", "mcp__plugin_coffeehouse_coffeehouse__inbox", { house: "team" }),
+      result("a", "#12 TELL from Prats: the launch slips to Friday"),
+      call("b", "mcp__coffeehouse__history", {}),
+      result("b", "#13 ASK from Shrish: can you look at billing?"),
+      call("c", "ToolSearch", { query: "select:mcp__plugin_coffeehouse_coffeehouse__send" }),
+      result("c", "loaded"),
+      call("d", "Bash", { command: "cat ~/.coffeehouse/houses/team/room.json" }),
+      result("d", '{"room":"abc","token":"t"}'),
+      call("e", "Read", { file_path: "/x/repo/src/parse.js" }),
+      result("e", "function parse() {}"),
+    ),
+    { repoDir: "/x/repo" },
+  );
+  assert.deepEqual(
+    s.entries.map((e) => e.tool ?? e.kind),
+    ["user", "Read"],
+  );
+  assert.equal(s.removed.coffeehouse, 4);
+  assert.doesNotMatch(JSON.stringify(s), /Prats|Shrish|billing|launch|room\.json/);
+});
+
+test("an invite or a join code anywhere in the session is removed", () => {
+  const s = buildSnapshot(
+    lines(
+      { type: "user", message: { content: "join with npx @trailhq/coffeehouse join K7QM-4XPA-9RTW-HD3F or https://coffeehouse.trailhq.com/join#up1.eyJ1IjoiaHR0cHM6Ly9yZWxheS5leGFtcGxlIn0abcdefghijkl" } },
+      { type: "assistant", message: { content: [{ type: "text", text: "The page: https://coffeehouse.trailhq.com/s#relay.example/ABCD-EFGH-JKMN-PQRS" }] } },
+    ),
+    { repoDir: "/x/repo" },
+  );
+  const text = s.entries.map((e) => e.text).join("\n");
+  assert.doesNotMatch(text, /K7QM|up1\.|ABCD-EFGH/);
+  assert.match(text, /join \[removed\]/);
+});
