@@ -21,7 +21,12 @@
 // - A newer server that doesn't start, or that answers the handshake in
 //   another protocol version, is stopped and never tried again; the old one
 //   keeps serving.
-// - A server that stops on its own is started again. A call it was
+// - The server the session moved from is kept running for a few minutes
+//   (standbyMs). If the new one stops on its own in that time, the session
+//   goes back to the old one and the new version is refused: a broken
+//   release can't take Coffeehouse out of an open session, even when its
+//   files replaced the old ones in place.
+// - A server that stops on its own otherwise is started again. A call it was
 //   answering gets an error rather than no answer.
 //
 // This file never moves on itself during a session, so it does as little as
@@ -46,7 +51,9 @@ const STOP_MS = 5000;
 const STOPPED_MID_CALL = "Coffeehouse's server stopped while answering this. It has started again: try once more.";
 
 // engine: the server file to run first, <plugin>/server/dist/server.mjs.
-export function supervise({ engine, input = process.stdin, output = process.stdout, env = process.env, pollMs = 15000, askMs = 2000, startMs = 20000, readyMs = 10000, log = (line) => process.stderr.write(`${line}\n`) }) {
+// standbyMs: how long the server a session moved from is kept running, to go
+// back to if the new one stops on its own.
+export function supervise({ engine, input = process.stdin, output = process.stdout, env = process.env, pollMs = 15000, askMs = 2000, startMs = 20000, readyMs = 10000, standbyMs = 3 * 60 * 1000, log = (line) => process.stderr.write(`${line}\n`) }) {
   const hostPid = /^\d+$/.test(env.COFFEEHOUSE_HOST_PID ?? "") ? env.COFFEEHOUSE_HOST_PID : String(process.ppid);
   let current = null;
   let gen = 0;
@@ -67,6 +74,12 @@ export function supervise({ engine, input = process.stdin, output = process.stdo
   let ended = false;
   let asking = false;
   let lastHolds = "";
+  // The server a session just moved from, still running: a release that
+  // passes the handshake and then keeps stopping must not take Coffeehouse
+  // out of the session, and for files rewritten in place this process is the
+  // only copy of the old code left.
+  let standby = null;
+  let moving = false;
 
   const key = (id) => JSON.stringify(id);
   const real = (p) => {
@@ -203,13 +216,33 @@ export function supervise({ engine, input = process.stdin, output = process.stdo
   function stopped(c, code, signal) {
     c.exited = signal ?? `code ${code}`;
     for (const w of [...c.waiters]) w(EXITED);
+    if (c === standby) standby = null;
     if (c.retired || c !== current) return;
     if (ended) process.exit(code ?? 0);
-    // Stopped on its own: its unanswered calls get an error, and it starts
-    // again. A restart that fails ends up here too, as one more stop.
+    // The server a move is replacing stopped: the move carries on, and starts
+    // this one again only if the new one fails (move). Starting it here too
+    // would leave two running.
+    if (moving) return;
+    // Stopped on its own: its unanswered calls get an error.
     for (const call of calls.values()) write(JSON.stringify({ jsonrpc: "2.0", id: call.id, error: { code: -32603, message: STOPPED_MID_CALL } }));
     calls.clear();
     asked.clear();
+    // A server moved to that stops while the one before it is still kept:
+    // back to that one, as it was, and this version is refused for the rest
+    // of the session.
+    if (c.came && standby === c.came.from) {
+      refused.add(c.came.id);
+      log(`coffeehouse: ${c.version ?? "the newer server"} stopped (${c.exited}) soon after the move; back to ${standby.version ?? "the server before it"}`);
+      current = standby;
+      standby = null;
+      return flush();
+    }
+    restart(c);
+  }
+
+  // Starts c's server again. A restart that fails ends up in stopped too, as
+  // one more stop.
+  function restart(c) {
     const now = Date.now();
     crashes.push(now);
     while (crashes.length && now - crashes[0] > CRASH_WINDOW_MS) crashes.shift();
@@ -259,6 +292,8 @@ export function supervise({ engine, input = process.stdin, output = process.stdo
       return;
     }
     lastHolds = "";
+    // A server naming its own version has nothing newer to move to.
+    if (answer.to.version === c.version) return;
     const id = `${answer.to.engine}@${answer.to.version}`;
     if (refused.has(id)) return;
     const why = refusal(answer.to);
@@ -272,20 +307,42 @@ export function supervise({ engine, input = process.stdin, output = process.stdo
 
   async function move(to, id) {
     paused = true;
+    moving = true;
     const old = current;
+    // Only the server last known to work is kept.
+    if (standby) {
+      const kept = standby;
+      standby = null;
+      retire(kept);
+    }
     log(`coffeehouse: moving this session's server to ${to.version} (from ${old.version ?? "an unknown version"})`);
     const fresh = start(path.resolve(to.engine), path.resolve(to.root));
+    fresh.came = { from: old, id };
     try {
       await handshake(fresh);
     } catch (err) {
+      moving = false;
       refused.add(id);
       fresh.retired = true;
       fresh.child.kill("SIGTERM");
       log(`coffeehouse: couldn't move to ${to.version}: ${err.message}; staying on ${old.version ?? "the running version"}`);
+      // The old one stopped while the new one started: start it again now.
+      if (old.exited) return restart(old);
       return flush();
     }
+    moving = false;
     current = fresh;
-    retire(old);
+    // The old one is kept running a while, out of the session's way, then
+    // stopped. It stays connected meanwhile, as a second session in the
+    // folder would.
+    if (!old.exited) {
+      standby = old;
+      setTimeout(() => {
+        if (standby !== old) return;
+        standby = null;
+        retire(old);
+      }, standbyMs).unref();
+    }
     flush();
     log(`coffeehouse: this session's server is now ${fresh.version ?? to.version}`);
   }
@@ -304,6 +361,7 @@ export function supervise({ engine, input = process.stdin, output = process.stdo
   });
   input.on("end", () => {
     ended = true;
+    standby?.child.stdin.end();
     if (!current) process.exit(0);
     current.child.stdin.end();
     setTimeout(() => {
@@ -315,6 +373,7 @@ export function supervise({ engine, input = process.stdin, output = process.stdo
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     process.on(signal, () => {
       ended = true;
+      standby?.child.kill(signal);
       current?.child.kill(signal);
       setTimeout(() => process.exit(0), STOP_MS).unref();
     });

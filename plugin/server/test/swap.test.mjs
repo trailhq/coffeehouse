@@ -264,12 +264,89 @@ test("when the agent closes the pipe, the supervisor and its server both exit", 
   }, "the server to exit");
 });
 
-test("a newer server that stops mid-call after a move: that call gets an error, and the newer version answers the next", async () => {
+// A broken release must not take Coffeehouse out of an open session: the
+// server it moved from is kept for a while, and if the new one stops on its
+// own in that time the session goes back to the old one, still running.
+const alive = (pid) => {
+  try {
+    process.kill(Number(pid), 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const quietly = async (f) => {
+  try {
+    return await f();
+  } catch {
+    return {};
+  }
+};
+
+test("a newer version that stops soon after a move sends the session back to the server it moved from, and isn't tried again", async () => {
+  const fam = family(["1.0.0", "1.1.0"], { "1.1.0": ["crash-soon"] });
+  const s = await session(fam, "1.0.0");
+  try {
+    const before = await s.call("whoami");
+    s.offer("1.1.0");
+    await until(() => /server is now 1\.1\.0/.test(s.logs()), "the move");
+    await until(async () => (await quietly(() => s.call("whoami"))).pid === before.pid, "the way back to the old server");
+    assert.match(s.logs(), /back to 1\.0\.0/);
+    await sleep(800);
+    assert.equal(s.starts().filter(([v]) => v === "1.1.0").length, 1, "the broken version is refused for this session");
+    assert.equal(s.starts().filter(([v]) => v === "1.0.0").length, 1, "the old one wasn't restarted: it was still running");
+  } finally {
+    await s.close();
+  }
+});
+
+test("files rewritten in place are covered too: the old code lives only in the server still running, and the session goes back to it", async () => {
+  const fam = family(["1.0.0"]);
+  const s = await session(fam, "1.0.0");
+  try {
+    const before = await s.call("whoami");
+    // An org's sync rewrites the folder: newer, and broken.
+    fs.writeFileSync(path.join(fam.roots["1.0.0"], "server", "package.json"), JSON.stringify({ name: "coffeehouse-server", version: "1.0.1" }));
+    fs.writeFileSync(path.join(fam.roots["1.0.0"], "crash-soon"), "");
+    fs.writeFileSync(path.join(s.ctl, "newer.json"), JSON.stringify({ root: fam.roots["1.0.0"], version: "1.0.1", engine: fam.engine("1.0.0") }));
+    await until(() => /server is now 1\.0\.1/.test(s.logs()), "the move");
+    await until(async () => (await quietly(() => s.call("whoami"))).pid === before.pid, "the way back to the old server");
+    assert.equal((await s.call("whoami")).version, "1.0.0");
+  } finally {
+    await s.close();
+  }
+});
+
+test("a server that stops while a move is under way leaves one server running, not two", async () => {
+  const fam = family(["1.0.0", "1.1.0"], { "1.1.0": ["slow"] });
+  const s = await session(fam, "1.0.0");
+  try {
+    const before = await s.call("whoami");
+    s.offer("1.1.0");
+    await until(() => /moving this session's server to 1\.1\.0/.test(s.logs()), "the move to begin");
+    process.kill(Number(before.pid), "SIGKILL");
+    await until(() => /server is now 1\.1\.0/.test(s.logs()), "the move to finish");
+    const after = await s.call("whoami");
+    assert.equal(after.version, "1.1.0");
+    await sleep(500);
+    const running = s.starts().filter(([, pid]) => alive(pid));
+    assert.deepEqual(running.map(([v]) => v), ["1.1.0"], "nothing else is left running");
+    assert.equal(s.starts().length, 2, "and it doesn't move to the version it already runs");
+  } finally {
+    await s.close();
+  }
+});
+
+test("once the server it moved from is let go, a newer server that stops mid-call is started again: that call gets an error, and the newer version answers the next", async () => {
   const fam = family(["1.0.0", "1.1.0"]);
   const s = await session(fam, "1.0.0");
   try {
+    const before = await s.call("whoami");
     s.offer("1.1.0");
     await until(async () => (await s.call("whoami")).version === "1.1.0", "the move");
+    // The old one is kept a while (5 s here), then stopped.
+    assert.equal(alive(before.pid), true, "kept in case the new one stops");
+    await until(() => !alive(before.pid), "the old server to be let go");
     const moved = await s.call("whoami");
     const crashed = await s.client.callTool({ name: "crash", arguments: {} }).then(
       (r) => r.isError === true,

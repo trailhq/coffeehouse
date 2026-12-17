@@ -6,6 +6,7 @@
 //   <its folder>/slow        takes 600 ms to start
 //   <its folder>/extra-tool  has a tool the others don't (brand_new)
 //   <its folder>/other-protocol  answers the handshake in an older protocol version
+//   <its folder>/crash-soon  stops on its own 800 ms after it is ready
 //   <ctl>/newer.json         what it answers when asked for a newer version
 //   <ctl>/holds.json         what it says it is holding for the person
 // and records each start in <ctl>/starts.
@@ -52,3 +53,4 @@ process.channel?.unref();
 process.stdin.on("end", () => process.exit(0));
 await server.connect(new StdioServerTransport());
 process.send?.({ type: "ready", version });
+if (fs.existsSync(path.join(root, "crash-soon"))) setTimeout(() => process.exit(1), 800);

@@ -22,7 +22,7 @@ var MAX_CRASHES = 3;
 var CRASH_WINDOW_MS = 60 * 1e3;
 var STOP_MS = 5e3;
 var STOPPED_MID_CALL = "Coffeehouse's server stopped while answering this. It has started again: try once more.";
-function supervise({ engine, input = process.stdin, output = process.stdout, env = process.env, pollMs = 15e3, askMs = 2e3, startMs = 2e4, readyMs = 1e4, log = (line) => process.stderr.write(`${line}
+function supervise({ engine, input = process.stdin, output = process.stdout, env = process.env, pollMs = 15e3, askMs = 2e3, startMs = 2e4, readyMs = 1e4, standbyMs = 3 * 60 * 1e3, log = (line) => process.stderr.write(`${line}
 `) }) {
   const hostPid = /^\d+$/.test(env.COFFEEHOUSE_HOST_PID ?? "") ? env.COFFEEHOUSE_HOST_PID : String(process.ppid);
   let current = null;
@@ -40,6 +40,8 @@ function supervise({ engine, input = process.stdin, output = process.stdout, env
   let ended = false;
   let asking = false;
   let lastHolds = "";
+  let standby = null;
+  let moving = false;
   const key = (id) => JSON.stringify(id);
   const real = (p) => {
     try {
@@ -169,11 +171,23 @@ function supervise({ engine, input = process.stdin, output = process.stdout, env
   function stopped(c, code, signal) {
     c.exited = signal ?? `code ${code}`;
     for (const w of [...c.waiters]) w(EXITED);
+    if (c === standby) standby = null;
     if (c.retired || c !== current) return;
     if (ended) process.exit(code ?? 0);
+    if (moving) return;
     for (const call of calls.values()) write(JSON.stringify({ jsonrpc: "2.0", id: call.id, error: { code: -32603, message: STOPPED_MID_CALL } }));
     calls.clear();
     asked.clear();
+    if (c.came && standby === c.came.from) {
+      refused2.add(c.came.id);
+      log(`coffeehouse: ${c.version ?? "the newer server"} stopped (${c.exited}) soon after the move; back to ${standby.version ?? "the server before it"}`);
+      current = standby;
+      standby = null;
+      return flush();
+    }
+    restart(c);
+  }
+  function restart(c) {
     const now = Date.now();
     crashes.push(now);
     while (crashes.length && now - crashes[0] > CRASH_WINDOW_MS) crashes.shift();
@@ -216,6 +230,7 @@ function supervise({ engine, input = process.stdin, output = process.stdout, env
       return;
     }
     lastHolds = "";
+    if (answer.to.version === c.version) return;
     const id = `${answer.to.engine}@${answer.to.version}`;
     if (refused2.has(id)) return;
     const why = refusal(answer.to);
@@ -228,20 +243,37 @@ function supervise({ engine, input = process.stdin, output = process.stdout, env
   }
   async function move(to, id) {
     paused = true;
+    moving = true;
     const old = current;
+    if (standby) {
+      const kept = standby;
+      standby = null;
+      retire(kept);
+    }
     log(`coffeehouse: moving this session's server to ${to.version} (from ${old.version ?? "an unknown version"})`);
     const fresh = start(path.resolve(to.engine), path.resolve(to.root));
+    fresh.came = { from: old, id };
     try {
       await handshake(fresh);
     } catch (err) {
+      moving = false;
       refused2.add(id);
       fresh.retired = true;
       fresh.child.kill("SIGTERM");
       log(`coffeehouse: couldn't move to ${to.version}: ${err.message}; staying on ${old.version ?? "the running version"}`);
+      if (old.exited) return restart(old);
       return flush();
     }
+    moving = false;
     current = fresh;
-    retire(old);
+    if (!old.exited) {
+      standby = old;
+      setTimeout(() => {
+        if (standby !== old) return;
+        standby = null;
+        retire(old);
+      }, standbyMs).unref();
+    }
     flush();
     log(`coffeehouse: this session's server is now ${fresh.version ?? to.version}`);
   }
@@ -258,6 +290,7 @@ function supervise({ engine, input = process.stdin, output = process.stdout, env
   });
   input.on("end", () => {
     ended = true;
+    standby?.child.stdin.end();
     if (!current) process.exit(0);
     current.child.stdin.end();
     setTimeout(() => {
@@ -269,6 +302,7 @@ function supervise({ engine, input = process.stdin, output = process.stdout, env
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     process.on(signal, () => {
       ended = true;
+      standby?.child.kill(signal);
       current?.child.kill(signal);
       setTimeout(() => process.exit(0), STOP_MS).unref();
     });
