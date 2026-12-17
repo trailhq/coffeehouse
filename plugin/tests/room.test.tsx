@@ -1663,7 +1663,9 @@ test('with no coffeehouse, the pane is two steps: Start makes one here, open to 
   await ui.input({ key: 'start-name', text: 'Asha', kind: 'change' })
   expect((await ui.find({ type: 'Button', key: 'start' }))?.props.label).toBe('Start as Asha')
   await ui.press({ key: 'start' })
-  expect(calls.at(-1)).toMatchObject({ tool: 'start', args: { name: 'Asha', visibility: 'public', share_with_repo: false } })
+  expect(calls.at(-1)).toMatchObject({ tool: 'start', args: { name: 'Asha', visibility: 'public' } })
+  // Left out, so the room is listed for its repo with whom to ask (#222).
+  expect(calls.at(-1)?.args).not.toHaveProperty('share_with_repo')
   // Started: the pane leads with the invite, its code already there.
   const after = await texts()
   expect(after.slice(after.indexOf('Just you so far.'), after.indexOf('Just you so far.') + 4)).toEqual(['Just you so far.', 'Coffeehouse code', 'K7QM-4XPA-9RTW-HD3F', 'Send it to a teammate by DM.'])

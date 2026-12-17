@@ -260,7 +260,8 @@ export type OpenRoom = Place & { file: string; here: boolean; invite?: string }
 // `rooms` prints it: this folder, the name last used, the rooms the person
 // is in elsewhere and the repo rooms they could join.
 export type RoomsHere = {
-  here: Place & { noFolder: boolean; repo: boolean; published: boolean }
+  // asked: this folder's room is listed for its repo with only whom to ask.
+  here: Place & { noFolder: boolean; repo: boolean; published: boolean; asked?: boolean }
   name: string | null
   joined: Place[]
   open: OpenRoom[]

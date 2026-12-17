@@ -112,24 +112,32 @@ fs.writeFileSync(path.join(repo, "README.md"), "hi");
 git(repo, "add", ".");
 git(repo, "commit", "-q", "-m", "first");
 const r = await session(repo);
-// Started as the pane starts it (share_with_repo left false): open to anyone
-// sent the code, and not listed under the repo.
-const rStarted = await r.call("start", { name: "Rhea", visibility: "public", share_with_repo: false });
-assert.match(rStarted, /Only people you send the code to can join\./);
+// Started as the pane starts it (share_with_repo left out): open to anyone
+// sent the code, and listed under the repo with only whom to ask.
+const rStarted = await r.call("start", { name: "Rhea", visibility: "public" });
+assert.match(rStarted, /Only people you send the code to can join; teammates who start Coffeehouse in a clone of this repo are told to ask you for it\./);
 const rCode = inviteIn(rStarted);
 const repoRooms = async () => (await (await fetch(`${relay}/repos/${repoKeyOf(rootCommits(repo)[0])}/rooms`)).json()).rooms;
-await until("Rhea connected", () => new Store(r.home, repo).state().connected);
-await wait(4000); // well past the connect, when a listing used to happen
-assert.deepEqual(await repoRooms(), [], "a pane Start isn't in the repo's directory");
-assert.deepEqual(new Store(r.home, repo).room().registered ?? [], []);
-// Share with the repo, pressed: listed within seconds, without a reconnect.
-assert.equal(publishRoom(new Store(r.home, repo), os.tmpdir()).ok, true);
-await until("the room listed under its repo", () => (new Store(r.home, repo).room()?.registered ?? []).length > 0);
-assert.equal((await repoRooms()).length, 1, "listed once shared");
-console.log("pane start unlisted, listed after Share ok");
+await until("the room listed to ask", () => (new Store(r.home, repo).room()?.asked ?? []).length > 0);
+const asking = await repoRooms();
+assert.equal(asking.length, 1, "a pane Start is in the repo's directory");
+assert.deepEqual(asking[0].ask, ["Rhea"]);
+assert.equal(asking[0].sealed, undefined, "without its invite");
+assert.deepEqual(new Store(r.home, repo).room().registered ?? [], [], "kept apart from a shared listing");
 const clone = path.join(tmp("clone-"), "repo");
 execFileSync("git", ["clone", "-q", `file://${repo}`, clone], { stdio: "ignore" });
 const e = await session(clone);
+const told = await e.call("start", { name: "Emil", visibility: "public" });
+assert.match(told, /No coffeehouse was started: this repo already has one/);
+assert.match(told, /0\. "[^"]+" \(public, listed on the relay by a member of that room\): ask "Rhea" for an invite/);
+await assert.rejects(e.call("join", { repo_room: 0, name: "Emil" }));
+// Share with the repo, pressed: listed with its invite within seconds, without a reconnect.
+assert.equal(publishRoom(new Store(r.home, repo), os.tmpdir()).ok, true);
+await until("the room listed with its invite", () => (new Store(r.home, repo).room()?.registered ?? []).length > 0);
+const sharedEntries = await repoRooms();
+assert.equal(sharedEntries.length, 1, "one entry, now with its invite");
+assert.equal(typeof sharedEntries[0].sealed, "string");
+console.log("pane start listed to ask, joinable after Share ok");
 const offered = await e.call("start", { name: "Emil", visibility: "public" });
 assert.match(offered, /No coffeehouse was started: this repo already has one/);
 assert.match(offered, /0\. "[^"]+" \(public, listed on the relay by a member of that room\): join it with the join tool and repo_room: 0\./);

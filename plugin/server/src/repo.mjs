@@ -38,21 +38,42 @@ export function repoKeyOf(commit) {
   return createHash("sha256").update(`coffeehouse-repo:${commit}`).digest("base64url");
 }
 
-// Who lists a room under the repo they're in: its creator, once they chose
-// to share it with the repo (`shared`: the start skill's choice, or Share
-// with the repo in the pane), or a member whose repo publishes this very
-// room. A room started with one press in the pane is found only by the
-// people sent its code. A member who joined from an unrelated folder never
-// lists it, or the room would show up under repos it isn't for.
-export function shouldRegister({ creator, shared = false, repoFilePublishesThisRoom }) {
-  return (creator === true && shared === true) || repoFilePublishesThisRoom === true;
+// How a room is listed under its repo, from what its creator chose:
+//   "join": its invite sealed under the repo's first commit, so anyone with a
+//           clone can join it (the start skill's choice, or Share with the
+//           repo in the pane). A private room has no invite to seal: it is
+//           listed as "ask" whatever was chosen.
+//   "ask":  only its label and who to ask for an invite (the default for a
+//           room started in a repo), so a teammate who starts Coffeehouse in
+//           a clone is told the repo has a room instead of starting a second.
+//   null:   not listed (the creator said no, or the room is from before
+//           rooms were listed by default and nobody chose).
+// A room already listed by a version from before this choice counts as
+// "join", so the rooms people already find from their clones stay listed.
+export function repoListing(room) {
+  if (room?.repoShare === true) return "join";
+  if (room?.repoShare === "ask") return "ask";
+  if (room?.repoShare === false) return null;
+  return Array.isArray(room?.registered) && room.registered.length > 0 ? "join" : null;
 }
 
-// Whether the person chose to share this room with its repo. A room already
-// listed (by a version from before this choice) counts as shared, so the
-// rooms people already find from their clones stay listed.
-export function sharedWithRepo(room) {
-  return room?.repoShare === true || (Array.isArray(room?.registered) && room.registered.length > 0);
+// Where a room remembers the repo keys it was listed under, as
+// `${key}:${visibility}`: "registered" for a listing with its invite (and a
+// private room's listing, as before), "asked" for one with only who to ask.
+// Apart, so a version from before "ask" never reads an ask listing as the
+// person's choice to share the room's invite.
+export function listedField(listing) {
+  return listing === "ask" ? "asked" : "registered";
+}
+
+// How this member lists the room under the repo they're in, or null: its
+// creator as repoListing says, and a member whose repo publishes this very
+// room with its invite (the file already gives it to every clone). A member
+// who joined from an unrelated folder never lists it, or the room would
+// show up under repos it isn't for.
+export function listingFor({ creator, room, repoFilePublishesThisRoom }) {
+  if (repoFilePublishesThisRoom === true) return "join";
+  return creator === true ? repoListing(room) : null;
 }
 
 // The repo's top folder, or null.
@@ -132,7 +153,14 @@ export async function findRepoRooms({ projectDir, home, listRepoRooms, defaultRe
         add(defaultRelay, e.room, { source: "directory", label, visibility: "private", joinable: false, ask: plainNames(e.ask) });
         continue;
       }
-      if (typeof e.sealed !== "string" || opened >= MAX_OPENED) continue;
+      // A public room listed without its invite (by default, until its
+      // creator shares it with the repo, or after its invite changed): who to
+      // ask, as for a private one.
+      if (typeof e.sealed !== "string") {
+        add(defaultRelay, e.room, { source: "directory", label, visibility: "public", joinable: false, ask: plainNames(e.ask) });
+        continue;
+      }
+      if (opened >= MAX_OPENED) continue;
       opened += 1;
       let invite;
       try {

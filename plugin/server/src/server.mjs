@@ -36,7 +36,7 @@ import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./g
 import { RelayConnection, createRoom, fetchCode, listRepoRooms, redeemTicket, leaveRoom, registerRepoRoom, relayRooms, uploadCode } from "./relay-client.mjs";
 import { codeLookup, newCode, parseCode, resolveInvite, sealForRepo, sealInvite } from "./codes.mjs";
 import { adoptRepoCode, adoptRepoToken, autoJoinPlan, republishRoom } from "./rooms.mjs";
-import { cleanLabel, findRepoRooms, originUrl, repoKeyOf, repoTop, rootCommits, sharedWithRepo, shouldRegister } from "./repo.mjs";
+import { cleanLabel, findRepoRooms, listedField, listingFor, originUrl, repoKeyOf, repoListing, repoTop, rootCommits } from "./repo.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
 import { installIdFor, readInstall } from "./install.mjs";
 import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
@@ -221,7 +221,9 @@ function registerIfShared() {
 // Lists this folder's room under its repo on the relay (the repo directory),
 // once per repo key and kind of room, so whoever starts Coffeehouse in a
 // clone of the repo later is offered this room instead of starting another.
-// Only the room's creator, or a member whose repo publishes this room, does.
+// Only the room's creator, or a member whose repo publishes this room, does;
+// with its invite only when the creator shared it with the repo (or the repo
+// publishes it), else with who to ask for one.
 async function registerRoom() {
   const room = store.room();
   if (!room) return;
@@ -232,21 +234,24 @@ async function registerRoom() {
   const published = (top && repoInvite(top)) || repoInvite(dir);
   const publishes = Boolean(published && published.room === room.room && sameRelay(published.relayUrl, room.relayUrl));
   const creator = store.state().creator ?? room.creator === true;
-  if (!shouldRegister({ creator, shared: sharedWithRepo(room), repoFilePublishesThisRoom: publishes })) return;
+  const listing = listingFor({ creator, room, repoFilePublishesThisRoom: publishes });
+  if (!listing) return;
   const visibility = roomVisibility();
+  const field = listedField(listing);
   const label = room.label ?? (publishes ? published.roomName : null) ?? githubRemoteRepo(originUrl(dir)) ?? path.basename(top ?? dir);
-  const done = new Set(room.registered ?? []);
+  const done = new Set(room[field] ?? []);
   const invite = { ...room };
   for (const commit of commits) {
     const key = repoKeyOf(commit);
     if (done.has(`${key}:${visibility}`)) continue;
-    const sealed = visibility === "public" ? await sealForRepo(commit, invite) : null;
-    const ask = visibility === "private" ? [room.name] : null;
+    const withInvite = visibility === "public" && listing === "join";
+    const sealed = withInvite ? await sealForRepo(commit, invite) : null;
+    const ask = withInvite ? null : [room.name];
     const result = await registerRepoRoom(invite, key, { label, sealed, ask });
     if (result !== "ok") return; // an older relay, or one without a directory
     done.add(`${key}:${visibility}`);
   }
-  if (store.room()?.room === room.room) store.saveRoom({ ...store.room(), repoKeys: commits.map(repoKeyOf), registered: [...done] });
+  if (store.room()?.room === room.room) store.saveRoom({ ...store.room(), repoKeys: commits.map(repoKeyOf), [field]: [...done] });
 }
 
 const existing = store.room();
@@ -826,7 +831,7 @@ tool(
         .boolean()
         .optional()
         .describe(
-          "Only when the user chose to let people who work in this repo find the coffeehouse: it is then listed under the repo on the relay, so anyone with a clone is offered it (a private one: offered to ask for an invite). Left out, only people the user sends the code to can join.",
+          "True only when the user chose to let people who work in this repo join the coffeehouse from their clones: it is listed under the repo on the relay with its invite (a private one: with who to ask for an invite). False only when the user asked that it not be listed at all. Left out, it is listed with only its name and who to ask for an invite, so a teammate who starts Coffeehouse in a clone is told to ask rather than starting a second one.",
         ),
       relay_url: z.string().url().optional().describe("Relay to use; defaults to the configured relay"),
       separate: z
@@ -836,7 +841,7 @@ tool(
       purpose: z.string().trim().min(1).max(40).optional().describe("With separate: what the separate room is for, as the user put it (it becomes the room's label)"),
     },
   },
-  async ({ name, visibility = "public", share_with_repo = false, relay_url, separate, purpose }) => {
+  async ({ name, visibility = "public", share_with_repo, relay_url, separate, purpose }) => {
     if (store.room()) return fail(`${alreadyInRoom()} Use the status tool, or the leave tool first.`);
     if (isPlaceholderName(name)) return fail(placeholderNameAnswer(name));
     if (separate) {
@@ -868,7 +873,7 @@ tool(
     } catch (err) {
       return fail(startFailure(err, relayUrl, BUILT_IN_RELAY));
     }
-    const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member, creator: true, visibility, ...(share_with_repo && { repoShare: true }), ...(separate && { label: purpose }) };
+    const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member, creator: true, visibility, repoShare: share_with_repo ?? "ask", ...(separate && { label: purpose }) };
     beginEmpty(store);
     store.saveRoom(room);
     connect(room);
@@ -876,8 +881,15 @@ tool(
     // A repo's file chose the relay: say so, since the person didn't.
     const where = REPO_ROOM_FILES.includes(chosen.source) ? `The room is on ${relayUrl}, the relay this repo names in ${chosen.source}.\n\n` : "";
     const kind = visibility === "private" ? "Private coffeehouse started, with its first room, main: each invite works once, for one person. " : "Coffeehouse started, with its first room, main. ";
-    // Who can find it, said plainly: listed under the repo only on the person's choice.
-    const found = share_with_repo && rootCommits(store.projectDir).length ? "People who work in this repo are offered it from their clones. " : "Only people you send the code to can join. ";
+    // Who can find it, said plainly: joinable from the repo's clones only on
+    // the person's choice; else, in a repo, they're told whom to ask.
+    const listing = repoListing(room);
+    const inRepo = listing && rootCommits(store.projectDir).length > 0;
+    const found = !inRepo
+      ? "Only people you send the code to can join. "
+      : listing === "join" && visibility === "public"
+        ? "People who work in this repo are offered it from their clones. "
+        : `Only people you send the code to can join; teammates who start Coffeehouse in a clone of this repo are told to ask you for it. `;
     return text(where + kind + found + (await invitation()));
   },
 );
@@ -914,13 +926,13 @@ function repoRoomsAnswer(found) {
       return `${i}. ${label} (${r.visibility}${as}${by}): join it with the join tool and repo_room: ${i}.`;
     }
     const ask = r.ask?.length ? r.ask.map((n) => `"${n}"`).join(" or ") : "someone in it";
-    return `${i}. ${label} (private${by}): ask ${ask} for an invite; they make one with /coffeehouse:invite.`;
+    return `${i}. ${label} (${r.visibility}${by}): ask ${ask} for an invite; they make one with /coffeehouse:invite.`;
   });
   return [
     "No coffeehouse was started: this repo already has one, and a second splits the team.",
     ...lines,
     "",
-    "Show the user these, and offer, in this order: join it (or ask for an invite, for a private one), or start a separate room anyway. Ask once and don't choose for them.",
+    "Show the user these, and offer, in this order: join it (or ask for an invite, where it says to), or start a separate room anyway. Ask once and don't choose for them.",
     'If they choose a separate room, ask what it is for, then call the start tool again with separate: true and purpose set to their words. Claude Code then asks them once more itself.',
   ].join("\n");
 }
@@ -1290,7 +1302,7 @@ tool(
       const found = repoRooms[repo_room] ? repoRooms : await repoRoomsHere();
       chosen = found[repo_room];
       if (!chosen) return fail("There's no such room in this repo's list; call the start tool to see it again.");
-      if (!chosen.joinable) return fail(`That room is private: ask ${chosen.ask?.join(" or ") || "someone in it"} for an invite.`);
+      if (!chosen.joinable) return fail(`${chosen.visibility === "private" ? "That room is private: ask" : "That room's invite isn't listed: ask"} ${chosen.ask?.join(" or ") || "someone in it"} for an invite.`);
       invite = typeof chosen.invite === "string" ? chosen.invite : encodeInvite(chosen.invite);
     }
     let parts;

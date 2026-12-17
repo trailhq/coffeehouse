@@ -282,7 +282,11 @@ if (event === "person") {
 }
 // The room pane in a folder with no room: the rooms to open or join instead.
 if (event === "rooms") {
-  emit(roomsHere({ home: homeDir(), here: store.projectDir }));
+  const found = roomsHere({ home: homeDir(), here: store.projectDir });
+  // Listed for its repo with only whom to ask (the default): the pane's
+  // Share card says so.
+  const asked = (house.room()?.asked ?? []).length > 0;
+  emit(asked ? { ...found, here: { ...found.here, asked } } : found);
   process.exit(0);
 }
 // The room pane's Share with the repo, pressed by the person.
@@ -2293,7 +2297,7 @@ function offerListedRoom() {
   const label = first.label.replace(/[^\w ./'-]/g, "").slice(0, 60);
   const how = first.joinable
     ? `To join, call the join tool with repo_room: ${listed.indexOf(first)}. Ask what name teammates should see.`
-    : `It's private: to join, the user asks ${(first.ask ?? []).filter(isPlainName).join(" or ") || "someone in it"} for an invite.`;
+    : `${first.visibility === "private" ? "It's private: to" : "To"} join, the user asks ${(first.ask ?? []).filter(isPlainName).join(" or ") || "someone in it"} for an invite.`;
   emit({
     hookSpecificOutput: {
       hookEventName: START_EVENT,

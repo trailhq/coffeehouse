@@ -9,7 +9,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { openFromRepo, sealForRepo } from "../src/codes.mjs";
 import { listRepoRooms, registerRepoRoom } from "../src/relay-client.mjs";
-import { repoKeyOf, rootCommits, sharedWithRepo, shouldRegister } from "../src/repo.mjs";
+import { listedField, listingFor, repoKeyOf, repoListing, rootCommits } from "../src/repo.mjs";
 
 const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 const git = (dir, ...args) => execFileSync("git", ["-C", dir, "-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -73,13 +73,33 @@ test("sealForRepo round-trips and fails with another commit", async () => {
   await assert.rejects(openFromRepo("beef", sealed));
 });
 
-test("shouldRegister: creator who shared yes; member with the repo file yes; a non-creator without the repo file doesn't register", () => {
-  assert.equal(shouldRegister({ creator: true, shared: true, repoFilePublishesThisRoom: false }), true);
-  // Started with one press in the pane: found only by the people sent its code.
-  assert.equal(shouldRegister({ creator: true, repoFilePublishesThisRoom: false }), false);
-  assert.equal(shouldRegister({ creator: true, shared: false, repoFilePublishesThisRoom: true }), true);
-  assert.equal(shouldRegister({ creator: false, repoFilePublishesThisRoom: true }), true);
-  assert.equal(shouldRegister({ creator: false, repoFilePublishesThisRoom: false }), false);
+test("repoListing: shared with the repo joins; started without a choice asks; a no, or a room from before, isn't listed", () => {
+  assert.equal(repoListing({ repoShare: true }), "join");
+  // Started without a choice (the pane's Start): listed with whom to ask.
+  assert.equal(repoListing({ repoShare: "ask" }), "ask");
+  assert.equal(repoListing({ repoShare: false }), null);
+  assert.equal(repoListing({ repoShare: false, registered: ["abc:public"] }), null);
+  // An older version listed it: it stays listed, as it was.
+  assert.equal(repoListing({ registered: ["abc:public"] }), "join");
+  assert.equal(repoListing({ registered: [] }), null);
+  // From before rooms were listed by default, and nobody chose: not listed now.
+  assert.equal(repoListing({}), null);
+  assert.equal(repoListing(null), null);
+});
+
+test("listingFor: the creator lists as chosen; a member only when the repo file publishes this room", () => {
+  assert.equal(listingFor({ creator: true, room: { repoShare: true }, repoFilePublishesThisRoom: false }), "join");
+  assert.equal(listingFor({ creator: true, room: { repoShare: "ask" }, repoFilePublishesThisRoom: false }), "ask");
+  assert.equal(listingFor({ creator: true, room: { repoShare: false }, repoFilePublishesThisRoom: false }), null);
+  // The repo file already hands its invite to every clone.
+  assert.equal(listingFor({ creator: true, room: { repoShare: "ask" }, repoFilePublishesThisRoom: true }), "join");
+  assert.equal(listingFor({ creator: false, room: {}, repoFilePublishesThisRoom: true }), "join");
+  assert.equal(listingFor({ creator: false, room: { repoShare: "ask" }, repoFilePublishesThisRoom: false }), null);
+});
+
+test("listedField: an ask listing is kept apart from registered, which an older version reads as shared", () => {
+  assert.equal(listedField("ask"), "asked");
+  assert.equal(listedField("join"), "registered");
 });
 
 test("registerRepoRoom and listRepoRooms talk to the relay's /repos", async () => {
@@ -130,6 +150,18 @@ test("findRepoRooms lists the repo file's room first, adds the directory's, and 
     ],
   );
   assert.deepEqual(found[0].invite, INVITE);
+});
+
+test("findRepoRooms: a public room listed without its invite says whom to ask", async () => {
+  const dir = repoWithCommit();
+  const commit = git(dir, "rev-parse", "HEAD");
+  const found = await findRepoRooms({
+    projectDir: dir,
+    home: tmp("home-"),
+    defaultRelay: RELAY,
+    listRepoRooms: directoryHolding({ [repoKeyOf(commit)]: [{ room: INVITE.room, visibility: "public", label: "acme/payments", ask: ["Anay", "bad\nname"] }] }),
+  });
+  assert.deepEqual(found, [{ source: "directory", label: "acme/payments", visibility: "public", joinable: false, ask: ["Anay"] }]);
 });
 
 test("ignores a directory entry for another relay", async () => {
@@ -199,10 +231,3 @@ test("relayRooms reads which kinds of room a relay keeps; an older relay keeps p
   assert.deepEqual(await relayRooms(RELAY, async () => new Response("no", { status: 404 })), { visibilities: ["public"] });
 });
 
-test("sharedWithRepo: the person's choice, or a room an older version already listed", () => {
-  assert.equal(sharedWithRepo({ repoShare: true }), true);
-  assert.equal(sharedWithRepo({ registered: ["abc:public"] }), true);
-  assert.equal(sharedWithRepo({ registered: [] }), false);
-  assert.equal(sharedWithRepo({}), false);
-  assert.equal(sharedWithRepo(null), false);
-});

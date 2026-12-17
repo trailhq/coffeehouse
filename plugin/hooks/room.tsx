@@ -806,7 +806,7 @@ async function startCoffeehouse($: EngineInterface, typed: string): Promise<void
   try {
     const tool = await findTool($, 'start')
     if (!tool) return void failed("start isn't available in this session yet; try again in a moment, or /coffeehouse:start")
-    const { said, isError } = await callServer($, tool, 'start', { name, visibility: 'public', share_with_repo: false }, `The user pressed Start as ${name} in the Coffeehouse pane.`)
+    const { said, isError } = await callServer($, tool, 'start', { name, visibility: 'public' }, `The user pressed Start as ${name} in the Coffeehouse pane.`)
     // The server's own plain sentence, with the pane's way to try again.
     if (isError && /^Coffeehouse couldn't reach its server/.test(said)) return void $.ui.toast(said.trim().replace(/try again\.$/, 'press Start again.'), { timeoutMs: 8000 })
     if (isError) return void failed(said.replace(/\s+/g, ' ').trim().slice(0, 200) || 'the server refused it')
@@ -2168,7 +2168,9 @@ export const roomHooks: Hooks = on => {
         <Box key="share" flexDirection="column" gap="sm" {...(graphic ? { backgroundColor: 'rgba(128,128,128,0.08)', padding: 1 } : {})}>
           <Text weight="semibold" wrap="wrap">Only people you send the code to can join.</Text>
           <Text dimColor size="footnote" wrap="wrap">
-            {`Share with the repo to let everyone who works in ${found.here.label} find it: it's listed for the repo's clones, and .coffeehouse.json with the code is added for you to commit.`}
+            {found.here.asked
+              ? `Teammates who start Coffeehouse in ${found.here.label} are told to ask you for it. Share with the repo to let them join from their clones without asking: .coffeehouse.json with the code is added for you to commit.`
+              : `Share with the repo to let everyone who works in ${found.here.label} find it: it's listed for the repo's clones, and .coffeehouse.json with the code is added for you to commit.`}
           </Text>
           <Box flexDirection="row" gap={1} alignItems="center">
             <Button key="share-repo" label="Share with the repo" onPress={() => shareWithRepo($, found.here.label)} />
