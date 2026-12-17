@@ -84,6 +84,21 @@ export async function registerRepoRoom(room, repoKey, { label, sealed = null, as
   throw new Error(why || `the relay answered ${res.status}`);
 }
 
+// Takes this room off a repo's list on the relay, as its creator. "ok", or
+// "unsupported" / "off" as above; throws with the relay's words otherwise.
+export async function unregisterRepoRoom(room, repoKey, fetchImpl = fetch) {
+  const res = await relayFetch(
+    room.relayUrl,
+    `/repos/${repoKey}/rooms/${room.room}`,
+    { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: room.token, member: room.member }) },
+    fetchImpl,
+  );
+  if (res.ok) return "ok";
+  const why = await res.text();
+  if (res.status === 404) return /no repo directory/.test(why) ? "off" : "unsupported";
+  throw new Error(why || `the relay answered ${res.status}`);
+}
+
 // A repo's rooms on a relay: [{ room, visibility, label, ask, sealed? }],
 // or "off" / "unsupported" as above.
 export async function listRepoRooms(relayUrl, repoKey, fetchImpl = fetch) {

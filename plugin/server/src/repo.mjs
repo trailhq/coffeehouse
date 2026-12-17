@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { openFromRepo } from "./codes.mjs";
-import { REPO_ROOM_FILES, cleanLabel, relayUrlOrNull, repoInvite } from "./invite.mjs";
+import { REPO_ROOM_FILES, cleanLabel, githubRemoteRepo, relayUrlOrNull, repoInvite } from "./invite.mjs";
 
 export { cleanLabel };
 import { isPlainName, sameRelay } from "./store.mjs";
@@ -38,21 +38,64 @@ export function repoKeyOf(commit) {
   return createHash("sha256").update(`coffeehouse-repo:${commit}`).digest("base64url");
 }
 
-// Who lists a room under the repo they're in: its creator, once they chose
-// to share it with the repo (`shared`: the start skill's choice, or Share
-// with the repo in the pane), or a member whose repo publishes this very
-// room. A room started with one press in the pane is found only by the
-// people sent its code. A member who joined from an unrelated folder never
-// lists it, or the room would show up under repos it isn't for.
-export function shouldRegister({ creator, shared = false, repoFilePublishesThisRoom }) {
-  return (creator === true && shared === true) || repoFilePublishesThisRoom === true;
+// How a room is listed under its repo, from what its creator chose:
+//   "join": its invite sealed under the repo's first commit, so anyone with a
+//           clone can join it (the start skill's choice, or Share with the
+//           repo in the pane). A private room has no invite to seal: it is
+//           listed as "ask" whatever was chosen.
+//   "ask":  only its label and who to ask for an invite (the default for a
+//           room started in a repo), so a teammate who starts Coffeehouse in
+//           a clone is told the repo has a room instead of starting a second.
+//   null:   not listed (the creator said no, or the room is from before
+//           rooms were listed by default and nobody chose).
+// A room already listed by a version from before this choice counts as
+// "join", so the rooms people already find from their clones stay listed.
+export function repoListing(room) {
+  if (room?.repoShare === true) return "join";
+  if (room?.repoShare === "ask") return "ask";
+  if (room?.repoShare === false) return null;
+  return Array.isArray(room?.registered) && room.registered.length > 0 ? "join" : null;
 }
 
-// Whether the person chose to share this room with its repo. A room already
-// listed (by a version from before this choice) counts as shared, so the
-// rooms people already find from their clones stay listed.
-export function sharedWithRepo(room) {
-  return room?.repoShare === true || (Array.isArray(room?.registered) && room.registered.length > 0);
+// Where a room remembers the repo keys it was listed under, as
+// `${key}:${visibility}`: "registered" for a listing the creator chose (a
+// public room's with its invite, a private room's with who to ask), "asked"
+// for a default listing of either kind, with only who to ask.
+// Apart, so a version from before "ask" never reads an ask listing as the
+// person's choice to share the room's invite.
+export function listedField(listing) {
+  return listing === "ask" ? "asked" : "registered";
+}
+
+// The label an ask-only listing carries when the room has no name of its
+// own. Such a listing is made without the person's yes, so it doesn't tell
+// the relay which repo it is (the owner/name, or a folder name that can be
+// a client's): a clone, which knows its own repo, shows that name instead.
+export const UNNAMED_LABEL = "coffeehouse";
+
+// The label a room is listed under: an ask-only listing gives only the
+// room's own name, else UNNAMED_LABEL; a listing the person chose to share
+// (or that the repo's file publishes) names the repo as before.
+export function listingLabel({ listing, room, publishedName = null, repoName }) {
+  if (listing === "ask") return cleanLabel(room?.label ?? "") || UNNAMED_LABEL;
+  return room?.label ?? publishedName ?? repoName;
+}
+
+// This folder's repo, as a clone names it: its GitHub owner/name, else its
+// folder's name.
+export function localRepoName(dir) {
+  const top = repoTop(dir) ?? dir;
+  return githubRemoteRepo(originUrl(dir)) ?? path.basename(top);
+}
+
+// How this member lists the room under the repo they're in, or null: its
+// creator as repoListing says, and a member whose repo publishes this very
+// room with its invite (the file already gives it to every clone). A member
+// who joined from an unrelated folder never lists it, or the room would
+// show up under repos it isn't for.
+export function listingFor({ creator, room, repoFilePublishesThisRoom }) {
+  if (repoFilePublishesThisRoom === true) return "join";
+  return creator === true ? repoListing(room) : null;
 }
 
 // The repo's top folder, or null.
@@ -77,7 +120,8 @@ export function originUrl(dir) {
 // (in order) the relay's repo directory, the repo's .coffeehouse.json, and
 // rooms this person is in from another clone or worktree of the same repo.
 // One entry per room. Each is { source, label, visibility, joinable, ask?,
-// name?, room?, invite? }; `invite` (credentials, or a published code's
+// members?, name?, room?, invite? } (members: how many are in it, from the
+// relay's list); `invite` (credentials, or a published code's
 // text) stays in the server, which joins with it, and is never shown. A
 // directory entry whose room is on another relay than the one asked is
 // dropped: it can't send credentials elsewhere.
@@ -126,13 +170,23 @@ export async function findRepoRooms({ projectDir, home, listRepoRooms, defaultRe
     if (!Array.isArray(entries)) continue;
     for (const e of entries) {
       if (typeof e?.room !== "string" || typeof e?.label !== "string") continue;
-      const label = cleanLabel(e.label);
+      // An unnamed listing: shown with this clone's own repo name.
+      const label = e.label === UNNAMED_LABEL ? cleanLabel(localRepoName(projectDir)) || UNNAMED_LABEL : cleanLabel(e.label);
       if (!label) continue;
+      // How many people are in it, where the relay says (a public room's).
+      const size = Number.isInteger(e.members) && e.members > 0 ? { members: Math.min(e.members, 9999) } : {};
       if (e.visibility === "private") {
-        add(defaultRelay, e.room, { source: "directory", label, visibility: "private", joinable: false, ask: plainNames(e.ask) });
+        add(defaultRelay, e.room, { source: "directory", label, visibility: "private", joinable: false, ask: plainNames(e.ask), ...size });
         continue;
       }
-      if (typeof e.sealed !== "string" || opened >= MAX_OPENED) continue;
+      // A public room listed without its invite (by default, until its
+      // creator shares it with the repo, or after its invite changed): who to
+      // ask, as for a private one.
+      if (typeof e.sealed !== "string") {
+        add(defaultRelay, e.room, { source: "directory", label, visibility: "public", joinable: false, ask: plainNames(e.ask), ...size });
+        continue;
+      }
+      if (opened >= MAX_OPENED) continue;
       opened += 1;
       let invite;
       try {
@@ -141,7 +195,7 @@ export async function findRepoRooms({ projectDir, home, listRepoRooms, defaultRe
         continue;
       }
       if (!sameRelay(invite.relayUrl, defaultRelay) || invite.room !== e.room) continue;
-      add(invite.relayUrl, invite.room, { source: "directory", label, visibility: "public", joinable: true, invite });
+      add(invite.relayUrl, invite.room, { source: "directory", label, visibility: "public", joinable: true, ...size, invite });
     }
   }
 
