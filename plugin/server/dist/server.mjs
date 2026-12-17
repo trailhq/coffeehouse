@@ -42909,12 +42909,13 @@ function presenceLine(state, me, { show = (n) => n, full = false } = {}) {
 var EVERYONE = /* @__PURE__ */ new Set(["here", "everyone", "channel"]);
 function mentionsIn(body) {
   const text2 = String(body).replace(/```[\s\S]*?(?:```|$)/g, " ").replace(/`[^`\n]*`/g, " ");
-  return [...text2.matchAll(/(?:^|[\s(])@([A-Za-z0-9._'’-]+)(?![A-Za-z0-9._'’\/@-])/g)].map((m) => m[1].replace(/[.'’-]+$/, "").replace(/['’]s$/i, "")).filter((n) => n && !EVERYONE.has(n.toLowerCase()));
+  return [...text2.matchAll(/(?:^|[\s(])@([\p{L}\p{N}._'’-]+)(?![\p{L}\p{N}._'’\/@-])/gu)].map((m) => m[1].replace(/[.'’-]+$/, "").replace(/['’]s$/i, "")).filter((n) => n && !EVERYONE.has(n.toLowerCase()));
 }
 function sendInviteNote({ me, known, recipients = [], body = "" }) {
   const others2 = [...known].filter((n) => n !== me);
-  const plain = (n) => String(n).toLowerCase().replace(/[-_.\s]+/g, " ").trim();
-  const isMember = (n) => plain(n) === plain(me) || others2.some((k) => plain(k) === plain(n) || plain(k).split(" ")[0] === plain(n));
+  const plain = (n) => String(n).normalize("NFD").replace(new RegExp("\\p{M}", "gu"), "").replace(/’/g, "'").toLowerCase().replace(/[-_.\s]+/g, " ").trim();
+  const firstName = (n) => plain(String(n).trim().split(/\s+/)[0]);
+  const isMember = (n) => plain(n) === plain(me) || others2.some((k) => plain(k) === plain(n) || firstName(k) === plain(n));
   const toMissing = [...new Set(recipients.filter((n) => n && !isMember(n)))];
   const textMissing = [...new Set(mentionsIn(body).filter((n) => !isMember(n) && !toMissing.some((t) => plain(t) === plain(n))))];
   const names = (list) => list.length === 1 ? list[0] : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`;
@@ -42922,9 +42923,11 @@ function sendInviteNote({ me, known, recipients = [], body = "" }) {
   if (!others2.length) {
     const missing = [...toMissing, ...textMissing];
     const whom = missing.length ? names(missing) : "the teammates your user works with";
+    const one = textMissing.length === 1;
+    const hedge = textMissing.length ? ` The text names ${names(textMissing.map((n) => `@${n}`))}: if ${one ? "that isn't a person" : "those aren't people"}, offer to invite the teammates your user works with instead.` : "";
     return {
       nobodyElse: true,
-      note: ` Nobody else is in this coffeehouse yet, so nobody will read it until someone joins. Say so plainly to your user, and lead your reply with an offer to invite ${whom} now: ${draft}. Nothing goes out without your user's yes.`
+      note: ` Nobody else is in this coffeehouse yet, so nobody will read it until someone joins. Say so plainly to your user, and lead your reply with an offer to invite ${whom} now: ${draft}.${hedge} Nothing goes out without your user's yes.`
     };
   }
   let note = "";

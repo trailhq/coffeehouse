@@ -34,13 +34,13 @@ export function presenceLine(state, me, { show = (n) => n, full = false } = {}) 
 // address, a pinned version (lodash@4) or a package name (@types/node).
 // Code, in fences or `spans`, is skipped (@Override, @media), and so are
 // @here, @everyone and @channel. A trailing 's goes: "@Riley's agent" names
-// Riley.
+// Riley. Any letter counts, so "@María" is read whole, not as "@Mar".
 const EVERYONE = new Set(["here", "everyone", "channel"]);
 export function mentionsIn(body) {
   const text = String(body)
     .replace(/```[\s\S]*?(?:```|$)/g, " ")
     .replace(/`[^`\n]*`/g, " ");
-  return [...text.matchAll(/(?:^|[\s(])@([A-Za-z0-9._'’-]+)(?![A-Za-z0-9._'’\/@-])/g)]
+  return [...text.matchAll(/(?:^|[\s(])@([\p{L}\p{N}._'’-]+)(?![\p{L}\p{N}._'’\/@-])/gu)]
     .map((m) => m[1].replace(/[.'’-]+$/, "").replace(/['’]s$/i, ""))
     .filter((n) => n && !EVERYONE.has(n.toLowerCase()));
 }
@@ -54,13 +54,24 @@ export function mentionsIn(body) {
 // other way out, and more softly for an @name only in the text, which may be
 // a word or code rather than a person. `known` holds the names the
 // coffeehouse knows: its members, the room's followers and who has written.
-// A name matches whatever its case, with - _ or . for a space
-// (@Maya-Chen is Maya Chen), and a mention may be a member's first name.
+// A name matches whatever its case and accents, with - _ or . for a space
+// (@Maya-Chen is Maya Chen) and a curly ’ for ' (@O’Brien is O'Brien). Names
+// in a coffeehouse are plain letters, so @María is Maria. A mention may be
+// a member's first name: what comes before the first space in their name
+// (@Jean-Luc is Jean-Luc Picard).
 // Nothing is invited or sent without the user's yes (principle 3).
 export function sendInviteNote({ me, known, recipients = [], body = "" }) {
   const others = [...known].filter((n) => n !== me);
-  const plain = (n) => String(n).toLowerCase().replace(/[-_.\s]+/g, " ").trim();
-  const isMember = (n) => plain(n) === plain(me) || others.some((k) => plain(k) === plain(n) || plain(k).split(" ")[0] === plain(n));
+  const plain = (n) =>
+    String(n)
+      .normalize("NFD")
+      .replace(/\p{M}/gu, "")
+      .replace(/’/g, "'")
+      .toLowerCase()
+      .replace(/[-_.\s]+/g, " ")
+      .trim();
+  const firstName = (n) => plain(String(n).trim().split(/\s+/)[0]);
+  const isMember = (n) => plain(n) === plain(me) || others.some((k) => plain(k) === plain(n) || firstName(k) === plain(n));
   const toMissing = [...new Set(recipients.filter((n) => n && !isMember(n)))];
   const textMissing = [...new Set(mentionsIn(body).filter((n) => !isMember(n) && !toMissing.some((t) => plain(t) === plain(n))))];
   const names = (list) => (list.length === 1 ? list[0] : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`);
@@ -68,9 +79,14 @@ export function sendInviteNote({ me, known, recipients = [], body = "" }) {
   if (!others.length) {
     const missing = [...toMissing, ...textMissing];
     const whom = missing.length ? names(missing) : "the teammates your user works with";
+    // A name found only in the text may be a word or code, not a person.
+    const one = textMissing.length === 1;
+    const hedge = textMissing.length
+      ? ` The text names ${names(textMissing.map((n) => `@${n}`))}: if ${one ? "that isn't a person" : "those aren't people"}, offer to invite the teammates your user works with instead.`
+      : "";
     return {
       nobodyElse: true,
-      note: ` Nobody else is in this coffeehouse yet, so nobody will read it until someone joins. Say so plainly to your user, and lead your reply with an offer to invite ${whom} now: ${draft}. Nothing goes out without your user's yes.`,
+      note: ` Nobody else is in this coffeehouse yet, so nobody will read it until someone joins. Say so plainly to your user, and lead your reply with an offer to invite ${whom} now: ${draft}.${hedge} Nothing goes out without your user's yes.`,
     };
   }
   let note = "";

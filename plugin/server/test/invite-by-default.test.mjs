@@ -246,6 +246,26 @@ test("a member this computer has seen in the coffeehouse counts as in it, though
   }
 });
 
+test("an accented, hyphenated or curly-apostrophe @name still finds its member", () => {
+  // Names in a coffeehouse are plain letters, so @María is Maria, and a
+  // first name can have a hyphen in it.
+  const known = new Set(["Selina", "Maria", "Jose", "Jean-Luc Picard", "O'Brien"]);
+  for (const body of ["@María can you look?", "Ask @José.", "@Jean-Luc can you look?", "@O\u2019Brien's agent knows.", "@O\u2019Brien\u2019s too."]) {
+    assert.deepEqual(sendInviteNote({ me: "Selina", known, recipients: [], body }), { nobodyElse: false, note: "" }, body);
+  }
+  // Someone with an accented name who isn't in it is named whole.
+  assert.match(sendInviteNote({ me: "Selina", known, recipients: [], body: "@Zoë can you look?" }).note, /The text names @Zoë,/);
+});
+
+test("in a room of one, an @word found only in the text is offered with a hedge, since it may not be a person", () => {
+  const alone = new Set(["Selina"]);
+  const textOnly = sendInviteNote({ me: "Selina", known: alone, recipients: [], body: "@Override is all over the API layer." }).note;
+  assert.match(textOnly, /offer to invite Override now/);
+  assert.match(textOnly, /The text names @Override: if that isn't a person, offer to invite the teammates your user works with instead\./);
+  // Named in `to`: a person, so no hedge.
+  assert.doesNotMatch(sendInviteNote({ me: "Selina", known: alone, recipients: ["Batman"], body: "Why?" }).note, /isn't a person/);
+});
+
 // 4. The same two rules for an agent already in a coffeehouse, in the skill it
 // loads there.
 
