@@ -346,6 +346,28 @@ test('with nothing sent, there is no Sent for you', async ($, on) => {
   expect(await texts(await $.ui.mount({ ...PANE, surface: 'desktop' }))).not.toContain('Sent for you')
 })
 
+// Nobody else has joined: just you in the room.
+const ALONE = { ...STATUS, members: [{ name: 'Shrish', me: true, state: 'active' }], moves: MOVES } as unknown as Status
+
+test('a room nobody else has joined shows the café with only you, the first one here, and Invite a teammate', async ($, on) => {
+  on('fs.read', ($$, e, next) => (String((e as unknown as { path: string }).path).endsWith('/cafe/alone.png') ? { value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==' } } : next(e)))
+  await house($, on, 'desktop', true, ALONE)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const t = await texts(ui)
+  expect(t).toContain("You're the first one in #general")
+  expect(t).not.toContain("Here's what's up")
+  expect((await ui.findAll({ type: 'Image' })).length).toBe(1)
+  expect(await ui.find({ type: 'Button', key: 'alone-cafe-invite' })).toBeTruthy()
+})
+
+test('where the café picture can\'t be read, a room of one keeps the empty seats', async ($, on) => {
+  on('fs.read', ($$, e, next) => (String((e as unknown as { path: string }).path).endsWith('/cafe/alone.png') ? { deny: 'not here' } : next(e)))
+  await house($, on, 'desktop', true, ALONE)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await texts(ui)).not.toContain("You're the first one in #general")
+  expect((await ui.findAll({ type: 'Image' })).length).toBe(0)
+})
+
 test('with Whose move, the coffeehouse is home: what is happening, your moves, what waits, what closed, then the rooms', async ($, on) => {
   const { filled } = await house($, on, 'desktop', true, { ...STATUS, moves: MOVES } as unknown as Status)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })

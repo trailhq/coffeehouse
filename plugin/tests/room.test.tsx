@@ -1671,6 +1671,68 @@ test('with no coffeehouse, the pane is two steps: Start makes one here, open to 
   await ui.unmount()
 })
 
+test('in the desktop app, with no coffeehouse here, the café with only you leads, and Invite a teammate starts one and shows the invite', async ($, on) => {
+  const START = 'mcp__plugin_coffeehouse_coffeehouse__start'
+  let status: object = { inRoom: false }
+  const calls: { tool: string; args: object }[] = []
+  ;(on as any)('tool.list', () => ({ value: [{ name: START }] }))
+  on('mcp.call', (_, e) => {
+    calls.push(e as unknown as { tool: string; args: object })
+    status = ALONE
+    return { value: { content: [{ type: 'text', text: `Coffeehouse started, with its first room, main. ${inviteSaid(INSTALL, JOIN_TEXT)}` }], isError: false } }
+  })
+  on('fs.read', ($$, e, next) => (String((e as unknown as { path: string }).path).endsWith('/cafe/alone.png') ? { value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==' } } : next(e)))
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.log', () => ({ value: undefined }))
+  const copied: string[] = []
+  ;(on as any)('ui.copy', (_: unknown, e: { text: string }) => {
+    copied.push(e.text)
+    return { value: { isCopied: true } }
+  })
+  const known = { here: { label: 'infra', path: '/work', shown: '~/work', noFolder: false, repo: true, published: false }, name: 'Asha', joined: [], open: [] }
+  await roomSession($, on, { status: () => status, step: argv => {
+      return argv.includes('rooms') ? known : undefined
+    } })
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const texts = (await ui.findAll({ type: 'Text' })).map(t => String(t.text))
+  expect(texts).toContain('This is your coffeehouse')
+  expect(texts).not.toContain('Start a coffeehouse here')
+  expect(texts).toContain('Starts a coffeehouse here, as Asha. Only people you send the code to can join.')
+  expect(texts).toContain('Have an invite code?')
+  expect(texts).not.toContain('Tab moves · Enter confirms · Esc cancels')
+  expect((await ui.findAll({ type: 'Image' })).length).toBe(1)
+  expect((await ui.find({ type: 'Button', key: 'start' }))?.props.label).toBe('Invite a teammate')
+  // One press: the coffeehouse starts and the pane goes to the invite.
+  await ui.press({ key: 'start' })
+  expect(calls.at(-1)).toMatchObject({ tool: 'start', args: { name: 'Asha' } })
+  // Started: still the café, the invite already copied, with Email it.
+  expect(copied.at(-1)).toContain('K7QM-4XPA-9RTW-HD3F')
+  const after = (await ui.findAll({ type: 'Text' })).map(t => String(t.text))
+  expect(after).toContain('Your coffeehouse is ready')
+  expect(after).toContain('Your invite is copied. Send it to a teammate.')
+  // What was copied is shown word for word, with what to do with it, and
+  // the rest of the room stays under the café.
+  expect(after).toContain(copied.at(-1))
+  expect(after).toContain('What to do with it')
+  expect(after.some(t => t.startsWith('Just you so far') || t === 'main')).toBe(true)
+  expect(await keyed(ui, 'copy-invite')).toBeTruthy()
+  await ui.unmount()
+})
+
+test('in the desktop app, where the café picture can\'t be read, the start screen keeps its two steps', async ($, on) => {
+  on('fs.read', ($$, e, next) => (String((e as unknown as { path: string }).path).endsWith('/cafe/alone.png') ? { deny: 'not here' } : next(e)))
+  const known = { here: { label: 'infra', path: '/work', shown: '~/work', noFolder: false, repo: true, published: false }, name: 'Asha', joined: [], open: [] }
+  await roomSession($, on, { status: () => ({ inRoom: false }), step: argv => (argv.includes('rooms') ? known : undefined) })
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const texts = (await ui.findAll({ type: 'Text' })).map(t => String(t.text))
+  expect(texts).toContain('Start a coffeehouse here')
+  expect((await ui.findAll({ type: 'Image' })).length).toBe(0)
+  expect((await ui.find({ type: 'Button', key: 'start' }))?.props.label).toBe('Start as Asha')
+  await ui.unmount()
+})
+
 test('with a name already known, Start asks for nothing', async ($, on) => {
   const known = { here: { label: 'infra', path: '/work', shown: '~/work', noFolder: false, repo: true, published: false }, name: 'Asha', joined: [], open: [] }
   await roomSession($, on, { status: () => ({ inRoom: false }), step: argv => (argv.includes('rooms') ? known : undefined) })

@@ -22,12 +22,15 @@ import type { Acted, CharacterLook, FaceStyle, Heard, HouseReply, MadeInvite, Mo
 import { LOOK_CHOICES, agentBlob, characterSvg, lookOf } from './face-art'
 import { BADGE_SIZE, ON_BADGE, badgeColour, letters, preview, shortAgo } from './room-scene'
 import { pressedKey, pressing } from './pressed'
+import { HERE_SVG, pictureRows, waitingSeatSvg } from './cafe-picture'
 import type { HowToUse, InRoom, People, Route, Screen, Seat } from './house-scene'
 import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, facesOf, initialsOf, reactionLine, repliedToOf, rootOf, routeOf, routeText, seatLabel, seatOf, threadOf, timelineOf, whoTo } from './house-scene'
 
 export type El = Pick<Elements['terminal'], 'Box' | 'Text' | 'Button' | 'Markdown'> & {
   Input?: Elements['terminal']['Input']
   Svg?: Elements['desktop']['Svg']
+  // A picture: the desktop draws it, other surfaces its words.
+  Image?: Elements['desktop']['Image']
 }
 
 export type Target = { reply?: HouseReply; to?: string }
@@ -120,6 +123,11 @@ export type HouseData = {
   addName: string
   // The café can open here: the session runs on this machine.
   cafe: boolean
+  // The café with only you in it (PNG, base64), for a room nobody else has
+  // joined yet; absent where the surface can't draw a picture.
+  alonePicture?: string
+  // How wide the pane is, in columns, where the surface says.
+  paneColumns?: number
 }
 
 const DOT: Record<string, string> = { active: '#2EA043', online: '#2EA043', idle: '#D29922' }
@@ -480,6 +488,31 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   }
   // Nobody else here: you, two empty seats and Invite, in the middle.
   const alone = people.others.length === 0 && people.offline.length === 0
+  // On home, where the surface draws pictures: the café with only you in
+  // it, the empty seats breathing beside Invite.
+  const Image = graphic ? el.Image : undefined
+  const cafeAlone = () => {
+    const cols = Math.max(24, d.paneColumns ?? 52)
+    return (
+      <Box key="alone-cafe" flexDirection="column" gap="md" paddingY="sm">
+        {Image && d.alonePicture ? <Image key="alone-pic" source={{ png: d.alonePicture }} columns={cols} rows={pictureRows(cols)} alt="The café, empty but for you at a table" /> : null}
+        <Box key="alone-words" flexDirection="column" gap="xs">
+          <Box key="alone-title" flexDirection="row" alignItems="center" gap="sm">
+            {Pic ? <Box key="alone-here" flexShrink={0}><Pic source={HERE_SVG} alt="" width={16} height={16} isInteractive /></Box> : null}
+            <Text weight="semibold">{`You're the first one in #${room}`}</Text>
+          </Box>
+          <Text dimColor wrap="wrap">Invite a teammate so your Claudes can ask each other things.</Text>
+        </Box>
+        {looking ? null : (
+          <Box key="alone-act" flexDirection="row" alignItems="center" gap="sm">
+            <Button key="alone-cafe-invite" label="Invite a teammate" variant="primary" onPress={invite} />
+            {Pic ? <Box key="alone-wait-1" flexShrink={0}><Pic source={waitingSeatSvg(28, 0)} alt="" width={28} height={28} isInteractive /></Box> : null}
+            {Pic ? <Box key="alone-wait-2" flexShrink={0}><Pic source={waitingSeatSvg(28, 1.2)} alt="" width={28} height={28} isInteractive /></Box> : null}
+          </Box>
+        )}
+      </Box>
+    )
+  }
   const aloneBlock = () => (
     <Box key="alone" flexDirection="column" alignItems="center" gap="md" paddingY="lg">
       <Box flexDirection="row" alignItems="center" gap="sm">
@@ -1219,9 +1252,9 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   }
   const happening = () => !graphic && !alone ? peopleLine() : Pic && !alone ? peopleGrid() : (
     <Box key="happening" flexDirection="column" gap="xs">
-      {sectionHead('happening-h', "Here's what's up", 0, false)}
+      {alone && Image && d.alonePicture ? null : sectionHead('happening-h', "Here's what's up", 0, false)}
       {alone ? (
-        aloneBlock()
+        Image && d.alonePicture ? cafeAlone() : aloneBlock()
       ) : (
         <Box key="happening-list" flexDirection="column">
           {people.others.flatMap(s => withAgents('h', s))}

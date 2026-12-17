@@ -25,6 +25,7 @@ import type { Screen, Seat } from './house-scene'
 import { HOME, back, go, makeAgentPrompt, peopleOf, stopAgentPrompt } from './house-scene'
 import type { SendBox, Target } from './house-screens'
 import { drawHouse } from './house-screens'
+import { readAlonePicture } from './cafe-picture'
 
 const PANE = 'house-next'
 const TITLE = 'Coffeehouse'
@@ -726,7 +727,7 @@ export const houseHooks: Hooks = on => {
     const there = showing ? ` in the coffeehouse "${showing.house}"` : ''
     const people = peopleOf(v, msgs)
     return drawHouse(
-      { Box, Text, Button, Markdown, Input, ...('Svg' in rest ? { Svg: rest.Svg } : {}) },
+      { Box, Text, Button, Markdown, Input, ...('Svg' in rest ? { Svg: rest.Svg } : {}), ...(e.surface === 'desktop' && 'Image' in rest ? { Image: rest.Image } : {}) },
       {
         graphic: e.surface !== 'terminal',
         nav: await read($, nav),
@@ -757,6 +758,7 @@ export const houseHooks: Hooks = on => {
         roomPrivate: await read($, roomPrivate),
         addName: await read($, addName),
         cafe: e.surface !== 'mobile' && (await roomActions.cafeHere().catch(() => false)),
+        ...(e.surface === 'desktop' ? { alonePicture: (await readAlonePicture($)) || undefined, paneColumns: e.viewport?.columns } : {}),
       },
       {
         go: s => void goTo($, s),

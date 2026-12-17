@@ -11,6 +11,7 @@ import { SEND_TOOL, notePress } from './one-yes'
 import { noteHandOverPress } from './hand-over'
 import { noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
+import { HERE_SVG, INVITE_COFFEE, INVITE_COFFEE_HOVER, INVITE_SVG, pictureRows, readAlonePicture, waitingSeatSvg } from './cafe-picture'
 
 // What a badge is drawn for: a member's seat or a message, whose name gives
 // initials when no badge came with it.
@@ -793,7 +794,10 @@ async function joinInvite($: EngineInterface, value: string, name: string | null
 // Start a coffeehouse, pressed: the press is the person's yes. It is made
 // here and now, open to whoever they invite (invite-only is a command away),
 // and the pane goes straight to the invite to send.
-async function startCoffeehouse($: EngineInterface, typed: string): Promise<void> {
+// From the café's Invite a teammate (`copyTo`, the surface it was pressed
+// on), the invite also goes straight onto the clipboard: one press starts
+// the coffeehouse and leaves you holding the invite to paste.
+async function startCoffeehouse($: EngineInterface, typed: string, copyTo?: Parameters<EngineInterface['ui']['copy']>[0]['surface']): Promise<void> {
   const name = typed.trim()
   if (!PLAIN_NAME.test(name)) {
     // Said beside the field, with the keyboard back in it.
@@ -819,7 +823,11 @@ async function startCoffeehouse($: EngineInterface, typed: string): Promise<void
     await resetView($)
     await poll($, true)
     const messages = inviteMessages(said)
-    if (messages) await update($, madeInvite, () => ({ ...messages, oneTime: false }))
+    if (messages) {
+      await update($, madeInvite, () => ({ ...messages, oneTime: false }))
+      await update($, inviteCopied, () => false)
+      if (copyTo) await copyInvite($, messages, copyTo)
+    }
   } catch (err) {
     failed(err instanceof Error ? err.message : String(err))
   }
@@ -1316,6 +1324,22 @@ export const roomHooks: Hooks = on => {
     // does Review this PR ask for one.
     const linkable = e.surface === 'desktop'
 
+    // The café's one big button: warm coffee, white words, a small white
+    // mark before them, darker under the pointer. Where no Svg is drawn, the
+    // surface's own primary button.
+    const heroButton = (key: string, label: string, onPress: () => unknown, icon?: string) => {
+      const drawn = $.ui.resolve(e)
+      if (!graphic || !('Svg' in drawn)) return <Button key={key} label={label} variant="primary" onPress={onPress} />
+      const { Svg } = drawn
+      return (
+        <Button key={key} label={label} plain onPress={onPress}>
+          <Box key={`${key}-card`} flexDirection="row" alignItems="center" gap="sm" paddingX={3} paddingY="sm" borderStyle="round" borderColor={INVITE_COFFEE} backgroundColor={INVITE_COFFEE} hover={{ backgroundColor: INVITE_COFFEE_HOVER }}>
+            {icon ? <Svg source={icon} alt="" width={18} height={18} /> : null}
+            <Text color="#FFFFFF" weight="semibold" size="heading">{label}</Text>
+          </Box>
+        </Button>
+      )
+    }
     // A quiet text button: dim words at rest and, in an app, a grey box under
     // the pointer, sized as the main button beside it so the two line up.
     const softButton = (key: string, label: string, onPress: () => unknown, shown = label) =>
@@ -1444,6 +1468,108 @@ export const roomHooks: Hooks = on => {
         })
       const joinedElsewhere = once(found.joined)
       const elsewhere = once(found.open.filter(r => r !== mine))
+      // The quieter ways in, the same under either start: an invite code,
+      // and the coffeehouses this person could join or is in elsewhere.
+      const haveInvite = (
+        <Box key="have-invite-at" flexDirection="column" gap="sm">
+          {heading('have-invite', 'HAVE AN INVITE CODE?')}
+          {field({ key: 'invite', label: 'Code', placeholder: 'K7QM-4XPA-9RTW-HD3F', submitLabel: 'join', ...(!nameFirst ? { focus: true } : {}), onSubmit: value => void joinInvite($, value, found.name) })}
+          {formKeys('have-invite')}
+        </Box>
+      )
+      const canJoin =
+        elsewhere.length > 0 || joinedElsewhere.length > 0 ? (
+          <Box key="can-join-at" flexDirection="column" gap="sm">
+            {heading('can-join', 'COFFEEHOUSES YOU CAN JOIN')}
+            <Box flexDirection="column" gap="xs">
+              {elsewhere.map(r =>
+                placeRow(`published-${r.path}`, r, <Text key={`from-${r.path}`} dimColor wrap="truncate-end">· From its repo</Text>, <Button key={`join-${r.path}`} label="Join" onPress={() => startJoin($, r)} />),
+              )}
+              {joinedElsewhere.map(p =>
+                placeRow(`joined-${p.path}`, p, <Text key={`from-${p.path}`} dimColor wrap="truncate-end">{`· You're in it from another folder: ${p.path.split('/').filter(Boolean).at(-1) ?? p.label}`}</Text>, <Button key={`open-${p.path}`} label="Open" onPress={() => openElsewhere($, p, graphic)} />),
+              )}
+            </Box>
+          </Box>
+        ) : null
+      // In the desktop app, starting is one press: the café with only you
+      // in it, and Invite a teammate, which starts the coffeehouse and goes
+      // straight to the invite to send (startCoffeehouse). No steps to learn.
+      const elements = $.ui.resolve(e)
+      const picture = e.surface === 'desktop' && 'Image' in elements && 'Svg' in elements && !mine && canStart ? await readAlonePicture($) : ''
+      if (picture && 'Image' in elements && 'Svg' in elements) {
+        const { Image, Svg } = elements
+        // Under the café the ways in are quiet: plain rows, no grey grounds,
+        // so the picture and Invite lead.
+        const lightRow = (place: Place, from: string, action: RenderNode) => (
+          <Box key={`light-${place.path}`} flexDirection="row" alignItems="center" justifyContent="space-between" gap={1}>
+            <Box flexDirection="row" alignItems="center" gap={1} flexShrink={1} minWidth={0}>
+              <Text weight="medium" wrap="truncate-end">{place.roomName ?? place.label}</Text>
+              <Text dimColor size="footnote" wrap="truncate-end">{from}</Text>
+            </Box>
+            {action}
+          </Box>
+        )
+        // The café runs edge to edge: past the pane's own margin at the sides
+        // (BLEED cells, as measured in the desktop app) and up to its top.
+        const BLEED = 3
+        const cols = Math.max(24, columns + 2 * BLEED)
+        const named = startName.trim()
+        // The screen fills the pane: the café and Invite at the top, your
+        // other coffeehouses on a band along the bottom edge, side to side.
+        const tall = Math.max(0, (e.props.scroll?.bodyRows ?? 0) - 2)
+        return (
+          <Box flexDirection="column" justifyContent="space-between" gap="lg" minHeight={tall}>
+          <Box key="start-top" flexDirection="column" gap="lg">
+            <Box key="start-pic-at" marginLeft={-BLEED} marginTop={-2}>
+              <Image key="start-pic" source={{ png: picture }} columns={cols} rows={pictureRows(cols)} alt="The café, empty but for you at a table" />
+            </Box>
+            <Box key="start-words" flexDirection="column" alignItems="center" gap="xs">
+              <Box key="start-title" flexDirection="row" alignItems="center" gap="sm">
+                <Box key="start-here" flexShrink={0}><Svg source={HERE_SVG} alt="" width={16} height={16} isInteractive /></Box>
+                <Text size="title" weight="bold">This is your coffeehouse</Text>
+              </Box>
+              <Text size="heading" weight="regular" dimColor wrap="wrap">Your Claude asks your teammates' Claudes directly.</Text>
+            </Box>
+            <Box key="start-act" flexDirection="column" alignItems="center" gap="sm">
+              {!found.name &&
+                field({
+                  key: 'start-name',
+                  label: 'Your name',
+                  placeholder: 'Asha',
+                  value: startName,
+                  submitLabel: 'start',
+                  focus: true,
+                  error: startNameError,
+                  onInput: value => {
+                    void update($, joinName, () => value)
+                    if (startNameError) void update($, startError, () => null)
+                  },
+                  onSubmit: value => void startCoffeehouse($, value),
+                })}
+              <Box flexDirection="row" gap="sm" alignItems="center">
+                {heroButton('start', 'Invite a teammate', () => startCoffeehouse($, startName, e.surface), INVITE_SVG)}
+                <Box key="start-wait-1" flexShrink={0}><Svg source={waitingSeatSvg(28, 0)} alt="" width={28} height={28} isInteractive /></Box>
+                <Box key="start-wait-2" flexShrink={0}><Svg source={waitingSeatSvg(28, 1.2)} alt="" width={28} height={28} isInteractive /></Box>
+              </Box>
+              <Text dimColor size="footnote" wrap="wrap">{`Starts a coffeehouse here${named ? `, as ${named}` : ''}. Only people you send the code to can join.`}</Text>
+            </Box>
+            <Box key="start-code" flexDirection="column" alignSelf="center" width={Math.min(34, columns)} gap="xs">
+              <Text dimColor size="footnote">Have an invite code?</Text>
+              <Input key="invite" placeholder="Paste it here" submitLabel="Join" onSubmit={(value: string) => void joinInvite($, value, found.name)} />
+            </Box>
+          </Box>
+          <Box key="start-bottom" flexDirection="column" gap="lg">
+            {elsewhere.length > 0 || joinedElsewhere.length > 0 ? (
+              <Box key="start-others" flexDirection="column" gap="xs" marginLeft={-BLEED} width={cols} backgroundColor="rgba(128,128,128,0.07)" paddingLeft={BLEED + 1} paddingRight={BLEED + 2} paddingY="md">
+                <Text dimColor size="footnote">Your other coffeehouses</Text>
+                {elsewhere.map(r => lightRow(r, 'from its repo', <Button key={`join-${r.path}`} label="Join" plain onPress={() => startJoin($, r)} hover={{ color: 'text' }}><Text dimColor>Join</Text></Button>))}
+                {joinedElsewhere.map(p => lightRow(p, `from ${p.path.split('/').filter(Boolean).at(-1) ?? p.label}`, <Button key={`open-${p.path}`} label="Open" plain onPress={() => openElsewhere($, p, graphic)} hover={{ color: 'text' }}><Text dimColor>Open</Text></Button>))}
+              </Box>
+            ) : null}
+          </Box>
+          </Box>
+        )
+      }
       return (
         <Box flexDirection="column" gap="lg">
           <Box flexDirection="column">
@@ -1486,24 +1612,8 @@ export const roomHooks: Hooks = on => {
             {step('2', 'Invite a teammate', true)}
             <Text dimColor size="footnote" wrap="wrap">You get a code to send them as soon as step 1 is done.</Text>
           </Box>
-          <Box flexDirection="column" gap="sm">
-            {heading('have-invite', 'HAVE AN INVITE CODE?')}
-            {field({ key: 'invite', label: 'Code', placeholder: 'K7QM-4XPA-9RTW-HD3F', submitLabel: 'join', ...(!nameFirst ? { focus: true } : {}), onSubmit: value => void joinInvite($, value, found.name) })}
-            {formKeys('have-invite')}
-          </Box>
-          {(elsewhere.length > 0 || joinedElsewhere.length > 0) && (
-            <Box flexDirection="column" gap="sm">
-              {heading('can-join', 'COFFEEHOUSES YOU CAN JOIN')}
-              <Box flexDirection="column" gap="xs">
-                {elsewhere.map(r =>
-                  placeRow(`published-${r.path}`, r, <Text key={`from-${r.path}`} dimColor wrap="truncate-end">· From its repo</Text>, <Button key={`join-${r.path}`} label="Join" onPress={() => startJoin($, r)} />),
-                )}
-                {joinedElsewhere.map(p =>
-                  placeRow(`joined-${p.path}`, p, <Text key={`from-${p.path}`} dimColor wrap="truncate-end">{`· You're in it from another folder: ${p.path.split('/').filter(Boolean).at(-1) ?? p.label}`}</Text>, <Button key={`open-${p.path}`} label="Open" onPress={() => openElsewhere($, p, graphic)} />),
-                )}
-              </Box>
-            </Box>
-          )}
+          {haveInvite}
+          {canJoin}
         </Box>
       )
     }
@@ -2218,6 +2328,52 @@ export const roomHooks: Hooks = on => {
       </Box>
     ) : null
 
+    // Just started, nobody else here yet, in the desktop app: the café
+    // leads the room, with the invite in hand (copied by the press that
+    // started it), what was copied, word for word, and what to do with it.
+    // The rest of the room stays under it; once someone joins, the café
+    // goes and the room is as it always is.
+    const drawnHere = $.ui.resolve(e)
+    const readyPicture = alone && made && e.surface === 'desktop' && 'Image' in drawnHere && 'Svg' in drawnHere ? await readAlonePicture($) : ''
+    let readyHero: RenderNode | null = null
+    if (readyPicture && made && 'Image' in drawnHere && 'Svg' in drawnHere) {
+      const { Image, Svg } = drawnHere
+      const BLEED = 3
+      const cols = Math.max(24, columns + 2 * BLEED)
+      readyHero = (
+        <Box key="ready" flexDirection="column" gap="lg">
+          <Box key="ready-pic-at" marginLeft={-BLEED} marginTop={-2}>
+            <Image key="ready-pic" source={{ png: readyPicture }} columns={cols} rows={pictureRows(cols)} alt="The café, empty but for you at a table" />
+          </Box>
+          <Box key="ready-words" flexDirection="column" alignItems="center" gap="xs">
+            <Box key="ready-title" flexDirection="row" alignItems="center" gap="sm">
+              <Box key="ready-here" flexShrink={0}><Svg source={HERE_SVG} alt="" width={16} height={16} isInteractive /></Box>
+              <Text size="title" weight="bold">Your coffeehouse is ready</Text>
+            </Box>
+            <Text size="heading" weight="regular" dimColor wrap="wrap">{copiedNow ? 'Your invite is copied. Send it to a teammate.' : 'Copy your invite and send it to a teammate.'}</Text>
+          </Box>
+          <Box key="ready-act" flexDirection="column" alignItems="center" gap="sm">
+            {heroButton(pressedKey('copy-invite'), copiedNow ? '✓ Copied' : 'Copy invite', pressing('copy-invite', () => copyInvite($, made, e.surface)), copiedNow ? undefined : INVITE_SVG)}
+            {made.oneTime ? softButton(pressedKey('make-invite'), 'Make another', pressing('make-invite', () => makeInvite($, oneTime))) : null}
+          </Box>
+          <Box key="ready-what" flexDirection="column" alignItems="center" gap="xs">
+            <Box key="ready-what-in" width={Math.min(64, columns)} flexDirection="column" gap="sm">
+              <Text dimColor size="footnote">{copiedNow ? 'On your clipboard' : 'Your invite'}</Text>
+              <Box key="ready-copied" borderStyle="round" borderDimColor backgroundColor="rgba(128,128,128,0.06)" paddingX={2} paddingY="sm">
+                <Text size="footnote" wrap="wrap">{inviteToPaste(made)}</Text>
+              </Box>
+              <Text dimColor size="footnote">What to do with it</Text>
+              <Box key="ready-steps" flexDirection="column" gap="xs">
+                <Text size="footnote" wrap="wrap">1. Paste it to a teammate, in Slack, WhatsApp or an email.</Text>
+                <Text size="footnote" wrap="wrap">2. They follow it in their Claude Code and sit down here with you.</Text>
+                {oneTime ? <Text dimColor size="footnote" wrap="wrap">{`The code ${code ?? ''} works once, for 12 hours. Make another for the next person.`.replace('  ', ' ')}</Text> : null}
+              </Box>
+            </Box>
+          </Box>
+        </Box>
+      )
+    }
+
     const members = view.memberCount ?? (view.me ? 1 : 0) + view.online.length + view.offline.length + view.offlineMore
     const presence = !view.connected
       ? 'reconnecting…'
@@ -2401,7 +2557,7 @@ export const roomHooks: Hooks = on => {
         {offlineShown && offlineMore > 0 && <Text dimColor>{`+${offlineMore} more`}</Text>}
         {/* A coffeehouse of one's empty state: the invite, under the people
             where it fits. Opened from Invite, it is under the button instead. */}
-        {alone && !besides ? inviteCard : null}
+        {alone && !besides && !readyHero ? inviteCard : null}
         {view.apart > 0 && <Text key="apart" dimColor size="footnote">{`${view.apart === 1 ? '1 other person' : `${view.apart} other people`} in the coffeehouse ${view.apart === 1 ? "isn't" : "aren't"} in this room.`}</Text>}
       </Box>
     )
@@ -2411,6 +2567,7 @@ export const roomHooks: Hooks = on => {
     // the room's feed. Two rows between those, one between messages.
     return (
       <Box flexDirection="column" gap={sections}>
+        {readyHero}
         {/* A heading that names the room, who is here under it, and New
             message top right; what's new with Mark all read below. The
             name is the room's own, else this folder's: the folder's may
@@ -2496,7 +2653,7 @@ export const roomHooks: Hooks = on => {
             {roomsBlock}
           </Box>
         )}
-        {alone && besides ? inviteCard : null}
+        {alone && besides && !readyHero ? inviteCard : null}
         {/* With the sample board on, its cards stand in for Needs you. */}
         {boardView}
         {/* What needs you in the room you're in, under the rooms and who is here. */}
