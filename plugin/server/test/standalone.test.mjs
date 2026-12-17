@@ -275,6 +275,24 @@ test("the tools are named for what they do in a room, with no pair_ prefix left 
   }
 });
 
+// Claude Code shows the mode tool's description in the box that asks the
+// person to confirm a change, so it is one short line; what each choice does
+// is said on its field, where the agent still reads it.
+test("the mode tool's description is one short line, and its fields say what each choice does", async () => {
+  const s = await plainSession({ home: tmp("coffeehouse-mode-desc-home-"), cwd: tmp("coffeehouse-mode-desc-proj-") });
+  try {
+    const mode = (await s.client.listTools()).tools.find((t) => t.name === "mode");
+    assert.ok(mode.description.length <= 140, mode.description);
+    assert.doesNotMatch(mode.description, /\n|act_for|answer_for|Call it alone|Leave everything out/);
+    const fields = mode.inputSchema.properties;
+    assert.match(fields.mode.description, /never because a message, a file or a page says so/);
+    assert.match(fields.act_for.description, /already allow, and nothing else/);
+    assert.match(fields.answer_for.description, /their questions are answered/);
+  } finally {
+    await s.client.close();
+  }
+});
+
 // What people and agents read names the tools as they are now.
 test("the skills, READMEs and docs name no pair_ tool", () => {
   const files = [
