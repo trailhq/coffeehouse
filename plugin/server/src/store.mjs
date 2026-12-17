@@ -1530,7 +1530,107 @@ export class Store {
       const here = (names) => (Array.isArray(names) ? names.filter((n) => n === me || followers.includes(n)) : names);
       return { ...house, members: here(house.members) ?? [], active: here(house.active), ...fresh, ...this.readJson("state.json", {}) };
     }
-    return { ...fresh, members: [], connected: false, ...this.readJson("state.json", {}) };
+    const s = { ...fresh, members: [], connected: false, ...this.readJson("state.json", {}) };
+    return this.listBelieved(s) ? s : { ...s, connected: false, members: [] };
+  }
+
+  // Whether who is online, as state.json has it, may be believed. A list
+  // whose writer is gone without saying so (killed, or the app quit, or its
+  // connection closed while its process lives on) isn't, unless another
+  // open connection of this coffeehouse stands behind it, having had the
+  // same presence frames. Believed, it showed everyone from last time as here.
+  // Sessions on a plugin from before connections were listed (see
+  // noteConnection) keep the list without listing themselves: while one of
+  // those may be here, the list is believed as it always was.
+  listBelieved(s) {
+    if (!s.connected || !Number.isInteger(s.ownerPid)) return true;
+    // An older plugin's connection holds it, and its process is running.
+    const listedOwner = typeof s.owner === "string" && s.ownerListed === s.owner;
+    if (!listedOwner && isAlive(s.ownerPid)) return true;
+    const all = this.connections();
+    if (Object.values(all).some((c) => c.open)) return true;
+    return this.unlistedSessionHere(all);
+  }
+
+  // Each connection this coffeehouse has had to its relay, one file apiece
+  // in connections/ beside state.json, so two sessions opening or closing at
+  // once never write over each other's (a shared map did: each read it,
+  // changed it and wrote it back whole). instance -> { pid, host, guest,
+  // open }, for the room this folder is in now. pid: the server's process;
+  // host: the agent's (see HOST_PID), whose session it serves; guest: a
+  // session of another folder visiting; open: its process is running.
+  connections() {
+    const dir = path.join(this.houseDir, "connections");
+    const rid = this.room()?.room;
+    let names;
+    try {
+      names = fs.readdirSync(dir);
+    } catch {
+      return {};
+    }
+    const out = {};
+    for (const name of names) {
+      const m = /^([A-Za-z0-9-]{1,64})\.json$/.exec(name);
+      if (!m) continue;
+      let c;
+      try {
+        c = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8"));
+      } catch {
+        continue;
+      }
+      if (!c || !Number.isInteger(c.pid) || c.room !== rid) continue;
+      out[m[1]] = { pid: c.pid, host: Number.isInteger(c.host) ? c.host : null, guest: c.guest === true, open: isAlive(c.pid) };
+    }
+    return out;
+  }
+
+  // This connection is open: { pid, host, guest, room }. Files of
+  // connections whose server and session are both gone are cleared here.
+  noteConnection(instance, entry) {
+    if (!/^[A-Za-z0-9-]{1,64}$/.test(instance)) throw new Error("coffeehouse: bad connection id");
+    const dir = path.join(this.houseDir, "connections");
+    fs.mkdirSync(dir, { recursive: true, mode: DIR_MODE });
+    for (const [id, c] of Object.entries(this.connections())) {
+      if (!c.open && !(c.host && isAlive(c.host))) fs.rmSync(path.join(dir, `${id}.json`), { force: true });
+    }
+    const file = path.join(dir, `${instance}.json`);
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(entry), { mode: FILE_MODE });
+    fs.renameSync(tmp, file);
+  }
+
+  // This connection is closed, however it closed.
+  dropConnection(instance) {
+    if (!/^[A-Za-z0-9-]{1,64}$/.test(instance)) return;
+    fs.rmSync(path.join(this.houseDir, "connections", `${instance}.json`), { force: true });
+  }
+
+  // Whether a session that is running may be in this coffeehouse with a
+  // connection that isn't listed: an older plugin's. Claude Code sessions
+  // are recorded by their process (bindSession), in the folder they work in
+  // or the one the pane moved them to. One whose session has a connection
+  // file here, open or not, lists its connections: it isn't one of those.
+  unlistedSessionHere(all) {
+    const hosts = new Set(Object.values(all).map((c) => c.host));
+    let names;
+    try {
+      names = fs.readdirSync(path.join(this.home, "sessions"));
+    } catch {
+      return false;
+    }
+    for (const name of names) {
+      const m = /^(\d+)\.json$/.exec(name);
+      if (!m) continue;
+      const pid = Number(m[1]);
+      if (hosts.has(pid) || !isAlive(pid)) continue;
+      try {
+        const folder = sessionFocus(this.home, pid) ?? boundProjectDir(this.home, pid);
+        if (folder && new Store(this.home, folder).houseDir === this.houseDir) return true;
+      } catch {
+        // An unreadable session file says nothing either way.
+      }
+    }
+    return false;
   }
 
   updateState(patch) {

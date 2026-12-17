@@ -11,6 +11,9 @@ import { WebSocket as WsWebSocket } from "ws";
 // it runs on Node 18, and its error for a refused upgrade carries the HTTP
 // status, which tells "name taken" apart from a network failure.
 const WebSocketImpl = WsWebSocket;
+// The agent's process, whose session this server serves: the same line as
+// HOST_PID in context.mjs, which imports this file.
+const HOST_PID = /^\d+$/.test(process.env.COFFEEHOUSE_HOST_PID ?? "") ? Number(process.env.COFFEEHOUSE_HOST_PID) : process.ppid;
 import { decrypt, encrypt, isKeyPair, keyId, newKey, newKeyPair, unwrapKey, wrapKey } from "./crypto.mjs";
 import { nameSkeleton, plainLook } from "./badge.mjs";
 import { signInToRelay } from "./github.mjs";
@@ -272,6 +275,8 @@ export class RelayConnection {
     // otherHouses in store.mjs): it shares the coffeehouse folder's state
     // with the sessions there (see mayOwnState).
     this.guest = guest === true;
+    // This connection has a file in connections/ (see nowOpen).
+    this.listed = false;
     this.install = install;
     this.timezone = timezone;
     this.heartbeatMs = heartbeatMs;
@@ -331,6 +336,44 @@ export class RelayConnection {
 
   ownsState() {
     return this.store.state().owner === this.instance;
+  }
+
+  // Who holds the shared list of who is online, as this connection takes it.
+  // ownerListed: the holder has a file in connections/ (see noteConnection),
+  // so readers believe the list only while that, or another, is open. A
+  // plugin from before them writes owner without it, as does a connection
+  // not listed (yet).
+  holding() {
+    return { owner: this.instance, ownerPid: process.pid, ...(this.listed && { ownerListed: this.instance }) };
+  }
+
+  // This connection is open: it lists itself among the coffeehouse's open
+  // connections, so one that closes can hand who is online to it (see
+  // letGo), and it takes the shared state as the newest, unless it is a
+  // guest of a live session.
+  nowOpen() {
+    this.store.house().noteConnection(this.instance, { pid: process.pid, host: HOST_PID, guest: this.guest, room: this.room.room });
+    this.listed = true;
+    if (this.mayOwnState()) this.store.updateState({ connected: true, presenceKnown: false, ...this.holding() });
+  }
+
+  // This connection is closing, or its session is ending. If it holds the
+  // shared list of who is online, it hands it to another open connection of
+  // this coffeehouse (another session in this folder, or one visiting),
+  // which had the same presence frames and gets the relay's next: one of
+  // this folder's own before a guest, which mayOwnState keeps it from, and a
+  // guest only when no other is left. Only with none left is the room
+  // recorded as `offline`. Before, one session closing emptied the list
+  // while the others were still connected, until one of them next pinged:
+  // everyone looked gone for up to 20 seconds.
+  letGo(offline = { connected: false, members: [], presenceKnown: false }) {
+    const house = this.store.house();
+    house.dropConnection(this.instance);
+    this.listed = false;
+    if (!this.ownsState()) return;
+    const open = Object.entries(house.connections()).filter(([, c]) => c.open);
+    const [next, c] = open.find(([, x]) => !x.guest) ?? open[0] ?? [];
+    this.store.updateState(next ? { owner: next, ownerPid: c.pid, ownerListed: next } : offline);
   }
 
   // Whether this connection may take the shared state (who is online) for
@@ -474,7 +517,7 @@ export class RelayConnection {
       this.features = new Set();
       this.sentKey = false;
       this.sentLook = undefined;
-      if (!this.quietly(() => this.mayOwnState() && this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance, ownerPid: process.pid }))) return;
+      if (!this.quietly(() => this.nowOpen())) return;
       ws.send(JSON.stringify({ type: "sync", since: this.store.state().lastSeq }));
       // A message for a room waits for the relay's `rooms` frame (see there).
       this.flushWaiting();
@@ -541,7 +584,7 @@ export class RelayConnection {
       if (!this.stillHere()) return;
       // A write that fails closes this connection only if the folder left the
       // room (see quietly); otherwise it reconnects as for any close.
-      this.quietly(() => this.ownsState() && this.store.updateState({ connected: false, members: [], presenceKnown: false }));
+      this.quietly(() => this.letGo());
       // This member left the room (from another session in this folder, or
       // another folder with the same membership): don't take the name back.
       if (event?.code === 1000 && event?.reason === "left the room") this.refused = "you left this room";
@@ -584,7 +627,7 @@ export class RelayConnection {
         Object.entries(frame.signedIn ?? {}).filter(([n, login]) => isPlainName(n) && /^[A-Za-z0-9-]{1,39}$/.test(String(login))),
       );
       const looks = await this.readLooks(frame.looks, members);
-      if (this.mayOwnState()) this.store.updateState({ members, active, presenceKnown: true, signedIn, requireSignIn: frame.requireSignIn === true, connected: true, owner: this.instance, ownerPid: process.pid, looks });
+      if (this.mayOwnState()) this.store.updateState({ members, active, presenceKnown: true, signedIn, requireSignIn: frame.requireSignIn === true, connected: true, ...this.holding(), looks });
       this.reportTurn();
       return;
     }
@@ -878,7 +921,7 @@ export class RelayConnection {
     const s = this.store.state();
     if (s.connected && s.members.length && s.presenceKnown !== false) return;
     if (!this.mayOwnState()) return;
-    this.quietly(() => this.store.updateState({ members: this.members, active: this.active, presenceKnown: true, connected: true, owner: this.instance, ownerPid: process.pid }));
+    this.quietly(() => this.store.updateState({ members: this.members, active: this.active, presenceKnown: true, connected: true, ...this.holding() }));
   }
 
   // Tells the relay this session had a turn, when the hooks have noted one
@@ -1346,5 +1389,13 @@ export class RelayConnection {
     this.closed = true;
     this.stopWatching();
     this.ws?.close();
+    // However it closed (a room switch, the folder leaving, the server
+    // ending), this connection is no longer one that list can pass to.
+    this.listed = false;
+    try {
+      this.store.house().dropConnection(this.instance);
+    } catch {
+      // The folder may be gone with the room.
+    }
   }
 }

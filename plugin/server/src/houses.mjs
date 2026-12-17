@@ -103,7 +103,8 @@ export function dropHouse(key) {
   if (!open) return;
   others.delete(key);
   try {
-    if (open.conn.ownsState()) open.store.updateState({ connected: false, members: [] });
+    // Another open connection of that coffeehouse takes the list over (see letGo).
+    open.conn.letGo({ connected: false, members: [] });
   } catch {
     // Presence is never worth failing over.
   }

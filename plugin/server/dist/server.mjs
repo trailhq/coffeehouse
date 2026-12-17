@@ -59761,7 +59761,100 @@ var Store = class _Store {
       const here = (names) => Array.isArray(names) ? names.filter((n) => n === me || followers.includes(n)) : names;
       return { ...house, members: here(house.members) ?? [], active: here(house.active), ...fresh, ...this.readJson("state.json", {}) };
     }
-    return { ...fresh, members: [], connected: false, ...this.readJson("state.json", {}) };
+    const s = { ...fresh, members: [], connected: false, ...this.readJson("state.json", {}) };
+    return this.listBelieved(s) ? s : { ...s, connected: false, members: [] };
+  }
+  // Whether who is online, as state.json has it, may be believed. A list
+  // whose writer is gone without saying so (killed, or the app quit, or its
+  // connection closed while its process lives on) isn't, unless another
+  // open connection of this coffeehouse stands behind it, having had the
+  // same presence frames. Believed, it showed everyone from last time as here.
+  // Sessions on a plugin from before connections were listed (see
+  // noteConnection) keep the list without listing themselves: while one of
+  // those may be here, the list is believed as it always was.
+  listBelieved(s) {
+    if (!s.connected || !Number.isInteger(s.ownerPid)) return true;
+    const listedOwner = typeof s.owner === "string" && s.ownerListed === s.owner;
+    if (!listedOwner && isAlive(s.ownerPid)) return true;
+    const all = this.connections();
+    if (Object.values(all).some((c) => c.open)) return true;
+    return this.unlistedSessionHere(all);
+  }
+  // Each connection this coffeehouse has had to its relay, one file apiece
+  // in connections/ beside state.json, so two sessions opening or closing at
+  // once never write over each other's (a shared map did: each read it,
+  // changed it and wrote it back whole). instance -> { pid, host, guest,
+  // open }, for the room this folder is in now. pid: the server's process;
+  // host: the agent's (see HOST_PID), whose session it serves; guest: a
+  // session of another folder visiting; open: its process is running.
+  connections() {
+    const dir = path3.join(this.houseDir, "connections");
+    const rid = this.room()?.room;
+    let names;
+    try {
+      names = fs3.readdirSync(dir);
+    } catch {
+      return {};
+    }
+    const out = {};
+    for (const name of names) {
+      const m = /^([A-Za-z0-9-]{1,64})\.json$/.exec(name);
+      if (!m) continue;
+      let c;
+      try {
+        c = JSON.parse(fs3.readFileSync(path3.join(dir, name), "utf8"));
+      } catch {
+        continue;
+      }
+      if (!c || !Number.isInteger(c.pid) || c.room !== rid) continue;
+      out[m[1]] = { pid: c.pid, host: Number.isInteger(c.host) ? c.host : null, guest: c.guest === true, open: isAlive(c.pid) };
+    }
+    return out;
+  }
+  // This connection is open: { pid, host, guest, room }. Files of
+  // connections whose server and session are both gone are cleared here.
+  noteConnection(instance, entry) {
+    if (!/^[A-Za-z0-9-]{1,64}$/.test(instance)) throw new Error("coffeehouse: bad connection id");
+    const dir = path3.join(this.houseDir, "connections");
+    fs3.mkdirSync(dir, { recursive: true, mode: DIR_MODE });
+    for (const [id, c] of Object.entries(this.connections())) {
+      if (!c.open && !(c.host && isAlive(c.host))) fs3.rmSync(path3.join(dir, `${id}.json`), { force: true });
+    }
+    const file2 = path3.join(dir, `${instance}.json`);
+    const tmp = `${file2}.${process.pid}.tmp`;
+    fs3.writeFileSync(tmp, JSON.stringify(entry), { mode: FILE_MODE });
+    fs3.renameSync(tmp, file2);
+  }
+  // This connection is closed, however it closed.
+  dropConnection(instance) {
+    if (!/^[A-Za-z0-9-]{1,64}$/.test(instance)) return;
+    fs3.rmSync(path3.join(this.houseDir, "connections", `${instance}.json`), { force: true });
+  }
+  // Whether a session that is running may be in this coffeehouse with a
+  // connection that isn't listed: an older plugin's. Claude Code sessions
+  // are recorded by their process (bindSession), in the folder they work in
+  // or the one the pane moved them to. One whose session has a connection
+  // file here, open or not, lists its connections: it isn't one of those.
+  unlistedSessionHere(all) {
+    const hosts = new Set(Object.values(all).map((c) => c.host));
+    let names;
+    try {
+      names = fs3.readdirSync(path3.join(this.home, "sessions"));
+    } catch {
+      return false;
+    }
+    for (const name of names) {
+      const m = /^(\d+)\.json$/.exec(name);
+      if (!m) continue;
+      const pid = Number(m[1]);
+      if (hosts.has(pid) || !isAlive(pid)) continue;
+      try {
+        const folder = sessionFocus(this.home, pid) ?? boundProjectDir(this.home, pid);
+        if (folder && new _Store(this.home, folder).houseDir === this.houseDir) return true;
+      } catch {
+      }
+    }
+    return false;
   }
   updateState(patch) {
     if (this.rid) {
@@ -62330,6 +62423,7 @@ var RELAY_FALLBACK = /relay\. POST \/rooms/i;
 
 // src/relay-client.mjs
 var WebSocketImpl = import_websocket.default;
+var HOST_PID = /^\d+$/.test(process.env.COFFEEHOUSE_HOST_PID ?? "") ? Number(process.env.COFFEEHOUSE_HOST_PID) : process.ppid;
 var handOverField = (v, key) => isPlainName(v?.[key]) && Number.isFinite(v?.at) ? { [key]: v[key], at: v.at } : null;
 var handedOverField = (v) => isPlainName(v?.from) && isPlainName(v?.to) && Number.isFinite(v?.at) ? { from: v.from, to: v.to, at: v.at } : null;
 var relayFetch = (relayUrl, path26, init, fetchImpl = fetch) => fetchImpl(new URL(path26, relayUrl), init);
@@ -62502,6 +62596,7 @@ var RelayConnection = class {
     this.pluginVersion = pluginVersion2;
     this.noCount = noCount === true;
     this.guest = guest === true;
+    this.listed = false;
     this.install = install;
     this.timezone = timezone;
     this.heartbeatMs = heartbeatMs;
@@ -62537,6 +62632,41 @@ var RelayConnection = class {
   }
   ownsState() {
     return this.store.state().owner === this.instance;
+  }
+  // Who holds the shared list of who is online, as this connection takes it.
+  // ownerListed: the holder has a file in connections/ (see noteConnection),
+  // so readers believe the list only while that, or another, is open. A
+  // plugin from before them writes owner without it, as does a connection
+  // not listed (yet).
+  holding() {
+    return { owner: this.instance, ownerPid: process.pid, ...this.listed && { ownerListed: this.instance } };
+  }
+  // This connection is open: it lists itself among the coffeehouse's open
+  // connections, so one that closes can hand who is online to it (see
+  // letGo), and it takes the shared state as the newest, unless it is a
+  // guest of a live session.
+  nowOpen() {
+    this.store.house().noteConnection(this.instance, { pid: process.pid, host: HOST_PID, guest: this.guest, room: this.room.room });
+    this.listed = true;
+    if (this.mayOwnState()) this.store.updateState({ connected: true, presenceKnown: false, ...this.holding() });
+  }
+  // This connection is closing, or its session is ending. If it holds the
+  // shared list of who is online, it hands it to another open connection of
+  // this coffeehouse (another session in this folder, or one visiting),
+  // which had the same presence frames and gets the relay's next: one of
+  // this folder's own before a guest, which mayOwnState keeps it from, and a
+  // guest only when no other is left. Only with none left is the room
+  // recorded as `offline`. Before, one session closing emptied the list
+  // while the others were still connected, until one of them next pinged:
+  // everyone looked gone for up to 20 seconds.
+  letGo(offline = { connected: false, members: [], presenceKnown: false }) {
+    const house = this.store.house();
+    house.dropConnection(this.instance);
+    this.listed = false;
+    if (!this.ownsState()) return;
+    const open2 = Object.entries(house.connections()).filter(([, c2]) => c2.open);
+    const [next, c] = open2.find(([, x]) => !x.guest) ?? open2[0] ?? [];
+    this.store.updateState(next ? { owner: next, ownerPid: c.pid, ownerListed: next } : offline);
   }
   // Whether this connection may take the shared state (who is online) for
   // itself. A guest leaves it to a live process in the coffeehouse's own
@@ -62658,7 +62788,7 @@ var RelayConnection = class {
       this.features = /* @__PURE__ */ new Set();
       this.sentKey = false;
       this.sentLook = void 0;
-      if (!this.quietly(() => this.mayOwnState() && this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance, ownerPid: process.pid }))) return;
+      if (!this.quietly(() => this.nowOpen())) return;
       ws.send(JSON.stringify({ type: "sync", since: this.store.state().lastSeq }));
       this.flushWaiting();
       const { receiptSeq } = this.store.state();
@@ -62705,7 +62835,7 @@ var RelayConnection = class {
     ws.onclose = (event) => {
       if (this.ws === ws) this.stopWatching();
       if (!this.stillHere()) return;
-      this.quietly(() => this.ownsState() && this.store.updateState({ connected: false, members: [], presenceKnown: false }));
+      this.quietly(() => this.letGo());
       if (event?.code === 1e3 && event?.reason === "left the room") this.refused = "you left this room";
       if (event?.code === 4003) this.refused = event.reason || "removed from this room by its owner";
       if (event?.code === 4001) {
@@ -62735,7 +62865,7 @@ var RelayConnection = class {
         Object.entries(frame.signedIn ?? {}).filter(([n, login]) => isPlainName(n) && /^[A-Za-z0-9-]{1,39}$/.test(String(login)))
       );
       const looks = await this.readLooks(frame.looks, members2);
-      if (this.mayOwnState()) this.store.updateState({ members: members2, active, presenceKnown: true, signedIn, requireSignIn: frame.requireSignIn === true, connected: true, owner: this.instance, ownerPid: process.pid, looks });
+      if (this.mayOwnState()) this.store.updateState({ members: members2, active, presenceKnown: true, signedIn, requireSignIn: frame.requireSignIn === true, connected: true, ...this.holding(), looks });
       this.reportTurn();
       return;
     }
@@ -62975,7 +63105,7 @@ var RelayConnection = class {
     const s = this.store.state();
     if (s.connected && s.members.length && s.presenceKnown !== false) return;
     if (!this.mayOwnState()) return;
-    this.quietly(() => this.store.updateState({ members: this.members, active: this.active, presenceKnown: true, connected: true, owner: this.instance, ownerPid: process.pid }));
+    this.quietly(() => this.store.updateState({ members: this.members, active: this.active, presenceKnown: true, connected: true, ...this.holding() }));
   }
   // Tells the relay this session had a turn, when the hooks have noted one
   // (store.noteTurn, at most once a minute) since the last report. `ago`
@@ -63399,6 +63529,11 @@ var RelayConnection = class {
     this.closed = true;
     this.stopWatching();
     this.ws?.close();
+    this.listed = false;
+    try {
+      this.store.house().dropConnection(this.instance);
+    } catch {
+    }
   }
 };
 
@@ -63411,7 +63546,7 @@ var SERVER_ROOT = path9.resolve(path9.dirname(fileURLToPath(import.meta.url)), "
 var PLUGIN_ROOT = path9.resolve(SERVER_ROOT, "..");
 var VERSION3 = packageVersion(SERVER_ROOT) ?? pluginVersion(PLUGIN_ROOT);
 var FEATURES = clientFeatures();
-var HOST_PID = /^\d+$/.test(process.env.COFFEEHOUSE_HOST_PID ?? "") ? Number(process.env.COFFEEHOUSE_HOST_PID) : process.ppid;
+var HOST_PID2 = /^\d+$/.test(process.env.COFFEEHOUSE_HOST_PID ?? "") ? Number(process.env.COFFEEHOUSE_HOST_PID) : process.ppid;
 var AGENT = agentTag(process.env.COFFEEHOUSE_AGENT);
 if (process.env.COFFEEHOUSE_AGENT && !AGENT) {
   log(`coffeehouse: COFFEEHOUSE_AGENT ${JSON.stringify(process.env.COFFEEHOUSE_AGENT.slice(0, 60))} isn't a name Coffeehouse can use (lowercase letters, digits and dashes), so this agent's sessions won't be woken`);
@@ -63421,7 +63556,7 @@ var START_OR_JOIN = FEATURES.commands ? "Start one with /coffeehouse:start or jo
 for (const oldHome of oldHomes()) {
   for (const key of adoptRooms(home, oldHome)) log(`coffeehouse: moved project ${key}'s room from ${oldHome} into ${home}`);
 }
-var HOST_STARTED = FEATURES.serverWake ? null : processStartedAt(HOST_PID);
+var HOST_STARTED = FEATURES.serverWake ? null : processStartedAt(HOST_PID2);
 var sessionDir = null;
 var sessionId = null;
 var store = new Store(home, currentProjectDir());
@@ -63439,11 +63574,11 @@ function currentProjectDir() {
     }
     return sessionDir ?? PLUGIN_ROOT;
   }
-  return sessionFocus(home, HOST_PID, HOST_STARTED) ?? boundProjectDir(home, HOST_PID) ?? projectDirFrom();
+  return sessionFocus(home, HOST_PID2, HOST_STARTED) ?? boundProjectDir(home, HOST_PID2) ?? projectDirFrom();
 }
 function currentPluginVersion() {
   if (FEATURES.serverWake) return sessionId ? agentSessionPluginVersion(home, sessionId) : null;
-  return boundPluginVersion(home, HOST_PID);
+  return boundPluginVersion(home, HOST_PID2);
 }
 function followRequestSession(meta3) {
   if (!FEATURES.serverWake) return;
@@ -65472,7 +65607,7 @@ function dropHouse(key) {
   if (!open2) return;
   others.delete(key);
   try {
-    if (open2.conn.ownsState()) open2.store.updateState({ connected: false, members: [] });
+    open2.conn.letGo({ connected: false, members: [] });
   } catch {
   }
   open2.conn.close();
@@ -65873,7 +66008,7 @@ function safeFollow() {
 }
 function markOffline() {
   try {
-    if (store.room() && connection?.ownsState()) store.updateState({ connected: false, members: [] });
+    if (store.room()) connection?.letGo({ connected: false, members: [] });
   } catch (err) {
     log(`coffeehouse: couldn't record going offline: ${err.message}`);
   }
@@ -67663,7 +67798,7 @@ function registerShare(tool2) {
         await houseReady(open2);
         if (!open2.conn.open) throw new Error("its coffeehouse didn't connect");
         await open2.conn.send({ kind: "tell", body: firstMessage({ name, topic, summary }) });
-        linkSession(home, session_id, { room: room.room, role: "host", pid: HOST_PID });
+        linkSession(home, session_id, { room: room.room, role: "host", pid: HOST_PID2 });
         const code2 = newCode();
         const invite = { relayUrl, room: room.room, token: room.token, key: room.key };
         const uploaded = await uploadCode(room, { lookup: await codeLookup(code2), sealed: await sealInvite(code2, invite, { by: name, house: topic, snapshotKey: sealed.key, expiresAt }) });
@@ -67872,7 +68007,7 @@ async function joinShare(parts, given) {
   }
   if (!kept) view.markRead(view.state().lastSeq);
   saveVisit(home, { room: parts.room, relayUrl: parts.relayUrl, folder, host, topic, name, expiresAt: expiresAt ?? before?.expiresAt ?? null, allow: before?.allow === true });
-  leaveWaiting(home, { room: parts.room, pid: server.server.getClientVersion()?.name === "coffeehouse-cli" ? null : HOST_PID });
+  leaveWaiting(home, { room: parts.room, pid: server.server.getClientVersion()?.name === "coffeehouse-cli" ? null : HOST_PID2 });
   log(`coffeehouse: visiting ${host}'s shared session in ${folder}`);
   const here = view.state().members?.includes(host) === true;
   const ends = expiresAt ?? before?.expiresAt;
@@ -67918,7 +68053,7 @@ async function messageSession({ message, share }) {
   } catch (err) {
     return fail(`Not sent: ${err.message}.`);
   }
-  if (!visitsFrom(home, room, HOST_PID)) leaveWaiting(home, { room, pid: HOST_PID });
+  if (!visitsFrom(home, room, HOST_PID2)) leaveWaiting(home, { room, pid: HOST_PID2 });
   const reply = await replyTo2(open2, host, seq, REPLY_WAIT_MS);
   if (!reply) {
     if (open2.conn.refused) return text(`Sent, but no answer came: ${open2.conn.refused}.`);
@@ -68450,7 +68585,7 @@ var SWAP_SETTLE_MS = /^\d+$/.test(process.env.COFFEEHOUSE_SWAP_SETTLE_MS ?? "") 
 var swapSeen = null;
 var holdingSince = null;
 function swapAnswer(now = Date.now()) {
-  const hooks = FEATURES.serverWake ? {} : { version: boundPluginVersion(home, HOST_PID), root: boundPluginRoot(home, HOST_PID) };
+  const hooks = FEATURES.serverWake ? {} : { version: boundPluginVersion(home, HOST_PID2), root: boundPluginRoot(home, HOST_PID2) };
   let ready;
   ({ seen: swapSeen, ready } = settle2(swapSeen, newerPlugin({ version: VERSION3, pluginRoot: PLUGIN_ROOT, hooks }), now, SWAP_SETTLE_MS));
   let holds2;
