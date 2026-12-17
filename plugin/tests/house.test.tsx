@@ -714,10 +714,16 @@ test('with Characters on, Settings lets you pick your own character, kept and un
   expect(await ui.find({ type: 'Button', key: 'look-reset' })).toBeFalsy()
 })
 
-test('the name in the top row switches coffeehouse, with a count of what is for you in the others; ▾ stays rooms', async ($, on) => {
+test('the name in the top row switches coffeehouse, with a dot when something is for you in the others; ▾ stays rooms', async ($, on) => {
   await house($, on, 'desktop', true, WITH_HOUSES)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  // The count sits beside the name alone: no banner under the top row.
+  // Beside the name, a dot and not the count: a count there reads as this
+  // coffeehouse's, while it is the others'. The name's label still says it.
+  expect((await texts(ui)).slice(0, 3)).toEqual(['work', '●', 'Visit your coffeehouse'])
+  expect((await texts(ui)).filter(t => t === '●')).toHaveLength(1)
+  const name = (await ui.findAll({ type: 'Button' })).find(b => /^to-houses(~\d+)?$/.test(String(b.key))) as { props?: { label?: string } } | undefined
+  expect(name?.props?.label).toBe('Your coffeehouses, 2 for you in the others')
+  // Nothing beside the name either: no banner under the top row.
   expect(await texts(ui)).not.toContain('2 for you in pricing')
   // ▾ lists this coffeehouse's rooms and nothing else.
   await pressKeyed(ui, 'to-rooms')
@@ -732,9 +738,22 @@ test('the name in the top row switches coffeehouse, with a count of what is for 
   expect(listed).toContain('✓')
   expect(listed).not.toContain('Quiet')
   expect(await ui.find({ type: 'Button', key: 'house-pricing' })).toBeTruthy()
+  // The menu gives each its own count, so the dot goes while it's open.
+  expect(await texts(ui)).not.toContain('●')
   // The name again closes it.
   await pressKeyed(ui, 'to-houses')
   expect(await ui.find({ type: 'Box', key: 'houses-menu' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('no dot beside the name when nothing is for you in the other coffeehouses', async ($, on) => {
+  const others = (WITH_HOUSES as unknown as { houses: Record<string, unknown>[] }).houses
+  await house($, on, 'desktop', true, { ...WITH_HOUSES, houses: others.map(o => ({ ...o, forMe: 0, ask: null })) } as unknown as Status)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await texts(ui)).not.toContain('●')
+  const name = (await ui.findAll({ type: 'Button' })).find(b => /^to-houses(~\d+)?$/.test(String(b.key))) as { props?: { label?: string } } | undefined
+  expect(name).toBeTruthy()
+  expect(name?.props?.label).toBe('Your coffeehouses')
   await ui.unmount()
 })
 
