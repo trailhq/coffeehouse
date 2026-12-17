@@ -233,7 +233,7 @@ function registerIfShared() {
   const room = store.room();
   if (!room || !store.state().connected) return;
   const listing = repoListing(room);
-  if (!listing) return;
+  if (!listing) return void unlistIfRefused(room);
   const key = `${store.dir}:${room.room}:${roomVisibility()}:${listing}`;
   if (registerTried?.key === key && Date.now() - registerTried.at < REGISTER_RETRY_MS) return;
   if ((room[listedField(listing)] ?? []).some((r) => r.endsWith(`:${roomVisibility()}`))) return;
@@ -245,6 +245,45 @@ function registerIfShared() {
       if (result === "off" || result === "unsupported") tried.at = Infinity;
     })
     .catch((err) => log(`coffeehouse: couldn't list the room under its repo: ${err.message}`));
+}
+
+// The person said no to the default listing after it was made (Take it off
+// the list in the pane sets repoShare to false): its ask-only listings come
+// off the relay, and the room forgets them once all are gone. Tried at most
+// once a minute, as listing is.
+let unlistTried = null;
+function unlistIfRefused(room) {
+  if (room.repoShare !== false || !(room.asked ?? []).length) return;
+  const key = `${store.dir}:${room.room}`;
+  if (unlistTried?.key === key && (unlistTried.busy || Date.now() - unlistTried.at < REGISTER_RETRY_MS)) return;
+  const tried = { key, at: Date.now(), busy: true };
+  unlistTried = tried;
+  void unregisterAsked(room, "on the person's no")
+    .then((gone) => {
+      const now = store.room();
+      if (gone && now?.room === room.room) store.saveRoom({ ...now, asked: [] });
+    })
+    .finally(() => {
+      tried.busy = false;
+      tried.at = Date.now();
+    });
+}
+
+// Takes a room's ask-only listings off its repo's list on the relay, one
+// repo key at a time. True when every one is gone (or the relay keeps no
+// list to take them off); false when the relay refused one, which is logged.
+async function unregisterAsked(room, why) {
+  const asked = Array.isArray(room.asked) ? room.asked : [];
+  let gone = true;
+  for (const key of new Set(asked.map((entry) => entry.split(":")[0]))) {
+    try {
+      await unregisterRepoRoom(room, key);
+    } catch (err) {
+      gone = false;
+      log(`coffeehouse: couldn't take the room off its repo's list ${why}: ${err.message}`);
+    }
+  }
+  return gone;
 }
 
 // Lists this folder's room under its repo on the relay (the repo directory),
@@ -2866,6 +2905,7 @@ function forgetRoomInMemory() {
   draftedDecisions = null;
   signIn = null;
   registerTried = null;
+  unlistTried = null;
   standingCodeRun = null;
   repoRooms = [];
 }
@@ -2880,13 +2920,7 @@ async function dropAskListings(left) {
   if (!asked.length) return;
   const elsewhere = membershipElsewhere(home, left.relayUrl, left.room, store.dir);
   if (elsewhere && elsewhere.member === left.member) return;
-  for (const key of new Set(asked.map((entry) => entry.split(":")[0]))) {
-    try {
-      await unregisterRepoRoom(left, key);
-    } catch (err) {
-      log(`coffeehouse: couldn't take the room off its repo's list on leaving: ${err.message}`);
-    }
-  }
+  await unregisterAsked(left, "on leaving");
 }
 
 // Tells the room's relay that this member left, so its name is free for

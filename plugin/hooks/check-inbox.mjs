@@ -87,7 +87,7 @@ import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
 import { heldReviews, insideDir, reviewAsksWaiting, reviewOf, reviewsRoot } from "../server/src/review.mjs";
 import { vetSkill } from "../server/src/review-skill.mjs";
 import { noteSessionFresh, notePrompt, nobodyThere, promptNote } from "../server/src/attended.mjs";
-import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
+import { autoJoinPlan, publishRoom, publishedHere, roomsHere, unlistRoom } from "../server/src/rooms.mjs";
 import { noteWakeSince, STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, noteAutomaticAnswer, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
 import { MAIN_ROOM, PENDING_MS, Store, claimMemberWake, closesAsk, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom, updateSettings } from "../server/src/store.mjs";
@@ -160,7 +160,7 @@ const NOTE_OFFER_MS = 60 * 60 * 1000;
 const NEWCOMER_MS = 10 * 60 * 1000;
 
 let emitted = false;
-const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "inside", "skill", "switch", "look", "prs", "guide"].includes(event);
+const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "unlist", "inside", "skill", "switch", "look", "prs", "guide"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 // The session's folder, as its hooks see it: the one it's in now, wherever
@@ -286,14 +286,20 @@ if (event === "person") {
 if (event === "rooms") {
   const found = roomsHere({ home: homeDir(), here: store.projectDir });
   // Listed for its repo with only whom to ask (the default): the pane's
-  // Share card says so.
-  const asked = (house.room()?.asked ?? []).length > 0;
+  // Share card says so. Not once the person took it off the list, while the
+  // server is still taking it off the relay.
+  const asked = house.room()?.repoShare !== false && (house.room()?.asked ?? []).length > 0;
   emit({ ...found, ...(asked && { here: { ...found.here, asked } }), ...(!house.room() && { listed: listedHere() }) });
   process.exit(0);
 }
 // The room pane's Share with the repo, pressed by the person.
 if (event === "publish") {
   emit(publishRoom(house));
+  process.exit(0);
+}
+// The room pane's Take it off the list, pressed by the person.
+if (event === "unlist") {
+  emit(unlistRoom(house));
   process.exit(0);
 }
 // The room pane's switcher: moves this folder to a room it already follows

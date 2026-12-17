@@ -12,6 +12,10 @@
 // 5. A repo that publishes its room by code: a clone joins from the file, a
 //    session joins it by itself, and after a rotation a member who pulls
 //    takes the new token from the newer code.
+// 6. A room started before the repo's first commit is listed once there is
+//    one, and taken off when its creator leaves.
+// 7. Take it off the list, in the pane: a listed room comes off its repo's
+//    list while its creator stays in it, and isn't listed again.
 //
 // Usage: node test/onboarding-e2e.mjs [relayUrl]
 
@@ -25,7 +29,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { codeForRepo, decodeInvite, encodeInvite } from "../src/invite.mjs";
 import { repoKeyOf, rootCommits } from "../src/repo.mjs";
-import { publishRoom } from "../src/rooms.mjs";
+import { publishRoom, unlistRoom } from "../src/rooms.mjs";
 import { Store } from "../src/store.mjs";
 import { CODE, inviteIn } from "./invite-of.mjs";
 
@@ -256,5 +260,23 @@ const m = await session(earlyClone);
 assert.doesNotMatch(await m.call("start", { name: "Mira", visibility: "public" }), /already has one/);
 console.log("listed after the first commit, unlisted on leaving ok");
 
-for (const s of [a, b2, c, d, x, p, q, r, e2, s1, f2, g, l, m]) await s.close();
+// 7. The pane's Take it off the list: the room stays, its listing goes, and
+// a reconnect doesn't list it again.
+const said = tmp("repo-");
+git(said, "init", "-q", "-b", "main");
+fs.writeFileSync(path.join(said, "README.md"), "hi");
+git(said, "add", ".");
+git(said, "commit", "-q", "-m", "first");
+const n = await session(said);
+await n.call("start", { name: "Nora", visibility: "public" });
+await until("Nora's room listed", () => (new Store(n.home, said).room()?.asked ?? []).length > 0);
+const saidRooms = async () => (await (await fetch(`${relay}/repos/${repoKeyOf(rootCommits(said)[0])}/rooms`)).json()).rooms;
+assert.equal((await saidRooms()).length, 1);
+assert.deepEqual(unlistRoom(new Store(n.home, said)), { ok: true });
+await until("the listing taken off", async () => (await saidRooms()).length === 0);
+await until("the room forgets it was listed", () => (new Store(n.home, said).room()?.asked ?? []).length === 0);
+assert.equal(new Store(n.home, said).room()?.repoShare, false, "still in the room, marked not to list");
+console.log("taken off the list from the pane ok");
+
+for (const s of [a, b2, c, d, x, p, q, r, e2, s1, f2, g, l, m, n]) await s.close();
 console.log("ONBOARDING E2E PASS");

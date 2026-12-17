@@ -1227,6 +1227,48 @@ test('a room of one in a repo that publishes none is offered to the repo, once',
   await ui.unmount()
 })
 
+// Listed for its repo by default (#226): the pane can take it off, from the
+// share card and, once that is gone, from a line of its own.
+test('a room listed for its repo with whom to ask can be taken off the list from the pane', async ($, on) => {
+  const toasts: string[] = []
+  const ran: string[][] = []
+  let rooms: object = { ...ROOMS, here: { ...ROOMS.here, published: false, asked: true }, open: [] }
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  await roomSession($, on, {
+    status: () => ({ ...STATUS, others: [], active: [], people: [STATUS.people[0]], memberCount: 1 }),
+    step: argv => {
+      ran.push([...argv])
+      if (argv.includes('unlist')) {
+        rooms = { ...rooms, here: { ...ROOMS.here, published: false } }
+        return { ok: true }
+      }
+      return argv.includes('rooms') ? rooms : undefined
+    },
+  })
+  await $.command.run({ command: 'house-classic', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', key: 'share-repo' })).toBeTruthy()
+  await ui.press({ key: 'unlist-repo' })
+  expect(ran.some(argv => argv.includes('unlist'))).toBe(true)
+  expect(toasts.at(-1)).toBe("Taken off infra's list. Teammates who start Coffeehouse there won't be told to ask you.")
+  expect(await ui.find({ type: 'Button', key: 'unlist-repo' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('a room of several listed for its repo says so in a line, with the way to take it off', async ($, on) => {
+  const rooms = { ...ROOMS, here: { ...ROOMS.here, published: false, asked: true }, open: [] }
+  await roomSession($, on, { status: () => STATUS, step: argv => (argv.includes('rooms') ? rooms : undefined) })
+  await $.command.run({ command: 'house-classic', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', key: 'share-repo' })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: 'Teammates who start Coffeehouse in infra are told to ask you.' })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'unlist-repo' })).toBeTruthy()
+  await ui.unmount()
+})
+
 // /house over Remote Control. FROM_PHONE: a command typed on the phone or the
 // web, as the engine marks it.
 const FROM_PHONE = { origin: { kind: 'bridge' }, presentation: { isFullscreen: false, columns: 80 } }
@@ -1681,7 +1723,9 @@ test('with no coffeehouse, the pane is two steps: Start makes one here, open to 
     '1',
     'Start a coffeehouse here',
     'Your name',
-    'It starts with one room, main. Only people you send the code to can join.',
+    // Said before Start is pressed: it is listed for the repo, with this
+    // person as whom to ask, and can be taken off (#226).
+    "It starts with one room, main. Teammates who start Coffeehouse in this repo are told to ask you to join; you can take it off that list once it's started.",
     '2',
     'Invite a teammate',
     'You get a code to send them as soon as step 1 is done.',

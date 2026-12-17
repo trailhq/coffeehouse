@@ -132,6 +132,19 @@ export function publishRoom(store, userHome = os.homedir()) {
   return { ok: true, file: REPO_ROOM_FILES[0], folder };
 }
 
+// The person said no to the default listing (the pane's Take it off the
+// list): the room is marked as not to be listed, and the server takes its
+// ask-only listings off the relay (see registerIfShared). A listing with the
+// room's invite, which the person chose, is left to Share with the repo's
+// own undoing (removing .coffeehouse.json).
+export function unlistRoom(store) {
+  const room = store.room();
+  if (!room) return { ok: false, why: "this folder isn't in a room" };
+  if (room.repoShare === true) return { ok: false, why: "it's shared with the repo, so it stays listed" };
+  store.saveRoom({ ...room, repoShare: false });
+  return { ok: true };
+}
+
 // What a repo file holds for this room: its id and code, the same code a
 // teammate is sent (see repoInvite), when this member has one and the relay
 // can be named in front of it; else the whole up1. invite, for a relay that
