@@ -21,7 +21,7 @@ test("the wrong key doesn't open it", async () => {
   await assert.rejects(openSnapshot(data, other.key));
 });
 
-test("the link is the site's /s page, with the key and the invite after #", () => {
+test("the link is the site's /s page, with the short code after # and its relay when it isn't the built-in one", () => {
   const builtIn = "https://relay.example";
   assert.equal(shareLink({ code: "K7QM-4XPA-9RTW-HD3F", relayUrl: builtIn, builtIn, env: { COFFEEHOUSE_SITE_URL: "https://x.test/" } }), "https://x.test/s#K7QM-4XPA-9RTW-HD3F");
   assert.equal(shareLink({ code: "K7QM-4XPA-9RTW-HD3F", relayUrl: builtIn, builtIn, env: {} }), "https://coffeehouse.trailhq.com/s#K7QM-4XPA-9RTW-HD3F");

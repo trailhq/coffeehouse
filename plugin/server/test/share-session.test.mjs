@@ -47,6 +47,10 @@ test("whether a relay keeps shared sessions is asked before anything is made", a
   assert.equal(await shareSupported("https://relay.example", answer(404, "no snapshot")), true);
   assert.equal(await shareSupported("https://relay.example", answer(404, OLD)), false);
   await assert.rejects(shareSupported("https://relay.example", async () => { throw new Error("down"); }), /couldn't reach/);
+  // Asked with a room id the relay turns away before making a room for it.
+  let asked;
+  await shareSupported("https://relay.example", async (url) => ((asked = String(url)), new Response("bad room id", { status: 400 })));
+  assert.match(asked, /\/rooms\/[^/]*[^a-z0-9/][^/]*\/snapshot$/);
 });
 
 test("shares are kept in the Coffeehouse folder, one per coffeehouse", () => {
@@ -158,6 +162,26 @@ test("tool and stop hooks add nothing of the person's while a visitor's turn run
   run("prompt", { input: { prompt: "what did they ask?" } });
   ask(4);
   assert.match(run("tool", { input: { tool_name: "Bash", tool_input: {} } }), /Prats/);
+});
+
+test("a visitor's turn ends at its stop: the next turn, whoever starts it, has the hooks back", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { Store } = await import("../src/store.mjs");
+  const { inShareTurn } = await import("../src/share-wake.mjs");
+  const HOOK = new URL("../../hooks/check-inbox.mjs", import.meta.url).pathname;
+  const { home } = await shareWith([{ seq: 2, from: "Maint", body: "q" }]);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ch-sharedir-"));
+  new Store(home, dir).saveRoom({ relayUrl: "https://relay.example", room: "r1", token: "t", key: "k", name: "Me" });
+  const run = (event, extra = {}) =>
+    execFileSync(process.execPath, [HOOK, event, ...(extra.args ?? [])], {
+      input: JSON.stringify({ cwd: dir, session_id: "s-anay", ...extra.input }),
+      env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, CLAUDE_PROJECT_DIR: dir, CLAUDE_PID: "", CLAUDE_PLUGIN_DATA: "" },
+    }).toString();
+  run("session");
+  run("share-wake", { args: ["s-anay"] });
+  assert.equal(inShareTurn(home, "s-anay"), true);
+  assert.equal(run("stop").trim(), "", "its own stop still adds nothing");
+  assert.equal(inShareTurn(home, "s-anay"), false, "and ends the visitor's turn");
 });
 
 test("a message that came in while the session answered another still wakes it; a visitor's away or back doesn't", async () => {

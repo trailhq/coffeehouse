@@ -40457,6 +40457,7 @@ var StdioServerTransport = class {
 import { execFileSync as execFileSync3, spawn as spawn4 } from "node:child_process";
 import { createHash as createHash6, randomBytes as randomBytes4 } from "node:crypto";
 import fs9 from "node:fs";
+import os6 from "node:os";
 import path12 from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -41299,18 +41300,18 @@ function sharePreviews(home2) {
     return {};
   }
 }
-function noteSharePreview(home2, key, { session, count, drop }, now = Date.now()) {
+function noteSharePreview(home2, key, { session, count, drop, name = null }, now = Date.now()) {
   const id = `${session ?? ""}:${key}`;
   const kept = Object.entries(sharePreviews(home2)).filter(([k, v]) => k !== id && now - (v?.at ?? 0) < SHARE_PREVIEW_MS);
   fs2.mkdirSync(home2, { recursive: true, mode: DIR_MODE });
   const file2 = path2.join(home2, SHARE_PREVIEWS_FILE);
   const tmp = `${file2}.${process.pid}.tmp`;
-  fs2.writeFileSync(tmp, JSON.stringify(Object.fromEntries([[id, { count, drop: drop === true, at: now }], ...kept])), { mode: FILE_MODE });
+  fs2.writeFileSync(tmp, JSON.stringify(Object.fromEntries([[id, { count, drop: drop === true, name, at: now }], ...kept])), { mode: FILE_MODE });
   fs2.renameSync(tmp, file2);
 }
 function sharePreview(home2, key, session, now = Date.now()) {
   const v = sharePreviews(home2)[`${session ?? ""}:${key}`];
-  return v && Number.isInteger(v.count) && now - (v.at ?? 0) < SHARE_PREVIEW_MS ? { count: v.count, drop: v.drop === true } : null;
+  return v && Number.isInteger(v.count) && now - (v.at ?? 0) < SHARE_PREVIEW_MS ? { count: v.count, drop: v.drop === true, name: typeof v.name === "string" ? v.name : null } : null;
 }
 function dropShare(home2, room) {
   writeShares(
@@ -44299,10 +44300,11 @@ async function leaveRoom(room, fetchImpl = fetch) {
   if (res.status === 404 && !/no such room/.test(why)) return RELAY_FALLBACK.test(why) ? "unsupported" : "unreachable";
   throw new Error(why || `the relay answered ${res.status}`);
 }
+var PROBE_ROOM = "probe-not-a-room";
 async function shareSupported(relayUrl, fetchImpl = fetch) {
   let res;
   try {
-    res = await relayFetch(relayUrl, `/rooms/${"0".repeat(24)}/snapshot`, { method: "GET" }, fetchImpl);
+    res = await relayFetch(relayUrl, `/rooms/${PROBE_ROOM}/snapshot`, { method: "GET" }, fetchImpl);
   } catch {
     throw new Error(`couldn't reach ${relayUrl}`);
   }
@@ -45243,12 +45245,20 @@ var RelayConnection = class {
 
 // src/snapshot.mjs
 import path10 from "node:path";
+
+// src/share-wake.mjs
+var SHARE_WAKE_MARK = "the coffeehouse of the session your user shared";
+var SHARE_TURN_MS = 15 * 6e4;
+
+// src/snapshot.mjs
+var KEY_NAMED = /[\w.-]*(?:api[_-]?key|secret|token|password|passwd|auth|credentials?|access[_-]?key)[\w.-]*["']?\s*[:=]\s*(?<q>["']?)(?<v>[^\s"',}]{8,})/i;
+var isCode = (m) => !m.groups?.q && (/\(/.test(m.groups.v) || /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(m.groups.v));
 var BLANK = [
   ...SECRETS.filter((re) => !/PRIVATE KEY/.test(re.source)),
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/,
   /\b(?:npm_|hf_)[A-Za-z0-9]{20,}/,
   /\bBearer\s+(?<v>[A-Za-z0-9._~+\/-]{16,}=*)/,
-  /[\w.-]*(?:api[_-]?key|secret|token|password|passwd|auth|credentials?|access[_-]?key)[\w.-]*["']?\s*[:=]\s*["']?(?<v>[^\s"',}]{8,})/i
+  KEY_NAMED
 ];
 var INVITES = [/\bup\d+\.[A-Za-z0-9_-]{16,}/, /\b[0-9A-HJKMNP-TV-Z]{4}(?:-[0-9A-HJKMNP-TV-Z]{4}){3}\b/i];
 var COFFEEHOUSE_TOOL = /coffeehouse/i;
@@ -45262,9 +45272,14 @@ var REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 var COMMAND = /^\s*<(?:command-name|command-message|local-command-[a-z-]+)>/;
 var MAX_RESULT = 2e4;
 var PATH_KEYS = ["file_path", "notebook_path", "path"];
-function buildSnapshot(jsonlText, { repoDir, title = null } = {}) {
+function buildSnapshot(jsonlText, { repoDir, home: home2 = null, title = null } = {}) {
   const removed = { context: 0, secrets: 0, coffeehouse: 0 };
   const entries2 = [];
+  const counts = [];
+  const add = (entry) => {
+    counts.push({ ...removed });
+    entries2.push(entry);
+  };
   const pending = /* @__PURE__ */ new Map();
   const leftOut = /* @__PURE__ */ new Set();
   let aiTitle = null;
@@ -45278,6 +45293,7 @@ function buildSnapshot(jsonlText, { repoDir, title = null } = {}) {
     for (const re of [...BLANK, ...INVITES]) {
       const flags = [.../* @__PURE__ */ new Set([...re.flags, "g", "d"])].join("");
       for (const m of t.matchAll(new RegExp(re.source, flags))) {
+        if (re === KEY_NAMED && isCode(m)) continue;
         spans.push(m.indices.groups?.v ?? [m.index, m.index + m[0].length]);
         if (INVITES.includes(re)) invites++;
       }
@@ -45322,12 +45338,12 @@ function buildSnapshot(jsonlText, { repoDir, title = null } = {}) {
     const blocks = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
     for (const b of blocks) {
       if (b?.type === "text") {
-        if (o.type === "user" && COMMAND.test(b.text ?? "")) {
+        if (o.type === "user" && (COMMAND.test(b.text ?? "") || String(b.text ?? "").includes(WAKE_MARK2) || String(b.text ?? "").includes(SHARE_WAKE_MARK))) {
           removed.context++;
           continue;
         }
         const text2 = clean(b.text);
-        if (text2) entries2.push({ kind: o.type, text: text2, at });
+        if (text2) add({ kind: o.type, text: text2, at });
       } else if (b?.type === "tool_use" && o.type === "assistant") {
         if (coffeehouseStep(String(b.name ?? ""), b.input)) {
           removed.coffeehouse++;
@@ -45335,7 +45351,7 @@ function buildSnapshot(jsonlText, { repoDir, title = null } = {}) {
           continue;
         }
         const entry = { kind: "tool", tool: String(b.name ?? "tool"), input: cleanInput(b.input ?? {}), at };
-        entries2.push(entry);
+        add(entry);
         if (b.id) pending.set(b.id, entry);
       } else if (b?.type === "tool_result" && o.type === "user") {
         if (leftOut.has(b.tool_use_id)) continue;
@@ -45349,29 +45365,67 @@ function buildSnapshot(jsonlText, { repoDir, title = null } = {}) {
       }
     }
   }
-  return { version: 1, title: title ?? aiTitle, entries: entries2, removed, outside: outsideOf(entries2, repoDir) };
+  const outside = outsideOf(entries2, repoDir, home2);
+  const local = localPaths(repoDir, home2);
+  const snapshot = {
+    version: 1,
+    title: title ?? aiTitle,
+    entries: entries2.map((e) => local(e)),
+    removed,
+    outside: outside.map((o) => ({ ...o, path: local(o.path) }))
+  };
+  Object.defineProperty(snapshot, "counts", { value: counts, enumerable: false });
+  return snapshot;
+}
+function localPaths(repoDir, home2) {
+  const swaps = [];
+  if (repoDir) swaps.push([path10.resolve(repoDir) + "/", ""], [path10.resolve(repoDir), "."]);
+  if (home2) swaps.push([path10.resolve(home2) + "/", "~/"], [path10.resolve(home2), "~"]);
+  const one = (t) => swaps.reduce((acc, [from, to]) => acc.split(from).join(to), t);
+  const local = (v) => typeof v === "string" ? one(v) : Array.isArray(v) ? v.map(local) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, local(x)])) : v;
+  return local;
 }
 function resultText(content) {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
   return content.map((c) => c?.type === "text" ? c.text : c?.type === "image" ? "[image]" : "").filter(Boolean).join("\n");
 }
-function outsideOf(entries2, repoDir) {
+var SHELL_PATH = /(?:^|[\s"'=(<>|;&])((?:~|\/)[^\s"'|;&<>()]*)/g;
+function outsideOf(entries2, repoDir, home2) {
   const root = repoDir ? path10.resolve(repoDir) : null;
   const out = [];
+  const outsideRoot = (p) => {
+    const abs = p.startsWith("~") ? home2 ? path10.join(home2, p.slice(1)) : null : p;
+    if (!abs) return true;
+    const rel = path10.relative(root, path10.resolve(abs));
+    return rel.startsWith("..") || path10.isAbsolute(rel);
+  };
   entries2.forEach((e, index) => {
     if (e.kind !== "tool" || !root) return;
+    const seen = /* @__PURE__ */ new Set();
+    const flag = (p) => {
+      if (seen.has(p)) return;
+      seen.add(p);
+      out.push({ index, path: p });
+    };
     for (const key of PATH_KEYS) {
       const p = e.input?.[key];
-      if (typeof p !== "string" || !path10.isAbsolute(p)) continue;
-      const rel = path10.relative(root, path10.resolve(p));
-      if (rel.startsWith("..") || path10.isAbsolute(rel)) out.push({ index, path: p });
+      if (typeof p === "string" && path10.isAbsolute(p) && outsideRoot(p)) flag(p);
+    }
+    const command = e.input?.command;
+    if (typeof command === "string") {
+      for (const m of command.matchAll(SHELL_PATH)) {
+        const p = m[1];
+        if (p === "/" || p === "~" || p.startsWith("/dev/") || !(p.startsWith("/") || p.startsWith("~/"))) continue;
+        if (outsideRoot(p)) flag(p);
+      }
     }
   });
   return out;
 }
 function firstEntries(snapshot, count) {
-  return { ...snapshot, entries: snapshot.entries.slice(0, count), outside: snapshot.outside.filter((o) => o.index < count) };
+  const removed = snapshot.counts?.[count] ?? snapshot.removed;
+  return { version: snapshot.version, title: snapshot.title, entries: snapshot.entries.slice(0, count), removed, outside: snapshot.outside.filter((o) => o.index < count) };
 }
 function dropEntries(snapshot, indexes) {
   const drop = new Set(indexes);
@@ -46240,16 +46294,17 @@ tool(
       return fail(`Couldn't read this session's transcript (${err.message}). Nothing was shared.`);
     }
     const callKey = shareCallKey({ topic, summary });
-    let snapshot = buildSnapshot(jsonl, { repoDir: repoTop(store.projectDir) ?? store.projectDir, title: topic });
+    let snapshot = buildSnapshot(jsonl, { repoDir: repoTop(store.projectDir) ?? store.projectDir, home: os6.homedir(), title: topic });
     const seen = confirm ? sharePreview(home, callKey, session_id) : null;
     if (confirm && !seen) return fail("Nothing was shared: a share needs its preview first. Call without confirm, show your user the preview, and share only after they say yes to it.");
     if (seen && seen.drop !== (drop_outside === true)) return fail("Nothing was shared: the preview your user saw was made with drop_outside " + (seen.drop ? "on" : "off") + ". Preview again with the choice they made, and share after their yes to that.");
+    if (seen?.name && seen.name !== name) return fail(`Nothing was shared: the preview your user saw had the name "${seen.name}". Preview again with the name they chose, and share after their yes to that.`);
     if (seen) snapshot = firstEntries(snapshot, seen.count);
     const count = snapshot.entries.length;
     if (drop_outside) snapshot = dropEntries(snapshot, snapshot.outside.map((o) => o.index));
     if (!snapshot.entries.length) return fail("This session has nothing to share yet.");
     if (!confirm) {
-      noteSharePreview(home, callKey, { session: session_id, count, drop: drop_outside === true });
+      noteSharePreview(home, callKey, { session: session_id, count, drop: drop_outside === true, name });
       return text(previewText({ snapshot, name, topic, summary }));
     }
     const relayUrl = newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY }).url;
@@ -46286,7 +46341,7 @@ tool(
     fs9.mkdirSync(folder, { recursive: true, mode: 448 });
     new Store(home, folder).saveRoom(room);
     const houseName = path12.basename(folder);
-    let link;
+    let link, joinCommand;
     try {
       const h = otherHouses(home, store.room() ? store : null).find((x) => x.key === houseKey(room));
       if (!h) throw new Error("its folder wasn't found");
@@ -46299,17 +46354,19 @@ tool(
       const uploaded = await uploadCode(room, { lookup: await codeLookup(code), sealed: await sealInvite(code, invite, { by: name, house: topic, snapshotKey: sealed.key }) });
       if (uploaded !== "ok") throw new Error(`the relay didn't keep its code (${uploaded})`);
       link = shareLink({ code, relayUrl, builtIn: BUILT_IN_RELAY });
+      joinCommand = `npx @trailhq/coffeehouse join ${relayPrefix(relayUrl, BUILT_IN_RELAY)}${code}`;
     } catch (err) {
       dropHouse(houseKey(room));
       return undo(`Couldn't open the shared session's coffeehouse (${err.message}).`);
     }
-    saveShare(home, { room: room.room, relayUrl, folder, session: typeof session_id === "string" && session_id ? session_id : null, name, topic, link, createdAt: Date.now() });
+    saveShare(home, { room: room.room, relayUrl, member: room.member, folder, session: typeof session_id === "string" && session_id ? session_id : null, name, topic, link, createdAt: Date.now() });
     return text(
       [
         `Shared. The link: ${link}`,
+        `Or, to join from a terminal: ${joinCommand}`,
         `Anyone with it sees this session and can join its coffeehouse, "${houseName}", with npx to ask about it. This session answers there while it's open.`,
         "Close it any time with /coffeehouse:close-share: the page then says it was closed.",
-        "Give the user the link exactly as it is: the code after # is what opens it."
+        "Give the user the link and the command exactly as they are, each in a code block: the code is what opens them."
       ].filter(Boolean).join("\n")
     );
   }
@@ -46333,8 +46390,9 @@ tool(
 ${list}`);
     }
     const s = hits[0];
-    const room = new Store(home, s.folder).room();
-    if (room) {
+    const room = new Store(home, s.folder).room() ?? (s.member && s.relayUrl ? { relayUrl: s.relayUrl, room: s.room, member: s.member } : null);
+    if (!room) return fail("Couldn't close it: this share's coffeehouse details are missing on this computer, so the relay can't be asked. Nothing changed, and its page is still up.");
+    {
       let closed;
       try {
         closed = await closeHouse(room);

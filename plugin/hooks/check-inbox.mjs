@@ -169,7 +169,12 @@ const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 // coffeehouses, notices meant for them) goes into a turn a stranger steers.
 if (event === "prompt" && isShareWake(input.prompt)) process.exit(0);
 // The tool and stop hooks of that turn likewise; the person typing ends it.
-if ((event === "tool" || event === "stop") && inShareTurn(homeDir(), input.session_id)) process.exit(0);
+if ((event === "tool" || event === "stop") && inShareTurn(homeDir(), input.session_id)) {
+  // A visitor's turn ends at its stop: whatever starts the next one, a
+  // teammate's wake or the person, gets the hooks back.
+  if (event === "stop") markShareTurn(homeDir(), input.session_id, false);
+  process.exit(0);
+}
 if (event === "prompt" && typeof input.session_id === "string") markShareTurn(homeDir(), input.session_id, false);
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 // The session's folder, as its hooks see it: the one it's in now, wherever
@@ -1542,7 +1547,7 @@ function printStatus() {
     // Outside a room the line says Coffeehouse is here: the folder (what a
     // person hides the line for), and whether its repo has a room to join.
     const news = otherHousesNews();
-    emit({ inRoom: false, dir: store.projectDir ?? null, offer: roomOffered(), ...(news.length && { otherHouses: news }), ...(shares(homeDir()).length > 0 && { sharesOpen: true }) });
+    emit({ inRoom: false, dir: store.projectDir ?? null, offer: roomOffered(), ...(news.length && { otherHouses: news }), ...(shares(homeDir()).length > 0 && { sharesOpen: true, shareSessions: shares(homeDir()).map((x) => x.session).filter((x) => typeof x === "string") }) });
     return;
   }
   const s = store.state();
@@ -1678,7 +1683,7 @@ function printStatus() {
     ...(shares(homeDir()).some((x) => x.room === room.room) && { shared: true }),
     // Any session this person shared is open: the module then asks
     // (share-wake) whether a visitor's message there wakes this session.
-    ...(shares(homeDir()).length > 0 && { sharesOpen: true }),
+    ...(shares(homeDir()).length > 0 && { sharesOpen: true, shareSessions: shares(homeDir()).map((x) => x.session).filter((x) => typeof x === "string") }),
     connected: Boolean(s.connected),
     others,
     // Who came into the room for the first time, and when: the line above

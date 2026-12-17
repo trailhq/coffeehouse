@@ -105,6 +105,10 @@ note();
 const changed = await anay.call("share_session", { ...share, drop_outside: true, confirm: true });
 assert.equal(changed.isError, true, "leaving out steps the preview showed needs a new preview");
 assert.match(changed.text, /preview/i);
+note();
+const renamed = await anay.call("share_session", { ...share, name: "Someone Else", confirm: true });
+assert.equal(renamed.isError, true, "the first message goes out under the name the preview showed");
+assert.match(renamed.text, /name/i);
 assert.match(preview, /^Nothing is shared yet\./);
 assert.match(preview, /\/etc\/hosts/, "the file from outside the repo is named");
 assert.match(preview, /Anay invited you to collaborate on the parser crash on empty input\./);
@@ -120,6 +124,7 @@ assert.ok(link, done);
 // page reads it: the code's lookup finds the sealed invite on the relay, the
 // code opens it, and the invite holds the room and the snapshot's key.
 const invite = link.split("#")[1];
+assert.ok(done.includes(`npx @trailhq/coffeehouse join ${invite}`), "the person is given the join command too");
 const code = invite.split("/").at(-1);
 assert.match(code, /^[0-9A-Z]{4}(-[0-9A-Z]{4}){3}$/, "a short code");
 assert.equal(invite, `${new URL(relay).origin}/${code}`);
@@ -190,7 +195,9 @@ await onOld.client.close();
 old.close();
 console.log("4 ok: an older relay is refused before anything is made");
 
-// 5. Closing the share closes its coffeehouse.
+// 5. Closing the share closes its coffeehouse, even with the share's own
+// room file gone: the share's record is enough to reach its relay.
+fs.rmSync(path.join(new Store(anayHome, saved.folder).dir, "room.json"), { force: true });
 const closed = await anay.ok("close_share", {});
 assert.match(closed, /^Closed\./);
 assert.equal((await fetch(new URL(`/rooms/${room}/snapshot`, relayUrl))).status, 410);

@@ -14,6 +14,7 @@ import { z } from "zod";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { newKey } from "./crypto.mjs";
@@ -1128,18 +1129,19 @@ tool(
       return fail(`Couldn't read this session's transcript (${err.message}). Nothing was shared.`);
     }
     const callKey = shareCallKey({ topic, summary });
-    let snapshot = buildSnapshot(jsonl, { repoDir: repoTop(store.projectDir) ?? store.projectDir, title: topic });
+    let snapshot = buildSnapshot(jsonl, { repoDir: repoTop(store.projectDir) ?? store.projectDir, home: os.homedir(), title: topic });
     // The yes is to the preview the person saw: shared is exactly what it
     // showed, never what the session did after it.
     const seen = confirm ? sharePreview(home, callKey, session_id) : null;
     if (confirm && !seen) return fail("Nothing was shared: a share needs its preview first. Call without confirm, show your user the preview, and share only after they say yes to it.");
     if (seen && seen.drop !== (drop_outside === true)) return fail("Nothing was shared: the preview your user saw was made with drop_outside " + (seen.drop ? "on" : "off") + ". Preview again with the choice they made, and share after their yes to that.");
+    if (seen?.name && seen.name !== name) return fail(`Nothing was shared: the preview your user saw had the name "${seen.name}". Preview again with the name they chose, and share after their yes to that.`);
     if (seen) snapshot = firstEntries(snapshot, seen.count);
     const count = snapshot.entries.length;
     if (drop_outside) snapshot = dropEntries(snapshot, snapshot.outside.map((o) => o.index));
     if (!snapshot.entries.length) return fail("This session has nothing to share yet.");
     if (!confirm) {
-      noteSharePreview(home, callKey, { session: session_id, count, drop: drop_outside === true });
+      noteSharePreview(home, callKey, { session: session_id, count, drop: drop_outside === true, name });
       return text(previewText({ snapshot, name, topic, summary }));
     }
 
@@ -1182,7 +1184,7 @@ tool(
     // Into the room (the relay takes a code only from a member), then its
     // first message, then the short code that opens both the page and the
     // room: the invite it seals carries the snapshot's key.
-    let link;
+    let link, joinCommand;
     try {
       const h = otherHouses(home, store.room() ? store : null).find((x) => x.key === houseKey(room));
       if (!h) throw new Error("its folder wasn't found");
@@ -1195,17 +1197,21 @@ tool(
       const uploaded = await uploadCode(room, { lookup: await codeLookup(code), sealed: await sealInvite(code, invite, { by: name, house: topic, snapshotKey: sealed.key }) });
       if (uploaded !== "ok") throw new Error(`the relay didn't keep its code (${uploaded})`);
       link = shareLink({ code, relayUrl, builtIn: BUILT_IN_RELAY });
+      joinCommand = `npx @trailhq/coffeehouse join ${relayPrefix(relayUrl, BUILT_IN_RELAY)}${code}`;
     } catch (err) {
       dropHouse(houseKey(room));
       return undo(`Couldn't open the shared session's coffeehouse (${err.message}).`);
     }
-    saveShare(home, { room: room.room, relayUrl, folder, session: typeof session_id === "string" && session_id ? session_id : null, name, topic, link, createdAt: Date.now() });
+    // The member secret too: closing reaches the relay with it even if the
+    // share's own folder is gone.
+    saveShare(home, { room: room.room, relayUrl, member: room.member, folder, session: typeof session_id === "string" && session_id ? session_id : null, name, topic, link, createdAt: Date.now() });
     return text(
       [
         `Shared. The link: ${link}`,
+        `Or, to join from a terminal: ${joinCommand}`,
         `Anyone with it sees this session and can join its coffeehouse, "${houseName}", with npx to ask about it. This session answers there while it's open.`,
         "Close it any time with /coffeehouse:close-share: the page then says it was closed.",
-        "Give the user the link exactly as it is: the code after # is what opens it.",
+        "Give the user the link and the command exactly as they are, each in a code block: the code is what opens them.",
       ]
         .filter(Boolean)
         .join("\n"),
@@ -1232,8 +1238,10 @@ tool(
       return text(`${want ? `No single share matches "${share}".` : "More than one session is shared."} Ask the user which to close, then call again with share set to its topic:\n${list}`);
     }
     const s = hits[0];
-    const room = new Store(home, s.folder).room();
-    if (room) {
+    // The share's own room file, or what the share's record kept of it.
+    const room = new Store(home, s.folder).room() ?? (s.member && s.relayUrl ? { relayUrl: s.relayUrl, room: s.room, member: s.member } : null);
+    if (!room) return fail("Couldn't close it: this share's coffeehouse details are missing on this computer, so the relay can't be asked. Nothing changed, and its page is still up.");
+    {
       let closed;
       try {
         closed = await closeHouse(room);

@@ -52,6 +52,9 @@ type Status = {
   // A session this person shared (share_session) is open: only then is
   // check-inbox asked whether a visitor's message there should wake this one.
   sharesOpen?: boolean
+  // The sessions those shares came from; when given, only they look for a
+  // visitor's message (an older hook script doesn't say).
+  shareSessions?: string[]
   inRoom: boolean
   // The room inside the coffeehouse this folder is in ("main" for its
   // first), and the other rooms it follows. Absent from an older script.
@@ -1175,7 +1178,7 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
   }
   const seq = wakeFor(s, seen, { ...session, typing })
   seen.isFirstPoll = false
-  if (seq === undefined) return s.sharesOpen === true ? shareWake($, session, typing, unattended) : undefined
+  if (seq === undefined) return s.sharesOpen === true ? shareWake($, s, session, typing, unattended) : undefined
   // Another session in this project folder may have woken for it already.
   // The rules go with the claim, for the prompt hook to give the woken turn:
   // only this module knows whether the room pane is on screen.
@@ -1208,10 +1211,11 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
 // are in its prompt: they are about that coffeehouse alone, which the
 // prompt hook (about this folder's room) doesn't know.
 type ShareWake = { house: string; seq: number; from: string; topic: string; name: string }
-async function shareWake($: EngineInterface, session: Omit<Session, 'typing'>, typing: boolean, unattended: Unattended): Promise<void> {
+async function shareWake($: EngineInterface, status: Status, session: Omit<Session, 'typing'>, typing: boolean, unattended: Unattended): Promise<void> {
   if (!session.interactive || session.busy || typing || unattended.next || unattended.now) return
   const id = await sessionId($)
   if (!id) return
+  if (Array.isArray(status.shareSessions) && !status.shareSessions.includes(id)) return
   const said = (await inbox($, ['share-wake', id]).catch(() => null)) as { wake?: ShareWake | null } | null
   const w = said?.wake
   if (!w || typeof w.house !== 'string') return

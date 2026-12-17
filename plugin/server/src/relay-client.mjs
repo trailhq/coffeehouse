@@ -148,10 +148,13 @@ export async function leaveRoom(room, fetchImpl = fetch) {
 // Whether a relay keeps shared sessions: an older one answers the snapshot's
 // address with its fallback. Asked before anything is made there, so nothing
 // is left behind on a relay that can't keep the snapshot.
+// A room id no relay accepts: a newer relay answers 400 without making a
+// room for it, an older one 404s the path it doesn't know.
+const PROBE_ROOM = "probe-not-a-room";
 export async function shareSupported(relayUrl, fetchImpl = fetch) {
   let res;
   try {
-    res = await relayFetch(relayUrl, `/rooms/${"0".repeat(24)}/snapshot`, { method: "GET" }, fetchImpl);
+    res = await relayFetch(relayUrl, `/rooms/${PROBE_ROOM}/snapshot`, { method: "GET" }, fetchImpl);
   } catch {
     throw new Error(`couldn't reach ${relayUrl}`);
   }

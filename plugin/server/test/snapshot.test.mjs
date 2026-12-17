@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
-import { buildSnapshot, dropEntries } from "../src/snapshot.mjs";
+import { buildSnapshot, dropEntries, firstEntries } from "../src/snapshot.mjs";
 
 const jsonl = fs.readFileSync(new URL("./fixtures/transcript.jsonl", import.meta.url), "utf8");
 const snap = () => buildSnapshot(jsonl, { repoDir: "/x/repo" });
@@ -24,7 +24,7 @@ test("what the person and the agent said stays, in order", () => {
 });
 
 test("a tool call and its result are one step", () => {
-  const read = snap().entries.find((e) => e.kind === "tool" && e.input.file_path === "/x/repo/src/parse.js");
+  const read = snap().entries.find((e) => e.kind === "tool" && e.input.file_path === "src/parse.js");
   assert.equal(read.tool, "Read");
   assert.equal(read.result, "function parse(s) { return s[0]; }");
   const hosts = snap().entries.find((e) => e.kind === "tool" && e.input.file_path === "/etc/hosts");
@@ -170,4 +170,83 @@ test("an invite or a join code anywhere in the session is removed", () => {
   const text = s.entries.map((e) => e.text).join("\n");
   assert.doesNotMatch(text, /K7QM|up1\.|ABCD-EFGH/);
   assert.match(text, /join \[removed\]/);
+});
+
+test("a shell command that reads a file outside the repo is flagged like a Read, and drops with it", () => {
+  const s = buildSnapshot(
+    lines(
+      call("a", "Bash", { command: "cat /etc/hosts | head" }),
+      result("a", "127.0.0.1 localhost"),
+      call("b", "Bash", { command: "cat ~/notes/private.md" }),
+      result("b", "my notes"),
+      call("c", "Bash", { command: "cat /x/repo/src/parse.js && ls src" }),
+      result("c", "ok"),
+    ),
+    { repoDir: "/x/repo", home: "/home/me" },
+  );
+  assert.deepEqual(
+    s.outside.map((o) => [o.index, o.path]),
+    [
+      [0, "/etc/hosts"],
+      [1, "~/notes/private.md"],
+    ],
+  );
+  assert.deepEqual(dropEntries(s, s.outside.map((o) => o.index)).entries.map((e) => e.input.command), ["cat src/parse.js && ls src"]);
+});
+
+test("paths name the repo's files from its top and the home folder as ~, so the page doesn't show who or where", () => {
+  const s = buildSnapshot(
+    lines(
+      call("a", "Read", { file_path: "/home/me/code/repo/src/parse.js" }),
+      result("a", "error at /home/me/code/repo/src/parse.js:3 (see /home/me/.npmrc)"),
+      { type: "assistant", message: { content: [{ type: "text", text: "Fixed /home/me/code/repo/src/parse.js." }] } },
+    ),
+    { repoDir: "/home/me/code/repo", home: "/home/me" },
+  );
+  assert.equal(s.entries[0].input.file_path, "src/parse.js");
+  assert.equal(s.entries[0].result, "error at src/parse.js:3 (see ~/.npmrc)");
+  assert.equal(s.entries[1].text, "Fixed src/parse.js.");
+  assert.doesNotMatch(JSON.stringify(s), /\/home\/me/);
+});
+
+test("Coffeehouse's wake prompts aren't shown as if the person typed them", async () => {
+  const { WAKE_MARK } = await import("../src/wake.mjs");
+  const { SHARE_WAKE_MARK } = await import("../src/share-wake.mjs");
+  const s = buildSnapshot(
+    lines(
+      { type: "user", message: { content: `The coffeehouse plugin sent a message: 1 message ${WAKE_MARK}.` } },
+      { type: "user", message: { content: `A visitor asked in ${SHARE_WAKE_MARK}.` } },
+      { type: "user", message: { content: "what's next?" } },
+    ),
+    { repoDir: "/x/repo" },
+  );
+  assert.deepEqual(s.entries.map((e) => e.text), ["what's next?"]);
+  assert.equal(s.removed.context, 2);
+});
+
+test("code that names a token is kept; only a literal value is removed", () => {
+  for (const [text, kept] of [
+    ["const token = getToken()", "const token = getToken()"],
+    ["password = user.password", "password = user.password"],
+  ]) {
+    assert.equal(buildSnapshot(withResult(text), { repoDir: "/x/repo" }).entries[0].result, kept, text);
+  }
+  assert.doesNotMatch(buildSnapshot(withResult('const token = "abcd1234efgh5678"'), { repoDir: "/x/repo" }).entries[0].result, /abcd1234/);
+});
+
+test("the first entries carry what was removed up to them, so the page counts what the preview counted", () => {
+  const s = buildSnapshot(
+    lines(
+      { type: "user", message: { content: "one" } },
+      { type: "attachment" },
+      { type: "user", message: { content: "two" } },
+      { type: "attachment" },
+      { type: "attachment" },
+    ),
+    { repoDir: "/x/repo" },
+  );
+  assert.equal(s.removed.context, 3);
+  const first = firstEntries(s, 1);
+  assert.equal(first.removed.context, 1);
+  assert.deepEqual(Object.keys(first).sort(), ["entries", "outside", "removed", "title", "version"]);
 });

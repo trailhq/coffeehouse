@@ -58,8 +58,8 @@ export function shareWakeFor(home, session) {
 
 // Which sessions are in a turn a visitor started: the tool and stop hooks add
 // nothing of the person's there. Marked when the wake is claimed, cleared
-// when the person next types in that session, and good for fifteen minutes
-// at most.
+// when that turn stops or the person next types in that session, and good
+// for fifteen minutes at most.
 const SHARE_TURNS_FILE = "share-turns.json";
 const SHARE_TURN_MS = 15 * 60_000;
 

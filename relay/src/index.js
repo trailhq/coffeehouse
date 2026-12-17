@@ -799,6 +799,8 @@ export class Room extends DurableObject {
       this.sql.exec(`DELETE FROM messages`);
       this.sql.exec(`DELETE FROM room_messages`);
     }
+    // Its codes say it was closed, rather than open nothing.
+    await this.retireCodes(CLOSED);
     this.closeWhere(() => true, 4003, CLOSED);
     return new Response(null, { status: 204 });
   }
@@ -1347,8 +1349,18 @@ export class Room extends DurableObject {
   async fetch(request) {
     const url = new URL(request.url);
     if (request.method === "POST" && url.pathname.endsWith("/close")) return this.close(request);
-    // A closed coffeehouse lets nobody in and keeps nothing to read.
-    if (this.meta("closed_at")) return new Response(CLOSED, { status: 410 });
+    // A closed coffeehouse lets nobody in and keeps nothing to read. A
+    // connection is taken and closed with 4003, which every plugin stops on;
+    // an older one retries a 410 for ever.
+    if (this.meta("closed_at")) {
+      if (request.headers.get("Upgrade")?.toLowerCase() === "websocket" && url.pathname.endsWith("/ws")) {
+        const [client, server] = Object.values(new WebSocketPair());
+        server.accept();
+        server.close(4003, CLOSED);
+        return new Response(null, { status: 101, webSocket: client });
+      }
+      return new Response(CLOSED, { status: 410 });
+    }
     if (request.method === "POST" && url.pathname.endsWith("/sign-in")) return this.signIn(request);
     if (request.method === "POST" && url.pathname.endsWith("/leave")) return this.leave(request);
     if (request.method === "POST" && url.pathname.endsWith("/codes")) return this.addCode(request);

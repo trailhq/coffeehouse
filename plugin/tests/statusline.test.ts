@@ -1994,6 +1994,20 @@ test('a share is not woken for while the person is typing or a turn runs', async
   expect(shown.lines.some(l => l.includes(SHARE_HOUSE))).toBe(false)
 })
 
+test("a share another session made isn't looked for here", async ($, on) => {
+  const elsewhere = { ...SHARING, shareSessions: ['s-other'] }
+  const shown = engine(on, [elsewhere, elsewhere, elsewhere], 2, { shareWake: SHARE_WAKE })
+  await start($)
+  expect(shown.shareClaims).toEqual([])
+})
+
+test("this session's own share is looked for", async ($, on) => {
+  const mine = { ...SHARING, shareSessions: ['s1'] }
+  const shown = engine(on, [mine, mine, mine], 2, { shareWake: SHARE_WAKE })
+  await start($)
+  expect(shown.shareClaims[0]).toBe('s1')
+})
+
 test('with no share open, nothing more is run to look for one', async ($, on) => {
   const shown = engine(on, [NONE, NONE, NONE], 2, { shareWake: SHARE_WAKE })
   await start($)

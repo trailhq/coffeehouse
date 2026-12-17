@@ -14,17 +14,23 @@
 
 import path from "node:path";
 import { SECRETS } from "./mode.mjs";
+import { SHARE_WAKE_MARK } from "./share-wake.mjs";
+import { WAKE_MARK } from "./wake.mjs";
 
 // What a snapshot blanks out: a superset of SECRETS, which only has to
 // notice a secret to hold a message back, where a page has to remove all of
 // it. A pattern with a group named v removes only that group, so the name of
 // a setting stays and only its value goes.
+// A value set under a key-like name. Code that only names one
+// (token = getToken(), password = user.password) is kept: see isCode.
+const KEY_NAMED = /[\w.-]*(?:api[_-]?key|secret|token|password|passwd|auth|credentials?|access[_-]?key)[\w.-]*["']?\s*[:=]\s*(?<q>["']?)(?<v>[^\s"',}]{8,})/i;
+const isCode = (m) => !m.groups?.q && (/\(/.test(m.groups.v) || /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(m.groups.v));
 const BLANK = [
   ...SECRETS.filter((re) => !/PRIVATE KEY/.test(re.source)),
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/,
   /\b(?:npm_|hf_)[A-Za-z0-9]{20,}/,
   /\bBearer\s+(?<v>[A-Za-z0-9._~+\/-]{16,}=*)/,
-  /[\w.-]*(?:api[_-]?key|secret|token|password|passwd|auth|credentials?|access[_-]?key)[\w.-]*["']?\s*[:=]\s*["']?(?<v>[^\s"',}]{8,})/i,
+  KEY_NAMED,
 ];
 
 // Invites and join codes (invite.mjs, codes.mjs): each lets someone into a
@@ -48,9 +54,18 @@ const MAX_RESULT = 20_000;
 // The tool inputs that name a file the tool read or wrote.
 const PATH_KEYS = ["file_path", "notebook_path", "path"];
 
-export function buildSnapshot(jsonlText, { repoDir, title = null } = {}) {
+// `home`: the person's home folder, written ~ on the page; the repo's own
+// files are named from its top. Neither shows who shared it, or where.
+export function buildSnapshot(jsonlText, { repoDir, home = null, title = null } = {}) {
   const removed = { context: 0, secrets: 0, coffeehouse: 0 };
   const entries = [];
+  // What had been removed when each entry came: firstEntries counts as the
+  // preview did.
+  const counts = [];
+  const add = (entry) => {
+    counts.push({ ...removed });
+    entries.push(entry);
+  };
   const pending = new Map(); // tool_use id -> its entry
   const leftOut = new Set(); // tool_use ids of Coffeehouse's steps
   let aiTitle = null;
@@ -67,6 +82,7 @@ export function buildSnapshot(jsonlText, { repoDir, title = null } = {}) {
     for (const re of [...BLANK, ...INVITES]) {
       const flags = [...new Set([...re.flags, "g", "d"])].join("");
       for (const m of t.matchAll(new RegExp(re.source, flags))) {
+        if (re === KEY_NAMED && isCode(m)) continue;
         spans.push(m.indices.groups?.v ?? [m.index, m.index + m[0].length]);
         if (INVITES.includes(re)) invites++;
       }
@@ -115,12 +131,13 @@ export function buildSnapshot(jsonlText, { repoDir, title = null } = {}) {
     const blocks = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
     for (const b of blocks) {
       if (b?.type === "text") {
-        if (o.type === "user" && COMMAND.test(b.text ?? "")) {
+        // A command the person typed, or Coffeehouse waking the session: not their words.
+        if (o.type === "user" && (COMMAND.test(b.text ?? "") || String(b.text ?? "").includes(WAKE_MARK) || String(b.text ?? "").includes(SHARE_WAKE_MARK))) {
           removed.context++;
           continue;
         }
         const text = clean(b.text);
-        if (text) entries.push({ kind: o.type, text, at });
+        if (text) add({ kind: o.type, text, at });
       } else if (b?.type === "tool_use" && o.type === "assistant") {
         if (coffeehouseStep(String(b.name ?? ""), b.input)) {
           removed.coffeehouse++;
@@ -128,7 +145,7 @@ export function buildSnapshot(jsonlText, { repoDir, title = null } = {}) {
           continue;
         }
         const entry = { kind: "tool", tool: String(b.name ?? "tool"), input: cleanInput(b.input ?? {}), at };
-        entries.push(entry);
+        add(entry);
         if (b.id) pending.set(b.id, entry);
       } else if (b?.type === "tool_result" && o.type === "user") {
         if (leftOut.has(b.tool_use_id)) continue;
@@ -143,7 +160,29 @@ export function buildSnapshot(jsonlText, { repoDir, title = null } = {}) {
     }
   }
 
-  return { version: 1, title: title ?? aiTitle, entries, removed, outside: outsideOf(entries, repoDir) };
+  const outside = outsideOf(entries, repoDir, home);
+  const local = localPaths(repoDir, home);
+  const snapshot = {
+    version: 1,
+    title: title ?? aiTitle,
+    entries: entries.map((e) => local(e)),
+    removed,
+    outside: outside.map((o) => ({ ...o, path: local(o.path) })),
+  };
+  Object.defineProperty(snapshot, "counts", { value: counts, enumerable: false });
+  return snapshot;
+}
+
+// Paths as the page shows them: the repo's files from its top, the rest of
+// the home folder as ~.
+function localPaths(repoDir, home) {
+  const swaps = [];
+  if (repoDir) swaps.push([path.resolve(repoDir) + "/", ""], [path.resolve(repoDir), "."]);
+  if (home) swaps.push([path.resolve(home) + "/", "~/"], [path.resolve(home), "~"]);
+  const one = (t) => swaps.reduce((acc, [from, to]) => acc.split(from).join(to), t);
+  const local = (v) =>
+    typeof v === "string" ? one(v) : Array.isArray(v) ? v.map(local) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, local(x)])) : v;
+  return local;
 }
 
 function resultText(content) {
@@ -153,29 +192,51 @@ function resultText(content) {
 }
 
 // The steps that name a file outside the repo, by their place in entries.
-function outsideOf(entries, repoDir) {
+// A shell command's paths too (cat /etc/hosts, ~/notes), as far as they can
+// be told from its text; /dev is never a file anyone reads from.
+const SHELL_PATH = /(?:^|[\s"'=(<>|;&])((?:~|\/)[^\s"'|;&<>()]*)/g;
+function outsideOf(entries, repoDir, home) {
   const root = repoDir ? path.resolve(repoDir) : null;
   const out = [];
+  const outsideRoot = (p) => {
+    const abs = p.startsWith("~") ? (home ? path.join(home, p.slice(1)) : null) : p;
+    if (!abs) return true;
+    const rel = path.relative(root, path.resolve(abs));
+    return rel.startsWith("..") || path.isAbsolute(rel);
+  };
   entries.forEach((e, index) => {
     if (e.kind !== "tool" || !root) return;
+    const seen = new Set();
+    const flag = (p) => {
+      if (seen.has(p)) return;
+      seen.add(p);
+      out.push({ index, path: p });
+    };
     for (const key of PATH_KEYS) {
       const p = e.input?.[key];
-      if (typeof p !== "string" || !path.isAbsolute(p)) continue;
-      const rel = path.relative(root, path.resolve(p));
-      if (rel.startsWith("..") || path.isAbsolute(rel)) out.push({ index, path: p });
+      if (typeof p === "string" && path.isAbsolute(p) && outsideRoot(p)) flag(p);
+    }
+    const command = e.input?.command;
+    if (typeof command === "string") {
+      for (const m of command.matchAll(SHELL_PATH)) {
+        const p = m[1];
+        if (p === "/" || p === "~" || p.startsWith("/dev/") || !(p.startsWith("/") || p.startsWith("~/"))) continue;
+        if (outsideRoot(p)) flag(p);
+      }
     }
   });
   return out;
 }
 
-// The snapshot without the entries at `indexes` (the person chose to leave
-// them out), its flags worked out again.
 // The snapshot as it was with its first `count` entries: what a preview
 // showed, whatever the session did after it.
 export function firstEntries(snapshot, count) {
-  return { ...snapshot, entries: snapshot.entries.slice(0, count), outside: snapshot.outside.filter((o) => o.index < count) };
+  const removed = snapshot.counts?.[count] ?? snapshot.removed;
+  return { version: snapshot.version, title: snapshot.title, entries: snapshot.entries.slice(0, count), removed, outside: snapshot.outside.filter((o) => o.index < count) };
 }
 
+// The snapshot without the entries at `indexes` (the person chose to leave
+// them out), its flags worked out again.
 export function dropEntries(snapshot, indexes) {
   const drop = new Set(indexes);
   const entries = snapshot.entries.filter((_, i) => !drop.has(i));

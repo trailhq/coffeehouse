@@ -1,10 +1,11 @@
 // A shared session: its snapshot (snapshot.mjs) sealed for the page, the
 // link that opens it, and the first message of the coffeehouse made for it.
 //
-// The link is <site>/s#<key>~<invite>. Everything after # stays in the
-// browser: the key opens the snapshot, and the invite (an up1. invite, which
-// names its relay and room) says where to fetch it and is the one a visitor
-// joins with. The relay keeps only ciphertext.
+// The link is <site>/s#<code>, with the relay's address before the code when
+// it isn't the built-in one. Everything after # stays in the browser: the
+// code opens the room's invite, sealed on the relay (codes.mjs), and that
+// invite holds the snapshot's key; the same code is what a visitor joins
+// with. The relay keeps only ciphertext.
 //
 // Sealed format, which the site's /s page opens the same way: the snapshot as
 // JSON, gzipped, then AES-256-GCM under a fresh 32-byte key with

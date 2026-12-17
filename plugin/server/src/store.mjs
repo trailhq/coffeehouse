@@ -943,19 +943,19 @@ function sharePreviews(home) {
   }
 }
 
-export function noteSharePreview(home, key, { session, count, drop }, now = Date.now()) {
+export function noteSharePreview(home, key, { session, count, drop, name = null }, now = Date.now()) {
   const id = `${session ?? ""}:${key}`;
   const kept = Object.entries(sharePreviews(home)).filter(([k, v]) => k !== id && now - (v?.at ?? 0) < SHARE_PREVIEW_MS);
   fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
   const file = path.join(home, SHARE_PREVIEWS_FILE);
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries([[id, { count, drop: drop === true, at: now }], ...kept])), { mode: FILE_MODE });
+  fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries([[id, { count, drop: drop === true, name, at: now }], ...kept])), { mode: FILE_MODE });
   fs.renameSync(tmp, file);
 }
 
 export function sharePreview(home, key, session, now = Date.now()) {
   const v = sharePreviews(home)[`${session ?? ""}:${key}`];
-  return v && Number.isInteger(v.count) && now - (v.at ?? 0) < SHARE_PREVIEW_MS ? { count: v.count, drop: v.drop === true } : null;
+  return v && Number.isInteger(v.count) && now - (v.at ?? 0) < SHARE_PREVIEW_MS ? { count: v.count, drop: v.drop === true, name: typeof v.name === "string" ? v.name : null } : null;
 }
 
 export function dropShare(home, room) {

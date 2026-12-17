@@ -100,3 +100,35 @@ test("POST /rooms with kind share makes a coffeehouse its creator can close", op
   const plain = await (await worker.fetch(post("/rooms", { creator: await sha256(ALICE), visibility: "public" }), env, ctx)).json();
   assert.equal((await worker.fetch(post(`/rooms/${plain.room}/close`, { member: ALICE }), env, ctx)).status, 403);
 });
+
+test("a closed coffeehouse's connection is taken and closed with 4003, which older plugins stop on, not a 410 they retry", opts, async () => {
+  const { installSocketRuntime } = await import("./harness.js");
+  installSocketRuntime();
+  const ends = [];
+  const Pair = globalThis.WebSocketPair;
+  globalThis.WebSocketPair = function () {
+    const p = new Pair();
+    for (const end of [p[0], p[1]]) {
+      end.accept = () => {};
+      end.close = (code, reason) => (end.closed = { code, reason });
+      ends.push(end);
+    }
+    return p;
+  };
+  const { env, room } = await setup();
+  await close(env, ALICE);
+  const res = await room.fetch(new Request(`https://relay.test/rooms/${ROOM}/ws`, { headers: { Upgrade: "websocket", "X-Coffeehouse-Token": TOKEN, "X-Coffeehouse-Name": "Bob", "X-Coffeehouse-Member-Secret": BOB } }));
+  assert.equal(res.upgraded, true);
+  assert.deepEqual(ends.find((e) => e.closed)?.closed, { code: 4003, reason: "this coffeehouse was closed" });
+  globalThis.WebSocketPair = Pair;
+});
+
+test("closing retires the coffeehouse's codes: the code says it was closed", opts, async () => {
+  const { env, room } = await setup();
+  room.sql.exec(`INSERT INTO members (name, secret_hash) VALUES (?, ?)`, "alice", await sha256(ALICE));
+  assert.equal((await room.fetch(post(`/rooms/${ROOM}/codes`, { token: TOKEN, name: "Alice", member: ALICE, lookup: "L".repeat(43), sealed: "s".repeat(80) }))).status, 200);
+  await close(env, ALICE);
+  const got = await worker.fetch(new Request(`https://relay.test/codes/${"L".repeat(43)}`), env, ctx);
+  assert.equal(got.status, 410);
+  assert.equal(await got.text(), "this coffeehouse was closed");
+});
