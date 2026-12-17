@@ -110,3 +110,63 @@ test("a share call's session note is found by its topic and summary, for ten min
   assert.equal(shareCall(home, key, 1_000 + 11 * 60_000), null);
   assert.equal(shareCall(home, shareCallKey({ topic: "x", summary: "y" }), 1_000), null);
 });
+
+// A turn a visitor in a share started: the prompt hook adds nothing of the
+// person's own (their team room, other coffeehouses, notices meant for them).
+test("the prompt hook says nothing in a turn a visitor's message started", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { Store } = await import("../src/store.mjs");
+  const { SHARE_WAKE_MARK } = await import("../src/share-wake.mjs");
+  const HOOK = new URL("../../hooks/check-inbox.mjs", import.meta.url).pathname;
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ch-sharehook-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ch-sharedir-"));
+  const team = new Store(home, dir);
+  team.saveRoom({ relayUrl: "https://relay.example", room: "r1", token: "t", key: "k", name: "Me" });
+  team.appendMessage({ seq: 1, from: "Prats", kind: "ask", body: "secret roadmap question", to: ["Me"], ts: Date.now() });
+  const run = (prompt) =>
+    execFileSync(process.execPath, [HOOK, "prompt"], {
+      input: JSON.stringify({ cwd: dir, session_id: "s1", prompt }),
+      env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, CLAUDE_PID: "", CLAUDE_PLUGIN_DATA: "" },
+    }).toString();
+  assert.match(run("hello"), /Prats/, "a prompt the person typed hears about the room");
+  const woke = run(`A message from "Maint" arrived while this session was idle, in "share-x", ${SHARE_WAKE_MARK} about the crash.`);
+  assert.equal(woke.trim(), "");
+});
+
+test("tool and stop hooks add nothing of the person's while a visitor's turn runs, and do again once the person types", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { Store } = await import("../src/store.mjs");
+  const HOOK = new URL("../../hooks/check-inbox.mjs", import.meta.url).pathname;
+  const { home } = await shareWith([{ seq: 2, from: "Maint", body: "q" }]);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ch-sharedir-"));
+  const team = new Store(home, dir);
+  team.saveRoom({ relayUrl: "https://relay.example", room: "r1", token: "t", key: "k", name: "Me" });
+  const ask = (seq) => team.appendMessage({ seq, from: "Prats", kind: "ask", body: `roadmap question ${seq}`, to: ["Me"], ts: Date.now() });
+  const run = (event, extra = {}) =>
+    execFileSync(process.execPath, [HOOK, event, ...(extra.args ?? [])], {
+      input: JSON.stringify({ cwd: dir, session_id: "s-anay", ...extra.input }),
+      env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, CLAUDE_PROJECT_DIR: dir, CLAUDE_PID: "", CLAUDE_PLUGIN_DATA: "" },
+    }).toString();
+  run("session");
+  run("prompt", { input: { prompt: "fix the tests" } });
+  ask(1);
+  assert.match(run("tool", { input: { tool_name: "Bash", tool_input: {} } }), /Prats/, "the person's own turn hears of the question");
+  assert.equal(JSON.parse(run("share-wake", { args: ["s-anay"] })).wake.seq, 2);
+  ask(3);
+  assert.equal(run("tool", { input: { tool_name: "Bash", tool_input: {} } }).trim(), "");
+  assert.equal(run("stop").trim(), "");
+  run("prompt", { input: { prompt: "what did they ask?" } });
+  ask(4);
+  assert.match(run("tool", { input: { tool_name: "Bash", tool_input: {} } }), /Prats/);
+});
+
+test("a message that came in while the session answered another still wakes it; a visitor's away or back doesn't", async () => {
+  const { shareWakeFor } = await import("../src/share-wake.mjs");
+  const { home, store } = await shareWith([{ seq: 2, from: "A", body: "q1" }]);
+  assert.equal(shareWakeFor(home, "s-anay").seq, 2);
+  store.appendMessage({ seq: 3, from: "B", kind: "ask", body: "q2", ts: Date.now() });
+  store.appendMessage({ seq: 4, from: "Anay", kind: "answer", body: "a1", ts: Date.now() });
+  assert.equal(shareWakeFor(home, "s-anay")?.seq, 3);
+  store.appendMessage({ seq: 5, from: "B", kind: "tell", body: "away", status: "away", ts: Date.now() });
+  assert.equal(shareWakeFor(home, "s-anay"), null);
+});

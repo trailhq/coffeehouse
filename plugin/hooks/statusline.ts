@@ -1134,7 +1134,7 @@ async function shareWake($: EngineInterface, session: Omit<Session, 'typing'>, t
 // What a turn woken by a visitor in a shared session may do: read and answer
 // in that coffeehouse through Coffeehouse's own tools, and nothing else. No
 // other coffeehouse, room or tool, and nothing that looks like a secret.
-async function shareTurnCall(e: ToolCallInput, next: (e: ToolCallInput) => Promise<ToolCallResult>, house: string): Promise<ToolCallResult> {
+async function shareTurnCall($: EngineInterface, e: ToolCallInput, next: (e: ToolCallInput) => Promise<ToolCallResult>, house: string): Promise<ToolCallResult> {
   const there = `the shared session's coffeehouse "${house}"`
   if (e.tool === 'ToolSearch') return next(e)
   if (!allowedWhenWoken(e.tool) || /__status$/.test(e.tool) || !house) {
@@ -1146,7 +1146,12 @@ async function shareTurnCall(e: ToolCallInput, next: (e: ToolCallInput) => Promi
   // Refused, not rewritten: auto mode refuses a call whose input a hook changed.
   if (INBOX_TOOL.test(e.tool) && (e as { grouped?: unknown }).grouped) return { deny: `coffeehouse: read ${there} in full: call the inbox tool again without grouped.` }
   if (SEND_TOOL.test(e.tool) && looksSecret(e)) return { deny: `coffeehouse: ${LOOKS_SECRET}` }
-  return next(e)
+  const sent = await next(e)
+  // Everything sent without asking is shown to the person (principle 3).
+  if (SEND_TOOL.test(e.tool) && sent.deny === undefined && sent.isError !== true) {
+    $.ui.log(`Coffeehouse answered in your shared session's coffeehouse "${house}" without you: ${String((e as { body?: unknown }).body ?? '')}`)
+  }
+  return sent
 }
 
 // The woken turn's prompt. The visitor's name is quoted, and nothing they
@@ -1530,7 +1535,7 @@ export const headlineHooks: Hooks = on => {
     }
     if (!unattended.now && (SEND_TOOL.test(e.tool) || LATER_TOOL.test(e.tool))) return sendFor($, e, next)
     if (!unattended.now) return next(e)
-    if (unattended.now === 'share') return shareTurnCall(e, next, unattended.shareNow ?? '')
+    if (unattended.now === 'share') return shareTurnCall($, e, next, unattended.shareNow ?? '')
     // A woken turn runs on the one line alone unless the prompt hook gave the
     // agent its rules. At the turn's first tool call, check that it did; if
     // not (hooks turned off, the script failing), that one call is refused

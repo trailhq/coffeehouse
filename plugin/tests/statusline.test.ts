@@ -1948,6 +1948,8 @@ test("a visitor's message in a shared session wakes the session that shared it, 
   expect(line).toContain('"Maint"')
   expect(line).toContain('the parser crash')
   expect(line).toContain('only from what this session already knows')
+  // What the prompt hook knows such a turn by (share-wake.mjs, SHARE_WAKE_MARK).
+  expect(line).toContain('the coffeehouse of the session your user shared')
   expect(shown.claims).toEqual([])
 })
 
@@ -1960,6 +1962,8 @@ test("a shared session's woken turn answers there and nowhere else, and runs not
   expect((await $.tool.call({ tool: INBOX_T, house: SHARE_HOUSE } as any)).deny).toBe(undefined)
   expect((await $.tool.call({ tool: INBOX_T, house: SHARE_HOUSE, grouped: true } as any)).deny).toContain('without grouped')
   expect((await $.tool.call({ tool: SEND_T, kind: 'answer', body: 'Option 2 is the safest.', reply_to: 4, house: SHARE_HOUSE } as any)).deny).toBe(undefined)
+  // Shown to the person, as everything sent without asking is.
+  expect(shown.logs.some(l => l.includes(SHARE_HOUSE) && l.includes('Option 2 is the safest.'))).toBe(true)
   expect((await $.tool.call({ tool: SEND_T, kind: 'tell', body: 'hi', house: 'work' } as any)).deny).toContain(SHARE_HOUSE)
   expect((await $.tool.call({ tool: SEND_T, kind: 'tell', body: 'hi' } as any)).deny).toContain(SHARE_HOUSE)
   expect((await $.tool.call({ tool: SEND_T, kind: 'tell', body: 'hi', house: SHARE_HOUSE, room: 'other' } as any)).deny).toBeTruthy()

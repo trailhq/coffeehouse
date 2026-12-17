@@ -88,7 +88,7 @@ import { heldReviews, insideDir, reviewAsksWaiting, reviewOf, reviewsRoot } from
 import { vetSkill } from "../server/src/review-skill.mjs";
 import { noteSessionFresh, notePrompt, nobodyThere, promptNote } from "../server/src/attended.mjs";
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
-import { shareWakeFor } from "../server/src/share-wake.mjs";
+import { inShareTurn, isShareWake, markShareTurn, shareWakeFor } from "../server/src/share-wake.mjs";
 import { shareCallKey } from "../server/src/share.mjs";
 import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, noteAutomaticAnswer, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
@@ -164,6 +164,13 @@ const NEWCOMER_MS = 10 * 60 * 1000;
 let emitted = false;
 const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "share-wake", "share-context", "inside", "skill", "switch", "look", "prs", "guide"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
+// A turn a visitor's message in a shared session started: its prompt holds
+// its own rules, and nothing of the person's (their rooms, other
+// coffeehouses, notices meant for them) goes into a turn a stranger steers.
+if (event === "prompt" && isShareWake(input.prompt)) process.exit(0);
+// The tool and stop hooks of that turn likewise; the person typing ends it.
+if ((event === "tool" || event === "stop") && inShareTurn(homeDir(), input.session_id)) process.exit(0);
+if (event === "prompt" && typeof input.session_id === "string") markShareTurn(homeDir(), input.session_id, false);
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 // The session's folder, as its hooks see it: the one it's in now, wherever
 // it moved (see hookProjectDir). Recorded for the MCP server, which may have
