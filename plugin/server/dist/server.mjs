@@ -41276,6 +41276,29 @@ function shareCall(home2, key, now = Date.now()) {
   const v = shareCalls(home2)[key];
   return v && typeof v.transcript === "string" && now - (v.at ?? 0) < SHARE_CALL_MS ? { transcript: v.transcript, session: typeof v.session === "string" ? v.session : null } : null;
 }
+var SHARE_PREVIEWS_FILE = "share-previews.json";
+var SHARE_PREVIEW_MS = 30 * 6e4;
+function sharePreviews(home2) {
+  try {
+    const all = JSON.parse(fs2.readFileSync(path2.join(home2, SHARE_PREVIEWS_FILE), "utf8"));
+    return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+  } catch {
+    return {};
+  }
+}
+function noteSharePreview(home2, key, { session, count, drop }, now = Date.now()) {
+  const id = `${session ?? ""}:${key}`;
+  const kept = Object.entries(sharePreviews(home2)).filter(([k, v]) => k !== id && now - (v?.at ?? 0) < SHARE_PREVIEW_MS);
+  fs2.mkdirSync(home2, { recursive: true, mode: DIR_MODE });
+  const file2 = path2.join(home2, SHARE_PREVIEWS_FILE);
+  const tmp = `${file2}.${process.pid}.tmp`;
+  fs2.writeFileSync(tmp, JSON.stringify(Object.fromEntries([[id, { count, drop: drop === true, at: now }], ...kept])), { mode: FILE_MODE });
+  fs2.renameSync(tmp, file2);
+}
+function sharePreview(home2, key, session, now = Date.now()) {
+  const v = sharePreviews(home2)[`${session ?? ""}:${key}`];
+  return v && Number.isInteger(v.count) && now - (v.at ?? 0) < SHARE_PREVIEW_MS ? { count: v.count, drop: v.drop === true } : null;
+}
 function dropShare(home2, room) {
   writeShares(
     home2,
@@ -45134,6 +45157,13 @@ var RelayConnection = class {
 
 // src/snapshot.mjs
 import path9 from "node:path";
+var BLANK = [
+  ...SECRETS.filter((re) => !/PRIVATE KEY/.test(re.source)),
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/,
+  /\b(?:npm_|hf_)[A-Za-z0-9]{20,}/,
+  /\bBearer\s+(?<v>[A-Za-z0-9._~+\/-]{16,}=*)/,
+  /[\w.-]*(?:api[_-]?key|secret|token|password|passwd|auth|credentials?|access[_-]?key)[\w.-]*["']?\s*[:=]\s*["']?(?<v>[^\s"',}]{8,})/i
+];
 var REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 var COMMAND = /^\s*<(?:command-name|command-message|local-command-[a-z-]+)>/;
 var MAX_RESULT = 2e4;
@@ -45149,8 +45179,9 @@ function buildSnapshot(jsonlText, { repoDir, title = null } = {}) {
     removed.context += reminders;
     if (reminders) t = t.replace(REMINDER, "");
     const spans = [];
-    for (const re of SECRETS) {
-      for (const m of t.matchAll(new RegExp(re.source, re.flags.includes("g") ? re.flags : re.flags + "g"))) spans.push([m.index, m.index + m[0].length]);
+    for (const re of BLANK) {
+      const flags = [.../* @__PURE__ */ new Set([...re.flags, "g", "d"])].join("");
+      for (const m of t.matchAll(new RegExp(re.source, flags))) spans.push(m.indices.groups?.v ?? [m.index, m.index + m[0].length]);
     }
     spans.sort((a, b) => a[0] - b[0]);
     const merged = [];
@@ -45232,6 +45263,9 @@ function outsideOf(entries2, repoDir) {
     }
   });
   return out;
+}
+function firstEntries(snapshot, count) {
+  return { ...snapshot, entries: snapshot.entries.slice(0, count), outside: snapshot.outside.filter((o) => o.index < count) };
 }
 function dropEntries(snapshot, indexes) {
   const drop = new Set(indexes);
@@ -46085,10 +46119,19 @@ tool(
     } catch (err) {
       return fail(`Couldn't read this session's transcript (${err.message}). Nothing was shared.`);
     }
+    const callKey = shareCallKey({ topic, summary });
     let snapshot = buildSnapshot(jsonl, { repoDir: repoTop(store.projectDir) ?? store.projectDir, title: topic });
+    const seen = confirm ? sharePreview(home, callKey, session_id) : null;
+    if (confirm && !seen) return fail("Nothing was shared: a share needs its preview first. Call without confirm, show your user the preview, and share only after they say yes to it.");
+    if (seen && seen.drop !== (drop_outside === true)) return fail("Nothing was shared: the preview your user saw was made with drop_outside " + (seen.drop ? "on" : "off") + ". Preview again with the choice they made, and share after their yes to that.");
+    if (seen) snapshot = firstEntries(snapshot, seen.count);
+    const count = snapshot.entries.length;
     if (drop_outside) snapshot = dropEntries(snapshot, snapshot.outside.map((o) => o.index));
     if (!snapshot.entries.length) return fail("This session has nothing to share yet.");
-    if (!confirm) return text(previewText({ snapshot, name, topic, summary }));
+    if (!confirm) {
+      noteSharePreview(home, callKey, { session: session_id, count, drop: drop_outside === true });
+      return text(previewText({ snapshot, name, topic, summary }));
+    }
     const relayUrl = newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY }).url;
     try {
       if (!(await relayRooms(relayUrl)).visibilities.includes("public")) return fail(`The relay at ${relayUrl} keeps private rooms only, and a shared session's coffeehouse is public. Nothing was shared.`);

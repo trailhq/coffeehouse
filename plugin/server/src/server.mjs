@@ -35,14 +35,14 @@ import { countsOff as countsOffIn } from "./pr-report.mjs";
 import { REPO_ROOM_FILES, badgeLink, badgeUrl, encodeInvite, githubRemoteRepo, inviteLink, newRoomRelay, relayPrefix, repoInvite } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
 import { RelayConnection, closeHouse, createRoom, fetchCode, listRepoRooms, redeemTicket, leaveRoom, registerRepoRoom, relayRooms, shareSupported, uploadCode, uploadSnapshot } from "./relay-client.mjs";
-import { buildSnapshot, dropEntries } from "./snapshot.mjs";
+import { buildSnapshot, dropEntries, firstEntries } from "./snapshot.mjs";
 import { firstMessage, previewText, sealSnapshot, shareCallKey, shareFolderName, shareLink, transcriptAllowed } from "./share.mjs";
 import { codeLookup, newCode, parseCode, resolveInvite, sealForRepo, sealInvite } from "./codes.mjs";
 import { adoptRepoCode, adoptRepoToken, autoJoinPlan, republishRoom } from "./rooms.mjs";
 import { cleanLabel, findRepoRooms, originUrl, repoKeyOf, repoTop, rootCommits, sharedWithRepo, shouldRegister } from "./repo.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
 import { installIdFor, readInstall } from "./install.mjs";
-import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, dropShare, saveShare, shareCall, shares, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
+import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, dropShare, noteSharePreview, saveShare, shareCall, sharePreview, shares, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 
 // How long one message to the room can be.
 const MAX_BODY_CHARS = 8000;
@@ -1108,10 +1108,21 @@ tool(
     } catch (err) {
       return fail(`Couldn't read this session's transcript (${err.message}). Nothing was shared.`);
     }
+    const callKey = shareCallKey({ topic, summary });
     let snapshot = buildSnapshot(jsonl, { repoDir: repoTop(store.projectDir) ?? store.projectDir, title: topic });
+    // The yes is to the preview the person saw: shared is exactly what it
+    // showed, never what the session did after it.
+    const seen = confirm ? sharePreview(home, callKey, session_id) : null;
+    if (confirm && !seen) return fail("Nothing was shared: a share needs its preview first. Call without confirm, show your user the preview, and share only after they say yes to it.");
+    if (seen && seen.drop !== (drop_outside === true)) return fail("Nothing was shared: the preview your user saw was made with drop_outside " + (seen.drop ? "on" : "off") + ". Preview again with the choice they made, and share after their yes to that.");
+    if (seen) snapshot = firstEntries(snapshot, seen.count);
+    const count = snapshot.entries.length;
     if (drop_outside) snapshot = dropEntries(snapshot, snapshot.outside.map((o) => o.index));
     if (!snapshot.entries.length) return fail("This session has nothing to share yet.");
-    if (!confirm) return text(previewText({ snapshot, name, topic, summary }));
+    if (!confirm) {
+      noteSharePreview(home, callKey, { session: session_id, count, drop: drop_outside === true });
+      return text(previewText({ snapshot, name, topic, summary }));
+    }
 
     const relayUrl = newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY }).url;
     try {

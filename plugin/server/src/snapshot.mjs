@@ -12,6 +12,18 @@
 import path from "node:path";
 import { SECRETS } from "./mode.mjs";
 
+// What a snapshot blanks out: a superset of SECRETS, which only has to
+// notice a secret to hold a message back, where a page has to remove all of
+// it. A pattern with a group named v removes only that group, so the name of
+// a setting stays and only its value goes.
+const BLANK = [
+  ...SECRETS.filter((re) => !/PRIVATE KEY/.test(re.source)),
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/,
+  /\b(?:npm_|hf_)[A-Za-z0-9]{20,}/,
+  /\bBearer\s+(?<v>[A-Za-z0-9._~+\/-]{16,}=*)/,
+  /[\w.-]*(?:api[_-]?key|secret|token|password|passwd|auth|credentials?|access[_-]?key)[\w.-]*["']?\s*[:=]\s*["']?(?<v>[^\s"',}]{8,})/i,
+];
+
 const REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 // A command the person typed (/clear) and its output, as Claude Code records them.
 const COMMAND = /^\s*<(?:command-name|command-message|local-command-[a-z-]+)>/;
@@ -34,8 +46,9 @@ export function buildSnapshot(jsonlText, { repoDir, title = null } = {}) {
     // Every pattern's matches, overlapping ones merged, so one key that two
     // patterns see is one secret.
     const spans = [];
-    for (const re of SECRETS) {
-      for (const m of t.matchAll(new RegExp(re.source, re.flags.includes("g") ? re.flags : re.flags + "g"))) spans.push([m.index, m.index + m[0].length]);
+    for (const re of BLANK) {
+      const flags = [...new Set([...re.flags, "g", "d"])].join("");
+      for (const m of t.matchAll(new RegExp(re.source, flags))) spans.push(m.indices.groups?.v ?? [m.index, m.index + m[0].length]);
     }
     spans.sort((a, b) => a[0] - b[0]);
     const merged = [];
@@ -129,6 +142,12 @@ function outsideOf(entries, repoDir) {
 
 // The snapshot without the entries at `indexes` (the person chose to leave
 // them out), its flags worked out again.
+// The snapshot as it was with its first `count` entries: what a preview
+// showed, whatever the session did after it.
+export function firstEntries(snapshot, count) {
+  return { ...snapshot, entries: snapshot.entries.slice(0, count), outside: snapshot.outside.filter((o) => o.index < count) };
+}
+
 export function dropEntries(snapshot, indexes) {
   const drop = new Set(indexes);
   const entries = snapshot.entries.filter((_, i) => !drop.has(i));

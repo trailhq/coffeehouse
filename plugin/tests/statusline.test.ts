@@ -1905,9 +1905,24 @@ test("a share can't be confirmed in the turn that previewed it, since the person
   expect((await $.tool.call(PREVIEW)).deny).toBe(undefined)
   expect((await $.tool.call(CONFIRM)).deny).toContain("hasn't seen the preview")
   await $.turn.complete({ answer: 'Here is what goes out. Share it?', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't1' })
+  await $.prompt.submit({ text: 'yes', turnId: 't2', wait: false, origin: { kind: 'composer' } })
   await $.turn.start({ text: 'yes', turnId: 't2' })
   expect((await $.tool.call(CONFIRM)).deny).toBe(undefined)
   expect(shown.sends).toEqual([SHARE, SHARE])
+})
+
+test("a share is confirmed only in a turn the person typed", async ($, on) => {
+  on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
+  on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }))
+  on('session.info', () => ({ value: { transcriptPath: '/u/.claude/projects/-work-app/s1.jsonl' } }))
+  engine(on, [NONE], 0)
+  await start($)
+  await $.turn.start({ text: 'share this session', turnId: 't1' })
+  expect((await $.tool.call(PREVIEW)).deny).toBe(undefined)
+  await $.turn.complete({ answer: 'Share it?', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't1' })
+  // A background task's turn: nobody typed it.
+  await $.turn.start({ text: 'a background task finished', turnId: 't2' })
+  expect((await $.tool.call(CONFIRM)).deny).toContain("wasn't started by your user")
 })
 
 test("a subagent can't share the session", async ($, on) => {

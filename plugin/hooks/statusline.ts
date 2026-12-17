@@ -1517,6 +1517,8 @@ export const headlineHooks: Hooks = on => {
           deny:
             "coffeehouse: this share was previewed in this same turn, so your user hasn't seen the preview yet. Show it to them, say what goes out and where, and end the turn. Share it (confirm: true) only once they've said yes after that.",
         }
+      } else if (!sentByPerson(e.agentId)) {
+        return { deny: "coffeehouse: not shared. This turn wasn't started by your user typing, so nobody is there to say yes to the preview. Tell them what would be shared, and share once they say yes." }
       }
       const info = (await $.session.info().catch(() => null)) as { transcriptPath?: unknown } | null
       const transcript = typeof info?.transcriptPath === 'string' ? info.transcriptPath : undefined

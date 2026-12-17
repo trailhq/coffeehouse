@@ -905,6 +905,37 @@ export function shareCall(home, key, now = Date.now()) {
   return v && typeof v.transcript === "string" && now - (v.at ?? 0) < SHARE_CALL_MS ? { transcript: v.transcript, session: typeof v.session === "string" ? v.session : null } : null;
 }
 
+// What a share's preview showed, so its yes shares exactly that: how many
+// of the session's entries, and whether the steps outside the repo were left
+// out. Filed like the session notes (shareCallKey) with the session's id,
+// kept thirty minutes.
+const SHARE_PREVIEWS_FILE = "share-previews.json";
+const SHARE_PREVIEW_MS = 30 * 60_000;
+
+function sharePreviews(home) {
+  try {
+    const all = JSON.parse(fs.readFileSync(path.join(home, SHARE_PREVIEWS_FILE), "utf8"));
+    return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+  } catch {
+    return {};
+  }
+}
+
+export function noteSharePreview(home, key, { session, count, drop }, now = Date.now()) {
+  const id = `${session ?? ""}:${key}`;
+  const kept = Object.entries(sharePreviews(home)).filter(([k, v]) => k !== id && now - (v?.at ?? 0) < SHARE_PREVIEW_MS);
+  fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
+  const file = path.join(home, SHARE_PREVIEWS_FILE);
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries([[id, { count, drop: drop === true, at: now }], ...kept])), { mode: FILE_MODE });
+  fs.renameSync(tmp, file);
+}
+
+export function sharePreview(home, key, session, now = Date.now()) {
+  const v = sharePreviews(home)[`${session ?? ""}:${key}`];
+  return v && Number.isInteger(v.count) && now - (v.at ?? 0) < SHARE_PREVIEW_MS ? { count: v.count, drop: v.drop === true } : null;
+}
+
 export function dropShare(home, room) {
   writeShares(
     home,

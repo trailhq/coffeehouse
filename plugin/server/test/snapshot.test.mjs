@@ -90,3 +90,40 @@ test("a secret in a tool's input is removed from that value, and the input stays
   assert.deepEqual(s.entries[0].input, { command: 'echo [removed]"done', n: 2 });
   assert.equal(s.removed.secrets, 1);
 });
+
+// One tool step whose result is `text`, as a transcript holds it.
+const withResult = (text) =>
+  [
+    { type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "cat x" } }] } },
+    { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1", content: text }] } },
+  ]
+    .map((o) => JSON.stringify(o))
+    .join("\n");
+
+test("a private key is removed whole, body and end line too", () => {
+  const pem = "before\n-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ\nAAAAAAAAAAEAAAAzAAAAC3NzaC1lZDI1NTE5\n-----END OPENSSH PRIVATE KEY-----\nafter";
+  const s = buildSnapshot(withResult(pem), { repoDir: "/x/repo" });
+  assert.equal(s.entries[0].result, "before\n[removed]\nafter");
+  assert.equal(s.removed.secrets, 1);
+  const cut = buildSnapshot(withResult("-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA1234567890abcdef"), { repoDir: "/x/repo" });
+  assert.equal(cut.entries[0].result, "[removed]", "a key cut short is removed to the end");
+});
+
+test("common key shapes in files and headers are removed", () => {
+  for (const [text, kept] of [
+    ['{"api_key": "abcd1234efgh5678ijkl"}', '{"api_key": "[removed]"}'],
+    ["Authorization: Bearer abcdefghijklmnop1234567890", "Authorization: Bearer [removed]"],
+    ["//registry.npmjs.org/:_authToken=npm_abcdefghijklmnopqrstuvwxyz0123", "//registry.npmjs.org/:_authToken=[removed]"],
+    ["db_password=hunter2hunter2", "db_password=[removed]"],
+    ["aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "aws_secret_access_key = [removed]"],
+    ["token hf_abcdefghijklmnopqrstuvwxyz0123", "token [removed]"],
+  ]) {
+    const s = buildSnapshot(withResult(text), { repoDir: "/x/repo" });
+    assert.equal(s.entries[0].result, kept, text);
+  }
+});
+
+test("ordinary text that mentions keys and tokens is kept", () => {
+  const text = "The token count is 42. Set the password in the settings page. key = value";
+  assert.equal(buildSnapshot(withResult(text), { repoDir: "/x/repo" }).entries[0].result, text);
+});
