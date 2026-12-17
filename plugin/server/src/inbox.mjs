@@ -29,40 +29,60 @@ export function presenceLine(state, me, { show = (n) => n, full = false } = {}) 
   return [active.length ? `Active: ${active.map(show).join(", ")}.` : "Nobody else is active.", idle.length ? `Idle: ${idleWords}.` : null].filter(Boolean).join(" ");
 }
 
+// The @names a message's text addresses: at the start, after a space or in
+// brackets, and not running on into a / or another @, so not an email
+// address, a pinned version (lodash@4) or a package name (@types/node).
+// Code, in fences or `spans`, is skipped (@Override, @media), and so are
+// @here, @everyone and @channel. A trailing 's goes: "@Riley's agent" names
+// Riley.
+const EVERYONE = new Set(["here", "everyone", "channel"]);
+export function mentionsIn(body) {
+  const text = String(body)
+    .replace(/```[\s\S]*?(?:```|$)/g, " ")
+    .replace(/`[^`\n]*`/g, " ");
+  return [...text.matchAll(/(?:^|[\s(])@([A-Za-z0-9._'’-]+)(?![A-Za-z0-9._'’\/@-])/g)]
+    .map((m) => m[1].replace(/[.'’-]+$/, "").replace(/['’]s$/i, ""))
+    .filter((n) => n && !EVERYONE.has(n.toLowerCase()));
+}
+
 // A message sent to someone who isn't in the coffeehouse yet reaches nobody,
 // so the send's reply turns it into an invite: the agent offers its user to
 // bring that person in, with what was just sent as the reason to join. In a
 // room of one (`nobodyElse`) that leads the reply, for whoever the message
 // names, else for the teammates the user works with. With others in, it's
-// said for anyone named (`to`, or @name in the text) who isn't a member,
-// with a spelling check as the other way out. `known` holds the names the
-// coffeehouse knows: its members, the room's followers and who has written;
-// a mention may be a member's first name. Nothing is invited or sent without
-// the user's yes (principle 3).
+// said for anyone in `to` who isn't a member, with a spelling check as the
+// other way out, and more softly for an @name only in the text, which may be
+// a word or code rather than a person. `known` holds the names the
+// coffeehouse knows: its members, the room's followers and who has written.
+// A name matches whatever its case, with - _ or . for a space
+// (@Maya-Chen is Maya Chen), and a mention may be a member's first name.
+// Nothing is invited or sent without the user's yes (principle 3).
 export function sendInviteNote({ me, known, recipients = [], body = "" }) {
   const others = [...known].filter((n) => n !== me);
-  const lower = (n) => n.toLowerCase();
-  const isMember = (n) => lower(n) === lower(me) || others.some((k) => lower(k) === lower(n) || lower(k).split(" ")[0] === lower(n));
-  // An @name at the start, after a space or in brackets, and not running on
-  // into a / or another @: not an email address, a pinned version
-  // (lodash@4) or a package name (@types/node).
-  const mentioned = [...String(body).matchAll(/(?:^|[\s(])@([A-Za-z0-9._'-]+)(?![A-Za-z0-9._'\/@-])/g)].map((m) => m[1].replace(/[.']+$/, ""));
-  const missing = [...new Set([...recipients, ...mentioned].filter((n) => n && !isMember(n)))];
+  const plain = (n) => String(n).toLowerCase().replace(/[-_.\s]+/g, " ").trim();
+  const isMember = (n) => plain(n) === plain(me) || others.some((k) => plain(k) === plain(n) || plain(k).split(" ")[0] === plain(n));
+  const toMissing = [...new Set(recipients.filter((n) => n && !isMember(n)))];
+  const textMissing = [...new Set(mentionsIn(body).filter((n) => !isMember(n) && !toMissing.some((t) => plain(t) === plain(n))))];
   const names = (list) => (list.length === 1 ? list[0] : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`);
   const draft = "get an invite with the invite tool, and draft a short message for your user to send with it, carrying what you just sent as the reason to join";
   if (!others.length) {
+    const missing = [...toMissing, ...textMissing];
     const whom = missing.length ? names(missing) : "the teammates your user works with";
     return {
       nobodyElse: true,
       note: ` Nobody else is in this coffeehouse yet, so nobody will read it until someone joins. Say so plainly to your user, and lead your reply with an offer to invite ${whom} now: ${draft}. Nothing goes out without your user's yes.`,
     };
   }
-  if (!missing.length) return { nobodyElse: false, note: "" };
-  const they = missing.length === 1 ? "isn't" : "aren't";
-  return {
-    nobodyElse: false,
-    note: ` ${names(missing)} ${they} in this coffeehouse, so they won't see it. If they're ${missing.length === 1 ? "a teammate" : "teammates"}, offer your user an invite for them now: ${draft}. If a name is misspelled, check it with the status tool.`,
-  };
+  let note = "";
+  if (toMissing.length) {
+    const one = toMissing.length === 1;
+    note += ` ${names(toMissing)} ${one ? "isn't" : "aren't"} in this coffeehouse, so they won't see it. If they're ${one ? "a teammate" : "teammates"}, offer your user an invite for them now: ${draft}. If a name is misspelled, check it with the status tool.`;
+  }
+  if (textMissing.length) {
+    const one = textMissing.length === 1;
+    note += ` The text names ${names(textMissing.map((n) => `@${n}`))}, and nobody in this coffeehouse goes by ${one ? "that name" : "those names"}: if ${one ? "that's a teammate" : "they're teammates"}, offer your user an invite for them now (${draft}); if it's a misspelling, check it with the status tool; if it isn't a person, ignore this.`;
+  }
+  return { nobodyElse: false, note };
 }
 
 // Where a newcomer's first hello goes, so that someone sees it: a message to
