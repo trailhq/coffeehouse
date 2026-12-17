@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 // Which room a session is in as it moves between folders (hookProjectDir),
 // and the room name a repo publishes next to its invite.
 import assert from "node:assert/strict";
@@ -8,7 +8,9 @@ import os from "node:os";
 import path from "node:path";
 import { encodeInvite, repoInvite } from "../src/invite.mjs";
 import { publishRoom } from "../src/rooms.mjs";
-import { Store, hookProjectDir } from "../src/store.mjs";
+import { Store, bindSession, boundProjectDir, focusChange, focusSession, forgetFocus, hookProjectDir, houseKey, processStartedAt, sessionFocus } from "../src/store.mjs";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 const tmp = (prefix) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
 const ROOM = { relayUrl: "https://relay.example", room: "a".repeat(24), token: "t", key: "k", name: "Prats", member: "m" };
@@ -127,4 +129,129 @@ test("publishing names the room for the repo's origin, as the pane does, not the
   store.saveRoom(ROOM);
   assert.equal(publishRoom(store, os.tmpdir()).ok, true);
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, ".coffeehouse.json"), "utf8")).name, "storefront");
+});
+
+// A session can be moved to another coffeehouse of the person's from the
+// pane (focusSession): its hooks and its server then use that coffeehouse's
+// folder, while the folder it really works in stays recorded. The move keeps
+// which coffeehouse was picked, by its key.
+const picked = (home, dir) => ({ key: houseKey(new Store(home, dir).room()), name: path.basename(dir) });
+test("a focus moves the session and survives the hooks rebinding it", () => {
+  const { home, a, plain } = world();
+  bindSession(home, 4242, plain);
+  focusSession(home, 4242, a, picked(home, a));
+  bindSession(home, 4242, plain);
+  assert.equal(sessionFocus(home, 4242), a);
+  assert.equal(boundProjectDir(home, 4242), plain);
+});
+
+test("a focus on a coffeehouse you left is ignored", () => {
+  const { home, a, plain } = world();
+  bindSession(home, 4242, plain);
+  focusSession(home, 4242, a, picked(home, a));
+  fs.rmSync(new Store(home, a).file("room.json"));
+  assert.equal(sessionFocus(home, 4242), null);
+  assert.equal(boundProjectDir(home, 4242), plain);
+});
+
+test("focusing one session leaves another in the same folder alone", () => {
+  const { home, a, plain } = world();
+  bindSession(home, 4242, plain);
+  bindSession(home, 4343, plain);
+  focusSession(home, 4242, a, picked(home, a));
+  assert.equal(sessionFocus(home, 4343), null);
+  assert.equal(boundProjectDir(home, 4343), plain);
+});
+
+test("clearing the focus brings the session back to its own folder", () => {
+  const { home, a, plain } = world();
+  bindSession(home, 4242, plain);
+  focusSession(home, 4242, a, picked(home, a));
+  focusSession(home, 4242, null);
+  assert.equal(sessionFocus(home, 4242), null);
+  assert.equal(boundProjectDir(home, 4242), plain);
+});
+
+// A move is to the coffeehouse picked, not to whatever is in its folder: once
+// that one is left and another started there, the move is dropped, the agent
+// is told once in plain words, and the session never follows the new one.
+test("a move whose coffeehouse was left and another started in its folder is dropped, said once, and not followed", () => {
+  const { home, a, plain } = world();
+  bindSession(home, 4242, plain);
+  focusSession(home, 4242, a, picked(home, a));
+  assert.deepEqual(focusChange(home, 4242), { to: a });
+  new Store(home, a).saveRoom({ ...ROOM, room: "b".repeat(24) });
+  assert.equal(sessionFocus(home, 4242), null);
+  assert.deepEqual(focusChange(home, 4242), { to: null, gone: "repo-a" });
+  assert.equal(focusChange(home, 4242), null);
+  // The one picked coming back later doesn't bring the move back either.
+  new Store(home, a).saveRoom(ROOM);
+  assert.equal(sessionFocus(home, 4242), null);
+  assert.equal(boundProjectDir(home, 4242), plain);
+});
+
+test("a move with no coffeehouse picked is no move", () => {
+  const { home, a, plain } = world();
+  bindSession(home, 4242, plain);
+  focusSession(home, 4242, a);
+  assert.equal(sessionFocus(home, 4242), null);
+});
+
+// Process ids come round again. A move kept before a process started was an
+// earlier process's that had its id, so its server ignores it, and its first
+// hooks forget it and what was said about it.
+test("a move kept before the session's process started was another process's", () => {
+  const { home, a, plain } = world();
+  bindSession(home, 4242, plain);
+  focusSession(home, 4242, a, picked(home, a));
+  assert.equal(sessionFocus(home, 4242, Date.now() - 60_000), a);
+  assert.equal(sessionFocus(home, 4242, Date.now() + 60_000), null);
+  focusChange(home, 4242);
+  forgetFocus(home, 4242);
+  assert.equal(sessionFocus(home, 4242), null);
+  assert.equal(focusChange(home, 4242), null, "nothing to say about an earlier process's move");
+  assert.equal(boundProjectDir(home, 4242), plain);
+});
+
+test("a process's start time is read to the second, and a gone one has none", () => {
+  const at = processStartedAt(process.pid);
+  if (process.platform === "win32") return assert.equal(at, null);
+  assert.ok(at <= Date.now() && at > Date.now() - 24 * 3600_000, String(at));
+  assert.equal(processStartedAt(2 ** 22 + 12345), null);
+});
+
+// The server finds a moved session by the agent's process, as the hooks
+// record it. Under the supervisor that is not the server's parent, which
+// names it in COFFEEHOUSE_HOST_PID, so a moved session's server follows the
+// move there too, and its tools send where its hooks and pane do.
+test("a server run for another process follows that session's move (COFFEEHOUSE_HOST_PID)", async () => {
+  const { home, a, plain } = world();
+  new Store(home, a).saveRoom({ ...ROOM, relayUrl: "http://127.0.0.1:9" });
+  // A live stand-in for the agent's process: the server drops the records
+  // of processes that have exited.
+  const host = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+  bindSession(home, host.pid, plain);
+  focusSession(home, host.pid, a, picked(home, a));
+  const status = async (hostPid) => {
+    const client = new Client({ name: "follow", version: "0" });
+    const env = { PATH: process.env.PATH, HOME: home, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: "", CLAUDE_PID: "", COFFEEHOUSE_HOST_PID: hostPid };
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [new URL("../src/server.mjs", import.meta.url).pathname], env, cwd: plain, stderr: "ignore" }));
+    try {
+      return (await client.callTool({ name: "status", arguments: {} })).content.map((c) => c.text).join("\n");
+    } finally {
+      await client.close();
+    }
+  };
+  try {
+    assert.match(await status(String(host.pid)), /You are Prats in room a{24}/);
+    // Without it the parent (this test) has no session, so its own folder.
+    assert.match(await status(""), /Not in a room/);
+    // A move kept before the process started was an earlier one's with its
+    // id: ignored, so the server serves the folder the session works in.
+    const file = path.join(home, "sessions", `${host.pid}.json`);
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), focusAt: 1 }));
+    assert.match(await status(String(host.pid)), /Not in a room/);
+  } finally {
+    host.kill();
+  }
 });

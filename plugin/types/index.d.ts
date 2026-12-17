@@ -82,8 +82,9 @@ export type Fresh = Badge & { seq: number; from: string; kind: string; to: strin
 // What the pane draws: outside a room, the room itself, or why it can't be read.
 // Another coffeehouse of the person's: its name, how much is for them
 // there, and the newest open question to them, if any. `home`: this
-// folder's own, listed while the pane shows another.
-export type OtherHouse = { name: string; forMe: number; ask: { from: string; room: string; quote: string } | null; home?: boolean }
+// folder's own, listed while the pane shows another. `here`: a repo in the
+// folder this session works in, listed first.
+export type OtherHouse = { name: string; forMe: number; ask: { from: string; room: string; quote: string } | null; home?: boolean; here?: boolean }
 // Sessions shared through Coffeehouse, apart from the person's coffeehouses:
 // the ones they shared, with how many questions wait there and the link, and
 // the ones of others they joined, and whether that session can answer now.
@@ -92,7 +93,9 @@ export type SharedHere = { house: string; topic: string; left: string | null; op
 export type VisitHere = { house: string; host: string; topic: string; left: string | null; hostOpen: boolean }
 export type SharedSessions = { shared: SharedHere[]; visiting: VisitHere[] }
 export type RoomView =
-  | { kind: 'outside'; sessions?: SharedSessions }
+  // Outside a coffeehouse: the person's coffeehouses, this folder's repos'
+  // first, to move this session to one. Absent when there is none.
+  | { kind: 'outside'; houses?: OtherHouse[]; sessions?: SharedSessions }
   | { kind: 'error'; why: string }
   | {
       kind: 'room'
@@ -124,6 +127,12 @@ export type RoomView =
       sessions?: SharedSessions
       share?: SharedHere
       visit?: VisitHere
+      // The switcher moved this session here: the name of the folder's own
+      // coffeehouse, to go back to.
+      ownHouse?: string
+      // The switcher moved this session here, from a folder in this
+      // coffeehouse's ownHouse or, without one, in none.
+      moved?: boolean
       // Everyone in this room, me first; empty from an older script. `apart`:
       // members of the coffeehouse who aren't in it.
       members: ({ name: string; me: boolean; state: 'active' | 'idle' | 'offline' | 'online' } & Badge)[]

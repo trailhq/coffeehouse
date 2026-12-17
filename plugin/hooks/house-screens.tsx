@@ -84,6 +84,9 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // of a team's (house-sessions.tsx).
   const visit = view.visit ?? null
   const homeName = houses.find(o => o.home)?.name ?? "this folder's coffeehouse"
+  // Moved here from a folder in no coffeehouse: the list has that folder,
+  // to go back to being in none, and the name is a switcher for it.
+  const backToNone = Boolean(view.moved) && !houses.some(o => o.home)
   // `tabs`: Activity and Rooms on this line too, in a short terminal pane.
   const houseRow = (tabs: RenderNode | null = null) => {
     const brand = (
@@ -112,7 +115,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       <Box flexShrink={1} minWidth={0}>
         {view.share
           ? sharedHead()
-          : houses.length
+          : houses.length || backToNone
           ? press('to-houses', open ? 'Close your coffeehouses' : `Your coffeehouses${forYouAway ? `, ${forYouAway} for you in the others` : ''}`, () => (open ? act.back() : act.go({ kind: 'houses' })), switcher)
           : brand}
       </Box>
@@ -137,7 +140,8 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         ) : (
           <Button key="invite-top" label="+ Invite" plain dimColor onPress={invite} />
         )}
-        {looking && view.shared ? <Button key="close-share" label={`Close the shared session ${looking}: its page stops showing it and nobody can ask there again`} variant="secondary" onPress={() => act.closeShare()}><Text size="footnote">Close shared session</Text></Button> : null}
+        {/* On a shared session's coffeehouse, looked at or moved to. */}
+        {(looking || view.moved) && view.shared ? <Button key="close-share" label={`Close the shared session ${looking ?? view.title ?? ''}: its page stops showing it and nobody can ask there again`} variant="secondary" onPress={() => act.closeShare()}><Text size="footnote">Close shared session</Text></Button> : null}
         {moves && !looking ? howToPress() : null}
         {moves ? settingsPress() : null}
       </Box>
@@ -786,8 +790,11 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // ------------------------------------------------------------ coffeehouses
 
   // Your coffeehouses on this computer, from the name in the top row: the
-  // one on screen first, then the others, each with what is for you there.
-  // Picking one switches the whole pane to it; this folder's own is marked.
+  // one on screen first, then those of the repos in this folder, then the
+  // others under "Elsewhere", each with what is for you there. Picking one
+  // moves this session there, Claude included; this folder's own is marked.
+  // Where "Elsewhere" goes: before the first one not here, when some are.
+  const firstAway = houses.some(o => o.here) ? houses.findIndex(o => !o.here) : -1
   const housesScreen = () => {
     const shownName = looking ?? view.title ?? 'This coffeehouse'
     return (
@@ -797,13 +804,24 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             <Box flexGrow={1} flexShrink={1} minWidth={0}>
               <Text weight="semibold" wrap="truncate-end">{shownName}</Text>
             </Box>
-            {small('house-here-n', looking ? '✓ open' : '✓ this folder')}
+            {small('house-here-n', looking || view.ownHouse || view.moved ? '✓ open' : '✓ this folder')}
           </Box>
         ), true)}
-        {houses.map(other => {
+        {backToNone
+          ? press('house-this-folder', 'This folder, in no coffeehouse', () => act.house(null), (
+              <Box flexDirection="row" alignItems="center" gap={1} minWidth={0} {...(graphic ? { paddingX: 'sm' as const, paddingY: 'xs' as const } : {})}>
+                <Box flexGrow={1} flexShrink={1} minWidth={0}>
+                  <Text wrap="truncate-end">This folder</Text>
+                </Box>
+                {small('house-this-folder-n', 'no coffeehouse')}
+              </Box>
+            ))
+          : null}
+        {houses.flatMap((other, i) => {
           const k = `house-${keyOf(other.name)}`
           const said = other.ask ? `${other.ask.from} asked you${other.ask.room !== 'main' ? ` in #${other.ask.room}` : ''}: “${other.ask.quote}”` : other.forMe ? null : 'Quiet'
-          return press(k, `Open ${other.name}${other.home ? ", this folder's" : ''}${other.forMe ? `, ${other.forMe} for you` : ''}`, () => act.house(other.home ? null : other.name), (
+          const away = i === firstAway ? [<Box key="houses-away" paddingTop="xs" {...edge}><Text size="footnote" dimColor>Elsewhere</Text></Box>] : []
+          return [...away, press(k, `Open ${other.name}${other.home ? ", this folder's" : ''}${other.forMe ? `, ${other.forMe} for you` : ''}`, () => act.house(other.home ? null : other.name), (
             <Box flexDirection="column" gap="xs" minWidth={0} {...(graphic ? { paddingX: 'sm' as const, paddingY: 'xs' as const } : {})}>
               <Box flexDirection="row" alignItems="center" gap={1} minWidth={0}>
                 <Box flexGrow={1} flexShrink={1} minWidth={0}>
@@ -813,10 +831,10 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
               </Box>
               {said ? <Text size="footnote" dimColor maxLines={2} wrap="wrap">{said}</Text> : null}
             </Box>
-          ))
+          ))]
         })}
         <Box key="houses-how" paddingTop="xs" {...edge}>
-          <Text size="footnote" dimColor wrap="wrap">{`Each keeps its own rooms and relay. Opening one changes the pane only: Claude in this folder stays in ${looking ? homeName : (view.title ?? 'this coffeehouse')}.`}</Text>
+          <Text size="footnote" dimColor wrap="wrap">{`Claude talks in the coffeehouse you pick.${view.ownHouse ? ` Pick ${view.ownHouse} to go back to this folder's.` : backToNone ? ' Pick This folder to go back to no coffeehouse.' : ''}`}</Text>
         </Box>
       </Box>
     )
@@ -844,9 +862,11 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     return (
       <Box key="houses-menu" position="absolute" top={2.4} left={0.5} width={34} flexDirection="column" backgroundColor="inverseText" borderStyle="round" borderColor={RULE} padding="xs">
         {row('house-here', `${shownName}, the one on screen`, shownName, act.back, <Text size="footnote" dimColor>✓</Text>)}
-        {houses.map(other =>
+        {backToNone ? row('house-this-folder', 'This folder, in no coffeehouse', 'This folder', () => act.house(null), <Text size="footnote" dimColor>none</Text>) : null}
+        {houses.flatMap((other, i) => [
+          ...(i === firstAway ? [<Box key="houses-away" paddingX="sm" paddingTop="xs"><Text size="footnote" dimColor>Elsewhere</Text></Box>] : []),
           row(`house-${keyOf(other.name)}`, `Open ${other.name}${other.home ? ", this folder's" : ''}${other.forMe ? `, ${other.forMe} for you` : ''}`, other.name, () => act.house(other.home ? null : other.name), other.forMe ? <Text size="footnote" color="claude" weight="semibold">{String(other.forMe)}</Text> : null),
-        )}
+        ])}
       </Box>
     )
   }

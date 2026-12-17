@@ -1153,15 +1153,30 @@ async function runNode($: EngineInterface, args: string[], init: Parameters<Engi
   return ran
 }
 
+// This session's Claude Code process id, as its hooks get it, or '' where the
+// engine can't say (2.1.325 throws on the call). With it, check-inbox reads
+// the coffeehouse the session is in, the one the pane's switcher moved it to
+// included, which is where Coffeehouse's server sends. The pane (house.tsx)
+// asks the same in this module, so naming the call here loads nowhere it
+// didn't already.
+async function sessionPid($: EngineInterface): Promise<string> {
+  try {
+    const pid = (await $.process.hookEnv()).CLAUDE_PID
+    return typeof pid === 'string' && /^\d+$/.test(pid) ? pid : ''
+  } catch {
+    return ''
+  }
+}
+
 // The script finds the room from CLAUDE_PROJECT_DIR, which the engine's own
-// environment lacks; the session's folder stands in for it. No engine is asked
-// for the hook environment: 2.1.325 throws on that call, and 2.1.309 refuses
-// to load a module that names it at all, which drops the whole headline.
+// environment lacks; the session's folder stands in for it.
 async function inbox($: EngineInterface, args: string[]): Promise<unknown> {
-  // A visit waits for the Claude that joined it, by its process
-  // (session-links.mjs), which only the hooks' environment names.
-  const pid = args[0] === 'links' ? await $.process.hookEnv().then(h => h.CLAUDE_PID, () => undefined) : undefined
-  const env = { CLAUDE_PROJECT_DIR: await $.session.cwd(), ...(pid && /^\d+$/.test(pid) ? { CLAUDE_PID: pid } : {}) }
+  // The session's process, which only the hooks' environment names: a
+  // session the pane moved reads the coffeehouse it was moved to
+  // (focusSession), and a visit waits for the Claude that joined it
+  // (session-links.mjs).
+  const pid = await sessionPid($)
+  const env = { CLAUDE_PROJECT_DIR: await $.session.cwd(), ...(pid ? { CLAUDE_PID: pid } : {}) }
   const ran = await runNode($, [`${$.plugin.root}/hooks/check-inbox.mjs`, ...args], {
     env,
     timeoutMs: 5000,
