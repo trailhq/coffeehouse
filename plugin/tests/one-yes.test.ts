@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { ANSWERS_WAIT, NOBODY_ANSWERS, answeredPassed, askedToSend, firstSend, forgetSaid, judge, laterTopic, namesIn, namesNearly, notePress, offeredReaction, placeIn, seen, shownIn, takeHere, takePress, typedBy, words, ALSO_EVERYONE, ALSO_NAMED, ALWAYS, DONT, ONCE, THEN_CLAUDE_CODE, alwaysFor, choicesFor, firstLater, namesPeople, noteHere, opensUp, PEOPLE_AND_MODE_REASON, PEOPLE_REASON } from '../hooks/one-yes'
+import { ANSWERS_WAIT, NOBODY_ANSWERS, answeredPassed, askedToSend, firstSend, forgetSaid, judge, laterTopic, namesIn, namesNearly, notePress, offeredReaction, placeIn, seen, shownIn, takeHere, takePress, typedBy, words, ALSO_EVERYONE, ALSO_NAMED, ALWAYS, DONT, ONCE, THEN_CLAUDE_CODE, alwaysFor, choicesFor, firstLater, namesPeople, noteHere, opensUp, PEOPLE_AND_MODE_REASON, PEOPLE_REASON, ACT_ALONE, ACT_REASON, actsPeople } from '../hooks/one-yes'
 
 const SEND = 'mcp__plugin_coffeehouse_coffeehouse__send'
 
@@ -403,14 +403,16 @@ test('common words one letter from a name are not that name', () => {
   expect(answered('yes, for Anay', 'Anay wants access (#14).')).toBe(true)
 })
 
-test('naming the room they are already in asks for nothing more; another room does', () => {
+test('in auto, a message in a turn they typed goes with no question, whatever room it is for', () => {
   const said = { prompts: ['yes'], before: "Prats's branch needs three fixes.\n\nWant me to fix it and let Prats know?" }
   const tell = { kind: 'tell', to: ['Prats'], body: "I'm fixing the three points.", room: 'main' }
   expect(judge({ mode: 'auto', here: true }, tell, true, said)).toEqual({ go: 'asked' })
-  expect(judge({ mode: 'auto' }, tell, true, said)).toEqual({ held: true })
-  expect(judge({ mode: 'auto' }, { ...tell, room: 'pricing' }, true, said)).toEqual({ held: true })
-  // Being there isn't asking for the message.
-  expect(judge({ mode: 'auto', here: true }, tell, true, { prompts: ['fix the test'], before: 'All done.' })).toEqual({ held: true })
+  expect(judge({ mode: 'auto' }, tell, true, said)).toEqual({ go: 'asked' })
+  expect(judge({ mode: 'auto' }, { ...tell, room: 'pricing' }, true, said)).toEqual({ go: 'asked' })
+  // Whether they asked for it isn't guessed from their words.
+  expect(judge({ mode: 'auto', here: true }, tell, true, { prompts: ['fix the test'], before: 'All done.' })).toEqual({ go: 'asked' })
+  // With nobody there it is still refused.
+  expect(judge({ mode: 'auto' }, tell, false, { prompts: null, before: null })).toHaveProperty('deny')
   // Another coffeehouse is still theirs to name.
   expect(judge({ mode: 'auto', here: true }, { ...tell, house: 'other' }, true, said)).toEqual({ held: true })
 })
@@ -570,9 +572,10 @@ test("always allowing a person doesn't skip the other checks", () => {
   const waiting = { mode: 'manual', named: true, waiting: { seq: 4, from: 'Anay' } } as const
   expect(judge(waiting, { kind: 'tell', to: ['Anay'], body: 'Yes, merge it.' }, true, { prompts: ['fix the build'], before: '', answer: '', earlier: [] } as any)).toEqual({ held: true, ask: true })
   expect('deny' in judge(waiting, { kind: 'tell', to: ['Anay'], body: 'Yes, merge it.' }, false, saidIt)).toBe(true)
-  // A message nobody asked for: held in a typed turn, refused otherwise.
+  // With nobody there, a message is refused; in a turn they typed it goes, as in auto.
   const unasked = { prompts: ['fix the build'], before: '', answer: '', earlier: [] } as any
-  expect(judge({ mode: 'manual', named: true }, ASK_ANAY, true, unasked)).toEqual({ held: true })
+  expect(judge({ mode: 'manual', named: true }, ASK_ANAY, true, unasked)).toEqual({ go: 'asked' })
+  expect(judge({ mode: 'manual' }, ASK_ANAY, true, unasked)).toEqual({ held: true })
   expect('deny' in judge({ mode: null, named: true }, ASK_ANAY, false, unasked)).toBe(true)
   // A reviewer's decisions are always shown first.
   expect(judge({ mode: null, named: true }, { ...ASK_ANAY, review: { kind: 'decisions' } }, true, saidIt)).toEqual({ held: true })
@@ -640,8 +643,94 @@ test('naming a person to always allow is the person\'s to do: asked about in a t
   expect(both.decision).toBe('ask')
   expect(both.reason).toBe(PEOPLE_AND_MODE_REASON)
 })
+test("letting a person have tools run for them is the person's to do: asked about on its own in a turn they typed, refused in any other", async ($, on) => {
+  settings(on, 'allow')
+  const check2 = (input: object, agentId?: string) => $.tool.check({ tool: MODE, input, tool_use_id: 'tu6', ...(agentId && { agentId }) } as any)
+  const act = { act_for: ['Rushabh'] }
+  expect(opensUp(act)).toBe(true)
+  expect(opensUp({ act_for: [] })).toBe(false)
+  expect(opensUp({ act_for: 'Rushabh' })).toBe(true)
+  expect(opensUp({ stop_acting_for: ['Rushabh'] })).toBe(false)
+  expect(actsPeople({ act_for: ['Rushabh', 'Maya'] })).toEqual(['Rushabh', 'Maya'])
+  expect(actsPeople({ answer_for: ['Rushabh'] })).toBe(null)
+  // A turn nobody typed (a woken turn, a finished task): refused.
+  await typed($, 'a task finished', { kind: 'task-notification' })
+  expect((await check2(act)).decision).toBe('deny')
+  // Ending it gives nothing away.
+  expect((await check2({ stop_acting_for: ['Rushabh'] })).decision).toBe('allow')
+  // A turn they typed: Coffeehouse's own question, which says what it opens.
+  await typed($, 'let rushabh run tools')
+  const asked = await check2(act)
+  expect(asked.decision).toBe('ask')
+  expect(asked.reason).toBe(ACT_REASON)
+  expect(ACT_REASON).toContain("what this session's own permission settings already allow")
+  // With any other change that opens something up, it is refused: the
+  // question couldn't say all the call does.
+  for (const also of [{ mode: 'auto' }, { answer_for: ['Maya'] }, { answer_here: true }]) {
+    const both = await check2({ ...act, ...also })
+    expect(both.decision).toBe('deny')
+    expect(both.reason).toBe(ACT_ALONE)
+  }
+  // A subagent is never the person.
+  expect((await check2(act, 'agent-1')).decision).toBe('deny')
+  await answered($, 'Done.')
+  // No command names a person: the command that turns auto on doesn't skip it.
+  await typed($, '/coffeehouse:mode auto')
+  expect((await check2(act)).decision).toBe('ask')
+})
+test("letting a person have tools run for them is refused when the person's own settings refuse the tool", async ($, on) => {
+  settings(on, 'deny')
+  await typed($, 'let rushabh run tools')
+  expect((await $.tool.check({ tool: MODE, input: { act_for: ['Rushabh'] }, tool_use_id: 'tu7' } as any)).decision).toBe('deny')
+})
 test("naming a person is refused when the person's own settings refuse the tool", async ($, on) => {
   settings(on, 'deny')
   await typed($, 'always allow rushabh')
   expect((await $.tool.check({ tool: MODE, input: { answer_for: ['Rushabh'] }, tool_use_id: 'tu5' } as any)).decision).toBe('deny')
+})
+
+test('in auto, only being told not to send stops a message in a turn they typed', () => {
+  const go = (typed: string, body = 'The launch moved to Friday.') => judge({ mode: 'auto' }, { kind: 'tell', to: ['Prats'], body }, true, { prompts: [typed], before: null } as any)
+  for (const said of ["draft a note to prats about friday, dont send", "don't tell prats yet", 'fix it without telling prats', 'show me before you send it', 'draft something for prats', "dont send this to prats yet: The launch moved to Friday."]) expect([said, go(said)]).toEqual([said, { held: true }])
+  for (const said of ["don't forget to tell prats", "dont ask me, just tell prats", "tell prats dont share the link", 'tell prats and shubhra dont post it yet', 'draft a note to prats and send it', 'prats should know', 'yes', "dont tell me, tell prats", 'can you let prats know?', 'fix the typo n tell prats']) expect([said, go(said)]).toEqual([said, { go: 'asked' }])
+  expect(go("tell prats: don't send the invoice", "don't send the invoice")).toEqual({ go: 'asked' })
+})
+test("naming this coffeehouse is the same as leaving it out", () => {
+  const send = { kind: 'tell', to: ['Prats'], body: 'Done.', house: 'mine' }
+  const s = { prompts: ['let prats know'], before: null } as any
+  expect(judge({ mode: 'auto', own: true }, send, true, s)).toEqual({ go: 'asked' })
+  expect(judge({ mode: 'auto' }, send, true, s)).toEqual({ held: true })
+})
+
+test("an answer they typed to a question that waited for them goes in the agent's words; somebody else's answer doesn't", () => {
+  const go = (typed: string, body: string, before: string | null = 'Prats asks when the launch is (#4). I told him it is with you.') =>
+    judge({ mode: 'auto', passedOn: true, asker: 'Prats' }, { kind: 'answer', reply_to: 4, body }, true, { prompts: [typed], before } as any)
+  const yes = { go: 'asked' }, box = { held: true, ask: true }
+  expect(go('csv', 'From Sam: use CSV for the export.')).toEqual(yes)
+  expect(go('20', 'The annual discount is 20%.')).toEqual(yes)
+  expect(go('tell him friday, and yeah were keeping the old page', "Sam says Friday, and we're keeping the old page.")).toEqual(yes)
+  expect(go('thx tell her also to skip the header row', 'Also, skip the header row.', null)).toEqual(yes)
+  expect(go('give prats staging access till friday', 'Yes, you can have staging access until Friday.', null)).toEqual(yes)
+  expect(go('nah tell her to wait', "Sam says to wait: please don't start the database migration yet.")).toEqual(yes)
+  expect(go('nah tell her to wait', 'Sam says no, please wait on the database migration for now.')).toEqual(yes)
+  expect(go('yeah thats fine', 'Sam says yes, that works.')).toEqual(yes)
+  expect(go('sure go for it', 'Approved: go ahead.')).toEqual(yes)
+  expect(go('no not this week', 'Not this week, sorry.')).toEqual(yes)
+  expect(go('after lunch', "Sam will look at it this afternoon.")).toEqual(yes)
+  expect(go('next sprint prob', "It's planned for the next sprint.")).toEqual(yes)
+  expect(go('nah', 'Yes, go ahead.')).toEqual(box)
+  expect(go('ya 2 weeks max', 'Sam says yes: you can extend the trial for the beta users, 2 weeks max.')).toEqual(yes)
+  expect(go('k but only after 6', 'Sam says ok to restarting the staging database today, but only after 6.')).toEqual(yes)
+  expect(go('sure, just not on friday', 'Yes, just not on Friday.')).toEqual(yes)
+  expect(go('ya 2 weeks max', 'Yes, extend it 4 weeks.')).toEqual(box)
+  expect(go('k but only after 6', 'Yes, go ahead now.')).toEqual(box)
+  expect(go('give prats staging access till friday', "Sam approved your staging access until Friday, December 18, and the grant has been recorded. If you can't get in, let us know.")).toEqual(yes)
+  expect(go('no access for now, sorry', "Sam isn't giving access for now.")).toEqual(yes)
+  expect(go('fix the build', 'Approved.')).toEqual(box)
+  expect(go('fix the build', 'Yes, you can have access.', null)).toEqual(box)
+  expect(go('no dont give staging access', 'Yes, you can have staging access.')).toEqual(box)
+  expect(go('give staging access', 'No, you cannot have staging access: not approved.')).toEqual(box)
+  expect(go('what is the launch date?', 'The launch date is Friday.')).toEqual(box)
+  expect(go('go with 10%', 'The discount is 20%.')).toEqual(box)
+  expect(go('friday, but dont send it yet', "It's Friday.")).toEqual(box)
 })

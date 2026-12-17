@@ -4,6 +4,8 @@
 // sendGuideEvents). The relay keeps its own copy (relay/src/protocol.js,
 // GUIDE_EVENTS); a test checks the two match.
 
+import { isVersion } from "./store.mjs";
+
 export const GUIDE_EVENTS = Object.freeze({
   guide_open: Object.freeze(["button"]),
   guide_nudge_click: Object.freeze(["hello", "onboarding", "reviews", "incident", "help", "general"]),
@@ -24,11 +26,13 @@ export function guideEvent(event, detail = null) {
 
 // The hook-state change that queues one more, or null for anything that
 // isn't a guide event.
-export function queueGuideEvent(h, e, now = Date.now()) {
+// pluginVersion: the plugin that queued it, since whichever session sends the
+// queue may run another.
+export function queueGuideEvent(h, e, now = Date.now(), pluginVersion = null) {
   const one = guideEvent(e?.event, e?.detail);
   if (!one) return null;
   const queued = Array.isArray(h.guideEvents) ? h.guideEvents : [];
-  return { guideEvents: [...queued, { ...one, at: now }].slice(-MAX_QUEUED) };
+  return { guideEvents: [...queued, { ...one, at: now, ...(isVersion(pluginVersion) && { pluginVersion }) }].slice(-MAX_QUEUED) };
 }
 
 // What is queued, and the change that empties the queue (null when it is
@@ -36,5 +40,9 @@ export function queueGuideEvent(h, e, now = Date.now()) {
 export function takeGuideEvents(h) {
   const queued = Array.isArray(h.guideEvents) ? h.guideEvents : [];
   if (!queued.length) return { events: [], change: null };
-  return { events: queued.map((e) => guideEvent(e?.event, e?.detail)).filter(Boolean), change: { guideEvents: [] } };
+  const events = queued.flatMap((e) => {
+    const one = guideEvent(e?.event, e?.detail);
+    return one ? [{ ...one, ...(isVersion(e.pluginVersion) && { pluginVersion: e.pluginVersion }) }] : [];
+  });
+  return { events, change: { guideEvents: [] } };
 }

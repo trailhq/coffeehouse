@@ -80,7 +80,7 @@ import { cleanLabel, githubRemoteRepo, repoInvite } from "../server/src/invite.m
 import { STALE_MS as WORK_STALE_MS, readCache as readWorkCache, refresh as refreshWork, workFor } from "../server/src/people-work.mjs";
 import { MAX as PRS_MAX, STALE_MS as PRS_STALE_MS, readCache as readPrCache, refresh as refreshPrs, stale as prsStale, writeCache as writePrCache } from "../server/src/pr-state.mjs";
 import { PR_DAYS, movesOf, prRefOf, roomRepo } from "../server/src/moves.mjs";
-import { NAMED_AT_ONCE, mayName, whereOf, addPerson, answerFor, answersAsker, answersSomeone, coversName, coversPerson, namedAsksToAnswer, namedOnly } from "../server/src/people.mjs";
+import { NAMED_AT_ONCE, mayName, whereOf, addPerson, answerFor, answersAsker, answersSomeone, coversName, coversPerson, namedAsksToAnswer, namedOnly, actsFor, actsMayReply, shownInTurn, shownToActs, actsForNames, logActed, logActedTool } from "../server/src/people.mjs";
 import { MODES, answersHere, asksToAnswer, decides, decisionWaiting, isPublished, looksSecret, modeOf, noteSentForYou, okayFor, passedOn, returnOkay, sentForYou, setMode, takeOkay } from "../server/src/mode.mjs";
 import { originUrl, repoTop } from "../server/src/repo.mjs";
 import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
@@ -90,9 +90,9 @@ import { noteSessionFresh, notePrompt, nobodyThere, promptNote } from "../server
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
 import { inShareTurn, isShareWake, markShareTurn, shareWakeFor } from "../server/src/share-wake.mjs";
 import { shareCallKey } from "../server/src/share.mjs";
-import { STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, noteAutomaticAnswer, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
+import { noteWakeSince, STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, noteAutomaticAnswer, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
-import { MAIN_ROOM, PENDING_MS, Store, claimMemberWake, closesAsk, findHouse, otherHouses, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteShareCall, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, shares, toldNoRoom, updateSettings } from "../server/src/store.mjs";
+import { MAIN_ROOM, PENDING_MS, Store, claimMemberWake, closesAsk, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom, updateSettings, noteShareCall, shares } from "../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features and
 // --agent flags. --agent names the agent whose sessions these are, the same
@@ -162,7 +162,7 @@ const NOTE_OFFER_MS = 60 * 60 * 1000;
 const NEWCOMER_MS = 10 * 60 * 1000;
 
 let emitted = false;
-const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "share-wake", "share-context", "inside", "skill", "switch", "look", "prs", "guide"].includes(event);
+const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "inside", "skill", "switch", "look", "prs", "guide", "share-wake", "share-context"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 // A turn a visitor's message in a shared session started: its prompt holds
 // its own rules, and nothing of the person's (their rooms, other
@@ -201,7 +201,9 @@ const LOOKS = ["status", "history", "person"];
 const looking = houseFlag && LOOKS.includes(event) ? lookAt(houseFlag.slice("--house=".length), roomFlag?.slice("--room=".length)) : null;
 const house = looking ? looking.house : folderHouse;
 const store = looking ? looking.store : house.room() ? house.current() : house;
-if (process.env.CLAUDE_PID && !fromMod) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir);
+// With the version of the plugin these hooks run from: the session's local
+// server tells the relay which code made each event (see bindSession).
+if (process.env.CLAUDE_PID && !fromMod) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir, MINE);
 if (FEATURES.serverWake && event === "pretool") {
   try {
     gateTool();
@@ -357,7 +359,7 @@ if (event === "note-offer") {
 // (relay-client.mjs's sendGuideEvents). Anything but a guide event is
 // refused.
 if (event === "guide") {
-  const change = house.updateHookState((h) => queueGuideEvent(h, { event: args[1], detail: args[2] ?? null }));
+  const change = house.updateHookState((h) => queueGuideEvent(h, { event: args[1], detail: args[2] ?? null }, Date.now(), MINE));
   emit({ ok: change !== null });
   process.exit(0);
 }
@@ -407,11 +409,29 @@ if (event === "answerable") {
   } catch {
     to = [null];
   }
-  const why = room ? unanswerable(Number(args[1]), to) : "question";
+  let why = room ? unanswerable(Number(args[1]), to) : "question";
+  if (room && !inThisTurn({ seq: Number(args[1]) })) why = "later";
+  // A turn that may run tools (args[3]: the message it was woken for) also
+  // replies to a marked person's message that isn't a question.
+  if (why === "question" && room && args[3]) {
+    const askers = actsFor(settings(homeDir()), store, { home: homeDir(), since: store.hookState().wakeSinces?.[args[3]] });
+    if (actsMayReply(store, askers, Number(args[1]), Array.isArray(to) ? to : [to])) why = null;
+  }
   // It goes out next, with nobody at the keyboard: noted, so it is sent as
   // automatic (see noteAutomaticAnswer).
   if (!why) noteAutomatic(store.rid, Number(args[1]));
   emit(why ? { ok: false, why } : { ok: true });
+  process.exit(0);
+}
+// Whether the turn woken for message N (args[1]) may run what the session's
+// own permissions allow (people.mjs, actsFor): Claude Code's module asks
+// before it refuses a tool that isn't Coffeehouse's own, in session args[2].
+// args[3]: the tool, given only once the session's own verdict allowed the
+// call, to be written under the turn's line. Anything that can't be read or
+// written is a no, and the module then holds the call. Nothing here allows a
+// tool, and gateTool below (Codex, Grok) never asks.
+if (event === "acts") {
+  emit((room && actsNow(Number(args[1]), args[2] ?? "", args[3] ?? "")) || { ok: false, ...(room && store.hookState().wakeSinces?.[args[1]] === null && actsForNames(settings(homeDir()), store).length > 0 && { words: true }) });
   process.exit(0);
 }
 if (event === "sendcheck") {
@@ -494,7 +514,7 @@ if (session && event === "end") {
 }
 // Which folder this session is in, for the server: Codex starts it from a
 // background process in another folder, and names the session in requests.
-if (session && (event === "session" || event === "prompt")) bindAgentSession(homeDir(), session, store.projectDir, Date.now(), AGENT);
+if (session && (event === "session" || event === "prompt")) bindAgentSession(homeDir(), session, store.projectDir, Date.now(), AGENT, MINE);
 // An agent's own status line (Grok Build's [ui.status_line]) runs a command
 // at a fixed path; point it at this copy of the plugin. Only that agent's
 // hooks do, so a Claude Code or Codex session in the same home doesn't
@@ -566,6 +586,12 @@ if (!room) {
   process.exit(0);
 }
 
+// Which kind of turn this is, for what it is told of and may answer.
+if (event === "prompt" && claudeCode && store.room()) {
+  const h = store.hookState();
+  const kind = isShortWake(input.prompt) ? h.wakeKind ?? null : null;
+  if (kind || h.agentTurn) store.updateHookState({ agentTurn: kind ? { session: input.session_id ?? null, kind } : null });
+}
 if (event === "prompt" || event === "tool" || event === "stop") {
   try {
     // A tool call or stop in a turn a wake started isn't the person's. Grok
@@ -658,7 +684,7 @@ function newForMe(which) {
   if (!askCtx) return [];
   const from = toldUpTo(which);
   const addressed = store.messages().filter((m) => m.seq > from && store.forMe(m, { ...askCtx, followAll: false }));
-  return [...new Map([...forMe.filter((m) => m.seq > from), ...addressed].map((m) => [m.seq, m])).values()].sort((a, b) => a.seq - b.seq);
+  return [...new Map([...forMe.filter((m) => m.seq > from), ...addressed].map((m) => [m.seq, m])).values()].filter(inThisTurn).sort((a, b) => a.seq - b.seq);
 }
 const forYou = newForMe("toldFor");
 const asks = forYou.filter((m) => store.askedOfMe(m, askCtx));
@@ -738,8 +764,12 @@ if (event === "session") {
   // the module is told they were (it sends them itself if this never runs).
   // They are the person's standing words; no message chooses a prompt's text.
   if (isShortWake(input.prompt)) {
-    lines.push(store.hookState().wakeRulesText || wakeRules({ autoAnswer: answersSomeone(settings(homeDir()), store), review: store.hookState().wakeReview === true, people: namedOnly(settings(homeDir()), store) }));
-    store.updateHookState({ wakeRulesAt: Date.now() });
+    lines.push(store.hookState().wakeRulesText || wakeRules({ autoAnswer: answersSomeone(settings(homeDir()), store), review: store.hookState().wakeReview === true, people: namedOnly(settings(homeDir()), store), acts: claudeCode ? actsNamesFor(store.hookState().wakeSeq) : null }));
+    // With them, the permission mode Claude Code says this session is in, for
+    // when the module asks whether the turn may run tools (event "acts"): the
+    // module isn't told it. Kept with the wake and the session it is for, so
+    // another turn's is never read as this one's.
+    store.updateHookState({ wakeRulesAt: Date.now(), wakeMode: { seq: store.hookState().wakeSeq ?? null, session: input.session_id ?? null, mode: typeof input.permission_mode === "string" ? input.permission_mode : null } });
   }
   // The move offer, once per offer, and only to a turn someone typed: the
   // move needs the person's yes.
@@ -921,7 +951,7 @@ if (event === "session") {
   } else {
     // A question read earlier and left: said once, so that being read (or
     // judged already covered) doesn't leave whoever asked with nothing.
-    const left = input.stop_hook_active ? [] : [...asksToAnswer(store, settings(homeDir())), ...namedAsksToAnswer(store, settings(homeDir()))].filter((m) => !(store.hookState().leftOpenTold ?? []).includes(m.seq));
+    const left = input.stop_hook_active ? [] : [...asksToAnswer(store, settings(homeDir())), ...namedAsksToAnswer(store, settings(homeDir()))].filter((m) => inThisTurn(m) && !(store.hookState().leftOpenTold ?? []).includes(m.seq));
     if (left.length) {
       store.updateHookState((h) => ({ leftOpenTold: [...(h.leftOpenTold ?? []), ...left.map((m) => m.seq)].slice(-100) }));
       emit({
@@ -1170,9 +1200,28 @@ function unanswerable(replyTo, to) {
   return answersAsker(settings(homeDir()), store, asked) ? null : "person";
 }
 
-// What the module asks before a send (statusline.ts decides with it). Only
-// this folder's own room is looked into: a send that names another room or
-// coffeehouse is the person's to ask for. Anything that can't be read throws,
+// The other room of this coffeehouse a send names, when the person is in it:
+// its store, or null.
+function otherRoom(named) {
+  const name = roomNameFrom(String(named));
+  if (name === MAIN_ROOM) return house;
+  const found = name && house.rooms().list.find((r) => r.name === name && r.joined && r.keyed !== false);
+  return found ? house.inner(found.id) : null;
+}
+
+// Whether a send names this folder's own coffeehouse, which changes nothing
+// about where it goes.
+function ownHouse(named) {
+  try {
+    return findHouse(otherHouses(homeDir(), null), named).house?.key === houseKey(house.room());
+  } catch {
+    return false;
+  }
+}
+
+// What the module asks before a send (statusline.ts decides with it). Of
+// another room in this coffeehouse only one thing is looked into: whether a
+// decision there waits for the person. Anything that can't be read throws,
 // and the module then holds the send as it always was.
 // `sid`: the session that sends it, as for claimWake.
 function sendCheck(json, sid = args[2] ?? "") {
@@ -1180,6 +1229,8 @@ function sendCheck(json, sid = args[2] ?? "") {
   const mode = modeOf(s);
   if (json === "later" || !room) return { mode };
   const send = JSON.parse(json);
+  const own = Boolean(send.house) && ownHouse(send.house);
+  if (own) delete send.house;
   const here = !send.house && (!send.room || roomNameFrom(String(send.room)) === store.roomName());
   const known = new Set([...house.state().members, ...store.followers(), ...store.messages().map((m) => m.from)]);
   const to = (Array.isArray(send.to) ? send.to : []).map((n) => recipientName(String(n), known));
@@ -1199,7 +1250,11 @@ function sendCheck(json, sid = args[2] ?? "") {
   // yes was for a message of its own. So it never covers an answer to a
   // question, anything to someone whose question is with the person, or words
   // that decide something for someone who has asked.
-  const waiting = here ? decisionWaiting(store, asked && !to.length ? [asked.from] : to) : null;
+  const there = here || send.house ? null : otherRoom(send.room);
+  const askedThere = there && Number.isInteger(send.reply_to) ? there.messages().find((m) => m.seq === send.reply_to) : null;
+  const waiting = here
+    ? decisionWaiting(store, asked && !to.length ? [asked.from] : to)
+    : there && decisionWaiting(there, askedThere && !to.length ? [askedThere.from] : to);
   const open = new Set(store.pending().toAnswer);
   const openFrom = new Set(store.messages().filter((m) => open.has(m.seq)).map((m) => m.from));
   const deciding = decides(send.body);
@@ -1211,6 +1266,7 @@ function sendCheck(json, sid = args[2] ?? "") {
     // It names the room they are in: nothing more for them to say about where
     // it goes.
     ...(here && send.room && { here: true }),
+    ...(own && { own: true }),
     // Everyone is answered here, or whoever asked is a person they named.
     // Never from a session nobody is at, such as a scheduled task that read the
     // inbox itself.
@@ -1223,17 +1279,88 @@ function sendCheck(json, sid = args[2] ?? "") {
     secret: looksSecret(send.body),
     // It answers a question waiting on the person, back to whoever asked.
     open: why === null,
-    passedOn: why === "passed",
+    passedOn: why === "passed" || Boolean(askedThere && there.pending().toAnswer.includes(askedThere.seq) && passedOn(there, askedThere.seq)),
     // A question of theirs that only the person can answer still waits, and
     // this message reads like the answer to it.
     waiting: waiting && deciding ? { seq: waiting.seq, from: isPlainName(waiting.from) ? waiting.from : null } : null,
-    asker: asked && isPlainName(asked.from) ? asked.from : null,
+    asker: [asked, askedThere].find((m) => m && isPlainName(m.from))?.from ?? null,
     okay: okay ? okay.at : null,
   };
 }
 
+// In a turn Coffeehouse started in an agent tools may run for: "acts" or
+// "words", as it was when it started; null in any other turn.
+function agentTurn() {
+  // Noted by the turn's prompt hook. The module asks with no session of the
+  // hook's own, and only in a turn it started.
+  const turn = hookStateOr()?.agentTurn;
+  if (!turn?.kind || (input?.session_id && turn.session !== input.session_id)) return null;
+  return actsForNames(settings(homeDir()), store).length ? turn.kind : null;
+}
+// Whether the running turn is the one for this message: in an agent's turn,
+// one it isn't shown waits for a turn of its own (shownInTurn).
+function inThisTurn({ seq }) {
+  const kind = agentTurn();
+  if (!kind) return true;
+  const m = store.messages().find((x) => x.seq === seq);
+  return !m || shownInTurn(settings(homeDir()), store, kind === "words", [m]).length > 0;
+}
+
+// The first message a turn woken now would be shown as new, or null.
+function wakeSince() {
+  const waiting = store.unread();
+  return waiting.length ? Math.min(...waiting.map((m) => m.seq)) : null;
+}
+
+// The people the turn woken for message `seq` would run tools for, for the
+// rules Claude Code's module didn't get to write; null when it wouldn't.
+function actsNamesFor(seq) {
+  try {
+    const askers = actsFor(settings(homeDir()), store, { home: homeDir(), since: store.hookState().wakeSinces?.[String(seq)] });
+    return askers ? [...new Set(askers.map((a) => a.from))] : null;
+  } catch {
+    return null;
+  }
+}
+
+// Whether the turn woken for message `seq` in session `sid` may run what the
+// session's own permissions allow. Fails closed: a wake nobody noted the
+// start of, a session nobody is at by its own setup (attended.mjs), a store
+// that can't be read, a log that can't be written are all a no. The first
+// yes of a turn writes its line; `tool`, when given, goes under it. With a
+// yes, `mode`: the permission mode this turn's prompt hook was told, null
+// when it wasn't; `recent`: how many of the room's latest messages the turn
+// is for, all that its history tool may show.
+function actsNow(seq, sid, tool) {
+  try {
+    const home = homeDir();
+    if (nobodyThere(home, sid)) return null;
+    const since = store.hookState().wakeSinces?.[String(seq)];
+    const askers = actsFor(settings(home), store, { home, since });
+    if (!askers) return null;
+    const key = `${sid}:${seq}:${since}:${askers.at(-1).seq}`;
+    if (store.hookState().actsLogged !== key) {
+      logActed(home, askers);
+      store.updateHookState({ actsLogged: key });
+    }
+    if (tool) logActedTool(home, tool);
+    const said = store.hookState().wakeMode;
+    return {
+      ok: true,
+      mode: said?.seq === seq && said.session === sid ? said.mode : null,
+      recent: shownToActs(settings(home), store, store.messages().filter((m) => m.seq >= since)).length,
+    };
+  } catch (err) {
+    process.stderr.write(`coffeehouse: couldn't check who this turn is for, so it is held: ${err.message}\n`);
+    return null;
+  }
+}
+
 // In a woken turn, only Coffeehouse's own reading and replying runs; nothing
 // is sent unless auto-answer is on, and then only an answer to a question.
+// This is the gate for agents whose hooks can't ask the session's own
+// permission verdict (Codex, Grok): a turn for people the person lets have
+// tools run for them (people.mjs) is held here like any other.
 function gateTool() {
   const mode = heldAs(store.hookState());
   if (!mode || mode === "person") return;
@@ -1464,6 +1591,10 @@ function printStatus() {
     // The people answered without the person when it isn't everyone
     // (people.mjs). Absent when there are none, and from a script before them.
     ...(namedOnly(mine, store) && { answerFor: namedOnly(mine, store) }),
+    // The people tools may run for while the person is away, and whether a
+    // turn woken now would be for them alone. Absent when there are none.
+    ...(actsForNames(mine, store).length && { actsFor: actsForNames(mine, store) }),
+    ...(actsFor(mine, store, { home: homeDir(), since: wakeSince() }) && { acts: true }),
     mode: modeOf(mine),
     // In auto, the newest question put to the person that some session read
     // and left unanswered a while: it wakes an idle session once.
@@ -2241,10 +2372,20 @@ function claimWake(seq, sid = args[3] ?? "") {
   store.updateHookState((h) => {
     // One asked for in words may be known as a request only after a newer
     // message's wake: the person's own claim then decides alone.
-    if (seq <= (h.wakeSeq ?? 0) && !asked?.askedReview?.at) return null;
+    // So may a question left by an agent's turn that ran tools for others.
+    const left = seq <= (h.wakeSeq ?? 0) && h.leftClaimed !== seq && actsForNames(settings(homeDir()), store).length > 0 && asksToAnswer(store, settings(homeDir())).some((m) => m.seq === seq);
+    if (seq <= (h.wakeSeq ?? 0) && !asked?.askedReview?.at && !left) return null;
     const wakeSeq = Math.max(seq, h.wakeSeq ?? 0);
-    claimed = claimMemberWake(homeDir(), room.room, seq);
-    return claimed ? { wakeSeq, wakeRulesText: rules, wakeReview: review } : { wakeSeq };
+    // One that started the turn it was left by is claimed already: again, once.
+    claimed = claimMemberWake(homeDir(), room.room, seq) || (left && seq === h.wakeSeq);
+    // With the claim, the first message the turn will be shown as new, for
+    // when the module asks whether the turn may run tools (event "acts").
+    if (!claimed) return { wakeSeq };
+    // What kind of turn an agent's is, settled here with its rules: one given
+    // the rules for words only never runs tools, whoever writes while it runs.
+    const since = Math.min(wakeSince() ?? seq, seq);
+    const runs = !left && !review && args[4] !== "words" && actsFor(settings(homeDir()), store, { home: homeDir(), since }) !== null;
+    return { wakeSeq, ...(left && { leftClaimed: seq }), wakeRulesText: rules, wakeReview: review, wakeKind: runs ? "acts" : "words", wakeSinces: noteWakeSince(h.wakeSinces, seq, runs ? since : null) };
   });
   emit({ claimed, review: claimed && review });
 }

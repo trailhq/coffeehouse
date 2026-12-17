@@ -468,14 +468,29 @@ function sessionFile(home, pid) {
   return path.join(home, "sessions", `${pid}.json`);
 }
 
-export function bindSession(home, pid, projectDir) {
+// pluginVersion: the version of the plugin's files these hooks run from, for
+// the session's local server to tell the relay which code made each event. A
+// reload can change it while the folder stays, so either change rewrites it.
+export function bindSession(home, pid, projectDir, pluginVersion = null) {
   if (!/^\d+$/.test(String(pid))) throw new Error(`coffeehouse: CLAUDE_PID is not a process id: ${pid}`);
-  if (boundProjectDir(home, pid) === projectDir) return;
+  const version = isVersion(pluginVersion) ? pluginVersion : null;
+  if (boundProjectDir(home, pid) === projectDir && boundPluginVersion(home, pid) === version) return;
   const file = sessionFile(home, pid);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: DIR_MODE });
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ projectDir }), { mode: FILE_MODE });
+  fs.writeFileSync(tmp, JSON.stringify({ projectDir, ...(version && { pluginVersion: version }) }), { mode: FILE_MODE });
   fs.renameSync(tmp, file);
+}
+
+// The plugin version this session's hooks last recorded, or null. Never
+// throws: it is read on the way to sending.
+export function boundPluginVersion(home, pid) {
+  try {
+    const v = JSON.parse(fs.readFileSync(sessionFile(home, pid), "utf8")).pluginVersion;
+    return isVersion(v) ? v : null;
+  } catch {
+    return null;
+  }
 }
 
 export function boundProjectDir(home, pid) {
@@ -525,12 +540,12 @@ const agentSessionFile = (home, id, ext = "json") => path.join(home, AGENT_SESSI
 
 // `agent`: the name the session's hooks give their agent (see agent.mjs), so
 // a server claims only its own agent's sessions.
-export function bindAgentSession(home, id, projectDir, now = Date.now(), agent = null) {
+export function bindAgentSession(home, id, projectDir, now = Date.now(), agent = null, pluginVersion = null) {
   if (!SESSION_ID.test(String(id))) return;
   const file = agentSessionFile(home, id);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: DIR_MODE });
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ projectDir, at: now, ...(agent && { agent }) }), { mode: FILE_MODE });
+  fs.writeFileSync(tmp, JSON.stringify({ projectDir, at: now, ...(agent && { agent }), ...(isVersion(pluginVersion) && { pluginVersion }) }), { mode: FILE_MODE });
   fs.renameSync(tmp, file);
 }
 
@@ -541,6 +556,13 @@ export function agentSessionDir(home, id) {
   } catch {
     return null;
   }
+}
+
+// The plugin version a Codex or Grok session's hooks last recorded, or null.
+export function agentSessionPluginVersion(home, id) {
+  if (!SESSION_ID.test(String(id))) return null;
+  const v = readSession(home, id).pluginVersion;
+  return isVersion(v) ? v : null;
 }
 
 export function forgetAgentSession(home, id) {
