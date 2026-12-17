@@ -92,14 +92,14 @@ export function previewText({ snapshot, name, topic, summary }) {
     "Nothing is shared yet. If the user says yes, this goes out:",
     `- A page anyone with the link can open, showing this session as it is now: ${plural(said, "message")} and ${plural(steps, "step")} (each tool call with its result).`,
   ];
-  const left = [context && `${plural(context, "piece")} of hidden context (memory, CLAUDE.md, reminders, hook output, skill text)`, secrets && `${plural(secrets, "thing")} that looked like a secret, shown as [removed]`].filter(Boolean);
+  const left = [context && `${plural(context, "piece")} of hidden context (memory, CLAUDE.md, reminders, hook output, skill text)`, secrets && `${plural(secrets, "thing")} that looked like a secret, shown as [removed] (most keys and passwords are caught, not every shape)`].filter(Boolean);
   if (left.length) lines.push(`- Left out: ${left.join("; ")}.`);
   if (snapshot.outside.length) {
     const files = [...new Set(snapshot.outside.map((o) => o.path))];
     lines.push(`- Files read from outside this repo, which the page would show: ${files.join(", ")}. To leave those steps out, call again with drop_outside: true.`);
   }
   lines.push(
-    `- A public coffeehouse anyone with the link can join with npx, to ask about ${topic}. This session answers there without asking the user each time, only from what it already knows and only about this topic; it runs no commands and opens no files for them.`,
+    `- A public coffeehouse anyone with the link can join with npx, to ask about ${topic}. This session answers there without asking the user each time, and runs no commands and opens no files for them (Coffeehouse checks that). It is told to answer only about this topic and to give nothing the page leaves out, but that is an instruction to it, not a check: it still holds everything it was given, so the user should share only a session whose context they'd be comfortable with a visitor asking about.`,
     "",
     "Its first message, word for word:",
     firstMessage({ name, topic, summary }),

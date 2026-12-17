@@ -2267,7 +2267,7 @@ tool(
 function shareLines() {
   return shares(home).map(
     (s) =>
-      `Shared session open: ${JSON.stringify(cleanLabel(s.topic))} (coffeehouse "${path.basename(s.folder)}"), ${s.link}. The session that shared it answers there while it runs; close it with ${hint(FEATURES, "close-share", "ask to close it")}.`,
+      `Shared session open: ${JSON.stringify(cleanLabel(s.topic))} (coffeehouse "${path.basename(s.folder)}"), ${s.link}. The session that shared it answers there while it is open and idle; once it has ended, messages there wait for you. Close it with ${hint(FEATURES, "close-share", "ask to close it")}.`,
   );
 }
 
