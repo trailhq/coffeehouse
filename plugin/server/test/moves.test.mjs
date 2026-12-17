@@ -196,3 +196,22 @@ test("Done on any message of a thread clears the thread from For you, but not a 
   const m = moves(all, { done: new Set([prats.seq]) });
   assert.deepEqual(m.yours.map((x) => [x.who, x.kind]), [["Rushabh", "answer"]]);
 });
+
+test("a reply in For you carries its thread's first message, so the pane replies to the thread", () => {
+  const first = msg("Sam", null, "Shipping the pane today.", { kind: "tell" });
+  const a = msg("Prats", null, "Nice.", { kind: "tell", reply_to: first.seq });
+  const b = msg("Rushabh", null, "Which room?", { kind: "tell", reply_to: a.seq });
+  const m = moves([first, a, b]);
+  const row = m.yours.find((x) => x.who === "Rushabh");
+  assert.deepEqual(row.thread, { seq: first.seq, from: "Sam", kind: "tell" });
+  // A message that starts something carries none.
+  const plain = msg("Prats", ["Sam"], "Hello.", { kind: "tell" });
+  assert.equal("thread" in moves([plain]).yours[0], false);
+});
+
+test("an @mention by the full name makes a thread mine, as the room's own check does", () => {
+  const root = msg("Prats", null, "New build is up.", { kind: "tell" });
+  const named = msg("Rushabh", null, "@Karthik Ravi can you try it?", { kind: "tell", reply_to: root.seq });
+  const m = movesOf({ messages: [root, named], me: "Karthik Ravi", now: NOW, names: ["Karthik Ravi", "Rushabh", "Prats"] });
+  assert.deepEqual(m.yours.map((x) => x.who), ["Rushabh"]);
+});

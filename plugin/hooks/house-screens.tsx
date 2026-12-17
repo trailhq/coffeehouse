@@ -2072,8 +2072,15 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // page, Back is the one way out, so a stray press can't lose your place.
   const onTab = (fs.kind === 'room' && !d.roomOpen) || fs.kind === 'rooms'
   // A reply from inside a thread goes to the thread, to its first message's sender.
+  // When the history kept here starts after that message, the For you item
+  // that opened it says which it is.
   const opened = fs.kind === 'message' ? find(rootOf(fs.seq, heard)) : null
-  const target: Target = opened
+  const first = fs.kind === 'message' && opened && !heard.some(h => h.seq === rootOf(fs.seq, heard) && h.replyTo === undefined)
+    ? (moves ? [...moves.yours, ...moves.waiting].find(x => x.seq === fs.seq && (!x.room || x.room === room))?.thread : undefined)
+    : undefined
+  const target: Target = first
+    ? { reply: { seq: first.seq, from: first.from, kind: first.kind } }
+    : opened
     ? { reply: { seq: opened.seq, from: opened.from, kind: opened.kind } }
     : fs.kind === 'message'
       ? {}

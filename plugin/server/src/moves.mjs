@@ -342,11 +342,20 @@ export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set
   }
   // Each item carries its message, so a pane whose history no longer holds
   // it can still open it, and for a reply whose message it answers
-  // (`repliedTo`), so the pane can say "replied to" in any room.
+  // (`repliedTo`), so the pane can say "replied to" in any room, and the
+  // thread's first message (`thread`), so a reply from the pane goes to the
+  // thread even when the pane's history starts after it.
   const whole = (x) => {
     const m = bySeq.get(x.seq);
     const to = m?.reply_to ? bySeq.get(m.reply_to)?.from : undefined;
-    return { ...x, from: m?.from ?? x.who, body: String(m?.body ?? "").slice(0, 2000), ...(to ? { repliedTo: to } : {}) };
+    const root = m?.reply_to ? rootOf(m) : null;
+    return {
+      ...x,
+      from: m?.from ?? x.who,
+      body: String(m?.body ?? "").slice(0, 2000),
+      ...(to ? { repliedTo: to } : {}),
+      ...(root && root !== m ? { thread: { seq: root.seq, from: root.from, kind: root.kind } } : {}),
+    };
   };
   return { yours: once(yours).map(whole), waiting: once(waiting).map(whole), closed: [...shut.values()] };
 }
