@@ -125,6 +125,8 @@ export function nameSkeleton(name) {
     .replace(/5/g, "s");
 }
 export const MAX_ID_CHARS = 64;
+// A plugin version, as the relay's counts take one (metrics.js).
+const PLUGIN_VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$/;
 export const MAX_MESSAGES_PER_ROOM = 10_000;
 // Rooms inside one coffeehouse, how long a room's sealed meta may be, and
 // how many rooms one member may start in a day. The meta seals a name of 32
@@ -203,6 +205,9 @@ export function parseClientFrame(raw) {
     throw new ProtocolError("frame is not valid JSON");
   }
   if (frame === null || typeof frame !== "object") throw new ProtocolError("frame must be an object");
+  // The plugin's own version, on a frame that can make an event: a reload can
+  // move it on while the connection stays. Dropped when it isn't a version.
+  const plugin = typeof frame.plugin_version === "string" && PLUGIN_VERSION.test(frame.plugin_version) ? { pluginVersion: frame.plugin_version } : {};
 
   if (frame.type === "send") {
     if (typeof frame.payload !== "string" || frame.payload.length === 0) {
@@ -225,6 +230,7 @@ export function parseClientFrame(raw) {
       ...innerRoom(frame),
       ...(typeof frame.event === "string" && /^[a-z_]{1,32}$/.test(frame.event) && { event: frame.event }),
       ...((frame.sent_by === "person" || frame.sent_by === "automatic") && { sentBy: frame.sent_by }),
+      ...plugin,
     };
   }
 
@@ -286,6 +292,7 @@ export function parseClientFrame(raw) {
       meta: frame.meta,
       visibility,
       ...(visibility === "private" && { keys: wrappedKeys(frame.keys) }),
+      ...plugin,
     };
   }
 
@@ -311,14 +318,15 @@ export function parseClientFrame(raw) {
     if (details === undefined) throw new ProtocolError(`event must be one of ${Object.keys(GUIDE_EVENTS).join(", ")}`);
     if (details === null) {
       if (frame.detail !== undefined && frame.detail !== null) throw new ProtocolError(`the ${frame.event} event takes no detail`);
-      return { type: "event", event: frame.event, detail: null };
+      return { type: "event", event: frame.event, detail: null, ...plugin };
     }
     if (!details.includes(frame.detail)) throw new ProtocolError(`the ${frame.event} event needs a detail: ${details.join(", ")}`);
-    return { type: "event", event: frame.event, detail: frame.detail };
+    return { type: "event", event: frame.event, detail: frame.detail, ...plugin };
   }
 
   if (frame.type === "rooms") return { type: "rooms" };
-  if (frame.type === "room_join" || frame.type === "room_leave" || frame.type === "room_archive") return { type: frame.type, room: validateInnerRoomId(frame.room) };
+  if (frame.type === "room_join") return { type: frame.type, room: validateInnerRoomId(frame.room), ...plugin };
+  if (frame.type === "room_leave" || frame.type === "room_archive") return { type: frame.type, room: validateInnerRoomId(frame.room) };
 
   throw new ProtocolError(`unknown frame type ${JSON.stringify(frame.type)}`);
 }

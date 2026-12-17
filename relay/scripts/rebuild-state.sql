@@ -8,7 +8,7 @@
 CREATE TABLE events_replay AS SELECT rowid AS seq, * FROM events;
 DELETE FROM events;
 DELETE FROM installs;
-INSERT INTO events (event, install_id, event_timestamp, event_timezone, received_timestamp, arrived_as, sent_by, agent, from_version, to_version, house_id, house_visibility, room_id, room_visibility)
-SELECT event, install_id, event_timestamp, event_timezone, received_timestamp, arrived_as, sent_by, agent, from_version, to_version, house_id, house_visibility, room_id, room_visibility
+INSERT INTO events (event, install_id, event_timestamp, event_timezone, received_timestamp, arrived_as, sent_by, agent, from_version, to_version, house_id, house_visibility, room_id, room_visibility, detail, num_members, num_users, num_members_active, num_users_active, room_messages, server_version, plugin_version)
+SELECT event, install_id, event_timestamp, event_timezone, received_timestamp, arrived_as, sent_by, agent, from_version, to_version, house_id, house_visibility, room_id, room_visibility, detail, num_members, num_users, num_members_active, num_users_active, room_messages, server_version, plugin_version
 FROM events_replay ORDER BY seq;
 DROP TABLE events_replay;

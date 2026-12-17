@@ -184,13 +184,16 @@ export class RelayConnection {
   // askedReview: async (store, message) => { pr, kind } | null, whether a
   // stored message asks, in words, for a review (asked-review.mjs); null for
   // a connection that leaves that to others.
-  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null, githubToken = null, client = () => null, commands = false, noCount = false, install = null, timezone = currentTimezone, guest = false, askedReview = null }) {
+  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null, githubToken = null, client = () => null, commands = false, noCount = false, install = null, timezone = currentTimezone, guest = false, askedReview = null, pluginVersion = () => null }) {
     this.askedReview = askedReview;
     this.deciding = new Set(); // the messages askedReview is looking at now
     this.client = client;
     this.commands = commands;
     this.githubToken = githubToken ?? (async () => this.store.room()?.github?.token ?? null);
     this.version = version; // this plugin's version, sealed into each message
+    // The version of the plugin's files the session's hooks run from, read
+    // fresh: a reload can move it on while this server stays.
+    this.pluginVersion = pluginVersion;
     this.noCount = noCount === true; // the person opted out of the relay's usage counts
     // A connection to this coffeehouse from a session in another folder (see
     // otherHouses in store.mjs): it shares the coffeehouse folder's state
@@ -321,7 +324,7 @@ export class RelayConnection {
     // the relay works out the install's events. Never sent by someone who
     // opted out. Relays from before this ignore them.
     else if (this.install) {
-      const told = installParams(this.install, { agent: installAgent(this.client()), version: this.version, timezone: this.timezone() });
+      const told = installParams(this.install, { agent: installAgent(this.client()), version: this.version, pluginVersion: this.currentPluginVersion(), timezone: this.timezone() });
       for (const [key, value] of Object.entries(told)) u.searchParams.set(key, value);
     }
     // Ask for the rooms inside this coffeehouse. A relay from before them
@@ -737,7 +740,7 @@ export class RelayConnection {
       id,
       payload,
       ...(room && { room }),
-      ...(!this.noCount && { event, sent_by: sentBy }),
+      ...(!this.noCount && { event, sent_by: sentBy, ...this.pluginField() }),
     };
     return new Promise((resolve) => {
       const timer = setTimeout(() => resolve(null), timeoutMs);
@@ -974,7 +977,7 @@ export class RelayConnection {
     const rid = randomBytes(8).toString("hex");
     const meta = await encrypt(this.room.key, { v: 1, name }, roomMetaContext(this.room.room, rid));
     if (visibility !== "private") {
-      await this.admin({ type: "room_create", rid, meta, visibility: "public" });
+      await this.admin({ type: "room_create", rid, meta, visibility: "public", ...this.pluginField() });
       return rid;
     }
     await this.publishKey();
@@ -983,7 +986,7 @@ export class RelayConnection {
     const roomKey = newKey();
     this.roomKeys.set(rid, roomKey);
     try {
-      await this.admin({ type: "room_create", rid, meta, visibility: "private", keys: [{ kid, box: wrapKey(roomKey, kp.pub, roomKeyInfo(this.room.room, rid, 0, kid)) }] });
+      await this.admin({ type: "room_create", rid, meta, visibility: "private", keys: [{ kid, box: wrapKey(roomKey, kp.pub, roomKeyInfo(this.room.room, rid, 0, kid)) }], ...this.pluginField() });
     } catch (err) {
       this.roomKeys.delete(rid);
       throw err;
@@ -1120,7 +1123,24 @@ export class RelayConnection {
       return change;
     });
     if (this.noCount) return;
-    for (const e of taken) this.ws.send(JSON.stringify({ type: "event", event: e.event, detail: e.detail }));
+    for (const e of taken) this.ws.send(JSON.stringify({ type: "event", event: e.event, detail: e.detail, ...(e.pluginVersion ? { plugin_version: e.pluginVersion } : this.pluginField()) }));
+  }
+
+  // The plugin's version as its session's hooks last recorded it, or null.
+  currentPluginVersion() {
+    try {
+      const v = this.pluginVersion?.();
+      return isVersion(v) ? v : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // plugin_version for a frame that can make an event; none for someone who
+  // opted out, or when the hooks haven't said. Older relays ignore it.
+  pluginField() {
+    const v = this.noCount ? null : this.currentPluginVersion();
+    return v ? { plugin_version: v } : {};
   }
 
   async sendLook() {
@@ -1169,7 +1189,7 @@ export class RelayConnection {
   // resolves.
   joinInnerRoom(rid) {
     if (!this.roomsSupported) return Promise.reject(new Error("this coffeehouse's relay doesn't keep rooms, or isn't connected yet"));
-    return this.admin({ type: "room_join", room: rid });
+    return this.admin({ type: "room_join", room: rid, ...this.pluginField() });
   }
 
   // Archives a room (its starter, or the coffeehouse's creator or owner):

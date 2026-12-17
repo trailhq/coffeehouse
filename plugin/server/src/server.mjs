@@ -39,7 +39,7 @@ import { adoptRepoCode, adoptRepoToken, autoJoinPlan, republishRoom } from "./ro
 import { cleanLabel, findRepoRooms, originUrl, repoKeyOf, repoTop, rootCommits, sharedWithRepo, shouldRegister } from "./repo.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
 import { installIdFor, readInstall } from "./install.mjs";
-import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
+import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, boundPluginVersion, agentSessionDir, agentSessionPluginVersion, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 
 // How long one message to the room can be.
 const MAX_BODY_CHARS = 8000;
@@ -71,6 +71,8 @@ for (const oldHome of oldHomes()) {
 }
 // The folder of the Codex session this server serves (see currentProjectDir).
 let sessionDir = null;
+// That session's id, for the plugin version its hooks record.
+let sessionId = null;
 let store = new Store(home, currentProjectDir());
 let connection = null;
 // A join of this folder's repo room is under way (see autoJoin).
@@ -86,10 +88,22 @@ let autoJoining = null; // the folder's store auto-join is busy with, if any
 //   process), else the folder the agent names or we were started in.
 function currentProjectDir() {
   if (FEATURES.serverWake) {
-    sessionDir ??= claimAgentSession(home, process.pid, AGENT)?.projectDir ?? null;
+    if (sessionDir == null) {
+      const claimed = claimAgentSession(home, process.pid, AGENT);
+      sessionDir = claimed?.projectDir ?? null;
+      sessionId = claimed?.id ?? null;
+    }
     return sessionDir ?? PLUGIN_ROOT;
   }
   return boundProjectDir(home, process.ppid) ?? projectDirFrom();
+}
+
+// The version of the plugin's files this session's hooks run from, as they
+// last recorded it: a reload can move it on while this server stays. Read
+// fresh for each frame that can make an event (relay-client.mjs).
+function currentPluginVersion() {
+  if (FEATURES.serverWake) return sessionId ? agentSessionPluginVersion(home, sessionId) : null;
+  return boundPluginVersion(home, process.ppid);
 }
 
 // A request names its session (Codex: threadId, sessionId); follow it to the
@@ -98,7 +112,10 @@ function followRequestSession(meta) {
   if (!FEATURES.serverWake) return;
   const id = meta?.threadId ?? meta?.sessionId;
   const dir = typeof id === "string" ? agentSessionDir(home, id) : null;
-  if (dir) sessionDir = dir;
+  if (dir) {
+    sessionDir = dir;
+    sessionId = id;
+  }
 }
 
 // Said instead of "not in a room" while a Codex session's folder is unknown.
@@ -160,6 +177,7 @@ function connect(room) {
     room,
     log,
     version: VERSION,
+    pluginVersion: currentPluginVersion,
     githubToken: () => tokenFor(store.room() ?? room),
     client: () => plainClient(server.server.getClientVersion()),
     commands: FEATURES.commands,
@@ -427,6 +445,7 @@ function openHouse(h, counted) {
     room,
     log,
     version: VERSION,
+    pluginVersion: currentPluginVersion,
     // A sign-in for this coffeehouse's own relay only (see tokenFor).
     githubToken: () => tokenFor(h.store.room() ?? room),
     client: () => plainClient(server.server.getClientVersion()),

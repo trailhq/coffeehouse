@@ -192,7 +192,9 @@ const LOOKS = ["status", "history", "person"];
 const looking = houseFlag && LOOKS.includes(event) ? lookAt(houseFlag.slice("--house=".length), roomFlag?.slice("--room=".length)) : null;
 const house = looking ? looking.house : folderHouse;
 const store = looking ? looking.store : house.room() ? house.current() : house;
-if (process.env.CLAUDE_PID && !fromMod) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir);
+// With the version of the plugin these hooks run from: the session's local
+// server tells the relay which code made each event (see bindSession).
+if (process.env.CLAUDE_PID && !fromMod) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir, MINE);
 if (FEATURES.serverWake && event === "pretool") {
   try {
     gateTool();
@@ -324,7 +326,7 @@ if (event === "note-offer") {
 // (relay-client.mjs's sendGuideEvents). Anything but a guide event is
 // refused.
 if (event === "guide") {
-  const change = house.updateHookState((h) => queueGuideEvent(h, { event: args[1], detail: args[2] ?? null }));
+  const change = house.updateHookState((h) => queueGuideEvent(h, { event: args[1], detail: args[2] ?? null }, Date.now(), MINE));
   emit({ ok: change !== null });
   process.exit(0);
 }
@@ -461,7 +463,7 @@ if (session && event === "end") {
 }
 // Which folder this session is in, for the server: Codex starts it from a
 // background process in another folder, and names the session in requests.
-if (session && (event === "session" || event === "prompt")) bindAgentSession(homeDir(), session, store.projectDir, Date.now(), AGENT);
+if (session && (event === "session" || event === "prompt")) bindAgentSession(homeDir(), session, store.projectDir, Date.now(), AGENT, MINE);
 // An agent's own status line (Grok Build's [ui.status_line]) runs a command
 // at a fixed path; point it at this copy of the plugin. Only that agent's
 // hooks do, so a Claude Code or Codex session in the same home doesn't
