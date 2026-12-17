@@ -41,7 +41,9 @@ type Waiting = { who: string[]; quote: string; seen: boolean }
 // is new there, how much of it is meant for me, and the oldest open question
 // put to me there.
 // needsYou: what still needs the person there; absent from an older script.
-type Elsewhere = { name: string; unread: number; forMe: number; needsYou?: number; ask?: AskThere | null }
+// forYou: how many items the pane's For you lists from there, the count the
+// line gives the room; absent from a script before it, when needsYou stands in.
+type Elsewhere = { name: string; unread: number; forMe: number; needsYou?: number; forYou?: number; ask?: AskThere | null }
 type AskThere = { from: string; quote: string }
 // Another coffeehouse of mine on this computer with something for me: how
 // much, and the oldest open question put to me there (in which room).
@@ -427,13 +429,16 @@ export function headline(s: Status): Headline | undefined {
   // The other rooms this folder follows: what needs the person there (with
   // Needs you), else what is new there, most pressing first. The room it is
   // in is named once there is another to confuse it with.
-  const pressing = (e: Elsewhere) => (counts && e.needsYou !== undefined ? e.needsYou : e.unread)
+  // What For you lists from a room, when the script says (else Needs you
+  // there): the count is what the person finds when they open the pane.
+  const forYouIn = (e: Elsewhere) => (e.forYou !== undefined ? e.forYou : counts && e.needsYou !== undefined ? e.needsYou : undefined)
+  const pressing = (e: Elsewhere) => forYouIn(e) ?? e.unread
   // `skip`: a room the lead already names, so it isn't counted twice.
-  // My other coffeehouses come after this one's rooms, counted by what is
-  // for me there; `skipHouse`: one the lead already names.
+  // My other coffeehouses come after this one's rooms, counted by what For
+  // you lists for me there; `skipHouse`: one the lead already names.
   const elsewhereText = (skip?: string, skipHouse?: string) => {
     const others = [
-      ...(s.elsewhere ?? []).filter(e => e.name !== skip && pressing(e) > 0).map(e => (counts && e.needsYou !== undefined ? `${e.needsYou} for you in ${e.name}` : `${e.unread} new in ${e.name}`)),
+      ...(s.elsewhere ?? []).filter(e => e.name !== skip && pressing(e) > 0).map(e => (forYouIn(e) !== undefined ? `${forYouIn(e)} for you in ${e.name}` : `${e.unread} new in ${e.name}`)),
       ...(s.otherHouses ?? []).filter(h => h.house !== skipHouse && h.forMe > 0).map(h => `${h.forMe} for you in ${h.house}`),
     ]
     const houses = (s.otherHouses ?? []).some(h => h.house !== skipHouse && h.forMe > 0)
@@ -473,8 +478,8 @@ export function headline(s: Status): Headline | undefined {
   // the line says where it is.
   const there = (s.elsewhere ?? []).find(e => e.ask)
   if (there?.ask) {
-    // With Needs you the room's count is that same question: said once.
-    const besides = elsewhereText(counts ? there.name : undefined)
+    // With a count the room's count holds that same question: said once.
+    const besides = elsewhereText(forYouIn(there) !== undefined ? there.name : undefined)
     const { elsewhere: _named, ...restOf } = rest
     return { ...restOf, ...(besides ? { elsewhere: besides } : {}), icon: '↩', tone: 'news', lead: `${there.ask.from} asked you in ${there.name}`, quote: there.ask.quote, tail: `/room ${there.name}`, notes: below('answered', 'waiting') }
   }
