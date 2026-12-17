@@ -53,7 +53,7 @@ function family(versions, flags = {}) {
 }
 
 // The agent's side: an MCP client that starts the supervisor over stdio.
-async function session(fam, first) {
+async function session(fam, first, env = {}) {
   const ctl = tmp("coffeehouse-swap-ctl-");
   const client = new Client({ name: "claude-code", version: "2.1.350" });
   let changed = 0;
@@ -61,7 +61,7 @@ async function session(fam, first) {
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [path.join(here, "fixtures", "supervise.mjs"), fam.engine(first)],
-    env: { PATH: process.env.PATH, FAKE_CTL: ctl },
+    env: { PATH: process.env.PATH, FAKE_CTL: ctl, ...env },
     stderr: "pipe",
   });
   let logs = "";
@@ -375,6 +375,111 @@ test("once the server it moved from is let go, a newer server that stops mid-cal
     assert.notEqual(after.pid, moved.pid);
   } finally {
     await s.close();
+  }
+});
+
+// What a call that crashed its server came back with: the error's text.
+const crashCall = (s) =>
+  s.client.callTool({ name: "crash", arguments: {} }).then(
+    (r) => (r.isError === true ? r.content.map((x) => x.text).join("\n") : "no error"),
+    (e) => e.message,
+  );
+
+test("a newer version that stops on its first call, long after the move, still sends the session back: the old server is kept until the new one has answered a call", async () => {
+  const fam = family(["1.0.0", "1.1.0"], { "1.1.0": ["crash-on-call"] });
+  const s = await session(fam, "1.0.0", { SUPERVISE_STANDBY_MS: "300" });
+  try {
+    const before = await s.call("whoami");
+    s.offer("1.1.0");
+    await until(() => /server is now 1\.1\.0/.test(s.logs()), "the move");
+    // An idle session: no call for many times the few minutes the old one is kept.
+    await sleep(1500);
+    await quietly(() => s.call("whoami"));
+    await until(async () => (await quietly(() => s.call("whoami"))).pid === before.pid, "the way back to the old server");
+    assert.match(s.logs(), /back to 1\.0\.0/);
+    assert.equal(s.starts().filter(([v]) => v === "1.1.0").length, 1, "the broken version is refused, not started again");
+  } finally {
+    await s.close();
+  }
+});
+
+test("the old server is let go once the new one has answered a call and the few minutes have passed, not before", async () => {
+  const fam = family(["1.0.0", "1.1.0"]);
+  const s = await session(fam, "1.0.0", { SUPERVISE_STANDBY_MS: "300" });
+  try {
+    const before = await s.call("whoami");
+    s.offer("1.1.0");
+    await until(() => /server is now 1\.1\.0/.test(s.logs()), "the move");
+    await sleep(1000);
+    assert.equal(alive(before.pid), true, "no call answered yet: still kept");
+    assert.equal((await s.call("whoami")).version, "1.1.0");
+    await until(() => !alive(before.pid), "the old server to be let go");
+  } finally {
+    await s.close();
+  }
+});
+
+test("a call answered at once doesn't end the few minutes: a newer version that stops soon after still sends the session back", async () => {
+  const fam = family(["1.0.0", "1.1.0"], { "1.1.0": ["crash-soon"] });
+  const s = await session(fam, "1.0.0");
+  try {
+    const before = await s.call("whoami");
+    s.offer("1.1.0");
+    await until(async () => (await quietly(() => s.call("whoami"))).version === "1.1.0", "a call answered by the new version");
+    await until(async () => (await quietly(() => s.call("whoami"))).pid === before.pid, "the way back to the old server");
+  } finally {
+    await s.close();
+  }
+});
+
+test("an old server is let go after the longest wait even if no call comes", async () => {
+  const fam = family(["1.0.0", "1.1.0"]);
+  const s = await session(fam, "1.0.0", { SUPERVISE_STANDBY_MS: "300", SUPERVISE_STANDBY_MAX_MS: "2000" });
+  try {
+    const before = await s.call("whoami");
+    s.offer("1.1.0");
+    await until(() => /server is now 1\.1\.0/.test(s.logs()), "the move");
+    await sleep(800);
+    assert.equal(alive(before.pid), true, "still kept: no call has come");
+    await until(() => !alive(before.pid), "the old server to be let go");
+  } finally {
+    await s.close();
+  }
+});
+
+test("a newer version that keeps stopping once the old server is gone is refused, and the session goes back to the old version's own folder", async () => {
+  const fam = family(["1.0.0", "1.1.0"]);
+  const s = await session(fam, "1.0.0", { SUPERVISE_STANDBY_MS: "300" });
+  try {
+    const before = await s.call("whoami");
+    s.offer("1.1.0");
+    await until(async () => (await s.call("whoami")).version === "1.1.0", "the move");
+    await until(() => !alive(before.pid), "the old server to be let go");
+    const errors = [];
+    for (let i = 0; i < 4; i++) errors.push(await crashCall(s));
+    assert.match(errors[3], /went back to 1\.0\.0/, "the call says what happened");
+    const after = await s.call("whoami");
+    assert.equal(after.version, "1.0.0", "started from the old version's folder, still beside it");
+    assert.notEqual(after.pid, before.pid);
+    await sleep(800);
+    assert.equal(s.starts().filter(([v]) => v === "1.1.0").length, 4, "and the version that kept stopping isn't moved to again");
+  } finally {
+    await s.close();
+  }
+});
+
+test("a server that keeps stopping with nothing to go back to is given up on, and the last call says why", async () => {
+  const fam = family(["1.0.0"]);
+  const s = await session(fam, "1.0.0");
+  try {
+    await s.call("whoami");
+    const errors = [];
+    for (let i = 0; i < 4; i++) errors.push(await crashCall(s));
+    assert.match(errors[3], /stopped 4 times in a minute/);
+    assert.match(errors[3], /\/mcp/, "and how to start it again");
+    await until(() => /giving up/.test(s.logs()), "the supervisor to give up");
+  } finally {
+    await s.close().catch(() => {});
   }
 });
 

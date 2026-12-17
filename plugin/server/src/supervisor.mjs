@@ -21,13 +21,20 @@
 // - A newer server that doesn't start, or that answers the handshake in
 //   another protocol version, is stopped and never tried again; the old one
 //   keeps serving.
-// - The server the session moved from is kept running for a few minutes
-//   (standbyMs). If the new one stops on its own in that time, the session
-//   goes back to the old one and the new version is refused: a broken
-//   release can't take Coffeehouse out of an open session, even when its
-//   files replaced the old ones in place.
+// - The server the session moved from is kept running until the new one has
+//   answered a tool call and a few minutes have passed (standbyMs), or for
+//   half an hour at most (standbyMaxMs). A move waits for a quiet moment, and
+//   an idle session may make no call for a long while: the new version must
+//   have shown it answers before the old one goes. If the new one stops on
+//   its own meanwhile, the session goes back to the old one and the new
+//   version is refused: a broken release can't take Coffeehouse out of an
+//   open session, even when its files replaced the old ones in place.
 // - A server that stops on its own otherwise is started again. A call it was
-//   answering gets an error rather than no answer.
+//   answering gets an error rather than no answer. One that keeps stopping
+//   after a move is refused, and the session goes back to the version it
+//   moved from if that version's folder is still beside it. With nothing to
+//   go back to, the supervisor gives up, as a failing server always did, and
+//   the call that saw it stop last says why and how to start it again.
 //
 // This file never moves on itself during a session, so it does as little as
 // it can, uses only Node's own modules, and leaves every rule it can to the
@@ -49,11 +56,15 @@ const CRASH_WINDOW_MS = 60 * 1000;
 const STOP_MS = 5000;
 
 const STOPPED_MID_CALL = "Coffeehouse's server stopped while answering this. It has started again: try once more.";
+const WENT_BACK = (bad, good) => `Coffeehouse's server ${bad} kept stopping, so this session went back to ${good}. Try once more.`;
+const GAVE_UP = (version, times) =>
+  `Coffeehouse's server${version ? ` ${version}` : ""} stopped ${times} times in a minute, so this session has stopped using it. Reconnect coffeehouse in /mcp, or start a new session, to start it again.`;
 
 // engine: the server file to run first, <plugin>/server/dist/server.mjs.
-// standbyMs: how long the server a session moved from is kept running, to go
-// back to if the new one stops on its own.
-export function supervise({ engine, input = process.stdin, output = process.stdout, env = process.env, pollMs = 15000, askMs = 2000, startMs = 20000, readyMs = 10000, standbyMs = 3 * 60 * 1000, log = (line) => process.stderr.write(`${line}\n`) }) {
+// standbyMs: how long the server a session moved from is kept running at
+// least, to go back to if the new one stops on its own; it is kept past that
+// until the new one has answered a tool call, and standbyMaxMs at most.
+export function supervise({ engine, input = process.stdin, output = process.stdout, env = process.env, pollMs = 15000, askMs = 2000, startMs = 20000, readyMs = 10000, standbyMs = 3 * 60 * 1000, standbyMaxMs = 30 * 60 * 1000, log = (line) => process.stderr.write(`${line}\n`) }) {
   const hostPid = /^\d+$/.test(env.COFFEEHOUSE_HOST_PID ?? "") ? env.COFFEEHOUSE_HOST_PID : String(process.ppid);
   let current = null;
   let gen = 0;
@@ -169,6 +180,10 @@ export function supervise({ engine, input = process.stdin, output = process.stdo
     const call = calls.get(key(msg.id));
     calls.delete(key(msg.id));
     if (call?.method === "initialize" && msg.result && !protocolVersion) protocolVersion = msg.result.protocolVersion;
+    if (call?.method === "tools/call" && msg.result && !c.answered) {
+      c.answered = true;
+      if (standby) letGo(standby);
+    }
     if (call?.method === "tools/list" && Array.isArray(msg.result?.tools)) {
       if (!toolNames) toolNames = new Set(msg.result.tools.map((t) => t.name));
       else {
@@ -213,6 +228,18 @@ export function supervise({ engine, input = process.stdin, output = process.stdo
     setTimeout(() => c.child.kill("SIGTERM"), STOP_MS).unref();
   }
 
+  // The agent's calls the server won't answer get this error instead:
+  // those it was answering, and with all, those still waiting to reach it.
+  function fail(message, all = false) {
+    const ids = [...calls.values()].map((call) => call.id);
+    calls.clear();
+    asked.clear();
+    if (all) {
+      for (const { msg } of queue.splice(0)) if (msg && typeof msg === "object" && "method" in msg && msg.id !== undefined) ids.push(msg.id);
+    }
+    for (const id of ids) write(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32603, message } }));
+  }
+
   function stopped(c, code, signal) {
     c.exited = signal ?? `code ${code}`;
     for (const w of [...c.waiters]) w(EXITED);
@@ -223,14 +250,11 @@ export function supervise({ engine, input = process.stdin, output = process.stdo
     // this one again only if the new one fails (move). Starting it here too
     // would leave two running.
     if (moving) return;
-    // Stopped on its own: its unanswered calls get an error.
-    for (const call of calls.values()) write(JSON.stringify({ jsonrpc: "2.0", id: call.id, error: { code: -32603, message: STOPPED_MID_CALL } }));
-    calls.clear();
-    asked.clear();
     // A server moved to that stops while the one before it is still kept:
     // back to that one, as it was, and this version is refused for the rest
     // of the session.
     if (c.came && standby === c.came.from) {
+      fail(STOPPED_MID_CALL);
       refused.add(c.came.id);
       log(`coffeehouse: ${c.version ?? "the newer server"} stopped (${c.exited}) soon after the move; back to ${standby.version ?? "the server before it"}`);
       current = standby;
@@ -240,19 +264,23 @@ export function supervise({ engine, input = process.stdin, output = process.stdo
     restart(c);
   }
 
-  // Starts c's server again. A restart that fails ends up in stopped too, as
-  // one more stop.
+  // Starts c's server again, after it stopped on its own; its unanswered
+  // calls get an error. A restart that fails ends up in stopped too, as one
+  // more stop.
   function restart(c) {
     const now = Date.now();
     crashes.push(now);
     while (crashes.length && now - crashes[0] > CRASH_WINDOW_MS) crashes.shift();
-    if (crashes.length > MAX_CRASHES) {
-      log(`coffeehouse: the server stopped ${crashes.length} times in a minute (last: ${c.exited}); giving up`);
-      process.exit(1);
-    }
+    if (crashes.length > MAX_CRASHES) return keepsStopping(c);
+    fail(STOPPED_MID_CALL);
     log(`coffeehouse: the server stopped (${c.exited}); starting it again`);
+    run(c.file, c.root, c.came);
+  }
+
+  function run(file, root, came) {
     paused = true;
-    const again = start(c.file, c.root);
+    const again = start(file, root);
+    again.came = came;
     current = again;
     // One that is running but won't take the handshake is stopped, which
     // brings it back here.
@@ -260,6 +288,28 @@ export function supervise({ engine, input = process.stdin, output = process.stdo
       log(`coffeehouse: the server didn't start again: ${err.message}`);
       if (!again.exited) again.child.kill("SIGTERM");
     });
+  }
+
+  // A server that stopped too often. One the session moved to is refused,
+  // and if the version it moved from has its own folder still beside it, the
+  // session goes back to that. Otherwise the supervisor stops, as a server
+  // that kept failing always did, and the calls say why: the agent's log of
+  // the server keeps only its first lines.
+  function keepsStopping(c) {
+    const times = crashes.length;
+    const from = c.came?.from;
+    if (from && real(from.root) !== real(c.root) && fs.existsSync(from.file)) {
+      refused.add(c.came.id);
+      crashes.length = 0;
+      fail(WENT_BACK(c.version ?? "the newer version", from.version ?? "the version before it"));
+      log(`coffeehouse: ${c.version ?? "the newer server"} stopped ${times} times in a minute (last: ${c.exited}); back to ${from.version ?? "the version before it"}, from its own folder`);
+      return run(from.file, from.root, from.came);
+    }
+    log(`coffeehouse: the server stopped ${times} times in a minute (last: ${c.exited}); giving up`);
+    fail(GAVE_UP(c.version, times), true);
+    standby?.child.kill("SIGTERM");
+    output.write("", () => process.exit(1));
+    setTimeout(() => process.exit(1), STOP_MS);
   }
 
   // Whether a server the current one names may run: inside the plugin's own
@@ -332,19 +382,28 @@ export function supervise({ engine, input = process.stdin, output = process.stdo
     }
     moving = false;
     current = fresh;
-    // The old one is kept running a while, out of the session's way, then
-    // stopped. It stays connected meanwhile, as a second session in the
-    // folder would.
+    // The old one is kept running, out of the session's way, until the new
+    // one has answered a call and standbyMs has passed, or for standbyMaxMs
+    // at most, then stopped. It stays connected meanwhile, as a second
+    // session in the folder would.
     if (!old.exited) {
       standby = old;
       setTimeout(() => {
-        if (standby !== old) return;
-        standby = null;
-        retire(old);
+        old.waited = true;
+        letGo(old);
       }, standbyMs).unref();
+      setTimeout(() => letGo(old, true), standbyMaxMs).unref();
     }
     flush();
     log(`coffeehouse: this session's server is now ${fresh.version ?? to.version}`);
+  }
+
+  // Stops the kept server once the one after it has answered a call and its
+  // few minutes are up, or now.
+  function letGo(kept, now = false) {
+    if (standby !== kept || !(now || (kept.waited && current?.answered))) return;
+    standby = null;
+    retire(kept);
   }
 
   // The agent's side.

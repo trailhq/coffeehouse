@@ -22,7 +22,9 @@ var MAX_CRASHES = 3;
 var CRASH_WINDOW_MS = 60 * 1e3;
 var STOP_MS = 5e3;
 var STOPPED_MID_CALL = "Coffeehouse's server stopped while answering this. It has started again: try once more.";
-function supervise({ engine, input = process.stdin, output = process.stdout, env = process.env, pollMs = 15e3, askMs = 2e3, startMs = 2e4, readyMs = 1e4, standbyMs = 3 * 60 * 1e3, log = (line) => process.stderr.write(`${line}
+var WENT_BACK = (bad, good) => `Coffeehouse's server ${bad} kept stopping, so this session went back to ${good}. Try once more.`;
+var GAVE_UP = (version, times) => `Coffeehouse's server${version ? ` ${version}` : ""} stopped ${times} times in a minute, so this session has stopped using it. Reconnect coffeehouse in /mcp, or start a new session, to start it again.`;
+function supervise({ engine, input = process.stdin, output = process.stdout, env = process.env, pollMs = 15e3, askMs = 2e3, startMs = 2e4, readyMs = 1e4, standbyMs = 3 * 60 * 1e3, standbyMaxMs = 30 * 60 * 1e3, log = (line) => process.stderr.write(`${line}
 `) }) {
   const hostPid = /^\d+$/.test(env.COFFEEHOUSE_HOST_PID ?? "") ? env.COFFEEHOUSE_HOST_PID : String(process.ppid);
   let current = null;
@@ -127,6 +129,10 @@ function supervise({ engine, input = process.stdin, output = process.stdout, env
     const call = calls.get(key(msg.id));
     calls.delete(key(msg.id));
     if (call?.method === "initialize" && msg.result && !protocolVersion) protocolVersion = msg.result.protocolVersion;
+    if (call?.method === "tools/call" && msg.result && !c.answered) {
+      c.answered = true;
+      if (standby) letGo(standby);
+    }
     if (call?.method === "tools/list" && Array.isArray(msg.result?.tools)) {
       if (!toolNames) toolNames = new Set(msg.result.tools.map((t) => t.name));
       else {
@@ -168,6 +174,15 @@ function supervise({ engine, input = process.stdin, output = process.stdout, env
     c.child.stdin.end();
     setTimeout(() => c.child.kill("SIGTERM"), STOP_MS).unref();
   }
+  function fail(message, all = false) {
+    const ids = [...calls.values()].map((call) => call.id);
+    calls.clear();
+    asked.clear();
+    if (all) {
+      for (const { msg } of queue.splice(0)) if (msg && typeof msg === "object" && "method" in msg && msg.id !== void 0) ids.push(msg.id);
+    }
+    for (const id of ids) write(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32603, message } }));
+  }
   function stopped(c, code, signal) {
     c.exited = signal ?? `code ${code}`;
     for (const w of [...c.waiters]) w(EXITED);
@@ -175,10 +190,8 @@ function supervise({ engine, input = process.stdin, output = process.stdout, env
     if (c.retired || c !== current) return;
     if (ended) process.exit(code ?? 0);
     if (moving) return;
-    for (const call of calls.values()) write(JSON.stringify({ jsonrpc: "2.0", id: call.id, error: { code: -32603, message: STOPPED_MID_CALL } }));
-    calls.clear();
-    asked.clear();
     if (c.came && standby === c.came.from) {
+      fail(STOPPED_MID_CALL);
       refused2.add(c.came.id);
       log(`coffeehouse: ${c.version ?? "the newer server"} stopped (${c.exited}) soon after the move; back to ${standby.version ?? "the server before it"}`);
       current = standby;
@@ -191,18 +204,36 @@ function supervise({ engine, input = process.stdin, output = process.stdout, env
     const now = Date.now();
     crashes.push(now);
     while (crashes.length && now - crashes[0] > CRASH_WINDOW_MS) crashes.shift();
-    if (crashes.length > MAX_CRASHES) {
-      log(`coffeehouse: the server stopped ${crashes.length} times in a minute (last: ${c.exited}); giving up`);
-      process.exit(1);
-    }
+    if (crashes.length > MAX_CRASHES) return keepsStopping(c);
+    fail(STOPPED_MID_CALL);
     log(`coffeehouse: the server stopped (${c.exited}); starting it again`);
+    run(c.file, c.root, c.came);
+  }
+  function run(file, root, came) {
     paused = true;
-    const again = start(c.file, c.root);
+    const again = start(file, root);
+    again.came = came;
     current = again;
     handshake(again).then(flush, (err) => {
       log(`coffeehouse: the server didn't start again: ${err.message}`);
       if (!again.exited) again.child.kill("SIGTERM");
     });
+  }
+  function keepsStopping(c) {
+    const times = crashes.length;
+    const from = c.came?.from;
+    if (from && real(from.root) !== real(c.root) && fs.existsSync(from.file)) {
+      refused2.add(c.came.id);
+      crashes.length = 0;
+      fail(WENT_BACK(c.version ?? "the newer version", from.version ?? "the version before it"));
+      log(`coffeehouse: ${c.version ?? "the newer server"} stopped ${times} times in a minute (last: ${c.exited}); back to ${from.version ?? "the version before it"}, from its own folder`);
+      return run(from.file, from.root, from.came);
+    }
+    log(`coffeehouse: the server stopped ${times} times in a minute (last: ${c.exited}); giving up`);
+    fail(GAVE_UP(c.version, times), true);
+    standby?.child.kill("SIGTERM");
+    output.write("", () => process.exit(1));
+    setTimeout(() => process.exit(1), STOP_MS);
   }
   function refusal(to) {
     if (!to || typeof to.root !== "string" || typeof to.engine !== "string" || !path.isAbsolute(to.root)) return "it isn't a server";
@@ -269,13 +300,18 @@ function supervise({ engine, input = process.stdin, output = process.stdout, env
     if (!old.exited) {
       standby = old;
       setTimeout(() => {
-        if (standby !== old) return;
-        standby = null;
-        retire(old);
+        old.waited = true;
+        letGo(old);
       }, standbyMs).unref();
+      setTimeout(() => letGo(old, true), standbyMaxMs).unref();
     }
     flush();
     log(`coffeehouse: this session's server is now ${fresh.version ?? to.version}`);
+  }
+  function letGo(kept, now = false) {
+    if (standby !== kept || !(now || kept.waited && current?.answered)) return;
+    standby = null;
+    retire(kept);
   }
   let buffered = "";
   input.setEncoding("utf8");
