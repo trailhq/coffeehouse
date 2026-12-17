@@ -419,14 +419,16 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       </Box>
     )
     // With other coffeehouses, the name is where you change coffeehouse:
-    // ▾ beside it, and in orange how much is for you in the others. The
-    // café is Visit your coffeehouse, beside Invite.
+    // ▾ beside it, and an orange dot when anything is for you in the others.
+    // A dot and not a number: a number beside this coffeehouse's name reads
+    // as this one's, while it counts the others'. The menu gives each its
+    // count. The café is Visit your coffeehouse, beside Invite.
     const open = screen.kind === 'houses'
     const switcher = (
       <Box flexDirection="row" alignItems="center" gap="xs" minWidth={0}>
         {brand}
         {Pic ? <Pic key="houses-icon" source={chevronSvg(open, open, true)} alt="" width={ICON} height={ICON} /> : <Text {...(open ? { color: 'claude' } : { dimColor: true })}>{open ? '▴' : '▾'}</Text>}
-        {forYouAway && !open ? <Text key="houses-n" size="footnote" color="claude" weight="semibold">{String(forYouAway)}</Text> : null}
+        {forYouAway && !open ? <Text key="houses-dot" size="footnote" color="claude">●</Text> : null}
       </Box>
     )
     return (
