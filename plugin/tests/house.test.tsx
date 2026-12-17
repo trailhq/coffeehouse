@@ -568,6 +568,64 @@ test('the message box sends what was typed: to the room, as a reply, and as an a
   await ui.unmount()
 })
 
+// A message as teammates send them: markdown, a link and a command in code.
+const RICH = 'Deploy is **blocked** on [PR 37](https://github.com/acme/web/pull/37).\n\nRun this first:\n\n```sh\nnpm run migrate -- --env=staging\n```'
+// A Button's label, found by its first key whatever press it's on.
+async function labelOf(ui: Mounted, base: string): Promise<unknown> {
+  const at = new RegExp(`^${base}(~\\d+)?$`)
+  const b = (await ui.findAll({ type: 'Button' })).find(x => at.test(String(x.key))) as { props?: { label?: unknown } } | undefined
+  return b?.props?.label
+}
+function copies(on: Kit[1], isCopied = true) {
+  const copied: { text: string; surface?: string }[] = []
+  ;(on as any)('ui.copy', (_: unknown, e: { text: string; surface?: string }) => {
+    copied.push({ text: e.text, surface: e.surface })
+    return { value: isCopied ? { isCopied: true } : { isCopied: false, reason: 'unanswered' } }
+  })
+  return copied
+}
+
+test('Copy puts a message on the clipboard as it was sent, from the timeline and from inside it', async ($, on) => {
+  const copied = copies(on)
+  const history = [msg(209, 'Prats', 'tell', [], RICH), ...HISTORY]
+  await house($, on, 'desktop', true, STATUS, {}, history)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // On the timeline a message is one press that opens it, so Copy is with
+  // the tools that show on hover: the whole message, markdown and all.
+  expect(await labelOf(ui, 'tl-209-copy')).toBe("Copy Prats's message")
+  await pressKeyed(ui, 'tl-209-copy')
+  expect(copied).toEqual([{ text: RICH, surface: 'desktop' }])
+  expect(await labelOf(ui, 'tl-209-copy')).toBe('Copied')
+  // Your own messages can be copied too.
+  expect(await labelOf(ui, 'tl-190-copy')).toBe('Copy your message')
+  // Opened, the message is whole and not inside a press, with Copy under it.
+  await pressKeyed(ui, 'tl-209')
+  expect(await ui.find({ type: 'Markdown', key: 'msg-body', text: RICH })).toBeTruthy()
+  expect(await texts(ui)).toContain('Copy')
+  await pressKeyed(ui, 'msg-copy')
+  expect(copied.at(-1)).toEqual({ text: RICH, surface: 'desktop' })
+  expect(await texts(ui)).toContain('Copied')
+  // Copied is said till the pane moves on.
+  await pressKeyed(ui, 'back')
+  expect(await labelOf(ui, 'tl-209-copy')).toBe("Copy Prats's message")
+  await ui.unmount()
+})
+
+test('in a terminal, Copy is inside the message and copies there; a copy that fails says what to do', async ($, on) => {
+  const copied = copies(on, false)
+  const history = [msg(209, 'Prats', 'tell', [], RICH), ...HISTORY]
+  const { toasts } = await house($, on, 'terminal', true, STATUS, {}, history)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  // No hover in a terminal, so no tools on the line: the message opens first.
+  expect(await ui.find({ type: 'Button', key: 'tl-209-copy' })).toBeFalsy()
+  await pressKeyed(ui, 'tl-209')
+  await pressKeyed(ui, 'msg-copy')
+  expect(copied).toEqual([{ text: RICH, surface: 'terminal' }])
+  expect(await texts(ui)).not.toContain('✓ Copied')
+  expect(toasts.at(-1)).toMatch(/^Couldn't copy it/)
+  await ui.unmount()
+})
+
 test("a reply Claude already drafted shows whole and goes on Send", async ($, on) => {
   const drafted = { ...STATUS, needsYou: [{ ...(STATUS as any).needsYou[0], draft: 'Yes, after lunch' }] } as unknown as Status
   const { calls } = await house($, on, 'desktop', true, drafted)

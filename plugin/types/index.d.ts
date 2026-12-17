@@ -359,6 +359,9 @@ declare module 'claude-code' {
       houseMaking: boolean
       houseInvite: Shaped<MadeInvite | null>
       houseCopied: boolean
+      // The message last put on the clipboard with Copy, by its number,
+      // which says Copied until another screen opens or another is copied.
+      houseCopiedSeq: number | null
       // The message box at the pane's foot: what is typed, who it asks,
       // what it answers, whether it is going; and For you shown alone.
       houseDraft: string
