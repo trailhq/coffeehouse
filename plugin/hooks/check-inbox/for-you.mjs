@@ -185,7 +185,10 @@ export function otherHousesNews() {
 export function otherHousesLine() {
   const news = otherHousesForYou()
     .map((h) => {
-      const fresh = h.yours.filter((x) => x.unread);
+      // Not a message to a whole room there: For you lists it and the
+      // person's own counts have it, but it asks nothing of them, so the
+      // agent isn't told of it on a prompt about something else.
+      const fresh = h.yours.filter((x) => x.unread && !x.toRoom);
       return { house: h.name, forMe: fresh.length, ask: askAmong(fresh) };
     })
     .filter((n) => n.forMe > 0);

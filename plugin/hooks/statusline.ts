@@ -441,7 +441,8 @@ export function headline(s: Status): Headline | undefined {
   const replies = s.replies ?? []
   const answered = s.answeredForYou ?? []
   const waiting = s.waitingOn ?? []
-  const notes4me = s.notesForMe ?? []
+  // A question to the whole room is said further down, as asked of the room.
+  const notes4me = (s.notesForMe ?? []).filter(n => n.kind !== 'asked')
   // A script with Needs you: the line says what needs the person, and counts
   // nothing new. Before it, what's new is counted.
   const counts = s.needsYouCount !== undefined
@@ -548,8 +549,8 @@ export function headline(s: Status): Headline | undefined {
     const senders = [...new Set(notes4me.map(n => n.who))]
     const main =
       notes4me.length === 1
-        ? { lead: `${senders[0]} ${notes4me[0]!.kind === 'answer' ? 'replied to you' : 'sent you a note'}`, quote: notes4me[0]!.quote }
-        : { lead: `${someNames(senders)} sent you notes` }
+        ? { lead: `${senders[0]} ${notes4me[0]!.kind === 'answer' ? 'replied to you' : notes4me[0]!.kind === 'room' ? 'told the room' : 'sent you a note'}`, quote: notes4me[0]!.quote }
+        : { lead: `${someNames(senders)} ${notes4me.every(n => n.kind === 'room') ? 'told the room' : 'sent you notes'}` }
     return { ...rest, ...main, icon: '✉', tone: 'news', notes: below('answered', 'waiting') }
   }
   // Just arrived: where I am, who's around, and a hello to send.

@@ -195,8 +195,13 @@ export function isPlaceholderName(name) {
   return PLACEHOLDER_NAMES.includes(String(name ?? "").trim().replace(/\s+/g, " ").toLowerCase());
 }
 
+// How the person is asked for their name, wherever they are: the words the
+// pane's Set up has over and under its name field, so the chat and the pane
+// ask the same thing.
+export const ASK_NAME = 'ask the user, in these words: "What is your name?", and on the line under it, "Teammates see this next to your agent."';
+
 export function placeholderNameAnswer(name) {
-  return `"${String(name).trim()}" is the placeholder from the invite text, not a name, so nothing was joined or started. Ask the user what name teammates should see, then call this again with it.`;
+  return `"${String(name).trim()}" is the placeholder from the invite text, not a name, so nothing was joined or started. To get one, ${ASK_NAME} Then call this again with it.`;
 }
 
 // The command that installs Coffeehouse where it's missing and joins, in one
@@ -214,12 +219,15 @@ export function isWholeInvite(message) {
 // agent, with or without Coffeehouse, or runs it in a terminal, and it
 // installs Coffeehouse if it's missing, then joins. A link (`link`) is no
 // longer sent: an agent without Coffeehouse can't read the code after its #.
-export function inviteText(invite, { code = null, oneTime = false } = {}) {
+// It names the coffeehouse where it has a name (`house`, already cleaned by
+// the caller), and is two lines: what to do, and the command. That a
+// one-time invite works once, within 12 hours, is said to the person who
+// sends it (the caveat under the invite), not in the message.
+export function inviteText(invite, { code = null, house = "" } = {}) {
   if (code) {
     return [
-      "Join my coffeehouse so our agents can talk. Paste this into Claude Code or Codex, or run it in a terminal:",
+      `Join ${String(house).trim() || "my coffeehouse"} so our agents can talk. Paste this into Claude Code or Codex, or run it in a terminal:`,
       `${JOIN_COMMAND} ${code}`,
-      ...(oneTime ? ["It's just for you: it works once, within 12 hours."] : []),
     ].join("\n");
   }
   return [

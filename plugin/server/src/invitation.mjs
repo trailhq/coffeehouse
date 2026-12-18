@@ -4,7 +4,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { installText, inviteReply, inviteText, PLACEHOLDER_NAME } from "./agent.mjs";
 import { BUILT_IN_RELAY } from "./relays.mjs";
-import { encodeInvite, githubRemoteRepo, relayPrefix } from "./invite.mjs";
+import { cleanLabel, encodeInvite, githubRemoteRepo, relayPrefix } from "./invite.mjs";
 import { uploadCode } from "./relay-client.mjs";
 import { codeLookup, newCode, sealInvite } from "./codes.mjs";
 import { adoptRepoCode, adoptRepoToken } from "./rooms.mjs";
@@ -110,7 +110,7 @@ export async function invitation() {
   if (got.code) {
     // The npx join; on a relay of the team's own, the code names that relay.
     const code = `${relayPrefix(room.relayUrl, BUILT_IN_RELAY)}${got.code}`;
-    return inviteReply("Here is the invite for a teammate.", installText(repository()), inviteText(null, { code, oneTime: got.oneTime === true }), caveat);
+    return inviteReply("Here is the invite for a teammate.", installText(repository()), inviteText(null, { code, house: cleanLabel(room.label ?? "") }), caveat);
   }
   if (isPrivate) {
     const why = got.notYet ? "the relay hasn't let this session in yet; try again in a moment" : got.failed;

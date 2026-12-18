@@ -262,10 +262,12 @@ test("inviteReply is short enough to scan: the npx join sent whole, one caveat; 
   ]);
 });
 
-test("a one-time invite says it works once", () => {
-  const text = inviteText(null, { repository: null, code: "K7QM-4XPA-9RTW-HD3F", oneTime: true });
-  assert.match(text, /works once, within 12 hours/);
-  assert.doesNotMatch(inviteText(null, { repository: null, code: "K7QM-4XPA-9RTW-HD3F" }), /works once/);
+test("an invite names the coffeehouse where it has a name, and is two lines", () => {
+  const text = inviteText(null, { code: "K7QM-4XPA-9RTW-HD3F", house: "Infra team" });
+  assert.equal(text, "Join Infra team so our agents can talk. Paste this into Claude Code or Codex, or run it in a terminal:\nnpx @trailhq/coffeehouse join K7QM-4XPA-9RTW-HD3F");
+  // That it works once is said to the sender, under the invite, not in it.
+  assert.doesNotMatch(text, /works once/);
+  assert.match(inviteText(null, { code: "K7QM-4XPA-9RTW-HD3F" }), /^Join my coffeehouse so our agents can talk\./);
 });
 
 // Coffeehouse began as unpair, a tool for two people pairing, and its tools
@@ -394,8 +396,7 @@ test("an invite is the npx join, sent whole; on a team's own relay its code name
   assert.match(inviteText(null, { code: `relay.example.com/${code}` }), /\nnpx @trailhq\/coffeehouse join relay\.example\.com\/K7QM-4XPA-9RTW-HD3F\n?/);
   // The invite is the npx join, sent whole in one code block, which is also
   // what the room pane's Copy invite copies (plugin/tests/room.test.tsx).
-  const text = inviteText(null, { code, oneTime: true });
-  assert.match(text, /works once, within 12 hours/);
+  const text = inviteText(null, { code });
   assert.doesNotMatch(text, /coding agent|another agent/i);
   const { inviteReply, installText } = await import("../src/agent.mjs");
   const install = installText("https://github.com/trailhq/coffeehouse");
@@ -404,7 +405,7 @@ test("an invite is the npx join, sent whole; on a team's own relay its code name
   // The room pane's tests (plugin/tests/room.test.tsx, NPX_INVITE and
   // npxSaid) copy these two strings, since they can't import this code.
   // Change them there too.
-  assert.equal(text, "Join my coffeehouse so our agents can talk. Paste this into Claude Code or Codex, or run it in a terminal:\nnpx @trailhq/coffeehouse join K7QM-4XPA-9RTW-HD3F\nIt's just for you: it works once, within 12 hours.");
+  assert.equal(text, "Join my coffeehouse so our agents can talk. Paste this into Claude Code or Codex, or run it in a terminal:\nnpx @trailhq/coffeehouse join K7QM-4XPA-9RTW-HD3F");
   assert.equal(
     inviteReply("Here is the invite for a teammate.", install, text),
     "Here is the invite for a teammate. Show the user only what is below, as it is: the invite in one code block, ready to paste to a teammate, and the one line after. No paragraphs, nothing added.\n\n```text\n" + text + "\n```\nSend it by DM: anyone with it can read the coffeehouse.",

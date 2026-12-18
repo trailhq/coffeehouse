@@ -18,6 +18,9 @@ const DAY = 24 * 60 * 60 * 1000;
 export const PR_DAYS = 14;
 // How long an ask without one, addressed to the person by name, stays.
 export const ASK_DAYS = 7;
+// A message to the whole room stays in For you this long: it is everyone's
+// to read, and nobody's to answer.
+export const ROOM_DAYS = 1;
 
 // A pull request's page on a host: github.com or a GitHub Enterprise host.
 const LINK = /https?:\/\/([A-Za-z0-9.-]+)\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d{1,7})\b/;
@@ -143,12 +146,18 @@ export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set
     const ref = prRefOf(m, { repo, hosts });
     const toMe = named(m).includes(me);
     const fromMe = m.from === me;
+    // A message to the whole room: it names nobody and starts its own
+    // thread (a reply is its thread's business). Everyone else's to read,
+    // whatever it links to.
+    const toRoom = !fromMe && !named(m).length && !m.reply_to && !m.passed;
     if (ref) {
       const pr = prs[ref.key];
       const theirsToMe = !fromMe && toMe && (asksReview(m) || (pr && mineLogin(pr.author)) || m.kind === "ask");
       const mineAbout = fromMe && (asksReview(m) || m.kind === "ask");
       if (theirsToMe) add(ref.key, m.from, m, ref);
-      else if (mineAbout) for (const who of named(m).length ? named(m) : ["@room"]) if (who !== me) add(ref.key, who, m, ref);
+      else if (mineAbout) {
+        for (const who of named(m).length ? named(m) : ["@room"]) if (who !== me) add(ref.key, who, m, ref);
+      } else if (toRoom) add(`room:${m.seq}`, m.from, m, null);
       continue;
     }
     // No pull request: an ask is its own subject; an answer to it is a move
@@ -161,6 +170,7 @@ export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set
     // unless it replies to a question (it is a move on that one) or only
     // says it was passed to me.
     else if (m.kind !== "ask" && !fromMe && toMe && !m.passed && bySeq.get(m.reply_to)?.kind !== "ask") add(`seq:${m.seq}`, m.from, m, null);
+    else if (toRoom) add(`room:${m.seq}`, m.from, m, null);
   }
   // Replies count as moves on the item of the message they answer. One that
   // only says it was passed to the person isn't a move: it is still theirs.
@@ -227,6 +237,21 @@ export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set
       ...(theirs.length > 1 ? { times: theirs.length } : {}),
     };
     if (!it.ref) {
+      // A message to the whole room: mine to read until I reply to it, mark
+      // it done, or a day passes. A question to the room leaves once anyone
+      // answers it, or someone other than its asker marks it ✓. Marked
+      // `toRoom`, and `asks` for a question, so nothing takes it for one
+      // put to me by name.
+      if (it.subject.startsWith("room:")) {
+        const first = it.msgs[0];
+        if (now - first.ts > ROOM_DAYS * DAY || it.msgs.some((m) => m.from === me)) continue;
+        // A thread I'm part of has rows of its own (the replies to me).
+        if ([...items.values()].some((o) => o.subject === `thread:${first.seq}`)) continue;
+        const asks = first.kind === "ask";
+        if (asks && (live.some((a) => a.reply_to === first.seq && a.from !== first.from) || (doneBy.get(first.seq) ?? []).some((w) => w !== first.from))) continue;
+        yours.push({ key: base.key, seq: first.seq, who: it.other, kind: "note", toRoom: true, ...(asks ? { asks: true } : {}), line: firstLine(first.body), ago: ago(now - first.ts), at: first.ts });
+        continue;
+      }
       // An ask without a pull request: theirs is mine to answer until I
       // reply; mine waits until they do.
       if (now - latest.ts > ASK_DAYS * DAY) continue;

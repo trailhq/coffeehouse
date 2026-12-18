@@ -18,6 +18,7 @@ export default {
     "appOnly": [
       { "action": "mv-.+-chat", "reason": "Open the chat working on it: a claude:// link to another chat, which only the desktop app can open." },
       { "action": "look-toggle", "reason": "Your character: the picker is pictures of you, and the terminal draws initials, never characters." },
+      { "action": "more-top", "reason": "The header's menu: the app keeps Visit your coffeehouse, How to use and Settings behind it, and the terminal draws all three in the header itself, one press nearer." },
       { "action": "p-.+-ask", "screens": ["who's here"], "reason": "Who's here asks from the person's page in a terminal (Ask is one press away there); the row button is the app's shortcut" }
     ],
     "gap": []

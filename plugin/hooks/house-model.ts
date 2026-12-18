@@ -14,6 +14,10 @@ import type { InRoom, People, Route, Screen, Seat } from './house-scene'
 import { HOME, initialsOf, reactionLine, repliedToOf, rootOf, routeOf, routeText, seatLabel, seatOf, threadOf, timelineOf, whoTo } from './house-scene'
 import type { Abilities } from './surface'
 
+// How long a one-time invite lasts (the relay's policy; the invite's own
+// words say the same).
+export const INVITE_HOURS = 12
+
 export type El = Pick<Elements['terminal'], 'Box' | 'Text' | 'Button' | 'Markdown'> & {
   Input?: Elements['terminal']['Input']
   Svg?: Elements['desktop']['Svg']
@@ -54,8 +58,21 @@ export type Actions = {
   makeInvite: () => void
   closeShare: () => void
   copyInvite: (press: UiPressArgument) => void
+  // Generate an invite, and Generate another: shows the next invite and
+  // copies it, in one press.
+  generateInvite: (press: UiPressArgument) => void
+  // Copies an earlier invite again, from Sent, still open.
+  copySent: (n: number, press: UiPressArgument) => void
+  // A question to try on someone who just sat down: it goes in the box at
+  // the foot, addressed to them, for the person to change and send.
+  tryAsking: (name: string, text: string) => void
   more: () => void
   toggleOffline: () => void
+  // Show and Hide, on the earlier invites still open.
+  toggleEarlier: () => void
+  // Opens and closes the header's menu, where the app keeps Visit your
+  // coffeehouse, How to use and Settings.
+  toggleMore: () => void
   toggleForYou: () => void
   toggleRoom: () => void
   // The two tabs at the top, and the room you're in opened from Rooms.
@@ -109,6 +126,11 @@ export type HouseData = {
   making: boolean
   invite: MadeInvite | null
   copied: boolean
+  // Show was pressed on the earlier invites still open.
+  earlierOpen?: boolean
+  moreOpen?: boolean
+  // When the person joined this coffeehouse in this session, if they did.
+  joinedAt?: number | null
   drawnDraft: string | null
   hasDraft: boolean
   longDraft: boolean
@@ -270,6 +292,11 @@ export type HomeModel = {
   reconnecting: boolean
   // Nobody else here: Who's here is the invite.
   alone: boolean
+  // The first teammate just sat down, and nothing is said yet: Who's here
+  // is their arrival.
+  arriving: boolean
+  // The person just joined, and someone else is in: "You're in" shows.
+  joined: boolean
   yours: MoveItem[]
   waiting: MoveItem[]
   sent: { seq: number; line: string; ago: string; open: Action }[]
@@ -316,7 +343,7 @@ function moveTools(c: Ctx, act: Actions, x: Move, id: string, waiting: boolean):
   // answers in that room; On it and Done react in that room.
   const away = Boolean(x.room && x.room !== c.room)
   const reply = (m: HouseReply) => (away ? act.openMove(x) : act.replyTo(m))
-  const m = { seq: x.seq, from: waiting ? (c.me ?? x.who) : (x.from ?? x.who), kind: x.kind === 'answer' || x.kind === 'waiting' ? 'ask' : 'tell' } as HouseReply
+  const m = { seq: x.seq, from: waiting ? (c.me ?? x.who) : (x.from ?? x.who), kind: x.kind === 'answer' || x.kind === 'waiting' || x.asks ? 'ask' : 'tell' } as HouseReply
   const there = { ...m, ...(x.room ? { room: x.room } : {}) }
   return waiting
     ? [
@@ -359,7 +386,7 @@ export function moveItem(c: Ctx, act: Actions, x: Move, waiting: boolean, first 
   // is theirs to you, Waiting on yours to them. What GitHub said has no
   // sender in the room, so it keeps the name alone.
   const fromThem = x.seq > 0 && !nobody(x.who) && !['approved', 'changes', 'comments', 'closed'].includes(x.kind)
-  const route = fromThem ? (waiting ? routeOf({ from: me ?? 'You', to: [x.who] }, me, x.room ?? room) : routeOf({ from: x.from ?? x.who, to: me ? [me] : [] }, me, x.room ?? room)) : null
+  const route = fromThem ? (waiting ? routeOf({ from: me ?? 'You', to: [x.who] }, me, x.room ?? room) : routeOf({ from: x.from ?? x.who, to: me && !x.toRoom ? [me] : [] }, me, x.room ?? room)) : null
   // A reply, away from its thread, says so. The item says, in any room;
   // from an older script, only this room's history can, since another
   // room's numbers are its own.
@@ -405,7 +432,7 @@ export function moveItem(c: Ctx, act: Actions, x: Move, waiting: boolean, first 
   const here = !x.room || x.room === room
   const draft = !waiting && here && !replying ? (x.draft ?? needs.get(x.seq)?.draft) : undefined
   const held = draft ? heldDraft(act, k, { seq: x.seq, from, kind: 'ask' }, draft, { after: id, done: () => act.react({ seq: x.seq, from, ...(x.room ? { room: x.room } : {}) }, 'done') }) : null
-  const reply = replying ? { m: { seq: x.seq, from, kind: x.kind === 'answer' || x.kind === 'waiting' ? 'ask' : 'tell' } as Msg, to: waiting ? x.who : from } : null
+  const reply = replying ? { m: { seq: x.seq, from, kind: x.kind === 'answer' || x.kind === 'waiting' || x.asks ? 'ask' : 'tell' } as Msg, to: waiting ? x.who : from } : null
   // A reply to you: what it answers, with Show original, which opens that
   // message whole. This room's items only: another room's opens there,
   // with its thread.
@@ -434,12 +461,62 @@ export function moveItem(c: Ctx, act: Actions, x: Move, waiting: boolean, first 
   }
 }
 
+// Whether anything was said in the room since `since` (ms). A message from
+// an older script carries no time, and doesn't count.
+function saidSince(heard: readonly { at?: number }[], since: number | null | undefined): boolean {
+  return typeof since === 'number' && heard.some(h => typeof h.at === 'number' && h.at >= since)
+}
+
+// A teammate just sat down in a coffeehouse where nobody else was: who, for
+// the arrival screen. Null once anyone else is here too, or anything is
+// for the person or waiting on someone: home says those as it always does.
+// Decided here, once, for every surface.
+// `since` and `heard`: any message in the room since they sat down ends it
+// too, whoever said it. The welcome is for a room nobody has spoken in yet.
+export function arrivalOf(arrived: readonly string[] | undefined, people: People, moves: { yours: readonly unknown[]; waiting: readonly unknown[] } | null, since?: number, heard: readonly { at?: number }[] = []): string[] | null {
+  if (!arrived?.length || !moves || moves.yours.length || moves.waiting.length || people.offline.length) return null
+  if (saidSince(heard, since)) return null
+  const humans = people.others.filter(o => !o.isAgent && !o.ghost)
+  if (!humans.length || !humans.every(o => arrived.includes(o.name))) return null
+  return humans.map(o => o.name)
+}
+
+// The person just joined this coffeehouse: who is in it, whoever invited
+// them first, for the "You're in" screen; none when nobody else is. Null
+// once it has been a while, or anything is for the person or waiting on
+// someone: home says those as it always does. Decided here, once, for
+// every surface.
+export const JOINED_HOURS = 8
+export function joinedOf(
+  joinedAt: number | null | undefined,
+  invitedBy: string | undefined,
+  people: People,
+  memberCount: number | null,
+  moves: { yours: readonly unknown[]; waiting: readonly unknown[] } | null,
+  now = Date.now(),
+  heard: readonly { at?: number }[] = [],
+): string[] | null {
+  if (!joinedAt || now - joinedAt > JOINED_HOURS * 60 * 60 * 1000 || !moves || moves.yours.length || moves.waiting.length) return null
+  // Any message in the room since they joined, whoever said it: home takes over.
+  if (saidSince(heard, joinedAt)) return null
+  const names = [...new Set([...people.others, ...people.offline].filter(o => !o.isAgent && !o.ghost).map(o => o.name))]
+  // Whoever invited them may be away and have said nothing yet, so the
+  // lists don't have them: they are still in while the coffeehouse counts
+  // someone the lists don't. Once everyone counted is listed and they are
+  // not among them, they have left, and aren't named as in.
+  const listed = new Set([...people.others, ...people.offline].map(o => o.name)).size
+  const host = invitedBy && invitedBy !== people.me?.name && (names.includes(invitedBy) || (memberCount ?? 0) > listed + 1) ? invitedBy : null
+  return host ? [host, ...names.filter(n => n !== host)] : names
+}
+
 export function homeModel(c: Ctx, act: Actions): HomeModel {
   const { d, me, room } = c
   const mv = c.moves!
   return {
     reconnecting: !d.view.connected,
     alone: d.people.others.length === 0 && d.people.offline.length === 0,
+    arriving: arrivalOf(d.view.arrived, d.people, mv, d.view.arrivedAt, d.heard) !== null,
+    joined: (joinedOf(d.joinedAt, d.view.invitedBy, d.people, d.view.memberCount, mv, Date.now(), d.heard)?.length ?? 0) > 0,
     yours: mv.yours.map((x, i) => moveItem(c, act, x, false, i === 0)),
     waiting: mv.waiting.map(x => moveItem(c, act, x, true)),
     // In auto, what went out today without asking first: who it went to

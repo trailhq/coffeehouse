@@ -270,6 +270,30 @@ export function joinCommand(value: string, name: string | null): string | null {
 }
 export const PASTE_A_CODE = 'Paste the invite code, like K7QM-4XPA-9RTW-HD3F.'
 
+// An invite as pasted, whole or only its code: what join takes, and the
+// coffeehouse's name where the invite message says it ("Join <name> so our
+// agents can talk"). The name is a teammate's words: plain letters only,
+// cut short, and only ever shown.
+export type PastedInvite = { invite: string; house: string | null }
+export function pastedInvite(value: string): PastedInvite | null {
+  const command = joinCommand(value, null)
+  if (!command) return null
+  const said = (value.match(/\bJoin (.{1,60}?) so our agents can talk\b/)?.[1] ?? '').replace(/[^A-Za-z0-9 .'_-]/g, '').trim().slice(0, 40)
+  return { invite: command.slice('/coffeehouse:join '.length), house: said && said.toLowerCase() !== 'my coffeehouse' ? said : null }
+}
+
+// A prompt that is an invite and nothing else: the message Copy invite
+// copies (its sentence, then the npx join line), that line alone, or a bare
+// code. Anything more is the person's own request, and is left to the chat.
+const INVITE_LINE = /^(?:Join .{1,80} so our agents can talk\. Paste this into Claude Code or Codex, or run it in a terminal:\s*)?npx @trailhq\/coffeehouse join \S+$/
+export function invitePrompt(text: string): PastedInvite | null {
+  // A host's own notes ride in front of what the person typed (the desktop
+  // app's, in system-reminder tags): they aren't the person's words.
+  const typed = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim()
+  if (typed.length > 400 || !(INVITE_LINE.test(typed) || CODE_SHAPE.test(typed))) return null
+  return pastedInvite(typed)
+}
+
 // The two commands in what the start and invite tools answer, each in a
 // code block of its own (see inviteReply in server/src/agent.mjs): the join
 // command, then the install command. Null when no invite was made, and the
@@ -327,7 +351,7 @@ const notStarted = async (): Promise<void> => {
 }
 const nothingToFollow = async (): Promise<void> => {}
 const noCafe = async (): Promise<boolean> => false
-const nothingChanged = async (_said: string, _entered?: boolean): Promise<void> => {}
+const nothingChanged = async (_said: string, _entered?: boolean, _joined?: boolean): Promise<void> => {}
 export const roomActions = { open: notStarted, follow: nothingToFollow, cafe: nothingToFollow, cafeHere: noCafe, houseChanged: nothingChanged }
 
 // The room's part of the session's start: /house, which opens house.tsx's
@@ -348,6 +372,7 @@ async function startRoom($: EngineInterface): Promise<void> {
 const ROOM_CHANGERS = coffeehouseTool('start', 'join', 'leave')
 // Of those, the ones that put it in a coffeehouse.
 const ENTERING = coffeehouseTool('start', 'join')
+const JOINING = coffeehouseTool('join')
 
 export const roomHooks: Hooks = on => {
   command = null
@@ -415,7 +440,7 @@ export const roomHooks: Hooks = on => {
     const said = typeof (done as { text?: unknown })?.text === 'string' ? ((done as { text: string }).text) : ''
     // Started or joined from the chat by the person's own agent (not a
     // subagent): the pane opens to show where they landed (house.tsx).
-    await roomActions.houseChanged(said, ENTERING.test(e.tool) && e.agentId === undefined).catch(() => undefined)
+    await roomActions.houseChanged(said, ENTERING.test(e.tool) && e.agentId === undefined, JOINING.test(e.tool)).catch(() => undefined)
     return done
   })
 

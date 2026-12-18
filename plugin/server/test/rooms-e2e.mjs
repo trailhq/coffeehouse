@@ -109,6 +109,7 @@ worked(repo);
 const bobScratch = noFolder("bob-1");
 const fromNowhere = hook("bob", bobScratch, "rooms");
 assert.equal(fromNowhere.here.noFolder, true, "a session's temporary folder can't keep a room");
+assert.equal(fromNowhere.here.github, false, "a folder with no GitHub repo behind it takes its own name");
 assert.deepEqual(fromNowhere.joined, [], "Bob isn't in a room yet");
 assert.equal(fromNowhere.open.length, 1, JSON.stringify(fromNowhere.open));
 assert.equal(fromNowhere.open[0].path, repo);

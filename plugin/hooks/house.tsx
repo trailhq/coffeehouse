@@ -16,7 +16,8 @@ import type { CharacterLook, FaceStyle, Heard, HouseReply, ListedRoom, Move, Ope
 import type { Status } from './room-scene'
 import { roomView } from './room-scene'
 import type { Hooks } from './register'
-import { NAME_FIRST, NAME_RULE, PASTE_A_CODE, inviteMessages, inviteToPaste, joinCommand, notSentYet, openInBrowser, plainName, replyStart, roomActions } from './room'
+import type { PastedInvite } from './room'
+import { NAME_FIRST, NAME_RULE, PASTE_A_CODE, inviteMessages, invitePrompt, inviteToPaste, joinCommand, notSentYet, openInBrowser, pastedInvite, plainName, replyStart, roomActions } from './room'
 import { notePress } from './one-yes'
 import { noteHandOverPress } from './hand-over'
 import { noNodeIn } from './node'
@@ -24,11 +25,12 @@ import { coffeehouseTool } from './tool-names'
 import type { Screen, Seat } from './house-scene'
 import { HOME, back, go, makeAgentPrompt, peopleOf, stopAgentPrompt } from './house-scene'
 import type { SendBox, Target } from './house-model'
+import { INVITE_HOURS } from './house-model'
 import { drawHouse } from './house-screens'
 import { forgetWindow, noteWindow, paneRows } from './pane-rows'
 import { drawSetup, firstField } from './house-setup'
 import type { Abilities } from './surface'
-import { abilitiesOf, docksPanes, hasTerminal, pressedOn } from './surface'
+import { abilitiesOf, docksPanes, hasTerminal, pressedOn, steadyColumns } from './surface'
 
 const PANE = 'house-next'
 const TITLE = 'Coffeehouse'
@@ -45,6 +47,8 @@ const view = atom({ plugin: 'coffeehouse', key: 'houseView' } as const, null, { 
 const heard = atom({ plugin: 'coffeehouse', key: 'houseHeard' } as const, null, { shape: 'house-heard-1' })
 const shown = atom({ plugin: 'coffeehouse', key: 'houseShown' } as const, PAGE)
 const offlineOpen = atom({ plugin: 'coffeehouse', key: 'houseOffline' } as const, false)
+const earlierOpen = atom({ plugin: 'coffeehouse', key: 'houseEarlierOpen' } as const, false)
+const moreOpen = atom({ plugin: 'coffeehouse', key: 'houseMoreOpen' } as const, false)
 const making = atom({ plugin: 'coffeehouse', key: 'houseMaking' } as const, false)
 const invite = atom({ plugin: 'coffeehouse', key: 'houseInvite' } as const, null, { shape: 'house-invite-1' })
 const copied = atom({ plugin: 'coffeehouse', key: 'houseCopied' } as const, false)
@@ -100,6 +104,11 @@ const houseTyped = atom({ plugin: 'coffeehouse', key: 'houseNameTyped' } as cons
 const asPublic = atom({ plugin: 'coffeehouse', key: 'houseAsPublic' } as const, false)
 const pasting = atom({ plugin: 'coffeehouse', key: 'housePasting' } as const, false)
 const allOthers = atom({ plugin: 'coffeehouse', key: 'houseAllOthers' } as const, false)
+// An invite pasted, in the chat or in the start screen's field: the pane
+// shows the seat it saves, and asks only the name.
+const seat = atom({ plugin: 'coffeehouse', key: 'houseSeat' } as const, null as PastedInvite | null)
+// The pane's width the start screen's café was last drawn at (steadyColumns).
+let cafeColumns: number | undefined
 // Folders whose coffeehouse the person keeps invite-only: not offered to its
 // repo again. The key the earlier pane kept, so a choice made there holds.
 const keptPrivate = atom({ plugin: 'coffeehouse', key: 'keptPrivate' } as const, [] as string[])
@@ -448,6 +457,7 @@ async function callServer($: EngineInterface, name: string, args: Record<string,
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 160)
 
 async function goTo($: EngineInterface, to: Screen): Promise<void> {
+  await update($, moreOpen, () => false)
   await forgetKept($)
   await forgetDone($)
   await closeReply($)
@@ -568,6 +578,11 @@ async function sendFromPane($: EngineInterface, typed: string, target: Target, b
     if (notYet) return void say(notYet)
     if (r) await keepReplied($, v, r.seq, v?.kind === 'room' ? (v.members.find(m => m.me)?.name ?? v.me?.who ?? null) : null)
     say(`Sent to ${who}: ${body}`, `Sent to ${who}`, 4000)
+    // Sent while a teammate's arrival shows: they are welcomed, so the
+    // "joined" notice has done its job, here and above the prompt.
+    if (!house && v?.kind === 'room' && v.arrived?.length) await checkInbox($, ['welcomed']).catch(() => undefined)
+    // Their first words in a coffeehouse they just joined: "You're in" goes.
+    if (!house) await update($, joinedAt, () => null)
     // Only the box it went from is emptied.
     if (box === 'reply') await setReply($, '')
     else await setFoot($, '')
@@ -639,6 +654,7 @@ async function addPeople($: EngineInterface, room: string, typed: string): Promi
 }
 
 async function goBack($: EngineInterface): Promise<void> {
+  await update($, moreOpen, () => false)
   await closeReply($)
   const was = (await read($, nav)).length
   const opener = openers[was - 1] ?? null
@@ -875,7 +891,9 @@ async function showHouse($: EngineInterface, house: string | null, room?: string
 
 // `quiet`: made as the pane opens in a coffeehouse of one, so the code is
 // there to send; a failure then says nothing (Invite still makes one).
-async function makeInvite($: EngineInterface, quiet = false): Promise<void> {
+// `keep`: Generate another, which lists the invite on show under Sent,
+// still open, whether or not it was copied (its code works either way).
+async function makeInvite($: EngineInterface, quiet = false, keep = false): Promise<void> {
   if (!quiet && (await elsewhereNow($, 'An invite'))) return
   const failed = (why: string) => (quiet ? undefined : $.ui.toast(`Couldn't make an invite: ${why}`, { timeoutMs: 8000 }))
   try {
@@ -884,7 +902,17 @@ async function makeInvite($: EngineInterface, quiet = false): Promise<void> {
     const made = inviteMessages(said)
     if (!made) return void failed(oneLine(said.replace(/^(Couldn't make an invite|No invite was made): /, '')) || 'nothing came back')
     const v = await read($, view)
-    await update($, invite, () => ({ ...made, oneTime: v?.kind === 'room' && v.visibility === 'private' }))
+    // Another one, after the last was copied (or generated over): that one
+    // is out with someone, so it moves to Sent, still open, and this one
+    // takes the next number.
+    const prev = await read($, invite)
+    const out = prev !== null && (keep || (await read($, copied)))
+    const now = Date.now()
+    const oneTime = v?.kind === 'room' && v.visibility === 'private'
+    const open = (prev?.sent ?? []).filter(s => now - s.madeAt < INVITE_HOURS * 60 * 60 * 1000)
+    const sent = out && prev.oneTime ? [{ n: prev.n ?? 1, madeAt: prev.madeAt ?? now, install: prev.install, join: prev.join, oneTime: true }, ...open].slice(0, 20) : open
+    const n = out ? (prev.n ?? 1) + 1 : (prev?.n ?? 1)
+    await update($, invite, () => ({ ...made, oneTime, n, madeAt: now, ...(sent.length ? { sent } : {}) }))
     await update($, copied, () => false)
   } catch (err) {
     failed(err instanceof Error ? err.message : String(err))
@@ -912,6 +940,40 @@ async function copyInvite($: EngineInterface, press: UiPressArgument): Promise<v
   try {
     const done = await $.ui.copy({ text: inviteToPaste(made), surface: pressedOn(press) })
     if (done.isCopied) return void (await update($, copied, () => true))
+  } catch {
+    // Said below.
+  }
+  $.ui.toast("Couldn't copy: select the code in the pane instead", { timeoutMs: 4000 })
+}
+
+// Generate another, and Generate an invite where none is on hand: one press
+// makes the next invite and copies it, and the one before goes to the
+// earlier invites still open. If none could be made, makeInvite has said
+// why; if it couldn't be copied, it is on show with Copy invite.
+async function generateInvite($: EngineInterface, press: UiPressArgument): Promise<void> {
+  const prev = await read($, invite)
+  const now = Date.now()
+  // One past its hours is no use to anyone: it is replaced, not listed.
+  if (prev !== null && prev.oneTime && prev.madeAt !== undefined && now - prev.madeAt >= INVITE_HOURS * 60 * 60 * 1000) await update($, invite, () => null)
+  await makeInvite($, false, true)
+  const made = await read($, invite)
+  if (!made || made.madeAt === prev?.madeAt) return
+  try {
+    const done = await $.ui.copy({ text: inviteToPaste(made), surface: pressedOn(press) })
+    if (done.isCopied) return void (await update($, copied, () => true))
+  } catch {
+    // Said below.
+  }
+  $.ui.toast("Couldn't copy it: press Copy on the invite", { timeoutMs: 5000 })
+}
+
+// Copy on a row of Sent, still open: that earlier invite's whole message.
+async function copySent($: EngineInterface, n: number, press: UiPressArgument): Promise<void> {
+  const one = (await read($, invite))?.sent?.find(s => s.n === n)
+  if (!one) return
+  try {
+    const done = await $.ui.copy({ text: inviteToPaste(one), surface: pressedOn(press) })
+    if (done.isCopied) return void $.ui.toast(`Invite ${n} copied`, { timeoutMs: 3000 })
   } catch {
     // Said below.
   }
@@ -962,6 +1024,7 @@ async function startOver($: EngineInterface): Promise<void> {
   await update($, houseTyped, () => null)
   await update($, pasting, () => false)
   await update($, allOthers, () => false)
+  await update($, seat, () => null)
 }
 
 // Open coffeehouse, pressed in Set up: made here and now, private (only
@@ -995,7 +1058,9 @@ async function startCoffeehouse($: EngineInterface, typed: string, visibility: '
     $.ui.log(`Started a coffeehouse here as ${name}. Its first room is main. Next: invite a teammate (its code is in the pane).`)
     const made = inviteMessages(said)
     if (made) {
-      await update($, invite, () => ({ ...made, oneTime: visibility === 'private' }))
+      // The first invite is on show as the coffeehouse opens, private or
+      // not, with Copy invite under it: nothing to press before it is there.
+      await update($, invite, () => ({ ...made, oneTime: visibility === 'private', n: 1, madeAt: Date.now() }))
       await update($, copied, () => false)
     }
     await inNow($)
@@ -1076,8 +1141,64 @@ async function confirmJoin($: EngineInterface, entry: OpenRoom, typed: string): 
   }
 }
 
-// An invite pasted: the join command in the prompt box, with the name last
-// used, for the person to send. Only its shape is checked here.
+// What the agent is told when the pane takes a pasted invite: the pane asks
+// the name and joins, so the chat doesn't ask it again.
+const SEAT_NOTE =
+  'coffeehouse: your user pasted a Coffeehouse invite. The Coffeehouse pane has opened beside the chat on it and asks them for their name; pressing "Enter the coffeehouse" there joins. ' +
+  "In this turn, don't ask for their name and don't call join: reply with one short line saying the pane is open for their name. If they give a name here in the chat instead, join with it then."
+
+// An invite pasted in the start screen's field: the seat it saves, where
+// the name is asked. Only its shape is checked here; join reads it.
+async function seatInvite($: EngineInterface, value: string): Promise<void> {
+  const found = pastedInvite(value)
+  if (!found) return void $.ui.toast(PASTE_A_CODE, { timeoutMs: 6000 })
+  await update($, startError, () => null)
+  await update($, pasting, () => false)
+  await update($, seat, () => found)
+  void focusIn($, 'seat-name')
+}
+
+// When the person joined this folder's coffeehouse in this session: home
+// leads with "You're in" until they send something.
+const joinedAt = atom({ plugin: 'coffeehouse', key: 'houseJoinedAt' } as const, null as number | null)
+
+// The invite last pasted into the chat in this session, until it is used or
+// put away: the pane opens on its seat, by itself or with /house.
+let pasted: PastedInvite | null = null
+
+// Enter the coffeehouse, pressed on a saved seat: joined here and now, as
+// the name in the field. What the server says of a join that didn't happen
+// (a used or expired invite, a name already taken) is shown under the field.
+let entering = false
+async function enterSeat($: EngineInterface, typed: string): Promise<void> {
+  const at = await read($, seat)
+  const name = typed.trim()
+  if (!at || entering) return
+  if (!plainName(name)) {
+    await update($, startError, () => (name ? NAME_RULE : NAME_FIRST))
+    return void focusIn($, 'seat-name')
+  }
+  const label = at.house ?? 'the coffeehouse'
+  const failed = (why: string) => update($, startError, () => why)
+  entering = true
+  try {
+    if (!(await findTool($, 'join'))) return void (await failed("Joining isn't available in this session yet. Try again in a moment."))
+    const { said, isError } = await callServer($, 'join', { invite: at.invite, name }, `The user pasted this invite and pressed Enter the coffeehouse as ${name}, in the Coffeehouse pane.`)
+    if (isError) return void (await failed(oneLine(said) || "Couldn't join: the server refused it."))
+    sayJoined($, label, name, said)
+    pasted = null
+    await update($, joinedAt, () => Date.now())
+    await inNow($)
+  } catch (err) {
+    await failed(err instanceof Error ? err.message : String(err))
+  } finally {
+    entering = false
+  }
+}
+
+// An invite pasted in an older layout's field: the join command in the
+// prompt box, with the name last used, for the person to send. Only its
+// shape is checked here.
 async function joinInvite($: EngineInterface, value: string): Promise<void> {
   const text = joinCommand(value, (await read($, setup))?.name ?? null)
   if (!text) return void $.ui.toast(PASTE_A_CODE, { timeoutMs: 6000 })
@@ -1173,6 +1294,13 @@ async function openHouse($: EngineInterface, asked = false): Promise<void> {
   await update($, originals, () => [])
   await poll($)
   await refreshSetup($)
+  // An invite pasted into the chat and not yet used: its seat, in a folder
+  // still in no coffeehouse. Once the folder is in one, it is spent.
+  const outside = (await read($, view))?.kind === 'outside'
+  if (!outside) pasted = null
+  else await update($, joinedAt, () => null)
+  const seated = outside && pasted !== null && (await read($, setup)) !== null
+  if (seated) await update($, seat, () => pasted)
   open = true
   if (!ticking) {
     ticking = true
@@ -1190,6 +1318,7 @@ async function openHouse($: EngineInterface, asked = false): Promise<void> {
   await closeEarlierPane($).catch(() => undefined)
   await $.ui.open({ id: PANE, title: TITLE, rows: askedRows, ...(keys ? { focus: true as const } : {}) })
   toFoot($)
+  if (seated) void focusIn($, 'seat-name')
   // Alone in a coffeehouse anyone invited can join: its standing code is
   // made as the pane opens, so the invite is there to copy, not a press
   // away. A private one's codes are single-use, so each is asked for.
@@ -1207,8 +1336,10 @@ async function docksBeside($: EngineInterface): Promise<boolean> {
 // Claude started, joined or left a coffeehouse here (room.tsx hears the
 // tool call): the pane shows where things stand now, and one just started
 // leads with its invite.
-async function changed($: EngineInterface, said: string, entered = false): Promise<void> {
+async function changed($: EngineInterface, said: string, entered = false, joined = false): Promise<void> {
   const made = inviteMessages(said)
+  // Joined from the chat: a folder that was in no coffeehouse and now is.
+  if (joined && entered && (await read($, view))?.kind !== 'room' && (await readView($)).kind === 'room') await update($, joinedAt, () => Date.now())
   await update($, invite, () => (made ? { ...made, oneTime: /works once/.test(said) } : null))
   await update($, copied, () => false)
   // Started or joined from the chat: in the app, where the pane docks beside
@@ -1256,7 +1387,7 @@ async function closeEarlierPane($: EngineInterface): Promise<void> {
 async function startHouse($: EngineInterface): Promise<void> {
   roomActions.open = () => openHouse($, true)
   roomActions.follow = () => followFolder($)
-  roomActions.houseChanged = (said: string, entered?: boolean) => changed($, said, entered)
+  roomActions.houseChanged = (said: string, entered?: boolean, joined?: boolean) => changed($, said, entered, joined)
   await update($, viewing, () => null)
   await closeReply($)
   // A phone (Remote Control) draws no pane: a terminal with one attached is
@@ -1274,6 +1405,7 @@ export const houseHooks: Hooks = on => {
   askedRows = 0
   forgetWindow()
   setupFor = null
+  pasted = null
   toolNames.clear()
 
   // Its own matcher: the headline hooks session.start with none and the
@@ -1289,6 +1421,35 @@ export const houseHooks: Hooks = on => {
 
   // Esc puts an open reply away, then goes back a screen, as Back does; in
   // the room it closes the pane.
+  // An invite pasted into the chat, and nothing else, in a folder that is in
+  // no coffeehouse: where the pane docks beside the chat it opens on the
+  // seat the invite saves, and the name is asked there. The prompt still
+  // enters, with a note for the agent, so it says where to look and doesn't
+  // ask for the name a second time. In a terminal, where the pane would sit
+  // over the chat, the agent asks, as it always has, and /house then opens
+  // on the seat. Its own matcher (what the person typed, which the desktop
+  // app stamps the same): the headline hooks prompt.submit with none, and a
+  // module may hook it once per matcher.
+  on('prompt.submit', { origin: { kind: 'composer' } }, async ($, e, next) => {
+    if (e.command || e.isMeta) return next(e)
+    const found = invitePrompt(e.text)
+    if (!found) {
+      // Anything else the person types in the chat ends "You're in", as it
+      // ends the arrival: they have moved on to their work.
+      if ((await read($, joinedAt)) !== null) await update($, joinedAt, () => null).catch(() => undefined)
+      return next(e)
+    }
+    pasted = found
+    try {
+      if (!(await docksBeside($)) || (await readView($)).kind !== 'outside') return next(e)
+      await openHouse($)
+      if (!(await read($, seat))) return next(e)
+    } catch {
+      return next(e)
+    }
+    return next({ ...e, context: [...(e.context ?? []), SEAT_NOTE] })
+  })
+
   on('ui.key', { component: 'Pane', requestId: PANE, key: 'escape' }, async ($, e, next) => {
     // Esc puts away what's open, one thing a press: a reply box, then who
     // the box asks, then a screen or sheet. Nothing has a ✕ for this.
@@ -1297,10 +1458,20 @@ export const houseHooks: Hooks = on => {
       await cancelJoin($)
       return {}
     }
-    // Then Set up, or the invite field, back to the start screen's first step.
-    if ((await read($, view))?.kind === 'outside' && ((await read($, settingUp)) || (await read($, pasting)))) {
+    // Then the whole list of other coffeehouses, as its Close does.
+    if ((await read($, view))?.kind === 'outside' && (await read($, allOthers))) {
+      await update($, allOthers, () => false)
+      void focusIn($, 'start-others-more')
+      return {}
+    }
+    // Then Set up, the invite field or a saved seat, back to the start
+    // screen's first step.
+    if ((await read($, view))?.kind === 'outside' && ((await read($, settingUp)) || (await read($, pasting)) || (await read($, seat)))) {
       await update($, settingUp, () => false)
       await update($, pasting, () => false)
+      await update($, seat, () => null)
+      pasted = null
+      await update($, startError, () => null)
       void focusIn($, 'start')
       return {}
     }
@@ -1371,6 +1542,14 @@ export const houseHooks: Hooks = on => {
         else toTop($)
       }
     }
+    // The café (the start screen's, and "Your coffeehouse is open") is as
+    // wide as the pane, and as tall as that makes it. A scrollbar coming or
+    // going changes the width by a cell or two, which resized the café,
+    // which brought the scrollbar back or took it away: the screen
+    // flickered. So where pictures are drawn, a small change keeps the
+    // narrower width.
+    cafeColumns = steadyColumns(cafeColumns, can.columns)
+    const steady = can.pictures && cafeColumns !== undefined ? { ...can, columns: cafeColumns } : can
     if (v.kind === 'error') {
       return (
         <Box flexDirection="column" gap="sm">
@@ -1390,7 +1569,7 @@ export const houseHooks: Hooks = on => {
       return drawSetup(
         { Box, Text, Button, Markdown, Input, ...pics },
         {
-          can,
+          can: steady,
           found,
           joining: entry,
           typed: await read($, setupName),
@@ -1403,6 +1582,7 @@ export const houseHooks: Hooks = on => {
           asPublic: await read($, asPublic),
           pasting: await read($, pasting),
           allOthers: await read($, allOthers),
+          seat: await read($, seat),
         },
         {
           typeName: text => void typeName($, text),
@@ -1410,9 +1590,12 @@ export const houseHooks: Hooks = on => {
           joinListed: (room, name) => void joinListed($, room, name),
           startJoin: entry => void startJoin($, entry),
           cancelJoin: () => void cancelJoin($),
-          confirmJoin: (entry, name) => void confirmJoin($, entry, name),
+          // A join confirmed from the whole list of other coffeehouses, or
+          // Open pressed in it, shuts the list: it isn't found still open
+          // the next time the pane is at the start screen.
+          confirmJoin: (entry, name) => void update($, allOthers, () => false).then(() => confirmJoin($, entry, name)),
           joinInvite: code => void joinInvite($, code),
-          openElsewhere: place => void openElsewhere($, place),
+          openElsewhere: place => void update($, allOthers, () => false).then(() => openElsewhere($, place)),
           fill: text => void fill($, text),
           openSetup: () => void update($, settingUp, () => true).then(() => focusIn($, 'start-name')),
           closeSetup: () => void update($, settingUp, () => false).then(() => focusIn($, 'start')),
@@ -1420,7 +1603,15 @@ export const houseHooks: Hooks = on => {
           open: (name, house) => void openCoffeehouse($, name, house),
           openCode: () => void update($, pasting, () => true).then(() => focusIn($, 'invite')),
           closeCode: () => void update($, pasting, () => false),
-          toggleOthers: () => void update($, allOthers, v => !v),
+          seatInvite: value => void seatInvite($, value),
+          enterSeat: name => void enterSeat($, name),
+          closeSeat: () => {
+            pasted = null
+            void update($, seat, () => null).then(() => update($, startError, () => null)).then(() => focusIn($, 'start'))
+          },
+          // The control pressed goes as the list opens or closes, so the
+          // keyboard is put on the one that takes its place.
+          toggleOthers: () => void update($, allOthers, v => !v).then(async () => focusIn($, (await read($, allOthers)) ? 'start-others-close' : 'start-others-more')),
         },
       )
     }
@@ -1432,7 +1623,7 @@ export const houseHooks: Hooks = on => {
     return drawHouse(
       { Box, Text, Button, Markdown, Input, ...pics },
       {
-        can,
+        can: steady,
         nav: await read($, nav),
         view: withKept(v, await read($, kept), await read($, stopped), showing?.house ?? null),
         heard: msgs,
@@ -1440,9 +1631,12 @@ export const houseHooks: Hooks = on => {
         me,
         shown: await read($, shown),
         offlineOpen: await read($, offlineOpen),
+        earlierOpen: await read($, earlierOpen),
+        moreOpen: await read($, moreOpen),
         making: await read($, making),
         invite: await read($, invite),
         copied: await read($, copied),
+        joinedAt: await read($, joinedAt),
         drawnDraft: await read($, drawnDraft),
         hasDraft: await read($, hasDraft),
         longDraft: await read($, longDraft),
@@ -1521,6 +1715,13 @@ export const houseHooks: Hooks = on => {
           })(),
         answerHandOver: (from, accept) => void answerHandOver($, from, accept),
         cancelHandOver: to => void cancelHandOver($, to),
+        tryAsking: (name, text) =>
+          void (async () => {
+            await update($, askTo, () => name)
+            await update($, replyTo, () => null)
+            await setFoot($, text)
+            await focusIn($, 'say')
+          })(),
         ask: (s: Seat | null) =>
           void (async () => {
             await update($, askTo, () => s?.name ?? null)
@@ -1536,8 +1737,12 @@ export const houseHooks: Hooks = on => {
         makeInvite: () => void makeInvite($),
         closeShare: () => void closeShare($),
         copyInvite: press => void copyInvite($, press),
+        generateInvite: press => void generateInvite($, press),
+        copySent: (n, press) => void copySent($, n, press),
         more: () => void update($, shown, n => n + PAGE),
         toggleOffline: () => void update($, offlineOpen, o => !o),
+        toggleEarlier: () => void update($, earlierOpen, o => !o),
+        toggleMore: () => void update($, moreOpen, o => !o),
         toggleForYou: () => void update($, forYouOnly, o => !o),
         toggleRoom: () => void update($, roomOpen, o => !o),
         tab: to => void showTab($, to),

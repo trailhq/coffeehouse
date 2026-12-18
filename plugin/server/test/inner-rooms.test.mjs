@@ -203,9 +203,10 @@ test("the status the line and pane read follows the room the folder is in", () =
   const inRoom = hook(store, ["status"]);
   assert.equal(inRoom.room, "pricing");
   assert.equal(inRoom.toAnswer, 1);
-  // A room-wide note in a pair is for me, but it needs nothing of me. Main
-  // was seen as the pane left it: its row has nothing new.
-  assert.deepEqual(inRoom.elsewhere, [{ name: "main", unread: 0, forMe: 1, needsYou: 0, forYou: 0, ask: null }]);
+  // A room-wide note in a pair is for me, and For you lists it for a day,
+  // though it needs nothing of me. Main was seen as the pane left it: its
+  // row has nothing new.
+  assert.deepEqual(inRoom.elsewhere, [{ name: "main", unread: 0, forMe: 1, needsYou: 0, forYou: 1, ask: null }]);
   // What comes into main after is new on its row again.
   store.appendMessage({ seq: 2, id: "m2", from: "Alex", kind: "tell", body: "more news", ts: Date.now() });
   assert.equal(hook(store, ["status"]).elsewhere[0].unread, 1);

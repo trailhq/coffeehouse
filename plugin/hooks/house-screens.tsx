@@ -20,17 +20,28 @@
 import type { RenderElement, RenderNode } from 'claude-code'
 import type { CharacterLook, FaceStyle } from '../types'
 import { LOOK_CHOICES, lookOf } from './face-art'
-import { shortAgo } from './room-scene'
+import { agentWord, shortAgo } from './room-scene'
 import { pressing } from './pressed'
-import { inviteCode } from './room'
+import { inviteCode, inviteToPaste } from './room'
+import { COPY_SVG, cafeAlt, cafeSeatsAlt, cafeSvg, serifHeading } from './cafe-scene'
+import type { CafeSeat } from './cafe-scene'
 import type { HowToUse, Screen, Seat } from './house-scene'
 import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, facesOf, rootOf, seatLabel, seatOf } from './house-scene'
 import type { Actions, El, HouseData, Msg, Target } from './house-model'
-import { contextOf, homeModel, keyOf, openedModel, roomModel, timelineRow } from './house-model'
+import { INVITE_HOURS, arrivalOf, contextOf, homeModel, joinedOf, keyOf, openedModel, roomModel, timelineRow } from './house-model'
 import { terminalHome, terminalMessage, terminalRoom, terminalRow } from './house-terminal'
 import { appHome, appMessage, appRoom, appRow } from './house-app'
 import { kitOf } from './house-kit'
-import { CARD, CHIP, CLEAR, ICON, JOINT, LOGO, LOGO_SVG, NEW_SVG, RAIL, RAIL_W, ROW_GAP, RULE, TREE_COL, TREE_IN, TREE_X, checkSvg, chevronSvg, cogSvg, helpSvg, jointSvg, radioSvg, seatSvg, toolSvg } from './house-pictures'
+import { CARD, CHIP, CLEAR, ICON, JOINT, LOGO, LOGO_SVG, NEW_SVG, RAIL, RAIL_W, ROW_GAP, RULE, SURFACE, TREE_COL, TREE_IN, TREE_X, checkSvg, chevronSvg, cogSvg, helpSvg, jointSvg, radioSvg, seatSvg, toolSvg } from './house-pictures'
+
+// The open screen's café reaches this many cells past the pane's margin at
+// each side (as the start screen's does); a wide press's padding above and
+// below, which makes it the designs' 44 high; and an outlined press's line.
+const CAFE_BLEED = 3
+const WIDE_PRESS_Y = 0.6
+const OUTLINE = 'rgba(128,128,128,0.55)'
+// The longest "<name> is open" drawn on one line, in letters.
+const OPEN_TITLE_LINE = 30
 
 // The data and actions a screen is drawn from, for house.tsx.
 export type { Actions, El, HouseData, SendBox, Target } from './house-model'
@@ -99,8 +110,9 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       {tabs ? <Box key="house-tabs" flexDirection="row" flexShrink={0} flexGrow={1} paddingLeft={1}>{tabs}</Box> : null}
       {/* The café and Invite act on this folder's coffeehouse alone. */}
       <Box flexDirection="row" alignItems="center" gap="sm" flexShrink={0}>
-        {/* In a terminal, as short dim words, so the name keeps the row. */}
-        {d.cafe && !looking ? (
+        {/* In a terminal, as short dim words, so the name keeps the row. The
+            app keeps Visit in the menu at the row's end. */}
+        {d.cafe && !looking && !tucked ? (
           graphic ? (
             <Button key="visit-top" label="Visit your coffeehouse in your browser" variant="secondary" onPress={act.openCafe}>
               <Text size="footnote">Visit your coffeehouse</Text>
@@ -117,43 +129,365 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
           <Button key="invite-top" label="+ Invite" plain dimColor onPress={invite} />
         )}
         {looking && view.shared ? <Button key="close-share" label={`Close the shared session ${looking}: its page stops showing it and nobody can ask there again`} variant="secondary" onPress={act.closeShare}><Text size="footnote">Close shared session</Text></Button> : null}
-        {moves && !looking ? howToPress() : null}
-        {moves ? settingsPress() : null}
+        {tucked ? morePress() : null}
+        {moves && !looking && !tucked ? howToPress() : null}
+        {moves && !tucked ? settingsPress() : null}
       </Box>
     </Box>
     )
   }
-  // Nobody else here: you, two empty seats and Invite, in the middle. With
-  // the invite already made (it is, as the pane opens in a coffeehouse
-  // anyone invited can join), its code and Copy invite instead, so it is
-  // there to send, not a press away. Under it, in a repo that lists no
-  // coffeehouse yet, the offer to share it with the repo.
-  const alone = people.others.length === 0 && people.offline.length === 0
-  // In a short terminal pane the code is the first thing: no seats above it.
-  const aloneBlock = () => (
-    <Box key="alone" flexDirection="column" alignItems="center" gap={short ? 'sm' : 'md'} {...(short ? {} : { paddingY: 'lg' as const })}>
-      {short ? null : (
-        <Box flexDirection="row" alignItems="center" gap="sm">
-          {people.me ? face('alone-me', people.me, 44, people.me.state) : null}
-          {Pic ? <Box key="alone-seat-1" flexShrink={0}><Pic source={seatSvg(44)} alt="" width={44} height={44} /></Box> : null}
-          {Pic ? <Box key="alone-seat-2" flexShrink={0}><Pic source={seatSvg(44)} alt="" width={44} height={44} /></Box> : null}
+  // What the header's menu holds, in the app: the café, the guide and
+  // Settings, each where the terminal's header draws it as a short word.
+  // The row then has the coffeehouse's name and + Invite, and this.
+  type Tucked = { key: string; label: string; name: string; run: () => void; on: boolean }
+  const tuckedRows = (): Tucked[] =>
+    [
+      d.cafe && !looking ? { key: 'visit-top', label: 'Visit your coffeehouse in your browser', name: 'Visit your coffeehouse ↗', run: act.openCafe, on: false } : null,
+      moves && !looking ? { key: 'howto', label: 'How to use Coffeehouse', name: 'How to use Coffeehouse', run: () => (screen.kind === 'howto' ? act.back() : act.openGuide()), on: screen.kind === 'howto' } : null,
+      moves ? { key: 'settings', label: 'Settings', name: 'Settings', run: () => (screen.kind === 'settings' ? act.back() : act.go({ kind: 'settings' })), on: screen.kind === 'settings' } : null,
+    ].filter((r): r is Tucked => r !== null)
+  // One alone stays in the row as it was: a menu of one is a press wasted.
+  const tucked = graphic && tuckedRows().length > 1
+  const morePress = () =>
+    press('more-top', d.moreOpen ? 'Close the menu' : 'More: visit your coffeehouse, how to use it, settings', act.toggleMore, (
+      <Box>
+        <Text weight="semibold" {...(d.moreOpen || screen.kind === 'howto' || screen.kind === 'settings' ? {} : { dimColor: true })}>⋯</Text>
+      </Box>
+    ), d.moreOpen === true)
+  // The menu itself, under the row's right end: full-width rows that sit
+  // flush, as the coffeehouses menu's. A press closes it and does the thing.
+  const moreMenu = () => (
+    <Box key="more-menu" position="absolute" top={2.4} right={0.5} width={26} flexDirection="column" backgroundColor="inverseText" borderStyle="round" borderColor={RULE} padding="xs">
+      {tuckedRows().map(r => (
+        <Box key={`${r.key}-at`} flexDirection="column" width="100%">
+          <Button key={pressedKey(r.key)} label={r.label} plain onPress={pressing(r.key, () => { act.toggleMore(); r.run() })}>
+            <Box flexDirection="row" alignItems="center" gap={1} minWidth={0} width="100%" paddingX="sm" paddingY="xs">
+              <Box flexGrow={1} flexShrink={1} minWidth={0}>
+                <Text size="footnote" wrap="truncate-end">{r.name}</Text>
+              </Box>
+              {r.on ? <Text size="footnote" dimColor>✓</Text> : null}
+            </Box>
+          </Button>
         </Box>
-      )}
-      {looking ? null : d.invite ? (
-        <Box key="alone-code" flexDirection="column" alignItems="center" gap="xs">
-          {small('alone-code-h', 'Just you so far. Send a teammate this:')}
-          <Text key="alone-code-t" color="suggestion" weight="bold" wrap="wrap">{inviteCode(d.invite.join) ?? d.invite.join}</Text>
-          <Box flexDirection="row" alignItems="center" gap={1}>
-            <Button key="alone-copy" label={d.copied ? '✓ Copied' : 'Copy invite'} variant="primary" onPress={act.copyInvite} />
-            {small('alone-copy-how', d.copied ? 'Copied. Paste it to a teammate.' : d.invite.oneTime ? 'Works once, for one person' : 'Send it to a teammate by DM.')}
-          </Box>
-        </Box>
-      ) : (
-        <Button key="alone-invite" label="Invite" variant="primary" onPress={invite} />
-      )}
-      {looking ? null : shareCard()}
+      ))}
     </Box>
   )
+  // Nobody else here: "Your coffeehouse is open", and the invite to send.
+  // The invite is already made as a new coffeehouse opens, so its message is
+  // there to read and copy, not a press away; where none is made yet (a
+  // private coffeehouse reopened: its invites work once), a press makes one.
+  // The app draws the designs' café and serif heading as pictures and the
+  // one wide press; a terminal the same controls as words. Under it, in a
+  // repo that lists no coffeehouse yet, the offer to share it with the repo.
+  const alone = people.others.length === 0 && people.offline.length === 0
+  // A wide press, as the start screen's: the app's ink with its words in
+  // reverse (`filled`), or an outline. A terminal draws a button.
+  const widePress = (key: string, label: string, words: string, onPress: (e: Parameters<Actions['copyInvite']>[0]) => void, filled: boolean, icon: RenderNode | null = null, y = WIDE_PRESS_Y) =>
+    graphic ? (
+      <Button key={key} label={label} plain onPress={onPress}>
+        <Box key={`${key}-card`} width="100%" flexDirection="row" justifyContent="center" alignItems="center" gap="sm" paddingY={y} borderStyle="round" {...(filled ? { borderColor: 'text', backgroundColor: 'text' } : { borderColor: OUTLINE })}>
+          {icon}
+          <Text weight="medium" {...(filled ? { color: 'inverseText' } : {})}>{words}</Text>
+        </Box>
+      </Button>
+    ) : (
+      <Box key={`${key}-at`} flexDirection="row">
+        <Button key={key} label={words} variant={filled ? 'primary' : 'secondary'} onPress={onPress} />
+      </Box>
+    )
+  // The whole message Copy invite copies, its code in bold: a new invite is
+  // a new code, and the code is the part that shows it.
+  const inviteWords = (text: string) => {
+    const code = inviteCode(text)
+    const at = code ? text.indexOf(code) : -1
+    if (!code || at < 0) return <Text key="alone-code-t" mono size="footnote" wrap="wrap">{text}</Text>
+    return (
+      <Text key="alone-code-t" mono size="footnote" wrap="wrap">
+        <Text>{text.slice(0, at)}</Text>
+        <Text weight="bold">{code}</Text>
+        <Text>{text.slice(at + code.length)}</Text>
+      </Text>
+    )
+  }
+  // "<name> is open", in serif where pictures are drawn. A drawing doesn't
+  // wrap, so a long name takes a line of its own.
+  // Someone who just joined and found nobody is told they are in: it isn't
+  // theirs to call open.
+  // `split`: the same words on two lines, for when one line is too long.
+  const bigTitle = (key: string, said: string, split: string) =>
+    Pic ? (
+      <Box key={key} flexDirection="row"><Pic source={serifHeading(said.length > OPEN_TITLE_LINE ? split : said)} alt={said} /></Box>
+    ) : (
+      <Text key={key} weight="semibold" wrap="wrap">{said}</Text>
+    )
+  const openTitle = () => {
+    const name = (view.title ?? '').trim() || 'Your coffeehouse'
+    const said = joined ? `You're in ${name}` : `${name} is open`
+    const drawn = joined ? `You're in\n${name}` : `${name}\nis open`
+    return bigTitle('alone-title', said, drawn)
+  }
+  // How long an invite made at `madeAt` still works: "11h 54m left".
+  const leftOf = (madeAt: number, now: number) => {
+    const m = Math.max(0, Math.floor((madeAt + INVITE_HOURS * 60 * 60 * 1000 - now) / 60000))
+    return `${Math.floor(m / 60)}h ${m % 60}m left`
+  }
+  // The first teammate just sat down (arrivalOf): the café with them walking
+  // in, who it is and what their agent can do now, two questions to try on
+  // them, and that asking works from the chat too. The box at the foot is
+  // already addressed to them. The app draws the café and a card; a
+  // terminal the same words and presses.
+  const arriving = arrivalOf(view.arrived, people, moves, view.arrivedAt, heard)
+  // The person just joined: who is in with them (none when nobody is).
+  const joined = joinedOf(d.joinedAt, view.invitedBy, people, view.memberCount, moves, Date.now(), heard)
+  const TRY_ASKING = ['What are you working on?', 'Has anyone tried this before?']
+  // Three or more in: the fuller café, a table each. You first, then the
+  // names as given (whoever invited you leads them), six tables in all and
+  // the rest counted on a tag. Each dot says whether they are here now.
+  const cafeSeats = (names: readonly string[]): { seats: CafeSeat[]; more: number } | null => {
+    if (names.length < 2) return null
+    const dotOf = (n: string): CafeSeat['dot'] => {
+      const o = people.others.find(x => x.name === n)
+      return !o || o.state === 'offline' ? 'off' : o.state === 'idle' ? 'idle' : 'active'
+    }
+    return { seats: [{ name: 'You', dot: 'active' }, ...names.slice(0, 5).map(n => ({ name: n, dot: dotOf(n) }))], more: Math.max(0, names.length - 5) }
+  }
+  const fullCafe = (key: string, names: readonly string[], cols: number) => {
+    const full = cafeSeats(names)
+    return full && Pic && !short ? (
+      <Box key={key} marginLeft={-CAFE_BLEED} width={cols}><Pic source={cafeSvg({ scene: 'group', seats: full.seats, more: full.more })} alt={cafeSeatsAlt(full.seats, full.more)} /></Box>
+    ) : null
+  }
+  const arrivalBlock = (names: string[]) => {
+    const first = names[0]!
+    const one = names.length === 1
+    const said = one ? first : names.length === 2 ? `${first} and ${names[1]}` : `${first} and ${names.length - 1} others`
+    const agent = one ? agentWord(view.onlineSeats.find(s => s.name === first)?.agent) : null
+    const how = one ? `${first}'s ${agent ?? 'agent'} can answer your agent now.` : 'Their agents can answer yours now.'
+    const now = one ? (view.work[first]?.now ?? null) : null
+    const cols = Math.max(24, (can.columns ?? 52) + 2 * CAFE_BLEED)
+    return (
+      <Box key="arrival" flexDirection="column" gap={short ? 'sm' : 'md'}>
+        {fullCafe('arrival-cafe', names, cols) ?? (Pic && !short ? <Box key="arrival-cafe" marginLeft={-CAFE_BLEED} width={cols}><Pic source={cafeSvg({ scene: 'arriving', right: first })} alt={cafeAlt('arriving', first)} /></Box> : null)}
+        <Box key="arrival-in" flexDirection="column" gap={short ? 'sm' : 'md'} {...edge}>
+          {/* That they sat down is the screen's first word, as "You're in" is the joiner's. */}
+          <Box key="arrival-words" flexDirection="column" gap="xs">
+            {bigTitle('arrival-title', `${said} sat down`, `${said}\nsat down`)}
+            {now ? <Text key="arrival-now" dimColor wrap="wrap">{`Working on: ${now}`}</Text> : null}
+          </Box>
+          {inviteMore('arrival-invite')}
+          {/* Who can answer runs into the questions, which sit right over the box that asks them. */}
+          <Box key="arrival-try" flexDirection="column" gap="sm">
+            <Text key="arrival-how" dimColor wrap="wrap">{`${how} Try asking${one ? '' : ` ${first}`}:`}</Text>
+            <Box key="arrival-try-list" flexDirection="row" flexWrap="wrap" gap={1}>
+              {TRY_ASKING.map((q, i) =>
+                graphic ? (
+                  <Button key={`arrival-try-${i}`} label={`Put in the box, to ${first}: ${q}`} plain onPress={() => act.tryAsking(first, q)} hover={{ color: 'text' }}>
+                    <Box key={`arrival-try-${i}-pill`} borderStyle="round" borderDimColor backgroundColor={SURFACE} paddingX={1.5} paddingY={0.2}>
+                      <Text size="footnote" wrap="truncate-end">{q}</Text>
+                    </Box>
+                  </Button>
+                ) : (
+                  <Button key={`arrival-try-${i}`} label={q} variant="secondary" onPress={() => act.tryAsking(first, q)} />
+                ),
+              )}
+            </Box>
+          </Box>
+        </Box>
+      </Box>
+    )
+  }
+  // The person just joined: the café with whoever invited them at their
+  // table, that they are in, what to try asking, and how to ask from the
+  // chat. The arrival screen's mirror, for the one who arrived.
+  const joinedBlock = (names: string[]) => {
+    const first = names[0]!
+    const one = names.length === 1
+    const here = people.others.some(o => o.name === first)
+    const said = one ? first : names.length === 2 ? `${first} and ${names[1]}` : `${first} and ${names.length - 1} others`
+    const agent = agentWord(view.onlineSeats.find(s => s.name === first)?.agent)
+    const how = !one
+      ? `${said} are in. Their agents can answer yours.`
+      : here
+        ? `${first}'s ${agent ?? 'agent'} can answer your agent now.`
+        : `${first} is away right now. What you ask waits for them.`
+    const cols = Math.max(24, (can.columns ?? 52) + 2 * CAFE_BLEED)
+    return (
+      <Box key="joined" flexDirection="column" gap={short ? 'sm' : 'md'}>
+        {fullCafe('joined-cafe', names, cols) ?? (Pic && !short ? <Box key="joined-cafe" marginLeft={-CAFE_BLEED} width={cols}><Pic source={cafeSvg({ scene: 'joined', seatLabel: first })} alt={`A pixel café. ${first} sits at their table and you sit at yours.`} /></Box> : null)}
+        <Box key="joined-in" flexDirection="column" gap={short ? 'sm' : 'md'} {...edge}>
+          {/* That they are in is the screen's first word, as "is open" is the owner's. */}
+          <Box key="joined-words" flexDirection="column" gap="xs">
+            {openTitle()}
+            <Text key="joined-room" dimColor wrap="wrap">{`You're in the room #${room}.`}</Text>
+          </Box>
+          {inviteMore('joined-invite')}
+          {/* Who can answer runs into the questions, which sit right over the box that asks them. */}
+          <Box key="joined-try" flexDirection="column" gap="sm">
+            <Text key="joined-how" dimColor wrap="wrap">{`${how} Try asking${one ? '' : ` ${first}`}:`}</Text>
+            <Box key="joined-try-list" flexDirection="row" flexWrap="wrap" gap={1}>
+              {TRY_ASKING.map((q, i) =>
+                graphic ? (
+                  <Button key={`joined-try-${i}`} label={`Put in the box, to ${first}: ${q}`} plain onPress={() => act.tryAsking(first, q)} hover={{ color: 'text' }}>
+                    <Box key={`joined-try-${i}-pill`} borderStyle="round" borderDimColor backgroundColor={SURFACE} paddingX={1.5} paddingY={0.2}>
+                      <Text size="footnote" wrap="truncate-end">{q}</Text>
+                    </Box>
+                  </Button>
+                ) : (
+                  <Button key={`joined-try-${i}`} label={q} variant="secondary" onPress={() => act.tryAsking(first, q)} />
+                ),
+              )}
+            </Box>
+          </Box>
+        </Box>
+      </Box>
+    )
+  }
+  // That asking works from the chat too: plain words under the box that
+  // asks, on the joined screen and the arrival.
+  const joinedNote = (first: string, k = 'joined', yours = 'agent') => (
+    <Box key={`${k}-chat`} flexDirection="column" {...edge}>
+      <Text key={`${k}-chat-t`} size="footnote" dimColor wrap="wrap">
+        {`You don't have to come here to ask. In your chat, just tell your ${yours}: `}<Text weight="medium">{`ask ${first} if…`}</Text>
+      </Text>
+    </Box>
+  )
+  // Until the first message, inviting is as near as asking: a wide press
+  // under the heading, on the arrival screen and the joiner's, that opens
+  // what + Invite in the header does. Both screens go once a message does.
+  // Pressed, the invite opens right there, in the press's place, with a
+  // Close under it: the box under the questions stays, so asking is never
+  // traded for inviting.
+  const inviteMore = (key: string) =>
+    looking ? null : screen.kind === 'invite' ? (
+      <Box key={`${key}-open`} flexDirection="column" gap="xs">
+        {addSheet()}
+        <Box key={`${key}-close-at`} flexDirection="row" justifyContent="flex-end">
+          <Button key={`${key}-close`} label="Close the invite" plain dimColor onPress={act.back} hover={{ color: 'text' }}>
+            <Text size="footnote" dimColor>Close</Text>
+          </Button>
+        </Box>
+      </Box>
+    ) : widePress(key, `Invite another teammate to #${room}`, 'Invite another teammate', invite, false)
+  // A coffeehouse of one: the café, that it is open, and the invite.
+  // A private one leads with Generate an invite, which stays where it is:
+  // each press shows the next invite under it, already copied, and the one
+  // before closes into a row under Sent, still open. A public one has the
+  // one invite anyone can use, and Copy invite.
+  // In a short terminal pane the invite is the first thing: no heading above.
+  const aloneBlock = () => {
+    const made = d.invite
+    const once = made ? made.oneTime === true : view.visibility === 'private'
+    const now = Date.now()
+    // The invite on show: the one made as the coffeehouse opened, or the
+    // last one generated. A one-time invite past its hours is no use to
+    // anyone, so it isn't shown, and Generate an invite makes the next.
+    const open = made && !(once && made.madeAt !== undefined && now - made.madeAt >= INVITE_HOURS * 60 * 60 * 1000) ? made : null
+    const n = open?.n ?? 1
+    const sent = once && !short ? (open?.sent ?? []).filter(s => now - s.madeAt < INVITE_HOURS * 60 * 60 * 1000) : []
+    // The café across the pane's whole width, past its margin at the sides,
+    // as on the start screen (house-setup.tsx). It is shorter while the
+    // earlier invites are listed, which Show asks for.
+    const cols = Math.max(24, (can.columns ?? 52) + 2 * CAFE_BLEED)
+    const listed = sent.length > 0 && d.earlierOpen === true
+    // What the press just did, under the card it filled.
+    const status = !open || !d.copied
+      ? null
+      : sent.length === 0
+        ? 'Copied. Paste it to them in Slack or an email.'
+        : sent.length === 1
+          ? `Invite ${n} copied. Invite ${sent[0]!.n} still works for ${leftOf(sent[0]!.madeAt, now).replace(' left', '')}.`
+          : `Invite ${n} copied. ${sent.length} earlier invites still work.`
+    const smallCopy = (key: string, label: string, onPress: (e: Parameters<Actions['copyInvite']>[0]) => void) => (
+      <Button key={key} label={label} variant="secondary" onPress={onPress}>
+        <Text size="footnote">Copy</Text>
+      </Button>
+    )
+    const card = open ? (
+      // The card holds the whole message that was copied.
+      <Box key="alone-card" flexDirection="column" gap="xs" {...(graphic ? { borderStyle: 'round' as const, borderDimColor: true, backgroundColor: SURFACE, paddingX: 2, paddingY: 'sm' as const } : {})}>
+        <Box key="alone-card-head" flexDirection="row" alignItems="center" gap={1}>
+          <Text key="alone-code-h" size="footnote" weight="medium">{once ? `Invite ${n}` : 'Invite'}</Text>
+          {once && d.copied ? <Text key="alone-copied" size="footnote" color="success" weight="medium">✓ Copied</Text> : null}
+          <Box key="alone-card-gap" flexGrow={1} />
+          {small('alone-code-how', once ? 'For one person · 12h' : 'Anyone can use it')}
+        </Box>
+        {/* A short terminal pane has rows for the code alone; Copy still copies the whole message. */}
+        {inviteWords(short ? (inviteCode(open.join) ?? open.join) : inviteToPaste(open))}
+        {/* Every invite keeps a Copy of its own: once this one is copied, the wide press under it makes the next, so its Copy is here. */}
+        {once && d.copied ? <Box key="alone-card-foot" flexDirection="row" justifyContent="flex-end">{smallCopy('alone-copy', `Copy invite ${n} again`, act.copyInvite)}</Box> : null}
+      </Box>
+    ) : null
+    return (
+      <Box key="alone" flexDirection="column" gap={short ? 'sm' : 'md'}>
+        {Pic && !short ? <Box key="alone-cafe" marginLeft={-CAFE_BLEED} width={cols}><Pic source={cafeSvg({ scene: 'alone', ...(listed ? { ratio: 0.42 } : {}) })} alt={cafeAlt('alone')} /></Box> : null}
+        <Box key="alone-in" flexDirection="column" gap={short ? 'sm' : 'md'} {...edge}>
+          {short ? null : (
+            <Box key="alone-words" flexDirection="column" gap="xs">
+              {openTitle()}
+              <Text key="alone-room" dimColor wrap="wrap">{`You're in the room #${room}.`}</Text>
+              <Text key="alone-lead" dimColor wrap="wrap">
+                {joined
+                  ? 'Nobody else is here right now. Invite someone, and your agents start talking when they join.'
+                  : once
+                    ? 'Invite the person you ping most. Your agents start talking when they join.'
+                    : 'Share the invite anywhere. Your agents start talking when someone joins.'}
+              </Text>
+            </Box>
+          )}
+          {looking ? null : once ? (
+            // The invite, then the one press it needs: Copy invite until it
+            // is copied, and then Generate another, which makes the next and
+            // copies it, with what the last press did said above it. With no
+            // invite on hand (the pane opened again later), Generate an
+            // invite makes one.
+            <Box key="alone-code" flexDirection="column" gap="sm">
+              {card}
+              {status ? <Text key="alone-copy-how" wrap="wrap">{status}</Text> : null}
+              {!open
+                ? widePress('alone-generate', 'Generate an invite: it is copied as it is made', 'Generate an invite', act.generateInvite, true)
+                : !d.copied
+                  ? widePress('alone-copy', `Copy invite ${n}`, 'Copy invite', act.copyInvite, true, Pic ? <Pic key="alone-copy-icon" source={COPY_SVG} alt="" width={17} height={17} /> : null)
+                  : widePress('alone-generate', 'Generate another invite: it is copied as it is made', graphic ? '+  Generate another' : 'Generate another', act.generateInvite, false)}
+              {open && d.copied && n === 1 && !sent.length && !short ? small('alone-each', 'Each one has its own code. Earlier ones keep working.') : null}
+            </Box>
+          ) : open ? (
+            <Box key="alone-code" flexDirection="column" gap="sm">
+              {card}
+              {d.copied
+                ? widePress('alone-copy', 'Copied. Copy the invite again', graphic ? 'Copied' : '✓ Copied', act.copyInvite, false, <Text key="alone-copied-mark" color="success" weight="bold">✓</Text>)
+                : widePress('alone-copy', 'Copy invite', 'Copy invite', act.copyInvite, true, Pic ? <Pic key="alone-copy-icon" source={COPY_SVG} alt="" width={17} height={17} /> : null)}
+              {d.copied ? <Text key="alone-copy-how" dimColor size="footnote" wrap="wrap">It keeps working. We'll tell you when someone joins.</Text> : null}
+            </Box>
+          ) : (
+            widePress('alone-invite', 'Make an invite for a teammate', 'Invite a teammate', () => act.makeInvite(), true)
+          )}
+          {sent.length ? (
+            <Box key="alone-sent" flexDirection="column" gap="xs">
+              <Box key="alone-sent-head" flexDirection="row" alignItems="center" gap={1}>
+                <Box key="alone-sent-h-at" flexGrow={1} flexShrink={1} minWidth={0}>
+                  <Text key="alone-sent-h" dimColor size="footnote">{sent.length === 1 ? '1 earlier invite still open' : `${sent.length} earlier invites still open`}</Text>
+                </Box>
+                <Button key="alone-sent-toggle" label={listed ? 'Hide the earlier invites' : 'Show the earlier invites'} plain dimColor onPress={act.toggleEarlier} hover={{ color: 'text' }}>
+                  <Text dimColor underline size="footnote">{listed ? 'Hide' : 'Show'}</Text>
+                </Button>
+              </Box>
+              {(listed ? sent : []).map(s => (
+                <Box key={`alone-sent-${s.n}`} flexDirection="row" alignItems="center" gap={1}>
+                  <Box key={`alone-sent-${s.n}-what`} flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+                    <Text size="footnote" weight="medium">{`Invite ${s.n}`}</Text>
+                    <Text dimColor mono size="footnote" wrap="truncate-end">{inviteCode(s.join) ?? ''}</Text>
+                  </Box>
+                  <Text key={`alone-sent-${s.n}-left`} dimColor size="footnote">{leftOf(s.madeAt, now)}</Text>
+                  {smallCopy(`alone-sent-${s.n}-copy`, `Copy invite ${s.n} again`, e => act.copySent(s.n, e))}
+                </Box>
+              ))}
+            </Box>
+          ) : null}
+          {looking ? null : shareCard()}
+        </Box>
+      </Box>
+    )
+  }
   // A coffeehouse of one in a repo that lists none yet: offered to everyone
   // who works there, once, until shared or kept invite-only.
   const shareCard = () => {
@@ -525,9 +859,9 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       </Box>
     )
   }
-  const happening = () => !graphic && !alone ? peopleLine() : Pic && !alone ? peopleGrid() : (
+  const happening = () => joined?.length ? joinedBlock(joined) : arriving ? arrivalBlock(arriving) : !graphic && !alone ? peopleLine() : Pic && !alone ? peopleGrid() : (
     <Box key="happening" flexDirection="column" gap="xs">
-      {alone && short ? null : sectionHead('happening-h', "Here's what's up", 0, false)}
+      {alone ? null : sectionHead('happening-h', "Here's what's up", 0, false)}
       {alone ? (
         aloneBlock()
       ) : (
@@ -892,14 +1226,16 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
 
   // ------------------------------------------------------------ the foot
 
-  const composer = (target: Target) => {
+  // `bare`: without the "Asking …" line over the box, where the words right
+  // above it already say who is asked (the joined screen and the arrival).
+  const composer = (target: Target, bare = false) => {
     const asking = target.to ? seatOf(people, target.to) : null
     const toLabel = asking ? (asking.isAgent && asking.owner === me ? `your ${seatLabel(asking).toLowerCase()}` : asking.isAgent ? seatLabel(asking) : asking.name) : target.to
     const placeholder = target.to ? `Ask ${toLabel}` : target.reply ? `Reply to ${target.reply.from}` : `Message #${room}`
     const long = d.longDraft
     return (
       <Box key="composer" flexDirection="column" gap="xs" {...edge}>
-        {target.to ? (
+        {target.to && !bare ? (
           <Box key="asking" flexDirection="row" alignItems="center" gap={1}>
             {asking ? face('asking-face', asking, 18) : null}
             <Box flexGrow={1} flexShrink={1} minWidth={0}>{small('asking-t', `Asking ${toLabel}`)}</Box>
@@ -1259,9 +1595,33 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         return roomScreen()
     }
   }
+  // Activity with nobody else in the coffeehouse is "Your coffeehouse is
+  // open" and the invite: no message box, as there is nobody to read one.
+  // A room, under Rooms, keeps its box.
+  const justYou = alone && !joined?.length && moves && fs.kind === 'room' && !d.roomOpen
+  // While one teammate's arrival shows, the box on Activity asks them,
+  // unless the person picked someone or is replying.
+  const welcomed = joined?.length ? joined : arriving
+  // The joined screen or the arrival is on show: Activity, with someone
+  // else in. Both have the note under the box, and the box right under the
+  // questions, not at the pane's end.
+  // `base`, not `fs`: with the invite open over either, they are still on show.
+  const joinedHome = Boolean(welcomed?.length) && base.kind === 'room' && !d.roomOpen
+  const greeting = welcomed?.length === 1 && base.kind === 'room' && !d.roomOpen && !target.to && !target.reply ? welcomed[0]! : null
+  // The box and, under it, that asking works from the chat too.
+  const welcomeFoot = () => (
+    <Box key="joined-foot" flexDirection="column" gap="sm" flexShrink={0}>
+      {/* Bare while the box asks the one person the screen is about: named by
+          the screen, or picked by pressing one of its questions. */}
+      {composer(greeting ? { to: greeting } : target, Boolean(greeting) || (welcomed?.length === 1 && target.to === welcomed[0] && !target.reply))}
+      {joined?.length ? joinedNote(joined[0]!) : joinedNote(welcomed![0]!, 'arrival', 'Claude')}
+    </Box>
+  )
   const foot =
     fs.kind === 'invite'
-      ? addSheet()
+      // On the joined screen and the arrival the invite opens up in the
+      // screen, where it was pressed, and the box stays at the foot.
+      ? (joinedHome ? welcomeFoot() : addSheet())
       : fs.kind === 'newroom'
         ? newRoomSheet()
         : fs.kind === 'settings' || fs.kind === 'houses' || fs.kind === 'howto'
@@ -1270,7 +1630,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
           ? peekBar(fs.name)
           : fs.kind === 'rooms'
             ? null
-            : composer(target)
+            : justYou ? null : joinedHome ? welcomeFoot() : composer(greeting ? { to: greeting } : target)
 
   // In a terminal, one dim line at the foot: how the keyboard gets in and
   // out of the pane. ctrl+x tab is Claude Code's key for it, and it goes
@@ -1294,7 +1654,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     // A short terminal pane draws the tabs in the name's row and no blank
     // rows between the parts, so what is new and the box fit.
     <Box flexDirection="column" gap={short ? 'sm' : 'md'} {...(graphic ? { minHeight: '100%' } : { height: '100%' })}>
-      {keep([houseRow(short && moves && onTab && !switching ? topTabs(true) : null), switching && !menuOpen ? null : moves ? (onTab && !short ? topTabs() : null) : tabs(), handOverStrip(), undoStrip(), main(base), footKeys, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null, menuOpen ? housesMenu() : null])}
+      {keep([houseRow(short && moves && onTab && !switching ? topTabs(true) : null), switching && !menuOpen ? null : moves ? (onTab && !short ? topTabs() : null) : tabs(), handOverStrip(), undoStrip(), main(base), footKeys, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null, menuOpen ? housesMenu() : null, tucked && d.moreOpen ? moreMenu() : null])}
     </Box>
   )
 }

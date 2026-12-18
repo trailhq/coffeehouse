@@ -59,6 +59,10 @@ export type Move = {
   body?: string
   why?: string
   others?: string[]
+  // A message to the whole room, naming nobody: For you lists it for
+  // everyone else, a day. `asks`: it is a question. Absent from an older script.
+  toRoom?: boolean
+  asks?: boolean
   // What has been done about it: handed to Claude here, On it or Done by
   // someone, replies. Absent from an older script, or when nothing was.
   acted?: Acted[]
@@ -169,6 +173,16 @@ export type RoomView =
       // What each teammate is good for and doing now, by name, from their
       // pull requests. Empty from an older script.
       work: Record<string, PersonWork>
+      // Teammates who came into the coffeehouse for the first time a little
+      // while ago, by name, until the person welcomes them or next writes.
+      // Absent when there are none, and from an older script.
+      arrived?: string[]
+      // When the first of them was seen (ms): a message in the room since
+      // then ends the arrival screen. Absent with `arrived`.
+      arrivedAt?: number
+      // Whose invite the person joined with, when the invite said. A
+      // teammate's name: shown, never acted on.
+      invitedBy?: string
       // A hand-over of the coffeehouse: an offer to me (Accept, Decline), my
       // own offer waiting on someone (Cancel), and the last one made, until
       // this folder's pane has said it. Null when there is none.
@@ -186,6 +200,8 @@ export type Said = {
   to: string[]
   ago: string
   minutes: number
+  // When it was said (ms); absent from an older script.
+  at?: number
   body: string
   answered?: boolean
   agent?: string
@@ -264,7 +280,7 @@ export type OpenRoom = Place & { file: string; here: boolean; invite?: string }
 export type ListedRoom = { index: number; label: string; visibility: 'public' | 'private'; joinable: boolean; ask: string[]; members?: number }
 export type RoomsHere = {
   // asked: this folder's room is listed for its repo with only whom to ask.
-  here: Place & { noFolder: boolean; repo: boolean; published: boolean; asked?: boolean }
+  here: Place & { noFolder: boolean; repo: boolean; github?: boolean; published: boolean; asked?: boolean }
   name: string | null
   // The rooms the relay lists for this folder's repo, as the last start
   // found them (none until then): by their number in that list.
@@ -275,7 +291,13 @@ export type RoomsHere = {
 // The invite made from the room pane in a room of one: the two messages a
 // teammate is sent (install steps, then the invite), and whether the code is
 // for one person (a private room's).
-export type MadeInvite = { install: string; join: string; oneTime: boolean }
+// An invite that another was generated after: n is its number, counted in
+// this pane from 1; madeAt is when.
+export type SentInvite = { n: number; madeAt: number; install: string; join: string; oneTime: boolean }
+// n and madeAt as above, for the invite on show; sent: the earlier ones,
+// newest first. shown: false for the one made as a private coffeehouse
+// opens, which waits out of sight until Generate an invite is pressed.
+export type MadeInvite = { install: string; join: string; oneTime: boolean; n?: number; madeAt?: number; sent?: SentInvite[]; shown?: boolean }
 // The message a reply in the new pane's message box answers.
 export type HouseReply = { seq: number; from: string; kind: string }
 // A screen of the new room pane (house.tsx), with what it shows: the room,
@@ -317,6 +339,10 @@ declare module 'claude-code' {
       houseHeard: Shaped<Heard[] | null>
       houseShown: number
       houseOffline: boolean
+      // Show was pressed on the earlier invites still open.
+      houseEarlierOpen: boolean
+      // The header's menu (Visit, How to use, Settings) is open, in the app.
+      houseMoreOpen: boolean
       houseMaking: boolean
       houseInvite: Shaped<MadeInvite | null>
       houseCopied: boolean
@@ -374,6 +400,10 @@ declare module 'claude-code' {
       houseNameTyped: string | null
       houseAsPublic: boolean
       housePasting: boolean
+      houseSeat: { invite: string; house: string | null } | null
+      // When the person joined this folder's coffeehouse in this session,
+      // for the "You're in" screen; null once they send something or leave.
+      houseJoinedAt: number | null
       houseAllOthers: boolean
       // The message last marked ✓ done in the room pane, for its Undo line
       // (with the kept replied copy it took off, to put back);

@@ -17,6 +17,7 @@ import type { RenderElement, RenderNode } from 'claude-code'
 import type { ListedRoom, OpenRoom, Place, RoomsHere } from '../types'
 import type { El } from './house-model'
 import { CUP_SVG, cafeAlt, cafeSvg, serifHeading, wordmarkSvg } from './cafe-scene'
+import { SURFACE } from './house-pictures'
 import { listedRoomNote, startNote } from './room'
 import type { Abilities } from './surface'
 
@@ -50,8 +51,12 @@ export type SetupData = {
   asPublic?: boolean
   // Have an invite code? was pressed: the field to paste it is open.
   pasting?: boolean
-  // See more was pressed: every other coffeehouse is listed, not three.
+  // See more was pressed: every other coffeehouse is listed, as a layer of
+  // its own over the start screen.
   allOthers?: boolean
+  // An invite was pasted: the seat it saves is on screen, asking the name.
+  // `house`: the coffeehouse's name, where the invite message said it.
+  seat?: { invite: string; house: string | null } | null
 }
 
 export type SetupActions = {
@@ -74,8 +79,13 @@ export type SetupActions = {
   // Have an invite code? and Start your own coffeehouse instead.
   openCode?: () => void
   closeCode?: () => void
-  // See more, and See less.
+  // See more opens the whole list, and its Close shuts it.
   toggleOthers?: () => void
+  // An invite pasted in the field shows the seat it saves; Enter the
+  // coffeehouse joins with the name; Back puts the seat away.
+  seatInvite?: (code: string) => void
+  enterSeat?: (name: string) => void
+  closeSeat?: () => void
 }
 
 // The one line under the code field.
@@ -295,10 +305,10 @@ export function drawSetup(el: El, d: SetupData, act: SetupActions): RenderElemen
 // No coffeehouse here and nothing here to join: Start a coffeehouse, which
 // opens Set up (your name, the coffeehouse's name, Open coffeehouse). Have an
 // invite code? swaps the press for a field to paste it in, and the other
-// coffeehouses wait at the foot, three, then See more. One set of actions
-// for every surface (AGENTS.md, principle 7); the app draws the designs'
-// café, wordmark and serif headings as pictures, a terminal the same
-// controls as words.
+// coffeehouses wait at the foot, three, then See more, which opens them all
+// as a layer of their own. One set of actions for every surface (AGENTS.md,
+// principle 7); the app draws the designs' café, wordmark and serif headings
+// as pictures, a terminal the same controls as words.
 function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
   const { Box, Text, Button, Input } = el
   const found = d.found!
@@ -311,6 +321,10 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
     Pic ? <Pic key={key} source={source} alt={alt} {...(size ?? {})} /> : null
   const keep = (xs: (RenderNode | null | false)[]) => xs.filter((c): c is RenderNode => Boolean(c))
   const house = (d.typedHouse ?? found.here.label).trim()
+  // The coffeehouse's name is still the one its GitHub repo gave: the line
+  // under the field says so, until the person types one of their own. A
+  // name taken from the folder has no line.
+  const houseEdited = d.typedHouse != null && d.typedHouse.trim() !== found.here.label.trim()
   const open = () => act.open?.(d.typed ?? found.name ?? '', house)
   const note = (key: string, text: string, center = false) => (
     <Box key={key} flexDirection="row" {...(center ? { justifyContent: 'center' as const } : {})}>
@@ -331,7 +345,7 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
   const wide = (key: string, label: string, onPress: () => void, icon?: string) =>
     app ? (
       <Button key={key} label={label} plain onPress={onPress}>
-        <Box key={`${key}-card`} width="100%" flexDirection="row" justifyContent="center" alignItems="center" gap="sm" paddingY="sm" borderStyle="round" borderColor="text" backgroundColor="text">
+        <Box key={`${key}-card`} width="100%" flexDirection="row" justifyContent="center" alignItems="center" gap="sm" paddingY={0.6} borderStyle="round" borderColor="text" backgroundColor="text">
           {icon ? pic(`${key}-icon`, icon, '', { width: 18, height: 18 }) : null}
           <Text color="inverseText" weight="medium">{label}</Text>
         </Box>
@@ -349,22 +363,42 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
       <Text key={key} weight="semibold" wrap="wrap">{text}</Text>
     )
   // A field with its label over it, the box the width of the pane.
-  const field = (f: { key: string; label: string; placeholder: string; value?: string; onInput?: (v: string) => void; onSubmit: (v: string) => void; autoFocus?: boolean }) =>
-    Input ? (
+  const field = (f: { key: string; label: string; placeholder: string; value?: string; onInput?: (v: string) => void; onSubmit: (v: string) => void; autoFocus?: boolean }) => {
+    if (!Input) return null
+    const input = <Input key={f.key} placeholder={f.placeholder} {...(f.value !== undefined ? { value: f.value } : {})} rows={1} submitLabel={app ? '↵' : 'enter'} {...(f.autoFocus ? { autoFocus: true as const } : {})} {...(f.onInput ? { onInput: f.onInput } : {})} onSubmit={f.onSubmit} />
+    return (
       <Box key={`${f.key}-field`} flexDirection="column" gap="xs">
         <Text size="footnote" weight="medium">{f.label}</Text>
         <Box key={`${f.key}-row`} flexDirection="row">
-          <Box key={`${f.key}-grow`} flexGrow={1} flexShrink={1} minWidth={0}>
-            <Input key={f.key} placeholder={f.placeholder} {...(f.value !== undefined ? { value: f.value } : {})} rows={1} submitLabel={app ? '↵' : 'enter'} {...(f.autoFocus ? { autoFocus: true as const } : {})} {...(f.onInput ? { onInput: f.onInput } : {})} onSubmit={f.onSubmit} />
-          </Box>
+          {app ? (
+            // The app draws an Enter mark beside every field and has no way
+            // to leave it out, and the designs have none: the field sits in
+            // a Box as wide as itself less the mark, which cuts the mark off.
+            // Enter still submits. RING keeps the focus ring whole.
+            <Box key={`${f.key}-clip`} overflow="hidden" flexShrink={0} marginLeft={-RING} paddingLeft={RING} marginY={-RING} paddingY={RING}>
+              <Box key={`${f.key}-cut`} marginRight={-ENTER_MARK}>
+                {input}
+              </Box>
+            </Box>
+          ) : (
+            <Box key={`${f.key}-grow`} flexGrow={1} flexShrink={1} minWidth={0}>
+              {input}
+            </Box>
+          )}
         </Box>
       </Box>
-    ) : null
+    )
+  }
   const keysHint = d.can.keys ? <Text key="keys-hint" dimColor size="footnote" wrap="truncate-end">{d.can.keys === 'in' ? 'Tab moves · Esc goes back · ctrl+x tab: to the prompt' : 'Keyboard: ctrl+x tab, twice from the prompt'}</Text> : null
   // The café across the pane's whole width, past its margin at the sides
   // (BLEED cells, as measured in the desktop app). Not above its top: the
   // pane hides what goes past it, and the café's top row would go.
   const BLEED = 3
+  // The app's Enter mark and the gap before it, in cells (it is about 31pt
+  // wide after a 7pt gap, as measured in the desktop app), and the room a
+  // field's focus ring takes around it.
+  const ENTER_MARK = 4.5
+  const RING = 0.5
   const cols = Math.max(24, (d.can.columns ?? 52) + 2 * BLEED)
   const cafe = (key: string) =>
     Pic ? (
@@ -372,6 +406,45 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
         {pic(key, cafeSvg({ scene: 'empty' }), cafeAlt('empty'))}
       </Box>
     ) : null
+
+  // A seat saved by an invite: Back, the name teammates see, and Enter the
+  // coffeehouse, which joins here and now. Who sent the invite is only known
+  // once it is used, so the heading names no one; the coffeehouse's name is
+  // the invite message's own, when it gave one.
+  if (d.seat) {
+    const enter = () => act.enterSeat?.(d.typed ?? found.name ?? '')
+    return (
+      <Box flexDirection="column" {...(app ? {} : { gap: 'sm' as const })}>
+        {keep([
+          Pic ? (
+            <Box key="seat-pic-at" marginLeft={-BLEED} width={cols}>
+              {pic('seat-pic', cafeSvg({ scene: 'waiting', seatLabel: 'Your teammate' }), 'A pixel café. Your teammate sits at a table; the seat across from them is saved for you.')}
+            </Box>
+          ) : null,
+          <Box key="seat-words" flexDirection="column" gap="md" {...(app ? { marginTop: 'md' as const } : {})}>
+            <Box key="seat-back-at" flexDirection="row">
+              <Button key="seat-back" label="Back" plain onPress={() => act.closeSeat?.()} hover={{ color: 'text' }}>
+                <Text dimColor size="footnote">‹ Back</Text>
+              </Button>
+            </Box>
+            <Box key="seat-head" flexDirection="column" gap="sm">
+              {title('seat-title', 'A seat is saved for you', 24)}
+              <Text dimColor wrap="wrap">Once you're in, your agents can ask each other directly. Nothing goes out without your yes.</Text>
+            </Box>
+            <Box key="seat-name-at" flexDirection="column" gap="xs">
+              {field({ key: 'seat-name', label: 'Your name', placeholder: 'Your name', value: d.drawnName, autoFocus: true, onInput: act.typeName, onSubmit: () => enter() })}
+              {d.startError ? <Text key="seat-name-error" color="error" size="footnote" wrap="wrap">{d.startError}</Text> : note('seat-name-note', 'Teammates see this next to your agent.')}
+            </Box>
+            <Box key="seat-enter-at" flexDirection="column" gap="sm">
+              {wide('seat-enter', 'Enter the coffeehouse', enter)}
+              {d.seat.house ? note('seat-which', d.seat.house, app) : null}
+            </Box>
+          </Box>,
+          keysHint,
+        ])}
+      </Box>
+    )
+  }
 
   // Set up: Back, the name teammates see, the coffeehouse's name (its repo's,
   // until something is typed) and Open coffeehouse. It starts private,
@@ -394,7 +467,7 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
             </Box>
             <Box key="setup-house-at" flexDirection="column" gap="xs">
               {field({ key: 'house-name', label: 'Coffeehouse name', placeholder: found.here.label, value: d.drawnHouse ?? found.here.label, onInput: v => act.typeHouse?.(v), onSubmit: () => open() })}
-              {note('setup-house-note', 'Teammates see this in their invite.')}
+              {found.here.github && !houseEdited ? note('setup-house-note', 'Fetched from GitHub.') : null}
             </Box>
             {d.asPublic ? (
               <Box key="setup-relay" {...(app ? { backgroundColor: 'rgba(128,128,128,0.10)', paddingX: 1, paddingY: 'sm' as const } : {})}>
@@ -441,13 +514,32 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
     ...once(found.open.filter(r => !r.here)).map(r => row(`published-${r.path}`, r, 'from its repo', quiet(`join-${r.path}`, 'Join', () => act.startJoin(r)))),
     ...once(found.joined).map(p => row(`joined-${p.path}`, p, `from ${p.path.split('/').filter(Boolean).at(-1) ?? p.label}`, quiet(`open-${p.path}`, 'Open', () => act.openElsewhere(p)))),
   ]
-  const more = d.allOthers ? 'See less' : `See ${rows.length - 3} more`
+  // See more, pressed: the whole list as a layer of its own, and nothing
+  // else, with Close at its top (Esc closes it too). The start screen keeps
+  // its three rows, so it is never taller for a long list. Three or fewer
+  // have no See more, and no layer.
+  if (d.allOthers && rows.length > 3) {
+    return (
+      <Box flexDirection="column" gap="md">
+        {keep([
+          <Box key="start-others-head" flexDirection="row" alignItems="center" justifyContent="space-between" gap={1}>
+            <Text weight="semibold" wrap="truncate-end">Your other coffeehouses</Text>
+            <Button key="start-others-close" label="Close" plain onPress={() => act.toggleOthers?.()} hover={{ color: 'text' }}>
+              <Text dimColor>{app ? '✕' : 'Close'}</Text>
+            </Button>
+          </Box>,
+          <Box key="start-others-all" flexDirection="column" gap="xs">{rows}</Box>,
+          keysHint,
+        ])}
+      </Box>
+    )
+  }
   const others =
     rows.length > 0 ? (
       <Box key="start-others" flexDirection="column" gap="xs" {...(app ? { marginLeft: -BLEED, width: cols, backgroundColor: 'rgba(128,128,128,0.07)', paddingLeft: BLEED + 1, paddingRight: BLEED + 2, paddingY: 'md' as const } : {})}>
         <Text dimColor size="footnote">Your other coffeehouses</Text>
-        {d.allOthers ? rows : rows.slice(0, 3)}
-        {rows.length > 3 ? link('start-others-more', more, () => act.toggleOthers?.(), false) : null}
+        {rows.slice(0, 3)}
+        {rows.length > 3 ? link('start-others-more', `See ${rows.length - 3} more`, () => act.toggleOthers?.(), false) : null}
       </Box>
     ) : null
 
@@ -463,8 +555,8 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
           </Box>
           {d.pasting ? (
             <Box key="start-code" flexDirection="column" gap="sm">
-              <Box key="start-code-card" flexDirection="column" gap="xs" {...(app ? { borderStyle: 'round' as const, borderDimColor: true, paddingX: 2, paddingY: 'sm' as const } : {})}>
-                {field({ key: 'invite', label: 'Paste the invite, or just the code', placeholder: 'K7QM-4XPA-9RTW-HD3F', autoFocus: true, onSubmit: v => act.joinInvite(v) })}
+              <Box key="start-code-card" flexDirection="column" gap="xs" {...(app ? { borderStyle: 'round' as const, borderDimColor: true, backgroundColor: SURFACE, paddingX: 2, paddingY: 'sm' as const } : {})}>
+                {field({ key: 'invite', label: 'Paste the invite, or just the code', placeholder: 'K7QM-4XPA-9RTW-HD3F', autoFocus: true, onSubmit: v => (act.seatInvite ?? act.joinInvite)(v) })}
                 <Text dimColor size="footnote" wrap="wrap">Pasting it into Claude Code or Codex works too.</Text>
               </Box>
               {link('start-own', 'Start your own coffeehouse instead', () => act.closeCode?.())}

@@ -833,8 +833,8 @@ test('with no coffeehouse, Start a coffeehouse opens Set up, and Open coffeehous
     'Set up your coffeehouse',
     'Your name',
     'Teammates see this next to your agent.',
+    // No line under it: this name is the folder's, not a GitHub repo's.
     'Coffeehouse name',
-    'Teammates see this in their invite.',
     'Private, so only people you invite can join.',
     // Said before it starts: it is listed for the repo, with this person as
     // whom to ask (#226).
@@ -852,12 +852,21 @@ test('with no coffeehouse, Start a coffeehouse opens Set up, and Open coffeehous
   // In a coffeehouse now, in the same pane, the only one up.
   expect(closed).not.toContain('room')
   expect(up).toEqual(['house-next'])
-  // Started: the pane leads with the invite, its code already there.
-  const after = await texts()
-  const at = after.indexOf('Just you so far. Send a teammate this:')
-  // A private coffeehouse's invite works once, and the pane says so.
-  expect(after.slice(at, at + 3)).toEqual(['Just you so far. Send a teammate this:', 'K7QM-4XPA-9RTW-HD3F', 'Works once, for one person'])
+  // Started: the pane says it is open, with the invite made as it opened.
+  const opened = await texts()
+  expect(opened).toContain('Your coffeehouse is open')
+  expect(opened).toContain('Invite the person you ping most. Your agents start talking when they join.')
+  // Nobody to read a message yet: no For you and no message box.
+  expect(opened).not.toContain('For you')
+  // The invite is on show as it opens. A private coffeehouse's invite works
+  // once, and the card says so, over the whole message, with Copy invite
+  // under it and nothing to press first.
+  const at = opened.indexOf('Invite 1')
+  expect(at).toBeGreaterThan(-1)
+  expect(opened.slice(at).join('\n')).toContain('K7QM-4XPA-9RTW-HD3F')
+  expect(opened).toContain('For one person · 12h')
   expect(await keyed(ui, 'alone-copy')).toBeTruthy()
+  expect(await keyed(ui, 'alone-generate')).toBeFalsy()
   await ui.unmount()
 })
 
