@@ -537,7 +537,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
           : brand}
       </Box>
       {/* The name gives way first: the tabs keep their words. */}
-      {tabs ? <Box key="house-tabs" flexShrink={0} flexGrow={1}>{tabs}</Box> : null}
+      {tabs ? <Box key="house-tabs" flexDirection="row" flexShrink={0} flexGrow={1} paddingLeft={1}>{tabs}</Box> : null}
       {/* The café and Invite act on this folder's coffeehouse alone. */}
       <Box flexDirection="row" alignItems="center" gap="sm" flexShrink={0}>
         {/* In a terminal, as short dim words, so the name keeps the row. */}
@@ -658,7 +658,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     return (
       <Box key="tabs" flexDirection="row" alignItems="center" gap="sm" {...(inline ? {} : edge)}>
         {/* Room enough between tabs that one's highlight never meets the next. */}
-        <Box key="tabs-list" flexDirection="row" alignItems="center" gap={2} flexGrow={1} flexShrink={1} minWidth={0} {...PRESS.in} {...PRESS.out}>
+        <Box key="tabs-list" flexDirection="row" alignItems="center" gap={2} {...(inline ? { flexShrink: 0 } : { flexGrow: 1, flexShrink: 1, minWidth: 0 })} {...PRESS.in} {...PRESS.out}>
           {tab('tab-activity', 'Activity', forYou, onActivity, () => act.tab('activity'))}
           {tab('tab-rooms', 'Rooms', roomNews, onRooms, () => act.tab('rooms'))}
         </Box>
@@ -1389,7 +1389,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       // that scrolls (the header above and the message box below stay put):
       // otherwise the terminal shows its foot and cuts the top, For you
       // included. Desktop scrolls the whole pane.
-      <Box key="moves" flexDirection="column" gap="md" {...(graphic ? { flexGrow: 1 } : { overflowY: 'scroll' as const, paddingRight: 3 })}>
+      <Box key="moves" flexDirection="column" gap={short ? 'sm' : 'md'} {...(graphic ? { flexGrow: 1 } : { overflowY: 'scroll' as const, paddingRight: 3 })}>
         {view.connected ? null : <Box key="offline-at" {...edge}>{small('offline', 'Reconnecting…')}</Box>}
         {happening()}
         <Box key="mv-yours" flexDirection="column" gap="sm">
