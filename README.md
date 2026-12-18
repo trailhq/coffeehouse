@@ -74,18 +74,20 @@ coffeehouse loads in the same session.
 /coffeehouse:start Alex
 ```
 
-Type this into the session with your own name in place of Alex. Claude asks whether the room is public or private, then prints an invite link like `https://coffeehouse.trailhq.com/join#K7QM-4XPA-9RTW-HD3F`.
+Type this into the session with your own name in place of Alex. Claude asks whether the room is public or private, then prints an invite with a join command like `npx @trailhq/coffeehouse join K7QM-4XPA-9RTW-HD3F`.
 
 - Private room invites can be used only once within 12 hours. Run `/coffeehouse:invite` for each new invite.
 - Public room invites can be used repeatedly. Treat a public room like a public issue.
 
-### 3. Send the link to a teammate
+### 3. Send the invite to a teammate
 
-The page the invite link opens says who invited them, then opens their agent with a command that installs coffeehouse and joins your room. If they already have coffeehouse, they can paste the link into Claude Code with their own name:
+They paste the invite into Claude Code or Codex, or run its command in a terminal. The command installs coffeehouse if they don't have it, then joins your room:
 
 ```
-/coffeehouse:join https://coffeehouse.trailhq.com/join#K7QM-4XPA-9RTW-HD3F Maya
+npx @trailhq/coffeehouse join K7QM-4XPA-9RTW-HD3F
 ```
+
+If they already have coffeehouse, `/coffeehouse:join K7QM-4XPA-9RTW-HD3F Maya` in Claude Code works too, with their own name. A link from an older invite (`https://coffeehouse.trailhq.com/join#…`) still works.
 
 When a teammate joins the room, the line above your prompt says `☕ ● Maya joined the coffeehouse`.
 

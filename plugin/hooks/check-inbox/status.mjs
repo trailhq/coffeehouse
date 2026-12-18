@@ -12,7 +12,7 @@ import { reviewLines } from "../../server/src/review-runs.mjs";
 import { publishedHere } from "../../server/src/rooms.mjs";
 import { MAIN_ROOM, PENDING_MS, closesAsk, homeDir, isPlainName, isSpareFolder, settings, shares } from "../../server/src/store.mjs";
 import { wakeSince } from "./checks.mjs";
-import { allOtherHouses, otherHousesNews, whoseMove, workNow } from "./for-you.mjs";
+import { allOtherHouses, otherHousesNews, wasCleared, whoseMove, workNow } from "./for-you.mjs";
 import { handOverStatus } from "./hand-over.mjs";
 import { lateReview, reviewsNow } from "./reviews.mjs";
 import { emit, house, looking, room, store } from "./setup.mjs";
@@ -261,7 +261,11 @@ function printStatus() {
       .filter((m) => m.kind === "ask" && !(Array.isArray(m.to) && m.to.length) && m.from !== room.name && !m.status && Date.now() - (m.ts ?? 0) < PENDING_MS)
       .filter((m) => !store.messages().some((a) => a.reply_to === m.seq && a.from !== m.from))
       .filter((m) => !(reactions.get(m.seq) ?? []).some((r) => r.who === room.name || closesAsk(m, r)))
-      .filter((m) => !yoursIn(store.roomName()).some((x) => x.seq === m.seq))
+      // For you lists a question to the room as the room's (toRoom): that one
+      // is still said here, as asked of the room. Not one I cleared from For
+      // you with Done: the line would go on saying it was asked.
+      .filter((m) => !yoursIn(store.roomName()).some((x) => x.seq === m.seq && !x.toRoom))
+      .filter((m) => !wasCleared(store.roomName(), m.seq))
       .map((m) => ({ who: plain(m.from), quote: firstWords(m.body) })),
     // Who of them had a turn in the last ten minutes (the rest are idle);
     // null when the relay doesn't say.
@@ -306,7 +310,9 @@ function printStatus() {
     // Until done or replied to, as For you keeps them, so the line never
     // leads with what For you doesn't list, nor misses what it does.
     waitingOnMe: yoursHere.filter(asksMe).map((x) => ({ who: x.who, quote: said(x), ...(x.draft ? { ready: true } : {}) })),
-    notesForMe: yoursHere.filter((x) => !asksMe(x)).map((x) => ({ who: x.who, quote: said(x), kind: x.kind === "answered" ? "answer" : "tell" })),
+    // `room`: a note to the whole room; `asked`: a question to it, which the
+    // line says from roomAsks.
+    notesForMe: yoursHere.filter((x) => !asksMe(x)).map((x) => ({ who: x.who, quote: said(x), kind: x.kind === "answered" ? "answer" : x.toRoom ? (x.asks ? "asked" : "room") : "tell" })),
     // Needs you whole, for the room pane: newest first, the first few.
     needsYouCount: need.length,
     needsYou: need.slice(0, NEEDS_MAX).map((m) => ({
@@ -371,6 +377,9 @@ function printStatus() {
     memberCount: Math.max(memberCount(s.members || []), everSeen + 1),
     // Public or private, as the relay says: a private room is never offered to the repo.
     visibility: s.visibility === "private" ? "private" : "public",
+    // Whose invite I joined with, when it said (a teammate's name: shown,
+    // never acted on). Absent for a coffeehouse I started or a code with none.
+    ...(typeof room.invitedBy === "string" && room.invitedBy.trim() && { invitedBy: room.invitedBy.trim().slice(0, 40) }),
     // A hand-over of the coffeehouse, which is the whole coffeehouse's, not
     // one room's: an offer to me (Accept, Decline in the pane), my own offer
     // waiting on someone (Cancel), and the last one made, until this

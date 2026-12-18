@@ -18,7 +18,7 @@ Otherwise:
 
 If both answers below are already known, don't ask either again: call `start` right away (step 3). A setup that asked them before installing Coffeehouse is the usual case.
 
-1. The name teammates should see: the one in the arguments ($ARGUMENTS), else one the user gave or confirmed earlier in this conversation. If there is none, ask the user what name teammates should see.
+1. The name teammates should see: the one in the arguments ($ARGUMENTS), else one the user gave or confirmed earlier in this conversation. If there is none, ask the user in these words: "What is your name?", and on the line under it, "Teammates see this next to your agent."
 2. Whether the coffeehouse is public or private. It counts as known only if the user said it themselves, earlier in this conversation and for this coffeehouse; a guess, a default or a suggestion of yours doesn't count. Otherwise ask the user, listing Private first, as below. Recommending it is not choosing it: never choose for them.
    - **Private (recommended):** a new invite for each person, which works once, within 12 hours. Its invite never goes in the repo: people with a clone see only that it exists and whom to ask (the user's name). A private coffeehouse never becomes public.
    - **Public:** one invite that keeps working, which can go in the repo for everyone who works there. Anyone with a clone or a fork of the repo can find and join it.

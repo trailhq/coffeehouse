@@ -11,6 +11,10 @@ import { mark } from './house-model'
 export const DOT: Record<string, string> = { active: '#2EA043', online: '#2EA043', idle: '#D29922' }
 // Greys that read on a light pane and a dark one alike.
 export const CARD = 'rgba(128,128,128,0.10)'
+// The designs' surface, which fields and cards are filled with: the pane's
+// own white on a light app (so nothing shows), a step lighter than the pane
+// on a dark one (#242424 on #191919).
+export const SURFACE = 'rgba(255,255,255,0.05)'
 export const CHIP = 'rgba(128,128,128,0.20)'
 export const RULE = 'rgba(128,128,128,0.30)'
 // The timeline's line and the tree's: a quarter of a character wide (about

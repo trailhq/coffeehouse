@@ -126,7 +126,9 @@ export function appHome(el: El, kit: Kit, can: Abilities, m: HomeModel, happenin
     <Box key="moves" flexDirection="column" gap="md" flexGrow={1}>
       {kit.reconnecting(m.reconnecting)}
       {happening()}
-      {kit.forYouSection(m, moveRow)}
+      {/* Nobody else here and nothing for you: the open screen says it all,
+          as the arrival does when the first teammate has just sat down. */}
+      {m.arriving || m.joined || (m.alone && !m.yours.length) ? null : kit.forYouSection(m, moveRow)}
       {kit.waitingSection(m, moveRow)}
       {kit.sentFor(m)}
       {kit.closedFoot(m)}

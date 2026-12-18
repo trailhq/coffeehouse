@@ -135,9 +135,9 @@ const statusOf = (dir, ...args) =>
       env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: dir, CLAUDE_PID: "" },
     }).toString(),
   );
-// Shrish asked the whole room, not Prathamesh by name, so For you doesn't
-// list it and neither does "asked you" (#230): the line says Shrish asked
-// the room.
+// Shrish asked the whole room, not Prathamesh by name, so it isn't said as
+// "asked you" (#230): For you lists it as one to the room, and the line says
+// Shrish asked the room.
 const askedRoom = statusOf(dirA);
 assert.deepEqual(askedRoom.waitingOnMe, []);
 assert.deepEqual(askedRoom.roomAsks, [{ who: "Shrish", quote: "Where should waitlist signups go?" }]);

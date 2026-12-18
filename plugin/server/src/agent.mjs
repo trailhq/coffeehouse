@@ -158,9 +158,9 @@ export function installText(repository) {
 // last line of each message; neither has backticks, so a fence can't break.
 export function inviteReply(lead, install, message, caveat = "Send it by DM: anyone with it can read the coffeehouse.") {
   const last = (text) => String(text).trim().split("\n").filter((l) => !/^It's just for you/.test(l)).at(-1);
-  // An invite link goes as the whole message, ready to paste: the page it
-  // opens shows a newcomer how to get Coffeehouse, so no install command.
-  if (/^https?:\/\/\S+$/m.test(String(message))) {
+  // An npx join goes as the whole message, ready to paste: it installs
+  // Coffeehouse itself, so no install command.
+  if (isWholeInvite(message)) {
     return [
       `${lead} Show the user only what is below, as it is: the invite in one code block, ready to paste to a teammate, and the one line after. No paragraphs, nothing added.`,
       "",
@@ -195,26 +195,39 @@ export function isPlaceholderName(name) {
   return PLACEHOLDER_NAMES.includes(String(name ?? "").trim().replace(/\s+/g, " ").toLowerCase());
 }
 
+// How the person is asked for their name, wherever they are: the words the
+// pane's Set up has over and under its name field, so the chat and the pane
+// ask the same thing.
+export const ASK_NAME = 'ask the user, in these words: "What is your name?", and on the line under it, "Teammates see this next to your agent."';
+
 export function placeholderNameAnswer(name) {
-  return `"${String(name).trim()}" is the placeholder from the invite text, not a name, so nothing was joined or started. Ask the user what name teammates should see, then call this again with it.`;
+  return `"${String(name).trim()}" is the placeholder from the invite text, not a name, so nothing was joined or started. To get one, ${ASK_NAME} Then call this again with it.`;
 }
 
-// With a link (the site's /join page, the code after #), the link is what
-// is sent: the page says who it's from and where, and opens the teammate's
-// agent with the join already typed. The join tool takes the link as well.
-export function inviteText(invite, { code = null, oneTime = false, link = null } = {}) {
-  if (code && link) {
-    return [
-      "Join my coffeehouse so our Claude Code sessions can share notes as we work. Open this link to take your seat.",
-      link,
-      ...(oneTime ? ["It's just for you: it works once, within 12 hours."] : []),
-    ].join("\n");
-  }
+// The command that installs Coffeehouse where it's missing and joins, in one
+// step: what an invite with a code carries.
+export const JOIN_COMMAND = "npx @trailhq/coffeehouse join";
+
+// Whether an invite is the whole message to paste (an npx join, or a link to
+// the site's /join page from plugins before it), with no install command to
+// go with it.
+export function isWholeInvite(message) {
+  return /^(https?:\/\/\S+|npx @trailhq\/coffeehouse join \S+)$/m.test(String(message));
+}
+
+// With a code, the invite is the npx join: a teammate pastes it into any
+// agent, with or without Coffeehouse, or runs it in a terminal, and it
+// installs Coffeehouse if it's missing, then joins. A link (`link`) is no
+// longer sent: an agent without Coffeehouse can't read the code after its #.
+// It names the coffeehouse where it has a name (`house`, already cleaned by
+// the caller), and is two lines: what to do, and the command. That a
+// one-time invite works once, within 12 hours, is said to the person who
+// sends it (the caveat under the invite), not in the message.
+export function inviteText(invite, { code = null, house = "" } = {}) {
   if (code) {
     return [
-      `Join my coffeehouse so our Claude Code sessions can share notes as we work. In Claude Code, run this, with your name in place of ${PLACEHOLDER_NAME}:`,
-      `/coffeehouse:join ${code} ${PLACEHOLDER_NAME}`,
-      ...(oneTime ? ["It's just for you: it works once, within 12 hours."] : []),
+      `Join ${String(house).trim() || "my coffeehouse"} so our agents can talk. Paste this into Claude Code or Codex, or run it in a terminal:`,
+      `${JOIN_COMMAND} ${code}`,
     ].join("\n");
   }
   return [

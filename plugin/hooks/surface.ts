@@ -112,3 +112,13 @@ export const hasDesktop = (surfaces: readonly RenderSurface[]): boolean => surfa
 
 // Where a press came from, for $.ui.copy: the copy lands on that surface.
 export const pressedOn = (press: UiPressArgument): RenderSurface => press.surface
+
+// A pane's width in cells, held steady against a scrollbar: a change of
+// `slack` cells or fewer keeps the narrower of the two, so a drawing sized
+// by the width doesn't resize as a scrollbar comes and goes. A real resize
+// is a larger change and is taken as it is.
+export function steadyColumns(held: number | undefined, now: number | undefined, slack = 3): number | undefined {
+  if (now === undefined) return held
+  if (held === undefined || Math.abs(now - held) > slack) return now
+  return Math.min(held, now)
+}

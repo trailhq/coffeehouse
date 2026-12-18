@@ -58504,7 +58504,7 @@ function installText(repository2) {
 }
 function inviteReply(lead, install, message, caveat = "Send it by DM: anyone with it can read the coffeehouse.") {
   const last = (text2) => String(text2).trim().split("\n").filter((l) => !/^It's just for you/.test(l)).at(-1);
-  if (/^https?:\/\/\S+$/m.test(String(message))) {
+  if (isWholeInvite(message)) {
     return [
       `${lead} Show the user only what is below, as it is: the invite in one code block, ready to paste to a teammate, and the one line after. No paragraphs, nothing added.`,
       "",
@@ -58532,22 +58532,19 @@ var PLACEHOLDER_NAMES = [PLACEHOLDER_NAME, "Their Name", "My Name"].map((n) => n
 function isPlaceholderName(name) {
   return PLACEHOLDER_NAMES.includes(String(name ?? "").trim().replace(/\s+/g, " ").toLowerCase());
 }
+var ASK_NAME = 'ask the user, in these words: "What is your name?", and on the line under it, "Teammates see this next to your agent."';
 function placeholderNameAnswer(name) {
-  return `"${String(name).trim()}" is the placeholder from the invite text, not a name, so nothing was joined or started. Ask the user what name teammates should see, then call this again with it.`;
+  return `"${String(name).trim()}" is the placeholder from the invite text, not a name, so nothing was joined or started. To get one, ${ASK_NAME} Then call this again with it.`;
 }
-function inviteText(invite, { code: code2 = null, oneTime = false, link = null } = {}) {
-  if (code2 && link) {
-    return [
-      "Join my coffeehouse so our Claude Code sessions can share notes as we work. Open this link to take your seat.",
-      link,
-      ...oneTime ? ["It's just for you: it works once, within 12 hours."] : []
-    ].join("\n");
-  }
+var JOIN_COMMAND = "npx @trailhq/coffeehouse join";
+function isWholeInvite(message) {
+  return /^(https?:\/\/\S+|npx @trailhq\/coffeehouse join \S+)$/m.test(String(message));
+}
+function inviteText(invite, { code: code2 = null, house = "" } = {}) {
   if (code2) {
     return [
-      `Join my coffeehouse so our Claude Code sessions can share notes as we work. In Claude Code, run this, with your name in place of ${PLACEHOLDER_NAME}:`,
-      `/coffeehouse:join ${code2} ${PLACEHOLDER_NAME}`,
-      ...oneTime ? ["It's just for you: it works once, within 12 hours."] : []
+      `Join ${String(house).trim() || "my coffeehouse"} so our agents can talk. Paste this into Claude Code or Codex, or run it in a terminal:`,
+      `${JOIN_COMMAND} ${code2}`
     ].join("\n");
   }
   return [
@@ -58851,11 +58848,6 @@ function relayPrefix(relayUrl, builtIn) {
   const relay = origin(relayUrl);
   if (!relay || relay === origin(builtIn)) return "";
   return `${relay.startsWith("http://") ? relay : relay.replace(/^https:\/\//, "")}/`;
-}
-function inviteLink(code2, relayUrl, { builtIn, env = process.env } = {}) {
-  const where = relayPrefix(relayUrl, builtIn);
-  if (where && !env.COFFEEHOUSE_SITE_URL?.trim()) return null;
-  return `${siteUrl(env)}/join#${where}${code2}`;
 }
 function isRepoSlug(text2) {
   const m = /^([\w.-]+)\/([\w.-]+)$/.exec(String(text2 ?? ""));
@@ -65106,9 +65098,8 @@ async function invitation() {
   if (got.unreachable) return `No invite was made: ${UNREACHABLE(room.relayUrl)}`;
   if (got.lookup) return `No invite was made: this room's invite was changed, and the newer code in the repo couldn't be looked up yet (${got.lookup}). Try again in a moment.`;
   if (got.code) {
-    const link = inviteLink(got.code, room.relayUrl, { builtIn: BUILT_IN_RELAY });
     const code2 = `${relayPrefix(room.relayUrl, BUILT_IN_RELAY)}${got.code}`;
-    return inviteReply("Here is the invite for a teammate.", installText(repository()), inviteText(null, { code: code2, oneTime: got.oneTime === true, link }), caveat);
+    return inviteReply("Here is the invite for a teammate.", installText(repository()), inviteText(null, { code: code2, house: cleanLabel(room.label ?? "") }), caveat);
   }
   if (isPrivate) {
     const why2 = got.notYet ? "the relay hasn't let this session in yet; try again in a moment" : got.failed;
@@ -67408,7 +67399,7 @@ function registerStartJoin(tool2) {
     {
       description: "Create a new coffeehouse for this project and return an invite for the user to send a teammate by direct message. Use only when the user asks to start pairing.",
       inputSchema: {
-        name: external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").describe("The user's name, as teammates should see it"),
+        name: external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").describe(`The user's name, as teammates should see it. If they haven't given one, ${ASK_NAME}`),
         visibility: external_exports.enum(["public", "private"]).optional().describe(
           "Public: one invite that keeps working and can go in the repo. Private: a new invite per person, each working once within 12 hours. Ask the user every time; never choose for them. Left out (by older callers and scripts), the room is public."
         ),
@@ -67417,10 +67408,11 @@ function registerStartJoin(tool2) {
         ),
         relay_url: external_exports.string().url().optional().describe("Relay to use; defaults to the configured relay"),
         separate: external_exports.boolean().optional().describe("Only after the user chose to start a separate room over joining the one this repo already has. Leave out otherwise."),
-        purpose: external_exports.string().trim().min(1).max(40).optional().describe("With separate: what the separate room is for, as the user put it (it becomes the room's label)")
+        purpose: external_exports.string().trim().min(1).max(40).optional().describe("With separate: what the separate room is for, as the user put it (it becomes the room's label)"),
+        house_name: external_exports.string().trim().min(1).max(40).optional().describe("The coffeehouse's name, only as the user typed it. Left out, it is named after this folder. Never make one up.")
       }
     },
-    async ({ name, visibility = "public", share_with_repo, relay_url, separate, purpose }) => {
+    async ({ name, visibility = "public", share_with_repo, relay_url, separate, purpose, house_name }) => {
       if (store.room()) return fail(`${alreadyInRoom()} Use the status tool, or the leave tool first.`);
       if (isPlaceholderName(name)) return fail(placeholderNameAnswer(name));
       if (separate) {
@@ -67448,7 +67440,7 @@ function registerStartJoin(tool2) {
       } catch (err) {
         return fail(startFailure(err, relayUrl, BUILT_IN_RELAY));
       }
-      const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member, creator: true, visibility, repoShare: share_with_repo ?? "ask", ...separate && { label: purpose } };
+      const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member, creator: true, visibility, repoShare: share_with_repo ?? "ask", ...separate ? { label: purpose } : cleanLabel(house_name ?? "") ? { label: cleanLabel(house_name) } : {} };
       beginEmpty(store);
       store.saveRoom(room);
       connect(room);
@@ -67503,7 +67495,7 @@ function registerStartJoin(tool2) {
       inputSchema: {
         invite: external_exports.string().optional().describe("The invite exactly as the user pasted it: a link to a /join page (pass it whole, with everything after the #), a code like K7QM-4XPA-9RTW-HD3F, a relay and a code like relay.example.com/K7QM-4XPA-9RTW-HD3F, or older up1. text"),
         repo_room: external_exports.number().int().min(0).optional().describe("Instead of an invite: the number of a room this repo has, as the start tool listed it"),
-        name: external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").describe("The user's name, as teammates should see it")
+        name: external_exports.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").describe(`The user's name, as teammates should see it. If they haven't given one, ${ASK_NAME}`)
       }
     },
     async ({ invite, repo_room, name }) => {
@@ -67540,7 +67532,8 @@ function registerStartJoin(tool2) {
         }
         if (pasted) pendingJoins.set(pasted, { parts, member });
       }
-      const label = joinedRoomName(parts, chosen);
+      const invited = typeof house === "string" && !house.includes("/") ? cleanLabel(house) : "";
+      const label = joinedRoomName(parts, chosen) ?? (invited || null);
       const room = { ...credentials, name: name.trim(), member, ...label && { label }, ...pasted && !ticket && { code: pasted }, ...by && by !== name.trim() && { invitedBy: by } };
       beginEmpty(store);
       store.saveRoom(room);

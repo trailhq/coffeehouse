@@ -237,7 +237,8 @@ test("a code says who made it, sealed with the invite; an older code, or a name 
 // Your Name.
 
 test("the invite's placeholder is not a name", () => {
-  assert.match(inviteText(null, { code: "K7QM-4XPA-9RTW-HD3F" }), new RegExp(`with your name in place of ${PLACEHOLDER_NAME}:\\n/coffeehouse:join K7QM-4XPA-9RTW-HD3F ${PLACEHOLDER_NAME}`));
+  // The invite is the npx join, which asks for the name, so it has no placeholder in it.
+  assert.doesNotMatch(inviteText(null, { code: "K7QM-4XPA-9RTW-HD3F" }), new RegExp(PLACEHOLDER_NAME));
   for (const name of ["Your Name", "your name", " Your  Name ", "Their Name", "My Name"]) assert.equal(isPlaceholderName(name), true, name);
   for (const name of ["Maya", "Name", "Your", "Yourname Jones"]) assert.equal(isPlaceholderName(name), false, name);
 });
@@ -250,7 +251,7 @@ test("join and start refuse the placeholder name before anything is used, and as
   try {
     const joined = await session.call("join", { invite: encodeInvite({ ...INVITE, relayUrl: "http://127.0.0.1:9" }), name: "Your Name" });
     assert.equal(joined.isError, true);
-    assert.equal(joined.text, '"Your Name" is the placeholder from the invite text, not a name, so nothing was joined or started. Ask the user what name teammates should see, then call this again with it.');
+    assert.equal(joined.text, '"Your Name" is the placeholder from the invite text, not a name, so nothing was joined or started. To get one, ask the user, in these words: "What is your name?", and on the line under it, "Teammates see this next to your agent." Then call this again with it.');
     const started = await session.call("start", { name: "your name" });
     assert.equal(started.isError, true);
     assert.match(started.text, /is the placeholder from the invite text, not a name/);
