@@ -1,14 +1,14 @@
-// Tools: send, react, inbox and history.
+// Tools: send, react, edit, inbox and history.
 
 import { z } from "zod";
 import { sendLabelled } from "../wake.mjs";
 import { outgoing } from "../live-share.mjs";
 import { shownInTurn } from "../people.mjs";
-import { clearAnswered, inboxSections, presenceLine, reactTarget, reactionsToTell, roomPresence, sendInviteNote } from "../inbox.mjs";
+import { clearAnswered, editTarget, inboxSections, presenceLine, reactTarget, reactionsToTell, roomPresence, sendInviteNote } from "../inbox.mjs";
 import { REVIEW_KINDS, reviewAsksOpen, reviewLabel, reviewOf, reviewSendError } from "../review.mjs";
 import { LIVE, runsByRequest } from "../review-runs.mjs";
 import { AGENT_LABEL, messageLabel, recipientName } from "../agent.mjs";
-import { KINDS, REACT, REACTIONS, isPlainName, settings } from "../store.mjs";
+import { EDIT, KINDS, REACT, REACTIONS, isPlainName, settings } from "../store.mjs";
 import { MAX_BODY_CHARS, log, home, FEATURES, store, text, fail, PEER_FRAME, HOUSE } from "../context.mjs";
 import { houseReady, houseTarget, inHouseWords, otherHousesLine, requireRoom, roomStore, inRoomWords } from "../houses.mjs";
 
@@ -198,6 +198,42 @@ export function registerMessages(tool) {
       }
       // A reaction, not a message: said so, since "sent" reads like one.
       return text(what === "done" ? `Reacted ✓ done on ${who}'s #${seq} (a reaction, not a message): it closes their question.` : what === "seen" ? `Reacted 👀 on it on ${who}'s #${seq} (a reaction, not a message): they see you're on it.` : `Took back your reaction on ${who}'s #${seq}.`);
+    },
+  );
+
+  tool(
+    "edit",
+    {
+      description:
+        "Edit one of your user's own earlier messages: the new text replaces the old one for everyone in the room, marked (edited). Only your user's own messages, and not a reaction or a presence note. " +
+        "Only when your user asks for it: show the message's number as #N and the new text word for word, ask \"Edit?\", and call this after they say yes. Never on your own.",
+      inputSchema: {
+        seq: z.number().int().positive().describe("The # of your user's own message to edit"),
+        body: z.string().min(1).max(MAX_BODY_CHARS).describe("The new text of the message, in full"),
+        room: z.string().trim().max(40).optional().describe('The room of this coffeehouse the message is in, when it isn\'t the one the user is in ("main" for its first room). Left out: the room the user is in.'),
+        house: HOUSE,
+      },
+    },
+    async ({ seq, body, room: inRoom, house: inHouse }) => {
+      let view;
+      let place;
+      try {
+        place = houseTarget(inHouse);
+        view = roomStore(inRoom, place.house);
+      } catch (err) {
+        return fail(err.message);
+      }
+      if (place.other) await houseReady(place.other, view.rid);
+      const { target, why } = editTarget(view, seq);
+      if (!target) return fail(`Not edited: ${why}.`);
+      if (target.body === body) return fail(`Not edited: #${seq} already says that.`);
+      // An edit isn't a new message: its own kind and event, to the same people.
+      try {
+        await place.conn.send({ kind: EDIT, body, reply_to: seq, to: Array.isArray(target.to) ? target.to : [], room: view.rid, event: "message_edited" });
+      } catch (err) {
+        return fail(`Not edited: ${err.message}.`);
+      }
+      return text(`Edited your #${seq} (an edit, not a new message): everyone in the room sees the new text marked (edited).`);
     },
   );
 

@@ -4,6 +4,7 @@
 // <home>/projects/<project-key>/   (home is ~/.coffeehouse, see homeDir)
 //   room.json         the room this project is in: invite, my name
 //   messages.jsonl    every decrypted message, in seq order
+//   edits.jsonl       every edit of a message by its sender, in seq order: kept
 //   asked-reviews.json  which of them ask, in words, for a review (this
 //                     device's own reading: see decideAsked)
 //   reactions.jsonl   every reaction (✓ done, 👀 seen), in seq order: kept
@@ -33,6 +34,13 @@ export const KINDS = ["tell", "ask", "answer"];
 // it reacts to, never as a message.
 export const REACT = "react";
 export const REACTIONS = ["done", "seen", "none"];
+// An edit to the sender's own earlier message: the body is the new text,
+// reply_to the message's number. Sealed as a kind of its own, which plugins
+// from before edits drop (they keep showing the original), and kept in
+// edits.jsonl, out of messages(): messages() shows the message with its latest
+// edit by its own sender applied, marked `edited`. An edit by anyone else, or
+// of a number that isn't earlier than it, is ignored.
+export const EDIT = "edit";
 
 // Whether a reaction closes a question, as an answer does: a ✓ from someone
 // other than the asker, and, when the question names who it is for, from one
@@ -1603,7 +1611,37 @@ export class Store {
   // Every message, reactions left out: see reactions(). (A plugin before
   // reactions.jsonl wrote them here; they are still read as reactions.)
   messages() {
-    return this.allMessages().filter((m) => m.kind !== REACT);
+    const edits = this.editsBySeq();
+    return this.allMessages()
+      .filter((m) => m.kind !== REACT && m.kind !== EDIT)
+      .map((m) => {
+        const e = edits.get(m.seq);
+        return e ? { ...m, body: e.body, edited: true, edited_at: e.ts } : m;
+      });
+  }
+
+  // The edits, oldest first.
+  edits() {
+    const seen = new Set();
+    return [...this.allMessages().filter((m) => m.kind === EDIT), ...this.readLines("edits.jsonl")]
+      .filter((e) => !seen.has(e.seq) && seen.add(e.seq))
+      .sort((a, b) => a.seq - b.seq);
+  }
+
+  // The latest edit of each message by its seq. Only its sender can edit it,
+  // and an edit counts only on a message that came before it, so a late edit
+  // can't rewrite a message that was never there.
+  editsBySeq() {
+    const edits = this.edits();
+    const by = new Map();
+    if (!edits.length) return by;
+    const bySeq = new Map(this.allMessages().filter((m) => m.kind !== REACT && m.kind !== EDIT).map((m) => [m.seq, m]));
+    for (const e of edits) {
+      const target = Number.isInteger(e.reply_to) ? bySeq.get(e.reply_to) : null;
+      if (!target || target.seq >= e.seq || target.from !== e.from || target.status || typeof e.body !== "string" || !e.body.trim()) continue;
+      by.set(target.seq, e);
+    }
+    return by;
   }
 
   // The reactions, oldest first.
@@ -1696,14 +1734,16 @@ export class Store {
     return this.withLock("append.lock", () => {
       const { lastSeq } = this.state();
       const isReaction = message.kind === REACT;
+      const isEdit = message.kind === EDIT;
       // A reaction is checked against the reactions kept, not lastSeq: an
       // older session sharing this folder drops it but moves lastSeq past it,
       // and it would never be kept here.
-      if (isReaction ? this.readLines("reactions.jsonl").some((r) => r.seq === message.seq) : message.seq <= lastSeq) return false;
-      if (message.id && [...this.allMessages(), ...this.readLines("reactions.jsonl")].some((m) => m.id === message.id)) return false;
-      // A reaction goes in a file of its own, which an older plugin sharing
-      // this folder never reads, so it never shows one as a message.
-      fs.appendFileSync(this.file(isReaction ? "reactions.jsonl" : "messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
+      const side = isReaction ? "reactions.jsonl" : isEdit ? "edits.jsonl" : null;
+      if (side ? this.readLines(side).some((r) => r.seq === message.seq) : message.seq <= lastSeq) return false;
+      if (message.id && [...this.allMessages(), ...this.readLines("reactions.jsonl"), ...this.readLines("edits.jsonl")].some((m) => m.id === message.id)) return false;
+      // A reaction or an edit goes in a file of its own, which an older plugin
+      // sharing this folder never reads, so it never shows one as a message.
+      fs.appendFileSync(this.file(side ?? "messages.jsonl"), JSON.stringify(message) + "\n", { mode: FILE_MODE });
       if (message.seq > lastSeq) this.updateState({ lastSeq: message.seq });
       return true;
     });

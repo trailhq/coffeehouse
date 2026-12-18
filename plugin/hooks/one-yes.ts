@@ -42,6 +42,7 @@ import { coffeehouseTool } from './tool-names'
 // not on a server whose name merely contains coffeehouse (tool-names.ts).
 export const SEND_TOOL = coffeehouseTool('send')
 export const REACT_TOOL = coffeehouseTool('react')
+export const EDIT_TOOL = coffeehouseTool('edit')
 
 // Words as they are compared: lower case, without the punctuation and
 // markdown around them. An emoji stays a word, so one the person wasn't shown
@@ -832,3 +833,11 @@ export const NOBODY_TYPED_REACT =
   "coffeehouse: no reaction sent. This turn wasn't started by your user typing, so nobody is there to say yes. Tell your user which message (whose, and #N) and which reaction you'd send, and react from the main conversation once they answer."
 export const REACT_NOT_PROPOSED = 'Coffeehouse: react to this message? You haven\'t been asked about this reaction yet.'
 export const REACT_DENIED = "coffeehouse: no reaction sent. Your user's own settings refuse Coffeehouse's react tool."
+
+// An edit rewrites what teammates already read, so it is held to the strictest
+// rule: nobody typing, refused; otherwise Claude Code's prompt always shows it
+// (the new words are in the call), unless the person's own settings deny it.
+export const NOBODY_TYPED_EDIT =
+  "coffeehouse: not edited. This turn wasn't started by your user typing, so nobody is there to say yes. Tell your user which message (#N) and the new words you'd put, and edit from the main conversation once they answer."
+export const EDIT_NOT_SEEN = 'Coffeehouse: replace this message with these words for everyone in the room?'
+export const EDIT_DENIED = "coffeehouse: not edited. Your user's own settings refuse Coffeehouse's edit tool."

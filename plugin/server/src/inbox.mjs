@@ -299,6 +299,15 @@ export function reactTarget(store, seq) {
   return { target, why: null };
 }
 
+// The message an edit applies to: one of the person's own, not an away note.
+export function editTarget(store, seq) {
+  const target = store.messages().find((m) => m.seq === seq);
+  if (!target) return { target: null, why: `there's no message #${seq} in this room` };
+  if (target.from !== store.room()?.name) return { target: null, why: `#${seq} isn't your message: you can only edit your own` };
+  if (target.status) return { target: null, why: `#${seq} is a presence note, not a message` };
+  return { target, why: null };
+}
+
 // What still needs the person, newest first: from the last working day,
 // teammates' messages addressed to them (named in `to`, an @mention, or an
 // answer to their own question; following the room doesn't count, nor does
