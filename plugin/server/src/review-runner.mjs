@@ -147,7 +147,9 @@ const defaultConfigDir = () => process.env.CLAUDE_CONFIG_DIR || path.join(os.hom
 // Runs the review `key` to its end. One runner per run: a run whose runner
 // is alive is left to it. A run whose session was started already (by a
 // runner that died) is watched, never started again.
-export async function runReview(home, key, { claude, tmux, gh, now = Date.now, pollMs = 3000, checkout = checkoutReview, roots, configDir = defaultConfigDir() } = {}) {
+// `onBusy` is called when the runs lock was busy too long while starting,
+// before the run is put off (for tests).
+export async function runReview(home, key, { claude, tmux, gh, now = Date.now, pollMs = 3000, checkout = checkoutReview, roots, configDir = defaultConfigDir(), onBusy = () => {} } = {}) {
   const taken = changeRuns(home, (all) => {
     const r = all.find((x) => x.key === key);
     if (!r || !LIVE.has(r.state) || r.inSession || (r.runner && r.runner !== process.pid && isAlive(r.runner))) return { mine: false, run: r ? { ...r } : null };
@@ -155,7 +157,7 @@ export async function runReview(home, key, { claude, tmux, gh, now = Date.now, p
   });
   if (!taken.mine) return taken.run;
   if (!taken.run.launched) {
-    const started = await launch(home, taken.run, { claude, tmux, gh, checkout, roots, configDir, now });
+    const started = await launch(home, taken.run, { claude, tmux, gh, checkout, roots, configDir, now, onBusy });
     if (started === "later" || started === "posted") return runFor(home, key);
     if (started !== true) return failRun(home, key, started, now());
   }
@@ -185,7 +187,7 @@ const LOCK_TIMEOUT = /timed out waiting for/;
 // or the runs lock was busy too long: tried again later, never handed back);
 // "posted" (GitHub already has this review, as from another home of the
 // person's); or why it couldn't.
-async function launch(home, run, { claude, tmux, gh, checkout, roots, configDir, now }) {
+async function launch(home, run, { claude, tmux, gh, checkout, roots, configDir, now, onBusy }) {
   try {
     // Before the work of a checkout and the cost of a review: a name held by
     // another home's review, or this commit already reviewed on GitHub.
@@ -228,6 +230,7 @@ async function launch(home, run, { claude, tmux, gh, checkout, roots, configDir,
     });
   } catch (err) {
     if (!LOCK_TIMEOUT.test(String(err?.message))) return err?.message ?? String(err);
+    onBusy();
     // Put off if the lock can be had now; else this runner ends with the run
     // still taken, and the next look gives it to a new runner (orphaned).
     try {

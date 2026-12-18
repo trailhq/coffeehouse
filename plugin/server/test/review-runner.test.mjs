@@ -527,17 +527,25 @@ test("a busy lock while starting puts the run off, never fails it", async () => 
   request(store, 1, 7);
   const run = takeReview(store);
   const tmux = fakeTmux();
-  let holder;
-  // Another process holds the runs lock for a while from the checkout on:
-  // longer than one wait, shorter than two. Not a child of this one, which
+  const lock = path.join(home, "review-runs.lock");
+  // Another process holds the runs lock from the checkout on, until the
+  // start has timed out waiting for it once. Not a child of this one, which
   // couldn't reap it while it waits on the lock.
+  const holder = Number(execFileSync("sh", ["-c", "sleep 60 >/dev/null 2>&1 & echo $!"]).toString().trim());
   const checkout = async () => {
-    holder = Number(execFileSync("sh", ["-c", "sleep 2.6 >/dev/null 2>&1 & echo $!"]).toString().trim());
-    fs.writeFileSync(path.join(home, "review-runs.lock"), String(holder));
+    fs.writeFileSync(lock, String(holder));
     return { dir: tmp("coffeehouse-runs-copy-") };
   };
+  let busy = 0;
+  const onBusy = () => {
+    busy++;
+    assert.equal(fs.readFileSync(lock, "utf8"), String(holder), "still held when the start gave up");
+    process.kill(holder);
+    fs.rmSync(lock);
+  };
   try {
-    const done = await runReview(home, run.key, deps(tmux, fakeGh(), { checkout }));
+    const done = await runReview(home, run.key, deps(tmux, fakeGh(), { checkout, onBusy }));
+    assert.equal(busy, 1);
     assert.equal(done.state, "queued");
     assert.ok(done.notBefore > Date.now());
     assert.equal(done.handedBack, undefined);
