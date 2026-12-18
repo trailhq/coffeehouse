@@ -440,15 +440,28 @@ function sessionFile(home, pid) {
 // pluginVersion: the version of the plugin's files these hooks run from, for
 // the session's local server to tell the relay which code made each event. A
 // reload can change it while the folder stays, so either change rewrites it.
-export function bindSession(home, pid, projectDir, pluginVersion = null) {
+// pluginRoot: the folder those files are in, for the session's server to move
+// to that version when it is newer than its own (swap.mjs).
+export function bindSession(home, pid, projectDir, pluginVersion = null, pluginRoot = null) {
   if (!/^\d+$/.test(String(pid))) throw new Error(`coffeehouse: CLAUDE_PID is not a process id: ${pid}`);
   const version = isVersion(pluginVersion) ? pluginVersion : null;
-  if (boundProjectDir(home, pid) === projectDir && boundPluginVersion(home, pid) === version) return;
+  const root = typeof pluginRoot === "string" && path.isAbsolute(pluginRoot) ? pluginRoot : null;
+  if (boundProjectDir(home, pid) === projectDir && boundPluginVersion(home, pid) === version && boundPluginRoot(home, pid) === root) return;
   const file = sessionFile(home, pid);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: DIR_MODE });
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ projectDir, ...(version && { pluginVersion: version }) }), { mode: FILE_MODE });
+  fs.writeFileSync(tmp, JSON.stringify({ projectDir, ...(version && { pluginVersion: version }), ...(root && { pluginRoot: root }) }), { mode: FILE_MODE });
   fs.renameSync(tmp, file);
+}
+
+// The plugin folder this session's hooks last ran from, or null. Never throws.
+export function boundPluginRoot(home, pid) {
+  try {
+    const root = JSON.parse(fs.readFileSync(sessionFile(home, pid), "utf8")).pluginRoot;
+    return typeof root === "string" && path.isAbsolute(root) ? root : null;
+  } catch {
+    return null;
+  }
 }
 
 // The plugin version this session's hooks last recorded, or null. Never

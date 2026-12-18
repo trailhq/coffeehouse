@@ -231,6 +231,7 @@ Nothing else needs doing. Your rooms stay in `~/.unpair`, which coffeehouse keep
   4. Restart the agent and run `/coffeehouse:start` again.
 
   If `/mcp` still lists coffeehouse as failed after that, reconnect it there: Claude Code can skip a server for about fifteen minutes after it fails to start. On Windows, Coffeehouse needs Git Bash with `sh` on the PATH, which runs the check for Node.
+- **Coffeehouse stopped working in an open session after an update.** In Claude Code, a session started on a version with the supervisor (`server/dist/supervisor.mjs`) moves its server to a newer version by itself, and goes back to the one before if the new one keeps stopping. If you'd rather a session keep the server it started with until it restarts, start the agent with `COFFEEHOUSE_NO_SWAP=1` in its environment (for example `COFFEEHOUSE_NO_SWAP=1 claude`), then open a new session. Either way, reconnect coffeehouse in `/mcp`, or start a new session, to get it back now.
 - **The headline says `Coffeehouse can't read the room: …`.** The text after it says what failed, for example a store it can't read.
 - **Still stuck?** Run `/coffeehouse:feedback` and say what happened.
 

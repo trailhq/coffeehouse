@@ -46,8 +46,31 @@ export function askedReviews(stores, { hosts = ["github.com"] } = {}) {
   return out.sort((a, b) => b.ts - a.ts);
 }
 
+// A name's first word, in letters and digits only: "shivansh" for
+// "Shivansh - analytics", "karthik" for "Karthik Ravi".
+const firstWord = (name) =>
+  String(name)
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .find(Boolean) ?? "";
+// Whether a login looks like it belongs to a name: it starts with the
+// name's first word ("rushabhnagda11" is Rushabh's). Too short a word says
+// nothing.
+const looksLike = (name, login) => {
+  const word = firstWord(name);
+  return word.length >= 3 && login.toLowerCase().startsWith(word);
+};
+
 // Name to login: each name's most frequent author among the pull requests
-// they asked about. A sign-in the relay vouches for wins over this.
+// they asked about. Someone who mostly asks the room to review a
+// colleague's pull requests gets the colleague's login this way, and would
+// show the colleague's work as their own. So when one login is guessed for
+// more than one name, only the name the login looks like keeps it, and if
+// none or several do, none of them does: a wrong title is worse than none.
+// A sign-in the relay vouches for wins over any guess, and a login someone
+// signed in with is theirs alone, so a guess of it for anyone else is
+// dropped. A guess no one else shares is kept as it is, even when the login
+// looks nothing like the name.
 export function linkLogins(asks, authors, signedIn = {}) {
   const counts = new Map();
   for (const a of asks) {
@@ -57,9 +80,21 @@ export function linkLogins(asks, authors, signedIn = {}) {
     byName.set(login, (byName.get(login) ?? 0) + 1);
     counts.set(a.from, byName);
   }
+  const vouched = Object.entries(signedIn).filter(([, login]) => typeof login === "string" && LOGIN.test(login));
+  const isVouched = new Set(vouched.map(([name]) => name));
+  const taken = new Set(vouched.map(([, login]) => login.toLowerCase()));
+  const guess = new Map();
+  for (const [name, byLogin] of counts) if (!isVouched.has(name)) guess.set(name, [...byLogin].sort((x, y) => y[1] - x[1])[0][0]);
+  const sharing = new Map();
+  for (const [name, login] of guess) sharing.set(login.toLowerCase(), [...(sharing.get(login.toLowerCase()) ?? []), name]);
   const out = {};
-  for (const [name, byLogin] of counts) out[name] = [...byLogin].sort((x, y) => y[1] - x[1])[0][0];
-  for (const [name, login] of Object.entries(signedIn)) if (typeof login === "string" && LOGIN.test(login)) out[name] = login;
+  for (const [name, login] of guess) {
+    if (taken.has(login.toLowerCase())) continue;
+    const names = sharing.get(login.toLowerCase());
+    const keeps = names.length === 1 ? names : names.filter((n) => looksLike(n, login));
+    if (keeps.length === 1 && keeps[0] === name) out[name] = login;
+  }
+  for (const [name, login] of vouched) out[name] = login;
   return out;
 }
 

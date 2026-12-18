@@ -26,7 +26,8 @@ export const FEATURES = clientFeatures({ ...DECLARED, COFFEEHOUSE_EXPERIMENTAL_W
 // parent.
 export const SCRIPT = fileURLToPath(new URL("../check-inbox.mjs", import.meta.url));
 // This session's plugin version, and a newer one a teammate is running.
-export const MINE = pluginVersion(path.resolve(path.dirname(SCRIPT), ".."));
+export const PLUGIN_ROOT = path.resolve(path.dirname(SCRIPT), "..");
+export const MINE = pluginVersion(PLUGIN_ROOT);
 // The marketplace's name depends on where the person installed from, so it
 // isn't named here: /plugin shows it.
 export const UPDATE_STEPS = FEATURES.commands
@@ -88,8 +89,9 @@ export async function setUp() {
   house = looking ? looking.house : folderHouse;
   store = looking ? looking.store : house.room() ? house.current() : house;
   // With the version of the plugin these hooks run from: the session's local
-  // server tells the relay which code made each event (see bindSession).
-  if (process.env.CLAUDE_PID && !fromMod) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir, MINE);
+  // server tells the relay which code made each event, and moves to these
+  // files when they are newer than its own (see bindSession).
+  if (process.env.CLAUDE_PID && !fromMod) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir, MINE, PLUGIN_ROOT);
 }
 
 export function readRoom() {
