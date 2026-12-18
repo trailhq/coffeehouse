@@ -37,6 +37,8 @@ test("Coffeehouse's own review skill is named last, and is one Claude can start"
   const front = fs.readFileSync(file, "utf8").match(/^---\n([\s\S]*?)\n---/)[1];
   assert.match(front, /^name: review-pr$/m);
   assert.doesNotMatch(front, /disable-model-invocation/);
+  // Its description keeps it out of reviews in people's everyday sessions.
+  assert.ok(front.includes("Use only when a Coffeehouse review session's prompt names it"), front);
 });
 
 test("a teammate's words are quoted and cut", () => {
