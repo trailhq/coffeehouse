@@ -846,8 +846,16 @@ async function openHouse($: EngineInterface, asked = false): Promise<void> {
   openers.length = 0
   const keys = asked && (await $.session.surfaces().catch(() => [] as readonly RenderSurface[])).includes('terminal')
   askedRows = paneRows()
+  // One Coffeehouse pane at a time: the earlier one goes, if it is up.
+  await roomActions.closeClassic().catch(() => undefined)
   await $.ui.open({ id: PANE, title: TITLE, rows: askedRows, ...(keys ? { focus: true as const } : {}) })
   toFoot($)
+}
+
+// For the earlier pane's open (room.tsx): this one goes, if it is up.
+async function closeHouse($: EngineInterface): Promise<void> {
+  if (!(await $.ui.panes()).some(p => p.id === PANE)) return
+  await $.ui.close({ id: PANE })
 }
 
 // ---------------------------------------------------------------- hooks
@@ -858,6 +866,7 @@ async function openHouse($: EngineInterface, asked = false): Promise<void> {
 // person has closed it.
 async function startHouse($: EngineInterface): Promise<void> {
   roomActions.house = () => openHouse($, true)
+  roomActions.closeHouse = () => closeHouse($)
   await update($, viewing, () => null)
   await closeReply($)
   // A phone (Remote Control, 'mobile') draws no pane: a terminal with one

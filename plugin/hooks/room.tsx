@@ -707,7 +707,7 @@ async function joinListed($: EngineInterface, room: ListedRoom, typed: string): 
     $.ui.toast(`Joined ${room.label} as ${name}.`, { timeoutMs: 6000 })
     roomsReadFor = null
     await resetView($)
-    await poll($, true)
+    await toHouse($, await poll($, true))
   } catch (err) {
     failed(err instanceof Error ? err.message : String(err))
   }
@@ -773,7 +773,7 @@ async function confirmJoin($: EngineInterface, entry: OpenRoom, typed: string, g
       $.ui.toast(`Joined ${entry.label} as ${name}`, { timeoutMs: 4000 })
     }
     await resetView($)
-    await poll($, true)
+    await toHouse($, await poll($, true))
   } catch (err) {
     failed(err instanceof Error ? err.message : String(err))
   }
@@ -822,9 +822,10 @@ async function startCoffeehouse($: EngineInterface, typed: string): Promise<void
     }
     $.ui.log(`Started a coffeehouse here as ${name}. Its first room is main. Next: invite a teammate (/house shows the code).`)
     await resetView($)
-    await poll($, true)
+    const view = await poll($, true)
     const messages = inviteMessages(said)
     if (messages) await update($, madeInvite, () => ({ ...messages, oneTime: false }))
+    await toHouse($, view)
   } catch (err) {
     failed(err instanceof Error ? err.message : String(err))
   }
@@ -1066,6 +1067,7 @@ async function openRoom($: EngineInterface): Promise<void> {
   // puts it in the first field (the name), so typing right after /house
   // lands there.
   const form = view.kind === 'outside'
+  await roomActions.closeHouse().catch(() => undefined)
   await $.ui.open({ id: PANE, title: TITLE, ...(form ? { focus: true } : {}) })
   if (form) await focusFirstField($)
   // Alone in a coffeehouse anyone invited can join: its standing code is
@@ -1113,7 +1115,24 @@ const notStarted = async (): Promise<void> => {
 }
 const nothingToFollow = async (): Promise<void> => {}
 const noCafe = async (): Promise<boolean> => false
-export const roomActions = { open: notStarted, house: notStarted, follow: nothingToFollow, cafe: nothingToFollow, cafeHere: noCafe }
+// One Coffeehouse pane at a time: each file closes its own pane for the
+// other's open (closeClassic is this file's, closeHouse house.tsx's).
+export const roomActions = { open: notStarted, house: notStarted, follow: nothingToFollow, cafe: nothingToFollow, cafeHere: noCafe, closeClassic: nothingToFollow, closeHouse: nothingToFollow }
+
+// Closes this file's pane if it is up: the engine's record, so one left up
+// across a reload is found too.
+async function closeClassic($: EngineInterface): Promise<void> {
+  if (!(await $.ui.panes()).some(p => p.id === PANE)) return
+  await $.ui.close({ id: PANE })
+}
+
+// Start or join, from this file's setup screens or by Claude: once this
+// folder is in a coffeehouse, the room pane (house.tsx) takes this one's
+// place, opened as the person asked, so there is one Coffeehouse tab.
+async function toHouse($: EngineInterface, view: RoomView): Promise<void> {
+  if (view.kind !== 'room' || !(await $.ui.panes()).some(p => p.id === PANE)) return
+  await roomActions.house()
+}
 
 // /house and the line above the prompt: in a room, the room pane
 // (house.tsx); outside one, this file's pane, whose forms start or join one.
@@ -1139,6 +1158,7 @@ async function startRoom($: EngineInterface): Promise<void> {
   roomActions.follow = () => followFolder($)
   roomActions.cafe = () => openCafe($)
   roomActions.cafeHere = () => cafeHere($)
+  roomActions.closeClassic = () => closeClassic($)
   const registered = await $.command.register({ name: 'house', description: 'Show your coffeehouse in a pane beside the chat: the room you are in, the other rooms, and who is here (as text over Remote Control)' })
   command = registered.command
   await $.command.register({ name: 'house-classic', description: 'Show the earlier Coffeehouse pane' }).catch(() => undefined)
@@ -1164,6 +1184,8 @@ export const roomHooks: Hooks = on => {
   roomActions.follow = nothingToFollow
   roomActions.cafe = nothingToFollow
   roomActions.cafeHere = noCafe
+  roomActions.closeClassic = nothingToFollow
+  roomActions.closeHouse = nothingToFollow
 
   // The pane's start, registered here so this file passes $ only to its own
   // functions, as the plugin directory requires. A module may hook
@@ -1232,7 +1254,8 @@ export const roomHooks: Hooks = on => {
     const said = typeof (done as { text?: unknown })?.text === 'string' ? ((done as { text: string }).text) : ''
     const fresh = inviteMessages(said)
     await update($, madeInvite, () => (fresh ? { ...fresh, oneTime: /works once/.test(said) } : null)).catch(() => undefined)
-    await poll($, true).catch(() => undefined)
+    const view = await poll($, true).catch(() => null)
+    if (view) await toHouse($, view).catch(() => undefined)
     return done
   })
 

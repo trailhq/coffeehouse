@@ -248,11 +248,23 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
   })
   const opened: string[] = []
   const opens: { id: string; focus?: true; rows?: number }[] = []
+  // The panes up now, and every one closed by the plugin.
+  const up: string[] = []
+  const closed: string[] = []
   on('ui.open', (_, e) => {
-    opened.push((e as unknown as { id: string }).id)
+    const id = (e as unknown as { id: string }).id
+    opened.push(id)
     opens.push(e as unknown as { id: string; focus?: true; rows?: number })
+    if (!up.includes(id)) up.push(id)
     return { value: { isPlaced: true } }
   })
+  on('ui.close', (_, e) => {
+    const id = (e as unknown as { id: string }).id
+    closed.push(id)
+    if (up.includes(id)) up.splice(up.indexOf(id), 1)
+    return { value: undefined }
+  })
+  on('ui.panes', () => ({ value: up.map(id => ({ id, title: 'Coffeehouse', isShown: true, isFocused: false, isPlaced: true })) }))
   on('ui.toast', (_, e) => {
     toasts.push(e.text)
     return { value: undefined }
@@ -279,7 +291,7 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
   await $.session.start({ cwd: '/work', surface: isInteractive ? surface : null, isInteractive })
   const auto = [...opened]
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-  return { filled, switched, registered, calls, toolCalls, toasts, logs, kept, looks, opened, opens, auto, reads, guides }
+  return { filled, switched, registered, calls, toolCalls, toasts, logs, kept, looks, opened, opens, auto, reads, guides, up, closed }
 }
 
 const texts = async (ui: { findAll: (q: { type: string }) => Promise<{ text?: unknown }[]> }) => (await ui.findAll({ type: 'Text' })).map(t => String(t.text ?? ''))
@@ -301,6 +313,21 @@ test('the terminal, and anyone who closed the pane, open it with /house', async 
   expect(term.auto).toEqual([])
   expect(term.opened).toEqual(['house-next'])
 })
+
+// One Coffeehouse pane at a time: /house closes the earlier one if it is
+// open, so there are never two tabs called Coffeehouse.
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`/house with the earlier pane open closes it and opens this one, with the keyboard in a terminal (${surface})`, async ($, on) => {
+    const { opens, up, closed } = await house($, on, surface)
+    await $.command.run({ command: 'house-classic', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+    expect(up).toContain('room')
+    await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+    expect(closed).toContain('room')
+    expect(up).toEqual(['house-next'])
+    expect(opens.at(-1)?.id).toBe('house-next')
+    expect(opens.at(-1)?.focus).toBe(surface === 'terminal' ? true : undefined)
+  })
+}
 
 test('a pane the person closed stays shut at the next start', async ($, on) => {
   const shut = await house($, on, 'desktop', true, STATUS, { roomClosed: true })
