@@ -439,7 +439,7 @@ test("what only the reviewer can decide waits on their machine, not yet seen, un
   holdReview(store, { review, seq: 1, author: "Rushabh", human: splitFindings({ human: HUMAN2 }).human, rounds: 2 });
   const [entry] = heldReviews(store);
   assert.deepEqual({ pr: entry.pr, seq: entry.seq, author: entry.author, seen: entry.seen, items: entry.human.length }, { pr: review.pr, seq: 1, author: "Rushabh", seen: false, items: 2 });
-  assert.deepEqual(headlineItems(store).decisions, [{ who: "Rushabh", count: 2, seen: false }]);
+  assert.deepEqual(headlineItems(store).decisions, [{ who: "Rushabh", pr: "#12", count: 2, seen: false }]);
   assert.equal(inboxSections(store).decisions.length, 1);
   assert.equal(
     formatHeld([entry]),
@@ -558,7 +558,7 @@ test("the reviewer is told once, at their next prompt, that decisions wait for t
   store.markRead(1);
   assert.doesNotMatch(prompt(), /you reviewed/);
   holdReview(store, { review, seq: 1, author: "Rushabh", human: splitFindings({ human: HUMAN2 }).human, rounds: 1 });
-  assert.match(prompt(), /you reviewed "Rushabh"'s pull request while your user was away\. 2 decision\(s\) only they can make are waiting, and nothing in them is approved until they decide/);
+  assert.match(prompt(), /"Rushabh"'s pull request #12 was reviewed for your user\. 2 decision\(s\) only they can make are waiting, and nothing in them is approved until they decide/);
   assert.doesNotMatch(prompt(), /you reviewed/, "said once");
 });
 

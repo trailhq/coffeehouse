@@ -84,7 +84,8 @@ import { NAMED_AT_ONCE, mayName, whereOf, addPerson, answerFor, answersAsker, an
 import { MODES, answersHere, asksToAnswer, decides, decisionWaiting, isPublished, looksSecret, modeOf, noteSentForYou, okayFor, passedOn, returnOkay, sentForYou, setMode, takeOkay } from "../server/src/mode.mjs";
 import { originUrl, repoTop } from "../server/src/repo.mjs";
 import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
-import { heldReviews, insideDir, reviewAsksWaiting, reviewOf, reviewsRoot } from "../server/src/review.mjs";
+import { backgroundReviews, claudeHere, holdReviewer, nextReview, reviewsToStart, runReview } from "../server/src/background.mjs";
+import { heldReviews, insideDir, prName, readyToApprove, reviewAsksOpen, reviewAsksWaiting, reviewOf, reviewsRoot } from "../server/src/review.mjs";
 import { vetSkill } from "../server/src/review-skill.mjs";
 import { noteSessionFresh, notePrompt, nobodyThere, promptNote } from "../server/src/attended.mjs";
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere, unlistRoom } from "../server/src/rooms.mjs";
@@ -163,7 +164,7 @@ const NEWCOMER_MS = 10 * 60 * 1000;
 let emitted = false;
 // Your other coffeehouses with their For you, once read (otherHousesForYou).
 let otherHousesRead = null;
-const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "unlist", "inside", "skill", "switch", "look", "prs", "guide", "share-context"].includes(event);
+const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "unlist", "inside", "skill", "review-start", "review-run", "reviewer", "switch", "look", "prs", "guide", "share-context"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 // The session's folder, as its hooks see it: the one it's in now, wherever
@@ -216,6 +217,24 @@ if (event === "heard") {
     if (note) ok = notePrompt(homeDir(), sid, note, { kind });
   } catch {}
   emit({ ok });
+  process.exit(0);
+}
+// Reviews in the background (server/src/background.mjs). The module asks, in a
+// session the person has open, for what waits to be queued and the next one
+// started; the review then runs apart from this session, which may close.
+if (event === "review-start") {
+  const next = room && !nobodyThere(homeDir(), args[1]) ? nextReview(store) : null;
+  if (next) spawn(process.execPath, [fileURLToPath(import.meta.url), "review-run", next.session, claudeHere()], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+  emit({ started: next?.seq ?? null });
+  process.exit(0);
+}
+if (event === "review-run") {
+  await runReview(homeDir(), args[1], { claude: args[2], plugin: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..") });
+  process.exit(0);
+}
+// Whether session args[1] is a reviewer started so, and for which request.
+if (event === "reviewer") {
+  emit({ seq: holdReviewer(homeDir(), args[1])?.seq ?? null });
   process.exit(0);
 }
 if (event === "inside") {
@@ -629,10 +648,10 @@ function reviewLater(fresh) {
     `If they say to skip it, mark it ✓ done with the react tool: that closes it, and no review starts.`
   );
 }
-const unread = store.unread();
+const unread = notInBackground(store.unread());
 // Only messages meant for me (store.forMe) interrupt: the tool and stop hooks
 // and the wake. The rest wait for a prompt, where the summary counts them.
-const forMe = store.unreadForMe();
+const forMe = notInBackground(store.unreadForMe());
 // Questions I'm asked, not every question I see while following the room.
 const askCtx = store.forMeContext();
 
@@ -675,7 +694,7 @@ const readUpTo = store.state().readSeq;
 function newForMe(which) {
   if (!askCtx) return [];
   const from = toldUpTo(which);
-  const addressed = store.messages().filter((m) => m.seq > from && store.forMe(m, { ...askCtx, followAll: false }));
+  const addressed = notInBackground(store.messages().filter((m) => m.seq > from && store.forMe(m, { ...askCtx, followAll: false })));
   return [...new Map([...forMe.filter((m) => m.seq > from), ...addressed].map((m) => [m.seq, m])).values()].filter(inThisTurn).sort((a, b) => a.seq - b.seq);
 }
 const forYou = newForMe("toldFor");
@@ -819,17 +838,18 @@ if (event === "session") {
   if (!isShortWake(input.prompt) && (store.hookState().joins ?? []).length) store.updateHookState({ joins: [] });
   // Reviews this person's agent did while they were away, with decisions
   // only they can make: said once per list, when they next write.
-  const waiting = heldReviews(store).filter((e) => !e.seen && isPlainName(e.author));
+  const ready = new Set(readyToApprove(store).map((e) => e.seq));
+  const waiting = heldReviews(store).filter((e) => !e.seen && isPlainName(e.author) && (e.human.length || ready.has(e.seq)));
   const told = store.hookState().reviewsToldAt ?? 0;
   const untold = waiting.filter((e) => e.at > told);
   if (untold.length) {
     store.updateHookState({ reviewsToldAt: Math.max(...untold.map((e) => e.at)) });
     const items = untold.reduce((n, e) => n + e.human.length, 0);
     lines.push(
-      `coffeehouse: you reviewed ${untold.map((e) => `${q(e.author)}'s pull request`).join(" and ")} while your user was away. ` +
+      `coffeehouse: ${untold.map((e) => `${q(e.author)}'s pull request ${prName(e.pr)}`).join(" and ")} ${untold.length === 1 ? "was" : "were"} reviewed for your user. ` +
         (items
-          ? `${items} decision(s) only they can make are waiting, and nothing in them is approved until they decide. Tell them in one line now, and show the list (review, action list) when they say so or once their request is done.`
-          : `Nothing needs their decision. Tell them in one line; review with action list shows what was found.`),
+          ? `${items} decision(s) only they can make are waiting, and nothing in them is approved until they decide. Tell them in one line now, and show the list (review, action list) when they say so ("show reviews") or once their request is done.`
+          : `Nothing is left to fix or decide, so ${untold.length === 1 ? "it is" : "they are"} ready for them to approve, which only they do. Tell them in one line.`),
     );
   }
   // The repo's room, joined by itself at session start or on a move into
@@ -1563,6 +1583,34 @@ function otherHousesLine() {
   return `In your user's other coffeehouses: ${said.join("; ")}. Read them with the inbox tool and the coffeehouse's name as house if they could bear on this request; otherwise mention them in a line.`;
 }
 
+// Without the review requests the background has: they ask nothing of this
+// session. Nor one it is about to take (a session looks every few seconds),
+// so a turn that runs as it arrives isn't told of it first.
+function notInBackground(list) {
+  const TAKEN_WITHIN_MS = 30 * 1000;
+  if (!list.some((m) => reviewOf(m, room.name))) return list;
+  const kept = backgroundReviews(store);
+  const soon = new Set(reviewsToStart(store) ? reviewAsksWaiting(store).filter((m) => !kept.has(m.seq) && Date.now() - (m.ts ?? 0) < TAKEN_WITHIN_MS && answersAsker(settings(homeDir()), store, m)).map((m) => m.seq) : []);
+  return list.filter((m) => !soon.has(m.seq) && !["queued", "running", "done"].includes(kept.get(m.seq)?.state));
+}
+
+// The reviews the line above the prompt names: those going on in the
+// background, and those ready for the person to approve.
+function reviewsNow() {
+  const kept = backgroundReviews(store);
+  const open = reviewAsksOpen(store).filter((m) => ["queued", "running"].includes(kept.get(m.seq)?.state));
+  const oldest = open.sort((a, b) => (kept.get(b.seq).state === "running") - (kept.get(a.seq).state === "running") || a.seq - b.seq);
+  // What GitHub said when it was last read (prsDue).
+  const { prs = {}, login } = readPrCache(homeDir());
+  const onHost = (e) => {
+    const at = new URL(e.pr);
+    const on = prs[`${at.host}${at.pathname.replace(/\/pull\/(\d+)\/?$/, "#$1")}`.toLowerCase()];
+    if (!on?.state) return null;
+    return on.state === "OPEN" && !(on.reviews ?? []).some((r) => r.login === login && r.state === "APPROVED" && Date.parse(r.at) > e.at);
+  };
+  return { reviewing: oldest.map((m) => prName(m.review.pr)), ready: readyToApprove(store, onHost).map((e) => prName(e.pr)), ...(reviewsToStart(store) && { reviewsToStart: true }) };
+}
+
 function printStatus() {
   if (!room) {
     // Outside a room the line says Coffeehouse is here: the folder (what a
@@ -1572,8 +1620,8 @@ function printStatus() {
     return;
   }
   const s = store.state();
-  const unread = store.unread();
-  const forMe = store.unreadForMe();
+  const unread = notInBackground(store.unread());
+  const forMe = notInBackground(store.unreadForMe());
   const waitingReviews = reviewAsksWaiting(store);
   const latest = unread.at(-1);
   const pending = store.pending();
@@ -1586,7 +1634,7 @@ function printStatus() {
   const needs = pending.toAnswer;
   // What still needs the person, with their own reaction on each.
   const reactions = store.reactionsBySeq();
-  const need = needsYou(store);
+  const need = notInBackground(needsYou(store));
   const mineOn = (seq) => (reactions.get(seq) ?? []).find((r) => r.who === room.name)?.what ?? null;
   const NEEDS_MAX = 8;
   // Replies Claude drafted while nobody was at the keyboard, by question.
@@ -1751,15 +1799,17 @@ function printStatus() {
     // The newest of them, read or not: it wakes the session once a turn
     // that read it ends, since being read doesn't mean it was reviewed.
     // `at`: when one asked for in words was read as a request, which can be
-    // after a newer message woke the session.
-    reviewAsk: waitingReviews.length ? { ...(waitingReviews.at(-1).askedReview?.at && { at: waitingReviews.at(-1).askedReview.at }), seq: waitingReviews.at(-1).seq, from: plain(waitingReviews.at(-1).from), agent: agentName(waitingReviews.at(-1).client) } : null,
+    // after a newer message woke the session; or when the background gave it
+    // back.
+    reviewAsk: waitingReviews.length ? { ...(lateReview(waitingReviews.at(-1)) && { at: lateReview(waitingReviews.at(-1)) }), seq: waitingReviews.at(-1).seq, from: plain(waitingReviews.at(-1).from), agent: agentName(waitingReviews.at(-1).client) } : null,
     // When the prompt hook last gave a woken turn its rules.
     wakeRulesAt: store.hookState().wakeRulesAt ?? 0,
     // `agent`: which agent sent it ("Codex"), one of agentName's few words.
     latestForMe: forMe.length ? { seq: forMe.at(-1).seq, from: plain(forMe.at(-1).from), kind: forMe.at(-1).kind, agent: agentName(forMe.at(-1).client), quote: firstWords(forMe.at(-1).body) } : null,
     // The newest message for me that may wake the session now: not one still
     // being read for a review request (see wakeable in store.mjs). 0: none.
-    wakeSeq: store.wakeable().at(-1)?.seq ?? 0,
+    wakeSeq: notInBackground(store.wakeable()).at(-1)?.seq ?? 0,
+    ...reviewsNow(),
     toAnswer: pending.toAnswer.length,
     // How many of those need me, set-aside ones left out: `questions`
     // and `later` carry only the first few, so the pane can't count them.
@@ -2425,6 +2475,12 @@ function ago(ms) {
   return `${Math.round(minutes / (60 * 24))}d ago`;
 }
 
+// When a request that may be older than the last wake came up for one: read as
+// a request late, or given back by the background.
+function lateReview(m) {
+  return m ? (backgroundReviews(store).get(m.seq)?.endedAt ?? m.askedReview?.at) : undefined;
+}
+
 // The first session to claim a message wakes for it; the others see it taken.
 // `sid`: the session that claims it. One that nobody is at must be refused
 // before the claim is written, so that another session still wakes for it.
@@ -2452,7 +2508,7 @@ function claimWake(seq, sid = args[3] ?? "") {
     // message's wake: the person's own claim then decides alone.
     // So may a question left by an agent's turn that ran tools for others.
     const left = seq <= (h.wakeSeq ?? 0) && h.leftClaimed !== seq && actsForNames(settings(homeDir()), store).length > 0 && asksToAnswer(store, settings(homeDir())).some((m) => m.seq === seq);
-    if (seq <= (h.wakeSeq ?? 0) && !asked?.askedReview?.at && !left) return null;
+    if (seq <= (h.wakeSeq ?? 0) && !lateReview(asked) && !left) return null;
     const wakeSeq = Math.max(seq, h.wakeSeq ?? 0);
     // One that started the turn it was left by is claimed already: again, once.
     claimed = claimMemberWake(homeDir(), room.room, seq) || (left && seq === h.wakeSeq);
