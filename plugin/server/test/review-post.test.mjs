@@ -24,24 +24,32 @@ const ok = (stdout) => ({ code: 0, stdout, stderr: "" });
 
 test("a review already on GitHub at this commit, or carrying the marker, is not posted again", async () => {
   const reviews = (list) =>
-    fakeGh((args) => (args[0] === "api" && args[1] === "user" ? ok("sam\n") : ok(JSON.stringify(list))));
-  const mine = reviews([{ user: { login: "sam" }, commit_id: COMMIT, html_url: "https://x/1", body: "" }]);
-  assert.deepEqual(await postedAlready({ pr: PR, commit: COMMIT, key }, mine.runner), { url: "https://x/1" });
+    fakeGh((args) => (args[0] === "api" && args[1] === "user" ? ok("sam\n") : ok(JSON.stringify([list]))));
+  const mine = reviews([{ user: { login: "sam" }, commit_id: COMMIT, html_url: "https://x/1", id: 11, state: "COMMENTED", body: "" }]);
+  assert.deepEqual(await postedAlready({ pr: PR, commit: COMMIT, key }, mine.runner), { url: "https://x/1", reviewId: 11 });
   assert.deepEqual(mine.calls[0].args, ["api", "user", "-q", ".login"]);
-  assert.deepEqual(mine.calls[1].args, ["api", "repos/acme/app/pulls/226/reviews", "--paginate"]);
+  assert.deepEqual(mine.calls[1].args, ["api", "repos/acme/app/pulls/226/reviews", "--paginate", "--slurp"]);
 
-  const other = reviews([{ user: { login: "kim" }, commit_id: "b".repeat(40), html_url: "https://x/2", body: `hi\n\n${marker}` }]);
-  assert.deepEqual(await postedAlready({ pr: PR, commit: COMMIT, key }, other.runner), { url: "https://x/2" });
+  // The person's own unsubmitted draft is not a post.
+  const draft = reviews([{ user: { login: "sam" }, commit_id: COMMIT, html_url: "https://x/d", id: 5, state: "PENDING", body: marker }]);
+  assert.equal(await postedAlready({ pr: PR, commit: COMMIT, key }, draft.runner), null);
+
+  // Two pages of reviews: the hit is on the second.
+  const pages = fakeGh((args) => (args[1] === "user" ? ok("sam\n") : ok(JSON.stringify([[{ user: { login: "kim" }, commit_id: "c".repeat(40), body: "" }], [{ user: { login: "sam" }, commit_id: COMMIT, html_url: "https://x/p2", id: 22, state: "COMMENTED", body: "" }]]))));
+  assert.deepEqual(await postedAlready({ pr: PR, commit: COMMIT, key }, pages.runner), { url: "https://x/p2", reviewId: 22 });
+
+  const other = reviews([{ user: { login: "kim" }, commit_id: "b".repeat(40), html_url: "https://x/2", id: 12, state: "COMMENTED", body: `hi\n\n${marker}` }]);
+  assert.deepEqual(await postedAlready({ pr: PR, commit: COMMIT, key }, other.runner), { url: "https://x/2", reviewId: 12 });
 
   const none = reviews([{ user: { login: "sam" }, commit_id: "b".repeat(40), html_url: "https://x/3", body: "older" }]);
   assert.equal(await postedAlready({ pr: PR, commit: COMMIT, key }, none.runner), null);
 });
 
 test("the post is a comment with the marker, never an approval", async () => {
-  const gh = fakeGh(() => ok(JSON.stringify({ html_url: "https://x/9" })));
+  const gh = fakeGh(() => ok(JSON.stringify({ html_url: "https://x/9", id: 99 })));
   const result = { body: "Looks good. I approve.", verdict: "approve", comments: [{ path: "a.js", line: 3, body: "nit" }] };
   const out = await postResult({ pr: PR, commit: COMMIT, key, result }, gh.runner);
-  assert.deepEqual(out, { posted: true, url: "https://x/9" });
+  assert.deepEqual(out, { posted: true, url: "https://x/9", reviewId: 99 });
   assert.deepEqual(gh.calls[0].args, ["api", "repos/acme/app/pulls/226/reviews", "--input", "-"]);
   const sent = JSON.parse(gh.calls[0].input);
   assert.equal(sent.event, "COMMENT");
@@ -67,7 +75,7 @@ test("a 422 on a line moves the comments into the body, once", async () => {
 });
 
 test("a second failure is not retried again", async () => {
-  const gh = fakeGh(() => ({ code: 1, stdout: "", stderr: "HTTP 422" }));
+  const gh = fakeGh(() => ({ code: 1, stdout: "", stderr: "gh: Unprocessable Entity (HTTP 422)" }));
   const out = await postResult({ pr: PR, commit: COMMIT, key, result: { body: "x", comments: [{ path: "a", line: 1, body: "y" }] } }, gh.runner);
   assert.equal(out.posted, false);
   assert.equal(gh.calls.length, 2);
@@ -121,4 +129,28 @@ test("not GitHub, or no gh", async () => {
   assert.match(r.why, /isn't installed/);
   const p = await postedAlready({ pr: PR, commit: COMMIT, key }, missing);
   assert.match(p.why, /isn't installed/);
+});
+
+test("a too-long body is cut before posting, after the notes fallback too", async () => {
+  const gh = fakeGh((args, input, n) => (n === 1 ? { code: 1, stdout: "", stderr: "HTTP 422" } : ok("{}")));
+  const result = { body: "x".repeat(70_000), comments: [{ path: "a", line: 1, body: "y" }] };
+  await postResult({ pr: PR, commit: COMMIT, key, result }, gh.runner);
+  assert.equal(gh.calls.length, 2);
+  for (const c of gh.calls) {
+    const body = JSON.parse(c.input).body;
+    assert.ok(body.length < 65_536);
+    assert.match(body, /cut short/);
+    assert.ok(body.endsWith(marker));
+  }
+});
+
+test("any link prRef reads works, and the commit is lower-cased", async () => {
+  const gh = fakeGh(() => ok("{}"));
+  await postResult({ pr: `${PR}/files`, commit: COMMIT, key, result: { body: "x", comments: [] } }, gh.runner);
+  await postResult({ pr: `${PR}/`, commit: COMMIT, key, result: { body: "x", comments: [] } }, gh.runner);
+  for (const c of gh.calls) assert.equal(c.args[1], "repos/acme/app/pulls/226/reviews");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rp-"));
+  const f = path.join(dir, "r.json");
+  fs.writeFileSync(f, JSON.stringify({ body: "hi", commit: "A".repeat(40) }));
+  assert.equal(readResult(f).result.commit, COMMIT);
 });

@@ -102,7 +102,7 @@ const FULL_COMMIT = /^[0-9a-f]{40}$/i;
 
 // The pieces gh needs from a pull request link; null when it isn't GitHub.
 function ghParts(pr) {
-  if (!GITHUB_PR.test(pr)) return null;
+  if (!/^https:\/\/github\.com\//i.test(String(pr ?? "").trim())) return null;
   const m = /^github\.com\/([^/]+)\/([^/#]+)#(\d+)$/.exec(prRef(pr));
   return m ? { repo: `${m[1]}/${m[2]}`, number: m[3] } : null;
 }
@@ -138,7 +138,7 @@ export function readResult(file) {
   const comments = (Array.isArray(raw.comments) ? raw.comments : [])
     .filter((c) => c && typeof c.path === "string" && c.path && Number.isInteger(c.line) && c.line > 0 && typeof c.body === "string" && c.body.trim())
     .map((c) => ({ path: c.path, line: c.line, body: c.body }));
-  return { ok: true, result: { ...raw, body: raw.body, commit: raw.commit, comments } };
+  return { ok: true, result: { ...raw, body: raw.body, commit: raw.commit.toLowerCase(), comments } };
 }
 
 // Whether this person's review of `commit` is already on the pull request:
@@ -151,21 +151,26 @@ export async function postedAlready({ pr, commit, key }, runner = run) {
   const who = await gh(runner, ["api", "user", "-q", ".login"]);
   if (who.why) return { why: who.why };
   const login = who.out.stdout.trim();
-  const list = await gh(runner, ["api", `repos/${parts.repo}/pulls/${parts.number}/reviews`, "--paginate"]);
+  const list = await gh(runner, ["api", `repos/${parts.repo}/pulls/${parts.number}/reviews`, "--paginate", "--slurp"]);
   if (list.why) return { why: list.why };
   let reviews;
   try {
-    // --paginate prints one JSON array per page, back to back.
-    reviews = JSON.parse(list.out.stdout.replace(/\]\s*\[/g, ","));
+    // --slurp wraps the pages in one array, so each page is an array in it.
+    reviews = JSON.parse(list.out.stdout).flat();
   } catch {
     return { why: "the GitHub CLI (gh) gave an answer Coffeehouse couldn't read" };
   }
   const marker = markerFor(key);
-  const hit = (Array.isArray(reviews) ? reviews : []).find((r) => (login && r?.user?.login === login && r.commit_id === commit) || (typeof r?.body === "string" && r.body.includes(marker)));
-  return hit ? { url: hit.html_url } : null;
+  // A review the person started and never submitted (PENDING) is not a post.
+  const hit = (Array.isArray(reviews) ? reviews : []).find((r) => r?.state !== "PENDING" && ((login && r?.user?.login === login && r.commit_id === commit) || (typeof r?.body === "string" && r.body.includes(marker))));
+  return hit ? { url: hit.html_url, reviewId: hit.id ?? null } : null;
 }
 
 const markerFor = (key) => `<!-- coffeehouse-review ${key} -->`;
+
+// GitHub refuses a review body over 65,536 characters; the marker comes after
+// this cap, which leaves room for it.
+const capBody = (body) => (body.length > MAX_BODY ? `${body.slice(0, MAX_BODY)}\n\n… (cut short: the review was too long for GitHub)` : body);
 
 const withNotes = (body, comments) => (comments.length ? `${body}\n\n**Other notes**\n\n${comments.map((c) => `- ${c.path}:${c.line}: ${c.body}`).join("\n")}` : body);
 
@@ -181,13 +186,16 @@ export async function postResult({ pr, commit, key, result, dryRun = false }, ru
   if (dryRun) return { posted: false, dryRun: true, why: "dry run: nothing was posted" };
   const argv = ["api", `repos/${parts.repo}/pulls/${parts.number}/reviews`, "--input", "-"];
   const send = (body, inline) =>
-    gh(runner, argv, JSON.stringify({ commit_id: commit, event: "COMMENT", body: `${body}\n\n${markerFor(key)}`, comments: inline.map((c) => ({ path: c.path, line: c.line, side: "RIGHT", body: c.body })) }));
+    gh(runner, argv, JSON.stringify({ commit_id: commit, event: "COMMENT", body: `${capBody(body)}\n\n${markerFor(key)}`, comments: inline.map((c) => ({ path: c.path, line: c.line, side: "RIGHT", body: c.body })) }));
   let sent = await send(result.body, comments);
-  if (sent.why && comments.length && /422/.test(`${sent.out?.stderr ?? ""} ${sent.out?.stdout ?? ""}`)) sent = await send(withNotes(result.body, comments), []);
+  if (sent.why && comments.length && /HTTP 422/.test(`${sent.out?.stderr ?? ""} ${sent.out?.stdout ?? ""}`)) sent = await send(withNotes(result.body, comments), []);
   if (sent.why) return { posted: false, why: sent.why };
   let url = null;
+  let reviewId = null;
   try {
-    url = JSON.parse(sent.out.stdout).html_url ?? null;
+    const made = JSON.parse(sent.out.stdout);
+    url = made.html_url ?? null;
+    reviewId = made.id ?? null;
   } catch {}
-  return { posted: true, url };
+  return { posted: true, url, reviewId };
 }
