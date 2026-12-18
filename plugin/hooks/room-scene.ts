@@ -107,6 +107,12 @@ const HAND_NAME = /^[A-Za-z0-9 .'_-]{1,32}$/
 const handName = (v: unknown): v is string => typeof v === 'string' && HAND_NAME.test(v)
 const handAt = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
+// The last hand-over of the coffeehouse in a status, its names plain, or null.
+export function handedOverIn(s: { handedOver?: { from?: unknown; to?: unknown; at?: unknown } | null }): { from: string; to: string; at: number } | null {
+  const h = s.handedOver
+  return h && handName(h.from) && handName(h.to) && handAt(h.at) ? { from: h.from, to: h.to, at: h.at } : null
+}
+
 // How many waiting questions get a card of their own; the rest are counted.
 export const MAX_ASKS = 2
 
@@ -347,7 +353,7 @@ export function roomView(s: Status): RoomView {
     awayNotes: Object.fromEntries(Object.entries(s.awayNotes ?? {}).filter(([, note]) => typeof note === 'string' && note.trim() !== '')),
     handOverToYou: s.handOverToYou && handName(s.handOverToYou.from) && handAt(s.handOverToYou.at) ? { from: s.handOverToYou.from, at: s.handOverToYou.at } : null,
     handOverPending: s.handOverPending && handName(s.handOverPending.to) && handAt(s.handOverPending.at) ? { to: s.handOverPending.to, at: s.handOverPending.at } : null,
-    handedOver: s.handedOver && handName(s.handedOver.from) && handName(s.handedOver.to) && handAt(s.handedOver.at) ? { from: s.handedOver.from, to: s.handedOver.to, at: s.handedOver.at } : null,
+    handedOver: handedOverIn(s),
   }
 }
 
