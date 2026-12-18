@@ -59,6 +59,7 @@ export type Status = {
   // What went out today without a question first, newest first (auto).
   // Absent from an older script.
   sentForYou?: SentForYou[]
+  sentForYouCount?: number
   work?: Record<string, PersonWork>
   needsYouCount?: number
   // What came in since I last pressed Mark all read.
@@ -318,6 +319,8 @@ export function roomView(s: Status): RoomView {
     work: s.work && typeof s.work === 'object' ? s.work : {},
     moves: s.moves && Array.isArray(s.moves.yours) ? { yours: s.moves.yours, waiting: s.moves.waiting ?? [], closed: s.moves.closed ?? [], github: s.moves.github === 'on' ? 'on' : 'off' } : null,
     sentForYou: (Array.isArray(s.sentForYou) ? s.sentForYou : []).filter(m => typeof m?.seq === 'number' && typeof m.body === 'string').map(m => ({ seq: m.seq, to: (m.to ?? []).map(String), body: m.body, ago: String(m.ago ?? '') })),
+    // An older script sends no count: what it lists.
+    sentForYouCount: Math.max(s.sentForYouCount ?? 0, Array.isArray(s.sentForYou) ? s.sentForYou.length : 0),
     needsYouCount: s.needsYouCount ?? s.needsYou?.length ?? Math.max(s.needCount ?? (s.toAnswer ?? 0) - (s.later ?? []).length, asks.length),
     seats: seated.filter(p => p.online).map(p => seat(p, marks)),
     // Every online teammate's seat, those asking me included, for People.

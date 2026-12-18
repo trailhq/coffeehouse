@@ -407,17 +407,53 @@ const MOVES = {
   github: 'on',
 }
 
-test('what went out without asking is listed at home under Sent for you, and nothing is drawn when there is none', async ($, on) => {
-  await house($, on, 'desktop', true, { ...STATUS, moves: MOVES, sentForYou: [{ seq: 9, to: ['Anay'], body: 'Please review PR 193.', ago: '2m' }] } as unknown as Status)
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const t = await texts(ui)
-  expect(t).toContain('Sent for you')
-  expect(t).toContain('You → Anay in #general: Please review PR 193.')
-})
-test('with nothing sent, there is no Sent for you', async ($, on) => {
-  await house($, on, 'desktop', true, { ...STATUS, moves: MOVES } as unknown as Status)
-  expect(await texts(await $.ui.mount({ ...PANE, surface: 'desktop' }))).not.toContain('Sent for you')
-})
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`what went out without asking is listed at home under Sent for you, a line each, with how many there are (${surface})`, async ($, on) => {
+    await house($, on, surface, true, { ...STATUS, moves: MOVES, sentForYouCount: 8, sentForYou: [{ seq: 9, to: ['Anay'], body: 'Please review PR 193.\n\nWorth a look:\n1. the relay', ago: '2m' }] } as unknown as Status)
+    const t = await texts(await $.ui.mount({ ...PANE, surface }))
+    expect(t).toContain('Sent for you')
+    expect(t).toContain('1 of 8')
+    expect(t).toContain('You → Anay in #general: Please review PR 193. Worth a look: 1. the relay')
+  })
+  test(`with nothing sent, there is no Sent for you (${surface})`, async ($, on) => {
+    await house($, on, surface, true, { ...STATUS, moves: MOVES } as unknown as Status)
+    expect(await texts(await $.ui.mount({ ...PANE, surface }))).not.toContain('Sent for you')
+  })
+  test(`Clear takes one message off Sent for you and Clear all the rest, and nothing is sent (${surface})`, async ($, on) => {
+    const status = { ...STATUS, moves: MOVES, sentForYou: [{ seq: 9, to: ['Anay'], body: 'Newest.', ago: '2m' }, { seq: 7, to: ['Prats'], body: 'Older.', ago: '1h' }] }
+    const ran: string[][] = []
+    const steps = (argv: readonly string[]) => {
+      const at = argv.indexOf('clear-sent')
+      if (at < 0) return undefined
+      const [seq, older] = [Number(argv[at + 1]), argv[at + 2] === 'older']
+      ran.push(argv.slice(at))
+      status.sentForYou = status.sentForYou.filter(m => (older ? m.seq > seq : m.seq !== seq))
+      return { ok: true }
+    }
+    const { calls } = await house($, on, surface, true, status as unknown as Status, {}, HISTORY, {}, { steps })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'mv-s-7-clear')
+    expect(ran).toEqual([['clear-sent', '7']])
+    expect((await texts(ui)).some(x => x.includes('Older.'))).toBe(false)
+    expect((await texts(ui)).some(x => x.includes('Newest.'))).toBe(true)
+    await pressKeyed(ui, 'mv-sent-clear')
+    expect(ran[1]).toEqual(['clear-sent', '9', 'older'])
+    expect(await texts(ui)).not.toContain('Sent for you')
+    expect(calls).toEqual([])
+  })
+  test(`Rooms says the same of each room: what's new, its newest message and when, or Join (${surface})`, async ($, on) => {
+    const rooms = [
+      { name: 'general', joined: true, here: true, last: { from: 'Prats', quote: 'done', ago: '3h ago' } },
+      { name: 'launch', joined: true, last: { from: 'Anay', quote: 'ship it', ago: '1d ago' } },
+      { name: 'assign', joined: false, people: 3 },
+    ]
+    await house($, on, surface, true, { ...STATUS, moves: MOVES, rooms, elsewhere: [{ name: 'launch', unread: 2, needsYou: 2 }] } as unknown as Status)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-rooms')
+    const t = await texts(ui)
+    for (const said of ['Prats: “done”', '3h', 'Anay: “ship it”', '1d', '2 for you', 'Join ›', '3 people · not joined']) expect(t).toContain(said)
+  })
+}
 
 test('with Whose move, the coffeehouse is home: what is happening, your moves, what waits, what closed, then the rooms', async ($, on) => {
   const { filled } = await house($, on, 'desktop', true, { ...STATUS, moves: MOVES } as unknown as Status)

@@ -166,6 +166,8 @@ export type RoomView =
       moves: Moves | null
       // What went out today without a question first, newest first.
       sentForYou: SentForYou[]
+      // How many there are in all: sentForYou holds the newest few.
+      sentForYouCount: number
       // What each teammate is good for and doing now, by name, from their
       // pull requests. Empty from an older script.
       work: Record<string, PersonWork>
