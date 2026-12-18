@@ -40865,9 +40865,13 @@ function oldHomes(env = process.env) {
 function isPluginData(dir) {
   return path2.resolve(dir).split(path2.sep).join("/").includes("/plugins/data/");
 }
-function isSpareFolder(dir) {
+function isSpareFolder(dir, env = process.env, userHome = os.homedir()) {
   const at = path2.resolve(dir).split(path2.sep).join("/");
-  return at.includes("/.claude/spares/") || at.includes("/Claude/scratch-workspaces/");
+  if (at.includes("/.claude/spares/") || at.includes("/Claude/scratch-workspaces/")) return true;
+  const xdg = env.XDG_CACHE_HOME;
+  const cacheRoot = typeof xdg === "string" && xdg && path2.isAbsolute(xdg) ? xdg : path2.join(userHome, ".cache");
+  const cache = path2.resolve(cacheRoot).split(path2.sep).join("/");
+  return at.startsWith(cache + "/");
 }
 function adoptRooms(home2, oldHome) {
   if (!oldHome || path2.resolve(oldHome) === path2.resolve(home2)) return [];

@@ -101,9 +101,21 @@ function isPluginData(dir) {
 // before they move to their real project, or the folder it makes for a
 // session started with no folder, which it deletes with the session. A room
 // joined there follows the session to the project it moves to.
-export function isSpareFolder(dir) {
+// A person's cache folder (~/.cache, or $XDG_CACHE_HOME when it names one) is
+// also spare: tools check repos out there, and no session works in a cache on
+// purpose. Matched as whole path segments, so ~/.cachet/ and
+// ~/projects/.cache-tools/ don't count. The XDG spec says an empty or relative
+// $XDG_CACHE_HOME is ignored, so only a non-empty absolute one is used: never
+// resolve "" or "." to the working folder and call every project under it
+// spare. ~/Library/Caches on macOS is covered only when $XDG_CACHE_HOME names
+// it; nothing is hard-coded for one platform.
+export function isSpareFolder(dir, env = process.env, userHome = os.homedir()) {
   const at = path.resolve(dir).split(path.sep).join("/");
-  return at.includes("/.claude/spares/") || at.includes("/Claude/scratch-workspaces/");
+  if (at.includes("/.claude/spares/") || at.includes("/Claude/scratch-workspaces/")) return true;
+  const xdg = env.XDG_CACHE_HOME;
+  const cacheRoot = typeof xdg === "string" && xdg && path.isAbsolute(xdg) ? xdg : path.join(userHome, ".cache");
+  const cache = path.resolve(cacheRoot).split(path.sep).join("/");
+  return at.startsWith(cache + "/");
 }
 
 // Moves rooms kept by earlier versions in the plugin data folder into `home`,
