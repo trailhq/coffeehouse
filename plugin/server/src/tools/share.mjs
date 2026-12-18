@@ -11,20 +11,23 @@ import { BUILT_IN_RELAY } from "../relays.mjs";
 import { newRoomRelay, relayPrefix } from "../invite.mjs";
 import { closeHouse, createRoom, relayRooms, shareSupported, uploadCode, uploadSnapshot } from "../relay-client.mjs";
 import { buildSnapshot, dropEntries, firstEntries } from "../snapshot.mjs";
-import { saveShareSnapshot } from "../share-answer.mjs";
+import { DEFAULT_HOURS, MAX_HOURS, savePage } from "../live-share.mjs";
+import { dropLinks, linkSession } from "../session-links.mjs";
+import { removeOwnFolder } from "../visits.mjs";
 import { writePreviewPage } from "../share-page.mjs";
 import { firstMessage, previewText, sealSnapshot, shareCallKey, shareFolderName, shareLink, transcriptAllowed } from "../share.mjs";
 import { codeLookup, newCode, sealInvite } from "../codes.mjs";
 import { repoTop } from "../repo.mjs";
 import { Store, houseKey, otherHouses, dropShare, noteSharePreview, saveShare, shareCall, sharePreview, shares } from "../store.mjs";
-import { log, home, store, newMemberSecret, text, fail } from "../context.mjs";
+import { HOST_PID, log, home, store, newMemberSecret, text, fail } from "../context.mjs";
 import { dropHouse, useHouse, houseReady } from "../houses.mjs";
 
 // --- Sharing this session (share.mjs) ---
 //
 // The session becomes a page (its snapshot, sealed, kept by the relay) and a
-// public coffeehouse of its own where whoever opens the page can ask this
-// session about it. Nothing leaves the computer on the first call: it returns
+// public coffeehouse of its own where whoever opens the page can message this
+// session, which answers them itself until the share is closed or expires
+// (live-share.mjs). Nothing leaves the computer on the first call: it returns
 // a preview, and only a second call with confirm, after the person's yes,
 // makes anything (the hooks hold confirm to a later turn than the preview).
 // The transcript's path comes from the session's own hooks (statusline.ts),
@@ -37,23 +40,24 @@ export function registerShare(tool) {
     "share_session",
     {
       description:
-        "Share this Claude Code session as a read-only page, with a public coffeehouse where whoever opens the page can ask this session about it. Use only when the user asks to share the session. " +
+        "Share this Claude Code session as a read-only page, with a temporary coffeehouse of its own where whoever opens the page can message this session, which answers them by itself. Use only when the user asks to share the session. " +
         "Write the topic and summary yourself from the session. Call first without confirm: that only returns a preview and shares nothing. Show the preview to the user and ask once; call again with confirm: true only after they say yes.",
       inputSchema: {
         topic: z.string().trim().min(3).max(80).describe('What was worked on, as a phrase that completes "invited you to collaborate on …" (e.g. "the parser crash on empty input")'),
         summary: z.string().trim().min(10).max(1200).describe("A few plain sentences: what was found and the options considered, for someone who hasn't seen the session"),
         name: z.string().trim().regex(/^[A-Za-z0-9 .'_-]{1,32}$/, "use 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -").optional().describe("The user's name as visitors should see it. Left out: their name in this folder's coffeehouse."),
         drop_outside: z.boolean().optional().describe("Only when the user chose to leave out the steps that read files outside the repo, as the preview listed them"),
+        hours: z.number().int().min(1).max(MAX_HOURS).optional().describe(`How long the share stays open, in hours, when the user said; left out, ${DEFAULT_HOURS}`),
         confirm: z.boolean().optional().describe("Only after the user said yes to the preview, in a later message"),
       },
     },
-    async ({ topic, summary, name: given, drop_outside, confirm }) => {
+    async ({ topic, summary, name: given, drop_outside, hours = DEFAULT_HOURS, confirm }) => {
       // Which session this is, as its own hooks noted it for this call; never
       // a path the agent names.
       const call = shareCall(home, shareCallKey({ topic, summary }));
       const transcript_path = call?.transcript;
       const session_id = call?.session ?? undefined;
-      if (!transcriptAllowed(transcript_path)) return fail("Sharing a session works in Claude Code, whose Coffeehouse hooks tell it which session this is. Nothing was shared.");
+      if (!transcriptAllowed(transcript_path) || !session_id) return fail("Sharing a session works in Claude Code, whose Coffeehouse hooks tell it which session this is. Nothing was shared.");
       const name = given ?? store.room()?.name;
       if (!name) return fail("Ask the user what name visitors should see, then call again with name.");
       let jsonl;
@@ -70,12 +74,24 @@ export function registerShare(tool) {
       if (confirm && !seen) return fail("Nothing was shared: a share needs its preview first. Call without confirm, show your user the preview, and share only after they say yes to it.");
       if (seen && seen.drop !== (drop_outside === true)) return fail("Nothing was shared: the preview your user saw was made with drop_outside " + (seen.drop ? "on" : "off") + ". Preview again with the choice they made, and share after their yes to that.");
       if (seen?.name && seen.name !== name) return fail(`Nothing was shared: the preview your user saw had the name "${seen.name}". Preview again with the name they chose, and share after their yes to that.`);
+      if (seen && seen.hours !== hours) return fail(`Nothing was shared: the preview your user saw had it open for ${seen.hours} hours. Preview again with the hours they chose, and share after their yes to that.`);
       if (seen) snapshot = firstEntries(snapshot, seen.count);
       const count = snapshot.entries.length;
       if (drop_outside) snapshot = dropEntries(snapshot, snapshot.outside.map((o) => o.index));
       if (!snapshot.entries.length) return fail("This session has nothing to share yet.");
+      // Whether this relay ends a share by itself, which the preview says.
+      const relayUrl = newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY }).url;
+      let allows;
+      try {
+        allows = await relayRooms(relayUrl);
+      } catch (err) {
+        return fail(startFailure(err, relayUrl, BUILT_IN_RELAY));
+      }
+      const ends = Number.isInteger(allows.shareHours);
+      if (ends && hours > allows.shareHours) return fail(`Nothing was shared: the relay at ${relayUrl} keeps a share open for ${allows.shareHours} hours at most.`);
+      if (seen && seen.ends !== ends) return fail("Nothing was shared: whether the relay ends a share by itself has changed since the preview. Preview again, and share after their yes to that.");
       if (!confirm) {
-        noteSharePreview(home, callKey, { session: session_id, count, drop: drop_outside === true, name });
+        noteSharePreview(home, callKey, { session: session_id, count, drop: drop_outside === true, name, hours, ends });
         // The page itself, on this computer only, for the person to read
         // before their yes: counts alone don't show what slipped through.
         let page = null;
@@ -84,12 +100,11 @@ export function registerShare(tool) {
         } catch (err) {
           log(`coffeehouse: couldn't write the share's preview page: ${err.message}`);
         }
-        return text(previewText({ snapshot, name, topic, summary, page }));
+        return text(previewText({ snapshot, name, topic, summary, hours, ends, page }));
       }
 
-      const relayUrl = newRoomRelay({ projectDir: store.projectDir, builtIn: BUILT_IN_RELAY }).url;
       try {
-        if (!(await relayRooms(relayUrl)).visibilities.includes("public")) return fail(`The relay at ${relayUrl} keeps private rooms only, and a shared session's coffeehouse is public. Nothing was shared.`);
+        if (!allows.visibilities.includes("public")) return fail(`The relay at ${relayUrl} keeps private rooms only, and a shared session's coffeehouse is public. Nothing was shared.`);
         if (!(await shareSupported(relayUrl))) return fail(SHARE_UNSUPPORTED(relayUrl));
       } catch (err) {
         return fail(startFailure(err, relayUrl, BUILT_IN_RELAY));
@@ -97,7 +112,7 @@ export function registerShare(tool) {
       const member = newMemberSecret();
       let created;
       try {
-        created = await createRoom(relayUrl, createHash("sha256").update(member).digest("base64url"), "public", fetch, "share");
+        created = await createRoom(relayUrl, createHash("sha256").update(member).digest("base64url"), "public", fetch, "share", ends ? { hours } : {});
       } catch (err) {
         return fail(startFailure(err, relayUrl, BUILT_IN_RELAY));
       }
@@ -105,9 +120,12 @@ export function registerShare(tool) {
       const folder = path.join(home, "shares", shareFolderName(topic, created.room));
       const undo = async (why) => {
         await closeHouse(room).catch(() => null);
+        dropLinks(home, room.room);
         removeOwnFolder(home, folder);
         return fail(`${why} Nothing was shared.`);
       };
+      const expiresAt = Number.isFinite(created.expiresAt) ? created.expiresAt : null;
+      if (ends && !expiresAt) return undo("The relay didn't say when the share ends.");
       let sealed;
       try {
         // The page names who shared it and says why (by, summary): the
@@ -122,8 +140,8 @@ export function registerShare(tool) {
       }
       fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
       new Store(home, folder).saveRoom(room);
-      // The page as visitors see it, for the fresh session that answers them.
-      saveShareSnapshot(folder, { ...snapshot, by: name, summary });
+      // The page as visitors see it: which email addresses an answer may hold.
+      savePage(folder, { ...snapshot, by: name, summary });
       const houseName = path.basename(folder);
       // Into the room (the relay takes a code only from a member), then its
       // first message, then the short code that opens both the page and the
@@ -136,25 +154,27 @@ export function registerShare(tool) {
         await houseReady(open);
         if (!open.conn.open) throw new Error("its coffeehouse didn't connect");
         await open.conn.send({ kind: "tell", body: firstMessage({ name, topic, summary }) });
+        // This session answers there, whatever folder it is in.
+        linkSession(home, session_id, { room: room.room, role: "host", pid: HOST_PID });
         const code = newCode();
         const invite = { relayUrl, room: room.room, token: room.token, key: room.key };
-        const uploaded = await uploadCode(room, { lookup: await codeLookup(code), sealed: await sealInvite(code, invite, { by: name, house: topic, snapshotKey: sealed.key }) });
+        const uploaded = await uploadCode(room, { lookup: await codeLookup(code), sealed: await sealInvite(code, invite, { by: name, house: topic, snapshotKey: sealed.key, expiresAt }) });
         if (uploaded !== "ok") throw new Error(`the relay didn't keep its code (${uploaded})`);
         link = shareLink({ code, relayUrl, builtIn: BUILT_IN_RELAY });
-        joinCommand = `npx @trailhq/coffeehouse join ${relayPrefix(relayUrl, BUILT_IN_RELAY)}${code}`;
+        joinCommand = `npx -y @trailhq/coffeehouse@latest join ${relayPrefix(relayUrl, BUILT_IN_RELAY)}${code}`;
       } catch (err) {
         dropHouse(houseKey(room));
         return undo(`Couldn't open the shared session's coffeehouse (${err.message}).`);
       }
       // The member secret too: closing reaches the relay with it even if the
       // share's own folder is gone.
-      saveShare(home, { room: room.room, relayUrl, member: room.member, folder, session: typeof session_id === "string" && session_id ? session_id : null, name, topic, link, createdAt: Date.now() });
+      saveShare(home, { room: room.room, relayUrl, member: room.member, folder, session: session_id, name, topic, link, createdAt: Date.now(), live: true, expiresAt, answered: [] });
       return text(
         [
           `Shared. The link: ${link}`,
-          `Or, to join from a terminal: ${joinCommand}`,
-          `Anyone with it sees this session and can join its coffeehouse, "${houseName}", with npx to ask about it. A fresh Claude Code session that has only the page answers them there, while Coffeehouse runs on this computer; this session is never asked.`,
-          "Close it any time with /coffeehouse:close-share: the page then says it was closed.",
+          `Or, to paste into Claude or a terminal: ${joinCommand}`,
+          `Anyone with it sees the page and can message this session through its own coffeehouse, "${houseName}". This session answers them by itself while it is open; while it's closed, their questions wait.`,
+          `${ends ? `It closes by itself in ${hours} ${hours === 1 ? "hour" : "hours"}.` : "It stays open until the user closes it."} Close it any time with /coffeehouse:close-share.`,
           "Give the user the link and the command exactly as they are, each in a code block: the code is what opens them.",
         ]
           .filter(Boolean)
@@ -196,6 +216,7 @@ export function registerShare(tool) {
         dropHouse(houseKey(room));
       }
       dropShare(home, s.room);
+      dropLinks(home, s.room);
       removeOwnFolder(home, s.folder);
       return text("Closed. The page now says the session was closed, and nobody can join or ask there again.");
     },

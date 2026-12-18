@@ -10,6 +10,7 @@ import { plainClient } from "./agent.mjs";
 import { RelayConnection } from "./relay-client.mjs";
 import { MAIN_ROOM, findHouse, houseKey, otherHouses, roomNameFrom, settings, shares } from "./store.mjs";
 import { answerShare } from "./share-answer.mjs";
+import { dropEnded } from "./live-share.mjs";
 import { askedReviews, log, home, VERSION, FEATURES, START_OR_JOIN, store, connection, currentPluginVersion, countsOff, installFor, server } from "./context.mjs";
 import { tokenFor } from "./signin.mjs";
 
@@ -220,13 +221,28 @@ export async function roomSettled(rid, maxMs = 4000) {
   }
 }
 
-// Visitors in the coffeehouse of a session the person shared are answered by
-// a fresh session given only the page (share-answer.mjs), from the one server
-// that listens to that coffeehouse. One answer at a time per share.
+// Shares and visits that closed or expired are forgotten, as their relay says
+// it to this server or to the one listening there.
+export function dropOver() {
+  const standing = (room) => {
+    const mine = [...others.values()].find((o) => o.store.room()?.room === room);
+    if (mine) return { open: mine.conn.open, refused: mine.conn.refused };
+    const h = otherHouses(home, null).find((x) => x.store.room()?.room === room);
+    return { open: h?.store.state().connected === true };
+  };
+  const over = new Set(dropEnded(home, Date.now(), standing));
+  if (over.size) for (const [key, o] of [...others]) if (over.has(o.conn.room.room)) dropHouse(key);
+}
+
+// Visitors in the coffeehouse of a session the person shared before shares
+// were live are answered by a fresh session given only the page
+// (share-answer.mjs), from the one server that listens to that coffeehouse.
+// One answer at a time per share. A live share's are answered by the session
+// that shared it (live-share.mjs).
 const answering = new Set();
 export function answerShares() {
   for (const share of shares(home)) {
-    if (answering.has(share.room)) continue;
+    if (share.live === true || answering.has(share.room)) continue;
     const open = [...others.values()].find((o) => o.store.room()?.room === share.room);
     if (!open?.conn.open) continue;
     answering.add(share.room);

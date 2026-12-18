@@ -1,0 +1,190 @@
+// A live shared session: the session that shared it answers visitors, until
+// the share is closed or expires (live-share.mjs). What its preview
+// promises, what is kept of it, its hourly limit, and its end.
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { newKey } from "../src/crypto.mjs";
+import { dropEnded, liveShare, noteAnswered, overLimit, savePage, timeLeft, withoutEmails } from "../src/live-share.mjs";
+import { answerShare, readShareSnapshot, saveShareSnapshot } from "../src/share-answer.mjs";
+import { previewText, shareCallKey } from "../src/share.mjs";
+import { linkSession, linksFor, takeEnded } from "../src/session-links.mjs";
+import { Store, noteShareCall, saveShare, shares } from "../src/store.mjs";
+import { saveVisit, visits } from "../src/visits.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ch-live-")));
+const HOUR = 3_600_000;
+const T = 1_800_000_000_000;
+const ROOM = "abc123".padEnd(24, "0");
+const PAGE = { version: 1, title: "the crash", by: "Anay", summary: "Reviewed by anay@team.example.", entries: [{ kind: "user", text: "why?" }], removed: {}, outside: [] };
+
+function shared({ home = tmp(), room = ROOM, live = true, expiresAt = T + HOUR } = {}) {
+  const folder = path.join(home, "shares", `share-the-crash-${room.slice(0, 6)}`);
+  fs.mkdirSync(folder, { recursive: true });
+  const store = new Store(home, folder);
+  store.saveRoom({ relayUrl: "https://relay.example", room, token: "t", key: newKey(), name: "Anay", member: "m", creator: true });
+  if (live) savePage(folder, PAGE);
+  else saveShareSnapshot(folder, PAGE);
+  const share = { room, relayUrl: "https://relay.example", folder, session: "s-anay", name: "Anay", topic: "the crash", link: "l", createdAt: T, ...(live && { live: true, expiresAt, answered: [] }) };
+  saveShare(home, share);
+  linkSession(home, "s-anay", { room, role: "host", pid: 11 }, T);
+  return { home, folder, store, share };
+}
+
+function visiting(home, room, expiresAt) {
+  const folder = path.join(home, "visits", `their-${room.slice(0, 6)}`);
+  fs.mkdirSync(folder, { recursive: true });
+  new Store(home, folder).saveRoom({ relayUrl: "https://relay.example", room, token: "t", key: newKey(), name: "Me", member: "m" });
+  saveVisit(home, { room, relayUrl: "https://relay.example", folder, host: "Anay", topic: "the crash", name: "Me", expiresAt, allow: false });
+  linkSession(home, "s-me", { room, role: "visitor", pid: 12 }, T);
+  return folder;
+}
+
+const snapshot = { entries: [{ kind: "user", text: "q" }], removed: { context: 0, secrets: 0 }, outside: [] };
+const preview = (more) => previewText({ snapshot, name: "Anay", topic: "the crash", summary: "Found it.", hours: 24, ends: true, ...more });
+
+test("the preview says how long, who answers, and both risks", () => {
+  const p = preview();
+  assert.match(p, /24 hours/);
+  assert.match(p, /this session itself answers/i);
+  assert.match(p, /without asking the user each time/);
+  assert.match(p, /not only the page/);
+  assert.match(p, /anyone with the link/i);
+  assert.match(p, /stay in this session/);
+  assert.doesNotMatch(p, /never asked|fresh Claude Code session/);
+  assert.match(preview({ hours: 1 }), /1 hour[^s]/);
+});
+
+test("on a relay that can't end a share, the preview says it stays open until closed", () => {
+  const p = preview({ ends: false });
+  assert.match(p, /stays open until the user closes it/);
+  assert.doesNotMatch(p, /24 hours/);
+});
+
+test("a live share leaves nothing an older plugin would answer from", async () => {
+  const { share, store, folder } = shared();
+  store.appendMessage({ ts: T, kind: "ask", to: [], seq: 1, from: "Maint", body: "which fix?" });
+  assert.equal(readShareSnapshot(folder), null);
+  assert.equal(await answerShare({ share, store, send: async () => assert.fail("sent"), ask: async () => assert.fail("asked") }), false);
+  assert.equal(store.hookState().shareAnswerSeq, undefined, "not claimed either");
+});
+
+test("a share from before live ones isn't one, and is still answered from its page", async () => {
+  const { home, share, store } = shared({ live: false });
+  assert.equal(liveShare(home, share.room), null);
+  store.appendMessage({ ts: T, kind: "ask", to: [], seq: 1, from: "Maint", body: "which fix?" });
+  const sent = [];
+  assert.equal(await answerShare({ share, store, send: async (m) => sent.push(m), ask: async () => "The guard." }), true);
+  assert.equal(sent.length, 1);
+});
+
+test("the 31st answer in an hour is over the limit, and the first one past the hour isn't", () => {
+  const { home } = shared();
+  for (let i = 0; i < 30; i++) {
+    assert.equal(overLimit(liveShare(home, ROOM), T + i), false, `answer ${i + 1}`);
+    noteAnswered(home, ROOM, T + i);
+  }
+  assert.equal(overLimit(liveShare(home, ROOM), T + 31), true);
+  assert.equal(overLimit(liveShare(home, ROOM), T + HOUR + 1), false);
+});
+
+test("an email address goes only if the page shows it", () => {
+  const { folder } = shared();
+  assert.equal(withoutEmails("Ask anay@team.example, not me@private.example.", folder), "Ask anay@team.example, not [removed].");
+  assert.equal(withoutEmails("me@private.example", path.join(folder, "gone")), "[removed]", "no page to check: none goes");
+});
+
+test("time left, as people read it", () => {
+  const MIN = 60_000;
+  assert.deepEqual([85_260_000, 41 * MIN, 59_000, 6 * 24 * HOUR + 4 * HOUR, 23 * HOUR, 0].map(timeLeft), ["23h 41m", "41m", "under a minute", "6d 4h", "23h", "under a minute"]);
+});
+
+test("after a sleep past the expiry, the share and the visit are dropped with their links, and their sessions hear why", () => {
+  const { home, folder, store } = shared();
+  const visit = visiting(home, "d".repeat(24), T + HOUR);
+  assert.deepEqual(dropEnded(home, T + HOUR - 1), []);
+  assert.equal(dropEnded(home, T + 9 * HOUR).length, 2);
+  assert.deepEqual(shares(home), []);
+  assert.deepEqual(visits(home), []);
+  for (const gone of [folder, store.dir, visit]) assert.equal(fs.existsSync(gone), false, gone);
+  assert.deepEqual([linksFor(home, "s-anay"), linksFor(home, "s-me")], [[], []]);
+  assert.deepEqual(takeEnded(home, "s-me"), [{ role: "visitor", host: "Anay", topic: "the crash", why: "expired" }]);
+  assert.deepEqual(takeEnded(home, "s-me"), [], "told once");
+  assert.deepEqual(takeEnded(home, "s-anay"), [{ role: "host", host: "Anay", topic: "the crash", why: "expired" }]);
+});
+
+test("a share the relay ended is dropped at once, whatever this computer's clock says", () => {
+  const { home } = shared();
+  visiting(home, "d".repeat(24), null);
+  const refused = { [ROOM]: "this shared session expired", ["d".repeat(24)]: "this coffeehouse was closed" };
+  dropEnded(home, T, (room) => ({ open: false, refused: refused[room] }));
+  assert.deepEqual([shares(home), visits(home)], [[], []]);
+  assert.equal(takeEnded(home, "s-me")[0].why, "closed");
+});
+
+test("with the relay still holding it open, a clock that runs ahead drops nothing; nor does any other refusal", () => {
+  const { home } = shared();
+  dropEnded(home, T + 9 * HOUR, () => ({ open: true, refused: null }));
+  dropEnded(home, T, () => ({ open: false, refused: 'the name "Anay" is already taken' }));
+  assert.equal(shares(home).length, 1);
+});
+
+test("a share from before live ones is left until its person closes it", () => {
+  const { home } = shared({ live: false });
+  dropEnded(home, T + 1000 * HOUR);
+  assert.equal(shares(home).length, 1);
+});
+
+// The tool itself, against a relay that answers /config and nothing else.
+test("a share needs the yes to the hours its preview showed, and says what the relay can't do", async () => {
+  const home = tmp();
+  const config = tmp();
+  const transcript = path.join(config, "projects", "-w", "s.jsonl");
+  fs.mkdirSync(path.dirname(transcript), { recursive: true });
+  fs.copyFileSync(path.join(here, "fixtures", "transcript.jsonl"), transcript);
+  const rooms = { visibilities: ["public", "private"], shareHours: 168 };
+  const relay = http.createServer((req, res) => {
+    if (req.url === "/config") return res.end(JSON.stringify({ rooms }));
+    res.writeHead(404).end("no");
+  });
+  await new Promise((r) => relay.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${relay.address().port}`;
+  const client = new Client({ name: "claude-code", version: "2.1.345" });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [path.join(here, "../src/server.mjs")],
+      env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: tmp(), COFFEEHOUSE_RELAY_URL: url, CLAUDE_CONFIG_DIR: config, COFFEEHOUSE_NO_COUNT: "1" },
+      stderr: "ignore",
+    }),
+  );
+  const args = { topic: "the crash", summary: "Found it, three fixes.", name: "Anay" };
+  const call = async (more) => {
+    noteShareCall(home, shareCallKey(args), { transcript, session: "s-anay" });
+    const res = await client.callTool({ name: "share_session", arguments: { ...args, ...more } });
+    return { text: res.content[0].text, isError: res.isError === true };
+  };
+  try {
+    assert.match((await call({})).text, /24 hours/, "a day, unless they choose");
+    const other = await call({ hours: 48, confirm: true });
+    assert.equal(other.isError, true);
+    assert.match(other.text, /24 hours.*[Pp]review again/s);
+    assert.equal((await call({ hours: 169 })).isError, true);
+    delete rooms.shareHours;
+    const changed = await call({ confirm: true });
+    assert.equal(changed.isError, true, "the preview promised an end this relay no longer keeps");
+    assert.match((await call({})).text, /stays open until the user closes it/);
+    assert.deepEqual(shares(home), []);
+  } finally {
+    await client.close();
+    relay.close();
+  }
+});

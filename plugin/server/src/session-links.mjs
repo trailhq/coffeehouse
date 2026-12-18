@@ -9,6 +9,8 @@
 //   waiting: [{ room, pid, at }], visits joined where no session id is known:
 //     by a session's server (pid, its Claude Code process), or by the
 //     installer (no pid), whose visit goes to the first session seen next.
+//   ended: [{ sid, room, role, host, topic, why, at }], what a session that
+//     was linked to it is told once it is over.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -25,6 +27,8 @@ const WAIT_MS = 30 * 60_000;
 // A cleared session's process asks again within seconds. Much later, the
 // same process id is another session's.
 const REPLACED_MS = 10 * 60_000;
+// How long a closed session can still hear that a share it was in is over.
+const ENDED_MS = 7 * 24 * 60 * 60_000;
 
 function read(home) {
   let all = null;
@@ -37,6 +41,7 @@ function read(home) {
   return {
     links: list(all?.links, (l) => typeof l.sid === "string" && l.sid && (l.role === "host" || l.role === "visitor") && Number.isFinite(l.seenAt)),
     waiting: list(all?.waiting, (w) => Number.isFinite(w.at)),
+    ended: list(all?.ended, (e) => typeof e.sid === "string" && Number.isFinite(e.at)),
   };
 }
 
@@ -101,6 +106,26 @@ export function dropLinks(home, room) {
     all.links = all.links.filter((l) => l.room !== room);
     all.waiting = all.waiting.filter((w) => w.room !== room);
   });
+}
+
+// Says to every session linked to a room that it is over: before dropLinks.
+export function noteEnded(home, room, { host, topic, why }, now = Date.now()) {
+  if (!read(home).links.some((l) => l.room === room)) return;
+  update(home, (all) => {
+    const told = all.links.filter((l) => l.room === room).map((l) => ({ sid: l.sid, room, role: l.role, host, topic, why, at: now }));
+    all.ended = [...all.ended.filter((e) => now - e.at < ENDED_MS && e.room !== room), ...told];
+  });
+}
+
+// What this session was in that is over now, told once.
+export function takeEnded(home, sid) {
+  if (!sid || !read(home).ended.some((e) => e.sid === sid)) return [];
+  let mine = [];
+  update(home, (all) => {
+    mine = all.ended.filter((e) => e.sid === sid);
+    all.ended = all.ended.filter((e) => e.sid !== sid);
+  });
+  return mine.map(({ role, host, topic, why }) => ({ role, host, topic, why }));
 }
 
 export function leaveWaiting(home, { room, pid = null }, now = Date.now()) {
