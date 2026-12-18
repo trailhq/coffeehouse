@@ -15,14 +15,14 @@
 
 import type { RenderElement, RenderNode } from 'claude-code'
 import type { ListedRoom, OpenRoom, Place, RoomsHere } from '../types'
-import type { El } from './house-screens'
+import type { El } from './house-model'
 import { listedRoomNote, startNote } from './room'
+import type { Abilities } from './surface'
 
 export type SetupData = {
-  graphic: boolean
-  // In a terminal, whether the pane holds the keyboard ('in') or the prompt
-  // does ('out'), for the hint at the foot; null elsewhere.
-  keys?: 'in' | 'out' | null
+  // What the surface can do (surface.ts): here only its look, cards or not,
+  // and where the keyboard is, for the hint at the foot.
+  can: Abilities
   // What check-inbox's `rooms` read from this folder; null from an older
   // script, which can't list them.
   found: RoomsHere | null
@@ -68,7 +68,9 @@ export function firstField(found: RoomsHere | null, joining: OpenRoom | null): s
 
 export function drawSetup(el: El, d: SetupData, act: SetupActions): RenderElement {
   const { Box, Text, Button, Input } = el
-  const { graphic, found } = d
+  const { found } = d
+  // Every difference between the surfaces on these screens is look alone.
+  const graphic = d.can.cards
   const keep = (xs: (RenderNode | null | false)[]) => xs.filter((c): c is RenderNode => Boolean(c))
   const name = (d.typed ?? found?.name ?? '').trim()
   const heading = (key: string, label: string) => (
@@ -97,7 +99,7 @@ export function drawSetup(el: El, d: SetupData, act: SetupActions): RenderElemen
     ) : null
   // In a terminal, one dim line at the foot: how the keyboard gets in and
   // out of the pane, as on the pane's other screens.
-  const keysHint = d.keys ? <Text key="keys-hint" dimColor size="footnote" wrap="truncate-end">{d.keys === 'in' ? 'Tab moves · Esc goes back · ctrl+x tab: to the prompt' : 'Keyboard: ctrl+x tab, twice from the prompt'}</Text> : null
+  const keysHint = d.can.keys ? <Text key="keys-hint" dimColor size="footnote" wrap="truncate-end">{d.can.keys === 'in' ? 'Tab moves · Esc goes back · ctrl+x tab: to the prompt' : 'Keyboard: ctrl+x tab, twice from the prompt'}</Text> : null
   const frame = (children: (RenderNode | null | false)[]) => (
     <Box flexDirection="column" gap="lg" {...(graphic ? { paddingX: 'sm' as const } : {})}>
       {keep([...children, keysHint])}

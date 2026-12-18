@@ -17,7 +17,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { compare, count, readBaseline } from "../../scripts/check-surfaces.mjs";
+import { KINDS, compare, count, readBaseline } from "../../scripts/check-surfaces.mjs";
 
 const plugin = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const tests = path.join(plugin, "tests");
@@ -100,4 +100,15 @@ test("plugin/hooks draws no more for one surface alone than plugin/scripts/surfa
   const { up, down } = compare(count(), readBaseline());
   assert.deepEqual(up, [], "Run node plugin/scripts/check-surfaces.mjs for what to do.");
   assert.deepEqual(down, [], "The count went down: lower the baseline with node plugin/scripts/check-surfaces.mjs --update.");
+});
+
+// surface.ts turns a surface's name into what it can do, so its checks are
+// the allowed ones; anywhere else, asking which surface or which look counts.
+test("surface checks are counted everywhere but plugin/hooks/surface.ts, and asking which look counts too", () => {
+  assert.equal(count()["surface.ts"], undefined);
+  const checks = (text) => (text.match(KINDS.surface) ?? []).length;
+  assert.equal(checks("const graphic = can.kind === 'app'"), 1);
+  assert.equal(checks("if (can.kind !== 'terminal') return"), 1);
+  assert.equal(checks("if (screen.kind === 'room') return"), 0);
+  assert.equal(checks("const x = e.surface === 'desktop'"), 1);
 });

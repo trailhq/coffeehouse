@@ -10,6 +10,7 @@ import { NoNode, noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
 import { noteWindow } from './pane-rows'
 import { handedOverIn } from './room-scene'
+import { hasDesktop } from './surface'
 
 // The Coffeehouse headline: one colored row above the prompt that says the single
 // thing that matters most in the room, refreshed every few seconds from the
@@ -1290,7 +1291,7 @@ async function sayRoomNews($: EngineInterface, s: Status, seen: Seen): Promise<v
 // in a Claude Code from before it could say.
 async function inDesktopApp($: EngineInterface): Promise<boolean> {
   try {
-    return (await $.session.surfaces()).some(s => s === 'desktop')
+    return hasDesktop(await $.session.surfaces())
   } catch {
     return false
   }

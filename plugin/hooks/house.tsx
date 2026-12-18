@@ -23,10 +23,12 @@ import { noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
 import type { Screen, Seat } from './house-scene'
 import { HOME, back, go, makeAgentPrompt, peopleOf, stopAgentPrompt } from './house-scene'
-import type { SendBox, Target } from './house-screens'
+import type { SendBox, Target } from './house-model'
 import { drawHouse } from './house-screens'
 import { forgetWindow, noteWindow, paneRows } from './pane-rows'
 import { drawSetup, firstField } from './house-setup'
+import type { Abilities } from './surface'
+import { abilitiesOf, docksPanes, hasTerminal, pressedOn } from './surface'
 
 const PANE = 'house-next'
 const TITLE = 'Coffeehouse'
@@ -205,7 +207,7 @@ let open = false
 // - ctrl+x tab moves between the pane and the prompt; the pane's foot says so.
 // The surface the pane was last drawn on, and the key of the control last
 // pressed in it (stable in a terminal: house-screens' pressedKey).
-let drawnOn: RenderSurface | null = null
+let drawnOn: Abilities | null = null
 let lastPressed: string | null = null
 // What opened each screen down the way, by its place in nav.
 const openers: (string | null)[] = []
@@ -226,7 +228,7 @@ let ringAt: string | null = null
 // so when the move is refused the pane asks for them again first (granted
 // while the prompt box is empty).
 async function focusIn($: EngineInterface, key: string | null): Promise<void> {
-  if (drawnOn !== 'terminal' || !key) return
+  if (!drawnOn?.ring || !key) return
   const moved = async () => {
     const got = await $.ui.focus({ requestId: PANE, key }).catch((err: unknown) => ({ deny: String(err) }))
     const ok = !(got && typeof got === 'object' && 'deny' in got && got.deny)
@@ -250,7 +252,7 @@ async function focusIn($: EngineInterface, key: string | null): Promise<void> {
 // Once the new drawing is up (a long one may still be laying out at the
 // first try), as scrollSoon waits.
 async function keepRing($: EngineInterface): Promise<void> {
-  if (drawnOn !== 'terminal' || !ringAt) return
+  if (!drawnOn?.ring || !ringAt) return
   const key = ringAt
   for (const ms of [120, 400]) {
     await $.clock.sleep(ms).catch(() => undefined)
@@ -461,7 +463,7 @@ async function goTo($: EngineInterface, to: Screen): Promise<void> {
 // under that key, and "hello" went as "ello". It changes only to put text in
 // or empty the box, between '' and none when it is to be emptied again
 // (steadyEmpty).
-const steady = () => drawnOn === 'terminal'
+const steady = () => Boolean(drawnOn?.steadyFields)
 const steadyEmpty = (drawn: string | null): string | null => (drawn === '' ? null : '')
 
 // The person typed in the box at the foot: the app keeps their words, so
@@ -899,7 +901,7 @@ async function copyInvite($: EngineInterface, press: UiPressArgument): Promise<v
   const made = await read($, invite)
   if (!made) return
   try {
-    const done = await $.ui.copy({ text: inviteToPaste(made), surface: press.surface })
+    const done = await $.ui.copy({ text: inviteToPaste(made), surface: pressedOn(press) })
     if (done.isCopied) return void (await update($, copied, () => true))
   } catch {
     // Said below.
@@ -1030,7 +1032,7 @@ async function confirmJoin($: EngineInterface, entry: OpenRoom, typed: string): 
   if (!plainName(name)) return void $.ui.toast("A name is 1 to 32 plain letters (A to Z), digits, spaces or . ' _ -", { timeoutMs: 6000 })
   if (!entry.here || !entry.invite) {
     await update($, joining, () => null)
-    if (drawnOn === 'terminal') return void (await moveWithCd($, entry, `Send it to move this session to ${entry.label}, then join its coffeehouse from /house.`))
+    if (drawnOn?.cdOnly) return void (await moveWithCd($, entry, `Send it to move this session to ${entry.label}, then join its coffeehouse from /house.`))
     return void (await fill($, `Move this session to ${entry.path}, then join the coffeehouse it publishes in ${entry.file}, as ${name}.`))
   }
   const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't join ${entry.label}: ${why}`, { timeoutMs: 8000 })
@@ -1054,7 +1056,7 @@ async function joinInvite($: EngineInterface, value: string): Promise<void> {
 
 // Open, on a coffeehouse this person is in from another folder.
 async function openElsewhere($: EngineInterface, place: Place): Promise<void> {
-  if (drawnOn === 'terminal') return void (await moveWithCd($, place, `Send it to move this session to ${place.label}, where its coffeehouse is.`))
+  if (drawnOn?.cdOnly) return void (await moveWithCd($, place, `Send it to move this session to ${place.label}, where its coffeehouse is.`))
   await fill($, `Move this session to ${place.path} and open its coffeehouse.`)
 }
 
@@ -1150,7 +1152,7 @@ async function openHouse($: EngineInterface, asked = false): Promise<void> {
   // wins, and a pane docked beside the transcript ignores it.
   topPending = true
   openers.length = 0
-  const keys = asked && (await $.session.surfaces().catch(() => [] as readonly RenderSurface[])).includes('terminal')
+  const keys = asked && hasTerminal(await $.session.surfaces().catch(() => [] as readonly RenderSurface[]))
   askedRows = paneRows()
   // The earlier pane (id `room`, whose drawing is gone) may still be up
   // from before an update: it goes, so one Coffeehouse pane shows.
@@ -1208,9 +1210,9 @@ async function startHouse($: EngineInterface): Promise<void> {
   roomActions.houseChanged = (said: string) => changed($, said)
   await update($, viewing, () => null)
   await closeReply($)
-  // A phone (Remote Control, 'mobile') draws no pane: a terminal with one
-  // attached is still a terminal here.
-  const inApp = (await $.session.surfaces()).some(s => s === 'desktop' || s === 'vscode')
+  // A phone (Remote Control) draws no pane: a terminal with one attached is
+  // still a terminal here (surface.ts's docksPanes).
+  const inApp = docksPanes(await $.session.surfaces())
   if (!inApp || (await $.store.get(CLOSED)) === true) return
   await poll($)
   if ((await read($, view))?.kind !== 'room') return
@@ -1286,11 +1288,12 @@ export const houseHooks: Hooks = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Markdown, Input, ...rest } = $.ui.resolve(e)
-    drawnOn = e.surface
+    const can = abilitiesOf(e, rest)
+    drawnOn = can
     // Above the prompt in a terminal: once the window's height is known,
     // or it changed, the pane asks again for the rows that leave the line
     // above the prompt in sight. The keyboard stays where it is.
-    if (drawnOn === 'terminal' && e.props.placement === 'inline' && open) {
+    if (can.inline && open) {
       noteWindow(e.viewport?.rows)
       const want = paneRows()
       if (want !== askedRows) {
@@ -1304,7 +1307,7 @@ export const houseHooks: Hooks = on => {
     // newest message, as it does from Rooms.
     if (topPending && v.kind === 'room' && v.moves) {
       topPending = false
-      if (e.surface === 'terminal') {
+      if (!can.pageScroll) {
         if ((await read($, roomOpen)) && (await read($, nav)).length <= 1) toFoot($)
         else toTop($)
       }
@@ -1328,14 +1331,13 @@ export const houseHooks: Hooks = on => {
       return drawSetup(
         { Box, Text, Button, Markdown, Input },
         {
-          graphic: drawnOn !== 'terminal',
-          keys: drawnOn === 'terminal' ? (e.props.isFocused ? 'in' : 'out') : null,
+          can,
           found,
           joining: entry,
           typed: await read($, setupName),
           drawnName: found?.name ?? '',
           startError: await read($, startError),
-          first: drawnOn === 'terminal' ? firstField(found, entry) : null,
+          first: can.ring ? firstField(found, entry) : null,
         },
         {
           typeName: text => void typeName($, text),
@@ -1358,13 +1360,7 @@ export const houseHooks: Hooks = on => {
     return drawHouse(
       { Box, Text, Button, Markdown, Input, ...('Svg' in rest ? { Svg: rest.Svg } : {}) },
       {
-        graphic: e.surface !== 'terminal',
-        // Only the desktop app opens its chats from a claude:// link.
-        linkable: e.surface === 'desktop',
-        keys: drawnOn === 'terminal' ? (e.props.isFocused ? 'in' : 'out') : null,
-        columns: e.props.bodyColumns,
-        rows: e.props.scroll?.bodyRows,
-        placement: e.props.placement,
+        can,
         nav: await read($, nav),
         view: withKept(v, await read($, kept), await read($, stopped), showing?.house ?? null),
         heard: msgs,
@@ -1392,7 +1388,7 @@ export const houseHooks: Hooks = on => {
         lookOpen: await read($, lookOpen),
         roomPrivate: await read($, roomPrivate),
         addName: await read($, addName),
-        cafe: e.surface !== 'mobile' && (await roomActions.cafeHere().catch(() => false)),
+        cafe: can.onThisMachine && (await roomActions.cafeHere().catch(() => false)),
         // Said once, as a toast and in the transcript, by the line above the
         // prompt (statusline.ts, which marks it seen); until then, from the
         // room as read here.
