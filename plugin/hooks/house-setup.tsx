@@ -15,7 +15,7 @@
 
 import type { RenderElement, RenderNode } from 'claude-code'
 import type { ListedRoom, OpenRoom, Place, RoomsHere } from '../types'
-import type { El } from './house-screens'
+import type { El } from './house-model'
 import { listedRoomNote, startNote } from './room'
 import type { Abilities } from './surface'
 

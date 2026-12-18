@@ -1,7 +1,12 @@
 {
+  "house-kit.tsx": {
+    "Svg": 3,
+    "hover": 1
+  },
+  "house-model.ts": {
+    "Svg": 2
+  },
   "house-screens.tsx": {
-    "Svg": 5,
-    "hover": 1,
     "surface": 1
   },
   "house.tsx": {
