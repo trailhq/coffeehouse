@@ -19,7 +19,7 @@ import { plainClient } from "./agent.mjs";
 import { mightAskReview } from "./asked-review.mjs";
 import { plainReview } from "./review.mjs";
 import { restoreFormerToken } from "./rooms.mjs";
-import { RELAY_FALLBACK } from "./relay-move.mjs";
+import { RELAY_FALLBACK } from "./relays.mjs";
 
 // One name and a time from a hand-over frame, or null when either is not
 // what a relay would send.
