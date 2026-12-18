@@ -366,6 +366,15 @@ declare module 'claude-code' {
       houseJoining: Shaped<OpenRoom | null>
       houseSetupName: string | null
       houseStartError: string | null
+      // The start screen's steps: Set up open, the coffeehouse's name as
+      // typed (null: its repo's), the relay older than private coffeehouses
+      // (so this one will be public), the invite field open, and every other
+      // coffeehouse listed (See more).
+      houseSettingUp: boolean
+      houseNameTyped: string | null
+      houseAsPublic: boolean
+      housePasting: boolean
+      houseAllOthers: boolean
       // The message last marked ✓ done in the room pane, for its Undo line
       // (with the kept replied copy it took off, to put back);
       // and the replies whose original is opened whole.
