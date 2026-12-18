@@ -108,11 +108,31 @@ const OFFERING = { ...ROOM, moves: MOVES, handOverPending: { to: 'Prats', at: 5 
 // One just made, said in a line that stays until the pane closes.
 const HANDED = { ...ROOM, moves: MOVES, handedOver: { from: 'Prats', to: 'Shrish', at: 5 } } as unknown as Status
 
+// The ways in, from check-inbox's `rooms`: carried on the status as
+// `__rooms` for the harness to answer with. Outside a coffeehouse: start
+// here, a code, one to join from its repo and one you're in elsewhere.
+const ROOMS = {
+  here: { label: 'infra', path: '/work', shown: '~/work', noFolder: false, repo: true, published: false },
+  name: null,
+  joined: [{ label: 'coffeehouse', path: '/code/coffeehouse', shown: '~/code/coffeehouse' }],
+  open: [{ label: 'docs', path: '/code/docs', shown: '~/code/docs', file: '.coffeehouse.json', here: false }],
+}
+const SETUP = { inRoom: false, __rooms: ROOMS } as unknown as Status
+// The relay lists a coffeehouse for this repo: join it in place of starting one.
+const LISTED = { inRoom: false, __rooms: { ...ROOMS, listed: [{ index: 0, label: 'acme/payments', visibility: 'public', joinable: true, ask: [], members: 3 }] } } as unknown as Status
+// A coffeehouse of one, in a repo that lists none: offered to it.
+const ONE = { ...ROOM, room: 'main', rooms: [{ name: 'main', joined: true, here: true }], elsewhere: [], members: [{ name: 'Shrish', me: true, state: 'active' }], needsYou: [], needsYouCount: 0, freshSeqs: [], freshCount: 0, memberCount: 1, visibility: 'public', __rooms: { ...ROOMS, name: 'Shrish' } } as unknown as Status
+// Listed for its repo with whom to ask, with others in it.
+const ASKED = { ...ACTIVITY, __rooms: { ...ROOMS, name: 'Shrish', here: { ...ROOMS.here, asked: true } } } as unknown as Status
+// A reply to you, with the message it answers.
+const REPLY = { ...ACTIVITY, needsYou: [...ROOM.needsYou, { seq: 207, from: 'Prats', kind: 'answer', to: ['Shrish'], body: 'Launch post is up for review', ago: '2h ago', mine: null, reactions: [], replyTo: { seq: 150, from: 'Shrish', body: 'Is the launch post ready?' } }] } as unknown as Status
+
 // One session per test (the kit's hooks are set before the first $), so
 // each screen is its own test on each surface.
 async function house($: Kit[0], on: Kit[1], surface: Surface, status: Status, command: string, requestId: string, props: { bodyColumns?: number; placement?: string; scroll?: { offset: number; bodyRows: number } } = {}) {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   on('process.run', (_, e) => {
+    if (e.argv.includes('rooms')) return ran(JSON.stringify((status as { __rooms?: object }).__rooms ?? status))
     if (e.argv.includes('history')) return ran(JSON.stringify({ messages: HISTORY }))
     if (e.argv.some(a => a.startsWith('--house='))) return ran(JSON.stringify({ ...status, lookingAt: 'pricing', houses: [{ house: 'work', forMe: 0, ask: null, home: true }] }))
     if (['look', 'switch', 'guide'].some(w => e.argv.includes(w))) return ran(JSON.stringify({ ok: true }))
@@ -205,6 +225,16 @@ const PANES: Pane[] = [
       { screen: 'a room not joined', status: ROOM_HOME, path: ['to-rooms', 'room-assign'] },
       { screen: 'new room', status: ROOM_HOME, path: ['to-rooms', 'new-room'], over: 'room home' },
       { screen: 'add people', status: ROOM_HOME, path: ['invite-top'], over: 'room home' },
+      // What /house-classic alone had, in this pane now.
+      { screen: 'setup', status: SETUP, path: [] },
+      { screen: 'setup, joining from a repo', status: SETUP, path: ['join-/code/docs'] },
+      { screen: 'setup, listed for the repo', status: LISTED, path: [] },
+      { screen: 'alone, offered to the repo', status: ONE, path: [] },
+      { screen: 'activity, listed with whom to ask', status: ASKED, path: [] },
+      { screen: 'add people, listed with whom to ask', status: ASKED, path: ['invite-top'], over: 'activity, listed with whom to ask' },
+      { screen: 'activity, just marked done', status: ACTIVITY, path: ['mv-seq_207_Prats-t-done'] },
+      { screen: 'activity, a reply', status: REPLY, path: [] },
+      { screen: 'activity, a reply, original opened', status: REPLY, path: ['original-207'] },
     ],
   },
   {

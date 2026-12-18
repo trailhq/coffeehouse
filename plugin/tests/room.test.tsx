@@ -18,6 +18,10 @@ const PANE = {
     view: {},
   },
 } as const
+// /house's own pane (house.tsx), which draws the ways in outside a
+// coffeehouse now (house-setup.tsx). The tests of them below were the
+// earlier pane's and keep its harness.
+const HOUSE = { ...PANE, requestId: 'house-next' } as const
 
 // A control the pane draws under a new key after each press (pressedKey in
 // room.tsx): found by its first key, whatever press it's on.
@@ -1145,7 +1149,7 @@ test('outside a room, /house lists your rooms and the ones your repos publish, a
   on('ui.log', () => ({ value: undefined }))
   const { filled, up } = await roomSession($, on, { status: () => status, step: argv => (argv.includes('rooms') ? ROOMS : undefined) })
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...HOUSE, surface: 'desktop' })
   const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
   for (const shown of ['Coffeehouse', "Your Claude asks your teammate's Claude directly.", "Join infra, this repo's coffeehouse", 'Invite a teammate', 'HAVE AN INVITE CODE?', 'COFFEEHOUSES YOU CAN JOIN', 'docs', '· From its repo', 'coffeehouse', "· You're in it from another folder: coffeehouse"]) expect(texts).toContain(shown)
   // A name and where it comes from, and no folder paths to read past.
@@ -1193,8 +1197,9 @@ test('outside a room, /house lists your rooms and the ones your repos publish, a
   expect(toasts.at(-1)).toBe('Joined infra as Ani')
   // In a coffeehouse now: the room pane takes the setup's place, one tab.
   expect(up).toEqual(['house-next'])
-  // In the room now: the pane shows it.
-  expect(await ui.find({ type: 'Text', text: /^IN THIS ROOM/ })).toBeTruthy()
+  // In the coffeehouse now: the pane shows it, the setup gone.
+  expect(await ui.find({ type: 'Button', key: 'invite-top' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'HAVE AN INVITE CODE?' })).toBeFalsy()
   await ui.unmount()
 })
 
@@ -1202,7 +1207,7 @@ test('a session with no folder lists the rooms but offers no Start', async ($, o
   const nowhere = { ...ROOMS, here: { ...ROOMS.here, label: 'scratch', path: '/tmp/Claude/scratch-workspaces/s', noFolder: true, repo: false, published: false }, open: [ROOMS.open[1]] }
   await roomSession($, on, { status: () => ({ inRoom: false }), step: argv => (argv.includes('rooms') ? nowhere : undefined) })
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const ui = await $.ui.mount({ ...HOUSE, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: 'This session has no folder. Open a project folder first.' })).toBeTruthy()
   expect(await ui.find({ type: 'Button', key: 'start' })).toBeFalsy()
   expect(await ui.find({ type: 'Text', text: 'COFFEEHOUSES YOU CAN JOIN' })).toBeTruthy()
@@ -1233,7 +1238,7 @@ test('outside a room, the pane reads the rooms from the folder the session moved
 
   await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...HOUSE, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: 'seen from /work' })).toBeTruthy()
 
   // Claude moves the session: a subagent finishing reads nothing; the main
@@ -1526,8 +1531,8 @@ test('/house history from the phone says so when the messages were never read, a
   said.reads.length = 0
   const got = await run($, 'history', FROM_PHONE)
   expect(got.text).toBe("☕ **Coffeehouse** · couldn't read the room's history: history is unreadable")
-  // One read chooses the pane and gives the phone its text; the room pane
-  // reads its own as it opens.
+  // One read gives the phone its text; the room pane reads its own as it
+  // opens.
   expect(said.reads.filter(a => a.includes('status')).length).toBe(2)
 })
 
@@ -1740,7 +1745,7 @@ test('a coffeehouse the relay lists for this repo is offered in place of Start, 
   const fresh = { here: { label: 'payments', path: '/work', shown: '~/work', noFolder: false, repo: true, published: false }, name: 'Asha', joined: [], open: [], listed }
   await roomSession($, on, { status: () => ({ inRoom: false }), step: argv => (argv.includes('rooms') ? fresh : undefined) })
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const ui = await $.ui.mount({ ...HOUSE, surface: 'terminal' })
   const texts = (await ui.findAll({ type: 'Text' })).map(t => String(t.text))
   expect(texts).toContain('This repo already has a coffeehouse')
   expect(texts).toContain('· 3 people')
@@ -1769,7 +1774,7 @@ test('with no coffeehouse, the pane is two steps: Start makes one here, open to 
   const fresh = { here: { label: 'infra', path: '/work', shown: '~/work', noFolder: false, repo: true, published: false }, name: null, joined: [], open: [] }
   const { up, closed } = await roomSession($, on, { status: () => status, step: argv => (argv.includes('rooms') ? fresh : undefined) })
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const ui = await $.ui.mount({ ...HOUSE, surface: 'terminal' })
   const texts = async () => (await ui.findAll({ type: 'Text' })).map(t => String(t.text))
   expect(await texts()).toEqual([
     'Coffeehouse',
@@ -1786,6 +1791,7 @@ test('with no coffeehouse, the pane is two steps: Start makes one here, open to 
     'HAVE AN INVITE CODE?',
     'Code',
     'Tab moves · Enter confirms · Esc cancels',
+    'Keyboard: ctrl+x tab, twice from the prompt',
   ])
   // The name is asked for only because none is known; nothing else is.
   await ui.press({ key: 'start' })
@@ -1796,13 +1802,14 @@ test('with no coffeehouse, the pane is two steps: Start makes one here, open to 
   expect(calls.at(-1)).toMatchObject({ tool: 'start', args: { name: 'Asha', visibility: 'public' } })
   // Left out, so the room is listed for its repo with whom to ask (#222).
   expect(calls.at(-1)?.args).not.toHaveProperty('share_with_repo')
-  // In a coffeehouse now: the room pane takes the setup's place, one tab.
-  expect(closed).toContain('room')
+  // In a coffeehouse now, in the same pane, the only one up.
+  expect(closed).not.toContain('room')
   expect(up).toEqual(['house-next'])
   // Started: the pane leads with the invite, its code already there.
   const after = await texts()
-  expect(after.slice(after.indexOf('Just you so far.'), after.indexOf('Just you so far.') + 4)).toEqual(['Just you so far.', 'Coffeehouse code', 'K7QM-4XPA-9RTW-HD3F', 'Send it to a teammate by DM.'])
-  expect(await keyed(ui, 'copy-invite')).toBeTruthy()
+  const at = after.indexOf('Just you so far. Send a teammate this:')
+  expect(after.slice(at, at + 3)).toEqual(['Just you so far. Send a teammate this:', 'K7QM-4XPA-9RTW-HD3F', 'Send it to a teammate by DM.'])
+  expect(await keyed(ui, 'alone-copy')).toBeTruthy()
   await ui.unmount()
 })
 
@@ -1810,7 +1817,7 @@ test('with a name already known, Start asks for nothing', async ($, on) => {
   const known = { here: { label: 'infra', path: '/work', shown: '~/work', noFolder: false, repo: true, published: false }, name: 'Asha', joined: [], open: [] }
   await roomSession($, on, { status: () => ({ inRoom: false }), step: argv => (argv.includes('rooms') ? known : undefined) })
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const ui = await $.ui.mount({ ...HOUSE, surface: 'terminal' })
   expect(await ui.find({ type: 'Input', key: 'start-name' })).toBeFalsy()
   expect((await ui.find({ type: 'Button', key: 'start' }))?.props.label).toBe('Start as Asha')
   await ui.unmount()
@@ -1903,7 +1910,7 @@ test("when Start can't reach the server, the toast says so plainly and names no 
   const known = { here: { label: 'infra', path: '/work', shown: '~/work', noFolder: false, repo: true, published: false }, name: 'Asha', joined: [], open: [] }
   await roomSession($, on, { status: () => ({ inRoom: false }), step: argv => (argv.includes('rooms') ? known : undefined) })
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const ui = await $.ui.mount({ ...HOUSE, surface: 'terminal' })
   await ui.press({ key: 'start' })
   expect(toasts.at(-1)).toBe("Coffeehouse couldn't reach its server, so nothing was started. Check your connection and press Start again.")
   await ui.unmount()
@@ -2062,7 +2069,7 @@ test('each form in the pane opens with the keyboard in its first field', async (
     const fresh = { here: { label: 'infra', path: '/work', shown: '~/work', noFolder: false, repo: true, published: false }, name: null, joined: [], open: [] }
     await roomSession($, on, { status: () => ({ inRoom: false }), step: argv => (argv.includes('rooms') ? fresh : undefined) })
     await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    const ui = await $.ui.mount({ ...HOUSE, surface: 'terminal' })
     const got = await fields(ui)
     expect(got[0]).toEqual({ key: 'start-name', focus: true })
     expect(got.filter(f => f.focus)).toHaveLength(1)

@@ -392,6 +392,18 @@ declare module 'claude-code' {
       // Waiting on items the person pressed Done on: hidden on this computer
       // only, since Waiting on is theirs alone. Nothing is sent.
       houseStopped: string[]
+      // Outside a coffeehouse, the ways in, as the pane read them (or, in
+      // one, whether its repo could be offered it); the repo's coffeehouse
+      // being joined; the name typed for start or join, and what was wrong
+      // with it.
+      houseSetup: Shaped<RoomsHere | null>
+      houseJoining: Shaped<OpenRoom | null>
+      houseSetupName: string | null
+      houseStartError: string | null
+      // The message last marked ✓ done in the room pane, for its Undo line;
+      // and the replies whose original is opened whole.
+      houseLastDone: Shaped<{ seq: number; from: string; room?: string } | null>
+      houseOriginals: number[]
     }
   }
 }

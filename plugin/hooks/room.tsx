@@ -123,6 +123,9 @@ const ROOM_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/
 export const FORM_KEYS = 'Tab moves · Enter confirms · Esc cancels'
 // A name start and join take.
 const PLAIN_NAME = /^[A-Za-z0-9 .'_-]{1,32}$/
+export const plainName = (name: string): boolean => PLAIN_NAME.test(name)
+export const NAME_RULE = "Use 1 to 32 plain letters, digits, spaces or . ' _ -"
+export const NAME_FIRST = 'Type the name teammates should see first.'
 
 async function projectDir($: EngineInterface): Promise<string> {
   return (await read($, home)) ?? (await sessionRoot($))
@@ -423,6 +426,7 @@ async function poll($: EngineInterface, withRooms = false): Promise<RoomView> {
 // an event it doesn't know stops this whole hooks module loading, so the
 // pane, the headline and wakes would all be gone.
 async function followFolder($: EngineInterface): Promise<void> {
+  await roomActions.followHouse().catch(() => undefined)
   if (paneOpen && (await read($, room))?.kind !== 'room' && (await projectDir($)) !== roomsReadFor) {
     await poll($, true)
   }
@@ -785,14 +789,18 @@ async function confirmJoin($: EngineInterface, entry: OpenRoom, typed: string, g
 // or the older up1. text. Only its shape is checked here; join reads it.
 // A relay's host names a domain (a dot), a port, or localhost, as join reads it.
 const CODE_SHAPE = /^(?:(?:https?:\/\/)?(?:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?::\d{1,5})?|[A-Za-z0-9.-]+:\d{1,5}|localhost)\/)?[0-9A-Za-z]{4}(?:[\s-]*[0-9A-Za-z]{4}){3}$/
-async function joinInvite($: EngineInterface, value: string, name: string | null): Promise<void> {
+export function joinCommand(value: string, name: string | null): string | null {
   const pasted = value.trim()
   // Spaces in a code would split the command's arguments: dashes instead.
   const invite = CODE_SHAPE.test(pasted) ? pasted.replace(/\s+/g, '-') : pasted
-  if (!CODE_SHAPE.test(pasted) && !/^up1\.[A-Za-z0-9_-]+$/.test(pasted)) {
-    return void $.ui.toast('Paste the invite code, like K7QM-4XPA-9RTW-HD3F.', { timeoutMs: 6000 })
-  }
-  await $.prompt.fill({ text: `/coffeehouse:join ${invite}${name ? ` ${name}` : ''}` })
+  if (!CODE_SHAPE.test(pasted) && !/^up1\.[A-Za-z0-9_-]+$/.test(pasted)) return null
+  return `/coffeehouse:join ${invite}${name ? ` ${name}` : ''}`
+}
+export const PASTE_A_CODE = 'Paste the invite code, like K7QM-4XPA-9RTW-HD3F.'
+async function joinInvite($: EngineInterface, value: string, name: string | null): Promise<void> {
+  const text = joinCommand(value, name)
+  if (!text) return void $.ui.toast(PASTE_A_CODE, { timeoutMs: 6000 })
+  await $.prompt.fill({ text })
 }
 
 // Start a coffeehouse, pressed: the press is the person's yes. It is made
@@ -1117,7 +1125,8 @@ const nothingToFollow = async (): Promise<void> => {}
 const noCafe = async (): Promise<boolean> => false
 // One Coffeehouse pane at a time: each file closes its own pane for the
 // other's open (closeClassic is this file's, closeHouse house.tsx's).
-export const roomActions = { open: notStarted, house: notStarted, follow: nothingToFollow, cafe: nothingToFollow, cafeHere: noCafe, closeClassic: nothingToFollow, closeHouse: nothingToFollow }
+const nothingChanged = async (_said: string): Promise<void> => {}
+export const roomActions = { open: notStarted, house: notStarted, follow: nothingToFollow, cafe: nothingToFollow, cafeHere: noCafe, closeClassic: nothingToFollow, closeHouse: nothingToFollow, followHouse: nothingToFollow, houseChanged: nothingChanged }
 
 // Closes this file's pane if it is up: the engine's record, so one left up
 // across a reload is found too.
@@ -1134,17 +1143,14 @@ async function toHouse($: EngineInterface, view: RoomView): Promise<void> {
   await roomActions.house()
 }
 
-// /house and the line above the prompt: in a room, the room pane
-// (house.tsx); outside one, this file's pane, whose forms start or join one.
-// If the room pane can't open, this one does.
+// /house and the line above the prompt: the room pane (house.tsx), in a
+// coffeehouse or outside one, where it starts or joins one. If it can't
+// open, this file's pane does.
 async function openPane($: EngineInterface): Promise<void> {
-  const view = await poll($)
-  if (view.kind === 'room') {
-    try {
-      return await roomActions.house()
-    } catch {
-      // This file's pane, below.
-    }
+  try {
+    return await roomActions.house()
+  } catch {
+    // This file's pane, below.
   }
   await openRoom($)
 }
@@ -1186,6 +1192,8 @@ export const roomHooks: Hooks = on => {
   roomActions.cafeHere = noCafe
   roomActions.closeClassic = nothingToFollow
   roomActions.closeHouse = nothingToFollow
+  roomActions.followHouse = nothingToFollow
+  roomActions.houseChanged = nothingChanged
 
   // The pane's start, registered here so this file passes $ only to its own
   // functions, as the plugin directory requires. A module may hook
@@ -1228,10 +1236,8 @@ export const roomHooks: Hooks = on => {
       return { text: paneTrouble ? `${CARD} · the pane couldn't open on your computer: ${paneTrouble}` : OLD_ENGINE_TEXT, isTextDisplayOnly: true }
     }
     const wantsHistory = String(e.args ?? '').trim().toLowerCase() === 'history'
-    // The pane's own read when it opened; read again if opening it failed.
-    // The read that chose the pane, which /house made; read again if
-    // opening it failed.
-    const view = (paneTrouble ? null : await read($, room)) ?? (await readRoom($))
+    // Read now for the phone: the room pane reads its own as it opens.
+    const view = await readRoom($)
     const text = await roomAsText($, view, wantsHistory)
     return { text: paneTrouble ? `${text}\n\n_The pane couldn't open on your computer: ${paneTrouble}_` : text, isTextDisplayOnly: true }
   })
@@ -1254,6 +1260,7 @@ export const roomHooks: Hooks = on => {
     const said = typeof (done as { text?: unknown })?.text === 'string' ? ((done as { text: string }).text) : ''
     const fresh = inviteMessages(said)
     await update($, madeInvite, () => (fresh ? { ...fresh, oneTime: /works once/.test(said) } : null)).catch(() => undefined)
+    await roomActions.houseChanged(said).catch(() => undefined)
     const view = await poll($, true).catch(() => null)
     if (view) await toHouse($, view).catch(() => undefined)
     return done

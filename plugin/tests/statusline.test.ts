@@ -333,7 +333,7 @@ test('outside a room the line says Coffeehouse is here, and its button opens the
   expect(await lineOf(ui)).toBe('☕️ Coffeehouse · Start a coffeehouse for this project and invite a teammate')
   expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Start /house')
   await ui.press({ key: 'room' })
-  expect(shown.opened).toEqual(['room'])
+  expect(shown.opened).toEqual(['house-next'])
   expect(shown.toasts).toEqual([])
   expect(shown.prompts).toEqual([])
   await ui.unmount()
@@ -476,7 +476,7 @@ test('with Welcome on the line, the line still opens the pane and /house keeps i
   expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('/house')
   await ui.press({ key: 'room' })
   await ui.press({ key: 'room-line' })
-  expect(shown.opened).toEqual(['room', 'room'])
+  expect(shown.opened).toEqual(['house-next', 'house-next'])
   expect(shown.late).toEqual([])
   await ui.unmount()
 })
@@ -490,7 +490,7 @@ test('in a room inside the coffeehouse, the line keeps Open the coffeehouse /hou
   expect(await lineOf(ui)).toBe('☕️ ● #pricing · Active: Asha · all caught up · 2 new in main')
   expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Open the coffeehouse /house')
   await ui.press({ key: 'room' })
-  expect(shown.opened).toEqual(['room'])
+  expect(shown.opened).toEqual(['house-next'])
   await ui.unmount()
 })
 
@@ -824,9 +824,9 @@ test('the whole line opens the pane, and so does its label, Open the coffeehouse
   expect(shown.opened).toEqual([])
 
   await ui.press({ key: 'room-line' })
-  expect(shown.opened).toEqual(['room'])
+  expect(shown.opened).toEqual(['house-next'])
   await ui.press({ key: 'room' })
-  expect(shown.opened).toEqual(['room', 'room'])
+  expect(shown.opened).toEqual(['house-next', 'house-next'])
   // The bar draws the same line and nothing under it: no question, no reply, no list.
   expect((await ui.findAll({ type: 'Text' })).map((t: any) => t.text).join('\n')).not.toMatch(/should the page stay up\?|taking track 4$/)
   expect(shown.prompts).toEqual([])
