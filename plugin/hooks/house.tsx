@@ -139,6 +139,23 @@ async function stopWaiting($: EngineInterface, x: Move): Promise<void> {
   await $.store.set(STOPPED_KEY, next).catch(() => $.ui.toast('Couldn’t keep that for next time; it holds for now.'))
   $.ui.toast(`Not waiting on ${x.who} any more`, { timeoutMs: 4000 })
 }
+// Done on a For you item that opens your own message: check-inbox keeps it
+// cleared for the coffeehouse on screen, so the counts and the line above the
+// prompt leave it out too. Nothing goes to the room.
+async function clearMove($: EngineInterface, x: Move, after: string): Promise<void> {
+  if (!x.clear) return
+  const failed = (why = '') => $.ui.toast(`Couldn’t clear that from For you${why ? `: ${why}` : '.'}`, { timeoutMs: 8000 })
+  try {
+    const got = (await checkInbox($, ['clear-move', x.clear, ...lookFlags(await read($, viewing))])) as { ok?: boolean }
+    if (!got.ok) return void failed()
+    // One you had added to is drawn from `kept` as well.
+    await update($, kept, k => k.filter(y => !sameMove(y.move, x)))
+    await poll($)
+    await focusIn($, after)
+  } catch (err) {
+    failed(oneLine(err instanceof Error ? err.message : String(err)))
+  }
+}
 // Clear on a message Sent for you, or Clear all: check-inbox takes it off the
 // list it keeps in this folder's state (the coffeehouse on screen's), so it
 // is gone in every session here. Nothing goes to the room.
@@ -1430,6 +1447,7 @@ export const houseHooks: Hooks = on => {
           })(),
         react: (m, what) => void react($, m, what),
         stopWaiting: x => void stopWaiting($, x),
+        clearMove: (x, after) => void clearMove($, x, after),
         clearSent: (seq, older, after) => void clearSent($, seq, older, after),
         // In another coffeehouse, the words for Claude say which.
         chat: m => void fill($, replyStart(m.from, m.kind, m.seq, m.from === me).replace(/ with: $/, `${there} with: `)),

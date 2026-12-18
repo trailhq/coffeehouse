@@ -345,6 +345,9 @@ export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set
   // (`repliedTo`), so the pane can say "replied to" in any room, and the
   // thread's first message (`thread`), so a reply from the pane goes to the
   // thread even when the pane's history starts after it.
+  // A review on GitHub of my pull request opens my own message, which can't
+  // be marked done (`clear`): what the pane's Done keeps to take the item off
+  // my list. It names the review, so a newer one shows.
   const whole = (x) => {
     const m = bySeq.get(x.seq);
     const to = m?.reply_to ? bySeq.get(m.reply_to)?.from : undefined;
@@ -353,11 +356,12 @@ export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set
       ...x,
       from: m?.from ?? x.who,
       body: String(m?.body ?? "").slice(0, 2000),
+      ...(m?.from === me && x.pr ? { clear: `${x.pr.url}|${x.who}@${x.at}` } : {}),
       ...(to ? { repliedTo: to } : {}),
       ...(root && root !== m ? { thread: { seq: root.seq, from: root.from, kind: root.kind } } : {}),
     };
   };
-  return { yours: once(yours).map(whole), waiting: once(waiting).map(whole), closed: [...shut.values()] };
+  return { yours: once(yours).map(whole), waiting: once(waiting).map(whole).map(({ clear, ...x }) => x), closed: [...shut.values()] };
 }
 
 function reviewed(base, r, pr, prOut, name, { names, signedIn, now }) {
