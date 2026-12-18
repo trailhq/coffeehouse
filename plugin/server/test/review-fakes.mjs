@@ -15,6 +15,8 @@ export const pr = (n) => `https://github.com/acme/app/pull/${n}`;
 export const LOGIN = "sam";
 // Claude Code's question whether to trust a review copy, as its screen had it.
 export const TRUST_SCREEN = fs.readFileSync(new URL("./fixtures/trust-question.txt", import.meta.url), "utf8");
+// The same of the folder the review is written in, given with --add-dir.
+export const ADDED_FOLDER_SCREEN = fs.readFileSync(new URL("./fixtures/trust-added-folder.txt", import.meta.url), "utf8");
 const ID_VAR = "COFFEEHOUSE_REVIEW_SESSION";
 
 // The folder is a checkout of acme/app, the repository of every request here
