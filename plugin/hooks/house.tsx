@@ -88,7 +88,9 @@ async function keepReplied($: EngineInterface, v: RoomView | null, seq: number, 
   const move = v.moves.yours[at]
   if (!move) return
   const replied = { kind: 'replied' as const, by: me ?? 'You', ago: 'just now' }
-  const marked = { ...move, acted: [...(move.acted ?? []).filter(a => a.kind !== 'replied' || a.by !== replied.by), replied] }
+  // Its held draft, if it had one, went or was overtaken: not offered again.
+  const { draft: _sent, ...rest } = move
+  const marked = { ...rest, acted: [...(move.acted ?? []).filter(a => a.kind !== 'replied' || a.by !== replied.by), replied] }
   await update($, kept, k => [...k.filter(x => !sameMove(x.move, move)), { move: marked, at }])
 }
 // Done on a Waiting on item: Waiting on is the person's alone, so it is
@@ -454,7 +456,9 @@ async function clearTarget($: EngineInterface): Promise<void> {
 // the room. `box` is the field the words were typed in, the one emptied once
 // they go: the box at the foot replies too while a message is open, so who
 // gets the words doesn't say which box held them.
-async function sendFromPane($: EngineInterface, typed: string, target: Target, box: SendBox = 'foot'): Promise<void> {
+// `consent`: what the press was, where it wasn't typing (Send on a reply
+// Claude drafted).
+async function sendFromPane($: EngineInterface, typed: string, target: Target, box: SendBox = 'foot', consent?: string): Promise<void> {
   const body = typed.trim()
   if (!body || (await read($, sending))) return
   const v = await read($, view)
@@ -481,7 +485,7 @@ async function sendFromPane($: EngineInterface, typed: string, target: Target, b
   const failed = (why: string) => say(`Couldn't send to ${who}: ${why}`)
   await update($, sending, () => true)
   try {
-    const { said, isError } = await callServer($, 'send', args, `The user typed this message in the Coffeehouse pane${house ? `, showing their coffeehouse "${house}",` : ''} and pressed Send.`)
+    const { said, isError } = await callServer($, 'send', args, consent ?? `The user typed this message in the Coffeehouse pane${house ? `, showing their coffeehouse "${house}",` : ''} and pressed Send.`)
     if (isError) return void failed(oneLine(said) || 'the server refused it')
     // Not sent: the words stay in the box.
     const notYet = notSentYet(said, `Your ${r ? 'reply' : 'message'} to ${who}`)
@@ -965,13 +969,26 @@ export const houseHooks: Hooks = on => {
             // For you's note is this folder's: not for another coffeehouse.
             if (!there) await noteStarted($, v.room ?? 'main', m.seq, 'draft')
           })(),
-        sendDraft: (m, text) => void sendFromPane($, text, { reply: m }, 'reply'),
-        editDraft: (m, text) =>
+        // Send on a reply Claude drafted: the press is the person's yes to the
+        // words the card shows whole, as /house-classic's Send. The ring goes
+        // to `after` once it's gone (the Send goes with the draft).
+        sendDraft: (m, text, after) => {
+          replyOpener = after ?? lastPressed
+          void sendFromPane($, text, { reply: m }, 'reply', `The user pressed Send on the suggested reply to ${m.from}'s ${m.kind === 'ask' ? 'question' : 'message'} in the Coffeehouse pane${showing ? `, showing their coffeehouse "${showing.house}"` : ''}.`)
+        },
+        editDraft: (m, text, after, foot) =>
           void (async () => {
-            // The draft opens in the reply box under the message.
-            replyOpener = lastPressed
-            await update($, replyTo, () => m)
+            // The draft opens in the reply box under the message, or on an
+            // opened message in the box at the foot, which replies to it.
+            // Sent or put away, the ring goes to `after`: Edit goes with it.
+            replyOpener = after ?? lastPressed
             await update($, askTo, () => null)
+            if (foot) {
+              await update($, replyTo, () => null)
+              await setFoot($, text)
+              return void (await focusIn($, 'say'))
+            }
+            await update($, replyTo, () => m)
             await setReply($, text)
             await focusIn($, `reply-${m.seq}`)
           })(),
