@@ -1484,7 +1484,15 @@ export const headlineHooks: Hooks = on => {
     // the sentence gives way instead.
     const keepWord = headline.outside !== undefined && e.props.bodyColumns >= NARROW_BAND
     const label = welcome || keepWord || [...lineText(layout(headline))].length + 1 <= beside(wide) ? wide : command
-    const line = layout(headline, beside(label))
+    let line = layout(headline, beside(label))
+    // With no coffeehouse the sentence has nothing to drop, and a button
+    // draws its words whole, wrapping to a second row: the engine then drops
+    // the line for a pane open above it (an 80x30 window). Cut to one row.
+    const room = beside(label) - 1
+    if (headline.outside !== undefined && room > 1 && [...lineText(line)].length > room) {
+      const keep = room - ([...lineText(line)].length - [...line.main].length) - 1
+      if (keep > 0) line = { ...line, main: `${[...line.main].slice(0, keep).join('').trimEnd()}…` }
+    }
     const dim = (text: string) => (text ? h(Text, { dimColor: true }, text) : null)
     // A name in the main item is drawn bold, the rest as the line's tone.
     const cut = headline.strong ? line.main.indexOf(headline.strong) : -1
