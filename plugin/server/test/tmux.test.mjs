@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { TRUST_QUESTION, killSession, paneText, sessionAlive, startSession, tmuxAvailable } from "../src/tmux.mjs";
+import { spawnSync } from "node:child_process";
+import { TRUST_QUESTION, killSession, paneText, sessionAlive, startSession, tmuxAvailable, withSocket } from "../src/tmux.mjs";
 
 const recorder = (answer = () => ({ code: 0, stdout: "", stderr: "" })) => {
   const calls = [];
@@ -43,11 +44,11 @@ test("sessionAlive, paneText and killSession", () => {
   assert.equal(sessionAlive("n", recorder(() => ({ code: 1, stdout: "", stderr: "" })).runner), false);
   const ok = recorder(() => ({ code: 0, stdout: "hello\n", stderr: "" }));
   assert.equal(paneText("n", ok.runner), "hello\n");
-  assert.deepEqual(ok.calls[0], ["tmux", "-L", "coffeehouse", "capture-pane", "-p", "-t", "n"]);
+  assert.deepEqual(ok.calls[0], ["tmux", "-L", "coffeehouse", "capture-pane", "-p", "-t", "=n:"]);
   assert.equal(paneText("n", recorder(() => ({ code: 1, stdout: "x", stderr: "" })).runner), "");
   const k = recorder();
   killSession("n", k.runner);
-  assert.deepEqual(k.calls[0], ["tmux", "-L", "coffeehouse", "kill-session", "-t", "n"]);
+  assert.deepEqual(k.calls[0], ["tmux", "-L", "coffeehouse", "kill-session", "-t", "=n"]);
 });
 
 test("a runner that throws is a failure, not a crash", () => {
@@ -62,14 +63,51 @@ test("the trust question is recognised", () => {
   assert.ok(TRUST_QUESTION.test("Do you trust this folder?"));
 });
 
+test("tmuxAvailable needs tmux 3.2 or newer, and takes an unreadable version as new enough", () => {
+  const v = (out) => tmuxAvailable(() => ({ code: 0, stdout: out, stderr: "" }));
+  assert.equal(v("tmux 3.4\n"), true);
+  assert.equal(v("tmux next-3.5\n"), true);
+  assert.equal(v("tmux 3.3a\n"), true);
+  assert.equal(v("tmux 3.2\n"), true);
+  assert.equal(v("tmux 3.1c\n"), false);
+  assert.equal(v("tmux 2.9\n"), false);
+  assert.equal(v("tmux master\n"), true);
+  assert.equal(tmuxAvailable(() => ({ code: 1, stdout: "", stderr: "" })), false);
+});
+
+// Real sessions run on a tmux server of the test's own, never Coffeehouse's.
+const socket = `coffeehouse-test-${process.pid}`;
+const real = withSocket(socket);
+const sleeper = (name) => startSession({ name, cwd: "/tmp", argv: ["sh", "-c", "echo pane-of-" + name + "; sleep 30"], env: { X: "1" } }, real);
+
 test("real tmux: start, exists, kill", { skip: !tmuxAvailable() }, () => {
-  const name = `coffeehouse-test-${process.pid}`;
+  const name = "review-a";
   try {
-    assert.equal(startSession({ name, cwd: "/tmp", argv: ["sleep", "30"], env: { X: "1" } }), "started");
-    assert.equal(sessionAlive(name), true);
-    assert.equal(startSession({ name, cwd: "/tmp", argv: ["sleep", "30"] }), "exists");
+    assert.equal(sleeper(name), "started");
+    assert.equal(sessionAlive(name, real), true);
+    assert.equal(sleeper(name), "exists");
+    killSession(name, real);
+    assert.equal(sessionAlive(name, real), false);
   } finally {
-    killSession(name);
+    spawnSync("tmux", ["-L", socket, "kill-server"]);
   }
-  assert.equal(sessionAlive(name), false);
+});
+
+test("real tmux: a name is never taken for another that starts with it", { skip: !tmuxAvailable() }, () => {
+  try {
+    assert.equal(sleeper("review-x-10"), "started");
+    assert.equal(sessionAlive("review-x-1", real), false);
+    assert.equal(paneText("review-x-1", real), "");
+    assert.equal(sleeper("review-x-1"), "started");
+    killSession("review-x-1", real);
+    assert.equal(sessionAlive("review-x-1", real), false);
+    assert.equal(sessionAlive("review-x-10", real), true);
+    killSession("review-x-2", real);
+    killSession("review-x-1", real);
+    assert.equal(sessionAlive("review-x-10", real), true);
+    for (let i = 0; i < 20 && !paneText("review-x-10", real).includes("pane-of-review-x-10"); i++) spawnSync("sleep", ["0.1"]);
+    assert.match(paneText("review-x-10", real), /pane-of-review-x-10/);
+  } finally {
+    spawnSync("tmux", ["-L", socket, "kill-server"]);
+  }
 });

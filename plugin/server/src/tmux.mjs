@@ -26,7 +26,19 @@ function run(runner, args) {
   }
 }
 
-export const tmuxAvailable = (runner = defaultRunner) => run(runner, ["-V"]).code === 0;
+// A runner that uses another tmux server, for tests that start real sessions.
+export const withSocket = (socket, runner = defaultRunner) => (cmd, args) =>
+  runner(cmd, args[0] === "-L" ? ["-L", socket, ...args.slice(2)] : args);
+
+// new-session -e needs tmux 3.2. "tmux 3.4", "tmux next-3.5" and "tmux 3.3a" are
+// all seen; a version that can't be read is taken as new enough.
+export function tmuxAvailable(runner = defaultRunner) {
+  const r = run(runner, ["-V"]);
+  if (r.code !== 0) return false;
+  const m = /(\d+)\.(\d+)/.exec(r.stdout);
+  if (!m) return true;
+  return Number(m[1]) > 3 || (Number(m[1]) === 3 && Number(m[2]) >= 2);
+}
 
 // Starts `argv` in a detached session of its own. One call, so it is also the
 // check that the name is free: a session by that name already there is
@@ -39,13 +51,15 @@ export function startSession({ name, cwd, argv, env = {} }, runner = defaultRunn
   return { error: r.stderr.trim() || `tmux exited ${r.code}` };
 }
 
-export const sessionAlive = (name, runner = defaultRunner) => run(runner, [...SOCKET, "has-session", "-t", name]).code === 0;
+// Targets are exact (`=name`): tmux otherwise falls back to a prefix match, so
+// the review of #1 would find, read and kill the one of #10.
+export const sessionAlive = (name, runner = defaultRunner) => run(runner, [...SOCKET, "has-session", "-t", `=${name}`]).code === 0;
 
 export function paneText(name, runner = defaultRunner) {
-  const r = run(runner, [...SOCKET, "capture-pane", "-p", "-t", name]);
+  const r = run(runner, [...SOCKET, "capture-pane", "-p", "-t", `=${name}:`]);
   return r.code === 0 ? r.stdout : "";
 }
 
 export function killSession(name, runner = defaultRunner) {
-  run(runner, [...SOCKET, "kill-session", "-t", name]);
+  run(runner, [...SOCKET, "kill-session", "-t", `=${name}`]);
 }
