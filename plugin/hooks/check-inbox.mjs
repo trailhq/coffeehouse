@@ -83,7 +83,6 @@ import { PR_DAYS, movesOf, prRefOf, roomRepo } from "../server/src/moves.mjs";
 import { NAMED_AT_ONCE, mayName, whereOf, addPerson, answerFor, answersAsker, answersSomeone, coversName, coversPerson, namedAsksToAnswer, namedOnly, actsFor, actsMayReply, shownInTurn, shownToActs, actsForNames, logActed, logActedTool } from "../server/src/people.mjs";
 import { MODES, answersHere, asksToAnswer, decides, decisionWaiting, looksSecret, modeOf, noteSentForYou, okayFor, passedOn, returnOkay, sentForYou, setMode, takeOkay } from "../server/src/mode.mjs";
 import { originUrl, repoTop } from "../server/src/repo.mjs";
-import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
 import { backgroundReviews, claudeHere, holdReviewer, nextReview, reviewsToStart, runReview } from "../server/src/background.mjs";
 import { heldReviews, insideDir, prName, readyToApprove, reviewAsksOpen, reviewAsksWaiting, reviewOf, reviewsRoot } from "../server/src/review.mjs";
 import { vetSkill } from "../server/src/review-skill.mjs";
@@ -164,7 +163,7 @@ const NEWCOMER_MS = 10 * 60 * 1000;
 let emitted = false;
 // Your other coffeehouses with their For you, once read (otherHousesForYou).
 let otherHousesRead = null;
-const fromMod = ["heard", "status", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "unlist", "inside", "skill", "review-start", "review-run", "reviewer", "switch", "look", "prs", "guide", "share-context"].includes(event);
+const fromMod = ["heard", "status", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "unlist", "inside", "skill", "review-start", "review-run", "reviewer", "switch", "look", "prs", "guide", "share-context", "started", "note-offer", "work"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 // The session's folder, as its hooks see it: the one it's in now, wherever
@@ -778,13 +777,6 @@ if (event === "session") {
     // another turn's is never read as this one's.
     store.updateHookState({ wakeRulesAt: Date.now(), wakeMode: { seq: store.hookState().wakeSeq ?? null, session: input.session_id ?? null, mode: typeof input.permission_mode === "string" ? input.permission_mode : null } });
   }
-  // The move offer, once per offer, and only to a turn someone typed: the
-  // move needs the person's yes.
-  const move = pendingMove(store.state(), room);
-  if (move && !isShortWake(input.prompt) && store.hookState().moveOffered !== moveKey(move)) {
-    lines.push(moveOffer(move));
-    store.updateHookState({ moveOffered: moveKey(move) });
-  }
   // Who joined or left since Claude was last told. The status line already
   // shows the person; without this, Claude's picture of the room lags theirs.
   const online = store.state().members.filter((m) => m !== room.name && isPlainName(m)).sort();
@@ -1018,13 +1010,6 @@ function startLines({ late = false } = {}) {
   const news = quiet ? [] : store.elsewhere().filter((e) => e.unread);
   if (news.length) lines.push(`In their other rooms: ${news.map((e) => `${e.unread} new in "${e.name}"${e.forMe ? ` (${e.forMe} for you)` : ""}`).join(", ")}.`);
   if (others.length && !late) lines.push(presenceLine(store.state(), room.name, { show: q }));
-  // The server found the room's saved relay gone: offer the move, once per
-  // move, so a person who said no isn't asked every session.
-  const move = pendingMove(store.state(), room);
-  if (move && !quiet && store.hookState().moveOffered !== moveKey(move)) {
-    lines.push(moveOffer(move));
-    store.updateHookState({ moveOffered: moveKey(move) });
-  }
   const houses = yourOtherHouses();
   if (houses.length) lines.push(`Your user's other coffeehouses on this computer: ${houses.map((h) => JSON.stringify(h)).join(", ")}. To read, send or react in one, name it as house in the inbox, send, react or room tool; nothing there wakes this session.`);
   noteRoomTold();

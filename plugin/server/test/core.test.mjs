@@ -520,17 +520,18 @@ function connectTo(url) {
   return conn;
 }
 
-test("a connection the relay stopped answering is dropped, and a queued send goes out on the next", async () => {
+test("a connection the relay stopped answering is dropped, and a send it never confirmed isn't sent again on the next", async () => {
   const relay = await fakeRelay(false);
   const conn = connectTo(relay.url);
   await new Promise((r) => setTimeout(r, 30));
-  conn.send({ kind: "tell", body: "hello" }, 50); // into a connection that's already dead
+  const sent = conn.send({ kind: "tell", body: "hello" }, 50); // into a connection that's already dead
+  await assert.rejects(sent, /may still have arrived/);
   await new Promise((r) => setTimeout(r, 1500));
   conn.close();
   relay.close();
   assert.ok(relay.seen.connections >= 2, `reconnected (${relay.seen.connections} connections)`);
   const sends = relay.seen.frames.filter((f) => f.frame.type === "send");
-  assert.ok(sends.some((f) => f.connection >= 2), "the queued send was resent after reconnecting");
+  assert.ok(!sends.some((f) => f.connection >= 2), "the person was told it may not have gone, so it isn't sent behind their back");
 });
 
 test("a reconnect marks who is online unknown until the relay's presence frame", async () => {
@@ -913,6 +914,22 @@ test("the pane reads the folder the session's hooks recorded, the one the server
   assert.equal(boundProjectDir(home, pid), moved);
   // Without the session's process id, the folder it started in, as before.
   assert.match(names(pane({ CLAUDE_PID: "" })), /Aarsh/);
+});
+
+test("the pane's own steps (started, note-offer, work) never move the session back to the folder it started in", () => {
+  const home = tmpHome();
+  const started = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-started-"));
+  const moved = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-moved-"));
+  for (const dir of [started, moved]) new Store(home, dir).saveRoom({ relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" });
+  const pid = String(process.pid);
+  bindSession(home, pid, moved);
+  for (const args of [["started", "main", "5", "review"], ["note-offer", "design"], ["work"]]) {
+    execFileSync(process.execPath, [HOOK, ...args], {
+      input: "",
+      env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: "", CLAUDE_PROJECT_DIR: started, CLAUDE_PID: pid, CLAUDE_PLUGIN_DATA: "" },
+    });
+    assert.equal(boundProjectDir(home, pid), moved, `${args[0]} kept the session where it is`);
+  }
 });
 
 test("the status the headline reads names people and quotes them, and carries no unseen list", () => {
@@ -1502,7 +1519,7 @@ test("a sent review field goes out sealed, and a plugin from before it still rea
   const conn = connectTo(relay.url);
   try {
     await new Promise((r) => setTimeout(r, 150));
-    conn.send({ kind: "ask", body: "Please review PR 12", to: ["Sam"], review: REVIEW }, 50);
+    conn.send({ kind: "ask", body: "Please review PR 12", to: ["Sam"], review: REVIEW }, 50).catch(() => {});
     await new Promise((r) => setTimeout(r, 150));
     const frame = relay.seen.frames.map((f) => f.frame).find((f) => f.type === "send");
     // Only which usage event it is and who sent it travel outside the sealed payload: nothing of the review does.

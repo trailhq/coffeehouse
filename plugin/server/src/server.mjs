@@ -32,7 +32,7 @@ const askedReviews = askedReviewCache();
 import { checkoutReview, reviewSearchRoots, removeCopy, reviewChecks, reviewDiff, reviewFile, runCheck } from "./review-copy.mjs";
 import { AGENT_LABEL, agentTag, clientFeatures, experimentalWakeDeclared, hint, installText, inviteReply, inviteText, isClaudeCode, isPlaceholderName, PLACEHOLDER_NAME, messageLabel, placeholderNameAnswer, plainClient, recipientName } from "./agent.mjs";
 import { environment, feedbackLink, feedbackReport, feedbackTemplate, fileIssue, githubRepo, leakIn, repositoryOf } from "./feedback.mjs";
-import { BUILT_IN_RELAY, moveKey, moveOffer, moveRoom, moveTarget, pendingMove, relayMove, undoMove } from "./relay-move.mjs";
+import { BUILT_IN_RELAY } from "./relays.mjs";
 import { countsOff as countsOffIn } from "./pr-report.mjs";
 import { REPO_ROOM_FILES, badgeLink, badgeUrl, encodeInvite, githubRemoteRepo, inviteLink, newRoomRelay, relayPrefix, repoInvite } from "./invite.mjs";
 import { pollDeviceFlow, relayGitHub, signInToRelay, startDeviceFlow } from "./github.mjs";
@@ -194,14 +194,8 @@ function connect(room) {
   });
   connection.connect();
   // Once in, list the room under this folder's repo, if this member should.
-  // Not in: see whether the room's relay is gone, to offer a move. In: any
-  // such offer was wrong or is stale (the address answered after all).
   void connected(15_000)
-    .then((ok) => {
-      if (!ok) return checkRelayGone(room);
-      if (store.state().relayGone) store.updateState({ relayGone: null });
-      return registerRoom();
-    })
+    .then((ok) => (ok ? registerRoom() : null))
     .catch((err) => log(`coffeehouse: after connecting: ${err.message}`));
   // A public room's creator keeps a code, so the room can go in the repo by
   // its code (see publishRoom) even when start couldn't make one.
@@ -209,25 +203,6 @@ function connect(room) {
     .then((ok) => (ok && !store.room()?.code && store.state().creator && roomVisibility() === "public" ? standingCode() : null))
     .catch((err) => log(`coffeehouse: couldn't make the room's code: ${err.message}`));
 }
-
-// Where a gone room may move: the person's own setting or the built-in
-// relay. Never the repo's relay setting or an address from an invite.
-const defaultRelay = () => moveTarget({ builtIn: BUILT_IN_RELAY });
-
-// Records { from, to } in the state when this room's saved relay is gone and
-// the default relay answers, so the hooks, status and invite offer the move.
-// Asked of the address itself, not of the state's "connected", which
-// another process may have left behind.
-async function checkRelayGone(room) {
-  const found = await relayMove({ relayUrl: room.relayUrl, defaultRelay: defaultRelay() });
-  if (store.room()?.room !== room.room) return;
-  // A move that was tried and failed isn't offered again.
-  const move = found && store.state().moveFailed === moveKey(found) ? null : found;
-  store.updateState({ relayGone: move });
-  if (move) log(`coffeehouse: no relay answers at ${move.from}; the default relay, ${move.to}, can take the room on the person's yes`);
-}
-
-const relayGone = () => pendingMove(store.state(), store.room());
 
 // A room to list that isn't listed yet: shared with its repo after it
 // connected (Share with the repo in the pane writes repoShare into the room),
@@ -1137,8 +1112,6 @@ async function makeStandingCode() {
 // last, so a teammate on an older plugin can join while our relay moves.
 async function invitation() {
   const room = store.room();
-  // A code saved before lives on the gone relay: offer the move instead.
-  if (relayGone() && !store.state().connected) return `No invite was made: ${UNREACHABLE(room.relayUrl)}\n${moveOffer(relayGone())} Once it's moved, ask for the invite again.`;
   const isPrivate = roomVisibility() === "private";
   let got;
   try {
@@ -1149,11 +1122,7 @@ async function invitation() {
   const caveat = isPrivate ? "Send it by DM. It's for one person: it works once, within 12 hours." : "Send it by DM: anyone with it can read the coffeehouse.";
   if (got.stale) return `No invite was made: ${STALE_INVITE}. Once the repo is pulled, ask again.`;
   // A full invite would name the same dead address, so give none.
-  if (got.unreachable) {
-    await checkRelayGone(room);
-    const gone = relayGone();
-    return `No invite was made: ${UNREACHABLE(room.relayUrl)}${gone ? `\n${moveOffer(gone)} Once it's moved, ask for the invite again.` : ""}`;
-  }
+  if (got.unreachable) return `No invite was made: ${UNREACHABLE(room.relayUrl)}`;
   if (got.lookup) return `No invite was made: this room's invite was changed, and the newer code in the repo couldn't be looked up yet (${got.lookup}). Try again in a moment.`;
   if (got.code) {
     // A link on the built-in relay; on a relay of the team's own, a join
@@ -1385,48 +1354,6 @@ tool(
     } catch (err) {
       return fail(`Couldn't make the room private: ${err.message}`);
     }
-  },
-);
-
-tool(
-  "move_room",
-  {
-    description:
-      "Move this project's room to the person's default relay, when no relay answers at the room's saved address any more (status and the session's notes say when). Same room, members and messages. Use only after the user's yes.",
-    inputSchema: {},
-  },
-  async () => {
-    if (!store.room()) return fail(`Not in a room. ${START_OR_JOIN}`);
-    // Asked again now: the offer may be old, and the move sends the room's
-    // credentials to the new relay.
-    const room = store.room();
-    const move = await relayMove({ relayUrl: room.relayUrl, defaultRelay: defaultRelay() });
-    store.updateState({ relayGone: move });
-    if (!move) {
-      return fail(
-        `Not moved: either a relay still answers at ${room.relayUrl}, it can't be told right now (the network may be down), or your default relay, ${defaultRelay()}, isn't another relay that answers.`,
-      );
-    }
-    const before = moveRoom(store, move.to);
-    // Only the new relay letting this session in counts as moved.
-    store.updateState({ connected: false });
-    connect(store.room());
-    const others = "Other sessions open in this folder keep the old address until they're restarted.";
-    if (await connected(20_000)) {
-      store.updateState({ relayGone: null });
-      return text(`Moved this room from ${move.from} to ${move.to}, and connected. ${others} Teammates still saved at the old address get the same offer when this is their default relay too. /coffeehouse:invite makes a new short code here.`);
-    }
-    // The relay asks for sign-in only once it has found the room and taken
-    // its token, so the room is there: keep it moved, and sign in there.
-    if (connection?.needsSignIn) {
-      store.updateState({ relayGone: null });
-      return text(`Moved this room from ${move.from} to ${move.to}, which has the room and asks for GitHub sign-in before letting this session in: ${connection.needsSignIn}. ${others}`);
-    }
-    const why = connection?.lastError ?? "it didn't let this session in";
-    undoMove(store, before);
-    store.updateState({ relayGone: null, moveFailed: moveKey(move) });
-    connect(store.room());
-    return fail(`Not moved: ${move.to} didn't take the room (${why}), so it stays saved at ${move.from}, and this move won't be offered again. The room may live on another relay: ask a member which address it's at now.`);
   },
 );
 
@@ -1955,9 +1882,6 @@ tool(
     } catch (err) {
       return fail(`Not sent: ${err.message}.`);
     }
-    if (seq === null) {
-      return text(`Queued but not delivered yet${inHouseWords(target)} (${conn.lastError ?? "relay not reachable"}). It will go out when the connection is back${target.other ? ", while this session runs" : ""}.`);
-    }
     // A background reviewer's review went out: its run is done (background.mjs).
     if (REVIEWER && review && reply_to) {
       try {
@@ -2026,8 +1950,11 @@ tool(
     if (from !== undefined && target.from !== from) return fail(`Not sent: #${seq} here is from ${isPlainName(target.from) ? target.from : "a teammate"}, not ${isPlainName(from) ? from : "the person named"}.`);
     const who = isPlainName(target.from) ? target.from : "a teammate";
     // A reaction isn't a message: its own event, not a message_sent.
-    const sent = await place.conn.send({ kind: REACT, body: what, reply_to: seq, to: isPlainName(target.from) ? [target.from] : [], room: view.rid, event: "reaction_sent" });
-    if (sent === null) return text(`Queued but not delivered yet (${place.conn.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
+    try {
+      await place.conn.send({ kind: REACT, body: what, reply_to: seq, to: isPlainName(target.from) ? [target.from] : [], room: view.rid, event: "reaction_sent" });
+    } catch (err) {
+      return fail(`Not sent: ${err.message}.`);
+    }
     // A reaction, not a message: said so, since "sent" reads like one.
     return text(what === "done" ? `Reacted ✓ done on ${who}'s #${seq} (a reaction, not a message): it closes their question.` : what === "seen" ? `Reacted 👀 on it on ${who}'s #${seq} (a reaction, not a message): they see you're on it.` : `Took back your reaction on ${who}'s #${seq}.`);
   },
@@ -2406,7 +2333,6 @@ tool(
         signIn && signIn.room === room.room && signIn.status !== "done" ? signInText(signIn) : null,
         connection?.needsSignIn ? `Waiting on sign-in: ${connection.needsSignIn}.` : null,
         connection?.refused ? `Refused: ${connection.refused}.` : null,
-        relayGone() ? moveOffer(relayGone()) : null,
         // This session's own connection, not the shared state's: another
         // session in this folder being connected doesn't deliver this one's sends.
         connection?.open ? `Connected. ${presenceLine(s, room.name, { show: who, full: true })}` : `Not connected (${connection?.lastError ?? "connecting"}).`,
@@ -2618,8 +2544,12 @@ tool(
     }
     const body = away ? note || "Away for now." : "Back.";
     // Away notes and "Back." go out with no one approving them: automatic.
-    const seq = await connection.send({ kind: "tell", body, status: away ? "away" : "back", sentBy: "automatic" });
-    if (seq === null) return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
+    let seq;
+    try {
+      seq = await connection.send({ kind: "tell", body, status: away ? "away" : "back", sentBy: "automatic" });
+    } catch (err) {
+      return fail(`Not sent: ${err.message}.`);
+    }
     return text(
       away
         ? `Marked away (#${seq}): "${body}". Teammates who message you are told this at once; your session still collects messages for when you're back.`
