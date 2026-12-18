@@ -22,6 +22,7 @@ import type { Acted, CharacterLook, FaceStyle, Heard, HouseReply, MadeInvite, Mo
 import { LOOK_CHOICES, agentBlob, characterSvg, lookOf } from './face-art'
 import { BADGE_SIZE, ON_BADGE, badgeColour, letters, preview, shortAgo } from './room-scene'
 import { pressedKey as rekeyed, pressing } from './pressed'
+import { inviteCode } from './room'
 import type { HowToUse, InRoom, People, Route, Screen, Seat } from './house-scene'
 import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, facesOf, initialsOf, reactionLine, repliedToOf, rootOf, routeOf, routeText, seatLabel, seatOf, threadOf, timelineOf, whoTo } from './house-scene'
 
@@ -94,6 +95,16 @@ export type Actions = {
   house: (name: string | null, room?: string) => void
   send: (text: string, target: Target, box?: SendBox) => void
   sendTyped: (target: Target, box: SendBox) => void
+  // A coffeehouse of one in a repo: list it for the repo (its invite goes
+  // in the repo's .coffeehouse.json), take it off the repo's list, or keep
+  // it invite-only and stop offering.
+  shareWithRepo: () => void
+  unlistFromRepo: () => void
+  keepPrivate: () => void
+  // Undo on the line ✓ Done leaves: takes the reaction back.
+  undoDone: () => void
+  // Show original on a reply: the message it answers, whole, or folded.
+  toggleOriginal: (seq: number) => void
 }
 
 export type HouseData = {
@@ -141,6 +152,14 @@ export type HouseData = {
   // The coffeehouse was just handed over: the line that says so, kept while
   // the pane is open. Null when there's none.
   handedOver?: string | null
+  // This folder's repo, for a coffeehouse that could be offered to it:
+  // `shareable` while it's a coffeehouse of one not listed yet (and not kept
+  // invite-only), `asked` while it is listed with only whom to ask.
+  repo?: { label: string; asked: boolean; shareable: boolean } | null
+  // The message last marked ✓ done here, for its Undo, until undone or left.
+  undo?: { seq: number; from: string } | null
+  // Replies whose original is opened whole.
+  originals?: number[]
 }
 
 const DOT: Record<string, string> = { active: '#2EA043', online: '#2EA043', idle: '#D29922' }
@@ -564,18 +583,67 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     </Box>
     )
   }
-  // Nobody else here: you, two empty seats and Invite, in the middle.
+  // Nobody else here: you, two empty seats and Invite, in the middle. With
+  // the invite already made (it is, as the pane opens in a coffeehouse
+  // anyone invited can join), its code and Copy invite instead, so it is
+  // there to send, not a press away. Under it, in a repo that lists no
+  // coffeehouse yet, the offer to share it with the repo.
   const alone = people.others.length === 0 && people.offline.length === 0
+  // In a short terminal pane the code is the first thing: no seats above it.
   const aloneBlock = () => (
-    <Box key="alone" flexDirection="column" alignItems="center" gap="md" paddingY="lg">
-      <Box flexDirection="row" alignItems="center" gap="sm">
-        {people.me ? face('alone-me', people.me, 44, people.me.state) : null}
-        {Pic ? <Box key="alone-seat-1" flexShrink={0}><Pic source={seatSvg(44)} alt="" width={44} height={44} /></Box> : null}
-        {Pic ? <Box key="alone-seat-2" flexShrink={0}><Pic source={seatSvg(44)} alt="" width={44} height={44} /></Box> : null}
-      </Box>
-      {looking ? null : <Button key="alone-invite" label="Invite" variant="primary" onPress={invite} />}
+    <Box key="alone" flexDirection="column" alignItems="center" gap={short ? 'sm' : 'md'} {...(short ? {} : { paddingY: 'lg' as const })}>
+      {short ? null : (
+        <Box flexDirection="row" alignItems="center" gap="sm">
+          {people.me ? face('alone-me', people.me, 44, people.me.state) : null}
+          {Pic ? <Box key="alone-seat-1" flexShrink={0}><Pic source={seatSvg(44)} alt="" width={44} height={44} /></Box> : null}
+          {Pic ? <Box key="alone-seat-2" flexShrink={0}><Pic source={seatSvg(44)} alt="" width={44} height={44} /></Box> : null}
+        </Box>
+      )}
+      {looking ? null : d.invite ? (
+        <Box key="alone-code" flexDirection="column" alignItems="center" gap="xs">
+          {small('alone-code-h', 'Just you so far. Send a teammate this:')}
+          <Text key="alone-code-t" color="suggestion" weight="bold" wrap="wrap">{inviteCode(d.invite.join) ?? d.invite.join}</Text>
+          <Box flexDirection="row" alignItems="center" gap={1}>
+            <Button key="alone-copy" label={d.copied ? '✓ Copied' : 'Copy invite'} variant="primary" onPress={act.copyInvite} />
+            {small('alone-copy-how', d.copied ? 'Copied. Paste it to a teammate.' : d.invite.oneTime ? 'Works once, for one person' : 'Send it to a teammate by DM.')}
+          </Box>
+        </Box>
+      ) : (
+        <Button key="alone-invite" label="Invite" variant="primary" onPress={invite} />
+      )}
+      {looking ? null : shareCard()}
     </Box>
   )
+  // A coffeehouse of one in a repo that lists none yet: offered to everyone
+  // who works there, once, until shared or kept invite-only.
+  const shareCard = () => {
+    const r = d.repo
+    if (!r?.shareable) return null
+    return (
+      <Box key="share" flexDirection="column" gap="sm" {...(graphic ? { backgroundColor: CARD, paddingX: 'sm' as const, paddingY: 'sm' as const, ...round } : {})}>
+        <Text weight="semibold" wrap="wrap">Only people you send the code to can join.</Text>
+        <Text dimColor size="footnote" wrap="wrap">
+          {r.asked
+            ? `Teammates who start Coffeehouse in ${r.label} are told to ask you for it. Share with the repo to let them join from their clones without asking: .coffeehouse.json with the code is added for you to commit.`
+            : `Share with the repo to let everyone who works in ${r.label} find it: it's listed for the repo's clones, and .coffeehouse.json with the code is added for you to commit.`}
+        </Text>
+        <Box flexDirection="row" gap={1} alignItems="center" flexWrap="wrap">
+          <Button key="share-repo" label="Share with the repo" variant="secondary" onPress={act.shareWithRepo} />
+          {r.asked ? <Button key="unlist-repo" label="Take it off the list" plain dimColor onPress={act.unlistFromRepo} /> : null}
+          <Button key="keep-private" label="Not now" plain dimColor onPress={act.keepPrivate} />
+        </Box>
+      </Box>
+    )
+  }
+  // Listed for its repo with whom to ask, and no share card on screen: one
+  // line saying so, and the way to take it off, in Add people.
+  const unlistLine = () =>
+    d.repo?.asked && !d.repo.shareable ? (
+      <Box key="unlist" flexDirection="row" gap={1} alignItems="center" flexWrap="wrap" minWidth={0}>
+        <Text dimColor size="footnote" wrap="wrap">{`Teammates who start Coffeehouse in ${d.repo.label} are told to ask you.`}</Text>
+        <Button key="unlist-repo" label="Take it off the list" plain dimColor onPress={act.unlistFromRepo} />
+      </Box>
+    ) : null
   // In Who's here: an empty seat to fill, first, where the faces line up.
   const inviteRow = () =>
     press('invite-row', `Invite a teammate to #${room}`, invite, (
@@ -1123,11 +1191,38 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         {replyBox({ seq: x.seq, from, kind: x.kind === 'answer' || x.kind === 'waiting' ? 'ask' : 'tell' } as Msg, quietRow ? x.who : from)}
       </Box>
     ) : null
+    // A reply to you: what it answers, on a line under it, with Show
+    // original, which opens that message whole under the line. This room's
+    // items only: another room's opens there, with its thread.
+    const orig = !quietRow && here ? needs.get(x.seq)?.replyTo : undefined
+    const origOpen = Boolean(orig && d.originals?.includes(x.seq))
+    const original = orig ? (
+      <Box key={`${k}-original`} flexDirection="column" minWidth={0} {...(graphic ? { paddingLeft: 4.2, paddingRight: 1 } : { paddingLeft: 3 })}>
+        <Box flexDirection="row" gap={1} alignItems="center" minWidth={0}>
+          <Box flexShrink={1} minWidth={0}>
+            <Text wrap="truncate-end">
+              <Text color="suggestion">{'↳ '}</Text>
+              <Text dimColor>{`${orig.from === me ? 'You' : orig.from}: `}</Text>
+              <Text italic>{origOpen ? `#${orig.seq}` : (orig.body.split('\n').find(l => l.trim()) ?? '')}</Text>
+            </Text>
+          </Box>
+          <Box flexShrink={0}>
+            <Button key={`original-${x.seq}`} label={origOpen ? 'Hide original' : 'Show original'} plain dimColor onPress={() => act.toggleOriginal(x.seq)} />
+          </Box>
+        </Box>
+        {origOpen ? (
+          <Box key={`${k}-original-whole`} flexDirection="column" paddingLeft={2} {...(graphic ? { backgroundColor: CARD, paddingY: 'xs' as const } : {})}>
+            <Text dimColor wrap="wrap">{orig.body}</Text>
+          </Box>
+        ) : null}
+      </Box>
+    ) : null
     // Padded by as much as the row's hover reaches past it, so the gap
     // between items shows.
     return (
       <Box key={`${k}-hov-${keyOf(x.room ?? '')}`} position="relative" flexDirection="column" {...(graphic ? { paddingY: 0.5 } : {})}>
         {row}
+        {original}
         {done}
         {graphic ? tools : null}
         {held}
@@ -1347,7 +1442,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   }
   const happening = () => !graphic && !alone ? peopleLine() : Pic && !alone ? peopleGrid() : (
     <Box key="happening" flexDirection="column" gap="xs">
-      {sectionHead('happening-h', "Here's what's up", 0, false)}
+      {alone && short ? null : sectionHead('happening-h', "Here's what's up", 0, false)}
       {alone ? (
         aloneBlock()
       ) : (
@@ -1384,6 +1479,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
 
   const movesScreen = () => {
     const mv = moves!
+    const youFirst = short && !(alone && !mv.yours.length)
     return (
       // In a terminal the pane is as tall as the window, so home is the part
       // that scrolls (the header above and the message box below stay put):
@@ -1392,13 +1488,14 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       <Box key="moves" flexDirection="column" gap={short ? 'sm' : 'md'} {...(graphic ? { flexGrow: 1 } : { overflowY: 'scroll' as const, paddingRight: 3 })}>
         {view.connected ? null : <Box key="offline-at" {...edge}>{small('offline', 'Reconnecting…')}</Box>}
         {/* In a short terminal pane For you comes first, so its first item
-            shows in the rows a hand-over leaves; who's here follows it. */}
-        {short ? null : happening()}
+            shows in the rows a hand-over leaves; who's here follows it.
+            Alone with nothing for you, the invite comes first instead. */}
+        {youFirst ? null : happening()}
         <Box key="mv-yours" flexDirection="column" gap="sm">
           {sectionHead('mv-yours-h', 'For you', mv.yours.length, true)}
           {mv.yours.length ? mv.yours.map((x, i) => moveRow(x, false, i === 0)) : <Box key="mv-none" {...edge}>{small('mv-none-t', 'Nothing for you right now.')}</Box>}
         </Box>
-        {short ? happening() : null}
+        {youFirst ? happening() : null}
         {mv.waiting.length ? (
           <Box key="mv-waiting" flexDirection="column" gap="sm">
             {sectionHead('mv-waiting-h', 'Waiting on', mv.waiting.length, false)}
@@ -2009,6 +2106,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
           {small('how', 'Send it by DM. They paste it into their Claude.')}
         </Box>
       ),
+      unlistLine(),
     ])
 
   const newRoomSheet = () =>
@@ -2194,6 +2292,15 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // Decline, your own offer waiting with Cancel, or one just made, said
   // once. Offering is done in the chat, where Claude Code asks first. Only
   // this folder's coffeehouse: the tools answer for it alone.
+  // ✓ Done just pressed here: a line saying so, with Undo, which takes the
+  // reaction back, until it is used or the person moves on.
+  const undoStrip = () =>
+    d.undo && !looking ? (
+      <Box key="undo" flexDirection="row" gap={2} alignItems="center" flexShrink={0} {...edge}>
+        <Text dimColor wrap="truncate-end">{`✓ Done for ${d.undo.from}'s #${d.undo.seq}`}</Text>
+        <Button key="undo-done" label="Undo" plain onPress={act.undoDone} />
+      </Box>
+    ) : null
   const handOverStrip = () => {
     if (looking) return null
     const offer = view.handOverToYou
@@ -2325,7 +2432,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     // A short terminal pane draws the tabs in the name's row and no blank
     // rows between the parts, so what is new and the box fit.
     <Box flexDirection="column" gap={short ? 'sm' : 'md'} {...(graphic ? { minHeight: '100%' } : { height: '100%' })}>
-      {keep([houseRow(short && moves && onTab && !switching ? topTabs(true) : null), switching && !menuOpen ? null : moves ? (onTab && !short ? topTabs() : null) : tabs(), handOverStrip(), main(base), footKeys, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null, menuOpen ? housesMenu() : null])}
+      {keep([houseRow(short && moves && onTab && !switching ? topTabs(true) : null), switching && !menuOpen ? null : moves ? (onTab && !short ? topTabs() : null) : tabs(), handOverStrip(), undoStrip(), main(base), footKeys, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null, menuOpen ? housesMenu() : null])}
     </Box>
   )
 }

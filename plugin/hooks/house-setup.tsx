@@ -1,0 +1,252 @@
+// What the room pane (house.tsx) draws outside a coffeehouse: the ways in
+// that /house-classic's pane had (room.tsx), in the room pane's own frame,
+// so /house is the one pane before a coffeehouse and after it.
+// - Two steps: start one here with a single press (or join the one this
+//   repo already has, or one the relay lists for it); then invite someone,
+//   which waits on the first.
+// - An invite code, pasted: it goes to the join command in the prompt box,
+//   with the name last used, for the person to send.
+// - The coffeehouses they could join from their repos, and the ones they are
+//   in from other folders, which open there (/cd in a terminal).
+// - Joining a repo's coffeehouse: the name teammates see, what happens, and
+//   Join as <name>.
+// The keys are /house-classic's, so a press means the same in both.
+// It gets the surface's elements, what was read, and the actions; never $.
+
+import type { RenderElement, RenderNode } from 'claude-code'
+import type { ListedRoom, OpenRoom, Place, RoomsHere } from '../types'
+import type { El } from './house-screens'
+import { listedRoomNote, startNote } from './room'
+
+export type SetupData = {
+  graphic: boolean
+  // In a terminal, whether the pane holds the keyboard ('in') or the prompt
+  // does ('out'), for the hint at the foot; null elsewhere.
+  keys?: 'in' | 'out' | null
+  // What check-inbox's `rooms` read from this folder; null from an older
+  // script, which can't list them.
+  found: RoomsHere | null
+  // The repo's coffeehouse being joined, when Join was pressed on one.
+  joining: OpenRoom | null
+  // The name as typed, or null when nothing was typed (the last one used).
+  typed: string | null
+  // What the name field is drawn holding: it doesn't change while the
+  // person types (house.tsx's steady fields say why).
+  drawnName: string
+  startError: string | null
+  // In a terminal, the control the keyboard starts on as the pane opens.
+  first?: string | null
+}
+
+export type SetupActions = {
+  typeName: (text: string) => void
+  start: (name: string) => void
+  joinListed: (room: ListedRoom, name: string) => void
+  startJoin: (entry: OpenRoom) => void
+  cancelJoin: () => void
+  confirmJoin: (entry: OpenRoom, name: string) => void
+  joinInvite: (code: string) => void
+  openElsewhere: (place: Place) => void
+  // An older script: the start command in the prompt box.
+  fill: (text: string) => void
+}
+
+// The one line under the code field, as /house-classic's forms say it.
+export const SETUP_KEYS = 'Tab moves · Enter confirms · Esc cancels'
+
+// The field the keyboard starts in: your name when Start is offered with no
+// name yet, else the invite code.
+export function firstField(found: RoomsHere | null, joining: OpenRoom | null): string | null {
+  if (joining) return 'join-name'
+  if (!found) return 'start'
+  const mine = found.open.find(r => r.here)
+  const listed = mine ? [] : (found.listed ?? [])
+  const canStart = !found.here.noFolder && !found.here.published
+  if (!found.name && ((!mine && listed.some(r => r.joinable)) || (!mine && !listed.length && canStart))) return 'start-name'
+  return 'invite'
+}
+
+export function drawSetup(el: El, d: SetupData, act: SetupActions): RenderElement {
+  const { Box, Text, Button, Input } = el
+  const { graphic, found } = d
+  const keep = (xs: (RenderNode | null | false)[]) => xs.filter((c): c is RenderNode => Boolean(c))
+  const name = (d.typed ?? found?.name ?? '').trim()
+  const heading = (key: string, label: string) => (
+    <Text key={key} dimColor weight="semibold" size="footnote">
+      {label}
+    </Text>
+  )
+  const footnote = (key: string, text: string, color?: string) => (
+    <Text key={key} {...(color ? { color } : { dimColor: true })} size="footnote" wrap="wrap">
+      {text}
+    </Text>
+  )
+  const ground = graphic ? { backgroundColor: 'rgba(128,128,128,0.08)', paddingX: 1, paddingY: 'xs' as const } : {}
+  // A field: its label on the left, the box the width of the row.
+  const field = (f: { key: string; label: string; placeholder: string; value?: string; submitLabel: string; error?: string | null; onInput?: (value: string) => void; onSubmit: (value: string) => void }) =>
+    Input ? (
+      <Box key={`${f.key}-field`} flexDirection="column" gap="xs">
+        <Box flexDirection="row" gap={1} alignItems="center">
+          <Text weight="semibold">{f.label}</Text>
+          <Box key={`${f.key}-box`} flexGrow={1} flexShrink={1} minWidth={0} {...(graphic ? { borderStyle: 'round', borderDimColor: true, paddingX: 1 } : {})}>
+            <Input key={f.key} placeholder={f.placeholder} {...(d.first === f.key ? { autoFocus: true as const } : {})} {...(f.value !== undefined ? { value: f.value } : {})} rows={1} submitLabel={f.submitLabel} {...(f.onInput ? { onInput: f.onInput } : {})} onSubmit={f.onSubmit} />
+          </Box>
+        </Box>
+        {f.error ? <Text key={`${f.key}-error`} color="error" size="footnote" wrap="wrap">{f.error}</Text> : null}
+      </Box>
+    ) : null
+  // In a terminal, one dim line at the foot: how the keyboard gets in and
+  // out of the pane, as on the pane's other screens.
+  const keysHint = d.keys ? <Text key="keys-hint" dimColor size="footnote" wrap="truncate-end">{d.keys === 'in' ? 'Tab moves · Esc goes back · ctrl+x tab: to the prompt' : 'Keyboard: ctrl+x tab, twice from the prompt'}</Text> : null
+  const frame = (children: (RenderNode | null | false)[]) => (
+    <Box flexDirection="column" gap="lg" {...(graphic ? { paddingX: 'sm' as const } : {})}>
+      {keep([...children, keysHint])}
+    </Box>
+  )
+
+  // An older script, or one that couldn't read the rooms: the command.
+  if (!found) {
+    return frame([
+      <Box key="outside" flexDirection="column" gap="sm">
+        <Text weight="semibold">Not in a coffeehouse here</Text>
+        <Box flexDirection="row">
+          <Button key="start" label="Start or join one" variant="primary" {...(d.first === 'start' ? { autoFocus: true as const } : {})} onPress={() => act.fill('/coffeehouse:start')} />
+        </Box>
+      </Box>,
+    ])
+  }
+
+  // Joining a repo's coffeehouse: the name teammates see, filled in with the
+  // one last used, and what joining does, then Join as <name>.
+  const entry = d.joining
+  if (entry) {
+    return frame([
+      <Box key="join-head" flexDirection="column" gap="sm">
+        <Box key="back-at" flexDirection="row">
+          <Button key="back" label="Back" plain onPress={act.cancelJoin} hover={{ color: 'text' }}>
+            <Text dimColor>‹ Back</Text>
+          </Button>
+        </Box>
+        <Box flexDirection="column">
+          <Text weight="semibold" wrap="truncate-end">{`Join ${entry.label}`}</Text>
+          <Text dimColor size="footnote" wrap="truncate-end">{`From its repo · published in ${entry.file}`}</Text>
+        </Box>
+      </Box>,
+      <Box key="join-name-at" flexDirection="column" gap="sm">
+        {field({ key: 'join-name', label: 'Your name', placeholder: 'Asha', value: d.drawnName, submitLabel: 'join', onInput: act.typeName, onSubmit: value => act.confirmJoin(entry, value) })}
+        {footnote('join-name-how', found.name ? 'From your last coffeehouse. Teammates see this.' : 'Teammates see this.')}
+      </Box>,
+      <Box key="what-happens" flexDirection="column" gap="sm">
+        {heading('what-happens-h', 'WHAT HAPPENS')}
+        <Box flexDirection="column" gap="xs">
+          <Box {...ground}>
+            <Text wrap="wrap">{entry.here ? `You join here, in ${entry.shown}` : `This session moves to ${entry.shown}`}</Text>
+          </Box>
+          <Box {...ground}>
+            <Text wrap="wrap">You see who's here and what they're working on</Text>
+          </Box>
+        </Box>
+      </Box>,
+      <Box key="join-buttons" flexDirection="row" gap={1} alignItems="center">
+        <Button key="join-confirm" label={name ? `Join as ${name}` : 'Join'} variant="primary" onPress={() => act.confirmJoin(entry, d.typed ?? found.name ?? '')} />
+        <Button key="join-cancel" label="Cancel" plain dimColor onPress={act.cancelJoin} />
+      </Box>,
+    ])
+  }
+
+  // No coffeehouse here: two steps, then the quieter ways in.
+  const mine = found.open.find(r => r.here)
+  const listed = mine ? [] : (found.listed ?? [])
+  const canStart = !found.here.noFolder && !found.here.published
+  const typedName = d.typed ?? found.name ?? ''
+  const step = (key: string, n: string, title: string, dim = false) => (
+    <Box key={key} flexDirection="row" gap={1}>
+      <Text dimColor={dim} weight="semibold">{n}</Text>
+      <Text dimColor={dim} weight="semibold" wrap="wrap">{title}</Text>
+    </Box>
+  )
+  const nameField = (submitLabel: string, onSubmit: (value: string) => void) =>
+    field({ key: 'start-name', label: 'Your name', placeholder: 'Asha', value: d.drawnName, submitLabel, error: d.startError, onInput: act.typeName, onSubmit })
+  // One row per coffeehouse: the same one reached from several folders (a
+  // clone and its worktrees) is listed once, by name.
+  const seen = new Set<string>()
+  const once = <T extends Place>(list: T[]) =>
+    list.filter(r => {
+      const n = (r.roomName ?? r.label).toLowerCase()
+      if (seen.has(n)) return false
+      seen.add(n)
+      return true
+    })
+  const joinedElsewhere = once(found.joined)
+  const elsewhere = once(found.open.filter(r => r !== mine))
+  const placeRow = (key: string, place: Place, note: string, action: RenderNode) => (
+    <Box key={key} flexDirection="row" alignItems="center" justifyContent="space-between" gap={1} {...ground}>
+      <Box flexDirection="row" alignItems="center" gap={1} flexShrink={1} minWidth={0}>
+        <Text weight="semibold" wrap="truncate-end">{place.roomName ?? place.label}</Text>
+        <Text dimColor wrap="truncate-end">{note}</Text>
+      </Box>
+      {action}
+    </Box>
+  )
+  return frame([
+    <Box key="intro" flexDirection="column">
+      <Text weight="semibold">Coffeehouse</Text>
+      <Text wrap="wrap">Your Claude asks your teammate's Claude directly.</Text>
+    </Box>,
+    <Box key="step-1" flexDirection="column" gap="sm">
+      {step('step-1-h', '1', mine ? `Join ${mine.roomName ?? mine.label}, this repo's coffeehouse` : listed.length ? 'This repo already has a coffeehouse' : 'Start a coffeehouse here')}
+      {listed.length > 0 ? (
+        <Box key="listed" flexDirection="column" gap="sm">
+          {!found.name && listed.some(r => r.joinable)
+            ? nameField('join', value => {
+                const first = listed.find(r => r.joinable)
+                if (first) act.joinListed(first, value)
+              })
+            : null}
+          {listed.map(r => (
+            <Box key={`listed-${r.index}`} flexDirection="row" gap={1} alignItems="center" minWidth={0}>
+              <Text weight="semibold" wrap="truncate-end">{r.label}</Text>
+              {listedRoomNote(r) ? <Text dimColor wrap="truncate-end">{`· ${listedRoomNote(r)}`}</Text> : null}
+              {r.joinable ? <Button key={`join-listed-${r.index}`} label={typedName.trim() ? `Join as ${typedName.trim()}` : 'Join'} variant="primary" onPress={() => act.joinListed(r, typedName)} /> : null}
+            </Box>
+          ))}
+          {footnote('listed-how', 'Joining it keeps the team in one place. To start a separate one anyway, ask Claude.')}
+        </Box>
+      ) : mine ? (
+        <Box key="join-mine" flexDirection="row" gap={1} alignItems="center">
+          <Button key={`join-${mine.path}`} label={`Join ${mine.roomName ?? mine.label}`} variant="primary" onPress={() => act.startJoin(mine)} />
+        </Box>
+      ) : canStart ? (
+        <Box key="start-at" flexDirection="column" gap="sm">
+          {!found.name ? nameField('start', value => act.start(value)) : null}
+          <Box flexDirection="row" gap={1} alignItems="center">
+            <Button key="start" label={typedName.trim() ? `Start as ${typedName.trim()}` : 'Start a coffeehouse'} variant="primary" onPress={() => act.start(typedName)} />
+          </Box>
+          {footnote('start-how', startNote(found.here))}
+        </Box>
+      ) : (
+        footnote('no-start', found.here.noFolder ? 'This session has no folder. Open a project folder first.' : 'This repo already has a coffeehouse: join it below.')
+      )}
+    </Box>,
+    <Box key="step-2" flexDirection="column">
+      {step('step-2-h', '2', 'Invite a teammate', true)}
+      {footnote('step-2-how', 'You get a code to send them as soon as step 1 is done.')}
+    </Box>,
+    <Box key="have-invite" flexDirection="column" gap="sm">
+      {heading('have-invite-h', 'HAVE AN INVITE CODE?')}
+      {field({ key: 'invite', label: 'Code', placeholder: 'K7QM-4XPA-9RTW-HD3F', submitLabel: 'join', onSubmit: value => act.joinInvite(value) })}
+      {footnote('have-invite-keys', SETUP_KEYS)}
+    </Box>,
+    elsewhere.length > 0 || joinedElsewhere.length > 0 ? (
+      <Box key="can-join" flexDirection="column" gap="sm">
+        {heading('can-join-h', 'COFFEEHOUSES YOU CAN JOIN')}
+        <Box flexDirection="column" gap="xs">
+          {elsewhere.map(r => placeRow(`published-${r.path}`, r, '· From its repo', <Button key={`join-${r.path}`} label="Join" onPress={() => act.startJoin(r)} />))}
+          {joinedElsewhere.map(p =>
+            placeRow(`joined-${p.path}`, p, `· You're in it from another folder: ${p.path.split('/').filter(Boolean).at(-1) ?? p.label}`, <Button key={`open-${p.path}`} label="Open" onPress={() => act.openElsewhere(p)} />),
+          )}
+        </Box>
+      </Box>
+    ) : null,
+  ])
+}

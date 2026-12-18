@@ -185,7 +185,8 @@ type Call = { tool: string; args: Record<string, unknown> }
 // server answers a call, when not "Sent.".
 // `opts.viaToolCall`: a Claude Code that refuses a plugin's own MCP calls
 // (before 2.1.335), so each press goes as a tool call, with its consent.
-type HouseOpts = { surfaces?: ('terminal' | 'desktop' | 'vscode' | 'mobile')[]; server?: (c: Call) => { text: string; isError?: boolean }; viaToolCall?: boolean }
+// `opts.steps`: what check-inbox answers other steps (rooms, publish, unlist), when it should.
+type HouseOpts = { surfaces?: ('terminal' | 'desktop' | 'vscode' | 'mobile')[]; server?: (c: Call) => { text: string; isError?: boolean }; viaToolCall?: boolean; steps?: (argv: readonly string[]) => object | undefined }
 async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'desktop', isInteractive = true, status: Status = STATUS, kept: Record<string, unknown> = {}, history: Heard[] = HISTORY, pricing: Record<string, unknown> = {}, opts: HouseOpts = {}) {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   const filled: string[] = []
@@ -198,6 +199,8 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
   // The guide's moments, as the pane handed them to check-inbox's guide step.
   const guides: string[][] = []
   on('process.run', (_, e) => {
+    const stepped = opts.steps?.(e.argv)
+    if (stepped) return ran(JSON.stringify(stepped))
     if (e.argv.includes('guide')) {
       guides.push(e.argv.slice(e.argv.indexOf('guide') + 1))
       return ran(JSON.stringify({ ok: true }))
@@ -225,7 +228,7 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
     filled.push(e.text)
     return { isFilled: true }
   })
-  ;(on as any)('tool.list', () => ({ value: ['send', 'room', 'react', 'invite', 'close_share', 'hand_over', 'hand_over_answer'].map(n => ({ name: `mcp__plugin_coffeehouse_coffeehouse__${n}` })) }))
+  ;(on as any)('tool.list', () => ({ value: ['send', 'room', 'react', 'invite', 'close_share', 'hand_over', 'hand_over_answer', 'start', 'join'].map(n => ({ name: `mcp__plugin_coffeehouse_coffeehouse__${n}` })) }))
   // What went as a tool call, with the consent it carried.
   const toolCalls: Record<string, unknown>[] = []
   on('tool.call', (_, e) => {
@@ -1544,5 +1547,171 @@ test('in a short terminal pane a hand-over is one row, buttons beside its words'
   expect(lines).toEqual({ offer: { wraps: 'nowrap', cut: 'truncate-end' }, said: { wraps: 'nowrap', cut: 'truncate-end' } })
   // For you is still drawn under it.
   expect(await ui.find({ type: 'Button', key: 'mv-seq_150_Prats' })).toBeTruthy()
+  await ui.unmount()
+})
+
+// ---------------------------------------------------------------- what /house-classic had
+
+const INVITE_SAID = 'Invite made.\n\n```text\n/coffeehouse:join K7QM-4XPA-9RTW-HD3F Your Name\n```\n\n```text\nclaude plugin install coffeehouse\n```'
+const ONE = { ...STATUS, room: 'main', rooms: [{ name: 'main', joined: true, here: true }], elsewhere: [], members: [{ name: 'Shrish', me: true, state: 'active' }], needsYou: [], needsYouCount: 0, freshSeqs: [], freshCount: 0, memberCount: 1, visibility: 'public' } as unknown as Status
+const REPO = (over: object = {}) => ({ here: { label: 'infra', path: '/work', shown: '~/work', noFolder: false, repo: true, published: false, ...over }, name: 'Shrish', joined: [], open: [] })
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`alone in a coffeehouse anyone invited can join, its code is there to copy as the pane opens (${surface})`, async ($, on) => {
+    const { calls } = await house($, on, surface, true, ONE, {}, [], {}, { server: c => (c.tool === 'invite' ? { text: INVITE_SAID } : { text: 'Sent.' }) })
+    expect(calls.filter(c => c.tool === 'invite')).toHaveLength(1)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await texts(ui)).toContain('K7QM-4XPA-9RTW-HD3F')
+    expect(await ui.find({ type: 'Button', key: 'alone-copy' })).toBeTruthy()
+    await ui.unmount()
+  })
+
+  test(`a private coffeehouse of one makes no invite until asked (${surface})`, async ($, on) => {
+    const { calls } = await house($, on, surface, true, { ...ONE, visibility: 'private' } as unknown as Status)
+    expect(calls.filter(c => c.tool === 'invite')).toHaveLength(0)
+  })
+
+  test(`a coffeehouse of one in a repo that lists none is offered to it: Share with the repo, or Not now for good (${surface})`, async ($, on) => {
+    const ran: string[][] = []
+    let rooms: object = REPO()
+    const { kept, toasts } = await house($, on, surface, true, ONE, {}, [], {}, {
+      server: c => (c.tool === 'invite' ? { text: INVITE_SAID } : { text: 'Sent.' }),
+      steps: argv => {
+        if (argv.includes('rooms')) return rooms
+        if (argv.includes('publish')) {
+          ran.push([...argv])
+          rooms = REPO({ published: true })
+          return { ok: true, file: '.coffeehouse.json' }
+        }
+        return undefined
+      },
+    })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await texts(ui)).toContain('Only people you send the code to can join.')
+    expect(await ui.find({ type: 'Button', key: 'unlist-repo' })).toBeFalsy()
+    await ui.press({ key: 'share-repo' })
+    expect(ran.at(-1)).toContain('publish')
+    expect(toasts.at(-1)).toBe('Added .coffeehouse.json to infra. Commit it, and the coffeehouse is offered to whoever works there.')
+    expect(await ui.find({ type: 'Button', key: 'share-repo' })).toBeFalsy()
+    await ui.unmount()
+    // Not now: kept for this folder, under the key /house-classic kept.
+    rooms = REPO()
+    await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+    const again = await $.ui.mount({ ...PANE, surface })
+    await again.press({ key: 'keep-private' })
+    expect(kept.keptPrivate).toEqual(['/work'])
+    expect(await again.find({ type: 'Button', key: 'share-repo' })).toBeFalsy()
+    await again.unmount()
+  })
+
+  test(`listed for its repo with whom to ask, it can be taken off the list (${surface})`, async ($, on) => {
+    let rooms: object = REPO({ asked: true })
+    const unlisted: string[][] = []
+    await house($, on, surface, true, { ...STATUS, moves: MOVES } as unknown as Status, {}, HISTORY, {}, {
+      steps: argv => {
+        if (argv.includes('rooms')) return rooms
+        if (argv.includes('unlist')) {
+          unlisted.push([...argv])
+          rooms = REPO()
+          return { ok: true }
+        }
+        return undefined
+      },
+    })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'invite-top')
+    expect(await texts(ui)).toContain('Teammates who start Coffeehouse in infra are told to ask you.')
+    await ui.press({ key: 'unlist-repo' })
+    expect(unlisted).toHaveLength(1)
+    expect(await ui.find({ type: 'Button', key: 'unlist-repo' })).toBeFalsy()
+    await ui.unmount()
+  })
+
+  test(`✓ Done on For you leaves a line with Undo, which takes it back (${surface})`, async ($, on) => {
+    const { calls } = await house($, on, surface, true, { ...STATUS, moves: MOVES } as unknown as Status)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'mv-seq_150_Prats-t-done')
+    expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 150, what: 'done' } })
+    expect(await texts(ui)).toContain("✓ Done for Prats's #150")
+    await ui.press({ key: 'undo-done' })
+    expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 150, what: 'none', from: 'Prats' } })
+    expect(await ui.find({ type: 'Button', key: 'undo-done' })).toBeFalsy()
+    await ui.unmount()
+  })
+
+  test(`a reply on For you says what it answers, and Show original opens it whole (${surface})`, async ($, on) => {
+    const original = 'Which relay do we deploy first?\nStaging or production?'
+    const status = { ...STATUS, moves: MOVES, needsYou: [{ seq: 150, from: 'Prats', kind: 'answer', to: ['Shrish'], body: 'Staging first.', ago: '2h ago', mine: null, reactions: [], replyTo: { seq: 140, from: 'Shrish', body: original } }] } as unknown as Status
+    await house($, on, surface, true, status)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await texts(ui)).toContain('Which relay do we deploy first?')
+    expect(await texts(ui)).not.toContain(original)
+    await ui.press({ key: 'original-150' })
+    expect(await texts(ui)).toContain(original)
+    expect((await ui.find({ type: 'Button', key: 'original-150' }))?.props.label).toBe('Hide original')
+    await ui.unmount()
+  })
+
+  test(`outside a coffeehouse /house is the setup: Start puts the folder in one, in the same pane (${surface})`, async ($, on) => {
+    let status: object = { inRoom: false }
+    const { calls, up, logs } = await house($, on, surface, true, { inRoom: false } as unknown as Status, {}, [], {}, {
+      server: c => {
+        if (c.tool !== 'start') return { text: 'Sent.' }
+        status = ONE
+        return { text: `Coffeehouse started, with its first room, main. ${INVITE_SAID}` }
+      },
+      steps: argv => (argv.includes('rooms') ? { ...REPO(), name: null } : argv.includes('status') ? status : undefined),
+    })
+    expect(up).toEqual(['house-next'])
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await texts(ui)).toContain('Start a coffeehouse here')
+    await ui.input({ key: 'start-name', text: 'Asha', kind: 'change' })
+    expect((await ui.find({ type: 'Button', key: 'start' }))?.props.label).toBe('Start as Asha')
+    await ui.press({ key: 'start' })
+    expect(calls.at(-1)).toMatchObject({ tool: 'start', args: { name: 'Asha', visibility: 'public' } })
+    expect(logs.at(-1)).toBe('Started a coffeehouse here as Asha. Its first room is main. Next: invite a teammate (its code is in the pane).')
+    expect(await texts(ui)).toContain('K7QM-4XPA-9RTW-HD3F')
+    expect(await texts(ui)).not.toContain('Start a coffeehouse here')
+    expect(up).toEqual(['house-next'])
+    await ui.unmount()
+  })
+
+  test(`outside a coffeehouse, a code joins by the command and one in another folder opens there (${surface})`, async ($, on) => {
+    const rooms = { ...REPO({ published: true }), name: 'Ani', joined: [{ label: 'coffeehouse', path: '/code/coffeehouse', shown: '~/code/coffeehouse' }], open: [{ label: 'docs', path: '/code/docs', shown: '~/code/docs', file: '.coffeehouse.json', here: false }] }
+    const { filled } = await house($, on, surface, true, { inRoom: false } as unknown as Status, {}, [], {}, { steps: argv => (argv.includes('rooms') ? rooms : undefined) })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await ui.input({ key: 'invite', text: 'K7QM 4XPA 9RTW HD3F' })
+    expect(filled.at(-1)).toBe('/coffeehouse:join K7QM-4XPA-9RTW-HD3F Ani')
+    await ui.press({ key: 'open-/code/coffeehouse' })
+    expect(filled.at(-1)).toBe(surface === 'terminal' ? '/cd /code/coffeehouse' : 'Move this session to /code/coffeehouse and open its coffeehouse.')
+    // Joining one in another folder: the name, then the session moves.
+    await ui.press({ key: 'join-/code/docs' })
+    expect(await texts(ui)).toContain('This session moves to ~/code/docs')
+    await ui.press({ key: 'join-confirm' })
+    expect(filled.at(-1)).toBe(surface === 'terminal' ? '/cd /code/docs' : 'Move this session to /code/docs, then join the coffeehouse it publishes in .coffeehouse.json, as Ani.')
+    await ui.unmount()
+  })
+}
+
+// In a short terminal pane, alone with nothing for you, the invite code is
+// what to see first; For you, empty, follows it.
+test('a short terminal pane of one shows the invite before an empty For you', async ($, on) => {
+  await house($, on, 'terminal', true, { ...ONE, moves: { yours: [], waiting: [], closed: [], github: 'on' } } as unknown as Status, {}, [], {}, { server: c => (c.tool === 'invite' ? { text: INVITE_SAID } : { text: 'Sent.' }) })
+  const ui = await $.ui.mount(sized(74, 7, 'inline') as never)
+  const t = await texts(ui)
+  expect(t.indexOf('K7QM-4XPA-9RTW-HD3F')).toBeGreaterThan(-1)
+  expect(t.indexOf('For you')).toBeGreaterThan(t.indexOf('K7QM-4XPA-9RTW-HD3F'))
+  // Seven rows: the code is the first thing under the tabs, with no heading
+  // or seat drawing above it.
+  expect(t).not.toContain("Here's what's up")
+  expect(t).not.toContain(' SH ')
+  await ui.unmount()
+})
+
+test('/house outside a coffeehouse, in a terminal, opens with the keyboard in the name field', async ($, on) => {
+  const { opens } = await house($, on, 'terminal', true, { inRoom: false } as unknown as Status, {}, [], {}, { steps: argv => (argv.includes('rooms') ? { ...REPO(), name: null } : undefined) })
+  expect(opens.at(-1)).toMatchObject({ id: 'house-next', focus: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Input', key: 'start-name' }))?.props.autoFocus).toBe(true)
   await ui.unmount()
 })
