@@ -29,10 +29,11 @@ const MAX_DEPTH = 50;
 // The session the thread of message `seq` belongs to: the one that sent the
 // nearest of the person's own messages up its chain of replies (reply_to)
 // whose session was recorded, or null. A message of the person's sent before
-// sends were recorded passes the question on to what it replied to. A review's
-// findings, waiting note and decisions answer the request or fixes they
-// follow (reviewSendError in review.mjs), so a review thread is the session's
-// that asked for the review.
+// sends were recorded passes the question on to what it replied to. The line
+// a reviewer's Coffeehouse sends once the review is posted on GitHub answers
+// the request (review-announce.mjs), as an older plugin's findings, waiting
+// notes and decisions answer what they follow, so a review thread is the
+// session's that asked for the review.
 export function threadSession(store, seq, messages = store.messages()) {
   const me = store.room()?.name;
   if (!me) return null;

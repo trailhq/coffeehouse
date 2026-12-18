@@ -132,15 +132,21 @@ test("a reply belongs to the session that sent what it answers, through a teamma
   assert.equal(threadSession(r.store, 8), null);
 });
 
-test("a review thread belongs to the session that asked for the review: findings, waiting and decisions", () => {
+// Since PR #255 a review is posted on GitHub, and the reviewer's Coffeehouse
+// tells the room with one line that answers the request (review-announce.mjs).
+// A teammate on an older plugin still sends findings, waiting notes and
+// decisions, each an answer to what it follows.
+test("a review thread belongs to the session that asked for the review: the line that it was posted, and an older plugin's findings", () => {
   const r = room();
   const review = (kind) => ({ pr: "https://github.com/acme/app/pull/239", commit: "a".repeat(40), kind });
   mine(r, 10, "B", { review: review("request") });
-  theirs(r, 11, { reply_to: 10, review: review("findings"), from: "Rushabh" });
-  mine(r, 12, "B", { reply_to: 11, review: review("fixes") });
-  theirs(r, 13, { reply_to: 12, review: review("waiting"), from: "Rushabh" });
-  theirs(r, 14, { reply_to: 12, review: review("decisions"), from: "Rushabh" });
-  assert.deepEqual([11, 13, 14].map((seq) => threadSession(r.store, seq)), ["B", "B", "B"]);
+  theirs(r, 11, { reply_to: 10, review: review("posted"), from: "Rushabh", body: "Review of PR 239 posted on GitHub" });
+  theirs(r, 12, { kind: "ask", reply_to: 11, from: "Rushabh", body: "Did the second comment make sense?" });
+  mine(r, 20, "B", { review: review("request") });
+  theirs(r, 21, { reply_to: 20, review: review("findings"), from: "Sam" });
+  mine(r, 22, "B", { reply_to: 21, review: review("fixes") });
+  theirs(r, 23, { reply_to: 22, review: review("decisions"), from: "Sam" });
+  assert.deepEqual([11, 12, 21, 23].map((seq) => threadSession(r.store, seq)), ["B", "B", "B", "B"]);
 });
 
 test("a Claude Code session is there while its process runs it and it was used within a day", () => {
