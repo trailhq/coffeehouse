@@ -238,8 +238,10 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
     return { value: { command: e.name } }
   })
   const opened: string[] = []
+  const opens: { id: string; focus?: true; rows?: number }[] = []
   on('ui.open', (_, e) => {
     opened.push((e as unknown as { id: string }).id)
+    opens.push(e as unknown as { id: string; focus?: true; rows?: number })
     return { value: { isPlaced: true } }
   })
   on('ui.toast', (_, e) => {
@@ -268,7 +270,7 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
   await $.session.start({ cwd: '/work', surface: isInteractive ? surface : null, isInteractive })
   const auto = [...opened]
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-  return { filled, switched, registered, calls, toasts, logs, kept, looks, opened, auto, reads, guides }
+  return { filled, switched, registered, calls, toasts, logs, kept, looks, opened, opens, auto, reads, guides }
 }
 
 const texts = async (ui: { findAll: (q: { type: string }) => Promise<{ text?: unknown }[]> }) => (await ui.findAll({ type: 'Text' })).map(t => String(t.text ?? ''))
@@ -1178,4 +1180,15 @@ test('a terminal with a phone attached opens the pane only with /house', async (
 test('VS Code opens the pane by itself in a room', async ($, on) => {
   const code = await house($, on, 'desktop', false, STATUS, {}, HISTORY, {}, { surfaces: ['vscode'] })
   expect(code.auto).toEqual(['house-next'])
+})
+
+test('/house in a terminal opens the pane with the keyboard in it', async ($, on) => {
+  const { opens } = await house($, on, 'terminal')
+  expect(opens.at(-1)).toMatchObject({ id: 'house-next', focus: true, rows: 24 })
+})
+
+test("/house in the app doesn't ask for the keyboard", async ($, on) => {
+  const { opens } = await house($, on, 'desktop')
+  expect(opens.length).toBeGreaterThan(0)
+  expect(opens.every(o => o.focus === undefined)).toBe(true)
 })

@@ -11,7 +11,7 @@
 // reading and acting below are this file's own, as room.tsx has its own.
 
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, UiPressArgument } from 'claude-code'
+import type { EngineInterface, RenderSurface, UiPressArgument } from 'claude-code'
 
 import type { CharacterLook, FaceStyle, Heard, HouseReply, Move, RoomView } from '../types'
 import type { Status } from './room-scene'
@@ -154,6 +154,96 @@ const ROOM_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/
 let ticking = false
 let open = false
 
+// ---------------------------------------------------------------- the keyboard
+//
+// In a terminal the focus ring is the person's only pointer, so the pane
+// keeps it, and every move of it below is the terminal's alone (the app has
+// a pointer, and its focus is left as it was):
+// - /house opens the pane with the keyboard in it, on the first For you item.
+// - A screen that opens puts the ring on its ‹ Back; Back, by press or Esc,
+//   puts it on what opened the screen it left, so the place isn't lost.
+// - Esc puts away one thing a press: an open reply box, then who the box
+//   asks, then the screen (Back). On the pane's first screen it hands the
+//   keyboard to the prompt and the pane stays open: Esc never closes the
+//   pane, and never acts at the prompt (where Claude Code's own Esc is).
+// - ctrl+x tab moves between the pane and the prompt; the pane's foot says so.
+// The surface the pane was last drawn on, and the key of the control last
+// pressed in it (stable in a terminal: house-screens' pressedKey).
+let drawnOn: RenderSurface | null = null
+let lastPressed: string | null = null
+// What opened each screen down the way, by its place in nav.
+const openers: (string | null)[] = []
+// The rows the pane asks for above the prompt (see openHouse).
+const PANE_ROWS = 24
+
+// What opened the reply box, for the ring to go back to once it closes.
+let replyOpener: string | null = null
+// Where the ring is, by key. The terminal keeps the ring at its place in
+// the pane's order, not on its control, so a row drawn above it (a message
+// that came in, one just sent) or taken away (an item marked done) moves it
+// onto another control under the person's hands. After each such change the
+// ring is put back on the control it was on (keepRing).
+let ringAt: string | null = null
+
+// Puts the ring on the control drawn under `key`. A control that vanished
+// under the ring (a screen left, a box closed) takes the pane's keys with it,
+// so when the move is refused the pane asks for them again first (granted
+// while the prompt box is empty, as room.tsx's focusField does).
+async function focusIn($: EngineInterface, key: string | null): Promise<void> {
+  if (drawnOn !== 'terminal' || !key) return
+  const moved = async () => {
+    const got = await $.ui.focus({ requestId: PANE, key }).catch((err: unknown) => ({ deny: String(err) }))
+    const ok = !(got && typeof got === 'object' && 'deny' in got && got.deny)
+    // A move made inside a press isn't heard by this module's own ui.focus
+    // hook (a hook doesn't hear what is raised while it runs), so it is noted
+    // here too.
+    if (ok) ringAt = key
+    return ok
+  }
+  if (await moved()) return
+  if (!open) return
+  // Each open sets the pane's height anew, so this one asks for what
+  // openHouse asked for.
+  await $.ui.open({ id: PANE, title: TITLE, rows: PANE_ROWS, focus: true }).catch(() => undefined)
+  await moved()
+}
+
+// Puts the ring back on its control after the pane changed under it. Only
+// while the pane holds the keys (a pane without them refuses the move), and
+// never to take them back.
+// Once the new drawing is up (a long one may still be laying out at the
+// first try), as scrollSoon waits.
+async function keepRing($: EngineInterface): Promise<void> {
+  if (drawnOn !== 'terminal' || !ringAt) return
+  const key = ringAt
+  for (const ms of [120, 400]) {
+    await $.clock.sleep(ms).catch(() => undefined)
+    if (ringAt !== key) return
+    const got = await $.ui.focus({ requestId: PANE, key }).catch((err: unknown) => ({ deny: String(err) }))
+    if (got && typeof got === 'object' && 'deny' in got && got.deny) {
+      if (ringAt === key) ringAt = null
+      return
+    }
+  }
+}
+
+// Where the ring goes on a screen with no control of its own to go back to.
+async function firstStop($: EngineInterface, s: Screen): Promise<string | null> {
+  if (s.kind === 'room') {
+    const v = await read($, view)
+    if (v?.kind === 'room' && v.moves) return (await read($, roomOpen)) ? 'to-house' : 'tab-activity'
+    return 'to-people'
+  }
+  if (s.kind === 'newroom') return 'room-name'
+  if (s.kind === 'invite') {
+    const v = await read($, view)
+    return v?.kind === 'room' && (v.room ?? 'main') !== 'main' ? 'add-name' : 'make-invite'
+  }
+  if (s.kind === 'peek') return 'peek-join'
+  if (s.kind === 'rooms' || s.kind === 'houses') return null
+  return 'back'
+}
+
 // ---------------------------------------------------------------- reading
 
 // The session's project folder, the one Coffeehouse keeps its room for
@@ -229,11 +319,20 @@ async function readHeard($: EngineInterface): Promise<Heard[]> {
 // Writes only what changed, so a quiet room draws nothing new.
 async function poll($: EngineInterface): Promise<void> {
   const next = await readView($)
-  if (JSON.stringify(await read($, view)) !== JSON.stringify(next)) await update($, view, () => next)
-  if (next.kind !== 'room') return
-  const was = await read($, heard)
-  const now = await readHeard($).catch(() => was)
-  if (now && JSON.stringify(now) !== JSON.stringify(was)) await update($, heard, () => now)
+  let moved = false
+  if (JSON.stringify(await read($, view)) !== JSON.stringify(next)) {
+    await update($, view, () => next)
+    moved = true
+  }
+  if (next.kind === 'room') {
+    const was = await read($, heard)
+    const now = await readHeard($).catch(() => was)
+    if (now && JSON.stringify(now) !== JSON.stringify(was)) {
+      await update($, heard, () => now)
+      moved = true
+    }
+  }
+  if (moved) void keepRing($)
 }
 
 // ---------------------------------------------------------------- acting
@@ -275,6 +374,10 @@ async function goTo($: EngineInterface, to: Screen): Promise<void> {
   await forgetKept($)
   await closeReply($)
   await update($, nav, n => go(n, to))
+  const depth = (await read($, nav)).length
+  openers.length = depth
+  openers[depth - 1] = lastPressed
+  void focusIn($, await firstStop($, to))
   if (to.kind === 'room') {
     await update($, shown, () => PAGE)
     toFoot($)
@@ -377,6 +480,9 @@ async function sendFromPane($: EngineInterface, typed: string, target: Target, b
     if (box === 'reply') await setReply($, '')
     else await setFoot($, '')
     await clearTarget($)
+    // The reply box is gone: the ring goes back to what opened it.
+    if (box === 'reply') void focusIn($, replyOpener)
+    else void keepRing($)
     await poll($)
     if (!r) toFoot($)
   } catch (err) {
@@ -442,7 +548,12 @@ async function addPeople($: EngineInterface, room: string, typed: string): Promi
 
 async function goBack($: EngineInterface): Promise<void> {
   await closeReply($)
+  const was = (await read($, nav)).length
+  const opener = openers[was - 1] ?? null
   await update($, nav, n => back(n))
+  const now = await read($, nav)
+  openers.length = now.length
+  void focusIn($, opener ?? (await firstStop($, now[now.length - 1] ?? HOME)))
 }
 
 // ✓ Done or 👀 On it: the press is the person's yes to that reaction.
@@ -635,7 +746,9 @@ function toTop($: EngineInterface): void {
   void $.ui.scroll({ in: PANE, to: 'start' }).catch(() => undefined)
 }
 
-async function openHouse($: EngineInterface): Promise<void> {
+// `asked`: by the person (/house, the line above the prompt), who then gets
+// the keyboard in it in a terminal.
+async function openHouse($: EngineInterface, asked = false): Promise<void> {
   await $.store.delete(CLOSED)
   // The pane opens on this folder's own coffeehouse.
   await update($, viewing, () => null)
@@ -656,7 +769,9 @@ async function openHouse($: EngineInterface): Promise<void> {
   // size the person dragged to still wins, and a pane docked beside the
   // transcript ignores it.
   topPending = true
-  await $.ui.open({ id: PANE, title: TITLE, rows: 24 })
+  openers.length = 0
+  const keys = asked && (await $.session.surfaces().catch(() => [] as readonly RenderSurface[])).includes('terminal')
+  await $.ui.open({ id: PANE, title: TITLE, rows: PANE_ROWS, ...(keys ? { focus: true as const } : {}) })
   toFoot($)
 }
 
@@ -667,7 +782,7 @@ async function openHouse($: EngineInterface): Promise<void> {
 // room, only where a pane docks beside the chat (an app), and not once the
 // person has closed it.
 async function startHouse($: EngineInterface): Promise<void> {
-  roomActions.house = () => openHouse($)
+  roomActions.house = () => openHouse($, true)
   await update($, viewing, () => null)
   await closeReply($)
   // A phone (Remote Control, 'mobile') draws no pane: a terminal with one
@@ -702,6 +817,7 @@ export const houseHooks: Hooks = on => {
     // the box asks, then a screen or sheet. Nothing has a ✕ for this.
     if (await read($, replyTo)) {
       await closeReply($)
+      void focusIn($, replyOpener)
       return {}
     }
     if (await read($, askTo)) {
@@ -714,15 +830,29 @@ export const houseHooks: Hooks = on => {
     return {}
   })
 
+  // Which control was pressed, for the ring to go back to it (the keyboard,
+  // above). Only noted: the press goes on.
+  on('ui.press', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    lastPressed = e.element
+    return next(e)
+  })
+  on('ui.focus', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    const moved = await next(e)
+    if (!moved.deny && e.element) ringAt = e.element
+    return moved
+  })
+
   on('ui.close', { id: PANE }, async ($, e, next) => {
     if (e.origin.kind === 'person') await $.store.set(CLOSED, true)
     open = false
+    ringAt = null
     await update($, nav, () => [HOME])
     return next(e)
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Markdown, Input, ...rest } = $.ui.resolve(e)
+    drawnOn = e.surface
     const v = await read($, view)
     if (!v) return <Text dimColor>Reading the coffeehouse…</Text>
     if (topPending && v.kind === 'room' && v.moves) {
@@ -763,6 +893,7 @@ export const houseHooks: Hooks = on => {
         graphic: e.surface !== 'terminal',
         // Only the desktop app opens its chats from a claude:// link.
         linkable: e.surface === 'desktop',
+        keys: drawnOn === 'terminal' ? (e.props.isFocused ? 'in' : 'out') : null,
         nav: await read($, nav),
         view: withKept(v, await read($, kept), await read($, stopped), showing?.house ?? null),
         heard: msgs,
@@ -803,9 +934,11 @@ export const houseHooks: Hooks = on => {
         // on Send. Picking one drops the other.
         replyTo: m =>
           void (async () => {
+            replyOpener = lastPressed
             await update($, replyTo, () => m)
             await setReply($, '')
             if (m) await update($, askTo, () => null)
+            if (m) await focusIn($, `reply-${m.seq}`)
           })(),
         react: (m, what) => void react($, m, what),
         stopWaiting: x => void stopWaiting($, x),
@@ -821,9 +954,11 @@ export const houseHooks: Hooks = on => {
         editDraft: (m, text) =>
           void (async () => {
             // The draft opens in the reply box under the message.
+            replyOpener = lastPressed
             await update($, replyTo, () => m)
             await update($, askTo, () => null)
             await setReply($, text)
+            await focusIn($, `reply-${m.seq}`)
           })(),
         ask: (s: Seat | null) =>
           void (async () => {
