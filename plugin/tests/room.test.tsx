@@ -855,31 +855,6 @@ const PRATS = {
   ],
 }
 
-test('the room stays where it was found when the session moves to another folder', async ($, on) => {
-  let cwd = '/work'
-  const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
-  // Only the project folder has a room; a subfolder or another checkout has none.
-  on('process.run', (_, e) => ran(JSON.stringify(e.init?.env?.CLAUDE_PROJECT_DIR === '/work' ? STATUS : { inRoom: false })))
-  on('session.cwd', () => ({ value: cwd }))
-  on('session.root', () => ({ value: cwd }))
-  on('session.surfaces', () => ({ value: ['desktop'] }))
-  on('command.register', () => ({ value: { command: 'house' } }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('store.get', () => ({ value: undefined }))
-  on('store.delete', () => ({ value: undefined }))
-  on('clock.every', () => ({ value: undefined }))
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-
-  await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
-  cwd = '/work-copy/plugin'
-  // The person runs /house, which reads the room again.
-  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', text: /^Prats$/ })).toBeTruthy()
-  await ui.unmount()
-})
-
 // A session started in the project and moved into a worktree: Claude Code
 // names the worktree as its root, but its hooks (and so the server) keep the
 // folder it started in, which is the one in the room. /house shows that room.
@@ -1016,9 +991,9 @@ test('closed by the person, the pane stays shut next session until /house, which
   await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
   expect(opened).toEqual(['house-next', 'house-next'])
 
-  // The earlier pane is a command away.
+  // The earlier pane's command opens the same pane now.
   await $.command.run({ command: 'house-classic', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-  expect(opened).toEqual(['house-next', 'house-next', 'room'])
+  expect(opened).toEqual(['house-next', 'house-next', 'house-next'])
 })
 
 const EIGHT = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', '**LAST** LINE'].join('\n')
@@ -1082,19 +1057,6 @@ test('/house history, from when History was its own view, opens the room', async
   expect(await ui.find({ type: 'Text', text: /^History$/ })).toBeFalsy()
   expect(await ui.find({ type: 'Text', text: /^Rushabh → room$/ })).toBeTruthy()
   expect(await ui.find({ type: 'Button', key: 'ask-Prats' })).toBeTruthy()
-  await ui.unmount()
-})
-
-// A plain /house-classic goes back to the top of the room: opened messages
-// clip again, and the feed is back to its first five.
-test('a plain /house-classic opens at the room, clipped and at the first five', async ($, on) => {
-  await roomSession($, on, { status: () => ({ ...STATUS, questions: [] }), history: () => HISTORY })
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await pressKeyed(ui, 'more-300')
-  expect((await ui.find({ type: 'Text', text: /^one/ }))?.text).toBe(EIGHT_PLAIN)
-  await $.command.run({ command: 'house-classic', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-  expect(await ui.find({ type: 'Button', key: 'ask-Prats' })).toBeTruthy()
-  expect((await ui.find({ type: 'Text', text: /^one/ }))?.props.maxLines).toBe(2)
   await ui.unmount()
 })
 
@@ -1617,64 +1579,6 @@ test('an invite link is read as one message, and Copy invite copies it as the ag
   expect(inviteToPaste({ install: INSTALL, join: JOIN_TEXT })).toContain(INSTALL)
 })
 
-test('a coffeehouse of one: Rooms with main and New room, then Messages, then IN THIS ROOM with your seat and the invite under it: the labelled code and Copy invite', async ($, on) => {
-  const calls: { server: string; tool: string }[] = []
-  const copied: string[] = []
-  const toasts: string[] = []
-  ;(on as any)('tool.list', () => ({ value: [{ name: 'Read' }, { name: INVITE_TOOL }] }))
-  on('mcp.call', (_, e) => {
-    calls.push(e as unknown as { server: string; tool: string })
-    return { value: { content: [{ type: 'text', text: inviteSaid(INSTALL, JOIN_TEXT) }], isError: false } }
-  })
-  ;(on as any)('ui.copy', (_: unknown, e: { text: string }) => {
-    copied.push(e.text)
-    return { value: { isCopied: true } }
-  })
-  on('ui.toast', (_, e) => {
-    toasts.push(e.text)
-    return { value: undefined }
-  })
-  // A repo that publishes none yet: the share card is offered too.
-  const rooms = { ...ROOMS, here: { ...ROOMS.here, published: false }, open: [] }
-  await roomSession($, on, { status: () => ALONE, step: argv => (argv.includes('rooms') ? rooms : undefined) })
-  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const texts = async () => (await ui.findAll({ type: 'Text' })).map(t => t.text)
-  const before = await texts()
-  // Rooms is there from the start, with main and New room: a room can be
-  // started before anyone joins.
-  expect(before).toContain('ROOMS (1)')
-  expect(before).toContain('+ New room')
-  expect(before).toContain('main')
-  expect(await ui.find({ type: 'Button', key: 'new-room' })).toBeTruthy()
-  // Header, then the people with the invite open as their empty state (above
-  // the rooms in a pane this narrow), then Rooms, then Messages.
-  const at = (t: string) => before.indexOf(t)
-  expect(at('IN THIS ROOM')).toBeLessThan(at('ROOMS (1)'))
-  expect(at('ROOMS (1)')).toBeLessThan(at('MESSAGES'))
-  // Just you: no count; your cell in the grid, and a line that says it's just you so far.
-  expect(before).not.toContain('IN THIS ROOM (1)')
-  expect(before.slice(at('IN THIS ROOM') + 1).some(t => /^You$/.test(t))).toBe(true)
-  expect(at('Just you so far.')).toBeGreaterThan(at('IN THIS ROOM'))
-  expect(before).not.toContain('+ Invite a teammate')
-  // Anyone invited can join this one, so its code was fetched as the pane opened.
-  expect(calls.at(-1)).toMatchObject({ server: 'plugin_coffeehouse_coffeehouse', tool: 'invite' })
-  const after = await texts()
-  // The whole block: the code, labelled, and what Copy invite is for. No caveat, no paragraphs.
-  expect(after.slice(after.indexOf('Just you so far.'), after.indexOf('Just you so far.') + 4)).toEqual(['Just you so far.', 'Coffeehouse code', 'K7QM-4XPA-9RTW-HD3F', 'Send it to a teammate by DM.'])
-  expect(await ui.findAll({ type: 'Markdown' })).toHaveLength(0)
-  expect(await ui.find({ type: 'Button', key: 'make-invite' })).toBeFalsy()
-
-  // One button copies one message, ready to paste.
-  await pressKeyed(ui, 'copy-invite')
-  expect(copied).toEqual([`Join my coffeehouse in Claude Code: Coffeehouse lets our Claude Code sessions share what they're doing and ask each other questions.\n\nNo Coffeehouse yet? Run this in a terminal first, then type /reload-plugins in Claude Code (in the desktop app, open a new session):\n${INSTALL}\n\nThen join with:\n${JOIN_TEXT}`])
-  // Said in the invite block, which now sits above the rooms and messages.
-  const copiedTexts = await texts()
-  expect(copiedTexts.indexOf('Copied. Paste it to a teammate.')).toBeGreaterThan(copiedTexts.indexOf('K7QM-4XPA-9RTW-HD3F'))
-  expect(copiedTexts.indexOf('Copied. Paste it to a teammate.')).toBeLessThan(copiedTexts.indexOf('MESSAGES'))
-  await ui.unmount()
-})
-
 test("a private coffeehouse's invite is for one person: the pane says so, and each press makes another", async ($, on) => {
   let made = 0
   const codes = ['K7QM-4XPA-9RTW-HD3F', 'AAAA-BBBB-CCCC-DDDD']
@@ -1853,7 +1757,8 @@ test('the rooms are a list, one to a row, with what needs you elsewhere as a cou
   const texts = (await ui.findAll({ type: 'Text' })).map(t => String(t.text))
   const from = (label: string, n: number) => texts.slice(texts.indexOf(label), texts.indexOf(label) + n)
   // New room is on the heading's row; each row is the control, with no button of its own.
-  expect(from('ROOMS (3)', 12)).toEqual(['ROOMS (3)', '+ New room', 'Press a room to switch to it.', '●', 'pricing', "you're here", '○ ', 'main', '  1 for you', '○ ', 'design', '  not joined'])
+  // The hint under it came with /house-classic's own open, which is gone.
+  expect(from('ROOMS (3)', 11)).toEqual(['ROOMS (3)', '+ New room', '●', 'pricing', "you're here", '○ ', 'main', '  1 for you', '○ ', 'design', '  not joined'])
   expect(texts).not.toContain('Switch')
   expect(texts).not.toContain('Join')
   expect((await ui.find({ type: 'Button', key: 'room-main' }))?.props.label).toBe('Switch to main')

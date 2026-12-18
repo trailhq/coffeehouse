@@ -396,9 +396,11 @@ async function refreshRooms($: EngineInterface, view: RoomView): Promise<void> {
 // `withRooms`: the pane is opening, or a room was started, joined or left.
 async function poll($: EngineInterface, withRooms = false): Promise<RoomView> {
   const next = await readRoom($)
-  if (next.kind === 'room' && !ticking) {
+  // Read every few seconds only while this pane is up: it reads nothing
+  // for a session that never shows it.
+  if (paneOpen && next.kind === 'room' && !ticking) {
     ticking = true
-    $.clock.every(POLL_MS, () => void poll($).catch(() => undefined))
+    $.clock.every(POLL_MS, () => void (paneOpen ? poll($).catch(() => undefined) : undefined))
   }
   if (JSON.stringify(await read($, room)) !== JSON.stringify(next)) await update($, room, () => next)
   if (withRooms) await refreshRooms($, next)
@@ -1069,8 +1071,8 @@ async function openRoom($: EngineInterface): Promise<void> {
   await resetView($)
   await loadKeptPrivate($)
   roomsReadFor = null
-  const view = await poll($, true)
   paneOpen = true
+  const view = await poll($, true)
   // Outside a coffeehouse the pane is a form: it asks for the keyboard and
   // puts it in the first field (the name), so typing right after /house
   // lands there.
@@ -1155,10 +1157,10 @@ async function openPane($: EngineInterface): Promise<void> {
   await openRoom($)
 }
 
-// The room's part of the session's start: /house, the café, and the first
-// read, for the line above the prompt. In a room, the pane /house opens, and
-// the one that opens unasked, is house.tsx's; this file's earlier pane is
-// /house-classic there.
+// The room's part of the session's start: /house and /house-classic, which
+// both open house.tsx's pane, and the café. Nothing is read here and no
+// timer starts: the line above the prompt (statusline.ts) reads the room for
+// itself, and this file's earlier pane reads only while it is drawn.
 async function startRoom($: EngineInterface): Promise<void> {
   roomActions.open = () => openPane($)
   roomActions.follow = () => followFolder($)
@@ -1167,10 +1169,11 @@ async function startRoom($: EngineInterface): Promise<void> {
   roomActions.closeClassic = () => closeClassic($)
   const registered = await $.command.register({ name: 'house', description: 'Show your coffeehouse in a pane beside the chat: the room you are in, the other rooms, and who is here (as text over Remote Control)' })
   command = registered.command
-  await $.command.register({ name: 'house-classic', description: 'Show the earlier Coffeehouse pane' }).catch(() => undefined)
+  // Kept, so the name people know still works (principle 6): it opens the
+  // one Coffeehouse pane, as /house does.
+  await $.command.register({ name: 'house-classic', description: 'Show your coffeehouse in a pane beside the chat (the same as /house, which the earlier pane is part of now)' }).catch(() => undefined)
   // The line above the prompt drew before this: let it add its button.
   $.ui.invalidate('ui.render')
-  await poll($)
 }
 
 // The tools that put this folder in a room or take it out: once Claude has
@@ -1205,9 +1208,10 @@ export const roomHooks: Hooks = on => {
     return started
   })
 
-  // The earlier pane, kept a press away while /house takes over the rest of it.
-  on('command.run', { command: 'house-classic' }, async $ => {
-    await openRoom($)
+  // The earlier pane's command: everything it showed is in /house's pane
+  // now, so it opens that one.
+  on('command.run', { command: 'house-classic' }, async () => {
+    await roomActions.open()
     return { text: 'Coffeehouse opened.' }
   })
 
@@ -1261,7 +1265,8 @@ export const roomHooks: Hooks = on => {
     const fresh = inviteMessages(said)
     await update($, madeInvite, () => (fresh ? { ...fresh, oneTime: /works once/.test(said) } : null)).catch(() => undefined)
     await roomActions.houseChanged(said).catch(() => undefined)
-    const view = await poll($, true).catch(() => null)
+    // This file's pane only reads while it is up.
+    const view = paneOpen ? await poll($, true).catch(() => null) : null
     if (view) await toHouse($, view).catch(() => undefined)
     return done
   })
@@ -1395,7 +1400,16 @@ export const roomHooks: Hooks = on => {
       </Box>
     )
 
-    if (!view) return <Text dimColor>Reading the coffeehouse…</Text>
+    // Drawn without being opened here (left up across an update, from
+    // before /house-classic opened /house): it reads the room as it draws,
+    // and while it stays up.
+    if (!view) {
+      if (!paneOpen) {
+        paneOpen = true
+        void poll($, true).catch(() => undefined)
+      }
+      return <Text dimColor>Reading the coffeehouse…</Text>
+    }
     if (view.kind === 'outside') {
       // An older script, or one that couldn't read: what the pane said before.
       if (!found) {

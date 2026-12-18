@@ -197,22 +197,12 @@ export default {
     },
     {
       "file": "room.test.tsx",
-      "test": "the room stays where it was found when the session moves to another folder",
-      "reason": "not yet covered on terminal"
-    },
-    {
-      "file": "room.test.tsx",
       "test": "On it and Done on a message in the feed react to that message, never to my own",
       "reason": "not yet covered on terminal"
     },
     {
       "file": "room.test.tsx",
       "test": "the room's messages are the feed, each naming who it went to, with You for me",
-      "reason": "not yet covered on terminal"
-    },
-    {
-      "file": "room.test.tsx",
-      "test": "a plain /house-classic opens at the room, clipped and at the first five",
       "reason": "not yet covered on terminal"
     },
     {
@@ -248,11 +238,6 @@ export default {
     {
       "file": "room.test.tsx",
       "test": "no share card in a private room: its invites are one-time and never go in the repo",
-      "reason": "not yet covered on terminal"
-    },
-    {
-      "file": "room.test.tsx",
-      "test": "a coffeehouse of one: Rooms with main and New room, then Messages, then IN THIS ROOM with your seat and the invite under it: the labelled code and Copy invite",
       "reason": "not yet covered on terminal"
     },
     {

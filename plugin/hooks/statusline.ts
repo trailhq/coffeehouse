@@ -1299,7 +1299,8 @@ const RECENT_MS = 30 * 60 * 1000
 const HEAD_START_POLLS = 3
 
 // Whether a room pane is on screen now: /house's (house.tsx opens it as
-// `house-next`) or /house-classic's (room.tsx opens it as `room`).
+// `house-next`), or the earlier pane (room.tsx's `room`), which only one
+// left up across an update still draws.
 const ROOM_PANES = ['house-next', 'room']
 async function roomOnScreen($: EngineInterface): Promise<boolean> {
   try {

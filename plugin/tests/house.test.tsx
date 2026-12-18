@@ -288,13 +288,19 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
     delete kept[(e as unknown as { key: string }).key]
     return { value: undefined }
   })
-  on('clock.every', () => ({ value: undefined }))
+  // Every timer started, by its period.
+  const timers: number[] = []
+  on('clock.every', (_, e) => {
+    timers.push(Number((e as unknown as { ms?: number; periodMs?: number; intervalMs?: number }).ms ?? 0))
+    return { value: undefined }
+  })
   on('clock.sleep', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/work', surface: isInteractive ? surface : null, isInteractive })
   const auto = [...opened]
+  const timersAtStart = timers.length
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-  return { filled, switched, registered, calls, toolCalls, toasts, logs, kept, looks, opened, opens, auto, reads, guides, up, closed }
+  return { filled, switched, registered, calls, toolCalls, toasts, logs, kept, looks, opened, opens, auto, reads, guides, up, closed, timers, timersAtStart }
 }
 
 const texts = async (ui: { findAll: (q: { type: string }) => Promise<{ text?: unknown }[]> }) => (await ui.findAll({ type: 'Text' })).map(t => String(t.text ?? ''))
@@ -320,17 +326,33 @@ test('the terminal, and anyone who closed the pane, open it with /house', async 
 // One Coffeehouse pane at a time: /house closes the earlier one if it is
 // open, so there are never two tabs called Coffeehouse.
 for (const surface of ['desktop', 'terminal'] as const) {
-  test(`/house with the earlier pane open closes it and opens this one, with the keyboard in a terminal (${surface})`, async ($, on) => {
-    const { opens, up, closed } = await house($, on, surface)
+  test(`/house-classic keeps its name and opens this pane, the only one, with the keyboard in a terminal (${surface})`, async ($, on) => {
+    const { opens, up, opened } = await house($, on, surface)
+    opened.length = 0
     await $.command.run({ command: 'house-classic', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-    expect(up).toContain('room')
+    expect(opened).toEqual(['house-next'])
+    expect(up).toEqual(['house-next'])
+    expect(opens.at(-1)?.focus).toBe(surface === 'terminal' ? true : undefined)
+  })
+
+  test(`an earlier pane still up (from before an update) is closed when /house opens (${surface})`, async ($, on) => {
+    const { up, closed } = await house($, on, surface)
+    up.unshift('room')
     await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
     expect(closed).toContain('room')
     expect(up).toEqual(['house-next'])
-    expect(opens.at(-1)?.id).toBe('house-next')
-    expect(opens.at(-1)?.focus).toBe(surface === 'terminal' ? true : undefined)
   })
+
+
 }
+
+// The earlier pane read the room every 5 seconds in every session in a
+// room, pane or none: two node runs each time. Now only the line above the
+// prompt reads it on a timer until a pane opens.
+test('in a room with no pane open, only the line above the prompt reads the room on a timer', async ($, on) => {
+  const { timersAtStart } = await house($, on, 'terminal')
+  expect(timersAtStart).toBe(1)
+})
 
 test('a pane the person closed stays shut at the next start', async ($, on) => {
   const shut = await house($, on, 'desktop', true, STATUS, { roomClosed: true })
