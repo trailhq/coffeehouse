@@ -9,9 +9,9 @@ const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?'
 // read (whether it is inside the review copies); 'fail' is the check failing.
 // `skill`: what check-inbox says of a skill such a turn wants to load.
 // `pane`: this client takes the /house command ('broken': but can't open the pane).
-// `roomShown`: the room pane is on screen when a wake starts.
+// `roomShown`: the room pane is on screen when a wake starts (true: /house's, or the id of the pane shown).
 // `noNode`: what scripts/node.sh says when it finds no Node. `noSh`: there is no sh to run it with.
-type Options = { noNode?: string; noSh?: boolean; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail'; sendcheck?: object | 'fail'; ask?: string | 'dismissed'; surfaces?: string[]; own?: 'ask' | 'allow'; okay?: 'used' | 'fail'; sendFails?: boolean; acts?: boolean | 'fail'; mode?: string | null; recent?: number; shareWake?: object | null; shareContext?: 'fail' }
+type Options = { noNode?: string; noSh?: boolean; exitCode?: number; draft?: string; claimed?: boolean; denyRun?: string; pane?: boolean | 'broken'; roomShown?: boolean | string; inside?: (path: string) => boolean | 'fail'; skill?: (name: string) => { ok: boolean; why?: string } | 'fail'; rules?: 'none'; answerable?: (seq: number, to: string[]) => { ok: boolean; why?: string } | 'fail'; sendcheck?: object | 'fail'; ask?: string | 'dismissed'; surfaces?: string[]; own?: 'ask' | 'allow'; okay?: 'used' | 'fail'; sendFails?: boolean; acts?: boolean | 'fail'; mode?: string | null; recent?: number; shareWake?: object | null; shareContext?: 'fail'; reviewer?: number }
 const OKAY = { to: ['Anay'], about: 'PR 193', at: 1234 }
 
 // What check-inbox's prompt hook gives the agent for a one-line wake: the
@@ -139,6 +139,11 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
       const w = shown.shareClaims.length === 1 ? (opts.shareWake ?? null) : null
       return { value: { exitCode: 0, stdout: JSON.stringify({ wake: w }), stderr: '' } }
     }
+    // The archived room's folder moved to main, and a hand-over marked said.
+    if (e.argv.at(-2) === 'switch' || e.argv.at(-2) === 'handed-over-seen') {
+      shown.marks.push(e.argv.slice(-2).join(' '))
+      return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
+    }
     if (e.argv.at(-1) === 'welcomed') return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' } }
     if (e.argv.at(-2) === 'answered' || e.argv.at(-1) === 'seen') {
       shown.notes.push(e.argv.slice(e.argv.at(-1) === 'seen' ? -1 : -2).join(' '))
@@ -191,6 +196,13 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
       if (said === 'fail') return { value: { exitCode: 1, stdout: '', stderr: 'store unreadable' } }
       return { value: { exitCode: 0, stdout: JSON.stringify(said), stderr: '' } }
     }
+    // Whether this session is a background reviewer (`reviewer`: for which
+    // request), and what waits being queued and started.
+    if (e.argv.at(-2) === 'reviewer') return { value: { exitCode: 0, stdout: JSON.stringify({ seq: opts.reviewer ?? null }), stderr: '' } }
+    if (e.argv.at(-2) === 'review-start') {
+      shown.marks.push(e.argv.slice(-2).join(' '))
+      return { value: { exitCode: 0, stdout: JSON.stringify({ started: 1 }), stderr: '' } }
+    }
     expect(e.argv.at(-1)).toBe('status')
     const given: any = outputs[Math.min(poll++, outputs.length - 1)]
     // Most tests describe a pair, where every message is for me; a test of
@@ -200,7 +212,7 @@ function engine(on: any, outputs: object[], ticks: number, opts: Options = {}) {
     return { value: { exitCode, stdout: exitCode === 0 ? JSON.stringify(out) : '', stderr: exitCode === 0 ? '' : 'node: command not found' } }
   })
   on('clock.every', () => (period++ < ticks ? { value: undefined } : { deny: 'test over' }))
-  on('ui.panes', () => ({ value: opts.roomShown ? [{ id: 'room', title: 'Coffeehouse', isShown: true, isFocused: false, isPlaced: true }] : [] }))
+  on('ui.panes', () => ({ value: opts.roomShown ? [{ id: typeof opts.roomShown === 'string' ? opts.roomShown : 'house-next', title: 'Coffeehouse', isShown: true, isFocused: false, isPlaced: true }] : [] }))
   on('ui.toast', (_: unknown, e: { text: string }) => {
     shown.toasts.push(e.text)
     return { value: undefined }
@@ -276,6 +288,34 @@ test("messages already waiting when the session starts don't pop up", async ($, 
   expect(shown.toasts).toEqual([])
 })
 
+// Someone else archived the room this folder was in: said once, as a toast
+// and a line in the transcript, and the folder goes to main, from the line's
+// own read of the room, so it's said whether or not a pane was ever opened.
+test('the room you were in was archived: said once with no pane open, and the folder goes to main', async ($, on) => {
+  const archived = { ...ME, others: [], unread: 0, latest: null, room: 'main', archivedFrom: 'old-idea' }
+  // A move to main that didn't land yet: the next read still says it.
+  const shown = engine(on, [archived, archived, { ...archived, archivedFrom: null }], 2, { pane: true })
+  await start($)
+  const said = "#old-idea was archived; you're in main now."
+  expect(shown.toasts.filter(t => t === said)).toHaveLength(1)
+  expect(shown.logs.filter(t => t === said)).toHaveLength(1)
+  expect(shown.marks).toContain('switch main')
+  expect(shown.opened).toEqual([])
+})
+
+// The coffeehouse was handed over: said once, as a toast and a line, and
+// marked said for this folder, from the line's read, with no pane open.
+test('a hand-over is said once with no pane open, and marked said', async ($, on) => {
+  const handed = { ...ME, others: [], unread: 0, latest: null, handedOver: { from: 'Ana', to: 'Bo', at: 8 } }
+  const shown = engine(on, [handed, handed, { ...handed, handedOver: null }], 2, { pane: true })
+  await start($)
+  const said = 'Ana handed this coffeehouse to Bo.'
+  expect(shown.toasts.filter(t => t === said)).toHaveLength(1)
+  expect(shown.logs.filter(t => t === said)).toHaveLength(1)
+  expect(shown.marks.filter(m => m.startsWith('handed-over-seen'))).toEqual(['handed-over-seen 8'])
+  expect(shown.opened).toEqual([])
+})
+
 test('says offline when the room is not connected', async ($, on) => {
   engine(on, [{ ...ME, connected: false, others: [], unread: 0, latest: null }], 0)
   await start($)
@@ -293,7 +333,7 @@ test('outside a room the line says Coffeehouse is here, and its button opens the
   expect(await lineOf(ui)).toBe('☕️ Coffeehouse · Start a coffeehouse for this project and invite a teammate')
   expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Start /house')
   await ui.press({ key: 'room' })
-  expect(shown.opened).toEqual(['room'])
+  expect(shown.opened).toEqual(['house-next'])
   expect(shown.toasts).toEqual([])
   expect(shown.prompts).toEqual([])
   await ui.unmount()
@@ -436,7 +476,7 @@ test('with Welcome on the line, the line still opens the pane and /house keeps i
   expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('/house')
   await ui.press({ key: 'room' })
   await ui.press({ key: 'room-line' })
-  expect(shown.opened).toEqual(['room', 'room'])
+  expect(shown.opened).toEqual(['house-next', 'house-next'])
   expect(shown.late).toEqual([])
   await ui.unmount()
 })
@@ -450,7 +490,7 @@ test('in a room inside the coffeehouse, the line keeps Open the coffeehouse /hou
   expect(await lineOf(ui)).toBe('☕️ ● #pricing · Active: Asha · all caught up · 2 new in main')
   expect((await ui.find({ type: 'Button', key: 'room' }))?.props.label).toBe('Open the coffeehouse /house')
   await ui.press({ key: 'room' })
-  expect(shown.opened).toEqual(['room'])
+  expect(shown.opened).toEqual(['house-next'])
   await ui.unmount()
 })
 
@@ -621,9 +661,9 @@ const ROWS: [string, object, string][] = [
   ['7. only other unread messages', { unread: 7 }, '☕️ ✉ 7 new · Online: Aarsh, Nithin +4'],
   ['8. nothing, some teammates working and some sessions left open', { active: ['Prats', 'Aarsh'] }, '☕️ ● Active: Prats, Aarsh · 4 idle · all caught up'],
   ['8. nothing, everyone working', { active: ['Aarsh', 'Nithin', 'Prats', 'Revanth', 'Shrish', 'Srinivas'] }, '☕️ ● Active: Aarsh, Nithin +4 · all caught up'],
-  ['4. my Claude reviewed a pull request and decisions wait on me', { decisions: [{ who: 'Rushabh', count: 2, seen: false }] }, '☕️ ↩ 2 review decisions for Rushabh wait on you · /coffeehouse:inbox · Online: Aarsh, Nithin +4'],
-  ['4. one review decision', { decisions: [{ who: 'Rushabh', count: 1, seen: true }], replies: [R_NITHIN], unread: 1 }, '☕️ ↩ 1 review decision for Rushabh waits on you · /coffeehouse:inbox · 1 new · Online: Aarsh, Nithin +4'],
-  ['4. a question still leads over review decisions', { waitingOnMe: [Q_PRATS], decisions: [{ who: 'Rushabh', count: 2, seen: false }], unread: 1 }, '☕️ ↩ Prats asked you: "should the page stay…" · 1 new · Online: Aarsh, Nithin +4'],
+  ['4. my Claude reviewed a pull request and decisions wait on me', { decisions: [{ who: 'Rushabh', count: 2, seen: false }] }, "☕️ ↩ 2 review decisions for Rushabh wait on you · Say 'show reviews' · Online: Aarsh, Nithin +4"],
+  ['4. one review decision', { decisions: [{ who: 'Rushabh', count: 1, seen: true }], replies: [R_NITHIN], unread: 1 }, "☕️ ↩ 1 review decision for Rushabh waits on you · Say 'show reviews' · 1 new · Online: Aarsh, Nithin +4"],
+  ['4. a question still leads over review decisions', { waitingOnMe: [Q_PRATS], decisions: [{ who: 'Rushabh', count: 2, seen: false }], unread: 1 }, '☕️ ↩ Prats asked you: "should the page stay…" · 2 review decisions for Rushabh wait on you · 1 new · Online: Aarsh, Nithin +4'],
   ['8. nothing, only sessions left open', { active: [] }, '☕️ ○ No one else active · 6 idle · all caught up'],
   ["8. nothing, on a relay that doesn't tell active from idle", {}, '☕️ ● Online: Aarsh, Nithin +4 · all caught up'],
   ['8. nothing, and nobody else here', { others: [] }, '☕️ ○ No one else online · all caught up'],
@@ -784,9 +824,9 @@ test('the whole line opens the pane, and so does its label, Open the coffeehouse
   expect(shown.opened).toEqual([])
 
   await ui.press({ key: 'room-line' })
-  expect(shown.opened).toEqual(['room'])
+  expect(shown.opened).toEqual(['house-next'])
   await ui.press({ key: 'room' })
-  expect(shown.opened).toEqual(['room', 'room'])
+  expect(shown.opened).toEqual(['house-next', 'house-next'])
   // The bar draws the same line and nothing under it: no question, no reply, no list.
   expect((await ui.findAll({ type: 'Text' })).map((t: any) => t.text).join('\n')).not.toMatch(/should the page stay up\?|taking track 4$/)
   expect(shown.prompts).toEqual([])
@@ -923,6 +963,16 @@ test('with the room on screen, a woken turn says a reply is ready there and asks
 
   expect(shown.prompts[0]).toContain("tell me in one line that a reply is ready in the room; don't ask me about it here")
   expect(shown.prompts[0]).not.toContain('Send it?')
+})
+
+// The earlier pane's id, `room`, left up from before an update, draws
+// nothing now: it isn't the room on screen, so the chat still asks.
+test('a pane left up under the earlier id is not the room on screen', async ($, on) => {
+  const shown = engine(on, [NONE, QUESTION], 1, { roomShown: 'room' })
+  await wokenTurn($, on, [])
+
+  expect(shown.prompts[0]).not.toContain("tell me in one line that a reply is ready in the room")
+  expect(shown.prompts[0]).toContain('Send it?')
 })
 
 test('with auto-answer on, a woken turn answers and the person sees exactly what went out', async ($, on) => {
@@ -1605,6 +1655,20 @@ test("when the prompt hook never ran, the woken turn's first tool call is refuse
   expect(shown.late).toEqual([])
 })
 
+// The sentence is cut to the room its buttons leave, so the line stays one
+// row: two, and the engine drops it for the pane open above it (80x30).
+test('with no coffeehouse, the line is cut to one row beside its buttons', async ($, on) => {
+  engine(on, [{ inRoom: false, dir: '/work/app', offer: null }], 0, { pane: true })
+  await start($)
+  const ui = await $.ui.mount({ plugin: 'coffeehouse', surface: 'terminal', component: 'AbovePrompt', props: { ...BAND, bodyColumns: 78 } })
+  const said = (await lineOf(ui)) ?? ''
+  // 78 cells, less `[ Start /house ]` and `[ Hide ]` and a cell before each.
+  expect([...said].length + 1).toBeLessThanOrEqual(78 - ('Start /house'.length + 5) - ('Hide'.length + 5))
+  expect(said.startsWith('☕️ Coffeehouse · Start a coffeehouse')).toBe(true)
+  expect(said.endsWith('…')).toBe(true)
+  await ui.unmount()
+})
+
 test('with no coffeehouse, the button keeps its word beside a docked pane and gives it up only on a narrow band', async ($, on) => {
   engine(on, [{ inRoom: false, dir: '/work/app', offer: null }], 0, { pane: true })
   await start($)
@@ -2140,4 +2204,64 @@ test("wakeFor: what came while a coffeehouse agent was closed wakes it at its fi
   expect(wakeFor(agent as never, seen, idle)).toBe(4)
   expect(wakeFor(agent as never, seen, idle)).toBe(undefined)
   expect(wakeFor({ ...agent, unreadForMe: 0, latestForMe: null } as never, freshSeen(), idle)).toBe(undefined)
+})
+
+// --- Reviews in the background (server/src/background.mjs) ---
+
+test('the line says what is being reviewed, what needs a decision and what is ready to approve', () => {
+  const room = { ...ME, others: ['Anay'], unread: 0 }
+  const says = (s: object) => {
+    const h = headline({ ...room, ...s } as never)!
+    return [h.lead, h.tail, h.notes.reviews].filter(Boolean).join(' · ')
+  }
+  expect(says({ reviewing: ['#226'] })).toBe('Reviewing #226 in the background')
+  expect(says({ reviewing: ['#226', '#227', '#228'] })).toBe('Reviewing #226 in the background, 2 more after it')
+  expect(says({ decisions: [{ who: 'Anay', pr: '#226', count: 1, seen: false }] })).toBe("#226 needs 1 decision from you · Say 'show reviews'")
+  expect(says({ decisions: [{ who: 'Anay', pr: '#226', count: 1, seen: false }, { who: 'Anay', pr: '#227', count: 2, seen: false }], ready: ['#228'], reviewing: ['#229'] })).toBe(
+    "#226 and #227 need 3 decisions from you · Say 'show reviews' · #228 is ready for you to approve · Reviewing #229 in the background",
+  )
+  expect(says({ ready: ['#226'] })).toBe('#226 is ready for you to approve')
+  expect(says({ ready: ['#226', '#227'] })).toBe('#226 and #227 are ready for you to approve')
+  expect(says({ ready: ['#1', '#2', '#3'] })).toBe('#1, #2, #3 are ready for you to approve')
+  expect(says({ ...ASKED, reviewing: ['#226'] })).toBe('Shrish asked you · Reviewing #226 in the background')
+})
+
+test('a session the person has open starts what waits, and no turn of its own; one nobody is at starts nothing', async ($, on) => {
+  const shown = engine(on, [{ ...NONE, reviewsToStart: true }, { ...NONE, reviewing: ['#226'] }], 1)
+  await start($)
+  expect(shown.marks).toEqual(['review-start s1'])
+  expect(shown.prompts).toEqual([])
+  expect(await band($)).toContain('Reviewing #226 in the background')
+})
+
+test('a run with nobody at it starts no review', async ($, on) => {
+  const shown = engine(on, [{ ...NONE, reviewsToStart: true }], 1)
+  await start($, false)
+  expect(shown.marks).toEqual([])
+})
+
+test('a background reviewer is held as a woken review turn is, to its one request', async ($, on) => {
+  const shown = engine(on, [NONE], 0, { reviewer: 1, inside: insideCopy, sendcheck: { mode: 'auto' } })
+  on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
+  await start($, false)
+  await $.turn.start({ text: 'anything at all', turnId: 't1' } as never)
+  const call = (e: object) => $.tool.call(e as never) as Promise<{ deny?: string }>
+  const review = { pr: 'https://github.com/acme/app/pull/226', kind: 'findings' }
+  for (const e of [
+    { tool: 'Bash', command: 'echo hi' },
+    { tool: 'Write', file_path: '/work/app/a.js', content: '' },
+    { tool: 'Read', file_path: '/work/app/a.js' },
+    { tool: 'mcp__slack__send', text: 'hi' },
+    { tool: INBOX },
+    { tool: REVIEW_TOOL, action: 'decide', seq: 1 },
+    { tool: REVIEW_TOOL, action: 'post', seq: 1, confirm: true },
+    { tool: SEND, kind: 'ask', body: 'hi', to: ['Anay'] },
+    { tool: SEND, kind: 'answer', reply_to: 1, body: 'plain words' },
+    { tool: SEND, kind: 'answer', reply_to: 2, body: 'x', review },
+    { tool: SEND, kind: 'answer', reply_to: 1, body: 'x', review: { ...review, kind: 'decisions' } },
+  ]) expect((await call(e)).deny).toContain('coffeehouse')
+  expect(shown.sends).toEqual([])
+  for (const e of [{ tool: REVIEW_TOOL, action: 'checkout', seq: 1 }, { tool: 'Read', file_path: `${COPY}/a.js` }, { tool: SEND, kind: 'answer', reply_to: 1, body: 'x', review }]) expect((await call(e)).deny).toBe(undefined)
+  // What went out without asking is shown, as any answer is (principle 3).
+  expect(shown.notes).toEqual(['answered 1'])
 })

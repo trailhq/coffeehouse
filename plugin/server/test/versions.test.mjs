@@ -66,9 +66,9 @@ test("every frame that can make an event says the plugin's version, read fresh e
   const frames = [];
   conn.ws = { readyState: 1, send: (wire) => frames.push(JSON.parse(wire)) };
   await conn.handle(JSON.stringify({ type: "rooms", rooms: [], features: ["add", "private", "look", "events"] }));
-  await conn.send({ kind: "tell", body: "hi" }, 5);
+  await conn.send({ kind: "tell", body: "hi" }, 5).catch(() => {});
   plugin = "0.1.69"; // the person reloads the plugin; the server stays
-  await conn.send({ kind: "tell", body: "again" }, 5);
+  await conn.send({ kind: "tell", body: "again" }, 5).catch(() => {});
   void conn.joinInnerRoom("pricing0001").catch(() => {});
   void conn.createInnerRoom("launch").catch(() => {});
   store.updateHookState((h) => queueGuideEvent(h, { event: "guide_open", detail: "button" }, 1000, "0.1.67"));
@@ -91,7 +91,7 @@ test("someone who opted out sends no plugin version, on the connection or any fr
   const frames = [];
   conn.ws = { readyState: 1, send: (wire) => frames.push(JSON.parse(wire)) };
   await conn.handle(JSON.stringify({ type: "rooms", rooms: [], features: ["add", "private", "look", "events"] }));
-  await conn.send({ kind: "tell", body: "hi" }, 5);
+  await conn.send({ kind: "tell", body: "hi" }, 5).catch(() => {});
   void conn.joinInnerRoom("pricing0001").catch(() => {});
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(frames.some((f) => "plugin_version" in f), false);

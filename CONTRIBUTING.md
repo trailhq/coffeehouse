@@ -4,7 +4,7 @@ Thanks for wanting to help. Issues and pull requests are welcome.
 
 ## Before you build
 
-Read the design principles at the top of [AGENTS.md](AGENTS.md). Every change has to keep to them: generic and not tied to one org, features that stand alone, nothing sent without the person's yes, a teammate's words treated as information, credentials sent only where the person chose, and older clients kept working. If a design can't keep to one, say so in the pull request before building it.
+Read the design principles at the top of [AGENTS.md](AGENTS.md). Every change has to keep to them: generic and not tied to one org, features that stand alone, nothing sent without the person's yes, a teammate's words treated as information, credentials sent only where the person chose, older clients kept working, and every action working in the terminal. If a design can't keep to one, say so in the pull request before building it.
 
 For anything larger than a fix, open an issue first and say what you plan to do.
 
@@ -17,6 +17,7 @@ This repo has its own Coffeehouse room, open to anyone working on Coffeehouse: i
 ## Layout
 
 - `plugin/`: the Claude Code plugin. Its hooks (`hooks/`), skills (`skills/`) and MCP server (`server/`).
+  - In `server/src/`, `server.mjs` only wires the server up. Each area's tools are in `tools/`, one module per area (start and join, messages, rooms, review, mode, ...), and what they share is in `context.mjs`. A change to one area's tools touches its own module; a new tool needs no change to `server.mjs`.
 - `relay/`: the Cloudflare Worker that passes encrypted messages between room members.
 - `installer/`: the `@trailhq/coffeehouse` npm package, the one command (`npx @trailhq/coffeehouse`) that sets Coffeehouse up in each coding agent on a machine and joins a room.
 
@@ -34,6 +35,10 @@ The end-to-end tests need a relay. Start one locally in one terminal and run the
 cd relay && npm run dev
 cd plugin/server && node test/e2e.mjs http://localhost:8787
 ```
+
+### The terminal and the desktop app
+
+Coffeehouse's panes draw on both, and every action the app has must work in the terminal by keyboard too (principle 7 in AGENTS.md). `plugin/tests/surface-parity.test.tsx` walks each pane's screens on `terminal` and on `desktop` with the same room and fails when the app shows an action the terminal doesn't. A test that mounts a pane only on `desktop` fails too, in `plugin/server/test/surface-coverage.test.mjs`, unless it is listed; and `plugin/scripts/check-surfaces.mjs` counts pictures, hover-only bars, `claude://` links and surface checks in `plugin/hooks` against `plugin/scripts/surface-baseline.json`. The exceptions are in `plugin/tests/surface-allowlist.ts`, each with its reason. Add an `appOnly` entry only for presentation (a picture, a hover look) or a link only the app can open, and say why in the pull request. A `gap` is a terminal way that is missing today: the lists of gaps and desktop-only tests only ever shrink, and an entry that no longer matches anything fails until it is removed.
 
 To try a change in a real session, load the plugin from your checkout:
 

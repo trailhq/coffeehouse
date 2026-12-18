@@ -120,7 +120,7 @@ export function decodeInvite(invite) {
 export function repoInvite(projectDir) {
   for (const file of REPO_ROOM_FILES) {
     const parsed = readRoomFile(projectDir, file);
-    // A file that only names a relay (see repoRelay) doesn't hide a later
+    // A file that only names a relay (see repoRelayFrom) doesn't hide a later
     // file's room.
     if (parsed?.invite === undefined && parsed?.code === undefined) continue;
     const roomName = cleanLabel(typeof parsed.name === "string" ? parsed.name : "") || null;
@@ -193,10 +193,6 @@ function repoRelayFrom(projectDir) {
     if (url) return { url, file };
   }
   return null;
-}
-
-export function repoRelay(projectDir) {
-  return repoRelayFrom(projectDir)?.url ?? null;
 }
 
 // A relay on this machine, for local testing, may use plain http.

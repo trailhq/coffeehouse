@@ -820,6 +820,25 @@ export function claimMemberWake(home, roomId, seq, now = Date.now()) {
   });
 }
 
+// Gives a claim back: the message may wake a session again. For a review the
+// background took and couldn't do (background.mjs).
+export function releaseMemberWake(home, roomId, seq) {
+  withHomeLock(home, "wake-claims.lock", () => {
+    const { [claimKey(roomId, seq)]: claimed, ...rest } = wakeClaims(home);
+    if (claimed === undefined) return;
+    const file = path.join(home, WAKE_CLAIMS_FILE);
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(rest, null, 2), { mode: FILE_MODE });
+    fs.renameSync(tmp, file);
+  });
+}
+
+// withLockFile for a lock named in the home folder.
+export function withHomeLock(home, name, fn) {
+  fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
+  return withLockFile(path.join(home, name), fn);
+}
+
 // Memberships given up by leaving, so rejoining under the same name works.
 // Leaving asks the relay to free the name (see leaveRoom), but a relay from
 // before that, or one that can't be reached, keeps the name with the member
@@ -1173,7 +1192,9 @@ export class Store {
   // that is gone, or that I no longer follow, is main again.
   currentRoom() {
     const house = this.house();
-    const rid = house.readJson("current-room.json", {})[house.projectDir];
+    // A background review stays in the room its request came to, whichever
+    // room the person moves to meanwhile (background.mjs, reviewerRoom).
+    const rid = process.env.COFFEEHOUSE_REVIEW_ROOM ?? house.readJson("current-room.json", {})[house.projectDir];
     if (!isRoomId(rid)) return null;
     return house.rooms().list.some((r) => r.id === rid && r.joined) ? rid : null;
   }

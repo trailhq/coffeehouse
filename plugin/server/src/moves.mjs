@@ -191,12 +191,12 @@ export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set
   // touches me.
   const joined = new Map();
   for (const x of live) {
-    if (x.kind === "react" || !touches(x)) continue;
+    if (!touches(x)) continue;
     const r = rootOf(x).seq;
     if (!joined.has(r)) joined.set(r, x.seq);
   }
   for (const m of live) {
-    if (m.from === me || m.passed || !m.reply_to || counted.has(m) || m.kind === "react") continue;
+    if (m.from === me || m.passed || !m.reply_to || counted.has(m)) continue;
     const root = rootOf(m);
     if (root !== m && joined.has(root.seq) && joined.get(root.seq) <= m.seq) add(`thread:${root.seq}`, m.from, m, null);
   }

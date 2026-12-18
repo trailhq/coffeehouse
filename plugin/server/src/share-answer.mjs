@@ -13,7 +13,7 @@
 // the page doesn't show is removed before it is sent.
 //
 // One server on the computer listens to each share's coffeehouse
-// (claimListener, server.mjs): it runs this for that coffeehouse alone. Each
+// (claimListener, houses.mjs): it runs this for that coffeehouse alone. Each
 // visitor message is claimed once in the share's hook state, and only the
 // newest one waiting is answered, with the room's recent messages for
 // context.

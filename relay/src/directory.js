@@ -127,10 +127,6 @@ export class Directory extends DurableObject {
     return row?.sealed ? { sealed: row.sealed } : null;
   }
 
-  async drop() {
-    this.sql.exec(`DELETE FROM code`);
-  }
-
   async retire(reason) {
     this.sql.exec(`UPDATE code SET sealed = NULL, retired = ?`, String(reason).slice(0, 200));
   }

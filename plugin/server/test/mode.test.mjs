@@ -72,7 +72,7 @@ test("where a repo publishes the coffeehouse, answers wait even in auto, until t
   assert.equal(answersHere(settings(before.home), before.store), true, "answered there before: choosing auto takes nothing away");
 });
 
-// What /start saves (server.mjs, the start tool): the choice to list it for
+// What /start saves (tools/start-join.mjs, the start tool): the choice to list it for
 // the repo's clones, and the listing once the relay took it.
 test("a coffeehouse made with /start isn't published, in a folder with no repo or in one", () => {
   for (const repo of [false, true]) {

@@ -1,0 +1,243 @@
+// The room pane in a terminal: rows of words, a Tab stop for each action,
+// and no pointer, so every action a screen's model has is a word on its row
+// (beside it, or under it where the pane is narrow). It draws a model from
+// house-model.ts and decides only how it looks; it never adds or drops an
+// action (AGENTS.md, principle 7). Its sizes: surface.ts's narrow (under
+// NARROW_COLUMNS cells) and short (under SHORT_ROWS rows, an 80x30 window's
+// inline pane).
+//
+// What it leaves out, and why: pictures (the faces are initials), the hover
+// bars (their actions are the row's words), and the claude:// link to the
+// chat working on an item (a terminal can't open it; listed in
+// plugin/tests/surface-allowlist.ts).
+
+import type { RenderNode } from 'claude-code'
+import type { El, HomeModel, MoveItem, OpenedModel, Post, Row, RoomModel } from './house-model'
+import { keyOf } from './house-model'
+import type { Kit } from './house-kit'
+import type { Abilities } from './surface'
+
+// Activity: For you, then who's here (For you first in a short pane, so
+// its first item shows in the rows a hand-over leaves), what you wait on,
+// what went out for you, and what closed. `happening`: who's here, drawn by
+// house-screens.tsx.
+export function terminalHome(el: El, kit: Kit, can: Abilities, m: HomeModel, happening: () => RenderNode): RenderNode {
+  const { Box, Text, Button } = el
+  const { me, face, toolWords, rowPress, draftBlock, replyBox, moveHead } = kit
+  const { narrow, short } = can
+
+  // Your Claude's chat for an item: what it is on and what it is doing.
+  // The terminal can't open that chat, so it is words, not a press.
+  const chatCard = (chat: NonNullable<MoveItem['chat']>) => (
+    <Box key={`${chat.k}-card`} flexDirection="row" alignItems="flex-start" gap={1}>
+      <Text dimColor>{'>_'}</Text>
+      <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+        <Text wrap="truncate-end">{chat.title}</Text>
+        {chat.waits ? <Text color="warning" size="footnote">{chat.doing}</Text> : <Text dimColor size="footnote">{chat.doing}</Text>}
+      </Box>
+      {chat.ago ? <Text dimColor size="footnote">{chat.ago}</Text> : null}
+      {chat.working || chat.waits ? <Box width={2} flexShrink={0} alignItems="center">{chat.waits ? <Text color="warning">●</Text> : <Text color="claude">✻</Text>}</Box> : null}
+    </Box>
+  )
+
+  // An item: its face, who and how long ago, its one line, and its actions
+  // as words at the right of its first line, or under it in a narrow pane.
+  // The keyboard starts on For you's first item as the pane takes it.
+  const moveRow = (it: MoveItem) => {
+    const { k, id, x } = it
+    const tools = toolWords(`${id}-tools`, it.tools)
+    // A pull request's line is its number alone (Review assign PR 4339):
+    // its title is what would be cut.
+    const head = x.line.split(' · ')[0]!
+    const pressRow = rowPress(id, it.open.label, it.open.run, (
+      <Box flexDirection="row" alignItems="flex-start" gap={1} minWidth={0}>
+        <Box flexShrink={0} alignItems="flex-start">{face(`${k}-face`, it.face, 28, it.face.state)}</Box>
+        <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+          {moveHead(it)}
+          <Text wrap="truncate-end" dimColor={it.waiting}>{/\bPR \d+$/.test(head) ? head : x.line}</Text>
+          {it.theirSide ? (
+            <Box flexDirection="row" paddingTop="xs">
+              <Box flexDirection="row" alignItems="center" gap="xs" paddingX="xs" backgroundColor="rgba(128,128,128,0.16)" minWidth={0} flexShrink={1}>
+                <Text size="caption" dimColor wrap="truncate-end">{it.theirSide.text}</Text>
+              </Box>
+            </Box>
+          ) : null}
+        </Box>
+      </Box>
+    ), it.first)
+    const row = narrow ? (
+      <Box key={`${k}-line`} flexDirection="column" minWidth={0}>
+        <Box key={`${k}-open`} minWidth={0}>{pressRow}</Box>
+        <Box key={`${k}-under`} paddingLeft={5}>{tools}</Box>
+      </Box>
+    ) : (
+      <Box key={`${k}-line`} flexDirection="row" alignItems="flex-start" gap={1} minWidth={0}>
+        <Box key={`${k}-open`} flexGrow={1} flexShrink={1} minWidth={0}>{pressRow}</Box>
+        {tools}
+      </Box>
+    )
+    const o = it.original
+    return (
+      <Box key={`${k}-hov-${keyOf(x.room ?? '')}`} position="relative" flexDirection="column">
+        {row}
+        {o ? (
+          <Box key={`${k}-original`} flexDirection="column" minWidth={0} paddingLeft={3}>
+            <Box flexDirection="row" gap={1} alignItems="center" minWidth={0}>
+              <Box flexShrink={1} minWidth={0}>
+                <Text wrap="truncate-end">
+                  <Text color="suggestion">{'↳ '}</Text>
+                  <Text dimColor>{`${o.from === me ? 'You' : o.from}: `}</Text>
+                  <Text italic>{o.open ? `#${o.seq}` : (o.body.split('\n').find(l => l.trim()) ?? '')}</Text>
+                </Text>
+              </Box>
+              <Box flexShrink={0}>
+                <Button key={o.toggle.id} label={o.toggle.label} plain dimColor onPress={o.toggle.run} />
+              </Box>
+            </Box>
+            {o.open ? (
+              <Box key={`${k}-original-whole`} flexDirection="column" paddingLeft={2}>
+                <Text dimColor wrap="wrap">{o.body}</Text>
+              </Box>
+            ) : null}
+          </Box>
+        ) : null}
+        {it.chat ? (
+          <Box key={`${k}-acted`} flexDirection="column" gap="xs" paddingLeft={3}>
+            {chatCard(it.chat)}
+          </Box>
+        ) : null}
+        {it.held ? (
+          <Box key={`${k}-held`} flexDirection="column" width="100%" minWidth={0} paddingTop="xs" paddingLeft={3}>
+            {draftBlock(it.held)}
+          </Box>
+        ) : null}
+        {it.reply ? (
+          <Box key={`${k}-replying`} flexDirection="column" width="100%" minWidth={0} paddingTop="sm" paddingBottom="xs">
+            {replyBox(it.reply.m, it.reply.to)}
+          </Box>
+        ) : null}
+      </Box>
+    )
+  }
+
+  const youFirst = short && !(m.alone && !m.yours.length)
+  return (
+    // The pane is as tall as the window, so home is the part that scrolls
+    // (the header above and the message box below stay put): otherwise the
+    // terminal shows its foot and cuts the top, For you included.
+    <Box key="moves" flexDirection="column" gap={short ? 'sm' : 'md'} overflowY="scroll" paddingRight={3}>
+      {kit.reconnecting(m.reconnecting)}
+      {youFirst ? null : happening()}
+      {kit.forYouSection(m, moveRow)}
+      {youFirst ? happening() : null}
+      {kit.waitingSection(m, moveRow)}
+      {kit.sentFor(m)}
+      {kit.closedFoot(m)}
+    </Box>
+  )
+}
+
+// An opened message and its thread: ‹ Back, then each message with its
+// tools as words under it. The thread is what scrolls, under ‹ Back: a long
+// one never pushes the box below out of sight.
+export function terminalMessage(el: El, kit: Kit, m: OpenedModel): RenderNode {
+  const { Box, Markdown } = el
+  const { face, head, small, edge, toolWords, draftBlock, backRow } = kit
+  const root = m.root
+  if (m.gone || !root) return kit.goneMessage()
+  const bar = (p: Post) => (p.tools ? toolWords(`${p.key}-bar-tools`, p.tools) : null)
+  return (
+    <Box key="message" flexDirection="column" gap="sm" flexGrow={1} minHeight={0} {...edge}>
+      {backRow()}
+      <Box key="thread" flexDirection="column" gap="sm" flexGrow={1} minHeight={0} overflowY="scroll">
+        <Box key="msg" flexDirection="row" alignItems="flex-start" gap={1}>
+          {face('msg-face', root.face, 30)}
+          <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0} gap="xs">
+            {head('msg-head', root.route, root.ago)}
+            <Markdown key="msg-body" text={root.body} />
+            {root.waiting ? small('msg-wait', '○ No reply yet') : null}
+            {root.reacted ? small('msg-react', root.reacted) : null}
+            {root.held ? draftBlock(root.held) : null}
+            {root.acts && (root.acts.main || root.acts.pr) ? kit.mainActs(root.acts) : null}
+            {bar(root)}
+          </Box>
+        </Box>
+        {m.replies.map(r => (
+          <Box key={r.key} flexDirection="row" alignItems="flex-start" gap={1} paddingLeft={2} minWidth={0}>
+            {face(`${r.key}-face`, r.face, 22)}
+            <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+              {head(`${r.key}-head`, r.route, r.ago, 'footnote', true)}
+              <Markdown key={`${r.key}-body`} text={r.body} />
+              {r.reacted ? small(`${r.key}-react`, r.reacted) : null}
+              {bar(r)}
+            </Box>
+          </Box>
+        ))}
+      </Box>
+    </Box>
+  )
+}
+
+// A timeline row: its face, then one press for its words, and its tools as
+// words at the right of its first line, or under its words in a narrow
+// pane, so the words keep the width. For you's held draft, or 👀 On it,
+// and the reply box go under it.
+export function terminalRow(el: El, kit: Kit, can: Abilities) {
+  const { Box, Button } = el
+  const { face, small, toolWords, draftBlock, replyBox, pressedKey, pressing, rowWords } = kit
+  return (r: Row) => {
+    const { k } = r
+    const onIt = r.forYou?.onIt ? small(`${k}-onit`, '👀 On it') : null
+    const forYou = r.forYou ? (r.forYou.held ? draftBlock(r.forYou.held, { onIt, indent: true }) : onIt ? <Box key={`${k}-acts`} flexDirection="row" paddingLeft={4}>{onIt}</Box> : null) : null
+    const under = [forYou, r.reply ? replyBox(r.reply.m, r.reply.to) : null].filter(Boolean)
+    return (
+      <Box key={`${k}-at`} flexDirection="column" gap="sm" paddingX="sm" paddingY="xs">
+        <Box flexDirection="row" alignItems="flex-start" gap={1} minWidth={0}>
+          {face(`${k}-face`, r.face, 30)}
+          <Box key={`${k}-open`} flexGrow={1} flexShrink={1} minWidth={0}>
+            <Button key={pressedKey(r.open.id)} label={r.open.label} plain onPress={pressing(r.open.id, r.open.run)}>
+              {rowWords(r)}
+            </Button>
+          </Box>
+          {can.narrow ? null : toolWords(`${k}-tools`, r.tools)}
+        </Box>
+        {can.narrow ? <Box key={`${k}-under`} paddingLeft={4}>{toolWords(`${k}-tools`, r.tools)}</Box> : null}
+        {under}
+      </Box>
+    )
+  }
+}
+
+// A room: ‹ Rooms and its name (with who's here beside them in a short
+// pane), who's here, then the timeline, which is what scrolls: the header
+// above and the box below stay in sight, so the newest message and the box
+// show at any height. `facesRow` and `aloneBlock`: house-screens.tsx's.
+export function terminalRoom(el: El, kit: Kit, can: Abilities, m: RoomModel, facesRow: () => RenderNode, aloneBlock: () => RenderNode): RenderNode {
+  const { Box, Text } = el
+  const { press, small, edge } = kit
+  const row = terminalRow(el, kit, can)
+  const rows: RenderNode[] = []
+  if (m.earlier) rows.push(press(m.earlier.id, m.earlier.label, m.earlier.run, <Box flexDirection="row" {...edge}><Text dimColor size="footnote">{m.earlier.name}</Text></Box>))
+  m.rows.forEach((r, i) => {
+    if (i === m.firstNew && i > 0) rows.push(small('new-sep', '── New ──'))
+    rows.push(row(r))
+  })
+  const to = m.toRooms
+  const roomHead = to ? (
+    <Box key="room-head" flexDirection="row" alignItems="center" gap="sm" {...edge}>
+      {press(to.id, to.label, to.run, <Text dimColor size="footnote">{to.name}</Text>)}
+      <Text weight="semibold">{`#${m.room}`}</Text>
+      {can.short ? <Box key="room-head-faces" flexGrow={1} minWidth={0}>{facesRow()}</Box> : null}
+    </Box>
+  ) : null
+  return (
+    <Box key="room" flexDirection="column" gap="sm" flexGrow={1} minHeight={0}>
+      {roomHead}
+      {roomHead && can.short ? null : facesRow()}
+      {kit.reconnecting(m.reconnecting)}
+      <Box key="timeline" flexDirection="column" flexGrow={1} gap="sm" minHeight={0} overflowY="scroll">
+        {rows.length ? rows : m.alone && !m.onlyForYou ? aloneBlock() : <Box key="empty-at" {...edge}>{small('empty', m.empty)}</Box>}
+      </Box>
+    </Box>
+  )
+}

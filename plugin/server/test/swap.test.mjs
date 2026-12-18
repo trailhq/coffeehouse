@@ -694,10 +694,10 @@ test("the real server moves to a reload's new version folder, then to its own fo
   }
 });
 
-test("the real server holds a move while a message it was asked to send waits for an unreachable relay", async () => {
+test("the real server keeps no message for later once a send the relay didn't take is answered, so a move after it loses nothing", async () => {
   const home = tmp("coffeehouse-swap-home-");
   const project = fs.realpathSync(tmp("coffeehouse-swap-project-"));
-  // A room on a relay nothing answers at: a send is queued, to go on reconnect.
+  // A room on a relay nothing answers at: a send can't reach it.
   new Store(home, project).saveRoom({ relayUrl: "http://127.0.0.1:9", room: "r1", token: "t", key: newKey(), name: "Me", member: "m".repeat(43) });
   const cache = tmp("coffeehouse-swap-cache-");
   const next = pluginFolder(cache, "99.0.0");
@@ -724,11 +724,14 @@ test("the real server holds a move while a message it was asked to send waits fo
     line({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "claude-code", version: "2.1.350" } } });
     line({ method: "notifications/initialized" });
     line({ id: 2, method: "tools/call", params: { name: "send", arguments: { kind: "tell", body: "Waiting for the relay." } } });
-    // The send answers once it gives up waiting for the relay; the message stays queued.
+    // The send is answered "Not sent" with the reason, and nothing is kept to
+    // go out later (only this process would hold it, and a move would end it).
     await until(() => out.split("\n").some((l) => l.includes('"id":2')), "the send's answer", 60000);
+    const reply = JSON.parse(out.split("\n").find((l) => l.includes('"id":2')));
+    assert.match(JSON.stringify(reply.result ?? reply.error), /Not sent/, "the person is told it didn't go");
     const answer = await ask();
     assert.ok(answer.to, "a newer version is there to move to");
-    assert.deepEqual(answer.holds, ["a message waiting to reach the relay"]);
+    assert.deepEqual(answer.holds, [], "nothing waits that a move would lose");
   } finally {
     child.kill();
   }
