@@ -84,6 +84,11 @@ test("a message to the whole room is everyone else's to read for a day, and a re
   assert.equal(moves([note], { cleared: new Set([note.seq + 1]) }).yours.length, 1);
   assert.equal(moves([{ ...note, ts: NOW - 23 * HOUR }]).yours.length, 1);
   assert.deepEqual(moves([{ ...note, ts: NOW - 25 * HOUR }]).yours, []);
+  // What its sender says back to my reply is a row of its own: folded into
+  // the room message's, it went with the row I had already answered.
+  const mine = msg("Sam", [], "Shipping the pane.", { kind: "tell", reply_to: note.seq });
+  const back = msg("Prats", [], "Nice, when?", { kind: "tell", reply_to: mine.seq });
+  assert.deepEqual(moves([note, mine, back]).yours.map((x) => [x.who, x.line, x.toRoom]), [["Prats", "Nice, when?", undefined]]);
   // A question to the room says so, and leaves once anyone answers it or
   // someone other than its asker marks it done.
   const ask = msg("Prats", [], "Where should signups go?");

@@ -145,3 +145,30 @@ test("this coffeehouse's line leads with what For you lists here, and counts eac
   const after = hook(here, ["status", "--pane"]).elsewhere.find((e) => e.name === "pricing");
   assert.deepEqual([after.forYou, after.ask], [1, null]);
 });
+
+// Done on a message to the whole room is the person's own note, kept by the
+// real hook: in "main" too (which isn't a room name by isRoomName), and
+// for a question to the room the line stops saying it was asked.
+test("Done on a message to the whole room clears it from For you and the line, in main too", () => {
+  seq = 0;
+  const home = tmp("coffeehouse-cleared-home-");
+  const here = joined(home, path.join(tmp("coffeehouse-cleared-"), "todos"), { id: "t1" });
+  here.updateState({ members: ["Me", "Alice"], presenceKnown: true });
+  const note = say(here, { from: "Alice", kind: "tell", body: "Lunch is here." });
+  const ask = say(here, { from: "Alice", kind: "ask", body: "Who has the keys?" });
+  const status = () => hook(here, ["status", "--pane"]);
+  const yours = () => status().moves.yours.map((x) => x.seq).sort();
+  assert.deepEqual(yours(), [note.seq, ask.seq]);
+  assert.equal(status().roomAsks.length, 1);
+
+  assert.deepEqual(hook(here, ["cleared", "main", String(note.seq)]), { ok: true });
+  assert.deepEqual(yours(), [ask.seq]);
+  assert.deepEqual(hook(here, ["cleared", "main", String(ask.seq)]), { ok: true });
+  assert.deepEqual(yours(), []);
+  assert.deepEqual(status().roomAsks, []);
+  // Nothing was sent: no reaction is in the room for anyone else to see.
+  assert.equal(here.messages().some((m) => m.kind === "react"), false);
+  // What can't be kept says why, so the pane can tell the person.
+  assert.equal(typeof hook(here, ["cleared", "Not A Room", "1"]).why, "string");
+  assert.equal(typeof hook(here, ["cleared", "main", "x"]).why, "string");
+});

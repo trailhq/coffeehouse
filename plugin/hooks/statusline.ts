@@ -608,12 +608,17 @@ export function headline(s: Status): Headline | undefined {
         : { lead: `${replies.length} replies: ${someNames(replies.map(r => r.who))}` }
     return { ...rest, ...main, icon: '✉', tone: 'news', notes: below('answered', 'waiting') }
   }
-  if (notes4me.length) {
-    const senders = [...new Set(notes4me.map(n => n.who))]
+  // A note said to me, or a reply to me. One said to the whole room waits
+  // below: it is nobody's in particular, so it doesn't lead over a hello to
+  // someone who just arrived, a question put to the room, or who joined.
+  const direct = notes4me.filter(n => n.kind !== 'room')
+  const toRoom = notes4me.filter(n => n.kind === 'room')
+  if (direct.length) {
+    const senders = [...new Set(direct.map(n => n.who))]
     const main =
-      notes4me.length === 1
-        ? { lead: `${senders[0]} ${notes4me[0]!.kind === 'answer' ? 'replied to you' : notes4me[0]!.kind === 'room' ? 'told the room' : 'sent you a note'}`, quote: notes4me[0]!.quote }
-        : { lead: `${someNames(senders)} ${notes4me.every(n => n.kind === 'room') ? 'told the room' : 'sent you notes'}` }
+      direct.length === 1
+        ? { lead: `${senders[0]} ${direct[0]!.kind === 'answer' ? 'replied to you' : 'sent you a note'}`, quote: direct[0]!.quote }
+        : { lead: `${someNames(senders)} sent you notes` }
     return { ...rest, ...main, icon: '✉', tone: 'news', notes: below('answered', 'waiting') }
   }
   // Just arrived: where I am, who's around, and a hello to send.
@@ -637,6 +642,12 @@ export function headline(s: Status): Headline | undefined {
   if (joined.length) {
     const action = joined.length === 1 ? `Welcome ${joined[0]}` : 'Welcome them'
     return { ...rest, icon: '●', lead: `${someNames(joined)} joined the coffeehouse`, tone: 'news', notes: below('answered', 'waiting'), action, welcome: joined }
+  }
+  // What was said to the whole room in the last day (For you lists it).
+  if (toRoom.length) {
+    const senders = [...new Set(toRoom.map(n => n.who))]
+    const main = toRoom.length === 1 ? { lead: `${senders[0]} told the room`, quote: toRoom[0]!.quote } : { lead: `${someNames(senders)} told the room` }
+    return { ...rest, ...main, icon: '✉', tone: 'news', notes: below('answered', 'waiting') }
   }
   if (reviews.under) {
     leads = 'under'

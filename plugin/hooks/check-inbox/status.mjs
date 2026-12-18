@@ -12,7 +12,7 @@ import { reviewLines } from "../../server/src/review-runs.mjs";
 import { publishedHere } from "../../server/src/rooms.mjs";
 import { MAIN_ROOM, PENDING_MS, closesAsk, homeDir, isPlainName, isSpareFolder, settings, shares } from "../../server/src/store.mjs";
 import { wakeSince } from "./checks.mjs";
-import { allOtherHouses, otherHousesNews, whoseMove, workNow } from "./for-you.mjs";
+import { allOtherHouses, otherHousesNews, wasCleared, whoseMove, workNow } from "./for-you.mjs";
 import { handOverStatus } from "./hand-over.mjs";
 import { lateReview, reviewsNow } from "./reviews.mjs";
 import { emit, house, looking, room, store } from "./setup.mjs";
@@ -262,8 +262,10 @@ function printStatus() {
       .filter((m) => !store.messages().some((a) => a.reply_to === m.seq && a.from !== m.from))
       .filter((m) => !(reactions.get(m.seq) ?? []).some((r) => r.who === room.name || closesAsk(m, r)))
       // For you lists a question to the room as the room's (toRoom): that one
-      // is still said here, as asked of the room.
+      // is still said here, as asked of the room. Not one I cleared from For
+      // you with Done: the line would go on saying it was asked.
       .filter((m) => !yoursIn(store.roomName()).some((x) => x.seq === m.seq && !x.toRoom))
+      .filter((m) => !wasCleared(store.roomName(), m.seq))
       .map((m) => ({ who: plain(m.from), quote: firstWords(m.body) })),
     // Who of them had a turn in the last ten minutes (the rest are idle);
     // null when the relay doesn't say.

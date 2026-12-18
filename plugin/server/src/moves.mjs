@@ -182,6 +182,14 @@ export function movesOf({ messages, me, myLogin = null, prs = {}, done = new Set
     if (!to) continue;
     for (const it of items.values()) {
       if (!it.msgs.includes(to) || it.msgs.includes(m)) continue;
+      // A message to the whole room takes only my own replies (it is read
+      // once I've written in it). What its sender says back to me stays out,
+      // so it gets a row of its own below, as any reply in my thread does:
+      // folded in here it went with the row I had already answered.
+      if (it.subject.startsWith("room:")) {
+        if (m.from === me) it.msgs.push(m);
+        continue;
+      }
       if (m.from === me || m.from === it.other) it.msgs.push(m);
     }
   }

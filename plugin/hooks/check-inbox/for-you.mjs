@@ -11,7 +11,7 @@ import { MAX as PRS_MAX, STALE_MS as PRS_STALE_MS, readCache as readPrCache, ref
 import { PR_DAYS, movesOf, prRefOf, roomRepo } from "../../server/src/moves.mjs";
 import { WAKE_MARK, isShortWake } from "../../server/src/wake.mjs";
 import { MAIN_ROOM, otherHouses, isRoomName, homeDir, isPlainName } from "../../server/src/store.mjs";
-import { args, event, folderHouse, house, input, looking, room, SCRIPT, store } from "./setup.mjs";
+import { args, emit, event, folderHouse, house, input, looking, room, SCRIPT, store } from "./setup.mjs";
 import { ago, suggestedOpen, whole } from "./shared.mjs";
 
 // Your other coffeehouses with their For you, once read (otherHousesForYou).
@@ -71,19 +71,29 @@ function clearedIn(h) {
   }
 }
 
+// Whether the person cleared this message of this coffeehouse's room.
+export function wasCleared(roomName, seq) {
+  return Object.hasOwn(clearedIn(house), `${roomName}#${seq}`);
+}
+
 // `cleared <room> <seq>`: Done, pressed on a room message's row in the pane.
+// Answers { ok: true } once it is kept, or { why } when it couldn't be, so
+// the pane can say so: a row that stays with nothing said looks broken.
 function onCleared() {
-  if (!room) return;
+  if (!room) return emit({ why: "this folder isn't in a coffeehouse" });
   try {
     const [, where, seqText] = args;
     const seq = Number(seqText);
-    if (!isRoomName(where ?? "") || !Number.isInteger(seq) || seq <= 0) return;
+    // The first room is "main", which isRoomName leaves out (it names the
+    // rooms started inside a coffeehouse).
+    if (!(where === MAIN_ROOM || isRoomName(where ?? "")) || !Number.isInteger(seq) || seq <= 0) return emit({ why: "that message couldn't be found" });
     const kept = clearedIn(house);
     kept[`${where}#${seq}`] = Date.now();
     const newest = Object.entries(kept).filter(([, at]) => Number.isFinite(at)).sort((a, b) => b[1] - a[1]).slice(0, 500);
     house.writeJson("cleared.json", Object.fromEntries(newest));
-  } catch {
-    // Never worth failing the pane for: the row stays, and Done can be pressed again.
+    emit({ ok: true });
+  } catch (err) {
+    emit({ why: err instanceof Error ? err.message : String(err) });
   }
 }
 

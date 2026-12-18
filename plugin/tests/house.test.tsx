@@ -1859,6 +1859,13 @@ for (const surface of ['desktop', 'terminal'] as const) {
     // is the person's own press, and "You're in" has then done its job.
     await ui.press({ key: 'joined-try-0' })
     expect((await ui.find({ type: 'Input', key: 'say' }))?.props.value).toBe('What are you working on?')
+    // A slash command typed in the box is the chat's: it is never sent.
+    const sentSoFar = calls.filter(c => c.tool === 'send').length
+    await ui.input({ key: 'say', text: '/house' })
+    expect(calls.filter(c => c.tool === 'send')).toHaveLength(sentSoFar)
+    await ui.input({ key: 'say', text: '', kind: 'change' })
+    await ui.press({ key: 'joined-try-0' })
+    expect((await ui.find({ type: 'Input', key: 'say' }))?.props.value).toBe('What are you working on?')
     // Still nothing over the box: the question is to the same one person.
     expect((await texts(ui)).join('\n')).not.toContain('Asking Vidushi')
     await ui.input({ key: 'say', text: 'What are you working on?' })

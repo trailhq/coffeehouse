@@ -83,12 +83,13 @@ assert.equal(alone.memberCount, 1);
 assert.deepEqual(alone.others, []);
 assert.deepEqual(alone.joined, []);
 say("2. A room of one, what the line reads", JSON.stringify({ memberCount: alone.memberCount, others: alone.others, joined: alone.joined }));
-// The pane's Make an invite calls the invite tool: its two messages.
+// The pane's Make an invite calls the invite tool: one message, whose
+// command installs Coffeehouse where it's missing and then joins.
 const invited = await asha.call("invite");
 const blocks = [...invited.text.matchAll(/```text\n([\s\S]*?)\n```/g)].map((m) => m[1]);
-assert.equal(blocks.length, 2, invited.text);
+assert.equal(blocks.length, 1, invited.text);
 assert.match(blocks[0], CODE);
-say("2. The join and install commands the pane's Copy invite carries", blocks.join("\n\n"));
+say("2. The invite the pane's Copy invite carries", blocks.join("\n\n"));
 const code = inviteIn(invited.text);
 
 // 3. Someone joins: refused as Your Name, then in under their own.

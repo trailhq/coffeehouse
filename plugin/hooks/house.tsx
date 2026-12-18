@@ -28,7 +28,7 @@ import type { SendBox, Target } from './house-model'
 import { INVITE_HOURS } from './house-model'
 import { drawHouse } from './house-screens'
 import { forgetWindow, noteWindow, paneRows } from './pane-rows'
-import { drawSetup, firstField } from './house-setup'
+import { HOUSE_NAME_MAX, drawSetup, firstField } from './house-setup'
 import type { Abilities } from './surface'
 import { abilitiesOf, docksPanes, hasTerminal, pressedOn, steadyColumns } from './surface'
 
@@ -149,11 +149,32 @@ async function keepReplied($: EngineInterface, v: RoomView | null, seq: number, 
 const STOPPED_KEY = 'houseStopped'
 const stopped = atom({ plugin: 'coffeehouse', key: 'houseStopped' } as const, [] as string[])
 const stopId = (house: string | null, x: Move) => [house ?? '', x.room ?? '', x.key, x.seq].join('|')
+// A suggested question the pane put in the box (Try asking), while it is
+// still exactly that: Esc takes it out again, and another suggestion may
+// replace it. Null once the person sends or there is none.
+let suggested: string | null = null
+// What a line typed in a message box is when it is a slash command: /house,
+// /coffeehouse:join K7QM… A path (/tmp/x) or a lone slash isn't one.
+const CHAT_COMMAND = /^\s*\/[a-z][\w:-]*(\s|$)/i
 // Done on a message to the whole room: noted on this machine (check-inbox's
 // `cleared`), so it leaves For you and its counts. Nothing is sent.
+// A row the person replied to is drawn from the pane's own copy (`kept`),
+// so that goes too, as it does for the ordinary Done. And when the note
+// couldn't be kept, the person is told: the row would only come back.
 async function clearRoom($: EngineInterface, x: Move): Promise<void> {
   const v = await read($, viewing)
-  await checkInbox($, ['cleared', x.room ?? 'main', String(x.seq), ...(v ? [`--house=${v.house}`] : [])]).catch(() => undefined)
+  const failed = (why: string) => {
+    const line = `Couldn't clear ${x.who}'s message from For you: ${why}`
+    $.ui.log(line)
+    $.ui.toast(line, { timeoutMs: 8000 })
+  }
+  try {
+    const said = (await checkInbox($, ['cleared', x.room ?? 'main', String(x.seq), ...(v ? [`--house=${v.house}`] : [])])) as { ok?: boolean; why?: string } | null
+    if (!said?.ok) return void failed(typeof said?.why === 'string' && said.why ? oneLine(said.why) : 'it could not be saved')
+  } catch (err) {
+    return void failed(err instanceof Error ? oneLine(err.message) : String(err))
+  }
+  if ((await read($, kept)).some(k => sameMove(k.move, x))) await update($, kept, k => k.filter(o => !sameMove(o.move, x)))
   await poll($)
 }
 async function stopWaiting($: EngineInterface, x: Move): Promise<void> {
@@ -408,9 +429,12 @@ async function poll($: EngineInterface): Promise<void> {
   if (was && was.kind !== next.kind && (was.kind === 'outside' || next.kind === 'outside') && !(await read($, viewing))) {
     await update($, nav, () => [HOME])
     await update($, joining, () => null)
-    // A hand-over's line and an Undo were about the coffeehouse just left.
+    // A hand-over's line and an Undo were about the coffeehouse just left,
+    // and so are the rows kept for it (replied to, and shown where they
+    // were): a new coffeehouse must not open with the old one's messages.
     await update($, handedOverSaid, () => null)
     await update($, lastDone, () => null)
+    await forgetKept($)
     await refreshSetup($)
   }
   if (JSON.stringify(await read($, view)) !== JSON.stringify(next)) {
@@ -554,6 +578,17 @@ async function clearTarget($: EngineInterface): Promise<void> {
 async function sendFromPane($: EngineInterface, typed: string, target: Target, box: SendBox = 'foot', consent?: string): Promise<void> {
   const body = typed.trim()
   if (!body || (await read($, sending))) return
+  // A slash command is for the chat, never for a teammate: typed in a box
+  // here by someone who thought the keyboard was back in the prompt, it
+  // would go to the room. Whatever sends what the person typed comes
+  // through here (Enter, the send button, a reply).
+  if (!consent && CHAT_COMMAND.test(body)) {
+    const line = `That looks like a command for the chat (${body.split(/\s/)[0]}), so it wasn't sent. Press Esc to go back to the chat.`
+    $.ui.log(line)
+    $.ui.toast(line, { timeoutMs: 8000 })
+    return
+  }
+  suggested = null
   const v = await read($, view)
   const room = v?.kind === 'room' ? (v.room ?? undefined) : undefined
   // Another coffeehouse on screen: the words go there, to the room shown,
@@ -1041,6 +1076,8 @@ async function startOver($: EngineInterface): Promise<void> {
 async function openCoffeehouse($: EngineInterface, typed: string, house: string): Promise<void> {
   const name = typed.trim()
   if (!(await nameOk($, name))) return
+  // Set up says the limit under the field; nothing is sent past it.
+  if (house.trim().length > HOUSE_NAME_MAX) return
   const visibility = (await read($, asPublic)) ? 'public' : 'private'
   await startCoffeehouse($, name, visibility, house.trim() || undefined)
 }
@@ -1484,6 +1521,16 @@ export const houseHooks: Hooks = on => {
       void focusIn($, 'start')
       return {}
     }
+    // A suggested question nobody touched: Esc takes it back out of the box
+    // and hands the keyboard to the chat, as Esc in an empty box does.
+    // Left in, the next thing typed for the chat was added to it and sent
+    // to a teammate.
+    if (suggested !== null && (await read($, draft)) === suggested) {
+      suggested = null
+      await setFoot($, '')
+      await update($, askTo, () => null)
+      return next(e)
+    }
     if (await read($, replyTo)) {
       await closeReply($)
       void focusIn($, replyOpener)
@@ -1727,8 +1774,17 @@ export const houseHooks: Hooks = on => {
         cancelHandOver: to => void cancelHandOver($, to),
         tryAsking: (name, text) =>
           void (async () => {
+            // Never over the person's own words: a suggestion fills an empty
+            // box, or takes the place of the last suggestion left untouched.
+            const has = await read($, draft)
+            if (has.trim() !== '' && has !== suggested) {
+              $.ui.toast('The box already has what you typed. Clear it to use a suggestion.', { timeoutMs: 6000 })
+              await focusIn($, 'say')
+              return
+            }
             await update($, askTo, () => name)
             await update($, replyTo, () => null)
+            suggested = text
             await setFoot($, text)
             await focusIn($, 'say')
           })(),

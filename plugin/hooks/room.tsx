@@ -440,7 +440,11 @@ export const roomHooks: Hooks = on => {
     const said = typeof (done as { text?: unknown })?.text === 'string' ? ((done as { text: string }).text) : ''
     // Started or joined from the chat by the person's own agent (not a
     // subagent): the pane opens to show where they landed (house.tsx).
-    await roomActions.houseChanged(said, ENTERING.test(e.tool) && e.agentId === undefined, JOINING.test(e.tool)).catch(() => undefined)
+    // A start or join that was refused (an error, or the answer that none
+    // was started) entered nothing: someone already in a coffeehouse must
+    // not get the pane opening by itself, or "You're in", for it.
+    const refused = (done as { isError?: unknown })?.isError === true || /^No (coffeehouse|room) was started/.test(said.trim())
+    await roomActions.houseChanged(said, !refused && ENTERING.test(e.tool) && e.agentId === undefined, !refused && JOINING.test(e.tool)).catch(() => undefined)
     return done
   })
 

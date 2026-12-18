@@ -21,6 +21,9 @@ import { SURFACE } from './house-pictures'
 import { listedRoomNote, startNote } from './room'
 import type { Abilities } from './surface'
 
+// The longest name the server takes for a coffeehouse (start's house_name).
+export const HOUSE_NAME_MAX = 40
+
 export type SetupData = {
   // What the surface can do (surface.ts): here only its look, cards or not,
   // and where the keyboard is, for the hint at the foot.
@@ -325,7 +328,11 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
   // under the field says so, until the person types one of their own. A
   // name taken from the folder has no line.
   const houseEdited = d.typedHouse != null && d.typedHouse.trim() !== found.here.label.trim()
-  const open = () => act.open?.(d.typed ?? found.name ?? '', house)
+  // The server takes a name of HOUSE_NAME_MAX characters at most. A longer
+  // one is said under the field and isn't sent, so what was typed stays to
+  // shorten; sent, it came back as the server's raw refusal.
+  const houseTooLong = house.length > HOUSE_NAME_MAX
+  const open = () => (houseTooLong ? undefined : act.open?.(d.typed ?? found.name ?? '', house))
   const note = (key: string, text: string, center = false) => (
     <Box key={key} flexDirection="row" {...(center ? { justifyContent: 'center' as const } : {})}>
       <Text dimColor size="footnote" wrap="wrap">{text}</Text>
@@ -467,7 +474,11 @@ function drawStart(el: El, d: SetupData, act: SetupActions): RenderElement {
             </Box>
             <Box key="setup-house-at" flexDirection="column" gap="xs">
               {field({ key: 'house-name', label: 'Coffeehouse name', placeholder: found.here.label, value: d.drawnHouse ?? found.here.label, onInput: v => act.typeHouse?.(v), onSubmit: () => open() })}
-              {found.here.github && !houseEdited ? note('setup-house-note', 'Fetched from GitHub.') : null}
+              {houseTooLong
+                ? note('setup-house-long', `A coffeehouse name can be ${HOUSE_NAME_MAX} characters at most. This one is ${house.length}.`)
+                : found.here.github && !houseEdited
+                  ? note('setup-house-note', 'Fetched from GitHub.')
+                  : null}
             </Box>
             {d.asPublic ? (
               <Box key="setup-relay" {...(app ? { backgroundColor: 'rgba(128,128,128,0.10)', paddingX: 1, paddingY: 'sm' as const } : {})}>
