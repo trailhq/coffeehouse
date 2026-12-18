@@ -32,17 +32,6 @@ import { dropHouse, useHouse, houseReady } from "../houses.mjs";
 
 const SHARE_UNSUPPORTED = (relayUrl) => `The relay at ${relayUrl} doesn't keep shared sessions yet (it's older than them). Ask whoever runs it to update it; nothing was shared.`;
 
-// A share's own folder and the state Coffeehouse keeps for it, gone.
-function removeShareFolder(folder) {
-  try {
-    const s = new Store(home, folder);
-    fs.rmSync(s.dir, { recursive: true, force: true });
-  } catch {
-    // Only its state, which a later share never reads.
-  }
-  fs.rmSync(folder, { recursive: true, force: true });
-}
-
 export function registerShare(tool) {
   tool(
     "share_session",
@@ -116,7 +105,7 @@ export function registerShare(tool) {
       const folder = path.join(home, "shares", shareFolderName(topic, created.room));
       const undo = async (why) => {
         await closeHouse(room).catch(() => null);
-        removeShareFolder(folder);
+        removeOwnFolder(home, folder);
         return fail(`${why} Nothing was shared.`);
       };
       let sealed;
@@ -207,7 +196,7 @@ export function registerShare(tool) {
         dropHouse(houseKey(room));
       }
       dropShare(home, s.room);
-      removeShareFolder(s.folder);
+      removeOwnFolder(home, s.folder);
       return text("Closed. The page now says the session was closed, and nobody can join or ask there again.");
     },
   );

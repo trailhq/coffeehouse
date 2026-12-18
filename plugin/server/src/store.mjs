@@ -1025,6 +1025,14 @@ export function dropShare(home, room) {
   );
 }
 
+const realOf = (dir) => {
+  try {
+    return fs.realpathSync(dir);
+  } catch {
+    return dir;
+  }
+};
+
 // One coffeehouse, wherever it was joined from: its relay's origin and its
 // room id. Null for a room file that doesn't name both.
 export function houseKey(room) {
@@ -1039,11 +1047,12 @@ export function houseKey(room) {
 // in <home>/projects: one per coffeehouse, however many folders joined it
 // (a repo's clones), the shortest path kept. A folder that is gone, or a
 // spare one, holds none. Read from those files alone, never git: the hooks
-// ask on every poll. [{ key, name, aliases, folder, store }], by name.
+// ask on every poll. [{ key, name, aliases, folder, kind, store }], by name.
 // name: the folder's name, as people call a repo ("assign"), with the
 // folder above it when two share one. aliases: that name, the folder's
 // name and the coffeehouse's own label, lowercase, for finding it by what
-// the person typed.
+// the person typed. kind: "share" for a session they shared, "visit" for one
+// they joined, null for a coffeehouse of a project.
 export function yourHouses(home) {
   const projects = path.join(home, "projects");
   let dirs;
@@ -1071,20 +1080,26 @@ export function yourHouses(home) {
     byKey.set(key, { key, folder, label: typeof room.label === "string" ? room.label : "", store });
   }
   const houses = [...byKey.values()];
+  const kindOf = (folder) => {
+    const at = path.dirname(folder);
+    const under = (name) => [home, realOf(home)].some((h) => path.join(h, name) === at);
+    return under("shares") ? "share" : under("visits") ? "visit" : null;
+  };
   const base = (h) => path.basename(h.folder);
   const shared = (h) => houses.filter((o) => base(o).toLowerCase() === base(h).toLowerCase()).length > 1;
   return houses
     .map((h) => {
       const name = (shared(h) ? `${path.basename(path.dirname(h.folder))}/${base(h)}` : base(h)).slice(0, 60);
       const aliases = [...new Set([name, base(h), h.label.trim()].filter(Boolean).map((a) => a.toLowerCase()))];
-      return { key: h.key, name, aliases, folder: h.folder, store: h.store };
+      return { key: h.key, name, aliases, folder: h.folder, kind: kindOf(h.folder), store: h.store };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 // Your coffeehouses other than the one `here` is in (a Store; null for a
-// folder in none). None when the person turned them off: "otherHouses":
-// false in settings.json.
+// folder in none). When the person turned them off ("otherHouses": false in
+// settings.json), only the sessions they shared or joined, which are tied to
+// a session and to no folder.
 export function otherHouses(home, here = null) {
   let off = false;
   try {
@@ -1092,9 +1107,8 @@ export function otherHouses(home, here = null) {
   } catch {
     // An unreadable settings file says nothing about this.
   }
-  if (off) return [];
   const mine = here ? houseKey(here.room()) : null;
-  return yourHouses(home).filter((h) => h.key !== mine);
+  return yourHouses(home).filter((h) => h.key !== mine && (!off || h.kind));
 }
 
 // A coffeehouse of yours, by what the person called it: its name, its
