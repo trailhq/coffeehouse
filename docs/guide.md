@@ -21,7 +21,7 @@ Coffeehouse shows one line above the prompt. In a room, something is on it only 
 | Offline, or the room can't be read (grey) | `○ Coffeehouse offline · reconnecting` |
 | A teammate asked you something you haven't looked at yet (blue) | `↩ Maya asked you: "should the page stay…"` |
 | Several did | `↩ Maya, Alex +1 asked you` |
-| A review you were asked for is going on in tmux | `● Reviewing #226 in tmux · tmux -L coffeehouse attach -t …` |
+| A review you were asked for is going on | `● Reviewing #226 for Maya in tmux · tmux -L coffeehouse attach -t …`, `● Reviewing #226 for Maya in one of your sessions`, or for several, `● Reviewing #226 for Maya, #231 for Sam · tmux -L coffeehouse attach` |
 | A review you were asked for needs you (red) | `Review of #226 waits: trust the folder in …`, `Review of #226 is ready: read it, then say post`, `Review of #226 is held: it may contain a key or password`, `Review of #226 is taking long`, `Review of #226 didn't post: …` or `didn't finish: …` |
 | Your review is on GitHub | `Posted your review of #226 on GitHub · <link>` |
 | Someone answered your question (blue) | `✉ Sam answered: "yes, taking track 4…"`, or `✉ 3 replies: Sam, Maya +1` |
@@ -31,6 +31,8 @@ Coffeehouse shows one line above the prompt. In a room, something is on it only 
 | Only other messages are new to you (blue) | `✉ 7 new` |
 | Nothing to do (dim) | `● Active: Maya, Alex · 4 idle · all caught up` |
 | Nothing to do, and nobody else has ever been in the room (dim) | `○ Just you so far [ Invite a teammate /house ]` |
+
+A review going on is said in every Claude Code session you have open on the computer, whatever leads the line: in a project of another coffeehouse, or of none, with its repository (`Reviewing app#226 for Maya`). So is one that waits for you to trust its folder or is taking long. Where the line is short of room it leaves out who asked.
 
 After the main item come short notes for anything lower on the list that is also true, then what needs you in your other rooms (`2 for you in pricing`), then who is active (by name, two at most, then how many are idle), then `⬆ update to {version}` when a teammate runs a newer coffeehouse. Last comes `Open the coffeehouse /house`, or the next step where the line has one: `Start or join /house`, `Join /house`, `Invite a teammate /house`.
 
