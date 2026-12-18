@@ -81,7 +81,7 @@ import { STALE_MS as WORK_STALE_MS, readCache as readWorkCache, refresh as refre
 import { MAX as PRS_MAX, STALE_MS as PRS_STALE_MS, readCache as readPrCache, refresh as refreshPrs, stale as prsStale, writeCache as writePrCache } from "../server/src/pr-state.mjs";
 import { PR_DAYS, movesOf, prRefOf, roomRepo } from "../server/src/moves.mjs";
 import { NAMED_AT_ONCE, mayName, whereOf, addPerson, answerFor, answersAsker, answersSomeone, coversName, coversPerson, namedAsksToAnswer, namedOnly, actsFor, actsMayReply, shownInTurn, shownToActs, actsForNames, logActed, logActedTool } from "../server/src/people.mjs";
-import { MODES, answersHere, asksToAnswer, decides, decisionWaiting, isPublished, looksSecret, modeOf, noteSentForYou, okayFor, passedOn, returnOkay, sentForYou, setMode, takeOkay } from "../server/src/mode.mjs";
+import { MODES, answersHere, asksToAnswer, decides, decisionWaiting, looksSecret, modeOf, noteSentForYou, okayFor, passedOn, returnOkay, sentForYou, setMode, takeOkay } from "../server/src/mode.mjs";
 import { originUrl, repoTop } from "../server/src/repo.mjs";
 import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
 import { backgroundReviews, claudeHere, holdReviewer, nextReview, reviewsToStart, runReview } from "../server/src/background.mjs";
@@ -164,7 +164,7 @@ const NEWCOMER_MS = 10 * 60 * 1000;
 let emitted = false;
 // Your other coffeehouses with their For you, once read (otherHousesForYou).
 let otherHousesRead = null;
-const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "unlist", "inside", "skill", "review-start", "review-run", "reviewer", "switch", "look", "prs", "guide", "share-context"].includes(event);
+const fromMod = ["heard", "status", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "unlist", "inside", "skill", "review-start", "review-run", "reviewer", "switch", "look", "prs", "guide", "share-context"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 // The session's folder, as its hooks see it: the one it's in now, wherever
@@ -190,9 +190,9 @@ const folderHouse = new Store(homeDir(), fromMod && bound ? bound : hookProjectD
 // The room pane can show another coffeehouse of the person's instead
 // (--house=NAME, found by name as the tools find it, and --room=NAME for one
 // of its rooms they're in; else its main room, as the tools take it). Only
-// for reading it: status, history and a person's card. Nothing is sent, and
+// for reading it: status and history. Nothing is sent, and
 // no folder's current room moves.
-const LOOKS = ["status", "history", "person"];
+const LOOKS = ["status", "history"];
 const looking = houseFlag && LOOKS.includes(event) ? lookAt(houseFlag.slice("--house=".length), roomFlag?.slice("--room=".length)) : null;
 const house = looking ? looking.house : folderHouse;
 const store = looking ? looking.store : house.room() ? house.current() : house;
@@ -298,10 +298,6 @@ if (event === "started") {
       }
     } catch {}
   }
-  process.exit(0);
-}
-if (event === "person") {
-  printPerson(args[1]);
   process.exit(0);
 }
 // The room pane in a folder with no room: the rooms to open or join instead.
@@ -2337,47 +2333,6 @@ function suggest(seq, body) {
     }));
   }
   emit({ ok: open.includes(seq) });
-}
-
-// The last few things one teammate told the room, newest first: their own
-// words, cut short, shown to the person in the room pane and never put in a
-// prompt. Nothing new is asked of anyone.
-function printPerson(name) {
-  // Declared here, not beside the function: this runs before the rest of
-  // this file's constants exist.
-  const PERSON_MAX = 5;
-  if (!room || !isPlainName(name)) {
-    emit({ name: String(name ?? ""), online: false, messages: [] });
-    return;
-  }
-  const now = Date.now();
-  const all = store.messages();
-  const reactions = store.reactionsBySeq();
-  const messages = all
-    .filter((m) => m.from === name && !m.status)
-    .slice(-PERSON_MAX)
-    .reverse()
-    .map((m) => ({
-      seq: m.seq,
-      kind: m.kind,
-      to: (Array.isArray(m.to) ? m.to : []).filter(isPlainName),
-      ago: ago(now - m.ts),
-      minutes: Math.max(0, Math.round((now - m.ts) / 60000)),
-      // Whole, without its opening "From Name,": the name is above it. The
-      // pane draws it as markdown, so its links can be opened.
-      body: whole(m.body),
-      ...(m.kind === "ask" ? { answered: all.some((a) => a.reply_to === m.seq && a.from !== m.from) || (reactions.get(m.seq) ?? []).some((r) => closesAsk(m, r)) } : {}),
-      reactions: reactions.get(m.seq) ?? [],
-      agent: agentName(m.client),
-    }));
-  const away = store.away()[name];
-  const s = store.state();
-  const online = name === room.name || (s.members || []).includes(name);
-  // Active or idle, for someone else who is online, when the relay says.
-  const activity = online && name !== room.name && Array.isArray(s.active) ? { active: s.active.includes(name) } : {};
-  // Their badge, and the agent of their latest message.
-  const latest = messages[0];
-  emit({ name, online, ...activity, away: away ? away.note : null, messages, ...(latest ? { agent: latest.agent } : {}), ...personBadge(name) });
 }
 
 // One person's badge, the same on every row the pane draws: their colour

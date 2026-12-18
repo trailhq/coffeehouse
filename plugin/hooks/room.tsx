@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderNode } from 'claude-code'
 import { clearPresses, pressedKey, pressing } from './pressed'
 
-import type { Ask, Badge, Heard, ListedRoom, MadeInvite, NeedsYou, OpenRoom, Place, RepliedTo, RoomView, RoomsHere, Seat, Work, WorkBoard } from '../types'
+import type { Ask, Badge, Heard, ListedRoom, NeedsYou, OpenRoom, Place, RepliedTo, RoomView, RoomsHere, Seat, Work } from '../types'
 import { BADGE_SIZE, CARD, FEED_CLIP_ROWS, ON_BADGE, agentWord, badgeColour, badgeSvg, gridColumns, hidesRoomText, historyText, letters, preview, roomText, roomView, rowsOf, shortAgo } from './room-scene'
 import type { Status } from './room-scene'
 import { initialsOf } from './house-scene'
@@ -67,25 +67,6 @@ const FEED_PAGE = 5
 const feedShown = atom({ plugin: 'coffeehouse', key: 'feedShown' } as const, FEED_PAGE)
 // The Offline line under People, opened to list them.
 const offlineOpen = atom({ plugin: 'coffeehouse', key: 'offlineOpen' } as const, false)
-// The work board: for now read from a sample file in the session's own
-// folder (plugin/dev/sample-work.json in a coffeehouse checkout, kept out of
-// git), so only a session opened in that checkout shows it; every other
-// folder's pane shows no board.
-const work = atom({ plugin: 'coffeehouse', key: 'work' } as const, null, { shape: 'work-1' })
-// The Done fold, opened.
-const doneOpen = atom({ plugin: 'coffeehouse', key: 'doneOpen' } as const, false)
-// Board cards the person marked done: they leave For you for Done today.
-const markedDone = atom({ plugin: 'coffeehouse', key: 'markedDone' } as const, [] as string[])
-// Sample board cards marked On it: they then say so, as a room message does.
-const markedSeen = atom({ plugin: 'coffeehouse', key: 'markedSeen' } as const, [] as string[])
-async function readWork($: EngineInterface): Promise<WorkBoard | null> {
-  try {
-    const got = JSON.parse(await $.fs.read(`${await projectDir($)}/plugin/dev/sample-work.json`)) as Partial<WorkBoard>
-    return { asked: got.asked ?? [], onIt: got.onIt ?? [], incoming: got.incoming ?? [], ...(got.done ? { done: got.done } : {}), ...(got.people ? { people: got.people } : {}) }
-  } catch {
-    return null
-  }
-}
 // Who is active, opened past the first few (PEOPLE_SHOWN); who is idle,
 // opened to list them.
 const peopleAll = atom({ plugin: 'coffeehouse', key: 'peopleAll' } as const, false)
@@ -448,8 +429,6 @@ async function poll($: EngineInterface, withRooms = false): Promise<RoomView> {
   }
   if (JSON.stringify(await read($, room)) !== JSON.stringify(next)) await update($, room, () => next)
   if (withRooms) await refreshRooms($, next)
-  const board = await readWork($)
-  if (JSON.stringify(await read($, work)) !== JSON.stringify(board)) await update($, work, () => board)
   // The room's messages are the feed, so they're read on every poll while
   // in a room (a local file, no network).
   const heard = await read($, history)
@@ -1060,17 +1039,6 @@ async function makeInvite($: EngineInterface, oneTime: boolean, quiet = false): 
   }
 }
 
-// Copy on one of the invite's two messages: onto the clipboard of the
-// surface it was pressed on, whole.
-async function copyMessage($: EngineInterface, text: string, what: string, surface: Parameters<EngineInterface['ui']['copy']>[0]['surface']): Promise<void> {
-  try {
-    const copied = await $.ui.copy({ text, surface })
-    $.ui.toast(copied.isCopied ? `Copied ${what}` : `Couldn't copy ${what}: select it in the pane instead`, { timeoutMs: 4000 })
-  } catch {
-    $.ui.toast(`Couldn't copy ${what}: select it in the pane instead`, { timeoutMs: 4000 })
-  }
-}
-
 // Keep invite-only, pressed: this folder's room isn't offered to its repo again.
 async function keepPrivate($: EngineInterface, folder: string): Promise<void> {
   const kept = [...new Set([...(await read($, keptPrivate)), folder])]
@@ -1362,11 +1330,7 @@ export const roomHooks: Hooks = on => {
     const everyone = await read($, peopleAll)
     const undoable = await read($, lastDone)
     const idleShown = await read($, idleOpen)
-    const doneShown = await read($, doneOpen)
-    const doneIds = await read($, markedDone)
-    const seenIds = await read($, markedSeen)
     const found = await read($, rooms)
-    const board = await read($, work)
     const handedSaid = await read($, handedOverSaid)
     const columns = e.props.bodyColumns
     const graphic = e.surface !== 'terminal'
@@ -1854,12 +1818,6 @@ export const roomHooks: Hooks = on => {
       ])
     }
 
-    // Every card For you lists: what was sent to you, with your Claude's
-    // session or draft under it once there is one. Your Claude's work sits
-    // under the message it came from, not in a section of its own. For now
-    // the cards come from the sample board; the room's Needs you is next.
-    const forYouItems: Work[] = board ? [...board.incoming, ...board.onIt].filter(w => !doneIds.includes(w.id)) : []
-
     // The board's rows share the feed's look: no ground of their own, a
     // faint light under the pointer, and moved back by their side padding so
     // badges and text sit flush with the feed's.
@@ -2042,7 +2000,7 @@ export const roomHooks: Hooks = on => {
     // name; the name, what it is and when; their words; then Claude's session
     // or draft, or the one or two things to do. Reply, On it and Done float
     // on the card's top edge under the pointer, moving nothing.
-    const card = (w: Work, real?: NeedsYou) => {
+    const card = (w: Work, real: NeedsYou) => {
       const s = sessionOf(w)
       const review = (w.said?.review === 'request' || w.said?.review === 'fixes') && !s
       const quiet = w.dim || w.said?.kind === 'tell' || w.said?.kind === 'answer'
@@ -2056,18 +2014,14 @@ export const roomHooks: Hooks = on => {
         })
       const verb = w.said?.review === 'fixes' ? 'Recheck' : 'Review'
       // Reply asks your Claude in the message box to draft the answer (see
-      // replyAsk); Done moves the card to Done today. Nothing is sent from
-      // here.
+      // replyAsk). Nothing is sent from here.
       const from = w.said?.from ?? w.for
       const kind = w.said?.kind ?? 'tell'
       const startReply = () => replyPrompt($, from, kind, w.seq ?? 0)
-      // On a room message, Done and On it are the reactions the sender sees;
-      // on a sample card, Done only moves it to Done today.
-      const markDone = () => (real ? reactTo($, real, 'done', hereRoom) : update($, markedDone, ids => (ids.includes(w.id) ? ids : [...ids, w.id])))
-      // A sample card takes On it too, kept in the pane, so the board shows
-      // every action a room message has.
-      const busy = real ? real.mine === 'seen' : seenIds.includes(w.id)
-      const onIt = () => (real ? reactTo($, real, 'seen', hereRoom) : update($, markedSeen, ids => (ids.includes(w.id) ? ids : [...ids, w.id])))
+      // Done and On it are the reactions the sender sees.
+      const markDone = () => reactTo($, real, 'done', hereRoom)
+      const busy = real.mine === 'seen'
+      const onIt = () => reactTo($, real, 'seen', hereRoom)
       const reply = softButton(`reply-${w.id}`, 'Reply', startReply)
       // A plain button carries side padding; pulled back so its word starts
       // where the message does when it stands alone.
@@ -2125,60 +2079,6 @@ export const roomHooks: Hooks = on => {
         </Box>
       )
     }
-    // What waits on you comes first: Claude stuck on a question, a draft to
-    // send; then requests nobody picked up; then the rest; Claude's work in
-    // progress and what needs nothing from you last.
-    const rank = (w: Work) => {
-      const s = sessionOf(w)
-      if (s?.needsInput || w.draft) return 0
-      if (w.dim) return 4
-      if (s) return 3
-      if (w.said?.review === 'request' || w.said?.review === 'fixes') return 1
-      return 2
-    }
-    // One line for what you asked of others: who, what, how it stands.
-    const askedRow = (w: Work) => (
-      <Box key={`asked-${w.id}`} flexDirection="row" alignItems="center" gap={1} minWidth={0} {...boardRow}>
-        <Box flexShrink={0}>{avatar(w)}</Box>
-        <Text wrap="truncate-end">{`${w.for} · ${w.title}`}</Text>
-        <Box flexGrow={1} />
-        {w.status?.icon === 'spark' ? <Box width={2} flexShrink={0} alignItems="center">{spark}</Box> : null}
-        <Text dimColor size="footnote" wrap="truncate-end">
-          {w.status?.text ?? (w.waiting ? `waiting on ${w.waiting.on}` : '')}
-        </Text>
-      </Box>
-    )
-    // Done today: the sample's, then the cards marked done here, newest last.
-    const doneItems: Work[] = board
-      ? [
-          ...(board.done ?? []),
-          ...[...board.incoming, ...board.onIt]
-            .filter(w => doneIds.includes(w.id))
-            .map(w => ({ ...w, for: w.said?.from ?? w.for, title: labelOf(w), status: { text: 'done' } })),
-        ]
-      : []
-    const boardView = board ? (
-      <Box key="board" flexDirection="column" gap="lg">
-        <Box key="for-you" flexDirection="column" gap="xs">
-          {heading('for-you-h', 'FOR YOU')}
-          {forYouItems.length === 0 ? <Text dimColor>Nothing waiting on you.</Text> : [...forYouItems].sort((x, y) => rank(x) - rank(y)).map(w => card(w))}
-        </Box>
-        {board.asked.length > 0 && (
-          <Box key="asked" flexDirection="column" gap="xs">
-            {heading('asked-h', 'YOU ASKED')}
-            {board.asked.map(askedRow)}
-          </Box>
-        )}
-        {doneItems.length > 0 && (
-          <Box key="done" flexDirection="column" gap="xs">
-            {inPane('done-toggle', `Done today · ${doneItems.length}`, !doneShown, () => update($, doneOpen, was => !was))}
-            {doneShown && doneItems.map(askedRow)}
-          </Box>
-        )}
-      </Box>
-    ) : null
-
-
     // The feed: everything else the room said, newest first. In an app any
     // message has Reply while the pointer is on it; the terminal keeps its
     // rows to the words, and Read more.
@@ -2600,10 +2500,8 @@ export const roomHooks: Hooks = on => {
           </Box>
         )}
         {alone && besides ? inviteCard : null}
-        {/* With the sample board on, its cards stand in for Needs you. */}
-        {boardView}
         {/* What needs you in the room you're in, under the rooms and who is here. */}
-        {!board && (<Box flexDirection="column" gap={between}>
+        <Box flexDirection="column" gap={between}>
           {heading('needs-you', 'FOR YOU')}
           {needs.length === 0 && !undoable && <Text dimColor>Nothing needs you</Text>}
           {undoable && (
@@ -2623,7 +2521,7 @@ export const roomHooks: Hooks = on => {
               pointer for the card's toolbar, keeps its actions in view. */}
           {graphic ? [...needs].sort((a, b) => (b.draft ? 1 : 0) - (a.draft ? 1 : 0)).map(n => card(needWork(n), n)) : needs.map(needItem)}
           {view.needsYouCount > needs.length && <Text key="needs-more" dimColor>{`+${view.needsYouCount - needs.length} more need you: ✓ some of these to see them`}</Text>}
-        </Box>)}
+        </Box>
         {shareCard}
         {unlistLine}
         <Box flexDirection="column" gap={between}>

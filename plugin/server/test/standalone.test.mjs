@@ -11,7 +11,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { encrypt, newKey } from "../src/crypto.mjs";
-import { REPO_ROOM_FILES, encodeInvite, newRoomRelay, repoInvite, repoRelay } from "../src/invite.mjs";
+import { REPO_ROOM_FILES, encodeInvite, newRoomRelay, repoInvite } from "../src/invite.mjs";
 import { agentName, clientFeatures, hint, inviteText, messageLabel, plainClient } from "../src/agent.mjs";
 import { packageVersion } from "../src/store.mjs";
 import { repositoryOf } from "../src/feedback.mjs";
@@ -136,12 +136,12 @@ test("a repo can publish its room at its root, where any agent finds it, and the
   assert.equal(repoInvite(repo).room, "under-claude", "the older place, alone, still works");
   write(".coffeehouse.json", { invite: invite("at-root"), relay: "https://root.example" });
   assert.deepEqual([repoInvite(repo).room, repoInvite(repo).file], ["at-root", ".coffeehouse.json"], "the root file comes first");
-  assert.equal(repoRelay(repo), "https://root.example");
+  assert.equal(newRoomRelay({ env: {}, projectDir: repo, builtIn: null }).url, "https://root.example");
   assert.deepEqual(newRoomRelay({ env: {}, projectDir: repo, builtIn: "https://built-in.example" }), { url: "https://root.example", source: ".coffeehouse.json" });
   write(".coffeehouse.json", { relay: "https://root.example" });
   assert.equal(repoInvite(repo).room, "under-claude", "a root file that only names a relay doesn't hide an invite");
   write(".coffeehouse.json", { invite: invite("at-root") });
-  assert.equal(repoRelay(repo), "https://claude-dir.example", "nor does one that only holds an invite hide a relay");
+  assert.equal(newRoomRelay({ env: {}, projectDir: repo, builtIn: null }).url, "https://claude-dir.example", "nor does one that only holds an invite hide a relay");
   assert.deepEqual(REPO_ROOM_FILES, [".coffeehouse.json", path.join(".claude", "coffeehouse.json"), path.join(".claude", "unpair.json")]);
 });
 

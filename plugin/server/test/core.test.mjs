@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { WebSocketServer } from "ws";
 import { decrypt, encrypt, newKey } from "../src/crypto.mjs";
-import { badgeLink, badgeUrl, decodeInvite, githubRemoteRepo, siteUrl, encodeInvite, newRoomRelay, relayUrlOrNull, repoInvite, repoRelay } from "../src/invite.mjs";
+import { badgeLink, badgeUrl, decodeInvite, githubRemoteRepo, siteUrl, encodeInvite, newRoomRelay, relayUrlOrNull, repoInvite } from "../src/invite.mjs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { badgeOf } from "../src/badge.mjs";
@@ -707,15 +707,15 @@ test("a repo's published invite is read, and anything else in its place is ignor
 });
 
 test("a repo can name the relay its new rooms use, and only an http(s) URL counts", () => {
-  assert.equal(repoRelay(repoWithInvite({ relay: "https://relay.example.org/" })), "https://relay.example.org");
-  assert.equal(repoRelay(repoWithInvite({ relay: " http://localhost:8787 " })), "http://localhost:8787");
-  assert.equal(repoRelay(repoWithInvite({ relay: "https://relay.example.org/team" })), "https://relay.example.org/team");
+  assert.equal(newRoomRelay({ env: {}, projectDir: repoWithInvite({ relay: "https://relay.example.org/" }), builtIn: null }).url, "https://relay.example.org");
+  assert.equal(newRoomRelay({ env: {}, projectDir: repoWithInvite({ relay: " http://localhost:8787 " }), builtIn: null }).url, "http://localhost:8787");
+  assert.equal(newRoomRelay({ env: {}, projectDir: repoWithInvite({ relay: "https://relay.example.org/team" }), builtIn: null }).url, "https://relay.example.org/team");
   for (const bad of ["file:///etc/passwd", "javascript:alert(1)", "ws://relay.example", "https://me:pw@relay.example", "https://relay.example/?x=1", "relay.example", "", 42, null]) {
-    assert.equal(repoRelay(repoWithInvite({ relay: bad })), null, `took ${JSON.stringify(bad)}`);
+    assert.equal(newRoomRelay({ env: {}, projectDir: repoWithInvite({ relay: bad }), builtIn: null }).url, null, `took ${JSON.stringify(bad)}`);
   }
-  assert.equal(repoRelay(repoWithInvite({ invite: "up1.x" })), null, "no relay named");
-  assert.equal(repoRelay(repoWithInvite("not json")), null);
-  assert.equal(repoRelay(fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-repo-"))), null);
+  assert.equal(newRoomRelay({ env: {}, projectDir: repoWithInvite({ invite: "up1.x" }), builtIn: null }).url, null, "no relay named");
+  assert.equal(newRoomRelay({ env: {}, projectDir: repoWithInvite("not json"), builtIn: null }).url, null);
+  assert.equal(newRoomRelay({ env: {}, projectDir: fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-repo-")), builtIn: null }).url, null);
   assert.equal(relayUrlOrNull("https://" + "a".repeat(3000)), null, "too long");
 });
 
@@ -735,7 +735,7 @@ test("a coffeehouse.json that only names a relay doesn't hide an older unpair.js
   const repo = repoWithInvite({ relay: "https://team.example" });
   fs.writeFileSync(path.join(repo, ".claude", "unpair.json"), JSON.stringify({ invite }));
   assert.equal(repoInvite(repo).file, path.join(".claude", "unpair.json"));
-  assert.equal(repoRelay(repo), "https://team.example");
+  assert.equal(newRoomRelay({ env: {}, projectDir: repo, builtIn: null }).url, "https://team.example");
 });
 
 test("a repo's invite is read from .claude/coffeehouse.json first, and .claude/unpair.json still works", () => {
@@ -1360,8 +1360,6 @@ test("the status and the notes say who is active and who is idle", () => {
     [["Prats", true, true], ["Anay", true, false], ["Aarsh", false, undefined]],
     "active first, then idle, then offline",
   );
-  assert.equal(JSON.parse(execFileSync(process.execPath, [HOOK, "person", "Anay"], { env: hookEnv(home, dir) }).toString()).active, false);
-  assert.equal(JSON.parse(execFileSync(process.execPath, [HOOK, "person", "Aarsh"], { env: hookEnv(home, dir) }).toString()).active, undefined);
 
   assert.match(JSON.parse(runHook("session", home, dir)).hookSpecificOutput.additionalContext, /Active: "Prats"\. Idle: "Anay"\.$/);
   store.updateHookState({ lastOnline: ["Anay"], knownNames: ["Anay", "Prats", "Aarsh"] });
@@ -1447,20 +1445,6 @@ test("a person is one badge on every row, even after signing in part-way, and ea
   const seat = JSON.parse(runHook("status", home, dir)).people.find((p) => p.name === "Prats");
   assert.equal(seat.colour, prats.colour, "the seat matches the rows");
   assert.equal(seat.agent, "Grok Build", "a seat says the agent of their latest message");
-  const table = statusHook(home, dir, "person", "Prats");
-  assert.equal(table.colour, prats.colour);
-  assert.equal(table.agent, "Grok Build");
-  assert.equal("login" in table, false, "the login is only hashed, never handed to the pane");
-});
-
-test("a teammate's table carries each message whole", () => {
-  const home = tmpHome();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-proj-"));
-  const store = new Store(home, dir);
-  store.saveRoom({ relayUrl: "http://x", room: "r1", token: "t", key: newKey(), name: "Me" });
-  const body = Array.from({ length: 120 }, (_, n) => `word${n}`).join(" ");
-  store.appendMessage({ seq: 1, from: "Prats", ts: Date.now(), id: "m1", kind: "tell", body, reply_to: null, to: null });
-  assert.equal(statusHook(home, dir, "person", "Prats").messages[0].body, body);
 });
 
 async function waitFor(done, ms = 5000) {
