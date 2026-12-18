@@ -19,7 +19,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { closesAsk, memberWakeFired } from "./store.mjs";
+import { REACT, closesAsk, isPlainName, memberWakeFired } from "./store.mjs";
 
 export const REVIEW_KINDS = ["request", "findings", "fixes", "waiting", "decisions"];
 // The two that ask the other side's agent to look at a commit.
@@ -253,6 +253,19 @@ export function reviewAskFor(store, seq) {
   const why = notAskFor(m, room.name);
   if (why) throw new Error(why);
   return { message: m, review: reviewOf(m, room.name) };
+}
+
+// The 👀 that tells whoever asked that the review has started, sent by
+// Coffeehouse itself as the commit is checked out, only where the person
+// turned it on ("reviewStartedReaction": true in settings.json). A reaction,
+// not a reply: a reply to the request is read as the review (here and by
+// older plugins), and 👀 is what a reaction already means, "on it", so a
+// teammate on any version sees it as that. Sent once per request: none when
+// this person already reacted to it. Returns the frame to send, or null.
+export function startedReaction(store, message, me, { reviewStartedReaction } = {}) {
+  if (reviewStartedReaction !== true || !message || message.from === me || !isPlainName(message.from)) return null;
+  if ((store.reactionsBySeq().get(message.seq) ?? []).some((r) => r.who === me)) return null;
+  return { kind: REACT, body: "seen", reply_to: message.seq, to: [message.from], room: store.rid, event: "reaction_sent" };
 }
 
 // How long a review request that was read stays open for a wake: past this,

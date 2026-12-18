@@ -1,12 +1,12 @@
 // Tool: review, for a pull request a teammate asked this user to review.
 
 import { z } from "zod";
-import { MAX_ROUNDS, samePr, decideHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewProgress, splitFindings } from "../review.mjs";
+import { MAX_ROUNDS, samePr, startedReaction, decideHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewProgress, splitFindings } from "../review.mjs";
 import { headOfPr, postReview, reviewRecord } from "../review-post.mjs";
 import { ownPr } from "../asked-review.mjs";
 import { checkoutReview, reviewSearchRoots, reviewChecks, reviewDiff, reviewFile, runCheck } from "../review-copy.mjs";
 import { settings } from "../store.mjs";
-import { askedReviews, MAX_BODY_CHARS, log, home, store, text, fail, draftedPost, setDraftedDecisions, setDraftedPost } from "../context.mjs";
+import { askedReviews, MAX_BODY_CHARS, connection, log, home, store, text, fail, draftedPost, setDraftedDecisions, setDraftedPost } from "../context.mjs";
 import { requireRoom } from "../houses.mjs";
 
 // A finding, as the reviewing agent gives it (checked in review.mjs).
@@ -145,6 +145,18 @@ export function registerReview(tool) {
         const checks = reviewChecks(settings(home));
         if (action === "checkout") {
           const copy = await checkoutReview(view, review, { roots: reviewSearchRoots({ settings: settings(home) }) });
+          // Whoever asked learns the review has started, where the person
+          // turned that on. Never holds the review up.
+          const started = startedReaction(view, message, me, settings(home));
+          let startedLine = null;
+          if (started && connection) {
+            try {
+              await connection.send(started);
+              startedLine = `Coffeehouse reacted 👀 on #${seq} for you, so ${message.from} sees the review has started (reviewStartedReaction in settings.json).`;
+            } catch (err) {
+              log(`coffeehouse: the review-started reaction on #${seq} wasn't sent: ${err.message}`);
+            }
+          }
           // A later round: what was found last time, and how to see only what
           // changed since, so each finding is checked against its fix.
           const decided = view.messages().findLast((m) => m.from === me && m.seq > (progress.last?.seq ?? Infinity) && samePr(m.review?.pr, review.pr) && plainReview(m.review)?.kind === "decisions");
@@ -165,6 +177,7 @@ export function registerReview(tool) {
             [
               `Checked out ${review.pr} at commit ${review.commit} in ${copy.dir}`,
               `It is a copy for this review: your user's own checkout is untouched. Read it there, or with action diff and action read.`,
+              ...(startedLine ? [startedLine] : []),
               `Changed since ${copy.from.slice(0, 12)}, where it branched${review.base ? ` from ${review.base}` : ""}:`,
               copy.files || "(no files changed)",
               "",

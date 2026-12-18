@@ -53435,6 +53435,11 @@ function reviewAskFor(store2, seq) {
   if (why) throw new Error(why);
   return { message: m, review: reviewOf(m, room.name) };
 }
+function startedReaction(store2, message, me, { reviewStartedReaction } = {}) {
+  if (reviewStartedReaction !== true || !message || message.from === me || !isPlainName(message.from)) return null;
+  if ((store2.reactionsBySeq().get(message.seq) ?? []).some((r) => r.who === me)) return null;
+  return { kind: REACT, body: "seen", reply_to: message.seq, to: [message.from], room: store2.rid, event: "reaction_sent" };
+}
 var REVIEW_OPEN_MS = 3 * 24 * 60 * 60 * 1e3;
 function reviewAsksOpen(store2, now = Date.now()) {
   const room = store2.room();
@@ -66072,6 +66077,16 @@ ${draftedPost.body}`);
         const checks = reviewChecks(settings(home));
         if (action === "checkout") {
           const copy = await checkoutReview(view, review, { roots: reviewSearchRoots({ settings: settings(home) }) });
+          const started = startedReaction(view, message, me, settings(home));
+          let startedLine = null;
+          if (started && connection) {
+            try {
+              await connection.send(started);
+              startedLine = `Coffeehouse reacted \u{1F440} on #${seq} for you, so ${message.from} sees the review has started (reviewStartedReaction in settings.json).`;
+            } catch (err) {
+              log(`coffeehouse: the review-started reaction on #${seq} wasn't sent: ${err.message}`);
+            }
+          }
           const decided = view.messages().findLast((m) => m.from === me && m.seq > (progress.last?.seq ?? Infinity) && samePr(m.review?.pr, review.pr) && plainReview(m.review)?.kind === "decisions");
           const again = progress.last && progress.lastCommit !== review.commit ? [
             "",
@@ -66087,6 +66102,7 @@ ${draftedPost.body}`);
             [
               `Checked out ${review.pr} at commit ${review.commit} in ${copy.dir}`,
               `It is a copy for this review: your user's own checkout is untouched. Read it there, or with action diff and action read.`,
+              ...startedLine ? [startedLine] : [],
               `Changed since ${copy.from.slice(0, 12)}, where it branched${review.base ? ` from ${review.base}` : ""}:`,
               copy.files || "(no files changed)",
               "",
