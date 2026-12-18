@@ -1253,10 +1253,12 @@ async function inDesktopApp($: EngineInterface): Promise<boolean> {
 const RECENT_MS = 30 * 60 * 1000
 const HEAD_START_POLLS = 3
 
-// Whether the room pane is on screen now (room.tsx opens it as `room`).
+// Whether a room pane is on screen now: /house's (house.tsx opens it as
+// `house-next`) or /house-classic's (room.tsx opens it as `room`).
+const ROOM_PANES = ['house-next', 'room']
 async function roomOnScreen($: EngineInterface): Promise<boolean> {
   try {
-    return (await $.ui.panes()).some(p => p.id === 'room' && p.isPlaced && p.isShown)
+    return (await $.ui.panes()).some(p => ROOM_PANES.includes(p.id) && p.isPlaced && p.isShown)
   } catch {
     return false
   }
