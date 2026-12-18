@@ -35,6 +35,13 @@
 //   moved from if that version's folder is still beside it. With nothing to
 //   go back to, the supervisor gives up, as a failing server always did, and
 //   the call that saw it stop last says why and how to start it again.
+// - Nothing leaves a session stuck. A call the agent cancels (the person
+//   pressed Esc) gets no answer, as the protocol says, so it stops counting
+//   as one being answered. A call left unanswered for callMaxMs, longer
+//   than any of Coffeehouse's own calls take, gets an error, and its late
+//   answer is dropped. A server whose process can't start, as when the Node
+//   that ran the supervisor was removed by an upgrade, counts as one that
+//   stopped: a move to it fails, and the session stays where it is.
 //
 // This file never moves on itself during a session, so it does as little as
 // it can, uses only Node's own modules, and leaves every rule it can to the
@@ -45,8 +52,10 @@
 //   supervisor → server  { type: "swap?" }
 //   server → supervisor  { type: "swap", to: { root, version, engine } | null, holds: [string] }
 import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 
 // More than this many stops on its own within CRASH_WINDOW_MS and the
 // supervisor gives up, as a server that keeps failing did before.
@@ -56,6 +65,7 @@ const CRASH_WINDOW_MS = 60 * 1000;
 const STOP_MS = 5000;
 
 const STOPPED_MID_CALL = "Coffeehouse's server stopped while answering this. It has started again: try once more.";
+const NO_ANSWER = "Coffeehouse's server didn't answer this in time, so it was given up on. Try once more; if it keeps happening, reconnect coffeehouse in /mcp.";
 const WENT_BACK = (bad, good) => `Coffeehouse's server ${bad} kept stopping, so this session went back to ${good}. Try once more.`;
 const GAVE_UP = (version, times) =>
   `Coffeehouse's server${version ? ` ${version}` : ""} stopped ${times} times in a minute, so this session has stopped using it. Reconnect coffeehouse in /mcp, or start a new session, to start it again.`;
@@ -64,7 +74,9 @@ const GAVE_UP = (version, times) =>
 // standbyMs: how long the server a session moved from is kept running at
 // least, to go back to if the new one stops on its own; it is kept past that
 // until the new one has answered a tool call, and standbyMaxMs at most.
-export function supervise({ engine, input = process.stdin, output = process.stdout, env = process.env, pollMs = 15000, askMs = 2000, startMs = 20000, readyMs = 10000, standbyMs = 3 * 60 * 1000, standbyMaxMs = 30 * 60 * 1000, log = (line) => process.stderr.write(`${line}\n`) }) {
+// callMaxMs: how long a call may go unanswered before it gets an error.
+// node: the Node that runs each server, this one's own.
+export function supervise({ engine, input = process.stdin, output = process.stdout, env = process.env, pollMs = 15000, askMs = 2000, startMs = 20000, readyMs = 10000, standbyMs = 3 * 60 * 1000, standbyMaxMs = 30 * 60 * 1000, callMaxMs = 30 * 60 * 1000, node = process.execPath, log = (line) => process.stderr.write(`${line}\n`) }) {
   const hostPid = /^\d+$/.test(env.COFFEEHOUSE_HOST_PID ?? "") ? env.COFFEEHOUSE_HOST_PID : String(process.ppid);
   let current = null;
   let gen = 0;
@@ -73,8 +85,11 @@ export function supervise({ engine, input = process.stdin, output = process.stdo
   const queue = [];
   // Calls the agent made that the current server hasn't answered, and the
   // other way round.
-  const calls = new Map(); // key -> { id, method }
+  const calls = new Map(); // key -> { id, method, at }
   const asked = new Set();
+  // Calls that got the supervisor's error instead of an answer: their late
+  // answers are dropped, so the agent gets one answer per call.
+  const gaveUp = new Set();
   // The session's handshake, as the agent sent it, and what came of it.
   let initParams = null;
   let initialized = false;
@@ -103,9 +118,21 @@ export function supervise({ engine, input = process.stdin, output = process.stdo
   const write = (line) => output.write(`${line}\n`);
   const quiet = () => !paused && !asking && calls.size === 0 && asked.size === 0 && queue.length === 0;
 
+  // Never throws: a process that can't start reports it as an error, and
+  // counts as one that stopped as it started.
   function start(file, root) {
     const c = { file, root, gen: gen++, ready: false, version: null, retired: false, waiters: [] };
-    c.child = spawn(process.execPath, [file], { env: { ...env, COFFEEHOUSE_HOST_PID: hostPid }, stdio: ["pipe", "pipe", "inherit", "ipc"] });
+    try {
+      c.child = spawn(node, [file], { env: { ...env, COFFEEHOUSE_HOST_PID: hostPid }, stdio: ["pipe", "pipe", "inherit", "ipc"] });
+    } catch (err) {
+      c.child = notStarted(err);
+    }
+    // Node reports a process it couldn't start here, often with no exit.
+    c.child.on("error", (err) => {
+      if (c.child.pid !== undefined || c.exited) return log(`coffeehouse: the server's process: ${err.message}`);
+      log(`coffeehouse: couldn't start the server: ${err.message}`);
+      stopped(c, null, `couldn't start: ${err.code ?? err.message}`);
+    });
     c.child.stdin.on("error", () => {});
     let buffered = "";
     c.child.stdout.setEncoding("utf8");
@@ -127,6 +154,20 @@ export function supervise({ engine, input = process.stdin, output = process.stdo
     });
     c.child.on("exit", (code, signal) => stopped(c, code, signal));
     return c;
+  }
+
+  // In place of a process spawn refused outright: it takes what is written
+  // to it, says nothing, and reports the refusal as a process that couldn't
+  // start does.
+  function notStarted(err) {
+    const child = new EventEmitter();
+    child.stdin = new PassThrough();
+    child.stdin.resume();
+    child.stdout = new PassThrough();
+    child.kill = () => false;
+    child.send = (m, done) => done?.(err);
+    process.nextTick(() => child.emit("error", err));
+    return child;
   }
 
   // The next IPC message from c that passes test, or null after ms.
@@ -177,6 +218,7 @@ export function supervise({ engine, input = process.stdin, output = process.stdo
       else if (msg.method === "notifications/tools/list_changed" && c.gen > 0) return;
       return write(line);
     }
+    if (gaveUp.delete(key(msg.id))) return;
     const call = calls.get(key(msg.id));
     calls.delete(key(msg.id));
     if (call?.method === "initialize" && msg.result && !protocolVersion) protocolVersion = msg.result.protocolVersion;
@@ -208,9 +250,11 @@ export function supervise({ engine, input = process.stdin, output = process.stdo
 
   function deliver(line, msg) {
     if (msg && typeof msg === "object" && msg.id !== undefined) {
-      if ("method" in msg) calls.set(key(msg.id), { id: msg.id, method: msg.method });
+      if ("method" in msg) calls.set(key(msg.id), { id: msg.id, method: msg.method, at: Date.now() });
       else asked.delete(key(msg.id));
     }
+    // A call the agent cancelled is answered by no one.
+    if (msg?.method === "notifications/cancelled" && msg.params?.requestId !== undefined) calls.delete(key(msg.params.requestId));
     current.child.stdin.write(`${line}\n`);
   }
 
@@ -241,6 +285,8 @@ export function supervise({ engine, input = process.stdin, output = process.stdo
   }
 
   function stopped(c, code, signal) {
+    // Once: a process that couldn't start may also report an exit.
+    if (c.exited) return;
     c.exited = signal ?? `code ${code}`;
     for (const w of [...c.waiters]) w(EXITED);
     if (c === standby) standby = null;
@@ -310,6 +356,19 @@ export function supervise({ engine, input = process.stdin, output = process.stdo
     standby?.child.kill("SIGTERM");
     output.write("", () => process.exit(1));
     setTimeout(() => process.exit(1), STOP_MS);
+  }
+
+  // Calls unanswered for callMaxMs get an error, and stop holding a move
+  // back.
+  function giveUpOnOld() {
+    const now = Date.now();
+    for (const [k, call] of calls) {
+      if (now - call.at < callMaxMs) continue;
+      calls.delete(k);
+      gaveUp.add(k);
+      log(`coffeehouse: no answer to a ${call.method} call in ${Math.round(callMaxMs / 1000)}s; gave it an error`);
+      write(JSON.stringify({ jsonrpc: "2.0", id: call.id, error: { code: -32603, message: NO_ANSWER } }));
+    }
   }
 
   // Whether a server the current one names may run: inside the plugin's own
@@ -440,5 +499,8 @@ export function supervise({ engine, input = process.stdin, output = process.stdo
 
   current = start(path.resolve(engine), path.resolve(path.dirname(engine), "..", ".."));
   flush();
-  setInterval(() => void poll().catch((err) => log(`coffeehouse: couldn't check for a newer server: ${err.message}`)), pollMs).unref();
+  setInterval(() => {
+    giveUpOnOld();
+    void poll().catch((err) => log(`coffeehouse: couldn't check for a newer server: ${err.message}`));
+  }, Math.min(pollMs, callMaxMs)).unref();
 }

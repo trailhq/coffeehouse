@@ -58,6 +58,10 @@ async function session(fam, first, env = {}) {
   const client = new Client({ name: "claude-code", version: "2.1.350" });
   let changed = 0;
   client.setNotificationHandler(ToolListChangedNotificationSchema, () => void changed++);
+  // What the agent's side couldn't place, such as an answer to a call it
+  // already had one for.
+  const errors = [];
+  client.onerror = (err) => errors.push(err.message);
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [path.join(here, "fixtures", "supervise.mjs"), fam.engine(first)],
@@ -75,7 +79,7 @@ async function session(fam, first, env = {}) {
   const offer = (v) => fs.writeFileSync(path.join(ctl, "newer.json"), JSON.stringify(v && { root: fam.roots[v], version: v, engine: fam.engine(v) }));
   const starts = () => fs.readFileSync(path.join(ctl, "starts"), "utf8").trim().split("\n").map((l) => l.split(" "));
   const asked = () => (fs.existsSync(path.join(ctl, "asked")) ? fs.readFileSync(path.join(ctl, "asked"), "utf8").trim().split("\n").length : 0);
-  return { client, call, offer, ctl, starts, asked, logs: () => logs, changed: () => changed, close: () => client.close() };
+  return { client, call, offer, ctl, starts, asked, logs: () => logs, changed: () => changed, errors: () => errors, close: () => client.close() };
 }
 const safeJson = (t) => {
   try {
@@ -152,6 +156,74 @@ test("no move while a call is being answered: it waits for the answer", async ()
     await s.close();
   }
 });
+
+// The person interrupts a call (Esc): the agent cancels it, and the server,
+// as the protocol says, never answers it.
+test("a call the agent cancelled doesn't hold a move back: its answer never comes", async () => {
+  const fam = family(["1.0.0", "1.1.0"]);
+  const s = await session(fam, "1.0.0");
+  try {
+    const before = await s.call("whoami");
+    const esc = new AbortController();
+    const interrupted = s.client.callTool({ name: "wait", arguments: { ms: 60000 } }, undefined, { signal: esc.signal }).then(
+      () => "answered",
+      () => "cancelled",
+    );
+    await sleep(100);
+    esc.abort();
+    assert.equal(await interrupted, "cancelled");
+    s.offer("1.1.0");
+    await until(async () => (await s.call("whoami")).version === "1.1.0", "the swap after the cancelled call", 10000);
+    assert.notEqual((await s.call("whoami")).pid, before.pid);
+  } finally {
+    await s.close();
+  }
+});
+
+// A server that never answers a call (stuck, or a cancel that never reached
+// it) mustn't leave the person waiting, or the session on its server, for
+// good: after the longest a call may take, it gets an error.
+test("a call never answered gets an error after the longest wait, its late answer isn't passed on, and the session can still move", async () => {
+  const fam = family(["1.0.0", "1.1.0"]);
+  const s = await session(fam, "1.0.0", { SUPERVISE_CALL_MAX_MS: "500" });
+  try {
+    await s.call("whoami");
+    await assert.rejects(s.call("wait", { ms: 1500 }), /didn't answer this in time/);
+    // Its answer comes at 1.5 s, to a call the agent was already told about.
+    await sleep(1300);
+    assert.deepEqual(s.errors(), [], "the agent gets one answer per call");
+    s.offer("1.1.0");
+    await until(async () => (await s.call("whoami")).version === "1.1.0", "the swap", 10000);
+  } finally {
+    await s.close();
+  }
+});
+
+// The Node running the supervisor can be gone while a session is open (an
+// upgrade removes the old one's folder): a server started then fails at
+// once, in one of two ways. The session stays on the server it has.
+for (const [how, breakIt] of [
+  ["its Node is gone", (bin) => fs.rmSync(path.join(bin, "node"))],
+  ["a folder on its Node's path is now a file, so it can't even be spawned", (bin) => (fs.rmSync(bin, { recursive: true }), fs.writeFileSync(bin, ""))],
+]) {
+  test(`a newer server that can't start because ${how} leaves the session on the server it has`, async () => {
+    const fam = family(["1.0.0", "1.1.0"]);
+    const bin = path.join(tmp("coffeehouse-swap-node-"), "bin");
+    fs.mkdirSync(bin);
+    fs.symlinkSync(process.execPath, path.join(bin, "node"));
+    const s = await session(fam, "1.0.0", { SUPERVISE_NODE: path.join(bin, "node") });
+    try {
+      const before = await s.call("whoami");
+      breakIt(bin);
+      s.offer("1.1.0");
+      await until(() => /couldn't move to 1\.1\.0/.test(s.logs()), "the move to fail", 10000);
+      const after = await s.call("whoami");
+      assert.deepEqual([after.version, after.pid], ["1.0.0", before.pid]);
+    } finally {
+      await s.close();
+    }
+  });
+}
 
 test("no move while the server holds something for the person's yes", async () => {
   const fam = family(["1.0.0", "1.1.0"]);

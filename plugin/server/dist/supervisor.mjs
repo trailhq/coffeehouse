@@ -16,15 +16,18 @@ import { fileURLToPath } from "node:url";
 
 // src/supervisor.mjs
 import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 var MAX_CRASHES = 3;
 var CRASH_WINDOW_MS = 60 * 1e3;
 var STOP_MS = 5e3;
 var STOPPED_MID_CALL = "Coffeehouse's server stopped while answering this. It has started again: try once more.";
+var NO_ANSWER = "Coffeehouse's server didn't answer this in time, so it was given up on. Try once more; if it keeps happening, reconnect coffeehouse in /mcp.";
 var WENT_BACK = (bad, good) => `Coffeehouse's server ${bad} kept stopping, so this session went back to ${good}. Try once more.`;
 var GAVE_UP = (version, times) => `Coffeehouse's server${version ? ` ${version}` : ""} stopped ${times} times in a minute, so this session has stopped using it. Reconnect coffeehouse in /mcp, or start a new session, to start it again.`;
-function supervise({ engine, input = process.stdin, output = process.stdout, env = process.env, pollMs = 15e3, askMs = 2e3, startMs = 2e4, readyMs = 1e4, standbyMs = 3 * 60 * 1e3, standbyMaxMs = 30 * 60 * 1e3, log = (line) => process.stderr.write(`${line}
+function supervise({ engine, input = process.stdin, output = process.stdout, env = process.env, pollMs = 15e3, askMs = 2e3, startMs = 2e4, readyMs = 1e4, standbyMs = 3 * 60 * 1e3, standbyMaxMs = 30 * 60 * 1e3, callMaxMs = 30 * 60 * 1e3, node = process.execPath, log = (line) => process.stderr.write(`${line}
 `) }) {
   const hostPid = /^\d+$/.test(env.COFFEEHOUSE_HOST_PID ?? "") ? env.COFFEEHOUSE_HOST_PID : String(process.ppid);
   let current = null;
@@ -33,6 +36,7 @@ function supervise({ engine, input = process.stdin, output = process.stdout, env
   const queue = [];
   const calls = /* @__PURE__ */ new Map();
   const asked = /* @__PURE__ */ new Set();
+  const gaveUp = /* @__PURE__ */ new Set();
   let initParams = null;
   let initialized = false;
   let protocolVersion = null;
@@ -57,7 +61,16 @@ function supervise({ engine, input = process.stdin, output = process.stdout, env
   const quiet = () => !paused && !asking && calls.size === 0 && asked.size === 0 && queue.length === 0;
   function start(file, root) {
     const c = { file, root, gen: gen++, ready: false, version: null, retired: false, waiters: [] };
-    c.child = spawn(process.execPath, [file], { env: { ...env, COFFEEHOUSE_HOST_PID: hostPid }, stdio: ["pipe", "pipe", "inherit", "ipc"] });
+    try {
+      c.child = spawn(node, [file], { env: { ...env, COFFEEHOUSE_HOST_PID: hostPid }, stdio: ["pipe", "pipe", "inherit", "ipc"] });
+    } catch (err) {
+      c.child = notStarted(err);
+    }
+    c.child.on("error", (err) => {
+      if (c.child.pid !== void 0 || c.exited) return log(`coffeehouse: the server's process: ${err.message}`);
+      log(`coffeehouse: couldn't start the server: ${err.message}`);
+      stopped(c, null, `couldn't start: ${err.code ?? err.message}`);
+    });
     c.child.stdin.on("error", () => {
     });
     let buffered2 = "";
@@ -80,6 +93,16 @@ function supervise({ engine, input = process.stdin, output = process.stdout, env
     });
     c.child.on("exit", (code, signal) => stopped(c, code, signal));
     return c;
+  }
+  function notStarted(err) {
+    const child = new EventEmitter();
+    child.stdin = new PassThrough();
+    child.stdin.resume();
+    child.stdout = new PassThrough();
+    child.kill = () => false;
+    child.send = (m, done) => done?.(err);
+    process.nextTick(() => child.emit("error", err));
+    return child;
   }
   function next(c, test, ms) {
     return new Promise((resolve) => {
@@ -126,6 +149,7 @@ function supervise({ engine, input = process.stdin, output = process.stdout, env
       else if (msg.method === "notifications/tools/list_changed" && c.gen > 0) return;
       return write(line);
     }
+    if (gaveUp.delete(key(msg.id))) return;
     const call = calls.get(key(msg.id));
     calls.delete(key(msg.id));
     if (call?.method === "initialize" && msg.result && !protocolVersion) protocolVersion = msg.result.protocolVersion;
@@ -156,9 +180,10 @@ function supervise({ engine, input = process.stdin, output = process.stdout, env
   }
   function deliver(line, msg) {
     if (msg && typeof msg === "object" && msg.id !== void 0) {
-      if ("method" in msg) calls.set(key(msg.id), { id: msg.id, method: msg.method });
+      if ("method" in msg) calls.set(key(msg.id), { id: msg.id, method: msg.method, at: Date.now() });
       else asked.delete(key(msg.id));
     }
+    if (msg?.method === "notifications/cancelled" && msg.params?.requestId !== void 0) calls.delete(key(msg.params.requestId));
     current.child.stdin.write(`${line}
 `);
   }
@@ -184,6 +209,7 @@ function supervise({ engine, input = process.stdin, output = process.stdout, env
     for (const id of ids) write(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32603, message } }));
   }
   function stopped(c, code, signal) {
+    if (c.exited) return;
     c.exited = signal ?? `code ${code}`;
     for (const w of [...c.waiters]) w(EXITED);
     if (c === standby) standby = null;
@@ -234,6 +260,16 @@ function supervise({ engine, input = process.stdin, output = process.stdout, env
     standby?.child.kill("SIGTERM");
     output.write("", () => process.exit(1));
     setTimeout(() => process.exit(1), STOP_MS);
+  }
+  function giveUpOnOld() {
+    const now = Date.now();
+    for (const [k, call] of calls) {
+      if (now - call.at < callMaxMs) continue;
+      calls.delete(k);
+      gaveUp.add(k);
+      log(`coffeehouse: no answer to a ${call.method} call in ${Math.round(callMaxMs / 1e3)}s; gave it an error`);
+      write(JSON.stringify({ jsonrpc: "2.0", id: call.id, error: { code: -32603, message: NO_ANSWER } }));
+    }
   }
   function refusal(to) {
     if (!to || typeof to.root !== "string" || typeof to.engine !== "string" || !path.isAbsolute(to.root)) return "it isn't a server";
@@ -345,7 +381,10 @@ function supervise({ engine, input = process.stdin, output = process.stdout, env
   }
   current = start(path.resolve(engine), path.resolve(path.dirname(engine), "..", ".."));
   flush();
-  setInterval(() => void poll().catch((err) => log(`coffeehouse: couldn't check for a newer server: ${err.message}`)), pollMs).unref();
+  setInterval(() => {
+    giveUpOnOld();
+    void poll().catch((err) => log(`coffeehouse: couldn't check for a newer server: ${err.message}`));
+  }, Math.min(pollMs, callMaxMs)).unref();
 }
 
 // src/start-supervisor.mjs
