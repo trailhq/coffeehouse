@@ -17,6 +17,7 @@ This repo has its own Coffeehouse room, open to anyone working on Coffeehouse: i
 ## Layout
 
 - `plugin/`: the Claude Code plugin. Its hooks (`hooks/`), skills (`skills/`) and MCP server (`server/`).
+  - In `server/src/`, `server.mjs` only wires the server up. Each area's tools are in `tools/`, one module per area (start and join, messages, rooms, review, mode, ...), and what they share is in `context.mjs`. A change to one area's tools touches its own module; a new tool needs no change to `server.mjs`.
 - `relay/`: the Cloudflare Worker that passes encrypted messages between room members.
 - `installer/`: the `@trailhq/coffeehouse` npm package, the one command (`npx @trailhq/coffeehouse`) that sets Coffeehouse up in each coding agent on a machine and joins a room.
 

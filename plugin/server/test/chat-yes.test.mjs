@@ -18,7 +18,7 @@ const read = (...parts) => fs.readFileSync(path.join(plugin, ...parts), "utf8");
 // session start, the guide's "Your yes before sending", and the README's
 // walk-through.
 function sendRules() {
-  const server = read("server", "src", "server.mjs");
+  const server = read("server", "src", "tools", "messages.mjs");
   const skill = read("skills", "coffeehouse", "SKILL.md");
   const guide = read("..", "docs", "guide.md");
   const readme = read("..", "README.md");
