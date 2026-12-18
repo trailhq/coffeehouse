@@ -13,7 +13,7 @@
 
 import { agentName } from "./agent.mjs";
 import { reviewAsksWaiting } from "./review.mjs";
-import { claimMemberWake } from "./store.mjs";
+import { claimMemberWake, wakeClaimRoom } from "./store.mjs";
 
 // Every wake prompt says this, and only a turn whose text carries it is held
 // to Coffeehouse's tools. Claude Code's module uses the same words.
@@ -274,7 +274,7 @@ export function nextWake({ store, seen, autoAnswer = false, agent = null, people
   // The person's claim (claimMemberWake) is taken inside the folder's: one
   // of their sessions in another folder may have woken for it already.
   let session = null;
-  const roomId = store.room()?.room;
+  const roomId = wakeClaimRoom(store);
   store.updateHookState((h) => {
     if (!late && latest.seq <= (h.wakeSeq ?? 0)) return null;
     const wakeSeq = Math.max(latest.seq, h.wakeSeq ?? 0);

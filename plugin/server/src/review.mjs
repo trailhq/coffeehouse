@@ -19,7 +19,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { closesAsk, memberWakeFired } from "./store.mjs";
+import { closesAsk, memberWakeFired, wakeClaimRoom } from "./store.mjs";
 
 export const REVIEW_KINDS = ["request", "findings", "fixes", "waiting", "decisions"];
 // The two that ask the other side's agent to look at a commit.
@@ -75,6 +75,15 @@ export function reviewLabel(review) {
 // repository's name in any case.
 const prKey = (pr) => String(pr ?? "").toLowerCase();
 export const samePr = (a, b) => prKey(a) === prKey(b);
+
+// A pull request as `<host>/<owner>/<repo>#<n>`, lower-cased, whichever of its
+// pages the link is to (/files, /commits, a query or a fragment): what a
+// review run is keyed by. A link of another shape, lower-cased as it is.
+export function prRef(link) {
+  const s = String(link ?? "").trim();
+  const m = /^https?:\/\/([^/?#]+)\/([^/?#]+)\/([^/?#]+)\/pull\/(\d+)(?:[/?#].*)?$/i.exec(s);
+  return (m ? `${m[1]}/${m[2]}/${m[3]}#${Number(m[4])}` : s).toLowerCase();
+}
 
 // Whether `me` has already reviewed pull request `pr` in the room before
 // message `seq`: they sent findings, a waiting note or decisions on it, or its
@@ -301,7 +310,7 @@ export function reviewAsksOpen(store, now = Date.now()) {
 export function reviewAsksWaiting(store, now = Date.now(), home = store.home) {
   const room = store.room();
   if (!room) return [];
-  return reviewAsksOpen(store, now).filter((m) => !memberWakeFired(home, room.room, m.seq));
+  return reviewAsksOpen(store, now).filter((m) => !memberWakeFired(home, wakeClaimRoom(store), m.seq));
 }
 
 // How many times the two agents go back and forth on routine findings before

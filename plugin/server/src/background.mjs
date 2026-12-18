@@ -29,7 +29,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { answersAsker } from "./people.mjs";
 import { REVIEW_OPEN_MS, dropHeld, heldReviews, reviewAsksOpen, reviewAsksWaiting, reviewsRoot } from "./review.mjs";
-import { Store, claimMemberWake, releaseMemberWake, settings, withHomeLock } from "./store.mjs";
+import { Store, claimMemberWake, releaseMemberWake, settings, wakeClaimRoom, withHomeLock } from "./store.mjs";
 import { WAKE_MARK } from "./wake.mjs";
 
 const FILE = "background-reviews.json";
@@ -104,7 +104,7 @@ export function nextReview(store, now = Date.now()) {
   const next = change(home, (all) => {
     for (const r of all) if (r.state === "running" && gone(r, now)) given.push(giveUp(r, "it stopped before it was done", now));
     for (const m of takeable(store, now)) {
-      if (all.some((r) => here(store, r) && r.seq === m.seq) || !claimMemberWake(home, store.room().room, m.seq, now)) continue;
+      if (all.some((r) => here(store, r) && r.seq === m.seq) || !claimMemberWake(home, wakeClaimRoom(store), m.seq, now)) continue;
       all.push({ room: store.room().room, rid: store.rid ?? null, seq: m.seq, pr: m.review.pr, dir: store.projectDir, at: m.ts ?? now, state: "queued" });
     }
     if (all.some((r) => r.state === "running")) return null;
@@ -124,7 +124,7 @@ function giveUp(r, why, now) {
 function handBack(home, r) {
   const store = storeFor(home, r);
   if (heldReviews(store).some((e) => e.seq === r.seq)) dropHeld(store, r.pr);
-  releaseMemberWake(home, r.room, r.seq);
+  releaseMemberWake(home, wakeClaimRoom(store), r.seq);
 }
 
 function storeFor(home, r) {

@@ -8,7 +8,8 @@ import path from "node:path";
 import { test } from "node:test";
 import { newKey } from "../src/crypto.mjs";
 import { reviewKey, runFor, runs, sessionName, takeReview, updateRun } from "../src/review-runs.mjs";
-import { Store, updateSettings, withHomeLock } from "../src/store.mjs";
+import { reviewAsksWaiting } from "../src/review.mjs";
+import { Store, claimMemberWake, memberWakeFired, updateSettings, wakeClaimRoom, withHomeLock } from "../src/store.mjs";
 
 const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
 const COMMIT = "a".repeat(40);
@@ -27,7 +28,8 @@ const request = (store, seq, n = seq, extra = {}) =>
 
 test("keys and session names", () => {
   assert.equal(reviewKey("https://GitHub.com/Acme/App/pull/7", COMMIT), `github.com/acme/app#7@${COMMIT}`);
-  assert.equal(reviewKey(pr(7), COMMIT), reviewKey("https://github.com/acme/app/pull/7/", COMMIT));
+  for (const page of ["/", "/files", "/commits/abc", "?w=1", "#discussion_r1", "/files#diff-1"]) assert.equal(reviewKey(pr(7) + page, COMMIT), reviewKey(pr(7), COMMIT), page);
+  assert.notEqual(reviewKey(pr(7), COMMIT), reviewKey(pr(70), COMMIT));
   assert.equal(sessionName("https://github.com/Acme/my.app/pull/12"), "coffeehouse-review-acme-my-app-12");
   assert.match(sessionName("https://example.com/a b/c;d/pull/3"), /^[A-Za-z0-9_-]+$/);
 });
@@ -67,9 +69,15 @@ test("a second request for a reviewed commit is answered from the key", () => {
   request(store, 3, 7);
   assert.equal(takeReview(store), null);
   assert.equal(runs(home).length, 1);
-  assert.deepEqual(runFor(home, a.key).alsoAnswers, [3]);
+  assert.deepEqual(runFor(home, a.key).alsoAnswers, [{ room: "r1", rid: null, seq: 3 }]);
   takeReview(store);
-  assert.deepEqual(runFor(home, a.key).alsoAnswers, [3], "once");
+  assert.deepEqual(runFor(home, a.key).alsoAnswers, [{ room: "r1", rid: null, seq: 3 }], "once");
+  // The same number in a room inside the coffeehouse is another request.
+  const rid = "c".repeat(22);
+  store.writeJson("rooms.json", { supported: true, list: [{ id: rid, name: "pricing", visibility: "open", joined: true, members: ["Sam"] }] });
+  request(store.inner(rid), 3, 7);
+  takeReview(store.inner(rid));
+  assert.deepEqual(runFor(home, a.key).alsoAnswers, [{ room: "r1", rid: null, seq: 3 }, { room: "r1", rid, seq: 3 }]);
 });
 
 test("inner room #N and main #N are different requests", () => {
@@ -84,6 +92,28 @@ test("inner room #N and main #N are different requests", () => {
   const all = runs(home);
   assert.equal(all.length, 2);
   assert.deepEqual(all.map((r) => [r.seq, r.rid, r.pr]), [[1, null, pr(7)], [1, rid, pr(8)]]);
+});
+
+test("an inner room's request doesn't take the wake claim of main's request of the same number", () => {
+  const { home, store } = setup({ mode: "manual" });
+  const rid = "b".repeat(22);
+  store.writeJson("rooms.json", { supported: true, list: [{ id: rid, name: "pricing", visibility: "open", joined: true, members: ["Sam"] }] });
+  const inner = store.inner(rid);
+  request(store, 4, 7);
+  request(inner, 4, 8);
+  assert.equal(wakeClaimRoom(store), "r1");
+  assert.equal(wakeClaimRoom(inner), `r1/${rid}`);
+  assert.equal(claimMemberWake(home, wakeClaimRoom(inner), 4), true);
+  assert.deepEqual(reviewAsksWaiting(inner), []);
+  assert.deepEqual(reviewAsksWaiting(store).map((m) => m.seq), [4], "main #4 still waits for its wake");
+  assert.equal(memberWakeFired(home, wakeClaimRoom(store), 4), false);
+  // Nor does a run taken for it.
+  const auto = setup();
+  auto.store.writeJson("rooms.json", { supported: true, list: [{ id: rid, name: "pricing", visibility: "open", joined: true, members: ["Sam"] }] });
+  request(auto.store.inner(rid), 4, 8);
+  takeReview(auto.store.inner(rid));
+  assert.equal(memberWakeFired(auto.home, wakeClaimRoom(auto.store.inner(rid)), 4), true);
+  assert.equal(memberWakeFired(auto.home, "r1", 4), false);
 });
 
 test("in manual for this asker nothing is taken", () => {
@@ -126,6 +156,12 @@ test("a lock whose holder is alive is not taken over, however old", () => {
   // No pid in it: the age rule, as before.
   fs.writeFileSync(lock, "");
   fs.utimesSync(lock, old, old);
+  assert.equal(withHomeLock(home, "x.lock", () => "in"), "in");
+  // A live pid on a lock older than the ceiling: its holder was killed and
+  // the pid went to another process. Taken over.
+  fs.writeFileSync(lock, String(process.pid));
+  const ancient = new Date(Date.now() - 11 * 60_000);
+  fs.utimesSync(lock, ancient, ancient);
   assert.equal(withHomeLock(home, "x.lock", () => "in"), "in");
 });
 

@@ -40862,6 +40862,7 @@ function closesAsk(ask, r) {
 var PENDING_MS = 8 * 60 * 60 * 1e3;
 var LOCK_WAIT_MS = 2e3;
 var LOCK_STALE_MS = 5e3;
+var LOCK_CEILING_MS = 10 * 60 * 1e3;
 var PLAIN_NAME = /^[A-Za-z0-9 .'_-]{1,32}$/;
 var WAKE_MARK = "arrived while this session was idle";
 var TURN_NOTE_MS = 6e4;
@@ -41219,12 +41220,18 @@ function withLockFile(lock, fn) {
 function lockStale(lock) {
   const { mtimeMs } = fs2.statSync(lock);
   const pid = Number(fs2.readFileSync(lock, "utf8").trim());
-  if (!Number.isInteger(pid) || pid <= 0) return Date.now() - mtimeMs > LOCK_STALE_MS;
-  return !isAlive(pid) || mtimeMs < Date.now() - os.uptime() * 1e3;
+  const age = Date.now() - mtimeMs;
+  if (!Number.isInteger(pid) || pid <= 0) return age > LOCK_STALE_MS;
+  return !isAlive(pid) || age > os.uptime() * 1e3 || age > LOCK_CEILING_MS;
 }
 var WAKE_CLAIMS_FILE = "wake-claims.json";
 var WAKE_CLAIMS_MAX = 500;
 var claimKey = (roomId, seq) => `${roomId}:${seq}`;
+function wakeClaimRoom(store2) {
+  const house = store2.room()?.room;
+  if (!house) return null;
+  return store2.rid ? `${house}/${store2.rid}` : house;
+}
 function wakeClaims(home2) {
   try {
     const all = JSON.parse(fs2.readFileSync(path2.join(home2, WAKE_CLAIMS_FILE), "utf8"));
@@ -42096,7 +42103,7 @@ function reviewAsksOpen(store2, now = Date.now()) {
 function reviewAsksWaiting(store2, now = Date.now(), home2 = store2.home) {
   const room = store2.room();
   if (!room) return [];
-  return reviewAsksOpen(store2, now).filter((m) => !memberWakeFired(home2, room.room, m.seq));
+  return reviewAsksOpen(store2, now).filter((m) => !memberWakeFired(home2, wakeClaimRoom(store2), m.seq));
 }
 var MAX_ROUNDS = 3;
 function reviewProgress(store2, pr, reviewer) {
@@ -42332,7 +42339,7 @@ function nextWake({ store: store2, seen, autoAnswer = false, agent = null, peopl
   const mode = autoAnswer ? "answer" : "draft";
   const review = reviews.some((m) => m.seq === latest.seq);
   let session = null;
-  const roomId = store2.room()?.room;
+  const roomId = wakeClaimRoom(store2);
   store2.updateHookState((h) => {
     if (!late2 && latest.seq <= (h.wakeSeq ?? 0)) return null;
     const wakeSeq = Math.max(latest.seq, h.wakeSeq ?? 0);

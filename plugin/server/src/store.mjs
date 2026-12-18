@@ -49,6 +49,10 @@ export const PENDING_MS = 8 * 60 * 60 * 1000;
 // on a lock held by a process that hung or died.
 const LOCK_WAIT_MS = 2000;
 const LOCK_STALE_MS = 5000;
+// Past this a lock is taken over even from a live process: every holder is a
+// short read-modify-write, so one this old was left by a holder that was
+// killed, and its pid has since gone to another process.
+const LOCK_CEILING_MS = 10 * 60 * 1000;
 
 // Same rule as the relay's: names end up in Claude's context.
 const PLAIN_NAME = /^[A-Za-z0-9 .'_-]{1,32}$/;
@@ -735,11 +739,12 @@ export function savedRelays(home) {
 
 // Runs fn holding the lock file `lock`: made with O_EXCL, waited on for up to
 // LOCK_WAIT_MS. The holder writes its process id into it, and a lock is taken
-// over only once that process is gone (or the computer restarted since it was
-// taken, so the id may now be another process's): a holder that is merely slow
-// keeps it, however long. A lock with no id in it (one being taken this
-// instant, or left by an older Coffeehouse) is taken over once older than
-// LOCK_STALE_MS, as before.
+// over only once that process is gone, the computer restarted since it was
+// taken (so the id may now be another process's), or it is older than
+// LOCK_CEILING_MS: a holder that is merely slow keeps it. A lock with no id in
+// it (one being taken this instant, or left by an older Coffeehouse) is taken
+// over once older than LOCK_STALE_MS, as before. The check is best-effort: two
+// takers that both find a lock stale can race to remove it.
 function withLockFile(lock, fn) {
   const deadline = Date.now() + LOCK_WAIT_MS;
   const mine = String(process.pid);
@@ -778,8 +783,9 @@ function withLockFile(lock, fn) {
 function lockStale(lock) {
   const { mtimeMs } = fs.statSync(lock);
   const pid = Number(fs.readFileSync(lock, "utf8").trim());
-  if (!Number.isInteger(pid) || pid <= 0) return Date.now() - mtimeMs > LOCK_STALE_MS;
-  return !isAlive(pid) || mtimeMs < Date.now() - os.uptime() * 1000;
+  const age = Date.now() - mtimeMs;
+  if (!Number.isInteger(pid) || pid <= 0) return age > LOCK_STALE_MS;
+  return !isAlive(pid) || age > os.uptime() * 1000 || age > LOCK_CEILING_MS;
 }
 
 // Wakes this person's sessions fired, by room and message, in the home
@@ -792,6 +798,16 @@ function lockStale(lock) {
 const WAKE_CLAIMS_FILE = "wake-claims.json";
 const WAKE_CLAIMS_MAX = 500;
 const claimKey = (roomId, seq) => `${roomId}:${seq}`;
+
+// The room id a wake claim is kept under for `store`'s room: the
+// coffeehouse's own for its main room, and with the inner room's id added for
+// a room inside it (whose room() is the coffeehouse's), so inner #N and main
+// #N are different claims. Null outside a room.
+export function wakeClaimRoom(store) {
+  const house = store.room()?.room;
+  if (!house) return null;
+  return store.rid ? `${house}/${store.rid}` : house;
+}
 
 function wakeClaims(home) {
   try {

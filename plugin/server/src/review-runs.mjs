@@ -18,8 +18,8 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { answersAsker } from "./people.mjs";
-import { REVIEW_OPEN_MS, reviewAsksOpen, reviewsRoot } from "./review.mjs";
-import { claimMemberWake, settings, withHomeLock } from "./store.mjs";
+import { REVIEW_OPEN_MS, prRef, reviewAsksOpen, reviewsRoot } from "./review.mjs";
+import { claimMemberWake, settings, wakeClaimRoom, withHomeLock } from "./store.mjs";
 
 const FILE = "review-runs.json";
 const LOCK = "review-runs.lock";
@@ -32,23 +32,12 @@ export const RUN_STATES = ["queued", "running", "drafted", "held", "posted", "fa
 // MAX_RUNNING and holds its pull request's turn.
 const LIVE = new Set(["running", "stuck", "needs-trust"]);
 
-// A pull request's link as `<host>/<owner>/<repo>#<n>`, lower-cased as GitHub
-// takes names in any case; a link of another shape, lower-cased as it is.
-function prRef(pr) {
-  const link = String(pr ?? "").trim();
-  const m = /^https?:\/\/([^/]+)\/([^/]+)\/([^/]+)\/pull\/(\d+)\/?(?:[?#].*)?$/i.exec(link);
-  if (!m) return { key: link.toLowerCase(), name: link.toLowerCase() };
-  const [, host, owner, repo, n] = m;
-  const number = Number(n);
-  return { key: `${host}/${owner}/${repo}#${number}`.toLowerCase(), name: `${owner}-${repo}-${number}`.toLowerCase() };
-}
-
-export const reviewKey = (pr, commit) => `${prRef(pr).key}@${commit}`;
+export const reviewKey = (pr, commit) => `${prRef(pr)}@${commit}`;
 
 // The tmux session a pull request's review runs in: one name per pull request,
 // so starting it is the one step that finds a review of it already running.
 // The repo is in it: #12 of two repos are two sessions.
-export const sessionName = (pr) => `coffeehouse-review-${prRef(pr).name}`.replace(/[^A-Za-z0-9_-]/g, "-");
+export const sessionName = (pr) => `coffeehouse-review-${prRef(pr).replace(/^[^/]*\//, "")}`.replace(/[^A-Za-z0-9_-]/g, "-");
 
 function readAll(home) {
   try {
@@ -102,12 +91,15 @@ export function takeReview(store, now = Date.now(), { heads = new Map() } = {}) 
       const key = reviewKey(m.review.pr, commit);
       const had = all.find((r) => r.key === key);
       if (had) {
-        const same = had.seq === m.seq && had.room === room.room && (had.rid ?? null) === (store.rid ?? null);
-        if (had.state === "posted" && !same && !(had.alsoAnswers ?? []).includes(m.seq)) had.alsoAnswers = [...(had.alsoAnswers ?? []), m.seq];
+        // Requests are told apart by coffeehouse, room and number: inner #N
+        // isn't main #N, nor another coffeehouse's #N.
+        const rid = store.rid ?? null;
+        const is = (r) => r.seq === m.seq && (r.rid ?? null) === rid && (r.room ?? had.room) === room.room;
+        if (had.state === "posted" && !is(had) && !(had.alsoAnswers ?? []).some(is)) had.alsoAnswers = [...(had.alsoAnswers ?? []), { room: room.room, rid, seq: m.seq }];
         continue;
       }
       // So no session of the person's is woken for it as well.
-      claimMemberWake(store.home, room.room, m.seq, now);
+      claimMemberWake(store.home, wakeClaimRoom(store), m.seq, now);
       all.push({
         key,
         pr: m.review.pr,
@@ -125,8 +117,8 @@ export function takeReview(store, now = Date.now(), { heads = new Map() } = {}) 
     }
     const live = all.filter((r) => LIVE.has(r.state));
     if (live.length >= MAX_RUNNING) return null;
-    const busy = new Set(live.map((r) => prRef(r.pr).key));
-    const next = all.filter((r) => r.state === "queued" && !busy.has(prRef(r.pr).key)).sort((a, b) => a.at - b.at || a.seq - b.seq)[0];
+    const busy = new Set(live.map((r) => prRef(r.pr)));
+    const next = all.filter((r) => r.state === "queued" && !busy.has(prRef(r.pr))).sort((a, b) => a.at - b.at || a.seq - b.seq)[0];
     return next ? { ...Object.assign(next, { state: "running", startedAt: now }) } : null;
   });
 }

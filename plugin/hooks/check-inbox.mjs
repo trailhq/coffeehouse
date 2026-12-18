@@ -93,7 +93,7 @@ import { autoJoinPlan, publishRoom, publishedHere, roomsHere, unlistRoom } from 
 import { shareCallKey } from "../server/src/share.mjs";
 import { noteWakeSince, STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, noteAutomaticAnswer, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
-import { MAIN_ROOM, PENDING_MS, Store, claimMemberWake, closesAsk, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom, updateSettings, noteShareCall, shares } from "../server/src/store.mjs";
+import { MAIN_ROOM, PENDING_MS, Store, claimMemberWake, closesAsk, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom, updateSettings, noteShareCall, shares, wakeClaimRoom } from "../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features and
 // --agent flags. --agent names the agent whose sessions these are, the same
@@ -2520,7 +2520,7 @@ function claimWake(seq, sid = args[3] ?? "") {
     if (seq <= (h.wakeSeq ?? 0) && !lateReview(asked) && !left) return null;
     const wakeSeq = Math.max(seq, h.wakeSeq ?? 0);
     // One that started the turn it was left by is claimed already: again, once.
-    claimed = claimMemberWake(homeDir(), room.room, seq) || (left && seq === h.wakeSeq);
+    claimed = claimMemberWake(homeDir(), wakeClaimRoom(store), seq) || (left && seq === h.wakeSeq);
     // With the claim, the first message the turn will be shown as new, for
     // when the module asks whether the turn may run tools (event "acts").
     if (!claimed) return { wakeSeq };
