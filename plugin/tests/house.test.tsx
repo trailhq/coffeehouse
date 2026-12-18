@@ -1510,3 +1510,28 @@ test('the line above the prompt tells the pane how tall the window is, before it
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
   expect(opens.at(-1)).toMatchObject({ id: 'house-next', focus: true, rows: 17 })
 })
+
+// A hand-over in a short pane takes one row each, its buttons beside the
+// words and the words cut to fit, so home still has rows for For you.
+test('in a short terminal pane a hand-over is one row, buttons beside its words', async ($, on) => {
+  const both = { ...STATUS, moves: MOVES, handOverToYou: { from: 'Prats', at: 5 }, handedOver: { from: 'Anay', to: 'Prats', at: 5 } }
+  await house($, on, 'terminal', true, both as unknown as Status)
+  const ui = await $.ui.mount(sized(74, 7, 'inline') as never)
+  expect(await ui.find({ type: 'Button', key: 'hand-over-accept' })).toBeTruthy()
+  const lines: Record<string, { wraps: unknown; cut: unknown }> = {}
+  const said = (n: Node) => (n.children ?? []).filter(c => typeof c === 'string').join('')
+  walk(await ui.drawn(), n => {
+    if (keyOfNode(n) === 'hand-over-offer') {
+      let cut: unknown = null
+      walk(n, m => {
+        if (m.type === 'Text' && said(m).includes('offers you this coffeehouse')) cut = m.props?.wrap
+      })
+      lines.offer = { wraps: n.props?.flexWrap ?? 'nowrap', cut }
+    }
+    if (n.type === 'Text' && said(n).includes('handed this coffeehouse to')) lines.said = { wraps: 'nowrap', cut: n.props?.wrap }
+  })
+  expect(lines).toEqual({ offer: { wraps: 'nowrap', cut: 'truncate-end' }, said: { wraps: 'nowrap', cut: 'truncate-end' } })
+  // For you is still drawn under it.
+  expect(await ui.find({ type: 'Button', key: 'mv-seq_150_Prats' })).toBeTruthy()
+  await ui.unmount()
+})
