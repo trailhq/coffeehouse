@@ -1,0 +1,228 @@
+import { expect, test } from 'claude-code/testing'
+
+declare function setTimeout(callback: (value?: unknown) => void, ms: number): unknown
+
+// A session linked to a shared session (hooks/links.ts): the one that shared
+// it is woken for each visitor's question, a visitor's for the reply, and
+// both turns are held to reading and answering there. What the hook script
+// says is played here; server/test/links.test.mjs tests the script itself.
+
+const T = (name: string) => `mcp__plugin_coffeehouse_coffeehouse__${name}`
+const SEND = T('send')
+const INBOX = T('inbox')
+const HOUSE = 'share-the-crash-abc123'
+const ROOM = 'r-share'
+const FLAG = `--link=s1/${ROOM}`
+const LINE = 'A question from "Maint" about the session you shared ("the crash") arrived while this session was idle. Coffeehouse started this turn for a shared session, to answer it for you; type anything to take over.'
+const RULES = 'RULES FOR THIS TURN'
+const HOST = { room: ROOM, house: HOUSE, role: 'host', host: 'Anay', topic: 'the crash', expiresAt: null }
+const VISITOR = { ...HOST, role: 'visitor' }
+const OUTSIDE = { inRoom: false, dir: '/work/app', offer: null, hasLinks: true }
+
+type Options = { link?: object; asks?: { seq: number; from: string }[]; status?: object; draft?: string; ticks?: number; sendcheck?: object | 'fail'; answerable?: object; replaced?: object[]; ended?: object[]; told?: boolean; interactive?: boolean }
+
+function engine(on: any, o: Options = {}) {
+  const shown = { toasts: [] as string[], logs: [] as string[], lines: [] as string[], steps: [] as string[][], ran: [] as any[] }
+  const asks = [...(o.asks ?? [{ seq: 1, from: 'Maint' }])]
+  const claimed = new Set<number>()
+  let told = 0
+  let ended = o.ended ?? []
+  let period = 0
+  on('session.cwd', () => ({ value: '/work/app' }))
+  on('session.id', () => ({ value: 's1' }))
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
+  on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }))
+  on('ui.panes', () => ({ value: [] }))
+  on('ui.toast', (_: unknown, e: { text: string }) => (shown.toasts.push(e.text), { value: undefined }))
+  on('ui.log', (_: unknown, e: { text: string }) => (shown.logs.push(e.text), { value: undefined }))
+  on('prompt.read', () => ({ value: { text: o.draft ?? '', cursor: 0 } }))
+  on('prompt.submit', (_: unknown, e: { text: string }) => {
+    if (e.text === LINE) {
+      shown.lines.push(e.text)
+      if (o.told !== false) told = Date.now()
+    }
+    return { text: e.text }
+  })
+  on('clock.every', () => (period++ < (o.ticks ?? 0) ? { value: undefined } : { deny: 'test over' }))
+  on('tool.call', (_: unknown, e: any) => {
+    shown.ran.push(e)
+    return { result: 'Sent as #9.' }
+  })
+  on('process.run', (_: unknown, e: { argv: readonly string[] }) => {
+    const say = (out: unknown) => ({ value: { exitCode: 0, stdout: JSON.stringify(out), stderr: '' } })
+    const at = e.argv.findIndex(a => a.endsWith('check-inbox.mjs'))
+    const args = e.argv.slice(at + 1).filter(a => !a.startsWith('--features'))
+    if (args.at(-1) === '--pane') return say({ inRoom: false })
+    const step = args.filter(a => !a.startsWith('--link='))[0]
+    if (step === 'status') return say(o.status ?? OUTSIDE)
+    shown.steps.push([...args])
+    if (step === 'links') {
+      const next = asks.find(a => !claimed.has(a.seq))
+      const said = { links: [{ ...(o.link ?? HOST), wake: next?.seq ?? 0, ...(next && { from: next.from }), wakeRulesAt: told }], replaced: o.replaced ?? [], ended }
+      ended = []
+      return say(said)
+    }
+    if (step === 'wake') {
+      claimed.add(Number(args[1]))
+      return say({ claimed: true, line: LINE, rules: RULES })
+    }
+    if (step === 'sendcheck') return o.sendcheck === 'fail' ? { value: { exitCode: 1, stdout: '', stderr: 'unreadable' } } : say(o.sendcheck ?? { mode: 'manual' })
+    if (step === 'answerable') return say(o.answerable ?? { ok: true })
+    return say({ ok: true })
+  })
+  return shown
+}
+
+async function start($: any, isInteractive = true) {
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive })
+  await new Promise(resolve => setTimeout(resolve, 100))
+}
+async function linkTurn($: any, calls: object[]) {
+  await start($)
+  await $.turn.start({ text: LINE, turnId: 't1' })
+  const results: any[] = []
+  for (const c of calls) results.push(await $.tool.call({ tool: SEND, ...c } as any))
+  return results
+}
+const ANSWER = { kind: 'answer', reply_to: 1, to: ['Maint'], body: 'The guard.', house: HOUSE }
+
+test('an idle session gets one turn for each question, with no coffeehouse in its folder', async ($, on) => {
+  const shown = engine(on, { asks: [{ seq: 1, from: 'Maint' }, { seq: 2, from: 'Bea' }], ticks: 0 })
+  await start($)
+  expect(shown.steps.filter(s => s[0] === 'wake')).toEqual([['wake', '1', '', 's1', FLAG]])
+  expect(shown.lines).toEqual([LINE])
+  expect(shown.toasts).toEqual(['Someone asked your shared session "the crash"'])
+})
+
+test('a second question waits for the turn of the first', async ($, on) => {
+  const shown = engine(on, { asks: [{ seq: 1, from: 'Maint' }, { seq: 2, from: 'Bea' }], ticks: 3 })
+  await start($)
+  expect(shown.steps.filter(s => s[0] === 'wake').length).toBe(1)
+})
+
+test('no turn starts while the person is typing, nor where nobody can be', async ($, on) => {
+  const shown = engine(on, { draft: 'half a thou' })
+  await start($)
+  expect(shown.lines).toEqual([])
+  expect(shown.toasts).toEqual(['Someone asked your shared session "the crash"'])
+})
+
+test('a session another program runs gets no turn', async ($, on) => {
+  const shown = engine(on)
+  await start($, false)
+  expect(shown.lines).toEqual([])
+})
+
+test('where no session shared anything, nothing more is asked', async ($, on) => {
+  const shown = engine(on, { status: { ...OUTSIDE, hasLinks: undefined } })
+  await start($)
+  expect(shown.steps.filter(s => s[0] === 'links')).toEqual([])
+})
+
+test('the turn reads and answers in the shared session only', async ($, on) => {
+  const shown = engine(on)
+  const r = await linkTurn($, [
+    { tool: INBOX, house: HOUSE },
+    { tool: T('history'), house: HOUSE, seq: 1 },
+    { ...ANSWER },
+    { tool: INBOX },
+    { tool: INBOX, house: 'trail' },
+    { ...ANSWER, house: undefined },
+    { ...ANSWER, house: 'trail' },
+    { ...ANSWER, room: 'pricing' },
+  ])
+  expect(r.slice(0, 3).map(x => x.deny)).toEqual([undefined, undefined, undefined])
+  for (const x of r.slice(3, 7)) expect(x.deny).toContain(`house: "${HOUSE}"`)
+  expect(r[7].deny).toContain('room')
+  expect(shown.ran.length).toBe(3)
+  expect(shown.logs).toEqual(['Coffeehouse answered #1 without you: The guard.'])
+  for (const step of ['sendcheck', 'answerable', 'sent', 'answered']) {
+    const calls = shown.steps.filter(s => s[0] === step)
+    expect(calls.length).toBe(1)
+    expect(calls[0]).toContain(FLAG)
+  }
+})
+
+test('no other tool runs in it, whoever is marked to have tools run', async ($, on) => {
+  const shown = engine(on, { status: { inRoom: true, name: 'Anay', connected: true, hasLinks: true, autoAnswer: true, acts: true, actsFor: ['Maint'], answerFor: ['Maint'] } })
+  const r = await linkTurn($, [
+    { tool: 'Bash', command: 'ls' },
+    { tool: 'Read', file_path: '/etc/hosts' },
+    { tool: 'Agent', prompt: 'x' },
+    { tool: 'Skill', skill: 'my-review' },
+    { tool: T('review'), action: 'feedback', seq: 1 },
+    { tool: T('share_session'), topic: 'x', summary: 'y' },
+    { tool: T('message_session'), message: 'x' },
+    { tool: T('mode'), mode: 'auto' },
+    { tool: T('status') },
+  ])
+  for (const x of r) expect(x.deny).toContain('shared session')
+  expect(shown.ran).toEqual([])
+})
+
+test('only a plain answer to a question goes out', async ($, on) => {
+  engine(on)
+  const r = await linkTurn($, [{ ...ANSWER, kind: 'tell' }, { ...ANSWER, reply_to: undefined }, { ...ANSWER, review: { kind: 'posted' } }])
+  for (const x of r) expect(x.deny).toContain('coffeehouse:')
+})
+
+test('what the hook script refuses is not sent, a key included', async ($, on) => {
+  const shown = engine(on, { sendcheck: { mode: 'manual', secret: true } })
+  expect((await linkTurn($, [ANSWER]))[0].deny).toContain('key')
+  expect(shown.ran).toEqual([])
+})
+
+test('over the hour nothing is sent, and the agent is told why', async ($, on) => {
+  const shown = engine(on, { answerable: { ok: false, why: 'limit' } })
+  expect((await linkTurn($, [ANSWER]))[0].deny).toContain('this hour')
+  expect(shown.ran).toEqual([])
+})
+
+test('a check that fails refuses the send', async ($, on) => {
+  const shown = engine(on, { sendcheck: 'fail' })
+  expect((await linkTurn($, [ANSWER]))[0].deny).toContain('not sent')
+  expect(shown.ran).toEqual([])
+})
+
+test("a visitor's turn shows the reply and sends nothing", async ($, on) => {
+  const shown = engine(on, { link: VISITOR, asks: [{ seq: 5, from: 'Anay' }] })
+  const r = await linkTurn($, [{ tool: INBOX, house: HOUSE }, ANSWER])
+  expect(r[0].deny).toBe(undefined)
+  expect(r[1].deny).toContain('send nothing')
+  expect(shown.toasts).toEqual([])
+})
+
+test('typing into the turn gives every tool back', async ($, on) => {
+  engine(on)
+  await linkTurn($, [])
+  await $.prompt.submit({ text: 'run the tests', turnId: 't1', wait: false, origin: { kind: 'composer' } } as any)
+  expect((await $.tool.call({ tool: 'Bash', command: 'npm test' } as any)).deny).toBe(undefined)
+})
+
+test('the turn after it is the person\'s, with every tool', async ($, on) => {
+  engine(on)
+  await linkTurn($, [])
+  await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't1' })
+  await $.turn.start({ text: 'and now the tests', turnId: 't2' })
+  expect((await $.tool.call({ tool: 'Bash', command: 'npm test' } as any)).deny).toBe(undefined)
+})
+
+test('a turn that never got its rules is given them at its first call', async ($, on) => {
+  engine(on, { told: false })
+  const r = await linkTurn($, [{ tool: INBOX, house: HOUSE }, { tool: INBOX, house: HOUSE }])
+  expect(r[0].deny).toContain(RULES)
+  expect(r[1].deny).toBe(undefined)
+})
+
+test('after /clear the new session says how to keep answering, once', async ($, on) => {
+  const shown = engine(on, { asks: [], replaced: [{ room: ROOM, topic: 'the crash' }], ticks: 2 })
+  await start($)
+  expect(shown.toasts).toEqual(['This session replaced the one you shared ("the crash"). Resume that one to keep answering.'])
+})
+
+test('both sides hear that a shared session is over', async ($, on) => {
+  const shown = engine(on, { asks: [], ended: [{ role: 'host', host: 'Anay', topic: 'the crash', why: 'expired' }, { role: 'visitor', host: 'Priya', topic: 'the parser', why: 'closed' }] })
+  await start($)
+  expect(shown.toasts).toEqual(['Your shared session "the crash" expired.', "Priya's shared session \"the parser\" was closed."])
+})

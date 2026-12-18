@@ -10,7 +10,7 @@ import { plainClient } from "./agent.mjs";
 import { RelayConnection } from "./relay-client.mjs";
 import { MAIN_ROOM, findHouse, houseKey, otherHouses, roomNameFrom, settings, shares } from "./store.mjs";
 import { answerShare } from "./share-answer.mjs";
-import { dropEnded } from "./live-share.mjs";
+import { dropEnded, linesDue } from "./live-share.mjs";
 import { askedReviews, log, home, VERSION, FEATURES, START_OR_JOIN, store, connection, currentPluginVersion, countsOff, installFor, server } from "./context.mjs";
 import { tokenFor } from "./signin.mjs";
 
@@ -239,13 +239,21 @@ export function dropOver() {
 // were live are answered by a fresh session given only the page
 // (share-answer.mjs), from the one server that listens to that coffeehouse.
 // One answer at a time per share. A live share's are answered by the session
-// that shared it (live-share.mjs).
+// that shared it; here its visitors are only told when that can't be now
+// (live-share.mjs).
 const answering = new Set();
 export function answerShares() {
   for (const share of shares(home)) {
-    if (share.live === true || answering.has(share.room)) continue;
+    if (answering.has(share.room)) continue;
     const open = [...others.values()].find((o) => o.store.room()?.room === share.room);
     if (!open?.conn.open) continue;
+    if (share.live === true) {
+      // A tell that answers nothing: the question stays open.
+      for (const line of linesDue(home, share.room, open.store)) {
+        open.conn.send({ kind: "tell", ...line, sentBy: "automatic" }).catch((err) => log(`coffeehouse: couldn't say the shared session "${share.topic}" can't answer now: ${err.message}`));
+      }
+      continue;
+    }
     answering.add(share.room);
     answerShare({ share, store: open.store, send: (m) => open.conn.send(m), log })
       .catch((err) => log(`coffeehouse: couldn't answer in the shared session "${share.topic}": ${err.message}`))

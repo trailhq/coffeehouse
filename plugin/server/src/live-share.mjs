@@ -11,10 +11,11 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { dropLinks, noteEnded } from "./session-links.mjs";
+import { passedOn } from "./mode.mjs";
+import { dropLinks, noteEnded, sessionOpen } from "./session-links.mjs";
 import { SNAPSHOT_FILE } from "./share-answer.mjs";
 import { removeEmails } from "./share.mjs";
-import { dropShare, shares, updateShare } from "./store.mjs";
+import { dropShare, isPlainName, shares, updateShare } from "./store.mjs";
 import { dropVisit, removeOwnFolder, visits } from "./visits.mjs";
 
 const HOUR_MS = 60 * 60_000;
@@ -48,6 +49,40 @@ export function overLimit(share, now = Date.now()) {
 
 export function noteAnswered(home, room, now = Date.now()) {
   updateShare(home, room, (s) => ({ ...s, answered: [...lately(s, now), now] }));
+}
+
+// The lines to send now, marked as told under the lock, so that of two
+// servers here only one sends them: [{ to, body }]. With the session closed,
+// one for each visitor whose question nobody was told about; over the limit,
+// one an hour to whoever waits.
+export function linesDue(home, room, store, now = Date.now()) {
+  const share = liveShare(home, room);
+  if (!share) return [];
+  const open = new Set(store.pending().toAnswer);
+  const waiting = store.messages().filter((m) => open.has(m.seq) && isPlainName(m.from) && !passedOn(store, m.seq));
+  const from = (list) => [...new Set(list.map((m) => m.from))];
+  const due = (s) => {
+    if (!sessionOpen(home, room, now)) {
+      const fresh = waiting.filter((m) => !s.told?.includes(m.seq));
+      return { lines: from(fresh).map((name) => ({ to: [name], body: CLOSED_LINE(s.name) })), mark: { told: waiting.map((m) => m.seq) } };
+    }
+    if (!waiting.length || !overLimit(s, now) || now - (s.limitToldAt ?? 0) < HOUR_MS) return { lines: [] };
+    return { lines: [{ to: from(waiting), body: LIMIT_LINE }], mark: { limitToldAt: now } };
+  };
+  if (!due(share).lines.length) return [];
+  let lines = [];
+  updateShare(home, room, (s) => {
+    const found = due(s);
+    lines = found.lines;
+    return lines.length ? { ...s, ...found.mark } : s;
+  });
+  return lines;
+}
+
+// What goes out in a live share: an answer nobody read first loses the email
+// addresses its page doesn't show; the person's own words go as they are.
+export function outgoing(store, body, sentBy) {
+  return sentBy === "automatic" && store.sharedKind() === "live" ? withoutEmails(body, store.projectDir) : body;
 }
 
 // An answer nobody read before it went, without the email addresses its

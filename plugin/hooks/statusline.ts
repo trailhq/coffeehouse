@@ -11,6 +11,8 @@ import { coffeehouseTool } from './tool-names'
 import { noteWindow } from './pane-rows'
 import { handedOverIn } from './room-scene'
 import { hasDesktop } from './surface'
+import type { LinkTurn, Links } from './links'
+import { isPending, linkFlag, linkRefusal, linkToasts, notAnswerable } from './links'
 
 // The Coffeehouse headline: one colored row above the prompt that says the single
 // thing that matters most in the room, refreshed every few seconds from the
@@ -56,6 +58,8 @@ type OtherHouse = { house: string; forMe: number; ask?: (AskThere & { room?: str
 
 type Status = {
   inRoom: boolean
+  // Whether a session on this computer shared or joined one (links.ts).
+  hasLinks?: boolean
   // A review session (see server/src/review-session.mjs): Coffeehouse does
   // nothing there, so no line is drawn.
   reviewSession?: boolean
@@ -275,10 +279,10 @@ const COLORS: Record<Tone, string> = { attention: 'error', news: 'suggestion', q
 // `otherHouses`: the same, per other coffeehouse of mine.
 // `archived` / `handedOverAt`: the archived room and the hand-over already
 // said this session, so a mark that fails to save doesn't say it every poll.
-export type Seen = { toastSeq: Record<string, number>; wakeSeq: Record<string, number>; wakeSince?: Record<string, number>; lastJoinAt: number; isFirstPoll: boolean; elsewhere?: Record<string, number>; otherHouses?: Record<string, number>; leftWoken?: Record<string, number>; archived?: string; handedOverAt?: number }
+export type Seen = { toastSeq: Record<string, number>; wakeSeq: Record<string, number>; wakeSince?: Record<string, number>; lastJoinAt: number; isFirstPoll: boolean; elsewhere?: Record<string, number>; otherHouses?: Record<string, number>; leftWoken?: Record<string, number>; archived?: string; handedOverAt?: number; links: Set<string> }
 
 export function freshSeen(): Seen {
-  return { toastSeq: {}, wakeSeq: {}, lastJoinAt: 0, isFirstPoll: true }
+  return { toastSeq: {}, wakeSeq: {}, lastJoinAt: 0, isFirstPoll: true, links: new Set() }
 }
 
 // The room a status is for: main when the script doesn't say.
@@ -291,7 +295,7 @@ function roomKey(s: Status): string {
 // is at this session: one in a terminal, or one an app draws on (the desktop
 // app runs a session without a terminal, so isInteractive alone misses it),
 // and not a -p run or a script.
-export type Session = { busy: boolean; typing: boolean; interactive: boolean; terminal?: boolean; usedAt?: number }
+export type Session = { busy: boolean; typing: boolean; interactive: boolean; terminal?: boolean; usedAt?: number; hasLinks?: boolean }
 
 // Whether the main turn now running is one Coffeehouse started for a message, and
 // what it may send: `draft` (the default) or `answer` (auto-answer is on).
@@ -303,9 +307,11 @@ type Mode = 'draft' | 'answer' | null
 // `rulesDue`: the rules of the wake just submitted, kept until the prompt
 // hook is seen to have given them to the agent (`at`: when the wake was
 // submitted).
+// `linkNext`, `link`: the same for a turn started for a shared session, which
+// is held to that session's own room (linkCall).
 // `wakeNext`, `wakeNow`: the message a wake was claimed for, pending and in
 // its turn, by which the hook script knows where that turn starts.
-type Unattended = { next: Mode; now: Mode; reviewNext: boolean; reviewNow: boolean; rulesDue?: { text: string; at: number } | null; waited?: { seq: number; polls: number }; wakeNext?: number | null; wakeNow?: number | null }
+type Unattended = { next: Mode; now: Mode; reviewNext: boolean; reviewNow: boolean; rulesDue?: { text: string; at: number } | null; waited?: { seq: number; polls: number }; wakeNext?: number | null; wakeNow?: number | null; linkNext?: LinkTurn | null; link?: LinkTurn | null }
 
 // The only tools a woken turn may call: Coffeehouse's own reading and replying,
 // and ToolSearch, which loads them. Everything else, from a shell command to
@@ -1266,6 +1272,7 @@ function show($: EngineInterface, shown: Shown, next: Headline | undefined): voi
 
 async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typing'>, shown: Shown, unattended: Unattended): Promise<void> {
   let s = (await inbox($, ['status'])) as Status
+  session.hasLinks = s.hasLinks === true
   session.interactive ||= await inDesktopApp($)
   // A review request goes to a review session of its own and never to this
   // one, unless that can't be done (no tmux, or a run that failed): then it
@@ -1293,6 +1300,9 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
     if (unattended.waited?.seq !== target) unattended.waited = { seq: target, polls: 0 }
     if (unattended.waited.polls++ < HEAD_START_POLLS) return
   }
+  // A turn for a shared session is about to start: this waits for the next
+  // read of the room.
+  if (isPending(unattended.linkNext)) return
   const seq = wakeFor(s, seen, { ...session, typing })
   seen.isFirstPoll = false
   if (seq === undefined) return
@@ -1321,6 +1331,72 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
   if (entered.drop !== undefined) unattended.reviewNext = false
   if (entered.drop !== undefined) unattended.wakeNext = null
   if (entered.drop !== undefined) $.ui.toast(`Coffeehouse couldn't start a turn for the new message: ${entered.drop}`, { timeoutMs: 8000 })
+}
+
+// The shared sessions this session shared or visits (links.ts), whether or
+// not its folder is in a coffeehouse. Read while a turn runs too: that is how
+// visitors' questions know the session is open.
+async function readLinks($: EngineInterface, sid: string, said: Set<string>): Promise<Links> {
+  const now = (await inbox($, ['links', sid])) as Links
+  for (const toast of linkToasts(now, said)) $.ui.toast(toast, { timeoutMs: 8000 })
+  return now
+}
+
+// Starts a turn for the visitor's question, or the reply, that waits longest.
+// The hook script writes the turn's line and rules as it claims the message.
+async function pollLinks($: EngineInterface, seen: Seen, session: Omit<Session, 'typing'>, unattended: Unattended): Promise<void> {
+  if (!session.hasLinks) return
+  const sid = await sessionId($)
+  if (!sid) return
+  const { links } = await readLinks($, sid, seen.links)
+  const l = links.find(x => x.wake > 0)
+  if (!l || !session.interactive || session.busy || unattended.next || isPending(unattended.linkNext)) return
+  if ((await $.prompt.read()).text.trim() !== '') return
+  const flag = linkFlag(sid, l.room)
+  const claimed = (await inbox($, ['wake', String(l.wake), '', sid, flag])) as { claimed?: boolean; line?: string; rules?: string }
+  if (claimed.claimed !== true || !claimed.line || !claimed.rules) return
+  unattended.linkNext = { room: l.room, house: l.house, role: l.role, flag, at: Date.now() }
+  unattended.next = l.role === 'host' ? 'answer' : 'draft'
+  unattended.reviewNext = false
+  unattended.wakeNext = null
+  unattended.rulesDue = { text: claimed.rules, at: Date.now() }
+  const entered = await $.prompt.submit({ text: claimed.line })
+  if (entered.drop === undefined) return
+  unattended.next = null
+  unattended.linkNext = null
+  unattended.rulesDue = null
+  $.ui.toast(`Coffeehouse couldn't start a turn for your shared session: ${entered.drop}`, { timeoutMs: 8000 })
+}
+
+// A call in a turn started for a shared session: reading and answering there,
+// and nothing else. The hook script has the last word on each answer, from
+// what is in that room; with no word from it nothing is sent.
+async function linkCall($: EngineInterface, e: ToolCallInput, next: (e: ToolCallInput) => Promise<ToolCallResult>, turn: LinkTurn, unattended: Unattended, seen: Seen): Promise<ToolCallResult> {
+  const sid = await sessionId($)
+  if (unattended.rulesDue) {
+    const due = unattended.rulesDue
+    unattended.rulesDue = null
+    const now = await readLinks($, sid, seen.links).catch(() => null)
+    if ((now?.links.find(l => l.room === turn.room)?.wakeRulesAt ?? 0) < due.at) return { deny: `coffeehouse: read this first, then make the call again. ${due.text}` }
+  }
+  const refused = linkRefusal(turn, e)
+  if (refused) return { deny: refused }
+  if (INBOX_TOOL.test(e.tool)) return next((e as { grouped?: unknown }).grouped ? ({ ...e, grouped: false } as typeof e) : e)
+  if (!SEND_TOOL.test(e.tool)) return next(e)
+  const { reply_to, to } = e as { reply_to?: unknown; to?: unknown }
+  const check = (await inbox($, ['sendcheck', JSON.stringify(sendInput(e)), sid, turn.flag]).catch(() => null)) as SendCheck | null
+  if (!check || check.mode === undefined) return { deny: "coffeehouse: not sent. Coffeehouse couldn't check this answer, and nobody is at the keyboard. The question stays open." }
+  if (check.secret) return { deny: LOOKS_SECRET }
+  if (check.passedOn) return { deny: PASSED_ON }
+  const verdict = (await inbox($, ['answerable', String(reply_to), JSON.stringify(to ?? []), turn.flag]).catch(() => null)) as { ok?: unknown; why?: unknown } | null
+  if (verdict?.ok !== true) return { deny: notAnswerable(verdict?.why, reply_to) }
+  const sent = await next(e)
+  if (sent.deny === undefined && sent.isError !== true) {
+    await inbox($, ['sent', String(sentSeq(sent)), turn.flag]).catch(() => undefined)
+    $.ui.log(sentWithoutYou(e as { reply_to?: unknown; body?: unknown }))
+    await inbox($, ['answered', String(reply_to), turn.flag]).catch(() => undefined)
+  }
+  return sent
 }
 
 // The hand-over said here, shared by key with the room pane (house.tsx),
@@ -1407,6 +1483,8 @@ async function safePoll($: EngineInterface, seen: Seen, session: Omit<Session, '
   } catch (err) {
     show($, shown, unavailable(err))
   }
+  // Tried again at the next read; the headline is about the room.
+  await pollLinks($, seen, session, unattended).catch(() => undefined)
 }
 
 // `hidden`: the folders the person hid the outside-a-room line for.
@@ -1637,8 +1715,11 @@ export const headlineHooks: Hooks = on => {
         unattended.reviewNext = false
         unattended.wakeNow = unattended.wakeNext ?? null
         unattended.wakeNext = null
+        unattended.link = unattended.linkNext ?? null
+        unattended.linkNext = null
       } else {
         unattended.now = null
+        unattended.link = null
         unattended.reviewNow = false
         unattended.wakeNow = null
       }
@@ -1649,6 +1730,7 @@ export const headlineHooks: Hooks = on => {
     if (e.agentId === undefined) {
       session.busy = false
       unattended.now = null
+      unattended.link = null
       unattended.reviewNow = false
       unattended.wakeNow = null
     }
@@ -1671,6 +1753,8 @@ export const headlineHooks: Hooks = on => {
       session.usedAt = Date.now()
       unattended.now = null
       unattended.next = null
+      unattended.link = null
+      unattended.linkNext = null
       unattended.reviewNow = false
       unattended.reviewNext = false
       unattended.wakeNow = null
@@ -1741,6 +1825,7 @@ export const headlineHooks: Hooks = on => {
     }
     if (!unattended.now && (SEND_TOOL.test(e.tool) || LATER_TOOL.test(e.tool))) return sendFor($, e, next)
     if (!unattended.now) return next(e)
+    if (unattended.link) return linkCall($, e, next, unattended.link, unattended, seen)
     // A woken turn runs on the one line alone unless the prompt hook gave the
     // agent its rules. At the turn's first tool call, check that it did; if
     // not (hooks turned off, the script failing), that one call is refused

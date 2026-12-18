@@ -1,0 +1,61 @@
+import { coffeehouseTool } from './tool-names'
+
+// A session and the shared sessions it is linked to: one it shared, where it
+// answers visitors, and ones it visits. What each is, and which message a
+// turn is due for, the hook script says (check-inbox/links.mjs); statusline.ts
+// starts the turn and holds it to what is decided here. Nothing in this file
+// touches the engine.
+
+export type Link = { room: string; house: string; role: 'host' | 'visitor'; host: string; topic: string; expiresAt: number | null; isNew?: boolean; wake: number; from?: string; wakeRulesAt: number }
+type Ended = { role: 'host' | 'visitor'; host: string; topic: string; why: 'expired' | 'closed' }
+export type Links = { links: Link[]; replaced: { room: string; topic: string }[]; ended: Ended[] }
+
+// A turn started for a link: which one, and the flag that makes a step of the
+// hook script be about it and not about this folder's coffeehouse.
+export type LinkTurn = { room: string; house: string; role: 'host' | 'visitor'; flag: string; at: number }
+export const linkFlag = (sid: string, room: string) => `--link=${sid}/${room}`
+
+// A turn submitted and never started stops holding the others back.
+const PENDING_MS = 60_000
+export const isPending = (turn: LinkTurn | null | undefined, now = Date.now()): boolean => Boolean(turn) && now - turn!.at < PENDING_MS
+
+// What the person is told, each once. `said` is what was told already.
+export function linkToasts(now: Links, said: Set<string>): string[] {
+  const out: string[] = []
+  const once = (key: string, text: string) => {
+    if (said.has(key)) return
+    said.add(key)
+    out.push(text)
+  }
+  for (const l of now.links) if (l.role === 'host' && l.wake) once(`ask ${l.room} ${l.wake}`, `Someone asked your shared session "${l.topic}"`)
+  for (const r of now.replaced) once(`replaced ${r.room}`, `This session replaced the one you shared ("${r.topic}"). Resume that one to keep answering.`)
+  // The hook script tells each end once itself.
+  for (const e of now.ended) out.push(`${e.role === 'host' ? 'Your' : `${e.host}'s`} shared session "${e.topic}" ${e.why === 'closed' ? 'was closed' : 'expired'}.`)
+  return out
+}
+
+const LINK_TOOLS = coffeehouseTool('inbox', 'history', 'send')
+const SEND_TOOL = coffeehouseTool('send')
+
+// Why a call can't run in a link's turn, before the hook script is asked
+// about an answer; undefined when it may.
+export function linkRefusal(turn: LinkTurn, e: { tool: string }): string | undefined {
+  if (e.tool === 'ToolSearch') return undefined
+  const call = e as { house?: unknown; room?: unknown; kind?: unknown; reply_to?: unknown; review?: unknown }
+  const started = "coffeehouse: this turn was started for a shared session, with nobody at the keyboard, so"
+  if (!LINK_TOOLS.test(e.tool)) return `${started} only Coffeehouse's inbox, history and send run in it (not ${e.tool}).`
+  if (turn.role === 'visitor' && SEND_TOOL.test(e.tool)) return `${started} send nothing. Show your user the reply, and wait for them.`
+  if (call.house !== turn.house) return `${started} it reads and answers only there. Make the call again with house: ${JSON.stringify(turn.house)}.`
+  if (typeof call.room === 'string' && call.room.trim()) return `${started} leave the room argument out.`
+  if (!SEND_TOOL.test(e.tool)) return undefined
+  if (call.kind !== 'answer' || typeof call.reply_to !== 'number' || (call.review !== undefined && call.review !== null)) return `${started} only a plain answer to a visitor's question (kind answer, with reply_to) can be sent.`
+  return undefined
+}
+
+// Why an answer the hook script refused isn't sent.
+export function notAnswerable(why: unknown, seq: unknown): string {
+  if (why === 'limit') return "coffeehouse: not sent. This shared session has answered as much as it can this hour, and the visitor is told so. Their question waits; end the turn."
+  if (why === 'passed') return `coffeehouse: not sent. #${seq} was passed to your user, and only they answer it.`
+  if (why === 'to') return 'coffeehouse: not sent. An answer goes back to whoever asked, and to no one else.'
+  return `coffeehouse: not sent. #${seq} isn't a question waiting in this shared session.`
+}

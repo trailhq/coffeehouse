@@ -12,7 +12,7 @@ import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { newKey } from "../src/crypto.mjs";
-import { dropEnded, liveShare, noteAnswered, overLimit, savePage, timeLeft, withoutEmails } from "../src/live-share.mjs";
+import { CLOSED_LINE, LIMIT_LINE, dropEnded, linesDue, liveShare, noteAnswered, outgoing, overLimit, savePage, timeLeft, withoutEmails } from "../src/live-share.mjs";
 import { answerShare, readShareSnapshot, saveShareSnapshot } from "../src/share-answer.mjs";
 import { previewText, shareCallKey } from "../src/share.mjs";
 import { linkSession, linksFor, takeEnded } from "../src/session-links.mjs";
@@ -186,5 +186,84 @@ test("a share needs the yes to the hours its preview showed, and says what the r
   } finally {
     await client.close();
     relay.close();
+  }
+});
+
+// --- What visitors are told by itself ---
+
+const asks = (store, seq, from = "Maint", more = {}) => store.appendMessage({ ts: T, kind: "ask", to: [], seq, from, body: "which fix?", ...more });
+const LATER = T + 5 * 60_000;
+
+test("with the session closed, a question gets one line saying so, and stays open", () => {
+  const { home, store } = shared();
+  asks(store, 1);
+  assert.deepEqual(linesDue(home, ROOM, store, T), [], "its session is open");
+  assert.deepEqual(linesDue(home, ROOM, store, LATER), [{ to: ["Maint"], body: CLOSED_LINE("Anay") }]);
+  assert.equal(CLOSED_LINE("Anay"), "Anay's session is closed right now. Your question waits until it's open again.");
+  assert.deepEqual(linesDue(home, ROOM, store, LATER + 1000), [], "once");
+  store.appendMessage({ ts: LATER, kind: "tell", seq: 2, from: "Anay", to: ["Maint"], body: CLOSED_LINE("Anay") });
+  assert.deepEqual(store.pending().toAnswer, [1]);
+  asks(store, 3);
+  assert.equal(linesDue(home, ROOM, store, LATER + 2000).length, 1, "the next question gets its own");
+});
+
+test("several questions at once from one visitor get one line, and each visitor hears", () => {
+  const { home, store } = shared();
+  asks(store, 1), asks(store, 2), asks(store, 3, "Bea");
+  assert.deepEqual(linesDue(home, ROOM, store, LATER).map((l) => l.to), [["Maint"], ["Bea"]]);
+});
+
+test("over the limit, one line an hour to whoever waits", () => {
+  const { home, store } = shared({ expiresAt: T + 9 * HOUR });
+  for (let i = 0; i < 30; i++) noteAnswered(home, ROOM, T);
+  asks(store, 1), asks(store, 2, "Bea");
+  assert.deepEqual(linesDue(home, ROOM, store, T + 1), [{ to: ["Maint", "Bea"], body: LIMIT_LINE }]);
+  asks(store, 3);
+  assert.deepEqual(linesDue(home, ROOM, store, T + 2), []);
+  assert.equal(LIMIT_LINE, "This shared session has answered as much as it can this hour. Your question waits.");
+});
+
+test("a question passed to the person, or answered, gets no line", () => {
+  const { home, store } = shared();
+  asks(store, 1), asks(store, 2);
+  store.appendMessage({ ts: T, kind: "answer", seq: 3, from: "Anay", to: ["Maint"], reply_to: 1, body: "Passed on.", passed: true });
+  store.appendMessage({ ts: T, kind: "answer", seq: 4, from: "Anay", to: ["Maint"], reply_to: 2, body: "The guard." });
+  assert.deepEqual(linesDue(home, ROOM, store, LATER), []);
+});
+
+test("a share from before shares were live gets no lines", () => {
+  const { home, store } = shared({ live: false });
+  asks(store, 1);
+  assert.deepEqual(linesDue(home, ROOM, store, LATER), []);
+});
+
+test("an answer nobody read loses addresses the page doesn't show; the person's own words go as they are", () => {
+  const { store, home } = shared();
+  const body = "Ask me@home.example or anay@team.example.";
+  assert.doesNotMatch(outgoing(store, body, "automatic"), /me@home\.example/);
+  assert.match(outgoing(store, body, "automatic"), /anay@team\.example/);
+  assert.equal(outgoing(store, body, "person"), body);
+  const team = new Store(home, tmp());
+  team.saveRoom({ relayUrl: "https://relay.example", room: "t1", token: "t", key: newKey(), name: "Anay", member: "m" });
+  assert.equal(outgoing(team, body, "automatic"), body);
+});
+
+test("history reads a share by its name, from a folder in no coffeehouse", async () => {
+  const { home, store } = shared({ expiresAt: Date.now() + HOUR });
+  asks(store, 1);
+  const client = new Client({ name: "claude-code", version: "2.1.345" });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [path.join(here, "../src/server.mjs")],
+      env: { ...process.env, COFFEEHOUSE_HOME: home, COFFEEHOUSE_PROJECT_DIR: tmp(), COFFEEHOUSE_RELAY_URL: "http://127.0.0.1:9", COFFEEHOUSE_NO_COUNT: "1" },
+      stderr: "ignore",
+    }),
+  );
+  try {
+    const res = await client.callTool({ name: "history", arguments: { house: path.basename(store.projectDir), seq: 1 } });
+    assert.match(res.content[0].text, /#1 ASK from Maint[\s\S]*which fix\?/);
+  } finally {
+    await client.close();
   }
 });
