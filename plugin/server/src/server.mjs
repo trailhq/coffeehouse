@@ -16,6 +16,7 @@ import { experimentalWakeDeclared } from "./agent.mjs";
 import { reviewerHeld } from "./background.mjs";
 import { readInstall } from "./install.mjs";
 import { pruneSessions } from "./store.mjs";
+import { useEnvironmentProxy } from "./proxy.mjs";
 import { FEATURES, NO_FOLDER, REVIEWER, connection, fail, followRequestSession, home, log, server, sessionDir, store } from "./context.mjs";
 import { connect, markOffline, safeFollow } from "./connection.mjs";
 import { dropHouse, others } from "./houses.mjs";
@@ -34,6 +35,10 @@ import { registerStartJoin } from "./tools/start-join.mjs";
 import { registerStatus } from "./tools/status.mjs";
 
 export { welcomeBrief } from "./tools/start-join.mjs";
+
+// Before anything reaches the network: a proxy the environment names
+// (HTTPS_PROXY and the like) is the only way out on some networks.
+useEnvironmentProxy();
 
 const existing = store.room();
 if (existing) connect(existing);
