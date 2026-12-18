@@ -7,6 +7,7 @@ import { ALWAYS, noteHere, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffere
 import { heardPromptForPr, startPrClock } from './pr-time'
 import { NoNode, noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
+import { noteWindow } from './pane-rows'
 
 // The Coffeehouse headline: one colored row above the prompt that says the single
 // thing that matters most in the room, refreshed every few seconds from the
@@ -1400,6 +1401,10 @@ export const headlineHooks: Hooks = on => {
   // anywhere on it lands. Nothing opens in the band itself. A survey has the
   // band to itself.
   on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => {
+    // The window's height, for the room pane to size itself by before it
+    // first draws (pane-rows.ts); only a pane above a terminal's prompt
+    // asks for rows by it.
+    noteWindow(e.viewport?.rows)
     const headline = shown.current
     // A newer engine gives each plugin a row of its own and names whose this
     // is; 2.1.309 has one band and names nobody, so an unnamed row is ours.

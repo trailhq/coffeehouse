@@ -26,6 +26,7 @@ import type { Screen, Seat } from './house-scene'
 import { HOME, back, go, makeAgentPrompt, peopleOf, stopAgentPrompt } from './house-scene'
 import type { SendBox, Target } from './house-screens'
 import { drawHouse } from './house-screens'
+import { forgetWindow, noteWindow, paneRows } from './pane-rows'
 
 const PANE = 'house-next'
 const TITLE = 'Coffeehouse'
@@ -180,8 +181,8 @@ let drawnOn: RenderSurface | null = null
 let lastPressed: string | null = null
 // What opened each screen down the way, by its place in nav.
 const openers: (string | null)[] = []
-// The rows the pane asks for above the prompt (see openHouse).
-const PANE_ROWS = 24
+// The rows the pane last asked for above the prompt (pane-rows.ts).
+let askedRows = 0
 
 // What opened the reply box, for the ring to go back to once it closes.
 let replyOpener: string | null = null
@@ -211,7 +212,7 @@ async function focusIn($: EngineInterface, key: string | null): Promise<void> {
   if (!open) return
   // Each open sets the pane's height anew, so this one asks for what
   // openHouse asked for.
-  await $.ui.open({ id: PANE, title: TITLE, rows: PANE_ROWS, focus: true }).catch(() => undefined)
+  await $.ui.open({ id: PANE, title: TITLE, rows: askedRows || paneRows(), focus: true }).catch(() => undefined)
   await moved()
 }
 
@@ -838,14 +839,14 @@ async function openHouse($: EngineInterface, asked = false): Promise<void> {
     ticking = true
     $.clock.every(POLL_MS, () => void (open ? poll($).catch(() => undefined) : undefined))
   }
-  // Above the prompt the pane gets a third of the window unless it asks:
-  // in a terminal that is about ten rows, and For you is out of sight. A
-  // size the person dragged to still wins, and a pane docked beside the
-  // transcript ignores it.
+  // Above the prompt the pane asks for as many rows as leave the line above
+  // the prompt in sight (pane-rows.ts). A size the person dragged to still
+  // wins, and a pane docked beside the transcript ignores it.
   topPending = true
   openers.length = 0
   const keys = asked && (await $.session.surfaces().catch(() => [] as readonly RenderSurface[])).includes('terminal')
-  await $.ui.open({ id: PANE, title: TITLE, rows: PANE_ROWS, ...(keys ? { focus: true as const } : {}) })
+  askedRows = paneRows()
+  await $.ui.open({ id: PANE, title: TITLE, rows: askedRows, ...(keys ? { focus: true as const } : {}) })
   toFoot($)
 }
 
@@ -871,6 +872,8 @@ async function startHouse($: EngineInterface): Promise<void> {
 export const houseHooks: Hooks = on => {
   ticking = false
   open = false
+  askedRows = 0
+  forgetWindow()
   toolNames.clear()
 
   // Its own matcher: the headline hooks session.start with none and the
@@ -929,6 +932,17 @@ export const houseHooks: Hooks = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Markdown, Input, ...rest } = $.ui.resolve(e)
     drawnOn = e.surface
+    // Above the prompt in a terminal: once the window's height is known,
+    // or it changed, the pane asks again for the rows that leave the line
+    // above the prompt in sight. The keyboard stays where it is.
+    if (drawnOn === 'terminal' && e.props.placement === 'inline' && open) {
+      noteWindow(e.viewport?.rows)
+      const want = paneRows()
+      if (want !== askedRows) {
+        askedRows = want
+        void $.ui.open({ id: PANE, title: TITLE, rows: want }).catch(() => undefined)
+      }
+    }
     const v = await read($, view)
     if (!v) return <Text dimColor>Reading the coffeehouse…</Text>
     if (topPending && v.kind === 'room' && v.moves) {

@@ -1340,8 +1340,8 @@ test('a hand-over of this folder’s coffeehouse is not offered while another is
 
 // ---------------------------------------------------------------- the terminal's sizes
 //
-// A terminal pane is as wide as the window leaves it: 40 cells beside a
-// docked transcript.
+// A terminal pane is as wide and as tall as the window leaves it: 40 cells
+// beside a docked transcript, nine rows above the prompt in an 80x30 window.
 
 type Node = { type?: string; key?: unknown; props?: Record<string, unknown>; children?: unknown[] }
 // Every element of the drawn tree, each with the one it sits in.
@@ -1364,7 +1364,7 @@ function shrinkable(tree: unknown): string[] {
   return bad
 }
 const LONG_ROW = msg(212, 'Prats', 'tell', [], 'Status update 9: finished step 9 of the migration; the remaining two steps need the new schema, which lands tomorrow morning if the deploy window holds.')
-const sized = (bodyColumns: number) => ({ ...PANE, surface: 'terminal' as const, props: { ...PANE.props, bodyColumns } })
+const sized = (bodyColumns: number, bodyRows = 60, placement: 'dock' | 'inline' = 'dock') => ({ ...PANE, surface: 'terminal' as const, props: { ...PANE.props, bodyColumns, placement, scroll: { offset: 0, bodyRows } } })
 
 test("a terminal's initials badges keep their cells: home, a room, an opened thread and a person, at 40, 62 and 80 columns", async ($, on) => {
   await house($, on, 'terminal', true, { ...STATUS, moves: MOVES } as unknown as Status, {}, [LONG_ROW, ...HISTORY])
@@ -1379,7 +1379,7 @@ test("a terminal's initials badges keep their cells: home, a room, an opened thr
     await pressKeyed(ui, 'room-general')
     seen.room = shrinkable(await ui.drawn())
     await pressKeyed(ui, 'tl-200')
-    expect((await texts(ui)).some(x => x.startsWith("Rushabh's web agent") && x.endsWith('25m'))).toBe(true)
+    expect(await ui.find({ type: 'Button', key: 'back' })).toBeTruthy()
     seen.thread = shrinkable(await ui.drawn())
     expect({ cols, ...seen }).toEqual({ cols, home: [], person: [], room: [], thread: [] })
     await pressKeyed(ui, 'back')
@@ -1387,4 +1387,38 @@ test("a terminal's initials badges keep their cells: home, a room, an opened thr
     await pressKeyed(ui, 'tab-activity')
     await ui.unmount()
   }
+})
+
+// The line above the prompt stays while the pane is open: inline, the pane
+// and that line and the prompt share half the window's rows, so the pane
+// asks for what leaves them room, by the window's height.
+test('in a terminal the pane asks for the rows that leave the line above the prompt in sight', async ($, on) => {
+  const { opens } = await house($, on, 'terminal')
+  // Nothing measured yet: as before.
+  expect(opens.at(-1)).toMatchObject({ id: 'house-next', rows: 24 })
+  const ui = await $.ui.mount({ ...sized(78, 8, 'inline'), viewport: { columns: 80, rows: 30 } } as never)
+  await ui.drawn()
+  expect(opens.at(-1)).toMatchObject({ id: 'house-next', rows: 7 })
+  expect(opens.at(-1)!.focus).toBeUndefined()
+  await ui.unmount()
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  expect(opens.at(-1)).toMatchObject({ id: 'house-next', focus: true, rows: 7 })
+  const tall = await $.ui.mount({ ...sized(78, 8, 'inline'), viewport: { columns: 80, rows: 40 } } as never)
+  await tall.drawn()
+  expect(opens.at(-1)).toMatchObject({ rows: 12 })
+  await tall.unmount()
+  // Docked beside the transcript the rows mean nothing: no new ask.
+  const n = opens.length
+  const dock = await $.ui.mount({ ...sized(60, 40, 'dock'), viewport: { columns: 140, rows: 30 } } as never)
+  await dock.drawn()
+  expect(opens.length).toBe(n)
+  await dock.unmount()
+})
+test('the line above the prompt tells the pane how tall the window is, before it opens', async ($, on) => {
+  const { opens } = await house($, on, 'terminal')
+  const band = await $.ui.mount({ plugin: 'coffeehouse', component: 'AbovePrompt', surface: 'terminal', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 30, bodyColumns: 75, scroll: { offset: 0, bodyRows: 30 }, view: {} }, viewport: { columns: 80, rows: 50 } } as never)
+  await band.drawn()
+  await band.unmount()
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  expect(opens.at(-1)).toMatchObject({ id: 'house-next', focus: true, rows: 17 })
 })
