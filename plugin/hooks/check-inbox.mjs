@@ -72,8 +72,8 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { agentName, agentTag, clientFeatures, declaredFeatures, hint, recipientName } from "../server/src/agent.mjs";
-import { badgeOf, plainLook } from "../server/src/badge.mjs";
+import { agentName, declaredFeatures, hint, recipientName } from "../server/src/agent.mjs";
+import { plainLook } from "../server/src/badge.mjs";
 import { queueGuideEvent } from "../server/src/guide-events.mjs";
 import { clearAnswered, firstWords, headlineItems, needsYou, newRoomOffer, noteAnswered, presenceLine, roomPresence } from "../server/src/inbox.mjs";
 import { cleanLabel, githubRemoteRepo, repoInvite } from "../server/src/invite.mjs";
@@ -91,66 +91,18 @@ import { autoJoinPlan, publishRoom, publishedHere, roomsHere, unlistRoom } from 
 import { shareCallKey } from "../server/src/share.mjs";
 import { noteWakeSince, STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, noteAutomaticAnswer, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
-import { MAIN_ROOM, PENDING_MS, Store, claimMemberWake, closesAsk, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom, updateSettings, noteShareCall, shares } from "../server/src/store.mjs";
+import { MAIN_ROOM, PENDING_MS, claimMemberWake, closesAsk, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, autoJoinNote, bindAgentSession, forgetAgentSession, homeDir, isPlainName, isSpareFolder, membershipElsewhere, noteAutoJoin, noteSessionStarted, noteToldNoRoom, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom, updateSettings, noteShareCall, shares } from "../server/src/store.mjs";
+import { AGENT, args, claudePid, DECLARED, emit, emitted, event, FEATURES, folderHouse, house, input, looking, MINE, readRoom, room, session, setUp, store, UPDATE_STEPS } from "./check-inbox/setup.mjs";
+import { ago, MAX_QUESTIONS, newerAvailable, noteRoomTold, notInBackground, personBadge, q, readable, roomChanged, sessionKey, suggestedOpen, unsigned, whole } from "./check-inbox/shared.mjs";
 
-// The step and its number (wake N, answered N), without the --features and
-// --agent flags. --agent names the agent whose sessions these are, the same
-// as its server's COFFEEHOUSE_AGENT (see server/src/agent.mjs).
-const flag = process.argv.slice(2).find((a) => a.startsWith("--features="));
-const agentFlag = process.argv.slice(2).find((a) => a.startsWith("--agent="));
-// The room pane showing another coffeehouse of the person's (see `looking`).
-const houseFlag = process.argv.slice(2).find((a) => a.startsWith("--house="));
-const roomFlag = process.argv.slice(2).find((a) => a.startsWith("--room="));
-const args = process.argv.slice(2).filter((a) => a !== flag && a !== agentFlag && a !== houseFlag && a !== roomFlag);
-const AGENT = agentTag(agentFlag?.slice("--agent=".length));
-const DECLARED = { COFFEEHOUSE_CLIENT_FEATURES: flag ? flag.slice("--features=".length) : process.env.COFFEEHOUSE_CLIENT_FEATURES };
-const FEATURES = clientFeatures({ ...DECLARED, COFFEEHOUSE_EXPERIMENTAL_WAKE: process.env.COFFEEHOUSE_EXPERIMENTAL_WAKE });
-
-// This session's plugin version, and a newer one a teammate is running.
-const MINE = pluginVersion(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
-// The marketplace's name depends on where the person installed from, so it
-// isn't named here: /plugin shows it.
-const UPDATE_STEPS = FEATURES.commands
-  ? "open /plugin, update the marketplace Coffeehouse was installed from and then Coffeehouse itself, then type /reload-plugins (in the desktop app, open a new session)"
-  : "update the Coffeehouse plugin in their coding agent, then restart it";
-
-// How many waiting questions the band can open, and how much of each.
-const MAX_QUESTIONS = 5;
-const MAX_QUESTION_CHARS = 2000;
 // As long as a message may be (send's limit).
 const MAX_DRAFT_CHARS = 8000;
-// A reply to me stays listed until I mark it read in the room pane, however
-// old: a teammate who answers overnight is still there in the morning. Only
-// the newest MAX_QUESTIONS are listed.
 
 // How long a question read in one session is left to it before another, idle
 // one is woken to answer it (auto).
 const LEFT_OPEN_MS = 3 * 60 * 1000;
 // How many messages sent without a question the room pane lists.
 const SENT_SHOWN = 5;
-
-const event = args[0];
-// Whether this run has answered already (see emit): a session's start says
-// one thing, not two.
-// Which room each session's agent was last told it is in, in the
-// coffeehouse's hook state (the current room is the folder's, so the record
-// is the coffeehouse's too), by session (Codex) or Claude Code process.
-function sessionKey() {
-  return session ?? claudePid ?? "any";
-}
-function noteRoomTold() {
-  if (!room) return;
-  const name = store.roomName();
-  house.updateHookState((h) => (h.roomTold?.[sessionKey()] === name ? null : { roomTold: { ...(h.roomTold ?? {}), [sessionKey()]: name } }));
-}
-// The room's name when it changed since the agent was last told; null when
-// it didn't, or on the first look (which only records it).
-function roomChanged() {
-  const name = store.roomName();
-  const told = house.hookState().roomTold?.[sessionKey()];
-  noteRoomTold();
-  return told !== undefined && told !== name ? name : null;
-}
 
 // How long a note for main, offered by the pane's New room, waits for the
 // next prompt before it is dropped as stale.
@@ -160,44 +112,9 @@ const NOTE_OFFER_MS = 60 * 60 * 1000;
 // people in it count as already there, not as newcomers to welcome.
 const NEWCOMER_MS = 10 * 60 * 1000;
 
-let emitted = false;
 // Your other coffeehouses with their For you, once read (otherHousesForYou).
 let otherHousesRead = null;
-const fromMod = ["heard", "status", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "unlist", "inside", "skill", "review-start", "review-run", "reviewer", "switch", "look", "prs", "guide", "share-context", "started", "note-offer", "work"].includes(event);
-const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
-for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
-// The session's folder, as its hooks see it: the one it's in now, wherever
-// it moved (see hookProjectDir). Recorded for the MCP server, which may have
-// been started in another one (see bindSession, bindAgentSession).
-// An agent the server wakes (Codex, see server/src/wake.mjs): its hooks name
-// its sessions, say when their turns run, and hold a woken turn to
-// Coffeehouse's own tools. The hold comes first and fails closed: if it
-// can't read what it needs, the tool call is denied.
-const session = FEATURES.serverWake && typeof input.session_id === "string" && input.session_id ? input.session_id : null;
-const claudePid = /^\d+$/.test(process.env.CLAUDE_PID ?? "") ? process.env.CLAUDE_PID : null;
-const bound = claudePid ? boundProjectDir(homeDir(), claudePid) : session ? agentSessionDir(homeDir(), session) : null;
-// The coffeehouse this folder is in, and the room inside it this folder is
-// in right now: everything below reads and marks that room. Only it wakes or
-// interrupts a session; the other rooms followed are counted (see elsewhere).
-// The room pane runs this too, with no cwd: it reads the folder the hooks
-// recorded for its session, the one the MCP server follows and sends from,
-// so a message or a ✓ it sends names a room the server has. A session that
-// moved into a folder with a room of its own (a worktree of a repo that
-// publishes one) left the folder it started in, and a pane still reading
-// that one named rooms the server didn't know. The pane never records one.
-const folderHouse = new Store(homeDir(), fromMod && bound ? bound : hookProjectDir(process.env, input.cwd, bound));
-// The room pane can show another coffeehouse of the person's instead
-// (--house=NAME, found by name as the tools find it, and --room=NAME for one
-// of its rooms they're in; else its main room, as the tools take it). Only
-// for reading it: status and history. Nothing is sent, and
-// no folder's current room moves.
-const LOOKS = ["status", "history"];
-const looking = houseFlag && LOOKS.includes(event) ? lookAt(houseFlag.slice("--house=".length), roomFlag?.slice("--room=".length)) : null;
-const house = looking ? looking.house : folderHouse;
-const store = looking ? looking.store : house.room() ? house.current() : house;
-// With the version of the plugin these hooks run from: the session's local
-// server tells the relay which code made each event (see bindSession).
-if (process.env.CLAUDE_PID && !fromMod) bindSession(homeDir(), process.env.CLAUDE_PID, store.projectDir, MINE);
+await setUp();
 if (FEATURES.serverWake && event === "pretool") {
   try {
     gateTool();
@@ -206,7 +123,7 @@ if (FEATURES.serverWake && event === "pretool") {
   }
   process.exit(0);
 }
-const room = store.room();
+readRoom();
 // Claude Code's module heard a prompt: whether the person typed it.
 if (event === "heard") {
   const [, kind, meta, sid] = args;
@@ -625,8 +542,6 @@ if (event === "notify") {
   process.exit(0);
 }
 
-// Names come from teammates; show only plain ones, quoted.
-const q = (name) => (isPlainName(name) ? `"${name}"` : '"(unnamed)"');
 // Who sent these, with the agent each came from: "Priya"'s Codex.
 const labels = (messages) => [...new Set(messages.map((m) => `${q(m.from)}'s ${agentName(m.client)}`))].join(", ");
 // What the agent is told mid-turn of a request to review a pull request among
@@ -1422,22 +1337,6 @@ function noteWokenAnswer() {
   noteSentForYou(store, Number(sent[1]));
 }
 
-// A teammate's text as plain lines: its own line breaks kept (a numbered list
-// stays a list), blank lines dropped, no other control characters.
-function readable(body) {
-  const text = String(body ?? "")
-    .split(/\r?\n/)
-    .map((line) => line.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim())
-    .filter(Boolean)
-    .join("\n");
-  return text.length > MAX_QUESTION_CHARS ? `${text.slice(0, MAX_QUESTION_CHARS - 1)}…` : text;
-}
-
-// A message without its opening "From Name:": the band names who wrote it.
-function unsigned(body) {
-  return String(body ?? "").replace(/^From \p{Lu}[^\s:,]*(?: \p{Lu}[^\s:,]*){0,2}[:,.]\s*/u, "");
-}
-
 // The room this folder could join, for the line outside a room: the one its
 // repo publishes, else the first one the relay's directory listed for the
 // repo (see offerListedRoom). Null when there is none; never an invite.
@@ -1562,17 +1461,6 @@ function otherHousesLine() {
   if (!news.length) return "";
   const said = news.map((n) => (n.ask ? `${JSON.stringify(n.ask.from)} asked your user in the coffeehouse "${n.house}"${n.ask.room !== MAIN_ROOM ? ` (room "${n.ask.room}")` : ""}` : `${n.forMe} message(s) for your user in the coffeehouse "${n.house}"`));
   return `In your user's other coffeehouses: ${said.join("; ")}. Read them with the inbox tool and the coffeehouse's name as house if they could bear on this request; otherwise mention them in a line.`;
-}
-
-// Without the review requests the background has: they ask nothing of this
-// session. Nor one it is about to take (a session looks every few seconds),
-// so a turn that runs as it arrives isn't told of it first.
-function notInBackground(list) {
-  const TAKEN_WITHIN_MS = 30 * 1000;
-  if (!list.some((m) => reviewOf(m, room.name))) return list;
-  const kept = backgroundReviews(store);
-  const soon = new Set(reviewsToStart(store) ? reviewAsksWaiting(store).filter((m) => !kept.has(m.seq) && Date.now() - (m.ts ?? 0) < TAKEN_WITHIN_MS && answersAsker(settings(homeDir()), store, m)).map((m) => m.seq) : []);
-  return list.filter((m) => !soon.has(m.seq) && !["queued", "running", "done"].includes(kept.get(m.seq)?.state));
 }
 
 // The reviews the line above the prompt names: those going on in the
@@ -2293,13 +2181,6 @@ function setAside(seq) {
   emit({ ok: Boolean(room) });
 }
 
-// The replies Claude drafted for questions still open, by question: its own
-// words, for the person to send with one press.
-function suggestedOpen(open, st = store) {
-  const kept = st.hookState().suggested ?? {};
-  return new Map(open.filter((seq) => typeof kept[seq]?.body === "string").map((seq) => [seq, kept[seq].body]));
-}
-
 // Claude drafted `body` as the reply to question `seq` in a turn nobody typed
 // (a wake). Nothing is sent: it waits on the question's card in the room pane
 // until the person presses Send, or says yes to it in the chat. Only an open
@@ -2318,29 +2199,6 @@ function suggest(seq, body) {
     }));
   }
   emit({ ok: open.includes(seq) });
-}
-
-// One person's badge, the same on every row the pane draws: their colour
-// from the account the relay vouches for (presence now, else their latest
-// signed message; your own sign-in for you), else from their name. So a
-// person who signed in part-way is one colour on their seat and on all
-// their messages, old ones too.
-function personBadge(name) {
-  const cache = (personBadge.cache ??= new Map());
-  if (!cache.has(name)) {
-    let login = name === room.name ? (room.github?.login ?? null) : (store.state().signedIn?.[name] ?? null);
-    if (!login) for (const m of store.messages()) if (m.from === name && m.login) login = m.login;
-    // Their character: my own as I picked it, a teammate's as the relay
-    // last showed it (sealed, checked by the server).
-    let look = null;
-    try {
-      look = name === room.name ? settings(homeDir()).look : (house.state().looks?.[name] ?? null);
-    } catch {
-      // An unreadable settings file draws the default.
-    }
-    cache.set(name, badgeOf(name, login, look));
-  }
-  return cache.get(name);
 }
 
 // The room's last messages from everyone, newest first, each whole: shown to
@@ -2387,32 +2245,6 @@ function repliedTo(m, bySeq) {
   const parent = Number.isInteger(m.reply_to) ? bySeq.get(m.reply_to) : null;
   if (!parent) return {};
   return { replyTo: { seq: parent.seq, from: isPlainName(parent.from) ? parent.from : "a teammate", body: whole(parent.body) } };
-}
-
-// A teammate's message whole, for the pane to draw as markdown: its blank
-// lines and fences kept (unlike readable()), no control characters but tab
-// and newline, and its opening "From Name:" dropped, since the pane names who
-// wrote it. Only past the relay's own cap is it cut.
-function whole(body) {
-  const WHOLE_CHARS = 8000;
-  const text = String(body ?? "")
-    .replace(/\r\n?/g, "\n")
-    // Terminal colour and link escapes, whole, so pasted CLI output reads clean.
-    .replace(/\u001b\[[0-?]*[ -\/]*[@-~]/g, "")
-    .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, "")
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]+/g, " ")
-    .replace(/^From \p{Lu}[^\s:,]*(?: \p{Lu}[^\s:,]*){0,2}[:,.]\s*/u, "")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-  return text.length > WHOLE_CHARS ? `${text.slice(0, WHOLE_CHARS - 1)}…` : text;
-}
-
-function ago(ms) {
-  const minutes = Math.round(ms / 60000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes}m ago`;
-  if (minutes < 60 * 24) return `${Math.round(minutes / 60)}h ago`;
-  return `${Math.round(minutes / (60 * 24))}d ago`;
 }
 
 // When a request that may be older than the last wake came up for one: read as
@@ -2462,12 +2294,6 @@ function claimWake(seq, sid = args[3] ?? "") {
     return { wakeSeq, ...(left && { leftClaimed: seq }), wakeRulesText: rules, wakeReview: review, wakeKind: runs ? "acts" : "words", wakeSinces: noteWakeSince(h.wakeSinces, seq, runs ? since : null) };
   });
   emit({ claimed, review: claimed && review });
-}
-
-// A version newer than this session's that a teammate sent from, if any.
-function newerAvailable() {
-  const latest = store.latestVersion();
-  return MINE && latest && newerVersion(latest, MINE) ? latest : null;
 }
 
 // A repo that publishes its room (see REPO_ROOM_FILES in invite.mjs) gets it offered once,
@@ -2602,31 +2428,4 @@ function sayInstalled() {
         "Mention it in one line when it's relevant (they ask about teammates, sharing work or Coffeehouse); otherwise say nothing, and never push it. This is said once for this folder.",
     },
   });
-}
-
-// Another coffeehouse to show, for --house: { name, house, store }. One not
-// found (not the person's, left, or turned off) says why and stops here.
-function lookAt(named, roomNamed) {
-  const here = folderHouse.room() ? folderHouse.current() : null;
-  const found = findHouse(otherHouses(homeDir(), here), named);
-  if (!found.house) {
-    emit({ why: found.why });
-    process.exit(0);
-  }
-  const there = found.house.store;
-  const name = roomNameFrom(roomNamed ?? "");
-  const inner = name && name !== MAIN_ROOM ? there.rooms().list.find((r) => r.name === name && r.joined) : null;
-  return { name: cleanLabel(found.house.name) || "another coffeehouse", house: there, store: inner ? there.inner(inner.id) : there };
-}
-
-function emit(obj) {
-  emitted = true;
-  process.stdout.write(JSON.stringify(obj));
-}
-
-async function readStdin() {
-  if (process.stdin.isTTY) return "";
-  let data = "";
-  for await (const chunk of process.stdin) data += chunk;
-  return data;
 }

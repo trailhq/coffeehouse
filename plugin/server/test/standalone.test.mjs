@@ -146,8 +146,10 @@ test("a repo can publish its room at its root, where any agent finds it, and the
 });
 
 test("the update notice in Claude Code names no organization's marketplace", () => {
-  const hook = fs.readFileSync(path.join(pluginRoot, "hooks", "check-inbox.mjs"), "utf8");
-  assert.doesNotMatch(hook, /claudeai-organization-library/);
+  // check-inbox.mjs and the modules it is split into.
+  const dir = path.join(pluginRoot, "hooks", "check-inbox");
+  const files = [path.join(pluginRoot, "hooks", "check-inbox.mjs"), ...fs.readdirSync(dir).map((f) => path.join(dir, f))];
+  for (const file of files) assert.doesNotMatch(fs.readFileSync(file, "utf8"), /claudeai-organization-library/, file);
 });
 
 // The server as Codex or any plain MCP client starts it: no Claude Code
