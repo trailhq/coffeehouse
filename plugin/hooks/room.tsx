@@ -260,7 +260,9 @@ export function listedRoomNote(room: ListedRoom): string {
 // A relay's host names a domain (a dot), a port, or localhost, as join reads it.
 const CODE_SHAPE = /^(?:(?:https?:\/\/)?(?:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?::\d{1,5})?|[A-Za-z0-9.-]+:\d{1,5}|localhost)\/)?[0-9A-Za-z]{4}(?:[\s-]*[0-9A-Za-z]{4}){3}$/
 export function joinCommand(value: string, name: string | null): string | null {
-  const pasted = value.trim()
+  // The whole invite may be pasted (the npx join, or a /coffeehouse:join
+  // line): the code is the word after join.
+  const pasted = (value.match(/(?:@trailhq\/coffeehouse join|\/coffeehouse:join)\s+(\S+)/)?.[1] ?? value).trim()
   // Spaces in a code would split the command's arguments: dashes instead.
   const invite = CODE_SHAPE.test(pasted) ? pasted.replace(/\s+/g, '-') : pasted
   if (!CODE_SHAPE.test(pasted) && !/^up1\.[A-Za-z0-9_-]+$/.test(pasted)) return null

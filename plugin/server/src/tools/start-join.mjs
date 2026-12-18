@@ -202,9 +202,16 @@ export function registerStartJoin(tool) {
           .optional()
           .describe("Only after the user chose to start a separate room over joining the one this repo already has. Leave out otherwise."),
         purpose: z.string().trim().min(1).max(40).optional().describe("With separate: what the separate room is for, as the user put it (it becomes the room's label)"),
+        house_name: z
+          .string()
+          .trim()
+          .min(1)
+          .max(40)
+          .optional()
+          .describe("The coffeehouse's name, only as the user typed it. Left out, it is named after this folder. Never make one up."),
       },
     },
-    async ({ name, visibility = "public", share_with_repo, relay_url, separate, purpose }) => {
+    async ({ name, visibility = "public", share_with_repo, relay_url, separate, purpose, house_name }) => {
       if (store.room()) return fail(`${alreadyInRoom()} Use the status tool, or the leave tool first.`);
       if (isPlaceholderName(name)) return fail(placeholderNameAnswer(name));
       if (separate) {
@@ -236,7 +243,7 @@ export function registerStartJoin(tool) {
       } catch (err) {
         return fail(startFailure(err, relayUrl, BUILT_IN_RELAY));
       }
-      const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member, creator: true, visibility, repoShare: share_with_repo ?? "ask", ...(separate && { label: purpose }) };
+      const room = { relayUrl, room: created.room, token: created.token, key: newKey(), name: name.trim(), member, creator: true, visibility, repoShare: share_with_repo ?? "ask", ...(separate ? { label: purpose } : cleanLabel(house_name ?? "") ? { label: cleanLabel(house_name) } : {}) };
       beginEmpty(store);
       store.saveRoom(room);
       connect(room);

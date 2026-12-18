@@ -9,6 +9,9 @@
   "house-screens.tsx": {
     "surface": 1
   },
+  "house-setup.tsx": {
+    "Svg": 1
+  },
   "house.tsx": {
     "Svg": 3,
     "claude://": 1,

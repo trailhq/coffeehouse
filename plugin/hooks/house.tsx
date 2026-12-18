@@ -91,6 +91,15 @@ const setup = atom({ plugin: 'coffeehouse', key: 'houseSetup' } as const, null a
 const joining = atom({ plugin: 'coffeehouse', key: 'houseJoining' } as const, null as OpenRoom | null, { shape: 'house-joining-1' })
 const setupName = atom({ plugin: 'coffeehouse', key: 'houseSetupName' } as const, null as string | null)
 const startError = atom({ plugin: 'coffeehouse', key: 'houseStartError' } as const, null as string | null)
+// The start screen's steps: Set up open, the coffeehouse's name as typed
+// (null: its repo's), the relay older than private coffeehouses (so this one
+// will be public, and Set up says so), the invite field open, and every
+// other coffeehouse listed (See more).
+const settingUp = atom({ plugin: 'coffeehouse', key: 'houseSettingUp' } as const, false)
+const houseTyped = atom({ plugin: 'coffeehouse', key: 'houseNameTyped' } as const, null as string | null)
+const asPublic = atom({ plugin: 'coffeehouse', key: 'houseAsPublic' } as const, false)
+const pasting = atom({ plugin: 'coffeehouse', key: 'housePasting' } as const, false)
+const allOthers = atom({ plugin: 'coffeehouse', key: 'houseAllOthers' } as const, false)
 // Folders whose coffeehouse the person keeps invite-only: not offered to its
 // repo again. The key the earlier pane kept, so a choice made there holds.
 const keptPrivate = atom({ plugin: 'coffeehouse', key: 'keptPrivate' } as const, [] as string[])
@@ -940,21 +949,42 @@ async function nameOk($: EngineInterface, name: string): Promise<boolean> {
 async function inNow($: EngineInterface): Promise<void> {
   await update($, joining, () => null)
   await update($, setupName, () => null)
+  await startOver($)
   await update($, nav, () => [HOME])
   await poll($)
   void focusIn($, await firstStop($, HOME))
 }
 
-// Start, pressed: made here and now, open to whoever is invited (invite-only
-// is a command away). Started, the pane shows the coffeehouse of one with
-// its invite to send.
-async function startCoffeehouse($: EngineInterface, typed: string): Promise<void> {
+// The start screen's steps go back to the first: Set up closed, nothing
+// typed for the coffeehouse's name, the invite field shut.
+async function startOver($: EngineInterface): Promise<void> {
+  await update($, settingUp, () => false)
+  await update($, houseTyped, () => null)
+  await update($, pasting, () => false)
+  await update($, allOthers, () => false)
+}
+
+// Open coffeehouse, pressed in Set up: made here and now, private (only
+// people invited can join), named as the field says. A relay older than
+// private coffeehouses refuses that and nothing is started: Set up then says
+// it will be public, and the next press starts a public one.
+async function openCoffeehouse($: EngineInterface, typed: string, house: string): Promise<void> {
+  const name = typed.trim()
+  if (!(await nameOk($, name))) return
+  const visibility = (await read($, asPublic)) ? 'public' : 'private'
+  await startCoffeehouse($, name, visibility, house.trim() || undefined)
+}
+
+// Start, pressed: made here and now. Started, the pane shows the
+// coffeehouse of one with its invite to send.
+async function startCoffeehouse($: EngineInterface, typed: string, visibility: 'public' | 'private' = 'public', houseName?: string): Promise<void> {
   const name = typed.trim()
   if (!(await nameOk($, name))) return
   const failed = (why: string) => $.ui.toast(`Coffeehouse couldn't start: ${why}`, { timeoutMs: 8000 })
   try {
     if (!(await findTool($, 'start'))) return void failed("start isn't available in this session yet; try again in a moment, or /coffeehouse:start")
-    const { said, isError } = await callServer($, 'start', { name, visibility: 'public' }, `The user pressed Start as ${name} in the Coffeehouse pane.`)
+    const { said, isError } = await callServer($, 'start', { name, visibility, ...(houseName ? { house_name: houseName } : {}) }, `The user pressed Start as ${name} in the Coffeehouse pane.`)
+    if (isError && visibility === 'private' && /can't keep private rooms/.test(said)) return void (await update($, asPublic, () => true))
     // The server's own plain sentence, with the pane's way to try again.
     if (isError && /^Coffeehouse couldn't reach its server/.test(said)) return void $.ui.toast(said.trim().replace(/try again\.$/, 'press Start again.'), { timeoutMs: 8000 })
     if (isError) return void failed(oneLine(said) || 'the server refused it')
@@ -965,7 +995,7 @@ async function startCoffeehouse($: EngineInterface, typed: string): Promise<void
     $.ui.log(`Started a coffeehouse here as ${name}. Its first room is main. Next: invite a teammate (its code is in the pane).`)
     const made = inviteMessages(said)
     if (made) {
-      await update($, invite, () => ({ ...made, oneTime: false }))
+      await update($, invite, () => ({ ...made, oneTime: visibility === 'private' }))
       await update($, copied, () => false)
     }
     await inNow($)
@@ -1138,6 +1168,7 @@ async function openHouse($: EngineInterface, asked = false): Promise<void> {
   await update($, joining, () => null)
   await update($, setupName, () => null)
   await update($, startError, () => null)
+  await startOver($)
   await update($, lastDone, () => null)
   await update($, originals, () => [])
   await poll($)
@@ -1266,6 +1297,13 @@ export const houseHooks: Hooks = on => {
       await cancelJoin($)
       return {}
     }
+    // Then Set up, or the invite field, back to the start screen's first step.
+    if ((await read($, view))?.kind === 'outside' && ((await read($, settingUp)) || (await read($, pasting)))) {
+      await update($, settingUp, () => false)
+      await update($, pasting, () => false)
+      void focusIn($, 'start')
+      return {}
+    }
     if (await read($, replyTo)) {
       await closeReply($)
       void focusIn($, replyOpener)
@@ -1306,6 +1344,9 @@ export const houseHooks: Hooks = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Markdown, Input, ...rest } = $.ui.resolve(e)
+    // Pictures, where the surface draws them: the start screen's café and
+    // headings, and the room's faces.
+    const pics = 'Svg' in rest ? { Svg: rest.Svg } : {}
     const can = abilitiesOf(e, rest)
     drawnOn = can
     // Above the prompt in a terminal: once the window's height is known,
@@ -1347,7 +1388,7 @@ export const houseHooks: Hooks = on => {
       const found = await read($, setup)
       const entry = await read($, joining)
       return drawSetup(
-        { Box, Text, Button, Markdown, Input },
+        { Box, Text, Button, Markdown, Input, ...pics },
         {
           can,
           found,
@@ -1356,6 +1397,12 @@ export const houseHooks: Hooks = on => {
           drawnName: found?.name ?? '',
           startError: await read($, startError),
           first: can.ring ? firstField(found, entry) : null,
+          settingUp: await read($, settingUp),
+          drawnHouse: found?.here.label ?? '',
+          typedHouse: await read($, houseTyped),
+          asPublic: await read($, asPublic),
+          pasting: await read($, pasting),
+          allOthers: await read($, allOthers),
         },
         {
           typeName: text => void typeName($, text),
@@ -1367,6 +1414,13 @@ export const houseHooks: Hooks = on => {
           joinInvite: code => void joinInvite($, code),
           openElsewhere: place => void openElsewhere($, place),
           fill: text => void fill($, text),
+          openSetup: () => void update($, settingUp, () => true).then(() => focusIn($, 'start-name')),
+          closeSetup: () => void update($, settingUp, () => false).then(() => focusIn($, 'start')),
+          typeHouse: text => void update($, houseTyped, () => text),
+          open: (name, house) => void openCoffeehouse($, name, house),
+          openCode: () => void update($, pasting, () => true).then(() => focusIn($, 'invite')),
+          closeCode: () => void update($, pasting, () => false),
+          toggleOthers: () => void update($, allOthers, v => !v),
         },
       )
     }
@@ -1376,7 +1430,7 @@ export const houseHooks: Hooks = on => {
     const there = showing ? ` in the coffeehouse "${showing.house}"` : ''
     const people = peopleOf(v, msgs)
     return drawHouse(
-      { Box, Text, Button, Markdown, Input, ...('Svg' in rest ? { Svg: rest.Svg } : {}) },
+      { Box, Text, Button, Markdown, Input, ...pics },
       {
         can,
         nav: await read($, nav),

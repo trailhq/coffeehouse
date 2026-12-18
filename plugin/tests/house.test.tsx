@@ -1389,10 +1389,10 @@ test('a hand-over line goes when the folder leaves that coffeehouse', async ($, 
   expect(await texts(ui)).toContain('Prats handed this coffeehouse to Shrish.')
   status = { inRoom: false }
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-  expect(await texts(ui)).toContain('Start a coffeehouse here')
+  expect(await texts(ui)).toContain('Let your agents talk')
   status = ONE
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-  expect(await texts(ui)).not.toContain('Start a coffeehouse here')
+  expect(await texts(ui)).not.toContain('Let your agents talk')
   expect(await texts(ui)).not.toContain('Prats handed this coffeehouse to Shrish.')
   await ui.unmount()
 })
@@ -1725,14 +1725,19 @@ for (const surface of ['desktop', 'terminal'] as const) {
     })
     expect(up).toEqual(['house-next'])
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect(await texts(ui)).toContain('Start a coffeehouse here')
-    await ui.input({ key: 'start-name', text: 'Asha', kind: 'change' })
-    expect((await ui.find({ type: 'Button', key: 'start' }))?.props.label).toBe('Start as Asha')
+    expect(await texts(ui)).toContain('So nobody waits on you, and you only make the calls.')
+    // The app draws the designs' pictures (the café, the wordmark, the serif
+    // heading, the cup); a terminal draws none, and the same controls.
+    expect((await ui.findAll({ type: 'Svg' })).length).toBe(surface === 'desktop' ? 4 : 0)
     await ui.press({ key: 'start' })
-    expect(calls.at(-1)).toMatchObject({ tool: 'start', args: { name: 'Asha', visibility: 'public' } })
+    expect(await texts(ui)).toContain('Teammates see this in their invite.')
+    await ui.input({ key: 'start-name', text: 'Asha', kind: 'change' })
+    await ui.input({ key: 'house-name', text: 'Infra team', kind: 'change' })
+    await ui.press({ key: 'setup-open' })
+    expect(calls.at(-1)).toMatchObject({ tool: 'start', args: { name: 'Asha', visibility: 'private', house_name: 'Infra team' } })
     expect(logs.at(-1)).toBe('Started a coffeehouse here as Asha. Its first room is main. Next: invite a teammate (its code is in the pane).')
     expect(await texts(ui)).toContain('K7QM-4XPA-9RTW-HD3F')
-    expect(await texts(ui)).not.toContain('Start a coffeehouse here')
+    expect(await texts(ui)).not.toContain('Teammates see this in their invite.')
     expect(up).toEqual(['house-next'])
     await ui.unmount()
   })
@@ -1769,10 +1774,10 @@ test('a short terminal pane of one shows the invite before an empty For you', as
   await ui.unmount()
 })
 
-test('/house outside a coffeehouse, in a terminal, opens with the keyboard in the name field', async ($, on) => {
+test('/house outside a coffeehouse, in a terminal, opens with the keyboard on Start a coffeehouse', async ($, on) => {
   const { opens } = await house($, on, 'terminal', true, { inRoom: false } as unknown as Status, {}, [], {}, { steps: argv => (argv.includes('rooms') ? { ...REPO(), name: null } : undefined) })
   expect(opens.at(-1)).toMatchObject({ id: 'house-next', focus: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ type: 'Input', key: 'start-name' }))?.props.autoFocus).toBe(true)
+  expect((await ui.find({ type: 'Button', key: 'start' }))?.props.autoFocus).toBe(true)
   await ui.unmount()
 })
