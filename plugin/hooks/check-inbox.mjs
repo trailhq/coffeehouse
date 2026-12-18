@@ -108,7 +108,7 @@ import { promptNotes, quietPrompt } from "./check-inbox/prompt.mjs";
 import { sessionStart } from "./check-inbox/session-start.mjs";
 import { event, FEATURES, readRoom, room, session, setUp } from "./check-inbox/setup.mjs";
 import { afterStop, afterTool, quietStop } from "./check-inbox/tool-and-stop.mjs";
-import { noteThisTurn, quiet, readNews, startHookEvent } from "./check-inbox/turn.mjs";
+import { noteThisTurn, noteWaitingSession, quiet, readNews, startHookEvent } from "./check-inbox/turn.mjs";
 import { onEnd } from "./check-inbox/wakes.mjs";
 
 await setUp();
@@ -136,6 +136,8 @@ if (session && event === "end") {
 
 // An agent's own hook events (session, prompt, tool, stop, notify, ...).
 startHookEvent();
+// A session waiting on the person, in a coffeehouse or not: the pane lists it.
+noteWaitingSession();
 if (!room) {
   noRoom();
   process.exit(0);

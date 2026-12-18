@@ -1,4 +1,4 @@
-import type { Ask, Fresh, Heard, Moves, NeedsYou, OtherHouse, PersonWork, RoomView, Seat, SentForYou } from '../types'
+import type { AgentWaiting, Ask, Fresh, Heard, Moves, NeedsYou, OtherHouse, PersonWork, RoomView, Rules, Seat, SentForYou } from '../types'
 
 // The room pane's view of the room, apart from the engine so it can be tested
 // alone: who is here, what was said and what needs you. Each person is drawn
@@ -100,6 +100,14 @@ export type Status = {
   lookingAt?: unknown
   // That coffeehouse is one made for a session the person shared.
   shared?: unknown
+  // How the person's messages go out, and whether questions are answered
+  // here without them.
+  mode?: unknown
+  autoAnswer?: unknown
+  // The person's own sessions that wait on them, and what answers for them
+  // here (absent from older scripts).
+  agentsWaiting?: unknown
+  rules?: unknown
 }
 
 // A name the pane may show from a hand-over: plain only, as check-inbox and
@@ -269,6 +277,41 @@ export function otherHouses(s: Pick<Status, 'houses'>): OtherHouse[] {
   })
 }
 
+// The person's own sessions that wait on them, as the pane may show them:
+// plain words, cut short, and nothing it can't use. None from an older script.
+const PLAIN_ID = /^[A-Za-z0-9_-]{1,128}$/
+export function agentsWaitingOf(s: Pick<Status, 'agentsWaiting'>): AgentWaiting[] {
+  const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.replace(/\s+/g, ' ').trim().slice(0, max) : null)
+  const list: unknown[] = Array.isArray(s.agentsWaiting) ? s.agentsWaiting : []
+  return list.flatMap(raw => {
+    const w = (raw ?? {}) as Record<string, unknown>
+    const session = typeof w.session === 'string' && PLAIN_ID.test(w.session) ? w.session : null
+    const kind = w.kind === 'permission' || w.kind === 'question' ? w.kind : null
+    const message = text(w.message, 160)
+    if (!session || !kind || !message || typeof w.at !== 'number' || !Number.isFinite(w.at)) return []
+    const folder = text(w.folder, 60)
+    const where = text(w.path, 160)
+    const chat = typeof w.chat === 'string' && /^local_[A-Za-z0-9-]{1,64}$/.test(w.chat) ? w.chat : null
+    const minutes = typeof w.minutes === 'number' && Number.isFinite(w.minutes) && w.minutes > 0 ? Math.floor(w.minutes) : 0
+    return [{ session, kind, message, ...(folder ? { folder } : {}), ...(where ? { path: where } : {}), ...(chat ? { chat } : {}), at: w.at, ago: text(w.ago, 20) ?? '', minutes }]
+  })
+}
+
+// What answers for the person here, as the pane may show it. Null from an
+// older script.
+export function rulesOf(s: Pick<Status, 'rules'>): Rules | null {
+  const r = s.rules as { people?: unknown; nameable?: unknown; published?: unknown } | undefined
+  if (!r || typeof r !== 'object') return null
+  const plain = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9 .'’_-]{1,60}$/.test(v)
+  const people = (Array.isArray(r.people) ? r.people : []).flatMap(raw => {
+    const p = (raw ?? {}) as { name?: unknown; login?: unknown; acts?: unknown }
+    if (!plain(p.name)) return []
+    const login = typeof p.login === 'string' && /^[A-Za-z0-9-]{1,39}$/.test(p.login) ? p.login : null
+    return [{ name: p.name, ...(login ? { login } : {}), ...(p.acts === true ? { acts: true } : {}) }]
+  })
+  return { people, nameable: (Array.isArray(r.nameable) ? r.nameable : []).filter(plain), published: r.published === true }
+}
+
 export function roomView(s: Status): RoomView {
   if (!s.inRoom) return { kind: 'outside' }
   const people = s.people ?? []
@@ -353,6 +396,10 @@ export function roomView(s: Status): RoomView {
     handOverToYou: s.handOverToYou && handName(s.handOverToYou.from) && handAt(s.handOverToYou.at) ? { from: s.handOverToYou.from, at: s.handOverToYou.at } : null,
     handOverPending: s.handOverPending && handName(s.handOverPending.to) && handAt(s.handOverPending.at) ? { to: s.handOverPending.to, at: s.handOverPending.at } : null,
     handedOver: handedOverIn(s),
+    ...(s.mode === 'auto' || s.mode === 'manual' || s.mode === null ? { mode: s.mode } : {}),
+    ...(typeof s.autoAnswer === 'boolean' ? { autoAnswer: s.autoAnswer } : {}),
+    ...(Array.isArray(s.agentsWaiting) ? { agentsWaiting: agentsWaitingOf(s) } : {}),
+    ...(s.rules ? { rules: rulesOf(s) } : {}),
   }
 }
 

@@ -4,12 +4,13 @@ import path from "node:path";
 import { agentName } from "../../server/src/agent.mjs";
 import { firstWords, headlineItems, needsYou, roomPresence } from "../../server/src/inbox.mjs";
 import { cleanLabel, githubRemoteRepo } from "../../server/src/invite.mjs";
-import { namedOnly, actsFor, actsForNames } from "../../server/src/people.mjs";
-import { answersHere, asksToAnswer, modeOf, sentForYou } from "../../server/src/mode.mjs";
+import { namedOnly, actsFor, actsForNames, listedHere, mayName } from "../../server/src/people.mjs";
+import { answersHere, asksToAnswer, isPublished, modeOf, sentForYou } from "../../server/src/mode.mjs";
 import { originUrl, repoTop } from "../../server/src/repo.mjs";
 import { notPostedFor, reviewAsksWaiting, reviewOf } from "../../server/src/review.mjs";
 import { reviewLines } from "../../server/src/review-runs.mjs";
 import { publishedHere } from "../../server/src/rooms.mjs";
+import { waitingSessions } from "../../server/src/waiting.mjs";
 import { MAIN_ROOM, PENDING_MS, closesAsk, homeDir, isPlainName, isSpareFolder, settings, shares } from "../../server/src/store.mjs";
 import { wakeSince } from "./checks.mjs";
 import { allOtherHouses, otherHousesNews, whoseMove, workNow } from "./for-you.mjs";
@@ -79,6 +80,15 @@ function noteJoins(online, now = Date.now()) {
     joined: (after.joins ?? []).filter((j) => isPlainName(j?.name) && Number.isFinite(j.at) && now - j.at < JOIN_SHOWN_MS),
     everSeen: (after.joinSeen ?? []).length,
   };
+}
+
+// Every session of the person's waiting on them, as the pane shows it.
+function agentsWaiting(now = Date.now()) {
+  try {
+    return waitingSessions(homeDir(), now).map((w) => ({ ...w, ago: ago(now - w.at), minutes: Math.max(0, Math.round((now - w.at) / 60000)) }));
+  } catch {
+    return [];
+  }
 }
 
 function printStatus() {
@@ -151,6 +161,22 @@ function printStatus() {
     ...(actsForNames(mine, store).length && { actsFor: actsForNames(mine, store) }),
     ...(actsFor(mine, store, { home: homeDir(), since: wakeSince() }) && { acts: true }),
     mode: modeOf(mine),
+    // The person's own sessions on this computer that wait on them for a
+    // permission or a choice (server/src/waiting.mjs), longest first, for
+    // the pane's Decisions. Absent when none does, and from an older script.
+    ...(() => {
+      const waiting = agentsWaiting();
+      return waiting.length ? { agentsWaiting: waiting } : {};
+    })(),
+    // What answers for the person here, for the pane's Rules: the people
+    // always allowed who count here (people.mjs), the teammates who could be
+    // named, and whether a repo publishes this coffeehouse (where answering
+    // everyone waits for a yes of its own). Absent from an older script.
+    rules: {
+      people: listedHere(mine, store),
+      nameable: others.filter((n) => mayName(store, n)),
+      published: isPublished(store),
+    },
     // This person's reviews in a tmux session of their own, from the last
     // day, in this coffeehouse: where each stands. Absent when there are none.
     ...(() => {

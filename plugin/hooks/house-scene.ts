@@ -61,6 +61,12 @@ export function titleOf(s: Screen): string {
       return 'Your coffeehouses'
     case 'howto':
       return 'How to use'
+    case 'decisions':
+      return 'Decisions'
+    case 'rules':
+      return 'Rules'
+    case 'answered':
+      return 'Answered today'
   }
 }
 

@@ -8,7 +8,7 @@
 // principle 7).
 
 import type { Elements, UiPressArgument } from 'claude-code'
-import type { CharacterLook, FaceStyle, Heard, HouseReply, MadeInvite, Move, NeedsYou } from '../types'
+import type { AgentWaiting, CharacterLook, FaceStyle, Heard, HouseReply, MadeInvite, Move, NeedsYou } from '../types'
 import { letters, preview, shortAgo } from './room-scene'
 import type { InRoom, People, Route, Screen, Seat } from './house-scene'
 import { HOME, initialsOf, reactionLine, repliedToOf, rootOf, routeOf, routeText, seatLabel, seatOf, threadOf, timelineOf, whoTo } from './house-scene'
@@ -62,8 +62,9 @@ export type Actions = {
   toggleOffline: () => void
   toggleForYou: () => void
   toggleRoom: () => void
-  // The two tabs at the top, and the room you're in opened from Rooms.
-  tab: (to: 'activity' | 'rooms' | 'room') => void
+  // The tabs at the top (Decisions, Activity, Rooms), and the room you're
+  // in opened from Rooms.
+  tab: (to: 'decisions' | 'activity' | 'rooms' | 'room') => void
   toggleClosed: () => void
   fill: (text: string, about?: { room?: string; seq: number; what: string }) => void
   setFaces: (style: FaceStyle) => void
@@ -97,6 +98,25 @@ export type Actions = {
   undoDone: () => void
   // Show original on a reply: the message it answers, whole, or folded.
   toggleOriginal: (seq: number) => void
+  // Decisions (house-decisions.ts). Put one at the top, by its key, and the
+  // keyboard on `first`, its first control.
+  decFocus: (key: string, first: string) => void
+  // An answer to whoever asked: Send the draft, your own words, On it or
+  // Done. It goes after a few seconds, with Undo until then.
+  decAnswer: (key: string, x: Move, how: 'draft' | 'words' | 'seen' | 'done', text: string) => void
+  // The box for your own words: typed in, sent (what it holds, read when
+  // pressed), or given a draft to change.
+  decType: (text: string) => void
+  decSendTyped: (key: string, x: Move, typed?: string) => void
+  decEditDraft: (text: string) => void
+  // Undo on the bar at the foot: the answer doesn't go.
+  decUndo: () => void
+  // Hide one of your own sessions' waits, until it asks again.
+  decHide: (w: AgentWaiting) => void
+  // Rules: always allow a teammate (from a decision of theirs), and turn a
+  // rule on or off (null: answering everyone, the mode).
+  alwaysAllow: (name: string) => void
+  setRule: (name: string | null, on: boolean) => void
 }
 
 export type HouseData = {
@@ -143,6 +163,21 @@ export type HouseData = {
   undo?: { seq: number; from: string } | null
   // Replies whose original is opened whole.
   originals?: number[]
+  // Decisions (house-decisions.ts): the one at the top, by key; what was
+  // answered or hidden here; the answer in its few seconds before it goes;
+  // the box for your own words as it is drawn, and whether it holds words;
+  // what was answered today; the people turned off or added in Rules since
+  // the pane opened; and this session's own id, so a wait of its own says
+  // "this chat".
+  decFocus?: string | null
+  decHidden?: string[]
+  decPending?: { key: string; text: string } | null
+  decDrawn?: string | null
+  decHas?: boolean
+  decLog?: { at: number; text: string; by: 'you' | 'rule' }[]
+  rulesOff?: string[]
+  rulesNew?: string[]
+  mySession?: string | null
 }
 
 // look: the character a teammate picked, as the relay last showed it.
@@ -528,7 +563,7 @@ export function roomsModel(c: Ctx, act: Actions): RoomsModel {
 // ------------------------------------------------------------ inside a message
 
 // ‹ Back, on every screen but the tabs: to the room, or the screen under it.
-export const backTo = (c: Ctx, s: Screen) => (s.kind === 'room' ? `#${c.room}` : s.kind === 'people' ? "Who's here" : s.kind === 'person' ? s.name : s.kind === 'rooms' ? 'All rooms' : s.kind === 'houses' ? 'Your coffeehouses' : 'Back')
+export const backTo = (c: Ctx, s: Screen) => (s.kind === 'room' ? `#${c.room}` : s.kind === 'people' ? "Who's here" : s.kind === 'person' ? s.name : s.kind === 'rooms' ? 'All rooms' : s.kind === 'houses' ? 'Your coffeehouses' : s.kind === 'decisions' ? 'Decisions' : 'Back')
 export const backAction = (c: Ctx, act: Actions): Action => action('back', `Back to ${backTo(c, c.under)}`, '‹ Back', undefined, act.back)
 
 // One message of an opened thread, the first or a reply.
@@ -588,25 +623,34 @@ function openedTools(c: Ctx, act: Actions, key: string, x: Msg, draft: boolean):
   ].filter((a): a is Action => a !== null)
 }
 
+// A For you item's one main action, which starts the sentence in Claude's
+// prompt (the person presses Enter there): review it, fix it, merge it.
+// Only names, numbers and the pull request's link go in: never a
+// teammate's words. Null where there is none.
+export function mainActOf(x: Move): { label: string; text: string; what: string } | null {
+  const pr = x.pr
+  if (!pr) return null
+  const where = pr.url
+  return x.kind === 'review'
+    ? { label: 'Review it', text: `Review ${where} (${x.who} asked in #${x.seq})`, what: 'review' }
+    : x.kind === 'changes' || x.kind === 'comments'
+      ? { label: 'Fix it', text: `Apply ${x.who}'s review on ${where}`, what: 'fix' }
+      : x.kind === 'fix'
+        ? { label: 'Fix it', text: `Apply ${x.who}'s notes in #${x.seq} on ${where}`, what: 'fix' }
+        : x.kind === 'approved'
+          ? { label: 'Merge it', text: `Merge ${where}`, what: 'merge' }
+          : null
+}
+
 // On an opened For you item: its pull request, and its one main action.
 function openedActs(c: Ctx, act: Actions, m: Msg): { pr: string | null; main: Action | null } | null {
   const x = c.moveAt(m.seq)
   if (!x || !c.moves?.yours.includes(x)) return null
   const pr = x.pr
-  const where = pr ? `${pr.url}` : ''
-  const main =
-    x.kind === 'review' && pr
-      ? { label: 'Review it', text: `Review ${where} (${x.who} asked in #${x.seq})` }
-      : (x.kind === 'changes' || x.kind === 'comments') && pr
-        ? { label: 'Fix it', text: `Apply ${x.who}'s review on ${where}` }
-        : x.kind === 'fix' && pr
-          ? { label: 'Fix it', text: `Apply ${x.who}'s notes in #${x.seq} on ${where}` }
-          : x.kind === 'approved' && pr
-            ? { label: 'Merge it', text: `Merge ${where}` }
-            : null
+  const main = mainActOf(x)
   return {
     pr: pr ? `${pr.title ? pr.title : `PR ${pr.number}`} · ${pr.state}` : null,
-    main: main ? action('mv-main', main.label, main.label, undefined, () => act.fill(main.text, { room: x.room, seq: x.seq, what: main.label.split(' ')[0]!.toLowerCase() })) : null,
+    main: main ? action('mv-main', main.label, main.label, undefined, () => act.fill(main.text, { room: x.room, seq: x.seq, what: main.what })) : null,
   }
 }
 

@@ -1,4 +1,4 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, back, go, ownerOf, peopleOf, threadOf, timelineOf, titleOf, makeAgentPrompt, whoTo, sentBy, repliedToOf } from '../hooks/house-scene'
 import type { Screen } from '../hooks/house-scene'
@@ -186,7 +186,9 @@ type Call = { tool: string; args: Record<string, unknown> }
 // `opts.viaToolCall`: a Claude Code that refuses a plugin's own MCP calls
 // (before 2.1.335), so each press goes as a tool call, with its consent.
 // `opts.steps`: what check-inbox answers other steps (rooms, publish, unlist), when it should.
-type HouseOpts = { surfaces?: ('terminal' | 'desktop' | 'vscode' | 'mobile')[]; server?: (c: Call) => { text: string; isError?: boolean }; viaToolCall?: boolean; steps?: (argv: readonly string[]) => object | undefined }
+// `opts.clock`: the test's mock.clock answers the clock, so a wait (Undo's
+// few seconds) holds until the test moves it on.
+type HouseOpts = { surfaces?: ('terminal' | 'desktop' | 'vscode' | 'mobile')[]; server?: (c: Call) => { text: string; isError?: boolean }; viaToolCall?: boolean; steps?: (argv: readonly string[]) => object | undefined; clock?: boolean }
 async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'desktop', isInteractive = true, status: Status = STATUS, kept: Record<string, unknown> = {}, history: Heard[] = HISTORY, pricing: Record<string, unknown> = {}, opts: HouseOpts = {}) {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   const filled: string[] = []
@@ -290,11 +292,13 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
   })
   // Every timer started, by its period.
   const timers: number[] = []
-  on('clock.every', (_, e) => {
-    timers.push(Number((e as unknown as { ms?: number; periodMs?: number; intervalMs?: number }).ms ?? 0))
-    return { value: undefined }
-  })
-  on('clock.sleep', () => ({ value: undefined }))
+  if (!opts.clock) {
+    on('clock.every', (_, e) => {
+      timers.push(Number((e as unknown as { ms?: number; periodMs?: number; intervalMs?: number }).ms ?? 0))
+      return { value: undefined }
+    })
+    on('clock.sleep', () => ({ value: undefined }))
+  }
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/work', surface: isInteractive ? surface : null, isInteractive })
   const auto = [...opened]
@@ -1812,3 +1816,142 @@ test('/house outside a coffeehouse, in a terminal, opens with the keyboard in th
   expect((await ui.find({ type: 'Input', key: 'start-name' }))?.props.autoFocus).toBe(true)
   await ui.unmount()
 })
+
+// ---------------------------------------------------------------- decisions
+
+// Decisions: Prats's question with your Claude's draft (2h), Rushabh's
+// review (12m), and a session of yours waiting on a permission; Rushabh
+// always allowed, Prats could be.
+const WAITS = [{ session: 'sess-1', kind: 'permission', message: 'Claude needs your permission to use Bash', folder: 'web', path: '~/code/web', chat: 'local_def-456', at: 5, ago: '5m ago', minutes: 5 }]
+const DECIDING = { ...HELD_STATUS, mode: 'manual', autoAnswer: false, agentsWaiting: WAITS, rules: { people: [{ name: 'Rushabh', login: 'rnagda' }], nameable: ['Rushabh', 'Prats'], published: false } } as unknown as Status
+const QUESTION = 'Which relay do we deploy first?'
+// Every check-inbox step a press ran, and an answer of ok to the ones Rules uses.
+const ruleSteps = (ran: string[][]) => (argv: readonly string[]) => {
+  const at = argv.findIndex(a => a === 'mode' || a === 'answer-for' || a === 'stop-answer-for')
+  if (at < 0) return undefined
+  ran.push(argv.slice(at))
+  return { ok: true }
+}
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`Decisions is the first tab: teammates waiting on you, the longest first, then your own sessions that wait (${surface})`, async ($, on) => {
+    await house($, on, surface, true, DECIDING)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const tabs = (await ui.findAll({ type: 'Button' })).map(b => String(b.key)).filter(k => k.startsWith('tab-'))
+    expect(tabs.slice(0, 3)).toEqual(['tab-decisions', 'tab-activity', 'tab-rooms'])
+    // Activity is still where the pane opens.
+    expect(await texts(ui)).toContain('For you')
+    await pressKeyed(ui, 'tab-decisions')
+    const t = await texts(ui)
+    // At the top, the one waiting longest, with your Claude's draft whole
+    // and its answers numbered, the recommended one first, with why.
+    expect(t).toContain(QUESTION)
+    expect(t).toContain('waiting 2h')
+    expect(t).toContain(HELD)
+    expect(t).toContain('Send your Claude’s draft')
+    expect(t).toContain('Your Claude drafted it from what it knows. These exact words go to Prats.')
+    for (const k of ['dec-o1', 'dec-o2', 'dec-o3', 'dec-o4']) expect(await ui.find({ type: 'Button', key: k })).toBeTruthy()
+    expect(await ui.find({ type: 'Input', key: 'dec-own' })).toBeTruthy()
+    // The queue: teammates, then your agents.
+    expect(t).toContain('Teammates waiting on you')
+    expect(t).toContain('Review PR 37 · Rewrite the README')
+    expect(t).toContain('Your agents, paused')
+    expect(t).toContain('Claude needs your permission to use Bash')
+    // Nothing went anywhere by opening it.
+    await ui.unmount()
+  })
+
+  test(`an answer goes back to whoever asked a few seconds after the press, and Undo before then sends nothing (${surface})`, async ($, on) => {
+    const clock = mock.clock(on)
+    const { calls, toasts } = await house($, on, surface, true, DECIDING, {}, HISTORY, {}, { clock: true })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-decisions')
+    await pressKeyed(ui, 'dec-o1')
+    // Waiting to go, with Undo; the next decision is at the top.
+    expect(calls.filter(c => c.tool === 'send')).toEqual([])
+    let t = await texts(ui)
+    expect(t).toContain(`Sending to Prats: “${HELD}”`)
+    expect(t).not.toContain(QUESTION)
+    await pressKeyed(ui, 'dec-undo')
+    expect(toasts).toContain('Undone: nothing was sent.')
+    t = await texts(ui)
+    expect(t).toContain(QUESTION)
+    await clock.advance(6000)
+    expect(calls.filter(c => c.tool === 'send')).toEqual([])
+    // Pressed again and left: it goes, as an answer to the question, in its room.
+    await pressKeyed(ui, 'dec-o1')
+    await clock.advance(6000)
+    expect(calls.filter(c => c.tool === 'send')).toEqual([{ ...calls.find(c => c.tool === 'send')!, args: { kind: 'answer', reply_to: 150, body: HELD, room: 'general' } }])
+    expect(toasts).toContain('Sent to Prats')
+    // And it is in Answered today.
+    await pressKeyed(ui, 'dec-answered')
+    expect(await texts(ui)).toContain(`To Prats: ${HELD}`)
+    await ui.unmount()
+  })
+
+  test(`your own words go back as a reply, and On it and Done as reactions (${surface})`, async ($, on) => {
+    const { calls } = await house($, on, surface, true, DECIDING)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-decisions')
+    await ui.input({ key: 'dec-own', text: 'Billing first', kind: 'change' })
+    // The send icon beside the box on desktop; Enter in the terminal.
+    if (surface === 'desktop') await pressKeyed(ui, 'dec-own-send')
+    else await ui.input({ key: 'dec-own', text: 'Billing first' })
+    expect(calls.filter(c => c.tool === 'send').at(-1)).toMatchObject({ args: { kind: 'answer', reply_to: 150, body: 'Billing first' } })
+    // Next, Rushabh's review: start it with your Claude (only the pull
+    // request's link and names go in the prompt), or say you're on it.
+    expect(await texts(ui)).toContain('Review it with your Claude')
+    await pressKeyed(ui, 'dec-o2')
+    expect(calls.filter(c => c.tool === 'react').at(-1)).toMatchObject({ args: { seq: 194, what: 'seen' } })
+    await ui.unmount()
+  })
+
+  test(`a review starts in your prompt and nothing goes until you press Enter there (${surface})`, async ($, on) => {
+    const { calls, filled } = await house($, on, surface, true, { ...DECIDING, moves: { ...MOVES, yours: [MOVES.yours[0]!] } } as unknown as Status)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-decisions')
+    await pressKeyed(ui, 'dec-o1')
+    expect(filled.at(-1)).toBe('Review https://github.com/acme/app/pull/37 (Rushabh asked in #194)')
+    expect(calls).toEqual([])
+    await ui.unmount()
+  })
+
+  test(`a session of yours that waits says where it is, can be hidden, and opens only where the app can (${surface})`, async ($, on) => {
+    const { kept, toasts } = await house($, on, surface, true, DECIDING)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-decisions')
+    await pressKeyed(ui, 'dc-ag-sess-1-q')
+    const t = await texts(ui)
+    expect(t).toContain('Answer it in that session: ~/code/web.')
+    expect(Boolean(await ui.find({ type: 'Button', key: 'dec-chat' }))).toBe(surface === 'desktop')
+    // No answers from here: Claude Code asks in that session alone.
+    expect(await ui.find({ type: 'Button', key: 'dec-o1' })).toBeFalsy()
+    await pressKeyed(ui, 'dec-hide')
+    expect(toasts).toContain('Hidden until that session asks again.')
+    expect(await texts(ui)).not.toContain('Claude needs your permission to use Bash')
+    expect(kept.houseDecHidden).toEqual(['ag|sess-1|5'])
+    await ui.unmount()
+  })
+
+  test(`Rules turn answering everyone and each teammate on and off, and Always allow from a decision adds one (${surface})`, async ($, on) => {
+    const ran: string[][] = []
+    const { toasts } = await house($, on, surface, true, DECIDING, {}, HISTORY, {}, { steps: ruleSteps(ran) })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'tab-decisions')
+    // Prats isn't always allowed: their decision offers it, and it says
+    // what still comes here.
+    await pressKeyed(ui, 'dec-always')
+    expect(ran.at(-1)).toEqual(['answer-for', '["Prats"]'])
+    expect(toasts.at(-1)).toBe('Prats is always allowed now. Anything that decides something still comes to Decisions.')
+    await pressKeyed(ui, 'dec-rules')
+    const t = await texts(ui)
+    expect(t).toContain('Answer everyone')
+    expect(t).toContain('Always allow Rushabh')
+    expect(t.some(x => /grants a permission or gives access/.test(x))).toBe(true)
+    await pressKeyed(ui, 'rule-everyone')
+    expect(ran.at(-1)).toEqual(['mode', 'auto'])
+    await pressKeyed(ui, 'rule-p-Rushabh')
+    expect(ran.at(-1)).toEqual(['stop-answer-for', 'Rushabh'])
+    await ui.unmount()
+  })
+}

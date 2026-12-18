@@ -42,8 +42,9 @@ import type { HowToUse, Screen, Seat } from './house-scene'
 import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, facesOf, rootOf, seatLabel, seatOf } from './house-scene'
 import type { Actions, El, HouseData, Msg, Target } from './house-model'
 import { contextOf, homeModel, keyOf, openedModel, roomModel, roomsModel, timelineRow } from './house-model'
-import { terminalHome, terminalMessage, terminalRoom, terminalRooms, terminalRow } from './house-terminal'
-import { appHome, appMessage, appRoom, appRooms, appRow } from './house-app'
+import { terminalDecisions, terminalHome, terminalMessage, terminalRoom, terminalRooms, terminalRow } from './house-terminal'
+import { appDecisions, appHome, appMessage, appRoom, appRooms, appRow } from './house-app'
+import { answeredModel, decisionsModel, pendingOf, rulesModel } from './house-decisions'
 import { kitOf } from './house-kit'
 import { CARD, CHIP, CLEAR, ICON, JOINT, LOGO, LOGO_SVG, NEW_SVG, RAIL, RAIL_W, ROW_GAP, RULE, TREE_COL, TREE_IN, TREE_X, checkSvg, chevronSvg, cogSvg, helpSvg, jointSvg, radioSvg, seatSvg, toolSvg } from './house-pictures'
 
@@ -263,12 +264,16 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         {Pic ? <Pic key="howto-icon" source={helpSvg(screen.kind === 'howto')} alt="" width={ICON} height={ICON} /> : <Text {...(screen.kind === 'howto' ? { color: 'claude' } : { dimColor: true })}>?</Text>}
       </Box>
     ))
-  // Activity and Rooms, the two tabs under the coffeehouse's name: what
-  // needs you, and every room with a glimpse of it. ⚙ at the right.
+  // Decisions, Activity and Rooms, the tabs under the coffeehouse's name:
+  // what waits on your answer, what needs you, and every room with a
+  // glimpse of it. ⚙ at the right.
   // `inline`: drawn in the name's row (a short terminal pane).
   const topTabs = (inline = false) => {
     const onRooms = screen.kind === 'rooms' || (screen.kind === 'room' && d.roomOpen)
     const onActivity = screen.kind === 'room' && !d.roomOpen
+    const onDecisions = screen.kind === 'decisions'
+    const waits = decisionsModel(c, act)
+    const toDecide = waits.teammates.length + waits.agents.length
     const forYou = moves?.yours.length ?? 0
     const roomNews = view.list.reduce((n, r) => n + r.needsYou + r.unread, 0)
     const tab = (k: string, name: string, n: number, on: boolean, go: () => void) =>
@@ -282,6 +287,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       <Box key="tabs" flexDirection="row" alignItems="center" gap="sm" {...(inline ? {} : edge)}>
         {/* Room enough between tabs that one's highlight never meets the next. */}
         <Box key="tabs-list" flexDirection="row" alignItems="center" gap={2} {...(inline ? { flexShrink: 0 } : { flexGrow: 1, flexShrink: 1, minWidth: 0 })} {...PRESS.in} {...PRESS.out}>
+          {tab('tab-decisions', 'Decisions', toDecide, onDecisions, () => act.tab('decisions'))}
           {tab('tab-activity', 'Activity', forYou, onActivity, () => act.tab('activity'))}
           {tab('tab-rooms', 'Rooms', roomNews, onRooms, () => act.tab('rooms'))}
         </Box>
@@ -1154,9 +1160,10 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     return HOME
   })()
   const fs = menuOpen ? beneath : screen
-  // The tabs show on Activity and Rooms only: inside a room, a message or a
-  // page, Back is the one way out, so a stray press can't lose your place.
-  const onTab = (fs.kind === 'room' && !d.roomOpen) || fs.kind === 'rooms'
+  // The tabs show on Decisions, Activity and Rooms only: inside a room, a
+  // message or a page, Back is the one way out, so a stray press can't lose
+  // your place.
+  const onTab = (fs.kind === 'room' && !d.roomOpen) || fs.kind === 'rooms' || fs.kind === 'decisions'
   // A reply from inside a thread goes to the thread, to its first message's sender.
   // When the history kept here starts after that message, the For you item
   // that opened it says which it is.
@@ -1191,6 +1198,15 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         const m = roomsModel(c, act)
         return graphic ? appRooms(el, kit, m) : terminalRooms(el, kit, can, m)
       }
+      case 'decisions': {
+        // What waits on your answer: a model, drawn for the surface's look.
+        const m = decisionsModel(c, act)
+        return graphic ? appDecisions(el, kit, can, m) : terminalDecisions(el, kit, can, m)
+      }
+      case 'rules':
+        return kit.rulesPage(rulesModel(c, act))
+      case 'answered':
+        return kit.answeredPage(answeredModel(c, act))
       case 'peek':
         return peekScreen(s.name)
       case 'settings':
@@ -1208,7 +1224,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       ? addSheet()
       : fs.kind === 'newroom'
         ? newRoomSheet()
-        : fs.kind === 'settings' || fs.kind === 'houses' || fs.kind === 'howto'
+        : fs.kind === 'settings' || fs.kind === 'houses' || fs.kind === 'howto' || fs.kind === 'decisions' || fs.kind === 'rules' || fs.kind === 'answered'
           ? null
           : fs.kind === 'peek'
           ? peekBar(fs.name)
@@ -1238,7 +1254,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     // A short terminal pane draws the tabs in the name's row and no blank
     // rows between the parts, so what is new and the box fit.
     <Box flexDirection="column" gap={short ? 'sm' : 'md'} {...(graphic ? { minHeight: '100%' } : { height: '100%' })}>
-      {keep([houseRow(short && moves && onTab && !switching ? topTabs(true) : null), switching && !menuOpen ? null : moves ? (onTab && !short ? topTabs() : null) : tabs(), handOverStrip(), undoStrip(), main(base), footKeys, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null, menuOpen ? housesMenu() : null])}
+      {keep([houseRow(short && moves && onTab && !switching ? topTabs(true) : null), switching && !menuOpen ? null : moves ? (onTab && !short ? topTabs() : null) : tabs(), handOverStrip(), undoStrip(), main(base), kit.pendingBar(pendingOf(c, act)), footKeys, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null, menuOpen ? housesMenu() : null])}
     </Box>
   )
 }

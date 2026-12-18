@@ -12,6 +12,7 @@ import type { RenderNode } from 'claude-code'
 import type { Action, El, HomeModel, MoveItem, OpenedModel, Post, Row, RoomModel, RoomsModel } from './house-model'
 import { keyOf } from './house-model'
 import type { Kit } from './house-kit'
+import type { DecisionsModel, QueueRow } from './house-decisions'
 import { CARD, ROW_IN, RULE, TL_COL, toolSvg } from './house-pictures'
 import type { Abilities } from './surface'
 
@@ -317,6 +318,68 @@ export function appRoom(el: El, kit: Kit, m: RoomModel, facesRow: () => RenderNo
       {kit.reconnecting(m.reconnecting)}
       <Box key="timeline" flexDirection="column" flexGrow={1} justifyContent="flex-end">
         {rows.length ? rows : m.alone && !m.onlyForYou ? aloneBlock() : <Box key="empty-at" {...edge}>{small('empty', m.empty)}</Box>}
+      </Box>
+    </Box>
+  )
+}
+
+// Decisions: the one at the top as a card (house-kit.tsx's decisionTop),
+// what else can be done with it under it, then the queue, teammates first,
+// each row a press that brings it to the top, and Rules and Answered today
+// at the foot. The terminal's, terminalDecisions, is the same without the
+// card.
+export function appDecisions(el: El, kit: Kit, can: Abilities, m: DecisionsModel): RenderNode {
+  const { Box, Text, Button } = el
+  const { face, small, edge, round, toolWords, rowPress, sectionHead, pressedKey, pressing, claudeMark, decisionTop } = kit
+  const x = m.focused
+  // The session that asks, opened in the desktop app: only where its links open.
+  const chat = x?.chat && can.linksOpen ? x.chat : null
+  const queueRow = (r: QueueRow) => (
+    <Box key={`${r.k}-row`} flexDirection="column" {...(r.current ? { backgroundColor: 'rgba(128,128,128,0.10)', ...round } : {})}>
+      {rowPress(r.select.id, r.select.label, r.select.run, (
+        <Box flexDirection="row" alignItems="center" gap={1} minWidth={0} {...edge}>
+          {r.face ? face(`${r.k}-face`, r.face, 20) : claudeMark(`${r.k}-face`)}
+          <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+            <Text size="footnote" wrap="truncate-end" {...(r.current ? { weight: 'semibold' as const } : {})}>{r.title}</Text>
+            <Text size="caption" wrap="truncate-end" {...(r.hot ? { color: 'error' } : { dimColor: true })}>{r.sub}</Text>
+          </Box>
+        </Box>
+      ))}
+    </Box>
+  )
+  const group = (key: string, title: string, rows: QueueRow[]) =>
+    rows.length ? (
+      <Box key={key} flexDirection="column" gap="xs">
+        {sectionHead(`${key}-h`, title, rows.length, false)}
+        {rows.map(queueRow)}
+      </Box>
+    ) : null
+  return (
+    <Box key="decisions" flexDirection="column" gap="md" flexGrow={1}>
+      {x ? (
+        <Box key="dec-card" flexDirection="column" gap="sm" paddingX="sm" paddingY="sm" backgroundColor={CARD} {...round}>
+          {decisionTop(x)}
+          {x.links.length || chat ? (
+            <Box key="dec-more" flexDirection="row" alignItems="center" gap="sm" flexWrap="wrap">
+              {chat ? (
+                <Button key={pressedKey(chat.id)} label={chat.label} variant="secondary" onPress={pressing(chat.id, chat.run)}>
+                  <Box flexDirection="row" gap="xs"><Text dimColor size="footnote">{'>_'}</Text><Text size="footnote">{chat.name}</Text></Box>
+                </Button>
+              ) : null}
+              {toolWords('dec-links', x.links)}
+            </Box>
+          ) : null}
+        </Box>
+      ) : m.empty ? (
+        <Box key="dec-empty" flexDirection="column" gap="xs" paddingY="md" alignItems="center">
+          <Text weight="semibold">{m.empty.title}</Text>
+          {small('dec-empty-t', m.empty.line)}
+        </Box>
+      ) : null}
+      {group('dec-teammates', 'Teammates waiting on you', m.teammates)}
+      {group('dec-agents', 'Your agents, paused', m.agents)}
+      <Box key="dec-foot" flexDirection="row" alignItems="center" gap="md" {...edge}>
+        {toolWords('dec-pages', [m.rules, m.answered])}
       </Box>
     </Box>
   )

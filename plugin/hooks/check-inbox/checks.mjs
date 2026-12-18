@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { recipientName } from "../../server/src/agent.mjs";
 import { noteAnswered } from "../../server/src/inbox.mjs";
-import { NAMED_AT_ONCE, mayName, whereOf, addPerson, answersAsker, answersSomeone, coversName, coversPerson, actsFor, actsMayReply, shownInTurn, shownToActs, actsForNames, logActed, logActedTool } from "../../server/src/people.mjs";
+import { NAMED_AT_ONCE, mayName, whereOf, addPerson, removePerson, answersAsker, answersSomeone, coversName, coversPerson, actsFor, actsMayReply, shownInTurn, shownToActs, actsForNames, logActed, logActedTool } from "../../server/src/people.mjs";
 import { MODES, answersHere, decides, decisionWaiting, looksSecret, modeOf, noteSentForYou, okayFor, passedOn, returnOkay, setMode, takeOkay } from "../../server/src/mode.mjs";
 import { insideDir, reviewsRoot } from "../../server/src/review.mjs";
 import { vetSkill } from "../../server/src/review-skill.mjs";
@@ -129,8 +129,22 @@ function onAnswerFor() {
   emit({ ok });
 }
 
+// Turned off in the room pane's Rules: that person is no longer always
+// allowed here. Taking someone off only ever closes up, so it needs nothing
+// more than the name.
+function onStopAnswerFor() {
+  const name = args[1];
+  let ok = false;
+  try {
+    ok = Boolean(room) && typeof name === "string" && isPlainName(name) && removePerson(homeDir(), name, whereOf(store).house);
+  } catch {
+    ok = false;
+  }
+  emit({ ok });
+}
+
 // The events this module answers, for check-inbox.mjs to look up.
-export const events = { heard: onHeard, inside: onInside, skill: onSkill, answerable: onAnswerable, acts: onActs, sendcheck: onSendcheck, sent: onSent, "take-okay": onTakeOkay, "return-okay": onReturnOkay, mode: onMode, "answer-for": onAnswerFor };
+export const events = { heard: onHeard, inside: onInside, skill: onSkill, answerable: onAnswerable, acts: onActs, sendcheck: onSendcheck, sent: onSent, "take-okay": onTakeOkay, "return-okay": onReturnOkay, mode: onMode, "answer-for": onAnswerFor, "stop-answer-for": onStopAnswerFor };
 
 // How this turn is held: "person" (the person started it: every tool),
 // "draft" or "answer" (woken), or null (no wake involved). A wake on its way
