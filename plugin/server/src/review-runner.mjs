@@ -5,7 +5,7 @@
 //
 // Only Node built-ins, as the hooks import it.
 
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -54,6 +54,23 @@ export function disarmCopy(dir) {
 // the project folder Coffeehouse was told.
 const ITS_OWN = /^(?:CLAUDE|ENABLE_IDE_INTEGRATION$|TMUX$|TMUX_PANE$|(?:COFFEEHOUSE|UNPAIR)_PROJECT_DIR$)/;
 export const runnerEnv = (env = process.env) => Object.fromEntries(Object.entries(env).filter(([k]) => k === "CLAUDE_CONFIG_DIR" || !ITS_OWN.test(k)));
+
+// The Claude Code this session runs, so the review's is the same one even
+// where there is no `claude` on the PATH (the desktop app carries its own):
+// the nearest process above this one that is it. Else the one on the PATH.
+export function claudeHere(from = process.ppid) {
+  let pid = from;
+  for (let up = 0; up < 5 && pid > 1; up++) {
+    try {
+      const [, parent, command] = /^\s*(\d+)\s+(.*\S)\s*$/.exec(execFileSync("ps", ["-o", "ppid=,comm=", "-p", String(pid)], { encoding: "utf8", timeout: 2000 })) ?? [];
+      if (path.isAbsolute(command ?? "") && /^claude(?:\.exe)?$/.test(path.basename(command)) && fs.existsSync(command)) return command;
+      pid = Number(parent);
+    } catch {
+      break;
+    }
+  }
+  return "claude";
+}
 
 // The run for request `seq` of this room at `commit`, for a review done in
 // one of the person's own sessions where there is no tmux: that session

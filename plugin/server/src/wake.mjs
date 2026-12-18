@@ -52,21 +52,17 @@ export function wokenFeedback(tool, args) {
   return REVIEW_TOOL.test(tool) && args?.action === "feedback";
 }
 
-// The only review messages a woken turn may send: what its own review found
-// ("waiting" is findings with nothing routine left). A reviewer's decisions
-// are the person's, and a request or fixes is an ask; neither is sent with
-// nobody at the keyboard. Anything that isn't plainly one of the two is
-// refused. The same list as in hooks/statusline.ts.
-export const WOKEN_REVIEW_KINDS = ["findings", "waiting"];
+// A woken turn sends no review message at all: a request is an ask, which
+// waits for the person, and a review's line in the room is Coffeehouse's own
+// to send once it is posted. The same words as in hooks/statusline.ts.
 export function wokenReviewRefused(review) {
-  if (review === undefined || review === null) return false;
-  return !(typeof review === "object" && WOKEN_REVIEW_KINDS.includes(review.kind));
+  return review !== undefined && review !== null;
 }
 export const WOKEN_REVIEW_REFUSAL =
-  "with nobody at the keyboard, the only review message that can be sent is your own review's findings. A reviewer's decisions are your user's to make and to send: leave the list for them.";
+  "with nobody at the keyboard, no review message can be sent: hand a finished review in with the review tool (submit), and Coffeehouse posts it and tells the room itself.";
 
-// An answer the gate lets out with nobody at the keyboard (an auto-answer,
-// or a woken review's findings) is sent as automatic, not as the person's,
+// An answer the gate lets out with nobody at the keyboard (an auto-answer)
+// is sent as automatic, not as the person's,
 // so the usage counts don't count it as theirs. The gate notes it in the
 // hook state, and the server's send that answers that question takes the
 // note. A note is kept ten minutes, and taken once. Numbers repeat across
@@ -146,7 +142,7 @@ const ANSWER_ALONE =
 // Added when a message waiting is a request to review a pull request. The
 // same words as REVIEW_DRAFT and REVIEW_ANSWER in hooks/statusline.ts.
 const REVIEW_STEPS =
-  "A message marked [review request] or [review fixes] asks me to review a pull request, and I want that done without waiting for me; the inbox tool shows it until it is answered, even once read. Follow the coffeehouse skill's Reviews steps: " +
+  "A message marked [review request] asks me to review a pull request, and I want that done without waiting for me; the inbox tool shows it until it is answered, even once read. Follow the coffeehouse skill's Reviews steps: " +
   "review checkout, read the code in the copy it gives you, run the checks I named if it lists any (review check), then hand the finished review in with review submit: its text, any comments on lines, and your verdict in words. If I have a skill of my own for reviewing code, load it with the Skill tool before you read the code and review the way it says; if it is refused, say so in one line and review without it. " +
   "Don't send the review, or anything about it, in the room yourself: Coffeehouse posts it on the pull request, or keeps it for my yes, and tells whoever asked in one line. ";
 

@@ -6,13 +6,8 @@
 //     pr      the pull request's link, on whatever host the team uses
 //     commit  the head commit the message is about, in full
 //     kind    request    the author asks for a review          (an ask)
-//             findings   routine findings for the author's agent (an answer)
-//             fixes      the author's agent fixed them: look again (an ask)
-//             waiting    only decisions for the reviewer are left, and the
-//                        reviewer hasn't seen them yet          (an answer)
-//             decisions  the reviewer decided each one           (an answer)
 //             posted     the review is on GitHub, at the link in the
-//                        body                                     (an answer)
+//                        body; only Coffeehouse sends it         (an answer)
 //     branch  the pull request's branch, and `base` the branch it merges into
 //
 // The field is sealed with the message and is additive: a plugin from before
@@ -23,9 +18,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { closesAsk, memberWakeFired, wakeClaimRoom } from "./store.mjs";
 
-export const REVIEW_KINDS = ["request", "findings", "fixes", "waiting", "decisions", "posted"];
-// The two that ask the other side's agent to look at a commit.
-export const REVIEW_ASKS = ["request", "fixes"];
+export const REVIEW_KINDS = ["request", "posted"];
+// The one that asks the other side's agent to look at a commit.
+export const REVIEW_ASKS = ["request"];
 
 // A link with no query or fragment, on any host: it reaches the reading
 // agent's context, so it is held to plain URL characters.
@@ -48,8 +43,8 @@ export function plainReview(review) {
 }
 
 // Why a review field can't go out on this message, or null when it can. A
-// request or a fix is an ask put to named people, so only they are asked to
-// review; the rest answer one.
+// request is an ask put to named people, so only they are asked to review; a
+// posted line answers one.
 export function reviewSendError(review, { kind, to, reply_to }) {
   if (!plainReview(review)) return "review needs the pull request's https link (no ? or #), the full commit id, and a kind: " + REVIEW_KINDS.join(", ");
   if (REVIEW_ASKS.includes(review.kind)) {
@@ -63,7 +58,7 @@ export function reviewSendError(review, { kind, to, reply_to }) {
 // One line under a message's heading, for the reading agent.
 export function reviewLabel(review) {
   if (review?.inferred && typeof review.pr === "string" && PR_LINK.test(review.pr)) {
-    return `[review ${review.kind === "fixes" ? "fixes" : "request"}: ${review.pr}, asked in words; checkout uses the pull request's head commit]`;
+    return `[review request: ${review.pr}, asked in words; checkout uses the pull request's head commit]`;
   }
   const r = plainReview(review);
   if (!r) return "";
@@ -90,25 +85,15 @@ export function prRef(link) {
   return (m ? `${m[1]}/${m[2]}/${m[3]}#${Number(m[4])}` : s).toLowerCase();
 }
 
-// Whether `me` has already reviewed pull request `pr` in the room before
-// message `seq`: they sent findings, a waiting note or decisions on it, or its
-// list is kept for them.
-export function reviewedInRoom(store, pr, me = store.room()?.name, seq = Infinity) {
-  return (
-    store.messages().some((m) => m.from === me && !(m.seq >= seq) && samePr(m.review?.pr, pr) && ["findings", "waiting", "decisions"].includes(plainReview(m.review)?.kind)) ||
-    heldReviews(store).some((e) => samePr(e.pr, pr))
-  );
-}
-
 // --- A review asked for in words ---
 //
 // A teammate shouldn't need to know about the review field to ask for a
 // review. Found on 2026-12-14: Karthik's agent asked Rushabh "PR #162 is
 // smaller now… Could you take another look?" (#764) as a plain ask, and no
 // review started. So a plain message that asks this person to look at or
-// review one pull request is read as a review request for it: a first one,
-// or a fixes round when they already reviewed it (in the room, or on GitHub:
-// see asked-review.mjs). The words are read as the message arrives; the rest
+// review one pull request is read as a review request for it (see
+// asked-review.mjs); each commit is reviewed once, so a second ask is a
+// request for the pull request's new head. The words are read as the message arrives; the rest
 // is decided once, after it is stored, and kept on this device as the
 // message's `askedReview: { pr, kind, at }` (see decideAsked in store.mjs).
 // Neither ever goes to the relay. Its commit isn't known: the review tool
@@ -238,14 +223,14 @@ export function reviewOf(m, me) {
   const own = plainReview(m?.review);
   if (own) return own;
   const asked = m?.askedReview;
-  if (!asked || !["request", "fixes"].includes(asked.kind) || typeof asked.pr !== "string" || !PR_LINK.test(asked.pr)) return null;
+  if (!asked || asked.kind !== "request" || typeof asked.pr !== "string" || !PR_LINK.test(asked.pr)) return null;
   // A reply to me that named nobody was read as addressed to me when it came.
   if (m.from === me || !addressedTo(m, me, true)) return null;
   return { pr: asked.pr, commit: null, kind: asked.kind, inferred: true };
 }
 
-// Whether message `m` asks `me` to act on a review: a request or a fix, from
-// someone else, addressed to them by name. Why not, when it isn't.
+// Whether message `m` asks `me` to act on a review: a request, from someone
+// else, addressed to them by name. Why not, when it isn't.
 function notAskFor(m, me) {
   const review = reviewOf(m, me);
   if (!m || !review) return `#${m?.seq} isn't a review message`;
@@ -256,7 +241,7 @@ function notAskFor(m, me) {
 }
 
 // The review message `seq` if it is one this person was asked to act on: a
-// request or a fix, from someone else, addressed to them by name. Anything
+// request, from someone else, addressed to them by name. Anything
 // else throws with why, so a tool never works from a message that merely
 // mentions a review.
 export function reviewAskFor(store, seq) {
@@ -308,17 +293,16 @@ export function postedReviewFor(store, seq) {
 // a request nobody reviewed is left for the person to bring up.
 export const REVIEW_OPEN_MS = 3 * 24 * 60 * 60 * 1000;
 
-// The review requests and fixes this person was asked to act on and hasn't
-// reviewed or declined yet: the inbox keeps listing these even once read, so
+// The review requests this person was asked to act on and hasn't reviewed or
+// declined yet: the inbox keeps listing these even once read, so
 // a turn woken for one finds it. Decided from the stored messages alone.
 //
 // Being read doesn't close one. A request that arrives while the person's
 // turn runs is read in that turn (the hooks tell the agent to), and if read
 // closed it, no wake would follow and the review would never start. One is
-// closed once this person answered it (findings, waiting, decisions, or a
-// plain reply), once a report for it is kept on their list, once they marked
-// it ✓ done (how they decline it: see closesAsk), or once a later request or
-// fixes for the same pull request takes its place. One that was read and is
+// closed once this person answered it (the posted line, or a plain reply),
+// once they marked it ✓ done (how they decline it: see closesAsk), or once a
+// later request for the same pull request takes its place. One that was read and is
 // older than REVIEW_OPEN_MS is left alone.
 export function reviewAsksOpen(store, now = Date.now()) {
   const room = store.room();
@@ -330,13 +314,12 @@ export function reviewAsksOpen(store, now = Date.now()) {
   const asks = messages.filter((m) => !notAskFor(m, me)).map((m) => (plainReview(m.review) ? m : { ...m, review: reviewOf(m, me) }));
   if (!asks.length) return [];
   const answered = new Set(messages.filter((m) => m.from === me && Number.isInteger(m.reply_to)).map((m) => m.reply_to));
-  const reported = new Set(heldReviews(store).map((e) => e.seq));
   const reacted = store.reactionsBySeq();
   const declined = (m) => (reacted.get(m.seq) ?? []).some((r) => r.who === me && closesAsk(m, r));
   const newest = new Map();
   for (const m of asks) newest.set(prKey(m.review.pr), Math.max(newest.get(prKey(m.review.pr)) ?? 0, m.seq));
   return asks.filter((m) => {
-    if (answered.has(m.seq) || reported.has(m.seq) || declined(m)) return false;
+    if (answered.has(m.seq) || declined(m)) return false;
     if (newest.get(prKey(m.review.pr)) !== m.seq) return false;
     return m.seq > readSeq || now - (m.ts ?? 0) < REVIEW_OPEN_MS;
   });
@@ -351,21 +334,6 @@ export function reviewAsksWaiting(store, now = Date.now(), home = store.home) {
   const room = store.room();
   if (!room) return [];
   return reviewAsksOpen(store, now).filter((m) => !memberWakeFired(home, wakeClaimRoom(store), m.seq));
-}
-
-// How many times the two agents go back and forth on routine findings before
-// what is left goes to a person: two agents that haven't agreed in three
-// rounds won't in a fourth.
-export const MAX_ROUNDS = 3;
-
-// Where a pull request's review stands, from the room's own messages: how
-// many rounds of routine findings this reviewer has sent, the last of them,
-// and the commit that round looked at (so the next one reads only what
-// changed since).
-export function reviewProgress(store, pr, reviewer) {
-  const sent = store.messages().filter((m) => m.from === reviewer && samePr(m.review?.pr, pr) && ["findings", "waiting"].includes(plainReview(m.review)?.kind));
-  const last = sent.at(-1) ?? null;
-  return { rounds: sent.filter((m) => m.review.kind === "findings").length, last, lastCommit: last?.review.commit ?? null };
 }
 
 // Where this project's review copies are kept: one folder per commit, under
@@ -391,197 +359,4 @@ export function insideDir(root, target) {
   } catch {
     return false;
   }
-}
-
-// --- Findings, split by who settles them ---
-
-// Why a finding needs a person: it changes how something behaves, it is a
-// trade-off, or it can't be undone.
-export const HUMAN_REASONS = { behaviour: "behaviour change", "trade-off": "trade-off", irreversible: "can't be undone" };
-
-const MAX_FINDINGS = 30;
-const FINDING_CHARS = 600;
-const FILE = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[^\u0000-\u001f\u007f]{1,300}$/;
-const line1 = (text) => String(text ?? "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, FINDING_CHARS);
-
-// One finding as given by the reviewing agent, checked: every finding names
-// the file it is about (a path inside the repository) and, unless it is about
-// the whole file, the line.
-function finding(f, n, list) {
-  if (!f || typeof f !== "object") throw new Error(`${list} finding ${n} isn't an object`);
-  if (typeof f.file !== "string" || !FILE.test(f.file)) throw new Error(`${list} finding ${n} needs the file it is about, as a path inside the repository`);
-  if (f.line !== undefined && f.line !== null && !(Number.isInteger(f.line) && f.line >= 1)) throw new Error(`${list} finding ${n}: line is a line number, or left out for a whole file`);
-  const what = line1(f.what);
-  if (!what) throw new Error(`${list} finding ${n} needs what is wrong, in a sentence`);
-  return { file: f.file, line: f.line ?? null, what };
-}
-
-// The reviewing agent's findings as two checked lists. `routine` is what the
-// two agents settle between themselves (bugs, missed cases, style, tests);
-// `human` is what only the reviewer can decide, each with why it needs them
-// and what their agent recommends.
-export function splitFindings({ routine = [], human = [] } = {}) {
-  if (!Array.isArray(routine) || !Array.isArray(human)) throw new Error("routine and human are lists of findings");
-  if (routine.length > MAX_FINDINGS || human.length > MAX_FINDINGS) throw new Error(`at most ${MAX_FINDINGS} findings in a list: keep the ones that matter`);
-  return {
-    routine: routine.map((f, i) => ({ ...finding(f, i + 1, "routine"), fix: line1(f.fix) || null })),
-    human: human.map((f, i) => {
-      if (!(f?.why in HUMAN_REASONS)) throw new Error(`human finding ${i + 1} needs why it takes a person: ${Object.keys(HUMAN_REASONS).join(", ")}`);
-      const recommendation = line1(f.recommendation);
-      if (!recommendation) throw new Error(`human finding ${i + 1} needs your recommendation`);
-      return { ...finding(f, i + 1, "human"), why: f.why, recommendation };
-    }),
-  };
-}
-
-const where = (f) => (f.line ? `${f.file}:${f.line}` : f.file);
-
-// Which kind of review message these findings make: while anything routine
-// is left it is the author's agent's turn; after that only the reviewer's
-// decisions are.
-export function findingsKind({ routine }) {
-  return routine.length ? "findings" : "waiting";
-}
-
-// The findings as the message the author's side reads: everything is in the
-// text, so a plugin from before reviews shows the same thing. `reviewer` is
-// the person whose agent reviewed; they have not seen any of it yet, and the
-// text says so wherever a reader could take it for their approval.
-export function formatFindings({ review, reviewer, round = 1, routine, human }) {
-  const lines = [`Review of ${review.pr} at commit ${review.commit.slice(0, 12)}, round ${round}, by ${reviewer}'s agent. Not yet seen by ${reviewer}.`, ""];
-  if (routine.length) {
-    lines.push(`Routine (${routine.length}), for the author's agent to fix:`);
-    routine.forEach((f, i) => lines.push(`${i + 1}. ${where(f)}: ${f.what}${f.fix ? ` Suggested fix: ${f.fix}` : ""}`));
-  } else {
-    lines.push(round > 1 ? "Routine: all settled." : "Routine: nothing found.");
-  }
-  lines.push("");
-  if (human.length) {
-    lines.push(`Needs ${reviewer} (${human.length}), not yet seen by ${reviewer}. Nothing here is approved:`);
-    human.forEach((f, i) => lines.push(`${i + 1}. ${where(f)} [${HUMAN_REASONS[f.why]}]: ${f.what} Recommendation: ${f.recommendation}`));
-  } else {
-    lines.push(`Needs ${reviewer}: nothing so far. That is not an approval: ${reviewer} has not looked.`);
-  }
-  return lines.join("\n");
-}
-
-// --- The reviewer's own list ---
-//
-// What only the reviewer can decide is kept on their machine until they have
-// decided it: <project>/reviews.json, one entry per pull request, replaced
-// each time their agent reports. Until they have been shown it, it is "not
-// yet seen", and nothing in it counts as approved.
-
-const HELD_FILE = "reviews.json";
-
-export function heldReviews(store) {
-  const held = store.readJson(HELD_FILE, {});
-  return Object.values(held).filter((e) => plainReview({ pr: e?.pr, commit: e?.commit, kind: "waiting" }) && Array.isArray(e.human));
-}
-
-// Keeps the list for the reviewer. `seq` is the request or fixes message it
-// answers, and `author` who asked.
-export function holdReview(store, { review, seq, author, human, rounds, routine = 0 }, now = Date.now()) {
-  store.withLock("reviews.lock", () => {
-    const held = store.readJson(HELD_FILE, {});
-    store.writeJson(HELD_FILE, { ...held, [Object.keys(held).find((k) => samePr(k, review.pr)) ?? review.pr]: { pr: review.pr, commit: review.commit, seq, author, human, rounds, routine, at: now, seen: false } });
-  });
-}
-
-// The reviewer has been shown their lists.
-export function markHeldSeen(store) {
-  store.withLock("reviews.lock", () => {
-    const held = store.readJson(HELD_FILE, {});
-    if (Object.values(held).some((e) => !e.seen)) store.writeJson(HELD_FILE, Object.fromEntries(Object.entries(held).map(([k, e]) => [k, { ...e, seen: true }])));
-  });
-}
-
-// The reviewer's decisions went to the author: the list is done.
-export function dropHeld(store, pr) {
-  let dropped = null;
-  store.withLock("reviews.lock", () => {
-    const held = store.readJson(HELD_FILE, {});
-    const { [Object.keys(held).find((k) => samePr(k, pr)) ?? pr]: entry, ...rest } = held;
-    if (!entry) return;
-    dropped = entry;
-    store.writeJson(HELD_FILE, rest);
-  });
-  return dropped;
-}
-
-// Every decision was made, and none asks for a change: nothing is left, so the
-// entry stays, empty, to say the pull request is ready to approve.
-export function keepReady(store, entry) {
-  holdReview(store, { review: entry, seq: entry.seq, author: entry.author, human: [], rounds: entry.rounds });
-}
-
-// "#12", as a person names a pull request; its link when it has no number.
-export const prName = (pr) => {
-  const n = /\/(\d{1,9})\/?$/.exec(pr)?.[1];
-  return n ? `#${n}` : pr;
-};
-
-// The reviews with nothing left to fix or decide: the person's to approve on
-// the code host, which Coffeehouse never does. Only once the review was sent
-// (a report is kept as it is made, and in manual it then waits for a yes), and
-// not while a newer request for the same pull request waits. `onHost` says
-// whether one still waits for their approval there; where that isn't known
-// (null), it is said until they looked.
-export function readyToApprove(store, onHost = () => null) {
-  const me = store.room()?.name;
-  const again = reviewAsksOpen(store).map((m) => m.review.pr);
-  const sent = new Set(store.messages().filter((m) => m.from === me && Number.isInteger(m.reply_to) && plainReview(m.review)).map((m) => m.reply_to));
-  return heldReviews(store).filter((e) => sent.has(e.seq) && !e.human.length && !e.routine && (onHost(e) ?? !e.seen) && !again.some((pr) => samePr(pr, e.pr)));
-}
-
-// The lists as the reviewer is shown them: one short list per pull request,
-// each item with their agent's recommendation.
-export function formatHeld(entries) {
-  if (!entries.length) return "No review is waiting on your user's decision.";
-  return entries
-    .map((e) => {
-      // The list can be read while the author's agent still has routine
-      // findings to fix: it says so, so nobody takes the review for done.
-      const routine = e.routine
-        ? `${e.routine} routine finding${e.routine === 1 ? " is" : "s are"} still with ${e.author}'s agent to fix.`
-        : `Routine findings were settled with ${e.author}'s agent${e.rounds ? ` in ${e.rounds} round${e.rounds === 1 ? "" : "s"}` : ""}.`;
-      const head = `${e.author}'s pull request ${e.pr}, reviewed at commit ${e.commit.slice(0, 12)} (request #${e.seq}). ${routine}`;
-      if (!e.human.length) return `${head}\nNothing needs a decision.${e.routine ? "" : ` ${prName(e.pr)} is ready for your user to approve on the code host: they do that themselves, never you.`} Your user can tell ${e.author} they have seen it (action decide, with no decisions), or leave it.`;
-      return [head, `${e.human.length} decision${e.human.length === 1 ? "" : "s"} for your user:`, ...e.human.map((f, i) => `${i + 1}. ${where(f)} [${HUMAN_REASONS[f.why]}]: ${f.what}\n   Recommended: ${f.recommendation}`)].join("\n");
-    })
-    .join("\n\n");
-}
-
-const VERDICTS = { ok: "fine as it is", change: "change it" };
-
-// The reviewer's decisions, one for every item on their list: a list is
-// decided whole, or it stays waiting.
-export function decideHeld(entry, decisions = []) {
-  if (!Array.isArray(decisions)) throw new Error("decisions is a list, one for each item");
-  const byItem = new Map();
-  for (const d of decisions) {
-    if (!Number.isInteger(d?.item) || d.item < 1 || d.item > entry.human.length) throw new Error(`there is no item ${d?.item} on this list (it has ${entry.human.length})`);
-    if (!(d.verdict in VERDICTS)) throw new Error(`item ${d.item} needs a verdict: ok (fine as it is) or change`);
-    const note = line1(d.note);
-    if (d.verdict === "change" && !note) throw new Error(`item ${d.item} is to be changed: say what your user wants instead, in their words`);
-    byItem.set(d.item, { verdict: d.verdict, note: note || null });
-  }
-  const missing = entry.human.map((_, i) => i + 1).filter((n) => !byItem.has(n));
-  if (missing.length) throw new Error(`no decision yet for item ${missing.join(", ")}: your user decides every item, or the list stays waiting`);
-  return entry.human.map((f, i) => ({ ...f, ...byItem.get(i + 1) }));
-}
-
-// The decisions as the message the author reads. It says whose they are and
-// that they are decisions on these items, not a merge.
-export function formatDecisions({ entry, reviewer, decided }) {
-  const head = `${reviewer}'s decisions on ${entry.pr} at commit ${entry.commit.slice(0, 12)}. ${reviewer} has seen this review.`;
-  if (!decided.length) return `${head}\n\nNothing needed a decision. Merging is still yours to do.`;
-  const changes = decided.filter((d) => d.verdict === "change").length;
-  return [
-    head,
-    "",
-    ...decided.map((d, i) => `${i + 1}. ${where(d)} [${HUMAN_REASONS[d.why]}]: ${d.what}\n   Decision: ${VERDICTS[d.verdict]}.${d.note ? ` ${d.note}` : ""}`),
-    "",
-    changes ? `${changes} to change. Send the fixes back for another look when they are pushed.` : "Nothing to change. Merging is still yours to do.",
-  ].join("\n");
 }

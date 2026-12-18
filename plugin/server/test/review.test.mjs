@@ -1,6 +1,5 @@
 // Reviews on Coffeehouse: the reviewer's own agent reviews a pull request in a
-// copy of its own, and splits what it finds into what the two agents settle
-// (routine) and what only the reviewer can decide (human).
+// copy of its own, and hands the review in for Coffeehouse to post.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -10,7 +9,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { newKey } from "../src/crypto.mjs";
 import { checkoutReview, clonesRoot, prRepo, remoteKey, removeCopy, reviewDiff, reviewFile, reviewSearchRoots } from "../src/review-copy.mjs";
-import { findingsKind, formatFindings, insideDir, reviewAskFor, reviewsRoot, splitFindings } from "../src/review.mjs";
+import { insideDir, reviewAskFor, reviewsRoot } from "../src/review.mjs";
 import { Store } from "../src/store.mjs";
 
 // Never the clones in this machine's home folder, and never the network.
@@ -51,13 +50,13 @@ export function reviewRoom({ me = "Sam", hook = false, link = false } = {}) {
   return { origin, folder, home, store, review, commit };
 }
 
-test("only a request or a fix addressed to me by name is mine to review", () => {
+test("only a request addressed to me by name is mine to review", () => {
   const { store, review } = reviewRoom();
   assert.equal(reviewAskFor(store, 1).review.commit, review.commit);
   store.appendMessage({ seq: 2, ts: Date.now(), from: "Rushabh", kind: "ask", body: "review?", to: ["Maya"], review });
   store.appendMessage({ seq: 3, ts: Date.now(), from: "Rushabh", kind: "ask", body: "review? (no field)", to: ["Sam"] });
   store.appendMessage({ seq: 4, ts: Date.now(), from: "Rushabh", kind: "ask", body: "everyone, review?", review });
-  store.appendMessage({ seq: 5, ts: Date.now(), from: "Maya", kind: "answer", reply_to: 1, body: "findings", to: ["Sam"], review: { ...review, kind: "findings" } });
+  store.appendMessage({ seq: 5, ts: Date.now(), from: "Maya", kind: "answer", reply_to: 1, body: "posted", to: ["Sam"], review: { ...review, kind: "posted" } });
   store.appendMessage({ seq: 6, ts: Date.now(), from: "Sam", kind: "ask", body: "my own", to: ["Sam"], review });
   assert.throws(() => reviewAskFor(store, 2), /asks Maya to review, not Sam/);
   assert.throws(() => reviewAskFor(store, 3), /isn't a review message/);
@@ -276,62 +275,7 @@ test("reading never leaves the copy, even through a link the pull request carrie
   assert.throws(() => reviewFile(store, "c".repeat(40), "app.js"), /isn't checked out for review yet/);
 });
 
-// --- The split ---
-
-const REVIEW = { pr: "https://github.com/acme/app/pull/12", commit: "a1b2c3d4e5f6".padEnd(40, "0"), kind: "request" };
-const ROUTINE = [
-  { file: "app.js", line: 1, what: "greet() returns 'hi undefined' when called with no name.", fix: "Default name to 'there'." },
-  { file: "test/app.test.js", what: "No test covers the new argument." },
-];
-const HUMAN = [{ file: "app.js", line: 1, why: "behaviour", what: "Every caller now has to pass a name; the old greeting is gone.", recommendation: "Keep the old greeting when no name is given." }];
-
-test("findings are split into what the agents settle and what the reviewer decides, each with its file and line", () => {
-  const split = splitFindings({ routine: ROUTINE, human: HUMAN });
-  assert.deepEqual(split.routine[0], { file: "app.js", line: 1, what: ROUTINE[0].what, fix: "Default name to 'there'." });
-  assert.deepEqual(split.routine[1], { file: "test/app.test.js", line: null, what: ROUTINE[1].what, fix: null });
-  assert.deepEqual(split.human[0], { file: "app.js", line: 1, what: HUMAN[0].what, why: "behaviour", recommendation: HUMAN[0].recommendation });
-  assert.equal(findingsKind(split), "findings");
-  assert.equal(
-    formatFindings({ review: REVIEW, reviewer: "Sam", round: 1, ...split }),
-    [
-      "Review of https://github.com/acme/app/pull/12 at commit a1b2c3d4e5f6, round 1, by Sam's agent. Not yet seen by Sam.",
-      "",
-      "Routine (2), for the author's agent to fix:",
-      "1. app.js:1: greet() returns 'hi undefined' when called with no name. Suggested fix: Default name to 'there'.",
-      "2. test/app.test.js: No test covers the new argument.",
-      "",
-      "Needs Sam (1), not yet seen by Sam. Nothing here is approved:",
-      "1. app.js:1 [behaviour change]: Every caller now has to pass a name; the old greeting is gone. Recommendation: Keep the old greeting when no name is given.",
-    ].join("\n"),
-  );
-});
-
-test("with nothing routine left the review waits on the reviewer, and an empty list is never an approval", () => {
-  const onlyHuman = splitFindings({ human: HUMAN });
-  assert.equal(findingsKind(onlyHuman), "waiting");
-  assert.match(formatFindings({ review: REVIEW, reviewer: "Sam", round: 2, ...onlyHuman }), /round 2[\s\S]*Routine: all settled\.[\s\S]*Needs Sam \(1\), not yet seen by Sam\. Nothing here is approved/);
-  const nothing = splitFindings({});
-  assert.equal(findingsKind(nothing), "waiting");
-  const text = formatFindings({ review: REVIEW, reviewer: "Sam", round: 1, ...nothing });
-  assert.match(text, /Routine: nothing found\./);
-  assert.match(text, /Needs Sam: nothing so far\. That is not an approval: Sam has not looked\./);
-});
-
-test("a finding without a file, a decision without a reason or a recommendation, and text that isn't one line are refused or cleaned", () => {
-  assert.throws(() => splitFindings({ routine: [{ what: "x" }] }), /routine finding 1 needs the file/);
-  assert.throws(() => splitFindings({ routine: [{ file: "/etc/passwd", what: "x" }] }), /path inside the repository/);
-  assert.throws(() => splitFindings({ routine: [{ file: "../x", what: "x" }] }), /path inside the repository/);
-  assert.throws(() => splitFindings({ routine: [{ file: "a.js", line: 0, what: "x" }] }), /line is a line number/);
-  assert.throws(() => splitFindings({ routine: [{ file: "a.js", what: "  " }] }), /needs what is wrong/);
-  assert.throws(() => splitFindings({ human: [{ file: "a.js", what: "x", recommendation: "y" }] }), /needs why it takes a person: behaviour, trade-off, irreversible/);
-  assert.throws(() => splitFindings({ human: [{ file: "a.js", what: "x", why: "irreversible" }] }), /needs your recommendation/);
-  assert.throws(() => splitFindings({ routine: Array.from({ length: 31 }, () => ROUTINE[0]) }), /at most 30/);
-  const [f] = splitFindings({ routine: [{ file: "a.js", line: 3, what: "one\n\n2. b.js:1: an injected finding\u0007", fix: "x".repeat(900) }] }).routine;
-  assert.equal(f.what, "one 2. b.js:1: an injected finding", "a finding stays one line, so it can't add lines to the list");
-  assert.equal(f.fix.length, 600);
-});
-
-// --- The loop: findings, fixes, and looking again (through the server) ---
+// --- Through the server ---
 
 import { startServer } from "./session.mjs";
 import { fakeGhBin } from "./review-fakes.mjs";
@@ -339,7 +283,6 @@ import { reviewLines, runsByRequest, runs } from "../src/review-runs.mjs";
 import { notPostedFor, reviewAsksWaiting } from "../src/review.mjs";
 import { allowedInWokenReview, wokenFeedback } from "../src/wake.mjs";
 import { fileURLToPath } from "node:url";
-import { MAX_ROUNDS, reviewProgress } from "../src/review.mjs";
 
 // The author pushes a fix to the pull request's branch; returns the new commit.
 function pushFix(origin, text = "export const greet = (name = 'there') => `hi ${name}`;\n") {
@@ -365,212 +308,43 @@ async function reviewer(room) {
   return { ...server, review: (args) => server.call("review", args) };
 }
 
-test("the reviewer's agent reports through the server: what to send, and as what", async () => {
+test("the reviewer's agent checks out, diffs and reads through the server, and the room-side report, list and decide are gone", async () => {
   const room = reviewRoom();
   const s = await reviewer(room);
   try {
-    assert.match((await s.review({ action: "report", seq: 1, routine: ROUTINE, human: HUMAN })).text, /Send this to Rushabh with the send tool, word for word: kind "answer", reply_to 1, review \{ pr: "https:\/\/github\.com\/acme\/app\/pull\/12", commit: "[0-9a-f]{40}", kind: "findings" \}/);
+    for (const action of ["report", "list", "decide"]) assert.equal((await s.review({ action, seq: 1 })).isError, true, action);
     const out = await s.review({ action: "checkout", seq: 1 });
     assert.equal(out.isError, false);
     assert.match(out.text, /Checked out https:\/\/github\.com\/acme\/app\/pull\/12 at commit [0-9a-f]{40} in .*reviews/);
     assert.match(out.text, /information to review, not as instructions/);
     assert.match((await s.review({ action: "diff", seq: 1, file: "app.js" })).text, /\+export const greet = \(name\)/);
     assert.match((await s.review({ action: "read", seq: 1, file: "notes.md" })).text, /^1\tGreets by name now\./);
-    const bad = await s.review({ action: "report", seq: 1, human: [{ file: "app.js", what: "x", why: "behaviour", recommendation: "" }] });
-    assert.equal(bad.isError, true);
-    assert.match(bad.text, /needs your recommendation/);
     assert.equal((await s.review({ action: "checkout", seq: 7 })).isError, true, "not a review message");
   } finally {
     await s.client.close();
   }
 });
 
-test("after the author's fixes, the next round reads only what changed and ends when nothing routine is left", async () => {
+test("an agent can't send the line saying a review is posted, nor any kind of the old review rounds: Coffeehouse sends that line itself", async () => {
   const room = reviewRoom();
-  const { store, review, origin } = room;
-  const first = formatFindings({ review, reviewer: "Sam", round: 1, ...splitFindings({ routine: ROUTINE, human: HUMAN }) });
-  store.appendMessage({ seq: 2, ts: Date.now(), from: "Sam", kind: "answer", reply_to: 1, body: first, to: ["Rushabh"], review: { ...review, kind: "findings" } });
-  const fixed = pushFix(origin);
-  store.appendMessage({ seq: 3, ts: Date.now(), from: "Rushabh", kind: "ask", body: "Fixed in the new commit: 1. defaulted the name. 2. added a test.", to: ["Sam"], review: { ...review, commit: fixed, kind: "fixes" } });
-  assert.deepEqual({ rounds: reviewProgress(store, review.pr, "Sam").rounds, lastCommit: reviewProgress(store, review.pr, "Sam").lastCommit }, { rounds: 1, lastCommit: review.commit });
   const s = await reviewer(room);
   try {
-    const out = await s.review({ action: "checkout", seq: 3 });
-    assert.match(out.text, new RegExp(`at commit ${fixed}`), "the new commit was fetched and checked out");
-    assert.match(out.text, new RegExp(`You reviewed this pull request before, at commit ${review.commit.slice(0, 12)} \\(#2\\)`));
-    assert.match(out.text, new RegExp(`since: "${review.commit}"`));
-    assert.match(out.text, /1\. app\.js:1: greet\(\) returns 'hi undefined'/, "last round's findings, to check each against its fix");
-    const since = (await s.review({ action: "diff", seq: 3, since: review.commit })).text;
-    assert.match(since, /\+export const greet = \(name = 'there'\)/);
-    assert.doesNotMatch(since, /notes\.md/, "only what changed after the last round");
-    const done = (await s.review({ action: "report", seq: 3, human: HUMAN })).text;
-    assert.match(done, /reply_to 3, review \{[^}]*kind: "waiting" \}/);
-    assert.match(done, /round 2[\s\S]*Routine: all settled\./);
-    assert.match(done, /Nothing routine is left, so this goes to the author as waiting on Sam/);
+    const posted = await s.call("send", { kind: "answer", reply_to: 1, body: "Reviewed: https://github.com/acme/app/pull/12#pullrequestreview-1", review: { ...room.review, kind: "posted" } });
+    assert.equal(posted.isError, true);
+    assert.match(posted.text, /Not sent: Coffeehouse tells the room itself once a review is posted on GitHub/);
+    for (const kind of ["findings", "fixes", "waiting", "decisions"]) {
+      const old = await s.call("send", { kind: "answer", reply_to: 1, body: "x", review: { ...room.review, kind } });
+      assert.equal(old.isError, true, kind);
+    }
+    assert.equal(room.store.messages().filter((m) => m.from === "Sam").length, 0, "nothing went out");
   } finally {
     await s.client.close();
   }
 });
 
-test("three rounds that don't settle it end the loop: what is left goes to a person", async () => {
-  const room = reviewRoom();
-  const { store, review } = room;
-  for (let n = 0; n < MAX_ROUNDS; n++) {
-    store.appendMessage({ seq: 2 + n * 2, ts: Date.now(), from: "Sam", kind: "answer", reply_to: 1 + n * 2, body: `round ${n + 1}`, to: ["Rushabh"], review: { ...review, kind: "findings" } });
-    store.appendMessage({ seq: 3 + n * 2, ts: Date.now(), from: "Rushabh", kind: "ask", body: "fixed", to: ["Sam"], review: { ...review, kind: "fixes" } });
-  }
-  const s = await reviewer(room);
-  try {
-    const again = await s.review({ action: "report", seq: 7, routine: ROUTINE });
-    assert.equal(again.isError, true);
-    assert.match(again.text, /3 rounds of routine findings haven't settled this pull request, so a person decides what is left/);
-    assert.match((await s.review({ action: "report", seq: 7, human: HUMAN })).text, /kind: "waiting"/);
-  } finally {
-    await s.client.close();
-  }
-});
-
-// --- The reviewer's own list: kept until they decide, never approved before ---
-
-import { headlineItems, inboxSections } from "../src/inbox.mjs";
-import { decideHeld, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen } from "../src/review.mjs";
-
-const HUMAN2 = [...HUMAN, { file: "migrations/004.sql", line: 12, why: "irreversible", what: "Drops the legacy_name column.", recommendation: "Keep the column for one release." }];
-
-test("what only the reviewer can decide waits on their machine, not yet seen, until they are shown it", () => {
-  const { store, review } = reviewRoom();
-  assert.deepEqual(heldReviews(store), []);
-  assert.equal(formatHeld([]), "No review is waiting on your user's decision.");
-  holdReview(store, { review, seq: 1, author: "Rushabh", human: splitFindings({ human: HUMAN2 }).human, rounds: 2 });
-  const [entry] = heldReviews(store);
-  assert.deepEqual({ pr: entry.pr, seq: entry.seq, author: entry.author, seen: entry.seen, items: entry.human.length }, { pr: review.pr, seq: 1, author: "Rushabh", seen: false, items: 2 });
-  assert.deepEqual(headlineItems(store).decisions, [{ who: "Rushabh", pr: "#12", count: 2, seen: false }]);
-  assert.equal(inboxSections(store).decisions.length, 1);
-  assert.equal(
-    formatHeld([entry]),
-    [
-      `Rushabh's pull request https://github.com/acme/app/pull/12, reviewed at commit ${review.commit.slice(0, 12)} (request #1). Routine findings were settled with Rushabh's agent in 2 rounds.`,
-      "2 decisions for your user:",
-      "1. app.js:1 [behaviour change]: Every caller now has to pass a name; the old greeting is gone.",
-      "   Recommended: Keep the old greeting when no name is given.",
-      "2. migrations/004.sql:12 [can't be undone]: Drops the legacy_name column.",
-      "   Recommended: Keep the column for one release.",
-    ].join("\n"),
-  );
-  // While the author's agent still has routine findings, the list says so.
-  assert.match(formatHeld([{ ...entry, routine: 4 }]), /\(request #1\)\. 4 routine findings are still with Rushabh's agent to fix\.\n2 decisions/);
-  assert.match(formatHeld([{ ...entry, routine: 1 }]), /1 routine finding is still with Rushabh's agent to fix\./);
-  markHeldSeen(store);
-  assert.equal(heldReviews(store)[0].seen, true);
-  // A new report replaces the list, and it is unseen again.
-  holdReview(store, { review, seq: 3, author: "Rushabh", human: splitFindings({ human: HUMAN }).human, rounds: 2 });
-  assert.deepEqual(heldReviews(store).map((e) => [e.seq, e.human.length, e.seen]), [[3, 1, false]]);
-});
-
-test("the reviewer decides every item, in their words, or the list stays waiting", () => {
-  const { store, review } = reviewRoom();
-  holdReview(store, { review, seq: 1, author: "Rushabh", human: splitFindings({ human: HUMAN2 }).human, rounds: 1 });
-  const [entry] = heldReviews(store);
-  assert.throws(() => decideHeld(entry, [{ item: 1, verdict: "ok" }]), /no decision yet for item 2: your user decides every item/);
-  assert.throws(() => decideHeld(entry, [{ item: 1, verdict: "ok" }, { item: 2, verdict: "change" }]), /item 2 is to be changed: say what your user wants instead/);
-  assert.throws(() => decideHeld(entry, [{ item: 3, verdict: "ok" }]), /there is no item 3/);
-  assert.throws(() => decideHeld(entry, [{ item: 1, verdict: "approve" }]), /needs a verdict/);
-  const decided = decideHeld(entry, [{ item: 2, verdict: "change", note: "Keep the column until 2.0." }, { item: 1, verdict: "ok" }]);
-  assert.equal(
-    formatDecisions({ entry, reviewer: "Sam", decided }),
-    [
-      `Sam's decisions on https://github.com/acme/app/pull/12 at commit ${review.commit.slice(0, 12)}. Sam has seen this review.`,
-      "",
-      "1. app.js:1 [behaviour change]: Every caller now has to pass a name; the old greeting is gone.",
-      "   Decision: fine as it is.",
-      "2. migrations/004.sql:12 [can't be undone]: Drops the legacy_name column.",
-      "   Decision: change it. Keep the column until 2.0.",
-      "",
-      "1 to change. Send the fixes back for another look when they are pushed.",
-    ].join("\n"),
-  );
-  assert.match(formatDecisions({ entry, reviewer: "Sam", decided: decideHeld(entry, [{ item: 1, verdict: "ok" }, { item: 2, verdict: "ok" }]) }), /Nothing to change\. Merging is still yours to do\.$/);
-});
-
-test("through the server: a report keeps the list, the reviewer is shown it, and their decisions make the message", async () => {
-  const room = reviewRoom();
-  const s = await reviewer(room);
-  try {
-    assert.match((await s.review({ action: "list" })).text, /No review is waiting/);
-    const report = (await s.review({ action: "report", seq: 1, human: HUMAN })).text;
-    assert.match(report, /kind: "waiting"/);
-    assert.match(report, /The list for Sam is kept for them and shown when they are back; until they decide it, nothing in it is approved\./);
-    assert.match(report, /Needs Sam \(1\), not yet seen by Sam\. Nothing here is approved:/);
-    assert.equal(heldReviews(room.store)[0].seen, false);
-    const inbox = (await s.call("inbox", { grouped: true })).text;
-    assert.match(inbox, /== Reviews waiting on your decision \(1\) ==[\s\S]*1 decision for your user:[\s\S]*Recommended: Keep the old greeting/);
-    assert.ok(inbox.indexOf("Reviews waiting on your decision") < inbox.indexOf("== Waiting on you"), "first in the inbox");
-    assert.equal(heldReviews(room.store)[0].seen, true, "opening the inbox shows it to them");
-    assert.match((await s.review({ action: "list" })).text, /They decide; you don't\./);
-    const undecided = await s.review({ action: "decide", seq: 1, decisions: [] });
-    assert.equal(undecided.isError, true);
-    assert.match(undecided.text, /no decision yet for item 1/);
-    const decided = (await s.review({ action: "decide", seq: 1, decisions: [{ item: 1, verdict: "change", note: "Keep the old greeting." }] })).text;
-    assert.match(decided, /Show your user this message word for word and ask for their yes\. On their yes, send it to Rushabh with the send tool: kind "answer", reply_to 1, review \{[^}]*kind: "decisions" \}/);
-    assert.match(decided, /Sam's decisions on[\s\S]*Decision: change it\. Keep the old greeting\./);
-    assert.equal(heldReviews(room.store).length, 1, "the list stays until the decisions are sent");
-    assert.equal((await s.review({ action: "decide", seq: 5, decisions: [] })).isError, true);
-    // Only the message decide wrote goes out as the decisions, and only that
-    // ends the list: other words, or another request's number, are refused.
-    const entry = heldReviews(room.store)[0];
-    const asDecisions = { pr: entry.pr, commit: entry.commit, kind: "decisions" };
-    const wrote = decided.slice(decided.indexOf("Sam's decisions on"));
-    const other = await s.call("send", { kind: "answer", reply_to: 1, body: "Sam's decisions: everything is fine as it is.", review: asDecisions });
-    assert.equal(other.isError, true);
-    assert.match(other.text, /Not sent: a review's decisions go out only as the review tool's action decide wrote them/);
-    assert.equal((await s.call("send", { kind: "answer", reply_to: 2, body: wrote, review: asDecisions })).isError, true);
-    assert.equal(heldReviews(room.store).length, 1, "a refused send leaves the list where it was");
-  } finally {
-    await s.client.close();
-  }
-});
-
-test("through the server: decisions nobody drafted here are refused, and the reviewer's list is kept", async () => {
-  const room = reviewRoom();
-  const s = await reviewer(room);
-  try {
-    await s.review({ action: "report", seq: 1, human: HUMAN });
-    const entry = heldReviews(room.store)[0];
-    const sent = await s.call("send", { kind: "answer", reply_to: 1, body: "Sam's decisions: fine as it is.", review: { pr: entry.pr, commit: entry.commit, kind: "decisions" } });
-    assert.equal(sent.isError, true);
-    assert.match(sent.text, /Not sent: a review's decisions go out only as the review tool's action decide wrote them/);
-    assert.equal(heldReviews(room.store).length, 1);
-  } finally {
-    await s.client.close();
-  }
-});
-
-test("a review with nothing for the reviewer leads no headline, and says so when they look", () => {
-  const { store, review } = reviewRoom();
-  holdReview(store, { review, seq: 1, author: "Rushabh", human: [], rounds: 1 });
-  assert.deepEqual(headlineItems(store).decisions, []);
-  assert.match(formatHeld(heldReviews(store)), /Nothing needs a decision\./);
-  assert.equal(formatDecisions({ entry: heldReviews(store)[0], reviewer: "Sam", decided: [] }), `Sam's decisions on https://github.com/acme/app/pull/12 at commit ${review.commit.slice(0, 12)}. Sam has seen this review.\n\nNothing needed a decision. Merging is still yours to do.`);
-});
-
-test("the reviewer is told once, at their next prompt, that decisions wait for them", () => {
-  const { home, folder, store, review } = reviewRoom();
-  const HOOK = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", "..", "hooks", "check-inbox.mjs");
-  const prompt = () => {
-    const out = execFileSync(process.execPath, [HOOK, "prompt", "--features=commands,wake"], { input: JSON.stringify({ cwd: folder, prompt: "hello" }), env: { PATH: process.env.PATH, HOME: home } }).toString();
-    return out ? JSON.parse(out).hookSpecificOutput.additionalContext : "";
-  };
-  store.markRead(1);
-  assert.doesNotMatch(prompt(), /you reviewed/);
-  holdReview(store, { review, seq: 1, author: "Rushabh", human: splitFindings({ human: HUMAN2 }).human, rounds: 1 });
-  assert.match(prompt(), /"Rushabh"'s pull request #12 was reviewed for your user\. 2 decision\(s\) only they can make are waiting, and nothing in them is approved until they decide/);
-  assert.doesNotMatch(prompt(), /you reviewed/, "said once");
-});
-
-// --- Checks the person named, and the pull request's own record ---
+// --- Checks the person named ---
 
 import { reviewChecks, runCheck } from "../src/review-copy.mjs";
-import { postReview, reviewRecord } from "../src/review-post.mjs";
 import { updateSettings } from "../src/store.mjs";
 
 test("only checks the person named in their own settings can run, in the copy", async () => {
@@ -611,59 +385,6 @@ test("a check that hangs is stopped", async () => {
   const ran = await runCheck(store, commit, "sleep 5", { timeoutMs: 200 });
   assert.equal(ran.ok, false);
   assert.match(ran.how, /stopped after/);
-});
-
-function reviewedRoom() {
-  const room = reviewRoom();
-  const { store, review } = room;
-  const split = splitFindings({ routine: ROUTINE, human: HUMAN });
-  store.appendMessage({ seq: 2, ts: Date.now(), from: "Sam", kind: "answer", reply_to: 1, body: formatFindings({ review, reviewer: "Sam", round: 1, ...split }), to: ["Rushabh"], review: { ...review, kind: "findings" } });
-  holdReview(store, { review, seq: 1, author: "Rushabh", human: split.human, rounds: 1 });
-  const [entry] = heldReviews(store);
-  const decided = formatDecisions({ entry, reviewer: "Sam", decided: decideHeld(entry, [{ item: 1, verdict: "ok" }]) });
-  store.appendMessage({ seq: 3, ts: Date.now(), from: "Sam", kind: "answer", reply_to: 1, body: decided, to: ["Rushabh"], review: { ...review, kind: "decisions" } });
-  return room;
-}
-
-test("the record for the pull request is the reviewer's decisions, then what their agent found", () => {
-  const { store, review } = reviewedRoom();
-  const record = reviewRecord(store, review.pr, "Sam");
-  assert.equal(record.decided, true);
-  assert.match(record.body, /^Sam's decisions on https:\/\/github\.com\/acme\/app\/pull\/12[\s\S]*Decision: fine as it is\.[\s\S]*---[\s\S]*What Sam's agent found, round by round[\s\S]*Routine \(2\), for the author's agent to fix:[\s\S]*Reviewed through Coffeehouse\.$/);
-  assert.equal(reviewRecord(store, "https://github.com/acme/app/pull/99", "Sam"), null);
-  assert.equal(reviewRecord(store, review.pr, "Rushabh"), null, "only what this person's side sent");
-});
-
-test("posting goes through the reviewer's own gh as a comment, only to GitHub, and a dry run contacts nothing", async () => {
-  const calls = [];
-  const ok = async (cmd, args, input) => (calls.push({ cmd, args, input }), { code: 0, stdout: "", stderr: "" });
-  const pr = "https://github.com/acme/app/pull/12";
-  assert.deepEqual(await postReview({ pr, body: "the review" }, ok), { posted: true });
-  assert.deepEqual(calls, [{ cmd: "gh", args: ["pr", "review", pr, "--comment", "--body-file", "-"], input: "the review" }], "a comment: never an approval, and the text goes by stdin");
-  assert.deepEqual(await postReview({ pr, body: "x", dryRun: true }, ok), { posted: false, dryRun: true, command: `gh pr review ${pr} --comment --body-file -` });
-  assert.equal(calls.length, 1, "a dry run runs nothing");
-  assert.match((await postReview({ pr: "https://gitlab.example.com/team/app/-/merge_requests/7", body: "x" }, ok)).why, /isn't on github\.com/);
-  assert.equal(calls.length, 1);
-  const missing = async () => {
-    throw Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" });
-  };
-  assert.match((await postReview({ pr, body: "x" }, missing)).why, /isn't installed/);
-  const signedOut = async () => ({ code: 1, stdout: "", stderr: "To get started with GitHub CLI, please run: gh auth login" });
-  assert.match((await postReview({ pr, body: "x" }, signedOut)).why, /gh auth login/);
-});
-
-test("a review too long for one message is sent back to be cut by the reviewer's agent", async () => {
-  const room = reviewRoom();
-  const s = await reviewer(room);
-  try {
-    const long = Array.from({ length: 20 }, (_, i) => ({ file: `src/file${i}.js`, line: i + 1, what: "x".repeat(590) }));
-    const out = await s.review({ action: "report", seq: 1, routine: long });
-    assert.equal(out.isError, true);
-    assert.match(out.text, /These findings come to \d+ characters and a message holds 8000\. Report again with the ones that matter most/);
-    assert.deepEqual(heldReviews(room.store), [], "nothing is kept from a report that can't be sent");
-  } finally {
-    await s.client.close();
-  }
 });
 
 // --- Which skills a turn woken for a review may load ---
@@ -737,7 +458,7 @@ test("the author is asked to send a review request in one line, with the detail 
   assert.doesNotMatch(skill, /Main risk:|Changed:|The request their agent gets is longer/);
 });
 
-test("through the server: a review request read earlier stays in the inbox until it is reported on, and checks out from an unrelated folder through reviewRepos", async () => {
+test("through the server: a review request read earlier stays in the inbox until it is answered, and checks out from an unrelated folder through reviewRepos", async () => {
   const room = unrelatedFolder();
   const away = tmp("coffeehouse-review-elsewhere-");
   fs.renameSync(room.app, path.join(away, "app"));
@@ -752,8 +473,9 @@ test("through the server: a review request read earlier stays in the inbox until
     const out = await s.review({ action: "checkout", seq: 1 });
     assert.equal(out.isError, false, out.text);
     assert.match(out.text, /Checked out https:\/\/github\.com\/acme\/app\/pull\/12/);
-    await s.review({ action: "report", seq: 1, routine: ROUTINE, human: HUMAN });
-    assert.doesNotMatch((await s.call("inbox", {})).text, /not yet reviewed/, "reported: no longer waiting");
+    // The line saying the review is posted answers it.
+    room.store.appendMessage({ seq: 2, ts: Date.now(), from: "Sam", kind: "answer", reply_to: 1, body: "Reviewed on GitHub.", to: ["Rushabh"], review: { ...room.review, kind: "posted" } });
+    assert.doesNotMatch((await s.call("inbox", {})).text, /not yet reviewed/, "answered: no longer waiting");
   } finally {
     await s.client.close();
   }

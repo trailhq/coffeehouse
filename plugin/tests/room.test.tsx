@@ -2202,11 +2202,11 @@ test('outside the desktop app Review this PR fills the box to review in this cha
   await ui.unmount()
 })
 
-test('a pull request link is named by its number, and a recheck says recheck', async () => {
+test('a pull request link is named by its number', async () => {
   expect(prLabel('https://github.com/acme/app/pull/142')).toBe('PR #142')
   expect(prLabel('https://gitlab.com/acme/app/-/merge_requests/7')).toBe('PR #7')
   expect(prLabel('https://example.com/acme/app')).toBe('a pull request')
-  expect(reviewPrompt('new', { from: 'Maya', pr: 'PR #9', seq: 3, recheck: true })).toContain('Start a new chat now to recheck PR #9 for Maya')
+  expect(reviewPrompt('new', { from: 'Maya', pr: 'PR #9', seq: 3 })).toContain('Start a new chat now to review PR #9 for Maya')
 })
 
 // Handing a coffeehouse over (hand-over.ts): the offered member answers in

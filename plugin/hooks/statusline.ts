@@ -111,15 +111,8 @@ type Status = {
   // before Needs you.
   notesForMe?: (Quoted & { kind?: string })[]
   needsYouCount?: number
-  // Reviews my agent did where items wait on my decision: whose pull
-  // request and how many items. Absent from hooks before reviews.
-  // `pr`: the pull request as "#12"; absent from hooks before it.
-  decisions?: { who: string; pr?: string; count: number; seen: boolean }[]
-  // The pull requests being reviewed in the background, the one under way
-  // first, and those with nothing left to fix or decide. `reviewsToStart`:
-  // one waits for a session to start it (server/src/background.mjs).
-  reviewing?: string[]
-  ready?: string[]
+  // `reviewsToStart`: a review waits for a session to start it
+  // (server/src/review-runs.mjs).
   reviewsToStart?: boolean
   // This person's reviews in a tmux session of their own, from the last day
   // (server/src/review-runs.mjs): where each stands, and the tmux session it
@@ -285,9 +278,7 @@ type Mode = 'draft' | 'answer' | null
 // submitted).
 // `wakeNext`, `wakeNow`: the message a wake was claimed for, pending and in
 // its turn, by which the hook script knows where that turn starts.
-// `reviewer`: this whole session is a background reviewer, for that request
-// (server/src/background.mjs): every turn of it is held as a woken review's.
-type Unattended = { reviewer?: number; next: Mode; now: Mode; reviewNext: boolean; reviewNow: boolean; rulesDue?: { text: string; at: number } | null; waited?: { seq: number; polls: number }; wakeNext?: number | null; wakeNow?: number | null }
+type Unattended = { next: Mode; now: Mode; reviewNext: boolean; reviewNow: boolean; rulesDue?: { text: string; at: number } | null; waited?: { seq: number; polls: number }; wakeNext?: number | null; wakeNow?: number | null }
 
 // The only tools a woken turn may call: Coffeehouse's own reading and replying,
 // and ToolSearch, which loads them. Everything else, from a shell command to
@@ -520,18 +511,12 @@ export function headline(s: Status): Headline | undefined {
   // Who is in the room is always said: it leads when nothing else does, and
   // is the last note otherwise.
   const here = presence(s)
-  // Reviews: what waits on my decision, what is ready to approve, and what is
-  // being reviewed in the background. Each leads in its place below; the ones
-  // that don't are said in a note.
-  const decisions = s.decisions ?? []
-  const items = decisions.reduce((n, d) => n + d.count, 0)
-  const numbers = decisions.every(d => d.pr) ? [...new Set(decisions.map(d => d.pr!))] : []
+  // Reviews in sessions of their own: what waits on me, and what is under way
+  // or just posted. Each leads in its place below; the ones that don't are
+  // said in a note.
   const runs = (Array.isArray(s.reviews) ? s.reviews : []).filter(r => r && typeof r.pr === 'string' && typeof r.state === 'string')
   const runsIn = (states: string[]) => states.flatMap(st => runs.filter(r => r.state === st)).map(r => ({ ...reviewRunLine(r)!, state: r.state }))
   const reviews = {
-    decide: !items ? '' : numbers.length ? `${namesInWords(numbers)} ${numbers.length === 1 ? 'needs' : 'need'} ${items} ${items === 1 ? 'decision' : 'decisions'} from you` : `${items} ${items === 1 ? 'review decision' : 'review decisions'} for ${someNames(decisions.map(d => d.who))} ${items === 1 ? 'waits' : 'wait'} on you`,
-    ready: !s.ready?.length ? '' : `${s.ready.length > 2 && s.ready.length < 6 ? s.ready.join(', ') : namesInWords(s.ready)} ${s.ready.length === 1 ? 'is' : 'are'} ready for you to approve`,
-    going: !s.reviewing?.length ? '' : `Reviewing ${s.reviewing[0]} in the background${s.reviewing.length > 1 ? `, ${s.reviewing.length - 1} more after it` : ''}`,
     // Reviews in tmux: the first that waits on the person, and the others;
     // the first under way or just posted, and the others.
     act: runsIn(REVIEW_RUNS_TO_ACT)[0]?.lead ?? '',
@@ -578,16 +563,6 @@ export function headline(s: Status): Headline | undefined {
     const where = away.ask.room && away.ask.room !== 'main' ? `${away.house} #${away.ask.room}` : away.house
     return { ...restOf, ...(besides ? { elsewhere: besides } : {}), icon: '↩', tone: 'news', lead: `${away.ask.from} asked you in ${where}`, quote: away.ask.quote, notes: below('answered', 'waiting') }
   }
-  // A review my agent did: what is left is mine alone to decide, and the
-  // author is waiting on it.
-  if (reviews.decide) {
-    leads = 'decide'
-    return { ...rest, lead: reviews.decide, icon: '↩', tone: 'attention', tail: "Say 'show reviews'", notes: below('answered', 'waiting') }
-  }
-  if (reviews.ready) {
-    leads = 'ready'
-    return { ...rest, lead: reviews.ready, icon: '✓', tone: 'news', notes: below('answered', 'waiting') }
-  }
   // A review in tmux that waits on the person: to trust its folder, to say
   // post, or to look at why it stopped.
   if (reviews.act) {
@@ -632,10 +607,6 @@ export function headline(s: Status): Headline | undefined {
   if (joined.length) {
     const action = joined.length === 1 ? `Welcome ${joined[0]}` : 'Welcome them'
     return { ...rest, icon: '●', lead: `${someNames(joined)} joined the coffeehouse`, tone: 'news', notes: below('answered', 'waiting'), action, welcome: joined }
-  }
-  if (reviews.going) {
-    leads = 'going'
-    return { ...rest, lead: reviews.going, icon: '●', tone: 'quiet', notes: below('answered', 'waiting') }
   }
   if (reviews.under) {
     leads = 'under'
@@ -1003,33 +974,20 @@ export function namesHouse(e: unknown): boolean {
   const house = (e as { house?: unknown }).house
   return house !== undefined && house !== null && !(typeof house === 'string' && house.trim() === '')
 }
-export const WOKEN_REVIEW_KINDS = ['findings', 'waiting']
 export const WOKEN_REVIEW_REFUSAL =
-  "with nobody at the keyboard, the only review message that can be sent is your own review's findings. A reviewer's decisions are your user's to make and to send: leave the list for them."
+  'with nobody at the keyboard, no review message can be sent: hand a finished review in with the review tool (submit), and Coffeehouse posts it and tells the room itself.'
 
 // What "answered without you" says in the transcript. An answer is shown
 // word for word, whatever its length: that is what the person was promised
-// when they turned answering without them on (principle 3). Only a review is
-// said in one line, with its counts: its text is the agent's findings for
-// another agent, and what the person must read is their own list.
-export function sentWithoutYou(e: { reply_to?: unknown; to?: unknown; body?: unknown; review?: unknown }): string {
-  // An answer goes to whoever asked; `to` is there only when the agent named them.
-  const to = Array.isArray(e.to) && e.to.length ? ` to ${e.to.map(String).join(', ')}` : ''
-  const review = e.review as { pr?: unknown } | undefined
-  if (review && typeof review === 'object' && typeof review.pr === 'string') {
-    const body = String(e.body ?? '')
-    const routine = body.match(/Routine \((\d+)\)/)?.[1] ?? '0'
-    const held = body.match(/Needs [^()]{1,80} \((\d+)\)/)?.[1] ?? '0'
-    const n = (count: string, one: string, many: string) => `${count} ${count === '1' ? one : many}`
-    return `Coffeehouse sent your agent's review of ${review.pr}${to} without you (answering #${String(e.reply_to)}): ${n(routine, 'routine finding', 'routine findings')} for their agent, ${n(held, 'decision', 'decisions')} kept for you. /coffeehouse:inbox shows your decisions and what was sent.`
-  }
+// when they turned answering without them on (principle 3).
+export function sentWithoutYou(e: { reply_to?: unknown; body?: unknown }): string {
   return `Coffeehouse answered #${String(e.reply_to)} without you: ${String(e.body ?? '')}`
 }
 
 // For a wake that carries a request to review a pull request. The same words
 // as in server/src/wake.mjs.
 const REVIEW_STEPS =
-  `A message marked [review request] or [review fixes] asks me to review a pull request, and I want that done without waiting for me; the inbox tool shows it until it is answered, even once read. Follow the coffeehouse skill's Reviews steps: ` +
+  `A message marked [review request] asks me to review a pull request, and I want that done without waiting for me; the inbox tool shows it until it is answered, even once read. Follow the coffeehouse skill's Reviews steps: ` +
   `review checkout, read the code in the copy it gives you, run the checks I named if it lists any (review check), then hand the finished review in with review submit: its text, any comments on lines, and your verdict in words. If I have a skill of my own for reviewing code, load it with the Skill tool before you read the code and review the way it says; if it is refused, say so in one line and review without it. ` +
   `Don't send the review, or anything about it, in the room yourself: Coffeehouse posts it on the pull request, or keeps it for my yes, and tells whoever asked in one line. `
 
@@ -1275,8 +1233,9 @@ function show($: EngineInterface, shown: Shown, next: Headline | undefined): voi
 async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typing'>, shown: Shown, unattended: Unattended): Promise<void> {
   let s = (await inbox($, ['status'])) as Status
   session.interactive ||= await inDesktopApp($)
-  // A review request goes to the background and never to this session, unless
-  // the background can't do it: then it wakes one below, as any message does.
+  // A review request goes to a review session of its own and never to this
+  // one, unless that can't be done (no tmux, or a run that failed): then it
+  // wakes one below, as any message does.
   if (s.reviewsToStart && session.interactive) {
     await inbox($, ['review-start', await sessionId($)])
     s = (await inbox($, ['status'])) as Status
@@ -1431,17 +1390,9 @@ export const headlineStartHooks: Hooks = on => {
     // A new session's clock for its first pull request (pr-time.ts).
     startPrClock()
     const started = await next(e)
-    if (e.isInteractive !== true) await noteReviewer($, state.unattended)
     await startHeadline($, e).catch(() => undefined)
     return started
   })
-}
-
-// Asks whether this session is a reviewer Coffeehouse started, by its id. If
-// that can't be read it isn't held, and its server then refuses every tool.
-async function noteReviewer($: EngineInterface, unattended: Unattended): Promise<void> {
-  const said = (await inbox($, ['reviewer', await sessionId($)]).catch(() => null)) as { seq?: unknown } | null
-  if (typeof said?.seq === 'number') unattended.reviewer = said.seq
 }
 
 // Whether the person is at this session, for the hook script (see
@@ -1595,11 +1546,7 @@ export const headlineHooks: Hooks = on => {
       draftedThisTurn = false
       sharePreviewedThisTurn = false
       // A pending wake stays pending through turns that aren't it.
-      if (unattended.reviewer !== undefined) {
-        unattended.now = 'answer'
-        unattended.reviewNow = true
-        unattended.wakeNow = unattended.reviewer
-      } else if (unattended.next && isWakeTurn(e.text)) {
+      if (unattended.next && isWakeTurn(e.text)) {
         unattended.now = unattended.next
         unattended.next = null
         unattended.reviewNow = unattended.reviewNext
@@ -1770,9 +1717,6 @@ export const headlineHooks: Hooks = on => {
     // Opening the inbox clears "answered for you", which only the person
     // reading it should; with nobody here, the plain list is read instead.
     // A turn that may run tools is shown only what marked people wrote.
-    // A background reviewer reads its request in the history: the inbox would
-    // mark everything in it as read in the person's own sessions.
-    if (unattended.reviewer !== undefined && INBOX_TOOL.test(e.tool)) return { deny: `coffeehouse: read #${unattended.reviewer} with the history tool. The inbox is your user's to read.` }
     if (INBOX_TOOL.test(e.tool)) {
       const turn = unattended.now === 'answer' && !unattended.reviewNow && typeof unattended.wakeNow === 'number' ? await actsTurn($, unattended.wakeNow) : null
       const acts = turn?.ok === true
@@ -1795,8 +1739,8 @@ export const headlineHooks: Hooks = on => {
       // An answer to a question is kept as a suggested reply on its card, not
       // sent: the person sends it with one press, or one yes in the chat.
       const { kind, body, reply_to } = e as { kind?: unknown; body?: unknown; reply_to?: unknown }
-      // A review's findings are not: a card sends a plain reply, and the
-      // review field would be lost. They are shown and wait for a yes.
+      // Not a message with a review field: a card sends a plain reply, and
+      // the field would be lost.
       const plain = (e as { review?: unknown }).review === undefined || (e as { review?: unknown }).review === null
       if (plain && kind === 'answer' && typeof reply_to === 'number' && typeof body === 'string' && body.trim()) {
         const kept = await inbox($, ['suggest', String(reply_to), body])
@@ -1810,16 +1754,12 @@ export const headlineHooks: Hooks = on => {
     if (kind !== 'answer' || typeof reply_to !== 'number') {
       return { deny: 'coffeehouse: with nobody at the keyboard, only an answer to a question (kind answer, with reply_to) can be sent. Draft this one and show it to your user for a yes.' }
     }
-    // A background reviewer is there for one request, and sends its findings.
-    if (unattended.reviewer !== undefined && (reply_to !== unattended.reviewer || !(e as { review?: unknown }).review)) return { deny: `coffeehouse: this session is here to review #${unattended.reviewer}, and sends only the message report gives for it.` }
-    // A review's decisions are the person's; a woken turn sends only what
-    // its own review found. The same list as in server/src/wake.mjs. Checked
-    // before answerable, which notes the answer as going without the person:
-    // a refused send must leave no note.
+    // A woken turn sends no review message: a request is an ask, and the
+    // line saying a review is posted is Coffeehouse's own. The same as in
+    // server/src/wake.mjs. Checked before answerable, which notes the answer
+    // as going without the person: a refused send must leave no note.
     const review = (e as { review?: unknown }).review
-    if (review !== undefined && review !== null && !(typeof review === 'object' && WOKEN_REVIEW_KINDS.includes(String((review as { kind?: unknown }).kind)))) {
-      return { deny: `coffeehouse: ${WOKEN_REVIEW_REFUSAL}` }
-    }
+    if (review !== undefined && review !== null) return { deny: `coffeehouse: ${WOKEN_REVIEW_REFUSAL}` }
     // Only a question waiting on the person, and only back to whoever asked:
     // a teammate can't point an answer at another message or another person.
     // The hook script checks the store; if it can't, the answer is held. It
@@ -1839,8 +1779,7 @@ export const headlineHooks: Hooks = on => {
       if (verdict?.why === 'later') return { deny: `coffeehouse: #${reply_to} isn't for this turn: it gets one of its own right after. Leave it.` }
       if (verdict?.why === 'person') {
         // Kept on the question's card, as a draft is, for the person's one press.
-        const plain = review === undefined || review === null
-        if (plain && typeof body === 'string' && body.trim()) {
+        if (typeof body === 'string' && body.trim()) {
           const kept = await inbox($, ['suggest', String(reply_to), body])
             .then(r => (r as { ok?: unknown }).ok === true)
             .catch(() => false)
@@ -1855,9 +1794,8 @@ export const headlineHooks: Hooks = on => {
     const sent = await next(e)
     if (sent.deny === undefined && sent.isError !== true) {
       await inbox($, ['sent', String(sentSeq(sent))]).catch(() => undefined)
-      $.ui.log(sentWithoutYou(e as { reply_to?: unknown; to?: unknown; body?: unknown; review?: unknown }))
-      // Note it for the headline and the inbox, a background review's too:
-      // whatever went out without asking is shown to the person (principle 3).
+      $.ui.log(sentWithoutYou(e as { reply_to?: unknown; body?: unknown }))
+      // Note it for the headline and the inbox: whatever went out without asking is shown to the person (principle 3).
       // The answer is sent and logged either way, so a failure here must not
       // turn the send into an error.
       await inbox($, ['answered', String(reply_to)]).catch(() => undefined)

@@ -374,6 +374,15 @@ export function markPostedSeen(home, room) {
   });
 }
 
+// When request `seq` of this room was given back to the person's sessions
+// by a run that failed, or undefined: a session wakes for it then, however
+// old it is.
+export function givenBackAt(store, seq) {
+  const room = store.room();
+  if (!room) return undefined;
+  return readAll(store.home).findLast((r) => r.state === "failed" && r.handedBack && answersRequest(r, room.room, store.rid, seq))?.stateAt;
+}
+
 // This room's runs, by the number of the request each answers (its own, and
 // those answered from it). A request given back after a failed run is the
 // sessions' again, so it isn't here.

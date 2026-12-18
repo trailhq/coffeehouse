@@ -845,8 +845,8 @@ export function claimMemberWake(home, roomId, seq, now = Date.now()) {
   });
 }
 
-// Gives a claim back: the message may wake a session again. For a review the
-// background took and couldn't do (background.mjs).
+// Gives a claim back: the message may wake a session again. For a review
+// that a session of its own took and couldn't do (review-runs.mjs).
 export function releaseMemberWake(home, roomId, seq) {
   withHomeLock(home, "wake-claims.lock", () => {
     const { [claimKey(roomId, seq)]: claimed, ...rest } = wakeClaims(home);
@@ -1217,9 +1217,7 @@ export class Store {
   // that is gone, or that I no longer follow, is main again.
   currentRoom() {
     const house = this.house();
-    // A background review stays in the room its request came to, whichever
-    // room the person moves to meanwhile (background.mjs, reviewerRoom).
-    const rid = process.env.COFFEEHOUSE_REVIEW_ROOM ?? house.readJson("current-room.json", {})[house.projectDir];
+    const rid = house.readJson("current-room.json", {})[house.projectDir];
     if (!isRoomId(rid)) return null;
     return house.rooms().list.some((r) => r.id === rid && r.joined) ? rid : null;
   }

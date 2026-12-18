@@ -85,11 +85,10 @@ import { NAMED_AT_ONCE, mayName, whereOf, addPerson, answerFor, answersAsker, an
 import { MODES, answersHere, asksToAnswer, decides, decisionWaiting, isPublished, looksSecret, modeOf, noteSentForYou, okayFor, passedOn, returnOkay, sentForYou, setMode, takeOkay } from "../server/src/mode.mjs";
 import { originUrl, repoTop } from "../server/src/repo.mjs";
 import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
-import { backgroundReviews, claudeHere, reviewsToStart } from "../server/src/background.mjs";
-import { cleanUpRuns, headsFor, reviewLines, runsByRequest, runsToStart, takeReviews } from "../server/src/review-runs.mjs";
-import { runReview, runnerEnv } from "../server/src/review-runner.mjs";
+import { cleanUpRuns, givenBackAt, headsFor, reviewLines, runsByRequest, runsToStart, takeReviews } from "../server/src/review-runs.mjs";
+import { claudeHere, runReview, runnerEnv } from "../server/src/review-runner.mjs";
 import { tmuxAvailable } from "../server/src/tmux.mjs";
-import { heldReviews, insideDir, notPostedFor, prName, readyToApprove, reviewAsksOpen, reviewAsksWaiting, reviewOf, reviewsRoot } from "../server/src/review.mjs";
+import { insideDir, notPostedFor, reviewAsksWaiting, reviewOf, reviewsRoot } from "../server/src/review.mjs";
 import { vetSkill } from "../server/src/review-skill.mjs";
 import { noteSessionFresh, notePrompt, nobodyThere, promptNote } from "../server/src/attended.mjs";
 import { autoJoinPlan, publishRoom, publishedHere, roomsHere, unlistRoom } from "../server/src/rooms.mjs";
@@ -168,7 +167,7 @@ const NEWCOMER_MS = 10 * 60 * 1000;
 let emitted = false;
 // Your other coffeehouses with their For you, once read (otherHousesForYou).
 let otherHousesRead = null;
-const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "unlist", "inside", "skill", "review-start", "review-run", "reviewer", "switch", "look", "prs", "guide", "share-context"].includes(event);
+const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "unlist", "inside", "skill", "review-start", "review-run", "switch", "look", "prs", "guide", "share-context"].includes(event);
 // A review session (server/src/review-session.mjs) is not in a coffeehouse:
 // nothing is joined, offered or told, before any store is opened. Only the
 // module's events expect an answer, and it is the empty one; status says
@@ -254,12 +253,6 @@ if (event === "review-start") {
 }
 if (event === "review-run") {
   await runReview(homeDir(), args[1], { claude: args[2] });
-  process.exit(0);
-}
-// Sessions started as background reviewers are gone: the module's question
-// gets the answer that none is.
-if (event === "reviewer") {
-  emit({ seq: null });
   process.exit(0);
 }
 if (event === "inside") {
@@ -861,22 +854,6 @@ if (event === "session") {
   // the "joined the coffeehouse" notice leaves the line above the prompt. A turn
   // Coffeehouse started itself isn't the person, and leaves it.
   if (!isShortWake(input.prompt) && (store.hookState().joins ?? []).length) store.updateHookState({ joins: [] });
-  // Reviews this person's agent did while they were away, with decisions
-  // only they can make: said once per list, when they next write.
-  const ready = new Set(readyToApprove(store).map((e) => e.seq));
-  const waiting = heldReviews(store).filter((e) => !e.seen && isPlainName(e.author) && (e.human.length || ready.has(e.seq)));
-  const told = store.hookState().reviewsToldAt ?? 0;
-  const untold = waiting.filter((e) => e.at > told);
-  if (untold.length) {
-    store.updateHookState({ reviewsToldAt: Math.max(...untold.map((e) => e.at)) });
-    const items = untold.reduce((n, e) => n + e.human.length, 0);
-    lines.push(
-      `coffeehouse: ${untold.map((e) => `${q(e.author)}'s pull request ${prName(e.pr)}`).join(" and ")} ${untold.length === 1 ? "was" : "were"} reviewed for your user. ` +
-        (items
-          ? `${items} decision(s) only they can make are waiting, and nothing in them is approved until they decide. Tell them in one line now, and show the list (review, action list) when they say so ("show reviews") or once their request is done.`
-          : `Nothing is left to fix or decide, so ${untold.length === 1 ? "it is" : "they are"} ready for them to approve, which only they do. Tell them in one line.`),
-    );
-  }
   // The repo's room, joined by itself at session start or on a move into
   // this folder (see autoJoinPlan): said once, when the person next writes.
   try {
@@ -1221,7 +1198,7 @@ function denyTool(reason) {
 
 // Why a turn nobody started may not send this answer, or null when it may:
 // "question" when reply_to isn't a question waiting on the person, "to" when
-// it names anyone but whoever asked (a review's findings name them). So a
+// it names anyone but whoever asked. So a
 // teammate can't point an answer at another message or another person.
 // "person" when whoever asked isn't someone answered without the person here
 // (people.mjs): checked for each answer, since one turn can hold questions
@@ -1611,33 +1588,20 @@ function otherHousesLine() {
   return `In your user's other coffeehouses: ${said.join("; ")}. Read them with the inbox tool and the coffeehouse's name as house if they could bear on this request; otherwise mention them in a line.`;
 }
 
-// Without the review requests the background has: they ask nothing of this
-// session. Nor one it is about to take (a session looks every few seconds),
-// so a turn that runs as it arrives isn't told of it first.
+// Without the review requests a review session of their own has: they ask
+// nothing of this session. Nor one it is about to take (a session looks every
+// few seconds), so a turn that runs as it arrives isn't told of it first.
 function notInBackground(list) {
   const TAKEN_WITHIN_MS = 30 * 1000;
   if (!list.some((m) => reviewOf(m, room.name))) return list;
-  const kept = backgroundReviews(store);
   const ran = runsByRequest(store);
-  const soon = new Set(reviewsToStart(store) || runsToStart(store) ? reviewAsksWaiting(store).filter((m) => !kept.has(m.seq) && !ran.has(m.seq) && Date.now() - (m.ts ?? 0) < TAKEN_WITHIN_MS && answersAsker(settings(homeDir()), store, m)).map((m) => m.seq) : []);
-  return list.filter((m) => !soon.has(m.seq) && !ran.has(m.seq) && !["queued", "running", "done"].includes(kept.get(m.seq)?.state));
+  const soon = new Set(runsToStart(store) ? reviewAsksWaiting(store).filter((m) => !ran.has(m.seq) && Date.now() - (m.ts ?? 0) < TAKEN_WITHIN_MS && answersAsker(settings(homeDir()), store, m)).map((m) => m.seq) : []);
+  return list.filter((m) => !soon.has(m.seq) && !ran.has(m.seq));
 }
 
-// The reviews the line above the prompt names: those going on in the
-// background, and those ready for the person to approve.
+// Whether a review waits for a session of the person's to start it.
 function reviewsNow() {
-  const kept = backgroundReviews(store);
-  const open = reviewAsksOpen(store).filter((m) => ["queued", "running"].includes(kept.get(m.seq)?.state));
-  const oldest = open.sort((a, b) => (kept.get(b.seq).state === "running") - (kept.get(a.seq).state === "running") || a.seq - b.seq);
-  // What GitHub said when it was last read (prsDue).
-  const { prs = {}, login } = readPrCache(homeDir());
-  const onHost = (e) => {
-    const at = new URL(e.pr);
-    const on = prs[`${at.host}${at.pathname.replace(/\/pull\/(\d+)\/?$/, "#$1")}`.toLowerCase()];
-    if (!on?.state) return null;
-    return on.state === "OPEN" && !(on.reviews ?? []).some((r) => r.login === login && r.state === "APPROVED" && Date.parse(r.at) > e.at);
-  };
-  return { reviewing: oldest.map((m) => prName(m.review.pr)), ready: readyToApprove(store, onHost).map((e) => prName(e.pr)), ...(runsToStart(store) && { reviewsToStart: true }) };
+  return runsToStart(store) ? { reviewsToStart: true } : {};
 }
 
 function printStatus() {
@@ -1828,14 +1792,14 @@ function printStatus() {
     unread: unread.length,
     // What's meant for me: only this pops up and wakes the session.
     unreadForMe: forMe.length,
-    // How many of those ask me to review a pull request (a request or fixes
-    // addressed to me): a turn woken for them may review.
+    // How many of those ask me to review a pull request (a request addressed
+    // to me): a turn woken for them may review.
     reviewAsks: waitingReviews.length,
     // The newest of them, read or not: it wakes the session once a turn
     // that read it ends, since being read doesn't mean it was reviewed.
     // `at`: when one asked for in words was read as a request, which can be
-    // after a newer message woke the session; or when the background gave it
-    // back.
+    // after a newer message woke the session; or when a review session that
+    // failed gave it back.
     reviewAsk: waitingReviews.length ? { ...(lateReview(waitingReviews.at(-1)) && { at: lateReview(waitingReviews.at(-1)) }), seq: waitingReviews.at(-1).seq, from: plain(waitingReviews.at(-1).from), agent: agentName(waitingReviews.at(-1).client) } : null,
     // The newest unread message for me that is a review of my own pull
     // request posted on GitHub: a turn woken for it suggests what to do with
@@ -2515,9 +2479,9 @@ function ago(ms) {
 }
 
 // When a request that may be older than the last wake came up for one: read as
-// a request late, or given back by the background.
+// a request late, or given back by a review session that failed.
 function lateReview(m) {
-  return m ? (backgroundReviews(store).get(m.seq)?.endedAt ?? m.askedReview?.at) : undefined;
+  return m ? (givenBackAt(store, m.seq) ?? m.askedReview?.at) : undefined;
 }
 
 // The first session to claim a message wakes for it; the others see it taken.

@@ -469,8 +469,6 @@ test("check-inbox review-start takes the run and starts its runner apart; it set
   // A session the person isn't at takes nothing.
   request(store, 2, 8);
   assert.equal(hook({ ...env, CLAUDE_CODE_SESSION_ATTENDED: "0" }, "review-start", "s2").started, null);
-  // The background reviewer of old is never anyone now.
-  assert.deepEqual(hook(env, "reviewer", "s1"), { seq: null });
 });
 
 test("check-inbox status says where each review stands, and a posted one only until seen", () => {

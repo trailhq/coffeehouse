@@ -53,15 +53,9 @@ export function startSession({ name, cwd, argv, env = {} }, runner = defaultRunn
 
 // Targets are exact (`=name`): tmux otherwise falls back to a prefix match, so
 // the review of #1 would find, read and kill the one of #10.
-export const sessionAlive = (name, runner = defaultRunner) => run(runner, [...SOCKET, "has-session", "-t", `=${name}`]).code === 0;
-
 export function paneText(name, runner = defaultRunner) {
   const r = run(runner, [...SOCKET, "capture-pane", "-p", "-t", `=${name}:`]);
   return r.code === 0 ? r.stdout : "";
-}
-
-export function killSession(name, runner = defaultRunner) {
-  run(runner, [...SOCKET, "kill-session", "-t", `=${name}`]);
 }
 
 // The names of the sessions on Coffeehouse's own server; none when it isn't
@@ -91,13 +85,4 @@ const SESSION_ID = /^\$\d+$/;
 // Closes the session with this id (sessionWith), and nothing else.
 export function killSessionById(sid, runner = defaultRunner) {
   if (SESSION_ID.test(String(sid))) run(runner, [...SOCKET, "kill-session", "-t", sid]);
-}
-
-// A variable a session was started with (startSession's `env`), or null: how
-// Coffeehouse tells its own review session from another of the same name.
-export function sessionVar(name, variable, runner = defaultRunner) {
-  const r = run(runner, [...SOCKET, "show-environment", "-t", `=${name}`, variable]);
-  if (r.code !== 0) return null;
-  const line = r.stdout.split("\n").find((l) => l.startsWith(`${variable}=`));
-  return line === undefined ? null : line.slice(variable.length + 1);
 }
