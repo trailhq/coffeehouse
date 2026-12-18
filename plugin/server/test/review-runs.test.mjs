@@ -425,8 +425,8 @@ test("the line says the verdict in words, never the review", () => {
   assert.equal(announceBody(run), "Review of #226 posted on GitHub: https://u");
   assert.equal(announceBody({ ...run, verdict: "Request changes" }), "Review of #226 posted on GitHub: https://u, and it asks for changes");
   assert.equal(announceBody({ ...run, verdict: "changes requested" }), "Review of #226 posted on GitHub: https://u, and it asks for changes");
-  assert.equal(announceBody({ ...run, verdict: "LGTM" }), "Review of #226 posted on GitHub: https://u, and it looks good to merge");
-  assert.equal(announceBody({ ...run, verdict: "approve" }), "Review of #226 posted on GitHub: https://u, and it looks good to merge");
+  assert.equal(announceBody({ ...run, verdict: "LGTM" }), "Review of #226 posted on GitHub: https://u, and the review says it looks good");
+  assert.equal(announceBody({ ...run, verdict: "approve" }), "Review of #226 posted on GitHub: https://u, and the review says it looks good");
   assert.equal(announceBody({ ...run, verdict: "comment" }), "Review of #226 posted on GitHub: https://u");
   assert.equal(announceId("k", 1), announceId("k", 1));
   assert.notEqual(announceId("k", 1), announceId("k", 2));
@@ -552,6 +552,6 @@ test("a verdict that says it doesn't approve is not read as approving", () => {
   const run = { pr: pr(226), posted: { url: "https://u" } };
   const plain = "Review of #226 posted on GitHub: https://u";
   for (const verdict of ["can't approve", "not approved", "doesn't look good", "not lgtm", "Cannot approve yet", "no changes requested", "doesn't request changes"]) assert.equal(announceBody({ ...run, verdict }), plain, verdict);
-  assert.equal(announceBody({ ...run, verdict: "Approve, no changes requested" }), `${plain}, and it looks good to merge`);
+  assert.equal(announceBody({ ...run, verdict: "Approve, no changes requested" }), `${plain}, and the review says it looks good`);
   assert.equal(announceBody({ ...run, verdict: "Not approved: requested changes" }), `${plain}, and it asks for changes`);
 });

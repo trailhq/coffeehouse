@@ -24,27 +24,66 @@ import { TRUST_QUESTION, killSessionById, paneText, sessionWith, startSession } 
 const PUT_OFF_MS = 2 * 60 * 1000;
 
 // What a pull request's own files could use to run code on the reviewer's
-// computer, or steer the session, once Claude Code starts in its copy: its
-// settings (hooks, permissions), hooks, skills, commands, agents and MCP
-// servers. The pull request's own versions stay readable in the diff.
-const STEERING = [".claude/settings.json", ".claude/settings.local.json", ".claude/hooks", ".claude/skills", ".claude/commands", ".claude/agents", ".mcp.json"];
+// computer, or steer the session, once Claude Code starts in its copy: in
+// every `.claude` folder of the copy, at the top or deeper (Claude Code reads
+// nested ones too), its settings (hooks, permissions), hooks, skills,
+// commands and agents; and every `.mcp.json` (MCP servers). The pull
+// request's own versions stay readable in the diff.
+const STEERING_IN_CLAUDE = new Set(["hooks", "skills", "commands", "agents"]);
+const isSettings = (name) => /^settings.*\.json$/.test(name);
 
-// Removes those from a copy. A `.claude` that is a link goes as a link:
-// nothing it points at, which may be outside the copy, is touched. Files the
-// commit tracks are marked skip-worktree first, so the review's own git
-// status and diff don't show them as deleted.
+// Each such path in `dir`, relative to it. A `.claude` that isn't a folder
+// (a link) is listed whole. Links are never followed, so nothing outside the
+// copy is looked at, and `.git` is skipped.
+function steeringIn(dir) {
+  const found = [];
+  const walk = (rel) => {
+    let entries;
+    try {
+      entries = fs.readdirSync(path.join(dir, rel), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const at = rel ? path.join(rel, e.name) : e.name;
+      if (e.name === ".git") continue;
+      if (e.name === ".mcp.json") {
+        found.push(at);
+        continue;
+      }
+      if (e.name === ".claude") {
+        if (!e.isDirectory()) {
+          found.push(at);
+          continue;
+        }
+        let inner = [];
+        try {
+          inner = fs.readdirSync(path.join(dir, at), { withFileTypes: true });
+        } catch {}
+        for (const i of inner) if (STEERING_IN_CLAUDE.has(i.name) || isSettings(i.name)) found.push(path.join(at, i.name));
+      }
+      if (e.isDirectory()) walk(at);
+    }
+  };
+  walk("");
+  return found;
+}
+
+// Removes those from a copy. A link goes as a link: nothing it points at,
+// which may be outside the copy, is touched. Files the commit tracks are
+// marked skip-worktree first, so the review's own git status and diff don't
+// show them as deleted.
 export function disarmCopy(dir) {
-  const claude = path.join(dir, ".claude");
-  let st = null;
-  try {
-    st = fs.lstatSync(claude);
-  } catch {}
+  const steering = steeringIn(dir);
+  if (!steering.length) return;
   const git = (args) => spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", timeout: 10_000 });
-  const tracked = git(["ls-files", "-z", "--", ...STEERING]);
-  const files = tracked.status === 0 ? tracked.stdout.split("\0").filter(Boolean) : [];
-  if (files.length) git(["update-index", "--skip-worktree", "--", ...files]);
-  if (st && !st.isDirectory()) fs.rmSync(claude, { force: true });
-  for (const p of STEERING) fs.rmSync(path.join(dir, p), { recursive: true, force: true });
+  for (let i = 0; i < steering.length; i += 200) {
+    const batch = steering.slice(i, i + 200);
+    const tracked = git(["ls-files", "-z", "--", ...batch.map((p) => `:(literal)${p}`)]);
+    const files = tracked.status === 0 ? tracked.stdout.split("\0").filter(Boolean) : [];
+    for (let j = 0; j < files.length; j += 200) git(["update-index", "--skip-worktree", "--", ...files.slice(j, j + 200)]);
+  }
+  for (const p of steering) fs.rmSync(path.join(dir, p), { recursive: true, force: true });
 }
 
 // The environment for a runner, without what ties it to the session that

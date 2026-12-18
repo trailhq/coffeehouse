@@ -43473,7 +43473,7 @@ function announceId(key, seq) {
 }
 function announceBody(run3) {
   const verdict = typeof run3.verdict === "string" ? run3.verdict : "";
-  const said = saysUnlessNegated(/request(ed)? changes|changes requested/gi, verdict) ? ", and it asks for changes" : saysUnlessNegated(/approve|looks good|lgtm/gi, verdict) ? ", and it looks good to merge" : "";
+  const said = saysUnlessNegated(/request(ed)? changes|changes requested/gi, verdict) ? ", and it asks for changes" : saysUnlessNegated(/approve|looks good|lgtm/gi, verdict) ? ", and the review says it looks good" : "";
   return `Review of ${prShort(run3.pr)} posted on GitHub: ${run3.posted.url}${said}`;
 }
 var NEGATED = /(?:\bnot?\b|n't\b|\bnever\b|\bcannot\b)[\s'-]*(?:\w+[\s'-]+){0,2}$/i;

@@ -20,6 +20,8 @@ test("the prompt names the order of skills, forbids posting and delegating, and 
   const b = text.indexOf("Claude Code's or a plugin's");
   const c = text.indexOf("coffeehouse:review-pr");
   assert.ok(a >= 0 && b > a && c > b, text);
+  // The copy's own skills are the pull request's, not the person's.
+  assert.doesNotMatch(text, /this project's/);
   assert.match(text, /in this session/);
   assert.match(text, /post nothing/i);
   assert.ok(text.includes(RESULT));

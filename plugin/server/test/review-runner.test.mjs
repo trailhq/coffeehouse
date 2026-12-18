@@ -270,6 +270,13 @@ test("a review copy loses what the pull request could run or steer with, and git
     fs.writeFileSync(path.join(copy, ".claude", "notes.md"), "kept");
     fs.writeFileSync(path.join(copy, ".mcp.json"), "{}");
     fs.writeFileSync(path.join(copy, "README.md"), "kept");
+    // The same, deeper in the copy: Claude Code reads nested ones too.
+    fs.mkdirSync(path.join(copy, "sub", ".claude", "skills", "x"), { recursive: true });
+    fs.writeFileSync(path.join(copy, "sub", ".claude", "skills", "x", "SKILL.md"), "s");
+    fs.writeFileSync(path.join(copy, "sub", ".claude", "settings.json"), "{}");
+    fs.writeFileSync(path.join(copy, "sub", ".claude", "notes.md"), "kept");
+    fs.writeFileSync(path.join(copy, "sub", ".mcp.json"), "{}");
+    fs.writeFileSync(path.join(copy, "sub", "code.js"), "kept");
     const git = (...a) => execFileSync("git", ["-C", copy, ...a], { env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
     git("init", "-q");
     git("add", "-A");
@@ -281,6 +288,9 @@ test("a review copy loses what the pull request could run or steer with, and git
   for (const gone of [".claude/settings.json", ".claude/settings.local.json", ".claude/hooks", ".claude/skills", ".claude/commands", ".claude/agents", ".mcp.json"]) assert.equal(fs.existsSync(path.join(copy, gone)), false, gone);
   assert.equal(fs.readFileSync(path.join(copy, ".claude", "notes.md"), "utf8"), "kept");
   assert.equal(fs.readFileSync(path.join(copy, "README.md"), "utf8"), "kept");
+  for (const gone of ["sub/.claude/skills", "sub/.claude/settings.json", "sub/.mcp.json"]) assert.equal(fs.existsSync(path.join(copy, gone)), false, gone);
+  assert.equal(fs.readFileSync(path.join(copy, "sub", ".claude", "notes.md"), "utf8"), "kept");
+  assert.equal(fs.readFileSync(path.join(copy, "sub", "code.js"), "utf8"), "kept");
   assert.equal(execFileSync("git", ["-C", copy, "status", "--porcelain"]).toString(), "", "nothing shows as deleted");
   const start = newSessions(tmux)[0];
   assert.equal(start[start.indexOf("-c") + 1], copy);
@@ -290,6 +300,13 @@ test("a review copy loses what the pull request could run or steer with, and git
   disarmCopy(linked);
   assert.equal(fs.existsSync(path.join(linked, ".claude")), false);
   assert.equal(fs.readFileSync(path.join(outside, "hooks", "keep.sh"), "utf8"), "x");
+  // A folder that links out of the copy isn't followed: what is outside stays.
+  const viaLink = tmp("coffeehouse-runs-copy-");
+  const elsewhere = tmp("coffeehouse-runs-outside-");
+  fs.mkdirSync(path.join(elsewhere, ".claude", "skills"), { recursive: true });
+  fs.symlinkSync(elsewhere, path.join(viaLink, "sub"));
+  disarmCopy(viaLink);
+  assert.equal(fs.existsSync(path.join(elsewhere, ".claude", "skills")), true);
 });
 
 test("a copy that can't be checked out fails the run and hands it back", async () => {

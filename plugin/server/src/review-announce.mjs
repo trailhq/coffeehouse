@@ -39,7 +39,7 @@ export function announceId(key, seq) {
 // said one in words that can be read as asking for changes or as approving.
 export function announceBody(run) {
   const verdict = typeof run.verdict === "string" ? run.verdict : "";
-  const said = saysUnlessNegated(/request(ed)? changes|changes requested/gi, verdict) ? ", and it asks for changes" : saysUnlessNegated(/approve|looks good|lgtm/gi, verdict) ? ", and it looks good to merge" : "";
+  const said = saysUnlessNegated(/request(ed)? changes|changes requested/gi, verdict) ? ", and it asks for changes" : saysUnlessNegated(/approve|looks good|lgtm/gi, verdict) ? ", and the review says it looks good" : "";
   return `Review of ${prShort(run.pr)} posted on GitHub: ${run.posted.url}${said}`;
 }
 

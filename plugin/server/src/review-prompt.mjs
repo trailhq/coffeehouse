@@ -136,7 +136,7 @@ export function reviewPrompt({ pr, commit, request, resultFile, previous = null,
   } else {
     lines.push(
       "Review it with a skill, the first of these you have:",
-      "1. your own skill for reviewing pull requests or code (yours, or this project's);",
+      "1. your own skill for reviewing pull requests or code;",
       "2. else one of Claude Code's or a plugin's skills for reviewing code;",
       "3. else coffeehouse:review-pr.",
     );
