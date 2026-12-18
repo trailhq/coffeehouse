@@ -152,7 +152,7 @@ test("with auto-answer on, a woken turn may send answers to questions and nothin
   assert.equal(tool({ kind: "tell", body: "hello" }), "deny");
   assert.equal(tool({ kind: "answer", body: "no reply_to" }), "deny");
   const sent = (tool_response) => hook("tool", { home, folder, input: { tool_name: "mcp__coffeehouse__send", tool_input: { kind: "answer", reply_to: 2, body: "yes" }, tool_response } });
-  sent({ content: [{ type: "text", text: "Queued but not delivered yet (relay not reachable)." }] });
+  sent({ content: [{ type: "text", text: "Not sent: not connected to the relay (relay not reachable)." }], isError: true });
   assert.deepEqual(store.readJson("answered.json", []), [], "not delivered: not answered");
   sent({ content: [{ type: "text", text: "Sent as #9 to Priya. Online now: Priya." }] });
   assert.deepEqual(store.readJson("answered.json", []).map((a) => a.replyTo), [2], "noted for the inbox's 'answered for you'");

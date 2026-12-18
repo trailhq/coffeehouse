@@ -110,15 +110,6 @@ const handAt = (v: unknown): v is number => typeof v === 'number' && Number.isFi
 // How many waiting questions get a card of their own; the rest are counted.
 export const MAX_ASKS = 2
 
-// The people left off the list, in words. They spoke this week and are
-// mostly not here, so the count says so: a bare "+11 more" reads as eleven
-// people present.
-export function moreLine(more: number, offline: number | null): string {
-  if (offline === null) return `+${more} more spoke this week`
-  if (offline === more) return `+${more} more spoke this week, all offline now`
-  return `+${more} more spoke this week, ${offline} offline now`
-}
-
 // "39m ago" → "39m", "just now" → "now".
 export function shortAgo(ago: string): string {
   return ago === 'just now' ? 'now' : ago.replace(/ ago$/, '')
@@ -210,23 +201,6 @@ export function heardHow(
   const verb = kind === 'ask' ? 'asked' : kind === 'answer' ? 'answered' : 'told'
   const names = to.map(n => (n === me ? 'you' : n))
   return { who: mine ? 'You' : from, verb, to: names.length ? names.join(', ') : 'the room', mine, forMe: !mine && me !== undefined && to.includes(me) }
-}
-
-// Who a new message came from and went to, as the pane heads it: "Aarsh
-// replied to you" for an answer to my question, else "Shubhra to the room",
-// "Vidushi asked Rushil", "Prats answered you".
-export function freshHow(m: Pick<Fresh, 'from' | 'kind' | 'to' | 'replyToMe'>, me: string | undefined): { who: string; rest: string; replyToMe: boolean } {
-  if (m.replyToMe) return { who: m.from, rest: ' replied to you', replyToMe: true }
-  const to = m.to.map(n => (n === me ? 'you' : n))
-  const verb = m.kind === 'ask' ? 'asked' : m.kind === 'answer' ? 'answered' : 'to'
-  return { who: m.from, rest: ` ${verb} ${to.length ? to.join(', ') : 'the room'}`, replyToMe: false }
-}
-
-// What a teammate's message was, as a few words: "Asked Karthik Ravi",
-// "Told the room", "Answered Shrish, Rushabh".
-export function saidHow(kind: string, to: string[]): string {
-  const verb = kind === 'ask' ? 'Asked' : kind === 'answer' ? 'Answered' : 'Told'
-  return `${verb} ${to.length ? to.join(', ') : 'the room'}`
 }
 
 // Who sits where: questions that need you first, as cards, then the ones you

@@ -644,9 +644,12 @@ export class Room extends DurableObject {
       ws.send(JSON.stringify(toWire(dup[0])));
       return;
     }
-    if (!(await allowed(this.env.LIMIT_SENDS, `${house ?? "room"}:${skeleton}`))) return refuse("sending too fast; wait a minute and send again");
+    // A refused send names the message, so the client answers that send
+    // and not whatever owner action it has waiting (older clients ignore it).
+    const refuseSend = (error) => ws.send(JSON.stringify({ type: "error", error, id: frame.id }));
+    if (!(await allowed(this.env.LIMIT_SENDS, `${house ?? "room"}:${skeleton}`))) return refuseSend("sending too fast; wait a minute and send again");
     const stats = this.sql.exec(`SELECT COUNT(*) AS n, COALESCE(MAX(seq), 0) AS last FROM room_messages WHERE rid = ?`, rid).one();
-    if (stats.n >= MAX_MESSAGES_PER_ROOM) return refuse("room is full; start a new room");
+    if (stats.n >= MAX_MESSAGES_PER_ROOM) return refuseSend("room is full; start a new room");
     const row = this.sql
       .exec(
         `INSERT INTO room_messages (rid, seq, sender, sender_login, ts, cid, payload, epoch) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING rid, seq, sender, sender_login, ts, cid, payload`,
@@ -1749,15 +1752,16 @@ export class Room extends DurableObject {
       return;
     }
     // One seat sending faster than a person approves messages is a client
-    // gone wrong, or abuse. The message is refused, not dropped silently: the
-    // client keeps it and can send it again.
+    // gone wrong, or abuse. The message is refused, not dropped silently, and
+    // the refusal names it (id), so the client tells the person that send
+    // didn't go. Older clients ignore the id.
     if (!(await allowed(this.env.LIMIT_SENDS, `${room ?? "room"}:${nameSkeleton(name)}`))) {
-      ws.send(JSON.stringify({ type: "error", error: "sending too fast; wait a minute and send again" }));
+      ws.send(JSON.stringify({ type: "error", error: "sending too fast; wait a minute and send again", id: frame.id }));
       return;
     }
     const count = this.sql.exec(`SELECT COUNT(*) AS n FROM messages`).one().n;
     if (count >= MAX_MESSAGES_PER_ROOM) {
-      ws.send(JSON.stringify({ type: "error", error: "room is full; start a new room" }));
+      ws.send(JSON.stringify({ type: "error", error: "room is full; start a new room", id: frame.id }));
       return;
     }
     const row = this.sql
