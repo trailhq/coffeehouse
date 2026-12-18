@@ -576,7 +576,8 @@ test("check-inbox status says where each review stands, and a posted one only un
 test("check-inbox review-start takes nothing without tmux", () => {
   const { home, folder, store } = setup();
   request(store, 1, 7);
-  const env = { PATH: `${binWith({ tmux: false })}:/usr/bin:/bin`, HOME: home, COFFEEHOUSE_HOME: home, CLAUDE_PROJECT_DIR: folder };
+  // Only this folder: a computer may have a real tmux in /usr/bin, as CI's does.
+  const env = { PATH: binWith({ tmux: false }), HOME: home, COFFEEHOUSE_HOME: home, CLAUDE_PROJECT_DIR: folder };
   assert.equal(hook(env, "review-start", "s1").started, null);
   assert.deepEqual(runs(home), []);
   assert.equal(memberWakeFired(home, wakeClaimRoom(store), 1), false, "left for a session to wake for");

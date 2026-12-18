@@ -16,6 +16,10 @@ import { reviewAsksWaiting } from "../src/review.mjs";
 import { Store, claimMemberWake, houseKey, memberWakeFired, releaseMemberWake, updateSettings, wakeClaimRoom, withHomeLock } from "../src/store.mjs";
 import { COMMIT, COMMIT_B, fakeGh, fakeTmux, pr, request, setup, takeReview, takeReviews, tmp } from "./review-fakes.mjs";
 
+// These tests move the clock by minutes. On a computer that only just started
+// (CI's), that reads as a time before its last start, so here it has been on a month.
+os.uptime = () => 30 * 86_400;
+
 // alsoAnswers without when each was added.
 const noAt = (list) => list.map(({ at, ...q }) => q);
 const dead = () => spawnSync(process.execPath, ["-e", ""]).pid;
