@@ -453,6 +453,9 @@ async function react($: EngineInterface, m: { seq: number; from: string; room?: 
     )
     if (isError) return void failed(oneLine(said) || 'the server refused it')
     $.ui.toast(what === 'done' ? `Marked ✓ done for ${m.from}` : `Marked 👀 on it for ${m.from}`, { timeoutMs: 4000 })
+    // An item you replied to is drawn from `kept` once the server leaves it
+    // out, so ✓ Done has to let that copy go too, or it stays in For you.
+    if (what === 'done') await update($, kept, k => k.filter(x => x.move.seq !== m.seq || Boolean(room && x.move.room && x.move.room !== room)))
     await poll($)
   } catch (err) {
     failed(err instanceof Error ? err.message : String(err))
