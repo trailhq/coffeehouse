@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { TRUST_QUESTION, killSession, listSessions, paneText, sessionAlive, sessionVar, startSession, tmuxAvailable, withSocket } from "../src/tmux.mjs";
+import { TRUST_QUESTION, killSession, listSessions, paneText, sessionAlive, sessionVar, sessionWith, killSessionById, startSession, tmuxAvailable, withSocket } from "../src/tmux.mjs";
 
 const recorder = (answer = () => ({ code: 0, stdout: "", stderr: "" })) => {
   const calls = [];
@@ -88,6 +88,14 @@ test("real tmux: start, exists, kill", { skip: !tmuxAvailable() }, () => {
     assert.equal(sleeper(name), "exists");
     assert.equal(sessionVar(name, "X", real), "1");
     assert.equal(sessionVar(name, "Y", real), null);
+    const found = sessionWith(name, "X", real);
+    assert.match(found.sid, /^\$\d+$/);
+    assert.equal(found.value, "1");
+    assert.equal(sessionWith(name, "Y", real).value, null);
+    assert.equal(sessionWith("review-", "X", real), null, "never a name it only starts with");
+    killSessionById(found.sid, real);
+    assert.equal(sessionAlive(name, real), false);
+    assert.equal(sleeper(name), "started");
     killSession(name, real);
     assert.equal(sessionAlive(name, real), false);
   } finally {
@@ -128,4 +136,16 @@ test("sessionVar reads what a session was started with, exactly by name", () => 
   assert.deepEqual(calls[0], ["tmux", "-L", "coffeehouse", "show-environment", "-t", "=n", "COFFEEHOUSE_REVIEW_ID"]);
   assert.equal(sessionVar("n", "X", recorder(() => ({ code: 1, stdout: "", stderr: "unknown variable: X" })).runner), null);
   assert.equal(sessionVar("n", "X", recorder(() => ({ code: 0, stdout: "-X\n", stderr: "" })).runner), null, "removed");
+});
+
+test("sessionWith reads the id, then the variable through it; killSessionById takes only an id", () => {
+  const { calls, runner } = recorder((cmd, args) => (args.includes("display-message") ? { code: 0, stdout: "$7\n", stderr: "" } : { code: 0, stdout: "V=x\n", stderr: "" }));
+  assert.deepEqual(sessionWith("n", "V", runner), { sid: "$7", value: "x" });
+  assert.deepEqual(calls[0], ["tmux", "-L", "coffeehouse", "display-message", "-p", "-t", "=n:", "#{session_id}"]);
+  assert.deepEqual(calls[1], ["tmux", "-L", "coffeehouse", "show-environment", "-t", "$7", "V"]);
+  assert.equal(sessionWith("n", "V", recorder(() => ({ code: 0, stdout: "\n", stderr: "" })).runner), null, "no such session");
+  const kill = recorder();
+  killSessionById("$7", kill.runner);
+  killSessionById("n", kill.runner);
+  assert.deepEqual(kill.calls, [["tmux", "-L", "coffeehouse", "kill-session", "-t", "$7"]]);
 });

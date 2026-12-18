@@ -40,18 +40,24 @@ export const review = (commit = COMMIT, body = "Looks fine to me.") => JSON.stri
 export function fakeTmux(script = () => {}, { list = null } = {}) {
   const sessions = new Map();
   const calls = [];
+  const killedNames = [];
+  let next = 0;
+  // A target by exact name (=name, =name:) or by tmux's id ($N).
+  const nameOf = (t) => (t.startsWith("$") ? [...sessions].find(([, s]) => s.sid === t)?.[0] : t.replace(/^=/, "").replace(/:$/, ""));
   const runner = (cmd, args) => {
     const a = args.slice(2);
     calls.push(a);
-    const target = (a[a.indexOf("-t") + 1] ?? "").replace(/^=/, "").replace(/:$/, "");
+    const target = nameOf(a[a.indexOf("-t") + 1] ?? "");
     if (a[0] === "new-session") {
       const name = a[a.indexOf("-s") + 1];
       if (sessions.has(name)) return { code: 1, stdout: "", stderr: `duplicate session: ${name}` };
       const env = Object.fromEntries(a.filter((x, i) => a[i - 1] === "-e").map((e) => [e.slice(0, e.indexOf("=")), e.slice(e.indexOf("=") + 1)]));
-      sessions.set(name, { polls: 0, pane: "", argv: a.slice(a.indexOf("--") + 1), cwd: a[a.indexOf("-c") + 1], env });
+      sessions.set(name, { sid: `$${next++}`, polls: 0, pane: "", argv: a.slice(a.indexOf("--") + 1), cwd: a[a.indexOf("-c") + 1], env });
       return { code: 0, stdout: "", stderr: "" };
     }
     if (a[0] === "has-session") return { code: sessions.has(target) ? 0 : 1, stdout: "", stderr: "" };
+    // As tmux does: nothing printed, and success, for a name it doesn't have.
+    if (a[0] === "display-message") return { code: 0, stdout: `${sessions.get(target)?.sid ?? ""}\n`, stderr: "" };
     if (a[0] === "show-environment") {
       const s = sessions.get(target);
       if (!s) return { code: 1, stdout: "", stderr: "no such session" };
@@ -62,6 +68,7 @@ export function fakeTmux(script = () => {}, { list = null } = {}) {
     }
     if (a[0] === "capture-pane") return sessions.has(target) ? { code: 0, stdout: sessions.get(target).pane, stderr: "" } : { code: 1, stdout: "", stderr: "" };
     if (a[0] === "kill-session") {
+      if (target) killedNames.push(target);
       sessions.delete(target);
       return { code: 0, stdout: "", stderr: "" };
     }
@@ -69,8 +76,8 @@ export function fakeTmux(script = () => {}, { list = null } = {}) {
     return { code: 1, stdout: "", stderr: "unknown" };
   };
   // A session already there, started with `id` (a run's sessionId, or another's).
-  const add = (name, id) => sessions.set(name, { polls: 0, pane: "", env: { [ID_VAR]: id } });
-  return { runner, sessions, calls, add, started: () => calls.filter((c) => c[0] === "new-session").length, killed: () => calls.filter((c) => c[0] === "kill-session").map((c) => c[c.indexOf("-t") + 1].slice(1)) };
+  const add = (name, id) => sessions.set(name, { sid: `$${next++}`, polls: 0, pane: "", env: { [ID_VAR]: id } });
+  return { runner, sessions, calls, add, started: () => calls.filter((c) => c[0] === "new-session").length, killed: () => [...killedNames], kills: () => calls.filter((c) => c[0] === "kill-session").map((c) => c[c.indexOf("-t") + 1]) };
 }
 
 // A gh that answers what the runner asks: the pull request's head, who is

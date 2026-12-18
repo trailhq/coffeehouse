@@ -27,6 +27,7 @@ test("a run posts its result once and closes the session", async () => {
   assert.equal(gh.posts[0].event, "COMMENT");
   assert.equal(tmux.started(), 1);
   assert.deepEqual(tmux.killed(), [sessionName(pr(7))]);
+  for (const t of tmux.kills()) assert.match(t, /^\$\d+$/, "closed by tmux's id for it, not by name");
   // How it was started: in the copy, inert, known by its run's id, with a
   // Coffeehouse folder of its own and a brief that names the file.
   const [start] = newSessions(tmux);
@@ -480,4 +481,71 @@ test("check-inbox review-start cleans up even with nothing to take, and gives ev
   fs.writeFileSync(path.join(bin, "tmux.log"), "");
   assert.equal(hook({ ...env, CLAUDE_CODE_SESSION_ATTENDED: "0" }, "review-start", "s2").started, null);
   assert.match(fs.readFileSync(path.join(bin, "tmux.log"), "utf8"), /\bls\b/);
+});
+
+test("a run settled while it was being finished is never posted", async () => {
+  for (const settle of [(home, key) => failRun(home, key, "settled elsewhere"), (home, key) => updateRun(home, key, { state: "outdated" })]) {
+    const { home, store } = setup();
+    request(store, 1, 7);
+    const run = takeReview(store);
+    writeResult(run);
+    const gh = fakeGh();
+    // Settled between GitHub's answer and the post.
+    const racing = async (cmd, args, input) => {
+      if (args[0] === "api" && /\/reviews$/.test(args[1] ?? "") && !args.includes("--input")) settle(home, run.key);
+      return gh.runner(cmd, args, input);
+    };
+    const done = await finishRun(home, run.key, { gh: racing });
+    assert.equal(gh.posts.length, 0);
+    assert.notEqual(done.state, "posted");
+    assert.notEqual(runFor(home, run.key).state, "posting");
+  }
+});
+
+test("a run whose commit another home already posted settles from GitHub, with no session", async () => {
+  const { home, store } = setup();
+  request(store, 1, 7);
+  const run = takeReview(store);
+  // Put off earlier for that home's review; its time is up.
+  updateRun(home, run.key, { state: "queued", runner: null, notBefore: Date.now() - 1 });
+  const again = takeReview(store);
+  assert.equal(again.key, run.key);
+  const tmux = fakeTmux();
+  let checkedOut = false;
+  const gh = fakeGh({ reviews: [{ id: 8, state: "COMMENTED", user: { login: "sam-elsewhere" }, commit_id: COMMIT, body: `x\n\n<!-- coffeehouse-review ${run.key} -->`, html_url: "https://github.com/acme/app/pull/7#r8" }] });
+  const done = await runReview(home, run.key, deps(tmux, gh, { checkout: async () => ((checkedOut = true), { dir: tmp("coffeehouse-runs-copy-") }) }));
+  assert.equal(done.state, "posted");
+  assert.deepEqual(done.posted, { commit: COMMIT, reviewId: 8, url: "https://github.com/acme/app/pull/7#r8" });
+  assert.equal(checkedOut, false);
+  assert.equal(tmux.started(), 0);
+  assert.equal(gh.posts.length, 0);
+  assert.equal(memberWakeFired(home, wakeClaimRoom(store), 1), true, "answered, not handed back");
+});
+
+test("a busy lock while starting puts the run off, never fails it", async () => {
+  const { home, store } = setup();
+  request(store, 1, 7);
+  const run = takeReview(store);
+  const tmux = fakeTmux();
+  let holder;
+  // Another process holds the runs lock for a while from the checkout on:
+  // longer than one wait, shorter than two. Not a child of this one, which
+  // couldn't reap it while it waits on the lock.
+  const checkout = async () => {
+    holder = Number(execFileSync("sh", ["-c", "sleep 2.6 >/dev/null 2>&1 & echo $!"]).toString().trim());
+    fs.writeFileSync(path.join(home, "review-runs.lock"), String(holder));
+    return { dir: tmp("coffeehouse-runs-copy-") };
+  };
+  try {
+    const done = await runReview(home, run.key, deps(tmux, fakeGh(), { checkout }));
+    assert.equal(done.state, "queued");
+    assert.ok(done.notBefore > Date.now());
+    assert.equal(done.handedBack, undefined);
+    assert.equal(tmux.started(), 0);
+    assert.equal(memberWakeFired(home, wakeClaimRoom(store), 1), true, "still this run's");
+  } finally {
+    try {
+      process.kill(holder);
+    } catch {}
+  }
 });

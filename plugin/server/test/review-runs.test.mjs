@@ -259,6 +259,7 @@ test("finished and day-old sessions are cleaned up, and nothing else", () => {
   tmux.add("coffeehouse-review-other-9", "y");
   cleanUpRuns(home, { now, tmux: tmux.runner });
   assert.deepEqual(tmux.killed().sort(), [sessionName(pr(1)), sessionName(pr(3))].sort());
+  for (const t of tmux.kills()) assert.match(t, /^\$\d+$/, "by tmux's id for it");
   assert.equal(tmux.sessions.has(sessionName(pr(5))), true);
 });
 

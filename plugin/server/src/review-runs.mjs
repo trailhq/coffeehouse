@@ -25,7 +25,7 @@ import { REVIEW_OPEN_MS, prRef, reviewAsksWaiting, reviewsRoot } from "./review.
 import { headOfPr } from "./review-post.mjs";
 import { REVIEW_SESSION_ENV } from "./review-session.mjs";
 import { Store, claimMemberWake, isAlive, releaseMemberWake, settings, wakeClaimRoom, withHomeLock } from "./store.mjs";
-import { killSession, listSessions, sessionVar } from "./tmux.mjs";
+import { killSessionById, listSessions, sessionWith } from "./tmux.mjs";
 
 const FILE = "review-runs.json";
 const LOCK = "review-runs.lock";
@@ -61,7 +61,7 @@ export const reviewKey = (pr, commit) => `${prRef(pr)}@${commit}`;
 // so starting it is the one step that finds a review of it already running.
 // The repo is in it: #12 of two repos are two sessions. Every home on the
 // computer shares Coffeehouse's tmux server, so the name alone doesn't say
-// whose a session is: the id it was started with does (see sessionIsRuns).
+// whose a session is: the id it was started with does (see runsSession).
 export const sessionName = (pr) => `${PREFIX}${prRef(pr).replace(/^[^/]*\//, "")}`.replace(/[^A-Za-z0-9_-]/g, "-");
 
 function readAll(home) {
@@ -97,8 +97,12 @@ export function updateRun(home, key, patch) {
   });
 }
 
-// Whether the tmux session `name` is this run's: started with its id.
-export const sessionIsRuns = (name, run, tmux) => Boolean(run.sessionId) && sessionVar(name, REVIEW_SESSION_ENV, tmux) === run.sessionId;
+// The session by this run's name, as tmux's id for it, when it is this run's
+// (started with its id); else null.
+export function runsSession(run, tmux) {
+  const found = run.sessionId ? sessionWith(run.session, REVIEW_SESSION_ENV, tmux) : null;
+  return found && found.value === run.sessionId ? found.sid : null;
+}
 
 // The request a run answers, told apart by coffeehouse, room and number:
 // inner #N isn't main #N, nor another coffeehouse's #N.
@@ -211,9 +215,9 @@ export function cleanUpRuns(home, { now = Date.now(), tmux } = {}) {
   const done = names.filter((name) => known.some((r) => r.session === name && doneWith(r, now)));
   changeRuns(home, (all) => {
     for (const name of done) {
-      const id = sessionVar(name, REVIEW_SESSION_ENV, tmux);
-      const run = id && all.find((r) => r.session === name && r.sessionId === id);
-      if (run && doneWith(run, now)) killSession(name, tmux);
+      const found = sessionWith(name, REVIEW_SESSION_ENV, tmux);
+      const run = found?.value && all.find((r) => r.session === name && r.sessionId === found.value);
+      if (run && doneWith(run, now)) killSessionById(found.sid, tmux);
     }
     // That session has the request, so nothing is handed back.
     for (const r of all) if (r.inSession && LIVE.has(r.state) && now - (r.stateAt ?? 0) > DAY_MS) Object.assign(r, { state: "failed", why: "the review wasn't finished within a day", stateAt: now });

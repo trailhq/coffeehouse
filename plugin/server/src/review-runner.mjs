@@ -14,10 +14,10 @@ import { reviewAsksOpen } from "./review.mjs";
 import { checkoutReview } from "./review-copy.mjs";
 import { headOfPr, postResult, postedAlready, readResult } from "./review-post.mjs";
 import { reviewArgv, reviewPrompt, userOnlyReviewSkill } from "./review-prompt.mjs";
-import { LIVE, STUCK_MS, changeRuns, failRun, newRun, outdateRun, previousFor, reviewKey, runFor, sessionHome, sessionIsRuns, settleRun, storeFor, updateRun } from "./review-runs.mjs";
+import { LIVE, STUCK_MS, changeRuns, failRun, newRun, outdateRun, previousFor, reviewKey, runFor, runsSession, sessionHome, settleRun, storeFor, updateRun } from "./review-runs.mjs";
 import { REVIEW_SESSION_ENV } from "./review-session.mjs";
 import { isAlive, settings } from "./store.mjs";
-import { TRUST_QUESTION, killSession, paneText, sessionAlive, sessionVar, startSession } from "./tmux.mjs";
+import { TRUST_QUESTION, killSessionById, paneText, sessionWith, startSession } from "./tmux.mjs";
 
 // How long a review waits when another home's review of the same pull request
 // holds the session name.
@@ -91,7 +91,8 @@ const FINISHABLE = new Set([...LIVE, "drafted", "held"]);
 function beginPost(home, key, now) {
   return changeRuns(home, (all) => {
     const r = all.find((x) => x.key === key);
-    if (!r || r.state === "posted" || (r.state === "posting" && r.postingBy && isAlive(r.postingBy))) return null;
+    // Settled meanwhile (failed, outdated, posted): never posted from here.
+    if (!r || !FINISHABLE.has(r.state) || (r.state === "posting" && r.postingBy && isAlive(r.postingBy))) return null;
     return { ...Object.assign(r, { state: "posting", postingBy: process.pid, stateAt: now }) };
   });
 }
@@ -154,8 +155,8 @@ export async function runReview(home, key, { claude, tmux, gh, now = Date.now, p
   });
   if (!taken.mine) return taken.run;
   if (!taken.run.launched) {
-    const started = await launch(home, taken.run, { claude, tmux, checkout, roots, configDir, now });
-    if (started === "later") return runFor(home, key);
+    const started = await launch(home, taken.run, { claude, tmux, gh, checkout, roots, configDir, now });
+    if (started === "later" || started === "posted") return runFor(home, key);
     if (started !== true) return failRun(home, key, started, now());
   }
   return watch(home, key, { tmux, now, pollMs, deps: { gh, now } });
@@ -163,24 +164,37 @@ export async function runReview(home, key, { claude, tmux, gh, now = Date.now, p
 
 // Whose the session by this run's name is, if there is one: "mine" (this
 // run's id), "left" (one of this home's runs that is over, such as a draft
-// left open), "other" (another home's), or null when there is none.
+// left open), "other" (another home's), or null when there is none; with
+// tmux's id for it, to close that one and no other.
 function holder(all, run, tmux) {
-  if (!sessionAlive(run.session, tmux)) return null;
-  const id = sessionVar(run.session, REVIEW_SESSION_ENV, tmux);
-  if (id && id === run.sessionId) return "mine";
-  return all.some((r) => r.key !== run.key && r.session === run.session && r.sessionId === id && !LIVE.has(r.state) && r.state !== "queued") ? "left" : "other";
+  const found = sessionWith(run.session, REVIEW_SESSION_ENV, tmux);
+  if (!found) return { whose: null };
+  if (found.value && found.value === run.sessionId) return { whose: "mine", sid: found.sid };
+  const left = found.value && all.some((r) => r.key !== run.key && r.session === run.session && r.sessionId === found.value && !LIVE.has(r.state) && r.state !== "queued");
+  return { whose: left ? "left" : "other", sid: found.sid };
 }
 
 // Put off: back in the queue for a while, the runner let go.
 const putOff = (r, now) => Object.assign(r, { state: "queued", runner: null, notBefore: now + PUT_OFF_MS, stateAt: now });
 
+// The runs lock couldn't be had in time (withLockFile).
+const LOCK_TIMEOUT = /timed out waiting for/;
+
 // Checks the copy out, makes it safe to start in, and starts the session.
-// True, "later" (another home's review of the pull request holds the name),
-// or why it couldn't.
-async function launch(home, run, { claude, tmux, checkout, roots, configDir, now }) {
+// True; "later" (another home's review of the pull request holds the name,
+// or the runs lock was busy too long: tried again later, never handed back);
+// "posted" (GitHub already has this review, as from another home of the
+// person's); or why it couldn't.
+async function launch(home, run, { claude, tmux, gh, checkout, roots, configDir, now }) {
   try {
-    // Before the work of a checkout: a name held by another home's review.
-    if (changeRuns(home, (all) => (holder(all, run, tmux) === "other" ? putOff(all.find((r) => r.key === run.key), now()) : null))) return "later";
+    // Before the work of a checkout and the cost of a review: a name held by
+    // another home's review, or this commit already reviewed on GitHub.
+    if (changeRuns(home, (all) => (holder(all, run, tmux).whose === "other" ? putOff(all.find((r) => r.key === run.key), now()) : null))) return "later";
+    const there = await postedAlready({ pr: run.pr, commit: run.commit, key: run.key }, gh);
+    if (there?.url) {
+      settleRun(home, run.key, postedAs(run, there), now());
+      return "posted";
+    }
     const store = storeFor(home, run);
     const { dir } = await checkout(store, { pr: run.pr, commit: run.commit }, roots ? { roots } : {});
     disarmCopy(dir);
@@ -200,9 +214,9 @@ async function launch(home, run, { claude, tmux, checkout, roots, configDir, now
     return changeRuns(home, (all) => {
       const r = all.find((x) => x.key === run.key);
       if (!r || !LIVE.has(r.state) || r.runner !== process.pid) return "the review was settled elsewhere";
-      const whose = holder(all, r, tmux);
+      const { whose, sid } = holder(all, r, tmux);
       if (whose === "other") return (putOff(r, now()), "later");
-      if (whose === "left") killSession(r.session, tmux);
+      if (whose === "left") killSessionById(sid, tmux);
       if (whose !== "mine") {
         const said = startSession(session, tmux);
         // Lost a race with another home for the name.
@@ -213,22 +227,32 @@ async function launch(home, run, { claude, tmux, checkout, roots, configDir, now
       return true;
     });
   } catch (err) {
-    return err?.message ?? String(err);
+    if (!LOCK_TIMEOUT.test(String(err?.message))) return err?.message ?? String(err);
+    // Put off if the lock can be had now; else this runner ends with the run
+    // still taken, and the next look gives it to a new runner (orphaned).
+    try {
+      changeRuns(home, (all) => {
+        const r = all.find((x) => x.key === run.key);
+        if (r && LIVE.has(r.state) && r.runner === process.pid && !r.launched) putOff(r, now());
+      });
+    } catch {}
+    return "later";
   }
 }
 
 // Watches the session until it writes its result or ends. Only this run's
-// session counts (sessionIsRuns): another by the same name is not it.
+// session counts (runsSession): another by the same name is not it.
 async function watch(home, key, { tmux, now, pollMs, deps }) {
   for (;;) {
     const run = runFor(home, key);
     // Settled meanwhile, as by a review posted from a session of the person's.
     if (!run || !LIVE.has(run.state)) return run;
     const ready = () => readResult(run.resultFile).ok;
-    const alive = sessionIsRuns(run.session, run, tmux);
+    const alive = runsSession(run, tmux);
     if (ready()) {
       const done = await finishRun(home, key, deps);
-      if (done?.state !== "drafted" && sessionIsRuns(run.session, run, tmux)) killSession(run.session, tmux);
+      const sid = done?.state !== "drafted" && runsSession(run, tmux);
+      if (sid) killSessionById(sid, tmux);
       return done;
     }
     if (!alive) return endedEmpty(home, key, deps);

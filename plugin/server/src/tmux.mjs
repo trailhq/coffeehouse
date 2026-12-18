@@ -71,6 +71,28 @@ export function listSessions(runner = defaultRunner) {
   return r.code === 0 ? r.stdout.split("\n").map((s) => s.trim()).filter(Boolean) : [];
 }
 
+// The session by this exact name, as tmux's own id for it ("$3"), and the
+// value of a variable it was started with (startSession's `env`; null when
+// it has none): read through the id, so the session whose value was read is
+// the one killSessionById then closes, even if another took the name since.
+// Null when there is no such session.
+export function sessionWith(name, variable, runner = defaultRunner) {
+  const d = run(runner, [...SOCKET, "display-message", "-p", "-t", `=${name}:`, "#{session_id}"]);
+  // tmux prints nothing, and says it went well, for a name it doesn't have.
+  const sid = d.code === 0 ? d.stdout.trim() : "";
+  if (!SESSION_ID.test(sid)) return null;
+  const e = run(runner, [...SOCKET, "show-environment", "-t", sid, variable]);
+  const line = e.code === 0 ? e.stdout.split("\n").find((l) => l.startsWith(`${variable}=`)) : undefined;
+  return { sid, value: line === undefined ? null : line.slice(variable.length + 1) };
+}
+
+const SESSION_ID = /^\$\d+$/;
+
+// Closes the session with this id (sessionWith), and nothing else.
+export function killSessionById(sid, runner = defaultRunner) {
+  if (SESSION_ID.test(String(sid))) run(runner, [...SOCKET, "kill-session", "-t", sid]);
+}
+
 // A variable a session was started with (startSession's `env`), or null: how
 // Coffeehouse tells its own review session from another of the same name.
 export function sessionVar(name, variable, runner = defaultRunner) {
