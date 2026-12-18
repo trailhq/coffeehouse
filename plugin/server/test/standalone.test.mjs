@@ -11,7 +11,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { encrypt, newKey } from "../src/crypto.mjs";
-import { REPO_ROOM_FILES, encodeInvite, newRoomRelay, repoInvite, repoRelay } from "../src/invite.mjs";
+import { REPO_ROOM_FILES, encodeInvite, newRoomRelay, repoInvite } from "../src/invite.mjs";
 import { agentName, clientFeatures, hint, inviteText, messageLabel, plainClient } from "../src/agent.mjs";
 import { packageVersion } from "../src/store.mjs";
 import { repositoryOf } from "../src/feedback.mjs";
@@ -107,7 +107,7 @@ test("each message carries the client that sent it, and a teammate's is kept whe
   const conn = new RelayConnection({ store, room, client: () => ({ name: "codex-mcp-client", version: "0.173.0" }) });
   const sealed = [];
   conn.ws = { readyState: 1, send: (raw) => sealed.push(JSON.parse(raw)), close() {} };
-  conn.send({ kind: "tell", body: "hello" }, 10);
+  conn.send({ kind: "tell", body: "hello" }, 10).catch(() => {});
   await new Promise((r) => setTimeout(r, 20));
   const { decrypt } = await import("../src/crypto.mjs");
   const body = await decrypt(room.key, sealed[0].payload, room.room);
@@ -136,18 +136,20 @@ test("a repo can publish its room at its root, where any agent finds it, and the
   assert.equal(repoInvite(repo).room, "under-claude", "the older place, alone, still works");
   write(".coffeehouse.json", { invite: invite("at-root"), relay: "https://root.example" });
   assert.deepEqual([repoInvite(repo).room, repoInvite(repo).file], ["at-root", ".coffeehouse.json"], "the root file comes first");
-  assert.equal(repoRelay(repo), "https://root.example");
+  assert.equal(newRoomRelay({ env: {}, projectDir: repo, builtIn: null }).url, "https://root.example");
   assert.deepEqual(newRoomRelay({ env: {}, projectDir: repo, builtIn: "https://built-in.example" }), { url: "https://root.example", source: ".coffeehouse.json" });
   write(".coffeehouse.json", { relay: "https://root.example" });
   assert.equal(repoInvite(repo).room, "under-claude", "a root file that only names a relay doesn't hide an invite");
   write(".coffeehouse.json", { invite: invite("at-root") });
-  assert.equal(repoRelay(repo), "https://claude-dir.example", "nor does one that only holds an invite hide a relay");
+  assert.equal(newRoomRelay({ env: {}, projectDir: repo, builtIn: null }).url, "https://claude-dir.example", "nor does one that only holds an invite hide a relay");
   assert.deepEqual(REPO_ROOM_FILES, [".coffeehouse.json", path.join(".claude", "coffeehouse.json"), path.join(".claude", "unpair.json")]);
 });
 
 test("the update notice in Claude Code names no organization's marketplace", () => {
-  const hook = fs.readFileSync(path.join(pluginRoot, "hooks", "check-inbox.mjs"), "utf8");
-  assert.doesNotMatch(hook, /claudeai-organization-library/);
+  // check-inbox.mjs and the modules it is split into.
+  const dir = path.join(pluginRoot, "hooks", "check-inbox");
+  const files = [path.join(pluginRoot, "hooks", "check-inbox.mjs"), ...fs.readdirSync(dir).map((f) => path.join(dir, f))];
+  for (const file of files) assert.doesNotMatch(fs.readFileSync(file, "utf8"), /claudeai-organization-library/, file);
 });
 
 // The server as Codex or any plain MCP client starts it: no Claude Code
@@ -217,7 +219,7 @@ test("status says not connected when this session can't reach the relay, even if
     const status = (await s.call("status")).text;
     assert.match(status, /Not connected \(/);
     assert.doesNotMatch(status, /^Connected\./m);
-    assert.match((await s.call("send", { kind: "tell", body: "hi" })).text, /Queued but not delivered yet/);
+    assert.match((await s.call("send", { kind: "tell", body: "hi" })).text, /^Not sent: not connected to the relay/);
   } finally {
     await s.client.close();
   }
@@ -269,7 +271,7 @@ test("the tools are named for what they do in a room, with no pair_ prefix left 
   const s = await plainSession({ home, cwd: tmp("coffeehouse-names-proj-") });
   try {
     const tools = (await s.client.listTools()).tools.map((t) => t.name).sort();
-    assert.deepEqual(tools, ["auto_answer", "away", "badge", "close_share", "feedback", "follow", "hand_over", "hand_over_answer", "history", "inbox", "invite", "invites", "join", "leave", "make_private", "mode", "move_room", "react", "remove", "require_sign_in", "review", "room", "rotate", "send", "send_later", "share_session", "start", "stats", "status", "verify"]);
+    assert.deepEqual(tools, ["auto_answer", "away", "badge", "close_share", "feedback", "follow", "hand_over", "hand_over_answer", "history", "inbox", "invite", "invites", "join", "leave", "make_private", "mode", "react", "remove", "require_sign_in", "review", "room", "rotate", "send", "send_later", "share_session", "start", "stats", "status", "verify"]);
   } finally {
     await s.client.close();
   }

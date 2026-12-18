@@ -47,7 +47,7 @@ export function clientFeatures(env = process.env) {
 // Whether the agent declares an experimental server wake, switched on or not.
 // Grok Build passes the person's switch to hooks but not to a plugin's server,
 // so its server arms the wake on the declaration alone: the hooks record a
-// session to wake only when the switch is on (see server.mjs).
+// session to wake only when the switch is on (see wake-command.mjs).
 export function experimentalWakeDeclared(env = process.env) {
   const declared = String(env?.COFFEEHOUSE_CLIENT_FEATURES ?? "").split(",").map((f) => f.trim());
   return ["wake", "server-wake", "experimental-wake"].every((f) => declared.includes(f));

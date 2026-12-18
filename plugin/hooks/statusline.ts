@@ -3,7 +3,7 @@ import type { EngineInterface, RenderElement, RenderNode, SessionStartInput, Too
 import type { Hooks } from './register'
 import { roomActions, roomCommand } from './room'
 import type { SendCheck } from './one-yes'
-import { ALWAYS, noteHere, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffered, DIDNT_SEND, DISMISSED, DONT, LATER_TOOL, LATER_NUMBER, LOOKS_SECRET, OKAY_USED, laterTopic, ONCE, PASSED_ON, askAbout, dropGrant, firstLater, firstSend, grantSend, heardAnswer, heardPrompt, judgeSend, looksSecret, saidInstead, sentByPerson } from './one-yes'
+import { ALWAYS, noteHere, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffered, DIDNT_SEND, DISMISSED, DONT, LATER_TOOL, LATER_NUMBER, LOOKS_SECRET, OKAY_USED, laterTopic, ONCE, PASSED_ON, askAbout, dropGrant, firstLater, firstSend, grantSend, heardAnswer, heardPrompt, judgeSend, saidInstead, sentByPerson } from './one-yes'
 import { heardPromptForPr, startPrClock } from './pr-time'
 import { NoNode, noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
@@ -110,7 +110,14 @@ type Status = {
   needsYouCount?: number
   // Reviews my agent did where items wait on my decision: whose pull
   // request and how many items. Absent from hooks before reviews.
-  decisions?: { who: string; count: number; seen: boolean }[]
+  // `pr`: the pull request as "#12"; absent from hooks before it.
+  decisions?: { who: string; pr?: string; count: number; seen: boolean }[]
+  // The pull requests being reviewed in the background, the one under way
+  // first, and those with nothing left to fix or decide. `reviewsToStart`:
+  // one waits for a session to start it (server/src/background.mjs).
+  reviewing?: string[]
+  ready?: string[]
+  reviewsToStart?: boolean
   replies?: Quoted[]
   answeredForYou?: Quoted[]
   waitingOn?: Waiting[]
@@ -162,7 +169,7 @@ type Tone = 'attention' | 'news' | 'quiet' | 'trouble'
 // going on, the unread count and a newer version.
 // `here`: who is active in the room, when something else leads. A reply to
 // me is counted among what's new, so it has no note of its own.
-type Notes = { answered?: string; waiting?: string; here?: string }
+type Notes = { reviews?: string; answered?: string; waiting?: string; here?: string }
 export type Headline = {
   icon: string
   tone: Tone
@@ -233,7 +240,9 @@ type Mode = 'draft' | 'answer' | null
 // submitted).
 // `wakeNext`, `wakeNow`: the message a wake was claimed for, pending and in
 // its turn, by which the hook script knows where that turn starts.
-type Unattended = { next: Mode; now: Mode; reviewNext: boolean; reviewNow: boolean; rulesDue?: { text: string; at: number } | null; waited?: { seq: number; polls: number }; wakeNext?: number | null; wakeNow?: number | null }
+// `reviewer`: this whole session is a background reviewer, for that request
+// (server/src/background.mjs): every turn of it is held as a woken review's.
+type Unattended = { reviewer?: number; next: Mode; now: Mode; reviewNext: boolean; reviewNow: boolean; rulesDue?: { text: string; at: number } | null; waited?: { seq: number; polls: number }; wakeNext?: number | null; wakeNow?: number | null }
 
 // The only tools a woken turn may call: Coffeehouse's own reading and replying,
 // and ToolSearch, which loads them. Everything else, from a shell command to
@@ -450,7 +459,7 @@ export function headline(s: Status): Headline | undefined {
   const rest = { unread, ...inRoom, ...(elsewhere ? { elsewhere } : {}), ...(s.update ? { update: s.update } : {}) }
   // Who a question of mine waits on: the people it named, else the room.
   const waitedOn = (w: Waiting) => (w.who.length ? w.who : ['the room'])
-  const notes: Required<Omit<Notes, 'here'>> = {
+  const notes: Required<Omit<Notes, 'here' | 'reviews'>> = {
     answered: `${answered.length} answered for you`,
     // Named, so it says whose answer is awaited, not just how many.
     waiting: `you're waiting on ${someNames(waiting.flatMap(waitedOn))}`,
@@ -458,8 +467,23 @@ export function headline(s: Status): Headline | undefined {
   // Who is in the room is always said: it leads when nothing else does, and
   // is the last note otherwise.
   const here = presence(s)
+  // Reviews: what waits on my decision, what is ready to approve, and what is
+  // being reviewed in the background. Each leads in its place below; the ones
+  // that don't are said in a note.
+  const decisions = s.decisions ?? []
+  const items = decisions.reduce((n, d) => n + d.count, 0)
+  const numbers = decisions.every(d => d.pr) ? [...new Set(decisions.map(d => d.pr!))] : []
+  const reviews = {
+    decide: !items ? '' : numbers.length ? `${namesInWords(numbers)} ${numbers.length === 1 ? 'needs' : 'need'} ${items} ${items === 1 ? 'decision' : 'decisions'} from you` : `${items} ${items === 1 ? 'review decision' : 'review decisions'} for ${someNames(decisions.map(d => d.who))} ${items === 1 ? 'waits' : 'wait'} on you`,
+    ready: !s.ready?.length ? '' : `${s.ready.length > 2 && s.ready.length < 6 ? s.ready.join(', ') : namesInWords(s.ready)} ${s.ready.length === 1 ? 'is' : 'are'} ready for you to approve`,
+    going: !s.reviewing?.length ? '' : `Reviewing ${s.reviewing[0]} in the background${s.reviewing.length > 1 ? `, ${s.reviewing.length - 1} more after it` : ''}`,
+  }
+  const reviewNote = (lead?: keyof typeof reviews) =>
+    (Object.keys(reviews) as (keyof typeof reviews)[]).filter(k => k !== lead && reviews[k]).map(k => reviews[k]).join(' · ')
+  let leads: keyof typeof reviews | undefined
   // The notes of everything below the item that leads.
   const below = (...keys: ('answered' | 'waiting')[]): Notes => ({
+    ...(reviewNote(leads) ? { reviews: reviewNote(leads) } : {}),
     ...Object.fromEntries(keys.filter(k => ({ answered, waiting })[k].length).map(k => [k, notes[k]])),
     ...(here ? { here: here.text } : {}),
   })
@@ -495,11 +519,13 @@ export function headline(s: Status): Headline | undefined {
   }
   // A review my agent did: what is left is mine alone to decide, and the
   // author is waiting on it.
-  const decisions = s.decisions ?? []
-  if (decisions.length) {
-    const count = decisions.reduce((n, d) => n + d.count, 0)
-    const lead = `${count} ${count === 1 ? 'review decision' : 'review decisions'} for ${someNames(decisions.map(d => d.who))} ${count === 1 ? 'waits' : 'wait'} on you`
-    return { ...rest, lead, icon: '↩', tone: 'attention', tail: '/coffeehouse:inbox', notes: below('answered', 'waiting') }
+  if (reviews.decide) {
+    leads = 'decide'
+    return { ...rest, lead: reviews.decide, icon: '↩', tone: 'attention', tail: "Say 'show reviews'", notes: below('answered', 'waiting') }
+  }
+  if (reviews.ready) {
+    leads = 'ready'
+    return { ...rest, lead: reviews.ready, icon: '✓', tone: 'news', notes: below('answered', 'waiting') }
   }
   if (replies.length) {
     const main =
@@ -537,6 +563,10 @@ export function headline(s: Status): Headline | undefined {
   if (joined.length) {
     const action = joined.length === 1 ? `Welcome ${joined[0]}` : 'Welcome them'
     return { ...rest, icon: '●', lead: `${someNames(joined)} joined the coffeehouse`, tone: 'news', notes: below('answered', 'waiting'), action, welcome: joined }
+  }
+  if (reviews.going) {
+    leads = 'going'
+    return { ...rest, lead: reviews.going, icon: '●', tone: 'quiet', notes: below('answered', 'waiting') }
   }
   if (answered.length) {
     const main =
@@ -594,7 +624,7 @@ type Dropped = keyof Notes | 'update'
 function build(h: Headline, quote: string | undefined, dropped: Dropped[]): Line {
   const rest = [
     h.tail,
-    ...(['answered', 'waiting'] as const).map(k => (dropped.includes(k) ? undefined : h.notes[k])),
+    ...(['reviews', 'answered', 'waiting'] as const).map(k => (dropped.includes(k) ? undefined : h.notes[k])),
     h.unread && !h.unreadLeads ? `${h.unread} new` : undefined,
     h.elsewhere,
     dropped.includes('here') ? undefined : h.notes.here,
@@ -628,7 +658,7 @@ export function layout(h: Headline, columns = Infinity): Line {
     tries.push([undefined, []])
   }
   const dropped: Dropped[] = []
-  for (const k of ['waiting', 'answered', 'update', 'here'] as const) {
+  for (const k of ['waiting', 'answered', 'reviews', 'update', 'here'] as const) {
     if (k === 'update' ? !h.update : !h.notes[k]) continue
     dropped.push(k)
     tries.push([undefined, [...dropped]])
@@ -1152,7 +1182,14 @@ function show($: EngineInterface, shown: Shown, next: Headline | undefined): voi
 }
 
 async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typing'>, shown: Shown, unattended: Unattended): Promise<void> {
-  const s = (await inbox($, ['status'])) as Status
+  let s = (await inbox($, ['status'])) as Status
+  session.interactive ||= await inDesktopApp($)
+  // A review request goes to the background and never to this session, unless
+  // the background can't do it: then it wakes one below, as any message does.
+  if (s.reviewsToStart && session.interactive) {
+    await inbox($, ['review-start', await sessionId($)])
+    s = (await inbox($, ['status'])) as Status
+  }
   shown.answered = s.inRoom ? (s.answeredForYou ?? []).length : 0
   show($, shown, headline(s))
   const folder = folderName(await $.session.cwd())
@@ -1162,7 +1199,6 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
   for (const other of elsewhereToasts(s, seen, folder)) $.ui.toast(other, { timeoutMs: 8000 })
   for (const other of otherHouseToasts(s, seen)) $.ui.toast(other, { timeoutMs: 8000 })
 
-  session.interactive ||= await inDesktopApp($)
   const typing = session.interactive && !session.busy && (await $.prompt.read()).text.trim() !== ''
   // An app keeps many sessions open in one folder: the ones the person used
   // lately get a head start on a message, so it isn't answered in one they
@@ -1303,9 +1339,17 @@ export const headlineStartHooks: Hooks = on => {
     // A new session's clock for its first pull request (pr-time.ts).
     startPrClock()
     const started = await next(e)
+    if (e.isInteractive !== true) await noteReviewer($, state.unattended)
     await startHeadline($, e).catch(() => undefined)
     return started
   })
+}
+
+// Asks whether this session is a reviewer Coffeehouse started, by its id. If
+// that can't be read it isn't held, and its server then refuses every tool.
+async function noteReviewer($: EngineInterface, unattended: Unattended): Promise<void> {
+  const said = (await inbox($, ['reviewer', await sessionId($)]).catch(() => null)) as { seq?: unknown } | null
+  if (typeof said?.seq === 'number') unattended.reviewer = said.seq
 }
 
 // Whether the person is at this session, for the hook script (see
@@ -1461,7 +1505,11 @@ export const headlineHooks: Hooks = on => {
       postDraftedThisTurn = false
       sharePreviewedThisTurn = false
       // A pending wake stays pending through turns that aren't it.
-      if (unattended.next && isWakeTurn(e.text)) {
+      if (unattended.reviewer !== undefined) {
+        unattended.now = 'answer'
+        unattended.reviewNow = true
+        unattended.wakeNow = unattended.reviewer
+      } else if (unattended.next && isWakeTurn(e.text)) {
         unattended.now = unattended.next
         unattended.next = null
         unattended.reviewNow = unattended.reviewNext
@@ -1631,6 +1679,9 @@ export const headlineHooks: Hooks = on => {
     // Opening the inbox clears "answered for you", which only the person
     // reading it should; with nobody here, the plain list is read instead.
     // A turn that may run tools is shown only what marked people wrote.
+    // A background reviewer reads its request in the history: the inbox would
+    // mark everything in it as read in the person's own sessions.
+    if (unattended.reviewer !== undefined && INBOX_TOOL.test(e.tool)) return { deny: `coffeehouse: read #${unattended.reviewer} with the history tool. The inbox is your user's to read.` }
     if (INBOX_TOOL.test(e.tool)) {
       const turn = unattended.now === 'answer' && !unattended.reviewNow && typeof unattended.wakeNow === 'number' ? await actsTurn($, unattended.wakeNow) : null
       const acts = turn?.ok === true
@@ -1668,6 +1719,8 @@ export const headlineHooks: Hooks = on => {
     if (kind !== 'answer' || typeof reply_to !== 'number') {
       return { deny: 'coffeehouse: with nobody at the keyboard, only an answer to a question (kind answer, with reply_to) can be sent. Draft this one and show it to your user for a yes.' }
     }
+    // A background reviewer is there for one request, and sends its findings.
+    if (unattended.reviewer !== undefined && (reply_to !== unattended.reviewer || !(e as { review?: unknown }).review)) return { deny: `coffeehouse: this session is here to review #${unattended.reviewer}, and sends only the message report gives for it.` }
     // A review's decisions are the person's; a woken turn sends only what
     // its own review found. The same list as in server/src/wake.mjs. Checked
     // before answerable, which notes the answer as going without the person:
@@ -1712,8 +1765,10 @@ export const headlineHooks: Hooks = on => {
     if (sent.deny === undefined && sent.isError !== true) {
       await inbox($, ['sent', String(sentSeq(sent))]).catch(() => undefined)
       $.ui.log(sentWithoutYou(e as { reply_to?: unknown; to?: unknown; body?: unknown; review?: unknown }))
-      // Note it for the headline and the inbox. The answer is sent and logged
-      // either way, so a failure here must not turn the send into an error.
+      // Note it for the headline and the inbox, a background review's too:
+      // whatever went out without asking is shown to the person (principle 3).
+      // The answer is sent and logged either way, so a failure here must not
+      // turn the send into an error.
       await inbox($, ['answered', String(reply_to)]).catch(() => undefined)
     }
     return sent

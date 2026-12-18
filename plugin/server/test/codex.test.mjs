@@ -270,7 +270,7 @@ test("the server follows the session a request names, and never the folder Codex
 });
 
 test("starting and joining check the hooks before asking anything", () => {
-  const src = fs.readFileSync(path.join(pluginRoot, "server", "src", "server.mjs"), "utf8");
+  const src = fs.readFileSync(path.join(pluginRoot, "server", "src", "tools", "start-join.mjs"), "utf8");
   assert.equal(src.split("Before asking the user anything, call the status tool").length - 1, 2, "both start and join say so");
 });
 

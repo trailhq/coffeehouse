@@ -249,15 +249,10 @@ export type Work = Badge & {
   // Claude's reply, written and not sent: Use draft puts it in the message box.
   draft?: string
 }
-// The work the pane shows: what you asked of others, what your agent is
-// doing, and what was sent to you and nobody picked up yet.
-// A person in the sample room, for People while the board is a prototype.
 // One teammate's work: up to three tags for what they're good for, and the
 // title of their newest open pull request.
 export type PersonWork = { tags: string[]; now: string | null }
 
-export type SamplePerson = Badge & { name: string; me?: boolean; agent?: string; status: 'active' | 'idle' | 'away' | 'offline'; said?: string; ago?: string; note?: string }
-export type WorkBoard = { asked: Work[]; onIt: Work[]; incoming: Work[]; done?: Work[]; people?: SamplePerson[] }
 // A folder as the room pane names it: its name, and its path with ~ for home.
 export type Place = { label: string; path: string; shown: string; roomName?: string }
 // A room a repo publishes, in the file it names; its invite only when the
@@ -326,15 +321,6 @@ declare module 'claude-code' {
       feedShown: number
       // The Offline line under People, opened to list them.
       offlineOpen: boolean
-      // Board items handed to your Claude, and the Done fold opened.
-      started: string[]
-      // Review cards handed to Claude in this chat (Review here).
-      reviewingHere: string[]
-      doneOpen: boolean
-      // Board cards marked done, which leave For you for Done today.
-      markedDone: string[]
-      // Sample board cards marked On it, which then say so as a room message does.
-      markedSeen: string[]
       // Who is active, opened past the first five; who is idle, opened.
       peopleAll: boolean
       idleOpen: boolean
@@ -357,9 +343,6 @@ declare module 'claude-code' {
       // The hand-over this pane said, kept as a row while the pane is open.
       handedOverSaid: string | null
       home: string | null
-      // The work board, and the frame its spinners are on.
-      work: Shaped<WorkBoard | null>
-      workTick: number
       // The new room pane (house.tsx): its screens, Back going down the
       // list; what it last read; how many messages show; the offline
       // folded open; New agent just pressed; the invite made there.

@@ -1,10 +1,9 @@
-import { moreLine } from '../hooks/room-scene'
 import { breakable, inviteMessages, inviteToPaste, isInviteLink, OLD_ENGINE_TEXT, prLabel, reviewPrompt } from '../hooks/room'
 import { expect, mock, test } from 'claude-code/testing'
 import { takePress } from '../hooks/one-yes'
 import { takeHandOverPress } from '../hooks/hand-over'
 
-import { CLIP_ROWS, FEED_CLIP_ROWS, NO_BADGE, agentWord, badgeColour, badgeSvg, clip, heardHow, hidesRoomText, historyText, HISTORY_TEXT_MAX, letters, preview, roomText, roomView, rowsOf, saidHow } from '../hooks/room-scene'
+import { CLIP_ROWS, FEED_CLIP_ROWS, NO_BADGE, agentWord, badgeColour, badgeSvg, clip, heardHow, hidesRoomText, historyText, HISTORY_TEXT_MAX, letters, preview, roomText, roomView, rowsOf } from '../hooks/room-scene'
 
 const PANE = {
   plugin: 'coffeehouse',
@@ -92,12 +91,6 @@ test('who sits where: the asker as a card, away folded, quiet people named, you 
   expect(before.kind === 'room' && before.active).toBe(null)
 })
 
-test('what a message was, in a few words', () => {
-  expect(saidHow('ask', ['Karthik Ravi'])).toBe('Asked Karthik Ravi')
-  expect(saidHow('answer', ['Shrish', 'Rushabh'])).toBe('Answered Shrish, Rushabh')
-  expect(saidHow('tell', [])).toBe('Told the room')
-})
-
 test('a message counts the rows it wraps to, not just its lines', () => {
   expect(CLIP_ROWS).toBe(5)
   expect(rowsOf('one line', 48)).toBe(1)
@@ -146,10 +139,6 @@ test('outside a room there is nothing to seat', () => {
 })
 
 test('the people left off the list are counted as who they are: mostly offline', () => {
-  expect(moreLine(11, 11)).toBe('+11 more spoke this week, all offline now')
-  expect(moreLine(11, 9)).toBe('+11 more spoke this week, 9 offline now')
-  // An older store doesn't say who of them is offline.
-  expect(moreLine(3, null)).toBe('+3 more spoke this week')
   const view = roomView({ ...STATUS, people: STATUS.people.map(p => (p.more ? { ...p, moreOffline: 3 } : p)) })
   expect(view.kind === 'room' && view.moreOffline).toBe(3)
   const before = roomView(STATUS)
