@@ -81,12 +81,19 @@ function noteJoins(online, now = Date.now()) {
   };
 }
 
+// This person's reviews in sessions of their own: this coffeehouse's from the
+// last day, and the ones going on in any other. Absent when there are none.
+function reviewsFor(roomId) {
+  const lines = reviewLines(homeDir(), roomId);
+  return lines.length ? { reviews: lines } : {};
+}
+
 function printStatus() {
   if (!room) {
     // Outside a room the line says Coffeehouse is here: the folder (what a
     // person hides the line for), and whether its repo has a room to join.
     const news = otherHousesNews();
-    emit({ inRoom: false, dir: store.projectDir ?? null, offer: roomOffered(), ...(news.length && { otherHouses: news }) });
+    emit({ inRoom: false, dir: store.projectDir ?? null, offer: roomOffered(), ...(news.length && { otherHouses: news }), ...reviewsFor(null) });
     return;
   }
   const s = store.state();
@@ -151,12 +158,7 @@ function printStatus() {
     ...(actsForNames(mine, store).length && { actsFor: actsForNames(mine, store) }),
     ...(actsFor(mine, store, { home: homeDir(), since: wakeSince() }) && { acts: true }),
     mode: modeOf(mine),
-    // This person's reviews in a tmux session of their own, from the last
-    // day, in this coffeehouse: where each stands. Absent when there are none.
-    ...(() => {
-      const lines = reviewLines(homeDir(), room.room);
-      return lines.length ? { reviews: lines } : {};
-    })(),
+    ...reviewsFor(room.room),
     // In auto, the newest question put to the person that some session read
     // and left unanswered a while: it wakes an idle session once.
     openAsk: leftOpen ? { seq: leftOpen.seq, from: plain(leftOpen.from), agent: agentName(leftOpen.client) } : null,

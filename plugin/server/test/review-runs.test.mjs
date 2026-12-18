@@ -11,7 +11,7 @@ import { decrypt } from "../src/crypto.mjs";
 import { RelayConnection } from "../src/relay-client.mjs";
 import { announceBody, announceId, announceRuns } from "../src/review-announce.mjs";
 import { clearAnswered } from "../src/inbox.mjs";
-import { asksHere, cleanUpRuns, envFileFor, failRun, headsFor, needsHead, outdateRun, reviewKey, runFor, runs, runsByRequest, reviewLines, runsToStart, sessionName, updateRun, whyNotTmux } from "../src/review-runs.mjs";
+import { STUCK_MS, asksHere, cleanUpRuns, envFileFor, failRun, headsFor, needsHead, outdateRun, reviewKey, runFor, runs, runsByRequest, reviewLines, runsToStart, sessionName, updateRun, whyNotTmux } from "../src/review-runs.mjs";
 import { reviewAsksWaiting } from "../src/review.mjs";
 import { Store, claimMemberWake, houseKey, memberWakeFired, releaseMemberWake, updateSettings, wakeClaimRoom, withHomeLock } from "../src/store.mjs";
 import { COMMIT, COMMIT_B, fakeGh, fakeTmux, pr, request, setup, takeReview, takeReviews, tmp } from "./review-fakes.mjs";
@@ -549,9 +549,32 @@ test("the reviewer's line lists this coffeehouse's reviews of the last day, a po
   updateRun(home, run.key, { state: "failed", why: "gh said no", kept: run.resultFile, stateAt: now });
   assert.deepEqual(reviewLines(home, "r1", now), [{ pr: "#7", state: "failed", why: "gh said no", kept: run.resultFile }]);
   updateRun(home, run.key, { state: "posting" });
-  assert.deepEqual(reviewLines(home, "r1", now), [{ pr: "#7", state: "posting", tmux: run.session }]);
+  assert.deepEqual(reviewLines(home, "r1", now), [{ pr: "#7", state: "posting", for: run.asker, tmux: run.session }]);
   updateRun(home, run.key, { state: "outdated" });
   assert.deepEqual(reviewLines(home, "r1", now), []);
+});
+
+test("a review going on shows in every coffeehouse of the person's, with its repository and who asked", () => {
+  const { home, store } = setup();
+  request(store, 1, 7);
+  const run = takeReview(store);
+  const now = run.stateAt;
+  assert.deepEqual(reviewLines(home, "r1", now), [{ pr: "#7", state: "running", for: "Anay", tmux: run.session }]);
+  for (const elsewhere of ["r2", null]) assert.deepEqual(reviewLines(home, elsewhere, now), [{ pr: "app#7", state: "running", for: "Anay", tmux: run.session }]);
+  updateRun(home, run.key, { state: "needs-trust" });
+  assert.equal(reviewLines(home, "r2", now)[0].state, "needs-trust", "it waits on the person wherever they are");
+  // What came of it is said in its own coffeehouse only.
+  for (const state of ["drafted", "held", "posted", "failed", "queued"]) {
+    updateRun(home, run.key, { state });
+    assert.deepEqual(reviewLines(home, "r2", now), [], state);
+  }
+  // In a session of theirs: said too, but not for long, as nothing watches it.
+  updateRun(home, run.key, { state: "running", inSession: true, stateAt: now });
+  assert.deepEqual(reviewLines(home, "r1", now), [{ pr: "#7", state: "running", for: "Anay", inSession: true }]);
+  assert.deepEqual(reviewLines(home, "r1", now + STUCK_MS + 1), []);
+  // A name that isn't a plain one is left out.
+  updateRun(home, run.key, { asker: "x\u001b[31m", inSession: false });
+  assert.equal(reviewLines(home, "r1", now)[0].for, undefined);
 });
 
 test("the line goes only to someone the person answers without them", async () => {

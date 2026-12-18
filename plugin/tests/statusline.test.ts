@@ -2292,11 +2292,11 @@ test('a review that needs the person leads before one under way, and a question 
   ]
   const h = headline({ ...room, reviews } as never)!
   expect(h.lead).toBe('Review of #2 is ready: read it, then say post')
-  expect(h.notes.reviews).toBe('Reviewing #1 in tmux')
+  expect(h.notes.reviewing).toBe('Reviewing #1')
   const asked = headline({ ...room, ...ASKED, reviews } as never)!
   expect(asked.lead).toBe('Shrish asked you')
   expect(asked.notes.act).toBe('Review of #2 is ready: read it, then say post')
-  expect(asked.notes.reviews).toBe('Reviewing #1 in tmux')
+  expect(asked.notes.reviewing).toBe('Reviewing #1')
   // A posted one is news, below one still going.
   const both = headline({ ...room, reviews: [{ pr: '#3', state: 'posted' }, { pr: '#1', state: 'running', tmux: 'a' }] } as never)!
   expect(both.lead).toBe('Reviewing #1 in tmux')
@@ -2327,6 +2327,42 @@ test('a review that needs the person is said beside a question to them, at any w
   expect(lineText(layout(headline({ ...room, otherHouses: [{ house: 'acme', forMe: 1, ask: { from: 'Maya', quote: 'ok?' } }], reviews } as never)!, 80))).toContain('Review of #226 is held')
   // More than one: the first, and how many more.
   expect(lineText(layout(headline({ ...room, ...long, reviews: [{ pr: '#1', state: 'held' }, { pr: '#2', state: 'drafted' }] } as never)!, 80))).toContain('Review of #1 is held (+1 more)')
+})
+
+test('the reviews under way are all said, with who asked, whatever leads and however narrow', () => {
+  const room = { ...ME, others: ['Anay', 'Maya'], unread: 0, answeredForYou: [{ who: 'Maya', quote: 'yes' }] }
+  const one = [{ pr: '#241', state: 'running', for: 'Karthik', tmux: 'a' }]
+  const two = [...one, { pr: 'assign#12', state: 'running', for: 'Rushabh', tmux: 'b' }]
+  expect(headline({ ...room, reviews: one } as never)!.lead).toBe('Reviewing #241 for Karthik in tmux')
+  const both = headline({ ...room, reviews: two } as never)!
+  expect(both.lead).toBe('Reviewing #241 for Karthik, assign#12 for Rushabh')
+  expect(both.tail).toBe('tmux -L coffeehouse attach')
+  expect(both.tone).toBe('news')
+  // In one of the person's own sessions, not tmux.
+  const own = headline({ ...room, reviews: [{ pr: '#7', state: 'running', for: 'Maya', inSession: true }] } as never)!
+  expect(own.lead).toBe('Reviewing #7 for Maya in one of your sessions')
+  expect(own.tail).toBe(undefined)
+  // Beside a question: in full where there is room, in fewer words where not.
+  const asked = headline({ ...room, waitingOnMe: [{ seq: 4, who: 'Anay', quote: 'could you review PR 226 when you get a moment today?' }], reviews: two } as never)!
+  expect(asked.lead).toBe('Anay asked you')
+  expect(lineText(layout(asked))).toContain('Reviewing #241 for Karthik, assign#12 for Rushabh')
+  const narrow = lineText(layout(asked, 60))
+  expect(narrow).toContain('Anay asked you')
+  expect(narrow).toContain('Reviewing #241, assign#12')
+  expect([...narrow].length).toBeLessThan(61)
+  // More than fit in a line are counted.
+  expect(headline({ ...room, reviews: [...two, { pr: '#9', state: 'running', tmux: 'c' }] } as never)!.lead).toBe('Reviewing #241 for Karthik, assign#12 for Rushabh +1 more')
+})
+
+test('a session outside any coffeehouse says the reviews under way too', () => {
+  const h = headline({ inRoom: false, dir: '/w', reviews: [{ pr: 'app#1', state: 'running', for: 'Maya', tmux: 'a' }, { pr: 'app#2', state: 'needs-trust', tmux: 'b' }] } as never)!
+  const text = lineText(layout(h))
+  expect(text).toContain('Reviewing app#1 for Maya')
+  expect(text).toContain('Review of app#2 waits: trust the folder in tmux -L coffeehouse attach -t b')
+  expect(h.lead).toBe('Coffeehouse')
+  expect(h.action).toBe('Start')
+  expect(lineText(layout(h, 90))).toContain('Review of app#2 needs you: trust its folder · Reviewing app#1')
+  expect(headline({ inRoom: false, dir: '/w' } as never)!.notes).toEqual({})
 })
 
 test('a session the person has open starts what waits, and no turn of its own; one nobody is at starts nothing', async ($, on) => {
