@@ -68,7 +68,7 @@
 //                                   to a relay whose presence carries it
 //   { type: "read", name, seq }     name has read every message up to seq
 //                                   (after each sync, one per member who has)
-//   { type: "error", error }
+//   { type: "error", error, id? }   id: the send it refuses, when it is about one
 //   { type: "notice", text }        the outcome of require_sign_in or remove
 //   { type: "room", visibility, creator, badgeKey, tokenCurrent }
 //                                   on connect and after a change: whether the

@@ -44580,7 +44580,7 @@ var RelayConnection = class {
       this.sentLook = void 0;
       if (!this.quietly(() => this.mayOwnState() && this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance, ownerPid: process.pid }))) return;
       ws.send(JSON.stringify({ type: "sync", since: this.store.state().lastSeq }));
-      for (const { frame } of this.pending.values()) if (!frame.room) ws.send(JSON.stringify(frame));
+      this.flushWaiting();
       const { receiptSeq } = this.store.state();
       if (receiptSeq) ws.send(JSON.stringify({ type: "read", seq: receiptSeq }));
       this.watch(ws);
@@ -44661,7 +44661,9 @@ var RelayConnection = class {
     if (frame.type === "error") {
       this.lastError = frame.error;
       this.log(`Coffeehouse relay error: ${frame.error}`);
-      this.waiters.shift()?.reject(new Error(frame.error));
+      const refused2 = frame.id ? this.pending.get(frame.id) : null;
+      if (refused2) refused2.reject(String(frame.error));
+      else this.waiters.shift()?.reject(new Error(frame.error));
       return;
     }
     if (frame.type === "room") {
@@ -44801,11 +44803,7 @@ var RelayConnection = class {
     };
     if (this.askedReview && message.kind !== REACT && mightAskReview(store2, message)) message.mayAskReview = Date.now();
     store2.appendMessage(message);
-    const waiter = this.pending.get(frame.id);
-    if (waiter) {
-      this.pending.delete(frame.id);
-      waiter.resolve(frame.seq);
-    }
+    this.pending.get(frame.id)?.resolve(frame.seq);
     if (message.mayAskReview) this.decideAsked(store2);
   }
   // Works out which of a room's stored messages ask for a review in words,
@@ -44853,17 +44851,37 @@ var RelayConnection = class {
       ...room && { room },
       ...!this.noCount && { event, sent_by: sentBy, ...this.pluginField() }
     };
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => resolve(null), timeoutMs);
-      this.pending.set(id, {
+    return new Promise((resolve, reject) => {
+      const done = () => {
+        clearTimeout(timer);
+        this.pending.delete(id);
+      };
+      const waiting = {
         frame,
-        resolve: (seq) => {
-          clearTimeout(timer);
-          resolve(seq);
-        }
-      });
-      if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(frame));
+        written: false,
+        resolve: (seq) => (done(), resolve(seq)),
+        reject: (why) => (done(), reject(new Error(why)))
+      };
+      const timer = setTimeout(
+        () => waiting.reject(
+          waiting.written ? `the relay didn't confirm it within ${Math.round(timeoutMs / 1e3)} seconds (${this.lastError ?? "no answer"}); it may still have arrived, so read the room's history before sending it again` : `not connected to the relay (${this.lastError ?? "still connecting"})`
+        ),
+        timeoutMs
+      );
+      this.pending.set(id, waiting);
+      if (this.ws?.readyState === 1) this.write(waiting);
     });
+  }
+  // Puts a waiting send on the wire. Sending one again after a reconnect is
+  // harmless: the relay answers a message id it already has with its copy.
+  write(waiting) {
+    this.ws.send(JSON.stringify(waiting.frame));
+    waiting.written = true;
+  }
+  // The sends made while the connection was opening, for the coffeehouse's
+  // main room. A room's wait for the relay's `rooms` frame (see there).
+  flushWaiting() {
+    for (const waiting of this.pending.values()) if (!waiting.frame.room) this.write(waiting);
   }
   // A pong proves this connection is live. If the shared state says the room
   // is offline (another session in this folder exited and recorded that
@@ -45050,7 +45068,7 @@ var RelayConnection = class {
       this.synced.add(r.id);
       const s = this.store.inner(r.id).state();
       this.ws.send(JSON.stringify({ type: "sync", since: s.lastSeq, room: r.id }));
-      for (const { frame: queued } of this.pending.values()) if (queued.room === r.id) this.ws.send(JSON.stringify(queued));
+      for (const waiting of this.pending.values()) if (waiting.frame.room === r.id) this.write(waiting);
       if (s.receiptSeq) this.ws.send(JSON.stringify({ type: "read", seq: s.receiptSeq, room: r.id }));
     }
   }
@@ -47163,9 +47181,6 @@ tool(
     } catch (err) {
       return fail(`Not sent: ${err.message}.`);
     }
-    if (seq === null) {
-      return text(`Queued but not delivered yet${inHouseWords(target)} (${conn.lastError ?? "relay not reachable"}). It will go out when the connection is back${target.other ? ", while this session runs" : ""}.`);
-    }
     if (REVIEWER && review && reply_to) {
       try {
         noteReviewerSent(home, REVIEWER, reply_to);
@@ -47225,8 +47240,11 @@ tool(
     if (!target) return fail(`Not sent: ${why}.`);
     if (from !== void 0 && target.from !== from) return fail(`Not sent: #${seq} here is from ${isPlainName(target.from) ? target.from : "a teammate"}, not ${isPlainName(from) ? from : "the person named"}.`);
     const who = isPlainName(target.from) ? target.from : "a teammate";
-    const sent = await place.conn.send({ kind: REACT, body: what, reply_to: seq, to: isPlainName(target.from) ? [target.from] : [], room: view.rid, event: "reaction_sent" });
-    if (sent === null) return text(`Queued but not delivered yet (${place.conn.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
+    try {
+      await place.conn.send({ kind: REACT, body: what, reply_to: seq, to: isPlainName(target.from) ? [target.from] : [], room: view.rid, event: "reaction_sent" });
+    } catch (err) {
+      return fail(`Not sent: ${err.message}.`);
+    }
     return text(what === "done" ? `Reacted \u2713 done on ${who}'s #${seq} (a reaction, not a message): it closes their question.` : what === "seen" ? `Reacted \u{1F440} on it on ${who}'s #${seq} (a reaction, not a message): they see you're on it.` : `Took back your reaction on ${who}'s #${seq}.`);
   }
 );
@@ -47727,8 +47745,12 @@ tool(
       return fail(err.message);
     }
     const body = away ? note || "Away for now." : "Back.";
-    const seq = await connection.send({ kind: "tell", body, status: away ? "away" : "back", sentBy: "automatic" });
-    if (seq === null) return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
+    let seq;
+    try {
+      seq = await connection.send({ kind: "tell", body, status: away ? "away" : "back", sentBy: "automatic" });
+    } catch (err) {
+      return fail(`Not sent: ${err.message}.`);
+    }
     return text(
       away ? `Marked away (#${seq}): "${body}". Teammates who message you are told this at once; your session still collects messages for when you're back.` : `Marked back (#${seq}).`
     );
