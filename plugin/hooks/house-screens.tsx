@@ -21,7 +21,8 @@ import type { Elements, RenderElement, RenderNode, UiPressArgument } from 'claud
 import type { Acted, CharacterLook, FaceStyle, Heard, HouseReply, MadeInvite, Move, NeedsYou } from '../types'
 import { LOOK_CHOICES, agentBlob, characterSvg, lookOf } from './face-art'
 import { BADGE_SIZE, ON_BADGE, badgeColour, letters, preview, shortAgo } from './room-scene'
-import { pressedKey, pressing } from './pressed'
+import { pressedKey as rekeyed, pressing } from './pressed'
+import { inviteCode } from './room'
 import type { HowToUse, InRoom, People, Route, Screen, Seat } from './house-scene'
 import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, facesOf, initialsOf, reactionLine, repliedToOf, rootOf, routeOf, routeText, seatLabel, seatOf, threadOf, timelineOf, whoTo } from './house-scene'
 
@@ -49,8 +50,14 @@ export type Actions = {
   chat: (m: HouseReply) => void
   draft: (m: HouseReply) => void
   // A draft Claude already made: sent as it is, or put in the box to change.
-  sendDraft: (m: HouseReply, text: string) => void
-  editDraft: (m: HouseReply, text: string) => void
+  // `after`: in a terminal, the control the ring goes to once it is sent
+  // (the Send it was pressed on goes with the draft). `foot`: the draft goes
+  // in the box at the foot, the reply box on an opened message.
+  sendDraft: (m: HouseReply, text: string, after?: string) => void
+  editDraft: (m: HouseReply, text: string, after?: string, foot?: boolean) => void
+  // An offer of this coffeehouse: Accept or Decline it; Cancel your own.
+  answerHandOver: (from: string, accept: boolean) => void
+  cancelHandOver: (to: string) => void
   ask: (s: Seat | null) => void
   makeAgent: () => void
   stopAgent: (s: Seat) => void
@@ -88,10 +95,31 @@ export type Actions = {
   house: (name: string | null, room?: string) => void
   send: (text: string, target: Target, box?: SendBox) => void
   sendTyped: (target: Target, box: SendBox) => void
+  // A coffeehouse of one in a repo: list it for the repo (its invite goes
+  // in the repo's .coffeehouse.json), take it off the repo's list, or keep
+  // it invite-only and stop offering.
+  shareWithRepo: () => void
+  unlistFromRepo: () => void
+  keepPrivate: () => void
+  // Undo on the line ✓ Done leaves: takes the reaction back.
+  undoDone: () => void
+  // Show original on a reply: the message it answers, whole, or folded.
+  toggleOriginal: (seq: number) => void
 }
 
 export type HouseData = {
   graphic: boolean
+  // The desktop app, whose chats a claude:// link opens.
+  linkable: boolean
+  // In a terminal, whether the pane holds the keyboard ('in') or the prompt
+  // does ('out'), for the hint at the foot; null elsewhere.
+  keys?: 'in' | 'out' | null
+  // The pane's body as the surface gave it: cells across, the rows it may
+  // take, and where it sits (beside the transcript, or above the prompt).
+  // Absent where nothing measured.
+  columns?: number
+  rows?: number
+  placement?: string
   nav: Screen[]
   view: InRoom
   heard: Heard[]
@@ -121,9 +149,27 @@ export type HouseData = {
   addName: string
   // The café can open here: the session runs on this machine.
   cafe: boolean
+  // The coffeehouse was just handed over: the line that says so, kept while
+  // the pane is open. Null when there's none.
+  handedOver?: string | null
+  // This folder's repo, for a coffeehouse that could be offered to it:
+  // `shareable` while it's a coffeehouse of one not listed yet (and not kept
+  // invite-only), `asked` while it is listed with only whom to ask.
+  repo?: { label: string; asked: boolean; shareable: boolean } | null
+  // The message last marked ✓ done here, for its Undo, until undone or left.
+  undo?: { seq: number; from: string } | null
+  // Replies whose original is opened whole.
+  originals?: number[]
 }
 
 const DOT: Record<string, string> = { active: '#2EA043', online: '#2EA043', idle: '#D29922' }
+// A terminal pane narrower than this many cells keeps a row's words to who
+// wrote to whom, and puts its actions under it: beside a docked transcript
+// at 110 columns it has about 48.
+export const NARROW_COLUMNS = 56
+// One with fewer body rows than this is short: an 80x30 window leaves an
+// inline pane seven. The header takes one line there, not three.
+export const SHORT_ROWS = 14
 // Greys that read on a light pane and a dark one alike.
 const CARD = 'rgba(128,128,128,0.10)'
 const CHIP = 'rgba(128,128,128,0.20)'
@@ -180,8 +226,8 @@ export function faceSvg(f: Faceable, state?: string): string {
 const ICON = 16
 const chevronSvg = (lit: boolean, up: boolean, accent = false) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="${up ? 'M4 10l4-4 4 4' : 'M4 6l4 4 4-4'}" fill="none" stroke="${lit && accent ? '#d97757' : '#8a877f'}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`
-// A message's tools, drawn as the current pane draws them (room.tsx): a
-// 16px stroke on a 16 by 16 frame, the Claude one in the accent colour.
+// A message's tools: a 16px stroke on a 16 by 16 frame, the Claude one in
+// the accent colour.
 const TOOL_PATHS = {
   reply: '<path d="M6.5 4 3 7.5 6.5 11"/><path d="M3.5 7.5h6a3.5 3.5 0 0 1 3.5 3.5v1"/>',
   claude: '<path d="M8 2.5v11M2.5 8h11M4.1 4.1l7.8 7.8M11.9 4.1l-7.8 7.8"/>',
@@ -291,6 +337,10 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   const { Box, Text, Button, Markdown, Input, Svg } = el
   const { graphic, view, heard, people, me } = d
   const Pic = graphic && Svg ? Svg : null
+  // The terminal's own sizes (NARROW_COLUMNS, SHORT_ROWS); desktop lays out
+  // by its own measure.
+  const narrow = !graphic && d.columns !== undefined && d.columns < NARROW_COLUMNS
+  const short = !graphic && d.rows !== undefined && d.rows < SHORT_ROWS
   const screen = d.nav[d.nav.length - 1] ?? HOME
   const under = d.nav[d.nav.length - 2] ?? HOME
   const room = view.room ?? 'main'
@@ -298,6 +348,11 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   const fresh = new Set(view.freshSeqs)
   const keyOf = (s: string) => s.replace(/[^A-Za-z0-9_-]/g, '_')
   const keep = (xs: (RenderNode | null | false)[]) => xs.filter((c): c is RenderNode => Boolean(c))
+  // A pressed control is drawn under a new key on desktop (pressed.ts says
+  // why). The terminal keeps its key: there the focus ring is the person's
+  // only pointer, and a control drawn under a new key loses it, sending the
+  // keyboard back to the prompt after every press.
+  const pressedKey = (key: string) => (graphic ? rekeyed(key) : key)
 
   // Whose move: the person's moves and waits by the message each opens.
   const moves = view.moves
@@ -324,13 +379,15 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // Away from its thread, a reply says it is one, in place of who it went
   // to: "Prats replied to a thread in #room". A reply is to the thread,
   // never to a person.
+  // In a narrow terminal the line keeps who to whom: where and when go
+  // first, before the names are cut.
   const head = (key: string, r: Route, ago: string, size?: 'footnote', reply = false, repliedTo: string | null = null) => (
     <Text key={key} wrap="truncate-end" {...(size ? { size } : {})}>
       <Text weight="semibold">{r.from}</Text>
       {reply ? null : <Text dimColor>{repliedTo ? ' replied to a thread' : ' → '}</Text>}
       {reply || repliedTo ? null : <Text weight="semibold" {...(r.toMe ? { color: 'claude' } : {})}>{r.to}</Text>}
-      {reply ? null : <Text dimColor>{` in #${r.room}`}</Text>}
-      {ago ? <Text size="caption" dimColor>{`\u2002${ago}`}</Text> : null}
+      {reply || narrow ? null : <Text dimColor>{` in #${r.room}`}</Text>}
+      {ago && !narrow ? <Text size="caption" dimColor>{`\u2002${ago}`}</Text> : null}
     </Text>
   )
   // The hover toolbar, the same on every row: floating on the row's top
@@ -352,6 +409,26 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       {items.filter((x): x is RenderElement => x !== null)}
     </Box>
   )
+  // An action on a message or an item: on desktop an icon and its name on
+  // the hover bar; in the terminal, which has no hover, its name as a word
+  // in a row beside or under what it acts on, a Tab away. The same actions
+  // under the same keys on both: whether one exists is decided here once,
+  // and the surface decides only how it looks (AGENTS.md, principle 7).
+  type Tool = { key: string; label: string; name: string; icon: keyof typeof TOOL_PATHS; run: () => void }
+  const tool = (key: string, label: string, name: string, icon: keyof typeof TOOL_PATHS, run: () => void): Tool => ({ key, label, name, icon, run })
+  const toolBar = (key: string, items: readonly (Tool | null)[], lead?: RenderNode | null) =>
+    floatBar(key, items.map(t => (t ? barItem(t.key, t.label, t.name, t.icon, t.run) : null)), lead)
+  // The terminal's row of them: dim words that light under the focus, two
+  // cells apart, kept whole while what they sit beside is cut short.
+  const toolWords = (key: string, items: readonly (Tool | null)[]) => {
+    const xs = items.filter((t): t is Tool => t !== null)
+    if (!xs.length) return null
+    return (
+      <Box key={key} flexDirection="row" columnGap={2} flexShrink={0}>
+        {xs.map(t => <Button key={pressedKey(t.key)} label={t.name} plain dimColor onPress={pressing(t.key, t.run)} />)}
+      </Box>
+    )
+  }
   const small = (key: string, text: string, color?: string) => (
     <Text key={key} dimColor={!color} {...(color ? { color } : {})} size="footnote" wrap="truncate-end">
       {text}
@@ -369,11 +446,16 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
           <Pic source={style === 'characters' ? characterSvg(f, state, own) : faceSvg(f, state)} alt={f.name} width={px} height={px} />
         </Box>
       )
+    // The initials keep their cells, as the picture does: in a row the
+    // layout would take cells from them, and " BO " would wrap to B over O
+    // with the name drawn across it. Cut, never wrapped.
     const m = mark(f)
     return (
-      <Text key={key} backgroundColor={badgeColour(f.colour)} color={ON_BADGE} weight="semibold">
-        {f.isAgent ? `[${m}]` : ` ${m} `}
-      </Text>
+      <Box key={key} flexShrink={0}>
+        <Text backgroundColor={badgeColour(f.colour)} color={ON_BADGE} weight="semibold" wrap="truncate-end">
+          {f.isAgent ? `[${m}]` : ` ${m} `}
+        </Text>
+      </Box>
     )
   }
 
@@ -392,6 +474,17 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // press that can be selected (`on` given) is a rounded pill, filled while
   // selected; its clear frame is there either way, so selecting moves
   // nothing.
+  // In a terminal a Button holding a Box is a card, which the focus marks
+  // only with a bar at its left, hard to see on one line; one holding words
+  // is drawn inverted under the focus. So a press whose child is one line of
+  // words in a Box (a tab, ?, ⚙) holds those words alone, a space apart.
+  const wordsOf = (n: RenderNode): RenderNode[] | null => {
+    if (!n || typeof n !== 'object' || !('type' in n) || n.type !== 'Box') return null
+    const kids = (n.children ?? []).filter(c => c !== null && c !== undefined && (c as unknown) !== false)
+    const line = n.props?.flexDirection === 'row' || kids.length === 1
+    if (!line || !kids.length || !kids.every(c => typeof c === 'string' || (typeof c === 'object' && 'type' in c && c.type === 'Text'))) return null
+    return kids.flatMap((c, i) => (i ? [' ', c] : [c]))
+  }
   const bleed = (x: number, y: number) => (graphic ? { out: { marginX: -x, marginY: -y }, in: { paddingX: x, paddingY: y } } : { out: {}, in: {} })
   const PRESS = bleed(0.8, 0.5)
   const ROOMY = bleed(1.3, 0.8)
@@ -403,7 +496,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             {child}
           </Box>
         ) : (
-          child
+          (wordsOf(child) ?? child)
         )}
       </Button>
     </Box>
@@ -432,7 +525,8 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   const switching = screen.kind === 'houses'
   const looking = view.lookingAt ?? null
   const homeName = houses.find(o => o.home)?.name ?? "this folder's coffeehouse"
-  const houseRow = () => {
+  // `tabs`: Activity and Rooms on this line too, in a short terminal pane.
+  const houseRow = (tabs: RenderNode | null = null) => {
     const brand = (
       <Box flexDirection="row" alignItems="center" gap="sm" minWidth={0}>
         {Pic ? <Box key="logo" flexShrink={0}><Pic source={LOGO_SVG} alt="Coffeehouse" width={LOGO} height={LOGO} /></Box> : null}
@@ -461,17 +555,26 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
           ? press('to-houses', open ? 'Close your coffeehouses' : `Your coffeehouses${forYouAway ? `, ${forYouAway} for you in the others` : ''}`, () => (open ? act.back() : act.go({ kind: 'houses' })), switcher)
           : brand}
       </Box>
+      {/* The name gives way first: the tabs keep their words. */}
+      {tabs ? <Box key="house-tabs" flexDirection="row" flexShrink={0} flexGrow={1} paddingLeft={1}>{tabs}</Box> : null}
       {/* The café and Invite act on this folder's coffeehouse alone. */}
       <Box flexDirection="row" alignItems="center" gap="sm" flexShrink={0}>
-        {d.cafe && !looking && graphic ? (
-          <Button key="visit-top" label="Visit your coffeehouse in your browser" variant="secondary" onPress={act.openCafe}>
-            <Text size="footnote">Visit your coffeehouse</Text>
-          </Button>
+        {/* In a terminal, as short dim words, so the name keeps the row. */}
+        {d.cafe && !looking ? (
+          graphic ? (
+            <Button key="visit-top" label="Visit your coffeehouse in your browser" variant="secondary" onPress={act.openCafe}>
+              <Text size="footnote">Visit your coffeehouse</Text>
+            </Button>
+          ) : (
+            <Button key="visit-top" label="Visit ↗" plain dimColor onPress={act.openCafe} />
+          )
         ) : null}
-        {looking || !graphic ? null : (
+        {looking ? null : graphic ? (
           <Button key="invite-top" label={`Invite a teammate to #${room}`} variant="secondary" onPress={invite}>
             <Text size="footnote">+ Invite</Text>
           </Button>
+        ) : (
+          <Button key="invite-top" label="+ Invite" plain dimColor onPress={invite} />
         )}
         {looking && view.shared ? <Button key="close-share" label={`Close the shared session ${looking}: its page stops showing it and nobody can ask there again`} variant="secondary" onPress={act.closeShare}><Text size="footnote">Close shared session</Text></Button> : null}
         {moves && !looking ? howToPress() : null}
@@ -480,18 +583,67 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     </Box>
     )
   }
-  // Nobody else here: you, two empty seats and Invite, in the middle.
+  // Nobody else here: you, two empty seats and Invite, in the middle. With
+  // the invite already made (it is, as the pane opens in a coffeehouse
+  // anyone invited can join), its code and Copy invite instead, so it is
+  // there to send, not a press away. Under it, in a repo that lists no
+  // coffeehouse yet, the offer to share it with the repo.
   const alone = people.others.length === 0 && people.offline.length === 0
+  // In a short terminal pane the code is the first thing: no seats above it.
   const aloneBlock = () => (
-    <Box key="alone" flexDirection="column" alignItems="center" gap="md" paddingY="lg">
-      <Box flexDirection="row" alignItems="center" gap="sm">
-        {people.me ? face('alone-me', people.me, 44, people.me.state) : null}
-        {Pic ? <Box key="alone-seat-1" flexShrink={0}><Pic source={seatSvg(44)} alt="" width={44} height={44} /></Box> : null}
-        {Pic ? <Box key="alone-seat-2" flexShrink={0}><Pic source={seatSvg(44)} alt="" width={44} height={44} /></Box> : null}
-      </Box>
-      {looking ? null : <Button key="alone-invite" label="Invite" variant="primary" onPress={invite} />}
+    <Box key="alone" flexDirection="column" alignItems="center" gap={short ? 'sm' : 'md'} {...(short ? {} : { paddingY: 'lg' as const })}>
+      {short ? null : (
+        <Box flexDirection="row" alignItems="center" gap="sm">
+          {people.me ? face('alone-me', people.me, 44, people.me.state) : null}
+          {Pic ? <Box key="alone-seat-1" flexShrink={0}><Pic source={seatSvg(44)} alt="" width={44} height={44} /></Box> : null}
+          {Pic ? <Box key="alone-seat-2" flexShrink={0}><Pic source={seatSvg(44)} alt="" width={44} height={44} /></Box> : null}
+        </Box>
+      )}
+      {looking ? null : d.invite ? (
+        <Box key="alone-code" flexDirection="column" alignItems="center" gap="xs">
+          {small('alone-code-h', 'Just you so far. Send a teammate this:')}
+          <Text key="alone-code-t" color="suggestion" weight="bold" wrap="wrap">{inviteCode(d.invite.join) ?? d.invite.join}</Text>
+          <Box flexDirection="row" alignItems="center" gap={1}>
+            <Button key="alone-copy" label={d.copied ? '✓ Copied' : 'Copy invite'} variant="primary" onPress={act.copyInvite} />
+            {small('alone-copy-how', d.copied ? 'Copied. Paste it to a teammate.' : d.invite.oneTime ? 'Works once, for one person' : 'Send it to a teammate by DM.')}
+          </Box>
+        </Box>
+      ) : (
+        <Button key="alone-invite" label="Invite" variant="primary" onPress={invite} />
+      )}
+      {looking ? null : shareCard()}
     </Box>
   )
+  // A coffeehouse of one in a repo that lists none yet: offered to everyone
+  // who works there, once, until shared or kept invite-only.
+  const shareCard = () => {
+    const r = d.repo
+    if (!r?.shareable) return null
+    return (
+      <Box key="share" flexDirection="column" gap="sm" {...(graphic ? { backgroundColor: CARD, paddingX: 'sm' as const, paddingY: 'sm' as const, ...round } : {})}>
+        <Text weight="semibold" wrap="wrap">Only people you send the code to can join.</Text>
+        <Text dimColor size="footnote" wrap="wrap">
+          {r.asked
+            ? `Teammates who start Coffeehouse in ${r.label} are told to ask you for it. Share with the repo to let them join from their clones without asking: .coffeehouse.json with the code is added for you to commit.`
+            : `Share with the repo to let everyone who works in ${r.label} find it: it's listed for the repo's clones, and .coffeehouse.json with the code is added for you to commit.`}
+        </Text>
+        <Box flexDirection="row" gap={1} alignItems="center" flexWrap="wrap">
+          <Button key="share-repo" label="Share with the repo" variant="secondary" onPress={act.shareWithRepo} />
+          {r.asked ? <Button key="unlist-repo" label="Take it off the list" plain dimColor onPress={act.unlistFromRepo} /> : null}
+          <Button key="keep-private" label="Not now" plain dimColor onPress={act.keepPrivate} />
+        </Box>
+      </Box>
+    )
+  }
+  // Listed for its repo with whom to ask, and no share card on screen: one
+  // line saying so, and the way to take it off, in Add people.
+  const unlistLine = () =>
+    d.repo?.asked && !d.repo.shareable ? (
+      <Box key="unlist" flexDirection="row" gap={1} alignItems="center" flexWrap="wrap" minWidth={0}>
+        <Text dimColor size="footnote" wrap="wrap">{`Teammates who start Coffeehouse in ${d.repo.label} are told to ask you.`}</Text>
+        <Button key="unlist-repo" label="Take it off the list" plain dimColor onPress={act.unlistFromRepo} />
+      </Box>
+    ) : null
   // In Who's here: an empty seat to fill, first, where the faces line up.
   const inviteRow = () =>
     press('invite-row', `Invite a teammate to #${room}`, invite, (
@@ -558,7 +710,8 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     ))
   // Activity and Rooms, the two tabs under the coffeehouse's name: what
   // needs you, and every room with a glimpse of it. ⚙ at the right.
-  const topTabs = () => {
+  // `inline`: drawn in the name's row (a short terminal pane).
+  const topTabs = (inline = false) => {
     const onRooms = screen.kind === 'rooms' || (screen.kind === 'room' && d.roomOpen)
     const onActivity = screen.kind === 'room' && !d.roomOpen
     const forYou = moves?.yours.length ?? 0
@@ -571,9 +724,9 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         </Box>
       ), on)
     return (
-      <Box key="tabs" flexDirection="row" alignItems="center" gap="sm" {...edge}>
+      <Box key="tabs" flexDirection="row" alignItems="center" gap="sm" {...(inline ? {} : edge)}>
         {/* Room enough between tabs that one's highlight never meets the next. */}
-        <Box key="tabs-list" flexDirection="row" alignItems="center" gap={2} flexGrow={1} flexShrink={1} minWidth={0} {...PRESS.in} {...PRESS.out}>
+        <Box key="tabs-list" flexDirection="row" alignItems="center" gap={2} {...(inline ? { flexShrink: 0 } : { flexGrow: 1, flexShrink: 1, minWidth: 0 })} {...PRESS.in} {...PRESS.out}>
           {tab('tab-activity', 'Activity', forYou, onActivity, () => act.tab('activity'))}
           {tab('tab-rooms', 'Rooms', roomNews, onRooms, () => act.tab('rooms'))}
         </Box>
@@ -644,15 +797,12 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     // you've said it, ✻ once Claude drafted.
     const others = m.from !== me
     const onIt = mine ? m.needs!.mine === 'seen' : (m.reactions ?? []).some(x => x.who === me && x.what === 'seen')
-    const tools = (graphic
-      ? [
-          replying ? null : barItem(`${k}-re`, m.kind === 'ask' ? `Answer ${w.from}` : `Reply to ${w.from}`, m.kind === 'ask' ? 'Answer' : 'Reply', 'reply', () => act.replyTo(r)),
-          others && !m.needs?.draft ? barItem(`${k}-draft`, 'Ask your Claude for a draft', 'Draft', 'claude', () => act.draft(r)) : null,
-          others && !onIt ? barItem(`${k}-seen`, `On it: tell ${w.from} you're on it`, 'On it', 'seen', () => act.react(m, 'seen')) : null,
-          others ? barItem(`${k}-done`, `Done: tell ${w.from} it's done`, 'Done', 'done', () => act.react(m, 'done')) : null,
-        ]
-      : []
-    )
+    const tools = [
+      replying ? null : tool(`${k}-re`, m.kind === 'ask' ? `Answer ${w.from}` : `Reply to ${w.from}`, m.kind === 'ask' ? 'Answer' : 'Reply', 'reply', () => act.replyTo(r)),
+      others && !m.needs?.draft ? tool(`${k}-draft`, 'Ask your Claude for a draft', 'Draft', 'claude', () => act.draft(r)) : null,
+      others && !onIt ? tool(`${k}-seen`, `On it: tell ${w.from} you're on it`, 'On it', 'seen', () => act.react(m, 'seen')) : null,
+      others ? tool(`${k}-done`, `Done: tell ${w.from} it's done`, 'Done', 'done', () => act.react(m, 'done')) : null,
+    ]
     const who = { name: m.from, colour: m.colour ?? seat?.colour, initials: m.initials ?? seat?.initials, isAgent: seat?.isAgent, role: seat?.role, look: m.look ?? seat?.look }
     // The words, the replies and what came of them: one press opens it.
     const words = (
@@ -678,14 +828,21 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     )
     const under = [mine && !replying ? forYouActs(k, m, m.needs!) : null, replying ? replyBox(m, w.from) : null].filter(Boolean)
     if (!graphic) {
+      // Its actions at the right of its first line, so a message takes no
+      // more rows for them; in a narrow pane under its words, so the words
+      // keep the width.
       return (
         <Box key={`${k}-at`} flexDirection="column" gap="sm" paddingX="sm" {...card}>
-          <Box flexDirection="row" gap={1} minWidth={0}>
+          <Box flexDirection="row" alignItems="flex-start" gap={1} minWidth={0}>
             {face(`${k}-face`, who, 30)}
-            <Button key={pressedKey(k)} label={`Open ${w.from}'s message`} plain onPress={pressing(k, open)}>
-              {words}
-            </Button>
+            <Box key={`${k}-open`} flexGrow={1} flexShrink={1} minWidth={0}>
+              <Button key={pressedKey(k)} label={`Open ${w.from}'s message`} plain onPress={pressing(k, open)}>
+                {words}
+              </Button>
+            </Box>
+            {narrow ? null : toolWords(`${k}-tools`, tools)}
           </Box>
+          {narrow ? <Box key={`${k}-under`} paddingLeft={4}>{toolWords(`${k}-tools`, tools)}</Box> : null}
           {under}
         </Box>
       )
@@ -711,7 +868,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             </Box>
           </Box>
         ) : null}
-        {floatBar(`${k}-bar`, tools, <Box key={`${k}-num`} paddingX={1}><Text size="caption" dimColor>{`#${m.seq}`}</Text></Box>)}
+        {toolBar(`${k}-bar`, tools, <Box key={`${k}-num`} paddingX={1}><Text size="caption" dimColor>{`#${m.seq}`}</Text></Box>)}
       </Box>
     )
   }
@@ -752,6 +909,34 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     )
   }
 
+  // A reply Claude drafted while nobody was at the keyboard, held for the
+  // person: shown whole, since Send sends exactly these words, with Send,
+  // Edit (the words in the reply box, to change) and Done. The same under a
+  // message in the room, on a For you item and on the opened message.
+  // `after`: where the ring goes once it is sent. `done`: absent where Done
+  // is already beside it (an opened message's bar). `foot`: Edit fills the
+  // box at the foot, which is the reply box on an opened message.
+  const draftBlock = (k: string, r: HouseReply, text: string, o: { after: string; done?: () => void; onIt?: RenderNode | null; indent?: boolean; foot?: boolean }) => (
+    <Box key={`${k}-drafted`} flexDirection="column" gap="sm" {...(o.indent ? { paddingLeft: 4 } : {})}>
+      <Box flexDirection="column" gap="xs" {...(graphic ? { backgroundColor: CHIP, paddingX: 'sm' as const, paddingY: 'sm' as const, ...round } : {})}>
+        {small(`${k}-draft-h`, '✻ Your Claude’s draft', 'claude')}
+        <Text wrap="wrap">{text}</Text>
+      </Box>
+      <Box flexDirection="row" alignItems="center" gap="sm" flexWrap="wrap">
+        <Button key={pressedKey(`${k}-send`)} label="Send" variant="primary" onPress={pressing(`${k}-send`, () => act.sendDraft(r, text, o.after))} />
+        <Button key={pressedKey(`${k}-edit`)} label="Edit the draft in the box" variant="secondary" onPress={pressing(`${k}-edit`, () => act.editDraft(r, text, o.after, o.foot))}>
+          <Text size="footnote">Edit</Text>
+        </Button>
+        {o.done ? (
+          <Button key={pressedKey(`${k}-done`)} label={`Done: tell ${r.from} it's done`} variant="secondary" onPress={pressing(`${k}-done`, o.done)}>
+            <Text size="footnote">✓ Done</Text>
+          </Button>
+        ) : null}
+        {o.onIt ?? null}
+      </Box>
+    </Box>
+  )
+
   // What a row that needs you offers: Reply in the box below, ✻ Draft for
   // Claude to draft it in the chat, ✓ Done. Three, so the choice is quick;
   // On it and ↗ wait on hover. A draft Claude already made shows whole, to
@@ -768,25 +953,10 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     )
     const done = quiet(`${k}-done`, `Done: tell ${m.from} it's done`, <Text size="footnote">✓ Done</Text>, () => act.react(m, 'done'))
     const onIt = n.mine === 'seen' ? small(`${k}-onit`, '👀 On it') : null
-    if (n.draft) {
-      return (
-        <Box key={`${k}-drafted`} flexDirection="column" gap="sm" {...indent}>
-          <Box flexDirection="column" gap="xs" {...(graphic ? { backgroundColor: CHIP, paddingX: 'sm' as const, paddingY: 'sm' as const, ...round } : {})}>
-            {small(`${k}-draft-h`, '✻ Your Claude’s draft', 'claude')}
-            <Text wrap="wrap">{n.draft}</Text>
-          </Box>
-          <Box flexDirection="row" alignItems="center" gap="sm" flexWrap="wrap">
-            <Button key={`${k}-send`} label="Send" variant="primary" onPress={() => act.sendDraft(r, n.draft!)} />
-            {quiet(`${k}-edit`, 'Edit the draft in the box', <Text size="footnote">Edit</Text>, () => act.editDraft(r, n.draft!))}
-            {done}
-            {onIt}
-          </Box>
-        </Box>
-      )
-    }
-    // Where the hover bar is drawn, Reply, ✻ and Done live on it. The
-    // terminal has no hover, so it keeps all three here.
-    if (Pic) return onIt ? <Box key={`${k}-acts`} flexDirection="row" {...indent}>{onIt}</Box> : null
+    if (n.draft) return draftBlock(k, r, n.draft, { done: () => act.react(m, 'done'), onIt, after: k, indent: !graphic })
+    // Reply, ✻ and Done live on the hover bar where one is drawn, and on the
+    // row's own words in the terminal.
+    if (Pic || !graphic) return onIt ? <Box key={`${k}-acts`} flexDirection="row" {...indent}>{onIt}</Box> : null
     return (
       <Box key={`${k}-acts`} flexDirection="row" alignItems="center" gap="sm" flexWrap="wrap" {...indent}>
         <Button key={`${k}-reply`} label={m.kind === 'ask' ? `Answer ${m.from}` : `Reply to ${m.from}`} variant="secondary" onPress={() => act.replyTo(r)}>
@@ -803,9 +973,9 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
 
   // A move as a row: the other person's face, their name and how long it
   // has waited, then one line. The whole row opens it; nothing else on it.
-  const rowPress = (key: string, label: string, onPress: () => void, child: RenderNode) => (
+  const rowPress = (key: string, label: string, onPress: () => void, child: RenderNode, first = false) => (
     <Box key={`${key}-at`} flexDirection="column" {...PRESS.out}>
-      <Button key={pressedKey(key)} label={label} plain onPress={pressing(key, onPress)} hover={{ color: 'text' }}>
+      <Button key={pressedKey(key)} label={label} plain onPress={pressing(key, onPress)} hover={{ color: 'text' }} {...(first ? { autoFocus: true as const } : {})}>
         {graphic ? <Box {...PRESS.in}>{child}</Box> : child}
       </Button>
     </Box>
@@ -843,17 +1013,19 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   const FINISHED: Record<string, string> = { review: 'reviewed it', fix: 'fixed it', merge: 'merged it', draft: 'drafted a reply', answer: 'answered' }
   // On hover, the room's own tools for a message: reply, On it, Done. Only for what's in the room you're in, since they
   // act on that room.
+  // The terminal draws them as words at the right of the row.
   const moveTools = (x: Move, k: string, waiting = false) => {
-    if (!graphic || !Pic) return null
+    if (graphic && !Pic) return null
     // An item from another room: Reply opens it there, where the message box
     // answers in that room; On it and Done react in that room.
     const away = Boolean(x.room && x.room !== room)
     const reply = (m: HouseReply) => (away ? act.openMove(x) : act.replyTo(m))
     const m = { seq: x.seq, from: waiting ? (me ?? x.who) : (x.from ?? x.who), kind: x.kind === 'answer' || x.kind === 'waiting' ? 'ask' : 'tell' } as HouseReply
-    const t = barItem
+    const t = tool
+    const drawn = (items: Tool[]) => (graphic ? toolBar(`${k}-bar`, items) : toolWords(`${k}-tools`, items))
     // On your own ask (Waiting on): add to it, have your Claude draft a
     // nudge, or stop waiting.
-    return floatBar(`${k}-bar`, waiting
+    return drawn(waiting
           ? [
               t(`${k}-t-re`, `Add to your message to ${x.who}`, 'Reply', 'reply', () => reply(m)),
               t(`${k}-t-nudge`, `Nudge ${x.who}: your Claude drafts a follow-up`, 'Nudge', 'nudge', () => act.fill(`Draft a follow-up to my ${x.kind === 'waiting' ? 'question' : 'message'} #${x.seq}${x.room ? ` in #${x.room}` : ''}, for ${x.who}`)),
@@ -872,7 +1044,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     const working = a.state === 'working'
     const waits = a.state === 'input'
     const doing = waits ? 'Needs input' : a.state === 'prompt' ? 'In your prompt, not sent yet' : (working ? `${WORKING[a.what ?? ''] ?? 'Working on it'}` : `${FINISHED[a.what ?? ''] ?? 'Worked on it'}`).replace(/^./, c => c.toUpperCase())
-    const open = a.chat && graphic ? () => act.openChat(a.chat!) : null
+    const open = a.chat && d.linkable ? () => act.openChat(a.chat!) : null
     // One press for the whole card, which lightens under the pointer.
     const card = (
       <Box key={`${k}-card`} flexDirection="row" alignItems="flex-start" gap={1} {...(graphic ? { backgroundColor: 'rgba(128,128,128,0.10)', borderStyle: 'single' as const, borderColor: 'rgba(128,128,128,0.0)', paddingX: 1, paddingY: 'xs' as const, ...(open ? { hover: { backgroundColor: 'rgba(128,128,128,0.16)', scope: `${k}-h` } } : {}) } : {})}>
@@ -894,7 +1066,8 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       card
     )
   }
-  const moveRow = (x: Move, quietRow: boolean) => {
+  // `first`: in a terminal, the item the keyboard starts on as the pane takes it.
+  const moveRow = (x: Move, quietRow: boolean, first = false) => {
     const k = `mv-${keyOf(x.key)}`
     const seat = nobody(x.who) ? null : seatOf(people, x.who)
     const f = { name: x.who, colour: seat?.colour, initials: nobody(x.who) ? '?' : (seat?.initials ?? initialsOf(x.who)), isAgent: seat?.isAgent, role: seat?.role, look: seat?.look }
@@ -926,7 +1099,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     // The item says, in any room; from an older script, only this
     // room's history can, since another room's numbers are its own.
     const repliedTo = !route || quietRow || x.kind === 'answered' ? null : (x.repliedTo ?? (!x.room || x.room === room ? repliedToOf(x.seq, heard, needs.get(x.seq)?.replyTo) : null))
-    const meta = [x.kind === 'answered' ? 'answered you' : '', route ? '' : x.room ? `#${x.room}` : '', x.ago, x.times ? `asked ${x.times} times` : '', ...(quietRow ? [] : said)].filter(Boolean).join(' · ')
+    const meta = [x.kind === 'answered' ? 'answered you' : '', route ? '' : x.room ? `#${x.room}` : '', narrow ? '' : x.ago, x.times ? `asked ${x.times} times` : '', ...(quietRow ? [] : said)].filter(Boolean).join(' · ')
     // Waiting on: one line under it, the newest thing on their side.
     const theirSide = (() => {
       if (!quietRow) return ''
@@ -943,7 +1116,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       return gh ? { icon: 'github' as const, text: gh } : null
     })()
     const tools = moveTools(x, x.room ? `${k}-${keyOf(x.room)}` : k, quietRow)
-    const row = rowPress(x.room ? `${k}-${keyOf(x.room)}` : k, `Open: ${x.who}, ${x.line}${x.room ? `, in #${x.room}` : ''}`, () => act.openMove(x), (
+    const pressRow = rowPress(x.room ? `${k}-${keyOf(x.room)}` : k, `Open: ${x.who}, ${x.line}${x.room ? `, in #${x.room}` : ''}`, () => act.openMove(x), (
       <Box flexDirection="row" alignItems="flex-start" gap={1} minWidth={0}>
         <Box flexShrink={0} alignItems="flex-start">{face(`${k}-face`, f, 28, seat?.state)}</Box>
         <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
@@ -952,7 +1125,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
               <Text key="f" weight="semibold" dimColor={quietRow}>{route.from}</Text>,
               <Text key="a" dimColor>{repliedTo ? ' replied to a thread' : ' → '}</Text>,
               repliedTo ? null : <Text key="t" weight="semibold" dimColor={quietRow} {...(route.toMe && !quietRow ? { color: 'claude' } : {})}>{route.to}</Text>,
-              <Text key="r" dimColor>{` in #${route.room}`}</Text>,
+              narrow ? null : <Text key="r" dimColor>{` in #${route.room}`}</Text>,
             ] : (
               <Text weight="semibold" dimColor={quietRow}>{x.who}</Text>
             )}
@@ -975,7 +1148,20 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
           {mine && graphic ? <Box height={3.7} /> : null}
         </Box>
       </Box>
-    ))
+    ), first && !graphic)
+    // In the terminal its actions sit at the right of its first line, or
+    // under it in a narrow pane.
+    const row = graphic ? pressRow : narrow ? (
+      <Box key={`${k}-line`} flexDirection="column" minWidth={0}>
+        <Box key={`${k}-open`} minWidth={0}>{pressRow}</Box>
+        <Box key={`${k}-under`} paddingLeft={5}>{tools}</Box>
+      </Box>
+    ) : (
+      <Box key={`${k}-line`} flexDirection="row" alignItems="flex-start" gap={1} minWidth={0}>
+        <Box key={`${k}-open`} flexGrow={1} flexShrink={1} minWidth={0}>{pressRow}</Box>
+        {tools}
+      </Box>
+    )
     // What's been done about it, under the row and outside its button: a
     // chat's card is a button of its own, and a button can't hold one.
     const done = mine ? (
@@ -987,9 +1173,48 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     // room; what is sent there answers it.
     const replying = d.replyTo?.seq === x.seq && !(x.room && x.room !== room)
     const from = quietRow ? (me ?? x.who) : (x.from ?? x.who)
+    // A reply Claude drafted for it, held for the person: under the row and
+    // outside its button, as the chat's card is. Only for this room's items,
+    // since Send and Edit answer in the room on screen (another room's
+    // shows once its message is opened there); put away while its words are
+    // in the reply box.
+    const here = !x.room || x.room === room
+    const draft = !quietRow && here && !replying ? (x.draft ?? needs.get(x.seq)?.draft) : undefined
+    const rowKey = x.room ? `${k}-${keyOf(x.room)}` : k
+    const held = draft ? (
+      <Box key={`${k}-held`} flexDirection="column" width="100%" minWidth={0} paddingTop="xs" {...(graphic ? { paddingLeft: 4.2, paddingRight: 1, paddingBottom: 'xs' as const } : { paddingLeft: 3 })}>
+        {draftBlock(k, { seq: x.seq, from, kind: 'ask' }, draft, { after: rowKey, done: () => act.react({ seq: x.seq, from, ...(x.room ? { room: x.room } : {}) }, 'done') })}
+      </Box>
+    ) : null
     const box = replying ? (
       <Box key={`${k}-replying`} flexDirection="column" width="100%" minWidth={0} paddingTop="sm" paddingBottom="xs" {...(graphic ? { paddingLeft: 4.2, paddingRight: 1 } : {})}>
         {replyBox({ seq: x.seq, from, kind: x.kind === 'answer' || x.kind === 'waiting' ? 'ask' : 'tell' } as Msg, quietRow ? x.who : from)}
+      </Box>
+    ) : null
+    // A reply to you: what it answers, on a line under it, with Show
+    // original, which opens that message whole under the line. This room's
+    // items only: another room's opens there, with its thread.
+    const orig = !quietRow && here ? needs.get(x.seq)?.replyTo : undefined
+    const origOpen = Boolean(orig && d.originals?.includes(x.seq))
+    const original = orig ? (
+      <Box key={`${k}-original`} flexDirection="column" minWidth={0} {...(graphic ? { paddingLeft: 4.2, paddingRight: 1 } : { paddingLeft: 3 })}>
+        <Box flexDirection="row" gap={1} alignItems="center" minWidth={0}>
+          <Box flexShrink={1} minWidth={0}>
+            <Text wrap="truncate-end">
+              <Text color="suggestion">{'↳ '}</Text>
+              <Text dimColor>{`${orig.from === me ? 'You' : orig.from}: `}</Text>
+              <Text italic>{origOpen ? `#${orig.seq}` : (orig.body.split('\n').find(l => l.trim()) ?? '')}</Text>
+            </Text>
+          </Box>
+          <Box flexShrink={0}>
+            <Button key={`original-${x.seq}`} label={origOpen ? 'Hide original' : 'Show original'} plain dimColor onPress={() => act.toggleOriginal(x.seq)} />
+          </Box>
+        </Box>
+        {origOpen ? (
+          <Box key={`${k}-original-whole`} flexDirection="column" paddingLeft={2} {...(graphic ? { backgroundColor: CARD, paddingY: 'xs' as const } : {})}>
+            <Text dimColor wrap="wrap">{orig.body}</Text>
+          </Box>
+        ) : null}
       </Box>
     ) : null
     // Padded by as much as the row's hover reaches past it, so the gap
@@ -997,8 +1222,10 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     return (
       <Box key={`${k}-hov-${keyOf(x.room ?? '')}`} position="relative" flexDirection="column" {...(graphic ? { paddingY: 0.5 } : {})}>
         {row}
+        {original}
         {done}
-        {tools}
+        {graphic ? tools : null}
+        {held}
         {box}
       </Box>
     )
@@ -1203,13 +1430,19 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             ))}
           </Box>
         ))}
+        {/* You, last, as your face is first on desktop: your own page. */}
+        {people.me ? (
+          <Box key={`pl-${keyOf(people.me.name)}-at`} flexShrink={0}>
+            {press(`pl-${keyOf(people.me.name)}`, 'Open you', () => act.go({ kind: 'person', name: people.me!.name }), <Text dimColor>You</Text>)}
+          </Box>
+        ) : null}
         {press('pl-all', "Who's here", () => act.go({ kind: 'people' }), <Text dimColor>{rest ? `${rest} ›` : '›'}</Text>)}
       </Box>
     )
   }
   const happening = () => !graphic && !alone ? peopleLine() : Pic && !alone ? peopleGrid() : (
     <Box key="happening" flexDirection="column" gap="xs">
-      {sectionHead('happening-h', "Here's what's up", 0, false)}
+      {alone && short ? null : sectionHead('happening-h', "Here's what's up", 0, false)}
       {alone ? (
         aloneBlock()
       ) : (
@@ -1246,18 +1479,23 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
 
   const movesScreen = () => {
     const mv = moves!
+    const youFirst = short && !(alone && !mv.yours.length)
     return (
       // In a terminal the pane is as tall as the window, so home is the part
       // that scrolls (the header above and the message box below stay put):
       // otherwise the terminal shows its foot and cuts the top, For you
       // included. Desktop scrolls the whole pane.
-      <Box key="moves" flexDirection="column" gap="md" {...(graphic ? { flexGrow: 1 } : { overflowY: 'scroll' as const, paddingRight: 3 })}>
+      <Box key="moves" flexDirection="column" gap={short ? 'sm' : 'md'} {...(graphic ? { flexGrow: 1 } : { overflowY: 'scroll' as const, paddingRight: 3 })}>
         {view.connected ? null : <Box key="offline-at" {...edge}>{small('offline', 'Reconnecting…')}</Box>}
-        {happening()}
+        {/* In a short terminal pane For you comes first, so its first item
+            shows in the rows a hand-over leaves; who's here follows it.
+            Alone with nothing for you, the invite comes first instead. */}
+        {youFirst ? null : happening()}
         <Box key="mv-yours" flexDirection="column" gap="sm">
           {sectionHead('mv-yours-h', 'For you', mv.yours.length, true)}
-          {mv.yours.length ? mv.yours.map(x => moveRow(x, false)) : <Box key="mv-none" {...edge}>{small('mv-none-t', 'Nothing for you right now.')}</Box>}
+          {mv.yours.length ? mv.yours.map((x, i) => moveRow(x, false, i === 0)) : <Box key="mv-none" {...edge}>{small('mv-none-t', 'Nothing for you right now.')}</Box>}
         </Box>
+        {youFirst ? happening() : null}
         {mv.waiting.length ? (
           <Box key="mv-waiting" flexDirection="column" gap="sm">
             {sectionHead('mv-waiting-h', 'Waiting on', mv.waiting.length, false)}
@@ -1302,18 +1540,15 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
               ? { label: 'Merge it', text: `Merge ${where}` }
               : null
     const prLine = pr ? `${pr.title ? pr.title : `PR ${pr.number}`} · ${pr.state}` : null
-    // Nothing left to draw: the bar holds the rest. Not null, so the
-    // fallback buttons under the message don't come back.
-    if (graphic && !main && !prLine) return <Box key="mv-acts" />
+    // Nothing left to draw: the bar (the terminal's words) holds the rest.
+    if (!main && !prLine) return graphic ? <Box key="mv-acts" /> : null
     return (
       <Box key="mv-acts" flexDirection="column" gap="xs">
         {prLine ? small('mv-acts-pr', prLine) : null}
         <Box flexDirection="row" alignItems="center" gap="sm" flexWrap="wrap">
           {/* No Reply here: the box under the message is the reply. */}
           {main ? <Button key="mv-main" label={main.label} variant="primary" onPress={() => act.fill(main.text, { room: x.room, seq: x.seq, what: main.label.split(' ')[0]!.toLowerCase() })} /> : null}
-          {/* Draft and Done are on the hover bar where one is drawn. */}
-          {main || graphic ? null : <Button key="mv-draft" label="✻ Draft" variant="secondary" onPress={() => act.draft({ seq: m.seq, from: m.from, kind: m.kind })} />}
-          {graphic ? null : <Button key="mv-done" label="✓ Done" variant="secondary" onPress={() => { act.react(m, 'done'); act.back() }} />}
+          {/* Draft, On it and Done are on the bar, the terminal's words. */}
         </Box>
       </Box>
     )
@@ -1353,17 +1588,24 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       }
       rows.push(messageRow(m, 'tl', i === 0 || i === firstNew, i === shown.length - 1 || i + 1 === firstNew))
     })
+    // In a short terminal pane the way back, the room's name and who's here
+    // share a line.
+    const roomHead = moves ? (
+      <Box key="room-head" flexDirection="row" alignItems="center" gap="sm" {...edge}>
+        {press('to-house', 'Back to Rooms', () => act.tab('rooms'), <Text dimColor size="footnote">‹ Rooms</Text>)}
+        <Text weight="semibold">{`#${room}`}</Text>
+        {short ? <Box key="room-head-faces" flexGrow={1} minWidth={0}>{facesRow()}</Box> : null}
+      </Box>
+    ) : null
     return (
       <Box key="room" flexDirection="column" gap="sm" flexGrow={1} {...(graphic ? {} : { minHeight: 0 })}>
-        {moves ? (
-          <Box key="room-head" flexDirection="row" alignItems="center" gap="sm" {...edge}>
-            {press('to-house', 'Back to Rooms', () => act.tab('rooms'), <Text dimColor size="footnote">‹ Rooms</Text>)}
-            <Text weight="semibold">{`#${room}`}</Text>
-          </Box>
-        ) : null}
-        {facesRow()}
+        {roomHead}
+        {roomHead && short ? null : facesRow()}
         {view.connected ? null : <Box key="offline-at" {...edge}>{small('offline', 'Reconnecting…')}</Box>}
-        <Box key="timeline" flexDirection="column" flexGrow={1} {...(graphic ? { justifyContent: 'flex-end' as const } : { gap: 'sm' as const, minHeight: 0 })}>
+        {/* In a terminal the messages are what scrolls: the header above
+            and the box below stay in sight, so the newest message and the
+            box show at any height. */}
+        <Box key="timeline" flexDirection="column" flexGrow={1} {...(graphic ? { justifyContent: 'flex-end' as const } : { gap: 'sm' as const, minHeight: 0, overflowY: 'scroll' as const })}>
           {rows.length ? rows : alone && !onlyForYou ? aloneBlock() : <Box key="empty-at" {...edge}>{small('empty', onlyForYou ? 'Nothing waits on you.' : 'Nothing here yet. Say what you’re on below.')}</Box>}
         </Box>
       </Box>
@@ -1376,27 +1618,27 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // message on top, every reply under it in order.
   // The hover bar on an opened message and on each reply: the same as in
   // the room, minus Reply, which is the box at the foot.
+  // The terminal draws the same as words under the message.
   const openedBar = (key: string, x: Msg, draft: boolean) => {
-    if (!graphic) return null
     const num = <Box key={`${key}-num`} paddingX={1}><Text size="caption" dimColor>{`#${x.seq}`}</Text></Box>
+    const drawn = (items: (Tool | null)[]) => (graphic ? toolBar(key, items, num) : toolWords(`${key}-tools`, items))
     // Yours: only while you wait on someone for it, the same two as Waiting
     // on: Nudge, or Done to stop waiting.
     if (x.from === me) {
       const w = moves?.waiting.find(v => (!v.room || v.room === room) && (v.seq === x.seq || v.key.startsWith(`seq:${x.seq}|`)))
       if (!w) return null
-      return floatBar(key, [
-        barItem(`${key}-nudge`, `Nudge ${w.who}: your Claude drafts a follow-up`, 'Nudge', 'nudge', () => act.fill(`Draft a follow-up to my ${x.kind === 'ask' ? 'question' : 'message'} #${x.seq}${w.room ? ` in #${w.room}` : ''}, for ${w.who}`)),
-        barItem(`${key}-stop`, `Done: you're not waiting on ${w.who} any more`, 'Done', 'done', () => act.stopWaiting(w)),
-      ], num)
+      return drawn([
+        tool(`${key}-nudge`, `Nudge ${w.who}: your Claude drafts a follow-up`, 'Nudge', 'nudge', () => act.fill(`Draft a follow-up to my ${x.kind === 'ask' ? 'question' : 'message'} #${x.seq}${w.room ? ` in #${w.room}` : ''}, for ${w.who}`)),
+        tool(`${key}-stop`, `Done: you're not waiting on ${w.who} any more`, 'Done', 'done', () => act.stopWaiting(w)),
+      ])
     }
     const r: HouseReply = { seq: x.seq, from: x.from, kind: x.kind }
     const onIt = x.needs ? x.needs.mine === 'seen' : (x.reactions ?? []).some(a => a.who === me && a.what === 'seen')
-    const items = [
-      draft && !x.needs?.draft ? barItem(`${key}-draft`, 'Ask your Claude for a draft', 'Draft', 'claude', () => act.draft(r)) : null,
-      onIt ? null : barItem(`${key}-seen`, `On it: tell ${x.from} you're on it`, 'On it', 'seen', () => act.react(x, 'seen')),
-      barItem(`${key}-done`, `Done: tell ${x.from} it's done`, 'Done', 'done', () => act.react(x, 'done')),
-    ]
-    return floatBar(key, items, num)
+    return drawn([
+      draft && !x.needs?.draft ? tool(`${key}-draft`, 'Ask your Claude for a draft', 'Draft', 'claude', () => act.draft(r)) : null,
+      onIt ? null : tool(`${key}-seen`, `On it: tell ${x.from} you're on it`, 'On it', 'seen', () => act.react(x, 'seen')),
+      tool(`${key}-done`, `Done: tell ${x.from} it's done`, 'Done', 'done', () => act.react(x, 'done')),
+    ])
   }
   // A message here you can act on greys under the pointer, as a room row
   // does, so the bar sits on the edge of what it acts on.
@@ -1411,10 +1653,16 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     const seat = seatOf(people, m.from)
     const reacted = reactionLine(m, me)
     const mine = forMe(m)
-    const waiting = m.kind === 'ask' && !t.replies.length && !(m.reactions ?? []).some(r => r.what === 'done')
+    // A reply Claude drafted for it, held for the person: in place of "No
+    // reply yet" and of asking for a draft.
+    const held = m.from === me ? undefined : (m.needs?.draft ?? moves?.yours.find(x => x.seq === seq && (!x.room || x.room === room))?.draft)
+    const waiting = !held && m.kind === 'ask' && !t.replies.length && !(m.reactions ?? []).some(r => r.what === 'done')
     return (
       <Box key="message" flexDirection="column" gap="sm" flexGrow={1} minHeight={0} {...edge} {...(graphic ? { overflowY: 'scroll' as const } : {})}>
         {backRow()}
+        {/* In a terminal the thread is what scrolls, under ‹ Back: a long
+            one never pushes the box below out of sight. */}
+        <Box key="thread" flexDirection="column" gap="sm" flexGrow={1} minHeight={0} {...(graphic ? {} : { overflowY: 'scroll' as const })}>
         <Box key="msg" flexDirection="row" alignItems="flex-start" gap={1} {...lit(m)}>
           {face('msg-face', { name: m.from, colour: m.colour ?? seat?.colour, initials: m.initials ?? seat?.initials, isAgent: seat?.isAgent, role: seat?.role, look: m.look ?? seat?.look }, 30)}
           <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0} gap="xs">
@@ -1422,14 +1670,11 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             <Markdown key="msg-body" text={m.body} />
             {waiting ? small('msg-wait', '○ No reply yet') : null}
             {reacted ? small('msg-react', reacted) : null}
-            {moveActs(m) ?? (mine && !graphic ? (
-              <Box key="msg-acts" flexDirection="row" gap="sm" flexWrap="wrap">
-                <Button key="done" label="✓ Done" variant="secondary" onPress={() => act.react(m, 'done')} />
-                {m.needs!.mine !== 'seen' ? <Button key="seen" label="👀 On it" variant="secondary" onPress={() => act.react(m, 'seen')} /> : null}
-              </Box>
-            ) : null)}
+            {held ? draftBlock('msg', { seq: m.seq, from: m.from, kind: m.kind }, held, { after: 'back', foot: true }) : null}
+            {moveActs(m)}
+            {graphic ? null : openedBar('msg-bar', m, !held)}
           </Box>
-          {openedBar('msg-bar', m, true)}
+          {graphic ? openedBar('msg-bar', m, !held) : null}
         </Box>
         {t.replies.map(r => {
           const rs = seatOf(people, r.from)
@@ -1440,11 +1685,13 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
                 {head(`re-${r.seq}-head`, routeOf(r, me, room), shortAgo(r.ago), 'footnote', true)}
                 <Markdown key={`re-${r.seq}-body`} text={r.body} />
                 {reactionLine(r, me) ? small(`re-${r.seq}-react`, reactionLine(r, me)) : null}
+                {graphic ? null : openedBar(`re-${r.seq}-bar`, find(r.seq) ?? r, false)}
               </Box>
-              {openedBar(`re-${r.seq}-bar`, find(r.seq) ?? r, false)}
+              {graphic ? openedBar(`re-${r.seq}-bar`, find(r.seq) ?? r, false) : null}
             </Box>
           )
         })}
+        </Box>
       </Box>
     )
   }
@@ -1859,6 +2106,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
           {small('how', 'Send it by DM. They paste it into their Claude.')}
         </Box>
       ),
+      unlistLine(),
     ])
 
   const newRoomSheet = () =>
@@ -1963,14 +2211,6 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
           {backRow()}
           <Text weight="semibold">Settings</Text>
         </Box>
-        {/* In a terminal the header keeps to the coffeehouse's name; its
-            café and Invite are here. */}
-        {!graphic && !looking ? (
-          <Box key="settings-house" flexDirection="column" {...edge}>
-            {d.cafe ? press('settings-visit', 'Visit your coffeehouse in your browser', act.openCafe, <Text>Visit your coffeehouse ›</Text>) : null}
-            {press('settings-invite', `Invite a teammate to #${room}`, invite, <Text>+ Invite a teammate ›</Text>)}
-          </Box>
-        ) : null}
         <Box key="faces-at" flexDirection="column" gap="sm">
           <Box key="faces-h-at" {...edge}>{small('faces-h', 'Faces')}</Box>
           <Box key="faces-pick" flexDirection="column">
@@ -2045,6 +2285,61 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     </Box>
   )
 
+  // ------------------------------------------------------------ hand-overs
+
+  // A hand-over of this coffeehouse, near the top of every screen, since it
+  // waits on the person and is rare: an offer to you with Accept and
+  // Decline, your own offer waiting with Cancel, or one just made, said
+  // once. Offering is done in the chat, where Claude Code asks first. Only
+  // this folder's coffeehouse: the tools answer for it alone.
+  // ✓ Done just pressed here: a line saying so, with Undo, which takes the
+  // reaction back, until it is used or the person moves on.
+  const undoStrip = () =>
+    d.undo && !looking ? (
+      <Box key="undo" flexDirection="row" gap={2} alignItems="center" flexShrink={0} {...edge}>
+        <Text dimColor wrap="truncate-end">{`✓ Done for ${d.undo.from}'s #${d.undo.seq}`}</Text>
+        <Button key="undo-done" label="Undo" plain onPress={act.undoDone} />
+      </Box>
+    ) : null
+  const handOverStrip = () => {
+    if (looking) return null
+    const offer = view.handOverToYou
+    const pending = view.handOverPending
+    const said = d.handedOver ?? null
+    if (!offer && !pending && !said) return null
+    const card = graphic ? { backgroundColor: CHIP, paddingX: 'sm' as const, paddingY: 'sm' as const, ...round } : {}
+    const btn = (key: string, label: string, primary: boolean, run: () => void) => (
+      <Button key={pressedKey(key)} label={label} variant={primary ? 'primary' : 'secondary'} onPress={pressing(key, run)} />
+    )
+    // Words and buttons on one line; where the pane is too narrow for both,
+    // the buttons wrap to the line under the words. In a short terminal pane
+    // each is one row: the words are cut, the buttons stay beside them, so
+    // For you keeps its rows under it.
+    const line = (key: string, words: RenderNode, buttons: RenderNode[]) => (
+      <Box key={key} flexDirection="row" alignItems="center" columnGap={2} rowGap={0} minWidth={0} {...(short ? {} : { flexWrap: 'wrap' as const })}>
+        {short ? <Box flexShrink={1} minWidth={0}>{words}</Box> : words}
+        <Box flexDirection="row" alignItems="center" gap={1} flexShrink={0}>
+          {buttons}
+        </Box>
+      </Box>
+    )
+    const wraps = short ? ('truncate-end' as const) : ('wrap' as const)
+    return (
+      <Box key="hand-over" flexDirection="column" gap="xs" flexShrink={0} {...edge}>
+        <Box flexDirection="column" gap="sm" {...card}>
+          {offer
+            ? line('hand-over-offer', <Text key="hand-over-offer-t" weight="semibold" wrap={wraps}>{`${offer.from} offers you this coffeehouse`}</Text>, [
+                btn('hand-over-accept', 'Accept', true, () => act.answerHandOver(offer.from, true)),
+                btn('hand-over-decline', 'Decline', false, () => act.answerHandOver(offer.from, false)),
+              ])
+            : null}
+          {pending ? line('hand-over-pending', <Text key="hand-over-pending-t" dimColor wrap={wraps}>{`Offered to ${pending.to}`}</Text>, [btn('hand-over-cancel', 'Cancel', false, () => act.cancelHandOver(pending.to))]) : null}
+          {said ? <Text key="handed-over" dimColor wrap={wraps}>{said}</Text> : null}
+        </Box>
+      </Box>
+    )
+  }
+
   // ------------------------------------------------------------ the pane
 
   // The coffeehouses list is a small menu on desktop, over the screen it
@@ -2115,12 +2410,29 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             ? null
             : composer(target)
 
+  // In a terminal, one dim line at the foot: how the keyboard gets in and
+  // out of the pane. ctrl+x tab is Claude Code's key for it, and it goes
+  // from the prompt to the line above it, then here, then back to the prompt.
+  // It sits right under the foot, with no gap of its own, as a pane above
+  // the prompt may have ten rows in all.
+  const keysHint = d.keys
+    ? small('keys-hint', d.keys === 'in' ? 'Tab moves · Esc goes back · ctrl+x tab: to the prompt' : 'Keyboard: ctrl+x tab, twice from the prompt')
+    : null
+  const footKeys = keysHint && foot ? (
+    <Box key="foot-keys" flexDirection="column" flexShrink={0}>
+      {foot}
+      {keysHint}
+    </Box>
+  ) : (foot ?? keysHint)
+
   return (
     // Desktop scrolls the whole pane (a scrolling Box is the terminal's
     // alone): the pane is at least as tall as its window, so the box sits
     // at the foot, and grows past it with the room.
-    <Box flexDirection="column" gap="md" {...(graphic ? { minHeight: '100%' } : { height: '100%' })}>
-      {keep([houseRow(), switching && !menuOpen ? null : moves ? (onTab ? topTabs() : null) : tabs(), main(base), foot, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null, menuOpen ? housesMenu() : null])}
+    // A short terminal pane draws the tabs in the name's row and no blank
+    // rows between the parts, so what is new and the box fit.
+    <Box flexDirection="column" gap={short ? 'sm' : 'md'} {...(graphic ? { minHeight: '100%' } : { height: '100%' })}>
+      {keep([houseRow(short && moves && onTab && !switching ? topTabs(true) : null), switching && !menuOpen ? null : moves ? (onTab && !short ? topTabs() : null) : tabs(), handOverStrip(), undoStrip(), main(base), footKeys, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null, menuOpen ? housesMenu() : null])}
     </Box>
   )
 }

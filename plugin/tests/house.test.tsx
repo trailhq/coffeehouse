@@ -180,7 +180,14 @@ const PRICING_HISTORY: Heard[] = [msg(12, 'Rushabh', 'ask', ['Shrish'], 'Is the 
 
 type Kit = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>
 type Call = { tool: string; args: Record<string, unknown> }
-async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'desktop', isInteractive = true, status: Status = STATUS, kept: Record<string, unknown> = {}, history: Heard[] = HISTORY, pricing: Record<string, unknown> = {}) {
+// `opts.surfaces`: every surface the session draws on, when more than the one
+// it starts on (a phone attached by Remote Control). `opts.server`: what the
+// server answers a call, when not "Sent.".
+// `opts.viaToolCall`: a Claude Code that refuses a plugin's own MCP calls
+// (before 2.1.335), so each press goes as a tool call, with its consent.
+// `opts.steps`: what check-inbox answers other steps (rooms, publish, unlist), when it should.
+type HouseOpts = { surfaces?: ('terminal' | 'desktop' | 'vscode' | 'mobile')[]; server?: (c: Call) => { text: string; isError?: boolean }; viaToolCall?: boolean; steps?: (argv: readonly string[]) => object | undefined }
+async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'desktop', isInteractive = true, status: Status = STATUS, kept: Record<string, unknown> = {}, history: Heard[] = HISTORY, pricing: Record<string, unknown> = {}, opts: HouseOpts = {}) {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   const filled: string[] = []
   const switched: string[] = []
@@ -192,6 +199,8 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
   // The guide's moments, as the pane handed them to check-inbox's guide step.
   const guides: string[][] = []
   on('process.run', (_, e) => {
+    const stepped = opts.steps?.(e.argv)
+    if (stepped) return ran(JSON.stringify(stepped))
     if (e.argv.includes('guide')) {
       guides.push(e.argv.slice(e.argv.indexOf('guide') + 1))
       return ran(JSON.stringify({ ok: true }))
@@ -219,26 +228,54 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
     filled.push(e.text)
     return { isFilled: true }
   })
-  ;(on as any)('tool.list', () => ({ value: ['send', 'room', 'react', 'invite', 'close_share'].map(n => ({ name: `mcp__plugin_coffeehouse_coffeehouse__${n}` })) }))
+  ;(on as any)('tool.list', () => ({ value: ['send', 'room', 'react', 'invite', 'close_share', 'hand_over', 'hand_over_answer', 'start', 'join'].map(n => ({ name: `mcp__plugin_coffeehouse_coffeehouse__${n}` })) }))
+  // What went as a tool call, with the consent it carried.
+  const toolCalls: Record<string, unknown>[] = []
+  on('tool.call', (_, e) => {
+    toolCalls.push(e as unknown as Record<string, unknown>)
+    return { result: 'ok', text: 'Sent.' }
+  })
   on('mcp.call', (_, e) => {
+    if (opts.viaToolCall) return { deny: 'plugins may not call MCP servers here' }
     calls.push(e as unknown as Call)
-    return { value: { content: [{ type: 'text', text: 'Sent.' }], isError: false } }
+    const said = opts.server?.(e as unknown as Call) ?? { text: 'Sent.' }
+    return { value: { content: [{ type: 'text', text: said.text }], isError: said.isError === true } }
   })
   on('session.cwd', () => ({ value: '/work' }))
   on('session.root', () => ({ value: '/work' }))
-  on('session.surfaces', () => ({ value: [surface] }))
+  on('session.surfaces', () => ({ value: opts.surfaces ?? [surface] }))
   const registered: string[] = []
   on('command.register', (_, e) => {
     registered.push(e.name)
     return { value: { command: e.name } }
   })
   const opened: string[] = []
+  const opens: { id: string; focus?: true; rows?: number }[] = []
+  // The panes up now, and every one closed by the plugin.
+  const up: string[] = []
+  const closed: string[] = []
   on('ui.open', (_, e) => {
-    opened.push((e as unknown as { id: string }).id)
+    const id = (e as unknown as { id: string }).id
+    opened.push(id)
+    opens.push(e as unknown as { id: string; focus?: true; rows?: number })
+    if (!up.includes(id)) up.push(id)
     return { value: { isPlaced: true } }
   })
+  on('ui.close', (_, e) => {
+    const id = (e as unknown as { id: string }).id
+    closed.push(id)
+    if (up.includes(id)) up.splice(up.indexOf(id), 1)
+    return { value: undefined }
+  })
+  on('ui.panes', () => ({ value: up.map(id => ({ id, title: 'Coffeehouse', isShown: true, isFocused: false, isPlaced: true })) }))
   on('ui.toast', (_, e) => {
     toasts.push(e.text)
+    return { value: undefined }
+  })
+  // What the pane wrote in the transcript.
+  const logs: string[] = []
+  on('ui.log', (_, e) => {
+    logs.push((e as unknown as { text: string }).text)
     return { value: undefined }
   })
   on('store.get', (_, e) => ({ value: kept[(e as unknown as { key: string }).key] }))
@@ -251,23 +288,30 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
     delete kept[(e as unknown as { key: string }).key]
     return { value: undefined }
   })
-  on('clock.every', () => ({ value: undefined }))
+  // Every timer started, by its period.
+  const timers: number[] = []
+  on('clock.every', (_, e) => {
+    timers.push(Number((e as unknown as { ms?: number; periodMs?: number; intervalMs?: number }).ms ?? 0))
+    return { value: undefined }
+  })
   on('clock.sleep', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/work', surface: isInteractive ? surface : null, isInteractive })
   const auto = [...opened]
+  const timersAtStart = timers.length
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-  return { filled, switched, registered, calls, toasts, kept, looks, opened, auto, reads, guides }
+  return { filled, switched, registered, calls, toolCalls, toasts, logs, kept, looks, opened, opens, auto, reads, guides, up, closed, timers, timersAtStart }
 }
 
 const texts = async (ui: { findAll: (q: { type: string }) => Promise<{ text?: unknown }[]> }) => (await ui.findAll({ type: 'Text' })).map(t => String(t.text ?? ''))
 const LAUNCH = 'Launch post is up for review'
 
-test('/house opens this pane, the earlier one is /house-classic, and the app opens it by itself in a room', async ($, on) => {
+test('/house opens this pane, the only command that does, and the app opens it by itself in a room', async ($, on) => {
   // The desktop app starts its sessions with nobody at a terminal.
   const { registered, opened, auto } = await house($, on, 'desktop', false)
   expect(registered).toContain('house')
-  expect(registered).toContain('house-classic')
+  // The earlier pane's /house-classic is gone: /house is the one way in.
+  expect(registered).not.toContain('house-classic')
   expect(auto).toEqual(['house-next'])
   expect(opened).toEqual(['house-next', 'house-next'])
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
@@ -278,6 +322,35 @@ test('the terminal, and anyone who closed the pane, open it with /house', async 
   const term = await house($, on, 'terminal')
   expect(term.auto).toEqual([])
   expect(term.opened).toEqual(['house-next'])
+})
+
+// One Coffeehouse pane at a time: the earlier pane is gone, and one left up
+// from before an update closes when /house opens, so there are never two
+// tabs called Coffeehouse.
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`/house opens this pane, the only one, with the keyboard in a terminal (${surface})`, async ($, on) => {
+    const { opens, up, opened } = await house($, on, surface)
+    opened.length = 0
+    await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+    expect(opened).toEqual(['house-next'])
+    expect(up).toEqual(['house-next'])
+    expect(opens.at(-1)?.focus).toBe(surface === 'terminal' ? true : undefined)
+  })
+
+  test(`an earlier pane still up (from before an update) is closed when /house opens (${surface})`, async ($, on) => {
+    const { up, closed } = await house($, on, surface)
+    up.unshift('room')
+    await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+    expect(closed).toContain('room')
+    expect(up).toEqual(['house-next'])
+  })
+}
+
+// Only the line above the prompt reads the room on a timer until a pane
+// opens: a session in a room with no pane runs nothing more for it.
+test('in a room with no pane open, only the line above the prompt reads the room on a timer', async ($, on) => {
+  const { timersAtStart } = await house($, on, 'terminal')
+  expect(timersAtStart).toBe(1)
 })
 
 test('a pane the person closed stays shut at the next start', async ($, on) => {
@@ -515,22 +588,6 @@ test('a For you item you reply to stays, marked replied, until you leave home', 
   await ui.unmount()
 })
 
-test('✓ Done on a For you item you replied to takes it off, though it was kept as replied', async ($, on) => {
-  // The reply makes it answered, so the next read leaves it out; only the
-  // pane's kept copy still draws it, and ✓ Done has to let that go too.
-  const status = { ...STATUS } as Record<string, unknown>
-  const { calls } = await house($, on, 'desktop', true, status as unknown as Status)
-  Object.defineProperty(status, 'moves', { enumerable: true, get: () => (calls.length ? { ...MOVES, yours: [MOVES.yours[0]!] } : MOVES) })
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await pressKeyed(ui, 'mv-seq_150_Prats-t-re')
-  await ui.input({ key: 'reply-150', text: 'Staging first' })
-  expect(await texts(ui)).toContain('Which relay do we deploy first?')
-  await pressKeyed(ui, 'mv-seq_150_Prats-t-done')
-  expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 150, what: 'done' } })
-  expect(await texts(ui)).not.toContain('Which relay do we deploy first?')
-  await ui.unmount()
-})
-
 test('a reply box left open closes when the pane opens again', async ($, on) => {
   await house($, on, 'desktop', true, { ...STATUS, moves: MOVES } as unknown as Status)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
@@ -541,17 +598,19 @@ test('a reply box left open closes when the pane opens again', async ($, on) => 
   await ui.unmount()
 })
 
-test('Done on a Waiting on item hides it on this computer, sends nothing, and holds next time', async ($, on) => {
-  const store: Record<string, unknown> = {}
-  const { calls } = await house($, on, 'desktop', true, { ...STATUS, moves: MOVES } as unknown as Status, store)
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await texts(ui)).toContain('Can you try the invite link?')
-  await pressKeyed(ui, 'mv-seq_120_Anay-t-done')
-  expect(calls).toHaveLength(0)
-  expect(await texts(ui)).not.toContain('Can you try the invite link?')
-  expect(store.houseStopped).toEqual(['||seq:120|Anay|120'])
-  await ui.unmount()
-})
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`Done on a Waiting on item hides it on this computer, sends nothing, and holds next time (${surface})`, async ($, on) => {
+    const store: Record<string, unknown> = {}
+    const { calls } = await house($, on, surface, true, { ...STATUS, moves: MOVES } as unknown as Status, store)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await texts(ui)).toContain('Can you try the invite link?')
+    await pressKeyed(ui, 'mv-seq_120_Anay-t-done')
+    expect(calls).toHaveLength(0)
+    expect(await texts(ui)).not.toContain('Can you try the invite link?')
+    expect(store.houseStopped).toEqual(['||seq:120|Anay|120'])
+    await ui.unmount()
+  })
+}
 
 test('a Waiting on item stopped before stays hidden as the pane opens', async ($, on) => {
   await house($, on, 'desktop', true, { ...STATUS, moves: MOVES } as unknown as Status, { houseStopped: ['||seq:120|Anay|120'] })
@@ -1029,13 +1088,691 @@ test('a reply away from its thread knows whose message it answers', () => {
   expect(repliedToOf(3, heard)).toBe(null)
 })
 
-test('your own message you wait on someone for gets Nudge and Done on its hover bar', async ($, on) => {
-  const waiting = { ...MOVES, waiting: [{ key: 'seq:190|Prats', seq: 190, who: 'Prats', kind: 'waiting', line: 'Pane screens are in', ago: '1d', body: 'Pane screens are in' }] }
-  await house($, on, 'desktop', true, { ...STATUS, moves: waiting } as unknown as Status)
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  // Opened from its row under Waiting on.
-  await pressKeyed(ui, 'mv-seq_190_Prats')
-  expect(await ui.find({ type: 'Button', key: 'msg-bar-nudge' })).toBeTruthy()
-  expect(await ui.find({ type: 'Button', key: 'msg-bar-stop' })).toBeTruthy()
+// On desktop on its hover bar; in the terminal as words under it.
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`your own message you wait on someone for gets Nudge and Done (${surface})`, async ($, on) => {
+    const waiting = { ...MOVES, waiting: [{ key: 'seq:190|Prats', seq: 190, who: 'Prats', kind: 'waiting', line: 'Pane screens are in', ago: '1d', body: 'Pane screens are in' }] }
+    const store: Record<string, unknown> = {}
+    const { filled, calls } = await house($, on, surface, true, { ...STATUS, moves: waiting } as unknown as Status, store)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    // Opened from its row under Waiting on.
+    await pressKeyed(ui, 'mv-seq_190_Prats')
+    expect(await ui.find({ type: 'Button', key: 'msg-bar-nudge' })).toBeTruthy()
+    expect(await ui.find({ type: 'Button', key: 'msg-bar-stop' })).toBeTruthy()
+    await pressKeyed(ui, 'msg-bar-nudge')
+    expect(filled.at(-1)).toBe('Draft a follow-up to my message #190, for Prats')
+    await pressKeyed(ui, 'msg-bar-stop')
+    expect(calls).toHaveLength(0)
+    expect(store.houseStopped).toEqual(['||seq:190|Prats|190'])
+    await ui.unmount()
+  })
+}
+
+// Every action the app's hover bars offer is a key in the terminal too, and
+// pressing it there does what it does on desktop: the same tool, the same
+// words for Claude (AGENTS.md, principle 7). Each test runs on both, with
+// the same expectations.
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`For you and Waiting on rows: Reply, On it, Done and Nudge by key (${surface})`, async ($, on) => {
+    const { calls, filled } = await house($, on, surface, true, { ...STATUS, moves: MOVES } as unknown as Status)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'mv-seq_150_Prats-t-seen')
+    expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 150, what: 'seen', room: 'general' } })
+    await pressKeyed(ui, 'mv-seq_150_Prats-t-done')
+    expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 150, what: 'done', room: 'general' } })
+    await pressKeyed(ui, 'mv-seq_150_Prats-t-re')
+    await ui.input({ key: 'reply-150', text: 'Staging first' })
+    expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'answer', reply_to: 150, body: 'Staging first' } })
+    // Waiting on: Nudge starts the follow-up in the chat; Reply adds to it.
+    await pressKeyed(ui, 'mv-seq_120_Anay-t-nudge')
+    expect(filled.at(-1)).toBe('Draft a follow-up to my question #120, for Anay')
+    await pressKeyed(ui, 'mv-seq_120_Anay-t-re')
+    expect(await ui.find({ type: 'Input', key: 'reply-120' })).toBeTruthy()
+    await ui.unmount()
+  })
+
+  test(`an opened item, its replies and the room's messages: Draft, On it and Done by key (${surface})`, async ($, on) => {
+    const { calls, filled } = await house($, on, surface)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    // On the timeline: a question for you.
+    await pressKeyed(ui, 'tl-194-seen')
+    expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 194, what: 'seen' } })
+    await pressKeyed(ui, 'tl-194-draft')
+    expect(filled.at(-1)).toBe("Draft my reply to Rushabh's question #194")
+    await pressKeyed(ui, 'tl-194-re')
+    expect(await ui.find({ type: 'Input', key: 'reply-194' })).toBeTruthy()
+    // A message not for you, opened: the same three, and On it and Done on its reply.
+    await pressKeyed(ui, 'tl-200')
+    await pressKeyed(ui, 'msg-bar-seen')
+    expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 200, what: 'seen' } })
+    await pressKeyed(ui, 'msg-bar-done')
+    expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 200, what: 'done' } })
+    await pressKeyed(ui, 'msg-bar-draft')
+    expect(filled.at(-1)).toBe("Draft my reply to Prats's question #200")
+    await pressKeyed(ui, 're-205-bar-done')
+    expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 205, what: 'done' } })
+    // A person's page: their messages carry the same.
+    await pressKeyed(ui, 'back')
+    await pressKeyed(ui, 'to-people')
+    await pressKeyed(ui, 'p-Prats')
+    await pressKeyed(ui, 'pr-207-seen')
+    expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 207, what: 'seen' } })
+    await ui.unmount()
+  })
+}
+
+test('in a terminal, + Invite is in the top row, and you are in the line of names', async ($, on) => {
+  await house($, on, 'terminal', true, { ...STATUS, moves: MOVES } as unknown as Status)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await pressKeyed(ui, 'pl-Shrish')
+  expect(await texts(ui)).toContain('You')
+  expect(await ui.find({ type: 'Button', key: 'back' })).toBeTruthy()
+  await pressKeyed(ui, 'back')
+  await pressKeyed(ui, 'invite-top')
+  expect(await texts(ui)).toContain('Add people to #general')
+  await ui.unmount()
+})
+
+// A toast is gone in a few seconds and a terminal keeps no list of them:
+// what was sent, or why it wasn't, stays in the transcript.
+test('a send and a reaction from the pane leave a line in the transcript, in a terminal too', async ($, on) => {
+  const { logs, toasts } = await house($, on, 'terminal')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.input({ key: 'say', text: 'Pane timeline is in' })
+  expect(logs.at(-1)).toBe('Sent to #general: Pane timeline is in')
+  expect(toasts.at(-1)).toBe('Sent to #general')
+  await pressKeyed(ui, 'tl-194-done')
+  expect(logs.at(-1)).toBe('Marked ✓ done for Rushabh')
+  await ui.unmount()
+})
+
+test("a send the server refuses says the server's reason, in the toast and the transcript", async ($, on) => {
+  const { logs, toasts } = await house($, on, 'terminal', true, STATUS, {}, HISTORY, {}, { server: () => ({ text: 'Not sent: not connected to the relay (connection refused).', isError: true }) })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.input({ key: 'say', text: 'Pane timeline is in' })
+  expect(toasts.at(-1)).toBe("Couldn't send to #general: Not sent: not connected to the relay (connection refused).")
+  expect(logs.at(-1)).toBe("Couldn't send to #general: Not sent: not connected to the relay (connection refused).")
+  expect(logs.some(l => l.startsWith('Sent to'))).toBe(false)
+  await ui.unmount()
+})
+
+// A server from before "Not sent" answered "Queued … it will go out when the
+// connection is back", but only held it in memory: the pane, newer than it
+// during an update, says it isn't sent and promises nothing.
+test("an older server's Queued reads as not sent yet, with no promise that it goes later", async ($, on) => {
+  const queued = 'Queued but not delivered yet (relay not reachable). It will go out when the connection is back.'
+  const { logs, toasts } = await house($, on, 'terminal', true, STATUS, {}, HISTORY, {}, { server: () => ({ text: queued }) })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.input({ key: 'say', text: 'Pane timeline is in' })
+  for (const said of [toasts.at(-1)!, logs.at(-1)!]) {
+    expect(said).toContain("Your message to #general isn't sent yet")
+    expect(said).not.toMatch(/Sent to|Queued|reconnect|will go/)
+  }
+  await pressKeyed(ui, 'tl-194-done')
+  expect(toasts.at(-1)).toContain("Your reaction to Rushabh's message isn't sent yet")
+  expect(toasts.some(t => t.startsWith('Marked'))).toBe(false)
+  expect(logs.at(-1)).toContain("Your reaction to Rushabh's message isn't sent yet")
+  await ui.unmount()
+})
+
+// claude:// opens a chat in the desktop app alone: VS Code is graphic too,
+// but the link does nothing there.
+test("Your Claude's chat for an ask opens with a press in the desktop app only", async ($, on) => {
+  const acted = [{ kind: 'started', what: 'review', state: 'working', by: 'You', ago: '2m', chat: 'local_abc-123' }]
+  const moves = { ...MOVES, yours: [{ ...MOVES.yours[0]!, acted }, MOVES.yours[1]!] }
+  await house($, on, 'desktop', true, { ...STATUS, moves } as unknown as Status)
+  for (const surface of ['vscode', 'terminal'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await texts(ui)).toContain('Your Claude · Review PR 37')
+    expect(await ui.find({ type: 'Button', key: 'mv-github_com_acme_app_37_Rushabh-chat' })).toBeFalsy()
+    await ui.unmount()
+  }
+})
+
+// A phone attached by Remote Control draws no pane: a terminal with one
+// still waits for /house, and the apps that dock it beside the chat open it.
+test('a terminal with a phone attached opens the pane only with /house', async ($, on) => {
+  const phone = await house($, on, 'terminal', true, STATUS, {}, HISTORY, {}, { surfaces: ['terminal', 'mobile'] })
+  expect(phone.auto).toEqual([])
+  expect(phone.opened).toEqual(['house-next'])
+})
+test('VS Code opens the pane by itself in a room', async ($, on) => {
+  const code = await house($, on, 'desktop', false, STATUS, {}, HISTORY, {}, { surfaces: ['vscode'] })
+  expect(code.auto).toEqual(['house-next'])
+})
+
+test('/house in a terminal opens the pane with the keyboard in it', async ($, on) => {
+  const { opens } = await house($, on, 'terminal')
+  expect(opens.at(-1)).toMatchObject({ id: 'house-next', focus: true, rows: 24 })
+})
+
+test("/house in the app doesn't ask for the keyboard", async ($, on) => {
+  const { opens } = await house($, on, 'desktop')
+  expect(opens.length).toBeGreaterThan(0)
+  expect(opens.every(o => o.focus === undefined)).toBe(true)
+})
+
+test("in a terminal, the box keeps the first key: typing doesn't redraw its words, and it empties after a send", async ($, on) => {
+  const { calls } = await house($, on, 'terminal')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const said = async () => (await ui.find({ type: 'Input', key: 'say' }))?.props.value
+  for (const words of ['one', 'two', 'three']) {
+    // The first key and the rest: the drawn value stays as it was, so the
+    // field keeps what the person typed.
+    const drawn = await said()
+    await ui.input({ key: 'say', text: words[0]!, kind: 'change' })
+    expect(await said()).toBe(drawn)
+    await ui.input({ key: 'say', text: words, kind: 'change' })
+    expect(await said()).toBe(drawn)
+    await ui.input({ key: 'say', text: words })
+    expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { body: words } })
+    // Sent: the box is drawn empty with a value it didn't have, which is what
+    // empties a terminal field.
+    expect(await said()).not.toBe(drawn)
+    expect(['', undefined]).toContain(await said())
+  }
+  await ui.unmount()
+})
+
+// A reply Claude drafted while nobody was at the keyboard (a woken turn's
+// answer, held): on its For you item and on the message it opens, with
+// Send, Edit and Done, as in the room. Send sends exactly the words shown.
+const HELD = 'Staging first, then production.'
+const HELD_STATUS = {
+  ...STATUS,
+  moves: { ...MOVES, yours: [MOVES.yours[0]!, { ...MOVES.yours[1]!, draft: HELD }] },
+  needsYou: [...(STATUS as any).needsYou, { seq: 150, from: 'Prats', kind: 'ask', to: ['Shrish'], body: 'Which relay do we deploy first?', ago: '2h ago', mine: null, reactions: [], draft: HELD }],
+  needsYouCount: 2,
+} as unknown as Status
+const HELD_ROW = 'mv-seq_150_Prats'
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`a held reply shows on its For you item, and Send sends it as shown (${surface})`, async ($, on) => {
+    const { calls, logs, toasts } = await house($, on, surface, true, HELD_STATUS)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await texts(ui)).toContain(HELD)
+    for (const b of ['send', 'edit', 'done']) expect(await ui.find({ type: 'Button', key: `${HELD_ROW}-${b}` })).toBeTruthy()
+    await pressKeyed(ui, `${HELD_ROW}-send`)
+    expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'answer', reply_to: 150, body: HELD } })
+    // In the transcript as well as a toast, as every send from the pane.
+    expect(logs.at(-1)).toBe(`Sent to Prats: ${HELD}`)
+    expect(toasts.at(-1)).toBe('Sent to Prats')
+    await ui.unmount()
+  })
+
+  test(`Edit on a held reply opens the reply box under the item with the draft in it (${surface})`, async ($, on) => {
+    const { calls } = await house($, on, surface, true, HELD_STATUS)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, `${HELD_ROW}-edit`)
+    expect((await ui.find({ type: 'Input', key: 'reply-150' }))?.props.value).toBe(HELD)
+    // The draft's own card is put away while its words are in the box.
+    expect(await ui.find({ type: 'Button', key: `${HELD_ROW}-send` })).toBeFalsy()
+    await ui.input({ key: 'reply-150', text: 'Staging first.' })
+    expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'answer', reply_to: 150, body: 'Staging first.' } })
+    await ui.unmount()
+  })
+
+  test(`the opened message shows the held reply in place of No reply yet and Draft (${surface})`, async ($, on) => {
+    const { calls } = await house($, on, surface, true, HELD_STATUS)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, HELD_ROW)
+    const t = await texts(ui)
+    expect(t).toContain(HELD)
+    expect(t).not.toContain('○ No reply yet')
+    expect(await ui.find({ type: 'Button', key: 'msg-bar-draft' })).toBeFalsy()
+    await pressKeyed(ui, 'msg-send')
+    expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'answer', reply_to: 150, body: HELD } })
+    // Edit puts it in the box at the foot, which replies to the message.
+    await pressKeyed(ui, 'msg-edit')
+    expect((await ui.find({ type: 'Input', key: 'say' }))?.props.value).toBe(HELD)
+    await ui.input({ key: 'say', text: 'Staging first.' })
+    expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'answer', reply_to: 150, body: 'Staging first.' } })
+    await ui.unmount()
+  })
+}
+
+test("a held reply's Send says, as its consent, that the person pressed Send on the suggested reply", async ($, on) => {
+  const { toolCalls } = await house($, on, 'terminal', true, HELD_STATUS, {}, HISTORY, {}, { viaToolCall: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await pressKeyed(ui, `${HELD_ROW}-send`)
+  expect(toolCalls.at(-1)).toMatchObject({ kind: 'answer', reply_to: 150, body: HELD })
+  expect(String(toolCalls.at(-1)?.consent)).toMatch(/^The user pressed Send on the suggested reply to Prats's question in the Coffeehouse pane/)
+  await ui.unmount()
+})
+
+// A hand-over of the coffeehouse, at the top of every screen: rare, and it
+// waits on the person's decision.
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`an offer of the coffeehouse shows on every screen, with Accept and Decline (${surface})`, async ($, on) => {
+    const { calls, logs, toasts } = await house($, on, surface, true, { ...STATUS, moves: MOVES, handOverToYou: { from: 'Prats', at: 5 } } as unknown as Status)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await texts(ui)).toContain('Prats offers you this coffeehouse')
+    await pressKeyed(ui, 'settings')
+    expect(await texts(ui)).toContain('Prats offers you this coffeehouse')
+    await pressKeyed(ui, 'hand-over-decline')
+    expect(calls.at(-1)).toMatchObject({ tool: 'hand_over_answer', args: { accept: false } })
+    expect(logs.at(-1)).toBe("Declined Prats's offer.")
+    await pressKeyed(ui, 'hand-over-accept')
+    expect(calls.at(-1)).toMatchObject({ tool: 'hand_over_answer', args: { accept: true } })
+    expect(logs.at(-1)).toBe('You now run this coffeehouse.')
+    expect(toasts.at(-1)).toBe('You now run this coffeehouse.')
+    await ui.unmount()
+  })
+
+  test(`your own offer waits with Cancel, and Cancel takes it back (${surface})`, async ($, on) => {
+    const { calls, logs } = await house($, on, surface, true, { ...STATUS, moves: MOVES, handOverPending: { to: 'Prats', at: 5 } } as unknown as Status)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await texts(ui)).toContain('Offered to Prats')
+    await pressKeyed(ui, 'hand-over-cancel')
+    expect(calls.at(-1)).toMatchObject({ tool: 'hand_over', args: { to: 'Prats', action: 'cancel' } })
+    expect(logs.at(-1)).toBe('Took back the offer to Prats.')
+    await ui.unmount()
+  })
+
+  test(`a hand-over just made is said once, and its line stays while the pane is open (${surface})`, async ($, on) => {
+    const { logs } = await house($, on, surface, true, { ...STATUS, moves: MOVES, handedOver: { from: 'Prats', to: 'Shrish', at: 9 } } as unknown as Status)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await texts(ui)).filter(x => x === 'Prats handed this coffeehouse to Shrish.')).toHaveLength(1)
+    expect(logs.filter(x => x === 'Prats handed this coffeehouse to Shrish.')).toHaveLength(1)
+    await ui.unmount()
+  })
+}
+
+// The line is about the coffeehouse it was said in: leave it and start
+// another, and the new one's pane doesn't carry it.
+test('a hand-over line goes when the folder leaves that coffeehouse', async ($, on) => {
+  let status: object = { ...STATUS, moves: MOVES, handedOver: { from: 'Prats', to: 'Shrish', at: 9 } }
+  await house($, on, 'terminal', true, status as unknown as Status, {}, [], {}, {
+    steps: argv => (argv.includes('rooms') ? { ...REPO(), name: null } : argv.includes('status') ? status : undefined),
+  })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await texts(ui)).toContain('Prats handed this coffeehouse to Shrish.')
+  status = { inRoom: false }
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  expect(await texts(ui)).toContain('Start a coffeehouse here')
+  status = ONE
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  expect(await texts(ui)).not.toContain('Start a coffeehouse here')
+  expect(await texts(ui)).not.toContain('Prats handed this coffeehouse to Shrish.')
+  await ui.unmount()
+})
+
+test('a hand-over of this folder’s coffeehouse is not offered while another is on screen', async ($, on) => {
+  await house($, on, 'terminal', true, { ...WITH_HOUSES, moves: MOVES, handOverToYou: { from: 'Prats', at: 5 } } as unknown as Status, {}, HISTORY, { handOverToYou: { from: 'Prats', at: 5 } })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Button', key: 'hand-over-accept' })).toBeTruthy()
+  await pressKeyed(ui, 'to-houses')
+  await pressKeyed(ui, 'house-pricing')
+  expect(await ui.find({ type: 'Button', key: 'hand-over-accept' })).toBeFalsy()
+  await ui.unmount()
+})
+
+// ---------------------------------------------------------------- the terminal's sizes
+//
+// A terminal pane is as wide and as tall as the window leaves it: 40 cells
+// beside a docked transcript, nine rows above the prompt in an 80x30 window.
+
+type Node = { type?: string; key?: unknown; props?: Record<string, unknown>; children?: unknown[] }
+// Every element of the drawn tree, each with the one it sits in.
+function walk(n: unknown, at: (n: Node, parent: Node | null) => void, parent: Node | null = null): void {
+  if (!n || typeof n !== 'object') return
+  const x = n as Node
+  at(x, parent)
+  for (const c of x.children ?? []) walk(c, at, x)
+}
+const keyOfNode = (n: Node) => String(n.props?.key ?? n.key ?? '')
+// A badge of initials whose Box may shrink: in a long row the layout takes
+// cells from it, and " BO " wraps to B over O with the name drawn over it.
+function shrinkable(tree: unknown): string[] {
+  const bad: string[] = []
+  walk(tree, (n, parent) => {
+    if (n.type !== 'Text' || n.props?.color !== '#FFFFFF' || !n.props?.backgroundColor) return
+    const whole = parent?.type === 'Box' && parent.props?.flexShrink === 0 && n.props?.wrap === 'truncate-end'
+    if (!whole) bad.push(keyOfNode(n) || keyOfNode(parent ?? {}))
+  })
+  return bad
+}
+const LONG_ROW = msg(212, 'Prats', 'tell', [], 'Status update 9: finished step 9 of the migration; the remaining two steps need the new schema, which lands tomorrow morning if the deploy window holds.')
+const sized = (bodyColumns: number, bodyRows = 60, placement: 'dock' | 'inline' = 'dock') => ({ ...PANE, surface: 'terminal' as const, props: { ...PANE.props, bodyColumns, placement, scroll: { offset: 0, bodyRows } } })
+
+test("a terminal's initials badges keep their cells: home, a room, an opened thread and a person, at 40, 62 and 80 columns", async ($, on) => {
+  await house($, on, 'terminal', true, { ...STATUS, moves: MOVES } as unknown as Status, {}, [LONG_ROW, ...HISTORY])
+  for (const cols of [40, 62, 80]) {
+    const ui = await $.ui.mount(sized(cols) as never)
+    const seen: Record<string, string[]> = {}
+    seen.home = shrinkable(await ui.drawn())
+    await pressKeyed(ui, 'pl-Prats')
+    seen.person = shrinkable(await ui.drawn())
+    await pressKeyed(ui, 'back')
+    await pressKeyed(ui, 'tab-rooms')
+    await pressKeyed(ui, 'room-general')
+    seen.room = shrinkable(await ui.drawn())
+    await pressKeyed(ui, 'tl-200')
+    expect(await ui.find({ type: 'Button', key: 'back' })).toBeTruthy()
+    seen.thread = shrinkable(await ui.drawn())
+    expect({ cols, ...seen }).toEqual({ cols, home: [], person: [], room: [], thread: [] })
+    await pressKeyed(ui, 'back')
+    await pressKeyed(ui, 'to-house')
+    await pressKeyed(ui, 'tab-activity')
+    await ui.unmount()
+  }
+})
+
+// Narrow (under 56 cells): the name line keeps who wrote to whom, and
+// " in #room" and the time go first; the actions move under the row, so
+// the words keep the width.
+test("a narrow terminal pane drops where and when from the name line and puts a row's actions under it", async ($, on) => {
+  await house($, on, 'terminal', true, { ...STATUS, moves: MOVES } as unknown as Status)
+  const wide = await $.ui.mount(sized(80) as never)
+  await pressKeyed(wide, 'tab-rooms')
+  await pressKeyed(wide, 'room-general')
+  expect((await texts(wide)).some(t => t.includes(' in #general'))).toBe(true)
+  const besideWide = await toolsBeside(wide, 'tl-207')
+  expect(besideWide).toBe(true)
+  await wide.unmount()
+  const ui = await $.ui.mount(sized(40) as never)
+  const t = await texts(ui)
+  expect(t.some(x => x.includes(' in #general'))).toBe(false)
+  expect(t.some(x => x.includes('Launch post is up for review'))).toBe(true)
+  expect(await toolsBeside(ui, 'tl-207')).toBe(false)
+  // Every action is still there, a Tab away.
+  for (const k of ['tl-207-re', 'tl-207-draft', 'tl-207-seen', 'tl-207-done']) expect(await ui.find({ type: 'Button', key: k })).toBeTruthy()
+  await ui.unmount()
+})
+// Whether a row's action words sit beside the row's press, on its line.
+async function toolsBeside(ui: { drawn: () => Promise<unknown> }, k: string): Promise<boolean> {
+  let beside = false
+  walk(await ui.drawn(), n => {
+    const kids = (n.children ?? []) as Node[]
+    if (kids.some(c => keyOfNode(c) === `${k}-tools`) && kids.some(c => keyOfNode(c) === `${k}-open`)) beside = true
+  })
+  return beside
+}
+
+// Short (an inline pane of a few rows above the prompt): the coffeehouse's
+// name and the tabs share one line, and what scrolls is the list, never the
+// box: the newest message and the box stay in sight however long the room
+// or the thread.
+test('a short terminal pane draws its header on one line, and a room or a thread scrolls above a box that stays', async ($, on) => {
+  const long = Array.from({ length: 30 }, (_, i) => msg(300 + i, 'Prats', 'tell', [], `Status update ${i}: finished step ${i} of the migration; tests green on my side.`))
+  const thread = Array.from({ length: 12 }, (_, i) => msg(400 + i, 'Prats', 'answer', ['Shrish'], `More on it, part ${i}`, { replyTo: 329 }))
+  await house($, on, 'terminal', true, { ...STATUS, moves: MOVES } as unknown as Status, {}, [...long, ...thread, ...HISTORY])
+  const ui = await $.ui.mount(sized(74, 9, 'inline') as never)
+  // One line: the name's row holds the tabs.
+  const header = (await ui.drawn()) as Node
+  let shared = false
+  walk(header, n => {
+    if (keyOfNode(n) !== 'house') return
+    walk(n, m => {
+      if (keyOfNode(m) === 'tab-activity') shared = true
+    })
+  })
+  expect(shared).toBe(true)
+  await pressKeyed(ui, 'tab-rooms')
+  await pressKeyed(ui, 'room-general')
+  expect(await scrollsAboveBox(ui, 'say')).toBe(true)
+  await pressKeyed(ui, 'tl-329')
+  expect(await scrollsAboveBox(ui, 'say')).toBe(true)
+  await ui.unmount()
+})
+// Whether the drawing has one Box that scrolls and the box `input` sits
+// outside it, so the list can't push it out of sight.
+async function scrollsAboveBox(ui: { drawn: () => Promise<unknown> }, input: string): Promise<boolean> {
+  const scrolling: Node[] = []
+  walk(await ui.drawn(), n => {
+    if (n.type === 'Box' && n.props?.overflowY === 'scroll') scrolling.push(n)
+  })
+  if (scrolling.length !== 1) return false
+  let inside = false
+  walk(scrolling[0], n => {
+    if (n.type === 'Input' && keyOfNode(n) === input) inside = true
+  })
+  return !inside
+}
+
+// The line above the prompt stays while the pane is open: inline, the pane
+// and that line and the prompt share half the window's rows, so the pane
+// asks for what leaves them room, by the window's height.
+test('in a terminal the pane asks for the rows that leave the line above the prompt in sight', async ($, on) => {
+  const { opens } = await house($, on, 'terminal')
+  // Nothing measured yet: as before.
+  expect(opens.at(-1)).toMatchObject({ id: 'house-next', rows: 24 })
+  const ui = await $.ui.mount({ ...sized(78, 8, 'inline'), viewport: { columns: 80, rows: 30 } } as never)
+  await ui.drawn()
+  expect(opens.at(-1)).toMatchObject({ id: 'house-next', rows: 7 })
+  expect(opens.at(-1)!.focus).toBeUndefined()
+  await ui.unmount()
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  expect(opens.at(-1)).toMatchObject({ id: 'house-next', focus: true, rows: 7 })
+  const tall = await $.ui.mount({ ...sized(78, 8, 'inline'), viewport: { columns: 80, rows: 40 } } as never)
+  await tall.drawn()
+  expect(opens.at(-1)).toMatchObject({ rows: 12 })
+  await tall.unmount()
+  // Docked beside the transcript the rows mean nothing: no new ask.
+  const n = opens.length
+  const dock = await $.ui.mount({ ...sized(60, 40, 'dock'), viewport: { columns: 140, rows: 30 } } as never)
+  await dock.drawn()
+  expect(opens.length).toBe(n)
+  await dock.unmount()
+})
+test('the line above the prompt tells the pane how tall the window is, before it opens', async ($, on) => {
+  const { opens } = await house($, on, 'terminal')
+  const band = await $.ui.mount({ plugin: 'coffeehouse', component: 'AbovePrompt', surface: 'terminal', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 30, bodyColumns: 75, scroll: { offset: 0, bodyRows: 30 }, view: {} }, viewport: { columns: 80, rows: 50 } } as never)
+  await band.drawn()
+  await band.unmount()
+  await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+  expect(opens.at(-1)).toMatchObject({ id: 'house-next', focus: true, rows: 17 })
+})
+
+// A hand-over in a short pane takes one row each, its buttons beside the
+// words and the words cut to fit, so home still has rows for For you.
+test('in a short terminal pane a hand-over is one row, buttons beside its words', async ($, on) => {
+  const both = { ...STATUS, moves: MOVES, handOverToYou: { from: 'Prats', at: 5 }, handedOver: { from: 'Anay', to: 'Prats', at: 5 } }
+  await house($, on, 'terminal', true, both as unknown as Status)
+  const ui = await $.ui.mount(sized(74, 7, 'inline') as never)
+  expect(await ui.find({ type: 'Button', key: 'hand-over-accept' })).toBeTruthy()
+  const lines: Record<string, { wraps: unknown; cut: unknown }> = {}
+  const said = (n: Node) => (n.children ?? []).filter(c => typeof c === 'string').join('')
+  walk(await ui.drawn(), n => {
+    if (keyOfNode(n) === 'hand-over-offer') {
+      let cut: unknown = null
+      walk(n, m => {
+        if (m.type === 'Text' && said(m).includes('offers you this coffeehouse')) cut = m.props?.wrap
+      })
+      lines.offer = { wraps: n.props?.flexWrap ?? 'nowrap', cut }
+    }
+    if (n.type === 'Text' && said(n).includes('handed this coffeehouse to')) lines.said = { wraps: 'nowrap', cut: n.props?.wrap }
+  })
+  expect(lines).toEqual({ offer: { wraps: 'nowrap', cut: 'truncate-end' }, said: { wraps: 'nowrap', cut: 'truncate-end' } })
+  // For you is still drawn under it.
+  expect(await ui.find({ type: 'Button', key: 'mv-seq_150_Prats' })).toBeTruthy()
+  await ui.unmount()
+})
+
+// ---------------------------------------------------------------- what the earlier pane had
+
+const INVITE_SAID = 'Invite made.\n\n```text\n/coffeehouse:join K7QM-4XPA-9RTW-HD3F Your Name\n```\n\n```text\nclaude plugin install coffeehouse\n```'
+const ONE = { ...STATUS, room: 'main', rooms: [{ name: 'main', joined: true, here: true }], elsewhere: [], members: [{ name: 'Shrish', me: true, state: 'active' }], needsYou: [], needsYouCount: 0, freshSeqs: [], freshCount: 0, memberCount: 1, visibility: 'public' } as unknown as Status
+const REPO = (over: object = {}) => ({ here: { label: 'infra', path: '/work', shown: '~/work', noFolder: false, repo: true, published: false, ...over }, name: 'Shrish', joined: [], open: [] })
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`alone in a coffeehouse anyone invited can join, its code is there to copy as the pane opens (${surface})`, async ($, on) => {
+    const { calls } = await house($, on, surface, true, ONE, {}, [], {}, { server: c => (c.tool === 'invite' ? { text: INVITE_SAID } : { text: 'Sent.' }) })
+    expect(calls.filter(c => c.tool === 'invite')).toHaveLength(1)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await texts(ui)).toContain('K7QM-4XPA-9RTW-HD3F')
+    expect(await ui.find({ type: 'Button', key: 'alone-copy' })).toBeTruthy()
+    await ui.unmount()
+  })
+
+  test(`a private coffeehouse of one makes no invite until asked (${surface})`, async ($, on) => {
+    const { calls } = await house($, on, surface, true, { ...ONE, visibility: 'private' } as unknown as Status)
+    expect(calls.filter(c => c.tool === 'invite')).toHaveLength(0)
+  })
+
+  test(`a coffeehouse of one in a repo that lists none is offered to it: Share with the repo, or Not now for good (${surface})`, async ($, on) => {
+    const ran: string[][] = []
+    let rooms: object = REPO()
+    const { kept, toasts } = await house($, on, surface, true, ONE, {}, [], {}, {
+      server: c => (c.tool === 'invite' ? { text: INVITE_SAID } : { text: 'Sent.' }),
+      steps: argv => {
+        if (argv.includes('rooms')) return rooms
+        if (argv.includes('publish')) {
+          ran.push([...argv])
+          rooms = REPO({ published: true })
+          return { ok: true, file: '.coffeehouse.json' }
+        }
+        return undefined
+      },
+    })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await texts(ui)).toContain('Only people you send the code to can join.')
+    expect(await ui.find({ type: 'Button', key: 'unlist-repo' })).toBeFalsy()
+    await ui.press({ key: 'share-repo' })
+    expect(ran.at(-1)).toContain('publish')
+    expect(toasts.at(-1)).toBe('Added .coffeehouse.json to infra. Commit it, and the coffeehouse is offered to whoever works there.')
+    expect(await ui.find({ type: 'Button', key: 'share-repo' })).toBeFalsy()
+    await ui.unmount()
+    // Not now: kept for this folder, under the key the earlier pane kept.
+    rooms = REPO()
+    await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
+    const again = await $.ui.mount({ ...PANE, surface })
+    await again.press({ key: 'keep-private' })
+    expect(kept.keptPrivate).toEqual(['/work'])
+    expect(await again.find({ type: 'Button', key: 'share-repo' })).toBeFalsy()
+    await again.unmount()
+  })
+
+  test(`listed for its repo with whom to ask, it can be taken off the list (${surface})`, async ($, on) => {
+    let rooms: object = REPO({ asked: true })
+    const unlisted: string[][] = []
+    await house($, on, surface, true, { ...STATUS, moves: MOVES } as unknown as Status, {}, HISTORY, {}, {
+      steps: argv => {
+        if (argv.includes('rooms')) return rooms
+        if (argv.includes('unlist')) {
+          unlisted.push([...argv])
+          rooms = REPO()
+          return { ok: true }
+        }
+        return undefined
+      },
+    })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'invite-top')
+    expect(await texts(ui)).toContain('Teammates who start Coffeehouse in infra are told to ask you.')
+    await ui.press({ key: 'unlist-repo' })
+    expect(unlisted).toHaveLength(1)
+    expect(await ui.find({ type: 'Button', key: 'unlist-repo' })).toBeFalsy()
+    await ui.unmount()
+  })
+
+  test(`✓ Done on For you leaves a line with Undo, which takes it back (${surface})`, async ($, on) => {
+    const { calls } = await house($, on, surface, true, { ...STATUS, moves: MOVES } as unknown as Status)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'mv-seq_150_Prats-t-done')
+    expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 150, what: 'done' } })
+    expect(await texts(ui)).toContain("✓ Done for Prats's #150")
+    await ui.press({ key: 'undo-done' })
+    expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 150, what: 'none', from: 'Prats' } })
+    expect(await ui.find({ type: 'Button', key: 'undo-done' })).toBeFalsy()
+    await ui.unmount()
+  })
+
+  test(`✓ Done on a For you item you replied to takes it off, though it was kept as replied, and Undo puts it back (${surface})`, async ($, on) => {
+    // The reply makes it answered, so the next read leaves it out; only the
+    // pane's kept copy still draws it, and ✓ Done has to let that go too.
+    const status = { ...STATUS } as Record<string, unknown>
+    const { calls } = await house($, on, surface, true, status as unknown as Status)
+    Object.defineProperty(status, 'moves', { enumerable: true, get: () => (calls.length ? { ...MOVES, yours: [MOVES.yours[0]!] } : MOVES) })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'mv-seq_150_Prats-t-re')
+    await ui.input({ key: 'reply-150', text: 'Staging first' })
+    expect(await texts(ui)).toContain('Which relay do we deploy first?')
+    await pressKeyed(ui, 'mv-seq_150_Prats-t-done')
+    expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 150, what: 'done' } })
+    expect(await texts(ui)).not.toContain('Which relay do we deploy first?')
+    // Undo puts the replied item back where it was, as it was before ✓ Done.
+    await ui.press({ key: 'undo-done' })
+    expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 150, what: 'none', from: 'Prats' } })
+    const t = await texts(ui)
+    expect(t).toContain('Which relay do we deploy first?')
+    expect(t.some(x => x.includes('↩ Replied just now'))).toBe(true)
+    await ui.unmount()
+  })
+
+  test(`a reply on For you says what it answers, and Show original opens it whole (${surface})`, async ($, on) => {
+    const original = 'Which relay do we deploy first?\nStaging or production?'
+    const status = { ...STATUS, moves: MOVES, needsYou: [{ seq: 150, from: 'Prats', kind: 'answer', to: ['Shrish'], body: 'Staging first.', ago: '2h ago', mine: null, reactions: [], replyTo: { seq: 140, from: 'Shrish', body: original } }] } as unknown as Status
+    await house($, on, surface, true, status)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await texts(ui)).toContain('Which relay do we deploy first?')
+    expect(await texts(ui)).not.toContain(original)
+    await ui.press({ key: 'original-150' })
+    expect(await texts(ui)).toContain(original)
+    expect((await ui.find({ type: 'Button', key: 'original-150' }))?.props.label).toBe('Hide original')
+    await ui.unmount()
+  })
+
+  test(`outside a coffeehouse /house is the setup: Start puts the folder in one, in the same pane (${surface})`, async ($, on) => {
+    let status: object = { inRoom: false }
+    const { calls, up, logs } = await house($, on, surface, true, { inRoom: false } as unknown as Status, {}, [], {}, {
+      server: c => {
+        if (c.tool !== 'start') return { text: 'Sent.' }
+        status = ONE
+        return { text: `Coffeehouse started, with its first room, main. ${INVITE_SAID}` }
+      },
+      steps: argv => (argv.includes('rooms') ? { ...REPO(), name: null } : argv.includes('status') ? status : undefined),
+    })
+    expect(up).toEqual(['house-next'])
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await texts(ui)).toContain('Start a coffeehouse here')
+    await ui.input({ key: 'start-name', text: 'Asha', kind: 'change' })
+    expect((await ui.find({ type: 'Button', key: 'start' }))?.props.label).toBe('Start as Asha')
+    await ui.press({ key: 'start' })
+    expect(calls.at(-1)).toMatchObject({ tool: 'start', args: { name: 'Asha', visibility: 'public' } })
+    expect(logs.at(-1)).toBe('Started a coffeehouse here as Asha. Its first room is main. Next: invite a teammate (its code is in the pane).')
+    expect(await texts(ui)).toContain('K7QM-4XPA-9RTW-HD3F')
+    expect(await texts(ui)).not.toContain('Start a coffeehouse here')
+    expect(up).toEqual(['house-next'])
+    await ui.unmount()
+  })
+
+  test(`outside a coffeehouse, a code joins by the command and one in another folder opens there (${surface})`, async ($, on) => {
+    const rooms = { ...REPO({ published: true }), name: 'Ani', joined: [{ label: 'coffeehouse', path: '/code/coffeehouse', shown: '~/code/coffeehouse' }], open: [{ label: 'docs', path: '/code/docs', shown: '~/code/docs', file: '.coffeehouse.json', here: false }] }
+    const { filled } = await house($, on, surface, true, { inRoom: false } as unknown as Status, {}, [], {}, { steps: argv => (argv.includes('rooms') ? rooms : undefined) })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await ui.input({ key: 'invite', text: 'K7QM 4XPA 9RTW HD3F' })
+    expect(filled.at(-1)).toBe('/coffeehouse:join K7QM-4XPA-9RTW-HD3F Ani')
+    await ui.press({ key: 'open-/code/coffeehouse' })
+    expect(filled.at(-1)).toBe(surface === 'terminal' ? '/cd /code/coffeehouse' : 'Move this session to /code/coffeehouse and open its coffeehouse.')
+    // Joining one in another folder: the name, then the session moves.
+    await ui.press({ key: 'join-/code/docs' })
+    expect(await texts(ui)).toContain('This session moves to ~/code/docs')
+    await ui.press({ key: 'join-confirm' })
+    expect(filled.at(-1)).toBe(surface === 'terminal' ? '/cd /code/docs' : 'Move this session to /code/docs, then join the coffeehouse it publishes in .coffeehouse.json, as Ani.')
+    await ui.unmount()
+  })
+}
+
+// In a short terminal pane, alone with nothing for you, the invite code is
+// what to see first; For you, empty, follows it.
+test('a short terminal pane of one shows the invite before an empty For you', async ($, on) => {
+  await house($, on, 'terminal', true, { ...ONE, moves: { yours: [], waiting: [], closed: [], github: 'on' } } as unknown as Status, {}, [], {}, { server: c => (c.tool === 'invite' ? { text: INVITE_SAID } : { text: 'Sent.' }) })
+  const ui = await $.ui.mount(sized(74, 7, 'inline') as never)
+  const t = await texts(ui)
+  expect(t.indexOf('K7QM-4XPA-9RTW-HD3F')).toBeGreaterThan(-1)
+  expect(t.indexOf('For you')).toBeGreaterThan(t.indexOf('K7QM-4XPA-9RTW-HD3F'))
+  // Seven rows: the code is the first thing under the tabs, with no heading
+  // or seat drawing above it.
+  expect(t).not.toContain("Here's what's up")
+  expect(t).not.toContain(' SH ')
+  await ui.unmount()
+})
+
+test('/house outside a coffeehouse, in a terminal, opens with the keyboard in the name field', async ($, on) => {
+  const { opens } = await house($, on, 'terminal', true, { inRoom: false } as unknown as Status, {}, [], {}, { steps: argv => (argv.includes('rooms') ? { ...REPO(), name: null } : undefined) })
+  expect(opens.at(-1)).toMatchObject({ id: 'house-next', focus: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Input', key: 'start-name' }))?.props.autoFocus).toBe(true)
   await ui.unmount()
 })

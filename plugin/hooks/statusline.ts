@@ -1,3 +1,4 @@
+import { atom, update } from 'claude-code'
 import type { EngineInterface, RenderElement, RenderNode, SessionStartInput, ToolCallInput, ToolCallResult } from 'claude-code'
 
 import type { Hooks } from './register'
@@ -7,6 +8,8 @@ import { ALWAYS, noteHere, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffere
 import { heardPromptForPr, startPrClock } from './pr-time'
 import { NoNode, noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
+import { noteWindow } from './pane-rows'
+import { handedOverIn } from './room-scene'
 
 // The Coffeehouse headline: one colored row above the prompt that says the single
 // thing that matters most in the room, refreshed every few seconds from the
@@ -55,6 +58,10 @@ type Status = {
   // The room inside the coffeehouse this folder is in ("main" for its
   // first), and the other rooms it follows. Absent from an older script.
   room?: string
+  // The room this folder was in when someone else archived it, and the last
+  // hand-over of the coffeehouse, until this folder has said them.
+  archivedFrom?: string | null
+  handedOver?: { from?: unknown; to?: unknown; at?: unknown } | null
   elsewhere?: Elsewhere[]
   // My other coffeehouses with something for me; absent from an older script.
   otherHouses?: OtherHouse[]
@@ -210,7 +217,9 @@ const COLORS: Record<Tone, string> = { attention: 'error', news: 'suggestion', q
 // for the session would let main's count hide every message in a quieter
 // room. A room first seen sets its baseline, as the first poll does.
 // `otherHouses`: the same, per other coffeehouse of mine.
-export type Seen = { toastSeq: Record<string, number>; wakeSeq: Record<string, number>; wakeSince?: Record<string, number>; lastJoinAt: number; isFirstPoll: boolean; elsewhere?: Record<string, number>; otherHouses?: Record<string, number>; leftWoken?: Record<string, number> }
+// `archived` / `handedOverAt`: the archived room and the hand-over already
+// said this session, so a mark that fails to save doesn't say it every poll.
+export type Seen = { toastSeq: Record<string, number>; wakeSeq: Record<string, number>; wakeSince?: Record<string, number>; lastJoinAt: number; isFirstPoll: boolean; elsewhere?: Record<string, number>; otherHouses?: Record<string, number>; leftWoken?: Record<string, number>; archived?: string; handedOverAt?: number }
 
 export function freshSeen(): Seen {
   return { toastSeq: {}, wakeSeq: {}, lastJoinAt: 0, isFirstPoll: true }
@@ -1192,6 +1201,7 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
   }
   shown.answered = s.inRoom ? (s.answeredForYou ?? []).length : 0
   show($, shown, headline(s))
+  await sayRoomNews($, s, seen)
   const folder = folderName(await $.session.cwd())
   const toast = toastFor(s, seen, folder)
   if (toast) $.ui.toast(toast, { timeoutMs: 8000 })
@@ -1237,6 +1247,41 @@ async function poll($: EngineInterface, seen: Seen, session: Omit<Session, 'typi
   if (entered.drop !== undefined) $.ui.toast(`Coffeehouse couldn't start a turn for the new message: ${entered.drop}`, { timeoutMs: 8000 })
 }
 
+// The hand-over said here, shared by key with the room pane (house.tsx),
+// which draws it as a line until the pane is closed.
+const handedOverSaid = atom({ plugin: 'coffeehouse', key: 'handedOverSaid' } as const, null)
+const ROOM_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/
+
+// What happened to this folder's coffeehouse while nobody was looking, said
+// once each, as a toast and a line in the transcript, from this read of the
+// room: whether or not a pane was ever opened. Its agent hears both from the
+// prompt hook.
+// - The room this folder was in was archived by someone else: the folder
+//   goes to main for good, so it isn't said again.
+// - The coffeehouse was handed from one member to another: the relay keeps
+//   sending the last one, so it is marked said for this folder and the
+//   status stops listing it.
+async function sayRoomNews($: EngineInterface, s: Status, seen: Seen): Promise<void> {
+  const say = (line: string) => {
+    $.ui.toast(line, { timeoutMs: 8000 })
+    $.ui.log(line)
+  }
+  const gone = s.archivedFrom
+  if (typeof gone === 'string' && ROOM_NAME.test(gone) && seen.archived !== gone) {
+    seen.archived = gone
+    say(`#${gone} was archived; you're in main now.`)
+    await inbox($, ['switch', 'main']).catch(() => undefined)
+  }
+  const h = s.inRoom ? handedOverIn(s) : null
+  if (h && h.at > (seen.handedOverAt ?? 0)) {
+    seen.handedOverAt = h.at
+    const line = `${h.from} handed this coffeehouse to ${h.to}.`
+    say(line)
+    await update($, handedOverSaid, () => line).catch(() => undefined)
+    await inbox($, ['handed-over-seen', String(h.at)]).catch(() => undefined)
+  }
+}
+
 // Whether the Claude desktop app draws this session. It runs its sessions with
 // no terminal, so isInteractive is false there too. The sessions woken for a
 // message are these two kinds and no other: one in a terminal, and one in the
@@ -1253,10 +1298,12 @@ async function inDesktopApp($: EngineInterface): Promise<boolean> {
 const RECENT_MS = 30 * 60 * 1000
 const HEAD_START_POLLS = 3
 
-// Whether the room pane is on screen now (room.tsx opens it as `room`).
+// Whether a room pane is on screen now: /house's (house.tsx opens it as
+// `house-next`).
+const ROOM_PANES = ['house-next']
 async function roomOnScreen($: EngineInterface): Promise<boolean> {
   try {
-    return (await $.ui.panes()).some(p => p.id === 'room' && p.isPlaced && p.isShown)
+    return (await $.ui.panes()).some(p => ROOM_PANES.includes(p.id) && p.isPlaced && p.isShown)
   } catch {
     return false
   }
@@ -1398,6 +1445,10 @@ export const headlineHooks: Hooks = on => {
   // anywhere on it lands. Nothing opens in the band itself. A survey has the
   // band to itself.
   on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => {
+    // The window's height, for the room pane to size itself by before it
+    // first draws (pane-rows.ts); only a pane above a terminal's prompt
+    // asks for rows by it.
+    noteWindow(e.viewport?.rows)
     const headline = shown.current
     // A newer engine gives each plugin a row of its own and names whose this
     // is; 2.1.309 has one band and names nobody, so an unnamed row is ours.
@@ -1432,7 +1483,15 @@ export const headlineHooks: Hooks = on => {
     // the sentence gives way instead.
     const keepWord = headline.outside !== undefined && e.props.bodyColumns >= NARROW_BAND
     const label = welcome || keepWord || [...lineText(layout(headline))].length + 1 <= beside(wide) ? wide : command
-    const line = layout(headline, beside(label))
+    let line = layout(headline, beside(label))
+    // With no coffeehouse the sentence has nothing to drop, and a button
+    // draws its words whole, wrapping to a second row: the engine then drops
+    // the line for a pane open above it (an 80x30 window). Cut to one row.
+    const room = beside(label) - 1
+    if (headline.outside !== undefined && room > 1 && [...lineText(line)].length > room) {
+      const keep = room - ([...lineText(line)].length - [...line.main].length) - 1
+      if (keep > 0) line = { ...line, main: `${[...line.main].slice(0, keep).join('').trimEnd()}…` }
+    }
     const dim = (text: string) => (text ? h(Text, { dimColor: true }, text) : null)
     // A name in the main item is drawn bold, the rest as the line's tone.
     const cut = headline.strong ? line.main.indexOf(headline.strong) : -1

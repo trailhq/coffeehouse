@@ -304,46 +304,12 @@ export type CharacterLook = { style: 'short' | 'long' | 'knit' | 'bun' | 'spiky'
 declare module 'claude-code' {
   interface PluginState {
     coffeehouse: {
-      // The rooms to open or join, read as the pane opens outside a room.
-      rooms: Shaped<RoomsHere | null>
-      // The repo room being joined from the pane, and the name typed for it.
-      joining: Shaped<OpenRoom | null>
-      joinName: string | null
       // Folders whose room the person chose to keep invite-only.
       keptPrivate: string[]
-      // The invite made from the pane in a room of one.
-      madeInvite: Shaped<MadeInvite | null>
-      room: Shaped<RoomView | null>
-      // The room's messages, for the feed, and which ones are opened whole.
-      history: Shaped<Heard[] | null>
-      expanded: Shaped<number[]>
-      // How many of the feed's messages show.
-      feedShown: number
-      // The Offline line under People, opened to list them.
-      offlineOpen: boolean
-      // Who is active, opened past the first five; who is idle, opened.
-      peopleAll: boolean
-      idleOpen: boolean
-      // The last message marked ✓ done in the pane, for its Undo line.
-      lastDone: { seq: number; from: string; room?: string; dir?: string | null } | null
-      // The invite block, opened from the header or the people list.
-      inviteOpen: boolean
-      // The invite was copied since its code was made.
-      inviteCopied: boolean
-      // The Rooms list, opened past its first rows.
-      roomsAll: boolean
-      // New room's form in the pane: open, the name typed, what was wrong.
-      newRoomOpen: boolean
-      newRoomName: string
-      newRoomError: string | null
-      // What was wrong with the name typed to start a coffeehouse.
-      startError: string | null
-      // A field the pane couldn't put the keyboard in: it says to click it.
-      fieldNoKeys: string | null
-      // The hand-over this pane said, kept as a row while the pane is open.
+      // The hand-over the line above the prompt said, kept as a row while
+      // the room pane is open.
       handedOverSaid: string | null
-      home: string | null
-      // The new room pane (house.tsx): its screens, Back going down the
+      // The room pane (house.tsx): its screens, Back going down the
       // list; what it last read; how many messages show; the offline
       // folded open; New agent just pressed; the invite made there.
       houseNav: Shaped<HouseScreen[]>
@@ -392,6 +358,19 @@ declare module 'claude-code' {
       // Waiting on items the person pressed Done on: hidden on this computer
       // only, since Waiting on is theirs alone. Nothing is sent.
       houseStopped: string[]
+      // Outside a coffeehouse, the ways in, as the pane read them (or, in
+      // one, whether its repo could be offered it); the repo's coffeehouse
+      // being joined; the name typed for start or join, and what was wrong
+      // with it.
+      houseSetup: Shaped<RoomsHere | null>
+      houseJoining: Shaped<OpenRoom | null>
+      houseSetupName: string | null
+      houseStartError: string | null
+      // The message last marked ✓ done in the room pane, for its Undo line
+      // (with the kept replied copy it took off, to put back);
+      // and the replies whose original is opened whole.
+      houseLastDone: Shaped<{ seq: number; from: string; room?: string; kept?: { move: Move; at: number } } | null>
+      houseOriginals: number[]
     }
   }
 }
