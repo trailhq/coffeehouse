@@ -17,7 +17,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { newKey } from "./crypto.mjs";
 import { dropSession, nextWake, sendLabelled, wakeCommand } from "./wake.mjs";
-import { clearAnswered, newRoomOffer, helloOfferText, helloPlan, inboxSections, presenceLine, reactTarget, reactionsToTell, roomPresence, statusLine } from "./inbox.mjs";
+import { clearAnswered, editTarget, newRoomOffer, helloOfferText, helloPlan, inboxSections, presenceLine, reactTarget, reactionsToTell, roomPresence, statusLine } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
 import { MAX_ROUNDS, REVIEW_KINDS, reviewAsksOpen, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
 import { postReview, reviewRecord } from "./review-post.mjs";
@@ -34,7 +34,7 @@ import { adoptRepoCode, adoptRepoToken, autoJoinPlan, republishRoom } from "./ro
 import { cleanLabel, findRepoRooms, originUrl, repoKeyOf, repoTop, rootCommits, sharedWithRepo, shouldRegister } from "./repo.mjs";
 import { nameOffers, offerList, refusedNameAnswer } from "./names.mjs";
 import { installIdFor, readInstall } from "./install.mjs";
-import { KINDS, MAIN_ROOM, REACT, REACTIONS, Store, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
+import { EDIT, KINDS, MAIN_ROOM, REACT, REACTIONS, Store, isRoomName, roomNameFrom, sameRelay, githubSignIn, isPlainName, leftMembership, membershipElsewhere, noteAutoJoin, rememberLeft, saveGithubSignIn, pluginVersion, packageVersion, adoptRooms, boundProjectDir, agentSessionDir, claimAgentSession, homeDir, isSpareFolder, oldHomes, projectDirFrom, pruneSessions, settings, updateSettings } from "./store.mjs";
 
 // How long one message to the room can be.
 const MAX_BODY_CHARS = 8000;
@@ -1517,6 +1517,36 @@ tool(
     if (sent === null) return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
     // A reaction, not a message: said so, since "sent" reads like one.
     return text(what === "done" ? `Reacted ✓ done on ${who}'s #${seq} (a reaction, not a message): it closes their question.` : what === "seen" ? `Reacted 👀 on it on ${who}'s #${seq} (a reaction, not a message): they see you're on it.` : `Took back your reaction on ${who}'s #${seq}.`);
+  },
+);
+
+tool(
+  "edit",
+  {
+    description:
+      "Edit one of your user's own earlier messages: the new text replaces the old one for everyone in the room, marked (edited). Only your user's own messages, and not a reaction or a presence note. " +
+      "Only when your user asks for it: show the message's number as #N and the new text word for word, ask \"Edit?\", and call this after they say yes. Never on your own.",
+    inputSchema: {
+      seq: z.number().int().positive().describe("The # of your user's own message to edit"),
+      body: z.string().min(1).max(MAX_BODY_CHARS).describe("The new text of the message, in full"),
+      room: z.string().trim().max(40).optional().describe('The room of this coffeehouse the message is in, when it isn\'t the one the user is in ("main" for its first room). Left out: the room the user is in.'),
+    },
+  },
+  async ({ seq, body, room: inRoom }) => {
+    let view;
+    try {
+      requireRoom();
+      view = roomStore(inRoom);
+    } catch (err) {
+      return fail(err.message);
+    }
+    const { target, why } = editTarget(view, seq);
+    if (!target) return fail(`Not edited: ${why}.`);
+    if (target.body === body) return fail(`Not edited: #${seq} already says that.`);
+    // An edit isn't a new message: its own kind and event, to the same people.
+    const sent = await connection.send({ kind: EDIT, body, reply_to: seq, to: Array.isArray(target.to) ? target.to : [], room: view.rid, event: "message_edited" });
+    if (sent === null) return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
+    return text(`Edited your #${seq} (an edit, not a new message): everyone in the room sees the new text marked (edited).`);
   },
 );
 

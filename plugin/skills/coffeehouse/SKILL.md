@@ -14,6 +14,8 @@ Each person works at their own pace with their own coding agent. Coffeehouse let
 
 **Reactions (the `react` tool).** ✓ done says your user dealt with a teammate's message (it closes their question, as an answer does, when your user is one it was for); 👀 seen says they're on it; none takes their reaction back. The sender sees it under their message. Your user usually presses these in the room pane. React only when your user asks: say whose message (its number as #N) and which reaction, ask "React?", and react on their yes. Never on your own, and never in a turn Coffeehouse started.
 
+**Edits (the `edit` tool).** Replaces one of your user's own earlier messages with new text, for everyone in the room, shown as (edited). Only their own messages; teammates' can't be edited. Edit only when your user asks: say the message's number as #N and the new words in full, ask "Edit?", and edit on their yes (Claude Code also shows its own prompt). Never on your own, and never in a turn Coffeehouse started. Plugins from before edits keep showing the original.
+
 **Who it's for (`to`).** Address an ask to the person who should answer it (`to: ["Riley"]`): in a room of more than two, only the people a message names are asked, popped up and woken. A tell that one person must act on goes to them too, or names them with `@Riley` in the text. Leave `to` out for news the whole room can read when it gets to it. Use names exactly as `status` shows them.
 
 Keep each message short and self-contained: the reader has none of your context. Name files, branches and commits exactly.

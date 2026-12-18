@@ -13,7 +13,7 @@ const WebSocketImpl = WsWebSocket;
 import { decrypt, encrypt, isKeyPair, keyId, newKey, newKeyPair, unwrapKey, wrapKey } from "./crypto.mjs";
 import { nameSkeleton, plainLook } from "./badge.mjs";
 import { signInToRelay } from "./github.mjs";
-import { KINDS, REACT, REACTIONS, isPlainName, isRoomId, isRoomName, isVersion, leftMembership, membershipElsewhere, settings } from "./store.mjs";
+import { EDIT, KINDS, REACT, REACTIONS, isPlainName, isRoomId, isRoomName, isVersion, leftMembership, membershipElsewhere, settings } from "./store.mjs";
 import { plainClient } from "./agent.mjs";
 import { plainReview } from "./review.mjs";
 import { restoreFormerToken } from "./rooms.mjs";
@@ -619,7 +619,9 @@ export class RelayConnection {
     // that came before it: one naming a later number could close a question
     // not yet asked.
     const reaction = body.kind === REACT && Number.isInteger(body.reply_to) && body.reply_to > 0 && body.reply_to < frame.seq && REACTIONS.includes(body.body);
-    if (!KINDS.includes(body.kind) && !reaction) {
+    // An edit likewise names an earlier message, and carries its new text.
+    const edit = body.kind === EDIT && Number.isInteger(body.reply_to) && body.reply_to > 0 && body.reply_to < frame.seq && typeof body.body === "string" && body.body.trim() !== "";
+    if (!KINDS.includes(body.kind) && !reaction && !edit) {
       this.log(`coffeehouse: skipped message #${frame.seq}: a kind this plugin doesn't know`);
       return;
     }
