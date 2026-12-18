@@ -948,9 +948,14 @@ export const houseHooks: Hooks = on => {
     }
     const v = await read($, view)
     if (!v) return <Text dimColor>Reading the coffeehouse…</Text>
+    // Home opens at its top, For you first; the room, opened before, at its
+    // newest message, as it does from Rooms.
     if (topPending && v.kind === 'room' && v.moves) {
       topPending = false
-      if (e.surface === 'terminal') toTop($)
+      if (e.surface === 'terminal') {
+        if ((await read($, roomOpen)) && (await read($, nav)).length <= 1) toFoot($)
+        else toTop($)
+      }
     }
     if (v.kind === 'error') {
       return (
@@ -987,6 +992,9 @@ export const houseHooks: Hooks = on => {
         // Only the desktop app opens its chats from a claude:// link.
         linkable: e.surface === 'desktop',
         keys: drawnOn === 'terminal' ? (e.props.isFocused ? 'in' : 'out') : null,
+        columns: e.props.bodyColumns,
+        rows: e.props.scroll?.bodyRows,
+        placement: e.props.placement,
         nav: await read($, nav),
         view: withKept(v, await read($, kept), await read($, stopped), showing?.house ?? null),
         heard: msgs,

@@ -103,6 +103,12 @@ export type HouseData = {
   // In a terminal, whether the pane holds the keyboard ('in') or the prompt
   // does ('out'), for the hint at the foot; null elsewhere.
   keys?: 'in' | 'out' | null
+  // The pane's body as the surface gave it: cells across, the rows it may
+  // take, and where it sits (beside the transcript, or above the prompt).
+  // Absent where nothing measured.
+  columns?: number
+  rows?: number
+  placement?: string
   nav: Screen[]
   view: InRoom
   heard: Heard[]
@@ -138,6 +144,13 @@ export type HouseData = {
 }
 
 const DOT: Record<string, string> = { active: '#2EA043', online: '#2EA043', idle: '#D29922' }
+// A terminal pane narrower than this many cells keeps a row's words to who
+// wrote to whom, and puts its actions under it: beside a docked transcript
+// at 110 columns it has about 48.
+export const NARROW_COLUMNS = 56
+// One with fewer body rows than this is short: an 80x30 window leaves an
+// inline pane seven. The header takes one line there, not three.
+export const SHORT_ROWS = 14
 // Greys that read on a light pane and a dark one alike.
 const CARD = 'rgba(128,128,128,0.10)'
 const CHIP = 'rgba(128,128,128,0.20)'
@@ -305,6 +318,10 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   const { Box, Text, Button, Markdown, Input, Svg } = el
   const { graphic, view, heard, people, me } = d
   const Pic = graphic && Svg ? Svg : null
+  // The terminal's own sizes (NARROW_COLUMNS, SHORT_ROWS); desktop lays out
+  // by its own measure.
+  const narrow = !graphic && d.columns !== undefined && d.columns < NARROW_COLUMNS
+  const short = !graphic && d.rows !== undefined && d.rows < SHORT_ROWS
   const screen = d.nav[d.nav.length - 1] ?? HOME
   const under = d.nav[d.nav.length - 2] ?? HOME
   const room = view.room ?? 'main'
@@ -343,13 +360,15 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // Away from its thread, a reply says it is one, in place of who it went
   // to: "Prats replied to a thread in #room". A reply is to the thread,
   // never to a person.
+  // In a narrow terminal the line keeps who to whom: where and when go
+  // first, before the names are cut.
   const head = (key: string, r: Route, ago: string, size?: 'footnote', reply = false, repliedTo: string | null = null) => (
     <Text key={key} wrap="truncate-end" {...(size ? { size } : {})}>
       <Text weight="semibold">{r.from}</Text>
       {reply ? null : <Text dimColor>{repliedTo ? ' replied to a thread' : ' → '}</Text>}
       {reply || repliedTo ? null : <Text weight="semibold" {...(r.toMe ? { color: 'claude' } : {})}>{r.to}</Text>}
-      {reply ? null : <Text dimColor>{` in #${r.room}`}</Text>}
-      {ago ? <Text size="caption" dimColor>{`\u2002${ago}`}</Text> : null}
+      {reply || narrow ? null : <Text dimColor>{` in #${r.room}`}</Text>}
+      {ago && !narrow ? <Text size="caption" dimColor>{`\u2002${ago}`}</Text> : null}
     </Text>
   )
   // The hover toolbar, the same on every row: floating on the row's top
@@ -487,7 +506,8 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   const switching = screen.kind === 'houses'
   const looking = view.lookingAt ?? null
   const homeName = houses.find(o => o.home)?.name ?? "this folder's coffeehouse"
-  const houseRow = () => {
+  // `tabs`: Activity and Rooms on this line too, in a short terminal pane.
+  const houseRow = (tabs: RenderNode | null = null) => {
     const brand = (
       <Box flexDirection="row" alignItems="center" gap="sm" minWidth={0}>
         {Pic ? <Box key="logo" flexShrink={0}><Pic source={LOGO_SVG} alt="Coffeehouse" width={LOGO} height={LOGO} /></Box> : null}
@@ -516,6 +536,8 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
           ? press('to-houses', open ? 'Close your coffeehouses' : `Your coffeehouses${forYouAway ? `, ${forYouAway} for you in the others` : ''}`, () => (open ? act.back() : act.go({ kind: 'houses' })), switcher)
           : brand}
       </Box>
+      {/* The name gives way first: the tabs keep their words. */}
+      {tabs ? <Box key="house-tabs" flexShrink={0} flexGrow={1}>{tabs}</Box> : null}
       {/* The café and Invite act on this folder's coffeehouse alone. */}
       <Box flexDirection="row" alignItems="center" gap="sm" flexShrink={0}>
         {/* In a terminal, as short dim words, so the name keeps the row. */}
@@ -620,7 +642,8 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     ))
   // Activity and Rooms, the two tabs under the coffeehouse's name: what
   // needs you, and every room with a glimpse of it. ⚙ at the right.
-  const topTabs = () => {
+  // `inline`: drawn in the name's row (a short terminal pane).
+  const topTabs = (inline = false) => {
     const onRooms = screen.kind === 'rooms' || (screen.kind === 'room' && d.roomOpen)
     const onActivity = screen.kind === 'room' && !d.roomOpen
     const forYou = moves?.yours.length ?? 0
@@ -633,7 +656,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         </Box>
       ), on)
     return (
-      <Box key="tabs" flexDirection="row" alignItems="center" gap="sm" {...edge}>
+      <Box key="tabs" flexDirection="row" alignItems="center" gap="sm" {...(inline ? {} : edge)}>
         {/* Room enough between tabs that one's highlight never meets the next. */}
         <Box key="tabs-list" flexDirection="row" alignItems="center" gap={2} flexGrow={1} flexShrink={1} minWidth={0} {...PRESS.in} {...PRESS.out}>
           {tab('tab-activity', 'Activity', forYou, onActivity, () => act.tab('activity'))}
@@ -738,7 +761,8 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     const under = [mine && !replying ? forYouActs(k, m, m.needs!) : null, replying ? replyBox(m, w.from) : null].filter(Boolean)
     if (!graphic) {
       // Its actions at the right of its first line, so a message takes no
-      // more rows for them.
+      // more rows for them; in a narrow pane under its words, so the words
+      // keep the width.
       return (
         <Box key={`${k}-at`} flexDirection="column" gap="sm" paddingX="sm" {...card}>
           <Box flexDirection="row" alignItems="flex-start" gap={1} minWidth={0}>
@@ -748,8 +772,9 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
                 {words}
               </Button>
             </Box>
-            {toolWords(`${k}-tools`, tools)}
+            {narrow ? null : toolWords(`${k}-tools`, tools)}
           </Box>
+          {narrow ? <Box key={`${k}-under`} paddingLeft={4}>{toolWords(`${k}-tools`, tools)}</Box> : null}
           {under}
         </Box>
       )
@@ -1006,7 +1031,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     // The item says, in any room; from an older script, only this
     // room's history can, since another room's numbers are its own.
     const repliedTo = !route || quietRow || x.kind === 'answered' ? null : (x.repliedTo ?? (!x.room || x.room === room ? repliedToOf(x.seq, heard, needs.get(x.seq)?.replyTo) : null))
-    const meta = [x.kind === 'answered' ? 'answered you' : '', route ? '' : x.room ? `#${x.room}` : '', x.ago, x.times ? `asked ${x.times} times` : '', ...(quietRow ? [] : said)].filter(Boolean).join(' · ')
+    const meta = [x.kind === 'answered' ? 'answered you' : '', route ? '' : x.room ? `#${x.room}` : '', narrow ? '' : x.ago, x.times ? `asked ${x.times} times` : '', ...(quietRow ? [] : said)].filter(Boolean).join(' · ')
     // Waiting on: one line under it, the newest thing on their side.
     const theirSide = (() => {
       if (!quietRow) return ''
@@ -1032,7 +1057,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
               <Text key="f" weight="semibold" dimColor={quietRow}>{route.from}</Text>,
               <Text key="a" dimColor>{repliedTo ? ' replied to a thread' : ' → '}</Text>,
               repliedTo ? null : <Text key="t" weight="semibold" dimColor={quietRow} {...(route.toMe && !quietRow ? { color: 'claude' } : {})}>{route.to}</Text>,
-              <Text key="r" dimColor>{` in #${route.room}`}</Text>,
+              narrow ? null : <Text key="r" dimColor>{` in #${route.room}`}</Text>,
             ] : (
               <Text weight="semibold" dimColor={quietRow}>{x.who}</Text>
             )}
@@ -1056,8 +1081,14 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         </Box>
       </Box>
     ), first && !graphic)
-    // In the terminal its actions sit at the right of its first line.
-    const row = graphic ? pressRow : (
+    // In the terminal its actions sit at the right of its first line, or
+    // under it in a narrow pane.
+    const row = graphic ? pressRow : narrow ? (
+      <Box key={`${k}-line`} flexDirection="column" minWidth={0}>
+        <Box key={`${k}-open`} minWidth={0}>{pressRow}</Box>
+        <Box key={`${k}-under`} paddingLeft={5}>{tools}</Box>
+      </Box>
+    ) : (
       <Box key={`${k}-line`} flexDirection="row" alignItems="flex-start" gap={1} minWidth={0}>
         <Box key={`${k}-open`} flexGrow={1} flexShrink={1} minWidth={0}>{pressRow}</Box>
         {tools}
@@ -1457,17 +1488,24 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       }
       rows.push(messageRow(m, 'tl', i === 0 || i === firstNew, i === shown.length - 1 || i + 1 === firstNew))
     })
+    // In a short terminal pane the way back, the room's name and who's here
+    // share a line.
+    const roomHead = moves ? (
+      <Box key="room-head" flexDirection="row" alignItems="center" gap="sm" {...edge}>
+        {press('to-house', 'Back to Rooms', () => act.tab('rooms'), <Text dimColor size="footnote">‹ Rooms</Text>)}
+        <Text weight="semibold">{`#${room}`}</Text>
+        {short ? <Box key="room-head-faces" flexGrow={1} minWidth={0}>{facesRow()}</Box> : null}
+      </Box>
+    ) : null
     return (
       <Box key="room" flexDirection="column" gap="sm" flexGrow={1} {...(graphic ? {} : { minHeight: 0 })}>
-        {moves ? (
-          <Box key="room-head" flexDirection="row" alignItems="center" gap="sm" {...edge}>
-            {press('to-house', 'Back to Rooms', () => act.tab('rooms'), <Text dimColor size="footnote">‹ Rooms</Text>)}
-            <Text weight="semibold">{`#${room}`}</Text>
-          </Box>
-        ) : null}
-        {facesRow()}
+        {roomHead}
+        {roomHead && short ? null : facesRow()}
         {view.connected ? null : <Box key="offline-at" {...edge}>{small('offline', 'Reconnecting…')}</Box>}
-        <Box key="timeline" flexDirection="column" flexGrow={1} {...(graphic ? { justifyContent: 'flex-end' as const } : { gap: 'sm' as const, minHeight: 0 })}>
+        {/* In a terminal the messages are what scrolls: the header above
+            and the box below stay in sight, so the newest message and the
+            box show at any height. */}
+        <Box key="timeline" flexDirection="column" flexGrow={1} {...(graphic ? { justifyContent: 'flex-end' as const } : { gap: 'sm' as const, minHeight: 0, overflowY: 'scroll' as const })}>
           {rows.length ? rows : alone && !onlyForYou ? aloneBlock() : <Box key="empty-at" {...edge}>{small('empty', onlyForYou ? 'Nothing waits on you.' : 'Nothing here yet. Say what you’re on below.')}</Box>}
         </Box>
       </Box>
@@ -1522,6 +1560,9 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     return (
       <Box key="message" flexDirection="column" gap="sm" flexGrow={1} minHeight={0} {...edge} {...(graphic ? { overflowY: 'scroll' as const } : {})}>
         {backRow()}
+        {/* In a terminal the thread is what scrolls, under ‹ Back: a long
+            one never pushes the box below out of sight. */}
+        <Box key="thread" flexDirection="column" gap="sm" flexGrow={1} minHeight={0} {...(graphic ? {} : { overflowY: 'scroll' as const })}>
         <Box key="msg" flexDirection="row" alignItems="flex-start" gap={1} {...lit(m)}>
           {face('msg-face', { name: m.from, colour: m.colour ?? seat?.colour, initials: m.initials ?? seat?.initials, isAgent: seat?.isAgent, role: seat?.role, look: m.look ?? seat?.look }, 30)}
           <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0} gap="xs">
@@ -1550,6 +1591,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             </Box>
           )
         })}
+        </Box>
       </Box>
     )
   }
@@ -2274,8 +2316,10 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     // Desktop scrolls the whole pane (a scrolling Box is the terminal's
     // alone): the pane is at least as tall as its window, so the box sits
     // at the foot, and grows past it with the room.
-    <Box flexDirection="column" gap="md" {...(graphic ? { minHeight: '100%' } : { height: '100%' })}>
-      {keep([houseRow(), switching && !menuOpen ? null : moves ? (onTab ? topTabs() : null) : tabs(), handOverStrip(), main(base), footKeys, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null, menuOpen ? housesMenu() : null])}
+    // A short terminal pane draws the tabs in the name's row and no blank
+    // rows between the parts, so what is new and the box fit.
+    <Box flexDirection="column" gap={short ? 'sm' : 'md'} {...(graphic ? { minHeight: '100%' } : { height: '100%' })}>
+      {keep([houseRow(short && moves && onTab && !switching ? topTabs(true) : null), switching && !menuOpen ? null : moves ? (onTab && !short ? topTabs() : null) : tabs(), handOverStrip(), main(base), footKeys, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null, menuOpen ? housesMenu() : null])}
     </Box>
   )
 }

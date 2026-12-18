@@ -1405,6 +1405,78 @@ test("a terminal's initials badges keep their cells: home, a room, an opened thr
   }
 })
 
+// Narrow (under 56 cells): the name line keeps who wrote to whom, and
+// " in #room" and the time go first; the actions move under the row, so
+// the words keep the width.
+test("a narrow terminal pane drops where and when from the name line and puts a row's actions under it", async ($, on) => {
+  await house($, on, 'terminal', true, { ...STATUS, moves: MOVES } as unknown as Status)
+  const wide = await $.ui.mount(sized(80) as never)
+  await pressKeyed(wide, 'tab-rooms')
+  await pressKeyed(wide, 'room-general')
+  expect((await texts(wide)).some(t => t.includes(' in #general'))).toBe(true)
+  const besideWide = await toolsBeside(wide, 'tl-207')
+  expect(besideWide).toBe(true)
+  await wide.unmount()
+  const ui = await $.ui.mount(sized(40) as never)
+  const t = await texts(ui)
+  expect(t.some(x => x.includes(' in #general'))).toBe(false)
+  expect(t.some(x => x.includes('Launch post is up for review'))).toBe(true)
+  expect(await toolsBeside(ui, 'tl-207')).toBe(false)
+  // Every action is still there, a Tab away.
+  for (const k of ['tl-207-re', 'tl-207-draft', 'tl-207-seen', 'tl-207-done']) expect(await ui.find({ type: 'Button', key: k })).toBeTruthy()
+  await ui.unmount()
+})
+// Whether a row's action words sit beside the row's press, on its line.
+async function toolsBeside(ui: { drawn: () => Promise<unknown> }, k: string): Promise<boolean> {
+  let beside = false
+  walk(await ui.drawn(), n => {
+    const kids = (n.children ?? []) as Node[]
+    if (kids.some(c => keyOfNode(c) === `${k}-tools`) && kids.some(c => keyOfNode(c) === `${k}-open`)) beside = true
+  })
+  return beside
+}
+
+// Short (an inline pane of a few rows above the prompt): the coffeehouse's
+// name and the tabs share one line, and what scrolls is the list, never the
+// box: the newest message and the box stay in sight however long the room
+// or the thread.
+test('a short terminal pane draws its header on one line, and a room or a thread scrolls above a box that stays', async ($, on) => {
+  const long = Array.from({ length: 30 }, (_, i) => msg(300 + i, 'Prats', 'tell', [], `Status update ${i}: finished step ${i} of the migration; tests green on my side.`))
+  const thread = Array.from({ length: 12 }, (_, i) => msg(400 + i, 'Prats', 'answer', ['Shrish'], `More on it, part ${i}`, { replyTo: 329 }))
+  await house($, on, 'terminal', true, { ...STATUS, moves: MOVES } as unknown as Status, {}, [...long, ...thread, ...HISTORY])
+  const ui = await $.ui.mount(sized(74, 9, 'inline') as never)
+  // One line: the name's row holds the tabs.
+  const header = (await ui.drawn()) as Node
+  let shared = false
+  walk(header, n => {
+    if (keyOfNode(n) !== 'house') return
+    walk(n, m => {
+      if (keyOfNode(m) === 'tab-activity') shared = true
+    })
+  })
+  expect(shared).toBe(true)
+  await pressKeyed(ui, 'tab-rooms')
+  await pressKeyed(ui, 'room-general')
+  expect(await scrollsAboveBox(ui, 'say')).toBe(true)
+  await pressKeyed(ui, 'tl-329')
+  expect(await scrollsAboveBox(ui, 'say')).toBe(true)
+  await ui.unmount()
+})
+// Whether the drawing has one Box that scrolls and the box `input` sits
+// outside it, so the list can't push it out of sight.
+async function scrollsAboveBox(ui: { drawn: () => Promise<unknown> }, input: string): Promise<boolean> {
+  const scrolling: Node[] = []
+  walk(await ui.drawn(), n => {
+    if (n.type === 'Box' && n.props?.overflowY === 'scroll') scrolling.push(n)
+  })
+  if (scrolling.length !== 1) return false
+  let inside = false
+  walk(scrolling[0], n => {
+    if (n.type === 'Input' && keyOfNode(n) === input) inside = true
+  })
+  return !inside
+}
+
 // The line above the prompt stays while the pane is open: inline, the pane
 // and that line and the prompt share half the window's rows, so the pane
 // asks for what leaves them room, by the window's height.
