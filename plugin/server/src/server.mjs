@@ -1955,9 +1955,6 @@ tool(
     } catch (err) {
       return fail(`Not sent: ${err.message}.`);
     }
-    if (seq === null) {
-      return text(`Queued but not delivered yet${inHouseWords(target)} (${conn.lastError ?? "relay not reachable"}). It will go out when the connection is back${target.other ? ", while this session runs" : ""}.`);
-    }
     // A background reviewer's review went out: its run is done (background.mjs).
     if (REVIEWER && review && reply_to) {
       try {
@@ -2026,8 +2023,11 @@ tool(
     if (from !== undefined && target.from !== from) return fail(`Not sent: #${seq} here is from ${isPlainName(target.from) ? target.from : "a teammate"}, not ${isPlainName(from) ? from : "the person named"}.`);
     const who = isPlainName(target.from) ? target.from : "a teammate";
     // A reaction isn't a message: its own event, not a message_sent.
-    const sent = await place.conn.send({ kind: REACT, body: what, reply_to: seq, to: isPlainName(target.from) ? [target.from] : [], room: view.rid, event: "reaction_sent" });
-    if (sent === null) return text(`Queued but not delivered yet (${place.conn.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
+    try {
+      await place.conn.send({ kind: REACT, body: what, reply_to: seq, to: isPlainName(target.from) ? [target.from] : [], room: view.rid, event: "reaction_sent" });
+    } catch (err) {
+      return fail(`Not sent: ${err.message}.`);
+    }
     // A reaction, not a message: said so, since "sent" reads like one.
     return text(what === "done" ? `Reacted ✓ done on ${who}'s #${seq} (a reaction, not a message): it closes their question.` : what === "seen" ? `Reacted 👀 on it on ${who}'s #${seq} (a reaction, not a message): they see you're on it.` : `Took back your reaction on ${who}'s #${seq}.`);
   },
@@ -2618,8 +2618,12 @@ tool(
     }
     const body = away ? note || "Away for now." : "Back.";
     // Away notes and "Back." go out with no one approving them: automatic.
-    const seq = await connection.send({ kind: "tell", body, status: away ? "away" : "back", sentBy: "automatic" });
-    if (seq === null) return text(`Queued but not delivered yet (${connection.lastError ?? "relay not reachable"}). It will go out when the connection is back.`);
+    let seq;
+    try {
+      seq = await connection.send({ kind: "tell", body, status: away ? "away" : "back", sentBy: "automatic" });
+    } catch (err) {
+      return fail(`Not sent: ${err.message}.`);
+    }
     return text(
       away
         ? `Marked away (#${seq}): "${body}". Teammates who message you are told this at once; your session still collects messages for when you're back.`

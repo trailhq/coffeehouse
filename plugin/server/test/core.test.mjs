@@ -520,17 +520,18 @@ function connectTo(url) {
   return conn;
 }
 
-test("a connection the relay stopped answering is dropped, and a queued send goes out on the next", async () => {
+test("a connection the relay stopped answering is dropped, and a send it never confirmed isn't sent again on the next", async () => {
   const relay = await fakeRelay(false);
   const conn = connectTo(relay.url);
   await new Promise((r) => setTimeout(r, 30));
-  conn.send({ kind: "tell", body: "hello" }, 50); // into a connection that's already dead
+  const sent = conn.send({ kind: "tell", body: "hello" }, 50); // into a connection that's already dead
+  await assert.rejects(sent, /may still have arrived/);
   await new Promise((r) => setTimeout(r, 1500));
   conn.close();
   relay.close();
   assert.ok(relay.seen.connections >= 2, `reconnected (${relay.seen.connections} connections)`);
   const sends = relay.seen.frames.filter((f) => f.frame.type === "send");
-  assert.ok(sends.some((f) => f.connection >= 2), "the queued send was resent after reconnecting");
+  assert.ok(!sends.some((f) => f.connection >= 2), "the person was told it may not have gone, so it isn't sent behind their back");
 });
 
 test("a reconnect marks who is online unknown until the relay's presence frame", async () => {
@@ -1518,7 +1519,7 @@ test("a sent review field goes out sealed, and a plugin from before it still rea
   const conn = connectTo(relay.url);
   try {
     await new Promise((r) => setTimeout(r, 150));
-    conn.send({ kind: "ask", body: "Please review PR 12", to: ["Sam"], review: REVIEW }, 50);
+    conn.send({ kind: "ask", body: "Please review PR 12", to: ["Sam"], review: REVIEW }, 50).catch(() => {});
     await new Promise((r) => setTimeout(r, 150));
     const frame = relay.seen.frames.map((f) => f.frame).find((f) => f.type === "send");
     // Only which usage event it is and who sent it travel outside the sealed payload: nothing of the review does.

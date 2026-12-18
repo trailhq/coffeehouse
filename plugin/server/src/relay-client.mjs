@@ -281,7 +281,7 @@ export class RelayConnection {
     this.room = room; // { relayUrl, room, token, key, name }
     this.log = log;
     this.ws = null;
-    this.pending = new Map(); // id -> { frame, resolve }
+    this.pending = new Map(); // id -> { frame, written, resolve, reject }: sends waiting for the relay's answer
     this.backoff = 1000;
     this.closed = false;
     this.lastError = null;
@@ -469,7 +469,7 @@ export class RelayConnection {
       if (!this.quietly(() => this.mayOwnState() && this.store.updateState({ connected: true, presenceKnown: false, owner: this.instance, ownerPid: process.pid }))) return;
       ws.send(JSON.stringify({ type: "sync", since: this.store.state().lastSeq }));
       // A message for a room waits for the relay's `rooms` frame (see there).
-      for (const { frame } of this.pending.values()) if (!frame.room) ws.send(JSON.stringify(frame));
+      this.flushWaiting();
       // Re-send my read mark: it may have been made while offline. The relay
       // keeps the highest, so repeating it is harmless.
       const { receiptSeq } = this.store.state();
@@ -582,7 +582,12 @@ export class RelayConnection {
     if (frame.type === "error") {
       this.lastError = frame.error;
       this.log(`Coffeehouse relay error: ${frame.error}`);
-      this.waiters.shift()?.reject(new Error(frame.error));
+      // A relay that names the send it refused answers that send. One from
+      // before that names none, so its error goes to the owner action
+      // waiting, as it always did, and the send times out with lastError.
+      const refused = frame.id ? this.pending.get(frame.id) : null;
+      if (refused) refused.reject(String(frame.error));
+      else this.waiters.shift()?.reject(new Error(frame.error));
       return;
     }
     if (frame.type === "room") {
@@ -756,11 +761,7 @@ export class RelayConnection {
     // them read here would also mark a teammate's message that arrived just
     // before as read, unseen.
 
-    const waiter = this.pending.get(frame.id);
-    if (waiter) {
-      this.pending.delete(frame.id);
-      waiter.resolve(frame.seq);
-    }
+    this.pending.get(frame.id)?.resolve(frame.seq);
     if (message.mayAskReview) this.decideAsked(store);
   }
 
@@ -814,17 +815,47 @@ export class RelayConnection {
       ...(room && { room }),
       ...(!this.noCount && { event, sent_by: sentBy, ...this.pluginField() }),
     };
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => resolve(null), timeoutMs);
-      this.pending.set(id, {
+    // Resolves to the message's number once the relay has it; rejects with
+    // the reason when it doesn't. Nothing is kept to go out later: a send
+    // held in memory was lost when the session closed, and one that
+    // survived went out hours later, out of its context. A send made while
+    // the connection is opening goes out if it opens in time.
+    return new Promise((resolve, reject) => {
+      const done = () => {
+        clearTimeout(timer);
+        this.pending.delete(id);
+      };
+      const waiting = {
         frame,
-        resolve: (seq) => {
-          clearTimeout(timer);
-          resolve(seq);
-        },
-      });
-      if (this.ws?.readyState === 1 /* OPEN */) this.ws.send(JSON.stringify(frame));
+        written: false,
+        resolve: (seq) => (done(), resolve(seq)),
+        reject: (why) => (done(), reject(new Error(why))),
+      };
+      const timer = setTimeout(
+        () =>
+          waiting.reject(
+            waiting.written
+              ? `the relay didn't confirm it within ${Math.round(timeoutMs / 1000)} seconds (${this.lastError ?? "no answer"}); it may still have arrived, so read the room's history before sending it again`
+              : `not connected to the relay (${this.lastError ?? "still connecting"})`,
+          ),
+        timeoutMs,
+      );
+      this.pending.set(id, waiting);
+      if (this.ws?.readyState === 1 /* OPEN */) this.write(waiting);
     });
+  }
+
+  // Puts a waiting send on the wire. Sending one again after a reconnect is
+  // harmless: the relay answers a message id it already has with its copy.
+  write(waiting) {
+    this.ws.send(JSON.stringify(waiting.frame));
+    waiting.written = true;
+  }
+
+  // The sends made while the connection was opening, for the coffeehouse's
+  // main room. A room's wait for the relay's `rooms` frame (see there).
+  flushWaiting() {
+    for (const waiting of this.pending.values()) if (!waiting.frame.room) this.write(waiting);
   }
 
   // A pong proves this connection is live. If the shared state says the room
@@ -1033,7 +1064,7 @@ export class RelayConnection {
       this.synced.add(r.id);
       const s = this.store.inner(r.id).state();
       this.ws.send(JSON.stringify({ type: "sync", since: s.lastSeq, room: r.id }));
-      for (const { frame: queued } of this.pending.values()) if (queued.room === r.id) this.ws.send(JSON.stringify(queued));
+      for (const waiting of this.pending.values()) if (waiting.frame.room === r.id) this.write(waiting);
       if (s.receiptSeq) this.ws.send(JSON.stringify({ type: "read", seq: s.receiptSeq, room: r.id }));
     }
   }

@@ -107,7 +107,7 @@ test("each message carries the client that sent it, and a teammate's is kept whe
   const conn = new RelayConnection({ store, room, client: () => ({ name: "codex-mcp-client", version: "0.173.0" }) });
   const sealed = [];
   conn.ws = { readyState: 1, send: (raw) => sealed.push(JSON.parse(raw)), close() {} };
-  conn.send({ kind: "tell", body: "hello" }, 10);
+  conn.send({ kind: "tell", body: "hello" }, 10).catch(() => {});
   await new Promise((r) => setTimeout(r, 20));
   const { decrypt } = await import("../src/crypto.mjs");
   const body = await decrypt(room.key, sealed[0].payload, room.room);
@@ -217,7 +217,7 @@ test("status says not connected when this session can't reach the relay, even if
     const status = (await s.call("status")).text;
     assert.match(status, /Not connected \(/);
     assert.doesNotMatch(status, /^Connected\./m);
-    assert.match((await s.call("send", { kind: "tell", body: "hi" })).text, /Queued but not delivered yet/);
+    assert.match((await s.call("send", { kind: "tell", body: "hi" })).text, /^Not sent: not connected to the relay/);
   } finally {
     await s.client.close();
   }
