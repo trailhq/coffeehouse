@@ -146,6 +146,9 @@ test("the agent hears of an offer and of a hand-over once each, quoted", () => {
   const { store, prompt } = hookRoom({ handOverToYou: { from: "Ana", at: 5 } });
   const first = prompt();
   assert.match(first, /"Ana" offers your user this coffeehouse/);
+  // Accept and Decline are drawn in /house-classic alone for now: the agent
+  // sends the person there, not to /house, which doesn't show the offer.
+  assert.match(first, /Accept or Decline in the Coffeehouse pane \(\/house-classic\)/);
   assert.doesNotMatch(prompt(), /offers your user/, "once per offer");
   store.updateState({ handOverToYou: null, handedOver: { from: "Ana", to: "Bo", at: 9 } });
   assert.match(prompt(), /"Ana" handed this coffeehouse to "Bo"\./);
