@@ -23,7 +23,7 @@ export const FEATURES = clientFeatures({ ...DECLARED, COFFEEHOUSE_EXPERIMENTAL_W
 // check-inbox.mjs itself, which these modules are part of: the steps it
 // starts in the background run it again, and the plugin is its folder's
 // parent.
-const SCRIPT = fileURLToPath(new URL("../check-inbox.mjs", import.meta.url));
+export const SCRIPT = fileURLToPath(new URL("../check-inbox.mjs", import.meta.url));
 // This session's plugin version, and a newer one a teammate is running.
 export const MINE = pluginVersion(path.resolve(path.dirname(SCRIPT), ".."));
 // The marketplace's name depends on where the person installed from, so it

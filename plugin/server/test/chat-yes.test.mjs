@@ -30,7 +30,7 @@ function sendRules() {
   return {
     "the send tool": between(server, "Send a message to the teammates' coding agents", "kind: tell"),
     "the skill": between(skill, "## Before anything is sent", "\n## "),
-    "the session note": between(read("hooks", "check-inbox.mjs"), "const show = `unless they gave you", "\n}"),
+    "the session note": between(read("hooks", "check-inbox", "session-start.mjs"), "const show = `unless they gave you", "\n}"),
     "the guide": between(guide, "### Your yes before sending", "\n### "),
     "the README": between(readme, "1. You tell Claude, \"ask Maya's Claude", "\n"),
   };
