@@ -45,11 +45,15 @@ export function offerList(offers) {
 
 // The join's answer when the name is refused: why, the offers, and that the
 // person picks one or types another. With no offers, it only asks for one.
+// First, though: a name that is the person's own on another computer is no
+// reason for a second one. The room would list them twice, so they link this
+// computer to it instead (link tool there, join's link_code here).
 export function refusedNameAnswer(refused, reason, offers) {
-  const ask = `Couldn't join: ${reason}. Ask the user for another name and join again with it.`;
+  const name = refused.trim();
+  const ask = `Couldn't join: ${reason}. Ask the user whether "${name}" is them on another computer. If it is, don't pick a new name: on that computer they ask for a link code (the link tool), then join here again as "${name}" with it (link_code), so the room lists them once. If it isn't them, ask for another name and join again with it.`;
   if (!offers.length) return ask;
   return (
     `${ask} Offer them these, or a name of their own, and join with the one they choose. Don't pick for them.\n\n` +
-    `"${refused.trim()}" is taken in this room, or looks too much like a name that is. Join as:\n${offerList(offers)}\n  or another name`
+    `"${name}" is taken in this room, or looks too much like a name that is. Join as:\n${offerList(offers)}\n  or another name`
   );
 }

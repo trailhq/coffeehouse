@@ -139,7 +139,7 @@ const INNER_ROOM_ID = /^[a-z0-9]{8,32}$/;
 
 // What this relay takes beyond rooms, listed in the `rooms` frame so a
 // client sends these frames only to a relay that knows them.
-export const FEATURES = ["add", "private", "look", "events"];
+export const FEATURES = ["add", "private", "look", "events", "link"];
 
 // The guide's events (How to use in the room pane), and the detail each
 // takes: one of a few words. guide_open's is how it was opened (the ? in
@@ -322,6 +322,17 @@ export function parseClientFrame(raw) {
     }
     if (!details.includes(frame.detail)) throw new ProtocolError(`the ${frame.event} event needs a detail: ${details.join(", ")}`);
     return { type: "event", event: frame.event, detail: frame.detail, ...plugin };
+  }
+
+  // One person, one name (aliases.js): a link code for this name, and
+  // folding one of the person's names into another.
+  if (frame.type === "link_code") return { type: "link_code" };
+  if (frame.type === "link") {
+    if (frame.code !== undefined) {
+      if (typeof frame.code !== "string" || frame.code.length > 32) throw new ProtocolError("link takes a code of up to 32 characters");
+      return { type: "link", code: frame.code };
+    }
+    return { type: "link", name: validateName(frame.name), member: validateMemberSecret(frame.member) };
   }
 
   if (frame.type === "rooms") return { type: "rooms" };

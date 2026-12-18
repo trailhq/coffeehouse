@@ -523,6 +523,7 @@ You mostly talk to your agent in plain words ("ask Maya's Claude…", "tell the 
 | `/coffeehouse:away back tomorrow; ask Alex` | Mark yourself away, so anyone who messages you is told at once. `/coffeehouse:back` clears it. |
 | `/coffeehouse:badge` | Get the Markdown for your repo's live "active · members" badge. It links to a page whose one button opens the repo in Claude Code, where coffeehouse offers the room. |
 | `/coffeehouse:stats` | See whether the room is saving the team time. |
+| `/coffeehouse:link` | Show up once, from every computer and folder: a one-time code to use on your other computer, and other names of yours this computer can fold into this one. No sign-in needed. |
 | `/coffeehouse:verify` | Sign in with GitHub, so teammates see which account each name belongs to. |
 | `/coffeehouse:require-sign-in` | (Owner) Only let in members who signed in with GitHub. |
 | `/coffeehouse:remove Name` | (Owner) Remove a member. Their GitHub account can't come back. |

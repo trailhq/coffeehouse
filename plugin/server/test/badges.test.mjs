@@ -96,5 +96,15 @@ test("the refusal asks the person to pick, and says a lookalike counts as taken"
   assert.match(withOffers, /Couldn't join: the name "5am" is already taken/);
   assert.match(withOffers, /"5am" is taken in this room, or looks too much like a name that is\. Join as:\n  1\. Sam Rivera  \(your git name\)\n  or another name/);
   assert.match(withOffers, /Don't pick for them/);
-  assert.equal(refusedNameAnswer("5am", reason, []), `Couldn't join: ${reason}. Ask the user for another name and join again with it.`);
+  const bare = refusedNameAnswer("5am", reason, []);
+  assert.match(bare, /^Couldn't join: the name "5am" is already taken/);
+  assert.match(bare, /If it isn't them, ask for another name and join again with it\.$/);
+});
+
+test("a name that's the person's own on another computer is linked, not swapped for a second name", () => {
+  const answer = refusedNameAnswer("Sam ", "taken", [{ name: "Sam Rivera", from: "your git name" }]);
+  assert.match(answer, /whether "Sam" is them on another computer/);
+  assert.match(answer, /link code \(the link tool\), then join here again as "Sam" with it \(link_code\)/);
+  // The link comes before the offers, so a second name is the fallback.
+  assert.ok(answer.indexOf("link code") < answer.indexOf("Join as:"));
 });
