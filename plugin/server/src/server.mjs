@@ -11,12 +11,14 @@
 
 // First, so a Node too old to run the rest says so and stops.
 import "./node-version.mjs";
+// Then, so a review session's server stops here (review-gate.mjs).
+import "./review-gate.mjs";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { experimentalWakeDeclared } from "./agent.mjs";
-import { reviewerHeld } from "./background.mjs";
 import { readInstall } from "./install.mjs";
 import { pruneSessions } from "./store.mjs";
-import { FEATURES, NO_FOLDER, REVIEWER, connection, fail, followRequestSession, home, log, server, sessionDir, store } from "./context.mjs";
+import { useEnvironmentProxy } from "./proxy.mjs";
+import { FEATURES, NO_FOLDER, connection, fail, followRequestSession, home, log, server, sessionDir, store } from "./context.mjs";
 import { connect, markOffline, safeFollow } from "./connection.mjs";
 import { dropHouse, others } from "./houses.mjs";
 import { autoJoin } from "./joining.mjs";
@@ -35,6 +37,10 @@ import { registerStatus } from "./tools/status.mjs";
 
 export { welcomeBrief } from "./tools/start-join.mjs";
 
+// Before anything reaches the network: a proxy the environment names
+// (HTTPS_PROXY and the like) is the only way out on some networks.
+useEnvironmentProxy();
+
 const existing = store.room();
 if (existing) connect(existing);
 // A folder in no room asks the relay about its repo only when the person
@@ -49,7 +55,6 @@ pruneSessions(home);
 // Every tool works on the session's current folder.
 const tool = (name, config, handler) =>
   server.registerTool(name, config, async (args, extra) => {
-    if (REVIEWER && !reviewerHeld(home, REVIEWER)) return fail("This is a background review, and Coffeehouse's check on what it may do isn't running, so nothing can be done here. Stop.");
     followRequestSession(extra?._meta);
     safeFollow();
     // Feedback needs no room, so it works before the folder is known.

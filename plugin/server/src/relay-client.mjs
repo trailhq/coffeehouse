@@ -20,6 +20,7 @@ import { mightAskReview } from "./asked-review.mjs";
 import { plainReview } from "./review.mjs";
 import { restoreFormerToken } from "./rooms.mjs";
 import { RELAY_FALLBACK } from "./relays.mjs";
+import { wsOptions } from "./proxy.mjs";
 
 // One name and a time from a hand-over frame, or null when either is not
 // what a relay would send.
@@ -250,8 +251,12 @@ export class RelayConnection {
   // askedReview: async (store, message) => { pr, kind } | null, whether a
   // stored message asks, in words, for a review (asked-review.mjs); null for
   // a connection that leaves that to others.
-  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null, githubToken = null, client = () => null, commands = false, noCount = false, install = null, timezone = currentTimezone, guest = false, askedReview = null, pluginVersion = () => null }) {
+  // onLive: (connection) => void, called on connecting, once the relay has
+  // listed the rooms, and with each ping: what this person's servers each
+  // try while connected (a review's line in the room, review-announce.mjs).
+  constructor({ store, room, log = () => {}, heartbeatMs = HEARTBEAT_MS, version = null, githubToken = null, client = () => null, commands = false, noCount = false, install = null, timezone = currentTimezone, guest = false, askedReview = null, pluginVersion = () => null, onLive = null }) {
     this.askedReview = askedReview;
+    this.onLive = onLive;
     this.deciding = new Set(); // the messages askedReview is looking at now
     this.client = client;
     this.commands = commands;
@@ -449,7 +454,8 @@ export class RelayConnection {
       );
       return;
     }
-    const ws = new WebSocketImpl(this.url(), this.credentialsIn === "headers" ? { headers: this.credentialHeaders() } : undefined);
+    const url = this.url();
+    const ws = new WebSocketImpl(url, wsOptions(url, this.credentialsIn === "headers" ? { headers: this.credentialHeaders() } : undefined));
     this.ws = ws;
 
     ws.onopen = () => {
@@ -476,6 +482,7 @@ export class RelayConnection {
       if (receiptSeq) ws.send(JSON.stringify({ type: "read", seq: receiptSeq }));
       this.watch(ws);
       this.decideAllAsked();
+      this.live();
     };
 
     ws.onmessage = (event) => {
@@ -798,9 +805,11 @@ export class RelayConnection {
   // sealed, so the relay can't tell these itself. When and where are the
   // relay's own: the time it shows for the message, and the connection's
   // time zone. Someone who opted out of the counts sends neither.
-  async send({ kind, body, reply_to = null, to = null, status = null, review = null, passed = false, room = null, event = "message_sent", sentBy = "person" }, timeoutMs = 10_000) {
+  // id: the message's own id, for a message several of the person's
+  // processes may send (the relay keeps one per id); left out, a new one.
+  async send({ kind, body, reply_to = null, to = null, status = null, review = null, passed = false, room = null, event = "message_sent", sentBy = "person", id: given = null }, timeoutMs = 10_000) {
     if (room && !this.roomsSupported) throw new Error("this coffeehouse's relay doesn't keep rooms, or isn't connected yet");
-    const id = randomUUID();
+    const id = typeof given === "string" && given ? given : randomUUID();
     const client = plainClient(this.client());
     const key = room ? this.keyForRoom(room) : this.room.key;
     const payload = await encrypt(
@@ -900,6 +909,7 @@ export class RelayConnection {
       ws.send("ping");
       this.reportTurn();
       this.decideAllAsked();
+      this.live();
       void this.sendLook().catch((err) => this.log(`coffeehouse: couldn't send your character: ${err.message}`));
       void this.sendGuideEvents().catch((err) => this.log(`coffeehouse: couldn't send the guide's counts: ${err.message}`));
     }, this.heartbeatMs);
@@ -1066,6 +1076,17 @@ export class RelayConnection {
       this.ws.send(JSON.stringify({ type: "sync", since: s.lastSeq, room: r.id }));
       for (const waiting of this.pending.values()) if (waiting.frame.room === r.id) this.write(waiting);
       if (s.receiptSeq) this.ws.send(JSON.stringify({ type: "read", seq: s.receiptSeq, room: r.id }));
+    }
+    this.live();
+  }
+
+  // Calls onLive, whose failure never touches the connection.
+  live() {
+    if (!this.onLive || this.closed) return;
+    try {
+      void Promise.resolve(this.onLive(this)).catch((err) => this.log(`coffeehouse: ${err.message}`));
+    } catch (err) {
+      this.log(`coffeehouse: ${err.message}`);
     }
   }
 

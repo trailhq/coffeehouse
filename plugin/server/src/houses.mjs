@@ -5,6 +5,7 @@
 
 import { roomsSentence } from "./rooms-line.mjs";
 import { askedReviewFor } from "./asked-review.mjs";
+import { announceRuns } from "./review-announce.mjs";
 import { plainClient } from "./agent.mjs";
 import { RelayConnection } from "./relay-client.mjs";
 import { MAIN_ROOM, findHouse, houseKey, otherHouses, roomNameFrom, settings, shares } from "./store.mjs";
@@ -68,6 +69,9 @@ function openHouse(h, counted) {
     // This connection may be the first to store a message its folder's own
     // sessions then read, so it decides this as theirs would.
     askedReview: (s, m) => askedReviewFor(s, m, { cache: askedReviews, log }),
+    // A review posted on GitHub gets its line in the room from whichever of
+    // the person's servers is connected there (review-announce.mjs).
+    onLive: (c) => announceRuns(c),
   });
   conn.connect();
   const open = { key: h.key, name: h.name, folder: h.folder, store: h.store, conn, counted };

@@ -31,8 +31,7 @@ import { coffeehouseTool } from './tool-names'
 // - one they said could go when it's ready (the send_later tool), once;
 // - an answer to a teammate's question that waits on them, back to whoever
 //   asked. A question passed to the person is theirs alone to answer.
-// No reviewer's decisions, and nothing from a subagent goes without the
-// person, whatever the mode. A message that looks like it holds a key or a
+// Nothing from a subagent goes without the person, whatever the mode. A message that looks like it holds a key or a
 // password is always asked about, in either mode, even when they typed or saw
 // it, and refused with nobody there.
 //
@@ -190,6 +189,13 @@ export function forgetSaid(): void {
 // turn they typed. A subagent's never is.
 export function sentByPerson(agentId?: unknown): boolean {
   return agentId === undefined && said.prompts !== null
+}
+
+// Whether the person said, in their own words this turn, to post or publish:
+// a review kept for their yes goes up only on that. A teammate's message read
+// in the turn ("go ahead and post") is never their words.
+export function askedToPost(agentId?: unknown): boolean {
+  return sentByPerson(agentId) && (said.prompts ?? []).some(p => /\b(?:post|publish)\b/i.test(p))
 }
 
 // Whether the person has seen this send's words and who they go to.
@@ -524,10 +530,7 @@ export function judge(check: SendCheck, input: Record<string, unknown>, typed: b
   // mode: the checks below still come first.
   const named = check.named === true
   if ((check.mode === 'manual' && !named) || typeof body !== 'string') return { held: true }
-  const review = input.review as { kind?: unknown } | null | undefined
   if (check.secret) return typed ? { held: true } : { deny: LOOKS_SECRET }
-  // A reviewer's decisions are shown to them before they go, always.
-  if (review && review.kind === 'decisions') return { held: true }
   // A decision waiting for them comes before every other yes: only their own
   // answer goes to whoever asked, whatever else they asked for or said could
   // go later.
@@ -542,7 +545,7 @@ export function judge(check: SendCheck, input: Record<string, unknown>, typed: b
   if (typed && notToSend(s, send.body)) return { held: true }
   if (typed && seen(s, send)) return { go: 'asked' }
   if (typed && askedToSend(s, send, check.asker ?? null)) return { go: 'asked' }
-  if (check.open && check.answers && kind === 'answer' && (!review || review.kind === 'findings' || review.kind === 'waiting')) return { go: 'answer' }
+  if (check.open && check.answers && kind === 'answer' && !input.review) return { go: 'answer' }
   // In a turn they typed, auto sends with no question: whether they asked for
   // it is the agent's to know (SKILL.md), not guessed here from their words.
   // Two still wait: an answer where strangers can ask, and another coffeehouse
