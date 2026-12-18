@@ -49,8 +49,11 @@ export type Actions = {
   chat: (m: HouseReply) => void
   draft: (m: HouseReply) => void
   // A draft Claude already made: sent as it is, or put in the box to change.
-  sendDraft: (m: HouseReply, text: string) => void
-  editDraft: (m: HouseReply, text: string) => void
+  // `after`: in a terminal, the control the ring goes to once it is sent
+  // (the Send it was pressed on goes with the draft). `foot`: the draft goes
+  // in the box at the foot, the reply box on an opened message.
+  sendDraft: (m: HouseReply, text: string, after?: string) => void
+  editDraft: (m: HouseReply, text: string, after?: string, foot?: boolean) => void
   ask: (s: Seat | null) => void
   makeAgent: () => void
   stopAgent: (s: Seat) => void
@@ -802,6 +805,34 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     )
   }
 
+  // A reply Claude drafted while nobody was at the keyboard, held for the
+  // person: shown whole, since Send sends exactly these words, with Send,
+  // Edit (the words in the reply box, to change) and Done. The same under a
+  // message in the room, on a For you item and on the opened message.
+  // `after`: where the ring goes once it is sent. `done`: absent where Done
+  // is already beside it (an opened message's bar). `foot`: Edit fills the
+  // box at the foot, which is the reply box on an opened message.
+  const draftBlock = (k: string, r: HouseReply, text: string, o: { after: string; done?: () => void; onIt?: RenderNode | null; indent?: boolean; foot?: boolean }) => (
+    <Box key={`${k}-drafted`} flexDirection="column" gap="sm" {...(o.indent ? { paddingLeft: 4 } : {})}>
+      <Box flexDirection="column" gap="xs" {...(graphic ? { backgroundColor: CHIP, paddingX: 'sm' as const, paddingY: 'sm' as const, ...round } : {})}>
+        {small(`${k}-draft-h`, '✻ Your Claude’s draft', 'claude')}
+        <Text wrap="wrap">{text}</Text>
+      </Box>
+      <Box flexDirection="row" alignItems="center" gap="sm" flexWrap="wrap">
+        <Button key={pressedKey(`${k}-send`)} label="Send" variant="primary" onPress={pressing(`${k}-send`, () => act.sendDraft(r, text, o.after))} />
+        <Button key={pressedKey(`${k}-edit`)} label="Edit the draft in the box" variant="secondary" onPress={pressing(`${k}-edit`, () => act.editDraft(r, text, o.after, o.foot))}>
+          <Text size="footnote">Edit</Text>
+        </Button>
+        {o.done ? (
+          <Button key={pressedKey(`${k}-done`)} label={`Done: tell ${r.from} it's done`} variant="secondary" onPress={pressing(`${k}-done`, o.done)}>
+            <Text size="footnote">✓ Done</Text>
+          </Button>
+        ) : null}
+        {o.onIt ?? null}
+      </Box>
+    </Box>
+  )
+
   // What a row that needs you offers: Reply in the box below, ✻ Draft for
   // Claude to draft it in the chat, ✓ Done. Three, so the choice is quick;
   // On it and ↗ wait on hover. A draft Claude already made shows whole, to
@@ -818,22 +849,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     )
     const done = quiet(`${k}-done`, `Done: tell ${m.from} it's done`, <Text size="footnote">✓ Done</Text>, () => act.react(m, 'done'))
     const onIt = n.mine === 'seen' ? small(`${k}-onit`, '👀 On it') : null
-    if (n.draft) {
-      return (
-        <Box key={`${k}-drafted`} flexDirection="column" gap="sm" {...indent}>
-          <Box flexDirection="column" gap="xs" {...(graphic ? { backgroundColor: CHIP, paddingX: 'sm' as const, paddingY: 'sm' as const, ...round } : {})}>
-            {small(`${k}-draft-h`, '✻ Your Claude’s draft', 'claude')}
-            <Text wrap="wrap">{n.draft}</Text>
-          </Box>
-          <Box flexDirection="row" alignItems="center" gap="sm" flexWrap="wrap">
-            <Button key={`${k}-send`} label="Send" variant="primary" onPress={() => act.sendDraft(r, n.draft!)} />
-            {quiet(`${k}-edit`, 'Edit the draft in the box', <Text size="footnote">Edit</Text>, () => act.editDraft(r, n.draft!))}
-            {done}
-            {onIt}
-          </Box>
-        </Box>
-      )
-    }
+    if (n.draft) return draftBlock(k, r, n.draft, { done: () => act.react(m, 'done'), onIt, after: k, indent: !graphic })
     // Reply, ✻ and Done live on the hover bar where one is drawn, and on the
     // row's own words in the terminal.
     if (Pic || !graphic) return onIt ? <Box key={`${k}-acts`} flexDirection="row" {...indent}>{onIt}</Box> : null
@@ -1047,6 +1063,19 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     // room; what is sent there answers it.
     const replying = d.replyTo?.seq === x.seq && !(x.room && x.room !== room)
     const from = quietRow ? (me ?? x.who) : (x.from ?? x.who)
+    // A reply Claude drafted for it, held for the person: under the row and
+    // outside its button, as the chat's card is. Only for this room's items,
+    // since Send and Edit answer in the room on screen (another room's
+    // shows once its message is opened there); put away while its words are
+    // in the reply box.
+    const here = !x.room || x.room === room
+    const draft = !quietRow && here && !replying ? (x.draft ?? needs.get(x.seq)?.draft) : undefined
+    const rowKey = x.room ? `${k}-${keyOf(x.room)}` : k
+    const held = draft ? (
+      <Box key={`${k}-held`} flexDirection="column" width="100%" minWidth={0} paddingTop="xs" {...(graphic ? { paddingLeft: 4.2, paddingRight: 1, paddingBottom: 'xs' as const } : { paddingLeft: 3 })}>
+        {draftBlock(k, { seq: x.seq, from, kind: 'ask' }, draft, { after: rowKey, done: () => act.react({ seq: x.seq, from, ...(x.room ? { room: x.room } : {}) }, 'done') })}
+      </Box>
+    ) : null
     const box = replying ? (
       <Box key={`${k}-replying`} flexDirection="column" width="100%" minWidth={0} paddingTop="sm" paddingBottom="xs" {...(graphic ? { paddingLeft: 4.2, paddingRight: 1 } : {})}>
         {replyBox({ seq: x.seq, from, kind: x.kind === 'answer' || x.kind === 'waiting' ? 'ask' : 'tell' } as Msg, quietRow ? x.who : from)}
@@ -1059,6 +1088,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         {row}
         {done}
         {graphic ? tools : null}
+        {held}
         {box}
       </Box>
     )
@@ -1474,7 +1504,10 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     const seat = seatOf(people, m.from)
     const reacted = reactionLine(m, me)
     const mine = forMe(m)
-    const waiting = m.kind === 'ask' && !t.replies.length && !(m.reactions ?? []).some(r => r.what === 'done')
+    // A reply Claude drafted for it, held for the person: in place of "No
+    // reply yet" and of asking for a draft.
+    const held = m.from === me ? undefined : (m.needs?.draft ?? moves?.yours.find(x => x.seq === seq && (!x.room || x.room === room))?.draft)
+    const waiting = !held && m.kind === 'ask' && !t.replies.length && !(m.reactions ?? []).some(r => r.what === 'done')
     return (
       <Box key="message" flexDirection="column" gap="sm" flexGrow={1} minHeight={0} {...edge} {...(graphic ? { overflowY: 'scroll' as const } : {})}>
         {backRow()}
@@ -1485,10 +1518,11 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             <Markdown key="msg-body" text={m.body} />
             {waiting ? small('msg-wait', '○ No reply yet') : null}
             {reacted ? small('msg-react', reacted) : null}
+            {held ? draftBlock('msg', { seq: m.seq, from: m.from, kind: m.kind }, held, { after: 'back', foot: true }) : null}
             {moveActs(m)}
-            {graphic ? null : openedBar('msg-bar', m, true)}
+            {graphic ? null : openedBar('msg-bar', m, !held)}
           </Box>
-          {graphic ? openedBar('msg-bar', m, true) : null}
+          {graphic ? openedBar('msg-bar', m, !held) : null}
         </Box>
         {t.replies.map(r => {
           const rs = seatOf(people, r.from)

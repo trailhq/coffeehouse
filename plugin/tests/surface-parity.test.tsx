@@ -93,6 +93,15 @@ const ROOM = {
 const ACTIVITY = { ...ROOM, moves: MOVES, sentForYou: [{ seq: 9, to: ['Rushabh'], body: 'Please review PR 193.', ago: '2m' }] } as unknown as Status
 // An older check-inbox, without it: the room is home, with For you.
 const ROOM_HOME = ROOM as unknown as Status
+// A reply Claude drafted while nobody was at the keyboard, held on the ask
+// for you, with its Send, Edit and Done.
+const HELD = 'Yes, it is up on staging.'
+const HELD_ACTIVITY = {
+  ...ROOM,
+  moves: { ...MOVES, yours: [MOVES.yours[0]!, { ...MOVES.yours[1]!, draft: HELD }] },
+  needsYou: [...ROOM.needsYou, { seq: 207, from: 'Prats', kind: 'ask', to: ['Shrish'], body: 'Launch post is up for review', ago: '2h ago', mine: null, reactions: [], draft: HELD }],
+  needsYouCount: 2,
+} as unknown as Status
 
 // One session per test (the kit's hooks are set before the first $), so
 // each screen is its own test on each surface.
@@ -105,7 +114,7 @@ async function house($: Kit[0], on: Kit[1], surface: Surface, status: Status, co
     return ran(JSON.stringify(status))
   })
   on('prompt.fill', () => ({ isFilled: true }))
-  ;(on as any)('tool.list', () => ({ value: ['send', 'room', 'react', 'invite', 'close_share'].map(n => ({ name: `mcp__plugin_coffeehouse_coffeehouse__${n}` })) }))
+  ;(on as any)('tool.list', () => ({ value: ['send', 'room', 'react', 'invite', 'close_share', 'hand_over', 'hand_over_answer'].map(n => ({ name: `mcp__plugin_coffeehouse_coffeehouse__${n}` })) }))
   on('mcp.call', () => ({ value: { content: [{ type: 'text', text: 'Sent.' }], isError: false } }))
   on('session.cwd', () => ({ value: '/work' }))
   on('session.root', () => ({ value: '/work' }))
@@ -173,6 +182,9 @@ const PANES: Pane[] = [
       { screen: 'guide', status: ACTIVITY, path: ['howto'] },
       { screen: 'your coffeehouses', status: ACTIVITY, path: ['to-houses'], over: 'activity' },
       { screen: 'another coffeehouse', status: ACTIVITY, path: ['to-houses', 'house-pricing'] },
+      { screen: 'activity, a held reply', status: HELD_ACTIVITY, path: [] },
+      { screen: 'activity, editing a held reply', status: HELD_ACTIVITY, path: ['mv-seq_207_Prats-edit'] },
+      { screen: 'for you, opened (a held reply)', status: HELD_ACTIVITY, path: ['mv-seq_207_Prats'] },
       // Without Whose move (an older check-inbox): the room is home.
       { screen: 'room home', status: ROOM_HOME, path: [] },
       { screen: 'room home, for you only', status: ROOM_HOME, path: ['for-you'] },

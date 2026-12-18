@@ -183,7 +183,9 @@ type Call = { tool: string; args: Record<string, unknown> }
 // `opts.surfaces`: every surface the session draws on, when more than the one
 // it starts on (a phone attached by Remote Control). `opts.server`: what the
 // server answers a call, when not "Sent.".
-type HouseOpts = { surfaces?: ('terminal' | 'desktop' | 'vscode' | 'mobile')[]; server?: (c: Call) => { text: string; isError?: boolean } }
+// `opts.viaToolCall`: a Claude Code that refuses a plugin's own MCP calls
+// (before 2.1.335), so each press goes as a tool call, with its consent.
+type HouseOpts = { surfaces?: ('terminal' | 'desktop' | 'vscode' | 'mobile')[]; server?: (c: Call) => { text: string; isError?: boolean }; viaToolCall?: boolean }
 async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'desktop', isInteractive = true, status: Status = STATUS, kept: Record<string, unknown> = {}, history: Heard[] = HISTORY, pricing: Record<string, unknown> = {}, opts: HouseOpts = {}) {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   const filled: string[] = []
@@ -223,8 +225,15 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
     filled.push(e.text)
     return { isFilled: true }
   })
-  ;(on as any)('tool.list', () => ({ value: ['send', 'room', 'react', 'invite', 'close_share'].map(n => ({ name: `mcp__plugin_coffeehouse_coffeehouse__${n}` })) }))
+  ;(on as any)('tool.list', () => ({ value: ['send', 'room', 'react', 'invite', 'close_share', 'hand_over', 'hand_over_answer'].map(n => ({ name: `mcp__plugin_coffeehouse_coffeehouse__${n}` })) }))
+  // What went as a tool call, with the consent it carried.
+  const toolCalls: Record<string, unknown>[] = []
+  on('tool.call', (_, e) => {
+    toolCalls.push(e as unknown as Record<string, unknown>)
+    return { result: 'ok', text: 'Sent.' }
+  })
   on('mcp.call', (_, e) => {
+    if (opts.viaToolCall) return { deny: 'plugins may not call MCP servers here' }
     calls.push(e as unknown as Call)
     const said = opts.server?.(e as unknown as Call) ?? { text: 'Sent.' }
     return { value: { content: [{ type: 'text', text: said.text }], isError: said.isError === true } }
@@ -270,7 +279,7 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
   await $.session.start({ cwd: '/work', surface: isInteractive ? surface : null, isInteractive })
   const auto = [...opened]
   await $.command.run({ command: 'house', args: '' } as unknown as Parameters<typeof $.command.run>[0])
-  return { filled, switched, registered, calls, toasts, logs, kept, looks, opened, opens, auto, reads, guides }
+  return { filled, switched, registered, calls, toolCalls, toasts, logs, kept, looks, opened, opens, auto, reads, guides }
 }
 
 const texts = async (ui: { findAll: (q: { type: string }) => Promise<{ text?: unknown }[]> }) => (await ui.findAll({ type: 'Text' })).map(t => String(t.text ?? ''))
@@ -1214,3 +1223,70 @@ test("in a terminal, the box keeps the first key: typing doesn't redraw its word
   }
   await ui.unmount()
 })
+
+// A reply Claude drafted while nobody was at the keyboard (a woken turn's
+// answer, held): on its For you item and on the message it opens, with
+// Send, Edit and Done, as in the room. Send sends exactly the words shown.
+const HELD = 'Staging first, then production.'
+const HELD_STATUS = {
+  ...STATUS,
+  moves: { ...MOVES, yours: [MOVES.yours[0]!, { ...MOVES.yours[1]!, draft: HELD }] },
+  needsYou: [...(STATUS as any).needsYou, { seq: 150, from: 'Prats', kind: 'ask', to: ['Shrish'], body: 'Which relay do we deploy first?', ago: '2h ago', mine: null, reactions: [], draft: HELD }],
+  needsYouCount: 2,
+} as unknown as Status
+const HELD_ROW = 'mv-seq_150_Prats'
+
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`a held reply shows on its For you item, and Send sends it as shown (${surface})`, async ($, on) => {
+    const { calls, logs, toasts } = await house($, on, surface, true, HELD_STATUS)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await texts(ui)).toContain(HELD)
+    for (const b of ['send', 'edit', 'done']) expect(await ui.find({ type: 'Button', key: `${HELD_ROW}-${b}` })).toBeTruthy()
+    await pressKeyed(ui, `${HELD_ROW}-send`)
+    expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'answer', reply_to: 150, body: HELD } })
+    // In the transcript as well as a toast, as every send from the pane.
+    expect(logs.at(-1)).toBe(`Sent to Prats: ${HELD}`)
+    expect(toasts.at(-1)).toBe('Sent to Prats')
+    await ui.unmount()
+  })
+
+  test(`Edit on a held reply opens the reply box under the item with the draft in it (${surface})`, async ($, on) => {
+    const { calls } = await house($, on, surface, true, HELD_STATUS)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, `${HELD_ROW}-edit`)
+    expect((await ui.find({ type: 'Input', key: 'reply-150' }))?.props.value).toBe(HELD)
+    // The draft's own card is put away while its words are in the box.
+    expect(await ui.find({ type: 'Button', key: `${HELD_ROW}-send` })).toBeFalsy()
+    await ui.input({ key: 'reply-150', text: 'Staging first.' })
+    expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'answer', reply_to: 150, body: 'Staging first.' } })
+    await ui.unmount()
+  })
+
+  test(`the opened message shows the held reply in place of No reply yet and Draft (${surface})`, async ($, on) => {
+    const { calls } = await house($, on, surface, true, HELD_STATUS)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, HELD_ROW)
+    const t = await texts(ui)
+    expect(t).toContain(HELD)
+    expect(t).not.toContain('○ No reply yet')
+    expect(await ui.find({ type: 'Button', key: 'msg-bar-draft' })).toBeFalsy()
+    await pressKeyed(ui, 'msg-send')
+    expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'answer', reply_to: 150, body: HELD } })
+    // Edit puts it in the box at the foot, which replies to the message.
+    await pressKeyed(ui, 'msg-edit')
+    expect((await ui.find({ type: 'Input', key: 'say' }))?.props.value).toBe(HELD)
+    await ui.input({ key: 'say', text: 'Staging first.' })
+    expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'answer', reply_to: 150, body: 'Staging first.' } })
+    await ui.unmount()
+  })
+}
+
+test("a held reply's Send says, as its consent, that the person pressed Send on the suggested reply", async ($, on) => {
+  const { toolCalls } = await house($, on, 'terminal', true, HELD_STATUS, {}, HISTORY, {}, { viaToolCall: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await pressKeyed(ui, `${HELD_ROW}-send`)
+  expect(toolCalls.at(-1)).toMatchObject({ kind: 'answer', reply_to: 150, body: HELD })
+  expect(String(toolCalls.at(-1)?.consent)).toMatch(/^The user pressed Send on the suggested reply to Prats's question in the Coffeehouse pane/)
+  await ui.unmount()
+})
+
