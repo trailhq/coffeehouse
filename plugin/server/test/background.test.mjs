@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { backgroundReviews, holdReviewer, nextReview, reviewerArgs, reviewerHeld, reviewsToStart, runReview } from "../src/background.mjs";
+import { backgroundReviews, holdReviewer, nextReview, noteReviewerSent, reviewerArgs, reviewerHeld, reviewsToStart, runReview } from "../src/background.mjs";
 import { newKey } from "../src/crypto.mjs";
 import { heldReviews, holdReview, keepReady, markHeldSeen, readyToApprove, reviewAsksWaiting } from "../src/review.mjs";
 import { Store, updateSettings } from "../src/store.mjs";
@@ -145,6 +145,47 @@ test("ready to approve: nothing left to fix or decide, until it is asked for aga
   assert.deepEqual(gh({ state: "MERGED", reviews: [] }), []);
   request(store, 3, 226);
   assert.deepEqual(readyToApprove(store), [], "asked for again: there is something new to review");
+});
+
+test("a review kept but not yet sent (in manual, waiting for a yes) isn't ready to approve", () => {
+  const room = setup();
+  const { store } = room;
+  request(store, 1, 226);
+  holdReview(store, { review: { pr: pr(226), commit: COMMIT }, seq: 1, author: "Anay", rounds: 0, human: [] });
+  assert.deepEqual(readyToApprove(store), [], "nothing has gone to Anay yet");
+  assert.deepEqual(hook(room, "status").ready, []);
+  finding(store, 2, 1, 226);
+  assert.deepEqual(readyToApprove(store).map((e) => e.seq), [1], "sent: now it is");
+});
+
+test("a review its server says was sent is done, however late the relay brings it back and whatever the process said after", async () => {
+  const { home, store } = setup();
+  request(store, 1);
+  const run = nextReview(store);
+  noteReviewerSent(home, run.session, 99);
+  noteReviewerSent(home, run.session, 1);
+  await runReview(home, run.session, { claude: fake("exit 1"), plugin: "/p" });
+  assert.equal(backgroundReviews(store).get(1).state, "done", "not handed to a session, which would review it again");
+  assert.deepEqual(reviewAsksWaiting(store), []);
+});
+
+test("a note for another request, or from another session, doesn't count as this review sent", async () => {
+  const { home, store } = setup();
+  request(store, 1);
+  const run = nextReview(store);
+  noteReviewerSent(home, run.session, 2);
+  noteReviewerSent(home, "another-session", 1);
+  await runReview(home, run.session, { claude: fake("exit 0"), plugin: "/p" });
+  assert.equal(backgroundReviews(store).get(1).state, "failed");
+});
+
+test("the reviewer may not read the person's own project folder, only the copies", () => {
+  const args = reviewerArgs({ plugin: "/p", node: "/node", session: "s", seq: 7, copies: "/home/sam/.coffeehouse/projects/x/reviews", dir: "/home/sam/app" });
+  assert.equal(args[args.indexOf("--disallowedTools") + 1], "Read(//home/sam/app/**)");
+  assert.ok(args.includes("Read(//home/sam/.coffeehouse/projects/x/reviews/**)"));
+  // A folder that holds the copies isn't denied: the deny would hide them too.
+  const around = reviewerArgs({ plugin: "/p", node: "/node", session: "s", seq: 7, copies: "/home/sam/.coffeehouse/projects/x/reviews", dir: "/home/sam" });
+  assert.ok(!around.includes("--disallowedTools"));
 });
 
 test("only the session Coffeehouse started is a reviewer, and its server refuses every tool until the module holds it", async () => {

@@ -41220,6 +41220,10 @@ function claimMemberWake(home2, roomId, seq, now = Date.now()) {
     return true;
   });
 }
+function withHomeLock(home2, name, fn) {
+  fs2.mkdirSync(home2, { recursive: true, mode: DIR_MODE });
+  return withLockFile(path2.join(home2, name), fn);
+}
 var LEFT_FILE = "left.json";
 var LEFT_KEEP = 200;
 function readLeft(home2) {
@@ -41566,10 +41570,10 @@ var Store = class _Store {
     this.ensureDir();
     return this.withLock("hook-state.lock", () => {
       const current = this.hookState();
-      const change = typeof patch === "function" ? patch(current) : patch;
-      if (!change) return null;
-      this.writeJson("hook-state.json", { ...current, ...change });
-      return change;
+      const change2 = typeof patch === "function" ? patch(current) : patch;
+      if (!change2) return null;
+      this.writeJson("hook-state.json", { ...current, ...change2 });
+      return change2;
     });
   }
   // Every message, reactions left out: see reactions(). (A plugin before
@@ -43103,6 +43107,7 @@ function formatStats(s, isPlainName2 = () => true) {
 import fs6 from "node:fs";
 import path7 from "node:path";
 var FILE2 = "background-reviews.json";
+var MAX = 200;
 var RUN_MS = 45 * 60 * 1e3;
 var START_MS = 60 * 1e3;
 function readAll(home2) {
@@ -43113,11 +43118,28 @@ function readAll(home2) {
     return [];
   }
 }
+function change(home2, fn) {
+  return withHomeLock(home2, "background-reviews.lock", () => {
+    const all = readAll(home2);
+    const said = fn(all);
+    const file2 = path7.join(home2, FILE2);
+    const tmp = `${file2}.${process.pid}.tmp`;
+    fs6.writeFileSync(tmp, JSON.stringify(all.slice(-MAX), null, 2), { mode: 384 });
+    fs6.renameSync(tmp, file2);
+    return said;
+  });
+}
 var here = (store2, r) => r.room === store2.room()?.room && (r.rid ?? null) === (store2.rid ?? null);
 function backgroundReviews(store2) {
   return new Map(readAll(store2.home).filter((r) => here(store2, r)).map((r) => [r.seq, r]));
 }
 var reviewerHeld = (home2, session) => readAll(home2).some((r) => r.state === "running" && r.session === session && r.held === true);
+function noteReviewerSent(home2, session, replyTo2) {
+  change(home2, (all) => {
+    const run3 = all.find((r) => r.state === "running" && r.session === session && r.seq === replyTo2);
+    if (run3) run3.sent = true;
+  });
+}
 
 // src/review-post.mjs
 import { spawn } from "node:child_process";
@@ -45054,9 +45076,9 @@ var RelayConnection = class {
     if (!this.noCount && (!this.features.has("events") || this.ws?.readyState !== 1)) return;
     let taken = [];
     this.store.updateHookState((h) => {
-      const { events, change } = takeGuideEvents(h);
+      const { events, change: change2 } = takeGuideEvents(h);
       taken = events;
-      return change;
+      return change2;
     });
     if (this.noCount) return;
     for (const e of taken) this.ws.send(JSON.stringify({ type: "event", event: e.event, detail: e.detail, ...e.pluginVersion ? { plugin_version: e.pluginVersion } : this.pluginField() }));
@@ -46373,6 +46395,13 @@ tool(
     if (seq === null) {
       return text(`Queued but not delivered yet${inHouseWords(target)} (${conn.lastError ?? "relay not reachable"}). It will go out when the connection is back${target.other ? ", while this session runs" : ""}.`);
     }
+    if (REVIEWER && review && reply_to) {
+      try {
+        noteReviewerSent(home, REVIEWER, reply_to);
+      } catch (err) {
+        log(`coffeehouse: couldn't note the background review as sent: ${err.message}`);
+      }
+    }
     if (review?.kind === "decisions") {
       const changes = draftedDecisions?.changes;
       draftedDecisions = null;
@@ -46783,13 +46812,13 @@ function modeLine() {
 function modeWords() {
   const s = settings(homeDir());
   const mode = modeOf(s);
-  const change = hint(FEATURES, "mode auto or /coffeehouse:mode manual", "ask to change it");
-  if (mode === "manual") return `Messages: manual. Every message is a draft first, and your yes sends it (${change}).`;
+  const change2 = hint(FEATURES, "mode auto or /coffeehouse:mode manual", "ask to change it");
+  if (mode === "manual") return `Messages: manual. Every message is a draft first, and your yes sends it (${change2}).`;
   if (mode === null) {
-    return `Messages: not chosen yet. The first one asks: Always allow, Allow once or Don't send (${change}).${s.autoAnswer === true ? " Questions that arrive while a session is idle are answered without you, as you set before." : ""}`;
+    return `Messages: not chosen yet. The first one asks: Always allow, Allow once or Don't send (${change2}).${s.autoAnswer === true ? " Questions that arrive while a session is idle are answered without you, as you set before." : ""}`;
   }
   const here2 = store.room() && !answersHere(s, store.current());
-  return `Messages: auto. What you ask for is sent without asking again, and teammates' questions are answered from what your agent knows (${change}).` + (here2 ? ' Not in this coffeehouse: its invite is saved in this repo, so anyone who can open the repo can ask. Answers here wait for your yes; say "answer here too" to change that.' : "");
+  return `Messages: auto. What you ask for is sent without asking again, and teammates' questions are answered from what your agent knows (${change2}).` + (here2 ? ' Not in this coffeehouse: its invite is saved in this repo, so anyone who can open the repo can ask. Answers here wait for your yes; say "answer here too" to change that.' : "");
 }
 function sendLaterLines() {
   const kept = store.room() ? okays(store.house()) : [];

@@ -21,7 +21,7 @@ import { addOkay, answersHere, isAbout, modeOf, okays, setAnswerHere, setMode, t
 import { NAMED_AT_ONCE, whereOf, addPerson, answersSomeone, describePeople, namedOnly, removePerson, ACTS_AGENT_ONLY, shownInTurn, actsInSession, actFor, stopActingFor } from "./people.mjs";
 import { clearAnswered, newRoomOffer, helloOfferText, helloPlan, inboxSections, presenceLine, reactTarget, reactionsToTell, roomPresence, statusLine } from "./inbox.mjs";
 import { formatStats, roomStats } from "./stats.mjs";
-import { backgroundReviews, reviewerHeld } from "./background.mjs";
+import { backgroundReviews, noteReviewerSent, reviewerHeld } from "./background.mjs";
 import { MAX_ROUNDS, REVIEW_KINDS, keepReady, samePr, reviewAsksOpen, decideHeld, dropHeld, findingsKind, formatDecisions, formatHeld, heldReviews, holdReview, markHeldSeen, formatFindings, plainReview, reviewAskFor, reviewLabel, reviewOf, reviewProgress, reviewSendError, splitFindings } from "./review.mjs";
 import { headOfPr, postReview, reviewRecord } from "./review-post.mjs";
 import { askedReviewCache, askedReviewFor, ownPr } from "./asked-review.mjs";
@@ -1680,6 +1680,14 @@ tool(
     }
     if (seq === null) {
       return text(`Queued but not delivered yet${inHouseWords(target)} (${conn.lastError ?? "relay not reachable"}). It will go out when the connection is back${target.other ? ", while this session runs" : ""}.`);
+    }
+    // A background reviewer's review went out: its run is done (background.mjs).
+    if (REVIEWER && review && reply_to) {
+      try {
+        noteReviewerSent(home, REVIEWER, reply_to);
+      } catch (err) {
+        log(`coffeehouse: couldn't note the background review as sent: ${err.message}`);
+      }
     }
     // The reviewer's decisions went out: their list is done, and so is the copy.
     if (review?.kind === "decisions") {

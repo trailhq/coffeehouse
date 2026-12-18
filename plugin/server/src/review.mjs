@@ -473,12 +473,16 @@ export const prName = (pr) => {
 };
 
 // The reviews with nothing left to fix or decide: the person's to approve on
-// the code host, which Coffeehouse never does. Not while a newer request for
-// the same pull request waits. `onHost` says whether one still waits for their
-// approval there; where that isn't known (null), it is said until they looked.
+// the code host, which Coffeehouse never does. Only once the review was sent
+// (a report is kept as it is made, and in manual it then waits for a yes), and
+// not while a newer request for the same pull request waits. `onHost` says
+// whether one still waits for their approval there; where that isn't known
+// (null), it is said until they looked.
 export function readyToApprove(store, onHost = () => null) {
+  const me = store.room()?.name;
   const again = reviewAsksOpen(store).map((m) => m.review.pr);
-  return heldReviews(store).filter((e) => !e.human.length && !e.routine && (onHost(e) ?? !e.seen) && !again.some((pr) => samePr(pr, e.pr)));
+  const sent = new Set(store.messages().filter((m) => m.from === me && Number.isInteger(m.reply_to) && plainReview(m.review)).map((m) => m.reply_to));
+  return heldReviews(store).filter((e) => sent.has(e.seq) && !e.human.length && !e.routine && (onHost(e) ?? !e.seen) && !again.some((pr) => samePr(pr, e.pr)));
 }
 
 // The lists as the reviewer is shown them: one short list per pull request,

@@ -2112,6 +2112,6 @@ test('a background reviewer is held as a woken review turn is, to its one reques
   ]) expect((await call(e)).deny).toContain('coffeehouse')
   expect(shown.sends).toEqual([])
   for (const e of [{ tool: REVIEW_TOOL, action: 'checkout', seq: 1 }, { tool: 'Read', file_path: `${COPY}/a.js` }, { tool: SEND, kind: 'answer', reply_to: 1, body: 'x', review }]) expect((await call(e)).deny).toBe(undefined)
-  // Nothing says "answered for you": the line says what comes of the review.
-  expect(shown.notes).toEqual([])
+  // What went out without asking is shown, as any answer is (principle 3).
+  expect(shown.notes).toEqual(['answered 1'])
 })

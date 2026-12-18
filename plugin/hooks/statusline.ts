@@ -1736,10 +1736,11 @@ export const headlineHooks: Hooks = on => {
     if (sent.deny === undefined && sent.isError !== true) {
       await inbox($, ['sent', String(sentSeq(sent))]).catch(() => undefined)
       $.ui.log(sentWithoutYou(e as { reply_to?: unknown; to?: unknown; body?: unknown; review?: unknown }))
-      // Note it for the headline and the inbox. The answer is sent and logged
-      // either way, so a failure here must not turn the send into an error.
-      // A background review isn't said: the line says what comes of it.
-      if (unattended.reviewer === undefined) await inbox($, ['answered', String(reply_to)]).catch(() => undefined)
+      // Note it for the headline and the inbox, a background review's too:
+      // whatever went out without asking is shown to the person (principle 3).
+      // The answer is sent and logged either way, so a failure here must not
+      // turn the send into an error.
+      await inbox($, ['answered', String(reply_to)]).catch(() => undefined)
     }
     return sent
   }).catch(($, e, next) => {

@@ -144,6 +144,17 @@ export function holdReviewer(home, session) {
 }
 export const reviewerHeld = (home, session) => readAll(home).some((r) => r.state === "running" && r.session === session && r.held === true);
 
+// The reviewer's server sent its review: noted here as the send returns, so
+// the run is done however long the relay takes to bring the message back. Only
+// for the request the run is for.
+export function noteReviewerSent(home, session, replyTo) {
+  change(home, (all) => {
+    const run = all.find((r) => r.state === "running" && r.session === session && r.seq === replyTo);
+    if (run) run.sent = true;
+  });
+}
+const reviewerSent = (home, session) => readAll(home).some((r) => r.session === session && r.sent === true);
+
 const tool = (name) => `mcp__coffeehouse__${name}`;
 
 // What the reviewer is told. The steps are a woken review turn's; it carries
@@ -164,9 +175,18 @@ export function reviewerPrompt(seq) {
 // Coffeehouse's, and whatever isn't named is refused rather than asked, in
 // every permission mode the person's own settings may pick. Their own deny
 // rules still count.
-export function reviewerArgs({ plugin, node, session, seq, rid = null, copies }) {
+//
+// It runs in the person's project folder (`dir`), since that is how its hooks
+// and server find the room, and Claude Code lets a session read its own folder
+// unasked. So reading that folder is denied outright: the code under review is
+// in the copies, and the person's own checkout (its .env with it) is never the
+// reviewer's to read, even where the module's check isn't running.
+export function reviewerArgs({ plugin, node, session, seq, rid = null, copies, dir = null }) {
   const server = { command: node, args: [path.join(plugin, "server", "dist", "server.mjs")], env: { COFFEEHOUSE_CLIENT_FEATURES: "commands,wake", COFFEEHOUSE_REVIEWER: session, ...reviewerRoom({ rid }) } };
-  const inCopies = `/${copies.split(path.sep).join("/")}/**`;
+  const rule = (folder) => `/${folder.split(path.sep).join("/")}/**`;
+  const inCopies = rule(copies);
+  // Not where the copies are inside it: denying would win over reading them.
+  const notOwn = dir && !insideOrSame(dir, copies) ? ["--disallowedTools", `Read(${rule(dir)})`] : [];
   return [
     "-p", reviewerPrompt(seq),
     "--session-id", session,
@@ -176,8 +196,14 @@ export function reviewerArgs({ plugin, node, session, seq, rid = null, copies })
     "--permission-mode", "dontAsk",
     "--tools", "Read,Grep,Glob,Skill,ToolSearch",
     "--allowedTools", tool("review"), tool("send"), tool("history"), "Skill", "ToolSearch", `Read(${inCopies})`,
+    ...notOwn,
   ];
 }
+
+const insideOrSame = (outer, inner) => {
+  const rel = path.relative(path.resolve(outer), path.resolve(inner));
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+};
 
 // The room the review stays in (Store.currentRoom), for its server and its
 // hooks: the one the request came to. The person may have moved on since.
@@ -220,10 +246,14 @@ export async function runReview(home, session, { claude, plugin, env = process.e
   let why = null;
   try {
     if (open()) {
-      why = await claudeRun(claude, reviewerArgs({ plugin, node: process.execPath, session, seq: run.seq, rid: run.rid, copies: reviewsRoot(store) }), { cwd: run.dir, env: { ...ownEnv(env), ...reviewerRoom(run) }, runMs });
-      // Its answer comes back from the relay a moment after it is sent.
-      for (let i = 0; i < 10 && why === null && !answered(); i++) await new Promise((r) => setTimeout(r, 300));
-      if (answered() || (!heldReviews(store).some((e) => e.seq === run.seq) && !open())) why = null;
+      why = await claudeRun(claude, reviewerArgs({ plugin, node: process.execPath, session, seq: run.seq, rid: run.rid, copies: reviewsRoot(store), dir: run.dir }), { cwd: run.dir, env: { ...ownEnv(env), ...reviewerRoom(run) }, runMs });
+      // Sent is sent, whatever the process said after and however late the
+      // relay brings the message back: a request that counted as unanswered
+      // would be reviewed a second time. Without the note (a reviewer on an
+      // older server), its answer is looked for a moment.
+      const sent = () => reviewerSent(home, session) || answered();
+      for (let i = 0; i < 10 && why === null && !sent(); i++) await new Promise((r) => setTimeout(r, 300));
+      if (sent() || (!heldReviews(store).some((e) => e.seq === run.seq) && !open())) why = null;
       else why ??= "it ended without sending a review";
     }
   } catch (err) {

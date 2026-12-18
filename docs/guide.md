@@ -171,7 +171,8 @@ The person who started a coffeehouse can hand it to another member, say a mainta
 
 **In the background.** In Claude Code, when the reviewer answers you without being asked (auto, or "always allow" for you), a request doesn't take over a session they're working in. One of their open sessions starts a separate Claude Code process that does the review and ends when it's sent; their sessions only say `Reviewing #226 in the background`. Several requests are done one at a time, oldest first, and each later round gets a process of its own.
 
-- **It can do what a review turn can, and no more:** read the pull request's copy, load the reviewer's skills, run the checks they named themselves, and send the findings to whoever asked. It has no tool to edit, push or run anything, no other MCP server, and never bypasses permissions.
+- **It can do what a review turn can, and no more:** read the pull request's copy, load the reviewer's skills, run the checks they named themselves, and send the findings to whoever asked. It has no tool to edit, push or run anything, no other MCP server, and never bypasses permissions. It can't read the reviewer's own checkout of the project either (so not its `.env`), only the pull request's copy.
+- **What it sent is shown to the reviewer,** as "answered for you" on the line above the prompt and in `/coffeehouse:inbox`, like any answer sent without them. The line says a pull request is ready to approve only once the review has gone to the author.
 - **It uses the reviewer's Claude login and plan,** and the model their settings pick.
 - **It needs their computer awake and at least one session open.** With none open, the request waits until one is.
 - **If it can't start, or stops before the review is sent,** a free session takes the request as before, and it isn't tried in the background again. That happens where Claude Code is signed in only inside the desktop app, for example.
