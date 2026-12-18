@@ -433,6 +433,7 @@ async function addPeople($: EngineInterface, room: string, typed: string): Promi
 }
 
 async function goBack($: EngineInterface): Promise<void> {
+  await closeReply($)
   await update($, nav, n => back(n))
 }
 
@@ -577,6 +578,21 @@ async function makeInvite($: EngineInterface): Promise<void> {
   }
 }
 
+// Close shared session, on a shared session's coffeehouse: the server closes
+// it (close_share), and the pane goes back to this folder's coffeehouse.
+async function closeShare($: EngineInterface): Promise<void> {
+  const v = await read($, view)
+  const house = v?.kind === 'room' ? v.lookingAt : undefined
+  if (!house) return
+  try {
+    const { said, isError } = await callServer($, 'close_share', { share: house }, `The user pressed Close shared session for "${house}" in the Coffeehouse pane.`)
+    $.ui.toast(oneLine(said) || (isError ? "Couldn't close it" : 'Closed.'), { timeoutMs: 8000 })
+    if (!isError) await showHouse($, null)
+  } catch (err) {
+    $.ui.toast(`Couldn't close it: ${err instanceof Error ? err.message : String(err)}`, { timeoutMs: 8000 })
+  }
+}
+
 async function copyInvite($: EngineInterface, press: UiPressArgument): Promise<void> {
   const made = await read($, invite)
   if (!made) return
@@ -665,9 +681,14 @@ export const houseHooks: Hooks = on => {
   // Esc puts an open reply away, then goes back a screen, as Back does; in
   // the room it closes the pane.
   on('ui.key', { component: 'Pane', requestId: PANE, key: 'escape' }, async ($, e, next) => {
-    // An open reply box goes first, before any screen.
+    // Esc puts away what's open, one thing a press: a reply box, then who
+    // the box asks, then a screen or sheet. Nothing has a ✕ for this.
     if (await read($, replyTo)) {
-      await update($, replyTo, () => null)
+      await closeReply($)
+      return {}
+    }
+    if (await read($, askTo)) {
+      await update($, askTo, () => null)
       return {}
     }
     const n = await read($, nav)
@@ -798,6 +819,7 @@ export const houseHooks: Hooks = on => {
         openRoom: (name, joined) => void openRoom($, name, joined),
         createRoom: name => void createRoom($, name),
         makeInvite: () => void makeInvite($),
+        closeShare: () => void closeShare($),
         copyInvite: press => void copyInvite($, press),
         more: () => void update($, shown, n => n + PAGE),
         toggleOffline: () => void update($, offlineOpen, o => !o),

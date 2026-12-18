@@ -87,10 +87,11 @@ import { moveKey, moveOffer, pendingMove } from "../server/src/relay-move.mjs";
 import { heldReviews, insideDir, reviewAsksWaiting, reviewOf, reviewsRoot } from "../server/src/review.mjs";
 import { vetSkill } from "../server/src/review-skill.mjs";
 import { noteSessionFresh, notePrompt, nobodyThere, promptNote } from "../server/src/attended.mjs";
-import { autoJoinPlan, publishRoom, publishedHere, roomsHere } from "../server/src/rooms.mjs";
+import { autoJoinPlan, publishRoom, publishedHere, roomsHere, unlistRoom } from "../server/src/rooms.mjs";
+import { shareCallKey } from "../server/src/share.mjs";
 import { noteWakeSince, STALE_SESSION_MS, WAKE_MARK, WOKEN_TOOLS, allowedInWokenReview, dropSession, isShortWake, liveSessions, noteAutomaticAnswer, wakeRules, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../server/src/wake.mjs";
 import { keepLauncher } from "./status-line.mjs";
-import { MAIN_ROOM, PENDING_MS, Store, claimMemberWake, closesAsk, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom, updateSettings } from "../server/src/store.mjs";
+import { MAIN_ROOM, PENDING_MS, Store, claimMemberWake, closesAsk, findHouse, houseKey, otherHouses, isRoomName, roomNameFrom, adoptRooms, agentSessionDir, autoJoinNote, bindAgentSession, bindSession, boundProjectDir, forgetAgentSession, homeDir, hookProjectDir, isPlainName, isSpareFolder, membershipElsewhere, newerVersion, noteAutoJoin, noteSessionStarted, noteToldNoRoom, oldHomes, pluginVersion, projectDirFrom, pruneAgentSessions, sessionStarted, settings, toldNoRoom, updateSettings, noteShareCall, shares } from "../server/src/store.mjs";
 
 // The step and its number (wake N, answered N), without the --features and
 // --agent flags. --agent names the agent whose sessions these are, the same
@@ -160,7 +161,9 @@ const NOTE_OFFER_MS = 60 * 60 * 1000;
 const NEWCOMER_MS = 10 * 60 * 1000;
 
 let emitted = false;
-const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "inside", "skill", "switch", "look", "prs", "guide"].includes(event);
+// Your other coffeehouses with their For you, once read (otherHousesForYou).
+let otherHousesRead = null;
+const fromMod = ["heard", "status", "person", "history", "wake", "replies-read", "looked", "later", "undo-later", "suggest", "answerable", "sendcheck", "sent", "take-okay", "return-okay", "mode", "answer-for", "acts", "answered", "seen", "welcomed", "handed-over-seen", "rooms", "publish", "unlist", "inside", "skill", "switch", "look", "prs", "guide", "share-context"].includes(event);
 const input = fromMod ? {} : JSON.parse((await readStdin()) || "{}");
 for (const oldHome of oldHomes()) adoptRooms(homeDir(), oldHome);
 // The session's folder, as its hooks see it: the one it's in now, wherever
@@ -284,12 +287,34 @@ if (event === "person") {
 }
 // The room pane in a folder with no room: the rooms to open or join instead.
 if (event === "rooms") {
-  emit(roomsHere({ home: homeDir(), here: store.projectDir }));
+  const found = roomsHere({ home: homeDir(), here: store.projectDir });
+  // Listed for its repo with only whom to ask (the default): the pane's
+  // Share card says so. Not once the person took it off the list, while the
+  // server is still taking it off the relay.
+  const asked = house.room()?.repoShare !== false && (house.room()?.asked ?? []).length > 0;
+  emit({ ...found, ...(asked && { here: { ...found.here, asked } }), ...(!house.room() && { listed: listedHere() }) });
   process.exit(0);
 }
 // The room pane's Share with the repo, pressed by the person.
+// The module notes which session a share call comes from, just before the
+// call (store.mjs, noteShareCall): args are the call's {topic, summary} as
+// JSON, the transcript and the session id.
+if (event === "share-context") {
+  let call = {};
+  try {
+    call = JSON.parse(String(args[1] ?? "{}"));
+  } catch {}
+  noteShareCall(homeDir(), shareCallKey(call ?? {}), { transcript: String(args[2] ?? ""), session: String(args[3] ?? "") });
+  emit({ ok: true });
+  process.exit(0);
+}
 if (event === "publish") {
   emit(publishRoom(house));
+  process.exit(0);
+}
+// The room pane's Take it off the list, pressed by the person.
+if (event === "unlist") {
+  emit(unlistRoom(house));
   process.exit(0);
 }
 // The room pane's switcher: moves this folder to a room it already follows
@@ -1462,25 +1487,51 @@ function noteJoins(online, now = Date.now()) {
   };
 }
 
-// Every other coffeehouse of the person's on this computer, quiet ones too,
-// with what is for them there: the pane's switcher lists them all. By name.
-// While the pane shows another one (--house), this folder's own coffeehouse
-// is among them, marked `home`.
-function allOtherHouses() {
+// Every other coffeehouse of the person's on this computer, with its For you
+// (forYouIn): [{ name, home, yours }]. Read once per run (otherHousesRead):
+// the status names them twice. While the pane shows another one (--house),
+// this folder's own coffeehouse is among them, marked `home`.
+function otherHousesForYou() {
+  if (otherHousesRead) return otherHousesRead;
   try {
-    return otherHouses(homeDir(), room ? store : null).map((h) => {
-      const n = h.store.news();
-      return {
-        house: cleanLabel(h.name) || "another coffeehouse",
-        forMe: n.forMe,
-        ask: n.ask ? { from: isPlainName(n.ask.from) ? n.ask.from : "a teammate", room: isRoomName(n.ask.room) ? n.ask.room : MAIN_ROOM, quote: firstWords(n.ask.body) } : null,
-        ...(looking && h.store.dir === folderHouse.dir && { home: true }),
-      };
+    const cache = readPrCache(homeDir());
+    otherHousesRead = otherHouses(homeDir(), room ? store : null).map((h) => {
+      let yours = [];
+      try {
+        yours = forYouIn(h.store, cache);
+      } catch {
+        // One coffeehouse's files are never worth failing the others'.
+      }
+      return { name: cleanLabel(h.name) || "another coffeehouse", home: Boolean(looking && h.store.dir === folderHouse.dir), yours };
     });
   } catch {
     // Another coffeehouse's files are never worth failing this one's status.
-    return [];
+    otherHousesRead = [];
   }
+  return otherHousesRead;
+}
+
+// The oldest question among `items` (For you items), as the line and the
+// switcher quote it: who asked, in which room, and their first words.
+function askAmong(items) {
+  const ask = items.filter(isAskMove).sort((a, b) => (a.at ?? 0) - (b.at ?? 0))[0];
+  return ask ? { from: isPlainName(ask.from) ? ask.from : "a teammate", room: isRoomName(ask.room) ? ask.room : MAIN_ROOM, quote: firstWords(ask.body) } : null;
+}
+
+// Every other coffeehouse of the person's on this computer, quiet ones too,
+// with what is for them there: the pane's switcher lists them all. By name.
+// `forMe` is how many items that coffeehouse's For you lists, so the count
+// beside its name and on the line above the prompt is what the person finds
+// when they open it. `ask` is a question among them they haven't read yet:
+// the line and a toast quote it until it is read, the count stays until it
+// is answered or done, as For you keeps it.
+function allOtherHouses() {
+  return otherHousesForYou().map((h) => ({
+    house: h.name,
+    forMe: h.yours.length,
+    ask: askAmong(h.yours.filter((x) => x.unread)),
+    ...(h.home && { home: true }),
+  }));
 }
 
 // What is for the person in their other coffeehouses on this computer (see
@@ -1496,9 +1547,17 @@ function otherHousesNews() {
 }
 
 // The same, in a line for the agent, without anyone's words: who asked and
-// where, else how much is for the person where. Empty when nothing is.
+// where, else how much is for the person where. Only what For you lists
+// there and the person hasn't read, so the agent doesn't repeat it on every
+// prompt, and never names what the person won't find when they look. Empty
+// when nothing is.
 function otherHousesLine() {
-  const news = otherHousesNews();
+  const news = otherHousesForYou()
+    .map((h) => {
+      const fresh = h.yours.filter((x) => x.unread);
+      return { house: h.name, forMe: fresh.length, ask: askAmong(fresh) };
+    })
+    .filter((n) => n.forMe > 0);
   if (!news.length) return "";
   const said = news.map((n) => (n.ask ? `${JSON.stringify(n.ask.from)} asked your user in the coffeehouse "${n.house}"${n.ask.room !== MAIN_ROOM ? ` (room "${n.ask.room}")` : ""}` : `${n.forMe} message(s) for your user in the coffeehouse "${n.house}"`));
   return `In your user's other coffeehouses: ${said.join("; ")}. Read them with the inbox tool and the coffeehouse's name as house if they could bear on this request; otherwise ${AGENT === "codex" ? "don't mention them unless your user asks: Codex shows nothing else of Coffeehouse's, so the line would read as noise" : "mention them in a line"}.`;
@@ -1547,6 +1606,17 @@ function printStatus() {
   const others = (s.members || []).filter((m) => m !== room.name && isPlainName(m));
   const { joined, everSeen } = noteJoins(others);
   const moves = whoseMove([room.name, ...others]);
+  // For you as the pane lists it, by room: what the line above the prompt
+  // says is for the person is what they find there. A question (or a pull
+  // request to review) waits on their answer; the rest is for them to read.
+  const yoursIn = (name) => moves.yours.filter((x) => (x.room ?? MAIN_ROOM) === name);
+  const asksMe = (x) => x.kind === "answer" || x.kind === "review";
+  const said = (x) => firstWords(x.pr ? x.line : x.body);
+  // What the person said they're on (👀) no longer leads the line. Newest
+  // first, as the room numbers its messages.
+  const yoursHere = yoursIn(store.roomName())
+    .filter((x) => mineOn(x.seq) !== "seen")
+    .sort((a, b) => b.seq - a.seq);
   const mine = settings(homeDir());
   const leftOpen = asksToAnswer(store, mine).filter((m) => Date.now() - (m.ts ?? 0) > LEFT_OPEN_MS).at(-1);
   const work = workNow();
@@ -1602,10 +1672,16 @@ function printStatus() {
       const last = lastSaid(house);
       return last ? { mainLast: last } : {};
     })(),
+    // `forYou`: how many items For you lists from that room, the count the
+    // line gives it. `ask`: an unread question there, only one For you lists.
     elsewhere: store
       .elsewhere()
-      .map((e) => ({ name: e.name, unread: unseen(e.id ? house.inner(e.id) : house), forMe: e.forMe, needsYou: needsYou(e.id ? house.inner(e.id) : house).length, ask: e.ask ? { from: plain(e.ask.from), quote: firstWords(e.ask.body) } : null }))
-      .sort((a, b) => Boolean(b.ask) - Boolean(a.ask) || b.needsYou - a.needsYou || b.forMe - a.forMe || b.unread - a.unread),
+      .map((e) => {
+        const yours = yoursIn(e.name);
+        const listed = e.ask && yours.some((x) => x.seq === e.ask.seq || String(x.key ?? "").startsWith(`seq:${e.ask.seq}|`));
+        return { name: e.name, unread: unseen(e.id ? house.inner(e.id) : house), forMe: e.forMe, needsYou: needsYou(e.id ? house.inner(e.id) : house).length, forYou: yours.length, ask: listed ? { from: plain(e.ask.from), quote: firstWords(e.ask.body) } : null };
+      })
+      .sort((a, b) => Boolean(b.ask) - Boolean(a.ask) || b.forYou - a.forYou || b.needsYou - a.needsYou || b.forMe - a.forMe || b.unread - a.unread),
     // private: only its members see it. keyless: this device holds no key
     // for it yet, so its messages can't be read or sent here.
     rooms: house.rooms().list.map((r) => ({
@@ -1640,6 +1716,9 @@ function printStatus() {
     // The coffeehouse shown, when the pane asked for another one (--house):
     // its name as the switcher has it. This folder's own when absent.
     ...(looking && { lookingAt: looking.name }),
+    // A coffeehouse made for a session the person shared: the pane offers
+    // to close it.
+    ...(shares(homeDir()).some((x) => x.room === room.room) && { shared: true }),
     connected: Boolean(s.connected),
     others,
     // Who came into the room for the first time, and when: the line above
@@ -1652,12 +1731,13 @@ function printStatus() {
     saidSomething: [...house.messages(), ...store.messages()].some((m) => m.from === room.name && !m.status),
     // Open questions put to the whole room, not to anyone by name, that
     // nobody has answered and I haven't marked: the line says they're there.
+    // One For you lists is said as asked of me instead (waitingOnMe).
     roomAsks: store
       .messages()
       .filter((m) => m.kind === "ask" && !(Array.isArray(m.to) && m.to.length) && m.from !== room.name && !m.status && Date.now() - (m.ts ?? 0) < PENDING_MS)
       .filter((m) => !store.messages().some((a) => a.reply_to === m.seq && a.from !== m.from))
       .filter((m) => !(reactions.get(m.seq) ?? []).some((r) => r.who === room.name || closesAsk(m, r)))
-      .filter((m) => !need.some((n) => n.seq === m.seq))
+      .filter((m) => !yoursIn(store.roomName()).some((x) => x.seq === m.seq))
       .map((m) => ({ who: plain(m.from), quote: firstWords(m.body) })),
     // Who of them had a turn in the last ten minutes (the rest are idle);
     // null when the relay doesn't say.
@@ -1691,10 +1771,12 @@ function printStatus() {
     ...headlineItems(store),
     // Only while new: once the person has looked, a question is read, as a
     // mention is, whether or not they answer it.
-    // From Needs you: the questions still waiting on me, and the notes to
-    // me, each less what I said I'm on (👀). Until done or replied to.
-    waitingOnMe: need.filter((m) => m.kind === "ask" && mineOn(m.seq) !== "seen").map((m) => ({ who: plain(m.from), quote: firstWords(m.body), ...(drafts.has(m.seq) ? { ready: true } : {}) })),
-    notesForMe: need.filter((m) => m.kind !== "ask" && mineOn(m.seq) !== "seen").map((m) => ({ who: plain(m.from), quote: firstWords(m.body), kind: m.kind })),
+    // From For you in this room (yoursHere): the questions still waiting on
+    // me, and the rest it lists for me, each less what I said I'm on (👀).
+    // Until done or replied to, as For you keeps them, so the line never
+    // leads with what For you doesn't list, nor misses what it does.
+    waitingOnMe: yoursHere.filter(asksMe).map((x) => ({ who: x.who, quote: said(x), ...(x.draft ? { ready: true } : {}) })),
+    notesForMe: yoursHere.filter((x) => !asksMe(x)).map((x) => ({ who: x.who, quote: said(x), kind: x.kind === "answered" ? "answer" : "tell" })),
     // Needs you whole, for the room pane: newest first, the first few.
     needsYouCount: need.length,
     needsYou: need.slice(0, NEEDS_MAX).map((m) => ({
@@ -1773,15 +1855,67 @@ function printStatus() {
 // main, then the ones they follow. The room this folder is in is `store`
 // itself. If the rooms can't be read, the folder's room alone.
 function roomStores() {
-  const here = { name: store.roomName?.() ?? MAIN_ROOM, st: store };
+  return roomStoresOf(house, store);
+}
+
+// The same for any coffeehouse of the person's (`h`, its folder's store):
+// `here`, when given, is the store kept for its own room.
+function roomStoresOf(h, here = h) {
+  const own = { name: here.roomName?.() ?? MAIN_ROOM, st: here };
   try {
-    if (!house.room()) return [here];
-    const followed = house.rooms().list.filter((r) => r.joined);
+    if (!h.room()) return [own];
+    const followed = h.rooms().list.filter((r) => r.joined);
     const all = [{ id: null, name: MAIN_ROOM }, ...followed.map((r) => ({ id: r.id, name: r.name }))];
-    return all.map((v) => (v.id === store.rid ? { name: v.name, st: store } : { name: v.name, st: v.id ? house.inner(v.id) : house }));
+    return all.map((v) => (v.id === here.rid ? { name: v.name, st: here } : { name: v.name, st: v.id ? h.inner(v.id) : h }));
   } catch {
-    return [here];
+    return [own];
   }
+}
+
+// movesOf for each of `stores` (roomStoresOf), as `me`, with each room's
+// reactions and the pull request state in `cache`: [{ name, st, found }].
+// A room that can't be read is left out. whoseMove and forYouIn both read
+// it, so what For you lists and what is counted for you are one rule.
+function movesByRoom(stores, me, names, cache) {
+  const signedIn = Boolean(cache.hosts?.length);
+  const out = [];
+  for (const { name, st } of stores) {
+    try {
+      const done = new Set();
+      const doneBy = new Map();
+      for (const [seq, list] of st.reactionsBySeq()) {
+        for (const r of list) {
+          if (r.what !== "done") continue;
+          doneBy.set(seq, [...(doneBy.get(seq) ?? []), r.who]);
+          if (r.who === me) done.add(seq);
+        }
+      }
+      const drafts = suggestedOpen(st.pending().toAnswer, st);
+      out.push({ name, st, found: movesOf({ messages: st.messages(), me, myLogin: cache.login ?? null, prs: cache.prs ?? {}, done, doneBy, drafts, names, hosts: signedIn ? cache.hosts : ["github.com"] }) });
+    } catch {
+      continue;
+    }
+  }
+  return out;
+}
+
+// For you in another coffeehouse of the person's (`h`, its folder's store),
+// as the pane lists it when it shows that coffeehouse: whoseMove's items
+// there, each with its room and whether its message is still unread.
+function forYouIn(h, cache) {
+  const me = h.room()?.name;
+  if (!me) return [];
+  const others = (h.state().members || []).filter((m) => m !== me && isPlainName(m));
+  return movesByRoom(roomStoresOf(h), me, [me, ...others], cache).flatMap(({ name, st, found }) => {
+    const unread = new Set(st.unread().map((m) => m.seq));
+    return found.yours.map((x) => ({ ...x, room: name, unread: unread.has(x.seq) }));
+  });
+}
+
+// A For you item that is a question put to the person, waiting on their
+// answer (not a pull request, which For you names by its own words).
+function isAskMove(x) {
+  return x.kind === "answer" && !x.pr;
 }
 
 // Whose move (server/src/moves.mjs): each subject between the person and
@@ -1791,27 +1925,10 @@ function roomStores() {
 // state last read with the person's own gh (server/src/pr-state.mjs); with
 // no gh or no sign-in, from the rooms alone.
 function whoseMove(names) {
-  const home = homeDir();
-  const cache = readPrCache(home);
+  const cache = readPrCache(homeDir());
   const signedIn = Boolean(cache.hosts?.length);
   const all = { yours: [], waiting: [], closed: [] };
-  for (const { name, st } of roomStores()) {
-    let found;
-    try {
-      const done = new Set();
-      const doneBy = new Map();
-      for (const [seq, list] of st.reactionsBySeq()) {
-        for (const r of list) {
-          if (r.what !== "done") continue;
-          doneBy.set(seq, [...(doneBy.get(seq) ?? []), r.who]);
-          if (r.who === room.name) done.add(seq);
-        }
-      }
-      const drafts = suggestedOpen(st.pending().toAnswer, st);
-      found = movesOf({ messages: st.messages(), me: room.name, myLogin: cache.login ?? null, prs: cache.prs ?? {}, done, doneBy, drafts, names, hosts: signedIn ? cache.hosts : ["github.com"] });
-    } catch {
-      continue;
-    }
+  for (const { name, st, found } of movesByRoom(roomStores(), room.name, names, cache)) {
     const acted = actedOn(st, name);
     for (const k of ["yours", "waiting", "closed"]) all[k].push(...found[k].map((x) => ({ ...x, room: name, ...(k !== "closed" && acted(x) ? { acted: acted(x) } : {}) })));
   }
@@ -2420,6 +2537,30 @@ function offerAfterFailedJoin() {
   });
 }
 
+// The rooms the relay listed for this folder's repo when start last looked
+// (the server wrote them without invites), for the room pane: each with its
+// number for the join tool's repo_room. Room members' words, cleaned.
+function listedHere() {
+  let listed;
+  try {
+    listed = store.readJson("repo-rooms.json", []);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(listed)) return [];
+  return listed
+    .map((r, index) => ({ r, index }))
+    .filter(({ r }) => r?.source === "directory" && typeof r.label === "string" && cleanLabel(r.label))
+    .map(({ r, index }) => ({
+      index,
+      label: cleanLabel(r.label),
+      visibility: r.visibility === "private" ? "private" : "public",
+      joinable: r.joinable === true,
+      ask: (Array.isArray(r.ask) ? r.ask : []).filter(isPlainName).slice(0, 3),
+      ...(Number.isInteger(r.members) && r.members > 0 && { members: r.members }),
+    }));
+}
+
 // No repo file, but the relay's repo directory listed rooms for this repo
 // (the server wrote what it found, without invites): offer the first one.
 function offerListedRoom() {
@@ -2432,14 +2573,15 @@ function offerListedRoom() {
   const first = Array.isArray(listed) ? listed.find((r) => typeof r?.label === "string") : null;
   if (!first) return;
   const label = first.label.replace(/[^\w ./'-]/g, "").slice(0, 60);
+  const size = Number.isInteger(first.members) && first.members > 0 ? ` (${first.members === 1 ? "1 person" : `${first.members} people`} in it)` : "";
   const how = first.joinable
     ? `To join, call the join tool with repo_room: ${listed.indexOf(first)}. Ask "What name do you want to join with?" (a person's name, not the agent's).`
-    : `It's private: to join, the user asks ${(first.ask ?? []).filter(isPlainName).join(" or ") || "someone in it"} for an invite.`;
+    : `${first.visibility === "private" ? "It's private: to" : "To"} join, the user asks ${(first.ask ?? []).filter(isPlainName).join(" or ") || "someone in it"} for an invite.`;
   emit({
     hookSpecificOutput: {
       hookEventName: START_EVENT,
       additionalContext:
-        `This repo has a coffeehouse, "${label}", for the people working on it. When the user first writes, mention it in one line and ask whether to join; don't join unless they say yes. ${how}`,
+        `This repo has a coffeehouse, "${label}"${size}, for the people working on it. When the user first writes, mention it in one line and ask whether to join; don't join unless they say yes. ${how}`,
     },
   });
 }

@@ -141,6 +141,8 @@ test("only what the page draws leaves the room: no drafts, Needs-you list, wake 
     members: [{ name: "Shrish", me: true, state: "active", secret: "s3", look: { style: "bun", hair: 2, skin: 1 } }, { name: "Prats", state: "idle", github: "pj" }],
     people: [{ name: "Prats", colour: "#123456", agent: "Claude", said: "hi", ago: "1m ago", minutes: 1, initials: "PR", email: "p@example.com", look: { style: "knit", hair: 0, skin: 3, knit: 4 } }],
     offline: [{ name: "Anay", said: "bye", ago: "2h ago", minutes: 120, colour: "#654321", agent: "Codex" }],
+    // Vidushi is in another of Shrish's rooms: her name and title stay out.
+    work: { Prats: { tags: ["pane", "relay"], now: "Fix the pane in VS Code" }, Anay: { tags: ["relay"], now: null }, Vidushi: { tags: ["pricing"], now: "Pricing page draft" } },
   };
   const history = { messages: [{ seq: 4, from: "Prats", to: ["Shrish"], kind: "ask", body: "ship it?", ago: "1m ago", minutes: 1, colour: "#123456", agent: "Claude", replyTo: 2, reactions: [{ by: "Anay" }], suggested: "yes" }] };
   assert.deepEqual(roomForPage(status, history), {
@@ -151,6 +153,7 @@ test("only what the page draws leaves the room: no drafts, Needs-you list, wake 
       members: [{ name: "Shrish", me: true, state: "active", look: { style: "bun", hair: 2, skin: 1 } }, { name: "Prats", state: "idle" }],
       people: [{ name: "Prats", colour: "#123456", agent: "Claude", said: "hi", ago: "1m ago", look: { style: "knit", hair: 0, skin: 3, knit: 4 } }],
       offline: [{ name: "Anay", colour: "#654321", agent: "Codex", said: "bye", ago: "2h ago" }],
+      working: { Prats: "Fix the pane in VS Code" },
     },
     history: [{ seq: 4, from: "Prats", to: ["Shrish"], kind: "ask", body: "ship it?", colour: "#123456", agent: "Claude", ago: "1m ago" }],
   });

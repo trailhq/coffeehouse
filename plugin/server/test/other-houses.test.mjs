@@ -248,12 +248,13 @@ test("the pane's switcher lists every other coffeehouse, quiet ones too, and can
 
   const status = hook(here, ["status", "--pane"]);
   // Every other coffeehouse, by name, the quiet one too; this one isn't listed.
-  // assign's count is its rooms' together: the question in main, and in
-  // billing (two people) Alex's message, which counts as for you there.
+  // assign's count is what its For you lists across its rooms: the question
+  // to you in main. Alex's message to everyone in billing (two people) isn't
+  // in For you, so it isn't counted for you either.
   assert.deepEqual(
     status.houses.map((h) => [h.house, h.forMe]),
     [
-      ["assign", 2],
+      ["assign", 1],
       ["site", 0],
     ],
   );
@@ -278,6 +279,11 @@ test("the pane's switcher lists every other coffeehouse, quiet ones too, and can
   assert.equal(there.name, "Me");
   assert.equal(there.needsYouCount, 1);
   assert.equal(there.needsYou[0].from, "Rushabh");
+  // What the switcher counted for assign is what its For you lists.
+  assert.deepEqual(
+    there.moves.yours.map((x) => [x.from, x.room]),
+    [["Rushabh", "main"]],
+  );
   assert.deepEqual(
     there.rooms.map((r) => [r.name, r.joined]),
     [

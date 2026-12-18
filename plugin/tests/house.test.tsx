@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, back, go, ownerOf, peopleOf, threadOf, timelineOf, titleOf, makeAgentPrompt, whoTo, sentBy } from '../hooks/house-scene'
+import { HOME, HOW_TO_HELLO, HOW_TO_PROMISES, HOW_TO_USE, back, go, ownerOf, peopleOf, threadOf, timelineOf, titleOf, makeAgentPrompt, whoTo, sentBy, repliedToOf } from '../hooks/house-scene'
 import type { Screen } from '../hooks/house-scene'
 import { roomView } from '../hooks/room-scene'
 import type { Status } from '../hooks/room-scene'
@@ -63,6 +63,19 @@ const HISTORY: Heard[] = [
   msg(190, 'Shrish', 'tell', [], 'Pane screens are in', { reactions: [{ who: 'Prats', what: 'done' }] }),
 ]
 
+test('a thread is flat, as in Slack: a reply to a reply is the first message\'s, and opening any message opens the whole thread', () => {
+  const deep = [...HISTORY, msg(209, 'Prats', 'tell', ["Rushabh's web agent"], 'Thanks, shipping it', { replyTo: 205 }), msg(211, 'Shrish', 'tell', [], 'Nice', { replyTo: 209 })]
+  for (const seq of [200, 205, 209, 211]) {
+    const t = threadOf(seq, deep)
+    expect(t.message?.seq).toBe(200)
+    expect(t.parent).toBe(null)
+    expect(t.replies.map(r => r.seq)).toEqual([205, 209, 211])
+  }
+  expect(timelineOf(deep).map(m => m.seq)).toEqual([207, 200, 194, 190])
+  // A reply to a message no longer kept starts its own thread.
+  expect(threadOf(5, [msg(5, 'Prats', 'tell', [], 'x', { replyTo: 1 })]).message?.seq).toBe(5)
+})
+
 test('an agent is the member whose name says whose it is', () => {
   const names = ['Shrish', 'Rushabh', "Rushabh's web agent", "Bob's"]
   expect(ownerOf("Rushabh's web agent", names)).toEqual({ owner: 'Rushabh', role: 'Web agent' })
@@ -113,7 +126,7 @@ test('a message shows its replies, and the timeline lists only what starts somet
   const t = threadOf(200, HISTORY)
   expect(t.message?.body).toBe('Does the landing page build?')
   expect(t.replies.map(r => r.seq)).toEqual([205])
-  expect(threadOf(205, HISTORY).parent?.seq).toBe(200)
+  expect(threadOf(205, HISTORY).message?.seq).toBe(200)
   expect(timelineOf(HISTORY).map(m => m.seq)).toEqual([207, 200, 194, 190])
   expect(whoTo(HISTORY[4]!, 'Shrish')).toEqual({ from: 'You', to: 'room' })
   expect(whoTo(msg(1, 'Prats', 'ask', ["Shrish's review agent"], 'x'), 'Shrish')).toEqual({ from: 'Prats', to: 'Your review agent' })
@@ -167,7 +180,7 @@ const PRICING_HISTORY: Heard[] = [msg(12, 'Rushabh', 'ask', ['Shrish'], 'Is the 
 
 type Kit = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>
 type Call = { tool: string; args: Record<string, unknown> }
-async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'desktop', isInteractive = true, status: Status = STATUS, kept: Record<string, unknown> = {}, history: Heard[] = HISTORY) {
+async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'desktop', isInteractive = true, status: Status = STATUS, kept: Record<string, unknown> = {}, history: Heard[] = HISTORY, pricing: Record<string, unknown> = {}) {
   const ran = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   const filled: string[] = []
   const switched: string[] = []
@@ -189,7 +202,7 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
       if (there !== 'pricing') return ran(JSON.stringify({ why: `you aren't in a coffeehouse called "${there}" on this computer` }))
       const inRoom = e.argv.find(a => a.startsWith('--room='))?.slice('--room='.length) ?? 'main'
       if (e.argv.includes('history')) return ran(JSON.stringify({ messages: PRICING_HISTORY }))
-      return ran(JSON.stringify({ ...PRICING, room: inRoom, rooms: (PRICING as unknown as { rooms: { name: string }[] }).rooms.map(r => ({ ...r, here: r.name === inRoom })) }))
+      return ran(JSON.stringify({ ...PRICING, ...pricing, room: inRoom, rooms: (PRICING as unknown as { rooms: { name: string }[] }).rooms.map(r => ({ ...r, here: r.name === inRoom })) }))
     }
     if (e.argv.includes('history')) return ran(JSON.stringify({ messages: history }))
     if (e.argv.includes('look')) {
@@ -206,7 +219,7 @@ async function house($: Kit[0], on: Kit[1], surface: 'desktop' | 'terminal' = 'd
     filled.push(e.text)
     return { isFilled: true }
   })
-  ;(on as any)('tool.list', () => ({ value: ['send', 'room', 'react', 'invite'].map(n => ({ name: `mcp__plugin_coffeehouse_coffeehouse__${n}` })) }))
+  ;(on as any)('tool.list', () => ({ value: ['send', 'room', 'react', 'invite', 'close_share'].map(n => ({ name: `mcp__plugin_coffeehouse_coffeehouse__${n}` })) }))
   on('mcp.call', (_, e) => {
     calls.push(e as unknown as Call)
     return { value: { content: [{ type: 'text', text: 'Sent.' }], isError: false } }
@@ -293,9 +306,9 @@ test('the room is a timeline: rooms as pills, oldest message first, what needs y
   // A reply sits under its message as a count, not on the line.
   expect(t).toContain('1 reply')
   expect(t).not.toContain('The landing page builds clean')
-  // What needs you carries what you can do about it: answer it here, or
-  // from the hover bar have Claude draft it, say you're on it, or done.
-  expect(await ui.find({ type: 'Button', key: 'tl-194-reply' })).toBeTruthy()
+  // What needs you carries what you can do about it, all on the hover bar:
+  // reply, have Claude draft it, say you're on it, or done.
+  expect(await ui.find({ type: 'Button', key: 'tl-194-re' })).toBeTruthy()
   expect(await ui.find({ type: 'Button', key: 'tl-194-draft' })).toBeTruthy()
   expect(await ui.find({ type: 'Button', key: 'tl-194-seen' })).toBeTruthy()
   expect(await ui.find({ type: 'Button', key: 'tl-194-done' })).toBeTruthy()
@@ -326,7 +339,7 @@ test('what went out without asking is listed at home under Sent for you, and not
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const t = await texts(ui)
   expect(t).toContain('Sent for you')
-  expect(t).toContain('→ Anay: Please review PR 193.')
+  expect(t).toContain('You → Anay in #general: Please review PR 193.')
 })
 test('with nothing sent, there is no Sent for you', async ($, on) => {
   await house($, on, 'desktop', true, { ...STATUS, moves: MOVES } as unknown as Status)
@@ -412,7 +425,10 @@ test('every screen opens from the room in one press and goes back to it', async 
   await pressKeyed(ui, 'tl-200')
   expect(await ui.find({ type: 'Markdown', text: /Does the landing page build/ })).toBeTruthy()
   expect(await texts(ui)).toContain('‹ Back')
-  expect(await texts(ui)).toContain('The landing page builds clean')
+  expect(await ui.find({ type: 'Markdown', text: /The landing page builds clean/ })).toBeTruthy()
+  // The opened message has the room's hover bar, less Reply (the box is the reply).
+  expect(await ui.find({ type: 'Button', key: 'msg-bar-done' })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'msg-bar-draft' })).toBeTruthy()
   await pressKeyed(ui, 'back')
   expect(await texts(ui)).toContain(LAUNCH)
   // The faces open Who's here in place, and close it again.
@@ -420,11 +436,13 @@ test('every screen opens from the room in one press and goes back to it', async 
   expect(await texts(ui)).toContain('New agent')
   await pressKeyed(ui, 'to-people')
   expect(await texts(ui)).toContain(LAUNCH)
-  // Add people and New room are sheets with ✕.
+  // Add people and New room are sheets with no ✕: Esc closes them, and so
+  // does their own button pressed again.
   await pressKeyed(ui, 'invite-top')
   expect(await texts(ui)).toContain('Add people to #general')
   expect(await texts(ui)).toContain(LAUNCH)
-  await pressKeyed(ui, 'close')
+  expect(await ui.find({ type: 'Button', key: 'close' })).toBeFalsy()
+  await pressKeyed(ui, 'invite-top')
   expect(await texts(ui)).not.toContain('Add people to #general')
   // ▾ lists every room in a small menu over the room; one not joined is
   // looked into before joining.
@@ -436,7 +454,8 @@ test('every screen opens from the room in one press and goes back to it', async 
   await pressKeyed(ui, 'peek-back')
   await pressKeyed(ui, 'new-room')
   expect(await ui.find({ type: 'Input', key: 'room-name' })).toBeTruthy()
-  await pressKeyed(ui, 'close')
+  await pressKeyed(ui, 'new-room')
+  expect(await ui.find({ type: 'Input', key: 'room-name' })).toBeFalsy()
   await pressKeyed(ui, 'to-rooms')
   t = await texts(ui)
   expect(t).toContain(LAUNCH)
@@ -532,15 +551,18 @@ test('the message box sends what was typed: to the room, as a reply, and as an a
   expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'tell', body: 'Pane timeline is in', room: 'general' } })
   // Answer on a question opens a box right under it; what is sent there
   // answers it, and the box goes.
-  await pressKeyed(ui, 'tl-194-reply')
+  await pressKeyed(ui, 'tl-194-re')
   expect(await ui.find({ type: 'Input', key: 'reply-194' })).toBeTruthy()
   await ui.input({ key: 'reply-194', text: 'Yes, after lunch' })
   expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'answer', reply_to: 194, body: 'Yes, after lunch' } })
   expect(await ui.find({ type: 'Input', key: 'reply-194' })).toBeFalsy()
-  // ↩ Reply on any other message does the same, and ✕ puts it away.
+  // ↩ Reply on any other message does the same. It has no ✕: Esc puts it
+  // away, and so does pressing elsewhere, such as opening a message.
   await pressKeyed(ui, 'tl-207-re')
   expect(await ui.find({ type: 'Input', key: 'reply-207' })).toBeTruthy()
-  await pressKeyed(ui, 'stop-reply')
+  expect(await ui.find({ type: 'Button', key: 'stop-reply' })).toBeFalsy()
+  await pressKeyed(ui, 'tl-200')
+  await pressKeyed(ui, 'back')
   expect(await ui.find({ type: 'Input', key: 'reply-207' })).toBeFalsy()
   await pressKeyed(ui, 'tl-207-re')
   await ui.input({ key: 'reply-207', text: 'Reading it now' })
@@ -692,10 +714,16 @@ test('with Characters on, Settings lets you pick your own character, kept and un
   expect(await ui.find({ type: 'Button', key: 'look-reset' })).toBeFalsy()
 })
 
-test('the name in the top row switches coffeehouse, with a count of what is for you in the others; ▾ stays rooms', async ($, on) => {
+test('the name in the top row switches coffeehouse, with a dot when something is for you in the others; ▾ stays rooms', async ($, on) => {
   await house($, on, 'desktop', true, WITH_HOUSES)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  // The count sits beside the name alone: no banner under the top row.
+  // Beside the name, a dot and not the count: a count there reads as this
+  // coffeehouse's, while it is the others'. The name's label still says it.
+  expect((await texts(ui)).slice(0, 3)).toEqual(['work', '●', 'Visit your coffeehouse'])
+  expect((await texts(ui)).filter(t => t === '●')).toHaveLength(1)
+  const name = (await ui.findAll({ type: 'Button' })).find(b => /^to-houses(~\d+)?$/.test(String(b.key))) as { props?: { label?: string } } | undefined
+  expect(name?.props?.label).toBe('Your coffeehouses, 2 for you in the others')
+  // Nothing beside the name either: no banner under the top row.
   expect(await texts(ui)).not.toContain('2 for you in pricing')
   // ▾ lists this coffeehouse's rooms and nothing else.
   await pressKeyed(ui, 'to-rooms')
@@ -710,9 +738,22 @@ test('the name in the top row switches coffeehouse, with a count of what is for 
   expect(listed).toContain('✓')
   expect(listed).not.toContain('Quiet')
   expect(await ui.find({ type: 'Button', key: 'house-pricing' })).toBeTruthy()
+  // The menu gives each its own count, so the dot goes while it's open.
+  expect(await texts(ui)).not.toContain('●')
   // The name again closes it.
   await pressKeyed(ui, 'to-houses')
   expect(await ui.find({ type: 'Box', key: 'houses-menu' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('no dot beside the name when nothing is for you in the other coffeehouses', async ($, on) => {
+  const others = (WITH_HOUSES as unknown as { houses: Record<string, unknown>[] }).houses
+  await house($, on, 'desktop', true, { ...WITH_HOUSES, houses: others.map(o => ({ ...o, forMe: 0, ask: null })) } as unknown as Status)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await texts(ui)).not.toContain('●')
+  const name = (await ui.findAll({ type: 'Button' })).find(b => /^to-houses(~\d+)?$/.test(String(b.key))) as { props?: { label?: string } } | undefined
+  expect(name).toBeTruthy()
+  expect(name?.props?.label).toBe('Your coffeehouses')
   await ui.unmount()
 })
 
@@ -934,5 +975,51 @@ test("the guide is this folder's coffeehouse's: while another is on screen, ? is
   await pressKeyed(ui, 'house-pricing')
   expect(await texts(ui)).toContain('#billing')
   expect((await ui.findAll({ type: 'Button' })).some(b => /^howto/.test(String(b.key)))).toBe(false)
+  await ui.unmount()
+})
+
+test("a shared session's coffeehouse can be closed from the pane, and the pane goes back to this folder's", async ($, on) => {
+  const { calls, toasts } = await house($, on, 'desktop', true, WITH_HOUSES, {}, HISTORY, { shared: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', key: 'close-share' })).toBeFalsy()
+  await pressKeyed(ui, 'to-houses')
+  await pressKeyed(ui, 'house-pricing')
+  await pressKeyed(ui, 'close-share')
+  expect(calls.at(-1)).toMatchObject({ tool: 'close_share', args: { share: 'pricing' } })
+  expect(toasts.at(-1)).toBe('Sent.')
+  expect(await texts(ui)).toContain('#general')
+  await ui.unmount()
+})
+
+test('a coffeehouse that is no shared session offers no Close shared session', async ($, on) => {
+  await house($, on, 'desktop', true, WITH_HOUSES)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await pressKeyed(ui, 'to-houses')
+  await pressKeyed(ui, 'house-pricing')
+  expect(await ui.find({ type: 'Button', key: 'close-share' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('a reply away from its thread knows whose message it answers', () => {
+  const heard = [
+    { seq: 1, from: 'Rushabh' },
+    { seq: 2, from: 'Prats', replyTo: 1 },
+    { seq: 3, from: 'Shubhra', replyTo: 99 },
+  ]
+  expect(repliedToOf(2, heard)).toBe('Rushabh')
+  expect(repliedToOf(1, heard)).toBe(null)
+  // The message it answers isn't held here: what needs-you kept of it.
+  expect(repliedToOf(3, heard, { from: 'Vidushi' })).toBe('Vidushi')
+  expect(repliedToOf(3, heard)).toBe(null)
+})
+
+test('your own message you wait on someone for gets Nudge and Done on its hover bar', async ($, on) => {
+  const waiting = { ...MOVES, waiting: [{ key: 'seq:190|Prats', seq: 190, who: 'Prats', kind: 'waiting', line: 'Pane screens are in', ago: '1d', body: 'Pane screens are in' }] }
+  await house($, on, 'desktop', true, { ...STATUS, moves: waiting } as unknown as Status)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // Opened from its row under Waiting on.
+  await pressKeyed(ui, 'mv-seq_190_Prats')
+  expect(await ui.find({ type: 'Button', key: 'msg-bar-nudge' })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'msg-bar-stop' })).toBeTruthy()
   await ui.unmount()
 })
