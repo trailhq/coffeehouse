@@ -20,21 +20,7 @@ export default {
       { "action": "look-toggle", "reason": "Your character: the picker is pictures of you, and the terminal draws initials, never characters." }
     ],
     "gap": [
-      { "action": "invite-top|visit-top", "reason": "+ Invite and Visit your coffeehouse sit in the top row on desktop; the terminal has them only under Settings, a press further." },
-      { "action": "mv-.+-t-re", "reason": "Reply on a For you or Waiting on row is on its hover bar; the terminal has to open the item first." },
-      { "action": "mv-.+-t-seen", "reason": "On it on a For you row is on its hover bar only; the terminal has no On it for it." },
-      { "action": "mv-.+-t-done", "reason": "Done on a For you row, and Done (stop waiting) on a Waiting on row, are on the hover bar only." },
-      { "action": "mv-.+-t-nudge", "reason": "Nudge on a Waiting on row is on the hover bar only." },
-      { "action": "pc-.+-ping", "reason": "Ask from a face in Here's what's up; the terminal opens the person, then Ask, a press further." },
-      { "action": "pc-Shrish", "reason": "Your own face in Here's what's up opens your page; the terminal's line of names leaves you out." },
-      { "action": "msg-bar-seen", "reason": "On it on an opened message or item is on the hover bar only; the terminal has it only on a message for you without Whose move." },
-      { "action": "msg-bar-draft", "reason": "Draft on an opened message is on the hover bar only; the terminal has it only on an opened For you ask." },
-      { "action": "msg-bar-done", "screens": ["message not for you, opened"], "reason": "Done on an opened message that isn't for you is on the hover bar only." },
-      { "action": "msg-bar-nudge|msg-bar-stop", "reason": "Nudge and Done (stop waiting) on an opened Waiting on item are on the hover bar only: the terminal shows Back and the box." },
-      { "action": "re-\\d+-bar-(done|seen)", "reason": "On it and Done on a reply in an opened thread are on the hover bar only." },
-      { "action": "tl-\\d+-(re|draft|seen|done)", "reason": "Reply, Draft, On it and Done on a timeline message are on the hover bar; the terminal has Reply, Draft and Done under messages for you only, and On it nowhere." },
-      { "action": "pr-\\d+-(re|draft|seen|done)", "reason": "Reply, Draft, On it and Done on a message in a person's page are on the hover bar only." },
-      { "action": "p-.+-ask", "screens": ["who's here"], "reason": "Ask on each row of Who's here; the terminal has Ask on the person's page, a press further." }
+      { "action": "p-.+-ask", "screens": ["who's here"], "reason": "Ask on each row of Who's here; the terminal has Ask on the person's page, a press further. Kept off the terminal's rows on purpose (a button on every row is noise there); the owner decides." }
     ]
   },
   "room": {
@@ -92,11 +78,6 @@ export default {
     {
       "file": "house.test.tsx",
       "test": "a reply box left open closes when the pane opens again",
-      "reason": "not yet covered on terminal"
-    },
-    {
-      "file": "house.test.tsx",
-      "test": "Done on a Waiting on item hides it on this computer, sends nothing, and holds next time",
       "reason": "not yet covered on terminal"
     },
     {
@@ -187,11 +168,6 @@ export default {
     {
       "file": "house.test.tsx",
       "test": "a coffeehouse that is no shared session offers no Close shared session",
-      "reason": "not yet covered on terminal"
-    },
-    {
-      "file": "house.test.tsx",
-      "test": "your own message you wait on someone for gets Nudge and Done on its hover bar",
       "reason": "not yet covered on terminal"
     },
     {
