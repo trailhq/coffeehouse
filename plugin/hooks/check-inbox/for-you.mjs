@@ -58,8 +58,37 @@ function onStarted() {
   }
 }
 
+// Messages to a whole room that the person cleared from For you with Done,
+// kept on this machine (cleared.json, "<room>#<seq>": when). Nothing is
+// sent: the sender isn't told, and a question to the room stays open for
+// everyone else.
+function clearedIn(h) {
+  try {
+    const kept = h.readJson("cleared.json", {});
+    return kept && typeof kept === "object" && !Array.isArray(kept) ? kept : {};
+  } catch {
+    return {};
+  }
+}
+
+// `cleared <room> <seq>`: Done, pressed on a room message's row in the pane.
+function onCleared() {
+  if (!room) return;
+  try {
+    const [, where, seqText] = args;
+    const seq = Number(seqText);
+    if (!isRoomName(where ?? "") || !Number.isInteger(seq) || seq <= 0) return;
+    const kept = clearedIn(house);
+    kept[`${where}#${seq}`] = Date.now();
+    const newest = Object.entries(kept).filter(([, at]) => Number.isFinite(at)).sort((a, b) => b[1] - a[1]).slice(0, 500);
+    house.writeJson("cleared.json", Object.fromEntries(newest));
+  } catch {
+    // Never worth failing the pane for: the row stays, and Done can be pressed again.
+  }
+}
+
 // The events this module answers, for check-inbox.mjs to look up.
-export const events = { prs: onPrs, work: onWork, started: onStarted };
+export const events = { prs: onPrs, work: onWork, started: onStarted, cleared: onCleared };
 
 // Claude waiting on the person in a chat working on an ask (a permission
 // question, or a question for them): For you says Needs input.
@@ -222,7 +251,7 @@ function roomStoresOf(h, here = h) {
 // reactions and the pull request state in `cache`: [{ name, st, found }].
 // A room that can't be read is left out. whoseMove and forYouIn both read
 // it, so what For you lists and what is counted for you are one rule.
-function movesByRoom(stores, me, names, cache) {
+function movesByRoom(stores, me, names, cache, clearedHere = {}) {
   const signedIn = Boolean(cache.hosts?.length);
   const out = [];
   for (const { name, st } of stores) {
@@ -237,7 +266,9 @@ function movesByRoom(stores, me, names, cache) {
         }
       }
       const drafts = suggestedOpen(st.pending().toAnswer, st);
-      out.push({ name, st, found: movesOf({ messages: st.messages(), me, myLogin: cache.login ?? null, prs: cache.prs ?? {}, done, doneBy, drafts, names, hosts: signedIn ? cache.hosts : ["github.com"] }) });
+      // What the person cleared in this room (clearedIn), by message number.
+      const cleared = new Set(Object.keys(clearedHere).filter((k) => k.startsWith(`${name}#`)).map((k) => Number(k.slice(name.length + 1))));
+      out.push({ name, st, found: movesOf({ messages: st.messages(), me, myLogin: cache.login ?? null, prs: cache.prs ?? {}, done, doneBy, cleared, drafts, names, hosts: signedIn ? cache.hosts : ["github.com"] }) });
     } catch {
       continue;
     }
@@ -252,7 +283,7 @@ function forYouIn(h, cache) {
   const me = h.room()?.name;
   if (!me) return [];
   const others = (h.state().members || []).filter((m) => m !== me && isPlainName(m));
-  return movesByRoom(roomStoresOf(h), me, [me, ...others], cache).flatMap(({ name, st, found }) => {
+  return movesByRoom(roomStoresOf(h), me, [me, ...others], cache, clearedIn(h)).flatMap(({ name, st, found }) => {
     const unread = new Set(st.unread().map((m) => m.seq));
     return found.yours.map((x) => ({ ...x, room: name, unread: unread.has(x.seq) }));
   });
@@ -274,7 +305,7 @@ export function whoseMove(names) {
   const cache = readPrCache(homeDir());
   const signedIn = Boolean(cache.hosts?.length);
   const all = { yours: [], waiting: [], closed: [] };
-  for (const { name, st, found } of movesByRoom(roomStores(), room.name, names, cache)) {
+  for (const { name, st, found } of movesByRoom(roomStores(), room.name, names, cache, clearedIn(house))) {
     const acted = actedOn(st, name);
     for (const k of ["yours", "waiting", "closed"]) all[k].push(...found[k].map((x) => ({ ...x, room: name, ...(k !== "closed" && acted(x) ? { acted: acted(x) } : {}) })));
   }

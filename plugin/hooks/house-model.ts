@@ -61,6 +61,9 @@ export type Actions = {
   // Generate an invite, and Generate another: shows the next invite and
   // copies it, in one press.
   generateInvite: (press: UiPressArgument) => void
+  // Done on a message to the whole room: it leaves the person's For you,
+  // and nothing is sent (no reaction, so nobody else's list changes).
+  clearRoom: (x: Move) => void
   // Copies an earlier invite again, from Sent, still open.
   copySent: (n: number, press: UiPressArgument) => void
   // A question to try on someone who just sat down: it goes in the box at
@@ -351,7 +354,15 @@ function moveTools(c: Ctx, act: Actions, x: Move, id: string, waiting: boolean):
         action(`${id}-t-nudge`, `Nudge ${x.who}: your Claude drafts a follow-up`, 'Nudge', 'nudge', () => act.fill(`Draft a follow-up to my ${x.kind === 'waiting' ? 'question' : 'message'} #${x.seq}${x.room ? ` in #${x.room}` : ''}, for ${x.who}`)),
         action(`${id}-t-done`, `Done: you're not waiting on ${x.who} any more`, 'Done', 'done', () => act.stopWaiting(x)),
       ]
-    : [
+    : x.toRoom
+      ? // A message to the whole room: Done is the person's own tidying. A
+        // ✓ would tell the sender, and close a question for everyone else.
+        [
+          action(`${id}-t-re`, `Reply to ${m.from}`, 'Reply', 'reply', () => reply(m)),
+          action(`${id}-t-seen`, `On it: tell ${m.from} you're on it`, 'On it', 'seen', () => act.react(there, 'seen')),
+          action(`${id}-t-done`, `Done: clear it from For you. Nothing is sent to ${m.from}`, 'Done', 'done', () => act.clearRoom(x)),
+        ]
+      : [
         action(`${id}-t-re`, `Reply to ${m.from}`, 'Reply', 'reply', () => reply(m)),
         action(`${id}-t-seen`, `On it: tell ${m.from} you're on it`, 'On it', 'seen', () => act.react(there, 'seen')),
         action(`${id}-t-done`, `Done: tell ${m.from} it's done`, 'Done', 'done', () => act.react(there, 'done')),
@@ -467,14 +478,21 @@ function saidSince(heard: readonly { at?: number }[], since: number | null | und
   return typeof since === 'number' && heard.some(h => typeof h.at === 'number' && h.at >= since)
 }
 
+// What For you and Waiting on hold that is the person's own business: a
+// message to the whole room isn't (For you lists a day of them, and a room
+// someone has just joined is full of them). One said since they came ends
+// the welcome by saidSince, as any message does.
+type Rows = { yours: readonly { toRoom?: boolean }[]; waiting: readonly unknown[] }
+const theirOwn = (moves: Rows): boolean => moves.yours.some(x => !x.toRoom) || moves.waiting.length > 0
+
 // A teammate just sat down in a coffeehouse where nobody else was: who, for
 // the arrival screen. Null once anyone else is here too, or anything is
 // for the person or waiting on someone: home says those as it always does.
 // Decided here, once, for every surface.
 // `since` and `heard`: any message in the room since they sat down ends it
 // too, whoever said it. The welcome is for a room nobody has spoken in yet.
-export function arrivalOf(arrived: readonly string[] | undefined, people: People, moves: { yours: readonly unknown[]; waiting: readonly unknown[] } | null, since?: number, heard: readonly { at?: number }[] = []): string[] | null {
-  if (!arrived?.length || !moves || moves.yours.length || moves.waiting.length || people.offline.length) return null
+export function arrivalOf(arrived: readonly string[] | undefined, people: People, moves: Rows | null, since?: number, heard: readonly { at?: number }[] = []): string[] | null {
+  if (!arrived?.length || !moves || theirOwn(moves) || people.offline.length) return null
   if (saidSince(heard, since)) return null
   const humans = people.others.filter(o => !o.isAgent && !o.ghost)
   if (!humans.length || !humans.every(o => arrived.includes(o.name))) return null
@@ -482,7 +500,10 @@ export function arrivalOf(arrived: readonly string[] | undefined, people: People
 }
 
 // The person just joined this coffeehouse: who is in it, whoever invited
-// them first, for the "You're in" screen; none when nobody else is. Null
+// them first, for the "You're in" screen; none when nobody else is. Whoever
+// invited them is named only while the lists show them (here now, or heard
+// from this week): nobody is told when a member leaves, so someone the
+// lists don't show can't be said to be in. Null
 // once it has been a while, or anything is for the person or waiting on
 // someone: home says those as it always does. Decided here, once, for
 // every surface.
@@ -491,21 +512,15 @@ export function joinedOf(
   joinedAt: number | null | undefined,
   invitedBy: string | undefined,
   people: People,
-  memberCount: number | null,
-  moves: { yours: readonly unknown[]; waiting: readonly unknown[] } | null,
+  moves: Rows | null,
   now = Date.now(),
   heard: readonly { at?: number }[] = [],
 ): string[] | null {
-  if (!joinedAt || now - joinedAt > JOINED_HOURS * 60 * 60 * 1000 || !moves || moves.yours.length || moves.waiting.length) return null
+  if (!joinedAt || now - joinedAt > JOINED_HOURS * 60 * 60 * 1000 || !moves || theirOwn(moves)) return null
   // Any message in the room since they joined, whoever said it: home takes over.
   if (saidSince(heard, joinedAt)) return null
   const names = [...new Set([...people.others, ...people.offline].filter(o => !o.isAgent && !o.ghost).map(o => o.name))]
-  // Whoever invited them may be away and have said nothing yet, so the
-  // lists don't have them: they are still in while the coffeehouse counts
-  // someone the lists don't. Once everyone counted is listed and they are
-  // not among them, they have left, and aren't named as in.
-  const listed = new Set([...people.others, ...people.offline].map(o => o.name)).size
-  const host = invitedBy && invitedBy !== people.me?.name && (names.includes(invitedBy) || (memberCount ?? 0) > listed + 1) ? invitedBy : null
+  const host = invitedBy && invitedBy !== people.me?.name && names.includes(invitedBy) ? invitedBy : null
   return host ? [host, ...names.filter(n => n !== host)] : names
 }
 
@@ -516,7 +531,7 @@ export function homeModel(c: Ctx, act: Actions): HomeModel {
     reconnecting: !d.view.connected,
     alone: d.people.others.length === 0 && d.people.offline.length === 0,
     arriving: arrivalOf(d.view.arrived, d.people, mv, d.view.arrivedAt, d.heard) !== null,
-    joined: (joinedOf(d.joinedAt, d.view.invitedBy, d.people, d.view.memberCount, mv, Date.now(), d.heard)?.length ?? 0) > 0,
+    joined: (joinedOf(d.joinedAt, d.view.invitedBy, d.people, mv, Date.now(), d.heard)?.length ?? 0) > 0,
     yours: mv.yours.map((x, i) => moveItem(c, act, x, false, i === 0)),
     waiting: mv.waiting.map(x => moveItem(c, act, x, true)),
     // In auto, what went out today without asking first: who it went to

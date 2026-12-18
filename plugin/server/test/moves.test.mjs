@@ -78,6 +78,10 @@ test("a message to the whole room is everyone else's to read for a day, and a re
   // Until I reply to it, mark it done, or a day passes.
   assert.deepEqual(moves([note, msg("Sam", [], "Shipping the pane.", { kind: "tell", reply_to: note.seq })]).yours, []);
   assert.deepEqual(moves([note], { done: new Set([note.seq]) }).yours, []);
+  // Cleared from For you on this machine (the pane's Done on its row):
+  // gone for me, and nothing about it was sent.
+  assert.deepEqual(moves([note], { cleared: new Set([note.seq]) }).yours, []);
+  assert.equal(moves([note], { cleared: new Set([note.seq + 1]) }).yours.length, 1);
   assert.equal(moves([{ ...note, ts: NOW - 23 * HOUR }]).yours.length, 1);
   assert.deepEqual(moves([{ ...note, ts: NOW - 25 * HOUR }]).yours, []);
   // A question to the room says so, and leaves once anyone answers it or
@@ -87,6 +91,7 @@ test("a message to the whole room is everyone else's to read for a day, and a re
   assert.deepEqual(moves([ask, msg("Rushabh", [], "The waitlist table.", { kind: "answer", reply_to: ask.seq })]).yours, []);
   assert.deepEqual(moves([ask], { doneBy: new Map([[ask.seq, ["Rushabh"]]]) }).yours, []);
   assert.equal(moves([ask], { doneBy: new Map([[ask.seq, ["Prats"]]]) }).yours.length, 1);
+  assert.deepEqual(moves([ask], { cleared: new Set([ask.seq]) }).yours, []);
   // Never a question waiting on me by name, and nothing I wait on.
   assert.equal(moves([ask, note]).yours.some((x) => x.kind === "answer"), false);
   assert.deepEqual(moves([ask, note]).waiting, []);

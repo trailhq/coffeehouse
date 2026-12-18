@@ -149,6 +149,13 @@ async function keepReplied($: EngineInterface, v: RoomView | null, seq: number, 
 const STOPPED_KEY = 'houseStopped'
 const stopped = atom({ plugin: 'coffeehouse', key: 'houseStopped' } as const, [] as string[])
 const stopId = (house: string | null, x: Move) => [house ?? '', x.room ?? '', x.key, x.seq].join('|')
+// Done on a message to the whole room: noted on this machine (check-inbox's
+// `cleared`), so it leaves For you and its counts. Nothing is sent.
+async function clearRoom($: EngineInterface, x: Move): Promise<void> {
+  const v = await read($, viewing)
+  await checkInbox($, ['cleared', x.room ?? 'main', String(x.seq), ...(v ? [`--house=${v.house}`] : [])]).catch(() => undefined)
+  await poll($)
+}
 async function stopWaiting($: EngineInterface, x: Move): Promise<void> {
   const id = stopId((await read($, viewing))?.house ?? null, x)
   const next = [...(await read($, stopped)).filter(s => s !== id), id].slice(-200)
@@ -1340,7 +1347,9 @@ async function changed($: EngineInterface, said: string, entered = false, joined
   const made = inviteMessages(said)
   // Joined from the chat: a folder that was in no coffeehouse and now is.
   if (joined && entered && (await read($, view))?.kind !== 'room' && (await readView($)).kind === 'room') await update($, joinedAt, () => Date.now())
-  await update($, invite, () => (made ? { ...made, oneTime: /works once/.test(said) } : null))
+  // With its number and when it was made, as the pane's own start gives it:
+  // a one-time invite is put away once its hours are up.
+  await update($, invite, () => (made ? { ...made, oneTime: /works once/.test(said), n: 1, madeAt: Date.now() } : null))
   await update($, copied, () => false)
   // Started or joined from the chat: in the app, where the pane docks beside
   // the chat, it opens by itself, as it does when a session starts in a
@@ -1682,6 +1691,7 @@ export const houseHooks: Hooks = on => {
           })(),
         react: (m, what) => void react($, m, what),
         stopWaiting: x => void stopWaiting($, x),
+        clearRoom: x => void clearRoom($, x),
         // In another coffeehouse, the words for Claude say which.
         chat: m => void fill($, replyStart(m.from, m.kind, m.seq, m.from === me).replace(/ with: $/, `${there} with: `)),
         draft: m =>

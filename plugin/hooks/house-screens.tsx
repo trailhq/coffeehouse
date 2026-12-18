@@ -238,7 +238,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // terminal the same words and presses.
   const arriving = arrivalOf(view.arrived, people, moves, view.arrivedAt, heard)
   // The person just joined: who is in with them (none when nobody is).
-  const joined = joinedOf(d.joinedAt, view.invitedBy, people, view.memberCount, moves, Date.now(), heard)
+  const joined = joinedOf(d.joinedAt, view.invitedBy, people, moves, Date.now(), heard)
   const TRY_ASKING = ['What are you working on?', 'Has anyone tried this before?']
   // Three or more in: the fuller café, a table each. You first, then the
   // names as given (whoever invited you leads them), six tables in all and

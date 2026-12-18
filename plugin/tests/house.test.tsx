@@ -444,6 +444,29 @@ for (const surface of ['desktop', 'terminal'] as const) {
     expect(said.findIndex(t => t.includes("hey guys, what's happening"))).toBeGreaterThan(to)
     await ui.unmount()
   })
+
+  test(`Done on a message to the whole room clears it for you alone: nothing is sent (${surface})`, async ($, on) => {
+    const moves = {
+      ...MOVES,
+      yours: [{ key: 'room:201|Linda', seq: 201, who: 'Linda', from: 'Linda', kind: 'note', toRoom: true, asks: true, line: 'Where should signups go?', ago: '1m', body: 'Where should signups go?' }],
+      waiting: [],
+    }
+    const cleared: string[][] = []
+    const { calls } = await house($, on, surface, true, { ...STATUS, moves } as unknown as Status, {}, HISTORY, {}, {
+      steps: argv => {
+        if (!argv.includes('cleared')) return undefined
+        cleared.push(argv.slice(argv.indexOf('cleared') + 1))
+        return { ok: true }
+      },
+    })
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'mv-room_201_Linda-t-done')
+    // Noted on this machine, by its room and number. No ✓ goes to Linda,
+    // which would also close her question for everyone else.
+    expect(cleared).toEqual([['main', '201']])
+    expect(calls.filter(c => c.tool === 'react')).toHaveLength(0)
+    await ui.unmount()
+  })
 }
 
 test('what went out without asking is listed at home under Sent for you, and nothing is drawn when there is none', async ($, on) => {
@@ -1668,17 +1691,24 @@ test('the joined screen names who is in: whoever invited you first, unless they 
   const moves = { yours: [], waiting: [] }
   const now = Date.now()
   // Whoever invited you leads, and the others follow.
-  expect(joinedOf(now, 'Vidushi', people(['Kavya', 'Vidushi']), 3, moves)).toEqual(['Vidushi', 'Kavya'])
-  // Away and not listed yet, they are still in: the coffeehouse counts one more than the lists do.
-  expect(joinedOf(now, 'Vidushi', people([]), 2, moves)).toEqual(['Vidushi'])
-  // Everyone counted is listed and they aren't among them: they left.
-  expect(joinedOf(now, 'Vidushi', people(['Kavya']), 2, moves)).toEqual(['Kavya'])
+  expect(joinedOf(now, 'Vidushi', people(['Kavya', 'Vidushi']), moves)).toEqual(['Vidushi', 'Kavya'])
+  // Not in the lists (gone, or away having said nothing): nobody is told
+  // when a member leaves, so they aren't named as in.
+  expect(joinedOf(now, 'Vidushi', people([]), moves)).toEqual([])
+  expect(joinedOf(now, 'Vidushi', people(['Kavya']), moves)).toEqual(['Kavya'])
   // Any message in the room since you joined, whoever said it, and home
   // takes over. What was said before you joined doesn't count, nor does a
   // message with no time on it (an older script's).
   const joinedAt = now - 60_000
-  expect(joinedOf(joinedAt, 'Vidushi', people(['Vidushi']), 2, moves, now, [{ at: joinedAt - 5_000 }, {}])).toEqual(['Vidushi'])
-  expect(joinedOf(joinedAt, 'Vidushi', people(['Vidushi']), 2, moves, now, [{ at: joinedAt + 5_000 }])).toBeNull()
+  expect(joinedOf(joinedAt, 'Vidushi', people(['Vidushi']), moves, now, [{ at: joinedAt - 5_000 }, {}])).toEqual(['Vidushi'])
+  expect(joinedOf(joinedAt, 'Vidushi', people(['Vidushi']), moves, now, [{ at: joinedAt + 5_000 }])).toBeNull()
+  // A coffeehouse that was talking before you joined: the day of room
+  // messages For you lists aren't yours alone, so the welcome still shows.
+  // Something for you by name is, and home takes over.
+  const roomRow = { toRoom: true }
+  expect(joinedOf(now, 'Vidushi', people(['Vidushi']), { yours: [roomRow, roomRow], waiting: [] })).toEqual(['Vidushi'])
+  expect(joinedOf(now, 'Vidushi', people(['Vidushi']), { yours: [roomRow, {}], waiting: [] })).toBeNull()
+  expect(joinedOf(now, 'Vidushi', people(['Vidushi']), { yours: [], waiting: [{}] })).toBeNull()
   // The same for the one who was here first, from when the teammate sat down.
   expect(arrivalOf(['Priya'], people(['Priya']), moves, joinedAt, [{ at: joinedAt - 5_000 }])).toEqual(['Priya'])
   expect(arrivalOf(['Priya'], people(['Priya']), moves, joinedAt, [{ at: joinedAt + 5_000 }])).toBeNull()
