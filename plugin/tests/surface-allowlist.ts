@@ -35,16 +35,6 @@ export default {
     },
     {
       "file": "house.test.tsx",
-      "test": "what went out without asking is listed at home under Sent for you, and nothing is drawn when there is none",
-      "reason": "not yet covered on terminal"
-    },
-    {
-      "file": "house.test.tsx",
-      "test": "with nothing sent, there is no Sent for you",
-      "reason": "not yet covered on terminal"
-    },
-    {
-      "file": "house.test.tsx",
       "test": "with Whose move, the coffeehouse is home: what is happening, your moves, what waits, what closed, then the rooms",
       "reason": "not yet covered on terminal"
     },

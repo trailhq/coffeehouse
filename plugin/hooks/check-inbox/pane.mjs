@@ -2,6 +2,7 @@
 // marks of what the person has seen, and drafts kept for them.
 
 import { plainLook } from "../../server/src/badge.mjs";
+import { clearSentForYou } from "../../server/src/mode.mjs";
 import { queueGuideEvent } from "../../server/src/guide-events.mjs";
 import { clearAnswered, noteAnswered } from "../../server/src/inbox.mjs";
 import { publishRoom, roomsHere, unlistRoom } from "../../server/src/rooms.mjs";
@@ -126,8 +127,15 @@ function onWelcomed() {
   emit({ ok: Boolean(room) });
 }
 
+// Clear and Clear all on Sent for you: off the person's list, on this
+// computer (mode.mjs's clearSentForYou). Args: the message, and "older" for
+// every one up to it.
+function onClearSent() {
+  emit({ ok: Boolean(room) && clearSentForYou(store, Number(args[1]), { older: args[2] === "older" }) });
+}
+
 // The events this module answers, for check-inbox.mjs to look up.
-export const events = { rooms: onRooms, "share-context": onShareContext, publish: onPublish, unlist: onUnlist, switch: onSwitch, "note-offer": onNoteOffer, guide: onGuide, look: onLook, "replies-read": onLooked, looked: onLooked, later: onLater, "undo-later": onLater, suggest: onSuggest, answered: onAnswered, seen: onAnswered, welcomed: onWelcomed };
+export const events = { rooms: onRooms, "share-context": onShareContext, publish: onPublish, unlist: onUnlist, switch: onSwitch, "note-offer": onNoteOffer, guide: onGuide, look: onLook, "replies-read": onLooked, looked: onLooked, later: onLater, "undo-later": onLater, suggest: onSuggest, answered: onAnswered, seen: onAnswered, welcomed: onWelcomed, "clear-sent": onClearSent };
 
 // A room seen to its last message, as the pane's own mark (lookedSeq).
 function seenAll(s) {

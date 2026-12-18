@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { newKey } from "../src/crypto.mjs";
 import { needsYou } from "../src/inbox.mjs";
 import { encodeInvite } from "../src/invite.mjs";
-import { addOkay, answersHere, asksToAnswer, decides, decisionWaiting, isAbout, looksSecret, modeOf, noteSentForYou, okayFor, okays, passedOn, returnOkay, sentForYou, setAnswerHere, setMode, takeOkay } from "../src/mode.mjs";
+import { addOkay, answersHere, asksToAnswer, clearSentForYou, decides, decisionWaiting, isAbout, looksSecret, modeOf, noteSentForYou, okayFor, okays, passedOn, returnOkay, sentForYou, setAnswerHere, setMode, takeOkay } from "../src/mode.mjs";
 import { Store, settings, updateSettings } from "../src/store.mjs";
 
 const HOOK = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "hooks", "check-inbox.mjs");
@@ -231,6 +231,27 @@ test("the check on a send, and what is noted once it went", () => {
   assert.deepEqual(sentForYou(r.store).map((m) => m.seq), [2], "only my own messages");
   hook(r, "mode", ["manual"]);
   assert.equal(modeOf(settings(r.home)), "manual");
+});
+
+test("Clear takes one message off Sent for you, Clear all every one up to the newest shown, and the messages stay", () => {
+  const r = room();
+  const seqs = () => sentForYou(r.store).map((m) => m.seq);
+  for (const seq of [2, 3, 4, 5, 6, 7, 8, 9]) {
+    r.store.appendMessage(mine(seq, { kind: "tell" }));
+    noteSentForYou(r.store, seq);
+  }
+  const shown = hook(r, "status");
+  assert.equal(shown.sentForYou.length, 5);
+  assert.equal(shown.sentForYouCount, 8, "the ones past what it lists are counted");
+  assert.deepEqual(hook(r, "clear-sent", ["8"]), { ok: true });
+  assert.deepEqual(seqs(), [9, 7, 6, 5, 4, 3, 2]);
+  // 9 went out after the pane last looked, when 7 was the newest it showed.
+  assert.deepEqual(hook(r, "clear-sent", ["7", "older"]), { ok: true });
+  assert.deepEqual(seqs(), [9]);
+  assert.equal(r.store.messages().filter((m) => m.seq >= 2).length, 8, "still in the room");
+  assert.deepEqual(hook(r, "clear-sent", ["x"]), { ok: false });
+  assert.equal(clearSentForYou(r.store, 0), false);
+  assert.deepEqual(seqs(), [9]);
 });
 
 test("in auto a question that arrives mid-turn is to be answered then; one left unanswered is named once before the turn ends", () => {

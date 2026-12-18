@@ -34,6 +34,10 @@ export type Actions = {
   react: (m: { seq: number; from: string; room?: string }, what: 'done' | 'seen') => void
   // Done on a Waiting on item: hides it on this computer; nothing is sent.
   stopWaiting: (x: Move) => void
+  // Clear on a message Sent for you, or Clear all (`older`: every one up to
+  // it): off this list, on this computer; the message stays in the room.
+  // `after`: in a terminal, the control the ring goes to once it's gone.
+  clearSent: (seq: number, older: boolean, after: string) => void
   // ↗: work it in the chat; ✻ Draft: ask Claude there for a draft.
   chat: (m: HouseReply) => void
   draft: (m: HouseReply) => void
@@ -272,7 +276,10 @@ export type HomeModel = {
   alone: boolean
   yours: MoveItem[]
   waiting: MoveItem[]
-  sent: { seq: number; line: string; ago: string; open: Action }[]
+  sent: { seq: number; line: string; ago: string; open: Action; clear: Action }[]
+  // How many there are: "5", or "5 of 8" when the list holds only the newest.
+  sentCount: string
+  clearSent: Action | null
   closed: { toggle: Action | null; open: boolean; items: { key: string; line: string; why: string }[] }
 }
 
@@ -437,6 +444,13 @@ export function moveItem(c: Ctx, act: Actions, x: Move, waiting: boolean, first 
 export function homeModel(c: Ctx, act: Actions): HomeModel {
   const { d, me, room } = c
   const mv = c.moves!
+  const sent = d.view.sentForYou ?? []
+  const sentAll = Math.max(d.view.sentForYouCount ?? 0, sent.length)
+  // Cleared, the ring goes to the next one's Clear, so a few go in a row.
+  const afterClear = (i: number) => {
+    const next = sent[i + 1] ?? sent[i - 1]
+    return next ? `mv-s-${next.seq}-clear` : 'tab-activity'
+  }
   return {
     reconnecting: !d.view.connected,
     alone: d.people.others.length === 0 && d.people.offline.length === 0,
@@ -444,17 +458,70 @@ export function homeModel(c: Ctx, act: Actions): HomeModel {
     waiting: mv.waiting.map(x => moveItem(c, act, x, true)),
     // In auto, what went out today without asking first: who it went to
     // and its first line. A press opens the whole message.
-    sent: (d.view.sentForYou ?? []).map(x => ({
+    // One line, however many the message has: a terminal draws each line
+    // break, and one long message would push the rest off the pane.
+    sent: sent.map((x, i) => ({
       seq: x.seq,
-      line: `${routeText(routeOf({ from: me ?? 'You', to: x.to }, me, room))}: ${preview(x.body)}`,
+      line: `${routeText(routeOf({ from: me ?? 'You', to: x.to }, me, room))}: ${preview(x.body).replace(/\s+/g, ' ').trim()}`,
       ago: x.ago,
       open: action(`mv-s-${x.seq}`, `Open the message sent to ${x.to.join(', ') || 'the room'}`, 'Open', undefined, () => act.go({ kind: 'message', seq: x.seq })),
+      clear: action(`mv-s-${x.seq}-clear`, `Clear: take the message sent to ${x.to.join(', ') || 'the room'} off this list`, 'Clear', undefined, () => act.clearSent(x.seq, false, afterClear(i))),
     })),
+    sentCount: sentAll > sent.length ? `${sent.length} of ${sentAll}` : String(sent.length),
+    clearSent: sent.length ? action('mv-sent-clear', 'Clear all: take every message off this list', 'Clear all', undefined, () => act.clearSent(Math.max(...sent.map(x => x.seq)), true, 'tab-activity')) : null,
     closed: {
       toggle: mv.closed.length ? action('mv-closed', d.closedOpen ? 'Hide what closed' : 'Show what closed on GitHub', `✓ ${mv.closed.length} closed on GitHub ${d.closedOpen ? '▴' : '▾'}`, undefined, act.toggleClosed) : null,
       open: d.closedOpen,
       items: d.closedOpen ? mv.closed.map(x => ({ key: keyOf(x.key), line: x.line, why: `${x.why ?? 'closed'} · ${x.ago}` })) : [],
     },
+  }
+}
+
+// ------------------------------------------------------------ rooms
+
+// The Rooms tab: every room, the ones you're in first. A press opens the
+// room (Back comes here); one you're not in is looked into before joining.
+export type RoomItem = {
+  k: string
+  name: string
+  here: boolean
+  // You're in it (the one on screen included).
+  joined: boolean
+  // At the right of its name: what is for you, how many are new, or Join.
+  news: { text: string; forYou: boolean } | null
+  // Its newest message, as a glimpse: who said it, with their face, and when.
+  // `lit`: there is something new in it.
+  said: { face: Faceable; text: string; ago: string; lit: boolean } | null
+  // With no glimpse to show, what to say in its place.
+  sub: string
+  open: Action
+}
+export type RoomsModel = { rooms: RoomItem[]; newRoom: Action | null }
+
+export function roomsModel(c: Ctx, act: Actions): RoomsModel {
+  const { d, me, screen } = c
+  const { view, people } = d
+  const order = (r: { joined: boolean; here: boolean }) => (r.here || r.joined ? 0 : 1)
+  const list = view.list.map((r, i) => ({ r, i })).sort((a, b) => order(a.r) - order(b.r) || a.i - b.i).map(x => x.r)
+  return {
+    rooms: list.map(r => {
+      const k = `room-${keyOf(r.name)}`
+      const joined = r.joined || r.here
+      const fresh = r.needsYou + r.unread
+      const n = view.joinable.find(j => j.name === r.name)?.people ?? r.people ?? 0
+      return {
+        k,
+        name: r.name,
+        here: r.here,
+        joined,
+        news: !joined ? { text: 'Join ›', forYou: false } : r.needsYou ? { text: `${r.needsYou} for you`, forYou: true } : fresh ? { text: `${fresh} new`, forYou: false } : null,
+        said: r.last ? { face: seatOf(people, r.last.from) ?? { name: r.last.from }, text: `${r.last.from === me ? 'You' : r.last.from}: “${r.last.quote}”`, ago: shortAgo(r.last.ago), lit: fresh > 0 } : null,
+        sub: joined ? 'Nothing said yet' : `${n} ${n === 1 ? 'person' : 'people'} · not joined`,
+        open: action(k, r.here ? `Open #${r.name}, the room you're in` : r.joined ? `Open #${r.name}` : `Look in #${r.name}`, 'Open', undefined, () => (r.here ? act.tab('room') : r.joined ? act.openRoom(r.name, true) : act.go({ kind: 'peek', name: r.name }))),
+      }
+    }),
+    // Not while another coffeehouse is on screen: it acts on this folder's.
+    newRoom: view.lookingAt ? null : action('new-room', '+ New room', '+ New room', undefined, () => (screen.kind === 'newroom' ? act.back() : act.go({ kind: 'newroom' }))),
   }
 }
 
