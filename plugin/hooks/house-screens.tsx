@@ -94,6 +94,9 @@ export type HouseData = {
   graphic: boolean
   // The desktop app, whose chats a claude:// link opens.
   linkable: boolean
+  // In a terminal, whether the pane holds the keyboard ('in') or the prompt
+  // does ('out'), for the hint at the foot; null elsewhere.
+  keys?: 'in' | 'out' | null
   nav: Screen[]
   view: InRoom
   heard: Heard[]
@@ -419,6 +422,17 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
   // press that can be selected (`on` given) is a rounded pill, filled while
   // selected; its clear frame is there either way, so selecting moves
   // nothing.
+  // In a terminal a Button holding a Box is a card, which the focus marks
+  // only with a bar at its left, hard to see on one line; one holding words
+  // is drawn inverted under the focus. So a press whose child is one line of
+  // words in a Box (a tab, ?, ⚙) holds those words alone, a space apart.
+  const wordsOf = (n: RenderNode): RenderNode[] | null => {
+    if (!n || typeof n !== 'object' || !('type' in n) || n.type !== 'Box') return null
+    const kids = (n.children ?? []).filter(c => c !== null && c !== undefined && (c as unknown) !== false)
+    const line = n.props?.flexDirection === 'row' || kids.length === 1
+    if (!line || !kids.length || !kids.every(c => typeof c === 'string' || (typeof c === 'object' && 'type' in c && c.type === 'Text'))) return null
+    return kids.flatMap((c, i) => (i ? [' ', c] : [c]))
+  }
   const bleed = (x: number, y: number) => (graphic ? { out: { marginX: -x, marginY: -y }, in: { paddingX: x, paddingY: y } } : { out: {}, in: {} })
   const PRESS = bleed(0.8, 0.5)
   const ROOMY = bleed(1.3, 0.8)
@@ -430,7 +444,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             {child}
           </Box>
         ) : (
-          child
+          (wordsOf(child) ?? child)
         )}
       </Button>
     </Box>
@@ -839,9 +853,9 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
 
   // A move as a row: the other person's face, their name and how long it
   // has waited, then one line. The whole row opens it; nothing else on it.
-  const rowPress = (key: string, label: string, onPress: () => void, child: RenderNode) => (
+  const rowPress = (key: string, label: string, onPress: () => void, child: RenderNode, first = false) => (
     <Box key={`${key}-at`} flexDirection="column" {...PRESS.out}>
-      <Button key={pressedKey(key)} label={label} plain onPress={pressing(key, onPress)} hover={{ color: 'text' }}>
+      <Button key={pressedKey(key)} label={label} plain onPress={pressing(key, onPress)} hover={{ color: 'text' }} {...(first ? { autoFocus: true as const } : {})}>
         {graphic ? <Box {...PRESS.in}>{child}</Box> : child}
       </Button>
     </Box>
@@ -932,7 +946,8 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
       card
     )
   }
-  const moveRow = (x: Move, quietRow: boolean) => {
+  // `first`: in a terminal, the item the keyboard starts on as the pane takes it.
+  const moveRow = (x: Move, quietRow: boolean, first = false) => {
     const k = `mv-${keyOf(x.key)}`
     const seat = nobody(x.who) ? null : seatOf(people, x.who)
     const f = { name: x.who, colour: seat?.colour, initials: nobody(x.who) ? '?' : (seat?.initials ?? initialsOf(x.who)), isAgent: seat?.isAgent, role: seat?.role, look: seat?.look }
@@ -1013,7 +1028,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
           {mine && graphic ? <Box height={3.7} /> : null}
         </Box>
       </Box>
-    ))
+    ), first && !graphic)
     // In the terminal its actions sit at the right of its first line.
     const row = graphic ? pressRow : (
       <Box key={`${k}-line`} flexDirection="row" alignItems="flex-start" gap={1} minWidth={0}>
@@ -1307,7 +1322,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
         {happening()}
         <Box key="mv-yours" flexDirection="column" gap="sm">
           {sectionHead('mv-yours-h', 'For you', mv.yours.length, true)}
-          {mv.yours.length ? mv.yours.map(x => moveRow(x, false)) : <Box key="mv-none" {...edge}>{small('mv-none-t', 'Nothing for you right now.')}</Box>}
+          {mv.yours.length ? mv.yours.map((x, i) => moveRow(x, false, i === 0)) : <Box key="mv-none" {...edge}>{small('mv-none-t', 'Nothing for you right now.')}</Box>}
         </Box>
         {mv.waiting.length ? (
           <Box key="mv-waiting" flexDirection="column" gap="sm">
@@ -2152,12 +2167,27 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
             ? null
             : composer(target)
 
+  // In a terminal, one dim line at the foot: how the keyboard gets in and
+  // out of the pane. ctrl+x tab is Claude Code's key for it, and it goes
+  // from the prompt to the line above it, then here, then back to the prompt.
+  // It sits right under the foot, with no gap of its own, as a pane above
+  // the prompt may have ten rows in all.
+  const keysHint = d.keys
+    ? small('keys-hint', d.keys === 'in' ? 'Tab moves · Esc goes back · ctrl+x tab: to the prompt' : 'Keyboard: ctrl+x tab, twice from the prompt')
+    : null
+  const footKeys = keysHint && foot ? (
+    <Box key="foot-keys" flexDirection="column" flexShrink={0}>
+      {foot}
+      {keysHint}
+    </Box>
+  ) : (foot ?? keysHint)
+
   return (
     // Desktop scrolls the whole pane (a scrolling Box is the terminal's
     // alone): the pane is at least as tall as its window, so the box sits
     // at the foot, and grows past it with the room.
     <Box flexDirection="column" gap="md" {...(graphic ? { minHeight: '100%' } : { height: '100%' })}>
-      {keep([houseRow(), switching && !menuOpen ? null : moves ? (onTab ? topTabs() : null) : tabs(), main(base), foot, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null, menuOpen ? housesMenu() : null])}
+      {keep([houseRow(), switching && !menuOpen ? null : moves ? (onTab ? topTabs() : null) : tabs(), main(base), footKeys, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null, menuOpen ? housesMenu() : null])}
     </Box>
   )
 }
