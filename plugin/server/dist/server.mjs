@@ -63717,15 +63717,17 @@ function findClones(roots, key) {
 function worksOn(store2, pr, { roots }) {
   const key = prRepo(pr)?.key;
   if (!key) return false;
-  for (let dir = path10.resolve(store2.projectDir); ; dir = path10.dirname(dir)) {
-    const remotes = remotesOf(dir);
-    if (remotes) {
-      if (remotes.some((r) => remoteKey(r.url) === key)) return true;
-      break;
-    }
-    if (dir === path10.dirname(dir)) break;
-  }
+  if (checkoutOf(store2.projectDir, pr)) return true;
   return findClones(roots, key).found.length > 0;
+}
+function checkoutOf(dir, pr) {
+  const key = prRepo(pr)?.key;
+  if (!key) return null;
+  for (let at = path10.resolve(dir); ; at = path10.dirname(at)) {
+    const remotes = remotesOf(at);
+    if (remotes) return remotes.some((r) => remoteKey(r.url) === key) ? at : null;
+    if (at === path10.dirname(at)) return null;
+  }
 }
 function clonesRoot(store2) {
   return path10.join(store2.home, "clones");
