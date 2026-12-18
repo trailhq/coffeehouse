@@ -552,17 +552,19 @@ test('a reply box left open closes when the pane opens again', async ($, on) => 
   await ui.unmount()
 })
 
-test('Done on a Waiting on item hides it on this computer, sends nothing, and holds next time', async ($, on) => {
-  const store: Record<string, unknown> = {}
-  const { calls } = await house($, on, 'desktop', true, { ...STATUS, moves: MOVES } as unknown as Status, store)
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await texts(ui)).toContain('Can you try the invite link?')
-  await pressKeyed(ui, 'mv-seq_120_Anay-t-done')
-  expect(calls).toHaveLength(0)
-  expect(await texts(ui)).not.toContain('Can you try the invite link?')
-  expect(store.houseStopped).toEqual(['||seq:120|Anay|120'])
-  await ui.unmount()
-})
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`Done on a Waiting on item hides it on this computer, sends nothing, and holds next time (${surface})`, async ($, on) => {
+    const store: Record<string, unknown> = {}
+    const { calls } = await house($, on, surface, true, { ...STATUS, moves: MOVES } as unknown as Status, store)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await texts(ui)).toContain('Can you try the invite link?')
+    await pressKeyed(ui, 'mv-seq_120_Anay-t-done')
+    expect(calls).toHaveLength(0)
+    expect(await texts(ui)).not.toContain('Can you try the invite link?')
+    expect(store.houseStopped).toEqual(['||seq:120|Anay|120'])
+    await ui.unmount()
+  })
+}
 
 test('a Waiting on item stopped before stays hidden as the pane opens', async ($, on) => {
   await house($, on, 'desktop', true, { ...STATUS, moves: MOVES } as unknown as Status, { houseStopped: ['||seq:120|Anay|120'] })
@@ -1040,14 +1042,88 @@ test('a reply away from its thread knows whose message it answers', () => {
   expect(repliedToOf(3, heard)).toBe(null)
 })
 
-test('your own message you wait on someone for gets Nudge and Done on its hover bar', async ($, on) => {
-  const waiting = { ...MOVES, waiting: [{ key: 'seq:190|Prats', seq: 190, who: 'Prats', kind: 'waiting', line: 'Pane screens are in', ago: '1d', body: 'Pane screens are in' }] }
-  await house($, on, 'desktop', true, { ...STATUS, moves: waiting } as unknown as Status)
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  // Opened from its row under Waiting on.
-  await pressKeyed(ui, 'mv-seq_190_Prats')
-  expect(await ui.find({ type: 'Button', key: 'msg-bar-nudge' })).toBeTruthy()
-  expect(await ui.find({ type: 'Button', key: 'msg-bar-stop' })).toBeTruthy()
+// On desktop on its hover bar; in the terminal as words under it.
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`your own message you wait on someone for gets Nudge and Done (${surface})`, async ($, on) => {
+    const waiting = { ...MOVES, waiting: [{ key: 'seq:190|Prats', seq: 190, who: 'Prats', kind: 'waiting', line: 'Pane screens are in', ago: '1d', body: 'Pane screens are in' }] }
+    const store: Record<string, unknown> = {}
+    const { filled, calls } = await house($, on, surface, true, { ...STATUS, moves: waiting } as unknown as Status, store)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    // Opened from its row under Waiting on.
+    await pressKeyed(ui, 'mv-seq_190_Prats')
+    expect(await ui.find({ type: 'Button', key: 'msg-bar-nudge' })).toBeTruthy()
+    expect(await ui.find({ type: 'Button', key: 'msg-bar-stop' })).toBeTruthy()
+    await pressKeyed(ui, 'msg-bar-nudge')
+    expect(filled.at(-1)).toBe('Draft a follow-up to my message #190, for Prats')
+    await pressKeyed(ui, 'msg-bar-stop')
+    expect(calls).toHaveLength(0)
+    expect(store.houseStopped).toEqual(['||seq:190|Prats|190'])
+    await ui.unmount()
+  })
+}
+
+// Every action the app's hover bars offer is a key in the terminal too, and
+// pressing it there does what it does on desktop: the same tool, the same
+// words for Claude (AGENTS.md, principle 7). Each test runs on both, with
+// the same expectations.
+for (const surface of ['desktop', 'terminal'] as const) {
+  test(`For you and Waiting on rows: Reply, On it, Done and Nudge by key (${surface})`, async ($, on) => {
+    const { calls, filled } = await house($, on, surface, true, { ...STATUS, moves: MOVES } as unknown as Status)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await pressKeyed(ui, 'mv-seq_150_Prats-t-seen')
+    expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 150, what: 'seen', room: 'general' } })
+    await pressKeyed(ui, 'mv-seq_150_Prats-t-done')
+    expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 150, what: 'done', room: 'general' } })
+    await pressKeyed(ui, 'mv-seq_150_Prats-t-re')
+    await ui.input({ key: 'reply-150', text: 'Staging first' })
+    expect(calls.at(-1)).toMatchObject({ tool: 'send', args: { kind: 'answer', reply_to: 150, body: 'Staging first' } })
+    // Waiting on: Nudge starts the follow-up in the chat; Reply adds to it.
+    await pressKeyed(ui, 'mv-seq_120_Anay-t-nudge')
+    expect(filled.at(-1)).toBe('Draft a follow-up to my question #120, for Anay')
+    await pressKeyed(ui, 'mv-seq_120_Anay-t-re')
+    expect(await ui.find({ type: 'Input', key: 'reply-120' })).toBeTruthy()
+    await ui.unmount()
+  })
+
+  test(`an opened item, its replies and the room's messages: Draft, On it and Done by key (${surface})`, async ($, on) => {
+    const { calls, filled } = await house($, on, surface)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    // On the timeline: a question for you.
+    await pressKeyed(ui, 'tl-194-seen')
+    expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 194, what: 'seen' } })
+    await pressKeyed(ui, 'tl-194-draft')
+    expect(filled.at(-1)).toBe("Draft my reply to Rushabh's question #194")
+    await pressKeyed(ui, 'tl-194-re')
+    expect(await ui.find({ type: 'Input', key: 'reply-194' })).toBeTruthy()
+    // A message not for you, opened: the same three, and On it and Done on its reply.
+    await pressKeyed(ui, 'tl-200')
+    await pressKeyed(ui, 'msg-bar-seen')
+    expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 200, what: 'seen' } })
+    await pressKeyed(ui, 'msg-bar-done')
+    expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 200, what: 'done' } })
+    await pressKeyed(ui, 'msg-bar-draft')
+    expect(filled.at(-1)).toBe("Draft my reply to Prats's question #200")
+    await pressKeyed(ui, 're-205-bar-done')
+    expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 205, what: 'done' } })
+    // A person's page: their messages carry the same.
+    await pressKeyed(ui, 'back')
+    await pressKeyed(ui, 'to-people')
+    await pressKeyed(ui, 'p-Prats')
+    await pressKeyed(ui, 'pr-207-seen')
+    expect(calls.at(-1)).toMatchObject({ tool: 'react', args: { seq: 207, what: 'seen' } })
+    await ui.unmount()
+  })
+}
+
+test('in a terminal, + Invite is in the top row, and you are in the line of names', async ($, on) => {
+  await house($, on, 'terminal', true, { ...STATUS, moves: MOVES } as unknown as Status)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await pressKeyed(ui, 'pl-Shrish')
+  expect(await texts(ui)).toContain('You')
+  expect(await ui.find({ type: 'Button', key: 'back' })).toBeTruthy()
+  await pressKeyed(ui, 'back')
+  await pressKeyed(ui, 'invite-top')
+  expect(await texts(ui)).toContain('Add people to #general')
   await ui.unmount()
 })
 

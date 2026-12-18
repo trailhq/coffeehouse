@@ -27,10 +27,12 @@ type Lists = { appOnly: Entry[]; gap: Entry[] }
 // screen. Not an exemption: the terminal's key must be there.
 const SAME_ACTION: { desktop: RegExp; terminal: string[]; why: string }[] = [
   { desktop: /^(.+)-send$/, terminal: ['input:$1'], why: "the round send icon beside a field; the terminal's field sends on Enter, under its own Send label" },
-  { desktop: /^(tl-\d+)-re$/, terminal: ['$1-reply'], why: 'Answer or Reply under a message for you, drawn as a button and not on a hover bar' },
-  { desktop: /^msg-bar-(done|seen)$/, terminal: ['$1', 'mv-$1'], why: "an opened item's Done and On it, drawn as buttons under it" },
-  { desktop: /^msg-bar-draft$/, terminal: ['mv-draft'], why: "an opened item's Draft, drawn as a button under it" },
   { desktop: /^pc-(.+)$/, terminal: ['pl-$1', 'p-$1', 'me-$1'], why: "a face in Here's what's up opens that person; the terminal's names do" },
+  // The one entry whose terminal way is a press further: the name opens the
+  // person, whose page has Ask (held to parity on "person, from activity"),
+  // as the rows of Who's here do. An Ask beside every name would be noise in
+  // a line of names.
+  { desktop: /^pc-(.+)-ping$/, terminal: ['pl-$1'], why: "Ask from a face: the terminal's name opens the person, and Ask is on their page" },
 ]
 
 const PANE = {
@@ -181,7 +183,7 @@ const PANES: Pane[] = [
       { screen: 'all rooms', status: ROOM_HOME, path: ['to-rooms'], over: 'room home' },
       { screen: 'a room not joined', status: ROOM_HOME, path: ['to-rooms', 'room-assign'] },
       { screen: 'new room', status: ROOM_HOME, path: ['to-rooms', 'new-room'], over: 'room home' },
-      { screen: 'add people', status: ROOM_HOME, path: ['invite-top'], terminalPath: ['settings', 'settings-invite'], over: 'room home' },
+      { screen: 'add people', status: ROOM_HOME, path: ['invite-top'], over: 'room home' },
     ],
   },
   {
