@@ -49,20 +49,38 @@ export function skillFileProblem(text) {
 // the older single-file command.
 const inFolder = (base, name) => [path.join(base, "skills", name, "SKILL.md"), path.join(base, "commands", `${name}.md`)];
 
-// Every installed copy of a plugin, as the agent's own record lists them.
-function pluginRoots(configDir, plugin) {
+// Every installed copy of every plugin, as the agent's own record lists
+// them: { plugin, root }, the plugin's name without its marketplace.
+export function installedPlugins(configDir) {
   let record;
   try {
     record = JSON.parse(fs.readFileSync(path.join(configDir, "plugins", "installed_plugins.json"), "utf8"));
   } catch {
     return [];
   }
-  const roots = [];
+  const found = [];
   for (const [key, installs] of Object.entries(record?.plugins ?? {})) {
-    if (key !== plugin && !key.startsWith(`${plugin}@`)) continue;
-    for (const one of Array.isArray(installs) ? installs : []) if (typeof one?.installPath === "string") roots.push(one.installPath);
+    const plugin = key.split("@")[0];
+    for (const one of Array.isArray(installs) ? installs : []) if (typeof one?.installPath === "string") found.push({ plugin, root: one.installPath });
   }
-  return roots;
+  return found;
+}
+
+// Every installed copy of one plugin.
+export function pluginRoots(configDir, plugin) {
+  return installedPlugins(configDir)
+    .filter((p) => p.plugin === plugin)
+    .map((p) => p.root);
+}
+
+// The folders a skill without a plugin's name is read from: the person's
+// own, then the project's, from its folder and each one above it.
+export function ownSkillBases({ configDir, projectDir }) {
+  const bases = [configDir];
+  for (let dir = projectDir && path.resolve(projectDir); dir; dir = path.dirname(dir) === dir ? null : path.dirname(dir)) {
+    bases.push(path.join(dir, ".claude"));
+  }
+  return bases;
 }
 
 // A skill of this name carried by a pull request under review, wherever in
@@ -107,11 +125,7 @@ export function vetSkill(name, { projectDir, copiesRoot, configDir = process.env
     const roots = own && parts[0] === own.name ? [own.dir] : pluginRoots(configDir, parts[0]);
     files = roots.flatMap((root) => inFolder(root, skill));
   } else {
-    files.push(...inFolder(configDir, skill));
-    // A project's skills are read from its folder and each one above it.
-    for (let dir = projectDir && path.resolve(projectDir); dir; dir = path.dirname(dir) === dir ? null : path.dirname(dir)) {
-      files.push(...inFolder(path.join(dir, ".claude"), skill));
-    }
+    files = ownSkillBases({ configDir, projectDir }).flatMap((base) => inFolder(base, skill));
   }
   files = [...new Set(files)].filter(exists);
   if (!files.length) return no("its file wasn't found among your user's own skills, this project's, or an installed plugin's");
