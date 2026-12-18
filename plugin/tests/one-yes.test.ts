@@ -448,7 +448,9 @@ test('what goes, what asks and what is refused, by mode', () => {
   // Nothing that looks like a secret goes on its own.
   expect(judge({ mode: 'auto', okay: 5, secret: true }, review, false, none)).toHaveProperty('deny')
   expect(judge({ mode: 'auto', secret: true }, review, true, typed)).toEqual({ held: true })
-  expect(judge({ mode: 'auto', open: true, answers: true }, { ...answer, review: { kind: 'decisions' } }, true, typed)).toEqual({ held: true })
+  // An answer with a review field is never let out as an answer from what the
+  // agent knows: the line saying a review is posted is Coffeehouse's own.
+  expect(judge({ mode: 'auto', open: true, answers: true }, { ...answer, review: { kind: 'posted' } }, false, none)).toHaveProperty('deny')
 })
 
 test("a question passed to the person is answered only by what they then say", () => {
@@ -577,8 +579,6 @@ test("always allowing a person doesn't skip the other checks", () => {
   expect(judge({ mode: 'manual', named: true }, ASK_ANAY, true, unasked)).toEqual({ go: 'asked' })
   expect(judge({ mode: 'manual' }, ASK_ANAY, true, unasked)).toEqual({ held: true })
   expect('deny' in judge({ mode: null, named: true }, ASK_ANAY, false, unasked)).toBe(true)
-  // A reviewer's decisions are always shown first.
-  expect(judge({ mode: null, named: true }, { ...ASK_ANAY, review: { kind: 'decisions' } }, true, saidIt)).toEqual({ held: true })
 })
 test("a question from someone they always allow is answered from what the agent knows, and nobody else's is", () => {
   const answer = { kind: 'answer', reply_to: 4, body: 'It retries three times.' }

@@ -70,8 +70,8 @@ const theirs = (r, seq, extra = {}) =>
 // Two of the person's Claude Code sessions in the folder, both open: A in
 // this process, B in the test runner's.
 function twoSessions(r) {
-  bindSession(r.home, process.pid, r.folder, null, "A");
-  bindSession(r.home, process.ppid, r.folder, null, "B");
+  bindSession(r.home, process.pid, r.folder, null, null, { sessionId: "A" });
+  bindSession(r.home, process.ppid, r.folder, null, null, { sessionId: "B" });
 }
 
 test("Claude Code's hooks record which session runs in the process, for its server", () => {
@@ -91,7 +91,8 @@ test("a send records the session it came from on this machine, and the relay nev
   const conn = new RelayConnection({ store: r.store, room: r.store.room() });
   const frames = [];
   conn.ws = { readyState: 1, send: (s) => frames.push(JSON.parse(s)) };
-  await conn.send({ kind: "ask", body: "can you look at PR 239?", to: ["Priya"], session: "A" }, 20);
+  // The relay never confirms here: the send is refused, as any unconfirmed one is.
+  await conn.send({ kind: "ask", body: "can you look at PR 239?", to: ["Priya"], session: "A" }, 20).catch(() => null);
   assert.equal(frames.length, 1);
   const [frame] = frames;
   assert.equal(r.store.sentFrom(frame.id), "A");
@@ -99,7 +100,7 @@ test("a send records the session it came from on this machine, and the relay nev
   const sealed = await decrypt(r.store.room().key, frame.payload, "r1");
   assert.equal("session" in sealed, false);
   // A send that names no session records nothing.
-  await conn.send({ kind: "tell", body: "fyi" }, 20);
+  await conn.send({ kind: "tell", body: "fyi" }, 20).catch(() => null);
   assert.equal(r.store.sentFrom(frames[1].id), null);
 });
 
@@ -146,13 +147,13 @@ test("a Claude Code session is there while its process runs it and it was used w
   const r = room();
   const now = Date.now();
   assert.equal(sessionLive(r.home, "A", { now }), false, "never recorded");
-  bindSession(r.home, process.pid, r.folder, null, "A", now);
+  bindSession(r.home, process.pid, r.folder, null, null, { sessionId: "A", now: now });
   assert.equal(sessionLive(r.home, "A", { now }), true);
   assert.equal(sessionLive(r.home, "A", { now: now + STALE_SESSION_MS + 1 }), false, "not used for a day");
-  bindSession(r.home, deadPid(), r.folder, null, "C", now);
+  bindSession(r.home, deadPid(), r.folder, null, null, { sessionId: "C", now: now });
   assert.equal(sessionLive(r.home, "C", { now }), false, "its process is gone");
   // The process moved on to another session (/clear): the first is gone.
-  bindSession(r.home, process.pid, r.folder, null, "D", now);
+  bindSession(r.home, process.pid, r.folder, null, null, { sessionId: "D", now: now });
   assert.equal(sessionLive(r.home, "A", { now }), false);
   // An agent the server wakes (Codex) names its sessions in the hook state.
   assert.equal(sessionLive(r.home, "codex-1", { hook: { sessions: { "codex-1": now } }, now }), true);
@@ -161,7 +162,7 @@ test("a Claude Code session is there while its process runs it and it was used w
 
 test("a session nobody is at (a scheduled task) isn't held a reply for", () => {
   const r = room();
-  bindSession(r.home, process.pid, r.folder, null, "sched", Date.now());
+  bindSession(r.home, process.pid, r.folder, null, null, { sessionId: "sched", now: Date.now() });
   fs.writeFileSync(path.join(r.home, "typed-sessions.json"), JSON.stringify({ sched: { at: Date.now(), typed: false } }));
   assert.equal(sessionLive(r.home, "sched"), false);
 });
@@ -181,8 +182,8 @@ test("in Claude Code, a reply is claimed only by the session that sent what it a
 
 test("in Claude Code, a reply to a session that's gone wakes whichever session claims it first", () => {
   const r = room();
-  bindSession(r.home, deadPid(), r.folder, null, "A");
-  bindSession(r.home, process.ppid, r.folder, null, "B");
+  bindSession(r.home, deadPid(), r.folder, null, null, { sessionId: "A" });
+  bindSession(r.home, process.ppid, r.folder, null, null, { sessionId: "B" });
   mine(r, 1, "A");
   theirs(r, 2, { reply_to: 1 });
   assert.deepEqual(claim(r, 2, "B"), { claimed: true, review: false });
@@ -216,8 +217,8 @@ test("a session's hooks don't put another session's reply to its agent; the sess
 test("the inbox leaves another session's replies unread for it, and shows them in that session", async () => {
   const r = room();
   // The server's session is its parent's: this process. B first.
-  bindSession(r.home, process.pid, r.folder, null, "B");
-  bindSession(r.home, process.ppid, r.folder, null, "A");
+  bindSession(r.home, process.pid, r.folder, null, null, { sessionId: "B" });
+  bindSession(r.home, process.ppid, r.folder, null, null, { sessionId: "A" });
   mine(r, 1, "A");
   theirs(r, 2, { reply_to: 1 });
   r.store.appendMessage({ seq: 3, id: "sam-3", ts: Date.now(), from: "Sam", kind: "tell", body: "lunch at one", to: ["Alex"] });
@@ -233,7 +234,7 @@ test("the inbox leaves another session's replies unread for it, and shows them i
   }
   assert.deepEqual(r.store.unread().map((m) => m.seq), [2], "the reply stays unread; Sam's note is read");
   // In A's session, the inbox shows it, and everything is read.
-  bindSession(r.home, process.pid, r.folder, null, "A");
+  bindSession(r.home, process.pid, r.folder, null, null, { sessionId: "A" });
   server = await startServer({ home: r.userHome, cwd: r.folder, env, client: { name: "claude-code", version: "2.1.400" } });
   try {
     const { text } = await server.call("inbox");
@@ -248,8 +249,8 @@ test("the inbox leaves another session's replies unread for it, and shows them i
 
 test("the person asking to see their inbox shows them everything, another session's replies too", async () => {
   const r = room();
-  bindSession(r.home, process.pid, r.folder, null, "B");
-  bindSession(r.home, process.ppid, r.folder, null, "A");
+  bindSession(r.home, process.pid, r.folder, null, null, { sessionId: "B" });
+  bindSession(r.home, process.ppid, r.folder, null, null, { sessionId: "A" });
   mine(r, 1, "A");
   theirs(r, 2, { reply_to: 1 });
   const env = { COFFEEHOUSE_HOME: r.home, COFFEEHOUSE_CLIENT_FEATURES: "commands,wake" };
@@ -262,13 +263,17 @@ test("the person asking to see their inbox shows them everything, another sessio
   assert.deepEqual(r.store.unread(), []);
 });
 
-test("the send tool records the session it ran in", async () => {
+// Since PR #227 the server may run under a supervisor, which names Claude
+// Code's process in COFFEEHOUSE_HOST_PID: the session is that process's, not
+// the server's parent's.
+test("the send tool records the session of the Claude Code process it serves, under the supervisor too", async () => {
   const r = room();
-  bindSession(r.home, process.pid, r.folder, null, "A");
-  const env = { COFFEEHOUSE_HOME: r.home, COFFEEHOUSE_CLIENT_FEATURES: "commands,wake" };
+  bindSession(r.home, process.pid, r.folder, null, null, { sessionId: "B" });
+  bindSession(r.home, process.ppid, r.folder, null, null, { sessionId: "A" });
+  const env = { COFFEEHOUSE_HOME: r.home, COFFEEHOUSE_CLIENT_FEATURES: "commands,wake", COFFEEHOUSE_HOST_PID: String(process.ppid) };
   const server = await startServer({ home: r.userHome, cwd: r.folder, env, client: { name: "claude-code", version: "2.1.400" } });
   try {
-    // The relay isn't there: the message is queued, and its session kept.
+    // The relay isn't there, so it isn't sent; its session was kept as it went.
     await server.call("send", { kind: "ask", body: "can you look at PR 239?", to: ["Priya"] });
   } finally {
     await server.client.close();
@@ -302,7 +307,7 @@ test("in an agent the server wakes (Codex), a reply wakes the session that sent 
 test("a server that wakes its own agent's sessions leaves a reply that is a Claude Code session's", () => {
   const r = room();
   const now = Date.now();
-  bindSession(r.home, process.pid, r.folder, null, "claude-A");
+  bindSession(r.home, process.pid, r.folder, null, null, { sessionId: "claude-A" });
   r.store.updateHookState({ sessions: { codex: now }, turns: { codex: { state: "idle", at: now } }, agents: { codex: "codex" } });
   const seen = {};
   nextWake({ store: r.store, seen, agent: "codex", now });

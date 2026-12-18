@@ -1,0 +1,199 @@
+// The setup for an agent's own hook events: who is there, whether the turn
+// is the person's, and what is new for this session.
+
+import { declaredFeatures } from "../../server/src/agent.mjs";
+import { noteSessionFresh, nobodyThere } from "../../server/src/attended.mjs";
+import { liveThreadSessions } from "../../server/src/thread.mjs";
+import { isShortWake } from "../../server/src/wake.mjs";
+import { keepLauncher } from "../status-line.mjs";
+import { bindAgentSession, homeDir, noteSessionStarted, sessionStarted } from "../../server/src/store.mjs";
+import { heldAs, inThisTurn, noteWokenAnswer } from "./checks.mjs";
+import { trackAsks } from "./for-you.mjs";
+import { AGENT, claudePid, DECLARED, event, FEATURES, input, MINE, session, store } from "./setup.mjs";
+import { notInBackground, q, sessionKey } from "./shared.mjs";
+import { startSession, startTurn, touchSession } from "./wakes.mjs";
+
+// What the hooks set up for an agent's own events (session, prompt, tool,
+// stop, notify, ...), past the module's and the panes' steps, for the
+// modules that answer them; set in check-inbox.mjs's order.
+export let startKey, lateStart, START_EVENT, claudeCode, quiet;
+export let unread, forMe, askCtx, readUpTo, unreadSeqs, forYou, asks, senders, summary;
+
+// The session's binding, the late start, whether anybody is there, and
+// the turn's start, before anything is read for it.
+export function startHookEvent() {
+  // Which folder this session is in, for the server: Codex starts it from a
+  // background process in another folder, and names the session in requests.
+  if (session && (event === "session" || event === "prompt")) bindAgentSession(homeDir(), session, store.projectDir, Date.now(), AGENT, MINE);
+  // An agent's own status line (Grok Build's [ui.status_line]) runs a command
+  // at a fixed path; point it at this copy of the plugin. Only that agent's
+  // hooks do, so a Claude Code or Codex session in the same home doesn't
+  // re-point it at its own copy.
+  if (event === "session" && declaredFeatures(DECLARED).includes("status-command")) {
+    try {
+      keepLauncher(homeDir());
+    } catch {
+      // The status line keeps its last launcher; the session goes on.
+    }
+  }
+  if (session && event === "session") startSession();
+  // Coffeehouse installed (or reloaded) in a session already running, with
+  // /reload-plugins: Claude Code ran no SessionStart for it, so its first
+  // prompt says what the session's start would have (see sessionStarted).
+  startKey = typeof input.session_id === "string" && input.session_id ? input.session_id : claudePid;
+  lateStart = false;
+  if (startKey && (event === "session" || event === "prompt")) {
+    try {
+      // Only a prompt the person typed: a wake's turn leads with its own rules.
+      lateStart = event === "prompt" && !isShortWake(input.prompt) && !sessionStarted(homeDir(), startKey);
+      if (event === "session" || lateStart) noteSessionStarted(homeDir(), startKey);
+    } catch {
+      // Saying it late is never worth failing the hook for.
+      lateStart = false;
+    }
+  }
+  START_EVENT = event === "session" ? "SessionStart" : "UserPromptSubmit";
+  // Nobody at this Claude Code session (a scheduled task, a -p or SDK run, a
+  // session another agent started, until the person types in it; see
+  // server/src/attended.mjs): messages don't interrupt it, mid-turn or at its
+  // end, and it marks nothing told that the person hasn't been told. Unknown
+  // is today's behaviour. Codex and Grok name themselves and keep theirs.
+  claudeCode = !AGENT && !FEATURES.serverWake;
+  if (claudeCode && event === "session" && input.source === "startup") {
+    try {
+      noteSessionFresh(homeDir(), input.session_id);
+    } catch {}
+  }
+  quiet = false;
+  if (claudeCode && ["session", "prompt", "tool", "stop"].includes(event)) {
+    try {
+      quiet = nobodyThere(homeDir(), input.session_id);
+    } catch {
+      quiet = false;
+    }
+  }
+  if (session && event === "prompt") startTurn();
+  if (session && event === "tool") {
+    touchSession();
+    noteWokenAnswer();
+  }
+}
+
+// Which turn this is, and that this session had one.
+export function noteThisTurn() {
+  // Which kind of turn this is, for what it is told of and may answer.
+  if (event === "prompt" && claudeCode && store.room()) {
+    const h = store.hookState();
+    const kind = isShortWake(input.prompt) ? h.wakeKind ?? null : null;
+    if (kind || h.agentTurn) store.updateHookState({ agentTurn: kind ? { session: input.session_id ?? null, kind } : null });
+  }
+  if (event === "prompt" || event === "tool" || event === "stop") {
+    try {
+      // A tool call or stop in a turn a wake started isn't the person's. Grok
+      // runs no prompt hook for that turn, so noteTurn can't tell from its text;
+      // the wake still on its way to this session says so (see heldAs).
+      const woken = event !== "prompt" && session && ["draft", "answer"].includes(heldAs(store.hookState()));
+      if (!woken) store.noteTurn({ session: typeof input.session_id === "string" ? input.session_id : null, prompt: event === "prompt" ? String(input.prompt ?? "") : null });
+    } catch {
+      // Presence is never worth failing a hook for.
+    }
+    try {
+      trackAsks();
+    } catch {
+      // For you's note is never worth failing a hook for.
+    }
+  }
+}
+
+// What is new for this session, read once for the event's answer.
+export function readNews() {
+  unread = notInBackground(store.unread());
+  // Only messages meant for me (store.forMe) interrupt: the tool and stop hooks
+  // and the wake. The rest wait for a prompt, where the summary counts them.
+  forMe = notInBackground(store.unreadForMe());
+  // Questions I'm asked, not every question I see while following the room.
+  askCtx = store.forMeContext();
+  readUpTo = store.state().readSeq;
+  // Read out of turn (store.readAhead) counts as read, as readSeq does.
+  unreadSeqs = new Set(store.unread().map((m) => m.seq));
+  forYou = newForMe("toldFor");
+  asks = forYou.filter((m) => store.askedOfMe(m, askCtx));
+  // A session seen for the first time starts from the shared read mark: what
+  // was read before it started isn't news to it.
+  if (askCtx && hookStateOr() && !Number.isInteger(hookStateOr().toldFor?.[sessionKey()])) noteTold(readUpTo, ["toldFor", "stopToldFor"]);
+  senders = [...new Set(unread.map((m) => q(m.from)))].join(", ");
+  summary =
+    (unread.length ? `${unread.length} unread Coffeehouse message(s) from ${senders}` : "Coffeehouse") +
+    (forYou.length ? `, addressed to you: ${named(forYou)}.${elsewhereNote(forYou)}` : ", none addressed to you.");
+}
+
+// Found on 2026-12-10: Anay's note to Rushabh (#686, a tell) never reached
+// the session Rushabh was using. The person's sessions in one folder, and in
+// its worktrees, share one read mark, and another of them read the inbox, so
+// every other session's hooks counted it as read and said "none addressed to
+// you". So each session keeps its own mark of how far its agent has been told
+// of messages addressed to the person, whoever read them: a note, a question
+// or an answer.
+const TOLD_KEEP = 100;
+// Two marks per session: `toldFor`, what the agent was told of at a prompt or
+// mid-turn; `stopToldFor`, what the stop hook kept it going for, which it
+// does once per message even if it was told mid-turn. Reading the inbox moves
+// both. Hook state that can't be read gives no news (the pretool check reads
+// it again, and fails closed on its own).
+export function hookStateOr() {
+  try {
+    return store.hookState();
+  } catch {
+    return null;
+  }
+}
+function toldUpTo(which = "toldFor") {
+  const t = hookStateOr()?.[which]?.[sessionKey()];
+  return Number.isInteger(t) ? t : store.state().readSeq;
+}
+export function noteTold(seq, which = ["toldFor"]) {
+  const key = sessionKey();
+  if (!Number.isInteger(seq) || !hookStateOr()) return;
+  store.updateHookState((h) => {
+    const changes = {};
+    for (const w of which) if (seq > (h[w]?.[key] ?? -1)) changes[w] = Object.fromEntries(Object.entries({ ...(h[w] ?? {}), [key]: seq }).sort((a, b) => b[1] - a[1]).slice(0, TOLD_KEEP));
+    return Object.keys(changes).length ? changes : null;
+  });
+}
+// Replies to what another of the person's sessions sent, while it is there,
+// are that session's (server/src/thread.mjs): this one's agent isn't told of
+// them, or kept going for them, and its inbox leaves them unread. Hooks that
+// can't say which session they run for, or a store that can't say whose a
+// reply is, leave today's rule.
+const owners = new Map();
+export function leftForAnother(m) {
+  const here = typeof input.session_id === "string" && input.session_id ? input.session_id : null;
+  if (!here) return false;
+  if (!owners.has(m.seq)) {
+    let owner = null;
+    try {
+      owner = liveThreadSessions(store, homeDir(), [m.seq], { hook: store.hookState() })[m.seq] ?? null;
+    } catch {}
+    owners.set(m.seq, owner);
+  }
+  const owner = owners.get(m.seq);
+  return Boolean(owner) && owner !== here;
+}
+// What this session's agent hasn't been told of yet (by `which` mark), meant
+// for me: unread, or addressed to me and read in another session.
+export function newForMe(which) {
+  if (!askCtx) return [];
+  const from = toldUpTo(which);
+  const addressed = notInBackground(store.messages().filter((m) => m.seq > from && store.forMe(m, { ...askCtx, followAll: false })));
+  return [...new Map([...forMe.filter((m) => m.seq > from), ...addressed].map((m) => [m.seq, m])).values()]
+    .filter(inThisTurn)
+    .filter((m) => !leftForAnother(m))
+    .sort((a, b) => a.seq - b.seq);
+}
+// Each by its number and sender, never its text: the agent reads it with the
+// inbox tool (or history, once another session has read it).
+export const named = (list) => list.map((m) => `#${m.seq} from ${q(m.from)} (${m.kind === "ask" ? "a question" : m.kind === "answer" ? "an answer" : "a note"})`).join(", ");
+export const elsewhereNote = (list) => {
+  const read = list.filter((m) => !unreadSeqs.has(m.seq));
+  return read.length ? ` ${read.map((m) => `#${m.seq}`).join(" and ")} ${read.length === 1 ? "was" : "were"} read in another of your user's sessions, so the inbox tool won't show ${read.length === 1 ? "it" : "them"} as new: read ${read.length === 1 ? "it" : "them"} with the history tool.` : "";
+};

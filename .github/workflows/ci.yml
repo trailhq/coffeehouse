@@ -51,3 +51,16 @@ jobs:
         run: |
           npm install -g @anthropic-ai/claude-code
           claude plugin validate --profile directory --strict plugin
+      # The hooks module's own tests (plugin/tests), in the test kit Claude
+      # Code ships, with the claude installed above. They need no sign-in and
+      # no terminal. Among them, surface-parity.test.tsx walks each pane on
+      # 'terminal' and on 'desktop' and fails when the app has an action the
+      # terminal doesn't (AGENTS.md, principle 7).
+      - name: Plugin tests
+        working-directory: plugin
+        run: claude plugin test . < /dev/null
+      # Pictures, hover-only bars, claude:// links and surface checks in
+      # plugin/hooks, counted per file against a baseline that only goes
+      # down: where a terminal gap slips in (the script says why).
+      - name: Surface check
+        run: node plugin/scripts/check-surfaces.mjs

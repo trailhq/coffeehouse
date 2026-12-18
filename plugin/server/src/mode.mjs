@@ -193,6 +193,18 @@ export function noteSentForYou(store, seq, now = Date.now()) {
   store.writeJson(SENT_FILE, [...kept, { seq, at: now }].slice(-50));
 }
 
+// Clear on one in the pane, or Clear all: `older` takes every one sent up to
+// it too, the ones past what the pane lists included, and leaves one that
+// went out after the pane last looked. Only this list: the message stays in
+// the room, and nobody is told.
+export function clearSentForYou(store, seq, { older = false } = {}) {
+  if (!Number.isInteger(seq) || seq < 1) return false;
+  const all = store.readJson(SENT_FILE, []);
+  const kept = all.filter((s) => (older ? s.seq > seq : s.seq !== seq));
+  if (kept.length !== all.length) store.writeJson(SENT_FILE, kept);
+  return true;
+}
+
 // The messages themselves, newest first.
 export function sentForYou(store, now = Date.now()) {
   const at = new Map(store.readJson(SENT_FILE, []).filter((s) => now - s.at < SENT_MS).map((s) => [s.seq, s.at]));

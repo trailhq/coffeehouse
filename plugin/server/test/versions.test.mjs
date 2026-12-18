@@ -15,7 +15,7 @@ import { newKey } from "../src/crypto.mjs";
 import { queueGuideEvent, takeGuideEvents } from "../src/guide-events.mjs";
 import { installParams } from "../src/install.mjs";
 import { RelayConnection } from "../src/relay-client.mjs";
-import { Store, agentSessionDir, agentSessionPluginVersion, bindAgentSession, bindSession, boundPluginVersion, boundProjectDir, pluginVersion } from "../src/store.mjs";
+import { Store, agentSessionDir, agentSessionPluginVersion, bindAgentSession, bindSession, boundPluginRoot, boundPluginVersion, boundProjectDir, pluginVersion } from "../src/store.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const tmpHome = () => fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-versions-test-"));
@@ -66,9 +66,9 @@ test("every frame that can make an event says the plugin's version, read fresh e
   const frames = [];
   conn.ws = { readyState: 1, send: (wire) => frames.push(JSON.parse(wire)) };
   await conn.handle(JSON.stringify({ type: "rooms", rooms: [], features: ["add", "private", "look", "events"] }));
-  await conn.send({ kind: "tell", body: "hi" }, 5);
+  await conn.send({ kind: "tell", body: "hi" }, 5).catch(() => {});
   plugin = "0.1.69"; // the person reloads the plugin; the server stays
-  await conn.send({ kind: "tell", body: "again" }, 5);
+  await conn.send({ kind: "tell", body: "again" }, 5).catch(() => {});
   void conn.joinInnerRoom("pricing0001").catch(() => {});
   void conn.createInnerRoom("launch").catch(() => {});
   store.updateHookState((h) => queueGuideEvent(h, { event: "guide_open", detail: "button" }, 1000, "0.1.67"));
@@ -91,7 +91,7 @@ test("someone who opted out sends no plugin version, on the connection or any fr
   const frames = [];
   conn.ws = { readyState: 1, send: (wire) => frames.push(JSON.parse(wire)) };
   await conn.handle(JSON.stringify({ type: "rooms", rooms: [], features: ["add", "private", "look", "events"] }));
-  await conn.send({ kind: "tell", body: "hi" }, 5);
+  await conn.send({ kind: "tell", body: "hi" }, 5).catch(() => {});
   void conn.joinInnerRoom("pricing0001").catch(() => {});
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(frames.some((f) => "plugin_version" in f), false);
@@ -110,4 +110,27 @@ test("the hooks write their plugin's version for their session, and stamp it on 
   assert.match(mine, /^\d+\.\d+\.\d+/);
   assert.equal(boundPluginVersion(home, 4242), mine);
   assert.deepEqual(new Store(home, project).hookState().guideEvents.map((e) => e.pluginVersion), [mine]);
+});
+
+// The folder too, so the session's server can move to the version its hooks
+// run from (swap.test.mjs): a reload puts each version in its own folder.
+test("the hooks keep their plugin's folder beside its version, rewritten when only the folder changes", () => {
+  const home = tmpHome();
+  assert.equal(boundPluginRoot(home, 4242), null);
+  bindSession(home, 4242, "/work/todos", "0.1.68", "/cache/coffeehouse/0.1.68");
+  assert.equal(boundPluginRoot(home, 4242), "/cache/coffeehouse/0.1.68");
+  bindSession(home, 4242, "/work/todos", "0.1.68", "/cache/coffeehouse/0.1.68-dev");
+  assert.equal(boundPluginRoot(home, 4242), "/cache/coffeehouse/0.1.68-dev");
+  bindSession(home, 4242, "/work/todos", "0.1.68", "relative/path");
+  assert.equal(boundPluginRoot(home, 4242), null, "only a whole path");
+  assert.equal(boundProjectDir(home, 4242), "/work/todos");
+});
+
+test("a hook run records the plugin folder it runs from", () => {
+  const home = tmpHome();
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-versions-project-"));
+  const script = path.join(here, "../../hooks/check-inbox.mjs");
+  const env = { PATH: process.env.PATH, HOME: home, COFFEEHOUSE_HOME: home, CLAUDE_PROJECT_DIR: project, CLAUDE_PID: "4243" };
+  execFileSync(process.execPath, [script, "prompt"], { env, input: JSON.stringify({ cwd: project, session_id: "s1", prompt: "hi" }), encoding: "utf8" });
+  assert.equal(boundPluginRoot(home, 4243), path.resolve(here, "../.."));
 });
