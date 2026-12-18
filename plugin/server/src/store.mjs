@@ -734,18 +734,28 @@ export function savedRelays(home) {
 }
 
 // Runs fn holding the lock file `lock`: made with O_EXCL, waited on for up to
-// LOCK_WAIT_MS, and taken over once older than LOCK_STALE_MS (its holder hung
-// or died).
+// LOCK_WAIT_MS. The holder writes its process id into it, and a lock is taken
+// over only once that process is gone (or the computer restarted since it was
+// taken, so the id may now be another process's): a holder that is merely slow
+// keeps it, however long. A lock with no id in it (one being taken this
+// instant, or left by an older Coffeehouse) is taken over once older than
+// LOCK_STALE_MS, as before.
 function withLockFile(lock, fn) {
   const deadline = Date.now() + LOCK_WAIT_MS;
+  const mine = String(process.pid);
   for (;;) {
     try {
-      fs.closeSync(fs.openSync(lock, "wx", FILE_MODE));
+      const fd = fs.openSync(lock, "wx", FILE_MODE);
+      try {
+        fs.writeSync(fd, mine);
+      } finally {
+        fs.closeSync(fd);
+      }
       break;
     } catch (err) {
       if (err.code !== "EEXIST") throw err;
       try {
-        if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) fs.rmSync(lock, { force: true });
+        if (lockStale(lock)) fs.rmSync(lock, { force: true });
       } catch {
         // Released meanwhile; try again.
       }
@@ -756,8 +766,20 @@ function withLockFile(lock, fn) {
   try {
     return fn();
   } finally {
-    fs.rmSync(lock, { force: true });
+    // Only if it is still ours: one taken over from us is someone else's now.
+    try {
+      if (fs.readFileSync(lock, "utf8") === mine) fs.rmSync(lock, { force: true });
+    } catch {
+      // Already gone.
+    }
   }
+}
+
+function lockStale(lock) {
+  const { mtimeMs } = fs.statSync(lock);
+  const pid = Number(fs.readFileSync(lock, "utf8").trim());
+  if (!Number.isInteger(pid) || pid <= 0) return Date.now() - mtimeMs > LOCK_STALE_MS;
+  return !isAlive(pid) || mtimeMs < Date.now() - os.uptime() * 1000;
 }
 
 // Wakes this person's sessions fired, by room and message, in the home

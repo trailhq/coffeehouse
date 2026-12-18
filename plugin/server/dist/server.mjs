@@ -41187,14 +41187,20 @@ function membershipElsewhere(home2, relayUrl, roomId, exceptDir = null) {
 }
 function withLockFile(lock, fn) {
   const deadline = Date.now() + LOCK_WAIT_MS;
+  const mine = String(process.pid);
   for (; ; ) {
     try {
-      fs2.closeSync(fs2.openSync(lock, "wx", FILE_MODE));
+      const fd = fs2.openSync(lock, "wx", FILE_MODE);
+      try {
+        fs2.writeSync(fd, mine);
+      } finally {
+        fs2.closeSync(fd);
+      }
       break;
     } catch (err) {
       if (err.code !== "EEXIST") throw err;
       try {
-        if (Date.now() - fs2.statSync(lock).mtimeMs > LOCK_STALE_MS) fs2.rmSync(lock, { force: true });
+        if (lockStale(lock)) fs2.rmSync(lock, { force: true });
       } catch {
       }
       if (Date.now() > deadline) throw new Error(`coffeehouse: timed out waiting for ${lock}`);
@@ -41204,8 +41210,17 @@ function withLockFile(lock, fn) {
   try {
     return fn();
   } finally {
-    fs2.rmSync(lock, { force: true });
+    try {
+      if (fs2.readFileSync(lock, "utf8") === mine) fs2.rmSync(lock, { force: true });
+    } catch {
+    }
   }
+}
+function lockStale(lock) {
+  const { mtimeMs } = fs2.statSync(lock);
+  const pid = Number(fs2.readFileSync(lock, "utf8").trim());
+  if (!Number.isInteger(pid) || pid <= 0) return Date.now() - mtimeMs > LOCK_STALE_MS;
+  return !isAlive(pid) || mtimeMs < Date.now() - os.uptime() * 1e3;
 }
 var WAKE_CLAIMS_FILE = "wake-claims.json";
 var WAKE_CLAIMS_MAX = 500;
