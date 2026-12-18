@@ -2,16 +2,14 @@
 // review.mjs). mightAskReview reads only the message's words, so it costs
 // nothing as the message arrives; askedReviewFor decides the rest after it is
 // stored, since git and gh can take seconds: which pull request it asks this
-// person to look at, and whether it is a first request or a fixes round.
-// Fixes when they already reviewed it: in the room (the fast path), or on
-// GitHub, by asking the `gh` they are signed in to (found on 2026-12-14:
-// Rushabh's review of #162 was left on GitHub by another session, with gh pr
-// review). gh also says whose pull request it is: one's own is never reviewed
-// this way. A gh that fails leaves it a first request, and is asked again
-// next time; the head commit is asked for later, by the review tool.
+// person to look at. Every such ask is a request: each commit is reviewed
+// once, so asking again is asking for the new head. The `gh` they are signed
+// in to says whose pull request it is: one's own is never reviewed this way.
+// A gh that fails is asked again next time; the head commit is asked for
+// later, by the review tool.
 
 import { execFile } from "node:child_process";
-import { askedPr, githubPrsNamed, myReviewRequest, plainReview, reviewedInRoom, samePr } from "./review.mjs";
+import { askedPr, githubPrsNamed, myReviewRequest, plainReview, samePr } from "./review.mjs";
 
 const TIMEOUT_MS = 8000;
 // What is older than this isn't waiting (REVIEW_OPEN_MS): history replayed on
@@ -28,8 +26,7 @@ function gh(args, cwd) {
 }
 
 // What gh said already, in this process, its failures never: the login, and
-// for each pull request whether it is the person's own and whether they
-// reviewed it.
+// for each pull request whether it is the person's own.
 export function askedReviewCache() {
   return { login: null, prs: new Map() };
 }
@@ -59,14 +56,14 @@ export async function askedReviewFor(store, m, { cache = askedReviewCache(), run
     const repo = await repoOf(store.projectDir);
     const pr = askedPr(m, me, repo, replyTo(store, m, me));
     if (!pr) return null;
-    if (reviewedInRoom(store, pr, me, m.seq)) return { pr, kind: "fixes" };
-    const known = cache.prs.get(pr.toLowerCase());
-    // "Not reviewed yet" is asked again: they may have since.
-    const said = known?.mine || known?.reviewed ? known : await onGithub(store, pr, { cache, run, log });
+    const said = cache.prs.get(pr.toLowerCase()) ?? (await onGithub(store, pr, { cache, run, log }));
     // With no answer, a pull request they asked others to review is taken
     // for their own.
-    if (said ? said.mine : askedOthers(store, pr, me, repo)) return null;
-    return { pr, kind: said?.reviewed ? "fixes" : "request" };
+    if (said ? said.mine : askedOthers(store, pr, me, repo)) {
+      log(`coffeehouse: #${m.seq} asks for a review of ${pr}, which ${said ? "is" : "looks to be"} your own pull request, so no review starts for it`);
+      return null;
+    }
+    return { pr, kind: "request" };
   } catch (err) {
     log(`coffeehouse: couldn't read a message as a review request: ${err.message}`);
     return null;
@@ -86,10 +83,10 @@ async function onGithub(store, pr, { cache, run, log }) {
   try {
     cache.login ||= squash(await run(["api", "user", "--jq", ".login"], store.projectDir)).toLowerCase() || null;
     if (!cache.login) return null;
-    const { author, reviews } = JSON.parse(await run(["pr", "view", pr, "--json", "author,reviews"], store.projectDir));
+    const { author } = JSON.parse(await run(["pr", "view", pr, "--json", "author"], store.projectDir));
     if (!author?.login) return null;
     const me = (who) => who?.login?.toLowerCase() === cache.login;
-    const said = { mine: me(author), reviewed: (reviews ?? []).some((r) => me(r.author) && r.state !== "PENDING") };
+    const said = { mine: me(author) };
     cache.prs.set(pr.toLowerCase(), said);
     return said;
   } catch (err) {

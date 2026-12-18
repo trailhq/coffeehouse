@@ -11,7 +11,7 @@ import { MODES, answersHere, decides, decisionWaiting, looksSecret, modeOf, note
 import { insideDir, reviewsRoot } from "../../server/src/review.mjs";
 import { vetSkill } from "../../server/src/review-skill.mjs";
 import { notePrompt, nobodyThere, promptNote } from "../../server/src/attended.mjs";
-import { WOKEN_TOOLS, allowedInWokenReview, noteAutomaticAnswer, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../../server/src/wake.mjs";
+import { WOKEN_TOOLS, allowedInWokenReview, wokenFeedback, noteAutomaticAnswer, wokenReviewRefused, WOKEN_REVIEW_REFUSAL } from "../../server/src/wake.mjs";
 import { MAIN_ROOM, findHouse, houseKey, otherHouses, roomNameFrom, homeDir, isPlainName, projectDirFrom, settings } from "../../server/src/store.mjs";
 import { args, emit, house, input, room, SCRIPT, session, store } from "./setup.mjs";
 import { hookStateOr } from "./turn.mjs";
@@ -153,7 +153,7 @@ export function denyTool(reason) {
 
 // Why a turn nobody started may not send this answer, or null when it may:
 // "question" when reply_to isn't a question waiting on the person, "to" when
-// it names anyone but whoever asked (a review's findings name them). So a
+// it names anyone but whoever asked. So a
 // teammate can't point an answer at another message or another person.
 // "person" when whoever asked isn't someone answered without the person here
 // (people.mjs): checked for each answer, since one turn can hold questions
@@ -346,6 +346,9 @@ export function gateTool() {
   // reading actions and nothing else. Whether it is such a turn was decided
   // when it started, from the stored messages.
   if (session && store.hookState().reviewing?.[session] === true && allowedInWokenReview(tool, args)) return;
+  // Any woken turn may read a review posted on the person's own pull
+  // request: it only reads, and the server checks it answers their request.
+  if (wokenFeedback(tool, args)) return;
   if (!WOKEN_TOOLS.test(tool)) {
     return denyTool(`this turn started because a teammate's message arrived while nobody was at the keyboard, so only reading and replying through Coffeehouse can run in it (not ${tool || "this tool"}). Tell your user what the message asks and wait for them.`);
   }
