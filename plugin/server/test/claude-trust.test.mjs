@@ -8,6 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { checkoutTrusted, claudeConfigFile, recordTrust } from "../src/claude-trust.mjs";
 import { runReview } from "../src/review-runner.mjs";
+import { sessionHome } from "../src/review-runs.mjs";
 import { deps, fakeGh, fakeTmux, request, setup, takeReview, tmp, writeResult } from "./review-fakes.mjs";
 
 const config = (projects, extra = { numStartups: 3 }) => {
@@ -82,16 +83,24 @@ async function launchWith(projectsFor) {
   const copy = tmp("coffeehouse-runs-copy-");
   const tmux = fakeTmux((name, polls) => polls === 1 && writeResult(run));
   await runReview(home, run.key, deps(tmux, fakeGh(), { claudeConfig: file, checkout: async () => ({ dir: copy, from: "f".repeat(40), files: "" }) }));
-  return read(file).projects[copy];
+  const { projects } = read(file);
+  return { copy: projects[copy], results: projects[fs.realpathSync(sessionHome(home, run))] };
 }
 
 test("a review copy is trusted when the person's own checkout is", async () => {
-  assert.deepEqual(await launchWith((own) => ({ [own]: { hasTrustDialogAccepted: true } })), { hasTrustDialogAccepted: true });
+  assert.deepEqual((await launchWith((own) => ({ [own]: { hasTrustDialogAccepted: true } }))).copy, { hasTrustDialogAccepted: true });
 });
 
 test("a review copy of a checkout nobody trusted is left to Claude Code's question", async () => {
-  assert.equal(await launchWith(() => ({})), undefined);
-  assert.equal(await launchWith((own) => ({ [own]: { hasTrustDialogAccepted: false } })), undefined);
+  assert.equal((await launchWith(() => ({}))).copy, undefined);
+  assert.equal((await launchWith((own) => ({ [own]: { hasTrustDialogAccepted: false } }))).copy, undefined);
+});
+
+// Coffeehouse makes it, empty, so it holds nothing of the pull request's,
+// whoever's the repository is.
+test("the folder a review is written in is always trusted", async () => {
+  assert.deepEqual((await launchWith((own) => ({ [own]: { hasTrustDialogAccepted: true } }))).results, { hasTrustDialogAccepted: true });
+  assert.deepEqual((await launchWith(() => ({}))).results, { hasTrustDialogAccepted: true });
 });
 
 test("a trusted checkout of another repository doesn't make a copy trusted", async () => {

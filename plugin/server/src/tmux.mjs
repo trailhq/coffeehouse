@@ -11,15 +11,15 @@ import path from "node:path";
 const SOCKET = ["-L", "coffeehouse"];
 
 // Whether a screen shows Claude Code's question about trusting the folder it
-// was started in: one of its ways of asking (checked against 2.1.352), and
-// its "No, exit" choice, so a review that only talks about the question isn't
+// was started in, or one added to it (--add-dir): one of its ways of asking
+// (checked against 2.1.353), and its choice to say no, so a review that only talks about the question isn't
 // taken for it. In a window too short for the question it says so instead.
 // The lines are wrapped to the window, so any run of spaces is one.
-const TRUST_ASKED = /quick safety check: is this a project you created or one you trust|do you trust (?:the files in )?this folder/i;
+const TRUST_ASKED = /quick safety check: is this a project you created or one you trust|is this a directory you created or one you trust|do you trust (?:the files in )?this folder/i;
 const TRUST_TOO_SHORT = /to trust this folder, first make the window taller/i;
 export function asksTrust(screen) {
   const text = String(screen ?? "").replace(/\s+/g, " ");
-  return TRUST_TOO_SHORT.test(text) || (TRUST_ASKED.test(text) && /\bNo, exit\b/.test(text));
+  return TRUST_TOO_SHORT.test(text) || (TRUST_ASKED.test(text) && /\bNo, (?:exit|start without it)\b/.test(text));
 }
 
 function defaultRunner(cmd, args) {
