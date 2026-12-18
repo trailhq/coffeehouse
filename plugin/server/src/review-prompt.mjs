@@ -42,9 +42,23 @@ const REVIEW_WORD = /\breview/i;
 // run's own folder the result file is written in, is added as a working
 // folder: auto mode writes a file in a working folder without asking, and
 // one outside it only after a check that may ask (checked against Claude Code
-// 2.1.352).
-export function reviewArgv({ claude, prompt, resultDir }) {
-  return [claude, "--permission-mode", "auto", "--settings", JSON.stringify({ permissions: { deny: POST_DENY } }), ...(resultDir ? ["--add-dir", resultDir] : []), prompt];
+// 2.1.352). `pluginDir`: this plugin, loaded in place of whatever Coffeehouse
+// is installed (2.1.352 loads only this one when both have the same name): an
+// older one would join the session to a room, and a missing one has no
+// coffeehouse:review-pr. The `--` ends the options: --add-dir takes every
+// argument up to the next option, so the prompt would be one more folder.
+export function reviewArgv({ claude, prompt, resultDir, pluginDir }) {
+  return [
+    claude,
+    "--permission-mode",
+    "auto",
+    "--settings",
+    JSON.stringify({ permissions: { deny: POST_DENY } }),
+    ...(resultDir ? ["--add-dir", resultDir] : []),
+    ...(pluginDir ? ["--plugin-dir", pluginDir] : []),
+    "--",
+    prompt,
+  ];
 }
 
 // The front matter's simple `key: value` lines.

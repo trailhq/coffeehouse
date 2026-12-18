@@ -301,7 +301,7 @@ export function nextWake({ store, seen, autoAnswer = false, agent = null, people
     const wakeSeq = Math.max(latest.seq, h.wakeSeq ?? 0);
     const idle = idleSession(h, now, agent);
     if (!idle) return null;
-    if (!roomId || !claimMemberWake(store.home, roomId, latest.seq, now)) return { wakeSeq };
+    if (!roomId || !claimMemberWake(store.home, roomId, latest.seq, now, latest.ts)) return { wakeSeq };
     session = idle;
     return { wakeSeq, pendingWake: { session, seq: latest.seq, mode, ...(review && { review: true }) }, unattended: { ...h.unattended, [session]: null }, reviewing: { ...h.reviewing, [session]: null } };
   });

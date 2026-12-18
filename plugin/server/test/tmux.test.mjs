@@ -1,7 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { TRUST_QUESTION, listSessions, paneText, sessionWith, killSessionById, startSession, tmuxAvailable, withSocket } from "../src/tmux.mjs";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { TRUST_SCREEN } from "./review-fakes.mjs";
+import { asksTrust, listSessions, paneText, sessionWith, killSessionById, startSession, tmuxAvailable, withSocket } from "../src/tmux.mjs";
 
 const recorder = (answer = () => ({ code: 0, stdout: "", stderr: "" })) => {
   const calls = [];
@@ -30,7 +34,7 @@ test("startSession is one new-session with cwd, one -e per env entry and the arg
   const said = startSession({ name: "n", cwd: "/w", argv: ["claude", "-p", "a b"], env: { A: "1", B: "two words" } }, runner);
   assert.equal(said, "started");
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0], ["tmux", "-L", "coffeehouse", "new-session", "-d", "-s", "n", "-c", "/w", "-e", "A=1", "-e", "B=two words", "--", "claude", "-p", "a b"]);
+  assert.deepEqual(calls[0], ["tmux", "-L", "coffeehouse", "new-session", "-d", "-s", "n", "-x", "160", "-y", "50", "-c", "/w", "-e", "A=1", "-e", "B=two words", "--", "claude", "-p", "a b"]);
 });
 
 test("a duplicate session is 'exists', any other failure is an error", () => {
@@ -59,8 +63,31 @@ test("a runner that throws is a failure, not a crash", () => {
   assert.deepEqual(startSession({ name: "n", cwd: "/w", argv: ["x"] }, boom), { error: "spawn" });
 });
 
-test("the trust question is recognised", () => {
-  assert.ok(TRUST_QUESTION.test("Do you trust this folder?"));
+test("Claude Code's question to trust the folder is recognised, however it is wrapped, and talk of it isn't", () => {
+  assert.equal(asksTrust(TRUST_SCREEN), true, "a review copy's: a worktree");
+  assert.equal(asksTrust(TRUST_SCREEN.replace("Is this a project you created or one you trust?", "Is this a project you\n created or one you trust?")), true);
+  assert.equal(asksTrust("Accessing workspace:\n /w\n Quick safety check: Is this a project you created or one you trust?\n ❯ No, exit\n   Yes, I trust this folder and its repository"), true);
+  assert.equal(asksTrust(" Do you trust the files in this folder?\n ❯ 1. Yes, proceed\n   2. No, exit"), true);
+  assert.equal(asksTrust("To trust this folder, first make the window\ntaller"), true);
+  assert.equal(asksTrust("● The docs say Claude Code asks whether you trust this folder.\n  Quick safety check: passed."), false);
+  assert.equal(asksTrust(""), false);
+});
+
+test("a session's own environment goes in an owner-only file, never as an argument", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-tmux-env-"));
+  const file = path.join(dir, "run.env");
+  let mode;
+  const { calls, runner } = recorder(() => {
+    mode = fs.statSync(file).mode & 0o777;
+    return { code: 0, stdout: "", stderr: "" };
+  });
+  assert.equal(startSession({ name: "n", cwd: "/w", argv: ["claude", "hi"], fileEnv: { file, vars: { SECRET: "s3cr3t" } } }, runner), "started");
+  assert.equal(mode, 0o600);
+  assert.ok(!calls.flat().some((a) => a.includes("s3cr3t")));
+  assert.deepEqual(calls[0].slice(-3), [file, "claude", "hi"]);
+  // One that wasn't started leaves no file behind.
+  assert.equal(startSession({ name: "n", cwd: "/w", argv: ["x"], fileEnv: { file, vars: { SECRET: "s3cr3t" } } }, recorder(() => ({ code: 1, stdout: "", stderr: "duplicate session: n" })).runner), "exists");
+  assert.equal(fs.existsSync(file), false);
 });
 
 test("tmuxAvailable needs tmux 3.2 or newer, and takes an unreadable version as new enough", () => {
@@ -95,6 +122,31 @@ test("real tmux: start, exists, kill", { skip: !tmuxAvailable() }, () => {
     killSessionById(found.sid, real);
     assert.equal(alive(name), false);
     assert.equal(sleeper(name), "started");
+  } finally {
+    spawnSync("tmux", ["-L", socket, "kill-server"]);
+  }
+});
+
+test("real tmux: a session runs with the environment in its file, not the server's, and the file is gone", { skip: !tmuxAvailable() }, () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "coffeehouse-tmux-env-")));
+  const file = path.join(dir, "run.env");
+  const out = path.join(dir, "out.json");
+  // The server is started by someone else, with variables of their own.
+  const stale = { ...process.env, STALE: "1", CLAUDE_CONFIG_DIR: "/stale" };
+  try {
+    spawnSync("tmux", ["-L", socket, "new-session", "-d", "-s", "first", "sleep 30"], { env: stale });
+    const vars = { PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`, CLAUDE_CONFIG_DIR: "/mine", SECRET: "it's \"a\"\n$HOME `x` secret", "BAD-NAME": "x" };
+    const script = `const fs = require("fs"); fs.writeFileSync(${JSON.stringify(out + ".part")}, JSON.stringify({ env: process.env, left: fs.existsSync(${JSON.stringify(file)}), argv: process.argv.slice(1) })); fs.renameSync(${JSON.stringify(out + ".part")}, ${JSON.stringify(out)}); setTimeout(() => {}, 30000)`;
+    assert.equal(startSession({ name: "second", cwd: dir, argv: ["node", "-e", script, "--", "two words"], env: { X: "1" }, fileEnv: { file, vars } }, real), "started");
+    for (let i = 0; i < 100 && !fs.existsSync(out); i++) spawnSync("sleep", ["0.05"]);
+    const got = JSON.parse(fs.readFileSync(out, "utf8"));
+    assert.equal(got.env.SECRET, vars.SECRET);
+    assert.equal(got.env.CLAUDE_CONFIG_DIR, "/mine");
+    assert.equal(got.env.PATH, vars.PATH);
+    assert.equal(got.env.STALE, undefined);
+    assert.ok(got.env.TERM && got.env.TMUX, "what tmux sets for its window stays");
+    assert.deepEqual(got.argv, ["two words"]);
+    assert.equal(got.left, false, "deleted before the program ran");
   } finally {
     spawnSync("tmux", ["-L", socket, "kill-server"]);
   }

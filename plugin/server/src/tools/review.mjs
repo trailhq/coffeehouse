@@ -5,7 +5,9 @@ import { z } from "zod";
 import { postedReviewFor, prShort, plainReview, reviewAskFor } from "../review.mjs";
 import { fetchReview, formatFeedback, headOfPr } from "../review-post.mjs";
 import { finishRun, startRunFor } from "../review-runner.mjs";
-import { movedTo, previousFor, runsByRequest } from "../review-runs.mjs";
+import { movedTo, previousFor, runsByRequest, whyNotTmux } from "../review-runs.mjs";
+import { answersAsker } from "../people.mjs";
+import { tmuxAvailable } from "../tmux.mjs";
 import { ownPr } from "../asked-review.mjs";
 import { checkoutReview, reviewSearchRoots, reviewChecks, reviewDiff, reviewFile, runCheck } from "../review-copy.mjs";
 import { settings } from "../store.mjs";
@@ -102,7 +104,7 @@ export function registerReview(tool) {
           if (run?.state !== "drafted" && !(run?.state === "failed" && run.kept)) throw new Error(`no review of #${seq} is ready to post${run ? ` (it is ${run.state})` : ""}`);
           return text(handedIn(await finishRun(home, run.key, { personSaid: true })));
         }
-        const { review: asked } = reviewAskFor(view, seq);
+        const { message, review: asked } = reviewAskFor(view, seq);
         // A review asked for in words names no commit: the pull request's head is taken
         // once, on the first action that needs it, and kept for the rest of
         // this review.
@@ -131,6 +133,9 @@ export function registerReview(tool) {
           const again = previous
             ? ["", `Your user's review of this pull request at commit ${previous.commit} is posted: ${previous.url}. Read it first; action diff with since: "${previous.commit}" shows only what changed after it.`]
             : [];
+          // Reviewed here though it would have been in tmux: say why.
+          const why = answersAsker(settings(home), view, message) && tmuxAvailable() ? whyNotTmux(view, review.pr) : null;
+          if (why) again.push("", `Coffeehouse didn't start this review in a tmux session of its own: ${why}. Say so in your line to your user.`);
           return text(
             [
               `Checked out ${review.pr} at commit ${review.commit} in ${copy.dir}`,

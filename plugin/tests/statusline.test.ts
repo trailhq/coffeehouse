@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { ALSO_EVERYONE, ALSO_NAMED, ALWAYS, THEN_CLAUDE_CODE, alwaysFor, choicesFor, peopleOffered } from '../hooks/one-yes'
-import { WOKEN_HOUSE_REFUSAL, attendanceNote, WOKEN_REVIEW_REFUSAL, namesHouse, freshSeen, headline, isWakeTurn, wakeFor, wakeLine, wakeRules, welcomePrompt, NOT_THEIR_PERSON, answersSomeone, peopleOnly, ACTS_MODE, ACTS_WAITS, RULE_MODES, actsRules } from '../hooks/statusline'
+import { WOKEN_HOUSE_REFUSAL, layout, lineText, attendanceNote, WOKEN_REVIEW_REFUSAL, namesHouse, freshSeen, headline, isWakeTurn, wakeFor, wakeLine, wakeRules, welcomePrompt, NOT_THEIR_PERSON, answersSomeone, peopleOnly, ACTS_MODE, ACTS_WAITS, RULE_MODES, actsRules } from '../hooks/statusline'
 
 const ME = { inRoom: true, name: 'Prathamesh', connected: true }
 const ASKED = { waitingOnMe: [{ who: 'Shrish', quote: 'Which branch are you on?' }] }
@@ -2295,11 +2295,38 @@ test('a review that needs the person leads before one under way, and a question 
   expect(h.notes.reviews).toBe('Reviewing #1 in tmux')
   const asked = headline({ ...room, ...ASKED, reviews } as never)!
   expect(asked.lead).toBe('Shrish asked you')
-  expect(asked.notes.reviews).toBe('Review of #2 is ready: read it, then say post · Reviewing #1 in tmux')
+  expect(asked.notes.act).toBe('Review of #2 is ready: read it, then say post')
+  expect(asked.notes.reviews).toBe('Reviewing #1 in tmux')
   // A posted one is news, below one still going.
   const both = headline({ ...room, reviews: [{ pr: '#3', state: 'posted' }, { pr: '#1', state: 'running', tmux: 'a' }] } as never)!
   expect(both.lead).toBe('Reviewing #1 in tmux')
   expect(both.notes.reviews).toBe('Posted your review of #3 on GitHub')
+})
+
+test('a review that needs the person is said beside a question to them, at any width', () => {
+  const room = { ...ME, others: ['Anay', 'Maya'], unread: 0, answeredForYou: [{ who: 'Maya', quote: 'yes' }] }
+  const long = { waitingOnMe: [{ seq: 4, who: 'Anay', quote: 'could you review PR 226 when you get a moment today?' }] }
+  for (const [r, full, short] of [
+    [{ state: 'needs-trust', tmux: 's' }, 'Review of #226 waits: trust the folder in tmux -L coffeehouse attach -t s', 'Review of #226 needs you: trust its folder'],
+    [{ state: 'drafted' }, 'Review of #226 is ready: read it, then say post', 'Review of #226 is ready to post'],
+    [{ state: 'held' }, 'Review of #226 is held: it may contain a key or password', 'Review of #226 is held'],
+    [{ state: 'failed', why: 'HTTP 401', kept: '/r.json' }, "Review of #226 didn't post: HTTP 401", "Review of #226 didn't post"],
+    [{ state: 'failed', why: 'it ended' }, "Review of #226 didn't finish: it ended", "Review of #226 didn't finish"],
+  ] as [object, string, string][]) {
+    const h = headline({ ...room, ...long, reviews: [{ pr: '#226', ...r }] } as never)!
+    expect(h.lead).toBe('Anay asked you')
+    expect(lineText(layout(h))).toContain(full)
+    const narrow = lineText(layout(h, 80))
+    expect(narrow).toContain('Anay asked you')
+    expect(narrow).toContain(short)
+    expect([...narrow].length).toBeLessThan(81)
+  }
+  // The same for a question in another room or another coffeehouse of mine.
+  const reviews = [{ pr: '#226', state: 'held' }]
+  expect(lineText(layout(headline({ ...room, elsewhere: [{ name: 'pricing', unread: 1, forMe: 1, ask: { from: 'Maya', quote: 'ok?' } }], reviews } as never)!, 80))).toContain('Review of #226 is held')
+  expect(lineText(layout(headline({ ...room, otherHouses: [{ house: 'acme', forMe: 1, ask: { from: 'Maya', quote: 'ok?' } }], reviews } as never)!, 80))).toContain('Review of #226 is held')
+  // More than one: the first, and how many more.
+  expect(lineText(layout(headline({ ...room, ...long, reviews: [{ pr: '#1', state: 'held' }, { pr: '#2', state: 'drafted' }] } as never)!, 80))).toContain('Review of #1 is held (+1 more)')
 })
 
 test('a session the person has open starts what waits, and no turn of its own; one nobody is at starts nothing', async ($, on) => {

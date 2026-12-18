@@ -64,6 +64,7 @@ export function registerMessages(tool) {
         "In a turn that Coffeehouse started, do what its prompt says. " +
         "kind: tell = a decision, finished work or heads-up; ask = a question you need answered; answer = a reply to an ask (set reply_to). " +
         "to: who it's for, by name. Address an ask to the person who should answer it, so only they are asked; leave to out for the whole room. An answer goes to whoever asked unless you say otherwise. " +
+        "When they ask for a teammate to review a pull request (\"ask Bob to review <link>\"), send a review request: kind ask, to the reviewer, and review with kind request, the link and its head commit (from the code host). Never type a [review request: …] label in the body: Coffeehouse writes it. " +
         "Never include secrets, credentials, .env contents or private notes.",
       inputSchema: {
         kind: z.enum(KINDS),

@@ -9,15 +9,16 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { answersAsker } from "./people.mjs";
 import { reviewAsksOpen } from "./review.mjs";
-import { checkoutReview } from "./review-copy.mjs";
+import { checkoutReview, reviewSearchRoots } from "./review-copy.mjs";
 import { headOfPr, postResult, postedAlready, readResult } from "./review-post.mjs";
 import { reviewArgv, reviewPrompt, userOnlyReviewSkill } from "./review-prompt.mjs";
-import { LIVE, STUCK_MS, TRUST_WAIT_MS, changeRuns, failRun, newRun, outdateRun, previousFor, reviewKey, runFor, runnerAlive, runsSession, sessionHome, settleRun, stillRunning, storeFor, updateRun } from "./review-runs.mjs";
+import { LIVE, STUCK_MS, TRUST_WAIT_MS, changeRuns, envFileFor, failRun, newRun, outdateRun, previousFor, reviewKey, runFor, runnerAlive, runs, runsSession, sessionHome, settleRun, stillRunning, storeFor, updateRun } from "./review-runs.mjs";
 import { REVIEW_SESSION_ENV } from "./review-session.mjs";
 import { settings } from "./store.mjs";
-import { TRUST_QUESTION, killSessionById, paneText, sessionWith, startSession } from "./tmux.mjs";
+import { asksTrust, killSessionById, paneText, sessionWith, startSession } from "./tmux.mjs";
 
 // How long a review waits when another home's review of the same pull request
 // holds the session name.
@@ -86,13 +87,43 @@ export function disarmCopy(dir) {
   for (const p of steering) fs.rmSync(path.join(dir, p), { recursive: true, force: true });
 }
 
+// This plugin's folder, whether run from src/ or from the bundle in dist/.
+const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+
 // The environment for a runner, without what ties it to the session that
-// started it: the review's tmux server, when the runner starts it, passes it
-// on, and the review must not look like that session's child. Every
-// Claude Code variable but where its settings are, the IDE's, tmux's, and
-// the project folder Coffeehouse was told.
+// started it, as the review must not look like that session's child. Every
+// Claude Code variable goes but those a person sets themselves to say where
+// its settings are, who it signs in as and through which provider (names
+// from Claude Code's docs, checked against 2.1.352): without them a review
+// would run signed out, or on another account. Not the ones naming an open
+// file or a socket of that session, which are no use outside it. Also left
+// out: the IDE's, tmux's, and the project folder Coffeehouse was told.
 const ITS_OWN = /^(?:CLAUDE|ENABLE_IDE_INTEGRATION$|TMUX$|TMUX_PANE$|(?:COFFEEHOUSE|UNPAIR)_PROJECT_DIR$)/;
-export const runnerEnv = (env = process.env) => Object.fromEntries(Object.entries(env).filter(([k]) => k === "CLAUDE_CONFIG_DIR" || !ITS_OWN.test(k)));
+const PERSONS = new RegExp(
+  "^CLAUDE_(?:" +
+    [
+      "CONFIG_DIR",
+      "SECURESTORAGE_CONFIG_DIR",
+      "CODE_USE_(?:BEDROCK|VERTEX|FOUNDRY|MANTLE|ANTHROPIC_AWS)",
+      "CODE_SKIP_(?:BEDROCK|VERTEX|FOUNDRY|MANTLE|ANTHROPIC_AWS)_AUTH",
+      "CODE_OAUTH_(?:TOKEN|REFRESH_TOKEN|SCOPES)",
+      "CODE_CUSTOM_OAUTH_URL",
+      "CODE_API_KEY_HELPER_TTL_MS",
+      "CODE_CLIENT_(?:CERT|KEY|KEY_PASSPHRASE)",
+      "CODE_CERT_STORE",
+      "CODE_AWS_CHAIN_RESOLVE_TIMEOUT_MS",
+      "CODE_SUBAGENT_MODEL",
+      "CODE_EFFORT_LEVEL",
+    ].join("|") +
+    ")$",
+);
+export const runnerEnv = (env = process.env) => Object.fromEntries(Object.entries(env).filter(([k]) => PERSONS.test(k) || !ITS_OWN.test(k)));
+
+// The whole environment of a review's session: the person's, as their own
+// session had it, with `own` set. Not what tmux sets for its window, nor any
+// Coffeehouse variable, which does nothing there.
+const NOT_PASSED = /^(?:TERM|TERM_PROGRAM|TERM_PROGRAM_VERSION|COLUMNS|LINES|PWD|OLDPWD|SHLVL|_|(?:COFFEEHOUSE|UNPAIR)_.*)$/;
+export const sessionEnv = (own, env = process.env) => ({ ...Object.fromEntries(Object.entries(runnerEnv(env)).filter(([k]) => !NOT_PASSED.test(k))), ...own });
 
 // The Claude Code this session runs, so the review's is the same one even
 // where there is no `claude` on the PATH (the desktop app carries its own):
@@ -225,12 +256,17 @@ export async function runReview(home, key, { claude, tmux, gh, now = Date.now, p
     return { mine: true, run: { ...Object.assign(r, { runner: process.pid, runnerAt: Date.now() }) } };
   });
   if (!taken.mine) return taken.run;
-  if (!taken.run.launched) {
-    const started = await launch(home, taken.run, { claude, tmux, gh, checkout, roots, configDir, now, onBusy });
-    if (started === "later" || started === "posted") return runFor(home, key);
-    if (started !== true) return failRun(home, key, started, now());
+  try {
+    if (!taken.run.launched) {
+      const started = await launch(home, taken.run, { claude, tmux, gh, checkout, roots, configDir, now, onBusy });
+      if (started === "later" || started === "settled") return runFor(home, key);
+      if (started !== true) return failRun(home, key, started, now());
+    }
+    return await watch(home, key, { tmux, now, pollMs, deps: { gh, now } });
+  } finally {
+    // The session deletes it as it starts; one that never did leaves it.
+    fs.rmSync(envFileFor(home, taken.run), { force: true });
   }
-  return watch(home, key, { tmux, now, pollMs, deps: { gh, now } });
 }
 
 // Whose the session by this run's name is, if there is one: "mine" (this
@@ -245,6 +281,16 @@ function holder(all, run, tmux) {
   return { whose: left ? "left" : "other", sid: found.sid };
 }
 
+// Changes the run with `fn` while it is live and this runner's, under the
+// lock; false when it isn't any more.
+const stillMine = (home, run, fn = () => {}) =>
+  changeRuns(home, (all) => {
+    const r = all.find((x) => x.key === run.key);
+    if (!r || !LIVE.has(r.state) || r.runner !== process.pid) return false;
+    fn(r);
+    return true;
+  });
+
 // Put off: back in the queue for a while, the runner let go.
 const putOff = (r, now) => Object.assign(r, { state: "queued", runner: null, notBefore: now + PUT_OFF_MS, stateAt: now });
 
@@ -254,49 +300,65 @@ const LOCK_TIMEOUT = /timed out waiting for/;
 // Checks the copy out, makes it safe to start in, and starts the session.
 // True; "later" (another home's review of the pull request holds the name,
 // or the runs lock was busy too long: tried again later, never handed back);
-// "posted" (GitHub already has this review, as from another home of the
-// person's); or why it couldn't.
+// "settled" (GitHub already has this review, as from another home of the
+// person's, or the pull request has moved on, and its new head is queued);
+// or why it couldn't. tmux is never asked under the runs lock, which every
+// session of the person's waits for: what it said is acted on by tmux's own
+// id for a session, and the run is looked at again under the lock before and
+// after its session starts.
 async function launch(home, run, { claude, tmux, gh, checkout, roots, configDir, now, onBusy }) {
   try {
     // Before the work of a checkout and the cost of a review: a name held by
-    // another home's review, or this commit already reviewed on GitHub.
-    if (changeRuns(home, (all) => (holder(all, run, tmux).whose === "other" ? putOff(all.find((r) => r.key === run.key), now()) : null))) return "later";
+    // another home's review, a commit the pull request has moved past (one
+    // whose head can't be read is reviewed), or one already reviewed on GitHub.
+    const before = holder(runs(home), run, tmux).whose;
+    if (before === "other") return (stillMine(home, run, (r) => putOff(r, now())), "later");
+    // Started by a runner that died before it wrote that down: left as it is.
+    if (before === "mine") return stillMine(home, run, (r) => Object.assign(r, { launched: true })) ? true : "settled";
+    const head = await headOfPr(run.pr, gh);
+    if (typeof head.commit === "string" && head.commit && head.commit.toLowerCase() !== run.commit.toLowerCase()) {
+      outdateRun(home, run.key, head.commit.toLowerCase(), now());
+      return "settled";
+    }
     const there = await postedAlready({ pr: run.pr, commit: run.commit, key: run.key }, gh);
     if (there?.url) {
       settleRun(home, run.key, postedAs(run, there), now());
-      return "posted";
+      return "settled";
     }
     const store = storeFor(home, run);
-    const { dir } = await checkout(store, { pr: run.pr, commit: run.commit }, roots ? { roots } : {});
+    const s = settings(home);
+    const { dir } = await checkout(store, { pr: run.pr, commit: run.commit }, { roots: roots ?? reviewSearchRoots({ settings: s }) });
     disarmCopy(dir);
     const ownHome = sessionHome(home, run);
     fs.rmSync(ownHome, { recursive: true, force: true });
     fs.mkdirSync(ownHome, { recursive: true, mode: 0o700 });
     fs.mkdirSync(path.dirname(run.resultFile), { recursive: true, mode: 0o700 });
     fs.rmSync(run.resultFile, { force: true });
-    const s = settings(home);
     const override = typeof s.reviewSkill === "string" && s.reviewSkill.trim() ? s.reviewSkill : null;
     const typed = override ? null : userOnlyReviewSkill({ configDir });
     const request = store.messages().find((m) => m.seq === run.seq)?.body ?? "";
     const prompt = reviewPrompt({ pr: run.pr, commit: run.commit, request, resultFile: run.resultFile, previous: previousFor(home, run), override, typed });
-    const session = { name: run.session, cwd: dir, argv: reviewArgv({ claude, prompt, resultDir: path.dirname(run.resultFile) }), env: { [REVIEW_SESSION_ENV]: run.sessionId, COFFEEHOUSE_HOME: ownHome } };
-    // Under the lock, so clean-up never closes a session between the look
-    // at whose it is and what is done about it.
-    return changeRuns(home, (all) => {
-      const r = all.find((x) => x.key === run.key);
-      if (!r || !LIVE.has(r.state) || r.runner !== process.pid) return "the review was settled elsewhere";
-      const { whose, sid } = holder(all, r, tmux);
-      if (whose === "other") return (putOff(r, now()), "later");
-      if (whose === "left") killSessionById(sid, tmux);
-      if (whose !== "mine") {
-        const said = startSession(session, tmux);
-        // Lost a race with another home for the name.
-        if (said === "exists") return (putOff(r, now()), "later");
-        if (said !== "started") return `its tmux session couldn't be started: ${said.error}`;
-      }
-      Object.assign(r, { launched: true, copy: dir });
-      return true;
-    });
+    const env = { [REVIEW_SESSION_ENV]: run.sessionId, COFFEEHOUSE_HOME: ownHome };
+    const session = {
+      name: run.session,
+      cwd: dir,
+      argv: reviewArgv({ claude, prompt, resultDir: path.dirname(run.resultFile), pluginDir: PLUGIN_ROOT }),
+      env,
+      fileEnv: { file: envFileFor(home, run), vars: sessionEnv(env) },
+    };
+    if (!stillMine(home, run)) return "settled";
+    const { whose, sid } = holder(runs(home), run, tmux);
+    if (whose === "other") return (stillMine(home, run, (r) => putOff(r, now())), "later");
+    if (whose === "left") killSessionById(sid, tmux);
+    const said = startSession(session, tmux);
+    // Lost a race with another home for the name.
+    if (said === "exists") return (stillMine(home, run, (r) => putOff(r, now())), "later");
+    if (said !== "started") return `its tmux session couldn't be started: ${said.error}`;
+    if (stillMine(home, run, (r) => Object.assign(r, { launched: true, copy: dir }))) return true;
+    // Settled as it started: nobody would watch it.
+    const ours = runsSession(run, tmux);
+    if (ours) killSessionById(ours, tmux);
+    return "settled";
   } catch (err) {
     if (!LOCK_TIMEOUT.test(String(err?.message))) return err?.message ?? String(err);
     onBusy();
@@ -335,7 +397,7 @@ async function watch(home, key, { tmux, now, pollMs, deps }) {
       killSessionById(alive, tmux);
       return failRun(home, key, "Claude Code asked whether to trust the review's folder and nobody answered, so it was handed back", t);
     }
-    const asking = TRUST_QUESTION.test(paneText(alive, tmux));
+    const asking = asksTrust(paneText(alive, tmux));
     if (asking && run.state !== "needs-trust") updateRun(home, key, { state: "needs-trust", stateAt: t, trustAt: run.trustAt ?? t });
     else if (!asking && run.state === "needs-trust") updateRun(home, key, { state: t - run.startedAt > STUCK_MS ? "stuck" : "running", stateAt: t });
     else if (run.state === "running" && t - (run.startedAt ?? t) > STUCK_MS) updateRun(home, key, { state: "stuck", stateAt: t });

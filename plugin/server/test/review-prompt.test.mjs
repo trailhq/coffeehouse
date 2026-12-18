@@ -154,7 +154,10 @@ test("a link or commit that can't be typed as it is is refused", () => {
 });
 
 test("the command line never bypasses permissions and denies posting", () => {
-  const argv = reviewArgv({ claude: "/usr/local/bin/claude", prompt: "hi", resultDir: "/home/sam/.coffeehouse/review-homes/abc" });
+  const argv = reviewArgv({ claude: "/usr/local/bin/claude", prompt: "hi", resultDir: "/home/sam/.coffeehouse/review-homes/abc", pluginDir: "/plugin" });
+  // The whole order: --add-dir takes every argument up to the next option, so
+  // the options end before the prompt.
+  assert.deepEqual(argv, ["/usr/local/bin/claude", "--permission-mode", "auto", "--settings", JSON.stringify({ permissions: { deny: POST_DENY } }), "--add-dir", "/home/sam/.coffeehouse/review-homes/abc", "--plugin-dir", "/plugin", "--", "hi"]);
   // The run's own folder, where the result is written, is a working folder,
   // and nothing else is added.
   assert.deepEqual(argv.filter((a, i) => argv[i - 1] === "--add-dir"), ["/home/sam/.coffeehouse/review-homes/abc"]);

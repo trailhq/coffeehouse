@@ -23,7 +23,8 @@ import os from "node:os";
 import path from "node:path";
 import { answersAsker } from "./people.mjs";
 import { REVIEW_OPEN_MS, prRef, prShort, reviewAsksOpen, reviewAsksWaiting } from "./review.mjs";
-import { headOfPr } from "./review-post.mjs";
+import { prRepo, reviewSearchRoots, worksOn } from "./review-copy.mjs";
+import { canPostOn, headOfPr } from "./review-post.mjs";
 import { REVIEW_SESSION_ENV } from "./review-session.mjs";
 import { Store, claimMemberWake, isAlive, releaseMemberWake, settings, wakeClaimRoom, withHomeLock } from "./store.mjs";
 import { killSessionById, listSessions, sessionWith } from "./tmux.mjs";
@@ -164,6 +165,38 @@ export const sessionHome = (home, run) => path.join(home, "review-homes", hashOf
 // opened to it.
 export const resultFileFor = (home, key) => path.join(sessionHome(home, { key }), "result.json");
 
+// The environment a run's tmux session is started with (startSession's
+// fileEnv), beside that folder and not in it: there only until the session
+// reads it.
+export const envFileFor = (home, run) => `${sessionHome(home, run)}.env`;
+// One no session read (the computer went down as it started) is deleted at
+// the next clean-up: it may hold a sign-in.
+const ENV_FILE_MS = 60 * 1000;
+function dropEnvFiles(home, now) {
+  const dir = path.join(home, "review-homes");
+  let names = [];
+  try {
+    names = fs.readdirSync(dir).filter((n) => n.endsWith(".env"));
+  } catch {
+    return;
+  }
+  for (const n of names) {
+    const at = fs.statSync(path.join(dir, n), { throwIfNoEntry: false })?.mtimeMs;
+    if (at !== undefined && now - at > ENV_FILE_MS) fs.rmSync(path.join(dir, n), { force: true });
+  }
+}
+
+// Why a request's review isn't started in tmux, in words for the person, or
+// null when it may be: only a review Coffeehouse can post, and only of a
+// repository the person already works on (worksOn), as it starts a session
+// of theirs on that repository's code with nobody there. Any other request
+// wakes one of their sessions.
+export function whyNotTmux(store, pr, { roots = reviewSearchRoots({ settings: settings(store.home) }) } = {}) {
+  if (!canPostOn(pr)) return "it isn't on github.com, the only place Coffeehouse can post a review";
+  if (!worksOn(store, pr, { roots })) return `you have no clone of ${prRepo(pr)?.key.replace(/^[^/]+\//, "") ?? "its repository"} where Coffeehouse looks for one`;
+  return null;
+}
+
 export function storeFor(home, run) {
   const store = new Store(home, run.dir);
   return run.rid ? store.inner(run.rid) : store;
@@ -171,10 +204,11 @@ export function storeFor(home, run) {
 
 // The open requests this person answers without them that no session of
 // theirs has woken for: the ones a run is for. One a session took (an
-// earlier way of reviewing, or one handed back) stays that session's.
-function asksHere(store, now) {
+// earlier way of reviewing, or one handed back) stays that session's, and so
+// does one that can't be done in tmux (whyNotTmux).
+export function asksHere(store, now = Date.now(), { roots } = {}) {
   const mine = settings(store.home);
-  return reviewAsksWaiting(store, now).filter((m) => m.review?.kind === "request" && now - (m.ts ?? 0) < REVIEW_OPEN_MS && answersAsker(mine, store, m));
+  return reviewAsksWaiting(store, now).filter((m) => m.review?.kind === "request" && now - (m.ts ?? 0) < REVIEW_OPEN_MS && answersAsker(mine, store, m) && !whyNotTmux(store, m.review.pr, { roots }));
 }
 
 // Gives a failed run's requests back to the person's sessions, under the
@@ -242,18 +276,22 @@ const doneWith = (r, now) => FINISHED.has(r.state) || (LOOK.has(r.state) && now 
 // with Coffeehouse's prefix, and only a session started with the id of one
 // of this home's runs: every home on the computer shares the tmux server
 // (the person's coffeehouse agent is one), and the session names are per
-// pull request. The id is read again under the lock, where no session can
-// be started, just before the kill. Also drops records a month old, and
-// lapses a review left unfinished a day in one of the person's sessions.
+// pull request. tmux is asked outside the lock, which a slow tmux would keep
+// from every session, and the run is looked at again under it: a session is
+// closed by tmux's own id for it, which is never given to another, and the
+// run whose id it was started with never comes back once done with. Also
+// drops records a month old, and lapses a review left unfinished a day in one
+// of the person's sessions.
 export function cleanUpRuns(home, { now = Date.now(), tmux } = {}) {
   const names = listSessions(tmux).filter((n) => n.startsWith(PREFIX));
   const known = readAll(home);
-  const done = names.filter((name) => known.some((r) => r.session === name && doneWith(r, now)));
+  const found = names.filter((name) => known.some((r) => r.session === name && doneWith(r, now))).map((name) => ({ name, ...sessionWith(name, REVIEW_SESSION_ENV, tmux) }));
+  const over = [];
+  dropEnvFiles(home, now);
   changeRuns(home, (all) => {
-    for (const name of done) {
-      const found = sessionWith(name, REVIEW_SESSION_ENV, tmux);
-      const run = found?.value && all.find((r) => r.session === name && r.sessionId === found.value);
-      if (run && doneWith(run, now)) killSessionById(found.sid, tmux);
+    for (const s of found) {
+      const run = s.value && all.find((r) => r.session === s.name && r.sessionId === s.value);
+      if (run && doneWith(run, now)) over.push(s.sid);
     }
     // That session has the request, so nothing is handed back.
     for (const r of all) if (r.inSession && (LIVE.has(r.state) || r.state === "queued") && now - (r.stateAt ?? 0) > DAY_MS) Object.assign(r, { state: "failed", why: "the review wasn't finished within a day", stateAt: now });
@@ -264,6 +302,7 @@ export function cleanUpRuns(home, { now = Date.now(), tmux } = {}) {
       all.splice(i, 1);
     }
   });
+  for (const sid of over) killSessionById(sid, tmux);
 }
 
 // A live run whose runner has died (the computer slept, the process was
@@ -299,12 +338,12 @@ function unwanted(r, room, rid, open) {
 // request. A run in `stuck` or `needs-trust` keeps its pull request's turn
 // but not a place among the MAX_RUNNING. A queued run whose requests were all
 // closed meanwhile is settled, not started.
-export function takeReviews(store, now = Date.now(), { heads = new Map(), tmux } = {}) {
+export function takeReviews(store, now = Date.now(), { heads = new Map(), tmux, roots } = {}) {
   const none = { start: null, orphans: [] };
   const room = store.room();
   if (!room) return none;
   cleanUpRuns(store.home, { now, tmux });
-  const asks = asksHere(store, now);
+  const asks = asksHere(store, now, { roots });
   const open = new Set(reviewAsksOpen(store, now).map((m) => m.seq));
   return changeRuns(store.home, (all) => {
     for (const r of all) if (r.state === "failed") giveBack(store.home, r);
@@ -343,11 +382,11 @@ export const takeReview = (store, now = Date.now(), opts = {}) => takeReviews(st
 
 // The open requests asked in words (no commit named) that have no run yet:
 // their pull request's head is looked up before takeReview queues them.
-export function needsHead(store, now = Date.now()) {
+export function needsHead(store, now = Date.now(), { roots } = {}) {
   const room = store.room();
   if (!room) return [];
   const all = readAll(store.home);
-  return asksHere(store, now).filter((m) => !m.review.commit && !all.some((r) => answersRequest(r, room.room, store.rid, m.seq)));
+  return asksHere(store, now, { roots }).filter((m) => !m.review.commit && !all.some((r) => answersRequest(r, room.room, store.rid, m.seq)));
 }
 
 // The head commit of each of those, by request number, found with the
@@ -368,12 +407,12 @@ export async function headsFor(store, gh, { now = Date.now(), withinMs = 3000 } 
 
 // Whether a session should call takeReview: a request to queue, a run that
 // may start, one orphaned, or a failed one not yet handed back. Reads only.
-export function runsToStart(store, now = Date.now()) {
+export function runsToStart(store, now = Date.now(), { roots } = {}) {
   const room = store.room();
   if (!room) return false;
   const all = readAll(store.home);
   if (all.some((r) => startable(r, now) || orphaned(r, now) || (r.state === "failed" && !r.handedBack && !r.inSession && !r.kept))) return true;
-  return asksHere(store, now).some((m) => !all.some((r) => answersRequest(r, room.room, store.rid, m.seq)));
+  return asksHere(store, now, { roots }).some((m) => !all.some((r) => answersRequest(r, room.room, store.rid, m.seq)));
 }
 
 // What a pull request's newest posted review was, at another commit than

@@ -13,10 +13,19 @@ export const COMMIT = "a".repeat(40);
 export const COMMIT_B = "b".repeat(40);
 export const pr = (n) => `https://github.com/acme/app/pull/${n}`;
 export const LOGIN = "sam";
+// Claude Code's question whether to trust a review copy, as its screen had it.
+export const TRUST_SCREEN = fs.readFileSync(new URL("./fixtures/trust-question.txt", import.meta.url), "utf8");
 const ID_VAR = "COFFEEHOUSE_REVIEW_SESSION";
 
-export function setup({ mode = "auto", home = tmp("coffeehouse-runs-home-") } = {}) {
+// The folder is a checkout of acme/app, the repository of every request here
+// (`remote`: another one, or null for a plain folder).
+export function setup({ mode = "auto", home = tmp("coffeehouse-runs-home-"), remote = "https://github.com/acme/app.git" } = {}) {
   const folder = tmp("coffeehouse-runs-proj-");
+  if (remote) {
+    for (const d of ["objects", "refs"]) fs.mkdirSync(path.join(folder, ".git", d), { recursive: true });
+    fs.writeFileSync(path.join(folder, ".git", "HEAD"), "ref: refs/heads/main\n");
+    fs.writeFileSync(path.join(folder, ".git", "config"), `[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = ${remote}\n`);
+  }
   const store = new Store(home, folder);
   store.saveRoom({ relayUrl: "http://127.0.0.1:9", room: "r1", token: "t", key: newKey(), name: "Sam", member: "m".repeat(43) });
   updateSettings(home, { mode, modeAt: 1, autoAnswer: mode === "auto" });
@@ -86,10 +95,12 @@ export function fakeTmux(script = () => {}, { list = null } = {}) {
 // (the author's feedback).
 export function fakeGh({ head = COMMIT, reviews = [], headFails = false, got = null, gotComments = [] } = {}) {
   const posts = [];
+  // What the pull request's head is: a list is one answer after another.
+  const heads = [head].flat();
   const runner = async (cmd, args, input) => {
     if (args[0] === "api" && /\/reviews\/\d+\/comments$/.test(args[1])) return { code: 0, stdout: JSON.stringify([gotComments]), stderr: "" };
     if (args[0] === "api" && /\/reviews\/\d+$/.test(args[1])) return got ? { code: 0, stdout: JSON.stringify(got), stderr: "" } : { code: 1, stdout: "", stderr: "HTTP 404: Not Found" };
-    if (args[0] === "pr" && args[1] === "view") return headFails ? { code: 1, stdout: "", stderr: "HTTP 502" } : { code: 0, stdout: JSON.stringify({ headRefOid: head, headRefName: "b", baseRefName: "main" }), stderr: "" };
+    if (args[0] === "pr" && args[1] === "view") return headFails ? { code: 1, stdout: "", stderr: "HTTP 502" } : { code: 0, stdout: JSON.stringify({ headRefOid: heads.length > 1 ? heads.shift() : heads[0], headRefName: "b", baseRefName: "main" }), stderr: "" };
     if (args[0] === "api" && args[1] === "user") return { code: 0, stdout: `${LOGIN}\n`, stderr: "" };
     if (args[0] === "api" && args.includes("--input")) {
       posts.push(JSON.parse(input));

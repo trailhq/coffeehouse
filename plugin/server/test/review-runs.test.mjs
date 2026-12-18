@@ -11,9 +11,9 @@ import { decrypt } from "../src/crypto.mjs";
 import { RelayConnection } from "../src/relay-client.mjs";
 import { announceBody, announceId, announceRuns } from "../src/review-announce.mjs";
 import { clearAnswered } from "../src/inbox.mjs";
-import { cleanUpRuns, failRun, headsFor, needsHead, outdateRun, reviewKey, runFor, runs, runsByRequest, reviewLines, runsToStart, sessionName, updateRun } from "../src/review-runs.mjs";
+import { asksHere, cleanUpRuns, envFileFor, failRun, headsFor, needsHead, outdateRun, reviewKey, runFor, runs, runsByRequest, reviewLines, runsToStart, sessionName, updateRun, whyNotTmux } from "../src/review-runs.mjs";
 import { reviewAsksWaiting } from "../src/review.mjs";
-import { claimMemberWake, houseKey, memberWakeFired, updateSettings, wakeClaimRoom, withHomeLock } from "../src/store.mjs";
+import { Store, claimMemberWake, houseKey, memberWakeFired, releaseMemberWake, updateSettings, wakeClaimRoom, withHomeLock } from "../src/store.mjs";
 import { COMMIT, COMMIT_B, fakeGh, fakeTmux, pr, request, setup, takeReview, takeReviews, tmp } from "./review-fakes.mjs";
 
 // alsoAnswers without when each was added.
@@ -108,6 +108,85 @@ test("an inner room's request doesn't take the wake claim of main's request of t
   takeReview(auto.store.inner(rid));
   assert.equal(memberWakeFired(auto.home, wakeClaimRoom(auto.store.inner(rid)), 4), true);
   assert.equal(memberWakeFired(auto.home, "r1", 4), false);
+});
+
+test("a claim from before inner rooms had their own still counts for an inner room's request", () => {
+  const { home, store } = setup({ mode: "manual" });
+  const rid = "b".repeat(22);
+  store.writeJson("rooms.json", { supported: true, list: [{ id: rid, name: "pricing", visibility: "open", joined: true, members: ["Sam"] }] });
+  const inner = store.inner(rid);
+  for (const seq of [4, 5, 6]) request(inner, seq, seq);
+  request(store, 5, 9);
+  const waits = (s) => reviewAsksWaiting(s).map((m) => m.seq);
+  assert.deepEqual(waits(inner), [4, 5, 6]);
+  // As an older plugin left it, for a session that woke for inner #4; and one
+  // of main's #6, from long before inner #6 was sent.
+  fs.writeFileSync(path.join(home, "wake-claims.json"), JSON.stringify({ "r1:4": Date.now(), "r1:6": Date.now() - 24 * 60 * 60_000 }));
+  assert.deepEqual(waits(inner), [5, 6], "#4 was woken for already; #6 wasn't");
+  const ts = inner.messages().find((m) => m.seq === 4).ts;
+  assert.equal(claimMemberWake(home, wakeClaimRoom(inner), 4, Date.now(), ts), false);
+  // Main's #5, claimed by this version, is main's alone.
+  claimMemberWake(home, wakeClaimRoom(store), 5);
+  assert.deepEqual(waits(inner), [5, 6]);
+  // Given back, it waits again.
+  releaseMemberWake(home, wakeClaimRoom(inner), 4);
+  assert.deepEqual(waits(inner), [4, 5, 6]);
+});
+
+test("only a pull request on GitHub, of a repository the person works on, is reviewed in tmux; another waits for a session", () => {
+  const none = { roots: [] };
+  const elsewhere = "https://git.example.com/acme/app/pull/7";
+  for (const [remote, link, roots, why] of [
+    ["https://github.com/acme/app.git", pr(7), [], null],
+    ["git@github.com:Acme/App.git", pr(7), [], null],
+    ["https://github.com/acme/other.git", pr(7), [], /no clone of acme\/app/],
+    [null, pr(7), [], /no clone of acme\/app/],
+    [null, pr(7), "clone", null],
+    ["https://git.example.com/acme/app.git", elsewhere, [], /isn't on github\.com/],
+  ]) {
+    const { home, store } = setup({ remote });
+    const at = { roots: roots === "clone" ? [setup().folder] : roots };
+    request(store, 1, 7, { review: { pr: link, commit: COMMIT, kind: "request" } });
+    const said = whyNotTmux(store, link, at);
+    if (why) assert.match(said, why);
+    else assert.equal(said, null);
+    const now = Date.now();
+    assert.equal(asksHere(store, now, at).length, why ? 0 : 1);
+    assert.equal(runsToStart(store, now, at), !why);
+    assert.equal(Boolean(takeReview(store, now, at)), !why);
+    assert.equal(reviewAsksWaiting(store).length, why ? 1 : 0, "left for a session to wake for");
+    assert.equal(runs(home).length, why ? 0 : 1);
+  }
+  // A folder inside the checkout is the checkout's.
+  const { folder, home } = setup();
+  const sub = path.join(folder, "packages", "web");
+  fs.mkdirSync(sub, { recursive: true });
+  assert.equal(whyNotTmux(new Store(home, sub), pr(7), none), null);
+});
+
+test("an environment file no session read is deleted", () => {
+  const { home, store } = setup();
+  request(store, 1, 7);
+  const run = takeReview(store);
+  const file = envFileFor(home, run);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, "export TOKEN='x'\n");
+  cleanUpRuns(home, { tmux: fakeTmux().runner });
+  assert.equal(fs.existsSync(file), true, "one just written is about to be read");
+  cleanUpRuns(home, { now: Date.now() + 2 * 60_000, tmux: fakeTmux().runner });
+  assert.equal(fs.existsSync(file), false);
+});
+
+test("tmux is never asked while the runs lock is held", () => {
+  const { home, store } = setup();
+  request(store, 1, 1);
+  takeReview(store);
+  const run = updateRun(home, reviewKey(pr(1), COMMIT), { state: "posted" });
+  const tmux = fakeTmux();
+  tmux.add(run.session, run.sessionId);
+  const lock = path.join(home, "review-runs.lock");
+  cleanUpRuns(home, { tmux: (...a) => (assert.equal(fs.existsSync(lock), false, a[1].join(" ")), tmux.runner(...a)) });
+  assert.deepEqual(tmux.killed(), [run.session]);
 });
 
 test("in manual for this asker nothing is taken", () => {

@@ -5,11 +5,22 @@
 // passed as an array, never through a shell. Only Node built-ins.
 
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 
 const SOCKET = ["-L", "coffeehouse"];
 
-// What Claude Code asks the first time it is started in a folder.
-export const TRUST_QUESTION = /trust this folder/i;
+// Whether a screen shows Claude Code's question about trusting the folder it
+// was started in: one of its ways of asking (checked against 2.1.352), and
+// its "No, exit" choice, so a review that only talks about the question isn't
+// taken for it. In a window too short for the question it says so instead.
+// The lines are wrapped to the window, so any run of spaces is one.
+const TRUST_ASKED = /quick safety check: is this a project you created or one you trust|do you trust (?:the files in )?this folder/i;
+const TRUST_TOO_SHORT = /to trust this folder, first make the window taller/i;
+export function asksTrust(screen) {
+  const text = String(screen ?? "").replace(/\s+/g, " ");
+  return TRUST_TOO_SHORT.test(text) || (TRUST_ASKED.test(text) && /\bNo, exit\b/.test(text));
+}
 
 function defaultRunner(cmd, args) {
   const r = spawnSync(cmd, args, { encoding: "utf8", timeout: 10_000 });
@@ -40,13 +51,41 @@ export function tmuxAvailable(runner = defaultRunner) {
   return Number(m[1]) > 3 || (Number(m[1]) === 3 && Number(m[2]) >= 2);
 }
 
+// Roomy enough for Claude Code's trust question whole; a person attaching
+// gives it their own window's size.
+const SIZE = ["-x", "160", "-y", "50"];
+
+// Starts a program with an environment read from a file, which is deleted
+// before the program runs. First everything the tmux server had is dropped
+// but what tmux itself sets for a window. No value is ever an argument.
+const WITH_ENV_FILE =
+  'exec /usr/bin/env -i TERM="$TERM" TERM_PROGRAM="$TERM_PROGRAM" TMUX="$TMUX" TMUX_PANE="$TMUX_PANE" /bin/sh -c \'. "$1"; rm -f "$1"; shift; exec "$@"\' sh "$@"';
+const shellQuote = (v) => `'${String(v).replaceAll("'", "'\\''")}'`;
+
+function writeEnvFile(file, vars) {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.rmSync(file, { force: true });
+  const lines = Object.entries(vars).filter(([k]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k)).map(([k, v]) => `export ${k}=${shellQuote(v)}\n`);
+  // "wx": never through a link or into a file already there.
+  fs.writeFileSync(file, lines.join(""), { mode: 0o600, flag: "wx" });
+}
+
 // Starts `argv` in a detached session of its own. One call, so it is also the
 // check that the name is free: a session by that name already there is
 // "exists", and nothing was started.
-export function startSession({ name, cwd, argv, env = {} }, runner = defaultRunner) {
+//
+// A session gets its environment from the tmux server, which whoever started
+// it first left as theirs was. `env` is set on the session itself (so it can
+// be read back, see sessionWith), as arguments `ps` shows: nothing secret.
+// `fileEnv` ({ file, vars }) is the program's whole environment, secrets
+// included, handed over in an owner-only file the session deletes as it reads.
+export function startSession({ name, cwd, argv, env = {}, fileEnv = null }, runner = defaultRunner) {
   const envArgs = Object.entries(env).flatMap(([k, v]) => ["-e", `${k}=${v}`]);
-  const r = run(runner, [...SOCKET, "new-session", "-d", "-s", name, "-c", cwd, ...envArgs, "--", ...argv]);
+  if (fileEnv) writeEnvFile(fileEnv.file, fileEnv.vars);
+  const command = fileEnv ? ["/bin/sh", "-c", WITH_ENV_FILE, "sh", fileEnv.file, ...argv] : argv;
+  const r = run(runner, [...SOCKET, "new-session", "-d", "-s", name, ...SIZE, "-c", cwd, ...envArgs, "--", ...command]);
   if (r.code === 0) return "started";
+  if (fileEnv) fs.rmSync(fileEnv.file, { force: true });
   if (/duplicate session/i.test(r.stderr)) return "exists";
   return { error: r.stderr.trim() || `tmux exited ${r.code}` };
 }

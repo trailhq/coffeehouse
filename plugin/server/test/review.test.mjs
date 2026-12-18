@@ -325,6 +325,30 @@ test("the reviewer's agent checks out, diffs and reads through the server, and t
   }
 });
 
+test("a review done here because it can't be in tmux says why; one that isn't covered by their yes says nothing of it", async () => {
+  const bin = tmp("coffeehouse-review-bin-");
+  fs.writeFileSync(path.join(bin, "tmux"), '#!/bin/sh\n[ "$1" = "-V" ] && echo "tmux 3.4" && exit 0\nexit 1\n', { mode: 0o755 });
+  for (const mode of ["auto", "manual"]) {
+    const room = reviewRoom();
+    // The same repository, on another host.
+    sh(room.folder, "remote", "set-url", "origin", "https://git.example.com/acme/app.git");
+    fs.writeFileSync(path.join(room.home, ".gitconfig"), `[url "${room.origin}"]\n\tinsteadOf = https://git.example.com/acme/app.git\n`);
+    const asked = room.store.messages()[0];
+    room.store.appendMessage({ ...asked, seq: 2, review: { ...room.review, pr: "https://git.example.com/acme/app/pull/12" } });
+    updateSettings(path.join(room.home, ".coffeehouse"), { mode, modeAt: 1, autoAnswer: mode === "auto" });
+    const s = await startServer({ home: room.home, cwd: room.folder, client: { name: "claude-code", version: "2.1.0" }, env: { PATH: `${bin}:${process.env.PATH}` } });
+    try {
+      const out = await s.call("review", { action: "checkout", seq: 2 });
+      assert.equal(out.isError, false, out.text);
+      const why = /didn't start this review in a tmux session of its own: it isn't on github\.com/;
+      if (mode === "auto") assert.match(out.text, why);
+      else assert.doesNotMatch(out.text, why);
+    } finally {
+      await s.client.close();
+    }
+  }
+});
+
 test("an agent can't send the line saying a review is posted, nor any kind of the old review rounds: Coffeehouse sends that line itself", async () => {
   const room = reviewRoom();
   const s = await reviewer(room);

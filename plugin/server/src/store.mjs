@@ -796,8 +796,26 @@ function lockStale(lock) {
 // whose wake fired no longer waits for another (see reviewAsksWaiting).
 // The newest few hundred are kept.
 const WAKE_CLAIMS_FILE = "wake-claims.json";
-const WAKE_CLAIMS_MAX = 500;
+const WAKE_CLAIMS_MAX = 1000;
 const claimKey = (roomId, seq) => `${roomId}:${seq}`;
+// Up to 0.1.72 a room inside a coffeehouse kept its claims under the
+// coffeehouse's own id, as main does. A main claim made since is marked as
+// main's, so one with no mark may be the inner room's: from before an update,
+// or from a session still on the older plugin.
+const mainMark = (house, seq) => claimKey(`${house}/main`, seq);
+const CLOCK_SLACK_MS = 60 * 1000;
+
+// When message `seq` of `roomId` was claimed, or undefined. `ts` is the
+// message's time, which the old key needs: a claim from before the message
+// was sent was for main's message of that number.
+function claimedAt(all, roomId, seq, ts) {
+  const own = all[claimKey(roomId, seq)];
+  if (Number.isFinite(own)) return own;
+  const house = String(roomId).split("/")[0];
+  if (house === roomId || !Number.isFinite(ts) || Number.isFinite(all[mainMark(house, seq)])) return undefined;
+  const old = all[claimKey(house, seq)];
+  return Number.isFinite(old) && old >= ts - CLOCK_SLACK_MS ? old : undefined;
+}
 
 // The room id a wake claim is kept under for `store`'s room: the
 // coffeehouse's own for its main room, and with the inner room's id added for
@@ -818,19 +836,20 @@ function wakeClaims(home) {
   }
 }
 
-export function memberWakeFired(home, roomId, seq) {
-  return Number.isFinite(wakeClaims(home)[claimKey(roomId, seq)]);
+export function memberWakeFired(home, roomId, seq, ts) {
+  return claimedAt(wakeClaims(home), roomId, seq, ts) !== undefined;
 }
 
 // Claims the wake for message `seq` of room `roomId` for this person: true if
-// this call took it, false if one of their sessions already had.
-export function claimMemberWake(home, roomId, seq, now = Date.now()) {
+// this call took it, false if one of their sessions already had. `ts`: the
+// message's time (claimedAt).
+export function claimMemberWake(home, roomId, seq, now = Date.now(), ts) {
   fs.mkdirSync(home, { recursive: true, mode: DIR_MODE });
   return withLockFile(path.join(home, "wake-claims.lock"), () => {
     const all = wakeClaims(home);
-    const key = claimKey(roomId, seq);
-    if (Number.isFinite(all[key])) return false;
-    all[key] = now;
+    if (claimedAt(all, roomId, seq, ts) !== undefined) return false;
+    all[claimKey(roomId, seq)] = now;
+    if (!String(roomId).includes("/")) all[mainMark(roomId, seq)] = now;
     const kept = Object.fromEntries(
       Object.entries(all)
         .filter(([, at]) => Number.isFinite(at))
@@ -850,7 +869,13 @@ export function claimMemberWake(home, roomId, seq, now = Date.now()) {
 export function releaseMemberWake(home, roomId, seq) {
   withHomeLock(home, "wake-claims.lock", () => {
     const { [claimKey(roomId, seq)]: claimed, ...rest } = wakeClaims(home);
-    if (claimed === undefined) return;
+    const [house, rid] = String(roomId).split("/");
+    const mark = mainMark(house, seq);
+    // An inner room's, claimed under the old key: from here that is main's.
+    const old = rid !== undefined && rest[claimKey(house, seq)] !== undefined && rest[mark] === undefined;
+    if (claimed === undefined && !old) return;
+    if (old) rest[mark] = Date.now();
+    else if (rid === undefined) delete rest[mark];
     const file = path.join(home, WAKE_CLAIMS_FILE);
     const tmp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(rest, null, 2), { mode: FILE_MODE });

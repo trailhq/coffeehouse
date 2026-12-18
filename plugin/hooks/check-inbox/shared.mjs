@@ -2,9 +2,8 @@
 // teammate's text made safe to show.
 
 import { badgeOf } from "../../server/src/badge.mjs";
-import { answersAsker } from "../../server/src/people.mjs";
-import { runsByRequest, runsToStart } from "../../server/src/review-runs.mjs";
-import { reviewAsksWaiting, reviewOf } from "../../server/src/review.mjs";
+import { asksHere, runsByRequest, runsToStart } from "../../server/src/review-runs.mjs";
+import { reviewOf } from "../../server/src/review.mjs";
 import { homeDir, isPlainName, newerVersion, settings } from "../../server/src/store.mjs";
 import { claudePid, house, MINE, room, session, store } from "./setup.mjs";
 
@@ -61,7 +60,7 @@ export function notInBackground(list) {
   const TAKEN_WITHIN_MS = 30 * 1000;
   if (!list.some((m) => reviewOf(m, room.name))) return list;
   const ran = runsByRequest(store);
-  const soon = new Set(runsToStart(store) ? reviewAsksWaiting(store).filter((m) => !ran.has(m.seq) && Date.now() - (m.ts ?? 0) < TAKEN_WITHIN_MS && answersAsker(settings(homeDir()), store, m)).map((m) => m.seq) : []);
+  const soon = new Set(runsToStart(store) ? asksHere(store).filter((m) => !ran.has(m.seq) && Date.now() - (m.ts ?? 0) < TAKEN_WITHIN_MS).map((m) => m.seq) : []);
   return list.filter((m) => !soon.has(m.seq) && !ran.has(m.seq));
 }
 

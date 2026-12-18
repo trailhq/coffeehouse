@@ -1141,6 +1141,20 @@ test("asking in words to look at one pull request is what a review request is; a
   assert.equal(askedPr(m(MSG_764, { kind: "answer", reply_to: 3, to: ["Rushabh"] }), "Rushabh", repo), PR_162, "and so is a reply naming me");
 });
 
+test("a review asked for in words is read through our own label, copied at the start, and a number said with its link is that pull request", async () => {
+  const { askedPr, asksForReview } = await import("../src/review.mjs");
+  const ask = (body) => ({ from: "Alice", kind: "ask", to: ["Bob"], body });
+  const PR_257 = "https://github.com/trailhq/coffeehouse/pull/257";
+  // Word for word as an agent sent it on 2026-12-18.
+  const sent = "[review request: https://github.com/trailhq/coffeehouse/pull/257, asked in words] Bob, asking again: could you review PR #257?";
+  // In a plain folder, in the repository's, and in another's.
+  for (const repo of [null, "trailhq/coffeehouse", "acme/app"]) assert.equal(askedPr(ask(sent), "Bob", repo), PR_257, String(repo));
+  assert.equal(askedPr(ask(`Could you review PR #257 (${PR_257})?`), "Bob", "acme/app"), PR_257);
+  // The label alone asks for nothing, and one further in is a quote of it.
+  assert.equal(asksForReview("[review request: https://github.com/trailhq/coffeehouse/pull/257, asked in words] done, thanks"), false);
+  assert.equal(asksForReview("Sam asked [review request: x] Bob: could you review it?"), false);
+});
+
 test("#764 with no earlier review is a review request: it wakes a review turn, waits, shows as a Review card, and my ✓ declines it", async () => {
   const { reviewAsksWaiting, reviewAsksOpen, reviewAskFor } = await import("../src/review.mjs");
   const { home, folder, store } = room({ name: "Rushabh" });
@@ -1346,18 +1360,20 @@ test("a gh that fails is asked again: signing in later tells my own pull request
   const cache = askedReviewCache();
   let signedIn = false;
   let prFails = true;
+  const logged = [];
   const run = async (args) => {
     if (!signedIn) throw new Error("not logged in");
     if (args[1] === "user") return "rushabh-gh\n";
     if (prFails) throw new Error("HTTP 502");
     return JSON.stringify({ author: { login: "rushabh-gh" } });
   };
-  const ask = () => askedReviewFor(store, { seq: 9, ts: Date.now(), from: "Karthik", kind: "ask", to: ["Rushabh"], body: MSG_764 }, { cache, run, repoOf: async () => "trailhq/coffeehouse" });
+  const ask = () => askedReviewFor(store, { seq: 9, ts: Date.now(), from: "Karthik", kind: "ask", to: ["Rushabh"], body: MSG_764 }, { cache, run, repoOf: async () => "trailhq/coffeehouse", log: (l) => logged.push(l) });
   assert.equal((await ask()).kind, "request");
   signedIn = true;
   assert.equal((await ask()).kind, "request");
   prFails = false;
   assert.equal(await ask(), null, "my own pull request is never reviewed this way");
+  assert.match(logged.at(-1), /#9 asks for a review of .*\/pull\/162, which is your own pull request/, "and the log says why");
 });
 
 test("a slow gh holds up no message and no echo of my own send; the wake waits for it, and comes even after a newer message's", async () => {

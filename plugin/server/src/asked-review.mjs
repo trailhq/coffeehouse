@@ -59,7 +59,10 @@ export async function askedReviewFor(store, m, { cache = askedReviewCache(), run
     const said = cache.prs.get(pr.toLowerCase()) ?? (await onGithub(store, pr, { cache, run, log }));
     // With no answer, a pull request they asked others to review is taken
     // for their own.
-    if (said ? said.mine : askedOthers(store, pr, me, repo)) return null;
+    if (said ? said.mine : askedOthers(store, pr, me, repo)) {
+      log(`coffeehouse: #${m.seq} asks for a review of ${pr}, which ${said ? "is" : "looks to be"} your own pull request, so no review starts for it`);
+      return null;
+    }
     return { pr, kind: "request" };
   } catch (err) {
     log(`coffeehouse: couldn't read a message as a review request: ${err.message}`);

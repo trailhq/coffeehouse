@@ -25,17 +25,24 @@ const ok = (stdout) => ({ code: 0, stdout, stderr: "" });
 test("a review already on GitHub at this commit, or carrying the marker, is not posted again", async () => {
   const reviews = (list) =>
     fakeGh((args) => (args[0] === "api" && args[1] === "user" ? ok("sam\n") : ok(JSON.stringify([list]))));
-  const mine = reviews([{ user: { login: "sam" }, commit_id: COMMIT, html_url: "https://x/1", id: 11, state: "COMMENTED", body: "" }]);
+  const mine = reviews([{ user: { login: "sam" }, commit_id: COMMIT, html_url: "https://x/1", id: 11, state: "COMMENTED", body: "Two things." }]);
   assert.deepEqual(await postedAlready({ pr: PR, commit: COMMIT, key }, mine.runner), { url: "https://x/1", reviewId: 11 });
   assert.deepEqual(mine.calls[0].args, ["api", "user", "-q", ".login"]);
   assert.deepEqual(mine.calls[1].args, ["api", "repos/acme/app/pulls/226/reviews", "--paginate", "--slurp"]);
+
+  // One with no text isn't a review of the commit: GitHub files a reply to a
+  // comment thread that way, and an approval with nothing said.
+  for (const [state, body] of [["COMMENTED", ""], ["COMMENTED", null], ["APPROVED", " \n"]]) {
+    const reply = reviews([{ user: { login: "sam" }, commit_id: COMMIT, html_url: "https://x/r", id: 4, state, body }]);
+    assert.equal(await postedAlready({ pr: PR, commit: COMMIT, key }, reply.runner), null);
+  }
 
   // The person's own unsubmitted draft is not a post.
   const draft = reviews([{ user: { login: "sam" }, commit_id: COMMIT, html_url: "https://x/d", id: 5, state: "PENDING", body: marker }]);
   assert.equal(await postedAlready({ pr: PR, commit: COMMIT, key }, draft.runner), null);
 
   // Two pages of reviews: the hit is on the second.
-  const pages = fakeGh((args) => (args[1] === "user" ? ok("sam\n") : ok(JSON.stringify([[{ user: { login: "kim" }, commit_id: "c".repeat(40), body: "" }], [{ user: { login: "sam" }, commit_id: COMMIT, html_url: "https://x/p2", id: 22, state: "COMMENTED", body: "" }]]))));
+  const pages = fakeGh((args) => (args[1] === "user" ? ok("sam\n") : ok(JSON.stringify([[{ user: { login: "kim" }, commit_id: "c".repeat(40), body: "" }], [{ user: { login: "sam" }, commit_id: COMMIT, html_url: "https://x/p2", id: 22, state: "COMMENTED", body: "Fine." }]]))));
   assert.deepEqual(await postedAlready({ pr: PR, commit: COMMIT, key }, pages.runner), { url: "https://x/p2", reviewId: 22 });
 
   // The marker on a review by the person's own login (posted from another of

@@ -198,6 +198,21 @@ function reviewRunLine(r: ReviewRun): { lead: string; tail?: string } | undefine
       return undefined
   }
 }
+// The same in as few words as say what is needed, for beside a question.
+function reviewRunShort(r: ReviewRun): string {
+  switch (r.state) {
+    case 'needs-trust':
+      return `Review of ${r.pr} needs you: trust its folder`
+    case 'drafted':
+      return `Review of ${r.pr} is ready to post`
+    case 'held':
+      return `Review of ${r.pr} is held`
+    case 'failed':
+      return `Review of ${r.pr} ${r.kept ? "didn't post" : "didn't finish"}`
+    default:
+      return `Review of ${r.pr} is taking long`
+  }
+}
 // Most pressing first: what waits on the person, then what is going on.
 const REVIEW_RUNS_TO_ACT = ['needs-trust', 'held', 'drafted', 'failed', 'stuck']
 const REVIEW_RUNS_GOING = ['running', 'posting', 'posted']
@@ -215,7 +230,9 @@ type Tone = 'attention' | 'news' | 'quiet' | 'trouble'
 // going on, the unread count and a newer version.
 // `here`: who is active in the room, when something else leads. A reply to
 // me is counted among what's new, so it has no note of its own.
-type Notes = { reviews?: string; answered?: string; waiting?: string; here?: string }
+// `act`: a review that needs the person, when a question to them leads; said
+// in fewer words (`actShort`) where the line is short of room, never dropped.
+type Notes = { act?: string; actShort?: string; reviews?: string; answered?: string; waiting?: string; here?: string }
 export type Headline = {
   icon: string
   tone: Tone
@@ -513,7 +530,7 @@ export function headline(s: Status): Headline | undefined {
   const rest = { unread, ...inRoom, ...(elsewhere ? { elsewhere } : {}), ...(s.update ? { update: s.update } : {}) }
   // Who a question of mine waits on: the people it named, else the room.
   const waitedOn = (w: Waiting) => (w.who.length ? w.who : ['the room'])
-  const notes: Required<Omit<Notes, 'here' | 'reviews'>> = {
+  const notes: Required<Pick<Notes, 'answered' | 'waiting'>> = {
     answered: `${answered.length} answered for you`,
     // Named, so it says whose answer is awaited, not just how many.
     waiting: `you're waiting on ${someNames(waiting.flatMap(waitedOn))}`,
@@ -525,7 +542,7 @@ export function headline(s: Status): Headline | undefined {
   // or just posted. Each leads in its place below; the ones that don't are
   // said in a note.
   const runs = (Array.isArray(s.reviews) ? s.reviews : []).filter(r => r && typeof r.pr === 'string' && typeof r.state === 'string')
-  const runsIn = (states: string[]) => states.flatMap(st => runs.filter(r => r.state === st)).map(r => ({ ...reviewRunLine(r)!, state: r.state }))
+  const runsIn = (states: string[]) => states.flatMap(st => runs.filter(r => r.state === st)).map(r => ({ ...reviewRunLine(r)!, short: reviewRunShort(r), state: r.state }))
   const reviews = {
     // Reviews in tmux: the first that waits on the person, and the others;
     // the first under way or just posted, and the others.
@@ -535,10 +552,12 @@ export function headline(s: Status): Headline | undefined {
     underMore: runsIn(REVIEW_RUNS_GOING).slice(1).map(r => r.lead).join(' · '),
   }
   const reviewNote = (lead?: keyof typeof reviews) =>
-    (Object.keys(reviews) as (keyof typeof reviews)[]).filter(k => k !== lead && reviews[k]).map(k => reviews[k]).join(' · ')
+    (Object.keys(reviews) as (keyof typeof reviews)[]).filter(k => k !== 'act' && k !== lead && reviews[k]).map(k => reviews[k]).join(' · ')
   let leads: keyof typeof reviews | undefined
   // The notes of everything below the item that leads.
+  const toAct = runsIn(REVIEW_RUNS_TO_ACT)
   const below = (...keys: ('answered' | 'waiting')[]): Notes => ({
+    ...(toAct.length && leads !== 'act' ? { act: toAct[0]!.lead, actShort: `${toAct[0]!.short}${toAct.length > 1 ? ` (+${toAct.length - 1} more)` : ''}` } : {}),
     ...(reviewNote(leads) ? { reviews: reviewNote(leads) } : {}),
     ...Object.fromEntries(keys.filter(k => ({ answered, waiting })[k].length).map(k => [k, notes[k]])),
     ...(here ? { here: here.text } : {}),
@@ -675,11 +694,13 @@ function shorter(quote: string, max: number): string {
   return `${(space >= max / 2 ? head.slice(0, space) : text.slice(0, max)).replace(/[\s.,;:!?-]+$/, '')}…`
 }
 
-type Dropped = keyof Notes | 'update'
+type Dropped = Exclude<keyof Notes, 'act'> | 'update'
 
 function build(h: Headline, quote: string | undefined, dropped: Dropped[]): Line {
   const rest = [
     h.tail,
+    // Dropping the short words' place means using them.
+    dropped.includes('actShort') ? h.notes.actShort : h.notes.act,
     ...(['reviews', 'answered', 'waiting'] as const).map(k => (dropped.includes(k) ? undefined : h.notes[k])),
     h.unread && !h.unreadLeads ? `${h.unread} new` : undefined,
     h.elsewhere,
@@ -705,15 +726,18 @@ export function lineText(line: Line): string {
 // Fits the headline to `columns` cells. When it is too long it gives things
 // up in this order: the quote is shortened, then dropped; then "you're waiting on
 // n"; then "n answered for you"; then "n open questions"; then the update
-// note; last, who is active. The main item and the new count always stay.
+// note; last, who is active. The main item, a review that needs the person
+// (in fewer words once the quote is shortened) and the new count always stay.
 export function layout(h: Headline, columns = Infinity): Line {
   const tries: [string | undefined, Dropped[]][] = [[h.quote, []]]
   if (h.quote) {
     const short = shorter(h.quote, SHORT_QUOTE)
     if (short !== h.quote) tries.push([short, []])
-    tries.push([undefined, []])
+    if (h.notes.act) tries.push([short, ['actShort']])
+    tries.push([undefined, h.notes.act ? ['actShort'] : []])
   }
-  const dropped: Dropped[] = []
+  const dropped: Dropped[] = h.notes.act ? ['actShort'] : []
+  if (h.notes.act && !h.quote) tries.push([undefined, [...dropped]])
   for (const k of ['waiting', 'answered', 'reviews', 'update', 'here'] as const) {
     if (k === 'update' ? !h.update : !h.notes[k]) continue
     dropped.push(k)

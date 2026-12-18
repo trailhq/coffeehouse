@@ -138,7 +138,7 @@ function claimWake(seq, sid = args[3] ?? "") {
     if (seq <= (h.wakeSeq ?? 0) && !lateReview(asked) && !left) return null;
     const wakeSeq = Math.max(seq, h.wakeSeq ?? 0);
     // One that started the turn it was left by is claimed already: again, once.
-    claimed = claimMemberWake(homeDir(), wakeClaimRoom(store), seq) || (left && seq === h.wakeSeq);
+    claimed = claimMemberWake(homeDir(), wakeClaimRoom(store), seq, Date.now(), store.messages().find((m) => m.seq === seq)?.ts) || (left && seq === h.wakeSeq);
     // With the claim, the first message the turn will be shown as new, for
     // when the module asks whether the turn may run tools (event "acts").
     if (!claimed) return { wakeSeq };

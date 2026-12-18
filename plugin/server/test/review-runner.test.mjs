@@ -6,10 +6,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { disarmCopy, finishRun, runReview, runnerEnv, startRunFor } from "../src/review-runner.mjs";
-import { STUCK_MS, TRUST_WAIT_MS, failRun, givenBackAt, movedTo, reviewKey, reviewLines, runFor, runs, runsByRequest, runsToStart, sessionHome, sessionName, updateRun } from "../src/review-runs.mjs";
+import { disarmCopy, finishRun, runReview, runnerEnv, sessionEnv, startRunFor } from "../src/review-runner.mjs";
+import { STUCK_MS, TRUST_WAIT_MS, envFileFor, failRun, givenBackAt, movedTo, reviewKey, reviewLines, runFor, runs, runsByRequest, runsToStart, sessionHome, sessionName, updateRun } from "../src/review-runs.mjs";
 import { claimMemberWake, memberWakeFired, updateSettings, wakeClaimRoom } from "../src/store.mjs";
-import { COMMIT, COMMIT_B, LOGIN, deps, fakeGh, fakeTmux, posted, pr, request, review, setup, takeReview, takeReviews, tmp, writeResult } from "./review-fakes.mjs";
+import { COMMIT, COMMIT_B, LOGIN, TRUST_SCREEN, deps, fakeGh, fakeTmux, posted, pr, request, review, setup, takeReview, takeReviews, tmp, writeResult } from "./review-fakes.mjs";
 
 const dead = () => spawnSync(process.execPath, ["-e", ""]).pid;
 const newSessions = (tmux) => tmux.calls.filter((c) => c[0] === "new-session");
@@ -75,7 +75,7 @@ test("a session asking to trust its folder is reported once and watched on", asy
   const seen = [];
   const tmux = fakeTmux((name, polls, s) => {
     seen.push(runFor(home, run.key).state);
-    s.pane = polls <= 3 ? "Do you trust this folder?\n❯ 1. Yes, proceed" : "";
+    s.pane = polls <= 3 ? TRUST_SCREEN : "";
     if (polls === 6) writeResult(run);
   });
   const done = await runReview(home, run.key, deps(tmux, fakeGh()));
@@ -452,8 +452,77 @@ test("a run whose runner died as it started its session watches that session", a
 });
 
 test("a runner's environment is not the session's that started it", () => {
-  const env = runnerEnv({ PATH: "/bin", HOME: "/h", COFFEEHOUSE_HOME: "/c", CLAUDE_CONFIG_DIR: "/cfg", CLAUDECODE: "1", CLAUDE_PID: "5", CLAUDE_PROJECT_DIR: "/p", CLAUDE_CODE_SESSION_ID: "x", CLAUDE_CODE_ANYTHING_NEW: "y", CLAUDE_X: "z", ENABLE_IDE_INTEGRATION: "true", TMUX: "/t,1,0", TMUX_PANE: "%1", COFFEEHOUSE_PROJECT_DIR: "/p", UNPAIR_PROJECT_DIR: "/p" });
-  assert.deepEqual(env, { PATH: "/bin", HOME: "/h", COFFEEHOUSE_HOME: "/c", CLAUDE_CONFIG_DIR: "/cfg" });
+  const env = runnerEnv({ PATH: "/bin", HOME: "/h", COFFEEHOUSE_HOME: "/c", CLAUDE_CONFIG_DIR: "/cfg", CLAUDECODE: "1", CLAUDE_PID: "5", CLAUDE_PROJECT_DIR: "/p", CLAUDE_CODE_SESSION_ID: "x", CLAUDE_CODE_ANYTHING_NEW: "y", CLAUDE_X: "z", CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR: "3", CLAUDE_CODE_MESSAGING_TOKEN: "m", CLAUDE_CODE_USE_BEDROCK: "1", CLAUDE_CODE_USE_VERTEX: "1", CLAUDE_CODE_USE_FOUNDRY: "1", CLAUDE_CODE_SKIP_BEDROCK_AUTH: "1", CLAUDE_CODE_OAUTH_TOKEN: "o", CLAUDE_CODE_CLIENT_CERT: "/c.pem", ANTHROPIC_API_KEY: "k", AWS_PROFILE: "p", ENABLE_IDE_INTEGRATION: "true", TMUX: "/t,1,0", TMUX_PANE: "%1", COFFEEHOUSE_PROJECT_DIR: "/p", UNPAIR_PROJECT_DIR: "/p" });
+  assert.deepEqual(env, { PATH: "/bin", HOME: "/h", COFFEEHOUSE_HOME: "/c", CLAUDE_CONFIG_DIR: "/cfg", CLAUDE_CODE_USE_BEDROCK: "1", CLAUDE_CODE_USE_VERTEX: "1", CLAUDE_CODE_USE_FOUNDRY: "1", CLAUDE_CODE_SKIP_BEDROCK_AUTH: "1", CLAUDE_CODE_OAUTH_TOKEN: "o", CLAUDE_CODE_CLIENT_CERT: "/c.pem", ANTHROPIC_API_KEY: "k", AWS_PROFILE: "p" });
+  // The session's: the same, without Coffeehouse's own or what tmux sets.
+  assert.deepEqual(sessionEnv({ COFFEEHOUSE_HOME: "/own" }, { PATH: "/bin", TERM: "xterm", TMUX: "/t", COFFEEHOUSE_HOME: "/c", COFFEEHOUSE_RELAY_URL: "r", CLAUDE_CODE_OAUTH_TOKEN: "o" }), { PATH: "/bin", CLAUDE_CODE_OAUTH_TOKEN: "o", COFFEEHOUSE_HOME: "/own" });
+});
+
+test("the session gets the person's sign-in in a file of its own, and this plugin, and the file doesn't outlive it", async () => {
+  const { home, store } = setup();
+  request(store, 1, 7);
+  const run = takeReview(store);
+  const file = envFileFor(home, run);
+  let held = null;
+  const tmux = fakeTmux((name, polls) => {
+    if (polls !== 1) return;
+    held = fs.readFileSync(file, "utf8");
+    writeResult(run);
+  });
+  process.env.CLAUDE_CODE_OAUTH_TOKEN = "tok-for-test";
+  try {
+    await runReview(home, run.key, deps(tmux, fakeGh()));
+  } finally {
+    delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+  }
+  assert.match(held, /^export CLAUDE_CODE_OAUTH_TOKEN='tok-for-test'$/m);
+  assert.match(held, new RegExp(`^export COFFEEHOUSE_REVIEW_SESSION='${run.sessionId}'$`, "m"));
+  assert.ok(!tmux.calls.flat().some((a) => a.includes("tok-for-test")), "never an argument");
+  assert.equal(fs.existsSync(file), false);
+  const [start] = newSessions(tmux);
+  const plugin = start[start.indexOf("--plugin-dir") + 1];
+  assert.equal(fs.realpathSync(plugin), fs.realpathSync(fileURLToPath(new URL("../..", import.meta.url))));
+  assert.equal(start.at(-2), "--");
+});
+
+test("a commit the pull request has moved past is not checked out or reviewed: its new head is queued", async () => {
+  const { home, store } = setup();
+  request(store, 1, 7);
+  const run = takeReview(store);
+  // One started all the same would end at once.
+  const tmux = fakeTmux((name, polls, session, sessions) => sessions.delete(name));
+  let checkedOut = false;
+  const done = await runReview(home, run.key, deps(tmux, fakeGh({ head: COMMIT_B }), { checkout: async () => ((checkedOut = true), { dir: tmp("coffeehouse-runs-copy-") }) }));
+  assert.equal(done.state, "outdated");
+  assert.equal(checkedOut, false);
+  assert.equal(tmux.started(), 0);
+  assert.equal(runFor(home, reviewKey(pr(7), COMMIT_B)).state, "queued");
+});
+
+test("tmux is never asked while the runs lock is held, starting a review included", async () => {
+  const { home, store } = setup();
+  request(store, 1, 7);
+  const run = takeReview(store);
+  const tmux = fakeTmux((name, polls) => polls === 1 && writeResult(run));
+  const lock = path.join(home, "review-runs.lock");
+  const watched = { ...tmux, runner: (...a) => (assert.equal(fs.existsSync(lock), false, a[1].join(" ")), tmux.runner(...a)) };
+  assert.equal((await runReview(home, run.key, deps(watched, fakeGh()))).state, "posted");
+});
+
+test("a run settled as its session started closes that session", async () => {
+  const { home, store } = setup();
+  request(store, 1, 7);
+  const run = takeReview(store);
+  const tmux = fakeTmux();
+  const runner = (cmd, args) => {
+    const said = tmux.runner(cmd, args);
+    if (args.includes("new-session")) failRun(home, run.key, "settled elsewhere");
+    return said;
+  };
+  const done = await runReview(home, run.key, deps({ ...tmux, runner }, fakeGh()));
+  assert.equal(done.why, "settled elsewhere");
+  assert.equal(tmux.started(), 1);
+  assert.deepEqual(tmux.killed(), [run.session]);
 });
 
 // check-inbox review-start, with a tmux and a gh of the test's own on the PATH.
@@ -476,9 +545,10 @@ test("check-inbox review-start takes the run and starts its runner apart; it set
   const { home, folder, store } = setup();
   request(store, 1, 7);
   const bin = binWith();
-  // No clone of acme/app anywhere and no host it may clone from: the copy
-  // can't be made, so the runner fails without starting a session or
-  // reaching the network.
+  // GitHub is a folder that isn't there, for git with this HOME: the copy
+  // can't be made, so the runner fails without starting a session or reaching
+  // the network.
+  fs.writeFileSync(path.join(home, ".gitconfig"), '[url "/nowhere/"]\n\tinsteadOf = https://github.com/\n');
   const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: home, COFFEEHOUSE_HOME: home, CLAUDE_PROJECT_DIR: folder };
   const said = hook(env, "review-start", "s1");
   assert.equal(said.started, reviewKey(pr(7), COMMIT));
@@ -685,7 +755,7 @@ test("a review asking to trust its folder for 15 minutes is closed and given bac
   const run = takeReview(store);
   let clock = Date.now();
   const tmux = fakeTmux((name, polls, s) => {
-    s.pane = "Do you trust this folder?\n❯ 1. Yes, proceed";
+    s.pane = TRUST_SCREEN;
     if (polls === 3) clock += TRUST_WAIT_MS + 1;
   });
   const done = await runReview(home, run.key, deps(tmux, fakeGh(), { now: () => clock }));

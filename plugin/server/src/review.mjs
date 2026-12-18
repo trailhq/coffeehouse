@@ -109,10 +109,17 @@ const DONT = /\b(?:don['’]?t|do\s+not|no\s+need|never|needn['’]?t)\b[^,;:]*$
 // "Sam asked: could you…" passes on what someone said, quote marks or not.
 const SAID = /\b(?:said|says|asked|asks|wrote|writes)\b[^.!?]*:\s*$/i;
 
-// A message's own words: without what it quotes, which is somebody else's. A
-// quote that never closes runs to the end of its line.
+// The line Coffeehouse shows above a review message (reviewLabel), typed at
+// the start of one by an agent that copied what it had seen. It is a label,
+// not the sender's words: "asked in words] Bob, asking again: could you
+// review…" otherwise reads as passing on what somebody asked (SAID).
+const TYPED_LABEL = /^\s*\[review (?:request|posted):[^\]\n]*\]/i;
+
+// A message's own words: without our label, and without what it quotes, which
+// is somebody else's. A quote that never closes runs to the end of its line.
 function ownWords(body) {
   return String(body ?? "")
+    .replace(TYPED_LABEL, " ")
     .replace(/```[\s\S]*?(?:```|$)/g, " ")
     .replace(/^[ \t]*>.*$/gm, " ")
     .replace(/`[^`\n]*`/g, " ")
@@ -180,6 +187,9 @@ export function githubPrsNamed(body, repo = null) {
       add(named.replace(/\.git$/i, ""), m[1]);
       continue;
     }
+    // The number of one already named by its link or owner ("PR #12
+    // (https://…/pull/12)"): the same pull request, whatever the folder's.
+    if ([...found.values()].some((pr) => pr.endsWith(`/pull/${m[1]}`))) continue;
     // Another repository whose owner isn't said: which one can't be known,
     // and it is never the folder's own.
     const bare = BARE_REPO.exec(after)?.[1];
@@ -333,7 +343,7 @@ export function reviewAsksOpen(store, now = Date.now()) {
 export function reviewAsksWaiting(store, now = Date.now(), home = store.home) {
   const room = store.room();
   if (!room) return [];
-  return reviewAsksOpen(store, now).filter((m) => !memberWakeFired(home, wakeClaimRoom(store), m.seq));
+  return reviewAsksOpen(store, now).filter((m) => !memberWakeFired(home, wakeClaimRoom(store), m.seq, m.ts));
 }
 
 // Where this project's review copies are kept: one folder per commit, under
