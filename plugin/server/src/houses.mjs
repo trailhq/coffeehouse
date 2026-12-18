@@ -150,6 +150,7 @@ export function otherHousesLine() {
   let news;
   try {
     news = otherHouses(home, store.room() ? store : null)
+      .filter((h) => !h.kind)
       .map((h) => ({ name: h.name, ...h.store.news() }))
       .filter((n) => n.forMe || n.ask);
   } catch {

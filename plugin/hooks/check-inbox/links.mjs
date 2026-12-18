@@ -1,0 +1,84 @@
+// The shared sessions a Claude Code session is linked to (session-links.mjs):
+// one it shared, where it answers visitors, and ones it visits, whose replies
+// it shows. Unlike a folder's coffeehouse, these belong to the session, in
+// whatever folder it is.
+
+import { liveShare, endedWhy, isAutomaticLine, overLimit } from "../../server/src/live-share.mjs";
+import { nobodyThere } from "../../server/src/attended.mjs";
+import { passedOn } from "../../server/src/mode.mjs";
+import { claimWaiting, linkTurnToldAt, linksFor, noteLinkTurn, replacedBy, startLinkTurn, takeEnded, touchLinks } from "../../server/src/session-links.mjs";
+import { claimMemberWake, homeDir, isPlainName, memberWakeFired, shares, wakeClaimRoom, yourHouses } from "../../server/src/store.mjs";
+import { visits } from "../../server/src/visits.mjs";
+import { LINK_NO_RULES, linkLine, linkRules } from "../../server/src/wake.mjs";
+import { args, claudePid, emit, input } from "./setup.mjs";
+
+// One linked room: what is kept of the share or the visit, and its store.
+// Null when it is gone.
+export function linked(home, { room, role }) {
+  const record = role === "host" ? liveShare(home, room) : visits(home).find((v) => v.room === room);
+  const house = record && yourHouses(home).find((h) => h.store.room()?.room === room);
+  if (!house) return null;
+  return { room, role, house: house.name, store: house.store, record, host: role === "host" ? record.name : record.host, topic: record.topic, expiresAt: record.expiresAt ?? null };
+}
+
+// The message this session should have a turn for, or null.
+function toWake(home, l) {
+  const { store, record } = l;
+  if (endedWhy(record, { open: store.state().connected === true })) return null;
+  const fresh = (m) => m && !memberWakeFired(home, wakeClaimRoom(store), m.seq, m.ts);
+  if (l.role === "host") {
+    // Each question gets its turn, the one that waited longest first: a
+    // later one's never takes an earlier one's place.
+    if (overLimit(record)) return null;
+    const open = new Set(store.pending().toAnswer);
+    return store.messages().find((m) => open.has(m.seq) && !passedOn(store, m.seq) && fresh(m)) ?? null;
+  }
+  const me = store.room().name;
+  const mine = new Set(store.messages().filter((m) => m.from === me).map((m) => m.seq));
+  const forMe = (m) => m.from === l.host && !m.status && !isAutomaticLine(m.body, l.host) && (m.to?.length ? m.to.includes(me) : mine.has(m.reply_to));
+  const newest = store.unread().findLast(forMe);
+  return fresh(newest) ? newest : null;
+}
+
+const nameOf = (m) => (isPlainName(m.from) ? m.from : "a visitor");
+
+function onLinks() {
+  const home = homeDir();
+  const sid = args[1];
+  const pid = claudePid ? Number(claudePid) : null;
+  touchLinks(home, sid, { pid });
+  const isNew = new Set(claimWaiting(home, sid, { pid }));
+  const quiet = nobodyThere(home, sid);
+  const links = linksFor(home, sid)
+    .map((link) => linked(home, link))
+    .filter(Boolean)
+    .map((l) => {
+      const m = quiet ? null : toWake(home, l);
+      return { room: l.room, house: l.house, role: l.role, host: l.host, topic: l.topic, expiresAt: l.expiresAt, ...(isNew.has(l.room) && { isNew: true }), wake: m?.seq ?? 0, ...(m && { from: nameOf(m) }), wakeRulesAt: linkTurnToldAt(home, sid, l.room) };
+    });
+  const replaced = replacedBy(home, sid, pid).flatMap(({ room }) => shares(home).filter((s) => s.room === room && s.live === true).map((s) => ({ room, topic: s.topic })));
+  emit({ links, replaced, ended: takeEnded(home, sid) });
+}
+
+// The events this module answers, for check-inbox.mjs to look up.
+export const events = { links: onLinks };
+
+// `wake N` with --link: this session takes the message, and is given the
+// turn's line and its rules.
+export function claimLinkWake(l, sid, seq) {
+  const home = homeDir();
+  const m = nobodyThere(home, sid) ? null : toWake(home, l);
+  if (!m || m.seq !== seq || !claimMemberWake(home, wakeClaimRoom(l.store), seq, Date.now(), m.ts)) return emit({ claimed: false });
+  const about = { role: l.role, topic: l.topic, house: l.house, host: l.host, seq, from: nameOf(m) };
+  const rules = linkRules(about);
+  noteLinkTurn(home, sid, l.room, rules);
+  emit({ claimed: true, line: linkLine(about), rules });
+}
+
+// The prompt of such a turn: its rules, and nothing else. What teammates
+// wrote meanwhile is for the person's own turns, not for one that answers a
+// stranger.
+export function linkPrompt() {
+  const rules = startLinkTurn(homeDir(), input.session_id) ?? LINK_NO_RULES;
+  emit({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: rules } });
+}

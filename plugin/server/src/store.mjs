@@ -1589,6 +1589,8 @@ export class Store {
     if (m.to?.length) return m.to.includes(ctx.me);
     if (m.kind === "answer" && ctx.mine.has(m.reply_to)) return true;
     if (ctx.mention.test(m.body ?? "")) return true;
+    // In a live share everyone came to ask the session that shared it.
+    if (ctx.live) return true;
     return ctx.othersOnline <= 1;
   }
 
@@ -1606,6 +1608,7 @@ export class Store {
       othersOnline: state.presenceKnown === false ? Infinity : state.members.filter((n) => n !== room.name).length,
       // The person chose to follow the whole room (/coffeehouse:follow).
       followAll: settings(this.home).followAll === true,
+      live: this.sharedKind() === "live",
     };
   }
 
@@ -1619,6 +1622,18 @@ export class Store {
   unreadForMe() {
     const ctx = this.forMeContext();
     return this.unread().filter((m) => this.forMe(m, ctx));
+  }
+
+  // What shared session this is the coffeehouse of: "live", one of this
+  // person's that its session answers (live-share.mjs), "visit", one they
+  // joined, or null.
+  sharedKind() {
+    const at = path.dirname(this.projectDir);
+    const under = (name) => [this.home, realOf(this.home)].some((h) => path.join(h, name) === at);
+    if (under("visits")) return "visit";
+    if (!under("shares")) return null;
+    const id = this.room()?.room;
+    return shares(this.home).some((s) => s.room === id && s.live === true) ? "live" : null;
   }
 
   // Whether a teammate's question is mine to answer. Following the room
@@ -1638,7 +1653,10 @@ export class Store {
     const room = this.room();
     if (!room) return { toAnswer: [], awaiting: [] };
     const messages = this.messages();
-    const recent = messages.filter((m) => m.kind === "ask" && now - m.ts < PENDING_MS);
+    // A live share's questions wait for its session to open, however long
+    // that takes: they go when the share does.
+    const live = this.sharedKind() === "live";
+    const recent = messages.filter((m) => m.kind === "ask" && (live || now - m.ts < PENDING_MS));
     // A ✓ closes a question as an answer does (see closesAsk); 👀 doesn't.
     // Each person's latest reaction counts.
     const reacted = this.reactionsBySeq();

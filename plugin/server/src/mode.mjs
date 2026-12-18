@@ -52,8 +52,12 @@ export function isPublished(store) {
 // Whether the agent may answer teammates here without the person. In auto it
 // may, except in a published coffeehouse, until they say it may there too
 // (settings.answerIn, by the coffeehouse's id). Someone who only turned on
-// the old switch keeps what it did, everywhere.
+// the old switch keeps what it did, everywhere. A shared session is apart
+// from all of that: in one the person shared live, their yes to its preview
+// is the yes (live-share.mjs); in one they visit, nobody answers for them.
 export function answersHere(s, store) {
+  const kind = store.sharedKind?.();
+  if (kind) return kind === "live";
   if (modeOf(s) !== "auto") return s?.autoAnswer === true;
   if (!isPublished(store)) return true;
   return s.answerIn === ALL || (Array.isArray(s.answerIn) && s.answerIn.includes(store.house().room()?.room));

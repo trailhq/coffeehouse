@@ -3,7 +3,8 @@
 // answers there, and each session a visitor joined it from ("visitor").
 //
 // <home>/session-links.json:
-//   links: [{ sid, room, role, pid, seenAt }]. sid is the Claude Code
+//   links: [{ sid, room, role, pid, seenAt, turn }]. turn is the last turn
+//     started for it: { rules, at, toldAt, running }. sid is the Claude Code
 //     session's id, which a resumed session keeps; seenAt is when its module
 //     last asked, so "is that session open" is a question of time.
 //   waiting: [{ room, pid, at }], visits joined where no session id is known:
@@ -64,6 +65,13 @@ const put = (all, link) => {
   all.links = [...all.links.filter((l) => !(l.sid === link.sid && l.room === link.room)), link];
 };
 
+// Whether anything here is for any session: asked on every read of the room,
+// so that the rest is asked only where a session shared or joined something.
+export function anyLinks(home) {
+  const { links, waiting, ended } = read(home);
+  return links.length + waiting.length + ended.length > 0;
+}
+
 export function linkSession(home, sid, { room, role, pid = null }, now = Date.now()) {
   if (!sid) throw new Error("a link needs a session");
   update(home, (all) => put(all, { sid, room, role, pid, seenAt: now }));
@@ -74,6 +82,47 @@ export function linksFor(home, sid) {
   return read(home)
     .links.filter((l) => l.sid === sid)
     .map(({ room, role, seenAt }) => ({ room, role, seenAt }));
+}
+
+// --- The turns started for a link ---
+
+const TURN_MS = 10 * 60_000;
+
+// A turn is about to start in this session for this room, with these rules.
+export function noteLinkTurn(home, sid, room, rules, now = Date.now()) {
+  update(home, (all) => {
+    for (const l of all.links) if (l.sid === sid && l.room === room) l.turn = { rules, at: now, toldAt: 0, running: false };
+  });
+}
+
+// Its prompt is here: its rules, told now, or null when none are kept.
+export function startLinkTurn(home, sid, now = Date.now()) {
+  let rules = null;
+  if (!sid || !read(home).links.some((l) => l.sid === sid && l.turn)) return null;
+  update(home, (all) => {
+    const mine = all.links.filter((l) => l.sid === sid && l.turn && now - l.turn.at < TURN_MS).sort((a, b) => b.turn.at - a.turn.at)[0];
+    if (!mine) return false;
+    rules = mine.turn.rules;
+    Object.assign(mine.turn, { toldAt: now, running: true });
+  });
+  return rules;
+}
+
+// Whether this session's turn is one started for a link, until it ends or
+// the person types.
+export function inLinkTurn(home, sid) {
+  return Boolean(sid) && read(home).links.some((l) => l.sid === sid && l.turn?.running === true);
+}
+
+export function endLinkTurn(home, sid) {
+  if (!inLinkTurn(home, sid)) return;
+  update(home, (all) => {
+    for (const l of all.links) if (l.sid === sid && l.turn) l.turn.running = false;
+  });
+}
+
+export function linkTurnToldAt(home, sid, room) {
+  return read(home).links.find((l) => l.sid === sid && l.room === room)?.turn?.toldAt ?? 0;
 }
 
 // This session is here, in this process.

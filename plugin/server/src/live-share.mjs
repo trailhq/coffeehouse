@@ -34,6 +34,12 @@ export function liveShare(home, room) {
   return shares(home).find((s) => s.room === room && s.live === true) ?? null;
 }
 
+// What visitors are told by itself, in the sharer's name, when nobody can
+// answer them now: neither answers their question, which stays open.
+export const CLOSED_LINE = (name) => `${name}'s session is closed right now. Your question waits until it's open again.`;
+export const LIMIT_LINE = "This shared session has answered as much as it can this hour. Your question waits.";
+export const isAutomaticLine = (body, name) => body === CLOSED_LINE(name) || body === LIMIT_LINE;
+
 const lately = (share, now) => (Array.isArray(share?.answered) ? share.answered : []).filter((at) => now - at < HOUR_MS);
 
 export function overLimit(share, now = Date.now()) {
