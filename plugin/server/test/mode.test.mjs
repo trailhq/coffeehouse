@@ -316,3 +316,29 @@ test("naming the coffeehouse they are in is the same as leaving it out", () => {
   assert.equal(check(path.basename(r.folder)).here, true);
   assert.equal(check("other").own, undefined);
 });
+
+test("Clear takes a review of my pull request off For you and its counts, sends nothing, and a newer review shows", () => {
+  const r = room();
+  const hour = 60 * 60 * 1000;
+  const asked = Date.now() - 5 * hour;
+  r.store.appendMessage(mine(2, { kind: "ask", ts: asked, body: "Could you merge https://github.com/acme/app/pull/41?" }));
+  const review = (state, h) => ({ login: "priya-gh", bot: false, state, at: new Date(asked + h * hour).toISOString() });
+  const github = (...reviews) => {
+    fs.mkdirSync(path.join(r.home, "github"), { recursive: true });
+    const pr = { state: "OPEN", title: "Fix the badge", author: "alex-gh", decision: null, closedAt: null, reviews, requested: [], at: Date.now() };
+    // Just read, so no status starts a read of its own over it (prsDue).
+    fs.writeFileSync(path.join(r.home, "github", "prs.json"), JSON.stringify({ login: "alex-gh", hosts: ["github.com"], loginAt: Date.now(), prs: { "github.com/acme/app#41": pr } }));
+  };
+  github(review("APPROVED", 1));
+  const shown = hook(r, "status");
+  assert.deepEqual(shown.moves.yours.map((x) => [x.seq, x.from, x.kind]), [[2, "Alex", "approved"]]);
+  assert.equal(shown.notesForMe.length, 1);
+  assert.deepEqual(hook(r, "clear-move", [shown.moves.yours[0].clear]), { ok: true });
+  const cleared = hook(r, "status");
+  assert.deepEqual(cleared.moves.yours, []);
+  assert.deepEqual(cleared.notesForMe, [], "nor does the line above the prompt name it");
+  assert.equal(r.store.messages().length, 1);
+  github(review("APPROVED", 1), review("CHANGES_REQUESTED", 2));
+  assert.deepEqual(hook(r, "status").moves.yours.map((x) => x.kind), ["changes"]);
+  assert.deepEqual(hook(r, "clear-move", []), { ok: false });
+});

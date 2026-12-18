@@ -67,6 +67,9 @@ export type Move = {
   // A reply: who wrote the message it answers, and the first message of its
   // thread. Absent from an older script.
   repliedTo?: string
+  // It opens your own message (a review on GitHub of your pull request): what
+  // Done keeps to clear it. Absent on any other, and from an older script.
+  clear?: string
   thread?: { seq: number; from: string; kind: string }
 }
 export type Acted = { kind: 'started' | 'seen' | 'done' | 'replied'; by: string; what?: string; state?: 'prompt' | 'working' | 'input' | 'finished'; chat?: string; ago: string }
