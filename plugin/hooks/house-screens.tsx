@@ -54,6 +54,9 @@ export type Actions = {
   // in the box at the foot, the reply box on an opened message.
   sendDraft: (m: HouseReply, text: string, after?: string) => void
   editDraft: (m: HouseReply, text: string, after?: string, foot?: boolean) => void
+  // An offer of this coffeehouse: Accept or Decline it; Cancel your own.
+  answerHandOver: (from: string, accept: boolean) => void
+  cancelHandOver: (to: string) => void
   ask: (s: Seat | null) => void
   makeAgent: () => void
   stopAgent: (s: Seat) => void
@@ -129,6 +132,9 @@ export type HouseData = {
   addName: string
   // The café can open here: the session runs on this machine.
   cafe: boolean
+  // The coffeehouse was just handed over: the line that says so, kept while
+  // the pane is open. Null when there's none.
+  handedOver?: string | null
 }
 
 const DOT: Record<string, string> = { active: '#2EA043', online: '#2EA043', idle: '#D29922' }
@@ -2131,6 +2137,49 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     </Box>
   )
 
+  // ------------------------------------------------------------ hand-overs
+
+  // A hand-over of this coffeehouse, near the top of every screen, since it
+  // waits on the person and is rare: an offer to you with Accept and
+  // Decline, your own offer waiting with Cancel, or one just made, said
+  // once. Offering is done in the chat, where Claude Code asks first. Only
+  // this folder's coffeehouse: the tools answer for it alone.
+  const handOverStrip = () => {
+    if (looking) return null
+    const offer = view.handOverToYou
+    const pending = view.handOverPending
+    const said = d.handedOver ?? null
+    if (!offer && !pending && !said) return null
+    const card = graphic ? { backgroundColor: CHIP, paddingX: 'sm' as const, paddingY: 'sm' as const, ...round } : {}
+    const btn = (key: string, label: string, primary: boolean, run: () => void) => (
+      <Button key={pressedKey(key)} label={label} variant={primary ? 'primary' : 'secondary'} onPress={pressing(key, run)} />
+    )
+    // Words and buttons on one line; where the pane is too narrow for both,
+    // the buttons wrap to the line under the words.
+    const line = (key: string, words: RenderNode, buttons: RenderNode[]) => (
+      <Box key={key} flexDirection="row" alignItems="center" columnGap={2} rowGap={0} flexWrap="wrap" minWidth={0}>
+        {words}
+        <Box flexDirection="row" alignItems="center" gap={1} flexShrink={0}>
+          {buttons}
+        </Box>
+      </Box>
+    )
+    return (
+      <Box key="hand-over" flexDirection="column" gap="xs" flexShrink={0} {...edge}>
+        <Box flexDirection="column" gap="sm" {...card}>
+          {offer
+            ? line('hand-over-offer', <Text key="hand-over-offer-t" weight="semibold" wrap="wrap">{`${offer.from} offers you this coffeehouse`}</Text>, [
+                btn('hand-over-accept', 'Accept', true, () => act.answerHandOver(offer.from, true)),
+                btn('hand-over-decline', 'Decline', false, () => act.answerHandOver(offer.from, false)),
+              ])
+            : null}
+          {pending ? line('hand-over-pending', <Text key="hand-over-pending-t" dimColor wrap="wrap">{`Offered to ${pending.to}`}</Text>, [btn('hand-over-cancel', 'Cancel', false, () => act.cancelHandOver(pending.to))]) : null}
+          {said ? <Text key="handed-over" dimColor wrap="wrap">{said}</Text> : null}
+        </Box>
+      </Box>
+    )
+  }
+
   // ------------------------------------------------------------ the pane
 
   // The coffeehouses list is a small menu on desktop, over the screen it
@@ -2221,7 +2270,7 @@ export function drawHouse(el: El, d: HouseData, act: Actions): RenderElement {
     // alone): the pane is at least as tall as its window, so the box sits
     // at the foot, and grows past it with the room.
     <Box flexDirection="column" gap="md" {...(graphic ? { minHeight: '100%' } : { height: '100%' })}>
-      {keep([houseRow(), switching && !menuOpen ? null : moves ? (onTab ? topTabs() : null) : tabs(), main(base), footKeys, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null, menuOpen ? housesMenu() : null])}
+      {keep([houseRow(), switching && !menuOpen ? null : moves ? (onTab ? topTabs() : null) : tabs(), handOverStrip(), main(base), footKeys, graphic ? <Box key="foot-room" height={1} flexShrink={0} /> : null, menuOpen ? housesMenu() : null])}
     </Box>
   )
 }

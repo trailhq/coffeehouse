@@ -102,6 +102,9 @@ const HELD_ACTIVITY = {
   needsYou: [...ROOM.needsYou, { seq: 207, from: 'Prats', kind: 'ask', to: ['Shrish'], body: 'Launch post is up for review', ago: '2h ago', mine: null, reactions: [], draft: HELD }],
   needsYouCount: 2,
 } as unknown as Status
+// A hand-over of the coffeehouse: offered to you, and your own offer waiting.
+const OFFERED = { ...ROOM, moves: MOVES, handOverToYou: { from: 'Prats', at: 5 } } as unknown as Status
+const OFFERING = { ...ROOM, moves: MOVES, handOverPending: { to: 'Prats', at: 5 } } as unknown as Status
 
 // One session per test (the kit's hooks are set before the first $), so
 // each screen is its own test on each surface.
@@ -185,6 +188,9 @@ const PANES: Pane[] = [
       { screen: 'activity, a held reply', status: HELD_ACTIVITY, path: [] },
       { screen: 'activity, editing a held reply', status: HELD_ACTIVITY, path: ['mv-seq_207_Prats-edit'] },
       { screen: 'for you, opened (a held reply)', status: HELD_ACTIVITY, path: ['mv-seq_207_Prats'] },
+      { screen: 'activity, offered the coffeehouse', status: OFFERED, path: [] },
+      { screen: 'settings, offered the coffeehouse', status: OFFERED, path: ['settings'] },
+      { screen: 'activity, your offer waiting', status: OFFERING, path: [] },
       // Without Whose move (an older check-inbox): the room is home.
       { screen: 'room home', status: ROOM_HOME, path: [] },
       { screen: 'room home, for you only', status: ROOM_HOME, path: ['for-you'] },
@@ -206,6 +212,8 @@ const PANES: Pane[] = [
     steps: [
       { screen: 'feed', status: ACTIVITY, path: [] },
       { screen: 'feed, older script', status: ROOM_HOME, path: [] },
+      { screen: 'feed, offered the coffeehouse', status: OFFERED, path: [] },
+      { screen: 'feed, your offer waiting', status: OFFERING, path: [] },
     ],
   },
 ]

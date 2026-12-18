@@ -19,6 +19,7 @@ import { roomView } from './room-scene'
 import type { Hooks } from './register'
 import { inviteMessages, inviteToPaste, notSentYet, openInBrowser, replyStart, roomActions } from './room'
 import { notePress } from './one-yes'
+import { noteHandOverPress } from './hand-over'
 import { noNodeIn } from './node'
 import { coffeehouseTool } from './tool-names'
 import type { Screen, Seat } from './house-scene'
@@ -75,6 +76,10 @@ const addName = atom({ plugin: 'coffeehouse', key: 'houseAddName' } as const, ''
 // this folder, and Claude in it, stay in their own.
 type Viewing = { house: string; room: string | null }
 const viewing = atom({ plugin: 'coffeehouse', key: 'houseViewing' } as const, null as Viewing | null, { shape: 'house-viewing-1' })
+// The hand-over room.tsx said (its sayHandedOver: a toast and a line in the
+// transcript, once, then marked seen for this folder), shared by key: this
+// pane draws it as a line, and it goes when the pane closes.
+const handedOverSaid = atom({ plugin: 'coffeehouse', key: 'handedOverSaid' } as const, null)
 // A For you item you replied to from the pane leaves the list as soon as
 // it counts as answered. It stays where it was, marked replied, until you
 // leave home (open a screen or a room, or show another coffeehouse), so
@@ -572,6 +577,59 @@ async function goBack($: EngineInterface): Promise<void> {
   void focusIn($, opener ?? (await firstStop($, now[now.length - 1] ?? HOME)))
 }
 
+// A hand-over of this coffeehouse, answered or taken back from the pane, as
+// /house-classic does (room.tsx): the press is the person's yes to exactly
+// that, so it goes straight to the server. Where Claude Code refuses that
+// (before 2.1.335) it goes as a tool call, and the press is armed for
+// hand-over.ts's check just before, there alone, so a direct call leaves
+// nothing the agent could use. What happened goes in the transcript too.
+// The strip it was pressed on is gone after, so the ring goes where the
+// screen starts.
+async function handOverDone($: EngineInterface): Promise<void> {
+  await poll($)
+  const n = await read($, nav)
+  void focusIn($, await firstStop($, n[n.length - 1] ?? HOME))
+}
+async function answerHandOver($: EngineInterface, from: string, accept: boolean): Promise<void> {
+  const say = (line: string, timeoutMs = 8000) => {
+    $.ui.log(line)
+    $.ui.toast(line, { timeoutMs })
+  }
+  const failed = (why: string) => say(`Coffeehouse couldn't ${accept ? 'accept' : 'decline'} ${from}'s offer: ${why}`)
+  try {
+    const { said, isError } = await callServer(
+      $,
+      'hand_over_answer',
+      { accept },
+      `The user pressed ${accept ? 'Accept' : 'Decline'} on ${from}'s offer of this coffeehouse in the Coffeehouse pane.`,
+      () => noteHandOverPress(accept),
+    )
+    if (isError) return void failed(oneLine(said) || 'the server refused it')
+    // The pane says it in its own words; the server's are for Claude.
+    say(accept ? 'You now run this coffeehouse.' : `Declined ${from}'s offer.`, 6000)
+    await handOverDone($)
+  } catch (err) {
+    failed(err instanceof Error ? err.message : String(err))
+  }
+}
+// Cancel on your own offer, waiting on `to`. Never armed: a tool call to
+// take an offer back always gets Claude Code's own prompt (hand-over.ts).
+async function cancelHandOver($: EngineInterface, to: string): Promise<void> {
+  const say = (line: string, timeoutMs = 8000) => {
+    $.ui.log(line)
+    $.ui.toast(line, { timeoutMs })
+  }
+  const failed = (why: string) => say(`Coffeehouse couldn't take back the offer to ${to}: ${why}`)
+  try {
+    const { said, isError } = await callServer($, 'hand_over', { to, action: 'cancel' }, `The user pressed Cancel on their offer of this coffeehouse to ${to} in the Coffeehouse pane.`)
+    if (isError) return void failed(oneLine(said) || 'the server refused it')
+    say(`Took back the offer to ${to}.`, 4000)
+    await handOverDone($)
+  } catch (err) {
+    failed(err instanceof Error ? err.message : String(err))
+  }
+}
+
 // ✓ Done or 👀 On it: the press is the person's yes to that reaction.
 async function react($: EngineInterface, m: { seq: number; from: string; room?: string }, what: 'done' | 'seen'): Promise<void> {
   // In the transcript too, as a send is.
@@ -866,6 +924,8 @@ export const houseHooks: Hooks = on => {
     open = false
     ringAt = null
     await update($, nav, () => [HOME])
+    // Said and seen: the hand-over's line goes with the pane.
+    await update($, handedOverSaid, () => null)
     return next(e)
   })
 
@@ -941,6 +1001,10 @@ export const houseHooks: Hooks = on => {
         roomPrivate: await read($, roomPrivate),
         addName: await read($, addName),
         cafe: e.surface !== 'mobile' && (await roomActions.cafeHere().catch(() => false)),
+        // Said once, as a toast and in the transcript, by room.tsx (which
+        // reads this folder's room for the line above the prompt too, and
+        // marks it seen); until then, from the room as read here.
+        handedOver: (await read($, handedOverSaid)) ?? (v.handedOver ? `${v.handedOver.from} handed this coffeehouse to ${v.handedOver.to}.` : null),
       },
       {
         go: s => void goTo($, s),
@@ -992,6 +1056,8 @@ export const houseHooks: Hooks = on => {
             await setReply($, text)
             await focusIn($, `reply-${m.seq}`)
           })(),
+        answerHandOver: (from, accept) => void answerHandOver($, from, accept),
+        cancelHandOver: to => void cancelHandOver($, to),
         ask: (s: Seat | null) =>
           void (async () => {
             await update($, askTo, () => s?.name ?? null)
