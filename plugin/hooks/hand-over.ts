@@ -40,7 +40,7 @@ export function isAccept(input: unknown): boolean {
 }
 
 // A press of Accept or Decline in a Coffeehouse pane (/house, house.tsx, or
-// /house-classic, room.tsx), armed only where it goes as a tool call, so a
+// the earlier pane, room.tsx, if one is still up), armed only where it goes as a tool call, so a
 // direct call leaves nothing the agent could use.
 const PRESS_MS = 30_000
 let press: { accept: boolean; at: number } | null = null

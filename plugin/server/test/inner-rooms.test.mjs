@@ -311,7 +311,7 @@ test("a session's start says which room the folder is in, and where messages go"
 // command the plugin's module registers, and the registration is then dropped
 // without a word: the pane's command would stop existing, and its button with
 // it. The test harness answers command.register itself, so only this catches it.
-// /house-classic still opens the earlier pane.
+// /house-classic keeps its name and opens the same pane as /house.
 test("no skill has the name of a command that opens the pane", () => {
   const plugin = path.join(path.dirname(HOOK), "..");
   const skills = fs.readdirSync(path.join(plugin, "skills"));
